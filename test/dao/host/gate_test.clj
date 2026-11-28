@@ -184,9 +184,10 @@
 ;; The generator predates these placements. 05130e07 recorded the
 ;; yin.vm runtime-prereq class directly in the lane reports.
 (def ^:private closure-class-amendments
-  {:deferred-stage '[yang.core.defquoted yang.core.lower]
+  {:deferred-stage '[yang.core.defquoted yang.core.lower yang.typescript.antlr.cst yang.php.antlr.profiles]
    :profile-consumer '[yin.vm.float]
-   :runtime-prereq '[yin.vm yang.clojure.prelude]})
+   :runtime-prereq '[yin.vm yang.clojure.prelude]
+   :dialect-arm '[yang.clojure.reader yang.core.numeric-token yang.typescript.antlr.lower yang.typescript.antlr.render]})
 
 
 (defn regenerate-closure
@@ -555,7 +556,7 @@
 
 
 (def list-1-exceptions
-  "The §8.1 bounded exceptions (r10): the eight files whose §3.1 closure
+  "The §8.1 bounded exceptions (r10): the nine files whose §3.1 closure
    class the category-to-class table does not admit for the §8.1 row that
    places them. {file {:category c :class k :reason r}}. An exception
    admits k for that file only while its list-1 category is c; it widens
@@ -575,6 +576,10 @@
    "src/clj/yang/antlr/cst.clj"
    {:category :seam-driver :class :deferred-stage
     :reason "§8.1 seams row takes every lane file; §3.1 deferred §9.3"}
+   "src/clj/yang/typescript/antlr/cst.clj"
+   {:category :seam-driver :class :deferred-stage
+    :reason "§8.1 seams row takes every lane file; §3.1 deferred §9.3 (the TS sibling of yang.antlr.cst)"}
+
    "src/cljs/yang/antlr/cst.cljs"
    {:category :seam-driver :class :deferred-stage
     :reason "§8.1 seams row takes every lane file; §3.1 deferred §9.3"}
@@ -726,6 +731,12 @@
    "src/clj/dao/stream/waitset/driver.clj" (entry :seam-driver :stays)
    "src/clj/dao/stream/ws/jvm.clj" (entry :seam-driver :stays)
    "src/clj/yang/antlr/cst.clj" (entry :seam-driver :stays)
+   "src/clj/yang/typescript/antlr/cst.clj" (entry :seam-driver :stays "§8.1 seams row takes every lane file (the TS sibling of yang.antlr.cst)")
+   "src/cljc/yang/clojure/reader.cljc" (entry :dialect-arm :stays "the dialect reader itself: cljs JS-interop arms (charCodeAt/js-Array/IWithMeta) retained by design")
+   "src/cljc/yang/core/numeric_token.cljc" (entry :dialect-arm :stays "cljd double-parse host arms in numeric token normalization")
+   "src/cljc/yang/php/antlr/profiles.cljc" (entry :deferred-scope :stays "the php profile pins: host arm at :140 (the P4-b landing); sibling of the python profiles row")
+   "src/cljc/yang/typescript/antlr/lower.cljc" (entry :dialect-arm :stays "cljd codeUnits string interop arm at :310 in the TS lowerer")
+   "src/cljc/yang/typescript/antlr/render.cljc" (entry :dialect-arm :stays "cljd isNaN display arm at :60 in the TS renderer")
    "src/clj/yin/repl/host/jvm.clj" (entry :seam-driver :stays)
    "src/cljs/dao/stream/waitset/driver.cljs" (entry :seam-driver :stays)
    "src/cljs/dao/stream/ws/node.cljs" (entry :seam-driver :stays)
@@ -753,7 +764,6 @@
    "src/cljc/yang/core/lower.cljc" (entry :deferred-scope :stays "Host code-point conversion for compiler literal lowering, extracted from the Python and TypeScript frontends")
    "src/cljc/yang/php/antlr/lower.cljc" (entry :deferred-scope :stays)
    "src/cljc/yang/python/antlr/parser.cljc" (entry :deferred-scope :stays)
-   "src/cljc/yang/python/antlr/lower.cljc" (entry :deferred-scope :stays)
    "src/cljc/yang/python/antlr/render.cljc" (entry :deferred-scope :stays)
    "src/cljc/yang/python/antlr/repl_probe.cljc" (entry :deferred-scope :stays)
    "src/cljc/yin/repl/frontends.cljc" (entry :deferred-scope :stays)
@@ -1017,12 +1027,12 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest closure-totals-are-the-design-totals
-  (testing "§3.1 after the P3-prime closure re-record (167 / 165 / 163 files, 157 shared)"
+  (testing "§3.1 after the P4 re-record (183 / 171 / 163 files, 159 shared)"
     (let [files (into {} (map (fn [l] [l (set (map :file (:files (committed-closure l))))]) lanes))]
-      (is (= 167 (count (files :clj))))
-      (is (= 165 (count (files :cljs))))
-      (is (= 163 (count (files :cljd))))
-      (is (= 157 (count (apply set/intersection (vals files)))))
+      (is (= 183 (count (files :clj))))
+      (is (= 171 (count (files :cljs))))
+      (is (= 165 (count (files :cljd))))
+      (is (= 159 (count (apply set/intersection (vals files)))))
       (doseq [l lanes]
         (is (= (count (files l)) (:total (committed-closure l))))
         (is (every? #(seq (:classes %)) (:files (committed-closure l))))))))
@@ -1039,8 +1049,8 @@
 
 (deftest gate-passes-on-the-current-tree
   (let [r @current]
-    (is (= 177 (count (closure-files))) "the union of the three lanes")
-    (is (= 177 (count (gate-files))) "no profile addition outside the closure after H3")
+    (is (= 193 (count (closure-files))) "the union of the three lanes")
+    (is (= 193 (count (gate-files))) "no profile addition outside the closure after H3")
     (is (= (count (gate-files)) (:scanned r)))
     (is (= [] (:errors r)))
     (is (= [] (:arm-violations r)))
@@ -1072,13 +1082,13 @@
              (list-1-problems list-1 (assoc-in lc [:cljd f] #{}))))
       (is (= #{:in-no-lane}
              (kinds (assoc list-1 "src/cljc/no/such.cljc" (entry :dialect-arm :stays)) lc)))))
-  (testing "the §8.1 bounded exceptions: exactly the eight files, each needed, each bound to its category"
+  (testing "the §8.1 bounded exceptions: exactly the nine files, each needed, each bound to its category"
     (let [lc (lane-classes)
           bare (list-1-problems list-1 lc {})]
       (is (= (set (keys list-1-exceptions)) (set (map second bare)))
           "the bare table fails on the exception files and no others")
       (is (= #{:class-not-in-category} (set (map first bare))))
-      (is (= 12 (count bare)) "eight files, twelve lane rows (§8.1)")
+      (is (= 13 (count bare)) "nine files, thirteen lane rows (§8.1; +1 the TS cst sibling, r3 re-record)")
       (doseq [[f {:keys [category]}] list-1-exceptions]
         (is (= category (get-in list-1 [f :category])) f)
         (is (seq (list-1-problems list-1 lc (dissoc list-1-exceptions f))) f)

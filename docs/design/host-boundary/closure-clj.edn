@@ -3,9 +3,9 @@
 {:lane :clj,
  :root yin.repl.main,
  :features #{:clj},
- :total 167,
- :shared 157,
- :lane-specific 10,
+ :total 183,
+ :shared 159,
+ :lane-specific 24,
  :class-legend
  {:codec-track "codec track, untouched (§8.3)",
   :consumer "H2 (require change only)",
@@ -39,6 +39,10 @@
    :classes #{:codec-track :external-stream-seam}}
   {:file "src/clj/yang/antlr/cst.clj",
    :ns yang.antlr.cst,
+   :shared false,
+   :classes #{:deferred-stage}}
+  {:file "src/clj/yang/typescript/antlr/cst.clj",
+   :ns yang.typescript.antlr.cst,
    :shared false,
    :classes #{:deferred-stage}}
   {:file "src/clj/yin/repl/host/jvm.clj",
@@ -281,10 +285,18 @@
    :ns yang.clojure.core-module,
    :shared true,
    :classes #{:none}}
+  {:file "src/cljc/yang/clojure/numeric.cljc",
+   :ns yang.clojure.numeric,
+   :shared true,
+   :classes #{:none}}
   {:file "src/cljc/yang/clojure/prelude.cljc",
    :ns yang.clojure.prelude,
    :shared true,
    :classes #{:runtime-prereq}}
+  {:file "src/cljc/yang/clojure/reader.cljc",
+   :ns yang.clojure.reader,
+   :shared false,
+   :classes #{:dialect-arm}}
   {:file "src/cljc/yang/core/call.cljc",
    :ns yang.core.call,
    :shared true,
@@ -301,6 +313,14 @@
    :ns yang.core.module,
    :shared true,
    :classes #{:none}}
+  {:file "src/cljc/yang/core/names.cljc",
+   :ns yang.core.names,
+   :shared false,
+   :classes #{:none}}
+  {:file "src/cljc/yang/core/numeric_token.cljc",
+   :ns yang.core.numeric-token,
+   :shared true,
+   :classes #{:dialect-arm}}
   {:file "src/cljc/yang/core/prelude.cljc",
    :ns yang.core.prelude,
    :shared true,
@@ -329,6 +349,14 @@
    :ns yang.php.antlr.builtins,
    :shared true,
    :classes #{:deferred-stage}}
+  {:file "src/cljc/yang/php/antlr/clj_runtime.cljc",
+   :ns yang.php.antlr.clj-runtime,
+   :shared false,
+   :classes #{:deferred-stage}}
+  {:file "src/cljc/yang/php/antlr/contract.cljc",
+   :ns yang.php.antlr.contract,
+   :shared false,
+   :classes #{:deferred-stage}}
   {:file "src/cljc/yang/php/antlr/cst.cljc",
    :ns yang.php.antlr.cst,
    :shared false,
@@ -348,6 +376,10 @@
   {:file "src/cljc/yang/php/antlr/prelude_p9.cljc",
    :ns yang.php.antlr.prelude-p9,
    :shared true,
+   :classes #{:deferred-stage}}
+  {:file "src/cljc/yang/php/antlr/profiles.cljc",
+   :ns yang.php.antlr.profiles,
+   :shared false,
    :classes #{:deferred-stage}}
   {:file "src/cljc/yang/php/antlr/scope.cljc",
    :ns yang.php.antlr.scope,
@@ -412,6 +444,38 @@
   {:file "src/cljc/yang/tails.cljc",
    :ns yang.tails,
    :shared true,
+   :classes #{:none}}
+  {:file "src/cljc/yang/typescript/antlr/clj_runtime.cljc",
+   :ns yang.typescript.antlr.clj-runtime,
+   :shared false,
+   :classes #{:none}}
+  {:file "src/cljc/yang/typescript/antlr/contract.cljc",
+   :ns yang.typescript.antlr.contract,
+   :shared false,
+   :classes #{:none}}
+  {:file "src/cljc/yang/typescript/antlr/frontend.cljc",
+   :ns yang.typescript.antlr.frontend,
+   :shared false,
+   :classes #{:none}}
+  {:file "src/cljc/yang/typescript/antlr/lower.cljc",
+   :ns yang.typescript.antlr.lower,
+   :shared false,
+   :classes #{:dialect-arm}}
+  {:file "src/cljc/yang/typescript/antlr/prelude.cljc",
+   :ns yang.typescript.antlr.prelude,
+   :shared false,
+   :classes #{:none}}
+  {:file "src/cljc/yang/typescript/antlr/profiles.cljc",
+   :ns yang.typescript.antlr.profiles,
+   :shared false,
+   :classes #{:none}}
+  {:file "src/cljc/yang/typescript/antlr/render.cljc",
+   :ns yang.typescript.antlr.render,
+   :shared false,
+   :classes #{:dialect-arm}}
+  {:file "src/cljc/yang/typescript/antlr/scope.cljc",
+   :ns yang.typescript.antlr.scope,
+   :shared false,
    :classes #{:none}}
   {:file "src/cljc/yin/repl.cljc",
    :ns yin.repl,
