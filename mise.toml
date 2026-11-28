@@ -6,7 +6,7 @@ babashka = "1.13.225"
 clojure = "1.12.4.1602"
 node = "25.6.1"
 # jolt host lane (jolt-toolchain.edn): exact pins, never "latest"; a change of
-# either goes through the jolt upgrade gate
+# any of them goes through the jolt upgrade gate
 chezscheme = "10.4.1"
 # gambit is not in mise's registry; the asdf plugin joeljuca/asdf-gambit builds
 # the v4.9.8 tag from source (pre-generated C in the tag archive, so no
@@ -22,6 +22,22 @@ chezscheme = "10.4.1"
 # [plugins] must stay the LAST table in this file — a mid-file table broke
 # mise's validation of the flutter entry (engineer findings 1794934400000).
 gambit = "4.9.8"
+# guile (jolt host lane, third Scheme target, Phase 1 of the Guile port):
+# not in mise's registry; the mise-plugins org asdf plugin builds the GPG-
+# verified 3.0.11 tarball from ftp.gnu.org from source, pinned to its full
+# HEAD SHA. Never "latest"; 3.0.9 does not build against libgc 8.2.x (probe
+# 1794971000000). Fresh installs are a 15-25 min serial build.
+# darwin-arm64 needs the [env] override below: the macOS 26 SDK declares
+# pipe2 a macOS 27 symbol, configure detects it, and libguile's gnulib
+# rpl_pipe2 calls it through a weak import that is NULL on a macOS 26
+# runtime — segfault at scm_i_init_guile (the 2026-11-27 mise probe crash,
+# crash report guile-2026-11-27-172143.ips). ac_cv_func_pipe2=no selects
+# gnulib's pipe()+fcntl fallback and is the fix. macOS brew prerequisites:
+# pkg-config gmp libunistring bdw-gc readline, with libffi coming from the
+# SDK through Homebrew pkg-config's built-in .pc (docs/agents/
+# build-n-test.md). Linux renders the [env] override empty and needs none
+# of it (real pipe2; Debian packages in jolt-toolchain.edn :os-packages).
+guile = "3.0.11"
 cmake = "4.4.4"
 android-sdk = "latest"
 flutter = { version = "3.47.8", platforms = """
@@ -47,6 +63,23 @@ path = [
 [env]
 #FLUTTER_STORAGE_BASE_URL = "https://storage.flutter-io.cn"
 #PUB_HOSTED_URL = "https://pub.flutter-io.cn"
+# Guile source-build configure arguments, consumed only by the mise-guile
+# plugin's ./configure (verified 2026-11-27: [env] reaches plugin install
+# scripts). macOS-only; Linux renders empty and configure uses its own
+# probes plus the real pipe2. This is the ONE variable the repo sets for
+# guile (review 1795792000000 P2): libffi and bdw-gc are deliberately NOT
+# passed — Homebrew's pkg-config resolves both on its own (its built-in
+# SDK libffi .pc for the system /usr/lib/libffi.dylib, and
+# /opt/homebrew/lib/pkgconfig/bdw-gc.pc; note configure reads
+# LIBFFI_CFLAGS/LIBFFI_LIBS, not FFI_*) — and no LDFLAGS is passed either:
+# every Homebrew dependency links by absolute install name, not @rpath, so
+# neither the stage0 build-tree binaries nor the installed tree needs an
+# rpath (verified by the 2026-11-28 fresh install; a top-level [env] LDFLAGS
+# leaked into the gambit/chez plugin builds and CMake's jolt-native link,
+# which must gain no extra rpath, and exported "" on Linux, clobbering an
+# outer value).
+GUILE_CONFIG_OPTIONS = '{% if os() == "macos" %}--disable-nls --with-libgmp-prefix=/opt/homebrew/opt/gmp --with-libunistring-prefix=/opt/homebrew/opt/libunistring --with-libreadline-prefix=/opt/homebrew/opt/readline ac_cv_func_pipe2=no{% endif %}'
 
 [plugins]
 gambit = "https://github.com/joeljuca/asdf-gambit#b8a901e7af845c8b0a0ee1adc5b67687ba4c582b"
+guile = "https://github.com/mise-plugins/mise-guile#fc5bbf3e48f5ae76045b99d99c096cf72d8db20a"
