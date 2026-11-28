@@ -1,5 +1,13 @@
 {:tasks
- {gen:antlr
+ {build:jolt-wgpu
+  {:doc "Build the W0a native wgpu cdylib (production eighteen-symbol ABI)"
+   :task (shell "bash" "tools/jolt-wgpu-build.sh" "build")}
+
+  probe:jolt-wgpu
+  {:doc "Run headless wgpu readback/panic probes and verify production exports"
+   :task (shell "bash" "tools/jolt-wgpu-build.sh" "probe")}
+
+  gen:antlr
   {:doc "Generate the pinned grammars-v4 parsers for every target (antlr/*/manifest.edn): Java compiled into build/antlr/<g>/classes, JavaScript in build/antlr/<g>/js, Dart in lib/antlr/<g>; filters after --: --grammar g --target t"
    :task (apply shell "bb" "src/dev/build_cache.clj"
                 "antlr" *command-line-args*)}

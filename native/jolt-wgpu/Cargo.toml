@@ -1,0 +1,22 @@
+[package]
+name = "jolt-wgpu"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+wgpu = "=29.0.0"
+raw-window-handle = "0.6"
+pollster = "0.4"
+naga = { version = "29", features = ["wgsl-in"] }
+
+[features]
+default = []
+test-readback = []
+test-panic = []
+
+[[test]]
+name = "headless_readback"
+path = "probes/headless_readback.rs"

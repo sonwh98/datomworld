@@ -1,0 +1,344 @@
+use super::*;
+pub(super) struct Frame<'a> {
+    req: u64,
+    segments: Vec<Segment<'a>>,
+}
+struct Segment<'a> {
+    begin: &'a [u8],
+    records: Vec<(u16, &'a [u8])>,
+}
+fn domain(id: u64) -> Result<()> {
+    if !valid_id(id) {
+        return fail(-7, "ID outside safe-integer domain");
+    }
+    Ok(())
+}
+pub(super) fn decode(b: &[u8]) -> Result<Frame<'_>> {
+    if b.len() < 12 || u32at(b, 0) != 1 {
+        return fail(-7, "short/unknown frame header");
+    }
+    let req = u64at(b, 4);
+    domain(req)?;
+    let mut frame = Frame {
+        req,
+        segments: vec![],
+    };
+    let mut open: Option<Segment<'_>> = None;
+    let mut pos = 12;
+    while pos < b.len() {
+        if b.len() - pos < 2 {
+            return fail(-7, "truncated opcode");
+        }
+        let op = u16at(b, pos);
+        let size = match op {
+            1 => 42,
+            2 => 2,
+            3 => 26,
+            4 => 18,
+            5 => 10,
+            6 => 18,
+            7 => 19,
+            8 => 14,
+            9 => 19,
+            10 => 18,
+            11 => 14,
+            12 => 18,
+            _ => return fail(-7, format!("unknown opcode {op:#x}")),
+        };
+        if b.len() - pos < size {
+            return fail(-7, "truncated command record");
+        }
+        let r = &b[pos..pos + size];
+        pos += size;
+        if op == 1 {
+            if open.is_some() {
+                return fail(-7, "nested BEGIN_PASS");
+            }
+            let (color, depth) = (u64at(r, 2), u64at(r, 10));
+            for id in [color, depth] {
+                if id != 0 && id != u64::MAX {
+                    domain(id)?;
+                }
+            }
+            if color == u64::MAX && depth == u64::MAX {
+                return fail(-7, "pass has no attachments");
+            }
+            if r[18..22].iter().any(|&v| v > 1)
+                || (22..42).step_by(4).any(|i| !f32at(r, i).is_finite())
+            {
+                return fail(-7, "invalid pass ops/clear values");
+            }
+            open = Some(Segment {
+                begin: r,
+                records: vec![],
+            });
+        } else if op == 2 {
+            frame.segments.push(
+                open.take()
+                    .ok_or_else(|| (-7, "END_PASS without BEGIN_PASS".into()))?,
+            );
+        } else {
+            let pass = open
+                .as_mut()
+                .ok_or_else(|| (-7, "command outside pass".into()))?;
+            match op {
+                3 => {
+                    if (2..26).step_by(4).any(|i| !f32at(r, i).is_finite()) {
+                        return fail(-7, "nonfinite viewport");
+                    }
+                }
+                5..=8 | 10 => domain(u64at(r, 2))?,
+                9 => {
+                    if r[2] != 0 {
+                        return fail(-7, "unsupported texture slot");
+                    }
+                    domain(u64at(r, 3))?;
+                    domain(u64at(r, 11))?;
+                }
+                _ => {}
+            }
+            if op == 7 && r[10] > 1 {
+                return fail(-7, "invalid index format");
+            }
+            pass.records.push((op, r));
+        }
+    }
+    if open.is_some() {
+        return fail(-7, "EOF inside pass");
+    }
+    Ok(frame)
+}
+fn store(v: u8) -> wgpu::StoreOp {
+    if v == 0 {
+        wgpu::StoreOp::Store
+    } else {
+        wgpu::StoreOp::Discard
+    }
+}
+pub(super) fn submit(c: &mut Context, f: &Frame<'_>) -> Result<i64> {
+    // Structural validation of the entire frame is complete. Perform registry checks
+    // before creating an encoder; richer Phase-2 compatibility rules follow W0a.
+    if c.events.len() > 64 * 1024 - 64 {
+        return fail(-8, "poll queue full; drain before submitting");
+    }
+    for s in &f.segments {
+        c.view(u64at(s.begin, 2) as i64, false)?;
+        c.view(u64at(s.begin, 10) as i64, true)?;
+        let mut pipeline = None;
+        for &(op, r) in &s.records {
+            match op {
+                5 => {
+                    c.pipeline_ref(u64at(r, 2))?;
+                    pipeline = Some(u64at(r, 2));
+                }
+                6..=8 | 10 => {
+                    c.buffer(u64at(r, 2))?;
+                }
+                9 => {
+                    if !matches!(c.resource(u64at(r, 3))?, Resource::View { .. })
+                        || !matches!(c.resource(u64at(r, 11))?, Resource::Sampler(_))
+                    {
+                        return fail(-7, "invalid texture binding kinds");
+                    }
+                }
+                11 | 12 => {
+                    if pipeline.is_none() {
+                        return fail(-7, "draw without pipeline");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let scope = c.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    // Always pop the operation scope, even when replay rejects a range.
+    let encoded = encode(c, f);
+    let validation = Context::check(scope, -7);
+    let command = encoded?;
+    validation?;
+    let scope = c.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    c.queue.submit([command]);
+    Context::check(scope, -7)?;
+    c.submissions += 1;
+    c.record(1, f.req);
+    Ok(0)
+}
+fn encode(c: &Context, f: &Frame<'_>) -> Result<wgpu::CommandBuffer> {
+    let mut enc = c.device.create_command_encoder(&Default::default());
+    for s in &f.segments {
+        let r = s.begin;
+        let color = c.view(u64at(r, 2) as i64, false)?;
+        let depth = c.view(u64at(r, 10) as i64, true)?;
+        let extent = color.as_ref().or(depth.as_ref()).unwrap().1;
+        let attachments = [color
+            .as_ref()
+            .map(|(v, _)| wgpu::RenderPassColorAttachment {
+                view: v,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: if r[18] == 0 {
+                        wgpu::LoadOp::Load
+                    } else {
+                        wgpu::LoadOp::Clear(wgpu::Color {
+                            r: f32at(r, 22) as f64,
+                            g: f32at(r, 26) as f64,
+                            b: f32at(r, 30) as f64,
+                            a: f32at(r, 34) as f64,
+                        })
+                    },
+                    store: store(r[19]),
+                },
+            })];
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: if color.is_some() { &attachments } else { &[] },
+            depth_stencil_attachment: depth.as_ref().map(|(v, _)| {
+                wgpu::RenderPassDepthStencilAttachment {
+                    view: v,
+                    depth_ops: Some(wgpu::Operations {
+                        load: if r[20] == 0 {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(f32at(r, 38))
+                        },
+                        store: store(r[21]),
+                    }),
+                    stencil_ops: None,
+                }
+            }),
+            ..Default::default()
+        });
+        let mut pipeline = None;
+        let mut clipped = false;
+        for &(op, r) in &s.records {
+            match op {
+                3 => pass.set_viewport(
+                    f32at(r, 2),
+                    f32at(r, 6),
+                    f32at(r, 10),
+                    f32at(r, 14),
+                    f32at(r, 18),
+                    f32at(r, 22),
+                ),
+                4 => {
+                    let [x, y, w, h] = [2, 6, 10, 14].map(|i| u32at(r, i) as i32 as i64);
+                    let left = x.clamp(0, extent.0 as i64);
+                    let top = y.clamp(0, extent.1 as i64);
+                    let right = (x + w.max(0)).clamp(left, extent.0 as i64);
+                    let bottom = (y + h.max(0)).clamp(top, extent.1 as i64);
+                    clipped = left == right || top == bottom;
+                    if !clipped {
+                        pass.set_scissor_rect(
+                            left as u32,
+                            top as u32,
+                            (right - left) as u32,
+                            (bottom - top) as u32,
+                        );
+                    }
+                }
+                5 => {
+                    let p = c.pipeline_ref(u64at(r, 2))?;
+                    pass.set_pipeline(p);
+                    if let Resource::Pipeline { empty_groups, .. } = c.resource(u64at(r, 2))? {
+                        for (group, binding) in empty_groups {
+                            pass.set_bind_group(*group, binding, &[]);
+                        }
+                    }
+                    pipeline = Some(p);
+                }
+                6 => {
+                    let b = c.buffer(u64at(r, 2))?;
+                    let offset = u64at(r, 10);
+                    if offset >= b.size() {
+                        return fail(-7, "vertex offset out of bounds");
+                    }
+                    pass.set_vertex_buffer(0, b.slice(offset..));
+                }
+                7 => {
+                    let b = c.buffer(u64at(r, 2))?;
+                    let offset = u64at(r, 11);
+                    if offset >= b.size() {
+                        return fail(-7, "index offset out of bounds");
+                    }
+                    pass.set_index_buffer(
+                        b.slice(offset..),
+                        if r[10] == 0 {
+                            wgpu::IndexFormat::Uint16
+                        } else {
+                            wgpu::IndexFormat::Uint32
+                        },
+                    );
+                }
+                8 | 10 => {
+                    let p = pipeline.ok_or_else(|| (-7, "binding before pipeline".into()))?;
+                    let b = c.buffer(u64at(r, 2))?;
+                    let offset = u32at(r, 10) as u64;
+                    let (group, size, base, dynamic) = if op == 8 {
+                        (0, 192, 0, vec![offset as u32])
+                    } else {
+                        (2, 48 + u32at(r, 14) as u64 * 48, offset, vec![])
+                    };
+                    if offset.checked_add(size).is_none_or(|end| end > b.size()) {
+                        return fail(-7, "binding outside buffer");
+                    }
+                    let binding = c.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: None,
+                        layout: &p.get_bind_group_layout(group),
+                        entries: &[wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: b,
+                                offset: base,
+                                size: wgpu::BufferSize::new(size),
+                            }),
+                        }],
+                    });
+                    pass.set_bind_group(group, &binding, &dynamic);
+                }
+                9 => {
+                    let p = pipeline.ok_or_else(|| (-7, "binding before pipeline".into()))?;
+                    let Resource::View { view, .. } = c.resource(u64at(r, 3))? else {
+                        return fail(-7, "expected sampled view");
+                    };
+                    let Resource::Sampler(sampler) = c.resource(u64at(r, 11))? else {
+                        return fail(-7, "expected sampler");
+                    };
+                    let binding = c.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: None,
+                        layout: &p.get_bind_group_layout(1),
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(sampler),
+                            },
+                        ],
+                    });
+                    pass.set_bind_group(1, &binding, &[]);
+                }
+                11 if !clipped => {
+                    let count = u32at(r, 2);
+                    let first = u32at(r, 6);
+                    let end = first
+                        .checked_add(count)
+                        .ok_or_else(|| (-7, "draw range overflow".into()))?;
+                    pass.draw(first..end, 0..u32at(r, 10));
+                }
+                12 if !clipped => {
+                    let count = u32at(r, 2);
+                    let first = u32at(r, 6);
+                    let end = first
+                        .checked_add(count)
+                        .ok_or_else(|| (-7, "indexed range overflow".into()))?;
+                    pass.draw_indexed(first..end, u32at(r, 10) as i32, 0..u32at(r, 14));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(enc.finish())
+}
