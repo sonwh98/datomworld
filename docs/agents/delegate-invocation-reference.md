@@ -1,5 +1,5 @@
 ---
-description: Session-ID mechanics, CLI flags, canonical recipes, and known quirks for invoking delegate agents (claude, claude-cloud, glm, deepseek, muse, codex, agy, kimi, vibe, qwen)
+description: Session-ID mechanics, CLI flags, canonical recipes, and known quirks for invoking delegate agents (claude, claude-cloud, glm, deepseek, muse, codex, agy, kimi, qwen)
 ---
 
 # DELEGATE INVOCATION REFERENCE
@@ -98,12 +98,6 @@ grep -l "<task>" ~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transc
 | glm          | `~/.claude-glm`             | caller UUID via `--session-id`   | `--resume <uuid>`                        |
 +--------------+-----------------------------+----------------------------------+------------------------------------------+
 | kimi         | `~/.kimi-code`              | `session_index.jsonl`            | `--session <id>`                         |
-+--------------+-----------------------------+----------------------------------+------------------------------------------+
-| mistral      | `~/.vibe`                   | no caller ID; capture from the   | `--resume <id>` (or `-c`)                |
-| (binary:     |                             | session journal (`--output-dir`  |                                          |
-| `vibe`)      |                             | export.json) (`mistral` is an    |                                          |
-|              |                             | alias for `vibe`; prefer         |                                          |
-|              |                             | `mistral`)                       |                                          |
 +--------------+-----------------------------+----------------------------------+------------------------------------------+
 | muse         | `~/.local/share/muse`       | caller UUID via `--session-id`   | `muse resume <uuid>`                     |
 +--------------+-----------------------------+----------------------------------+------------------------------------------+
@@ -258,25 +252,6 @@ the extra directories explicitly (qwen: `--include-directories <dir>`; claude fa
 |                |                           |                            | <path>` — profiles:  |                           |                      |                    |
 |                |                           |                            | plan, agent, coder,  |                           |                      |                    |
 |                |                           |                            | explore              |                           |                      |                    |
-+----------------+---------------------------+----------------------------+----------------------+---------------------------+----------------------+--------------------+
-| `mistral`      | Mistral AI CLI; the       | `--model <model>`          | `--agent ask`        | `--agent accept-edits`    | no caller ID;        | `--resume <id>`    |
-|                | binary is named `vibe`    |                            | (read-only)          | (edit)                    | capture from session | (or `-c`)          |
-|                | and `mistral` is an alias |                            |                      |                           | journal              |                    |
-|                | for it; either name       |                            |                      |                           |                      |                    |
-|                | invokes the same CLI      |                            |                      |                           |                      |                    |
-|                | (vibe 3.0.4). Live model  |                            |                      |                           |                      |                    |
-|                | aliases (probed           |                            |                      |                           |                      |                    |
-|                | 2026-11-03):              |                            |                      |                           |                      |                    |
-|                | `mistral-4.0` (the        |                            |                      |                           |                      |                    |
-|                | current large generation  |                            |                      |                           |                      |                    |
-|                | — use it, NOT             |                            |                      |                           |                      |                    |
-|                | `mistral-large`) and      |                            |                      |                           |                      |                    |
-|                | `mistral-medium-3.5`; the |                            |                      |                           |                      |                    |
-|                | rest (`mistral-large`,    |                            |                      |                           |                      |                    |
-|                | `devstral`, `codestral`)  |                            |                      |                           |                      |                    |
-|                | parse but the live API    |                            |                      |                           |                      |                    |
-|                | rejects them (400         |                            |                      |                           |                      |                    |
-|                | invalid_model)            |                            |                      |                           |                      |                    |
 +----------------+---------------------------+----------------------------+----------------------+---------------------------+----------------------+--------------------+
 | `agy`          | Gemini, Claude, GPT-OSS;  | `--model <model>`          | `--mode plan         | `--mode accept-edits      | no caller ID;        | `--conversation    |
 |                | flat-rate. Effort is part |                            | --sandbox`           | --sandbox`                | capture              | <id>`              |
@@ -576,20 +551,9 @@ kimi --session <session-id> -m kimi-code/k3.1-pro \
   -p "Read <follow-up-prompt> and complete it now." --output-format stream-json \
   < /dev/null > collab/<topic>/<timestamp>-<role>-<task>-r2.kimi-k3.1-pro.stdout.log 2>&1
 
-# Mistral — the Mistral AI CLI. The binary is named `vibe`; `mistral` is an
-# alias for it and is the preferred invocation name. Either works.
-# (model takes CLI aliases; API-live, probed 2026-11-03: mistral-4.0 — the
-#  current large generation — and mistral-medium-3.5; mistral-large,
-#  devstral, and codestral parse client-side but the live API rejects them
-#  with 400 invalid_model)
-mistral --agent ask --model mistral-4.0 \
-  -p "Read <prompt> and complete it now." < /dev/null \
-  > collab/<topic>/<timestamp>-<role>-<task>.mistral-<model>.stdout.log 2>&1
-
-# Mistral follow-up: resume the same session, new prompt and artifact.
-mistral --resume <session-id> --model mistral-4.0 \
-  -p "Read <follow-up-prompt> and complete it now." < /dev/null \
-  > collab/<topic>/<timestamp>-<role>-<task>-r2.mistral-<model>.stdout.log 2>&1
+# Mistral — REMOVED 2026-11-29 (owner relay: lane no longer available; see
+# docs/agents/routing-status.md and team.md). Its canonical recipe and quirks
+# were deleted with the lane.
 
 # Gemini / AGY — the model name itself pins the effort (e.g.
 # `gemini-3.8-flash-high` or the display name "Gemini 3.8 Flash (High)");

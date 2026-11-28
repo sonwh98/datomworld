@@ -1,0 +1,26 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+Completed-GMT: 2026-11-27 22:31:17 GMT
+Completed-Local: 2026-11-28 05:31:17 +07
+
+**Completeness checklist:** §1–§10 all present (`grep -c '^## '` = 10), 476 lines (was 123), 27 subsections, surviving §1–§3.1 prefix byte-identical to the pre-edit backup (`cmp` on the first 18,809 bytes).
+
+**File changed (only this one):** `docs/design/dao.postgraphics.wgpu.md`
+
+**What was restored**
+
+- **§3.1 completion** — the truncated uniform-arena sentence finished naturally: one `queue.write_buffer` per frame, per-draw immutable slice via dynamic offset, slot stride `align-up(192, min_uniform_buffer_offset_alignment)` (256-common), lighting moved to a storage-buffer segment (which is what removes the 8-light truncation).
+- **§4** — crate layout + `Cargo.toml` (`wgpu = "=29.0.0"`, staticlib+cdylib, `test-readback` feature); the 18-symbol ABI table with jolt.ffi vectors and the four `:blocking` entries (context/pipeline creation, submit, poll — all returning, no `:string` args); shared enums (formats 0–5/255, usage bits, `SURF_HEADLESS` as an `attach_surface` kind value); **process-scoped** last-error with the one-sentence rationale (single-step-owner/drain-thread contract makes TLS protect a writer the design forbids); extended error table (`-2` epoch, `-7` two-phase, `-8` unsupported-combination, `-9/-10/-11` surface, `-99` panic); error-scope/correlation rules (no retroactive rejection).
+- **§5** — 16-byte `cfg` (version/kind/color_format, reserved 9–15 = 0); full `cmd` grammar as ordered pass segments (12 opcodes incl. `BIND_UNIFORMS` dynamic offsets); mip generation as Jolt-encoded downsample passes under the **overlapping-subresource rule** (disjoint mips permitted, sampled/writable overlap → `-7`); scissor clamp contract; uniform-arena + variable-light storage layouts; versioned texture/view/sampler/context descriptors + enabled-device caps blob with per-format render/blend/filter bits; packed poll event records; two-phase `replay.rs` validation with the `-7` (structure/compatibility) vs `-2` (stale id) split, all before submission.
+- **§6** — the narrowed round-2 reuse table (layouts/packing/matrix block/sRGB helpers/vertex core reusable; blend state and conforming fragment/sampler code not); six v4 pipelines + internal `DOWNSAMPLE` kind (hardware `LineList` deliberately absent); new-authoring list in `dao.postgraphics.wgsl` (v4 equation fixes, non-sRGB UNORM source-over with alpha `One`, HDR-preserving encoding, depth sampling); variable-length lights; projected wide-line expansion.
+- **§7** — the six §2-diagram namespaces + handler/adapter; renderer-state rules closing F5/F9/F11/F13/F16 (repeatable `:wgpu/ready`, readiness ordering, pipeline cache keys, frozen-byte retention, tick composition, vsync ms+ns split, `wait? true` degradation); the injected `:f32-bits` seam (JVM/JS/Jolt/Dart variants, NaN → `0x7fc00000`, no profile amendment); `with-native` discipline, layout gate, exports allowlists; iOS static `Sforeign_symbol` path marked W5-proof.
+- **§8** — platform matrix (Windows deferred post-W5); single-drain/step-owner thread contract tied to the §935 blocking-FFI GC-progress obligation; `jolt-toolchain.edn` pins + `bb` tasks.
+- **§9** — P0 (§2.1's five prerequisites) → W0a (desktop spikes: all seven ABI-sensitive features + lifecycle) → W0b (iOS static/GC, Android surface churn) → W1 (golden fixtures, three decoders, `-7` corpus, **ABI freezes only here with W0a/W0b green**) → W2 (pacing `max-in-flight = 1`, ≤2 ms steady-state encode, zero static re-uploads) → W3 (fonts) → W4 (v1–v4 parity) → W5 (mobile bring-up), each with falsifiable gates.
+- **§10** — open items: font/shaping parity, Android media (no mechanism designed), SDL3 vs native shells, transparent-window alpha convention, Windows, interpreter-mode machine-type confirmation.
+
+**Decisions taken where r3 was unrecoverable (for reviewers)**
+
+1. **18-symbol arithmetic:** the brief's body implies 14 + 2 production additions, but §1.4 and the addendum fix production at 18. I added two further symbols grounded in round-2 findings: `jolt_wgpu_detach_surface` (r2-architect H5 lifecycle) and `jolt_wgpu_create_texture_view` (H3 mip/aspect selection). Mip generation is a pass encoding per §1.1, so there is deliberately no `generate_mipmaps` symbol.
+2. **`poll` gained an out-buffer** (my resolution of r1-architect's "polling returns only a status" Medium) — event records are the only async-fact carrier.
+3. Opcode numbering, pipeline-kind numbering/names, error codes `-8/-9/-11`, descriptor field orders, and the `bb` task names are fresh reconstructions (r3's exact tables are lost); all are consistent with every surviving constraint and findings citation, and r2-VM's "line list" fixture item was superseded by triangle expansion per the round-1-architect correction.
+
+**r4-claims I could not ground:** the brief asserts §1/§3.1 "mention replay.rs 2-phase validator" — grep finds no `replay.rs` in the surviving bytes; the two-phase validator is grounded in the brief's own §4/§5 requirements instead. Everything else in §1–§3.1 (18 symbols, W0a/W0b/W1 freeze rule, 192-byte binding, epochs, `jolt_wgpu_attach_surface`, feature-gated readback) is honored verbatim.

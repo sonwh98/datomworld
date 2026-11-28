@@ -1,0 +1,40 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through open.bigmodel.cn, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"auto_mode"}
+Completed-GMT: 2026-11-28 18:15:52 GMT
+Completed-Local: 2026-11-29 01:15:52 +07
+
+# Architect sign-off review — three postgraphics design documents
+
+Read-only, as required. I verified each document's final state against its reconciled findings records (not a re-review), checked cross-document consistency, and audited the working tree for unreviewed edits. Note: HEAD moved during this review (`a9ee1643`/`dfc11421`, 01:04–01:05 +07, floatkind deletion round); all checks below were run against that state — the three documents remain untracked atop it.
+
+## 1. `docs/design/dao.postgraphics.wgpu.md` (r4, 616 lines) — **SIGN-OFF**
+
+**(a) Internally consistent.** All argon r2-confirm items verified present in the current file: §3.2–3.4 effect/event schemas with packed bytes and split ms+ns timestamps; `BIND_UNIFORMS` `buffer_id: i64` (`:366`) with the §5.6 alignment/usage checks (`:417`); light segment stride over `packing.cljc:52–54` field order (`:383`); 12-byte `req_id` cmd header (`:355`); cfg offsets 9–11 (`:343–351`); mip loop bound, `BEGIN_PASS` sentinels, static mips (`:372–378`); `:mirror` address (`:392`); W0b-vs-W5 reconciliation (`:588`, `:600`); poll non-destructive sizing + non-evictable `device_lost` slot (`:410`); `Suboptimal`/`Timeout`/`Occluded` mappings (`:327`). All record sizes recompute.
+
+**(b) Consistent with the reconciled records.** Transport T1–T8 are all incorporated — §3.5 (lines 191–224) plus the §2.1-3/§2.2/§3.2 amendments — item by item; the final text is in places stronger than the reviewer's minimum (datagram-drop handling; "capacity sizing does not substitute for gap detection"). N1–N3 and the poll wording are present at the r3-confirm's exact line cites (`:125, :107, :208, :216, :313, :417, :592, :594`). The 4 optional O-items are **Open, not silent**: they are explicitly enumerated as optional polish in the r3 confirm record being committed with this push (record-carried, not doc-carried — matching that round's own disposition; the owner may fold them before implementation).
+
+**(c) No unreviewed leftover edits.** File mtime 00:30 +07 Nov 29 precedes the r3 confirm's 00:34 completion; the r3 diff description matches the current content exactly.
+
+*Non-blocking note:* the status line cites only the r1/r2 feasibility findings; the argon/transport/poisoning reconciliation rounds' provenance rides in the collab records included in this same push. Recommend enumerating them at the next revision.
+
+## 2. `docs/design/dao.postgraphics.v5.md` (500 lines) — **SIGN-OFF**
+
+Re-characterization headline confirmed (title, §1:23 with the ~50%/~15–20% framing and S11/S12 as producer utilities). F1–F12 spot-verified by direct reads: F1 alignment/dynamic-offset rules (`:391`); F2 whole-buffer RW exclusivity (`:402`); F3 Jolt-vs-replay validation split (`:395–400`); F4 kind 11 SRGB_LINEAR_DOWNSAMPLE (`:171`, `:360`); F5 depth-target mesh + alpha mask/blend-reject (`:177`); F6 v5-1 container-only freeze (`:377`, `:434`); F7 pinned binary64 non-FMA sampler and the exact rigidity predicate `tau=1.0e-6*max(1,s2)`, `s2 > 1.0e-12` (`:204`, `:212`); F8 `:mesh/asset` (`:130–139`); F9 CLEAR_BUFFER (`:389`, `:393`); F10 offset-11 zero / legacy-bind rejection / `-7`-vs-`-8` partition (`:361`, `:393`, `:400`); F11 caps (`:452–453`); F12 pending-CLEAR and atlas fields (`:393`, `:187–194`). Byte sizes recompute independently: cfg v2 header sums to exactly **48 B** (offsets 0…40+u64), CLEAR_BUFFER **26 B** (2+8+8+8), capabilities v2 **121 B** (37+8+4+72, with exactly 18 extension words counted in the listing). Status line and authority links are clean. mtime 06:27 +07 Nov 28 precedes the confirm's 06:30 completion — no post-confirmation edits.
+
+## 3. `docs/design/jolt.host.ffi.md` (307 lines) — **SIGN-OFF**
+
+Unchanged since my adversarial review (mtime 00:53 +07 precedes the 00:59 review start; content identical to the reviewed r1). My 3 P3s are **explicitly ledgered as open**: all three are preserved verbatim in the committed-to-be findings record `1795888783000-reviewer-jolt-host-ffi-review.glm-5.3.findings.md`; **D1 remains open** in the doc's §10 ledger as my finding 2 requires (the F0-vs-ledger closure-owner wording mismatch persists — reconcile before F0 closes); P3-3's substance is additionally covered by the pre-existing U1 row. Recommend folding P3-1 (F1 carrier-conformance negative control for alloc-throws) and P3-3 (Guile literature labels) at the next revision — non-blocking.
+
+## Cross-document consistency — **PASS**
+
+- The jolt.host.ffi 12-group migration checklist maps grep-exactly onto the current 616-line r4 (verified line-by-line in my review round; "616-line r4" still accurate after the transport rounds).
+- v5 layout=2 layers correctly on wgpu layout=1: v5 §7.1 retains exactly eighteen symbols and extends only versioned payload data; layout=1's W0a/W0b/W1 freeze process is preserved with a separate layout=2 gate (v5:42); the v5-1 gate asserts "Legacy layout=1 W1 goldens unchanged; exactly 18 production symbols; wrong-layout refuses" (`:434`); jolt.host.ffi's v5 note ("select an explicitly versioned table with expected 2… never accept either version indiscriminately") matches. Shared references (§3.5 transport, §5.5 poll retry, §4.2 ABI, single drain, test-readback gating) are coherent across all three.
+
+## Push composition
+
+- **Agents-file edits — yes, include in the same push.** The diffs are exactly the owner-instructed mistral removal: provider row, mistral-family model rows, canonical recipes, and the reviewer-independence family-list entry, each replaced by nothing except a self-documenting removal note pointing at `routing-status.md` and `team.md` (delegate-invocation-reference) — 5 insertions / 71 deletions, all mistral-scoped, cross-references coherent, and the 00:41 +07 owner relay in routing-status documents the instruction. Historical mistral artifacts in `collab/dao-postgraphics/` correctly remain as records.
+- **routing-status.md — consistent for archiving, one anomaly.** It is deliberately untracked (`.gitignore:58`, per `d1709c15 "untrack routing-status"`), so it does not enter the push. Its entries are content-consistent with the collab narrative (argon 429 → mistral reroute → lane death → glm/deepseek restored) and with the verified diffs. One entry is anomalous: "**2026-11-29 07:15 +07**" is future-stamped (~6 h ahead of the 01:13 +07 wall clock) and sits out of order before the 00:36/00:41 owner relays; its internal arithmetic (115 h 40 m → 12-04 03:00) is self-consistent but mutually exclusive with the 00:31 entry's window. Annotate or normalize that stamp when archiving.
+- **Scope the commit explicitly.** `docs/design/` contains a **fourth** untracked file: `yang.scheme.md` (R7RS-frontend design, self-dated 2026-11-27, own authority list, referenced by none of the three sign-off targets) — it belongs to a separate track with no review round in this collab; **exclude it**. Also exclude: the two modified `orchestrator-logs/` files (other seats' session logs), `r3-fix-wt` (stray tracked gitlink to a worktree directory), and `.zcode/plans/`. Include: the three design files, `collab/dao-postgraphics/**`, and the two agents files.
+
+**Authorization: commit and push exactly `docs/design/dao.postgraphics.wgpu.md`, `docs/design/dao.postgraphics.v5.md`, `docs/design/jolt.host.ffi.md`, the `collab/dao-postgraphics/` records, and the two verified agents-file edits; nothing else from the working tree.**
