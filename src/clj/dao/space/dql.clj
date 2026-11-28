@@ -21,6 +21,8 @@
    Options:
      --dir PATH     the dao.jing content log's directory (reads
                     PATH/content.jing, the dao.space.store layout)
+     --log PATH     the content log file itself (overrides --dir; use it
+                    for other layouts, e.g. a dao.jing.dht peer's own log)
      --head FILE    a pointer file holding {:address ...} (which snapshot)
      --address KEY  the content address itself (overrides --head)
      --file PATH    plain EDN snapshot file instead of a jing store
@@ -56,6 +58,7 @@
         (cond
           (= a "--help") (do (println (usage)) (System/exit 0))
           (= a "--dir") (recur (nnext as) (assoc acc :dir (second as)))
+          (= a "--log") (recur (nnext as) (assoc acc :log (second as)))
           (= a "--head") (recur (nnext as) (assoc acc :head (second as)))
           (= a "--address") (recur (nnext as) (assoc acc :address (second as)))
           (= a "--file") (recur (nnext as) (assoc acc :file (second as)))
@@ -80,23 +83,24 @@
 (defn- snapshot-value
   "The snapshot value: through a jing content store (--dir + --head or
    --address) or a plain EDN file (--file)."
-  [{:keys [dir file] :as o}]
+  [{:keys [dir file log] :as o}]
   (cond
     file (edn/read-string (slurp file))
 
-    dir (let [h (jing-file/create-content-file (str (io/file dir "content.jing")))
+    (or dir log) (let [h (jing-file/create-content-file (or log (str (io/file dir "content.jing"))))
               a (address-from o)]
           (try
             (when-not a
               (throw (ex-info (str "no address: pass --address or --head\n" (usage)) {})))
             (let [v (jing/get h a
-                              ::absent)]
+                              ::absent]
               (when (= v ::absent)
-                (throw (ex-info (str "address " a " not present in " dir) {})))
+                (throw (ex-info (str "address " a " not present in "
+                                     (or log (str dir "/content.jing"))) {})))
               v)
             (finally (jing/close! h))))
 
-    :else (throw (ex-info (str "no content source: pass --dir or --file\n" (usage)) {}))))
+    :else (throw (ex-info (str "no content source: pass --dir, --log or --file\n" (usage)) {}))))
 
 
 (defn- datoms-of
