@@ -3,7 +3,7 @@
 #![allow(clippy::missing_safety_doc)]
 use std::{
     collections::{HashMap, HashSet},
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 mod context;
@@ -22,7 +22,21 @@ static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 #[derive(Default)]
 struct State {
     next: i64,
+    device_epoch: u32,
     contexts: HashMap<i64, Context>,
+}
+impl State {
+    fn next_handles(&self) -> Result<(i64, u32)> {
+        let id = self
+            .next
+            .checked_add(1)
+            .ok_or_else(|| (-5, "context IDs exhausted".into()))?;
+        let epoch = self
+            .device_epoch
+            .checked_add(1)
+            .ok_or_else(|| (-5, "device epochs exhausted".into()))?;
+        Ok((id, epoch))
+    }
 }
 fn state() -> MutexGuard<'static, State> {
     lock(STATE.get_or_init(|| Mutex::new(State::default())))
@@ -101,7 +115,7 @@ pub extern "C" fn jolt_wgpu_layout_version() -> u32 {
 }
 abi!(jolt_wgpu_last_error(buf:*mut u8,cap:usize) {
     let e = lock(&ERROR);
-    if cap > 0 { if buf.is_null() { return fail(-1,"null diagnostic buffer"); }
+    if cap > 0 { if buf.is_null() { return Ok(-1); } // Preserve the diagnostic being queried.
         let n = e.len().min(cap-1);
         unsafe { std::ptr::copy_nonoverlapping(e.as_ptr(),buf,n); *buf.add(n)=0; }
     } Ok(e.len() as i64)
@@ -112,9 +126,9 @@ abi!(jolt_wgpu_create_context(cfg:*const u8,cfg_len:usize) {
     if u32at(b,4)==0x50414e49 { panic!("injected ABI panic"); }
     if u32at(b,4)!=0 || u64at(b,16)!=0 { return fail(-7,"nonzero context reserved fields"); }
     let mut s=state();
-    let next=s.next.checked_add(1).ok_or_else(||(-5,"context IDs exhausted".into()))?;
-    let ctx=Context::new(u64at(b,8), next as u32)?;
-    s.next=next; s.contexts.insert(next,ctx); Ok(next)
+    let (next,epoch)=s.next_handles()?;
+    let ctx=Context::new(u64at(b,8), epoch)?;
+    s.next=next; s.device_epoch=epoch; s.contexts.insert(next,ctx); Ok(next)
 });
 abi!(jolt_wgpu_destroy_context(ctx:i64) { if state().contexts.remove(&ctx).is_none() { return fail(-1,"invalid context"); } Ok(0) });
 abi!(jolt_wgpu_attach_surface(ctx:i64,kind:u32,width:u32,height:u32,handle:*const u8,handle_len:usize) {
@@ -153,6 +167,7 @@ abi!(jolt_wgpu_create_texture_view(ctx:i64,view_id:u64,texture_id:u64,desc:*cons
     let b=unsafe {bytes(desc,desc_len)?}; descriptor(b,16)?;
     with_ctx(ctx,|c| { c.admit(view_id)?; let t=c.texture(texture_id)?;
         if u16at(b,14)!=0 || u16at(b,12)>1 || u32at(b,8)==0 {return fail(-7,"invalid view descriptor");}
+        if u32at(b,4).checked_add(u32at(b,8)).is_none_or(|end|end>t.mip_level_count()) {return fail(-7,"view mip range outside texture");}
         let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let v=t.create_view(&wgpu::TextureViewDescriptor {base_mip_level:u32at(b,4),mip_level_count:Some(u32at(b,8)),aspect:if u16at(b,12)==1 {wgpu::TextureAspect::DepthOnly} else {wgpu::TextureAspect::All},..Default::default()});
         let extent=(t.width().checked_shr(u32at(b,4)).unwrap_or(0).max(1),t.height().checked_shr(u32at(b,4)).unwrap_or(0).max(1));
@@ -190,7 +205,7 @@ abi!(jolt_wgpu_write_texture(ctx:i64,res_id:u64,mip:u32,data:*const u8,len:usize
         let t=c.texture(res_id)?;
         if mip>=t.mip_level_count() {c.poisoned.insert(res_id);return fail(-7,"invalid mip");}
         let (w,h)=((t.width()>>mip).max(1),(t.height()>>mip).max(1));
-        let pixel=match t.format() {wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Bgra8Unorm=>4,wgpu::TextureFormat::Rgba16Float=>8,wgpu::TextureFormat::Rgba32Float=>16,_=>return fail(-8,"depth upload unsupported")};
+        let pixel=match t.format() {wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Bgra8Unorm=>4,wgpu::TextureFormat::Rgba16Float=>8,wgpu::TextureFormat::Rgba32Float=>16,_=>{c.poisoned.insert(res_id);return fail(-8,"depth upload unsupported");}};
         if (w as u64)*(h as u64)*pixel as u64!=len as u64 {c.poisoned.insert(res_id);return fail(-7,"texture upload length mismatch");}
         let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation);
         c.queue.write_texture(wgpu::TexelCopyTextureInfo {texture:t,mip_level:mip,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},b,wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(w*pixel),rows_per_image:Some(h)},wgpu::Extent3d{width:w,height:h,depth_or_array_layers:1});
@@ -220,4 +235,45 @@ abi!(jolt_wgpu_test_readback(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,
 #[cfg(test)]
 pub fn test_submission_count(ctx: i64) -> u64 {
     state().contexts[&ctx].submissions
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    #[test]
+    fn independent_device_epoch_exhaustion() {
+        let mut s = State::default();
+        s.next = 100;
+        s.device_epoch = 7;
+        assert_eq!(s.next_handles().unwrap(), (101, 8));
+        s.device_epoch = u32::MAX;
+        assert_eq!(s.next_handles().unwrap_err().0, -5);
+        assert_eq!(s.contexts.len(), 0);
+        assert_eq!(s.next, 100);
+        println!(
+            "{}",
+            r#"W0A_CHECK {"check":"independent_epoch_and_exhaustion","status":"pass","cases":2}"#
+        );
+    }
+}
+#[cfg(test)]
+pub fn test_reject_corpus(ctx: i64) -> usize {
+    let before = test_submission_count(ctx);
+    let mut rejected = 0;
+    for (name, expected, payload) in replay::fixture_records() {
+        if expected == -7 {
+            assert_eq!(
+                unsafe { jolt_wgpu_submit_frame(ctx, payload.as_ptr(), payload.len()) },
+                -7,
+                "{name}"
+            );
+            assert_eq!(
+                test_submission_count(ctx),
+                before,
+                "submission after {name}"
+            );
+            rejected += 1;
+        }
+    }
+    rejected
 }

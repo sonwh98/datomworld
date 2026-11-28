@@ -13,7 +13,7 @@ mode=${1:-build}
 mkdir -p "$destination"
 cp "$crate/target/release/libjolt_wgpu.dylib" "$destination/libjolt_wgpu.dylib"
 if [[ "$mode" == probe ]]; then
-  "$watchdog" 300 cargo test -p jolt-wgpu --locked --features test-readback,test-panic --manifest-path "$crate/Cargo.toml"
+  "$watchdog" 300 cargo test -p jolt-wgpu --locked --features test-readback,test-panic --manifest-path "$crate/Cargo.toml" -- --nocapture
   symbols=$(mktemp)
   trap 'rm -f "$symbols"' EXIT
   nm -gUj "$destination/libjolt_wgpu.dylib" | LC_ALL=C sort > "$symbols"
@@ -27,6 +27,7 @@ if [[ "$mode" == probe ]]; then
     printf '%s\n' ___CLASS_RawWindowMetalLayer ___DROP_FLAG_OFFSET_RawWindowMetalLayer ___IVAR_OFFSET_RawWindowMetalLayer ___REGISTER_CLASS_RawWindowMetalLayer
   } | LC_ALL=C sort > "$expected"
   diff -u "$expected" "$symbols"
+  echo 'W0A_CHECK {"check":"exports","status":"pass","abi":18,"runtime":4,"total":22}'
   echo "Production exports: 18 jolt_wgpu symbols + 4 objc2 runtime globals = 22"
   cat "$symbols"
 fi

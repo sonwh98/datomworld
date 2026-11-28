@@ -16,6 +16,9 @@ fn error() -> String {
         String::from_utf8_lossy(&b[..n as usize]).into_owned()
     }
 }
+fn check(name: &str, cases: usize) {
+    println!("W0A_CHECK {{\"check\":\"{name}\",\"status\":\"pass\",\"cases\":{cases}}}");
+}
 fn ok(rc: i64) {
     assert_eq!(rc, 0, "{}", error());
 }
@@ -53,12 +56,19 @@ fn abi_and_headless_readback() {
         let full = jolt_wgpu_last_error(tiny.as_mut_ptr(), tiny.len());
         assert!(full > 3);
         assert_eq!(tiny[3], 0);
+        let saved = error();
+        assert_eq!(jolt_wgpu_last_error(std::ptr::null_mut(), 8), -1);
+        assert_eq!(error(), saved);
+        assert_eq!(jolt_wgpu_destroy_context(-123), -1);
+        assert!(error().contains("invalid context"));
+        check("layout_and_diagnostics", 4);
         #[cfg(feature = "test-panic")]
         {
             let mut p = cfg.clone();
             p[4..8].copy_from_slice(&0x50414e49u32.to_le_bytes());
             assert_eq!(jolt_wgpu_create_context(p.as_ptr(), p.len()), -99);
             assert!(error().contains("injected ABI panic"));
+            check("panic_boundary", 1);
         }
         let ctx = jolt_wgpu_create_context(cfg.as_ptr(), cfg.len());
         assert!(ctx > 0, "{}", error());
@@ -92,6 +102,9 @@ fn abi_and_headless_readback() {
         let mut events = [0u8; 128];
         assert_eq!(jolt_wgpu_poll(ctx, 0, events.as_mut_ptr(), 128), 27);
         assert_eq!(&events[..2], &2u16.to_le_bytes());
+        assert_eq!(shim::test_reject_corpus(ctx), 272);
+        assert_eq!(jolt_wgpu_poll(ctx, 0, events.as_mut_ptr(), events.len()), 0);
+        check("validator_zero_submission", 272);
         // Unknown opcodes and all incomplete/nested pass forms must have zero submission.
         let mut invalid = header(1);
         invalid.extend(0xffffu16.to_le_bytes());
@@ -169,6 +182,7 @@ fn abi_and_headless_readback() {
             &pixels[(32 * 64 + 32) * 4..(32 * 64 + 32) * 4 + 4],
             &pixels[..4]
         );
+        check("ordered_pass_readback_pixels", 2);
         // A later malformed record cannot execute an earlier valid clear/pass.
         let mut broken = frame.clone();
         broken.extend(0xffffu16.to_le_bytes());
@@ -226,6 +240,7 @@ fn abi_and_headless_readback() {
             &after[(32 * 64 + 32) * 4..(32 * 64 + 32) * 4 + 4],
             [51, 153, 204, 255],
         );
+        check("dynamic_uniform_offset", 1);
         // Texture uploads, explicit views, sampler creation, and resource retirement.
         let mut desc = 1u32.to_le_bytes().to_vec();
         desc.extend(4u32.to_le_bytes());
@@ -268,6 +283,64 @@ fn abi_and_headless_readback() {
             sampler.as_ptr(),
             sampler.len(),
         ));
+        // Out-of-range mips are malformed input, not an enabled-device refusal.
+        let mut bad_view = view.clone();
+        bad_view[4..8].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(
+            jolt_wgpu_create_texture_view(ctx, 7, 4, bad_view.as_ptr(), bad_view.len()),
+            -7
+        );
+        bad_view[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(
+            jolt_wgpu_create_texture_view(ctx, 8, 4, bad_view.as_ptr(), bad_view.len()),
+            -7
+        );
+        assert_eq!(
+            jolt_wgpu_create_texture_view(ctx, 9, 999, view.as_ptr(), view.len()),
+            -2
+        );
+        let mut depth_desc = desc.clone();
+        depth_desc[12..14].copy_from_slice(&5u16.to_le_bytes());
+        depth_desc[14..16].copy_from_slice(&6u16.to_le_bytes());
+        ok(jolt_wgpu_create_texture(
+            ctx,
+            10,
+            depth_desc.as_ptr(),
+            depth_desc.len(),
+        ));
+        let mut depth_view = view.clone();
+        depth_view[12..14].copy_from_slice(&1u16.to_le_bytes());
+        ok(jolt_wgpu_create_texture_view(
+            ctx,
+            11,
+            10,
+            depth_view.as_ptr(),
+            depth_view.len(),
+        ));
+        assert_eq!(
+            jolt_wgpu_write_texture(ctx, 10, 0, texels.as_ptr(), texels.len()),
+            -8
+        );
+        assert_eq!(
+            jolt_wgpu_write_texture(ctx, 10, 0, texels.as_ptr(), texels.len()),
+            -2
+        );
+        assert_eq!(
+            jolt_wgpu_create_texture_view(ctx, 12, 10, depth_view.as_ptr(), depth_view.len()),
+            -2
+        );
+        let mut poisoned = header(9);
+        pass(&mut poisoned, [0.; 4]);
+        poisoned[14..22].copy_from_slice(&(-1i64).to_le_bytes());
+        poisoned[22..30].copy_from_slice(&11i64.to_le_bytes());
+        poisoned.extend(2u16.to_le_bytes());
+        let submissions = shim::test_submission_count(ctx);
+        assert_eq!(
+            jolt_wgpu_submit_frame(ctx, poisoned.as_ptr(), poisoned.len()),
+            -2
+        );
+        assert_eq!(shim::test_submission_count(ctx), submissions);
+        check("view_ranges_and_depth_poisoning", 7);
         for id in 1..=6 {
             ok(jolt_wgpu_destroy_resource(ctx, id));
         }
@@ -280,5 +353,6 @@ fn abi_and_headless_readback() {
         );
         assert_eq!(&events[28..32], &1u32.to_le_bytes()); // resize preserves surface epoch
         ok(jolt_wgpu_detach_surface(ctx));
+        check("resources_and_resize", 1);
     }
 }

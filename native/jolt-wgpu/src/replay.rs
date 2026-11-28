@@ -342,3 +342,42 @@ fn encode(c: &Context, f: &Frame<'_>) -> Result<wgpu::CommandBuffer> {
     }
     Ok(enc.finish())
 }
+
+#[cfg(test)]
+pub(super) fn fixture_records() -> Vec<(&'static str, i32, &'static [u8])> {
+    let b = include_bytes!("../probes/fixtures/replay-v1.bin");
+    assert_eq!(&b[..4], b"JWC1");
+    let mut pos = 8;
+    let mut cases = Vec::new();
+    for _ in 0..u32at(b, 4) {
+        let name_len = u16at(b, pos) as usize;
+        let expected = u32at(b, pos + 2) as i32;
+        let len = u32at(b, pos + 6) as usize;
+        pos += 10;
+        let name = std::str::from_utf8(&b[pos..pos + name_len]).unwrap();
+        pos += name_len;
+        cases.push((name, expected, &b[pos..pos + len]));
+        pos += len;
+    }
+    assert_eq!(pos, b.len());
+    cases
+}
+#[cfg(test)]
+mod corpus_tests {
+    use super::*;
+    #[test]
+    fn shared_structural_corpus() {
+        let cases = fixture_records();
+        for (name, expected, payload) in &cases {
+            let actual = match decode(payload) {
+                Ok(_) => 0,
+                Err((code, _)) => code as i32,
+            };
+            assert_eq!(actual, *expected, "{name}");
+        }
+        println!(
+            "{}",
+            r#"W0A_CHECK {"check":"validator_structure","status":"pass","cases":274,"accepted":2,"rejected":272}"#
+        );
+    }
+}

@@ -60,7 +60,7 @@ impl Context {
         let async_facts = Arc::new(Mutex::new(events::AsyncFacts::default()));
         let errors = async_facts.clone();
         device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
-            lock(&errors).error(epoch, &error.to_string());
+            lock(&errors).error(epoch, events::error_code(&error), &error.to_string());
         }));
         let lost = async_facts.clone();
         device.set_device_lost_callback(move |reason, _| {
