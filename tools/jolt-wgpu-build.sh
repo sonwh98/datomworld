@@ -27,6 +27,7 @@ if [[ "$mode" == probe ]]; then
     printf '%s\n' ___CLASS_RawWindowMetalLayer ___DROP_FLAG_OFFSET_RawWindowMetalLayer ___IVAR_OFFSET_RawWindowMetalLayer ___REGISTER_CLASS_RawWindowMetalLayer
   } | LC_ALL=C sort > "$expected"
   diff -u "$expected" "$symbols"
+  echo 'W0A_CHECK {"check":"window_attach_present_e2e","status":"W2-demo-gated","implemented":["AppKit-retain-attach","acquire-submit-present","resize-depth","suboptimal-reconfigure","outdated-reconfigure","lost-detach-attach"],"real_window_tested":false}'
   echo 'W0A_CHECK {"check":"exports","status":"pass","abi":18,"runtime":4,"total":22}'
   echo "Production exports: 18 jolt_wgpu symbols + 4 objc2 runtime globals = 22"
   cat "$symbols"

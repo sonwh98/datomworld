@@ -121,6 +121,8 @@ pub(super) fn submit(c: &mut Context, f: &Frame<'_>) -> Result<i64> {
     if c.events.len() > 64 * 1024 - 64 {
         return fail(-8, "poll queue full; drain before submitting");
     }
+    let acquired = c.acquire()?;
+    let c = &mut *acquired.context;
     for s in &f.segments {
         c.view(u64at(s.begin, 2) as i64, false)?;
         c.view(u64at(s.begin, 10) as i64, true)?;
@@ -160,8 +162,7 @@ pub(super) fn submit(c: &mut Context, f: &Frame<'_>) -> Result<i64> {
     c.queue.submit([command]);
     Context::check(scope, -7)?;
     c.submissions += 1;
-    c.record(1, f.req);
-    Ok(0)
+    acquired.present(f.req)
 }
 fn encode(c: &Context, f: &Frame<'_>) -> Result<wgpu::CommandBuffer> {
     let mut enc = c.device.create_command_encoder(&Default::default());

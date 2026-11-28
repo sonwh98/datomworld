@@ -14,6 +14,9 @@ pub(super) enum Resource {
     },
 }
 pub(super) struct Context {
+    pub window: Option<surface::WindowSurface>,
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub resources: HashMap<u64, Resource>,
@@ -74,6 +77,9 @@ impl Context {
             println!("headless adapter: {} ({:?})", info.name, info.backend);
         }
         Ok(Self {
+            window: None,
+            instance,
+            adapter,
             async_facts,
             device,
             queue,
@@ -162,22 +168,23 @@ impl Context {
         self.events.extend(req.to_le_bytes());
         self.events.extend(self.epoch.to_le_bytes());
     }
-    pub fn resize(&mut self, w: u32, h: u32) -> Result<i64> {
-        self.configure(w, h, false)
+    pub fn attached(&self) -> bool {
+        self.window.is_some() || self.target.is_some()
     }
-    pub fn attach(&mut self, kind: u32, w: u32, h: u32, handle: &[u8]) -> Result<i64> {
-        if kind != 2 {
-            return fail(-8, "W0a scaffold supports SURF_HEADLESS only");
+    pub fn ensure_window_thread(&self) -> Result<()> {
+        if self.window.is_some() {
+            surface::main_thread()?;
         }
-        if w == 0 || h == 0 || !handle.is_empty() {
-            return fail(-1, "headless extent must be nonzero and handle empty");
-        }
-        self.configure(w, h, true)
+        Ok(())
     }
-    fn configure(&mut self, w: u32, h: u32, new_epoch: bool) -> Result<i64> {
-        if w == 0 || h == 0 {
-            return fail(-1, "headless extent must be nonzero");
-        }
+    pub fn detach(&mut self) -> Result<i64> {
+        self.ensure_window_thread()?;
+        self.target = None;
+        self.depth = None;
+        self.window = None;
+        Ok(0)
+    }
+    fn extent_check(&self, w: u32, h: u32) -> Result<()> {
         if self.events.len() > 64 * 1024 - 27 {
             return fail(-8, "poll queue full");
         }
@@ -186,46 +193,191 @@ impl Context {
         {
             return fail(-8, "surface extent exceeds enabled limit");
         }
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let make = |format, usage| {
-            self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("headless"),
-                size: wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            })
-        };
-        let t = make(
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        );
-        let d = make(
-            wgpu::TextureFormat::Depth24Plus,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
-        );
-        Self::check(scope, -8)?;
-        self.target = Some(t);
-        self.depth = Some(d);
-        if new_epoch {
-            self.surface_epoch = self
-                .surface_epoch
-                .checked_add(1)
-                .ok_or_else(|| (-5, "surface epoch exhausted".into()))?;
+        Ok(())
+    }
+    fn depth_for(&self, w: u32, h: u32) -> Option<wgpu::Texture> {
+        if w == 0 || h == 0 {
+            return None;
         }
+        Some(self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("default depth"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth24Plus,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        }))
+    }
+    fn configured(&mut self, w: u32, h: u32, format: u8) {
         self.record(2, 0);
         self.events.extend(self.surface_epoch.to_le_bytes());
         self.events.extend(w.to_le_bytes());
         self.events.extend(h.to_le_bytes());
-        self.events.push(1);
+        self.events.push(format);
+    }
+    pub fn resize(&mut self, w: u32, h: u32) -> Result<i64> {
+        self.ensure_window_thread()?;
+        if self.window.is_some() {
+            self.configure_window(w, h)
+        } else {
+            self.configure_headless(w, h, false)
+        }
+    }
+    pub fn attach(&mut self, kind: u32, w: u32, h: u32, handle: &[u8]) -> Result<i64> {
+        self.ensure_window_thread()?;
+        if kind == 2 {
+            if !handle.is_empty() {
+                return fail(-1, "headless handle must be empty");
+            }
+            return self.configure_headless(w, h, true);
+        }
+        if kind != 1 {
+            return fail(-7, "unknown surface kind");
+        }
+        self.extent_check(w, h)?;
+        let epoch = self
+            .surface_epoch
+            .checked_add(1)
+            .ok_or_else(|| (-5, "surface epoch exhausted".into()))?;
+        let window = surface::WindowSurface::new(&self.instance, &self.adapter, w, h, handle)?;
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        if w != 0 && h != 0 {
+            window.surface.configure(&self.device, &window.config);
+        }
+        let depth = self.depth_for(w, h);
+        Self::check(scope, -8)?;
+        let format = window.format_code();
+        self.target = None;
+        self.depth = depth;
+        self.window = Some(window);
+        self.surface_epoch = epoch;
+        self.configured(w, h, format);
         Ok(0)
+    }
+    fn configure_window(&mut self, w: u32, h: u32) -> Result<i64> {
+        self.extent_check(w, h)?;
+        let window = self
+            .window
+            .as_ref()
+            .ok_or_else(|| (-11, "no window surface".into()))?;
+        if window.lost {
+            return fail(-9, "surface lost; detach/attach required");
+        }
+        let mut config = window.config.clone();
+        config.width = w;
+        config.height = h;
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        if w != 0 && h != 0 {
+            window.surface.configure(&self.device, &config);
+        }
+        let depth = self.depth_for(w, h);
+        Self::check(scope, -8)?;
+        self.target = None;
+        self.depth = depth;
+        let window = self.window.as_mut().unwrap();
+        window.config = config;
+        let format = window.format_code();
+        self.configured(w, h, format);
+        Ok(0)
+    }
+    pub fn reconfigure_window(&mut self) -> Result<i64> {
+        self.ensure_window_thread()?;
+        let c = &self
+            .window
+            .as_ref()
+            .ok_or_else(|| (-11, "no window surface".into()))?
+            .config;
+        self.configure_window(c.width, c.height)
+    }
+    fn configure_headless(&mut self, w: u32, h: u32, new_epoch: bool) -> Result<i64> {
+        if w == 0 || h == 0 {
+            return fail(-1, "headless extent must be nonzero");
+        }
+        self.extent_check(w, h)?;
+        let epoch = if new_epoch {
+            self.surface_epoch
+                .checked_add(1)
+                .ok_or_else(|| (-5, "surface epoch exhausted".into()))?
+        } else {
+            self.surface_epoch
+        };
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("headless"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let depth = self.depth_for(w, h);
+        Self::check(scope, -8)?;
+        self.target = Some(target);
+        self.depth = depth;
+        self.window = None;
+        self.surface_epoch = epoch;
+        self.configured(w, h, 1);
+        Ok(0)
+    }
+    pub fn acquire(&mut self) -> Result<surface::AcquiredFrame<'_>> {
+        self.ensure_window_thread()?;
+        let mut texture = None;
+        let mut suboptimal = false;
+        if let Some(window) = &self.window {
+            if window.lost {
+                return fail(-9, "surface lost; detach/attach required");
+            }
+            if window.config.width == 0 || window.config.height == 0 {
+                return fail(-11, "window surface is suspended at zero extent");
+            }
+            let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let status = window.surface.get_current_texture();
+            Self::check(scope, -7)?;
+            if let Some((code, msg)) = surface::acquisition_failure(&status) {
+                if code == -10 {
+                    self.reconfigure_window()?;
+                }
+                if code == -9 {
+                    self.window.as_mut().unwrap().lost = true;
+                }
+                return fail(code, msg);
+            }
+            match status {
+                wgpu::CurrentSurfaceTexture::Success(frame) => texture = Some(frame),
+                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                    suboptimal = true;
+                    texture = Some(frame);
+                }
+                _ => unreachable!("acquisition refusal handled above"),
+            }
+            self.target = texture.as_ref().map(|frame| frame.texture.clone());
+        }
+        Ok(surface::AcquiredFrame {
+            context: self,
+            texture,
+            suboptimal,
+        })
+    }
+    fn surface_format(&self) -> Result<u16> {
+        if let Some(window) = &self.window {
+            Ok(window.format_code() as u16)
+        } else if self.target.is_some() {
+            Ok(1)
+        } else {
+            fail(-11, "SWAPCHAIN pipeline requires an attached surface")
+        }
     }
     pub fn caps(&self) -> Vec<u8> {
         let mut b = Vec::with_capacity(37);
@@ -269,7 +421,11 @@ impl Context {
             None
         } else {
             Some(wgpu::ColorTargetState {
-                format: format(if b[8] == 0 { 1 } else { b[8] as u16 })?,
+                format: format(if b[8] == 0 {
+                    self.surface_format()?
+                } else {
+                    b[8] as u16
+                })?,
                 blend: if u32at(b, 4) == 6 {
                     None
                 } else {

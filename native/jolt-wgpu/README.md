@@ -40,11 +40,17 @@ storage. Empty gaps are bound automatically. The current vertex layout is empty
 (the headless fixture generates vertices with `vertex_index`); portable packed
 vertex layout selection belongs to the next pipeline slice.
 
-Only `SURF_HEADLESS` is implemented. `SURF_WINDOW` returns `-8` explicitly;
-there is no SDL or native window ownership in this slice. Headless swapchain
-color is RGBA8_UNORM, resource ID 0 for readback; positive readback IDs refer to
-textures. Resize preserves surface epoch; detach/attach advances it. Default
-depth is recreated with the target.
+`SURF_HEADLESS` and macOS AppKit `SURF_WINDOW` are implemented. The caller owns
+window creation; this crate retains the supplied NSView until detach/replacement
+or context destruction. Headless swapchain color is RGBA8_UNORM, resource ID 0
+for readback; positive readback IDs refer to textures. Window presentation uses
+BGRA8_UNORM (RGBA8_UNORM if BGRA is unavailable), opaque compositor alpha, FIFO,
+and desired maximum frame latency 2. There is no sRGB surface substitution or
+transparent-window policy. Resize/reconfigure preserves surface epoch;
+successful attach advances it. Default depth is recreated at each nonzero
+configuration, and released when a window is suspended at zero extent.
+`cfg.color_format = 0` resolves against the currently attached surface format;
+its resolved code is reported in the reconfiguration fact.
 
 The full structural command scan finishes before encoder creation, including
 EOF, nesting, opcode, ID domain, and enum checks. Registry checks, selected
@@ -222,3 +228,65 @@ async error-category cases, two independent-epoch/exhaustion cases, and seven
 view-range/depth-poisoning cases. Invalid context returns -1 with readable
 process diagnostics. The 22 production exports remain exactly 18 ABI symbols
 plus the same four objc2 runtime globals listed above.
+
+
+## W2-pre AppKit attach/present contract
+
+Pass the existing §5.4 32-byte blob: u32 version 1, u32 platform 1, u64 live
+NSView pointer, u64 display 0, u64 reserved 0. The ABI signature and eighteen
+symbols are unchanged. Attach still returns 0 on success; the newly incremented
+surface epoch, extent and resolved format arrive in its kind-2 fact. Device
+epoch and resource registry are unchanged by attach/detach/resize. A different
+resolved swapchain format requires the caller to recreate format-dependent
+pipelines. Invalid handle bytes are rejected before any native pointer use.
+The caller must supply a valid live NSView; nonzero pointer validity cannot be
+verified from the bytes alone.
+
+AppKit attach, window resize/reconfigure, window submit, detach/replacement, and
+window-context destruction require the macOS main thread (`-1` otherwise).
+Headless calls continue to work on the cargo-test thread. Raw-window-handle 0.6
+constructs the surface from the view, and explicit Objective-C retain/release
+keeps the NSView alive for the surface lifetime. The wgpu surface is dropped
+before that retained view; acquired-frame guards clear their temporary texture
+clone on error/unwind. Backend GPU/layer references remain refcounted for queued
+work. No SDL dependency or real-window creation was added to the crate tests.
+
+Window submit scans the complete structural stream before acquisition, acquires
+one drawable for all ordered segments, validates/encodes, submits, presents,
+then emits exactly one correlated frame_presented fact. Refusals emit no success
+fact: Timeout -12, Occluded -13, Lost -9 (latched until detach/attach), Outdated
+reconfigures/recreates depth and emits kind 2 then returns -10 with no submission.
+Zero-sized window acquisition returns -11 without calling get_current_texture.
+Suboptimal presents once, clears all acquired-frame references, then reconfigures
+and emits kind 2 without a new epoch. A failure of this post-presentation
+reconfigure emits an unsolicited diagnostic and preserves the successful
+acknowledgement, so it cannot cause a duplicate-present retry.
+
+Three new unit test functions require no display attachment: AppKit blob parsing
+(7 cases), opaque non-sRGB configuration policy (3 cases), and acquisition refusal
+mapping (5 cases). They do not invoke native retain, construct a surface, or
+exercise actual drawable presentation. Probe summaries explicitly mark window
+attach/present end-to-end validation **W2-demo-gated**. The existing desktop
+lifecycle/epoch probe in the open W0a ledger is still pending that real-window
+work; a compiled implementation is not a live-window qualification result.
+
+## W2-pre acceptance (macOS Metal)
+
+All requested gates exited 0 with the existing committed Cargo.lock unchanged:
+
+| Directory | Command | Result |
+|---|---|---|
+| native/jolt-wgpu | `timeout 300 cargo build --release --locked` | release staticlib/cdylib built |
+| native/jolt-wgpu | `timeout 300 cargo test -p jolt-wgpu --locked` | 7 unit + 8 integration tests, 0 failures |
+| repository root | `timeout 360 bb build:jolt-wgpu` | production dylib installed |
+| repository root | `timeout 660 bb probe:jolt-wgpu` | feature-enabled tests and exact export comparison passed |
+
+The 15 test executions cover 8 distinct test functions: the seven unit functions
+also execute inside the integration fixture. All 274 shared structural corpus
+cases remain green (2 accepts / 272 rejects), and all 272 rejects still have zero
+submission. Apple M1 Pro Metal readback remains center `[204,102,51,255]`, corner
+`[26,51,77,255]`, tolerance ±1/255. Production exports remain 18 ABI + 4 objc2
+runtime globals = 22. Probe output has 23 JSON lines for 16 distinct checks:
+15 passing checks and one explicit W2-demo-gated real-window e2e check. No actual
+NSView, retained-object lifecycle or drawable presentation was tested by these
+headless gates. `git diff --check` passed. No bb.edn, CLJC or Jolt source changed.
