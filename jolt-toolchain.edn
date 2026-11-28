@@ -180,16 +180,13 @@
  ;; the freshly built guile calls it through a NULL weak import and
  ;; segfaults at scm_i_init_guile (engineer findings 2026-11-27, the
  ;; 1794971000000-probe crash finally root-caused). JOLT_GUILE is set by
- ;; `bb bootstrap:jolt`, warning-only while :warning-only is true:
- ;; check-guile never installs anything and only prints a warning when the
- ;; tool is missing or mismatched, so Chez/Gambit hosts bootstrap without
- ;; the 15-25 min guile build. The Guile-port Phase 2 gates flip this to a
- ;; required check by removing :warning-only.
+ ;; The Guile Yin backend consumes JOLT_GUILE from `bb bootstrap:jolt`.
+ ;; Bootstrap requires the pinned interpreter and never installs it.
  :guile {:version "3.0.11"
          :provider :mise
          :mise-tool "guile"
          :binary "bin/guile"
-         :warning-only true}
+         :warning-only false}
  :cmake {:version "4.4.4"
          :provider :mise
          :mise-tool "cmake"}

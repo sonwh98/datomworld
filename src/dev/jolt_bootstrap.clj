@@ -95,18 +95,15 @@
 
 
 (defn- check-guile
-  "Guile port Phase 1 (owner ruling 2026-11-27): warning-only. Resolve the
-   install DIRECTORY with `mise where guile@<version>` — a query that never
+  "Resolve the install DIRECTORY with `mise where guile@<version>` — a query that never
    auto-installs and never consults PATH (`mise exec ... -- which guile`
    does both: with mise's exec auto-install on it would trigger the plugin's
    15-25 min build, and with it off it falls back to a bare PATH guile, e.g.
    Homebrew's — review 1795792000000 P1). Then require the declared
    :binary under that directory to exist and be executable, report the
    pinned version and smoke the interpreter, answering it for JOLT_GUILE.
-   Missing, mismatched or not executable: print a warning and answer nil —
-   JOLT_GUILE stays unset and the Chez/Gambit lanes are unaffected. Nothing
-   here installs anything. Removing :warning-only from jolt-toolchain.edn
-   (the Phase 2 gates) turns the same checks into bootstrap failures."
+   Missing, mismatched or non-executable Guile fails bootstrap. The
+   warning-only setting remains available for older manifests and tests."
   [{:keys [version binary warning-only]}]
   (let [bail! (fn [& msg]
                 (if warning-only

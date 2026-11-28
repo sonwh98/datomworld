@@ -1,4 +1,4 @@
-;; bb smoke:jolt-target [--target chez|gambit] — the Lane B target-aware
+;; bb smoke:jolt-target [--target chez|gambit|guile] — the Lane B target-aware
 ;; launcher smoke (astra plan C5): resolve the launch command through the
 ;; jolt-launch seam, run a trivial child under the requested host scheme, and
 ;; assert the child's own "jolt-target: <target>" identity line before
@@ -30,7 +30,8 @@
 ;; Both print the child's own identity line, then the known value 3.
 (def ^:private probe-forms
   {:chez "(do (println (str \"jolt-target: \" (or (System/getenv \"JOLT_TARGET\") \"chez\"))) (println (+ 1 2)))"
-   :gambit "(begin (display \"jolt-target: \")(display (or (getenv \"JOLT_TARGET\") \"gambit\"))(newline)(display (+ 1 2))(newline))"})
+   :gambit "(begin (display \"jolt-target: \")(display (or (getenv \"JOLT_TARGET\") \"gambit\"))(newline)(display (+ 1 2))(newline))"
+   :guile "(begin (if (string=? (version) \"3.0.11\") (display \"jolt-target: guile\\n\") (exit 1)) (display (+ 1 2)) (newline))"})
 
 
 (defn- run-probe
@@ -40,7 +41,7 @@
   ;; bb smoke:jolt use); gambit: `"$JOLT_GAMBIT" "$@"` — and the probe rides
   ;; the -e argument, so no per-target script is needed.
   (launch/run-child {:target target :script nil :alias nil}
-                    "-e" (get probe-forms (launch/resolve-target target))))
+                    (if (= target :guile) "-c" "-e") (get probe-forms (launch/resolve-target target))))
 
 
 (let [[target _args] (launch/parse-target-arg *command-line-args*)]
@@ -53,7 +54,7 @@
     ;; Fail-closed identity gate before trusting the child's answer.
     (launch/assert-child-target! {:target target :output combined
                                   :context "smoke:jolt-target"})
-    (when-not (str/includes? (str/trim out) "3")
+    (when-not (= "3" (last (str/split-lines (str/trim out))))
       (fail! "child did not answer 3: " (pr-str out)))
     (println "VERDICT target" (name target)
              "identity" (pr-str (launch/identity-line target))

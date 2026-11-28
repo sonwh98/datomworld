@@ -9,11 +9,11 @@
             [jolt-launch :as jolt]))
 
 
-(def ^:private backends #{"jvm" "node" "dart" "jolt-chez" "jolt-gambit"})
+(def ^:private backends #{"jvm" "node" "dart" "jolt-chez" "jolt-gambit" "jolt-guile"})
 
 
 (def ^:private dart-capabilities
-  "programmatic Transit peer — input is Transit-encoded lines (machine protocol); for an interactive REPL use --backend jvm, node, jolt-chez, or jolt-gambit")
+  "programmatic Transit peer — input is Transit-encoded lines (machine protocol); for an interactive REPL use --backend jvm, node, jolt-chez, jolt-gambit, or jolt-guile")
 
 
 (def ^:private gambit-capabilities
@@ -30,7 +30,7 @@
 
 
 (def ^:private usage
-  (str "Usage: bb yin-repl [--backend jvm|node|dart|jolt-chez|jolt-gambit] [yin args...]
+  (str "Usage: bb yin-repl [--backend jvm|node|dart|jolt-chez|jolt-gambit|jolt-guile] [yin args...]
 
   jvm          Default. Shipped JVM shell with Python and PHP frontends.
   node         Shipped Node shell with Python and PHP frontends.
@@ -39,6 +39,8 @@
   jolt-gambit  " gambit-capabilities "
                " gambit-blocking "
                " (str/join "\n               " gambit-startup) "
+
+  jolt-guile   Source-backed Clojure session with a memory index store.
 
 Use -- --help after the backend to pass --help to the selected program."))
 
@@ -167,6 +169,23 @@ Use -- --help after the backend to pass --help to the selected program."))
                   (into [runtime "-e" identity driver (str (fs/absolutize "."))] args))))
 
 
+(defn- guile-session
+  [args]
+  (ensure-jolt!)
+  (jolt/preflight! :guile "yin-repl")
+  (let [[jolt-home guile] (-> (checked-shell {:out :string}
+                                            "sh" "-c" (jolt/toolchain-command
+                                                        "printf '%s\\n' \"${JOLT_GUILE_FORK:-$JOLT_HOME}\" \"$JOLT_GUILE\""))
+                             :out
+                             str/split-lines)
+        jolt-home (str (fs/absolutize jolt-home))
+        root (str (fs/absolutize "."))]
+    (checked-shell {:dir jolt-home} "make" (str "GUILE_GUILE=" guile) "guileplatform")
+    (jolt-session :guile {}
+                  (jolt/launch-command {:target :guile :cd? true})
+                  (into [jolt-home "-s" "host/guile/yin-repl-main.ss" root] args))))
+
+
 (defn- launch
   [backend args]
   (case backend
@@ -183,7 +202,8 @@ Use -- --help after the backend to pass --help to the selected program."))
                     (jolt/preflight! :chez "yin-repl")
                     (terminal-exit ["sh" "-c" (jolt/launch-command {:target :chez :alias "jolt-yin-repl"}) "jolt"]
                                    args))
-    "jolt-gambit" (gambit-session args)))
+    "jolt-gambit" (gambit-session args)
+    "jolt-guile" (guile-session args)))
 
 
 (let [exit (try
