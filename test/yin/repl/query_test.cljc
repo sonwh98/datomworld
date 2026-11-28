@@ -134,7 +134,7 @@
                            (q-line '[:find ?e :where [?e :no/such 1]])])]
             (is (re-matches #"\d+" named)
                 "the defined name is an indexed literal, by default in the current view")
-            (is (every? #(str/includes? names %) ["[x]" "[+]" "[yin/def]"])
+            (is (every? #(str/includes? names %) ["['x]" "['+]" "['yin/def]"])
                 "the definition's body facts are indexed")
             (is (= ":literal" kind))
             (is (= "#{}" absent) "a query with no match is an empty relation")))))))
@@ -282,7 +282,7 @@
                                  [(identity ?ops) [?arg ...]]
                                  [?arg :yin/type :literal]
                                  [?arg :yin/value ?v]])])]
-        (is (= "#{[inc]}" literals)
+        (is (= "#{['inc]}" literals)
             "the literal operands of yin/def, one binding per operand")))))
 
 
@@ -591,7 +591,7 @@
                    (q-line '[:find (count ?path) . :with ?root :in $occ
                              :where [$occ ?root ?path ?node]])])
                 occurrences (:occ (ast-index/relations (:ast-indexer state)))]
-            (is (every? #(str/includes? names (pr-str [%])) '[yin/def + i])
+            (is (every? #(str/includes? names (repl/format-value [%])) '[yin/def + i])
                 "the variable rows of (defn inc ...) are $ast rows")
             (is (= names history map-form)
                 "$ast is the same relation under either view and either query form")

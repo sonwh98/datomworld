@@ -972,7 +972,7 @@
                   "the host answers the status, not the datoms")
               (is (contains? (set expected) [4242])
                   "the plain path answers the publisher's fact")
-              (is (= (pr-str expected) answer)
+              (is (= (repl/format-value expected) answer)
                   "the host function answers exactly what the plain path does")
               (space.dht/close! plain)
               (close! reader)
