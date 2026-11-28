@@ -151,9 +151,8 @@
 (deftest clear-color-first-clear
   (is (= [0.1 0.2 0.3 1.0]
          (pack/clear-color
-           {:passes [{:draws [{:pipeline :camera-reset}
-                              {:pipeline :clear, :color [0.1 0.2 0.3 1.0]}
-                              {:pipeline :clear, :color [9 9 9 9]}]}]}))))
+           {:passes [{:target :other :color {:load :clear :clear-value [1 0 0 1]}}
+                     {:target :default :color {:load :clear :clear-value [0.1 0.2 0.3 1.0]}}]}))))
 
 
 (deftest clear-color-default-black

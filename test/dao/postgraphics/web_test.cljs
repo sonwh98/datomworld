@@ -2,6 +2,7 @@
   (:require [cljs.test :refer-macros [deftest is testing]]
             [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.web :as web]
+            [dao.postgraphics.web.gpu :as gpu]
             [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb]))
 
@@ -63,6 +64,15 @@
           "software path cannot render to GPU targets")
       (is (false? supports-image?) "software path has no GPU image upload")
       (is (fn? submit!)))))
+
+
+(deftest gpu-backend-does-not-advertise-unimplemented-target-attachments
+  (with-redefs [gpu/gpu-available? (constantly true)]
+    (let [{:keys [supports-render-targets? supports-image? submit!]}
+          (#'web/choose-backend)]
+      (is (false? supports-render-targets?))
+      (is (true? supports-image?))
+      (is (= gpu/submit-webgpu! submit!)))))
 
 
 ;; ---------------------------------------------------------------------------

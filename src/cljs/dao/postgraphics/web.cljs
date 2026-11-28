@@ -4,8 +4,9 @@
    the Canvas2D software backend (dao.postgraphics.web.canvas).  This is the
    public entry demos mount; web.gpu and web.canvas are the two submitters it
    chooses between.  The two backends need different lowering capabilities
-   (the GPU path supports render targets + images; the CPU path does not), so
-   the dispatcher picks the submitter and its lowering opts together."
+   (the GPU path supports images; the CPU path does not), so the dispatcher
+   picks the submitter and its lowering opts together. Neither backend
+   supports offscreen render targets yet."
   (:require [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.web.canvas :as sw]
@@ -51,7 +52,7 @@
   []
   (if (gpu/gpu-available?)
     {:submit! gpu/submit-webgpu!,
-     :supports-render-targets? true,
+     :supports-render-targets? false,
      :supports-image? true}
     {:submit! present-software!,
      :supports-render-targets? false,
@@ -72,7 +73,7 @@
    host map. The binding is held in :binding* and advanced only by `tick!`;
    binding starts no timer."
   [canvas frame-stream
-   {:keys [viewport-size resolve-resource backend signal-stream], :as opts}]
+   {:keys [viewport-size resource-cache backend signal-stream], :as opts}]
   (let [{:keys [submit! supports-render-targets? supports-image?]}
         (or backend (choose-backend))
         host {:canvas canvas, :device-options (:device-options opts)}
@@ -80,7 +81,7 @@
         lowering-opts {:supports-render-targets? supports-render-targets?,
                        :supports-image? supports-image?,
                        :viewport-size viewport-size,
-                       :resolve-resource resolve-resource,
+                       :resource-cache resource-cache,
                        :host host}
         binding (terminal/bind
                   frame-stream
@@ -123,7 +124,7 @@
   - :signal-stream DaoStream v2 writer for canonical terminal signals
   - :canvas-attrs  Hiccup attrs merged onto the internal canvas
   - :viewport-size function returning [width height]
-  - :resolve-resource function resolving image/texture resources
+  - :resource-cache map of already-realized image/texture resources
   - :canvas-ref callback receiving the mounted canvas or nil on teardown
   - :backend       override {:submit! :supports-render-targets? :supports-image?}"
   [frame-stream & {:keys [canvas-attrs canvas-ref], :as opts}]

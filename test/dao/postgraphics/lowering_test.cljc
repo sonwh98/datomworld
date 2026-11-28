@@ -121,13 +121,13 @@
                   :cljd Object)
         (lower/validate-frame! [{:op/kind :target/push,
                                  :target/id :shadow,
-                                 :target/size [64 64]}]))))
+                                 :target/width 64 :target/height 64}]))))
 
 
 (deftest accepts-target-push-when-supported
   (is (vector? (lower/validate-frame! [{:op/kind :target/push,
                                         :target/id :shadow,
-                                        :target/size [64 64]}
+                                        :target/width 64 :target/height 64}
                                        {:op/kind :target/pop}]
                                       {:supports-render-targets? true}))))
 
@@ -137,14 +137,14 @@
                   :cljs js/Error
                   :cljd Object)
         (lower/validate-frame! [{:op/kind :draw/image,
-                                 :image/source :anything,
+                                 :image/source "anything",
                                  :rect [0 0 10 10]}]
                                {:supports-image? false}))))
 
 
 (deftest accepts-draw-image-when-supported
   (is (vector? (lower/validate-frame! [{:op/kind :draw/image,
-                                        :image/source :anything,
+                                        :image/source "anything",
                                         :rect [0 0 10 10]}]
                                       {:supports-image? true}))))
 
@@ -162,10 +162,10 @@
                      :indices [[0 1 2]],
                      :fill [1 1 1 1],
                      :uvs [[0 0] [1 0] [0 1]],
-                     :texture/source :my-texture}]
+                     :texture/source "my-texture"}]
                    {:texture-source-valid?
                     (fn [s] (swap! calls conj s) true)})))
-    (is (= [:my-texture] @calls))))
+    (is (= ["my-texture"] @calls))))
 
 
 (deftest texture-source-valid-rejects-invalid-source
@@ -209,7 +209,7 @@
     (is (contains? result :target-registry))
     (is (vector? (:passes result)))
     (is (pos? (count (:passes result))))
-    (is (= :default (:target-id (first (:passes result)))))))
+    (is (= :default (:target (first (:passes result)))))))
 
 
 (deftest lower-frame-clears-and-camera-reset
@@ -220,7 +220,7 @@
                                     :camera3d/far 10.0}]
                                   {:viewport-width 100, :viewport-height 50})
         draws (get-in result [:passes 0 :draws])]
-    (is (= :camera-reset (:pipeline (first draws))))))
+    (is (= :clear (get-in result [:passes 0 :depth :load])))))
 
 
 (deftest lower-frame-3d-draw-has-mvp-and-model-m
@@ -235,7 +235,7 @@
                                     :fill [1 1 1 1]}]
                                   {:viewport-width 100, :viewport-height 50})
         draws (get-in result [:passes 0 :draws])
-        mesh-draw (second draws)]
+        mesh-draw (first draws)]
     (is (= :mesh-3d (:pipeline mesh-draw)))
     (is (vector? (:mvp mesh-draw)))
     (is (= 16 (count (:mvp mesh-draw))))
@@ -246,26 +246,21 @@
 (deftest lower-frame-with-render-targets-produces-multiple-passes
   (let [result (lower/lower-frame [{:op/kind :target/push,
                                     :target/id :shadow,
-                                    :target/size [64 64],
-                                    :target/format :rgba8unorm}
+                                    :target/width 64 :target/height 64,
+                                    :target/format :rgba8}
                                    {:op/kind :frame/clear, :color [0 0 0 1]}
                                    {:op/kind :target/pop}
                                    {:op/kind :draw/image,
-                                    :image/source [:target/id :shadow],
+                                    :image/source :shadow,
                                     :rect [0 0 16 16]}]
                                   {:viewport-width 128,
                                    :viewport-height 128,
                                    :supports-render-targets? true,
-                                   :supports-image? true,
-                                   :resolve-resource
-                                   (fn [source _state]
-                                     (when (= source [:target/id :shadow])
-                                       {:resource/kind :target-texture,
-                                        :target/id :shadow}))})]
-    (is (= [:default :shadow] (mapv :target-id (:passes result))))
+                                   :supports-image? true})]
+    (is (= [:shadow :default] (mapv :target (:passes result))))
     (is (contains? (:target-registry result) :shadow))
-    (is (= 64 (get-in result [:target-registry :shadow :size 0])))
-    (is (= :clear (get-in result [:passes 1 :draws 0 :pipeline])))))
+    (is (= 64 (get-in result [:target-registry :shadow :width])))
+    (is (= :clear (get-in result [:passes 0 :color :load])))))
 
 
 (deftest lower-frame-2d-rect
