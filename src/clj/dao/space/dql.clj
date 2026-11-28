@@ -16,7 +16,7 @@
 
    Run from the repository root:
 
-     clojure -M -m dao.space.dql --dir build/peer-1 --head build/head.edn --query '{:find [n p] :where [[e :item/name n] [e :item/price p]]}'
+     clojure -M -m dao.space.dql --dir build/peer-1 --head build/head.edn --query '[:find ?n ?p :where [?e :item/name ?n] [?e :item/price ?p]]'
 
    Options:
      --dir PATH     the dao.jing content log's directory (reads
@@ -26,7 +26,7 @@
      --head FILE    a pointer file holding {:address ...} (which snapshot)
      --address KEY  the content address itself (overrides --head)
      --file PATH    plain EDN snapshot file instead of a jing store
-     --query EDN    the Datalog query map {:find [...] :where [...]}
+     --query EDN    the Datalog query vector [:find ... :where [...]]
      --in EDN       an optional vector of extra query inputs after $"
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]

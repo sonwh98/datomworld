@@ -10,7 +10,7 @@
            (:exit (apply shell {:continue true} "clojure" "-M" "-m" "dao.jing.dht.peer" *command-line-args*)))}
 
   dql
-  {:doc "One Datalog query over datoms stored on a dao.jing content store: clojure -M -m dao.space.dql (--dir PATH (--head FILE | --address KEY) | --file PATH) --query EDN [--in EDN]. The snapshot must be a datom vector or {:datoms [...]}. Usage: bb dql --help"
+  {:doc "One Datalog query over datoms stored on a dao.jing content store: clojure -M -m dao.space.dql (--dir PATH (--head FILE | --address KEY) | --log PATH | --file PATH) --query '[:find ... :where ...]' [--in EDN]. The snapshot must be a datom vector or {:datoms [...]}. Usage: bb dql --help"
    :task (System/exit
            (:exit (apply shell {:continue true} "clojure" "-M" "-m" "dao.space.dql" *command-line-args*)))}
 
