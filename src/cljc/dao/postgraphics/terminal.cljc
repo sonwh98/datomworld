@@ -5,7 +5,8 @@
    it, and the host calls `step` when it chooses — one `next` per call.
    Nothing is registered with the stream and nothing is invoked from inside a
    stream operation; cadence belongs to the host ticker that owns `step`."
-  (:require [dao.stream :as stream]))
+  (:require [dao.stream :as stream]
+            [dao.postgraphics.validation :as v]))
 
 
 (defn new-generation-id
@@ -17,12 +18,7 @@
                 "-" (rand-int 2147483647))))
 
 
-(defn emit-signal!
-  "Append signal to the optional signal handle. The outcome is not inspected:
-   a full or closed signal lane drops the signal."
-  [signal-handle signal]
-  (when signal-handle (stream/append! signal-handle signal))
-  nil)
+(declare emit-signal! transport-lost!)
 
 
 (defn rejection-reason
@@ -85,82 +81,229 @@
    not advance it."
   [frame-handle
    {:keys [validate-frame! present-frame! on-error signal-handle generation-id
-           generation-id-fn],
+           generation-id-fn async? ack-timeout-ms max-outbound],
     :or {validate-frame! identity,
          present-frame! (fn [_] nil),
          generation-id-fn new-generation-id}}]
+  (when-not (and (v/finite-number? (or ack-timeout-ms 1000))
+                 (pos? (or ack-timeout-ms 1000)) (integer? (or max-outbound 64))
+                 (>= (or max-outbound 64) 3))
+    (throw (ex-info "Positive ack timeout and outbound capacity >= 3 required" {})))
   (let [generation-id (or generation-id (generation-id-fn))
         minted (stream/cursor frame-handle :dao.stream/newest)]
-    (emit-signal! signal-handle (reset-signal generation-id))
-    {:frame-handle frame-handle,
-     :cursor (when (= :dao.stream/ok (:dao.stream/outcome minted))
-               (:dao.stream/cursor minted)),
-     :generation-id generation-id,
-     :submission-id 0,
-     :presented-frame-id nil,
-     :closed? false,
-     :validate-frame! validate-frame!,
-     :present-frame! present-frame!,
-     :on-error on-error,
-     :signal-handle signal-handle}))
+    (emit-signal! {:frame-handle frame-handle,
+                   :cursor (when (= :dao.stream/ok (:dao.stream/outcome minted))
+                             (:dao.stream/cursor minted)),
+                   :generation-id generation-id,
+                   :generation-id-fn generation-id-fn,
+                   :async? async?, :ack-timeout-ms (or ack-timeout-ms 1000),
+                   :max-outbound (or max-outbound 64), :lifecycle :preparation,
+                   :outbound-pending [],
+                   :submission-id 0,
+                   :presented-frame-id nil,
+                   :closed? false,
+                   :validate-frame! validate-frame!,
+                   :present-frame! present-frame!,
+                   :on-error on-error,
+                   :signal-handle signal-handle} (reset-signal generation-id))))
+
+
+(defn flush-outbound!
+  "Retry retained signals in FIFO order. Returns the updated binding."
+  [binding]
+  (loop [b binding]
+    (if-let [signal (first (:outbound-pending b))]
+      (let [result (if-let [h (:signal-handle b)]
+                     (stream/append! h signal)
+                     {:dao.stream/outcome :dao.stream/ok})]
+        (if (= :dao.stream/ok (:dao.stream/outcome result))
+          (recur (update b :outbound-pending #(vec (rest %))))
+          (let [b (assoc b :signal-outcome result)]
+            (if (or (= :dao.stream/full (:dao.stream/outcome result))
+                    (:dao.stream/retry? result)
+                    (:transport-disconnected? b))
+              b
+              (transport-lost! b)))))
+      b)))
+
+
+(defn emit-signal!
+  "Retain a signal in the binding's bounded FIFO and try delivery. Caller
+   retains the returned binding on every outcome, including full/closed."
+  [binding signal]
+  (when (>= (count (:outbound-pending binding)) (:max-outbound binding 64))
+    (throw (ex-info "Terminal outbound queue exhausted" {:signal signal})))
+  (flush-outbound! (update binding :outbound-pending (fnil conj []) signal)))
+
+
+(defn begin-submission!
+  "Allocate an ingress id and record a frozen attempt without acknowledging
+   presentation. A retry retains that id. Returns a new binding, like step."
+  [binding attempt]
+  (let [pending (:pending-submission binding)
+        attempt (assoc (merge pending attempt)
+                       :req-id (or (:req-id attempt) (:req/id attempt) (:req-id pending))
+                       :submission-id (if pending (:submission-id pending) (:submission-id binding))
+                       :generation-id (:generation-id binding))]
+    (when-not (and (some? (:req-id attempt)) (some? (:device-epoch attempt)))
+      (throw (ex-info "Submission requires request id and device epoch" {})))
+    (cond-> (assoc binding :lifecycle :outbound-pending :pending-submission attempt
+                   :device-epoch (:device-epoch attempt) :append-accepted? false)
+      (nil? pending) (update :submission-id inc))))
+
+
+(defn submission-accepted!
+  "Enter awaiting-ack after append succeeds, using the latest explicit tick.
+   With no tick yet, retain acceptance until the first tick arrives."
+  ([binding]
+   (submission-accepted! binding (:timestamp-ms binding)))
+  ([binding timestamp-ms]
+   (if (and (:pending-submission binding) (= :outbound-pending (:lifecycle binding)))
+     (if (some? timestamp-ms)
+       (assoc binding :lifecycle :awaiting-ack :ack-start-ms timestamp-ms
+              :append-accepted? false
+              :ack-deadline-ms (+ timestamp-ms (:ack-timeout-ms binding 1000)))
+       (assoc binding :append-accepted? true))
+     binding)))
+
+
+(defn ack-presentation!
+  [binding ack]
+  (let [p (:pending-submission binding)]
+    (if (and (or (= :awaiting-ack (:lifecycle binding))
+                 (and (= :outbound-pending (:lifecycle binding))
+                      (:append-accepted? binding)))
+             p
+             (= (:generation-id binding) (:generation-id ack) (:generation-id p))
+             (= (:device-epoch p) (:device-epoch ack))
+             (= (:req-id p) (or (:req/id ack) (:req-id ack))))
+      (let [frame-id (if-some [id (:presented-frame-id binding)] (inc id) 0)
+            b (assoc binding :pending-submission nil :lifecycle :terminal-outcome
+                     :presented-frame-id frame-id :ack-deadline-ms nil
+                     :append-accepted? false)]
+        (if (contains? p :geometry-report)
+          (emit-signal! b {:message/kind :dao.terminal/presented-geometry
+                           :generation-id (:generation-id b)
+                           :coordinate-space-id (:coordinate-space-id p)
+                           :frame-id frame-id
+                           :nodes (filterv (fn [node]
+                                             (if-let [[_ _ w h] (:screen-rect node)]
+                                               (and (pos? w) (pos? h)) true))
+                                           (:geometry-report p))})
+          b))
+      binding)))
+
+
+(defn drop-submission!
+  [binding]
+  (if-let [p (:pending-submission binding)]
+    (emit-signal! (assoc binding :pending-submission nil :lifecycle :terminal-outcome
+                         :ack-deadline-ms nil)
+                  (frame-skipped-signal (:submission-id p)))
+    binding))
+
+
+(defn transport-lost!
+  "Abort in-flight work once. A bumped-epoch ready fact is required to resume."
+  [binding]
+  (drop-submission! (assoc binding :transport-disconnected? true :resources {})))
+
+
+(defn handle-event!
+  "Advance using explicit GPU facts and surface ticks; never reads a clock."
+  [binding event]
+  (if (and (:dao.stream/outcome event)
+           (not= :dao.stream/ok (:dao.stream/outcome event))
+           (not= :dao.stream/blocked (:dao.stream/outcome event)))
+    (transport-lost! binding)
+    (case (:event event)
+      :wgpu/frame-presented (ack-presentation! binding event)
+      :wgpu/device-lost
+      (if (or (:transport-disconnected? binding)
+              (and (:device-epoch event) (not= (:device-epoch event) (:device-epoch binding))))
+        binding
+        (transport-lost! binding))
+      :wgpu/ready
+      (if (and (:transport-disconnected? binding)
+               (> (:device-epoch event) (:device-epoch binding -1)))
+        (let [g ((:generation-id-fn binding))]
+          (emit-signal! (assoc binding :generation-id g
+                               :device-epoch (:device-epoch event)
+                               :transport-disconnected? false
+                               :presented-frame-id nil :submission-id 0)
+                        (reset-signal g)))
+        binding)
+      :surface/tick
+      (let [b (assoc binding :timestamp-ms (:timestamp-ms event))
+            b (if (:append-accepted? b) (submission-accepted! b) b)]
+        (if (and (= :awaiting-ack (:lifecycle b))
+                 (>= (:timestamp-ms event) (:ack-deadline-ms b)))
+          (assoc (drop-submission! b) :transport-disconnected? true :resources {})
+          (flush-outbound! b)))
+      binding)))
 
 
 (defn- accept-frame!
-  "Validate and present frame. Returns :presented or :rejected."
-  [{:keys [validate-frame! present-frame! on-error signal-handle submission-id]}
-   frame]
-  (try (validate-frame! frame)
-       (present-frame! frame)
-       :presented
-       (catch #?(:clj Exception
-                 :cljs :default
-                 :cljd Object)
-              e
-         (emit-signal! signal-handle
-                       (rejection-signal submission-id (rejection-reason e)))
-         (when on-error (on-error e))
-         :rejected)))
+  [binding frame]
+  (try
+    ((:validate-frame! binding) frame)
+    (let [attempt ((:present-frame! binding) frame)
+          b (begin-submission! (assoc binding :lifecycle :preparation)
+                               (if (:async? binding) attempt
+                                   (merge (when (map? attempt)
+                                            (select-keys attempt [:geometry-report :coordinate-space-id]))
+                                          {:req-id (:submission-id binding) :device-epoch 0})))]
+      (if (:async? binding)
+        {:binding b :status :outbound-pending}
+        (let [b (submission-accepted! b (:timestamp-ms binding 0))
+              p (:pending-submission b)]
+          {:binding (ack-presentation! b p) :status :presented})))
+    (catch #?(:clj Exception :cljs :default :cljd Object) e
+      (when-let [on-error (:on-error binding)] (on-error e))
+      {:binding (emit-signal! (assoc binding :lifecycle :terminal-outcome)
+                              (rejection-signal (:submission-id binding) (rejection-reason e)))
+       :status :rejected})))
 
 
 (defn step
-  "Read at most one frame. Returns {:binding binding' :status s}, s one of
-   :presented, :rejected, :blocked, :gap, :end, :error, :closed.
+  "Read at most one frame. Async submissions return :outbound-pending;
+   synchronous submissions return :presented or :rejected. Retained signals,
+   in-flight submissions, and epoch recovery block ingress.
 
-   On gap the binding adopts the recovery cursor the outcome carries. On end
-   or any other non-ok outcome a transport-error signal is appended and the
-   binding closes; later steps answer :closed."
-  [{:keys [frame-handle cursor closed? submission-id presented-frame-id
-           signal-handle],
+   On a frame-lane gap adopt the recovery cursor and account one skip.
+   End or invalid transport outcomes close the binding."
+  [{:keys [frame-handle cursor closed? submission-id presented-frame-id]
     :as binding}]
-  (if closed?
-    {:binding binding, :status :closed}
-    (let [read (if (some? cursor)
-                 (stream/next frame-handle cursor)
-                 {:dao.stream/outcome :dao.stream/invalid-cursor})
-          outcome (:dao.stream/outcome read)]
-      (case outcome
-        :dao.stream/ok
-        (let [status (accept-frame! binding (:dao.stream/value read))]
-          {:binding (cond-> (assoc binding
-                                   :cursor (:dao.stream/cursor read)
-                                   :submission-id (inc submission-id))
-                      (= :presented status)
-                      (assoc :presented-frame-id
-                             (if (some? presented-frame-id)
-                               (inc presented-frame-id)
-                               0))),
-           :status status})
-        :dao.stream/blocked {:binding binding, :status :blocked}
-        :dao.stream/gap
-        (do (emit-signal! signal-handle (frame-skipped-signal submission-id))
-            {:binding (assoc binding
-                             :cursor (:dao.stream/cursor read)
-                             :submission-id (inc submission-id)),
-             :status :gap})
-        (do (emit-signal! signal-handle
-                          (transport-error-signal outcome presented-frame-id))
-            {:binding (assoc binding :closed? true),
-             :status (if (= :dao.stream/end outcome) :end :error)})))))
+  (let [binding (flush-outbound! binding)]
+    (cond
+      closed? {:binding binding :status :closed}
+      (or (:pending-submission binding) (seq (:outbound-pending binding))
+          (:transport-disconnected? binding))
+      {:binding binding :status :blocked}
+      :else
+      (let [read (if (some? cursor)
+                   (stream/next frame-handle cursor)
+                   {:dao.stream/outcome :dao.stream/invalid-cursor})
+            outcome (:dao.stream/outcome read)]
+        (case outcome
+          :dao.stream/ok
+          (let [{b :binding status :status} (accept-frame! binding (:dao.stream/value read))]
+            {:binding (assoc b :cursor (:dao.stream/cursor read)
+                             :submission-id (if (= :rejected status)
+                                              (inc submission-id)
+                                              (:submission-id b)))
+             :status status})
+          :dao.stream/blocked {:binding binding :status :blocked}
+          :dao.stream/gap
+          {:binding (-> binding
+                        (emit-signal! (frame-skipped-signal submission-id))
+                        (assoc :cursor (:dao.stream/cursor read)
+                               :submission-id (inc submission-id)))
+           :status :gap}
+          {:binding (-> binding
+                        (emit-signal! (transport-error-signal outcome presented-frame-id))
+                        (assoc :closed? true))
+           :status (if (= :dao.stream/end outcome) :end :error)})))))
 
 
 (def ^:private progress-statuses #{:presented :rejected :gap})

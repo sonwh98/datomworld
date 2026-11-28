@@ -56,11 +56,11 @@
 
 
 (defn- check-target-source!
-  [source target-stack produced-targets]
-  (when (and (vector? source)
-             (= 2 (count source))
-             (= [:target/id] (subvec source 0 1)))
-    (let [target-id (nth source 1)
+  [source target-stack produced-targets opts]
+  (when (and (keyword? source) (not= source :image/placeholder)
+             (or (contains? produced-targets source)
+                 (not (contains? (:resource-cache opts) source))))
+    (let [target-id source
           active-id (:id (first target-stack))]
       (when (= active-id target-id)
         (v/reject! "A render target cannot sample from itself while active"))
@@ -69,7 +69,7 @@
 
 
 (defn- validate-2d!
-  [op model-stack target-stack produced-targets {:keys [supports-image?]}]
+  [op model-stack target-stack produced-targets {:keys [supports-image?] :as opts}]
   (when-not (matrix4-affine? (first model-stack))
     (v/reject! (str "Invalid 2D affine matrix for " (:op/kind op))))
   (case (:op/kind op)
@@ -115,7 +115,7 @@
         (when-not (contains? op :image/source)
           (v/reject! "draw/image missing :image/source"))
         (when-let [source (:image/source op)]
-          (check-target-source! source target-stack produced-targets))
+          (check-target-source! source target-stack produced-targets opts))
         (when-let [opacity (:opacity op)]
           (when-not (v/in-unit-interval? opacity)
             (v/reject! "draw/image :opacity must be in [0, 1]")))
@@ -128,7 +128,7 @@
 (defn- validate-3d!
   [op has-camera? lighting-enabled? target-stack produced-targets
    {:keys [texture-source-valid?],
-    :or {texture-source-valid? (constantly true)}}]
+    :or {texture-source-valid? (constantly true)} :as opts}]
   (when-not has-camera? (v/reject! "3D draw without prior camera3d/set"))
   (let [kind (:op/kind op)
         verts (:vertices op)
@@ -185,7 +185,7 @@
             (when-not (every? pred values)
               (v/reject! (str "draw3d/mesh " k " entries must be " label)))))
         (when-let [source (:texture/source op)]
-          (check-target-source! source target-stack produced-targets)
+          (check-target-source! source target-stack produced-targets opts)
           (when-not (or (nil? source) (texture-source-valid? source))
             (v/reject! :unloadable-image
                        "Texture source is not valid for this backend"))
@@ -388,18 +388,24 @@
              (v/reject! :unsupported-op
                         "target/push not supported by this backend")
              (do
-               (let [{:keys [target/id target/size]} op]
-                 (when-not id (v/reject! "target/push missing :target/id"))
+               (let [{:keys [target/id target/width target/height]} op]
+                 (when-not (keyword? id) (v/reject! "target/push requires keyword :target/id"))
                  (when (contains? produced-targets id)
                    (v/reject!
                      "target/push reused a target id in the same frame"))
-                 (let [[w h] size]
-                   (when-not (and (number? w)
+                 (let [w width h height]
+                   (when-not (and (integer? w)
                                   (> (double w) 0.0)
-                                  (number? h)
+                                  (integer? h)
                                   (> (double h) 0.0))
                      (v/reject!
-                       "target/push :target/size must be [w h] with w>0, h>0"))))
+                       "target/push requires positive :target/width and :target/height"))))
+               (when-let [format (:target/format op)]
+                 (when-not (#{:rgba8 :rgba16f :rgba32f :depth} format)
+                   (v/reject! "Invalid target format")))
+               (when (and (contains? op :target/mipmap) (not (boolean? (:target/mipmap op))))
+                 (v/reject! "target/mipmap must be boolean"))
+               (when (contains? op :target/clear) (v/check-color! op :target/clear))
                (recur (next ops)
                       model-stack
                       clip-depth
@@ -463,43 +469,82 @@
 
 
 (defn- resolve-source!
-  [source state {:keys [resolve-resource]}]
-  (cond (= source :image/placeholder) {:resource/kind :placeholder}
-        (and (vector? source)
-             (= 2 (count source))
-             (= [:target/id] (subvec source 0 1)))
-        (let [target-id (nth source 1)]
-          (if (contains? (:target-registry state) target-id)
-            {:resource/kind :target-texture, :target/id target-id}
-            (v/reject! "Texture source refers to a missing render target")))
-        resolve-resource (or (resolve-resource source state)
-                             (v/reject!
-                               :unloadable-image
-                               "Image source is not synchronously realizable"))
-        :else source))
+  [source state {:keys [resource-cache texture-source-valid?]}]
+  (cond
+    (= source :image/placeholder) {:resource/kind :placeholder}
+    (and (keyword? source) (contains? (:target-registry state) source))
+    {:resource/kind :target-texture :target/id source}
+    (contains? resource-cache source)
+    (or (get resource-cache source)
+        (v/reject! :unloadable-image "Resource cache entry is not realized"))
+    (map? source) source
+    (and texture-source-valid? (not (or (keyword? source) (string? source) (vector? source)))
+         (texture-source-valid? source)) source
+    :else (v/reject! :unloadable-image "Image source is absent from realized resource cache")))
 
 
-(defn- current-pass-index
+(defn- intersect-rect
+  [[x y w h] [a b c d]]
+  (let [l (max x a) t (max y b)]
+    [l t (max 0 (- (min (+ x w) (+ a c)) l))
+     (max 0 (- (min (+ y h) (+ b d)) t))]))
+
+
+(defn- segment
+  [target color depth op-index]
+  {:target target :color {:load color :store :store}
+   :depth {:load depth :store :store :clear-value 1.0}
+   :op-index op-index :draws []})
+
+
+(defn- start-segment
+  [state color depth]
+  (let [pass (segment (:id (first (:target-stack state))) color depth (:op-index state))
+        i (dec (count (:passes state)))]
+    (if (and (>= i 0) (empty? (get-in state [:passes i :draws]))
+             (or (not (:explicit? (get-in state [:passes i])))
+                 (and (= (:target pass) (get-in state [:passes i :target]))
+                      (= :clear color))))
+      (assoc-in state [:passes i] pass)
+      (update state :passes conj pass))))
+
+
+(defn- retain-segment
   [state]
-  (:pass-index (first (:target-stack state))))
+  (assoc-in state [:passes (dec (count (:passes state))) :explicit?] true))
 
 
 (defn- append-draw
   [state draw]
-  (update-in state [:passes (current-pass-index state) :draws] conj draw))
+  (let [i (dec (count (:passes state)))
+        vp (select-keys (first (:target-stack state)) [:width :height])
+        [x y w h] (reduce intersect-rect [0 0 (:width vp) (:height vp)]
+                          (:clip-stack state))
+        draw (assoc draw :op-index (:op-index state) :viewport vp
+                    :scissor [(min (:width vp) (max 0 x))
+                              (min (:height vp) (max 0 y)) w h])]
+    (cond-> (update-in state [:passes i :draws] conj draw)
+      (empty? (get-in state [:passes i :draws]))
+      (assoc-in [:passes i :rebind]
+                (merge (select-keys (:op draw) [:vertex-buffers :index-buffer :bind-groups])
+                       (select-keys draw [:pipeline :viewport :scissor]))))))
 
 
 (defn lower-frame
+  "Lower v4 bytecode into ordered :passes segments and a :target-registry.
+   :resource-cache maps resource keys to already-realized resources; no
+   acquisition is performed here. Camera and clip descriptions survive target
+   transitions and are resolved against each active target."
   ([frame] (lower-frame frame {}))
   ([frame opts]
    (validate-frame! frame opts)
    (let [{:keys [width height]} (viewport opts)]
-     (loop [ops (seq frame)
+     (loop [ops (seq (map-indexed vector frame))
             state {:model-stack (list (identity-mat4)),
-                   :clip-stack (),
-                   :target-stack (list {:id :default, :pass-index 0}),
+                   :clip-stack (), :clip-descriptions (),
+                   :target-stack (list {:id :default :width width :height height}),
                    :target-registry {},
-                   :passes [{:target-id :default, :draws []}],
+                   :passes [(segment :default :clear :clear 0)],
                    :camera-matrix nil,
                    :camera-pos nil,
                    :depth-test false,
@@ -508,44 +553,51 @@
                    :lights []}]
        (if-not ops
          {:viewport {:width width, :height height},
-          :passes (:passes state),
+          :passes (let [passes (filterv #(or (seq (:draws %)) (:explicit? %)) (:passes state))]
+                    (if (seq passes) passes (:passes state))),
           :target-registry (:target-registry state),
           :geometry-report (vec (:geometry-report state))}
-         (let [op (first ops)
+         (let [[op-index op] (first ops)
+               state (assoc state :op-index op-index)
+               {:keys [width height]} (first (:target-stack state))
+               state (assoc state :clip-stack
+                            (mapv (fn [[m r]] (resolve-clip-rect m r height))
+                                  (:clip-descriptions state)))
+               state (if-let [camera (:camera-state state)]
+                       (assoc state :camera-matrix (build-camera camera width height)) state)
                kind (:op/kind op)]
            (recur
              (next ops)
              (case kind
-               :frame/clear (append-draw state
-                                         {:pipeline :clear,
-                                          :op/kind :frame/clear,
-                                          :color (get op :color [0 0 0 1]),
-                                          :clear-depth 1.0})
+               :frame/clear (let [state (start-segment state :clear :clear)
+                                  i (dec (count (:passes state)))]
+                              (-> state
+                                  (assoc-in [:passes i :explicit?] true)
+                                  (assoc-in [:passes i :color :clear-value]
+                                            (get op :color [0 0 0 1]))))
                :transform/push (update state
                                        :model-stack
                                        conj
                                        (mat4-mul (first (:model-stack state))
                                                  (op->mat4 op)))
                :transform/pop (update state :model-stack rest)
-               :clip/push-rect (update state
-                                       :clip-stack
-                                       conj
-                                       (resolve-clip-rect (matrix4->affine
-                                                            (first (:model-stack
-                                                                     state)))
-                                                          (:rect op)
-                                                          height))
-               :clip/pop (update state :clip-stack rest)
+               :clip/push-rect (update state :clip-descriptions conj
+                                       [(matrix4->affine (first (:model-stack state))) (:rect op)])
+               :clip/pop (update state :clip-descriptions rest)
                :meta/region (update state
                                     :geometry-report
                                     (fnil conj [])
-                                    {:screen-rect (resolve-clip-rect
-                                                    (matrix4->affine
-                                                      (first (:model-stack
-                                                               state)))
-                                                    (:rect op)
-                                                    height),
-                                     :op/meta (:op/meta op)})
+                                    {:screen-rect (reduce intersect-rect
+                                                          (resolve-clip-rect
+                                                            (matrix4->affine
+                                                              (first (:model-stack
+                                                                       state)))
+                                                            (:rect op)
+                                                            height)
+                                                          (cons [0 0 width height] (:clip-stack state))),
+                                     :op/meta (:op/meta op)
+                                     :op-index op-index :paint-order op-index
+                                     :interaction/path (get-in op [:op/meta :interaction/path])})
                :camera3d/set
                (-> state
                    (assoc :camera-matrix (build-camera op width height)
@@ -555,7 +607,8 @@
                             (camera-pos-from-view-matrix vmat)
                             (mapv double
                                   (get op :camera3d/position [0.0 0.0 0.0]))))
-                   (append-draw {:pipeline :camera-reset}))
+                   (start-segment :load :clear)
+                   (retain-segment))
                :state/depth-test (assoc state :depth-test (:enabled op))
                :state/depth-write (assoc state :depth-write (:enabled op))
                :state/lighting-enable (assoc state
@@ -581,20 +634,19 @@
                                      :range (:range op)})
                :light/clear (assoc state :lights [])
                :target/push
-               (let [pass-index (count (:passes state))
-                     target {:id (:target/id op),
-                             :size (:target/size op),
-                             :format (get op :target/format :rgba8unorm)}]
+               (let [target {:id (:target/id op)
+                             :width (:target/width op) :height (:target/height op)
+                             :format (get op :target/format :rgba8)
+                             :clear (get op :target/clear [0 0 0 0]) :mipmap (get op :target/mipmap false)}
+                     state (-> state
+                               (update :target-stack conj target)
+                               (assoc-in [:target-registry (:id target)] target)
+                               (start-segment :clear :clear))]
                  (-> state
-                     (update
-                       :passes
-                       conj
-                       {:target-id (:id target), :target target, :draws []})
-                     (update :target-stack
-                             conj
-                             {:id (:id target), :pass-index pass-index})
-                     (assoc-in [:target-registry (:id target)] target)))
-               :target/pop (update state :target-stack rest)
+                     (assoc-in [:passes (dec (count (:passes state))) :explicit?] true)
+                     (assoc-in [:passes (dec (count (:passes state))) :color :clear-value]
+                               (get op :target/clear [0 0 0 0]))))
+               :target/pop (-> state (update :target-stack rest) (start-segment :load :load))
                :draw/fill-rect (append-draw state
                                             {:pipeline :draw-2d,
                                              :op/kind kind,

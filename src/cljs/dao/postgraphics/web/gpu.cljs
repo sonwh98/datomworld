@@ -490,8 +490,8 @@
 (defn submit-webgpu!
   "WebGPU :submit! for postgraphics-widget. Lazily acquires the GPU
    device on the first call per canvas; subsequent calls reuse the
-   cached pipeline + context. Clear color comes from the first :clear
-   draw in any pass (via the shared packing/clear-color)."
+   cached pipeline + context. Each ordered segment opens its own pass with
+   independent color/depth load and store operations."
   [canvas lowered]
   (let [state-atom (canvas-gpu-state canvas)
         {:keys [state]} @state-atom]
@@ -503,32 +503,38 @@
             ^js device (:device state)
             ^js context (:context state)
             [width height] (resize-canvas! canvas)
-            [r g b a] (pack/clear-color lowered)
             ^js current-texture (.getCurrentTexture context)
             color-view (.createView current-texture)
             ^js depth-texture (ensure-depth-texture! state-atom width height)
             depth-view (.createView depth-texture)
             ^js encoder (.createCommandEncoder device)
-            ^js pass
-            (.beginRenderPass
-              encoder
-              #js {:colorAttachments
-                   #js [#js {:view color-view,
-                             :clearValue #js {:r r, :g g, :b b, :a a},
-                             :loadOp "clear",
-                             :storeOp "store"}],
-                   :depthStencilAttachment #js {:view depth-view,
-                                                :depthClearValue 1.0,
-                                                :depthLoadOp "clear",
-                                                :depthStoreOp "store"}})]
-        (doseq [pass-data (:passes lowered)
-                draw (:draws pass-data)]
-          (case (:pipeline draw)
-            (:mesh-3d :mesh-textured-3d)
-            (encode-mesh! state-atom pass device draw)
-            :line-3d (encode-lines! state-atom pass device draw)
-            nil))
-        (.end pass)
+            segments (:passes lowered)]
+        (doseq [segment segments]
+          (when-not (= :default (:target segment))
+            (throw (ex-info "WebGPU target textures are not supported by this backend"
+                            {:dao.postgraphics/reason :unsupported-op})))
+          (let [[r g b a] (get-in segment [:color :clear-value] [0 0 0 1])
+                ^js pass (.beginRenderPass
+                           encoder
+                           #js {:colorAttachments
+                                #js [#js {:view color-view
+                                          :clearValue #js {:r r :g g :b b :a a}
+                                          :loadOp (name (get-in segment [:color :load]))
+                                          :storeOp (name (get-in segment [:color :store]))}]
+                                :depthStencilAttachment
+                                #js {:view depth-view :depthClearValue 1.0
+                                     :depthLoadOp (name (get-in segment [:depth :load]))
+                                     :depthStoreOp (name (get-in segment [:depth :store]))}})]
+            (doseq [draw (:draws segment)]
+              (let [{:keys [width height]} (:viewport draw)
+                    [x y w h] (:scissor draw)]
+                (.setViewport pass 0 0 width height 0 1)
+                (.setScissorRect pass (int x) (int y) (int w) (int h)))
+              (case (:pipeline draw)
+                (:mesh-3d :mesh-textured-3d) (encode-mesh! state-atom pass device draw)
+                :line-3d (encode-lines! state-atom pass device draw)
+                nil))
+            (.end pass)))
         (.submit (.-queue device) #js [(.finish encoder)])
         nil))))
 

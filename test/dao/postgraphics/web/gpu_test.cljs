@@ -85,8 +85,8 @@
                 :fill [1.0 1.0 1.0 1.0]} {:op/kind :transform/pop}]
         lowered (lower/lower-frame frame
                                    {:viewport-width 100, :viewport-height 50})
-        draw (second (get-in lowered [:passes 0 :draws]))]
-    (is (= :camera-reset (get-in lowered [:passes 0 :draws 0 :pipeline])))
+        draw (first (get-in lowered [:passes 0 :draws]))]
+    (is (= :clear (get-in lowered [:passes 0 :depth :load])))
     (is (= :mesh-3d (:pipeline draw)))
     (is (= true (:depth-test draw)))
     (is (= true (:depth-write draw)))
@@ -117,39 +117,34 @@
                     :normals [[0.0 0.0 1.0] [0.0 0.0 1.0] [0.0 0.0 1.0]],
                     :fill [1.0 1.0 1.0 1.0]}]
                   {:viewport-width 100, :viewport-height 50})
-        draw (second (get-in lowered [:passes 0 :draws]))]
+        draw (first (get-in lowered [:passes 0 :draws]))]
     (is (= [3.0 -2.0 5.0] (get-in draw [:lighting-state :camera-pos])))))
 
 
 (deftest render-targets-produce-addressable-passes
   (let [lowered (lower/lower-frame [{:op/kind :target/push,
                                      :target/id :shadow,
-                                     :target/size [64 64],
-                                     :target/format :rgba8unorm}
+                                     :target/width 64 :target/height 64,
+                                     :target/format :rgba8}
                                     {:op/kind :frame/clear, :color [0 0 0 1]}
                                     {:op/kind :target/pop}
                                     {:op/kind :draw/image,
-                                     :image/source [:target/id :shadow],
+                                     :image/source :shadow,
                                      :rect [0 0 16 16]}]
                                    {:viewport-width 128,
                                     :viewport-height 128,
                                     :supports-render-targets? true,
-                                    :supports-image? true,
-                                    :resolve-resource
-                                    (fn [source _state]
-                                      (when (= source [:target/id :shadow])
-                                        {:resource/kind :target-texture,
-                                         :target/id :shadow}))})]
-    (is (= [:default :shadow] (mapv :target-id (:passes lowered))))
-    (is (= :clear (get-in lowered [:passes 1 :draws 0 :pipeline])))
-    (is (= :draw-2d (get-in lowered [:passes 0 :draws 0 :pipeline])))))
+                                    :supports-image? true})]
+    (is (= [:shadow :default] (mapv :target (:passes lowered))))
+    (is (= :clear (get-in lowered [:passes 0 :color :load])))
+    (is (= :draw-2d (get-in lowered [:passes 1 :draws 0 :pipeline])))))
 
 
 (deftest invalid-target-sampling-is-rejected-canonically
   (testing "missing produced target"
     (is (= :validation-failure
            (try (lower/validate-frame! [{:op/kind :draw/image,
-                                         :image/source [:target/id :missing],
+                                         :image/source :missing,
                                          :rect [0 0 10 10]}]
                                        {:supports-image? true})
                 nil
@@ -159,10 +154,10 @@
            (try (lower/validate-frame!
                   [{:op/kind :target/push,
                     :target/id :shadow,
-                    :target/size [64 64],
-                    :target/format :rgba8unorm}
+                    :target/width 64 :target/height 64,
+                    :target/format :rgba8}
                    {:op/kind :draw/image,
-                    :image/source [:target/id :shadow],
+                    :image/source :shadow,
                     :rect [0 0 10 10]} {:op/kind :target/pop}]
                   {:supports-render-targets? true, :supports-image? true})
                 nil
@@ -172,7 +167,7 @@
 (deftest unresolved-image-resources-are-unloadable
   (is (= :unloadable-image
          (try (lower/lower-frame [{:op/kind :draw/image,
-                                   :image/source :asset/not-ready,
+                                   :image/source "asset/not-ready",
                                    :rect [0 0 10 10]}]
                                  {:viewport-width 100,
                                   :viewport-height 100,
@@ -221,3 +216,41 @@
         (and (= 4.0 (aget data 5)) (= 5.0 (aget data 6)) (= 6.0 (aget data 7))))
       ;; default colour = white
       (is (and (= 1.0 (aget data 8)) (= 1.0 (aget data 11)))))))
+
+
+(deftest submit-opens-ordered-segments-with-independent-attachments
+  (let [descriptors (atom [])
+        commands (atom [])
+        pass #js {:setViewport (fn [& args] (swap! commands conj [:viewport args]))
+                  :setScissorRect (fn [& args] (swap! commands conj [:scissor args]))
+                  :end (fn [] (swap! commands conj [:end]))}
+        encoder #js {:beginRenderPass (fn [descriptor]
+                                        (swap! descriptors conj (js->clj descriptor :keywordize-keys true)) pass)
+                     :finish (fn [] :commands)}
+        texture #js {:createView (fn [] :view)}
+        device #js {:createCommandEncoder (fn [] encoder)
+                    :queue #js {:submit (fn [_] (swap! commands conj [:submit]))}}
+        canvas #js {:width 200 :height 100
+                    :getBoundingClientRect (fn [] #js {:width 200 :height 100})}
+        state (atom {:state :ready :device device
+                     :context #js {:getCurrentTexture (fn [] texture)}
+                     :depth-texture texture :depth-size [200 100]})
+        old-window (.-window js/globalThis)
+        rect {:op/kind :draw/fill-rect :rect [0 0 5 5] :color [1 0 0 1]}
+        camera {:op/kind :camera3d/set :camera3d/projection :perspective
+                :camera3d/fov 45 :camera3d/near 0.1 :camera3d/far 10}
+        lowered (lower/lower-frame [rect {:op/kind :frame/clear :color [0 1 0 1]}
+                                    rect camera rect] (lower-opts))]
+    (set! (.-_daoPgWebgpuState canvas) state)
+    (set! (.-window js/globalThis) #js {:devicePixelRatio 1})
+    (try
+      (webgpu/submit-webgpu! canvas lowered)
+      (is (= ["clear" "clear" "load"]
+             (mapv #(get-in % [:colorAttachments 0 :loadOp]) @descriptors)))
+      (is (= ["clear" "clear" "clear"]
+             (mapv #(get-in % [:depthStencilAttachment :depthLoadOp]) @descriptors)))
+      (is (= ["store" "store" "store"]
+             (mapv #(get-in % [:depthStencilAttachment :depthStoreOp]) @descriptors)))
+      (is (= [:viewport :scissor :end :viewport :scissor :end
+              :viewport :scissor :end :submit] (mapv first @commands)))
+      (finally (set! (.-window js/globalThis) old-window)))))

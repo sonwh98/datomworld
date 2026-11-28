@@ -106,9 +106,16 @@
 
 
 (deftest submit-software-clears-to-clear-color
-  (testing "the :clear color fills the buffer before drawing"
+  (testing "the segment attachment clear color fills the buffer before drawing"
     (let [{:keys [canvas image]} (fake-canvas 4 4)
-          lowered {:passes [{:draws [{:pipeline :clear, :color [1 0 0 1]}]}]}]
+          lowered {:passes [{:target :default,
+                             :color {:load :clear,
+                                     :store :store,
+                                     :clear-value [1 0 0 1]},
+                             :depth {:load :clear,
+                                     :store :store,
+                                     :clear-value 1.0},
+                             :draws []}]}]
       (canvas/submit-software! canvas lowered)
       ;; every pixel's red channel = 255 (the clear color), green = 0
       (let [data (.-data @image)]

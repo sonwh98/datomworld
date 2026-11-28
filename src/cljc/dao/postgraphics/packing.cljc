@@ -169,12 +169,11 @@
 
 
 (defn clear-color
-  "The clear colour for a lowered frame: the first :clear draw's colour in pass
-   order, or opaque black when none is present.  Used by every backend (GPU
-   render-pass clear value and software buffer init alike)."
+  "First default-target segment clear, or opaque black."
   [lowered]
   (or (some (fn [pass]
-              (some (fn [draw] (when (= :clear (:pipeline draw)) (:color draw)))
-                    (:draws pass)))
+              (when (and (= :default (:target pass))
+                         (= :clear (get-in pass [:color :load])))
+                (get-in pass [:color :clear-value] [0.0 0.0 0.0 1.0])))
             (:passes lowered))
       [0.0 0.0 0.0 1.0]))
