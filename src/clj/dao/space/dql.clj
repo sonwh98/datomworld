@@ -16,8 +16,7 @@
 
    Run from the repository root:
 
-     clojure -M -m dao.space.dql --dir build/peer-1 --head build/head.edn \
-             --query '{:find [n p] :where [[e :item/name n] [e :item/price p]]}'
+     clojure -M -m dao.space.dql --dir build/peer-1 --head build/head.edn --query '{:find [n p] :where [[e :item/name n] [e :item/price p]]}'
 
    Options:
      --dir PATH     the dao.jing content log's directory (reads
