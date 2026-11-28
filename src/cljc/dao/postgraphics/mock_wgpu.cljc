@@ -1,0 +1,198 @@
+(ns dao.postgraphics.mock-wgpu
+  "GPU-free FIFO effect interpreter. Records decoded wire fields, enforces
+   resource prerequisites, and supports explicit delayed/failed outcomes."
+  (:require [dao.postgraphics.binary :as b] [dao.host.bytes :as bytes]
+            [dao.stream :as stream]))
+
+
+(defn initial-state
+  ([] (initial-state {}))
+  ([options] (merge {:device-epoch 1 :surface-epoch 1 :surface-format 2
+                     :width 64 :height 64 :resources {} :seen {} :records []
+                     :delayed [] :outbound-pending [] :fail {} :delay #{}}
+                    options)))
+
+
+(defn ready
+  [s]
+  {:event :wgpu/ready :req/id 0 :device-epoch (:device-epoch s)
+   :surface-epoch (:surface-epoch s) :surface-format (:surface-format s)
+   :capabilities {:version 1 :enabled-features [0 0]
+                  :formats (into {} (for [i (range 1 6)] [i {:renderable? true :blendable? (not= 5 i) :filterable? (not= 5 i)}]))
+                  :min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
+                  :max_texture_dimension_2d 8192 :max_storage_buffer_binding_size 134217728 :max_bind_groups 4}})
+
+
+(defn- require-resource
+  [s id kind]
+  (let [r (get-in s [:resources id])]
+    (when (or (nil? r) (:poisoned? r)) (throw (ex-info "Unknown/poisoned resource" {:code -2})))
+    (b/check! (= kind (:kind r)) "Wrong resource kind") r))
+
+
+(defn- view
+  [s id aspect]
+  (let [v (require-resource s id :view) t (require-resource s (:texture-id v) :texture)]
+    (b/check! (= aspect (get-in v [:desc :aspect])) "Wrong attachment aspect")
+    (b/check! (<= (+ (get-in v [:desc :base-mip]) (get-in v [:desc :mip-count])) (get-in t [:desc :mip-count])) "View mip out of range")
+    [v t]))
+
+
+(defn- submit
+  [s e]
+  (let [cmd (b/decode-commands (:cmd-bytes e))]
+    (b/check! (= (:req/id e) (:req/id cmd)) "Header request mismatch")
+    (loop [rs (:records cmd) pass nil pipe nil vertex nil uniform nil sampled [] decoded []]
+      (if-let [r (first rs)]
+        (case (:op r)
+          :begin-pass
+          (let [c (:color-id r) d (:depth-id r)
+                [_ ct] (when (pos? c) (view s c 0))
+                [_ dt] (when (pos? d) (view s d 1))
+                extent (if ct [(get-in ct [:desc :width]) (get-in ct [:desc :height])]
+                           (if dt [(get-in dt [:desc :width]) (get-in dt [:desc :height])] [(:width s) (:height s)]))
+                fmt (if (= c -1) 255 (if ct (get-in ct [:desc :format]) (:surface-format s)))]
+            (when (and ct dt) (b/check! (= (select-keys (:desc ct) [:width :height :sample-count]) (select-keys (:desc dt) [:width :height :sample-count])) "Attachment extents differ"))
+            (recur (next rs) (assoc r :extent extent :format fmt) nil nil nil [] (conj decoded r)))
+          :pipeline (let [p (:cfg (require-resource s (:pipeline-id r) :pipeline))]
+                      (b/check! (= (if (zero? (:color-format p)) (:surface-format s) (:color-format p)) (:format pass)) "Pipeline format mismatch")
+                      (b/check! (= (:depth-attachment p) (if (= -1 (:depth-id pass)) 0 1)) "Pipeline depth mismatch")
+                      (recur (next rs) pass p vertex uniform sampled (conj decoded r)))
+          :vertex (let [v (require-resource s (:buffer-id r) :buffer)]
+                    (b/check! (odd? (quot (:usage v) 2)) "Not vertex usage")
+                    (b/check! (<= (:offset r) (:size v)) "Vertex offset")
+                    (recur (next rs) pass pipe [v (:offset r)] uniform sampled (conj decoded r)))
+          :index (let [v (require-resource s (:buffer-id r) :buffer)]
+                   (b/check! (and (odd? (quot (:usage v) 4)) (<= (:offset r) (:size v))) "Invalid index binding")
+                   (recur (next rs) (assoc pass :index [v r]) pipe vertex uniform sampled (conj decoded r)))
+          :uniforms (let [v (require-resource s (:buffer-id r) :buffer) o (:arena-offset r)]
+                      (b/check! (and (odd? (quot (:usage v) 8)) (zero? (mod o 256)) (<= (+ o 192) (:size v))) "Invalid uniform range/alignment")
+                      (recur (next rs) pass pipe vertex v sampled (conj decoded r)))
+          :texture (let [[v _] (view s (:view-id r) (get pipe :texture-sample-kind 0))
+                         _ (require-resource s (:sampler-id r) :sampler)]
+                     (doseq [id [(:color-id pass) (:depth-id pass)] :when (pos? id)]
+                       (let [a (require-resource s id :view) x (:desc a) y (:desc v)]
+                         (b/check! (not (and (= (:texture-id a) (:texture-id v)) (= (:aspect x) (:aspect y))
+                                             (< (:base-mip x) (+ (:base-mip y) (:mip-count y)))
+                                             (< (:base-mip y) (+ (:base-mip x) (:mip-count x))))) "Overlapping sampled attachment")))
+                     (recur (next rs) pass pipe vertex uniform (conj sampled v) (conj decoded r)))
+          :lights (let [v (require-resource s (:buffer-id r) :buffer)]
+                    (b/check! (and (odd? (quot (:usage v) 16)) (zero? (mod (:offset r) 256))
+                                   (<= (+ (:offset r) 48 (* 48 (:count r))) (:size v))) "Invalid lights range")
+                    (recur (next rs) pass pipe vertex uniform sampled (conj decoded r)))
+          :viewport (do (b/check! (and (every? #(let [x (% r)] (and (number? x) (<= 0 x 1.0e30))) [:x :y :w :h :min-depth :max-depth])
+                                       (<= (:min-depth r) (:max-depth r) 1)) "Invalid viewport")
+                        (recur (next rs) pass pipe vertex uniform sampled (conj decoded r)))
+          :scissor (let [[w h] (:extent pass) [x y sw sh] (b/clamp-scissor (mapv r [:x :y :w :h]) w h)]
+                     (recur (next rs) pass pipe vertex uniform sampled (conj decoded (assoc r :x x :y y :w sw :h sh))))
+          (:draw :draw-indexed)
+          (do (b/check! pipe "Missing pipeline")
+              (when (= :draw-indexed (:op r))
+                (let [[buffer binding] (:index pass)
+                      size (if (= 0 (:fmt binding)) 2 4)]
+                  (b/check! (and buffer (<= (+ (:offset binding) (* size (+ (:first-index r) (:index-count r)))) (:size buffer))) "Index range/missing binding")))
+              (when-not (= 6 (:kind pipe))
+                (b/check! (and vertex uniform) "Missing draw bindings")
+                (when (= :draw (:op r))
+                  (b/check! (<= (+ (second vertex) (* 48 (+ (:first-vertex r) (:vertex-count r)))) (:size (first vertex))) "Vertex range")))
+              (recur (next rs) pass pipe vertex uniform sampled (conj decoded r)))
+          :end-pass (recur (next rs) nil nil nil nil [] (conj decoded r)))
+        (assoc cmd :records decoded)))))
+
+
+(defn- interpret
+  [s e]
+  (let [id (:res/id e) kind (:effect e)]
+    (case kind
+      :wgpu/create-pipeline (let [cfg (b/decode-cfg (:cfg-bytes e))]
+                              [(assoc-in s [:resources id] {:kind :pipeline :cfg cfg}) cfg])
+      (:wgpu/create-texture :wgpu/create-texture-view :wgpu/create-sampler)
+      (let [t (case kind :wgpu/create-texture :texture :wgpu/create-texture-view :view :sampler)
+            desc (b/decode-descriptor t (:desc-bytes e))
+            r (cond-> {:kind t :desc desc} (= t :view) (assoc :texture-id (:texture-id e)))]
+        (when (= t :view) (require-resource s (:texture-id e) :texture))
+        [(assoc-in s [:resources id] r) desc])
+      :wgpu/create-buffer (do (b/check! (and (integer? (:size e)) (<= 0 (:size e) b/max-id) (<= 0 (:usage e) 31)) "Buffer scalar range")
+                              [(assoc-in s [:resources id] (assoc (select-keys e [:size :usage]) :kind :buffer)) (select-keys e [:size :usage])])
+      :wgpu/write-buffer (let [r (require-resource s id :buffer)]
+                           (b/check! (and (odd? (:usage r)) (<= 0 (:offset e)) (<= (+ (:offset e) (bytes/length (:data-bytes e))) (:size r))) "Invalid write range/usage")
+                           [s {:offset (:offset e)}])
+      :wgpu/write-texture (do (require-resource s id :texture) [s {:mip (:mip e)}])
+      :wgpu/destroy-resource
+      (do (when-not (contains? (:resources s) id)
+            (throw (ex-info "Unknown/destroyed resource" {:code -2})))
+          [(update s :resources dissoc id) {}])
+      :wgpu/submit-frame [s (submit s e)]
+      :wgpu/resize [(merge s (select-keys e [:width :height])) (select-keys e [:width :height])]
+      :wgpu/poll [s {:wait? (:wait? e)}]
+      (b/malformed! "Unknown effect"))))
+
+
+(defn handle-effect
+  "Pure [mock-state effect] → [mock-state events]. :fail maps req ID or effect
+   kind to negative error code; :delay is a set of req IDs or effect kinds."
+  [s e]
+  (let [key [(:device-epoch e) (:req/id e)]]
+    (if (contains? (:seen s) key)
+      [(update s :records conj {:kind (:effect e) :req/id (:req/id e) :duplicate? true}) (get-in s [:seen key])]
+      (let [base (merge (select-keys e [:req/id :device-epoch :res/id]) {:surface-epoch (:surface-epoch s)})
+            [s decoded events]
+            (try
+              (when-not (= (:device-epoch s) (:device-epoch e)) (throw (ex-info "Obsolete epoch" {:code -2})))
+              (when-let [code (or (get-in s [:fail (:req/id e)]) (get-in s [:fail (:effect e)]))]
+                (throw (ex-info "Injected failure" {:code code})))
+              (when (and (contains? #{:wgpu/create-buffer :wgpu/create-pipeline :wgpu/create-texture :wgpu/create-texture-view :wgpu/create-sampler} (:effect e))
+                         (contains? (:resources s) (:res/id e))) (throw (ex-info "Reused resource ID" {:code -2})))
+              (let [[s decoded] (interpret s e)
+                    ok (assoc base :event :wgpu/ok)
+                    events (if (= :wgpu/submit-frame (:effect e))
+                             [(merge base {:event :wgpu/frame-presented} (select-keys e [:generation-id :submission-id]))]
+                             [ok])]
+                [s decoded events])
+              (catch #?(:cljd Object :clj Exception :cljs :default) ex
+                [(if (contains? #{:wgpu/write-buffer :wgpu/write-texture} (:effect e))
+                   (assoc-in s [:resources (:res/id e) :poisoned?] true) s)
+                 nil [(assoc base :event :wgpu/error :code (get (ex-data ex) :code -7) :message (str ex))]]))
+            delayed? (or (contains? (:delay s) (:req/id e)) (contains? (:delay s) (:effect e)))
+            record {:kind (:effect e) :req/id (:req/id e) :decoded decoded
+                    :byte-counts (into {} (for [k [:cfg-bytes :desc-bytes :data-bytes :cmd-bytes] :when (get e k)] [k (bytes/length (get e k))]))}
+            s (-> s (update :records conj record) (assoc-in [:seen key] (if delayed? [] events)))]
+        (if delayed? [(update s :delayed into events) []] [s events])))))
+
+
+(defn release-delayed
+  [s]
+  [(reduce (fn [s e] (update-in s [:seen [(:device-epoch e) (:req/id e)]] (fnil conj []) e))
+           (assoc s :delayed []) (:delayed s)) (:delayed s)])
+
+
+(defn bind
+  [effects events options]
+  (assoc (initial-state options) :effect-reader effects :event-writer events
+         :cursor (:dao.stream/cursor (stream/cursor effects :dao.stream/newest))))
+
+
+(defn bootstrap
+  [s]
+  (update s :outbound-pending conj (ready s)))
+
+
+(defn- flush-events
+  [s]
+  (loop [s s]
+    (if-let [e (first (:outbound-pending s))]
+      (let [r (stream/append! (:event-writer s) e)]
+        (cond (= :dao.stream/ok (:dao.stream/outcome r)) (recur (update s :outbound-pending #(vec (rest %))))
+              (or (= :dao.stream/full (:dao.stream/outcome r)) (:dao.stream/retry? r)) s
+              :else (assoc s :disconnected? true))) s)))
+
+
+(defn step-until-blocked
+  [s]
+  (loop [s (flush-events s) n 0]
+    (if (or (:disconnected? s) (seq (:outbound-pending s)) (>= n 64)) s
+        (let [r (stream/next (:effect-reader s) (:cursor s)) o (:dao.stream/outcome r)]
+          (cond (= o :dao.stream/ok) (let [[s events] (handle-effect (assoc s :cursor (:dao.stream/cursor r)) (:dao.stream/value r))]
+                                       (recur (flush-events (update s :outbound-pending into events)) (inc n)))
+                (or (= o :dao.stream/blocked) (:dao.stream/retry? r)) s
+                :else (assoc s :disconnected? true))))))
