@@ -9,6 +9,7 @@ use std::{
 mod context;
 mod events;
 mod replay;
+mod surface;
 use context::*;
 type Result<T> = std::result::Result<T, (i64, String)>;
 fn fail<T>(code: i64, msg: impl Into<String>) -> Result<T> {
@@ -130,13 +131,13 @@ abi!(jolt_wgpu_create_context(cfg:*const u8,cfg_len:usize) {
     let ctx=Context::new(u64at(b,8), epoch)?;
     s.next=next; s.device_epoch=epoch; s.contexts.insert(next,ctx); Ok(next)
 });
-abi!(jolt_wgpu_destroy_context(ctx:i64) { if state().contexts.remove(&ctx).is_none() { return fail(-1,"invalid context"); } Ok(0) });
+abi!(jolt_wgpu_destroy_context(ctx:i64) { with_ctx(ctx,|c| {c.ensure_window_thread()?;Ok(0)})?; if state().contexts.remove(&ctx).is_none() { return fail(-1,"invalid context"); } Ok(0) });
 abi!(jolt_wgpu_attach_surface(ctx:i64,kind:u32,width:u32,height:u32,handle:*const u8,handle_len:usize) {
     let b=unsafe { bytes(handle,handle_len)? };
     with_ctx(ctx,|c| c.attach(kind,width,height,b))
 });
-abi!(jolt_wgpu_detach_surface(ctx:i64) { with_ctx(ctx,|c| { c.target=None; c.depth=None; Ok(0) }) });
-abi!(jolt_wgpu_resize(ctx:i64,width:u32,height:u32) { with_ctx(ctx,|c| { if c.target.is_none() { return fail(-11,"no surface attached"); } c.resize(width,height) }) });
+abi!(jolt_wgpu_detach_surface(ctx:i64) { with_ctx(ctx,|c| c.detach()) });
+abi!(jolt_wgpu_resize(ctx:i64,width:u32,height:u32) { with_ctx(ctx,|c| { if !c.attached() { return fail(-11,"no surface attached"); } c.resize(width,height) }) });
 abi!(jolt_wgpu_query_capabilities(ctx:i64,buf:*mut u8,cap:usize) { with_ctx(ctx,|c| unsafe { output(buf,cap,&c.caps()) }) });
 abi!(jolt_wgpu_create_buffer(ctx:i64,res_id:u64,usage:u32,size:u64) {
     with_ctx(ctx,|c| {
