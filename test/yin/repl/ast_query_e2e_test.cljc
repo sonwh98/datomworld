@@ -94,7 +94,7 @@
                       [require-line
                        "(defn inc [i] (+ i 1))"
                        (q-line join-q "(quote i)")])]
-        (is (= (pr-str '#{[i [[3 1] 3 [3 0]]]}) res)
+        (is (= "#{['i [[3 1] 3 [3 0]]]}" res)
             (str
               "the variable i in $ joins to $ast and $occ vi"
               "a its :yin/address"))))))
@@ -244,18 +244,18 @@
          [_ [_ _ repop]] (evaluate
                            s-reset [require-line "(+ 1 2)" (q-line
                                                              names-q)])]
-        (is (str/includes? before "[+]") "+ is present in $ast before reset")
+        (is (str/includes? before "['+]") "+ is present in $ast before reset")
         (is (= {:ast [] :occ #{}} (ast-index/relations (:ast-indexer s-reset)))
             "reset clears the AST relations in state")
         (is (str/includes? reset-msg "reset"))
-        (is (not (str/includes? after "[+]"))
+        (is (not (str/includes? after "['+]"))
             "+ is absent from $ast after reset")
         (is (= {:ast [] :occ #{}} (ast-index/relations (:ast-indexer s-vm)))
             "vm selection clears the AST relations in state")
         (is (str/starts-with? switch-msg "Switched to"))
-        (is (not (str/includes? after-vm "[+]"))
+        (is (not (str/includes? after-vm "['+]"))
             "+ is absent from $ast after vm switch")
-        (is (str/includes? repop "[+]")
+        (is (str/includes? repop "['+]")
             "fresh evaluation repopulates the AST relations")))))
 
 
@@ -505,7 +505,7 @@
                                                                       ?v]])])]
                       (is (= vec-res map-res)
                           "vector and map query forms produce identical answers over $ast")
-                      (is (str/includes? vec-res "[+]")
+                      (is (str/includes? vec-res "['+]")
                           "the variable + is returned in the answer")
                       (is (str/includes? arity-few "(:yin.repl.query/query-failed)")
                           arity-few)
