@@ -1,0 +1,348 @@
+(ns dao.postgraphics.wgpu-renderer-test
+  (:require [clojure.test :refer [deftest is]]
+            [dao.host.bytes :as bytes]
+            [dao.postgraphics.binary :as b]
+            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.wgpu-renderer :as renderer]
+            [dao.postgraphics.mock-wgpu :as mock]
+            [dao.postgraphics.terminal :as terminal]
+            [dao.stream :as stream] [dao.stream.ringbuffer :as rb]))
+
+
+(def config
+  {:f32-bits #?(:cljd (fn [_] (throw (ex-info "Inject Dart adapter for Dart lane" {})))
+                :clj (fn [x] (if (Double/isNaN (double x)) 0x7fc00000 (Float/floatToIntBits (float x))))
+                :cljs (fn [x]
+                        (if (js/isNaN x) 0x7fc00000
+                            (let [f (js/Float32Array. 1) u (js/Uint32Array. (.-buffer f))]
+                              (aset f 0 x) (aget u 0)))))
+   :viewport-size [64 64] :supports-render-targets? true
+   :generation-id "g" :generation-id-fn (constantly "recovered")})
+
+
+(def clear-frame [{:op/kind :frame/clear :color [0 0 0 1]}])
+(def rect {:op/kind :draw/fill-rect :rect [0 0 16 8] :color [1 0 0 1]})
+(def rect-frame (into clear-frame [{:op/kind :clip/push-rect :rect [2 3 10 11]} rect {:op/kind :clip/pop}]))
+
+
+(defn hex
+  [b]
+  (let [digits "0123456789abcdef"]
+    (apply str (mapcat #(vector (nth digits (quot % 16)) (nth digits (mod % 16))) (bytes/to-vector b)))))
+
+
+(defn ready-state
+  []
+  (renderer/handle-event (renderer/initial-state config) (mock/ready (mock/initial-state))))
+
+
+(defn encode
+  [s frame]
+  (renderer/encode-frame s (lower/lower-frame frame config) {:generation-id "g" :submission-id 0}))
+
+
+(defn normalized
+  [x]
+  (cond (bytes/bytes? x) (bytes/to-vector x)
+        (map? x) (into {} (map (fn [[k v]] [k (normalized v)]) x))
+        (sequential? x) (mapv normalized x)
+        :else x))
+
+
+(defn ring
+  []
+  (:dao.stream/handle (rb/create! {:dao.stream/type rb/transport-type rb/capacity-key 256})))
+
+
+(defn values
+  [h]
+  (loop [c (:dao.stream/cursor (stream/cursor h :dao.stream/oldest)) out []]
+    (let [r (stream/next h c)]
+      (if (= :dao.stream/ok (:dao.stream/outcome r))
+        (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r))) out))))
+
+
+(defn rig
+  [options]
+  (let [frames (ring) events (ring) effects (ring) signals (ring)
+        r (renderer/bind frames events effects (assoc config :signal-handle signals))
+        h (mock/bind effects events options)
+        h (mock/step-until-blocked (mock/bootstrap h))]
+    {:frames frames :events events :effects effects :signals signals
+     :r (renderer/step-until-blocked r) :h h}))
+
+
+(defn cycle-rig
+  [{:keys [r h] :as rig}]
+  (let [r (renderer/step-until-blocked r) h (mock/step-until-blocked h)]
+    (assoc rig :h h :r (renderer/step-until-blocked r))))
+
+
+(deftest golden-wire
+  (let [[_ clear-effects] (encode (ready-state) clear-frame)
+        [_ rect-effects] (encode (ready-state) rect-frame)]
+    (is (= "01000000000000000001000000000000" (hex (b/encode-cfg {}))))
+    (is (= "010000000100000000000000010000000000000000000000000000000000010001000000000000000000000000000000803f0000803f0200" (hex (:cmd-bytes (last clear-effects)))))
+    (is (= "010000000600000000000000010000000000000000000000000000000000010001000000000000000000000000000000803f0000803f05000100000000000000030000000000000000000000804200008042000000000000803f040002000000320000000a0000000b00000006000200000000000000000000000000000008000300000000000000000000000b000600000000000000010000000200" (hex (:cmd-bytes (last rect-effects)))))
+    (is (= 56 (bytes/length (:cmd-bytes (last clear-effects)))))
+    (is (= [:begin-pass :pipeline :viewport :scissor :vertex :uniforms :draw :end-pass]
+           (mapv :op (:records (b/decode-commands (:cmd-bytes (last rect-effects)))))))
+    (is (= [2 50 10 11] (mapv (nth (:records (b/decode-commands (:cmd-bytes (last rect-effects)))) 3) [:x :y :w :h])))))
+
+
+(deftest nested-segments
+  (let [frame [rect {:op/kind :target/push :target/id :a :target/width 32 :target/height 24}
+               rect {:op/kind :target/push :target/id :b :target/width 8 :target/height 8}
+               rect {:op/kind :target/pop} rect {:op/kind :target/pop} rect]
+        lowered (lower/lower-frame frame config)
+        [_ effects] (encode (ready-state) frame)
+        cmd (b/decode-commands (:cmd-bytes (last effects)))
+        passes (filterv #(= :begin-pass (:op %)) (:records cmd))
+        [_ outcomes] (reduce (fn [[s out] e] (let [[s events] (mock/handle-effect s e)] [s (into out events)])) [(mock/initial-state) []] effects)]
+    (is (= [:default :a :b :a :default] (mapv :target (:passes lowered))))
+    (is (= [[1 1 0 0] [1 1 0 0] [1 1 0 0] [0 0 0 0] [0 0 0 0]]
+           (mapv #(mapv % [:color-load :depth-load :color-store :depth-store]) passes)))
+    (is (= 5 (count (filter #(= :end-pass (:op %)) (:records cmd)))))
+    (is (= (mapv :color-id passes) [0 4 9 4 0]))
+    (is (= :wgpu/frame-presented (:event (last outcomes))))))
+
+
+(deftest asynchronous-round-trip-and-delayed-ack
+  (let [rig (rig {:delay #{:wgpu/submit-frame}})
+        _ (terminal/put-frame! (:frames rig) rect-frame)
+        rig (cycle-rig rig)]
+    (is (nil? (get-in rig [:r :terminal :presented-frame-id])))
+    (is (some? (get-in rig [:r :terminal :pending-submission])))
+    (is (empty? (filter #(= :dao.terminal/presented-geometry (:message/kind %)) (values (:signals rig)))))
+    (let [[h events] (mock/release-delayed (:h rig))
+          _ (doseq [e events] (stream/append! (:events rig) e))
+          done (cycle-rig (assoc rig :h h))]
+      (is (= 0 (get-in done [:r :terminal :presented-frame-id])))
+      (is (nil? (get-in done [:r :terminal :pending-submission])))
+      (doseq [e events] (stream/append! (:events done) e))
+      (is (= 0 (get-in (cycle-rig done) [:r :terminal :presented-frame-id])))
+      (is (= 1 (count (filter #(= :dao.terminal/presented-geometry (:message/kind %)) (values (:signals done)))))))))
+
+
+(deftest immediate-terminal-ack
+  (let [frames (ring) t (terminal/bind frames {:generation-id "g" :present-frame! (constantly {:geometry-report []})})]
+    (terminal/put-frame! frames clear-frame)
+    (let [result (terminal/step-until-blocked t)]
+      (is (= 0 (get-in result [:binding :presented-frame-id])))
+      (is (nil? (get-in result [:binding :pending-submission]))))))
+
+
+(deftest caching-and-determinism
+  (let [[s first-effects] (encode (ready-state) rect-frame)
+        [_ second-effects] (encode s rect-frame)
+        [_ repeated] (encode (ready-state) rect-frame)
+        strip-req (fn [fx] (-> (:cmd-bytes (last fx)) b/decode-commands (dissoc :req/id)))]
+    (is (= [:wgpu/submit-frame] (mapv :effect second-effects)))
+    (is (= (strip-req first-effects) (strip-req second-effects)))
+    (is (= (normalized first-effects) (normalized repeated)))
+    (is (= 2 (count (filter #(= :wgpu/create-buffer (:effect %)) first-effects))))
+    (is (= 2 (count (filter #(= :wgpu/write-buffer (:effect %)) first-effects))))))
+
+
+(deftest canonical-rejection-and-failed-outcome
+  (let [rig (rig {}) _ (terminal/put-frame! (:frames rig) [{:op/kind :unknown}]) rig (cycle-rig rig)]
+    (is (= 1 (count (filter #(= :dao.terminal/rejection (:message/kind %)) (values (:signals rig)))))))
+  (let [rig (rig {:fail {:wgpu/write-buffer -7}})
+        _ (terminal/put-frame! (:frames rig) rect-frame)
+        rig (cycle-rig rig) rig (cycle-rig rig)]
+    (is (nil? (get-in rig [:r :terminal :presented-frame-id])))
+    (is (= 1 (count (filter #(= :dao.terminal/frame-skipped (:message/kind %)) (values (:signals rig))))))
+    (is (= -2 (:code (last (values (:events rig))))))))
+
+
+(deftest loss-recovery-retains-frozen-data
+  (let [rig (rig {}) _ (terminal/put-frame! (:frames rig) rect-frame) rig (cycle-rig rig)
+        old-cache (get-in rig [:r :static-buffers])
+        _ (stream/append! (:events rig) {:event :wgpu/device-lost :device-epoch 1})
+        rig (cycle-rig rig)]
+    (is (false? (get-in rig [:r :ready?])))
+    (is (= (mapv (comp bytes/to-vector :bytes val) old-cache)
+           (mapv (comp bytes/to-vector :bytes val) (get-in rig [:r :static-buffers]))))
+    (stream/append! (:events rig) (mock/ready (mock/initial-state {:device-epoch 2})))
+    (let [r (renderer/step-until-blocked (:r rig))
+          h (assoc (:h rig) :device-epoch 2 :resources {})
+          _ (terminal/put-frame! (:frames rig) rect-frame)
+          done (cycle-rig (assoc rig :r r :h h))]
+      (is (= "recovered" (get-in done [:r :terminal :generation-id])))
+      (is (= 0 (get-in done [:r :terminal :presented-frame-id])))
+      (is (= 2 (count (filter #(= :dao.terminal/reset (:message/kind %)) (values (:signals done))))))
+      (is (= 4 (count (filter #(= :wgpu/write-buffer (:kind %)) (get-in done [:h :records]))))))))
+
+
+(deftest descriptors-caps-poll-and-f32
+  (doseq [[kind n] [[:context 24] [:texture 24] [:view 16] [:sampler 14]]]
+    (let [data (b/encode-descriptor kind {})]
+      (is (= n (bytes/length data))) (is (= 1 (:version (b/decode-descriptor kind data))))))
+  (is (= "0000c07f" (hex (b/floats config [##NaN]))))
+  (is (= [0.0 1.0 -2.5] (mapv #(b/read-f32 (b/floats config [0 1 -2.5]) %) [0 4 8])))
+  (let [caps (b/frozen (concat (b/u32 1) (b/u32 3) (b/u32 0) [7 7 3 1 1]
+                               (mapcat b/u32 [256 256 8192 65536 4])))
+        decoded (b/decode-capabilities caps)]
+    (is (= 37 (bytes/length caps))) (is (= [3 0] (:enabled-features decoded)))
+    (is (= 256 (:min_uniform_buffer_offset_alignment decoded)))
+    (is (true? (get-in decoded [:formats 1 :filterable?]))))
+  (let [data (b/frozen (concat (b/u16 1) (b/i64 7) (b/u32 2)
+                               (b/u16 3) (b/i64 0) (b/u32 2) (b/u32 9)))]
+    (is (= [{:event :wgpu/frame-presented :req/id 7 :device-epoch 2}
+            {:event :wgpu/device-lost :reason 9 :req/id 0 :device-epoch 2}] (b/decode-poll data)))))
+
+
+(deftest malformed-wire-and-poisoning
+  (let [[_ effects] (encode (ready-state) rect-frame) data (:cmd-bytes (last effects))
+        n (bytes/length data)]
+    ;; All byte truncations except the valid empty header and full stream.
+    (doseq [i (range n) :when (not= i 12)]
+      (is (= -7 (try (b/decode-commands (bytes/slice data 0 i)) nil
+                     (catch #?(:cljd Object :clj Exception :cljs :default) e (:code (ex-data e)))))))
+    (let [invalid (bytes/slice data 0 n)]
+      (bytes/set! invalid 12 255)
+      (is (= -7 (try (b/decode-commands invalid) nil (catch #?(:cljd Object :clj Exception :cljs :default) e (:code (ex-data e))))))))
+  (let [cfg (b/encode-cfg {})] (bytes/set! cfg 15 1)
+       (is (= -7 (try (b/decode-cfg cfg) nil (catch #?(:cljd Object :clj Exception :cljs :default) e (:code (ex-data e))))))))
+
+
+(deftest no-production-before-ready-and-repeatable-ready
+  (let [rig (rig {}) r (:r rig)]
+    (is (= r (renderer/handle-event r (mock/ready (:h rig)))))
+    (is (empty? (values (:effects rig)))))
+  (let [frames (ring) events (ring) effects (ring)
+        r (renderer/bind frames events effects config)]
+    (terminal/put-frame! frames rect-frame)
+    (renderer/step-until-blocked r)
+    (is (empty? (values effects)))))
+
+
+(deftest uniform-arena-snapshots
+  (let [scene [rect {:op/kind :transform/push :translate [4 0]} rect {:op/kind :transform/pop}]
+        [_ fx] (encode (ready-state) scene)
+        uniforms (filterv #(= :uniforms (:op %)) (:records (b/decode-commands (:cmd-bytes (last fx)))))
+        upload (last (filter #(= :wgpu/write-buffer (:effect %)) fx))
+        data (:data-bytes upload)]
+    (is (= [0 256] (mapv :arena-offset uniforms)))
+    (is (= 1 (count (set (map :buffer-id uniforms)))))
+    (is (= 512 (bytes/length data)))
+    (is (every? zero? (map #(bytes/get data %) (concat (range 192 256) (range 448 512)))))
+    (is (not= (b/read-f32 data 48) (b/read-f32 data 304)))))
+
+
+(deftest failed-later-chunk-poisons-submit-and-deduplicates
+  (let [[_ effects] (encode (ready-state) rect-frame)
+        before-submit (butlast effects)
+        s (reduce (fn [s e] (first (mock/handle-effect s e))) (mock/initial-state) before-submit)
+        vertex (first (filter #(= :wgpu/create-buffer (:effect %)) effects))
+        write {:effect :wgpu/write-buffer :req/id 100 :device-epoch 1 :res/id (:res/id vertex)
+               :offset 4 :data-bytes (b/frozen [0 0 0 0])}
+        [s accepted] (mock/handle-effect s write)
+        [s failed] (mock/handle-effect (assoc-in s [:fail 101] -7) (assoc write :req/id 101))
+        [s rejected] (mock/handle-effect s (last effects))
+        [duplicate repeated] (mock/handle-effect s (last effects))]
+    (is (= :wgpu/ok (:event (first accepted))))
+    (is (= -7 (:code (first failed))))
+    (is (= -2 (:code (first rejected))))
+    (is (not-any? #(= :wgpu/frame-presented (:event %)) rejected))
+    (is (= rejected repeated))
+    (is (:duplicate? (last (:records duplicate))))))
+
+
+(deftest append-pressure-retains-identical-effects-and-one-in-flight
+  (let [frames (ring) events (ring) signals (ring)
+        accepted (atom []) attempts (atom []) open? (atom false)
+        writer (reify stream/IDaoStreamWriter
+                 (append!
+                   [_ e]
+                   (swap! attempts conj e)
+                   (when @open? (swap! accepted conj e))
+                   {:dao.stream/outcome (if @open? :dao.stream/ok :dao.stream/full)}))
+        r (renderer/bind frames events writer (assoc config :signal-handle signals))
+        _ (stream/append! events (mock/ready (mock/initial-state)))
+        _ (terminal/put-frame! frames rect-frame)
+        pending (renderer/step-until-blocked r)
+        again (renderer/step-until-blocked pending)]
+    (is (seq (:outbound-pending pending)))
+    (is (= (:outbound-pending pending) (:outbound-pending again)))
+    (is (nil? (get-in again [:terminal :presented-frame-id])))
+    (is (apply identical? @attempts))
+    (reset! open? true)
+    (let [sent (renderer/step-until-blocked again)]
+      (is (empty? (:outbound-pending sent)))
+      (is (= 6 (count @accepted)))
+      (terminal/put-frame! frames rect-frame)
+      (renderer/step-until-blocked sent)
+      (is (= 6 (count @accepted))))))
+
+
+(deftest mid-frame-clear-and-resolved-format-cache
+  (let [[s fx] (encode (ready-state) [rect {:op/kind :frame/clear :color [0 1 0 1]} rect])
+        rs (:records (b/decode-commands (:cmd-bytes (last fx))))
+        changed (renderer/handle-event s {:event :wgpu/surface-reconfigured :device-epoch 1 :surface-format 1})
+        [_ next-fx] (encode changed [rect {:op/kind :frame/clear :color [0 1 0 1]} rect])]
+    (is (= 2 (count (filter #(= :begin-pass (:op %)) rs))))
+    (is (= 2 (count (filter #(= :end-pass (:op %)) rs))))
+    (is (= 1 (count (filter #(= :wgpu/create-pipeline (:effect %)) next-fx))))
+    (is (= 0 (count (filter #(= :wgpu/create-buffer (:effect %)) next-fx))))))
+
+
+(deftest cfg-kinds-and-integer-domains
+  (doseq [kind (range 7)]
+    (let [fmt (if (= kind 5) 255 0) cfg (b/encode-cfg {:kind kind :color-format fmt})]
+      (is (= kind (:kind (b/decode-cfg cfg))))
+      (is (= fmt (:color-format (b/decode-cfg cfg))))))
+  (is (= b/max-id (b/read-id (b/frozen (b/i64 b/max-id)) 0 false)))
+  (is (= -1 (b/read-id (b/frozen (b/i64 -1)) 0 true)))
+  (is (= [255 255 255 255] (b/i32 -1)))
+  (is (= -7 (try (b/i64 (inc b/max-id)) nil (catch #?(:cljd Object :clj Exception :cljs :default) e (:code (ex-data e)))))))
+
+
+(deftest resource-ids-increase-across-device-recovery
+  (let [[before first-effects] (encode (ready-state) rect-frame)
+        lost (renderer/handle-event before {:event :wgpu/device-lost :device-epoch 1})
+        ready (renderer/handle-event lost (mock/ready (mock/initial-state {:device-epoch 2})))
+        [after recovered-effects] (encode ready rect-frame)
+        creates #{:wgpu/create-pipeline :wgpu/create-buffer :wgpu/create-texture
+                  :wgpu/create-texture-view :wgpu/create-sampler}
+        ids (fn [effects] (mapv :res/id (filter #(contains? creates (:effect %)) effects)))
+        first-ids (ids first-effects)
+        recovered-ids (ids recovered-effects)]
+    (is (= (:next-res before) (:next-res lost) (:next-res ready)))
+    (is (seq first-ids))
+    (is (seq recovered-ids))
+    (is (< (apply max first-ids) (apply min recovered-ids)))
+    (is (apply < (concat first-ids recovered-ids)))
+    (is (> (:next-res after) (:next-res before)))))
+
+
+(deftest duplicate-active-resource-is-minus-two
+  (doseq [kind [:wgpu/create-buffer :wgpu/create-pipeline :wgpu/create-texture
+                :wgpu/create-texture-view :wgpu/create-sampler]]
+    (let [s (assoc-in (mock/initial-state) [:resources 1] {:kind :buffer :size 16 :usage 3})
+          [after events] (mock/handle-effect s {:effect kind :req/id 2 :device-epoch 1 :res/id 1})]
+      (is (= :wgpu/error (:event (first events))))
+      (is (= -2 (:code (first events))))
+      (is (= (:resources s) (:resources after)))))
+  (let [create {:effect :wgpu/create-buffer :req/id 1 :device-epoch 1 :res/id 1 :size 16 :usage 3}
+        [s original] (mock/handle-effect (mock/initial-state) create)
+        [after retried] (mock/handle-effect s create)]
+    (is (= :wgpu/ok (:event (first original))))
+    (is (= original retried))
+    (is (= (:resources s) (:resources after)))))
+
+
+(deftest destroy-unknown-or-destroyed-resource-is-minus-two
+  (let [s (assoc-in (mock/initial-state) [:resources 1] {:kind :buffer :size 16 :usage 3})
+        destroy {:effect :wgpu/destroy-resource :req/id 1 :device-epoch 1 :res/id 1}
+        [s unknown] (mock/handle-effect s (assoc destroy :res/id 2))
+        [s destroyed] (mock/handle-effect s (assoc destroy :req/id 2))
+        [s retried] (mock/handle-effect s (assoc destroy :req/id 2))
+        [s repeated] (mock/handle-effect s (assoc destroy :req/id 3))
+        [_ obsolete] (mock/handle-effect (assoc s :device-epoch 2) (assoc destroy :req/id 4))]
+    (is (= -2 (:code (first unknown))))
+    (is (= :wgpu/ok (:event (first destroyed))))
+    (is (not (contains? (:resources s) 1)))
+    (is (= destroyed retried))
+    (is (= -2 (:code (first repeated))))
+    (is (= -2 (:code (first obsolete))))))
