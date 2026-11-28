@@ -4,6 +4,11 @@
    :task (apply shell "bb" "src/dev/build_cache.clj"
                 "antlr" *command-line-args*)}
 
+  jing:peer
+  {:doc "A standalone dao.jing.dht storage peer: clojure -M -m dao.jing.dht.peer with the arguments given (--dir PATH for a durable jing.file log, --port N, --bind-host H, --peers H:P,... to join a mesh, solo absent; --publish true|false). Usage: bb jing:peer --help"
+   :task (System/exit
+           (:exit (apply shell {:continue true} "clojure" "-M" "-m" "dao.jing.dht.peer" *command-line-args*)))}
+
   autobahn:jolt
   {:doc "J6f Autobahn conformance: starts the testee and the Dockerized pinned suite, waits for the READY barrier, runs harness.py per role, collects results/, and shuts both sides down. Usage: bb autobahn:jolt <role> <agent>"
    :task (apply shell {:continue true} "bash" "tools/jolt-autobahn/launch.sh" *command-line-args*)}
