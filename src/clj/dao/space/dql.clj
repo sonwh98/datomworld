@@ -88,17 +88,17 @@
     file (edn/read-string (slurp file))
 
     (or dir log) (let [h (jing-file/create-content-file (or log (str (io/file dir "content.jing"))))
-              a (address-from o)]
-          (try
-            (when-not a
-              (throw (ex-info (str "no address: pass --address or --head\n" (usage)) {})))
-            (let [v (jing/get h a
-                              ::absent]
-              (when (= v ::absent)
-                (throw (ex-info (str "address " a " not present in "
-                                     (or log (str dir "/content.jing"))) {})))
-              v)
-            (finally (jing/close! h))))
+                       a (address-from o)]
+                   (try
+                     (when-not a
+                       (throw (ex-info (str "no address: pass --address or --head\n" (usage)) {})))
+                     (let [v (jing/get h a
+                                       ::absent)]
+                       (when (= v ::absent)
+                         (throw (ex-info (str "address " a " not present in "
+                                              (or log (str dir "/content.jing"))) {})))
+                       v)
+                     (finally (jing/close! h))))
 
     :else (throw (ex-info (str "no content source: pass --dir, --log or --file\n" (usage)) {}))))
 
