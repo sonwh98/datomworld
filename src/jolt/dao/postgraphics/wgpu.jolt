@@ -1,0 +1,130 @@
+(ns dao.postgraphics.wgpu
+  "Jolt-owned copies across the eighteen-symbol r4 ABI. W0a pipelines append
+   UTF-8 WGSL to cfg bytes. No Chez-managed storage is handed to native code."
+  (:require [jolt.ffi :as ffi] [jolt.scheme :as scheme]
+            [dao.host.bytes :as bytes] [dao.host.text :as text]
+            [dao.postgraphics.binary :as binary]))
+
+
+(def library
+  (or (System/getenv "JOLT_WGPU_LIBRARY")
+      (str (System/getProperty "user.dir") "/build/native/macos/jolt-wgpu/lib/libjolt_wgpu.dylib")))
+
+
+(ffi/load-library library)
+(ffi/defcfn layout-version "jolt_wgpu_layout_version" [] :uint32)
+
+
+(defn assert-layout!
+  [expected]
+  (let [actual (layout-version)]
+    (when-not (= expected actual)
+      (throw (ex-info "jolt-wgpu layout mismatch" {:expected expected :actual actual :library library})))
+    actual))
+
+
+(assert-layout! 1)
+(ffi/defcfn c-last-error "jolt_wgpu_last_error" [:pointer :size_t] :int64)
+(ffi/defcfn c-create-context "jolt_wgpu_create_context" [:pointer :size_t] :int64 :blocking)
+(ffi/defcfn c-destroy-context "jolt_wgpu_destroy_context" [:int64] :int64)
+(ffi/defcfn c-attach "jolt_wgpu_attach_surface" [:int64 :uint32 :uint32 :uint32 :pointer :size_t] :int64)
+(ffi/defcfn c-detach "jolt_wgpu_detach_surface" [:int64] :int64)
+(ffi/defcfn c-caps "jolt_wgpu_query_capabilities" [:int64 :pointer :size_t] :int64)
+(ffi/defcfn c-buffer "jolt_wgpu_create_buffer" [:int64 :uint64 :uint32 :uint64] :int64)
+(ffi/defcfn c-texture "jolt_wgpu_create_texture" [:int64 :uint64 :pointer :size_t] :int64)
+(ffi/defcfn c-view "jolt_wgpu_create_texture_view" [:int64 :uint64 :uint64 :pointer :size_t] :int64)
+(ffi/defcfn c-sampler "jolt_wgpu_create_sampler" [:int64 :uint64 :pointer :size_t] :int64)
+(ffi/defcfn c-pipeline "jolt_wgpu_create_pipeline" [:int64 :uint64 :pointer :size_t] :int64 :blocking)
+(ffi/defcfn c-write-buffer "jolt_wgpu_write_buffer" [:int64 :uint64 :uint64 :pointer :size_t] :int64)
+(ffi/defcfn c-write-texture "jolt_wgpu_write_texture" [:int64 :uint64 :uint32 :pointer :size_t] :int64)
+(ffi/defcfn c-destroy-resource "jolt_wgpu_destroy_resource" [:int64 :uint64] :int64)
+(ffi/defcfn c-resize "jolt_wgpu_resize" [:int64 :uint32 :uint32] :int64)
+(ffi/defcfn c-submit "jolt_wgpu_submit_frame" [:int64 :pointer :size_t] :int64 :blocking)
+(ffi/defcfn c-poll "jolt_wgpu_poll" [:int64 :uint32 :pointer :size_t] :int64 :blocking)
+
+
+(def f32-bits
+  (scheme/eval-string "(lambda (x) (let ([v (inexact x)]) (if (flnan? v) #x7fc00000 (let ([b (make-bytevector 4)]) (bytevector-ieee-single-set! b 0 v (endianness little)) (bytevector-u32-ref b 0 (endianness little))))))"))
+
+
+(defn with-native
+  [n f]
+  (let [p (ffi/alloc (max n 1))]
+    (when (ffi/null? p) (throw (ex-info "Native allocation failed" {:bytes n})))
+    (try (f p) (finally (ffi/free p)))))
+
+
+(defn copy-in
+  [data f]
+  (with-native (bytes/length data)
+    (fn [p] (ffi/write-array p data) (f p (bytes/length data)))))
+
+
+(defn last-error
+  []
+  (let [n (c-last-error ffi/null 0)]
+    (with-native (inc n) (fn [p] (c-last-error p (inc n)) (text/utf8-decode (ffi/read-array p n))))))
+
+
+(defn result
+  [rc]
+  (if (neg? rc) {:event :wgpu/error :code rc :message (last-error)} {:event :wgpu/ok :value rc}))
+
+
+(defn checked
+  [rc]
+  (let [r (result rc)] (if (= :wgpu/error (:event r)) (throw (ex-info (:message r) r)) rc)))
+
+
+(defn create-context!
+  []
+  (copy-in (binary/encode-descriptor :context {}) #(checked (c-create-context %1 %2))))
+
+
+(defn attach!
+  [ctx kind width height blob]
+  (copy-in blob #(checked (c-attach ctx kind width height %1 %2))))
+
+
+(defn pipeline!
+  [ctx id cfg wgsl]
+  (copy-in (binary/frozen (concat (bytes/to-vector cfg) (bytes/to-vector (text/utf8-encode wgsl))))
+           #(checked (c-pipeline ctx id %1 %2))))
+
+
+(defn texture!
+  [ctx id desc]
+  (copy-in desc #(checked (c-texture ctx id %1 %2))))
+
+
+(defn view!
+  [ctx id texture desc]
+  (copy-in desc #(checked (c-view ctx id texture %1 %2))))
+
+
+(defn submit!
+  [ctx commands]
+  (copy-in commands #(checked (c-submit ctx %1 %2))))
+
+
+(defn poll!
+  [ctx wait?]
+  (loop [capacity 4096]
+    (let [snapshot (with-native capacity
+                     (fn [p]
+                       (let [n (checked (c-poll ctx (if wait? 1 0) p capacity))]
+                         (if (> n capacity) n (ffi/read-array p n)))))]
+      (if (number? snapshot) (recur snapshot) (binary/decode-poll snapshot)))))
+
+
+(defn capabilities
+  [ctx]
+  (with-native 37 (fn [p] (checked (c-caps ctx p 37)) (binary/decode-capabilities (ffi/read-array p 37)))))
+
+
+;; Feature-gated test ABI is resolved only when requested, never on production load.
+(defn readback!
+  [ctx texture width height]
+  (ffi/defcfn c-readback "jolt_wgpu_test_readback" [:int64 :uint64 :uint32 :uint32 :uint32 :uint32 :uint32 :pointer :size_t] :int64)
+  (let [n (* width height 4)]
+    (with-native n (fn [p] (checked (c-readback ctx texture 0 0 0 width height p n)) (ffi/read-array p n)))))

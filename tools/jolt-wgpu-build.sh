@@ -12,6 +12,15 @@ mode=${1:-build}
 "$watchdog" 300 cargo build --release --locked --manifest-path "$crate/Cargo.toml"
 mkdir -p "$destination"
 cp "$crate/target/release/libjolt_wgpu.dylib" "$destination/libjolt_wgpu.dylib"
+# The demo uses a separate feature-gated image; production's 18-symbol ABI is unchanged.
+"$watchdog" 300 cargo build --release --locked --features test-readback --manifest-path "$crate/Cargo.toml"
+mkdir -p "$destination/demo" "$PWD/build/native/macos/jolt-sdl3"
+cp "$crate/target/release/libjolt_wgpu.dylib" "$destination/demo/libjolt_wgpu.dylib"
+# Restore the release target to the production feature set for export checks below.
+"$watchdog" 300 cargo build --release --locked --manifest-path "$crate/Cargo.toml"
+"$watchdog" 60 clang -dynamiclib -fobjc-arc $(pkg-config --cflags sdl3) \
+  native/jolt-sdl3/shim.m $(pkg-config --libs sdl3) -framework Cocoa \
+  -o "$PWD/build/native/macos/jolt-sdl3/libjolt_sdl3.dylib"
 if [[ "$mode" == probe ]]; then
   "$watchdog" 300 cargo test -p jolt-wgpu --locked --features test-readback,test-panic --manifest-path "$crate/Cargo.toml" -- --nocapture
   symbols=$(mktemp)

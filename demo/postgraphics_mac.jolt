@@ -1,0 +1,101 @@
+(ns demo.postgraphics-mac
+  "W2 macOS window gate. FIFO presentation, main-thread SDL events, explicit
+   lifetime cleanup. Pixel oracle replays the identical scene offscreen: the
+   presented swapchain image is released and is not a readback source."
+  (:require [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
+            [dao.postgraphics.binary :as binary] [dao.host.bytes :as bytes]))
+
+
+(def shader
+  "@vertex fn vs_main(@builtin(vertex_index) i:u32)->@builtin(position) vec4<f32> {
+     var p=array<vec2<f32>,6>(vec2(-0.5,-0.5),vec2(0.5,-0.5),vec2(-0.5,0.5),
+                             vec2(-0.5,0.5),vec2(0.5,-0.5),vec2(0.5,0.5));
+     return vec4(p[i],0.0,1.0);
+   }
+   @fragment fn fs_main()->@location(0) vec4<f32> { return vec4(0.8,0.4,0.2,1.0); }")
+
+
+(defn commands
+  [req color-id pipeline width height]
+  (binary/encode-commands {:f32-bits gpu/f32-bits} req
+                          [{:op :begin-pass :color-id color-id :depth-id -1 :color-load 1 :color-store 0
+                            :depth-load 1 :depth-store 0 :clear-r 0.1 :clear-g 0.2 :clear-b 0.3 :clear-a 1 :clear-depth 1}
+                           {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
+                           {:op :scissor :x 0 :y 0 :w width :h height}
+                           {:op :pipeline :pipeline-id pipeline}
+                           {:op :draw :vertex-count 6 :first-vertex 0 :instance-count 1}
+                           {:op :end-pass}]))
+
+
+(defn pixel-check!
+  [ctx req]
+  (gpu/checked (gpu/c-detach ctx))
+  (gpu/attach! ctx 2 64 64 (binary/frozen []))
+  (gpu/pipeline! ctx 2 (binary/encode-cfg {:color-format 1 :depth-attachment 0}) shader)
+  (gpu/texture! ctx 3 (binary/encode-descriptor :texture {:width 64 :height 64 :format 1 :usage 3}))
+  (gpu/view! ctx 4 3 (binary/encode-descriptor :view {}))
+  (gpu/submit! ctx (commands req 4 2 64 64))
+  (gpu/poll! ctx true)
+  (let [data (gpu/readback! ctx 3 64 64)
+        pixel (fn [x y] (mapv #(bytes/get data (+ (* 4 (+ x (* y 64))) %)) (range 4)))
+        rect (pixel 32 32) background (pixel 0 0)
+        near? (fn [a b] (every? true? (map #(<= -1 (- %1 %2) 1) a b)))
+        pass? (and (near? rect [204 102 51 255]) (near? background [26 51 77 255]))]
+    (println "READBACK offscreen-identical-scene rect=" rect "background=" background "pixel=" (if pass? "PASS" "FAIL"))
+    (when-not pass? (throw (ex-info "Pixel self-check failed" {:rect rect :background background})))
+    pass?))
+
+
+(defn present-visible!
+  [ctx n]
+  (loop [attempt 0]
+    (let [req (+ (* n 1000) attempt 1)
+          outcome (try (gpu/submit! ctx (commands req 0 1 800 600))
+                       :presented
+                       (catch Exception e
+                         (if (and (contains? #{-12 -13} (:code (ex-data e))) (< attempt 300)) :retry (throw e))))]
+      (if (= :retry outcome)
+        (if (sdl/exit-requested?) false
+            (do (sdl/delay-ms 16) (recur (inc attempt))))
+        (let [events (gpu/poll! ctx false)]
+          (when-not (some #(and (= :wgpu/frame-presented (:event %)) (= req (:req/id %))) events)
+            (throw (ex-info "Missing presentation fact" {:frame n :events events})))
+          true)))))
+
+
+(defn main!
+  [args]
+  (if (some #{"--layout-mismatch"} args)
+    (try (gpu/assert-layout! 2) (throw (ex-info "Mismatch was accepted" {}))
+         (catch Exception e
+           (if (= 2 (:expected (ex-data e)))
+             (println "LAYOUT mismatch REFUSED expected=2 actual=1") (throw e))))
+    (let [frames (if-let [v (second (drop-while #(not= "--frames" %) args))] (Long/parseLong v) 300)]
+      (when-not (pos? frames) (throw (ex-info "--frames must be positive" {})))
+      (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
+      (let [window (sdl/open!)]
+        (try
+          (let [ctx (gpu/create-context!)]
+            (try
+              (gpu/attach! ctx 1 800 600 (sdl/handle-blob window))
+              (gpu/pipeline! ctx 1 (binary/encode-cfg {:depth-attachment 0}) shader)
+              (gpu/poll! ctx false)
+              (let [start (sdl/ticks)
+                    rendered (loop [n 0]
+                               (if (or (= n frames) (sdl/exit-requested?)) n
+                                   (let [tick (sdl/ticks)]
+                                     (if-not (present-visible! ctx n) n
+                                             (do
+                                               ;; FIFO is native vsync; also bound producer cadence.
+                                               (let [remaining (- 16 (- (sdl/ticks) tick))]
+                                                 (when (pos? remaining) (sdl/delay-ms remaining)))
+                                               (recur (inc n)))))))
+                    elapsed (- (sdl/ticks) start)]
+                (pixel-check! ctx (inc (* 1000 rendered)))
+                (println (str "DEMO frames=" rendered " avg-present-ms=" (double (/ elapsed (max 1 rendered)))
+                              " pixel=PASS readback=offscreen-identical-scene")))
+              (finally (gpu/checked (gpu/c-destroy-context ctx)))))
+          (finally (sdl/destroy-window window) (sdl/quit)))))))
+
+
+(main! *command-line-args*)

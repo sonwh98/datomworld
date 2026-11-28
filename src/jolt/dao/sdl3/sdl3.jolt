@@ -1,0 +1,45 @@
+(ns dao.sdl3.sdl3
+  "Minimal macOS SDL3 shell; all calls stay on the process main thread."
+  (:require [jolt.ffi :as ffi] [dao.postgraphics.wgpu :as gpu]
+            [dao.postgraphics.binary :as binary]))
+
+
+(ffi/load-library "/opt/homebrew/lib/libSDL3.dylib")
+(ffi/load-library (str (System/getProperty "user.dir") "/build/native/macos/jolt-sdl3/libjolt_sdl3.dylib"))
+(ffi/defcfn init "SDL_Init" [:uint32] :uint8)
+(ffi/defcfn create-window "SDL_CreateWindow" [:string :int32 :int32 :uint64] :pointer)
+(ffi/defcfn poll-event "SDL_PollEvent" [:pointer] :uint8)
+(ffi/defcfn destroy-window "SDL_DestroyWindow" [:pointer] :void)
+(ffi/defcfn window-properties "SDL_GetWindowProperties" [:pointer] :uint32)
+(ffi/defcfn nsview "dao_sdl3_nsview" [:pointer] :uint64)
+(ffi/defcfn show-window "dao_sdl3_show" [:pointer] :void)
+(ffi/defcfn quit "SDL_Quit" [] :void)
+(ffi/defcfn get-error "SDL_GetError" [] :string)
+(ffi/defcfn delay-ms "SDL_Delay" [:uint32] :void)
+(ffi/defcfn ticks "SDL_GetTicks" [] :uint64)
+
+
+(defn open!
+  []
+  (when (zero? (init 32)) (throw (ex-info (get-error) {})))
+  (let [w (create-window "dao.postgraphics" 800 600 0)]
+    (when (ffi/null? w) (quit) (throw (ex-info (get-error) {})))
+    (show-window w) w))
+
+
+(defn handle-blob
+  [window]
+  (let [view (nsview window)]
+    (when (zero? view) (throw (ex-info "SDL NSView unavailable" {})))
+    (binary/frozen (concat (binary/u32 1) (binary/u32 1) (binary/uint 8 view) (repeat 16 0)))))
+
+
+(defn exit-requested?
+  []
+  (gpu/with-native 128
+                   (fn [p]
+                     (loop [exit? false]
+                       (if (zero? (poll-event p)) exit?
+                           (let [b (ffi/read-array p 128) kind (binary/read-uint b 0 4)
+                                 escape? (and (= kind 768) (= 41 (binary/read-uint b 24 4)))]
+                             (recur (or exit? escape? (= kind 256) (= kind 528)))))))))
