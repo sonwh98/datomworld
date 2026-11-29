@@ -68,3 +68,13 @@ The latest same-pin pair I could reconcile was run ID `20261128-23`, SHA `4cacfc
 The lanes overlapped. On shiva the last Node job was the TypeScript corpus at **36,464.94 s** (`~/ci/datomworld-nightly-node/target-ci/node-shards-20261128-1108/runs-ndjson.txt:39`). Of the P1s, only the two T3 collection checks directly touch that job. The corpus loads and six VM legs still run. The arithmetic, PHP dump, GUI, codec and other changes mostly shave work from jobs that finished earlier. Using the longest lane as the elapsed-time proxy gives **36,976 s ≈ 10 h 16 min after P1**, rounded to the minute. This estimate assumes similar setup, launch offsets, worker contention and lane outcomes. It is not a forecast for a green Dart run, a sum of shard savings or an exact post-change measurement.
 
 For a current-head estimate, use the next ordinary same-SHA nightly that completes all three legs. For before/after attribution on a disposable checkout, time only the named vars or corpus slices inside the usual worker, record qualified var, host, tier, fixture ID, mode and monotonic duration, and compare the observed critical job finishes. For the JVM preserve both standalone cold and normal subsystem-order receipts. Reconcile the exact retired rows, surviving named pins and host registrations before accepting any P2. No tests, builds, dry-run planners or fault probes were executed for this audit.
+
+---
+
+**Routing correction (2026-11-29, master-green seat):** this audit was produced by
+`gpt-6.2-astra` on jupiter (codex lane), not by `gemini-4-argon` (agy on shiva) — agy's
+quota was exhausted at dispatch time and astra was the second-family substitution. The
+findings filename previously misattributed the producing model; renamed to the correct
+sanitized model name per the artifact protocol. The dispatch prompt header's
+Destination line likewise predates the substitution and names the original agy
+routing intent, not the actual execution.
