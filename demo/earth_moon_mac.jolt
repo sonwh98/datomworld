@@ -83,38 +83,42 @@
                          (shader-for-draw (:format @state) draw))
           (swap! state assoc-in [:pipelines cache-key] id) id))))
 
+(def max-retry-attempts 300)
+(def max-consecutive-skips 10000)
+(def retryable-surface-codes #{-10 -12 -13})
+
 (defn submit-present! [ctx state commands req]
   (loop [attempt 0]
-    (let [failure (try (gpu/submit! ctx commands) nil
-                       (catch Exception e e))
+    (let [failure (try (gpu/submit! ctx commands) nil (catch Exception e e))
           code (:code (ex-data failure))
-          ;; macOS reports an obscured window's surface as occluded (-13). The
-          ;; first occluded frame is retried briefly, to ride out a transient
-          ;; activation gap; a persistent streak then skips fast, because the
-          ;; gate's pixel assertions replay the identical scene offscreen and
-          ;; an invisible window must not stall the run. Timeout/outdated
-          ;; (-12/-10) keep the longer bounded retry.
-          cap (if (= -13 code)
-                (if (pos? (get @state :occluded-streak 0)) 3 40)
-                300)]
-      (cond
-        (nil? failure)
-        (do (swap! state assoc :occluded-streak 0)
-            (let [events (gpu/poll! ctx true)]
-              (when (some #(contains? #{:wgpu/error :wgpu/device-lost} (:event %)) events)
-                (throw (ex-info "GPU terminal failure" {:events events})))
-              (when-not (some #(and (= :wgpu/frame-presented (:event %)) (= req (:req/id %))) events)
-                (throw (ex-info "Missing presentation fact" {:events events :req req})))
-              req))
-        (and (contains? #{-10 -12 -13} code) (< attempt cap))
-        (do (when (sdl/exit-requested?) (throw (ex-info "Window closed during acquisition" {})))
-            (sdl/delay-ms 16)
-            (recur (inc attempt)))
-        (= -13 code)
-        (do (swap! state (fn [s] (-> s (update :occluded (fnil inc 0))
-                                      (update :occluded-streak (fnil inc 0)))))
-            nil)
-        :else (throw failure)))))
+          outcome (if failure
+                    (if (contains? retryable-surface-codes code)
+                      (if (< attempt max-retry-attempts) :retry :skipped)
+                      (throw failure))
+                    :presented)]
+      (case outcome
+        ;; Like the input demo, drain SDL events between acquisition retries.
+        :retry (if (sdl/exit-requested?)
+                 :exit
+                 (do (sdl/delay-ms 16) (recur (inc attempt))))
+        :skipped
+        (let [consecutive (inc (get @state :consecutive-skips 0))
+              total (inc (get @state :skipped-frames 0))]
+          (when (> consecutive max-consecutive-skips)
+            (throw (ex-info (str "Consecutive skipped-frame cap (" max-consecutive-skips ") exhausted")
+                            {:consecutive-skips consecutive :skipped-frames total :cap max-consecutive-skips})))
+          (swap! state (fn [s]
+                         (cond-> (assoc s :consecutive-skips consecutive :skipped-frames total)
+                           (= -13 code) (update :occluded (fnil inc 0)))))
+          :skipped)
+        :presented
+        (let [events (gpu/poll! ctx true)]
+          (when (some #(contains? #{:wgpu/error :wgpu/device-lost} (:event %)) events)
+            (throw (ex-info "GPU terminal failure" {:events events})))
+          (when-not (some #(and (= :wgpu/frame-presented (:event %)) (= req (:req/id %))) events)
+            (throw (ex-info "Missing presentation fact" {:events events :req req})))
+          (swap! state assoc :consecutive-skips 0)
+          :presented)))))
 
 (defn present-frame! [ctx state cache caps frame]
   (let [lowered (lower/lower-frame frame {:viewport-width 800 :viewport-height 600 :resource-cache cache})
@@ -137,15 +141,28 @@
         req (:next-req @state)
         commands (mac/commands config req lowered (:resources @state) pipelines uniform lights (:slices arenas))]
     (swap! state update :next-req inc)
-    (submit-present! ctx state commands req)
-    (swap! state assoc :last-lowered lowered)
-    {:geometry-report (:geometry-report lowered)}))
+    (let [outcome (submit-present! ctx state commands req)]
+      (when (= :presented outcome)
+        (swap! state assoc :last-lowered lowered))
+      (cond-> {:req-id req :device-epoch 0 :outcome outcome}
+        (= :presented outcome) (assoc :geometry-report (:geometry-report lowered))))))
 
 (defn step! [binding]
   (let [result (terminal/step binding)]
-    (when-not (= :presented (:status result))
-      (throw (ex-info "Terminal did not present" (dissoc result :binding))))
-    (:binding result)))
+    (when-not (= :outbound-pending (:status result))
+      (throw (ex-info "Terminal did not submit" (dissoc result :binding))))
+    ;; The synchronous terminal path acknowledges every return value. Use its
+    ;; explicit ack/drop path so a skipped frame never publishes geometry or
+    ;; advances the last presented frame id.
+    (let [binding (:binding result)
+          pending (:pending-submission binding)
+          outcome (:outcome pending)]
+      (assoc (case outcome
+               :presented (terminal/ack-presentation!
+                            (terminal/submission-accepted! binding 0) pending)
+               :skipped (terminal/drop-submission! binding)
+               :exit (terminal/drop-submission! binding))
+             :last-outcome outcome))))
 
 (defn dump-frame! [path pixels width height]
   (spit path (str "P3\n" width " " height "\n255\n"
@@ -192,20 +209,25 @@
     (runner/set-earth-texture! :earth) (runner/set-moon-texture! :moon) (runner/set-ring-texture! :ring)
     (try
       (let [binding (terminal/bind runner/frame-stream
-                                  {:signal-handle signals :generation-id "earth-moon-mac"
+                                  {:signal-handle signals :generation-id "earth-moon-mac" :async? true
                                    :present-frame! #(present-frame! ctx state cache caps %)
                                    :on-error (fn [e] (throw e))})
             start (sdl/ticks)
             _ (runner/reset-scene! 0)
             [binding rendered]
             (loop [binding binding n 0]
-              (if (or (= n frames) (sdl/exit-requested?)) [binding n]
-                  (let [tick (sdl/ticks)
-                        _ (when (pos? n) (runner/tick! (* n 16)))
-                        binding (step! binding)
-                        remaining (- 16 (- (sdl/ticks) tick))]
-                    (when (pos? remaining) (sdl/delay-ms remaining))
-                    (recur binding (inc n)))))
+              (cond
+                (= n frames) [binding n]
+                (sdl/exit-requested?) [(assoc binding :last-outcome :exit) n]
+                :else
+                (let [tick (sdl/ticks)
+                      _ (when (pos? n) (runner/tick! (* n 16)))
+                      binding (step! binding)
+                      remaining (- 16 (- (sdl/ticks) tick))]
+                  (if (= :exit (:last-outcome binding))
+                    [binding n]
+                    (do (when (pos? remaining) (sdl/delay-ms remaining))
+                        (recur binding (inc n)))))))
             elapsed (- (sdl/ticks) start)]
         ;; Known tick zero, identical full scene and encoder, fresh offscreen surface.
         (gpu/checked (gpu/c-detach ctx))
@@ -213,25 +235,27 @@
         (gpu/poll! ctx true)
         (swap! state assoc :format 1)
         (runner/reset-scene! 0)
-        (step! binding)
+        (when-not (= :presented (:last-outcome (step! binding)))
+          (throw (ex-info "Offscreen oracle frame did not present" {})))
         (let [pixels (gpu/readback! ctx 0 800 600)
               _ (dump-frame! "/tmp/earth-moon-gpu-tick0.ppm" pixels 800 600)
               _ (dump-oracle! (:last-lowered @state) 800 600)
               _ (println "EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm")
               result (mac/pixel-oracle (:last-lowered @state) pixels 800 600)
               occluded (get @state :occluded 0)
-              presented (- rendered occluded)]
+              skipped (get @state :skipped-frames 0)
+              presented (- rendered skipped)]
           (println (str "EARTH_MOON_READBACK tick=0 lit=" (:lit result) " shadow=" (:shadow result)
                         " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")
                         " texture-tint=" (if (:texture-tint result) "PASS" "FAIL")))
           (when-not (:pass? result) (throw (ex-info "Earth/Moon pixel self-check failed" result)))
           (println (str "EARTH_MOON_MAC frames=" rendered " presented=" presented
-                        " occluded=" occluded
+                        " skipped=" skipped " occluded=" occluded
                         " avg-present-ms="
                         (if (pos? presented) (double (/ elapsed presented)) "n/a")
                         " pixel=PASS readback=offscreen-identical-scene hemisphere=PASS"
                         " texture-tint=PASS textures=" (:texture-mode @state))))
-        (when-not auto-close?
+        (when-not (or auto-close? (= :exit (:last-outcome binding)))
           (loop [] (when-not (sdl/exit-requested?) (sdl/delay-ms 16) (recur)))))
       (finally
         (stream/close! signals)

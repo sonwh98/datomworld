@@ -52,7 +52,7 @@
 
 
 (def max-retry-attempts 300)
-(def max-consecutive-skips 1000)
+(def max-consecutive-skips 10000)
 (def retryable-surface-codes #{-10 -12 -13})
 
 
@@ -111,7 +111,7 @@
                             (let [skipped (inc skipped)
                                   consecutive-skips (inc consecutive-skips)]
                               (when (> consecutive-skips max-consecutive-skips)
-                                (throw (ex-info "Consecutive skipped-frame cap (1000) exhausted"
+                                (throw (ex-info (str "Consecutive skipped-frame cap (" max-consecutive-skips ") exhausted")
                                                 {:frame n :skipped skipped
                                                  :consecutive-skips consecutive-skips
                                                  :cap max-consecutive-skips})))
