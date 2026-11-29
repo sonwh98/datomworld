@@ -74,9 +74,11 @@
    If minting does not answer ok, the binding holds no cursor and its first
    `step` reports :error.
 
-   `:submission-id` is the terminal-local ingress sequence: it counts
-   observed submissions (presented, rejected, or skipped), not stream
-   positions. `:presented-frame-id` is the id of the last presented frame:
+   `:next-submission-id` allocates positive terminal-local submission ids.
+   `:submission-id` exposes that next id to async presenters; synchronous
+   bindings retain the legacy zero-based ingress count (presented, rejected,
+   or skipped). Neither is a stream position.
+   `:presented-frame-id` is the id of the last presented frame:
    nil until the first presentation, then 0, 1, ...; rejections and skips do
    not advance it."
   [frame-handle
@@ -99,7 +101,7 @@
                    :async? async?, :ack-timeout-ms (or ack-timeout-ms 1000),
                    :max-outbound (or max-outbound 64), :lifecycle :preparation,
                    :outbound-pending [],
-                   :submission-id 0,
+                   :submission-id (if async? 1 0), :next-submission-id 1,
                    :presented-frame-id nil,
                    :closed? false,
                    :validate-frame! validate-frame!,
@@ -141,15 +143,19 @@
    presentation. A retry retains that id. Returns a new binding, like step."
   [binding attempt]
   (let [pending (:pending-submission binding)
+        submission-id (if pending (:submission-id pending) (:next-submission-id binding))
+        _ (when-not (and (integer? submission-id) (<= 1 submission-id 9007199254740991))
+            (v/reject! :resource-exhausted "Submission ID exhausted"))
         attempt (assoc (merge pending attempt)
                        :req-id (or (:req-id attempt) (:req/id attempt) (:req-id pending))
-                       :submission-id (if pending (:submission-id pending) (:submission-id binding))
+                       :submission-id submission-id
                        :generation-id (:generation-id binding))]
     (when-not (and (some? (:req-id attempt)) (some? (:device-epoch attempt)))
       (throw (ex-info "Submission requires request id and device epoch" {})))
     (cond-> (assoc binding :lifecycle :outbound-pending :pending-submission attempt
                    :device-epoch (:device-epoch attempt) :append-accepted? false)
-      (nil? pending) (update :submission-id inc))))
+      (nil? pending) (update :submission-id inc)
+      (nil? pending) (update :next-submission-id inc))))
 
 
 (defn submission-accepted!
@@ -230,7 +236,8 @@
           (emit-signal! (assoc binding :generation-id g
                                :device-epoch (:device-epoch event)
                                :transport-disconnected? false
-                               :presented-frame-id nil :submission-id 0)
+                               :presented-frame-id nil :submission-id (if (:async? binding) 1 0)
+                               :next-submission-id 1)
                         (reset-signal g)))
         binding)
       :surface/tick
@@ -289,6 +296,9 @@
           :dao.stream/ok
           (let [{b :binding status :status} (accept-frame! binding (:dao.stream/value read))]
             {:binding (assoc b :cursor (:dao.stream/cursor read)
+                             :next-submission-id (if (= :rejected status)
+                                                   (inc (:next-submission-id binding))
+                                                   (:next-submission-id b))
                              :submission-id (if (= :rejected status)
                                               (inc submission-id)
                                               (:submission-id b)))
@@ -298,7 +308,8 @@
           {:binding (-> binding
                         (emit-signal! (frame-skipped-signal submission-id))
                         (assoc :cursor (:dao.stream/cursor read)
-                               :submission-id (inc submission-id)))
+                               :submission-id (inc submission-id)
+                               :next-submission-id (inc (:next-submission-id binding))))
            :status :gap}
           {:binding (-> binding
                         (emit-signal! (transport-error-signal outcome presented-frame-id))

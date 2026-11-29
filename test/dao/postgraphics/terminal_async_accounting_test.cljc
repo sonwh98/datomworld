@@ -1,6 +1,8 @@
 (ns dao.postgraphics.terminal-async-accounting-test
   (:require [clojure.test :refer [deftest is]]
             [dao.postgraphics.terminal :as t]
+            [dao.postgraphics.wgpu-renderer :as renderer]
+            [dao.postgraphics.mock-wgpu :as mock]
             [dao.stream :as s] [dao.stream.ringbuffer :as rb]))
 
 
@@ -42,7 +44,7 @@
   (let [sig (ring) b (t/begin-submission! (make-binding sig) attempt)
         retry (t/begin-submission! b {:req-id 8})
         done (t/drop-submission! retry)]
-    (is (= 0 (get-in retry [:pending-submission :submission-id])))
+    (is (= 1 (get-in retry [:pending-submission :submission-id])))
     (is (= 8 (get-in retry [:pending-submission :req-id])))
     (is (= done (t/drop-submission! done)))
     (is (nil? (:presented-frame-id done)))
@@ -115,8 +117,8 @@
         retry (t/begin-submission! accepted {:req-id 8})
         accepted-again (t/submission-accepted! retry 50)]
     (is (= :outbound-pending status))
-    (is (= 1 (:submission-id b)))
-    (is (= 0 (get-in b [:pending-submission :submission-id])))
+    (is (= 2 (:submission-id b)))
+    (is (= 1 (get-in b [:pending-submission :submission-id])))
     (is (= :blocked (:status (t/step b))))
     (is (= 1010 (:ack-deadline-ms accepted)))
     (is (= accepted (t/submission-accepted! accepted 20)))
@@ -188,5 +190,107 @@
         lost (t/emit-signal! b signal)]
     (is (:transport-disconnected? lost))
     (is (nil? (:pending-submission lost)))
-    (is (= [signal (t/frame-skipped-signal 0)] (:outbound-pending lost)))
+    (is (= [signal (t/frame-skipped-signal 1)] (:outbound-pending lost)))
     (is (= (:outbound-pending lost) (:outbound-pending (t/flush-outbound! lost))))))
+
+
+(deftest positive-submission-allocation-retains-id-on-retry
+  (let [first (t/begin-submission! (make-binding nil) (assoc attempt :submission-id 0))
+        retry (t/begin-submission! first {:req-id 8 :submission-id 0})
+        second (t/begin-submission! (t/drop-submission! retry) attempt)
+        third (t/begin-submission! (t/drop-submission! second) attempt)
+        ids (mapv #(get-in % [:pending-submission :submission-id]) [first retry second third])]
+    (is (every? pos? ids))
+    (is (= [1 1 2 3] ids))))
+
+
+(deftest submission-counter-refuses-exhaustion-but-allows-retry
+  (let [last-id 9007199254740991
+        b (t/begin-submission! (assoc (make-binding nil) :next-submission-id last-id) attempt)
+        retry (t/begin-submission! b {:req-id 8})]
+    (is (= last-id (get-in b [:pending-submission :submission-id])
+           (get-in retry [:pending-submission :submission-id])))
+    (is (= (:next-submission-id b) (:next-submission-id retry)))
+    (is (= :resource-exhausted
+           (try (t/begin-submission! (t/drop-submission! retry) attempt)
+                nil
+                (catch #?(:clj Exception :cljs :default :cljd Object) e
+                  (t/rejection-reason e)))))))
+
+
+(deftest async-counter-stays-aligned-after-gap-and-rejection
+  (let [frames (:dao.stream/handle
+                 (rb/create! {:dao.stream/type rb/transport-type rb/capacity-key 1}))
+        b (t/bind frames {:generation-id "g" :async? true
+                          :validate-frame! (fn [frame]
+                                             (when (= :reject frame)
+                                               (throw (ex-info "Rejected fixture" {}))))
+                          :present-frame! (constantly attempt)})
+        _ (t/put-frame! frames :evicted)
+        _ (t/put-frame! frames :reject)
+        gap (t/step b)
+        rejected (t/step (:binding gap))
+        _ (t/put-frame! frames :valid)
+        submitted (t/step (:binding rejected))]
+    (is (= :gap (:status gap)))
+    (is (= :rejected (:status rejected)))
+    (is (= :outbound-pending (:status submitted)))
+    (is (= 3 (:submission-id (:binding rejected))
+           (get-in submitted [:binding :pending-submission :submission-id])))))
+
+
+(deftest submit-pending-and-ack-share-positive-id-through-retry-and-recovery
+  (let [frames (ring) events (ring) effects (ring)
+        open? (atom false)
+        attempts (atom [])
+        writer (reify s/IDaoStreamWriter
+                 (append!
+                   [_ effect]
+                   (swap! attempts conj effect)
+                   (if @open?
+                     (s/append! effects effect)
+                     {:dao.stream/outcome :dao.stream/full})))
+        frame [{:op/kind :frame/clear :color [0 0 0 1]}]
+        initial (renderer/bind frames events writer
+                               {:generation-id "g" :generation-id-fn (constantly "next")
+                                :viewport-size [64 64]
+                                ;; This clear-only fixture encodes only 0 and 1.
+                                :f32-bits (fn [x] (if (== x 1) 0x3f800000 0))})
+        _ (s/append! events (mock/ready (mock/initial-state)))
+        _ (t/put-frame! frames frame)
+        pending (renderer/step-until-blocked initial)
+        retry (renderer/step-until-blocked pending)]
+    (is (= (:outbound-pending pending) (:outbound-pending retry)))
+    (is (= 2 (count @attempts)))
+    (is (apply identical? @attempts))
+    (reset! open? true)
+    (loop [r retry h (mock/bind effects events {}) remaining 3 ids []]
+      (when (pos? remaining)
+        (let [sent (renderer/step-until-blocked r)
+              effect (last (values effects))
+              p (get-in sent [:terminal :pending-submission])
+              h (mock/step-until-blocked h)
+              acknowledged (last (values events))
+              done (renderer/step-until-blocked sent)
+              id (:submission-id effect)]
+          (is (= :wgpu/submit-frame (:effect effect)))
+          (is (pos? id))
+          (is (= id (:submission-id p) (:submission-id acknowledged)))
+          (is (= (:req/id effect) (:req-id p) (:req/id acknowledged)))
+          (is (= (:generation-id effect) (:generation-id p) (:generation-id acknowledged)))
+          (is (= :wgpu/frame-presented (:event acknowledged)))
+          (is (nil? (get-in done [:terminal :pending-submission])))
+          (is (= :terminal-outcome (get-in done [:terminal :lifecycle])))
+          (case remaining
+            3 (do (t/put-frame! frames frame)
+                  (recur done h 2 (conj ids id)))
+            2 (do (is (< (first ids) id))
+                  (s/append! events {:event :wgpu/device-lost :device-epoch 1})
+                  (let [lost (renderer/step-until-blocked done)
+                        h (assoc h :device-epoch 2)]
+                    (s/append! events (mock/ready h))
+                    (let [ready (renderer/step-until-blocked lost)]
+                      (is (= "next" (get-in ready [:terminal :generation-id])))
+                      (t/put-frame! frames frame)
+                      (recur ready h 1 (conj ids id)))))
+            1 (is (= 1 id))))))))
