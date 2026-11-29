@@ -17,6 +17,9 @@
   (and (number? x)
        #?(:cljs (js/isFinite x)
           :cljd (.-isFinite ^num x)
+          ;; The jolt host (Chez) has no java.lang.Double: a NaN and an
+          ;; infinity are the only numbers whose self-difference is nonzero.
+          :jolt (zero? (- x x))
           :clj (Double/isFinite (double x)))))
 
 

@@ -417,6 +417,35 @@ impl Context {
     }
     pub fn pipeline(&mut self, id: u64, b: &[u8], source: &str) -> Result<i64> {
         self.admit(id)?;
+        let kind = u32at(b, 4);
+        let mesh = matches!(kind, 2 | 3);
+        let builtin;
+        let source = if source.is_empty() && mesh {
+            let target = if b[8] == 0 {
+                self.surface_format()?
+            } else {
+                b[8] as u16
+            };
+            builtin = include_str!("mesh.wgsl")
+                .replace("MESH_LIT", if kind == 2 { "true" } else { "false" })
+                .replace(
+                    "OUTPUT_COLOR",
+                    if matches!(target, 1 | 2) {
+                        "srgb(result)"
+                    } else {
+                        "result"
+                    },
+                );
+            builtin.as_str()
+        } else {
+            source
+        };
+        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x3, 3 => Float32x4];
+        let vertex_layout = [wgpu::VertexBufferLayout {
+            array_stride: 48,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &attributes,
+        }];
         let color = if b[8] == 255 {
             None
         } else {
@@ -555,7 +584,7 @@ impl Context {
                     module: &shader,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers: if mesh { &vertex_layout } else { &[] },
                 },
                 primitive: Default::default(),
                 depth_stencil: if b[9] == 1 {

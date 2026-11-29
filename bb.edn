@@ -7,6 +7,13 @@
   {:doc "Run headless wgpu readback/panic probes and verify production exports"
    :task (shell "bash" "tools/jolt-wgpu-build.sh" "probe")}
 
+  demo:earth-moon-mac
+  {:doc "Shared Earth/Moon scene through the Jolt/Metal terminal; --frames N (600), --auto-close. Procedural textures; requires build:jolt-wgpu and JOLT_HOME or bootstrap:jolt."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bash" "-c"
+                        "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/earth_moon_mac.jolt \"$@\""
+                        "demo:earth-moon-mac" *command-line-args*)))}
+
   demo:postgraphics-mac
   {:doc "Live macOS SDL3/wgpu demo; needs build:jolt-wgpu and bootstrap:jolt (or JOLT_HOME). --frames N --auto-close; --layout-mismatch demonstrates refusal."
    :task (System/exit

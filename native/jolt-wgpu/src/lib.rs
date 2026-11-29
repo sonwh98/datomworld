@@ -190,7 +190,7 @@ abi!(jolt_wgpu_create_pipeline(ctx:i64,res_id:u64,cfg:*const u8,cfg_len:usize) {
     if b.len()<16 {return fail(-7,"short pipeline config");} descriptor(&b[..16],16)?;
     if u32at(b,4)>6 || !matches!(b[8],0..=5|255) || b[9]>1 || b[10]>3 || b[11]>1 || b[12..16]!=[0;4] || (b[9]==0 && b[10]!=0) {return fail(-7,"invalid pipeline config");}
     let wgsl=std::str::from_utf8(&b[16..]).map_err(|e|(-6,e.to_string()))?;
-    if wgsl.is_empty() {return fail(-6,"pipeline cfg must be followed by UTF-8 WGSL (W0a convention)");}
+    if wgsl.is_empty() && !matches!(u32at(b,4),2|3) {return fail(-6,"pipeline cfg must be followed by UTF-8 WGSL (W0a convention)");}
     with_ctx(ctx,|c|c.pipeline(res_id,b,wgsl))
 });
 abi!(jolt_wgpu_write_buffer(ctx:i64,res_id:u64,offset:u64,data:*const u8,len:usize) {
