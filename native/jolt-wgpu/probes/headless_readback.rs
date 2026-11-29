@@ -283,6 +283,8 @@ fn abi_and_headless_readback() {
             sampler.as_ptr(),
             sampler.len(),
         ));
+        // Leave the existing pending presentation untouched by running the mesh
+        // probe only after the legacy resize assertions below.
         // Out-of-range mips are malformed input, not an enabled-device refusal.
         let mut bad_view = view.clone();
         bad_view[4..8].copy_from_slice(&1u32.to_le_bytes());
@@ -352,7 +354,188 @@ fn abi_and_headless_readback() {
             41
         );
         assert_eq!(&events[28..32], &1u32.to_le_bytes()); // resize preserves surface epoch
+        ok(jolt_wgpu_resize(ctx, 64, 64));
+        gpu_drain(ctx);
+        mesh_sphere_probe(ctx);
         ok(jolt_wgpu_detach_surface(ctx));
         check("resources_and_resize", 1);
     }
+}
+
+// Uses only the public ABI: Packed12F, u32 indices, dynamic uniform offset,
+// aligned nonzero light segment, procedural texture and the built-in mesh kind.
+unsafe fn mesh_sphere_probe(ctx: i64) {
+    let upload = |id, usage, data: &[u8]| {
+        ok(jolt_wgpu_create_buffer(ctx, id, usage, data.len() as u64));
+        ok(jolt_wgpu_write_buffer(
+            ctx,
+            id,
+            0,
+            data.as_ptr(),
+            data.len(),
+        ));
+    };
+    let floats = |values: &[f32]| {
+        values
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let (rows, cols) = (32u32, 64u32);
+    for row in 0..=rows {
+        let theta = row as f32 * std::f32::consts::PI / rows as f32;
+        for col in 0..=cols {
+            let phi = col as f32 * std::f32::consts::TAU / cols as f32;
+            let [x, y, z] = [
+                theta.sin() * phi.cos(),
+                theta.cos(),
+                theta.sin() * phi.sin(),
+            ];
+            vertices.extend(floats(&[
+                x * 0.85,
+                y * 0.85,
+                -z * 0.5,
+                col as f32 / cols as f32,
+                row as f32 / rows as f32,
+                x,
+                y,
+                z,
+                1.,
+                1.,
+                1.,
+                1.,
+            ]));
+            if row < rows && col < cols {
+                let a = row * (cols + 1) + col;
+                let b = a + cols + 1;
+                for i in [a, b, a + 1, a + 1, b, b + 1] {
+                    indices.extend(i.to_le_bytes());
+                }
+            }
+        }
+    }
+    upload(20, 3, &vertices);
+    upload(21, 5, &indices);
+    let mut matrices = vec![0u8; 512];
+    for matrix in 0..3 {
+        for i in 0..4 {
+            let offset = 256 + matrix * 64 + i * 20;
+            matrices[offset..offset + 4].copy_from_slice(&1f32.to_le_bytes());
+        }
+    }
+    upload(22, 9, &matrices);
+    let mut lights = vec![0u8; 256];
+    lights.extend(floats(&[
+        0., 0., 3., 2., 0.2, 0.2, 0.2, 32., 0., 0., 0., 1., 1., 1., 1., 0.08, 0., 0., 0., 0., 0.,
+        0., 0., 0., 1., 1., 1., 0.9, -1., 0., -0.25, 0., 1., 0., 0., 0.,
+    ]));
+    upload(23, 17, &lights);
+    let mut desc = 1u32.to_le_bytes().to_vec();
+    desc.extend(8u32.to_le_bytes());
+    desc.extend(8u32.to_le_bytes());
+    desc.extend(1u16.to_le_bytes());
+    desc.extend(5u16.to_le_bytes());
+    desc.extend(1u32.to_le_bytes());
+    desc.extend(1u32.to_le_bytes());
+    ok(jolt_wgpu_create_texture(ctx, 24, desc.as_ptr(), desc.len()));
+    let texels: Vec<u8> = (0..64)
+        .flat_map(|i| {
+            if i % 8 < 4 {
+                [20, 80, 220, 255]
+            } else {
+                [30, 110, 240, 255]
+            }
+        })
+        .collect();
+    ok(jolt_wgpu_write_texture(
+        ctx,
+        24,
+        0,
+        texels.as_ptr(),
+        texels.len(),
+    ));
+    let mut view = 1u32.to_le_bytes().to_vec();
+    view.extend(0u32.to_le_bytes());
+    view.extend(1u32.to_le_bytes());
+    view.extend([0; 4]);
+    ok(jolt_wgpu_create_texture_view(
+        ctx,
+        25,
+        24,
+        view.as_ptr(),
+        view.len(),
+    ));
+    let mut sampler = 1u32.to_le_bytes().to_vec();
+    sampler.resize(14, 0);
+    ok(jolt_wgpu_create_sampler(
+        ctx,
+        26,
+        sampler.as_ptr(),
+        sampler.len(),
+    ));
+    let mut cfg = 1u32.to_le_bytes().to_vec();
+    cfg.extend(2u32.to_le_bytes());
+    cfg.extend([1, 1, 3, 0, 0, 0, 0, 0]);
+    ok(jolt_wgpu_create_pipeline(ctx, 27, cfg.as_ptr(), cfg.len()));
+    let mut frame = header(100);
+    pass(&mut frame, [0., 0., 0., 1.]);
+    frame[22..30].copy_from_slice(&0u64.to_le_bytes());
+    for (op, id) in [(5u16, 27u64), (6, 20), (7, 21), (8, 22), (10, 23)] {
+        frame.extend(op.to_le_bytes());
+        frame.extend(id.to_le_bytes());
+        match op {
+            6 => frame.extend(0u64.to_le_bytes()),
+            7 => {
+                frame.push(1);
+                frame.extend(0u64.to_le_bytes());
+            }
+            8 => frame.extend(256u32.to_le_bytes()),
+            10 => {
+                frame.extend(256u32.to_le_bytes());
+                frame.extend(2u32.to_le_bytes());
+            }
+            _ => {}
+        }
+    }
+    frame.extend(9u16.to_le_bytes());
+    frame.push(0);
+    frame.extend(25u64.to_le_bytes());
+    frame.extend(26u64.to_le_bytes());
+    frame.extend(12u16.to_le_bytes());
+    for n in [rows * cols * 6, 0, 0, 1] {
+        frame.extend(n.to_le_bytes());
+    }
+    frame.extend(2u16.to_le_bytes());
+    ok(jolt_wgpu_submit_frame(ctx, frame.as_ptr(), frame.len()));
+    let mut pixels = vec![0; 64 * 64 * 4];
+    assert_eq!(
+        jolt_wgpu_test_readback(ctx, 0, 0, 0, 0, 64, 64, pixels.as_mut_ptr(), pixels.len()),
+        pixels.len() as i64,
+        "{}",
+        error()
+    );
+    let pixel = |x: usize| &pixels[(32 * 64 + x) * 4..(32 * 64 + x) * 4 + 4];
+    let (shadow, lit) = (pixel(16), pixel(48));
+    assert!(lit[2] > shadow[2] + 40, "lit={lit:?} shadow={shadow:?}");
+    assert!(
+        lit[2] > lit[0] + 60 && lit[2] > lit[1] + 30,
+        "texture tint {lit:?}"
+    );
+    println!("MESH_READBACK lit={lit:?} shadow={shadow:?} hemisphere=PASS texture-tint=PASS");
+    let mut events = [0u8; 128];
+    assert_eq!(
+        jolt_wgpu_poll(ctx, 1, events.as_mut_ptr(), events.len()),
+        14
+    );
+    check("lit_textured_indexed_sphere", 2);
+}
+
+unsafe fn gpu_drain(ctx: i64) {
+    let mut events = [0u8; 128];
+    assert_eq!(
+        jolt_wgpu_poll(ctx, 1, events.as_mut_ptr(), events.len()),
+        27
+    );
 }

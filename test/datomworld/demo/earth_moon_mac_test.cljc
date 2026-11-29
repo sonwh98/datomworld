@@ -1,0 +1,212 @@
+(ns datomworld.demo.earth-moon-mac-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [dao.host.bytes :as bytes]
+            [dao.postgraphics.binary :as b]
+            [dao.postgraphics.math :as m]
+            [dao.postgraphics.raster :as raster]
+            [dao.postgraphics.lowering :as lower]
+            [datomworld.demo.earth-moon-mac :as mac]
+            [datomworld.demo.earth-moon-scene :as scene])
+  #?(:cljd (:import ["dart:typed_data" ByteData])))
+
+
+(def config
+  "JVM/Node/Dart stand-in for the Jolt lane's Chez f32-bits seam; same
+   IEEE-754 single-precision rounding, so encodes are comparable across seats."
+  {:f32-bits #?(:cljd (fn [x]
+                        (let [bd (ByteData. 4)]
+                          (.setFloat32 bd 0 x)
+                          (.getUint32 bd 0)))
+                :clj #(Float/floatToIntBits (float %))
+                :cljs (fn [x]
+                        (let [buf (js/ArrayBuffer. 4)]
+                          (aset (js/Float32Array. buf) 0 x)
+                          (aget (js/Uint32Array. buf) 0))))})
+
+
+(def caps
+  {:min_uniform_buffer_offset_alignment 256
+   :min_storage_buffer_offset_alignment 256
+   :max_storage_buffer_binding_size 134217728
+   :max_bind_groups 4})
+
+
+(defn- realized-cache
+  []
+  (into {} (map (fn [k] [k (mac/texture k 4 4)])) [:earth :moon :ring]))
+
+
+(defn- lowered-frame
+  "The demo's t=0 lowered frame with every texture source realized."
+  []
+  (lower/lower-frame (scene/frame-from-seconds 0.0
+                                               {:earth-tex :earth
+                                                :moon-tex :moon
+                                                :ring-tex :ring})
+                     {:viewport-width 800
+                      :viewport-height 600
+                      :resource-cache (realized-cache)}))
+
+
+(defn- fake-resources
+  "Realized-resource cache shape the driver feeds mac/commands."
+  [draws]
+  (into {}
+        (map (fn [draw]
+               (let [kind (get-in draw [:texture :key])
+                     mesh (mac/mesh-resource config draw nil)]
+                 [kind {:vertex-id 1 :index-id 2 :view-id 3 :sampler-id 4
+                        :index-count (:index-count mesh)}])))
+        draws))
+
+
+(defn- encode-frame
+  [req]
+  (let [lowered (lowered-frame)
+        draws (vec (mapcat :draws (:passes lowered)))
+        arenas (mac/arenas config draws caps)
+        resources (fake-resources draws)
+        pipelines (into {}
+                        (map (fn [draw]
+                               [[(:lighting-enabled draw) (:depth-test draw)
+                                 (:depth-write draw)] 5]))
+                        draws)
+        commands (mac/commands config req lowered resources pipelines 10 11
+                               (:slices arenas))]
+    {:commands commands :arenas arenas :draws draws :resources resources
+     :lowered lowered}))
+
+
+(deftest procedural-textures-are-deterministic-and-opaque
+  (testing "every kind re-realizes byte-identically; opaque RGBA, blue-led earth"
+    (is (= #{:earth :moon :ring}
+           (set (keys (realized-cache)))))
+    (doseq [kind [:earth :moon :ring]
+            :let [a (mac/texture kind 128 64) b* (mac/texture kind 128 64)]]
+      (is (bytes/equal? (:data-bytes a) (:data-bytes b*)) (str kind " deterministic"))
+      (is (= (* 128 64 4) (bytes/length (:data-bytes a))) (str kind " size"))
+      (is (every? #(= 255 (bytes/get (:data-bytes a) (+ (* 4 %) 3))) (range (* 128 64)))
+          (str kind " opaque alpha")))
+    (is (not (bytes/equal? (:data-bytes (mac/texture :earth 16 16))
+                           (:data-bytes (mac/texture :moon 16 16))))
+        "kinds differ")))
+
+
+(deftest mesh-resource-packs-packed12f-and-u32-indices
+  (testing "vertex bytes are Packed12F (48/vertex); indices are 3 u32 per triangle"
+    (let [draw (first (filter #(= :earth (get-in % [:texture :key]))
+                              (mapcat :draws (:passes (lowered-frame)))))
+          mesh (mac/mesh-resource config draw nil)
+          op (:op draw)
+          n (count (:vertices op))]
+      (is (= (* 48 n) (bytes/length (:vertex-bytes mesh))))
+      (is (= (* 4 3 (count (:indices op))) (bytes/length (:index-bytes mesh))))
+      (is (= (* 3 (count (:indices op))) (:index-count mesh)))
+      (is (bytes/equal? (:vertex-bytes mesh) (:vertex-bytes (mac/mesh-resource config draw nil)))
+          "vertex packing deterministic")
+      (let [attrs (raster/vertex-attrs op 0)
+            v (first (:vertices op))
+            f (fn [i] (b/read-f32 (:vertex-bytes mesh) (* i 4)))]
+        (is (< (m/mabs (- (nth v 0) (f 0))) 1e-6) "x")
+        (is (< (m/mabs (- (nth v 1) (f 1))) 1e-6) "y")
+        (is (< (m/mabs (- (nth v 2) (f 2))) 1e-6) "z")
+        (is (< (m/mabs (- (nth (first attrs) 0) (f 3))) 1e-6) "u")
+        (is (< (m/mabs (- (nth (second attrs) 2) (f 7))) 1e-6) "normal z")
+        (is (< (m/mabs (- (nth (nth attrs 3) 0) (f 8))) 1e-6) "fill r"))
+      (is (= (mapv #(b/read-uint (:index-bytes mesh) (* 4 %) 4) [0 1 2])
+             (mapv int (first (:indices op)))) "first triangle u32 LE"))))
+
+
+(deftest light-payload-is-variable-length-without-truncation
+  (testing "r4 §5.3 storage payload: 12-float header plus 12 floats per light"
+    (let [draw (first (filter #(= :earth (get-in % [:texture :key]))
+                              (mapcat :draws (:passes (lowered-frame)))))
+          floats (mac/light-floats draw)
+          n (count (:lights draw))]
+      (is (= (+ 12 (* 12 n)) (count floats)))
+      (is (= n (nth floats 3)) "light count field")
+      (is (= 1 (nth floats 11)) "lighting enabled")
+      (let [eleven (assoc draw :lights (vec (repeat 11 {:kind :point :color [1 1 1]
+                                                        :position [1 2 3] :intensity 0.5 :range 9})))
+            floats' (mac/light-floats eleven)]
+        (is (= 11 (nth floats' 3)) "no eight-light truncation")
+        (is (= (+ 12 (* 12 11)) (count floats')))))))
+
+
+(deftest arenas-respect-device-alignment-and-limits
+  (testing "uniform and light arena offsets are aligned; sizes stay inside limits"
+    (let [draws (vec (mapcat :draws (:passes (lowered-frame))))
+          arenas (mac/arenas config draws caps)
+          {:keys [uniform-bytes light-bytes slices]} arenas]
+      (is (= (count draws) (count slices)))
+      (is (zero? (mod (bytes/length uniform-bytes) 256)) "uniform arena padded to alignment")
+      (is (zero? (mod (bytes/length light-bytes) 256)) "light arena padded to alignment")
+      (doseq [[i {:keys [uniform-offset light-offset]}] (map-indexed vector slices)]
+        (is (zero? (mod uniform-offset (:min_uniform_buffer_offset_alignment caps)))
+            (str "uniform slice " i))
+        (is (zero? (mod light-offset (:min_storage_buffer_offset_alignment caps)))
+            (str "light slice " i)))
+      (let [stride (mac/align-up 192 (:min_uniform_buffer_offset_alignment caps))]
+        (is (= (* stride (count draws)) (bytes/length uniform-bytes))))
+      (is (bytes/equal? uniform-bytes (:uniform-bytes (mac/arenas config draws caps)))
+          "arena build deterministic")
+      (is (thrown? #?(:clj clojure.lang.ExceptionInfo :cljs js/Error :cljd Object)
+            (mac/arenas config draws (assoc caps :max_storage_buffer_binding_size 100)))
+          "a light segment over the device storage limit refuses"))))
+
+
+(deftest frame-encode-is-deterministic-and-decodable
+  (testing "identical scene state encodes byte-identically and decodes back"
+    (let [{:keys [commands]} (encode-frame 7)
+          {commands' :commands} (encode-frame 7)]
+      (is (bytes/equal? commands commands') "byte-identical encode")
+      (is (not (bytes/equal? commands (:commands (encode-frame 8)))) "request id changes bytes"))
+    (let [{:keys [commands draws resources]} (encode-frame 7)
+          decoded (b/decode-commands commands)
+          ops (mapv :op (:records decoded))
+          draw-ops (filter #(contains? #{:pipeline :viewport :scissor :vertex :index
+                                         :uniforms :lights :texture :draw-indexed} %)
+                           ops)]
+      (is (= 1 (:version decoded)))
+      (is (= 7 (:req/id decoded)))
+      (is (= :begin-pass (first ops)))
+      (is (= :end-pass (last ops)))
+      (is (= (count (filter #{:begin-pass} ops)) (count (filter #{:end-pass} ops))) "passes close")
+      (is (= 2 (count (filter #{:begin-pass} ops))) "clear pass plus camera load pass")
+      (is (= (* 9 (count draws)) (count draw-ops)) "one full binding sequence per draw")
+      (is (every? #(= [:pipeline :viewport :scissor :vertex :index :uniforms
+                       :lights :texture :draw-indexed] %)
+                  (partition 9 draw-ops))
+          "every draw is a full indexed binding sequence")
+      (is (= (mapv :index-count (vals resources))
+             (mapv :index-count (filter #(= :draw-indexed (:op %)) (:records decoded))))
+          "indexed counts come from the realized resources"))))
+
+
+(deftest pipeline-cfg-selects-mesh-kind-and-depth-bits
+  (testing "MESH_LIT kind 2 / MESH_UNLIT kind 3, depth bits 1|2, decode round-trip"
+    (let [draw {:lighting-enabled true :depth-test true :depth-write true}
+          cfg (mac/pipeline-cfg 1 draw)]
+      (is (= {:version 1 :kind 2 :color-format 1 :depth-attachment 1
+              :depth-state 3 :texture-sample-kind 0}
+             (b/decode-cfg cfg))))
+    (is (= 3 (:kind (b/decode-cfg (mac/pipeline-cfg 1 {:lighting-enabled false
+                                                       :depth-test false
+                                                       :depth-write false})))))
+    (is (= 0 (:depth-state (b/decode-cfg (mac/pipeline-cfg 0 {:lighting-enabled false
+                                                              :depth-test false
+                                                              :depth-write false}))))
+        "surface format 0 resolves natively; cfg stays explicit")))
+
+
+(deftest hemisphere-windows-admit-both-sides
+  (testing "the oracle's visible sampling windows keep lit and shadow non-empty"
+    (let [lowered (lowered-frame)
+          samples (mac/hemisphere-samples lowered 800 600)
+          lit (filter #(= :lit (:side %)) samples)
+          shadow (filter #(= :shadow (:side %)) samples)]
+      (is (pos? (count lit)) "lit hemisphere sampled")
+      (is (pos? (count shadow)) "shadow hemisphere sampled")
+      (is (> (count samples) 100) "broad sampling base")
+      (is (> (apply min (map :shade lit)) (apply max (map :shade shadow)))
+          "the two windows never share the terminator band"))))
