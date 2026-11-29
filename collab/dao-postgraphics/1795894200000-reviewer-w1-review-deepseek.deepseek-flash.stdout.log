@@ -1,0 +1,58 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-28 19:59:04 GMT
+Completed-Local: 2026-11-29 02:59:04 +07
+
+# W1 mock encoder — adversarial review
+
+**Verdict: REQUEST-CHANGES** (narrow; all functional gates pass, but two stated spec invariants in the new files are wrong and one STOP/ledger item is missing).
+
+Read-only review; no worktree files edited. The tree contains exactly the four new files. No protected file (`lowering.cljc`, `terminal.cljc`, `packing.cljc`) changed.
+
+## Blocking findings (in this diff)
+
+### B1 — `:res/id` is reused across device epochs (§3.1 / checklist 3)
+`src/cljc/dao/postgraphics/wgpu_renderer.cljc:159-163` resets `:next-res` to `1` on every `:wgpu/ready`. Confirmed by execution: epoch 1 allocates ids `[1 2 2 3 3]`; after `:wgpu/device-lost` + ready at epoch 2 the next frame again allocates `[1 2 2 3 3]`.
+
+- Spec: `docs/design/dao.postgraphics.wgpu.md:123` — “monotonically increasing, never-reused logical resource IDs”; `:494` says re-mint, not renumber.
+- Fix: remove `:next-res 1` from the ready branch; `discard-resources` (`wgpu_renderer.cljc:148-151`) already preserves the counter. Add a regression asserting strict increase across loss/recovery.
+- If per-epoch namespaces are intended, the spec’s “never-reused” wording must be amended explicitly; as written this fails checklist 3.
+
+### B2 — duplicate active `:res/id` returns `-7`, spec requires `-2`
+`src/cljc/dao/postgraphics/mock_wgpu.cljc:141-142` calls `b/malformed!` (`-7`). Spec `wgpu.md:126`: “Duplicate active `:res/id` creation with a **new** `:req/id` returns `-2`.” Confirmed at runtime. Trivial fix + test.
+
+### B3 — destroying an unknown id returns `:wgpu/ok`, spec requires `-2`
+`src/cljc/dao/postgraphics/mock_wgpu.cljc:121` unconditionally succeeds. §4.4 (`wgpu.md:313`) lists unknown/destroyed/prior-epoch ids as `-2`. Confirmed at runtime. Trivial fix + test.
+
+## Owner/ledger item (not fixable in the allowed file set)
+
+**First submission id is 0, not positive** — `wgpu.md:134` (“positive portable safe integer allocated by the terminal”) and `:86`. Confirmed in the live path: submit effect `{:submission-id 0 :req/id 6}`, terminal pending `{:submission-id 0}`, while the terminal’s own counter is 1. Root cause is `terminal.cljc:128-136` (pending id taken from the pre-increment ingress counter; only the top-level counter increments) plus `wgpu_renderer.cljc:238-239` passing that counter. `terminal.cljc` is protected P0 code. Ack matching is by `:req/id`, so presentation still works and no W1 test observes it. This must be ledgered to the P0 terminal owner with a positivity/equality regression; the author’s STOP omits it.
+
+## Non-blocking / ledger
+
+1. **Uniform arena is not §5.3’s held/grown arena.** `wgpu_renderer.cljc:37-46,130-140` treats it as a content-addressed static buffer; old uniform buffers are never destroyed. Intra-frame behavior is correct (`[0 256]`, 512 B, 192 B slices, zero padding, distinct snapshots), but §5.3 (`wgpu.md:382`) and the §3.1 bounded-budget rule (`:127`) are unmet.
+2. **Unbounded caches / abandoned resources.** No eviction or `:wgpu/destroy-resource` for target-pool/static buffers; surface-reconfigured (`wgpu_renderer.cljc:165`) clears ids without destroying them; `destroy-resource` (`:257-262`) does not purge `:target-pool`. Must be fixed before W2.
+3. **W1 gate row (`wgpu.md:592`) is not closed.** Absent: textured quad, mesh+lights segment, widened-line, indexed fmt 0/1, downsample, and per-kind cfg hex goldens; f32 edges (RNE ties, ±0.0, min-normal, min-denormal, max-float, overflow, JVM/jolt parity) beyond NaN; most §5.6 defect classes; poll kinds 2/4; a shared three-decoder fixture file. The STOP acknowledges textured/mesh/line + parity but not the f32/corpus/poll gaps. Do not freeze the ABI or claim W1 closure.
+4. **Mock semantic completeness.** `BIND_LIGHTS.count` vs header `lightCount` and texture/sampler/usage compatibility are unchecked (needs buffer contents); arena alignment is hardcoded 256 (`mock_wgpu.cljc:69,80`) instead of the caps value required by §5.6 (`wgpu.md:417`).
+5. **Poll UTF-8 errors.** `binary.cljc:249` lets `dao.host.text/utf8-decode` throw a `:dao.host/refusal` ex-info with no `:code`; if `-7` is the poll-decode contract, wrap it.
+6. **Checklist/spec mismatch (review note).** `CLEAR_BUFFER` 26 and `DOWNSAMPLE` variants are v5 (`dao.postgraphics.v5.md:389`), not r4 §5.2; `SET_PIPELINE` does not exist; r4 `SET_SCISSOR` is **18** bytes (`wgpu.md:362`), not 26. The implementation matches r4 §5.2, not the stale checklist.
+
+## Verified passes
+
+- **Byte fidelity (§5.1/§5.2/§5.4/§5.5):** cfg 16 B with reserved-zero and depth rules (`binary.cljc:116-130`); all record sizes match r4 — BEGIN_PASS 42, END_PASS 2, SET_VIEWPORT 26, SET_SCISSOR 18, BIND_PIPELINE 10, BIND_VERTEX 18, BIND_INDEX 19, BIND_UNIFORMS 14, BIND_TEXTURE 19, BIND_LIGHTS 18, DRAW 14, DRAW_INDEXED 18 (`binary.cljc:173-188`); little-endian writers/readers (`:26-79`); i64 sentinel (`:43-46`); injected `:f32-bits` with NaN→0x7fc00000 (`:55-63`; test `:181`); 37 B caps (`:161-169`); poll 14/27/18/20+msg (`:235-251`).
+- **Independent golden cross-check:** I re-encoded both fixtures from the spec in Python. Clear cmd = 56 B, rect cmd = 156 B; both match `wgpu_renderer_test.cljc:85-86` byte-for-byte. Fixtures are multi-field and non-trivial.
+- **Uniform arena:** stride `align-up(192,256)=256`; `arena_offset = draw_index × stride`; one buffer, zero padding, distinct per-draw snapshots (test `:220-230`).
+- **Renderer state:** no effects before ready (`:112-113`, test `:209-217`); repeatable same-epoch ready no-op; pipeline cache key includes resolved surface format and is invalidated on reconfigure (`:49-55,165`); frozen bytes retained/re-minted after device-lost (`:148-151`, test `:158-174`); unchanged geometry emits only `:wgpu/submit-frame` (`:135-144`); FIFO pipelining documented and used.
+- **Mock:** validates effects with the same `binary` decoders (`:107-124`), delayed/failed injection (`:128-157`), `:wgpu/frame-presented` on submit (`:145-147`), no host objects on the stream; failed-chunk poison→`-2` path verified (`:233-249`).
+- **Async P0 integration:** delayed ack, immediate ack, device-lost reset/re-mint all genuinely exercised (tests `:110-132,158-174`).
+- **STOP claim:** spec-faithful. §3.2 (`wgpu.md:136-151`) has no `create-bind-group`; §5.2 opcodes + §5.6 Phase 2 own binding, and the mock rejects unknown effects. The stale `create-bind-group` ask is in the engineer prompt, not the spec.
+
+## Test run (mine)
+
+`timeout 120 clojure -M:test -n dao.postgraphics.wgpu-renderer-test` → **15 tests / 250 assertions, 0 failures, 0 errors**.
+
+The author’s prior-suite claim also reproduces exactly: lowering **26/44**, ordered segments **6/26**, terminal **11/38**, async accounting **10/73**, packing **11/31** — total **79 tests / 462 assertions, 0F/0E**.
+
+## Required to flip to APPROVE
+
+Fix B1 (one-line, plus regression), B2, and B3; add the missing P0 `:submission-id` ledger entry/regression. Then this slice can be committed as the scoped W1 encoder/mock increment, with the §9-W1 fixture/arena/budget items carried forward as open ledger work.

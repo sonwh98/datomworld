@@ -1,0 +1,32 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-28 18:48:01 GMT
+Completed-Local: 2026-11-29 01:48:01 +07
+
+## Independent gate re-run — AGREES with the orchestrator
+
+Command: `cd /Users/sto/workspace/datomworld-pt-w0a && bb probe:jolt-wgpu` (600 s timeout) → **exit 0**.
+
+- `cargo build --release --locked`: `Finished release` (cached, 0.36 s) — production staticlib + cdylib.
+- Lib unit tests: **1 passed** (`events::tests::device_loss_survives_diagnostic_saturation`).
+- `probes/headless_readback`: **2 passed** (`shim::events::tests::…` re-run by source inclusion, plus `abi_and_headless_readback`, which contains the ±1/255 pixel, dynamic-offset, texture roundtrip, zero-submission, and resize-epoch assertions).
+- Export allowlist diff: **empty** — exactly 18 `_jolt_wgpu_*` + 4 objc2 globals = 22, no extras.
+- Note: the script does not pass `--nocapture`, so the center/corner pixel print is suppressed; the ±1/255 comparisons still executed and passed.
+
+## Final checklist
+
+1 ABI fidelity **CONFIRMED** · 2 catch_unwind **CONFIRMED** · 3 last_error **CONFIRMED** · 4 cmd decoder **CONFIRMED** · 5 cfg decoder **CONFIRMED** · 6 resource discipline **CONFIRMED** · 7 query_capabilities **CONFIRMED** · 8 probe honesty **CONFIRMED** · 9 scope **CONFIRMED** · 10 gate **PASS (exit 0)**.
+
+No blocking defect found. Non-blocking findings (severity/file:line) remain as recorded in `/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-goofy-stroustrup.md`: the Medium documentation gap (README doesn't say W0a is still open / Linux absent), and the Low items (depth-write poison semantics, `last_error` null-buffer clobber, async error facts hardcoded `-5`, non-finite rejection strictness, view-range `-8` vs `-7`, epoch tied to ctx id, `BIND_TEXTURE` slot 0 undocumented, §4.1 layout/edition drift).
+
+**APPROVE-FINAL**
+
+## Deferral list to record for the W0a follow-up slice
+
+1. **Linux leg of W0a (§9 requires macOS + Linux).** Add `exports.linux`, a non-Darwin build path (Vulkan headless), and remove the `uname -s == Darwin` hard-fail in `tools/jolt-wgpu-build.sh:7`; keep per-platform green-or-no-freeze.
+2. **Remaining W0a §9 probes:** disjoint-mip same-texture passes (and overlapping sampled/writable subresources → `-7`); depth-texture sampling round-trip; >8 storage-buffer lights vs CPU oracle; non-sRGB UNORM half-white-over-black `0.5 ± 1/255`; enabled-device HDR rgba16f/rgba32f matrix with missing `FLOAT32_BLENDABLE` → `-8` (currently pipeline fixed-state failures surface as `-6`); desktop `SURF_WINDOW` attach/detach/resize/lost lifecycle with epoch increments and observed `-2/-9/-10`.
+3. **Full Phase-2 validation corpus:** usage/kind/alignment, bind-group completeness, pipeline↔attachment format/depth compatibility, aspect/subresource checks, viewport rules, and poisoning transitions; plus the §5.6 truncate-at-every-record-boundary W1 corpus shared by all three decoders.
+4. **Error-path hardening:** poison on depth `write_texture` refusal (`src/lib.rs:193`); category-correct async error codes (`src/events.rs:20`); make `last_error` non-clobbering on null buffer (`src/lib.rs:104`); out-of-range texture-view mips → `-7`/`-2` (`src/lib.rs:156-159`); decide non-finite clear/viewport policy (`src/replay.rs:66-89`); decouple `:device-epoch` from ctx id and refuse u32 epoch exhaustion (`src/lib.rs:116`); either support multiple `BIND_TEXTURE` slots or document slot 0.
+5. **Probe coverage:** assert the invalid-`ctx_id` → `-1` + readable `last_error` path.
+6. **Spec/doc alignment before ABI freeze:** resolve crate-layout drift (`caps.rs`, `exports.linux/ios/android`, edition 2021 vs 2024), and get an architectural decision on the provisional WGSL-tail transport and the WebGPU-word-only feature mapping.
+7. **Gate evolution:** add `-- --nocapture` (or a structured summary) to probe mode so per-pixel results are visible in logs, and extend the export check to each new platform's allowlist.

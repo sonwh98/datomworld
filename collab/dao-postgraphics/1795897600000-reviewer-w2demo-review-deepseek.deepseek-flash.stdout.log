@@ -1,0 +1,85 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-28 21:21:26 GMT
+Completed-Local: 2026-11-29 04:21:26 +07
+Coding-Agent: deepseek
+Session-ID: 4d8a8e52-3f76-480c-adef-f1b8fe772ee5
+
+# Adversarial review — W2 demo slice (uncommitted vs `c0166266`)
+
+Reviewer: deepseek (independent family). Author: codex gpt-6.1-sol.
+Subject: `src/jolt/dao/postgraphics/wgpu.jolt`, `src/jolt/dao/sdl3/sdl3.jolt`, `native/jolt-sdl3/shim.m`, `demo/postgraphics_mac.jolt` (new); additive `bb.edn` + `tools/jolt-wgpu-build.sh`.
+Spec: `docs/design/dao.postgraphics.wgpu.md` (r4) §2.2, §4.2, §5.1/§5.4/§5.5, §7.3.
+
+## Verdict: APPROVE (commit + merge)
+
+No blocking defect. All eight checklist items pass. Both repository gates and the live demo were run by me on this exact worktree. Eight non-blocking observations are recorded for the ledger.
+
+## Checklist matrix
+
+| # | Requirement | Evidence (file:line) | Result |
+|---|---|---|---|
+| 1 | defcfn signatures match §4.2 exactly | All 18 in `wgpu.jolt:15,27-43`; vectors match the §4.2 table one-for-one (attach order `ctx,kind,w,h,handle,len` at `:30`; view `ctx,view,texture,desc,len` at `:35`). Exactly four `:blocking` — create-context `:28`, pipeline `:37`, submit `:42`, poll `:43` — none carries `:string` (§7.3). Layout gate at load `:26` and re-asserted `:69/:75`. Feature-gated readback vector `:128` matches §4.2's 9-arg signature. | PASS |
+| 2 | Memory discipline | `with-native` alloc/free in `finally` `:50-54`; `copy-in` single path `:57-60`; every pointer-taking call routes through them (`:81,86,91-92,97,102,107,113-116,122,129-130`). `ffi/write-array` block-copies into caller-owned `ffi/alloc` memory; no Chez bytevector reaches Rust. `last-error` queries length, allocates `n+1`, reads `n` (`:63-66`) — the §4.4 retry contract. | PASS |
+| 3 | No raw pointers/native objects on a stream | `poll!` decodes to plain maps via `binary/decode-poll` (`:117`; `binary.cljc:235-248`); `exit-requested?` reads SDL bytes into a Chez bytevector (`sdl3.jolt:37-45`). The only pointer is the handler-local 32-byte SURF_WINDOW blob (`sdl3.jolt:30-34`), explicitly allowed by §5.4. | PASS |
+| 4 | NSView extraction sound/documented; build glue additive | `shim.m:5-9`: `SDL_GetWindowProperties` → `SDL_PROP_WINDOW_COCOA_WINDOW_POINTER` (NSWindow) → `.contentView`, borrowed and retained by Rust (`surface.rs:110-129`). Blob is byte-exact per §5.4: `u32 v=1, u32 platform=1, u64 NSView*, u64 display=0, u64 reserved=0` = 32 B (`sdl3.jolt:34`; validated `surface.rs:13-22`). Diff is 9 insertions / 0 deletions (`jolt-wgpu-build.sh:15-23`), compiled via `pkg-config sdl3` + `-framework Cocoa`. | PASS |
+| 5 | Demo loop/exit/self-check/refusal | Bounded by `--frames` (default 300, positivity check `demo:73-74`); events drained every iteration `:85` and during retries `:58`; retries capped at 300 `:56`. Teardown: context destroy inner `finally` `:97`, window destroy + `SDL_Quit` outer `finally` `:98`. Readback asserts **both** rect and background, ±1 (`:43-45`). `--layout-mismatch` refusal `:68-72`, demonstrated. | PASS |
+| 6 | `bb.edn` strictly additive | `git diff --numstat`: `bb.edn 7 0`, `tools/jolt-wgpu-build.sh 9 0` — zero deletions. One new task only (`bb.edn:10-15`); no other task touched. | PASS |
+| 7 | Gates run by reviewer | See transcript: build=0, demo 30=0, demo 10=0, mismatch=0, probe=0. | PASS |
+| 8 | Offscreen-pixel caveat honest | Module docstring `demo:2-4`; summary prints `readback=offscreen-identical-scene` `:96`; self-check line repeats it `:44`. | PASS |
+
+## Gate transcript (reviewer-run, this worktree)
+
+Env from `/Users/sto/workspace/datomworld/build/tools/jolt-env.sh` (worktree `build/tools` not materialized); `JOLT_HOME=/Users/sto/workspace/datomworld/build/tools/jolt`.
+
+```
+$ bb build:jolt-wgpu
+    Finished `release` profile [optimized] target(s) in 0.20s
+    Finished `release` profile [optimized] target(s) in 0.05s
+    Finished `release` profile [optimized] target(s) in 0.04s
+BUILD_EXIT=0
+
+$ bb demo:postgraphics-mac --frames 30 --auto-close
+LAYOUT PASS actual= 1
+READBACK offscreen-identical-scene rect= [204 102 51 255] background= [26 51 77 255] pixel= PASS
+DEMO frames=30 avg-present-ms=20.066666666666666 pixel=PASS readback=offscreen-identical-scene
+DEMO_EXIT=0
+
+$ bb demo:postgraphics-mac --frames 10 --auto-close
+DEMO frames=10 avg-present-ms=23.1 pixel=PASS readback=offscreen-identical-scene
+DEMO10_EXIT=0
+
+$ bb demo:postgraphics-mac --layout-mismatch
+LAYOUT mismatch REFUSED expected=2 actual=1
+MISMATCH_EXIT=0
+
+$ bb probe:jolt-wgpu
+test result: ok. 7 passed            (W0a unit)
+test result: ok. 8 passed            (integration; headless Apple M1 Pro Metal)
+W0A_CHECK validator_structure cases:274 accepted:2 rejected:272
+center [204, 102, 51, 255], corner [26, 51, 77, 255]; tolerance ±1/255
+W0A_CHECK exports pass abi:18 runtime:4 total:22
+PROBE_EXIT=0
+```
+
+`git diff --check` clean. Working tree contains exactly the five declared files plus the two additive edits.
+
+## Non-blocking observations (ledger only)
+
+1. `--auto-close` is advertised in `bb.edn:11` but never parsed by the demo; the run is bounded by `--frames` alone. Harmless (extra arg passes through), but the flag is inert (`demo/postgraphics_mac.jolt:73`).
+2. `src/jolt/dao/sdl3/sdl3.jolt:7` hardcodes `/opt/homebrew/lib/libSDL3.dylib`, with no env override (unlike the wgpu dylib). Fine for the macOS gate; non-portable.
+3. `capabilities` (`wgpu.jolt:120-122`) ignores `c-caps`'s return and always decodes 37 B. Spec-correct today; would silently decode garbage on a size change (§4.2 permits "size needed").
+4. `build:jolt-wgpu` now unconditionally requires `pkg-config sdl3`/SDL3 (`jolt-wgpu-build.sh:21-23`), adding a host dependency to the non-demo gate. The probe's `window_attach_present_e2e` line still prints `"real_window_tested":false` even though this demo exercises a real window.
+5. The demo initialises SDL from the Chez process rather than §2.2's `SDL_EnterAppMainCallbacks`/`SDL_AppIterate` shell. Sound on macOS and appropriate for a demo gate, but the production terminal slice must still adopt §2.2's startup path — do not read this merge as that item being done.
+6. `exit-requested?` compares offset 24 to 41: offset 24 is `scancode` and 41 is `SDL_SCANCODE_ESCAPE`, so it is correct, but the name says keycode and the 256/528/768 tags are uncommented magic numbers (`sdl3.jolt:44`).
+7. `last-error` sizes its allocation from the library-returned untruncated length with no upper bound (safe against our own crate; not a fixed cap).
+8. `readback!` declares its `defcfn` inside the function body (`wgpu.jolt:128`), re-registering on every call. Fine for the demo's single call; hoisting to a lazy top-level would be safer.
+
+## Artifact note
+
+`ExitPlanMode` is not exposed in this session, so the proposed findings path
+`/Users/sto/workspace/datomworld/collab/dao-postgraphics/1795897600000-reviewer-w2demo-review-deepseek.deepseek-flash.findings.md`
+could not be written (plan mode allows only the plan file; the same review is saved at
+`/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-tranquil-octopus.md` and can be copied verbatim). No source/worktree file was edited, and no commit or merge was performed.
+
+**Final: APPROVE.**

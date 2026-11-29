@@ -1,0 +1,38 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+## Gates: green (reviewer-run, this commit)
+
+```
+$ bb build:jolt-wgpu     → BUILD_EXIT=0
+$ bb probe:jolt-wgpu     → PROBE_EXIT=0
+```
+
+Confirmed counts, all matching expectations:
+
+| Check | Observed |
+|---|---|
+| Unit tests | 7 passed, 0 failed |
+| Integration tests | 8 passed, 0 failed (7 unit duplicated via `#[path]` + `abi_and_headless_readback` → 15 executions / 8 distinct) |
+| Corpus | `validator_structure cases:274 accepted:2 rejected:272` |
+| Exports | `abi:18 runtime:4 total:22`, allowlist diff empty |
+| Window probes | `window_handle_validation` 7, `window_configuration_policy` 3, `window_acquisition_policy` 5 |
+| E2E | `window_attach_present_e2e` explicitly `W2-demo-gated`, `real_window_tested:false` |
+| Adapter | Apple M1 Pro (Metal); readback `[204,102,51,255]` / `[26,51,77,255]` |
+| Summary | 23 JSON lines / 16 distinct checks (15 pass + 1 gated) |
+| Working tree | clean after gates |
+
+**Verdict: APPROVE-FINAL (merge `4619bb5c`).** No blocking defect; the attach/present lifecycle matches §3.1/§4.2/§4.4/§5.4, and the four ledger observations (attach-kind `-8→-7`, cfg-`0` pre-attach pipeline `-11`, format-change cache invalidation deferred to the renderer per §7.1, and the unreachable `configure_window` error-path state nit) are recorded as non-blocking.
+
+## One unresolved harness issue
+
+The findings file **could not be written to the requested collab path** — the harness still reports plan mode active and refuses writes outside the plan file, even after your go-ahead; `ExitPlanMode` is not exposed in this session.
+
+The complete stamped review is saved verbatim at:
+
+`/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-resilient-moth.md`
+
+It contains the `Completed-GMT: 2026-11-28 20:35:24 GMT` / `Completed-Local: 2026-11-29 03:35:24 +07` stamps, the full checklist matrix with `file:line` evidence, the gate transcript, the four observations, and `APPROVE-FINAL`. Exit plan mode (or copy the plan file's content) to
+
+`/Users/sto/workspace/datomworld/collab/dao-postgraphics/1795894600000-reviewer-w2pre-review-deepseek.deepseek-flash.findings.md`
+
+and the review deliverable is complete. I did not bypass the plan-mode guard via shell.

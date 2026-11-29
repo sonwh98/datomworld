@@ -1,0 +1,37 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+I completed the full static portion of the review and wrote the execution plan here:
+
+`/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-resilient-rainbow.md`
+
+I cannot run `bb probe:jolt-wgpu` yet because plan mode is active, and this build executes code (and must run unsandboxed to see the Metal adapter). The `ExitPlanMode` tool is not exposed in this session, so I'm stopping here for approval rather than bypassing the constraint.
+
+## Static verification results (commit 8a84c489 vs 7a408bfa)
+
+All seven hardening policies are present and match §3.1/§4.4/§5.6:
+
+| Policy | Evidence |
+|---|---|
+| Depth write refusal poisons | `src/lib.rs:208` inserts into `poisoned`, returns `-8`; later write/view/submit → `-2` via `src/context.rs:106-119`; probe covers all three at `probes/headless_readback.rs:320-342` |
+| Async codes category-correct | `src/events.rs:1-6` — Validation→`-7`, OOM/Internal→`-5`; §4.5 explicitly requires `-7` for GPU-side validation |
+| `last_error` NULL non-clobber | `src/lib.rs:118` returns `-1` without touching `ERROR`; probe asserts preservation (`headless_readback.rs:59-61`) |
+| View mips `-7`/`-2` | `src/lib.rs:170` rejects overflow/out-of-range before view creation; unknown/poisoned texture `-2`; probe cases at 287-331 |
+| Non-finite policy | Documented in README; enforced at `src/replay.rs:66-69, 86-88`; 33 corpus cases |
+| Epoch decoupled + u32 exhaustion | `src/lib.rs:28-39, 129-131`; separate `device_epoch`, `-5` before publish |
+| BIND_TEXTURE slot policy | `src/replay.rs:91-96` rejects nonzero slot; README documents slot-0-only; corpus `slot-one` case |
+
+Also confirmed statically:
+- README "NOT in this slice" lists all seven remaining §9 probes, triangle-vs-quad caveat, Linux-unsupported note, and W5 `exports.*` ledger — no remaining overclaim.
+- Corpus arithmetic: 230-byte frame → 230 prefixes + all-opcodes + 33 non-finite + 4 structural + 6 mutations = **274 cases (2 accept / 272 reject)**; every reject is submitted through the C ABI with an unchanged submission counter.
+- Fixture is a real committed shared binary (`replay-v1.bin`, 41,561 B) with a documented language-neutral format and regenerator.
+- Invalid-ctx assertion present (`headless_readback.rs:62-63`).
+- Structured summary statically totals **16 lines / 12 distinct checks**.
+- Edition now matches design §4.1 (`2021`).
+- No new defect found in inspection. The only debatable point — async `Internal` mapping to `-5` — is documented as the v1 backend category and is non-blocking.
+
+## Remaining execution (needs approval)
+
+1. `bb probe:jolt-wgpu` from the worktree root, 600 s timeout, unsandboxed; confirm exit 0, 4 unit + 5 integration tests, 16 `W0A_CHECK` lines / 12 names, empty export diff (22 symbols).
+2. Parse/regenerate the fixture in a temp dir to confirm byte-identical determinism.
+
+If the gate is green as the README claims, the verdict is **APPROVE**; if it fails or a count diverges, **REQUEST-CHANGES**. Please approve the plan / exit plan mode so I can run the gate and emit the stamped final review.

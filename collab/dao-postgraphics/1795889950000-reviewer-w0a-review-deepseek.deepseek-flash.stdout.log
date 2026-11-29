@@ -1,0 +1,47 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+## Status: static review complete — one gate blocked by plan mode
+
+I read the prompt, the governing spec (§4, §5, §9), the full `f01ca034..7a408bfa` diff, the crate sources, the probe, README, build script, and the wgpu-types 29 sources to verify the feature-word and format-capability semantics. The only thing I could not do is item 10, `bb probe:jolt-wgpu`: this session is in **plan mode**, which forbids build/test commands (they write `target/`). The prebuilt dylib was inspectable read-only; the test binaries are gone (`target/*/deps` empty), so the probe cannot be replayed without a rebuild. I did **not** fabricate a gate result.
+
+Full review is written to `/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-goofy-stroustrup.md`.
+
+### Checklist matrix
+
+| # | Item | Result |
+|---|---|---|
+| 1 | ABI fidelity (18 symbols, args, returns) | **CONFIRMED** — names/signatures match §4.2 exactly (`src/lib.rs:98-219`, `exports.darwin`); `nm -gUj` on the committed dylib = exactly 18 + 4 documented objc2 globals. Blocking set isn't encoded in this diff, but nothing contradicts it and all args are pointer/size. |
+| 2 | catch_unwind discipline | **CONFIRMED** — 17 via `abi!`→`boundary`, `layout_version` wrapped; panic→ERROR+`-99`; no custom `Drop`. |
+| 3 | last_error contract | **CONFIRMED** — process-scoped, no ctx, readable before context creation, untruncated length + NUL; one null-buffer clobber edge below. |
+| 4 | cmd decoder | **CONFIRMED** — exact §5.2 sizes, nesting/EOF/unknown/outside-pass → `-7`, ID domain + both-`-1` rejection; scissor intersects target extent and empty clip skips draws; structural scan precedes any submission. |
+| 5 | cfg decoder | **CONFIRMED** — 16-B layout/reserved/version, kind 0–6, color 0–5\|255, depth_attachment/depth_state/sample-kind all valid and wired; provisional WGSL tail documented. |
+| 6 | Resource discipline | **CONFIRMED** — monotonic never-reused `used` set, duplicate/destroy → `-2`, registry removal, wgpu refcount safety. |
+| 7 | query_capabilities | **CONFIRMED** — exactly 37 B, enabled *device* features, 5 format rows (renderable/blendable/filterable), both alignment limits, correct order. |
+| 8 | Probe honesty | **CONFIRMED** — distinct center/corner ±1/255, real dynamic offset, texture roundtrip, zero-submission asserts, panic injection feature-gated. |
+| 9 | Scope | **CONFIRMED** — exactly the 13 allowlisted files, `Cargo.lock` committed, `git diff --check` clean, no secrets. |
+| 10 | Run gates | **NOT RUN — plan-mode blocked.** |
+
+### Findings (no High/blocking)
+
+- **Medium** — `README.md:30-54,118-134`; `tools/jolt-wgpu-build.sh:7`; spec §9 (:577-585): README never enumerates what this scaffold does **not** cover — Linux (script hard-fails non-Darwin) and the W0a §9 probes for disjoint-mip, depth sampling, >8 lights, 0.5 blend, HDR matrix, windowed lifecycle. "Acceptance results" reads like W0a is green. Add an explicit "not in this slice / W0a remains open" list.
+- **Low** — `src/lib.rs:193`: depth `write_texture` returns `-8` without poisoning the id, unlike other upload failures (§3.1); document or poison.
+- **Low** — `src/lib.rs:104`: `last_error(NULL, cap>0)` overwrites the stored diagnostic with "null diagnostic buffer".
+- **Low** — `src/events.rs:20`: all async error facts hardcode code `-5`.
+- **Low** — `src/replay.rs:66-70,85-89`: non-finite clear/viewport rejected as `-7`; not a §5.6 defect class.
+- **Low** — `src/lib.rs:156-159`: out-of-range view mips map to `-8` rather than `-7`/`-2`.
+- **Low** — `src/lib.rs:116`: `:device-epoch = ctx id` (`next as u32`), truncation/exhaustion unrefused.
+- **Low** — `src/replay.rs:92-94`: only `BIND_TEXTURE.slot == 0` accepted; undocumented.
+- **Low** — `Cargo.toml:5`, spec §4.1 (:230-245): edition 2024 vs 2021, no `caps.rs`, only `exports.darwin`, extra `test-panic` feature.
+- **Low** — probe never asserts the invalid-ctx `-1` + text path (code is correct in `with_ctx`).
+
+### Verdict
+
+**APPROVE for merge as a scaffold — conditional on `bb probe:jolt-wgpu` exiting 0** (static evidence is strong: the committed dylib exports exactly the 18 ABI symbols + 4 documented runtime globals, and the probe assertions are non-trivial and consistent with the implementation). If the gate fails, that flips to **REQUEST CHANGES**.
+
+To finish item 10 I need plan mode exited (or your go-ahead) so I can run, from the worktree root:
+
+```sh
+zsh -ic 'cd /Users/sto/workspace/datomworld-pt-w0a && bb probe:jolt-wgpu'
+```
+
+Shall I proceed once you approve?

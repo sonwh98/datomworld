@@ -1,0 +1,22 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+I've completed the full static review and written the execution plan to the plan file. I did **not** run the build/probe gates: plan mode is active and both commands write `target/` and `build/native/...`, which the plan-mode constraint forbids. `ExitPlanMode` is not exposed in this session, so I'm stopping for approval rather than bypassing it.
+
+## Static review summary (commit `4619bb5c`, 6 files)
+
+Scope note: `8a84c489..4619bb5c` is a superset — it includes the already-merged P0 slice 1 and a collab commit. The W2-pre delta is `4619bb5c` alone, and that's what I reviewed.
+
+| Checklist item | Result |
+|---|---|
+| 1. NSView retention / release balance | **PASS** — `surface.rs:4-11` drops `surface` before `_view`; one `objc_retain` per `WindowSurface` (`:117`), one `objc_release` in `Drop` (`:95-100`); failure paths drop the local owner; detach/replace/headless-attach/destroy all drop it; main-thread enforced (`:82-91`, `context.rs:174-179`). |
+| 2. Surface config §5.4 / format resolution | **PASS** — non-sRGB `Bgra8Unorm`→`Rgba8Unorm`, Opaque, FIFO, latency 2 (`surface.rs:24-55`); codes 2/1 (`:145-151`); cfg `0` resolved via `surface_format()` (`context.rs:373-381,420-435`). Pipeline invalidation is explicitly caller-owned per §7.1 (`README.md:242-244`). |
+| 3. Acquire/present §4.4 | **PASS** — Timeout/Occluded/Lost/Outdated/Validation → `-12/-13/-9/-10/-7` (`surface.rs:57-69`); Lost latched; Outdated reconfigures then `-10`; Suboptimal presents → kind-1 → reconfigures → kind-2, and a reconfigure failure is an unsolicited diagnostic, not a duplicate ack (`surface.rs:168-189`). |
+| 4. Epochs | **PASS** — attach increments only (`context.rs:244-259,303-330`); resize/reconfigure preserve (`:224-231,289-297`); device epoch untouched. |
+| 5. Resize depth + scissor | **PASS** — depth recreated at each nonzero extent (`context.rs:198-216,263-288`); scissor clamped to actual attachment extent (`replay.rs:225-240`). |
+| 6. Regression / corpus / exports | **PASS statically** — headless acquire is a no-op and `present` records the same kind-1 fact; decode/corpus untouched; no new exports. |
+| 7. Run gates | **PENDING — blocked by plan mode** (author's persisted logs show 7+8 tests, 274/274, 22 exports). |
+| 8. New defects | **None blocking** — retain/release is balanced; no window/poisoning interaction. |
+
+Non-blocking observations to put in the review: unknown attach kind `-8→-7`; cfg-`0` pipeline before attach `-11` instead of implicit RGBA; pipeline-format invalidation deferred to the renderer; and a minor unreachable `configure_window` error-path state inconsistency.
+
+**Provisional verdict: APPROVE, contingent on the two gates.** The plan file contains the exact commands, expected counts, verdict rule, and the output path for the stamped review. Approve the plan (or exit plan mode) and I'll run `bb build:jolt-wgpu && bb probe:jolt-wgpu`, then emit the final stamped findings file.

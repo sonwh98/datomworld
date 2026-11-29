@@ -1,0 +1,47 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-28 20:20:13 GMT
+Completed-Local: 2026-11-29 03:20:13 +07
+
+# W1 mock encoder — final review
+
+**Verdict: APPROVE — commit + merge as the scoped W1 encoder/mock increment, with the ledger and open items below recorded. Do not freeze the ABI or claim W1/§9 closure.**
+
+Read-only verification; no worktree files edited. Only the four new files are present; no protected file changed.
+
+## B1–B3 fixes verified
+
+**B1 — resource IDs no longer restart per device epoch.** `wgpu_renderer.cljc:159-163` no longer sets `:next-res` on `:wgpu/ready`; `discard-resources` preserves it. Independent runtime check:
+- `next-res` before/lost/ready2/after = **4 / 4 / 4 / 7**
+- create ids epoch 1 `[1 2 2 3 3]` → epoch 2 `[4 5 5 6 6]`
+
+The new `resource-ids-increase-across-device-recovery` test (`wgpu_renderer_test.cljc:301-316`) asserts counter preservation, strict increase across the recovery boundary, and per-effect monotonicity. Satisfies §3.1 (`wgpu.md:123`) and checklist 3.
+
+**B2 — duplicate active `:res/id` is `-2`.** `mock_wgpu.cljc:137-138` now throws `{:code -2}` for a new `:req/id` reusing an active id. Runtime check returns **-2**. `duplicate-active-resource-is-minus-two` (`:319-332`) covers all five create kinds, state preservation, and same-`req/id` retry idempotence (transport retry still replays, does not re-execute).
+
+**B3 — destroying unknown/destroyed is `-2`.** `mock_wgpu.cljc:121-124` now refuses when the id is absent. Runtime check returns **-2**. `destroy-unknown-or-destroyed-resource-is-minus-two` (`:335-348`) covers unknown, live-destroy success, retry idempotence, post-destroy `-2`, and foreign-epoch `-2`.
+
+No new defects found in the fix delta; the fixes do not alter any other effect/event semantics.
+
+## Ledgered item (not fixed here, accepted as ledger)
+
+`:submission-id` remains **0** on the first submission (re-confirmed in the live terminal path), violating the “positive” requirement at `wgpu.md:134` / §2.1-3. Root cause remains `terminal.cljc:128-136` plus `wgpu_renderer.cljc:238-239`; `terminal.cljc` is protected P0 code. I accept the ledger to the P0 terminal owner. I found no repo file recording the entry (no hit in `docs/agents/known-gaps.md`), so ensure it lands in the P0 owner’s queue/known-gaps with a positivity/equality regression. This blocks no W1 code but means this slice does **not** prove §3.2 submission-id correctness.
+
+## Test counts (mine)
+
+- `dao.postgraphics.wgpu-renderer-test`: **18 tests / 280 assertions, 0 failures, 0 errors** (author’s stated count reproduced exactly; +3 tests / +30 assertions over the prior round).
+- Prior suites, re-run this round: lowering **26/44**, ordered segments **6/26**, terminal **11/38**, async accounting **10/73**, packing **11/31** — **64 tests / 212 assertions, 0F/0E**.
+- Combined: **82 tests / 492 assertions, 0F/0E**.
+
+## Open items carried forward (non-blocking for this scoped merge)
+
+1. **§5.3 arena:** uniform storage is still a content-addressed static buffer, not one held/grown arena; old uniform buffers are never destroyed (`wgpu_renderer.cljc:37-46,130-140`).
+2. **Budgets/retirement:** static-buffer and target-pool caches remain unbounded; no `:wgpu/destroy-resource` eviction; surface-reconfigure clears ids without retiring live resources (`wgpu_renderer.cljc:165,257-262`). Required before W2.
+3. **§9-W1 gate row (`wgpu.md:592`) still open:** textured quad, mesh+lights, widened-line, indexed fmt 0/1, downsample, per-kind cfg hex; f32 edge fixtures (RNE ties, ±0.0, min-normal, min-denormal, max-float, overflow, JVM/jolt parity); full §5.6 defect corpus; poll kinds 2/4; shared three-decoder fixture file.
+4. **Mock semantic gaps:** `BIND_LIGHTS.count` vs header `lightCount`, texture/sampler/usage compatibility, caps-driven alignment instead of hardcoded 256 (`mock_wgpu.cljc:69,80`).
+5. **Poll decode:** invalid UTF-8 messages escape as `:dao.host/refusal` without `:code -7` (`binary.cljc:249`) — decide/wrap.
+6. **Review-note:** `CLEAR_BUFFER`/`DOWNSAMPLE` are v5, `SET_PIPELINE` does not exist, and r4 `SET_SCISSOR` is 18 B; the implementation matches r4 §5.2, not the stale checklist.
+
+The STOP claim remains spec-faithful: no `create-bind-group` effect exists in §3.2; bind opcodes plus §5.6 Phase 2 own binding.
+
+**APPROVE** for the scoped W1 increment. Merge condition: record the P0 `submission-id` ledger entry and keep the above open items tracked; native ABI freeze and W1 closure remain unclaimed.

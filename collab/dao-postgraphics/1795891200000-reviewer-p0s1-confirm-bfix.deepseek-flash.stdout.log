@@ -1,0 +1,51 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-28 19:05:21 GMT
+Completed-Local: 2026-11-29 02:05:21 +07
+
+# Confirm round — P0 slice 1, B1–B3 fix round
+
+**Verdict: APPROVE — ready to commit + merge.**
+
+Read-only review; no worktree files edited. `git diff --check` is clean and the working tree is unchanged from the state tested (all diffs are the author's).
+
+## B1 — pre-tick ack drop (was blocking): FIXED
+- `src/cljc/dao/postgraphics/terminal.cljc:166-190` — `ack-presentation!` admits a matching ack when `:awaiting-ack` **or** (`:outbound-pending` **and** `:append-accepted?`), taking the normal success path (frame-id increment, geometry publish, pending cleared, one-shot). Generation, epoch, and req-id must still all match; duplicates/obsolete acks stay no-ops.
+- `test/dao/postgraphics/terminal_async_accounting_test.cljc:62-86` — the requested regression is present and exact: unaccepted append cannot present; accepted-no-tick leaves `:outbound-pending` + `:append-accepted? true`; obsolete gen/stale epoch/wrong req-id are no-ops; matching ack → `:presented-frame-id 0`; duplicate ack no-op; later ticks (100, 10000 ms) produce no advance, no disconnect, no `frame-skipped`; exactly one `presented-geometry`, zero skips.
+
+## B2 — double reset: FIXED (single ready-path reset)
+- `terminal.cljc:214-228` — `:wgpu/device-lost` now only calls `transport-lost!` (drop in-flight, `frame-skipped`, transport-disconnected, clear resources) and emits **no** reset. The single `:dao.terminal/reset` + re-mint happens on `:wgpu/ready` with a strictly greater `:device-epoch` — exactly wgpu §3.5 (`wgpu.md:219`).
+- `loss-and-tick-deadline` (`terminal_async_accounting_test.cljc:33-60`) asserts exactly one reset before ready (the bind-time initial reset), same after duplicate device-lost, no-op `:wgpu/ready` at the lost epoch, one recovery reset at epoch+1 (`["g" "recovery-1"]`, one mint), duplicate ready no-op → 2 total.
+- Non-blocking doc nit: `wgpu.md:88` (§2.1-3) still says device-lost triggers the reset, contradicting §3.5:219. Code follows §3.5 as instructed; correct that bullet in a docs pass.
+
+## B3 — capability-flag lie: FIXED
+- `src/cljs/dao/postgraphics/web.cljs:55` — GPU backend now returns `:supports-render-targets? false` (software already did).
+- `web.cljs:7-10` — ns docstring corrected; the only remaining mention in either file is that corrected statement.
+- `src/cljs/dao/postgraphics/web/gpu.cljs:513-515` — per-non-default-segment throw retained as defence in depth.
+- `test/dao/postgraphics/web_test.cljs:69-76` — new test asserts false, images still true, and `gpu/submit-webgpu!` selected. With the flag false, `lowering.cljc:387` rejects `target/push` at validation before submit.
+
+## CLJS gpu gate
+Fresh shadow `:test` node builds (not the stale artifact), `--ns-regexp` per namespace:
+- `web.gpu-test` → **11 tests / 41 assertions, 0 failures, 0 errors** (60 files, 1 compiled, 0 warnings), including the new `submit-opens-ordered-segments-with-independent-attachments` (load ops `clear/clear/load`, depth `clear/clear/clear`, viewport→scissor→end per segment, then submit).
+- `web.canvas-test` → **9 / 23**, 0F/0E (migrated clear fixture correct under the segment shape).
+- `web-test` → **6 / 24**, 0F/0E (dispatcher end-to-end).
+
+## JVM gates — author's counts confirmed exactly
+| namespace | result |
+|---|---|
+| `terminal-async-accounting-test` | **10 tests / 73 assertions**, 0F/0E |
+| `lowering-ordered-segments-test` | **6 / 26**, 0F/0E |
+| `terminal-test` | **11 / 38**, 0F/0E |
+| `lowering-test` | **26 / 44**, 0F/0E |
+| `packing-test` | **11 / 31**, 0F/0E |
+
+## B4–B9: all still OPEN, none addressed this round (non-blocking)
+`lowering.cljc` (mtime 01:38:48) and `packing.cljc` (01:40:50) predate the fix round and are untouched; current code confirms each:
+- **B4** — `clear-color` still returns the implicit frame-start default segment's black before a later explicit default clear (`draw` before `frame/clear`).
+- **B5** — `check-target-source!` still classifies any non-cache keyword as a target ("missing render target"); merged tests still route around it with strings.
+- **B6** — `produced-targets` remains an id set only; no depth-format rule.
+- **B7** — `terminal.cljc:133-134` still throws at `:max-outbound` from mandatory paths (`drop-submission!`/`transport-lost!`).
+- **B8** — `terminal.cljc:216` still treats a nil current epoch as stale, ignoring pre-submission `:wgpu/device-lost`.
+- **B9** — camera-first still replaces the implicit clear with `:load` (WebGPU canvas not cleared; software clears black), and the migrated tests now assert only depth.
+
+The author's "B4–B9 outside this fix round" is accurate. Canvas fixture migration is in scope and green; `canvas.cljs` production replay and Flutter remain deferred. No blocking findings remain — **APPROVE**.
