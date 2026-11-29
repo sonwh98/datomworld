@@ -1,0 +1,27 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+The plan file is written at `/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-temporal-firefly.md`.
+
+I completed the full static review, but plan mode is active and this harness exposes no `ExitPlanMode` tool, so I cannot run the two write-producing gates (`bb assets:earth-moon-rgba` rewrites `build/assets/*.rgba`; the demo writes `/tmp/*.ppm`). Everything read-only has been done:
+
+**Static result — no blocking finding (provisional APPROVE)**
+
+| # | Check | Evidence |
+|---|---|---|
+| 1 | Conversion layout/probe | `tools/convert-earth-moon-assets.sh:1-50`; BMP header/stride/BGR/height-sign handled (`:24-38`), 2×2 known-color probe asserts channels+rows+alpha (`:47-49`); output sizes documented and correct |
+| 2 | File-read path | `demo/earth_moon_mac.jolt:44-59` → `src/jolt/dao/posix/file.jolt:554-583`; `read-all` closes via `finally` (`:507-519`), `with-native` discipline; `user.dir` matches the existing mesh/dylib precedent |
+| 3 | Descriptors | `demo/earth_moon_mac.jolt:67-69` — 1024×512 / 512×256, format 1 = RGBA8_UNORM, usage 4; mip/sample 1/1 (`binary.cljc:135`); native `write_texture` uses `bytes_per_row=w*4` (`native/jolt-wgpu/src/lib.rs:204-213`), 4096/2048/512 all 256-aligned |
+| 4 | Orientation | Web upload is `getImageData`→`writeTexture` top-first (`src/cljs/dao/postgraphics/web/gpu.cljs:202-246`); native output is top-first; sphere UVs map north→v=0 (`earth_moon_scene.cljc:63-72`), shader does not flip (`mesh.wgsl:21-24`). Independent byte check of the built artifacts: top 37 rows pure white (Arctic), Sahara sand at y≈190 (23°N), Amazon green at y≈310 (19°S), ocean `(0,0,50)` — top=north, RGB order, no double flip |
+| 5 | Fallback | notice once at `demo/earth_moon_mac.jolt:58,62-63`; `:233` reports mode; engineer log confirms notice + `textures=procedural` + exit 0 |
+| 6 | Scope/secrets | commit touches only `bb.edn` (additive `:2-6`, doc `:22`), demo, cljc docstring (`:2-4`), the new script, plus two orchestrator collab files; `.rgba` gitignored, exactly 2097152/524288 bytes, alpha 255, BMP header stripped — pixel bytes only |
+| 7 | Run yourself | **blocked by plan mode** — commands and expected outputs are in the plan file |
+
+Non-blocking notes recorded in the plan: the fallback still needs `build:jolt-native` because `dao.posix.file` refuses at load if the wrapper is missing (documented in `bb.edn:22`); `textures=real` while the ring stays procedural; all-or-nothing asset loading; `sips` is macOS-only; the tick-0 CPU oracle now expands ~2.6M texels.
+
+To finish the review I need plan approval (or plan mode turned off) so I can run:
+
+```bash
+bash -lc 'source /Users/sto/workspace/datomworld/build/tools/jolt-env.sh; cd /Users/sto/workspace/datomworld-pt-tex && bb assets:earth-moon-rgba && bb demo:earth-moon-mac --frames 60 --auto-close'
+```
+
+then the absent-assets fallback run, after which I'll issue the final stamped verdict (APPROVE unless a gate fails).

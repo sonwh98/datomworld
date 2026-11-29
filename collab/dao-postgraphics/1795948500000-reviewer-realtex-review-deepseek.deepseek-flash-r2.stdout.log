@@ -1,0 +1,66 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-29 16:35:53 GMT
+Completed-Local: 2026-11-29 23:35:53 +07
+
+# Review: real-textures slice — e624e755 vs 7823045e
+
+**VERDICT: APPROVE** (commit + merge to master; orchestrator merges). Both gates re-run by the reviewer, both exit 0, regenerated artifacts byte-identical to the pre-existing ones.
+
+## Gate 1 — conversion + real-texture demo
+
+```
+$ bash -lc 'source /Users/sto/workspace/datomworld/build/tools/jolt-env.sh; cd /Users/sto/workspace/datomworld-pt-tex && bb assets:earth-moon-rgba && bb demo:earth-moon-mac --frames 60 --auto-close'
+RGBA orientation/channel probe PASS: top red/green, bottom blue/white; opaque alpha
+build/assets/earth_1024.rgba 2097152 bytes; top-first RGBA8 alpha=255
+build/assets/moon_512.rgba 524288 bytes; top-first RGBA8 alpha=255
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[17.648106904231625 27.97327394209354 49.363028953229396] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=60 presented=60 occluded=0 avg-present-ms=74.41666666666667 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+exit 0
+```
+
+Determinism: pre/post SHA-256 identical — `a6e1f63c…b1b1c1` (earth), `92733815…51bed66` (moon).
+
+## Gate 2 — absent-assets procedural fallback
+
+`.rgba` moved to `/tmp/realtex-bak-1795948500000`, restored by EXIT trap:
+
+```
+$ bb demo:earth-moon-mac --frames 60 --auto-close
+LAYOUT PASS actual= 1
+procedural textures (assets not converted; run bb assets:earth-moon-rgba)
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[18.042316258351892 70.64810690423162 125.4543429844098] shadow=[0.5217391304347826 2.217391304347826 14.73913043478261] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=60 presented=60 occluded=0 avg-present-ms=73.21666666666667 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=procedural
+exit 0
+```
+
+Exactly one notice line; files restored with the same hashes; `git status` clean.
+
+## Checklist (all PASS)
+
+1. **Conversion** — `tools/convert-earth-moon-assets.sh:2-6` documents top-first RGBA8/alpha/tight; BMP fields `:17-20`, asserts `:21-23`, BGR→RGB `:28`, alpha `:29`, height sign `:26`; 2×2 known-color probe `:34-37,43-46`; 2097152 + 524288 bytes exact.
+2. **File read** — `demo/earth_moon_mac.jolt:44-59` → `src/jolt/dao/posix/file.jolt:554-583`; `with-native`, `finally` close (`:507-519`); `:absent`→fallback, non-regular/size→fail-closed.
+3. **Descriptors** — `demo/earth_moon_mac.jolt:67-69`: 1024×512, 512×256, format 1 RGBA8_UNORM, usage 4; native adds COPY_DST (`native/jolt-wgpu/src/lib.rs:160-163`), `bytes_per_row=w*4` (`:204-213`), 4096/2048/512 all 256-aligned.
+4. **Orientation** — web upload top-first (`src/cljs/dao/postgraphics/web/gpu.cljs:202-246`); native top-first; UVs north→v=0 (`src/cljc/datomworld/demo/earth_moon_scene.cljc:63-72`); shader unflipped (`mesh.wgsl:21-24`). Independent byte check: 37 pure-white top rows, Sahara sand y≈190, Amazon y≈310, ocean `(0,0,50)` — RGB, top=north, no double flip.
+5. **Fallback** — notice once (`demo/earth_moon_mac.jolt:58,62-63`), mode `:233`; gate 2 exit 0.
+6. **Scope** — `bb.edn:2-6,22` additive, demo, cljc docstring `:2-4`, new script 100755, plus 2 orchestrator collab files; no forbidden paths; `.rgba` gitignored, header stripped, alpha 255, no metadata/secrets.
+7. **Run yourself** — gate 1 above, exit 0.
+
+## Non-blocking ledger
+
+- **macOS-only `sips`** (`tools/convert-earth-moon-assets.sh:45,47,49`): no Linux substitute; not stated in the `bb.edn` task doc. Acceptable while the demo is macOS-only.
+- Fallback still needs `build:jolt-native`: `dao.posix.file` refuses at load without the wrapper (`src/jolt/dao/posix/file.jolt:69-90`), documented at `bb.edn:22`.
+- One `.rgba` present → both bodies procedural (all-or-nothing, `demo:56-59`).
+- `textures=real` while the ring stays procedural (cosmetic).
+- BMP unpacker trusts fixed DIB offsets; fail-closed asserts cover unexpected sips output.
+- Tick-zero CPU oracle now expands ~2.6M texels (`demo:171-181`); completes normally, not memory-profiled.
+- No pixel-wise JPEG-vs-browser assertion; real-image orientation was verified independently (landmarks + shared UV/upload convention).
+
+## Findings file — blocked
+
+I attempted to write `/Users/sto/workspace/datomworld/collab/dao-postgraphics/1795948500000-reviewer-realtex-review-deepseek.deepseek-flash.findings.md` (and the worktree-relative equivalent); both were refused with **“Cannot write … while in plan mode.”** The plan-mode state is still active in the harness even after your approval, and this build exposes no `ExitPlanMode` tool for me to lift it, so I did not route around the write guard with a shell redirect. The verdict above is otherwise final and is being captured in the session stdout log. Toggle plan mode off (e.g. shift+tab) and ask me to emit the file, and I'll write the exact content immediately.
+
+No source files edited; no commit or merge performed.
