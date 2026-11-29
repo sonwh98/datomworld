@@ -38,7 +38,8 @@
 ;; verdict is trusted, and every jolt child gets JOLT_TARGET so it reports
 ;; its own identity line.
 (when-not (resolve 'jolt-launch/run-child)
-  ((requiring-resolve 'babashka.classpath/add-classpath) "src/dev"))
+  ((requiring-resolve 'babashka.classpath/add-classpath)
+   (.getParent (.getAbsoluteFile (java.io.File. *file*)))))
 
 
 (ns jolt-j2-lane
@@ -138,7 +139,25 @@
 ;; dao.{jing,stream,data}_test included), test/yin/vm, is either in
 ;; `included` (run, fast and ^:slow alike) or below in `excluded` with a
 ;; reason, the missing capability and its owner. Zero unexplained skips.
-(def excluded
+(def postgraphics-suites
+  ["dao.postgraphics.path-test" "dao.postgraphics.font-test"
+   "dao.postgraphics.wgsl-test" "dao.postgraphics.math-test"
+   "dao.postgraphics.lowering-test" "dao.postgraphics.lowering-ordered-segments-test"
+   "dao.postgraphics.packing-test" "dao.postgraphics.raster-test"
+   "dao.postgraphics.terminal-test" "dao.postgraphics.terminal-async-accounting-test"
+   "dao.postgraphics.wgpu-renderer-test" "dao.postgraphics.w3-integration-test"
+   "dao.postgraphics.w3-oracle-test"])
+
+
+(def postgraphics-excluded
+  (vec (concat
+         (for [ns ["dao.postgraphics.web-test" "dao.postgraphics.web.gpu-test" "dao.postgraphics.web.canvas-test"]]
+           {:ns ns :reason "Browser adapter" :capability "DOM/WebGPU/Canvas" :owner "postgraphics web"})
+         (for [ns ["dao.postgraphics.flutter-test" "dao.postgraphics.flutter-cljd-test" "dao.postgraphics.v3-compliance-repro-test"]]
+           {:ns ns :reason "Flutter adapter" :capability "Flutter" :owner "postgraphics Flutter"}))))
+
+
+(def core-excluded
   [{:ns "dao.stream.http-test"
     :reason "loads dao.stream.http.jvm, the JVM http-kit adapter (b55fdfe1, dao.star Mode 1); jolt has no http-kit, so the namespace cannot load (J4d probe: load failure on org.httpkit.server)"
     :capability "JVM HTTP server (http-kit)" :owner "dao.star"}
@@ -259,7 +278,7 @@
 
 ;; Dependency order (the max rank of each suite's source requires), so a low
 ;; failure is reported before the suites that ride on it.
-(def included
+(def core-included
   ["yin.repl-test" "yin.repl.owner-test" "yin.repl.state-test" "yin.repl.index-test" "yin.repl.query-test" "yin.repl.ast-index-test" "yin.repl.ast-query-e2e-test" "yin.repl.driver-test" "yin.repl.adapter-test" "yin.repl.embed-test" "yin.repl.trust-test" "yin.repl.require-test" "yin.repl.frontend-catalog-test" "yin.repl.python-antlr-test" "yin.repl.main-test" "yin.repl.connect-test" "yin.repl.serve-test" "yin.repl.store-test"
    "dao.jing.dht.facade-test" "dao.stream.waitset.driver-test"
    "yin.vm.linker.production-pipeline-test"
@@ -372,46 +391,54 @@
    "yang.clojure-collection-order-test"])
 
 
+(def included (into core-included postgraphics-suites))
+(def excluded (into core-excluded postgraphics-excluded))
+
+
 ;; Read only namespace tokens, never evaluate forms or resolve reader branches.
 ;; Include host-only extensions too: existing exclusions name Node/Dart suites.
 (defn check-manifest!
   "Check the applicability manifest against a test root; throw with every
    unlisted namespace (and path) and stale entry before any lane work."
-  [test-root included-nses excluded-suites]
-  (let [dirs ["dao/host" "dao/jing" "dao/data" "dao/space" "dao/stream" "yin/vm" "yin/repl"]
-        bare ["dao/jing_test" "dao/stream_test" "dao/data_test" "yin/vm_test" "yin/repl_test"
-              "yang/clojure_callsite_test" "yang/clojure_collection_order_test"]
-        extensions ["clj" "cljc" "cljs" "cljd"]
-        files (->> (concat
-                     (mapcat #(->> (fs/glob (fs/path test-root %) "**")
-                                   (filter (fn [file]
-                                             (and (fs/regular-file? file)
-                                                  (re-find #"_test\.(clj|cljc|cljs|cljd)$"
-                                                           (str file)))))) dirs)
-                     (for [stem bare ext extensions
-                           :let [file (fs/path test-root (str stem "." ext))]
-                           :when (fs/regular-file? file)] file))
-                   (sort-by str))
-        inventory (reduce (fn [acc file]
-                            (if-let [[_ ns-name] (re-find #"\(ns\s+([^\s()\[\]{}\";]+)" (slurp (str file)))]
-                              (update acc ns-name (fnil conj []) (str file))
-                              (throw (ex-info (str "J2 manifest: no ns form in " file)
-                                              {:file (str file)}))))
-                          (sorted-map) files)
-        listed (set (concat included-nses (map :ns excluded-suites)))
-        unlisted (remove #(contains? listed %) (keys inventory))
-        stale (sort (remove #(contains? inventory %) listed))]
-    (when (or (seq unlisted) (seq stale))
-      (throw (ex-info
-               (str/join "\n"
-                         (concat ["J2 manifest FAILED:"]
-                                 (for [ns-name unlisted]
-                                   (str "UNLISTED " ns-name " -- "
-                                        (str/join ", " (get inventory ns-name))))
-                                 (for [ns-name stale]
-                                   (str "STALE " ns-name " -- no test file"))))
-               {:unlisted (select-keys inventory unlisted) :stale (vec stale)})))
-    {:namespaces (count inventory) :files (count files)}))
+  ([test-root included-nses excluded-suites]
+   (check-manifest! test-root included-nses excluded-suites nil))
+  ([test-root included-nses excluded-suites only-postgraphics?]
+   (let [dirs ["dao/host" "dao/jing" "dao/data" "dao/space" "dao/stream" "yin/vm" "yin/repl" "dao/postgraphics"]
+         bare ["dao/jing_test" "dao/stream_test" "dao/data_test" "yin/vm_test" "yin/repl_test"
+               "yang/clojure_callsite_test" "yang/clojure_collection_order_test"]
+         dirs (if only-postgraphics? ["dao/postgraphics"] dirs)
+         bare (if only-postgraphics? [] bare)
+         extensions ["clj" "cljc" "cljs" "cljd"]
+         files (->> (concat
+                      (mapcat #(->> (fs/glob (fs/path test-root %) "**")
+                                    (filter (fn [file]
+                                              (and (fs/regular-file? file)
+                                                   (re-find #"_test\.(clj|cljc|cljs|cljd)$"
+                                                            (str file)))))) dirs)
+                      (for [stem bare ext extensions
+                            :let [file (fs/path test-root (str stem "." ext))]
+                            :when (fs/regular-file? file)] file))
+                    (sort-by str))
+         inventory (reduce (fn [acc file]
+                             (if-let [[_ ns-name] (re-find #"\(ns\s+([^\s()\[\]{}\";]+)" (slurp (str file)))]
+                               (update acc ns-name (fnil conj []) (str file))
+                               (throw (ex-info (str "J2 manifest: no ns form in " file)
+                                               {:file (str file)}))))
+                           (sorted-map) files)
+         listed (set (concat included-nses (map :ns excluded-suites)))
+         unlisted (remove #(contains? listed %) (keys inventory))
+         stale (sort (remove #(contains? inventory %) listed))]
+     (when (or (seq unlisted) (seq stale))
+       (throw (ex-info
+                (str/join "\n"
+                          (concat ["J2 manifest FAILED:"]
+                                  (for [ns-name unlisted]
+                                    (str "UNLISTED " ns-name " -- "
+                                         (str/join ", " (get inventory ns-name))))
+                                  (for [ns-name stale]
+                                    (str "STALE " ns-name " -- no test file"))))
+                {:unlisted (select-keys inventory unlisted) :stale (vec stale)})))
+     {:namespaces (count inventory) :files (count files)})))
 
 
 ;; ---------------------------------------------------------------------------
@@ -758,6 +785,41 @@
       (System/exit (if (= :complete status) 0 1)))))
 
 
+(defn mode-postgraphics
+  [args]
+  (let [{:keys [only timeout-ms]} (opts args)
+        nses (vec (select-nses only postgraphics-suites))
+        timeout-ms (or timeout-ms 600000)
+        _ (when (empty? nses) (throw (ex-info "No postgraphics suites selected" {})))
+        _ (fs/create-dirs (str logs "/postgraphics"))
+        cp (-> (p/shell {:out :string} "clojure" "-Spath" "-A:jolt:jolt-test") :out str/trim)
+        log (str logs "/postgraphics/jvm.log")
+        jvm (run-watched
+              (into ["sh" "-c" (str "cp=\"$1\"; shift; exec java -Xmx1200m -cp \"$cp\" clojure.main src/dev/jolt_j2_jvm_runner.clj \"$@\" > " log " 2>&1")
+                     "jvm" cp] nses) timeout-ms)]
+    (println (slurp log))
+    (when-not (= 0 (:exit jvm)) (System/exit 1))
+    (jlt/require-chez! lane-target "test:jolt-postgraphics")
+    (jlt/preflight! lane-target "test:jolt-postgraphics identity gate")
+    (let [count-keys [:tests :assertions :pass :fail :error]
+          expected (into {} (for [line (str/split-lines (slurp log))
+                                  :when (str/starts-with? line "NS ")
+                                  :let [[_ ns _ tests _ assertions _ pass _ fail _ error] (str/split line #"\s+")]]
+                              [ns (zipmap count-keys (map parse-long [tests assertions pass fail error]))]))
+          results (mapv (fn [ns]
+                          (let [r (core-step false timeout-ms ns)]
+                            (assoc r :jvm-counts (get expected ns)
+                                   :parity? (= (get expected ns) (select-keys (:counts r) count-keys))))) nses)
+          bad (remove #(and (= :ok (:status %)) (= 0 (:exit %)) (:parity? %)) results)
+          summary (into {:namespaces (count nses) :failed (count bad)}
+                        (for [k [:tests :assertions :pass :fail :error]]
+                          [k (reduce + (map #(get-in % [:counts k] 0) results))]))]
+      (doseq [result results] (println "POSTGRAPHICS" (pr-str result)))
+      (println "POSTGRAPHICS-SUMMARY" (pr-str summary))
+      (spit (str logs "/postgraphics/summary.edn") (pr-str {:jvm jvm :jolt summary :results results}))
+      (System/exit (if (empty? bad) 0 1)))))
+
+
 (defn mode-report
   [_]
   (let [core (try (edn/read-string (slurp (str logs "/core-summary.edn")))
@@ -805,10 +867,6 @@
   (let [[mode & more] args]
     ;; Lane B: fail-closed target gate on the jolt-spawning modes (jvm/list/
     ;; report launch no jolt child, so a gambit target is a no-op there).
-    (when (contains? #{"probe" "core"} mode)
-      (jlt/require-chez! lane-target "test:jolt-j2")
-      (println "jolt-target:" (name lane-target))
-      (jlt/preflight! lane-target "test:jolt-j2 identity gate"))
     (when (contains? #{"list" "core" "probe" "jvm"} mode)
       (try
         (println "J2 manifest OK:" (pr-str (check-manifest! "test" included excluded)))
@@ -817,9 +875,17 @@
         (catch clojure.lang.ExceptionInfo e
           (binding [*out* *err*] (println (ex-message e)))
           (System/exit 1))))
+    (when (contains? #{"probe" "core"} mode)
+      (jlt/require-chez! lane-target "test:jolt-j2")
+      (println "jolt-target:" (name lane-target))
+      (jlt/preflight! lane-target "test:jolt-j2 identity gate"))
+    (when (= "postgraphics" mode)
+      (println "J2 postgraphics manifest OK:"
+               (pr-str (check-manifest! "test" postgraphics-suites postgraphics-excluded true))))
     (case mode
       "probe" (mode-probe more)
       "core" (mode-core more)
+      "postgraphics" (mode-postgraphics more)
       "jvm" (mode-jvm more)
       "list" (mode-list more)
       "report" (mode-report more)

@@ -40,6 +40,24 @@ pub(super) fn format(code: u16) -> Result<wgpu::TextureFormat> {
         _ => return fail(-7, "invalid format"),
     })
 }
+// Builtin vertex-index probes have no vertex buffer. Direct or struct
+// location inputs use the canonical Packed12F ABI (W3 §4.4).
+fn packed_vertex_inputs(module: &naga::Module) -> bool {
+    module.entry_points.iter().any(|entry| {
+        entry.stage == naga::ShaderStage::Vertex
+            && entry.name == "vs_main"
+            && entry.function.arguments.iter().any(|arg| {
+                matches!(arg.binding, Some(naga::Binding::Location { .. }))
+                    || match &module.types[arg.ty].inner {
+                        naga::TypeInner::Struct { members, .. } => members.iter().any(|member| {
+                            matches!(member.binding, Some(naga::Binding::Location { .. }))
+                        }),
+                        _ => false,
+                    }
+            })
+    })
+}
+
 impl Context {
     pub fn new(features: u64, epoch: u32) -> Result<Self> {
         // v1's feature mask is the 64-bit wgpu WebGPU feature set (native extension bits are not on this wire).
@@ -465,6 +483,7 @@ impl Context {
         };
         let module =
             naga::front::wgsl::parse_str(source).map_err(|e| (-6, e.emit_to_string(source)))?;
+        let vertex_inputs = packed_vertex_inputs(&module);
         let mut groups = [false; 3];
         for (_, var) in module.global_variables.iter() {
             if let Some(binding) = &var.binding {
@@ -584,7 +603,7 @@ impl Context {
                     module: &shader,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
-                    buffers: if mesh { &vertex_layout } else { &[] },
+                    buffers: if vertex_inputs { &vertex_layout } else { &[] },
                 },
                 primitive: Default::default(),
                 depth_stencil: if b[9] == 1 {
@@ -723,5 +742,23 @@ impl Context {
         drop(mapped);
         buffer.unmap();
         Ok(needed as i64)
+    }
+}
+
+
+#[cfg(test)]
+mod vertex_input_tests {
+    use super::packed_vertex_inputs;
+
+    #[test]
+    fn location_inputs_select_packed12f_and_builtin_probes_stay_bufferless() {
+        for (source, expected) in [
+            ("@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32(i), 0., 0., 1.); }", false),
+            ("@vertex fn vs_main(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> { return vec4<f32>(p, 1.); }", true),
+            ("struct In { @location(0) p: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) normal: vec3<f32>, @location(3) color: vec4<f32> }; @vertex fn vs_main(v: In) -> @builtin(position) vec4<f32> { return vec4<f32>(v.p, 1.); }", true),
+        ] {
+            let module = naga::front::wgsl::parse_str(source).unwrap();
+            assert_eq!(packed_vertex_inputs(&module), expected);
+        }
     }
 }

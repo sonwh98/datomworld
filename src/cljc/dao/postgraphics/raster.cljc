@@ -5,6 +5,7 @@
    pixel and depth buffers are injected via put-pixel!/depth-get/depth-set!
    callbacks so each platform (web/canvas, flutter/canvas) owns its own arrays."
   (:require [dao.postgraphics.math :as math]
+            [dao.host.bytes :as bytes]
             [dao.postgraphics.validation :as v]))
 
 
@@ -725,3 +726,52 @@
                                   (+ (* (nth col0 3) (- 1 t))
                                      (* (nth col1 3) t))])))))))))
           nil)))))
+
+
+(defn sample-texture-2d
+  "WebGPU normalized bilinear CLAMP_TO_EDGE: texel centers at (i+0.5)/size.
+   Separate from the legacy 3D sampler so its existing contract is preserved."
+  [{:keys [rgba width height]} u v]
+  (let [tx (- (* u width) 0.5) ty (- (* v height) 0.5)
+        x0 (int (math/mfloor tx)) y0 (int (math/mfloor ty))
+        fx (- tx x0) fy (- ty y0)
+        texel (fn [x y]
+                (let [x (max 0 (min (dec width) x)) y (max 0 (min (dec height) y))
+                      offset (* 4 (+ x (* width y)))]
+                  (mapv (fn [i]
+                          (/ (double (if (bytes/bytes? rgba)
+                                       (bytes/get rgba (+ offset i))
+                                       (texel-byte rgba (+ offset i)))) 255.0))
+                        (range 4))))
+        a (texel x0 y0) b (texel (inc x0) y0)
+        c (texel x0 (inc y0)) d (texel (inc x0) (inc y0))]
+    (mapv (fn [i]
+            (+ (* (nth a i) (- 1 fx) (- 1 fy))
+               (* (nth b i) fx (- 1 fy))
+               (* (nth c i) (- 1 fx) fy)
+               (* (nth d i) fx fy))) (range 4))))
+
+
+(defn pixel-at-cartesian
+  "RGBA bytes at y-up integer pixel (x,y) in top-down native readback storage."
+  [data width height x y]
+  (let [offset (* 4 (+ x (* width (- height 1 y))))]
+    (mapv #(bytes/get data (+ offset %)) (range 4))))
+
+
+(defn render-2d!
+  "Rasterize screen-space Packed12F triangle vertices. sink supplies
+   :viewport-w/:viewport-h and :put-pixel! (x, top-down-row, r, g, b, a).
+   The sink owns source-over blending/storage; optional :texture is realized
+   RGBA8, :clips are top-down scissor rectangles. No depth or color conversion."
+  [vertices {:keys [viewport-h texture] :as sink}]
+  (let [vertex (fn [p]
+                 {:x (nth p 0) :y (- viewport-h (nth p 1)) :z 0.0 :inv-w 1.0
+                  :uv (subvec p 3 5) :normal (subvec p 5 8)
+                  :world-pos (subvec p 0 3) :color (subvec p 8 12)})
+        shade (fn [[u v] _normal _world color]
+                (mapv clamp01 (if texture (mapv * color (sample-texture-2d texture u v)) color)))
+        sink (assoc sink :depth-test? false :depth-write? false :shade-fn shade)]
+    (doseq [[a b c] (partition 3 vertices)]
+      (rasterize-triangle! (vertex a) (vertex b) (vertex c) sink)))
+  nil)

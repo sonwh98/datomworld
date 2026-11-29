@@ -87,6 +87,8 @@
                      (recur (next rs) pass pipe vertex uniform sampled (conj decoded (assoc r :x x :y y :w sw :h sh))))
           (:draw :draw-indexed)
           (do (b/check! pipe "Missing pipeline")
+              (when (= 1 (:kind pipe))
+                (b/check! (seq sampled) "Missing texture binding for IMAGE_2D/TEXT_2D"))
               (when (= :draw-indexed (:op r))
                 (let [[buffer binding] (:index pass)
                       size (if (= 0 (:fmt binding)) 2 4)]

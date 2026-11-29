@@ -10,7 +10,8 @@
       matrix-valid-numbers? matrix4-affine? matrix4->affine
       matrix4-translation-only? op->mat4 resolve-clip-rect
       transform-point]]
-    [dao.postgraphics.validation :as v]))
+    [dao.postgraphics.validation :as v]
+    [dao.postgraphics.font :as font]))
 
 
 ;; ---------------------------------------------------------------------------
@@ -78,17 +79,22 @@
           (v/reject! (str (:op/kind op)
                           " :rect must be [x y w h] with w>0, h>0")))
         (v/check-color! op :color)
-        (when-let [sw (:stroke-width op)]
-          (when-not (and (v/finite-number? sw) (>= sw 0.0))
+        (when (contains? op :stroke-width)
+          (when-not (and (v/finite-number? (:stroke-width op)) (>= (:stroke-width op) 0.0))
             (v/reject! ":stroke-width must be a non-negative number"))))
     (:draw/fill-circle :draw/stroke-circle)
     (do (when-not (v/vec2? (:center op))
           (v/reject! (str (:op/kind op) " :center must be [x y]")))
         (when-not (and (v/finite-number? (:radius op)) (> (:radius op) 0.0))
           (v/reject! (str (:op/kind op) " :radius must be > 0")))
-        (v/check-color! op :color))
-    :draw/path (do (when-not (vector? (:segments op))
-                     (v/reject! "draw/path missing or invalid :segments"))
+        (v/check-color! op :color)
+        (when (contains? op :stroke-width)
+          (when-not (and (v/finite-number? (:stroke-width op)) (>= (:stroke-width op) 0))
+            (v/reject! ":stroke-width must be non-negative"))))
+    :draw/path (do (v/check-path-segments! (:segments op))
+                   (when (contains? op :stroke-width)
+                     (when-not (and (v/finite-number? (:stroke-width op)) (>= (:stroke-width op) 0))
+                       (v/reject! ":stroke-width must be non-negative")))
                    (v/check-color! op :fill)
                    (v/check-color! op :stroke))
     :draw/text (do (when-not (string? (:text op))
@@ -119,6 +125,9 @@
         (when-let [opacity (:opacity op)]
           (when-not (v/in-unit-interval? opacity)
             (v/reject! "draw/image :opacity must be in [0, 1]")))
+        (when (contains? op :image/src-rect)
+          (when-not (v/positive-rect? (:image/src-rect op))
+            (v/reject! ":image/src-rect must have finite coordinates and positive dimensions")))
         (when-let [fit (:image/fit op)]
           (when-not (#{:contain :cover :fill :none} fit)
             (v/reject!
@@ -690,7 +699,7 @@
                                                               state)))
                                 [x y] (transform-point top (:position op))
                                 font-size (double (get op :font-size 14.0))
-                                tw (* (count (:text op)) font-size 0.6)
+                                tw (font/measure-text-advance (:text op) font-size (:font-family op))
                                 x-off (case (get op :align :start)
                                         :center (- (/ tw 2.0))
                                         :end (- tw)
@@ -699,11 +708,13 @@
                                          {:pipeline :text,
                                           :op/kind :draw/text,
                                           :text (:text op),
+                                          :baseline-x (+ x x-off),
+                                          :baseline-y y,
                                           :screen-x (+ x x-off),
                                           :screen-y (- height y),
                                           :font-size font-size,
                                           :font-family (:font-family op),
-                                          :color (:color op [0 0 0 1]),
+                                          :color (:color op [1.0 1.0 1.0 1.0]),
                                           :clips (vec (:clip-stack state)),
                                           :glyphs-transformed? false,
                                           :op/meta (:op/meta op)}))

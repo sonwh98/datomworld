@@ -4,6 +4,8 @@
   (:require [dao.postgraphics.binary :as b]
             [dao.host.bytes :as bytes]
             [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.path :as path]
+            [dao.postgraphics.font :as font]
             [dao.postgraphics.math :as m]
             [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.validation :as v]
@@ -12,8 +14,8 @@
 
 (defn initial-state
   [config]
-  {:config config :ready? false :next-req 1 :next-res 1 :pipeline-ids {}
-   :target-pool {} :static-buffers {} :outbound-pending []})
+  {:config (merge {:supports-image? true} config) :ready? false :next-req 1 :next-res 1 :pipeline-ids {}
+   :target-pool {} :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []})
 
 
 (defn- mint
@@ -47,11 +49,11 @@
 
 
 (defn- pipeline
-  [s color-format]
-  (let [key [color-format (:surface-format s) 1 0 0]]
+  [s kind color-format]
+  (let [key [kind color-format (:surface-format s) 1 0 0]]
     (if-let [id (get-in s [:pipeline-ids key])] [s id []]
             (let [[s id fx] (resource s :wgpu/create-pipeline
-                                      {:cfg-bytes (b/encode-cfg {:color-format color-format})})]
+                                      {:cfg-bytes (b/encode-cfg {:kind kind :color-format color-format})})]
               [(assoc-in s [:pipeline-ids key] id) id fx]))))
 
 
@@ -74,36 +76,94 @@
                   [(assoc-in s [:target-pool key] t) t (vec (concat fx fx2 fx3 fx4))])))))
 
 
-(defn- rect-vertices
+(defn- sampler
+  [s]
+  (if-let [id (:sampler-id s)] [s id []]
+          (let [[s id fx] (resource s :wgpu/create-sampler
+                                    {:desc-bytes (b/encode-descriptor :sampler
+                                                                      {:mag-filter 1 :min-filter 1 :mip-filter 0 :address 0})})]
+            [(assoc s :sampler-id id) id fx])))
+
+
+(defn- texture
+  [s {:keys [width height rgba cache-key]}]
+  (let [key (or cache-key [width height (bytes/to-vector rgba)])]
+    (if-let [entry (get-in s [:static-textures key])]
+      (if (:view-id entry) [s (:view-id entry) []]
+          (texture (update s :static-textures dissoc key) (assoc entry :rgba (:bytes entry) :cache-key key)))
+      (let [[s id fx] (resource s :wgpu/create-texture
+                                {:desc-bytes (b/encode-descriptor :texture
+                                                                  {:width width :height height :format 1 :usage 4})})
+            [s write] (effect s :wgpu/write-texture {:res/id id :mip 0 :data-bytes rgba})
+            [s view fx2] (resource s :wgpu/create-texture-view
+                                   {:texture-id id :desc-bytes (b/encode-descriptor :view {})})]
+        [(assoc-in s [:static-textures key] {:texture-id id :view-id view :bytes rgba :width width :height height})
+         view (into (conj fx write) fx2)]))))
+
+
+(defn- image-resource
   [draw]
-  (when-not (= :draw/fill-rect (:op/kind draw))
-    (v/reject! :unsupported-op "W1 encoder admits filled rectangles; remaining draw kinds require later slices"))
-  (let [[x y w h] (get-in draw [:op :rect]) color (get-in draw [:op :color] [0 0 0 1])
-        points [[x y] [(+ x w) y] [x (+ y h)] [x (+ y h)] [(+ x w) y] [(+ x w) (+ y h)]]]
-    (vec (mapcat (fn [[x y]] (concat [x y 0 0 0 0 0 1] color)) points))))
+  (let [r (get-in draw [:op :resource])]
+    (cond
+      (or (nil? r) (= :placeholder (:resource/kind r)))
+      {:width 1 :height 1 :rgba (b/frozen [255 255 255 255]) :cache-key :placeholder}
+      (= :target-texture (:resource/kind r)) r
+      :else
+      (let [{:keys [width height rgba]} r]
+        (when-not (and (integer? width) (pos? width) (integer? height) (pos? height)
+                       (bytes/bytes? rgba) (= (* width height 4) (bytes/length rgba)))
+          (v/reject! :unloadable-image "Image requires realized RGBA8 bytes and positive integer dimensions"))
+        r))))
+
+
+(defn- geometry
+  [s draw image]
+  (let [kind (:op/kind draw)
+        key (if (= kind :draw/text)
+              [kind (select-keys draw [:text :baseline-x :baseline-y :font-size :font-family :color])]
+              [kind (:op draw) (:model-m draw)])]
+    (if-let [entry (get-in s [:geometry-cache key])] [s entry]
+            (let [vertices (case kind
+                             :draw/text (font/text-quad-vertices draw)
+                             :draw/image (path/image-vertices draw image)
+                             (path/draw-vertices draw))
+                  entry {:key key :bytes (b/floats (:config s) (mapcat identity vertices)) :count (count vertices)}]
+              [(assoc-in s [:geometry-cache key] entry) entry]))))
 
 
 (defn- uniforms
   [draw]
   (let [{:keys [width height]} (:viewport draw)
-        projection [(/ 2.0 width) 0 0 0 0 (/ 2.0 height) 0 0 0 0 1 0 -1 -1 0 1]
-        model (:model-m draw)]
-    (concat (m/mat4-mul projection model) model (m/mat4-invert model))))
+        projection [(/ 2.0 width) 0 0 0 0 (/ 2.0 height) 0 0 0 0 1 0 -1 -1 0 1]]
+    (concat projection (m/identity-mat4) (m/identity-mat4))))
 
 
 (defn- draw-records
   [s draw format]
-  (let [[s pipe fx] (pipeline s format)
-        [s vertex fx2] (buffer s 3 (b/floats (:config s) (rect-vertices draw)))
-        {:keys [width height]} (:viewport draw)
-        [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw)) width height)]
-    [s (vec (concat fx fx2))
-     [{:op :pipeline :pipeline-id pipe}
-      {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-      {:op :scissor :x x :y y :w w :h h}
-      {:op :vertex :buffer-id vertex :offset 0}
-      {:op :uniforms :floats (vec (uniforms draw))}
-      {:op :draw :vertex-count 6 :first-vertex 0 :instance-count 1}]]))
+  (let [kind (if (contains? #{:draw/text :draw/image} (:op/kind draw)) 1 0)
+        image (when (= :draw/image (:op/kind draw)) (image-resource draw))
+        _ (when (= :target-texture (:resource/kind image))
+            (v/reject! :unsupported-op "Target texture sampling requires W4"))
+        [s geo] (geometry s draw image)]
+    (if (zero? (:count geo)) [s [] []]
+        (let [[s pipe fx] (pipeline s kind format)
+              [s vertex fx2] (if-let [id (:buffer-id geo)] [s id []] (buffer s 3 (:bytes geo)))
+              s (assoc-in s [:geometry-cache (:key geo) :buffer-id] vertex)
+              [s view fx3] (if (= 1 kind)
+                             (texture s (if (= :draw/text (:op/kind draw))
+                                          {:width 256 :height 256 :rgba (font/atlas-rgba-bytes) :cache-key :font-atlas} image))
+                             [s nil []])
+              [s samp fx4] (if (= 1 kind) (sampler s) [s nil []])
+              {:keys [width height]} (:viewport draw)
+              [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw)) width height)]
+          [s (vec (concat fx fx2 fx3 fx4))
+           (cond-> [{:op :pipeline :pipeline-id pipe}
+                    {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
+                    {:op :scissor :x x :y y :w w :h h}
+                    {:op :vertex :buffer-id vertex :offset 0}
+                    {:op :uniforms :floats (vec (uniforms draw))}]
+             (= 1 kind) (conj {:op :texture :slot 0 :view-id view :sampler-id samp})
+             true (conj {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count 1}))]))))
 
 
 (defn encode-frame
@@ -148,7 +208,10 @@
 (defn- discard-resources
   [s]
   (-> s (assoc :ready? false :pipeline-ids {} :target-pool {} :outbound-pending [])
-      (update :static-buffers #(into {} (map (fn [[k entry]] [k (dissoc entry :id)]) %)))))
+      (update :static-buffers #(into {} (map (fn [[k entry]] [k (dissoc entry :id)]) %)))
+      (dissoc :sampler-id)
+      (update :geometry-cache #(into {} (map (fn [[k entry]] [k (dissoc entry :buffer-id)]) %)))
+      (update :static-textures #(into {} (map (fn [[k entry]] [k (dissoc entry :texture-id :view-id)]) %)))))
 
 
 (defn handle-event
@@ -171,9 +234,11 @@
 (defn bind
   "Inject separate frame/event readers and effect/signal writers. No effects before ready."
   [frames events effects config]
-  (assoc (initial-state config) :event-reader events :effect-writer effects
-         :event-cursor (:dao.stream/cursor (stream/cursor events :dao.stream/newest))
-         :terminal (terminal/bind frames (assoc config :async? true :validate-frame! lower/validate-frame!))))
+  (let [s (initial-state config) config (:config s)]
+    (assoc s :event-reader events :effect-writer effects
+           :event-cursor (:dao.stream/cursor (stream/cursor events :dao.stream/newest))
+           :terminal (terminal/bind frames (assoc config :async? true
+                                                  :validate-frame! #(lower/validate-frame! % config))))))
 
 
 (defn- lose
@@ -193,7 +258,7 @@
       (and (contains? #{:wgpu/error :wgpu/unsupported} (:event event))
            (= (:device-epoch s) (:device-epoch event)) p
            (contains? (:request-ids p) (:req/id event)))
-      (-> s (assoc :terminal (terminal/drop-submission! t))
+      (-> (assoc (discard-resources s) :ready? true) (assoc :terminal (terminal/drop-submission! t))
           (update :static-buffers #(into {} (map (fn [[k entry]] [k (dissoc entry :id)]) %)))
           (assoc :pipeline-ids {} :target-pool {} :outbound-pending []))
       (contains? #{:surface/resize :surface/scale-changed} (:event event))
@@ -258,5 +323,8 @@
   [s id]
   (let [[s e] (effect s :wgpu/destroy-resource {:res/id id})]
     (-> s (update :static-buffers #(into {} (remove (fn [[_ v]] (= id (:id v))) %)))
+        (update :geometry-cache #(into {} (map (fn [[k entry]] [k (cond-> entry (= id (:buffer-id entry)) (dissoc :buffer-id))]) %)))
         (update :pipeline-ids #(into {} (remove (fn [[_ v]] (= id v)) %)))
+        (update :static-textures #(into {} (remove (fn [[_ v]] (contains? #{(:texture-id v) (:view-id v)} id)) %)))
+        (cond-> (= id (:sampler-id s)) (dissoc :sampler-id))
         (update :outbound-pending conj e))))

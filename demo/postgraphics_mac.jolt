@@ -1,49 +1,54 @@
 (ns demo.postgraphics-mac
-  "W2 macOS window gate. FIFO presentation, main-thread SDL events, explicit
+  "W3 macOS window gate. FIFO presentation, main-thread SDL events, explicit
    lifetime cleanup. Pixel oracle replays the identical scene offscreen: the
    presented swapchain image is released and is not a readback source."
   (:require [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
-            [dao.postgraphics.binary :as binary] [dao.host.bytes :as bytes]))
+            [dao.postgraphics.binary :as binary]
+            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.wgpu-renderer :as renderer]
+            [dao.postgraphics.raster :as raster]))
 
 
-(def shader
-  "@vertex fn vs_main(@builtin(vertex_index) i:u32)->@builtin(position) vec4<f32> {
-     var p=array<vec2<f32>,6>(vec2(-0.5,-0.5),vec2(0.5,-0.5),vec2(-0.5,0.5),
-                             vec2(-0.5,0.5),vec2(0.5,-0.5),vec2(0.5,0.5));
-     return vec4(p[i],0.0,1.0);
-   }
-   @fragment fn fs_main()->@location(0) vec4<f32> { return vec4(0.8,0.4,0.2,1.0); }")
+(def config {:f32-bits gpu/f32-bits :viewport-size [800 600] :supports-image? true})
 
 
-(defn commands
-  [req color-id pipeline width height]
-  (binary/encode-commands {:f32-bits gpu/f32-bits} req
-                          [{:op :begin-pass :color-id color-id :depth-id -1 :color-load 1 :color-store 0
-                            :depth-load 1 :depth-store 0 :clear-r 0.1 :clear-g 0.2 :clear-b 0.3 :clear-a 1 :clear-depth 1}
-                           {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-                           {:op :scissor :x 0 :y 0 :w width :h height}
-                           {:op :pipeline :pipeline-id pipeline}
-                           {:op :draw :vertex-count 6 :first-vertex 0 :instance-count 1}
-                           {:op :end-pass}]))
+(def scene
+  [{:op/kind :frame/clear :color [0.1 0.2 0.3 1]}
+   {:op/kind :draw/fill-rect :rect [200 150 400 300] :color [0.8 0.4 0.2 1]}
+   {:op/kind :draw/path
+    :segments [[:move-to 80 80] [:line-to 180 180] [:line-to 80 180]
+               [:line-to 180 80] [:quad-to 130 40 80 80] [:close]]
+    :fill [0.2 0.8 0.4 1] :stroke [0.2 0.4 1 1] :stroke-width 4}
+   {:op/kind :draw/text :text "DAO postgraphics" :position [40 530] :font-size 20 :align :start}
+   {:op/kind :draw/text :text "DAO" :position [400 530] :font-size 20 :align :center}
+   {:op/kind :draw/text :text "DAO" :position [760 530] :font-size 20 :align :end}])
 
 
 (defn pixel-check!
-  [ctx req]
+  [ctx s lowered]
+  ;; §4.4: format changes invalidate pipelines, while IDs and resident geometry
+  ;; remain monotonic on this context. Never reset to initial-state here.
   (gpu/checked (gpu/c-detach ctx))
-  (gpu/attach! ctx 2 64 64 (binary/frozen []))
-  (gpu/pipeline! ctx 2 (binary/encode-cfg {:color-format 1 :depth-attachment 0}) shader)
-  (gpu/texture! ctx 3 (binary/encode-descriptor :texture {:width 64 :height 64 :format 1 :usage 3}))
-  (gpu/view! ctx 4 3 (binary/encode-descriptor :view {}))
-  (gpu/submit! ctx (commands req 4 2 64 64))
-  (gpu/poll! ctx true)
-  (let [data (gpu/readback! ctx 3 64 64)
-        pixel (fn [x y] (mapv #(bytes/get data (+ (* 4 (+ x (* y 64))) %)) (range 4)))
-        rect (pixel 32 32) background (pixel 0 0)
+  (gpu/attach! ctx 2 800 600 (binary/frozen []))
+  (let [s (reduce renderer/handle-event s (gpu/poll! ctx false))
+        [s effects] (renderer/encode-frame s lowered {})
+        _ (gpu/run-effects! ctx effects)
+        _ (gpu/poll! ctx true)
+        data (gpu/readback! ctx 0 800 600)
+        pixel #(raster/pixel-at-cartesian data 800 600 %1 %2)
+        rect (pixel 400 300) background (pixel 0 0)
+        fill (pixel 130 160) stroke (pixel 130 180)
+        ;; D's left vertical stem: glyph x=1.5, top-down glyph y=7.5.
+        glyph (pixel 41 538)
         near? (fn [a b] (every? true? (map #(<= -1 (- %1 %2) 1) a b)))
-        pass? (and (near? rect [204 102 51 255]) (near? background [26 51 77 255]))]
+        pass? (and (near? rect [204 102 51 255]) (near? background [26 51 77 255])
+                   (near? fill [51 204 102 255]) (near? stroke [51 102 255 255])
+                   (near? glyph [255 255 255 255]))]
+    (println "OVERLAY title-glyph=" glyph "path-fill=" fill "path-stroke=" stroke
+             "assertion=" (if pass? "PASS" "FAIL"))
     (println "READBACK offscreen-identical-scene rect=" rect "background=" background "pixel=" (if pass? "PASS" "FAIL"))
-    (when-not pass? (throw (ex-info "Pixel self-check failed" {:rect rect :background background})))
-    pass?))
+    (when-not pass? (throw (ex-info "Overlay pixel self-check failed" {:rect rect :background background :glyph glyph :fill fill :stroke stroke})))
+    s))
 
 
 (def max-retry-attempts 300)
@@ -52,10 +57,11 @@
 
 
 (defn present-visible!
-  [ctx n]
-  (loop [attempt 0]
-    (let [req (+ (* n 1000) attempt 1)
-          outcome (try (gpu/submit! ctx (commands req 0 1 800 600))
+  [ctx n initial lowered]
+  (loop [attempt 0 s initial]
+    (let [[s effects] (renderer/encode-frame s lowered {:submission-id n})
+          req (:req/id (last effects))
+          outcome (try (gpu/run-effects! ctx effects)
                        :presented
                        (catch Exception e
                          (if (contains? retryable-surface-codes (:code (ex-data e)))
@@ -63,14 +69,15 @@
                            (throw e))))]
       (case outcome
         :retry (if (sdl/exit-requested?)
-                 :exit
-                 (do (sdl/delay-ms 16) (recur (inc attempt))))
-        :skipped :skipped
+                 [:exit s]
+                 (do (sdl/delay-ms 16)
+                     (recur (inc attempt) (reduce renderer/handle-event s (gpu/poll! ctx false)))))
+        :skipped [:skipped s]
         :presented
         (let [events (gpu/poll! ctx false)]
           (when-not (some #(and (= :wgpu/frame-presented (:event %)) (= req (:req/id %))) events)
             (throw (ex-info "Missing presentation fact" {:frame n :events events})))
-          :presented)))))
+          [:presented (reduce renderer/handle-event s events)])))))
 
 
 (defn main!
@@ -88,16 +95,18 @@
           (let [ctx (gpu/create-context!)]
             (try
               (gpu/attach! ctx 1 800 600 (sdl/handle-blob window))
-              (gpu/pipeline! ctx 1 (binary/encode-cfg {:depth-attachment 0}) shader)
-              (gpu/poll! ctx false)
-              (let [start (sdl/ticks)
-                    [rendered skipped]
-                    (loop [n 0 skipped 0 consecutive-skips 0]
+              (let [events (gpu/bootstrap-events! ctx)
+                    initial (reduce renderer/handle-event (renderer/initial-state config) events)
+                    lowered (lower/lower-frame scene config)
+                    start (sdl/ticks)
+                    [rendered skipped final-state]
+                    (loop [n 0 skipped 0 consecutive-skips 0 s initial]
                       (if (or (= n frames) (sdl/exit-requested?))
-                        [n skipped]
-                        (let [tick (sdl/ticks)]
-                          (case (present-visible! ctx n)
-                            :exit [n skipped]
+                        [n skipped s]
+                        (let [tick (sdl/ticks)
+                              [outcome s] (present-visible! ctx n s lowered)]
+                          (case outcome
+                            :exit [n skipped s]
                             :skipped
                             (let [skipped (inc skipped)
                                   consecutive-skips (inc consecutive-skips)]
@@ -108,18 +117,18 @@
                                                  :cap max-consecutive-skips})))
                               (let [remaining (- 16 (- (sdl/ticks) tick))]
                                 (when (pos? remaining) (sdl/delay-ms remaining)))
-                              (recur (inc n) skipped consecutive-skips))
+                              (recur (inc n) skipped consecutive-skips s))
                             :presented
                             (do
                               ;; FIFO is native vsync; also bound producer cadence.
                               (let [remaining (- 16 (- (sdl/ticks) tick))]
                                 (when (pos? remaining) (sdl/delay-ms remaining)))
-                              (recur (inc n) skipped 0))))))
+                              (recur (inc n) skipped 0 s))))))
                     elapsed (- (sdl/ticks) start)]
-                (pixel-check! ctx (inc (* 1000 rendered)))
+                (pixel-check! ctx final-state lowered)
                 (println (str "DEMO frames=" rendered " skipped=" skipped
                               " avg-present-ms=" (double (/ elapsed (max 1 rendered)))
-                              " pixel=PASS readback=offscreen-identical-scene")))
+                              " pixel=PASS overlay=PASS readback=offscreen-identical-scene")))
               (finally (gpu/checked (gpu/c-destroy-context ctx)))))
           (finally (sdl/destroy-window window) (sdl/quit)))))))
 

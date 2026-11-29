@@ -1,5 +1,6 @@
 (ns dao.postgraphics.wgpu-renderer-test
   (:require [clojure.test :refer [deftest is]]
+            #?(:jolt [jolt.scheme :as scheme])
             [dao.host.bytes :as bytes]
             [dao.postgraphics.binary :as b]
             [dao.postgraphics.lowering :as lower]
@@ -11,6 +12,7 @@
 
 (def config
   {:f32-bits #?(:cljd (fn [_] (throw (ex-info "Inject Dart adapter for Dart lane" {})))
+                :jolt (scheme/eval-string "(lambda (x) (let ([v (inexact x)]) (if (flnan? v) #x7fc00000 (let ([b (make-bytevector 4)]) (bytevector-ieee-single-set! b 0 v (endianness little)) (bytevector-u32-ref b 0 (endianness little))))))")
                 :clj (fn [x] (if (Double/isNaN (double x)) 0x7fc00000 (Float/floatToIntBits (float x))))
                 :cljs (fn [x]
                         (if (js/isNaN x) 0x7fc00000
@@ -83,7 +85,7 @@
         [_ rect-effects] (encode (ready-state) rect-frame)]
     (is (= "01000000000000000001000000000000" (hex (b/encode-cfg {}))))
     (is (= "010000000100000000000000010000000000000000000000000000000000010001000000000000000000000000000000803f0000803f0200" (hex (:cmd-bytes (last clear-effects)))))
-    (is (= "010000000600000000000000010000000000000000000000000000000000010001000000000000000000000000000000803f0000803f05000100000000000000030000000000000000000000804200008042000000000000803f040002000000320000000a0000000b00000006000200000000000000000000000000000008000300000000000000000000000b000600000000000000010000000200" (hex (:cmd-bytes (last rect-effects)))))
+    (is (= "010000000600000000000000010000000000000000000000000000000000010001000000000000000000000000000000803f0000803f05000100000000000000030000000000000000000000804200008042000000000000803f040002000000320000000a0000000b00000006000200000000000000000000000000000008000300000000000000000000000b009e01000000000000010000000200" (hex (:cmd-bytes (last rect-effects)))))
     (is (= 56 (bytes/length (:cmd-bytes (last clear-effects)))))
     (is (= [:begin-pass :pipeline :viewport :scissor :vertex :uniforms :draw :end-pass]
            (mapv :op (:records (b/decode-commands (:cmd-bytes (last rect-effects)))))))
@@ -227,7 +229,8 @@
     (is (= 1 (count (set (map :buffer-id uniforms)))))
     (is (= 512 (bytes/length data)))
     (is (every? zero? (map #(bytes/get data %) (concat (range 192 256) (range 448 512)))))
-    (is (not= (b/read-f32 data 48) (b/read-f32 data 304)))))
+    (is (= (b/read-f32 data 48) (b/read-f32 data 304))) ; screen-space vertices; model = I
+    ))
 
 
 (deftest failed-later-chunk-poisons-submit-and-deduplicates

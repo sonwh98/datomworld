@@ -4,7 +4,7 @@
    function takes and returns plain numeric vectors."
   (:require
     #?(:cljd ["dart:math" :as math])
-    [dao.postgraphics.validation :refer [EPSILON reject!]]))
+    [dao.postgraphics.validation :refer [EPSILON reject! finite-number?]]))
 
 
 ;; ---------------------------------------------------------------------------
@@ -106,10 +106,7 @@
   [m n]
   (and (vector? m)
        (= n (count m))
-       (every? #?(:clj (fn [x] (Double/isFinite (double x)))
-                  :cljs (fn [x] (js/isFinite (double x)))
-                  :cljd (fn [x] (.-isFinite ^num (double x))))
-               m)))
+       (every? finite-number? m)))
 
 
 ;; ---------------------------------------------------------------------------

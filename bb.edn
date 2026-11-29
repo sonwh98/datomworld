@@ -199,6 +199,11 @@
    :task (System/exit (:exit (apply shell {:continue true :shutdown nil}
                                     "bb" "src/dev/jolt_shell_session.clj" *command-line-args*)))}
 
+  test:jolt-postgraphics
+  {:doc "W3 portable postgraphics suites on JVM and Jolt, explicit per-step deadlines and J2 manifest guard."
+   :task (System/exit
+           (:exit (apply shell {:continue true} "bb" "src/dev/jolt_j2_lane.clj" "postgraphics" *command-line-args*)))}
+
   test:jolt-core
   {:doc "J2: every applicable pure suite (test/dao/host, jing, data, space, portable stream, yin/vm) under jolt, one namespace per process through src/dev/jolt_test_runner.clj, fast and ^:slow alike (Q3), nonzero exit on any failure; excluded suites are printed and recorded with reason/capability/owner"
    :task (System/exit

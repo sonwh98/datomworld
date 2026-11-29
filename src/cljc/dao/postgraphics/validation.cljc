@@ -74,9 +74,29 @@
   "Validates that op contains a valid RGBA color under key k, rejecting
    with the op kind in the message when absent or malformed."
   [op k]
-  (when-let [c (get op k)]
-    (when-not (valid-color? c)
+  (when (contains? op k)
+    (when-not (valid-color? (get op k))
       (reject! (str k
                     " must be [r g b a] with each component in [0, 1] (op "
                     (:op/kind op)
                     ")")))))
+
+
+(defn check-path-segments!
+  "Validate the canonical path grammar before no-op elision (W3 r5 §2.1).
+   Every contour begins with move-to; close ends the active contour."
+  [segments]
+  (when-not (vector? segments)
+    (reject! "draw/path :segments must be a vector"))
+  (loop [commands segments active? false]
+    (when (seq commands)
+      (let [command (first commands)
+            kind (when (vector? command) (first command))
+            arity (case kind :move-to 3 :line-to 3 :quad-to 5 :cubic-to 7 :close 1 nil)]
+        (when-not (and arity (= arity (count command))
+                       (every? finite-number? (rest command)))
+          (reject! "draw/path has an invalid segment or non-finite coordinate"))
+        (when (and (not= kind :move-to) (not active?))
+          (reject! "draw/path contour must begin with :move-to"))
+        (recur (rest commands) (not= kind :close)))))
+  segments)

@@ -3,7 +3,8 @@
    UTF-8 WGSL to cfg bytes. No Chez-managed storage is handed to native code."
   (:require [jolt.ffi :as ffi] [jolt.scheme :as scheme]
             [dao.host.bytes :as bytes] [dao.host.text :as text]
-            [dao.postgraphics.binary :as binary]))
+            [dao.postgraphics.binary :as binary]
+            [dao.postgraphics.wgsl :as wgsl]))
 
 
 (def library
@@ -122,9 +123,45 @@
   (with-native 37 (fn [p] (checked (c-caps ctx p 37)) (binary/decode-capabilities (ffi/read-array p 37)))))
 
 
+(defn bootstrap-events!
+  "Publish readiness after successful attach/configuration and capability query.
+   Call for each newly created context; ordinary polls remain native facts."
+  [ctx]
+  (let [events (poll! ctx false)
+        configured (last (filter #(= :wgpu/surface-reconfigured (:event %)) events))]
+    (when-not configured
+      (throw (ex-info "Missing initial wgpu surface configuration" {:events events})))
+    (conj events (assoc configured :event :wgpu/ready :capabilities (capabilities ctx)))))
+
+
 ;; Feature-gated test ABI is resolved only when requested, never on production load.
 (defn readback!
   [ctx texture width height]
   (ffi/defcfn c-readback "jolt_wgpu_test_readback" [:int64 :uint64 :uint32 :uint32 :uint32 :uint32 :uint32 :pointer :size_t] :int64)
   (let [n (* width height 4)]
     (with-native n (fn [p] (checked (c-readback ctx texture 0 0 0 width height p n)) (ffi/read-array p n)))))
+
+
+(defn execute-effect!
+  "Interpret renderer effects at the native boundary. cfg remains exactly 16
+   bytes on the stream; only this handler appends the canonical shader (§4.2)."
+  [ctx {:keys [effect] :as e}]
+  (case effect
+    :wgpu/create-pipeline (pipeline! ctx (:res/id e) (:cfg-bytes e)
+                                   (wgsl/shader-for-cfg (binary/decode-cfg (:cfg-bytes e))))
+    :wgpu/create-buffer (checked (c-buffer ctx (:res/id e) (:usage e) (:size e)))
+    :wgpu/write-buffer (copy-in (:data-bytes e) #(checked (c-write-buffer ctx (:res/id e) (:offset e) %1 %2)))
+    :wgpu/create-texture (texture! ctx (:res/id e) (:desc-bytes e))
+    :wgpu/write-texture (copy-in (:data-bytes e) #(checked (c-write-texture ctx (:res/id e) (:mip e) %1 %2)))
+    :wgpu/create-texture-view (view! ctx (:res/id e) (:texture-id e) (:desc-bytes e))
+    :wgpu/create-sampler (copy-in (:desc-bytes e) #(checked (c-sampler ctx (:res/id e) %1 %2)))
+    :wgpu/destroy-resource (checked (c-destroy-resource ctx (:res/id e)))
+    :wgpu/resize (checked (c-resize ctx (:width e) (:height e)))
+    :wgpu/submit-frame (submit! ctx (:cmd-bytes e))
+    :wgpu/poll (poll! ctx (boolean (:wait? e)))
+    (throw (ex-info "Unknown wgpu effect" {:effect effect}))))
+
+
+(defn run-effects!
+  [ctx effects]
+  (mapv #(execute-effect! ctx %) effects))
