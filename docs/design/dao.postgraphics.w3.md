@@ -1,11 +1,11 @@
 # Design: `dao.postgraphics.w3` — 2D Path Tessellation & Glyph-Atlas Text on `jolt-wgpu`
 
-Status: **design/plan** (2026-11-29) — Slice W3 design for `dao.postgraphics.wgpu` (`r4` §9 row W3), realizing the `dao.postgraphics` v1 2D vocabulary (`:draw/path`, `:draw/text`, plus unified 2D primitive packing for `:draw/fill-rect`, `:draw/stroke-rect`, `:draw/fill-circle`, `:draw/stroke-circle`, `:draw/image`) and the v3 precision contract (`TESSELLATION_TOLERANCE = 0.25` px, non-zero winding with self-intersections, bevel joins, butt caps, analytical-AA coverage, and `:start` / `:center` / `:end` baseline text alignment) against the merged native stack (`native/jolt-wgpu`, `dao.postgraphics.binary`, `dao.postgraphics.lowering`, `dao.postgraphics.wgpu-renderer`, `dao.postgraphics.wgpu`).
+Status: **design/plan — r2** (2026-11-29), revised to resolve all blocking (`B1`–`B6`), major (`M1`–`M9`), and minor findings from the round-1 adversarial design review (`collab/dao-postgraphics/1795936300000-reviewer-w3design-review-deepseek.deepseek-flash.stdout.log`). Slice W3 design for `dao.postgraphics.wgpu` (`r4` §9 row W3 + §1.2 W3/W4 2D scope ledger below), realizing the `dao.postgraphics` v1 2D vocabulary (`:draw/path`, `:draw/text`, `:draw/fill-rect`, `:draw/stroke-rect`, `:draw/fill-circle`, `:draw/stroke-circle`, `:draw/image`) and the v3 precision contract (`TESSELLATION_TOLERANCE = 0.25` px, non-zero winding with self-intersections, bevel joins, butt caps, analytical-AA coverage, `:image/fit` modes, and `:start` / `:center` / `:end` baseline text alignment) against the merged native stack (`native/jolt-wgpu`, `dao.postgraphics.binary`, `dao.postgraphics.lowering`, `dao.postgraphics.wgpu-renderer`, `dao.postgraphics.wgpu`).
 
 Authorities:
 - [dao.postgraphics.wgpu.md](./dao.postgraphics.wgpu.md) (`r4`): §1.1–§1.2 (100% of lowering, tessellation, and glyph packing in portable `.cljc`; Test 2 boundary), §2.1-1 (W3 prerequisite: retire `count * 0.6` advance heuristic), §5 (`cfg`/`cmd`/descriptor binary layouts), §6 (`Packed12F` 48-byte vertex contract, `FILL_2D` and `IMAGE_2D` pipelines, non-sRGB UNORM source-over blending), §7 (namespaces and `:f32-bits` seam), §9 (W3 gate row), §10.1–§10.2 (embedded monospace font and performance budget).
-- [dao.postgraphics.v3.md](./dao.postgraphics.v3.md): `EPSILON = 1.0e-6` policy, screen-pixel `:font-size` (EM box height, unscaled/unrotated by 2D transform), alphabetic baseline origin, `:start` / `:center` / `:end` horizontal alignment, `1.2 × font-size` line height, System Monospace metric-parity fallback, `:image/fit` math, `TESSELLATION_TOLERANCE = 0.25` screen pixels, non-zero winding for self-intersecting paths, butt caps, bevel joins, and fill-before-stroke composition.
-- [dao.postgraphics.md](./dao.postgraphics.md): v1 2D op vocabulary, Cartesian y-up coordinates, straight-alpha sRGB source-over blending, constant screen-pixel `:stroke-width`, and analytical-coverage anti-aliasing.
+- [dao.postgraphics.v3.md](./dao.postgraphics.v3.md): `EPSILON = 1.0e-6` policy, screen-pixel `:font-size` (EM box height, unscaled/unrotated by 2D transform), alphabetic baseline origin, `:start` / `:center` / `:end` horizontal alignment, `1.2 × font-size` line height, System Monospace metric-parity fallback, `:image/fit` (`:fill` / `:contain` / `:cover` / `:none`) and bilinear `CLAMP_TO_EDGE` sampling, `TESSELLATION_TOLERANCE = 0.25` screen pixels, non-zero winding for self-intersecting paths, butt caps, bevel joins, and fill-before-stroke composition.
+- [dao.postgraphics.md](./dao.postgraphics.md): v1 2D op vocabulary, Cartesian y-up coordinates, VM default colors (`[1.0 1.0 1.0 1.0]`), straight-alpha sRGB source-over blending, constant screen-pixel `:stroke-width`, `:image/placeholder`, and analytical-coverage anti-aliasing.
 - Merged implementation baseline (`origin/master` @ `5216f1d2`):
   - `src/cljc/dao/postgraphics/lowering.cljc`
   - `src/cljc/dao/postgraphics/binary.cljc`
@@ -13,6 +13,7 @@ Authorities:
   - `src/cljc/dao/postgraphics/mock_wgpu.cljc`
   - `src/cljc/dao/postgraphics/packing.cljc`
   - `src/cljc/dao/postgraphics/raster.cljc`
+  - `src/cljc/dao/host/text.cljc` + `src/jolt/dao/host/text.jolt`
   - `src/jolt/dao/postgraphics/wgpu.jolt`
   - `native/jolt-wgpu/src/{lib.rs,context.rs,replay.rs,surface.rs,events.rs}`
   - `demo/postgraphics_mac.jolt`
@@ -21,243 +22,279 @@ Authorities:
 
 ## 1. Architectural Summary & Grounding in the Merged Stack
 
-In the merged W1/W2 stack, `dao.postgraphics.wgpu-renderer` (`wgpu_renderer.cljc:77–106`) currently admits only `:draw/fill-rect`, rejecting all other 2D draw kinds with `:unsupported-op`, while `dao.postgraphics.lowering` (`lowering.cljc:693`) still estimates `:draw/text` width using the placeholder heuristic `(* (count (:text op)) font-size 0.6)`. Moreover, `native/jolt-wgpu/src/context.rs:558` currently initializes `wgpu::VertexState.buffers` to `&[]` (sufficient for W0a/W2's `@builtin(vertex_index)` probe shaders, but missing the 48-byte `Packed12F` vertex buffer layout when a shader declares `@location(0..3)` vertex inputs).
+In the merged W1/W2 stack (`origin/master` @ `5216f1d2`):
+- `dao.postgraphics.wgpu-renderer` (`wgpu_renderer.cljc:77–106`) admits only `:draw/fill-rect` (with a non-normative `[0 0 0 1]` fallback color at `:81` and a hardcoded pipeline cache key `[color-format (:surface-format s) 1 0 0]` at `:51`), rejecting all other 2D draw kinds with `:unsupported-op`.
+- `dao.postgraphics.lowering` (`lowering.cljc:689–709`) estimates `:draw/text` width using the placeholder heuristic `(* (count (:text op)) font-size 0.6)` at `:693` and defaults text `:color` to `[0 0 0 1]` at `:706` instead of v1's `[1.0 1.0 1.0 1.0]`.
+- `native/jolt-wgpu/src/context.rs:558` initializes `wgpu::VertexState.buffers` to `&[]` (sufficient for W0a/W2's `@builtin(vertex_index)` probe shaders, but missing the 48-byte `Packed12F` vertex buffer layout when a shader declares `@location(0..3)` vertex inputs).
+- `src/jolt/dao/postgraphics/wgpu.jolt` provides the 18 `defcfn` FFI bindings and thin copy-in helpers (`pipeline!` at `:89–92` concatenates a 16-byte `cfg` with a **caller-supplied** `wgsl` string argument; `demo/postgraphics_mac.jolt:9–15,34,81` passes an inline WGSL string and calls the FFI wrappers directly without an effect interpreter).
 
-Slice W3 closes these gaps while strictly preserving the frozen-candidate 18-symbol C ABI (`layout_version = 1`) and the wire grammar of `dao.postgraphics.binary`:
+Slice W3 closes these gaps while strictly preserving the 18-symbol C ABI (`layout_version = 1`) and the wire grammar of `dao.postgraphics.binary`:
 
-1. **100% pure `.cljc` tessellation and glyph-quad generation (Test 2).** All Bézier flattening, non-zero-winding polygon triangulation, screen-pixel stroke expansion, 1-pixel analytical-AA fringe generation, and embedded glyph-atlas decompression/layout execute synchronously in portable `.cljc` (`dao.postgraphics.path` and `dao.postgraphics.font`), emitting standard 48-byte `Packed12F` vertex buffers (`[pos.x pos.y pos.z  uv.u uv.v  normal.x normal.y normal.z  color.r color.g color.b color.a]`). No tessellation or font-shaping code enters `native/jolt-wgpu`.
-2. **Target-local screen-pixel coordinate lowering for 2D geometry.** Because v1 and v3 define `TESSELLATION_TOLERANCE = 0.25`, `:stroke-width`, `:font-size`, and analytical-AA coverage in **screen pixels** (after the 2D affine transform $M$ and active target viewport mapping), `dao.postgraphics.path` and `dao.postgraphics.font` transform path control points and text baseline anchors by the draw's 2D affine `:model-m` into **y-up target-local pixel coordinates** $[0, W] \times [0, H]$ prior to curve subdivision, stroke offset, and AA fringe extrusion. The draw's 192-byte uniform block then binds `model = I_4` (`math/identity-mat4`) and `mvp = P_{\text{ortho}}(W, H)`, guaranteeing isotropic screen-pixel stroke width, exact $0.25\text{-px}$ curve flatness, and $1.0\text{-px}$ analytical-AA feathering even under anisotropic scale or shear transforms.
-3. **Zero wire-format churn (`cfg` kinds `0` and `1`, `cmd` opcodes `0x0001..0x000C`).** Path fills, path strokes, rectangles, and circles emit triangle lists into pipeline kind `0` (`FILL_2D`). Glyph-atlas text quads and `:draw/image` quads emit textured triangle lists into pipeline kind `1` (`IMAGE_2D`, which serves as the unified 2D textured/text pipeline). The embedded monospace atlas uploads once per `:device-epoch` via `:wgpu/create-texture` (`RGBA8_UNORM`, `256 × 256`), `:wgpu/write-texture`, `:wgpu/create-texture-view`, and `:wgpu/create-sampler`.
-4. **Analytical AA via per-vertex straight-alpha modulation.** Under v1/v3's straight-alpha sRGB source-over formula and `r4` §6.2's blend state (`wgpu::BlendState::ALPHA_BLENDING`: color `{SrcAlpha, OneMinusSrcAlpha}`, alpha `{One, OneMinusSrcAlpha}` on non-sRGB `RGBA8_UNORM` / `BGRA8_UNORM` views), modulating `vertex.color.a = src.a * coverage` across a $1.0\text{-px}$ outer feather skirt makes hardware barycentric interpolation compute exact analytical coverage at every pixel center with zero shader branches.
+1. **100% pure `.cljc` tessellation, image fitting, and glyph-quad generation (Test 2).** All Bézier flattening, non-zero-winding polygon triangulation, screen-pixel stroke expansion, analytical-AA fringe generation, `:draw/image` fit/UV quad construction, and embedded glyph-atlas decompression/layout execute synchronously in portable `.cljc` (`dao.postgraphics.path` and `dao.postgraphics.font`), emitting standard 48-byte `Packed12F` vertex buffers (`[pos.x pos.y pos.z  uv.u uv.v  normal.x normal.y normal.z  color.r color.g color.b color.a]`). No tessellation or font-shaping code enters `native/jolt-wgpu`.
+2. **Target-local screen-pixel coordinate lowering for 2D geometry.** Because v1 and v3 define `TESSELLATION_TOLERANCE = 0.25`, `:stroke-width`, `:font-size`, and analytical-AA coverage in **screen pixels** (after the 2D affine transform $M$ and active target viewport mapping), `dao.postgraphics.path` and `dao.postgraphics.font` transform path/shape vertices and text baseline anchors by the draw's 2D affine `:model-m` into **y-up target-local pixel coordinates** $[0, W] \times [0, H]$ prior to curve subdivision, stroke offset, and AA fringe extrusion. The draw's 192-byte uniform block then binds `model = I_4` (`math/identity-mat4`) and `mvp = P_{\text{ortho}}(W, H)`, guaranteeing isotropic screen-pixel stroke width, $0.25\text{-px}$ curve/ellipse flatness, and $1.0\text{-px}$ analytical-AA feathering even under anisotropic scale or shear transforms.
+3. **Zero wire-format churn (`cfg` stays 16 bytes; kinds `0` and `1`; `cmd` opcodes `0x0001..0x000C`).** Path fills, path strokes, rectangles, and circles emit triangle lists into pipeline kind `0` (`FILL_2D`). Glyph-atlas text quads and `:draw/image` quads emit textured triangle lists into pipeline kind `1` (`IMAGE_2D`). `:wgpu/create-pipeline` effects continue to carry a **16-byte** `:cfg-bytes` payload (`binary/decode-cfg` in `binary.cljc:126` and `mock_wgpu.cljc:107` remain unchanged); the native handler in `src/jolt/dao/postgraphics/wgpu.jolt` decodes the 16-byte `cfg`, resolves the canonical WGSL source via `dao.postgraphics.wgsl/shader-for-cfg`, and passes both to `wgpu/pipeline!` (choice **(b)**, §4.2).
+4. **Analytical AA via per-vertex straight-alpha modulation.** Under v1/v3's straight-alpha sRGB source-over formula and `r4` §6.2's blend state (`wgpu::BlendState::ALPHA_BLENDING`: color `{SrcAlpha, OneMinusSrcAlpha}`, alpha `{One, OneMinusSrcAlpha}` on non-sRGB `RGBA8_UNORM` / `BGRA8_UNORM` views), modulating `vertex.color.a = src.a * coverage` across a $1.0\text{-px}$ outer feather skirt yields the exact 1D box-filter coverage along straight interior edges and a bounded piecewise-linear approximation at corners, joins, and caps governed by Gate G3's pixel-error contract (§5.3, §6).
 
 ### 1.1 Namespace Map (W3 Additions & Amendments)
 
-| Namespace | Path | Status | Role in W3 |
+| Namespace / File | Path | Status | Role in W3 |
 |---|---|---|---|
-| `dao.postgraphics.path` | `src/cljc/dao/postgraphics/path.cljc` | **new** | Pure `.cljc` 2D path flattening (`0.25 px`), sweep-line non-zero-winding triangulation, stroke expansion (`:bevel`/`:miter`/`:round` joins, `:butt`/`:square`/`:round` caps), 1-px analytical-AA fringe extrusion, and `Packed12F` emission for `:draw/path`, `:draw/fill-rect`, `:draw/stroke-rect`, `:draw/fill-circle`, `:draw/stroke-circle`, `:draw/image`. |
-| `dao.postgraphics.font` | `src/cljc/dao/postgraphics/font.cljc` | **new** | Pure `.cljc` embedded 96-glyph monospace coverage atlas (`256 × 256` `RGBA8_UNORM`), per-codepoint metrics, `measure-text-advance` (over Unicode scalar values), `:start`/`:center`/`:end` alignment layout, and screen-space `Packed12F` glyph-quad emission. |
-| `dao.postgraphics.wgsl` | `src/cljc/dao/postgraphics/wgsl.cljc` | **new** | Canonical portable WGSL shader sources for `FILL_2D` (kind `0`) and `IMAGE_2D` / `TEXT_2D` (kind `1`). |
-| `dao.postgraphics.lowering` | `src/cljc/dao/postgraphics/lowering.cljc` | **amend** | Replace `(* (count (:text op)) font-size 0.6)` at `lowering.cljc:693` with `(font/measure-text-advance (:text op) font-size (:font-family op))` (`r4` §2.1-1 W3 prerequisite); validate `:draw/path` segment tuples and `:stroke-width`. |
-| `dao.postgraphics.wgpu-renderer` | `src/cljc/dao/postgraphics/wgpu_renderer.cljc` | **amend** | Dispatch all v1 2D draw kinds + `:draw/text` in `draw-records`; lazily mint and cache the per-epoch font atlas texture/view/sampler and 1×1 white placeholder texture; memoize static 2D vertex buffers across frames and device-loss recovery. |
+| `dao.postgraphics.path` | `src/cljc/dao/postgraphics/path.cljc` | **new** | Pure `.cljc` 2D path flattening (`0.25 px`), sweep-line non-zero-winding triangulation, morphological-erosion AA core inset + $1.0\text{-px}$ fringe extrusion, stroke expansion (`:bevel`/`:miter`/`:round` joins, `:butt`/`:square`/`:round` caps, box-filter sub-pixel trapezoid), and `Packed12F` emission for `:draw/path`, `:draw/fill-rect`, `:draw/stroke-rect`, `:draw/fill-circle`, `:draw/stroke-circle`, `:draw/image`. |
+| `dao.postgraphics.font` | `src/cljc/dao/postgraphics/font.cljc` | **new** | Pure `.cljc` embedded 96-glyph monospace coverage atlas (`256 × 256` `RGBA8_UNORM`), per-codepoint metrics over `dao.host.text/code-points`, `measure-text-advance`, `:start`/`:center`/`:end` alignment layout, and screen-space `Packed12F` glyph-quad emission. |
+| `dao.postgraphics.wgsl` | `src/cljc/dao/postgraphics/wgsl.cljc` | **new** | Canonical portable WGSL shader sources for `FILL_2D` (kind `0`) and `IMAGE_2D` / `TEXT_2D` (kind `1`), plus `(shader-for-cfg decoded-cfg)`. |
+| `dao.postgraphics.lowering` | `src/cljc/dao/postgraphics/lowering.cljc` | **amend** | Replace `(* (count (:text op)) font-size 0.6)` at `lowering.cljc:693` with `(font/measure-text-advance (:text op) font-size (:font-family op))` (`r4` §2.1-1 W3 prerequisite); reconcile default text/fill/stroke colors to v1's `[1.0 1.0 1.0 1.0]`; strictly validate `:draw/path` segment grammar and `:stroke-width`. |
+| `dao.postgraphics.wgpu-renderer` | `src/cljc/dao/postgraphics/wgpu_renderer.cljc` | **amend** | Dispatch all v1 2D draw kinds + `:draw/text` in `draw-records`; include pipeline `kind` in `:pipeline-ids` cache key; lazily mint and cache the per-epoch font atlas texture/view/sampler, 1×1 white placeholder texture, and static `:draw/image` textures; memoize static 2D vertex buffers. |
 | `dao.postgraphics.mock-wgpu` | `src/cljc/dao/postgraphics/mock_wgpu.cljc` | **amend** | Enforce `@group(1)` texture view + sampler binding presence when `:draw` / `:draw-indexed` executes on pipeline kind `1`. |
+| `dao.postgraphics.wgpu` | `src/jolt/dao/postgraphics/wgpu.jolt` | **amend** | Add `execute-effect!` / `run-effects!` effect interpreter mapping `:wgpu/*` effects from `wgpu-renderer` to the 18 FFI bindings and resolving `:wgpu/create-pipeline` WGSL via `dao.postgraphics.wgsl/shader-for-cfg`. |
 | `dao.postgraphics.raster` | `src/cljc/dao/postgraphics/raster.cljc` | **amend** | Add `render-2d!` software triangle + texture-sample sink over `Packed12F` vertices to serve as the deterministic CPU pixel oracle for W3 acceptance fixtures. |
+
+### 1.2 Orchestrator & Architecture Scope Ledger (W3 vs. W4 Split)
+
+- **`r4` §9 W3 / W4 Scope Split Decision**: In `docs/design/dao.postgraphics.wgpu.md:596–598` (`r4` §9), row W3 was summarized as *"fonts & text"* while row W4 grouped *"the six pipelines against the corrected CPU oracle"*. Per the W3 architectural commission (`collab/dao-postgraphics/1795935000000-architect-w3-design-jupiter.prompt.md`), **W3 owns the complete v1/v3 2D rendering surface**—pipeline kind `0` (`FILL_2D`: `:draw/path`, `:draw/fill-rect`, `:draw/stroke-rect`, `:draw/fill-circle`, `:draw/stroke-circle`) and pipeline kind `1` (`IMAGE_2D`: `:draw/text` and `:draw/image`), including the 2D CPU raster oracle (`raster/render-2d!`). **W4 owns the 3D v2/v4 pipelines and offscreen target features**—pipeline kinds `2..6` (`MESH_LIT`, `MESH_UNLIT`, `WIDE_LINE_3D`, `DEPTH_ONLY`, `DOWNSAMPLE`), `:target/mipmap` downsampling passes, HDR float targets (`:rgba16f` / `:rgba32f`), depth-texture sampling, and 3D `raster/render-3d!` oracle parity. An additive wording update to `dao.postgraphics.wgpu.md` §9 reflecting this 2D (W3) vs. 3D/target (W4) partition is ledgered for the post-W3 doc sync.
 
 ---
 
-## 2. 2D Path Tessellation (`dao.postgraphics.path`)
+## 2. 2D Path & Shape Tessellation (`dao.postgraphics.path`)
 
-### 2.1 Segment Vocabulary, Validation & Coordinate Space
+### 2.1 Segment Vocabulary, Strict Validation & Coordinate Space
 
-Per `dao.postgraphics.md` (§`:draw/path`) and `dao.postgraphics.v3.md` (§Path Stroke Conventions):
+Per `dao.postgraphics.md` (§`:draw/path`, §Base Value Conventions) and `dao.postgraphics.v3.md` (§Path Stroke Conventions):
 - Required fields on `:draw/path`: `:op/kind :draw/path`, `:segments [...]`.
 - Optional fields: `:fill [r g b a]`, `:stroke [r g b a]`, `:stroke-width w` (default `1.0`).
-- A `:draw/path` with neither `:fill` nor `:stroke`, or with an empty `:segments` vector `[]`, or where `:fill` is absent and `:stroke-width` is `0.0`, is a valid **no-op** (emits zero draws).
-- Validation rules (added to `lowering/validate-2d!`):
-  - `:stroke-width`, when present, must satisfy `(and (v/finite-number? sw) (>= sw 0.0))` (matching `:draw/stroke-rect`).
-  - Every element of `:segments` must be a vector matching one of the five canonical command shapes with finite numeric coordinates:
-    - `[:move-to x y]` (arity 3)
-    - `[:line-to x y]` (arity 3)
-    - `[:quad-to cx cy x y]` (arity 5)
-    - `[:cubic-to cx1 cy1 cx2 cy2 x y]` (arity 7)
-    - `[:close]` (arity 1)
-  - A contour-drawing command (`:line-to`, `:quad-to`, `:cubic-to`, `:close`) without a preceding `:move-to` in `:segments` is rejected at validation time with `:validation-failure`.
+- **Default Color Reconciliation (v1 §Base Value Conventions, `dao.postgraphics.md:390–396`)**:
+  - For `:draw/fill-rect`, `:draw/stroke-rect`, `:draw/fill-circle`, and `:draw/stroke-circle`, omitted `:color` defaults to **`[1.0 1.0 1.0 1.0]`** (opaque white), reconciling `wgpu_renderer.cljc:81`'s temporary `[0 0 0 1]` placeholder. Omitted `:stroke-width` on `:draw/stroke-rect` and `:draw/stroke-circle` defaults to `1.0`.
+  - For `:draw/path`, `:fill` and `:stroke` are optional sub-operation enables (`dao.postgraphics.md:783–786`): if `:fill` is omitted, no fill is drawn; if `:stroke` is omitted, no stroke is drawn.
+- **Unconditional Validation Before No-Op Elision (`lowering/validate-2d!`)**:
+  Validation executes **unconditionally** on every `:draw/path` op before any no-op elision. A path with malformed `:segments`, invalid `:fill` / `:stroke` color, or negative `:stroke-width` is always rejected with `:validation-failure`, even if both `:fill` and `:stroke` are omitted or `:stroke-width` is `0.0`:
+  1. `:stroke-width`, when present, must satisfy `(and (v/finite-number? sw) (>= sw 0.0))`.
+  2. `:segments` must be a vector where every element matches one of the five canonical command shapes with finite numeric coordinates (`v/finite-number?`):
+     - `[:move-to x y]` (arity 3) — opens a new open subpath at `(x, y)`.
+     - `[:line-to x y]` (arity 3) — requires an currently open subpath.
+     - `[:quad-to cx cy x y]` (arity 5) — requires an currently open subpath.
+     - `[:cubic-to cx1 cy1 cx2 cy2 x y]` (arity 7) — requires an currently open subpath.
+     - `[:close]` (arity 1) — requires a currently open subpath, marks it closed, and **closes the active subpath state**.
+  3. **Post-`[:close]` Grammar Rule**: Any contour-drawing command (`:line-to`, `:quad-to`, `:cubic-to`, or a second `:close`) occurring at the start of `:segments` **or immediately after `[:close]` without an intervening `[:move-to x y]`** is rejected at validation time with `:validation-failure`. Every subpath must begin with an explicit `[:move-to x y]`.
+  4. Only after `validate-2d!` succeeds does the renderer treat a `:draw/path` with empty `:segments []`, or with neither `:fill` nor `:stroke` (or no `:fill` and `:stroke-width 0.0`), as a valid no-op emitting zero GPU draw commands.
 
 **Pre-flattening affine transform to target-local pixel space:**
 Given the lowered draw's 16-element column-major `:model-m` (validated as 2D-affine by `math/matrix4-affine?` within `EPSILON = 1.0e-6`), let $A = \text{matrix4->affine}(\text{model-m})$:
 
 $$\begin{bmatrix} x' \\ y' \end{bmatrix} = \begin{bmatrix} m_{00} & m_{01} \\ m_{10} & m_{11} \end{bmatrix} \begin{bmatrix} x \\ y \end{bmatrix} + \begin{bmatrix} t_x \\ t_y \end{bmatrix}$$
 
-Every control point $(x, y)$ in `:segments` is transformed by `math/transform-point` into target-local y-up pixel coordinates $(x', y')$ **before** flattening, triangulation, or stroke expansion. Consequently:
-1. All distance tolerances (`TESSELLATION_TOLERANCE = 0.25`) and stroke widths (`:stroke-width`) are measured directly in physical/target screen pixels.
-2. Non-uniform scaling (`[:transform/push {:scale [4.0 1.0]}]`) scales the path contour geometry while keeping the stroke width and AA fringe an isotropic $w$ and $1.0$ screen pixels respectively, fulfilling v1's constant-screen-pixel stroke invariant (`dao.postgraphics.md:376–388`).
+Every control point $(x, y)$ in `:segments` is transformed by `math/transform-point` into target-local y-up pixel coordinates $(x', y')$ **before** flattening, triangulation, or stroke expansion. Consequently, all tolerances (`TESSELLATION_TOLERANCE = 0.25`) and stroke widths (`:stroke-width`) operate directly in target screen pixels.
 
-### 2.2 Bézier Flattening (`TESSELLATION_TOLERANCE = 0.25` px)
+### 2.2 Bézier Flattening (`TESSELLATION_TOLERANCE = 0.25` px) & Grid-Snap Coalescing
 
 V3 fixes curve tessellation tolerance to:
 
 ```clojure
 (def ^:const TESSELLATION_TOLERANCE 0.25) ; screen pixels (v3 §Curve Tessellation)
 (def ^:const MAX_SUBDIV_DEPTH 16)         ; hard cap: at most 2^16 = 65536 segments/curve
+(def ^:const GRID_SCALE 65536.0)          ; 2^-16 px sub-pixel snap lattice (≈ 1.526e-5 px)
 ```
 
 Curves are recursively subdivided at parameter midpoint $t = 0.5$ via de Casteljau's algorithm until the maximum deviation from the chord $P_0 P_1$ in screen pixels is $\le 0.25$:
 
-1. **Quadratic Bézier** `[:quad-to cx cy x1 y1]` from current point $P_0 = (x_0, y_0)$ with control point $C = (c_x, c_y)$ and endpoint $P_1 = (x_1, y_1)$:
-   - The curve's exact midpoint deviation vector from the chord midpoint $M_{\text{chord}} = \frac{1}{2}(P_0 + P_1)$ is:
-     $$\vec{\delta} = Q(0.5) - M_{\text{chord}} = \frac{1}{2}\left(C - \frac{P_0 + P_1}{2}\right)$$
-   - Because a parabola's maximum Euclidean deviation from its chord $P_0 P_1$ is bounded by $\|\vec{\delta}\| = \frac{1}{2}\left\|C - \frac{P_0 + P_1}{2}\right\|$ (which also handles the degenerate $P_0 = P_1$ loop case where perpendicular line distance is undefined), the flatness predicate is:
+1. **Quadratic Bézier** `[:quad-to cx cy x1 y1]` from $P_0 = (x_0, y_0)$ with control point $C = (c_x, c_y)$ and endpoint $P_1 = (x_1, y_1)$:
+   - Exact midpoint deviation from chord midpoint $M_{\text{chord}} = \frac{1}{2}(P_0 + P_1)$:
      $$d_{\text{quad}}(P_0, C, P_1) = \frac{1}{2}\sqrt{\left(c_x - \frac{x_0 + x_1}{2}\right)^2 + \left(c_y - \frac{y_0 + y_1}{2}\right)^2} \le 0.25$$
    - When $d_{\text{quad}} > 0.25$ and $\text{depth} < 16$, subdivide at $t = 0.5$:
      $$Q_{01} = \frac{P_0 + C}{2}, \quad Q_{12} = \frac{C + P_1}{2}, \quad M = \frac{Q_{01} + Q_{12}}{2}$$
      and recurse on $(P_0, Q_{01}, M)$ then $(M, Q_{12}, P_1)$.
 
 2. **Cubic Bézier** `[:cubic-to c1x c1y c2x c2y x1 y1]` from $P_0$ with control points $C_1, C_2$ and endpoint $P_1$:
-   - By the standard cubic convex-hull / trisection deviation bound, the maximum distance from $B(t)$ to the linear parameterization $(1-t)P_0 + t P_1$ for $t \in [0, 1]$ is bounded by:
-     $$d_{\text{cubic}}(P_0, C_1, C_2, P_1) = \frac{3}{4} \max\left(\left\|C_1 - \frac{2 P_0 + P_1}{3}\right\|, \; \left\|C_2 - \frac{P_0 + 2 P_1}{3}\right\|\right)$$
-   - This bound measures both perpendicular bulge and longitudinal S-curve / cusp overshoot (unlike infinite-line perpendicular distance, which underestimates S-curves whose control points are collinear with $P_0 P_1$ but reversed).
-   - When $d_{\text{cubic}} \le 0.25$ or $\text{depth} = 16$, emit the segment $P_0 \to P_1$. Otherwise split via de Casteljau:
-     $$A = \frac{P_0 + C_1}{2}, \quad B = \frac{C_1 + C_2}{2}, \quad C = \frac{C_2 + P_1}{2}$$
-     $$D = \frac{A + B}{2}, \quad E = \frac{B + C}{2}, \quad M = \frac{D + E}{2}$$
-     and recurse on $(P_0, A, D, M)$ then $(M, E, C, P_1)$.
+   - Convex-hull trisection deviation bound (capturing both perpendicular bulge and collinear S-curve overshoot):
+     $$d_{\text{cubic}}(P_0, C_1, C_2, P_1) = \frac{3}{4} \max\left(\left\|C_1 - \frac{2 P_0 + P_1}{3}\right\|, \; \left\|C_2 - \frac{P_0 + 2 P_1}{3}\right\|\right) \le 0.25$$
+   - When $d_{\text{cubic}} \le 0.25$ or $\text{depth} = 16$, emit $P_0 \to P_1$; otherwise split at $t = 0.5$ via de Casteljau into $(P_0, A, D, M)$ and $(M, E, C, P_1)$.
 
-3. **Subpath Assembly & Degenerate Segment Pruning**:
-   - Flattening converts `:segments` into a vector of subpaths `[{:points [[x0 y0] [x1 y1] ...] :closed? boolean}*]`.
-   - Consecutive vertices within `EPSILON = 1.0e-6` px ($\|P_{i+1} - P_i\| < 10^{-6}$) are coalesced so downstream normal and edge calculations never divide by zero.
-   - For `:fill`, every subpath is implicitly closed (connecting its last point to its first point if not already within `EPSILON`). For `:stroke`, only subpaths terminated by an explicit `[:close]` command set `:closed? true` (connecting last to first with a join); open subpaths retain `:closed? false` (terminating with butt caps at both ends).
+3. **Snap-First Subpath Assembly & Degenerate Segment Pruning (Invariant)**:
+   - Every emitted flattened vertex $(x, y)$ is **immediately snapped** to the sub-pixel fixed-point lattice $\epsilon_{\text{grid}} = 2^{-16}\text{ px} \approx 1.526 \times 10^{-5}\text{ px}$ ($16{,}384\times$ finer than `TESSELLATION_TOLERANCE = 0.25` px, and $\approx 15.26\times$ coarser than `EPSILON = 1.0e-6`):
+     $$\text{snap}(x) = \frac{\lfloor 65536.0 \cdot x + 0.5 \rfloor}{65536.0}$$
+   - **Coalescing after snapping**: Consecutive vertices in a subpath are coalesced **after** grid snapping whenever their snapped coordinates are identical (`(and (== x0 x1) (== y0 y1))`) or within `EPSILON = 1.0e-6`. Because snapping precedes coalescing, two vertices that were $2 \times 10^{-6}\text{ px}$ apart before snapping collapse to a single vertex immediately and can never survive as a zero-length edge into intersection splitting or normal calculation.
+   - For `:fill`, every subpath is implicitly closed (connecting its last snapped vertex to its first snapped vertex if not already equal, and dropping subpaths with fewer than 3 distinct snapped vertices). For `:stroke`, only subpaths terminated by `[:close]` set `:closed? true`; open subpaths retain `:closed? false` (dropping subpaths with fewer than 2 distinct snapped vertices).
 
-### 2.3 Non-Zero-Winding Triangulation: Algorithm Selection & Justification
+### 2.3 Non-Zero-Winding Triangulation & Analytical-AA Core Inset (`dao.postgraphics.path`)
 
 **Decision: Planar Sweep-Line ($y$-monotone trapezoidation with intersection splitting and non-zero winding active-edge classification, followed by monotone-chain triangulation), over standalone Ear-Clipping.**
 
 #### Justification
-1. **Normative v3 self-intersection requirement (`dao.postgraphics.v3.md:335–343`)**: V3 mandates that self-intersecting paths (e.g., a 5-pointed star, figure-eight, or overlapping contours with identical winding orientation) fill every region where the topological winding number $w \ne 0$, and explicitly forbids collapsing to even-odd internally. Standalone ear-clipping (`O(n^2)`) is defined only on *simple* (non-self-intersecting, single-boundary) polygons; feeding a self-intersecting contour or multi-contour hole path to an ear-clipper either fails to find an ear or produces overlapping, wrong-winding triangles unless a sweep-line intersection and planar-arrangement pass has already decomposed the path.
-2. **Compound paths and nested holes without bridge heuristics**: A path with multiple `[:move-to ...]` subpaths (outer boundary + holes + islands inside holes) is classified in a single top-to-bottom sweep by summing directed edge crossings ($\Delta w \in \{+1, -1\}$) across active intervals.
-3. **Direct exterior-boundary extraction for Analytical AA**: An analytical-AA fringe must be extruded only along **exterior boundary edges** (edges separating $w = 0$ from $w \ne 0$). If AA fringes were extruded along every input segment of a self-intersecting path, interior self-intersection edges (separating $w = +1$ from $w = +2$) would bleed semi-transparent seams across the solid interior. The sweep-line pass identifies exact $w = 0 \leftrightarrow w \ne 0$ transitions, producing both the interior triangulation and the clean exterior boundary cycles in one pipeline.
+1. **Normative v3 self-intersection requirement (`dao.postgraphics.v3.md:335–343`)**: V3 mandates that self-intersecting paths fill every region where the topological winding number $W \ne 0$ and never collapse to even-odd. Standalone ear-clipping (`O(n^2)`) operates only on simple polygons and fails on self-intersections or multi-contour hole arrangements without a sweep-line front-end.
+2. **Compound paths and nested holes**: Multiple subpaths (outer boundary + holes + nested islands) are classified in a single top-to-bottom sweep by summing directed edge crossings ($\delta_w \in \{+1, -1\}$).
+3. **Exterior-boundary extraction & morphological-erosion core inset**: The sweep-line pass identifies exact $W = 0 \leftrightarrow W \ne 0$ transitions, extracting the oriented exterior boundary cycles needed both to extrude the $1.0\text{-px}$ analytical-AA fringe and to inset the solid core without internal self-intersection seams.
 
-#### Algorithm Specification (`dao.postgraphics.path/triangulate-nonzero`)
+#### Algorithm Specification (`triangulate-nonzero` & AA Core Inset)
 
 ```mermaid
 flowchart LR
-  S["Flattened Subpaths (closed)"] --> G["Snap & Segment Extraction (1/65536 px grid)"]
-  G --> I["Bentley-Ottmann Intersection Split"]
-  I --> W["Y-Sweep Active Edge Winding Filter (w != 0)"]
-  W --> M["Y-Monotone Polygon Chains"]
-  W --> B["Exterior Boundary Loops (0 <-> w!=0)"]
-  M --> T["Inset Core Triangles (-0.5 px, cov=1.0)"]
-  B --> A["1.0-px Analytical-AA Skirt Quads (cov 1.0 -> 0.0)"]
+  S["Snapped Closed Subpaths"] --> I["Pairwise Intersection Split + Re-Snap & Prune"]
+  I --> W["Pass 1: Y-Sweep Winding Filter (W != 0)"]
+  W --> B["Oriented Exterior Boundary Loops (CCW outer, CW holes)"]
+  B --> E{"Thickness h_k >= 1.0 px?"}
+  E -- "Yes (Normal Fill)" --> C["Inset Boundary by -0.5 px + Pass 2 Sweep (W > 0 Erosion)"]
+  C --> T1["Core Triangles (cov = 1.0) + 1.0-px AA Skirt (cov 1.0 -> 0.0)"]
+  E -- "No (Sub-Pixel Fill)" --> T2["Un-Inset Core Triangles (cov = h_k) + 0.5-px Outer Skirt (cov h_k -> 0.0)"]
 ```
 
-1. **Grid Snapping & Directed Edge Extraction**:
-   - Snap vertex coordinates to a sub-pixel fixed-point lattice $\epsilon_{\text{grid}} = 2^{-16}\text{ px} \approx 1.525 \times 10^{-5}\text{ px}$ (`( / (math/mfloor (+ (* x 65536.0) 0.5)) 65536.0)`). This eliminates floating-point predicate cycles during intersection splitting while remaining $65\times$ finer than `EPSILON = 1.0e-6` and $16384\times$ finer than `TESSELLATION_TOLERANCE = 0.25`.
-   - Extract directed non-horizontal edges $e = (P_{\text{top}}, P_{\text{bot}}, \delta_w)$ where $y_{\text{top}} < y_{\text{bot}}$ (or $y$ ordered descending in y-up coordinates) and $\delta_w = +1$ for upward edges ($y_{\text{start}} < y_{\text{end}}$) and $\delta_w = -1$ for downward edges ($y_{\text{start}} > y_{\text{end}}$). Horizontal edges are reconstructed implicitly as horizontal slab boundaries between active vertical edges.
-2. **Intersection Splitting**:
-   - Detect pairwise proper intersections between active segments; split intersecting segments at their snapped intersection points and re-merge coincident overlapping edges by summing their $\delta_w$ weights (dropping any edge whose combined weight becomes $0$).
-3. **Vertical Slab / $y$-Monotone Winding Decomposition**:
-   - Sweep distinct vertex $y$-coordinates in descending order. Between consecutive event levels $y_k > y_{k+1}$, sort active edges by their midpoint $x$-coordinate $x(y_{\text{mid}})$.
-   - Accumulate running winding number $W_j = \sum_{m=0}^{j} \delta_{w,m}$ from left to right across the slab:
-     - Intervals $(e_j, e_{j+1})$ with $W_j \ne 0$ are **filled interior** trapezoids.
-     - An edge $e_j$ where $W_{j-1} = 0$ and $W_j \ne 0$ is a **left exterior boundary edge**; an edge $e_j$ where $W_{j-1} \ne 0$ and $W_j = 0$ is a **right exterior boundary edge**. (Internal edges where both $W_{j-1} \ne 0$ and $W_j \ne 0$ are merged into the interior region and excluded from the AA boundary loop.)
-4. **$y$-Monotone Chain Triangulation**:
-   - Stitch adjacent filled trapezoids into $y$-monotone polygons (splitting at split/merge vertices where interior angles exceed $\pi$) and triangulate each $y$-monotone polygon in linear $O(V)$ time using the standard dual-chain stack algorithm.
+1. **Directed Edge Extraction & Winding Sign Convention**:
+   - From the snapped, coalesced closed subpaths, extract non-horizontal directed segments $e = (P_{\text{start}}, P_{\text{end}})$.
+   - Assign winding weight:
+     $$\delta_w(e) = \begin{cases} +1 & \text{if } y_{\text{start}} < y_{\text{end}} \text{ (upward edge in y-up space)} \\ -1 & \text{if } y_{\text{start}} > y_{\text{end}} \text{ (downward edge in y-up space)} \end{cases}$$
+   - Under this convention, sweeping left-to-right across a **clockwise (CW)** contour in y-up coordinates crosses its left edge going upward ($\delta_w = +1$) and its right edge going downward ($\delta_w = -1$), giving interior winding $W = +1$; a **counter-clockwise (CCW)** contour crosses its left edge going downward ($\delta_w = -1$) and its right edge going upward ($\delta_w = +1$), giving interior winding $W = -1$. In both orientations, the interior satisfies $W \ne 0$.
+2. **Intersection Splitting & Post-Split Degeneracy Re-Pruning**:
+   - Detect pairwise proper intersections between active segments; compute intersection coordinates, **snap them to the same $2^{-16}\text{-px}$ grid**, split the intersecting segments, and **re-prune any zero-length split segment** ($P_{\text{top}} = P_{\text{bot}}$).
+   - Coincident overlapping segments (collinear within `EPSILON = 1.0e-6` with identical snapped endpoints) are merged by summing their $\delta_w$ weights (dropping any segment whose summed $\delta_w = 0$).
+3. **Pass 1 Sweep — Non-Zero Winding Classification & Oriented Exterior Boundary Extraction**:
+   - Sweep distinct snapped vertex $y$-levels in descending order. Between adjacent levels $y_k > y_{k+1}$, sort active edges by midpoint $x(y_{\text{mid}})$ and accumulate $W_j = \sum_{m=0}^{j} \delta_{w,m}$ from left to right:
+     - Slab intervals $(e_j, e_{j+1})$ with $W_j \ne 0$ are **filled interior** regions.
+     - Active edges $e_j$ where $W_{j-1} = 0$ and $W_j \ne 0$ (left exterior boundary) are oriented **downward** ($y_k \to y_{k+1}$); active edges $e_j$ where $W_{j-1} \ne 0$ and $W_j = 0$ (right exterior boundary) are oriented **upward** ($y_{k+1} \to y_k$). Internal edges ($W_{j-1} \ne 0$ and $W_j \ne 0$) are discarded from the boundary graph.
+     - Connecting horizontal slab transitions where $W$ flips between $0$ and $\ne 0$ stitches the exterior edges into closed, canonically oriented **exterior boundary loops** $\mathcal{B} = \{L_1, \dots, L_m\}$ where the filled interior ($W \ne 0$) always lies to the **left** of every directed boundary edge $P_i \to P_{i+1}$ (i.e., outer boundary loops are CCW with signed area $A_k > 0$; interior hole boundary loops are CW with signed area $A_k < 0$).
+4. **Analytical-AA Core Inset & Sub-Pixel Fill Rule (Resolving B3)**:
+   For each oriented boundary edge $e_i = P_i \to P_{i+1}$ of length $L_i = \|P_{i+1} - P_i\| > 0$ and unit tangent $\hat{t}_i = (t_{x,i}, t_{y,i})$, the unit inward normal is $\hat{n}_{\text{in},i} = (-t_{y,i}, t_{x,i})$ and the unit outward normal is $\hat{n}_{\text{out},i} = (t_{y,i}, -t_{x,i})$.
+   At vertex $P_i$ between incoming edge $e_{i-1}$ and outgoing edge $e_i$:
+   - Let the outward unit bisector be $\hat{m}_i = \text{normalize}(\hat{n}_{\text{out},i-1} + \hat{n}_{\text{out},i})$ (or $\hat{n}_{\text{out},i}$ if opposite) and the clamped miter factor be:
+     $$\mu_i = \min\left(2.0, \; \frac{1}{\max(0.5, \; \hat{m}_i \cdot \hat{n}_{\text{out},i})}\right)$$
+   - To prevent short boundary edges ($L < 1.0\text{ px}$) from inverting locally under inward offset, clamp the inward displacement at $P_i$ to:
+     $$d_{\text{in},i} = \min\left(0.5 \cdot \mu_i, \; 0.45 \cdot \min(L_{i-1}, L_i)\right), \quad d_{\text{out},i} = 0.5 \cdot \mu_i$$
+     defining the inset vertex $P_{i,\text{in}} = P_i - d_{\text{in},i} \hat{m}_i$ and the outset vertex $P_{i,\text{out}} = P_i + d_{\text{out},i} \hat{m}_i$.
+   - For each connected component (outer loop $L_{\text{outer}}$ plus its enclosed hole loops $\{L_{\text{hole}}\}$) with net enclosed area $A_{\text{net}} = A_{\text{outer}} + \sum A_{\text{hole}} > 0$ and total boundary perimeter $U = U_{\text{outer}} + \sum U_{\text{hole}}$, define the characteristic thickness $h = \frac{2 A_{\text{net}}}{\max(\text{EPSILON}, U)}$:
+     - **Case 1 — Normal Fill ($h \ge 1.0\text{ px}$)**:
+       Run a second sweep-line triangulation (**Pass 2 — Morphological Erosion**) over the inset loops $\{L_{k,\text{in}}\}$ (where CCW outer loops carry $\delta_w = -1$ on left downward edges and $+1$ on right upward edges, so non-inverted interior slabs have winding $W_{\text{in}} = -1$, while any sub-pixel pinched neck or acute corner where opposite inset walls cross each other has $W_{\text{in}} \ge 0$). Retaining and triangulating only slabs with **$W_{\text{in}} < 0$** (the un-inverted interior of the eroded polygon) produces a valid, self-intersection-free core mesh (`cov = 1.0`). Along each boundary segment $P_i \to P_{i+1}$, emit the $1.0\text{-px}$ AA fringe quad `(P_{i,in}, P_{i,out}, P_{i+1,out}, P_{i+1,in})` interpolating `cov` from `1.0` at $P_{\text{in}}$ to `0.0` at $P_{\text{out}}$.
+     - **Case 2 — Sub-Pixel Fill ($0 < h < 1.0\text{ px}$)**:
+       When the component is thinner than $1.0\text{ px}$ (or if Pass 2's $W_{\text{in}} < 0$ eroded core is empty for a thin sliver component), triangulate the **un-inset** Pass 1 interior slabs directly with peak coverage $\alpha_{\text{peak}} = \min(1.0, h)$ (`vertex.color.a = src.a * α_peak`), and extrude an outer $+0.5\text{-px}$ AA fringe quad from $P_i$ (`cov = α_peak`) to $P_{i,\text{out}}$ (`cov = 0.0`). This preserves cross-sectional coverage energy on sub-pixel filled slivers without fold-over or vanishing.
 
-### 2.4 Stroke Expansion (Screen-Pixel Width, Joins & Caps per v3)
+### 2.4 Stroke Expansion (Screen-Pixel Width, Joins, Caps & Box-Filter Sub-Pixel Trapezoid)
 
 Per `dao.postgraphics.v3.md` (§Path Stroke Conventions):
-- Stroke of width $w$ is centered on the path centerline ($\pm w/2$ in screen pixels).
-- When both `:fill` and `:stroke` are present on `:draw/path`, **fill is tessellated and emitted before stroke** so the stroke paints over the fill along the path's edges.
-- V3 fixes normative bytecode defaults to **`:bevel` joins** and **`:butt` caps**.
-- `dao.postgraphics.path/expand-stroke` implements the full parameterized join/cap vocabulary so v3's normative defaults (`:join :bevel`, `:cap :butt`) and all extended shapes (`:join :miter` with `:miter-limit 4.0`, `:join :round`, `:cap :square`, `:cap :round`) share one geometry engine and are verified by Gate G2:
+- Stroke of width $w$ (`:stroke-width`, default `1.0`) is centered on the path centerline in target-local screen pixels.
+- When both `:fill` and `:stroke` are present on `:draw/path`, **fill triangles are emitted before stroke triangles** so the stroke paints over the fill along the path's edges.
+- **Bytecode Contract vs. Parameterized Geometry Engine (Resolving B5)**:
+  - V3 fixes the producer-visible bytecode contract for `:draw/path` to **`:bevel` joins** and **`:butt` caps** (`dao.postgraphics.v3.md:298–316`). `:draw/path` validation and lowering **never** read `:stroke-join`, `:stroke-cap`, or `:miter-limit` keys from the op map; bytecode lowering always calls `(path/expand-stroke subpaths {:width sw :join :bevel :cap :butt :miter-limit 4.0 :color stroke-color})`.
+  - `dao.postgraphics.path/expand-stroke` implements the full parameterized join/cap vocabulary (`:join` $\in$ `#{:bevel :miter :round}`, `:cap` $\in$ `#{:butt :square :round}`, `:miter-limit` default `4.0`) as a pure internal API verified directly by unit Gate G2b (§6) and ready for future bytecode revisions (§7.2).
 
-1. **Per-Segment Offset Normals**:
-   For each flattened segment $P_i \to P_{i+1}$ with $\vec{v}_i = P_{i+1} - P_i$ and length $L_i = \|\vec{v}_i\| \ge \text{EPSILON}$:
-   $$\hat{t}_i = \frac{\vec{v}_i}{L_i} = (t_{x,i}, t_{y,i}), \quad \hat{n}_i = (-t_{y,i}, t_{x,i})$$
-   where $\hat{n}_i$ is the unit left-hand normal in y-up coordinates. For half-width $r$, the segment's left and right offset rails are $P \pm r \hat{n}_i$.
+1. **Unified Box-Filter Trapezoid Profile for All Stroke Widths $w > 0$ (Resolving B6)**:
+   Convolving a stroke of width $w > 0$ with a $1.0\text{-px}$ unit box filter $[-0.5, +0.5]$ yields a symmetric trapezoidal cross-section as a function of perpendicular distance $|d|$ from the centerline:
+   $$r_{\text{core}} = \frac{|w - 1.0|}{2}, \quad r_{\text{outer}} = \frac{w + 1.0}{2}, \quad \alpha_{\text{peak}} = \min(1.0, w)$$
+   - **Core plateau ($|d| \le r_{\text{core}}$)**: constant coverage $\alpha(d) = \alpha_{\text{peak}}$ (`vertex.color = [r, g, b, src.a * α_peak]`).
+     - For $w \ge 1.0\text{ px}$: plateau half-width is $\frac{w - 1.0}{2}$ at full coverage $\alpha_{\text{peak}} = 1.0$.
+     - For $0 < w < 1.0\text{ px}$: plateau half-width is $\frac{1.0 - w}{2}$ at modulated coverage $\alpha_{\text{peak}} = w$.
+   - **Left and right AA skirts ($r_{\text{core}} \le |d| \le r_{\text{outer}}$)**: coverage tapers linearly from $\alpha_{\text{peak}}$ at $|d| = r_{\text{core}}$ to $0.0$ at $|d| = r_{\text{outer}}$ over width $\Delta r = r_{\text{outer}} - r_{\text{core}} = \min(1.0, w)$.
+   - **Energy Conservation & Boundary-Centered Invariance**:
+     For all $w > 0$, the cross-sectional coverage integral is:
+     $$\int_{-r_{\text{outer}}}^{+r_{\text{outer}}} \alpha(d)\,dd = \alpha_{\text{peak}} \cdot (r_{\text{core}} + r_{\text{outer}}) = \min(1, w) \cdot \max(1, w) = w$$
+     In particular, when a sub-pixel line ($0 < w < 1$, e.g. $w = 0.5\text{ px}$) is centered on a **pixel boundary** (so the two nearest pixel centers lie at $|d| = 0.5\text{ px}$, the exact midpoint between $r_{\text{core}} = \frac{1-w}{2}$ and $r_{\text{outer}} = \frac{1+w}{2}$), both adjacent pixels sample $\alpha(0.5) = \frac{1}{2}\alpha_{\text{peak}} = \frac{w}{2}$ (summing to $w$), and when centered on a **pixel center** ($|d| = 0 \le r_{\text{core}}$), the center pixel samples $\alpha(0) = w$ while neighbors at $|d| = 1.0 > r_{\text{outer}}$ sample $0$. Thus a sub-pixel stroke never loses half its energy and never disappears on pixel boundaries.
 
-2. **Line Joins (`:bevel`, `:miter`, `:round`) at Interior Vertices & Closed-Subpath Seam**:
+2. **Per-Segment Core & Skirt Rails**:
+   For each flattened segment $P_i \to P_{i+1}$ with $\vec{v}_i = P_{i+1} - P_i$, length $L_i = \|\vec{v}_i\| \ge 2^{-16}\text{ px}$, unit tangent $\hat{t}_i = \vec{v}_i / L_i$, and unit left normal $\hat{n}_i = (-t_{y,i}, t_{x,i})$:
+   - Core rail offsets are $P \pm r_{\text{core}} \hat{n}_i$ (`cov = α_peak`).
+   - Outer skirt rail offsets are $P \pm r_{\text{outer}} \hat{n}_i$ (`cov = 0.0`).
+
+3. **Line Joins (`:bevel`, `:miter`, `:round`) at Interior Vertices & Closed-Subpath Seam**:
    At vertex $P_i$ connecting incoming segment $i-1$ ($\hat{t}_{i-1}, \hat{n}_{i-1}$) and outgoing segment $i$ ($\hat{t}_i, \hat{n}_i$), let $c = \hat{t}_{i-1} \times \hat{t}_i = t_{x,i-1} t_{y,i} - t_{y,i-1} t_{x,i}$:
-   - If $|c| < \text{EPSILON}$ and $\hat{t}_{i-1} \cdot \hat{t}_i > 0$ (collinear continuation): connect rails directly.
-   - If $c < 0$ (right turn: outside corner is on the left rail $+r\hat{n}$, inside corner is on the right rail $-r\hat{n}$) or $c > 0$ (left turn: outside corner is on the right rail $-r\hat{n}$, inside corner is on the left rail $+r\hat{n}$):
-     - **Inside corner**: compute the ray-ray intersection $I_{\text{in}}$ of the two inside offset rails; if the intersection distance $\|I_{\text{in}} - P_i\| \le \min(L_{i-1}, L_i)$ and $\|I_{\text{in}} - P_i\| \le r \cdot \text{miter-limit}$, snap the inside vertex to $I_{\text{in}}$, else connect via center pivot $P_i$ (preventing inner-corner bow-tie inversion on short segments).
-     - **Outside corner**:
-       - **`:bevel` (v3 normative default)**: emit a single bevel triangle `(P_i, O_{i-1}, O_i)` connecting the incoming outside endpoint $O_{i-1} = P_i \pm r\hat{n}_{i-1}$ straight to the outgoing outside endpoint $O_i = P_i \pm r\hat{n}_i$.
-       - **`:miter`**: let the half-angle bisector normal be $\hat{m} = \text{normalize}(\hat{n}_{i-1} + \hat{n}_i)$ and the miter ratio be $\mu = \frac{1}{\max(\text{EPSILON}, \; \hat{m} \cdot \hat{n}_i)} = \frac{1}{\sin(\theta/2)}$. If $\mu \le \text{miter-limit}$ (default `4.0`, and $\approx 180^\circ$ U-turns have $\mu \to \infty$), emit two triangles `(P_i, O_{i-1}, M)` and `(P_i, M, O_i)` with apex $M = P_i \pm (r \mu) \hat{m}$; if $\mu > \text{miter-limit}$, fall back deterministically to `:bevel`.
-       - **`:round`**: subdivide the circular arc of radius $r$ centered at $P_i$ from angle $\phi_{i-1} = \text{atan2}(\pm n_{y,i-1}, \pm n_{x,i-1})$ to $\phi_i = \text{atan2}(\pm n_{y,i}, \pm n_{x,i})$ into $K = \max\left(1, \left\lceil \frac{|\Delta \phi|}{2 \arccos(1 - \min(0.5, 0.25 / \max(0.25, r)))} \right\rceil\right)$ triangle-fan steps so the arc chord error is $\le \text{TESSELLATION\_TOLERANCE} = 0.25\text{ px}$.
+   - **Inside corner**: intersect the inside core rails at $I_{\text{in,core}}$ and inside outer rails at $I_{\text{in,outer}}$ (clamping to pivot $P_i$ if the ray intersection exceeds $\min(L_{i-1}, L_i)$ or $r \cdot \text{miter-limit}$, preventing inner-corner bow-tie fold-over).
+   - **Outside corner** (for radius $r_{\text{core}}$ at `cov = α_peak`, surrounded by the matching outer skirt from $r_{\text{core}}$ to $r_{\text{outer}}$ at `cov = 0.0`):
+     - **`:bevel` (v3 normative default)**: connect the incoming outside core point $O_{i-1,\text{core}} = P_i \pm r_{\text{core}} \hat{n}_{i-1}$ to $O_{i,\text{core}} = P_i \pm r_{\text{core}} \hat{n}_i$ with a single bevel triangle `(P_i, O_{i-1,core}, O_{i,core})`, and bridge the outer skirt across `(O_{i-1,core}, O_{i-1,outer}, O_{i,outer}, O_{i,core})`.
+     - **`:miter`**: with half-angle bisector $\hat{m} = \text{normalize}(\hat{n}_{i-1} + \hat{n}_i)$ and miter ratio $\mu = \frac{1}{\max(\text{EPSILON}, \; \hat{m} \cdot \hat{n}_i)} = \frac{1}{\sin(\theta/2)}$, if $\mu \le \text{miter-limit}$ (default `4.0`), extend core apex to $M_{\text{core}} = P_i \pm (r_{\text{core}} \mu)\hat{m}$ and outer skirt apex to $M_{\text{outer}} = P_i \pm (r_{\text{outer}} \mu)\hat{m}$; if $\mu > \text{miter-limit}$, fall back deterministically to `:bevel`.
+     - **`:round`**: subdivide the circular arc from $\hat{n}_{i-1}$ to $\hat{n}_i$ into $K = \max\left(1, \left\lceil \frac{|\Delta \phi|}{2 \arccos(1 - \min(0.5, \; 0.25 / \max(0.25, r_{\text{outer}})))} \right\rceil\right)$ fan steps (core fan to radius $r_{\text{core}}$ plus radial skirt quads from $r_{\text{core}}$ to $r_{\text{outer}}$).
 
-3. **Line Caps (`:butt`, `:square`, `:round`) on Open Subpaths**:
-   - **`:butt` (v3 normative default)**: terminate the stroke exactly at $P_0$ and $P_{\text{end}}$ along the perpendiculars $P_0 \pm r\hat{n}_0$ and $P_{\text{end}} \pm r\hat{n}_{\text{end}}$ with zero longitudinal extension (only the $0.5\text{-px}$ analytical-AA end-fringe extends across the cap boundary).
-   - **`:square`**: extend the start endpoint backward by $-r\hat{t}_0$ and the end endpoint forward by $+r\hat{t}_{\text{end}}$ before closing the cap rectangle.
-   - **`:round`**: append a semicircular triangle fan of radius $r$ centered at $P_0$ (sweeping $\pi$ radians around $-\hat{t}_0$) and at $P_{\text{end}}$ (sweeping $\pi$ radians around $+\hat{t}_{\text{end}}$) with step count $K$ satisfying the $0.25\text{-px}$ flatness bound.
+4. **Line Caps (`:butt`, `:square`, `:round`) on Open Subpaths**:
+   - **`:butt` (v3 normative default)**: terminate the solid core at longitudinal offset $+0.5\text{ px}$ inside the endpoint (or clamping to the segment midpoint when $L < 1.0\text{ px}$) and taper the $1.0\text{-px}$ end-cap AA skirt to $0.0$ at $+0.5\text{ px}$ past the endpoint along $\pm \hat{t}$, so coverage at the exact endpoint perpendicular is $0.5 \cdot \alpha_{\text{peak}}$.
+   - **`:square`**: extend the core longitudinally by $r_{\text{core}}$ and the outer skirt by $r_{\text{outer}}$ along $-\hat{t}_0$ (at start) and $+\hat{t}_{\text{end}}$ (at end).
+   - **`:round`**: append a semicircular fan of $K$ steps (core radius $r_{\text{core}}$, outer skirt radius $r_{\text{outer}}$) around $P_0$ and $P_{\text{end}}$.
 
-### 2.5 Analytical-AA Coverage Fringe on Outer Edges
+5. **Overlap-Free Translucent Strokes (`src.a < 1.0`)**:
+   When `:stroke` has translucent alpha (`(< (nth stroke-color 3) 1.0)`) and a subpath has $\ge 2$ segments or multiple subpaths, emitting raw overlapping segment/join triangles would double-blend at self-crossings. Instead, each segment rectangle and join/cap wedge of half-width $w / 2$ is emitted as a closed **CW polygon contour** ($\delta_w$ yielding $W > 0$), and their union is passed directly to §2.3's `triangulate-nonzero` + AA core/fringe pipeline with color `[r, g, b, src.a]`. Every pixel covered by the translucent stroke is shaded at most once.
 
-To satisfy `dao.postgraphics.md` (§Anti-Aliasing: *"Edges of 2D primitives... are anti-aliased using analytical coverage"*) without hardware MSAA:
+### 2.5 Rectangles, Circles & Ellipses Under Arbitrary 2D Affine Transforms (Resolving B4)
 
-1. **Boundary Profile ($\pm 0.5\text{ px}$ feather)**:
-   A geometric boundary edge with outward unit normal $\hat{n}_{\text{out}}$ is split into:
-   - an **inner core edge** offset by $-0.5\text{ px} \cdot \hat{n}_{\text{out}}$ carrying vertex color `[r, g, b, src.a]` ($\alpha_{\text{cov}} = 1.0$), and
-   - an **outer fringe edge** offset by $+0.5\text{ px} \cdot \hat{n}_{\text{out}}$ carrying vertex color `[r, g, b, 0.0]` ($\alpha_{\text{cov}} = 0.0$).
-   At the exact geometric edge (offset $0.0\text{ px}$), linear interpolation across the $1.0\text{-px}$-wide quad strip yields $\alpha_{\text{cov}} = 0.5$.
-2. **Corner Extrusion Bound**:
-   At each exterior vertex between boundary normals $\hat{n}_0$ and $\hat{n}_1$, the bisector offset factor $\mu = \frac{1}{\max(0.5, \; \hat{m} \cdot \hat{n}_1)}$ is clamped to $\mu_{\max} = 2.0$ (emitting a two-segment bevel across the $0.5\text{-px}$ skirt at sharp corners) so acute corners never project long transparent spikes.
-3. **Sub-pixel Strokes ($0 < w < 1.0\text{ px}$)**:
-   When `:stroke-width` $w \ge 1.0\text{ px}$, the solid core uses half-width $r_{\text{core}} = \frac{w - 1.0}{2}$ ($\alpha_{\text{cov}} = 1.0$) and the outer AA skirt extends from $r_{\text{core}}$ to $r_{\text{outer}} = \frac{w + 1.0}{2}$ ($\alpha_{\text{cov}} = 0.0$). When $0 < w < 1.0\text{ px}$, $r_{\text{core}} = 0$ (centerline carries peak alpha `src.a * w`) and the left/right skirts extend to $r_{\text{outer}} = \pm 0.5\text{ px}$ (`alpha = 0.0`), matching `r4` §6.4's sub-pixel wide-line conservation of energy.
-4. **Unified 2D Primitive Lowering through `dao.postgraphics.path`**:
-   - `:draw/fill-rect {:rect [x y w h]}` lowers as a closed 4-vertex subpath transformed by `:model-m` with the same $\pm 0.5\text{-px}$ analytical-AA skirt (note: axis-aligned integer rectangles whose edges lie on pixel boundaries have pixel centers at $\pm 0.5\text{ px}$, so interior pixel centers at $+0.5\text{ px}$ inside the edge sit exactly on the inner core boundary and receive $\alpha_{\text{cov}} = 1.0$!).
-   - `:draw/stroke-rect {:rect [x y w h] :stroke-width sw}` lowers as a closed 4-vertex subpath stroked with `:join :bevel`.
-   - `:draw/fill-circle` and `:draw/stroke-circle` (`{:center [cx cy] :radius r}`) lower to an $N$-gon subpath in screen space with $N = \max\left(16, \; 4 \left\lceil \frac{\pi / 2}{\arccos(1 - \min(0.5, \; 0.25 / \max(0.25, r_{\text{screen}})))} \right\rceil\right)$ so the circle chord deviation is $\le 0.25\text{ px}$.
+1. **`:draw/fill-rect` and `:draw/stroke-rect` (`{:rect [x y w h]}`)**:
+   - Lower as a 4-vertex closed subpath `[:move-to x y] [:line-to (+ x w) y] [:line-to (+ x w) (+ y h)] [:line-to x (+ y h)] [:close]`, transformed by `:model-m` into target-local y-up pixel space and passed through §2.3 (`:draw/fill-rect`) or §2.4 with `:join :bevel` (`:draw/stroke-rect`).
+   - Note: For an axis-aligned integer rectangle `[x y w h]`, the geometric edges lie on integer grid lines while pixel centers lie at half-integers $(px + 0.5, py + 0.5)$. The $-0.5\text{-px}$ inset core boundary passes directly through the outermost interior pixel centers $(x + 0.5 \dots x + w - 0.5)$, so every interior pixel center samples $\alpha_{\text{cov}} = 1.0$ and every exterior pixel center at $\ge +0.5\text{ px}$ outside the edge samples $\alpha_{\text{cov}} = 0.0$.
+
+2. **`:draw/fill-circle` and `:draw/stroke-circle` (`{:center [cx cy] :radius r}`) Under Anisotropic Affine Transforms**:
+   - Under a general 2D affine matrix $A = \begin{bmatrix} m_{00} & m_{01} \\ m_{10} & m_{11} \end{bmatrix}, \vec{t} = (t_x, t_y)$, a local-space circle of radius $r$ maps to a screen-space **ellipse**. There is no single scalar screen radius; instead, the maximum semi-major axis length of the transformed ellipse in target-local screen pixels is $r_{\max} = r \cdot \sigma_{\max}(A)$, where $\sigma_{\max}(A)$ is the largest singular value of the $2 \times 2$ linear part of $A$:
+     $$F = m_{00}^2 + m_{01}^2 + m_{10}^2 + m_{11}^2, \quad D = |m_{00} m_{11} - m_{01} m_{10}|$$
+     $$\sigma_{\max}(A) = \sqrt{\frac{F + \sqrt{\max(0.0, \; F^2 - 4.0 D^2)}}{2.0}}, \quad r_{\max} = r \cdot \sigma_{\max}(A)$$
+   - By linearity of $A$, an $N$-gon inscribed in the local circle with step angle $\Delta \theta = 2\pi / N$ has a screen-space chord sagitta strictly bounded by $r_{\max}(1 - \cos(\pi / N))$. Setting:
+     $$N = \max\left(16, \; 4 \left\lceil \frac{\pi / 2}{\arccos\left(1 - \min\left(0.5, \; \frac{0.25}{\max(0.25, \; r_{\max})}\right)\right)} \right\rceil\right)$$
+     satisfies the v3 `TESSELLATION_TOLERANCE = 0.25` screen-pixel flatness contract everywhere along the ellipse perimeter.
+   - **Construction**: Generate the $N$ vertices **in local coordinate space**:
+     $$P_k = \left(cx + r \cos\frac{2\pi k}{N}, \; cy + r \sin\frac{2\pi k}{N}\right), \quad k = 0 \dots N - 1$$
+     as a closed subpath, transform each $P_k$ by $A$ into target-local y-up screen pixels $(x'_k, y'_k)$, snap/coalesce per §2.2, and feed the resulting screen-space ellipse contour to §2.3 (`:draw/fill-circle`) or §2.4 (`:draw/stroke-circle`, which strokes the screen-space ellipse with a constant isotropic screen-pixel width $w$ and $1.0\text{-px}$ AA skirt).
 
 ---
 
-## 3. Glyph-Atlas Text (`dao.postgraphics.font`)
+## 3. Glyph-Atlas Text (`dao.postgraphics.font`) & 2D Images
 
-### 3.1 Concrete Embedded Monospace Bitmap Font Atlas
+### 3.1 Concrete Embedded Monospace Bitmap Font Atlas (Resolving M4)
 
 Per `r4` §9 (W3), `r4` §10.2, and `dao.postgraphics.v3.md` (§Text Rendering Conventions), W3 ships a zero-dependency, deterministic embedded monospace coverage atlas in `dao.postgraphics.font`:
 
-1. **Glyph Set (96 slots, 16 columns × 6 rows)**:
+1. **Glyph Set (96 slots, 16 columns × 6 rows) & Codepoint Mapping**:
    - Slots `0..94`: printable ASCII `U+0020` (`SPACE`) through `U+007E` (`~`).
-   - Slot `95`: `U+FFFD` (`REPLACEMENT CHARACTER` — missing-glyph rectangular tofu frame with interior question mark), used for any Unicode scalar value outside `U+0020..U+007E`.
-   - Lookup function `(codepoint->slot cp)`:
+   - Slot `95`: `U+FFFD` (`REPLACEMENT CHARACTER` — rectangular missing-glyph tofu box with an interior question mark), used for **all** Unicode scalar values outside `U+0020..U+007E` (including control characters `U+0000..U+001F`, `U+007F..U+009F`, non-ASCII BMP characters, and supplementary astral codepoints `U+10000..U+10FFFF`).
+   - Every slot `0..95`—including slot `95` (`U+FFFD`)—has a uniform monospace horizontal advance of **`12.0` atlas texels** (`0.60 × font-size`):
      ```clojure
      (defn codepoint->slot ^long [^long cp]
        (if (and (>= cp 0x20) (<= cp 0x7E))
          (- cp 0x20)
          95))
-     ```
 
-2. **Cell & Canonical EM-Box Metrics (in Atlas Texels)**:
+     (defn glyph-advance-texels
+       "Returns the horizontal advance in native atlas texels (em-height = 20.0)
+        for Unicode scalar value cp under resolved font-family."
+       ^double [^long _cp _font-family]
+       12.0)
+     ```
+2. **Font-Family Resolution (v3 §Font Family Resolution, `dao.postgraphics.v3.md:141–158`)**:
+   - Because W3 bundles only the canonical System Monospace reference atlas and no external host shaper, v3 rule 3 applies to every family name: any valid string `:font-family` (`"monospace"`, `"sans-serif"`, `"serif"`, or any unmatched family name) as well as omitted `nil` resolves deterministically to the embedded System Monospace atlas and metrics (`em-height = 20.0`, `advance-x = 12.0`). Non-string non-nil `:font-family` values continue to be rejected by `lowering/validate-2d!` (`lowering.cljc:102–104`).
+   - Pixel-identical text output across hosts holds whenever both terminals render with this bundled System Monospace reference atlas (`dao.postgraphics.v3.md:400–402`).
+
+3. **Cell & Canonical EM-Box Metrics (in Atlas Texels)**:
    - **Atlas texture dimensions**: `256 × 256` texels (`RGBA8_UNORM`, format code `1`, `mip_count = 1`).
    - **Grid cell allocation**: `16 × 32` texels per slot (16 columns across $256\text{ px}$ width; 6 active rows occupying $y \in [0, 192)$, with rows $6..7$ at $y \in [192, 256)$ zero-filled).
-   - **Gutter padding**: Every `16 × 32` cell reserves a `2-texel` transparent gutter on left/right ($x_{\text{cell}} \in [0, 2) \cup [14, 16)$) and a `2-texel` transparent gutter on top/bottom ($y_{\text{cell}} \in [0, 2) \cup [26, 32)$), guaranteeing zero neighbor-cell bleed under bilinear `CLAMP_TO_EDGE` filtering at any magnification or sub-pixel offset.
-   - **Active EM-box and baseline metrics inside each `16 × 32` cell**:
+   - **Gutter & vertical cell partition**: Within each `16 × 32` cell:
+     - Horizontal: `2-texel` left transparent gutter $x_{\text{cell}} \in [0, 2)$, `12-texel` active glyph advance box $x_{\text{cell}} \in [2, 14)$, `2-texel` right transparent gutter $x_{\text{cell}} \in [14, 16)$.
+     - Vertical: `2-texel` top transparent gutter $y_{\text{cell}} \in [0, 2)$, `20-texel` active EM box $y_{\text{cell}} \in [2, 22)$ (with alphabetic baseline at $y_{\text{cell}} = 18$, providing `16` texels of ascender room $[2, 18)$ above baseline and `4` texels of descender room $[18, 22)$ below baseline), `4 texels` of extra line-height leading $y_{\text{cell}} \in [22, 26)$ (completing the `24-texel` = `1.2 × em-height` spatial line block), and a `6-texel` bottom transparent gutter $y_{\text{cell}} \in [26, 32)$.
+     - Because every emitted glyph quad samples UV coordinates strictly within the active `[2, 14) × [2, 22)` EM window, every glyph is surrounded by at least `2` transparent gutter texels (`cov = 0`) on all four sides, preventing bilinear neighbor bleed.
+   - **Summary Table**:
      | Metric | Atlas Texels | Ratio to `:font-size` (`em-height = 20.0`) | V1 / V3 Rule |
      |---|---|---|---|
      | `em-height` | `20.0` | `1.00 × font-size` | v3 §Font Size (`:font-size` = EM box height) |
-     | `advance-x` | `12.0` | `0.60 × font-size` | Monospace advance from font metrics table |
+     | `advance-x` | `12.0` | `0.60 × font-size` | Monospace advance from `glyph-advance-texels` |
      | `ascender` | `16.0` | `0.80 × font-size` | v3 §Line Height (`~0.8 × font-size` above baseline) |
      | `descender` | `4.0` | `0.20 × font-size` | Descender below baseline within EM box |
-     | `line-height` | `24.0` | `1.20 × font-size` | v1/v3 pinned `1.2 × font-size` spatial block |
+     | `line-height` | `24.0` | `1.20 × font-size` | v1/v3 pinned `1.2 × font-size` spatial block (`(font/line-height fs)`) |
      | `baseline-y` (from cell top) | `18.0` | `2.0` top gutter + `16.0` ascender | v3 §Position and Baseline (alphabetic baseline) |
-     | `ink-quad-x` (from cell left) | `[2.0, 14.0]` | `bearing-x = 0.0`, `quad-w = 12.0` (`0.60 × font-size`) | Left edge of advance = `position.x` |
-     | `ink-quad-y` (from cell top) | `[2.0, 22.0]` | `[baseline - 0.8*fs, baseline + 0.2*fs]` | Anchored on alphabetic baseline |
+     | `em-quad-x` (from cell left) | `[2.0, 14.0]` | `bearing-x = 0.0`, `quad-w = 12.0` (`0.60 × font-size`) | Left edge of advance = `position.x` |
+     | `em-quad-y` (from cell top) | `[2.0, 22.0]` | `[baseline - 0.8*fs, baseline + 0.2*fs]` | Anchored on alphabetic baseline |
 
-3. **Generation & Representation Method (Build-Time Generation → Checked-In `.cljc` Literal)**:
-   - **Decision: Build-time generator (`tools/gen_monospace_atlas.clj`) producing a checked-in pure-`.cljc` RLE coverage table in `src/cljc/dao/postgraphics/font.cljc`.**
-   - *Why not a runtime binary file load?* Under Test 2 (`dao.stream.host-boundary.md` §2.2–§2.3), filesystem reads are external I/O effects that cannot execute inside pure synchronous `lower-frame` or `encode-frame`, and `.cljd` / `.cljs` / `.jolt` hosts do not share a synchronous resource-file reader. Checking the RLE-compressed 8-bit analytical-coverage table (~7 KB of EDN vector literals for 96 glyphs × `12 × 20` active texels rendered at $4 \times 4$ supersampled analytical coverage) directly into `dao.postgraphics.font` keeps font decompression 100% pure, synchronous, zero-I/O, and byte-identical on JVM, Jolt, JS, and Dart.
-   - At first use, `(font/atlas-rgba-bytes)` expands the RLE coverage table once into a frozen `262,144`-byte (`256 × 256 × 4`) bytevector via `dao.host.bytes/from-vector`, where each texel with coverage $c \in [0..255]$ is written as:
-     $$\text{texel}(x, y) = [255, \; 255, \; 255, \; c]$$
-   - Setting RGB to `[255, 255, 255]` (`1.0, 1.0, 1.0`) everywhere—including transparent $c = 0$ texels—prevents dark-halo premultiplication artifacts when bilinear filtering interpolates between an ink texel ($c = 255$) and an adjacent transparent texel ($c = 0$).
+4. **Build-Time Generation & Quantization Method (`tools/gen_monospace_atlas.clj`)**:
+   - **Decision**: A deterministic build-time generator (`tools/gen_monospace_atlas.clj`) rasterizes procedural geometric vector contours for the 96 monospace glyphs into each `12 × 20` active EM window using **exact 256-level ($16 \times 16$ sub-pixel grid) analytical area integration**, quantizing the coverage fraction $f \in [0.0, 1.0]$ to an 8-bit integer $c = \lfloor 255.0 \cdot f + 0.5 \rfloor \in [0..255]$.
+   - The 96 active `12 × 20` windows (`96 × 240 = 23,040` raw bytes) are RLE-encoded at build time into a checked-in literal vector in `src/cljc/dao/postgraphics/font.cljc` (~14–22 KB of `.cljc` source text; zero external file I/O at runtime under Test 2).
+   - At first use, `(font/atlas-rgba-bytes)` expands the RLE table once into a frozen `262,144`-byte (`256 × 256 × 4`) `RGBA8_UNORM` bytevector via `dao.host.bytes/from-vector`, writing each texel with coverage $c \in [0..255]$ as `[255, 255, 255, c]`.
 
-### 3.2 Unicode Scalar Iteration & Retiring the `count * 0.6` Heuristic (`r4` §2.1-1)
+### 3.2 Reusing `dao.host.text/code-points` & Retiring `count * 0.6` (Resolving M1 & M9)
 
-In `lowering.cljc:693`, `(* (count (:text op)) font-size 0.6)` has two defects noted in `r4` §2.1-1:
-1. It hardcodes `0.6` in `lowering.cljc` instead of querying font/glyph metrics.
-2. `(count s)` counts UTF-16 code units on JVM, JS, and Dart (returning `2` for a supplementary astral codepoint `U+10000..U+10FFFF` encoded as a surrogate pair `[\uD800..\uDBFF][\uDC00..\uDFFF]`), whereas on Chez Scheme / Jolt `(count s)` counts Unicode scalar values (`string-length`, returning `1`).
-
-`dao.postgraphics.font` provides a host-portable Unicode scalar iterator and metric measurement function:
+To avoid duplicating host UTF-16 surrogate decoding and to ensure identical scalar iteration across JVM, JS, Dart, and Jolt (`src/cljc/dao/host/text.cljc:91–107` and `src/jolt/dao/host/text.jolt:176–189`), `dao.postgraphics.font` requires `[dao.host.text :as text]` and calls `text/code-points` directly:
 
 ```clojure
-(defn string->codepoints
-  "Returns a vector of Unicode scalar values (codepoints) for string s,
-   unifying UTF-16 surrogate pairs on JVM/JS/Dart with scalar indexing on Jolt."
-  [s]
-  ;; Decodes high-surrogate (0xD800..0xDBFF) + low-surrogate (0xDC00..0xDFFF)
-  ;; pairs into 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00); passes
-  ;; non-surrogate units (including Jolt full scalars) through unchanged.
-  ...)
-
 (defn measure-text-advance
   "Computes total horizontal advance in screen pixels for text at font-size
-   from the resolved font metric table (v3 System Monospace fallback)."
+   over Unicode scalar values (via dao.host.text/code-points)."
   ^double [text ^double font-size font-family]
   (let [scale (/ font-size 20.0)]
     (reduce (fn [^double acc cp]
-              (+ acc (* (double (glyph-advance-texels cp font-family)) scale)))
+              (+ acc (* (glyph-advance-texels cp font-family) scale)))
             0.0
-            (string->codepoints text))))
+            (text/code-points text))))
+
+(defn line-height
+  "V1/V3 standard spatial block height: 1.2 * font-size in screen pixels."
+  ^double [^double font-size]
+  (* 1.2 font-size))
 ```
 
-In `src/cljc/dao/postgraphics/lowering.cljc:689–709`, `:draw/text` lowering becomes:
+In `src/cljc/dao/postgraphics/lowering.cljc:689–709`, `:draw/text` lowering replaces `(* (count (:text op)) font-size 0.6)` with `font/measure-text-advance` and reconciles the default `:color` from `[0 0 0 1]` to v1's `[1.0 1.0 1.0 1.0]`:
 
 ```clojure
 :draw/text (let [top (matrix4->affine (first (:model-stack state)))
@@ -289,43 +326,123 @@ In `src/cljc/dao/postgraphics/lowering.cljc:689–709`, `:draw/text` lowering be
                            :op/meta (:op/meta op)}))
 ```
 
-> [!NOTE]
-> Look at `:color` default in `lowering.cljc:706`: `dao.postgraphics.md` (§Base Value Conventions, line 395) specifies the v1 VM default text color as `[1.0 1.0 1.0 1.0]` (opaque white), whereas `lowering.cljc:706` currently defaults to `[0 0 0 1]`. W3 reconciles `lowering.cljc:706` to `[1.0 1.0 1.0 1.0]` per v1 §Base Value Conventions (or preserves explicit `:color` on all existing fixtures).
-
 ### 3.3 Screen-Space Glyph Quads & Alignment (`:start` / `:center` / `:end`)
 
 Given a lowered `:text` draw with resolved baseline origin $(x_0, y_0) = (\text{baseline-x}, \text{baseline-y})$ in **y-up target-local pixel coordinates** and scale $s = \text{font-size} / 20.0$:
 
 1. Initialize pen $x_{\text{pen}} = x_0$.
-2. For each codepoint $cp$ in `(font/string->codepoints (:text draw))`:
-   - Resolve `slot = (codepoint->slot cp)` and metric `adv = 12.0 * s`.
-   - If `cp == 0x20` (`SPACE`), advance $x_{\text{pen}} \leftarrow x_{\text{pen}} + \text{adv}$ and emit no vertices.
+2. For each codepoint $cp$ in `(text/code-points (:text draw))`:
+   - Resolve `slot = (codepoint->slot cp)` and advance $\text{adv} = 12.0 \cdot s$.
+   - If `cp == 0x20` (`SPACE`), advance $x_{\text{pen}} \leftarrow x_{\text{pen}} + \text{adv}$ and emit zero vertices.
    - Otherwise, compute screen-space quad bounds in y-up target pixels:
      $$x_L = x_{\text{pen}}, \quad x_R = x_{\text{pen}} + 12.0 \cdot s$$
      $$y_B = y_0 - 4.0 \cdot s, \quad y_T = y_0 + 16.0 \cdot s$$
    - Compute atlas UV bounds for `slot` at grid column $c = \text{slot} \bmod 16$, row $r = \lfloor \text{slot} / 16 \rfloor$:
-     $$u_0 = \frac{16 c + 2.0}{256.0}, \quad u_1 = \frac{16 c + 14.0}{256.0}$$
-     $$v_0 = \frac{32 r + 2.0}{256.0}, \quad v_1 = \frac{32 r + 22.0}{256.0}$$
-     *(Because `write_texture` uploads top-to-bottom rows, $v_0$ corresponds to the top of the glyph at $y_T$, and $v_1$ corresponds to the bottom of the glyph at $y_B$.)*
-   - Emit 6 `Packed12F` vertices (2 triangles, counter-clockwise in y-up space) with `color = [cr cg cb ca]` and `normal = [0.0 0.0 1.0]`:
+     $$u_0 = \frac{16 c + 2.0}{256.0}, \quad u_1 = \frac{16 c + 14.0}{256.0}, \quad v_0 = \frac{32 r + 2.0}{256.0}, \quad v_1 = \frac{32 r + 22.0}{256.0}$$
+     *(In `write_texture` top-to-bottom row layout, $v_0$ is the top of the glyph at $y_T$ and $v_1$ is the bottom of the glyph at $y_B$.)*
+   - Emit 6 `Packed12F` vertices (2 CCW triangles in y-up space) with `color = [cr cg cb ca]` and `normal = [0.0 0.0 1.0]`:
      - Triangle 1: `(x_L, y_B, 0, u_0, v_1)`, `(x_R, y_B, 0, u_1, v_1)`, `(x_L, y_T, 0, u_0, v_0)`
      - Triangle 2: `(x_L, y_T, 0, u_0, v_0)`, `(x_R, y_B, 0, u_1, v_1)`, `(x_R, y_T, 0, u_1, v_0)`
    - Advance $x_{\text{pen}} \leftarrow x_{\text{pen}} + \text{adv}$.
 3. If a text string is empty or whitespace-only (0 emitted vertices), `wgpu-renderer` emits no GPU draw record for that op.
 
+### 3.4 `:draw/image` Lowering, `:image/fit` Math & Placeholder Lifecycle (Resolving B1)
+
+Per `dao.postgraphics.md` (`:795–848`) and `dao.postgraphics.v3.md` (§Image Rendering Conventions, `:193–283`), `:draw/image` renders through the same `IMAGE_2D` pipeline (kind `1`) as `:draw/text`:
+
+1. **Op Fields & Defaults**:
+   - Required: `:op/kind :draw/image`, `:image/source`, `:rect [x y w h]` ($w > 0, h > 0$ in current 2D transform space).
+   - Optional: `:image/src-rect [sx sy sw sh]` (in source-image pixel coordinates, $sw > 0, sh > 0$), `:image/fit` (`:fill` default, `:contain`, `:cover`, `:none`), `:opacity` (default `1.0`, in `[0.0, 1.0]`).
+   - Additional validation in `lowering/validate-2d!`: when `:image/src-rect` is present, verify `(v/positive-rect? (:image/src-rect op))`; when `:image/source` is a `:target/id` keyword referring to a `:depth` target in `:target-registry`, reject with `:validation-failure` per v4 (`dao.postgraphics.v4.md:553–554`: only `:draw3d/mesh` may sample depth targets).
+
+2. **`:image/placeholder` Rule (`dao.postgraphics.md:820–828`)**:
+   - When `:image/source` is `:image/placeholder` (`{:resource/kind :placeholder}`), `:image/fit` and `:image/src-rect` have no effect.
+   - The renderer binds its per-epoch **1×1 opaque white placeholder texture** (`RGBA8_UNORM`, 4 bytes `[255, 255, 255, 255]`, view + bilinear clamp-to-edge sampler) on `IMAGE_2D` (kind `1`) and emits the transformed destination quad `:rect [x y w h]` (with $\pm 0.5\text{-px}$ analytical-AA edge skirt per §2.3) carrying UVs `[0.0, 0.0]..[1.0, 1.0]` and vertex `color = [1.0, 1.0, 1.0, opacity]`.
+
+3. **Realized Image Sources & `:image/fit` / `:image/src-rect` UV Mapping**:
+   - A realized image entry in `:resource-cache` has shape `{:rgba <frozen-rgba8-bytevector> :width W_img :height H_img}` (or `{:resource/kind :target-texture :target/id kw}` for an offscreen color target from `:target-registry` with dimensions `W_img × H_img`).
+   - Let `[sx sy sw sh]` be `(get op :image/src-rect [0.0 0.0 (double W_img) (double H_img)])`.
+   - Compute `[dst-x dst-y dst-w dst-h  eff-sx eff-sy eff-sw eff-sh]` via `dao.postgraphics.math/image-fit-rect` (`math.cljc:321–354`) for `fit = (get op :image/fit :fill)`:
+     - **`:fill`**: `[dst-x dst-y dst-w dst-h] = [x y w h]`, `[eff-sx eff-sy eff-sw eff-sh] = [sx sy sw sh]`.
+     - **`:contain`**: uniform scale $s = \min(w / sw, h / sh)$, centered sub-rect `dst-w = sw * s`, `dst-h = sh * s`, `dst-x = x + (w - dst-w)/2`, `dst-y = y + (h - dst-h)/2`; un-covered letterbox margins emit no geometry.
+     - **`:cover`**: fills `[x y w h]` completely; crops source sub-rect around its center with uniform scale $s = \max(w / sw, h / sh)$ so `eff-sw = w / s`, `eff-sh = h / s`, `eff-sx = sx + (sw - eff-sw)/2`, `eff-sy = sy + (sh - eff-sh)/2`.
+     - **`:none`**: unscaled (`1:1` source texels to local units), centered in `[x y w h]` with visible span `vw = min(sw, w)`, `vh = min(sh, h)`, `dst-x = x + (w - vw)/2`, `dst-y = y + (h - vh)/2`, and source window `eff-sx = sx + (sw - vw)/2`, `eff-sy = sy + (sh - vh)/2` (cropping source overflow when $sw > w$ or $sh > h$, and leaving uncovered destination margins unmodified when $sw < w$ or $sh < h$).
+   - **UV Coordinates & Bilinear `CLAMP_TO_EDGE` Sampling**:
+     $$u_0 = \frac{\text{eff-sx}}{W_{\text{img}}}, \quad u_1 = \frac{\text{eff-sx} + \text{eff-sw}}{W_{\text{img}}}, \quad v_0 = \frac{\text{eff-sy}}{H_{\text{img}}}, \quad v_1 = \frac{\text{eff-sy} + \text{eff-sh}}{H_{\text{img}}}$$
+     Transform the four corners of `[dst-x dst-y dst-w dst-h]` by `:model-m` into target-local y-up pixel coordinates:
+     - Bottom-left `(dst-x, dst-y)` $\mapsto (u_0, v_1)$
+     - Bottom-right `(dst-x + dst-w, dst-y)` $\mapsto (u_1, v_1)$
+     - Top-right `(dst-x + dst-w, dst-y + dst-h)` $\mapsto (u_1, v_0)$
+     - Top-left `(dst-x, dst-y + dst-h)` $\mapsto (u_0, v_0)$
+     Emit the inset core quad (`color = [1.0, 1.0, 1.0, opacity]`) and $\pm 0.5\text{-px}$ outer AA skirt (`color = [1.0, 1.0, 1.0, 0.0]`, keeping corner UVs clamped to $(u_{0/1}, v_{0/1})$).
+   - **Texture / View / Sampler Caching in `wgpu-renderer`**:
+     Static bitmap sources `{:rgba bytes :width W :height H}` are cached in `(:static-textures renderer-state)` keyed by `[W H (bytes/to-vector bytes)]`, minting `:wgpu/create-texture` (`format = 1`, `usage = 4`, `mip_count = 1`), `:wgpu/write-texture` (`mip = 0`), and `:wgpu/create-texture-view` once per `:device-epoch`, and binding the shared bilinear `ClampToEdge` sampler (`mag = 1, min = 1, mip = 0, address = 0`). On `:wgpu/device-lost`, `:static-textures` clears `:texture-id` and `:view-id` while retaining the frozen `:bytes` for re-mint on the next `:wgpu/ready`.
+
 ---
 
-## 4. Binary Format & Native Shim Contracts
+## 4. Binary Format, WGSL Transport & Native Shim Contracts
 
 ### 4.1 Wire-Format Reuse vs. Dedicated `TessellationData` Opcodes
 
-**Decision: Reuse the established `Packed12F` vertex buffers (`BIND_VERTEX` `0x0006` + `DRAW` `0x000B`), pipeline `cfg` kinds `0` (`FILL_2D`) and `1` (`IMAGE_2D`), and texture upload effects (`:wgpu/create-texture` + `:wgpu/write-texture`). Introduce zero new `cfg` kinds or `cmd` opcodes.**
+**Decision: Reuse the established `Packed12F` vertex buffers (`BIND_VERTEX` `0x0006` + `DRAW` `0x000B`), 16-byte pipeline `cfg` kinds `0` (`FILL_2D`) and `1` (`IMAGE_2D`), and texture upload effects (`:wgpu/create-texture` + `:wgpu/write-texture`). Introduce zero new `cfg` kinds or `cmd` opcodes.**
 
-*Why not a `TessellationData` command opcode on the binary wire?*
-1. `r4` §1.1 explicitly forbids moving 2D path tessellation or font policy into Rust/C: Jolt (`dao.postgraphics.path` / `dao.postgraphics.font`) must author deterministic vertex and command bytes consumed identically by `native/jolt-wgpu`, the CLJS WebGPU handler, and `mock_wgpu.cljc`.
-2. Pipeline kind `0` (`FILL_2D`) and pipeline kind `1` (`IMAGE_2D`) are already allocated in `r4` §5.1 / §6.1 (`binary.cljc:128`, `lib.rs:191`). Because the glyph atlas encodes `[255, 255, 255, cov_u8]` in `RGBA8_UNORM`, the fragment equation for glyph-atlas text (`texSample * input.color`) is **identical** to `:draw/image` (with `input.color = [1, 1, 1, opacity]` for images and `input.color = [r, g, b, a]` for text). Thus `IMAGE_2D` (kind `1`) executes both `:draw/image` and `:draw/text` without adding a 7th pipeline kind.
+1. `r4` §1.1 places 100% of 2D path tessellation and font layout in portable `.cljc` so `wgpu_renderer.cljc` emits identical frozen bytevectors across `native/jolt-wgpu`, the browser handler, and `mock_wgpu.cljc`.
+2. Because the glyph atlas encodes `[255, 255, 255, cov_u8]` in `RGBA8_UNORM`, the fragment equation for glyph-atlas text (`texSample * input.color`) is identical to `:draw/image`. Pipeline kind `1` (`IMAGE_2D`) therefore serves both `:draw/image` and `:draw/text`.
 
-### 4.2 Exact Byte Layouts Used by W3
+### 4.2 WGSL Transport Choice & `wgpu.jolt` Effect Interpreter (Resolving B2)
+
+**Decision (Option b): `:wgpu/create-pipeline` effects on `dao.stream` carry the exact 16-byte `:cfg-bytes` defined in `r4` §5.1 (`binary/encode-cfg` / `binary/decode-cfg` unchanged); the native handler in `src/jolt/dao/postgraphics/wgpu.jolt` decodes the 16-byte `cfg`, selects the WGSL source string via `dao.postgraphics.wgsl/shader-for-cfg`, and concatenates `[16-byte cfg ++ UTF-8 WGSL]` at the `jolt_wgpu_create_pipeline` FFI boundary.**
+
+Why Option (b) over Option (a):
+- `dao.postgraphics.binary/decode-cfg` (`binary.cljc:126`) enforces `(size! b 16)`, `mock_wgpu.cljc:107` calls `(b/decode-cfg (:cfg-bytes e))`, and `test/dao/postgraphics/wgpu_renderer_test.cljc:84,205,290` asserts exact 16-byte golden `cfg` values. Option (b) keeps `:cfg-bytes` at 16 bytes on the effect stream, preserving 100% of `binary.cljc`, `mock_wgpu.cljc`, and the W1 golden tests without churn.
+- In `src/cljc/dao/postgraphics/wgpu_renderer.cljc:49–55`, `pipeline` is generalized from `[s color-format]` to:
+  ```clojure
+  (defn- pipeline
+    [s kind color-format depth-attachment depth-state texture-sample-kind]
+    (let [key [kind color-format (:surface-format s) depth-attachment depth-state texture-sample-kind]]
+      (if-let [id (get-in s [:pipeline-ids key])]
+        [s id []]
+        (let [[s id fx] (resource s :wgpu/create-pipeline
+                                  {:cfg-bytes (b/encode-cfg {:kind kind
+                                                             :color-format color-format
+                                                             :depth-attachment depth-attachment
+                                                             :depth-state depth-state
+                                                             :texture-sample-kind texture-sample-kind})})]
+          [(assoc-in s [:pipeline-ids key] id) id fx]))))
+  ```
+- In `src/jolt/dao/postgraphics/wgpu.jolt` (which currently holds only raw `defcfn` wrappers), Slice W3-c adds `(execute-effect! ctx effect)` and `(run-effects! ctx effects)`:
+  ```clojure
+  (defn execute-effect!
+    "Executes one plain-data :wgpu/* effect map from wgpu-renderer against native ctx."
+    [ctx {:keys [effect] :as e}]
+    (case effect
+      :wgpu/create-pipeline
+      (let [cfg-map (binary/decode-cfg (:cfg-bytes e))
+            wgsl    (wgsl/shader-for-cfg cfg-map)]
+        (pipeline! ctx (:res/id e) (:cfg-bytes e) wgsl))
+      :wgpu/create-buffer
+      (checked (c-buffer ctx (:res/id e) (:usage e) (:size e)))
+      :wgpu/write-buffer
+      (copy-in (:data-bytes e) #(checked (c-write-buffer ctx (:res/id e) (:offset e) %1 %2)))
+      :wgpu/create-texture
+      (texture! ctx (:res/id e) (:desc-bytes e))
+      :wgpu/write-texture
+      (copy-in (:data-bytes e) #(checked (c-write-texture ctx (:res/id e) (:mip e) %1 %2)))
+      :wgpu/create-texture-view
+      (view! ctx (:res/id e) (:texture-id e) (:desc-bytes e))
+      :wgpu/create-sampler
+      (copy-in (:desc-bytes e) #(checked (c-sampler ctx (:res/id e) %1 %2)))
+      :wgpu/destroy-resource
+      (checked (c-destroy-resource ctx (:res/id e)))
+      :wgpu/resize
+      (checked (c-resize ctx (:width e) (:height e)))
+      :wgpu/submit-frame
+      (submit! ctx (:cmd-bytes e))
+      :wgpu/poll
+      (poll! ctx (boolean (:wait? e)))))
+  ```
+
+### 4.3 Exact Byte Layouts Used by W3
 
 All records are little-endian and 1-byte aligned (`src/cljc/dao/postgraphics/binary.cljc`):
 
@@ -336,19 +453,18 @@ All records are little-endian and 1-byte aligned (`src/cljc/dao/postgraphics/bin
      | `0..3` | `u32` | `1` | `version = 1` |
      | `4..7` | `u32` | `0` | `kind = 0` (`FILL_2D`) |
      | `8` | `u8` | `0` or `1..4` | `color_format` (`0` = swapchain, `1` = `RGBA8_UNORM`, etc.) |
-     | `9` | `u8` | `0` or `1` | `depth_attachment` (`1` when target has `DEPTH24_PLUS`, `0` otherwise) |
+     | `9` | `u8` | `0` or `1` | `depth_attachment` (`1` when pass has `DEPTH24_PLUS`, `0` otherwise) |
      | `10` | `u8` | `0` | `depth_state = 0` (`Always`, depth write disabled) |
      | `11` | `u8` | `0` | `texture_sample_kind = 0` |
      | `12..15` | `4×u8` | `0, 0, 0, 0` | reserved |
    - **`IMAGE_2D` / `TEXT_2D` (glyph-atlas text and `:draw/image`)**:
      Identical 16-byte layout except bytes `4..7` have `u32 kind = 1` (`IMAGE_2D`) and byte `11` has `texture_sample_kind = 0` (filterable color + filtering sampler).
-   - Note: per `wgpu.jolt:89–92` and `lib.rs:192–194`, `wgpu.jolt` appends the UTF-8 WGSL source bytes from `dao.postgraphics.wgsl` immediately after the 16-byte `cfg` header when invoking `jolt_wgpu_create_pipeline`.
 
-2. **Font Atlas Resource Descriptors (`binary/encode-descriptor`)**:
+2. **Font Atlas & Image Resource Descriptors (`binary/encode-descriptor`)**:
    - **`:wgpu/create-texture` (`:texture` descriptor, 24 bytes)**:
-     `version = 1 (u32)`, `width = 256 (u32)`, `height = 256 (u32)`, `format = 1 (u16, RGBA8_UNORM)`, `usage = 4 (u16, TEXTURE_BINDING; native shim ORs COPY_DST)`, `mip_count = 1 (u32)`, `sample_count = 1 (u32)`.
+     `version = 1 (u32)`, `width = 256 (u32)`, `height = 256 (u32)`, `format = 1 (u16, RGBA8_UNORM)`, `usage = 4 (u16, TEXTURE_BINDING; native shim ORs COPY_DST)`, `mip_count = 1 (u32)`, `sample_count = 1 (u32)`. (For the 1×1 white placeholder texture: `width = 1, height = 1`.)
    - **`:wgpu/write-texture`**:
-     `:res/id = <atlas-tex-id>`, `:mip = 0 (u32)`, `:data-bytes = <frozen 262,144-byte bytevector>`.
+     `:res/id = <tex-id>`, `:mip = 0 (u32)`, `:data-bytes = <frozen 262,144-byte atlas or 4-byte white bytevector>`.
    - **`:wgpu/create-texture-view` (`:view` descriptor, 16 bytes)**:
      `version = 1 (u32)`, `base_mip = 0 (u32)`, `mip_count = 1 (u32)`, `aspect = 0 (u16, color)`, `dimension = 0 (u16, 2D)`.
    - **`:wgpu/create-sampler` (`:sampler` descriptor, 14 bytes)**:
@@ -364,34 +480,29 @@ All records are little-endian and 1-byte aligned (`src/cljc/dao/postgraphics/bin
 
 4. **Per-Draw Frame Command Sequence (`cmd` stream — `binary/encode-commands`)**:
    - **For `FILL_2D` draws (`:draw/path`, `:draw/fill-rect`, `:draw/stroke-rect`, `:draw/fill-circle`, `:draw/stroke-circle`)**:
-     1. `0x0005` `BIND_PIPELINE` (10 B): `pipeline_id` (`kind = 0`)
-     2. `0x0003` `SET_VIEWPORT` (26 B): `0.0, 0.0, width, height, 0.0, 1.0`
-     3. `0x0004` `SET_SCISSOR` (18 B): clamped intersection of active clip stack and `[0, 0, width, height]`
-     4. `0x0006` `BIND_VERTEX` (18 B): `buffer_id`, `offset = 0`
-     5. `0x0008` `BIND_UNIFORMS` (14 B): `buffer_id` (per-frame uniform arena), `arena_offset = draw_idx * stride`
-     6. `0x000B` `DRAW` (14 B): `vertex_count = 3 * num_triangles`, `first_vertex = 0`, `instance_count = 1`
-     *(Note: when a `:draw/path` has both `:fill` and `:stroke`, the fill triangles and stroke triangles are concatenated in paint order—fill first, stroke second—into one `Packed12F` vertex buffer and submitted as a single `DRAW` record!)*
+     `BIND_PIPELINE (0x0005)` → `SET_VIEWPORT (0x0003)` → `SET_SCISSOR (0x0004)` → `BIND_VERTEX (0x0006)` → `BIND_UNIFORMS (0x0008)` → `DRAW (0x000B)`.
+     *(When a `:draw/path` has both `:fill` and `:stroke`, the fill triangles and stroke triangles are concatenated in paint order—fill first, stroke second—into one `Packed12F` vertex buffer and submitted as a single `DRAW` record.)*
    - **For `IMAGE_2D` / `TEXT_2D` draws (`:draw/text`, `:draw/image`)**:
-     Same sequence as above with `pipeline_id` (`kind = 1`), plus before `DRAW`:
-     - `0x0009` `BIND_TEXTURE` (19 B): `slot = 0 (u8)`, `view_id = <atlas-or-image-view-id> (i64)`, `sampler_id = <linear-clamp-sampler-id> (i64)`.
+     `BIND_PIPELINE (0x0005)` → `SET_VIEWPORT (0x0003)` → `SET_SCISSOR (0x0004)` → `BIND_VERTEX (0x0006)` → `BIND_UNIFORMS (0x0008)` → `BIND_TEXTURE (0x0009, slot=0, view_id, sampler_id)` → `DRAW (0x000B)`.
 
-### 4.3 Required Native & Mock Wiring Check (`context.rs:558` & `mock_wgpu.cljc:94`)
-
-Grounding against the merged code uncovered two exact places where W1/W2's rect/probe scaffolding must be completed in W3-c:
+### 4.4 Required Native Wiring, Mock Validation & Headless Readback Orientation (Resolving M7)
 
 1. **`native/jolt-wgpu/src/context.rs:554–560` (`VertexBufferLayout` attachment)**:
-   Currently `context.rs:558` passes `buffers: &[]` to `wgpu::VertexState`. In `context.rs:438`, `module = naga::front::wgsl::parse_str(source)` is already parsed before `create_render_pipeline`. In W3-c, inspect `module.entry_points` for `"vs_main"`: when any argument (or struct member of an argument) carries `naga::Binding::Location { .. }`, supply the canonical 48-byte `Packed12F` `wgpu::VertexBufferLayout` (`array_stride = 48`, attributes at locations `0..3` with offsets `0, 12, 20, 32` and formats `Float32x3, Float32x2, Float32x3, Float32x4`); when `vs_main` uses only `@builtin(vertex_index)` (as in W0a's `probes/headless_readback.rs`), pass `buffers: &[]`. This requires **zero change** to the 18-symbol C ABI or the 16-byte `cfg` wire layout.
+   In `context.rs:438`, `module = naga::front::wgsl::parse_str(source)` is already parsed before `create_render_pipeline`. In W3-c, inspect `module.entry_points` for `"vs_main"`: when any function argument (or struct member of an argument) carries `naga::Binding::Location { .. }`, supply the canonical 48-byte `Packed12F` `wgpu::VertexBufferLayout` (`array_stride = 48`, attributes at locations `0..3` with offsets `0, 12, 20, 32` and formats `Float32x3, Float32x2, Float32x3, Float32x4`); when `vs_main` uses only `@builtin(vertex_index)` (as in W0a's `probes/headless_readback.rs`), pass `buffers: &[]`. Zero C ABI symbols or wire formats change.
 2. **`src/cljc/dao/postgraphics/mock_wgpu.cljc:88–99` (`:texture` binding check for `kind = 1`)**:
-   In `mock_wgpu.cljc:94`, when `:draw` or `:draw-indexed` executes with `(= 1 (:kind pipe))`, add `(b/check! (seq sampled) "Missing texture binding for IMAGE_2D/TEXT_2D")` so missing `BIND_TEXTURE` records on text/image pipelines fail with `-7` in the GPU-free mock just as they do in `wgpu`.
+   In `mock_wgpu.cljc:94`, when `:draw` or `:draw-indexed` executes with `(= 1 (:kind pipe))`, add `(b/check! (seq sampled) "Missing texture binding for IMAGE_2D/TEXT_2D")`.
+3. **Readback Target Usage (`COPY_SRC`) & Cartesian Y-Up to Readback Row-Flip Contract (M7)**:
+   - In `native/jolt-wgpu/src/context.rs:322`, attaching `SURF_HEADLESS` (`kind = 2`) creates the default surface target (`res_id = 0`) with `wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC`. Therefore, any frame encoded by `wgpu-renderer/encode-frame` targeting `:default` (`color_id = 0`) on a `SURF_HEADLESS` context can be read back directly with `(wgpu/readback! ctx 0 width height)` (`jolt_wgpu_test_readback(ctx, 0, 0, 0, 0, width, height, ...)`).
+   - **Row-Orientation Mapping**: `dao.postgraphics` 2D coordinates are Cartesian **y-up** $(x, y) \in [0, W) \times [0, H)$ where $(0, 0)$ is the bottom-left corner. The orthographic matrix $P_{\text{ortho}}(W, H)$ maps $y = 0$ to WebGPU NDC $y_{\text{ndc}} = -1$ (bottom of the texture) and $y = H$ to $y_{\text{ndc}} = +1$ (top of the texture). Because `copy_texture_to_buffer` (`context.rs:649–693`) copies row `0` from the **top** of the texture ($y_{\text{ndc}} = +1$), the pixel center $(x + 0.5, y + 0.5)$ for integer Cartesian pixel indices $x \in [0, W - 1], y \in [0, H - 1]$ maps to readback row $y_{\text{rb}}$ and byte offset:
+     $$x_{\text{rb}} = x, \quad y_{\text{rb}} = (H - 1) - y, \quad \text{byte\_offset}(x, y) = 4 \cdot \left(((H - 1) - y) \cdot W + x\right)$$
+   - Both `raster/render-2d!` and the readback assertion helper `(pixel-at-cartesian data width height x y)` use this exact mapping so all gate coordinates in Gates G2, G3, G4, and G5 are stated in canonical Cartesian y-up pixel coordinates $(x, y)$.
 
 ---
 
 ## 5. WGSL Shaders (`dao.postgraphics.wgsl`)
 
-All W3 shaders live in `src/cljc/dao/postgraphics/wgsl.cljc`. Because every 2D draw's vertices are emitted in target-local y-up pixel coordinates $[0, W] \times [0, H]$, the draw's 192-byte uniform slice stores:
-- `mvp` = orthographic pixel-to-NDC projection:
-  $$P_{\text{ortho}}(W, H) = \begin{bmatrix} 2/W & 0 & 0 & -1 \\ 0 & 2/H & 0 & -1 \\ 0 & 0 & 1 & 0 \\ 0 & 0 & 0 & 1 \end{bmatrix}$$
-  (column-major 16-vec `[(/ 2.0 width) 0 0 0  0 (/ 2.0 height) 0 0  0 0 1 0  -1 -1 0 1]`, matching `wgpu_renderer.cljc:89`),
+All W3 shaders live in `src/cljc/dao/postgraphics/wgsl.cljc` and are selected by `(wgsl/shader-for-cfg decoded-cfg)`. Because every 2D draw's vertices are emitted in target-local y-up pixel coordinates $[0, W] \times [0, H]$, the draw's 192-byte uniform slice stores:
+- `mvp` = $P_{\text{ortho}}(W, H)$ (`[(/ 2.0 width) 0 0 0  0 (/ 2.0 height) 0 0  0 0 1 0  -1 -1 0 1]`, matching `wgpu_renderer.cljc:89`),
 - `model` = `identity-mat4`,
 - `modelInv` = `identity-mat4`.
 
@@ -474,69 +585,74 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
 }
 ```
 
-### 5.3 Alpha & Analytical Coverage Handling
+### 5.3 Alpha & Analytical Coverage Approximation Contract (Resolving M3)
 
 1. **Straight-Alpha Representation**: Producers author colors as straight-alpha sRGB tuples `[r g b a]` (`dao.postgraphics.md:418–423`). Neither the vertex packer nor the fragment shader pre-multiplies `.rgb` by `.a`.
-2. **Coverage Modulation**:
-   - In `FILL_2D`, the CPU tessellator sets `vertex.color = [r, g, b, a * cov]`, where `cov = 1.0` on interior core vertices and `cov = 0.0` on outer $+0.5\text{-px}$ AA fringe vertices. Because `vertex.color.rgb` is constant `[r, g, b]` across both core and fringe vertices of a fill or stroke, barycentric interpolation varies only `input.color.a = a * cov(x, y)`.
-   - In `IMAGE_2D` / `TEXT_2D`, the glyph atlas stores `[1.0, 1.0, 1.0, cov]` and `vertex.color` carries `[r, g, b, a]`, so `texColor * input.color` produces `[r, g, b, a * cov(u, v)]`.
-3. **Hardware Source-Over Blend**: `context.rs:432` configures `wgpu::BlendState::ALPHA_BLENDING` (`color: {src_factor: SrcAlpha, dst_factor: OneMinusSrcAlpha, operation: Add}`, `alpha: {src_factor: One, dst_factor: OneMinusSrcAlpha, operation: Add}`) on non-sRGB `RGBA8_UNORM` / `BGRA8_UNORM` attachments. Thus the hardware blend stage multiplies `fragment.rgb` by `fragment.a = a * cov` exactly once, matching v1/v3's normative equation:
-   $$\text{result.rgb} = \text{src.rgb} \cdot (\text{src.a} \cdot \text{cov}) + \text{dst.rgb} \cdot (1 - \text{src.a} \cdot \text{cov})$$
-   $$\text{result.a} = (\text{src.a} \cdot \text{cov}) + \text{dst.a} \cdot (1 - \text{src.a} \cdot \text{cov})$$
+2. **Exact Straight-Edge Coverage vs. Bounded Corner Approximation**:
+   - In `FILL_2D`, the CPU tessellator sets `vertex.color = [r, g, b, a * cov]`. Along any straight edge away from vertices, the $\pm 0.5\text{-px}$ linear ramp computes the exact 1D box-filter coverage $\text{cov}(d) = 0.5 - d$ for signed perpendicular distance $d \in [-0.5, +0.5]$ from the edge to the pixel center. At polygon corners, bevel/miter/round joins, caps, and $\mu_{\max} = 2.0$ clamped acute vertices, the barycentric tent is a **bounded piecewise-linear approximation** to the 2D pixel-box area integral, whose normative error tolerances against the CPU reference oracle are fixed by Gate G3 (§6: solid pixels $\le 1/255$; fringe pixels $\max |\Delta c| \le 4/255$, $\ge 99\%$ of pixels within $\pm 2/255$, whole-frame RMSE $\le 1.5/255$).
+   - In `IMAGE_2D` / `TEXT_2D`, the glyph atlas stores 256-level area-integrated coverage `[1.0, 1.0, 1.0, cov]` and `vertex.color` carries `[r, g, b, a]`, so `texColor * input.color` produces `[r, g, b, a * cov(u, v)]`.
+3. **Hardware Source-Over Blend**: `context.rs:432` configures `wgpu::BlendState::ALPHA_BLENDING` (`color: {SrcAlpha, OneMinusSrcAlpha}`, `alpha: {One, OneMinusSrcAlpha}`) on non-sRGB `RGBA8_UNORM` / `BGRA8_UNORM` views, realizing v1/v3's straight-alpha sRGB source-over blend.
 
 ---
 
 ## 6. Falsifiable W3 Acceptance Gates
 
-Every W3 slice is gated by quantitative, falsifiable assertions across pure `.cljc` unit tests, headless GPU readback (`jolt_wgpu_test_readback`), and the live macOS SDL3 window demo:
+Every W3 slice is gated by quantitative, falsifiable assertions across pure `.cljc` unit tests (running on both the JVM lane `clojure -M:test` and the new Jolt lane `bb test:jolt-postgraphics`), headless GPU readback (`jolt_wgpu_test_readback`), and the live macOS SDL3 window demo:
 
-| Gate | Scope | Falsifiable Assertion |
-|---|---|---|
-| **G1: Curve Flatness & Non-Zero Winding** | `test/dao/postgraphics/path_test.cljc` (JVM + Jolt) | 1. **Flatness**: For `:quad-to` and `:cubic-to` curves (including S-curves with inflection points and cusps) under identity, $8\times$ zoom, and anisotropic `[5.0 1.2]` scale, every emitted line segment's maximum screen-space deviation from $B(t)$ is $\le 0.25 + 10^{-6}\text{ px}$, and subdivision terminates within depth $\le 16$.<br>2. **Non-Zero vs. Even-Odd**: A self-intersecting 5-pointed star and two same-winding concentric CW squares both have winding $+2$ at their center; assert the center point is covered by an interior triangle with $\alpha_{\text{cov}} = 1.0$ (falsifying even-odd). Two opposite-winding concentric squares (CCW outer $+1$, CW inner $-1$) have winding $0$ in the hole; assert the hole interior has $0$ triangles and both outer and inner perimeters carry a $1.0\text{-px}$ AA fringe. |
-| **G2: Stroke Joins, Caps, Fill-Over-Stroke & Transform Invariance** | `test/dao/postgraphics/path_test.cljc` + headless readback | 1. **V3 Butt Cap**: An open horizontal path `[[[:move-to 20 32] [:line-to 44 32]]]` with `:stroke-width 8.0` covers pixels $x \in [20, 44], y \in [28, 36]$; pixels at $(17, 32)$ and $(47, 32)$ read background (`alpha = 0`), whereas `:square` or `:round` caps cover $(17, 32)$ and $(47, 32)$.<br>2. **V3 Bevel Join vs. Miter/Round**: An L-corner `[[[:move-to 16 16] [:line-to 48 16] [:line-to 48 48]]]` with `:stroke-width 10.0` leaves the miter tip pixel $(52, 12)$ uninked under `:join :bevel`, inks $(52, 12)$ under `:join :miter` ($\mu = \sqrt{2} \le 4.0$), and falls back to `:bevel` when the corner angle is $20^\circ$ ($\mu \approx 5.76 > 4.0$).<br>3. **Fill-Before-Stroke**: A path with `:fill [1 0 0 1] :stroke [0 0 1 1] :stroke-width 6.0` reads red `[255 0 0 255] ± 1` inside the core and blue `[0 0 255 255] ± 1` on the perimeter centerline.<br>4. **Screen-Pixel Stroke Invariance**: Under `[:transform/push {:scale [4.0 4.0]}]`, `:stroke-width 2.0` spans $2.0\text{ px}$ in screen space, not $8.0\text{ px}$. |
-| **G3: GPU vs. CPU 2D Raster Oracle Parity** | `test/dao/postgraphics/w3_oracle_test.cljc` + `native/jolt-wgpu` (`SURF_HEADLESS` $128 \times 128$) | Compare `jolt_wgpu_test_readback` on a $128 \times 128$ `RGBA8_UNORM` headless surface against `dao.postgraphics.raster/render-2d!` for a composite scene containing a self-intersecting filled/stroked Bézier path, a stroked circle, a clipped filled rect, and a `:draw/text` run:<br>- Solid interior and background pixels: $\max |\Delta c| \le 1/255$ per channel.<br>- Analytical-AA fringe and bilinear glyph-edge pixels: $\max |\Delta c| \le 4/255$, $\ge 99\%$ of pixels within $\pm 2/255$, and whole-frame RMSE $\le 1.5/255$. |
-| **G4: Text Metrics & `:start` / `:center` / `:end` Alignment** | `test/dao/postgraphics/font_test.cljc` + headless readback | 1. **Unicode Scalar Advance**: `(font/measure-text-advance "A\uD83D\uDE80B" 20.0 "monospace")` returns `36.0` (3 codepoints $\times 12.0\text{ px}$) identically on JVM, Jolt, JS, and Dart.<br>2. **Alignment Symmetry**: Render `"DAO"` at `:position [64 64] :font-size 20.0` ($W_{\text{run}} = 36.0\text{ px}$) under `:align :start`, `:align :center`, and `:align :end`. Assert from readback that the horizontal ink bounding box $[x_{\min}, x_{\max}]$ shifts by exact pixel deltas $\Delta x = -18\text{ px}$ for `:center` and $\Delta x = -36\text{ px}$ for `:end` relative to `:start`.<br>3. **Transform Scale/Rotation Invariance**: Under `{:translate [10 20] :scale [2.5 2.5] :rotate 0.6}`, `:draw/text` produces identical unrotated, unscaled glyph quad dimensions (`12.0 × 20.0` at `:font-size 20`) anchored at the transformed baseline point. |
-| **G5: Live macOS Window Text + Path Frame** | `demo/postgraphics_mac.jolt` (`bb demo:postgraphics-mac --frames 300 --auto-close`) | Extend `demo/postgraphics_mac.jolt` to drive `lowering/lower-frame` → `wgpu-renderer/encode-frame` for an $800 \times 600$ scene combining `:frame/clear`, `:draw/fill-rect`, a curved + self-intersecting `:draw/path` (with `:fill` and `:stroke`), and three `:draw/text` runs (`:start`, `:center`, `:end`). Verify 300 live window frames present cleanly and `pixel-check!` readback passes on background, rect, path fill, path stroke, and glyph ink pixels (`exit 0`). |
-| **G6: Atlas & Buffer Caching + Device-Lost Recovery** | `test/dao/postgraphics/wgpu_renderer_test.cljc` | Over 100 consecutive frames of the path + text scene in `mock_wgpu.cljc`, assert:<br>- `1` `:wgpu/create-texture` and `1` `:wgpu/write-texture` for the glyph atlas on frame 1; `0` texture creations/writes on frames `2..100`.<br>- `0` vertex `:wgpu/write-buffer` effects on frames `2..100` (static vertex buffers cached; only the per-frame uniform arena `:wgpu/write-buffer` + `:wgpu/submit-frame` emit).<br>- On `:wgpu/device-lost` followed by `:wgpu/ready` (`:device-epoch 2`), the atlas and vertex buffers re-mint with strictly higher `:res/id`s from retained frozen bytes. |
+| Gate | Slice | Scope & Runner | Falsifiable Assertion |
+|---|---|---|---|
+| **G1: Curve Flatness, Grid Snap & Non-Zero Winding** | **W3-b1** | `test/dao/postgraphics/path_test.cljc` (JVM + `bb test:jolt-postgraphics`) | 1. **Flatness**: For `:quad-to` and `:cubic-to` curves (including S-curves with inflection points, cusps, and $P_0 = P_1$ loops) under identity, $8\times$ zoom, and anisotropic `[5.0 1.2]` scale, every emitted line segment's maximum screen-space deviation from $B(t)$ is $\le 0.25 + 10^{-6}\text{ px}$, and subdivision terminates within depth $\le 16$.<br>2. **Snap-First Invariant**: Input segments with vertices separated by $2 \times 10^{-6}\text{ px}$ snap to the $2^{-16}\text{-px}$ lattice before coalescing and emit zero degenerate ($L = 0$) edges.<br>3. **Non-Zero vs. Even-Odd**: A self-intersecting 5-pointed CW star and two same-orientation concentric CW squares each have interior winding $W = +2 \ne 0$ at their center; assert the center point is covered by a core triangle with $\alpha_{\text{cov}} = 1.0$ (falsifying even-odd). Two opposite-orientation concentric squares (outer CW $W = +1$, inner CCW $\delta_w \to -1$, net hole $W = 0$) produce $0$ core triangles inside the hole and a $1.0\text{-px}$ AA fringe on both perimeters.<br>4. **Sub-Pixel Fill & Erosion Core**: A thin filled ribbon of thickness $h = 0.4\text{ px}$ produces no self-inverted bow-tie triangles and emits peak coverage $\alpha_{\text{peak}} = 0.4 \pm 0.05$. |
+| **G2a: V3 Bytecode Stroke Contract & Sub-Pixel Boundary Conservation** | **W3-c / W3-d** | `test/dao/postgraphics/w3_oracle_test.cljc` (JVM + Jolt headless readback) | Through `:draw/path` bytecode lowering (fixed v3 `:join :bevel`, `:cap :butt`):<br>1. **V3 Butt Cap**: Open horizontal path `[[:move-to 20 32] [:line-to 44 32]]` with `:stroke-width 8.0` covers Cartesian pixels $x \in [20, 43], y \in [28, 35]$; pixels at $(17, 32)$ and $(46, 32)$ read background (`alpha = 0`).<br>2. **V3 Bevel Join**: L-corner `[[:move-to 16 16] [:line-to 48 16] [:line-to 48 48]]` with `:stroke-width 10.0` leaves the miter tip pixel $(52, 12)$ uninked (`alpha = 0`).<br>3. **Fill-Before-Stroke**: `:draw/path` with `:fill [1 0 0 1] :stroke [0 0 1 1] :stroke-width 6.0` reads red `[255 0 0 255] ± 1` in the interior and blue `[0 0 255 255] ± 1` on the perimeter centerline.<br>4. **Screen-Pixel Stroke & Anisotropic Circle Invariance**: Under `[:transform/push {:scale [4.0 2.0]}]`, `:draw/stroke-circle {:center [16 16] :radius 6 :stroke-width 2.0}` renders an ellipse with semi-axes $24\text{ px} \times 12\text{ px}$ and an isotropic $2.0\text{-px}$ screen stroke width along both axes.<br>5. **Sub-Pixel Boundary-Centered Stroke (B6)**: Horizontal path `[[:move-to 10 32.0] [:line-to 54 32.0]]` with `:stroke-width 0.5` centered on the pixel boundary $y = 32.0$ (between pixel row $y = 31$ at center $31.5$ and row $y = 32$ at center $32.5$) inks **both** rows $y = 31$ and $y = 32$ with coverage alpha $0.25 \pm 2/255$ (summing to $0.50 = w$, never disappearing). |
+| **G2b: Parameterized `path/expand-stroke` Unit Gate** | **W3-b2** | `test/dao/postgraphics/path_test.cljc` (JVM + `bb test:jolt-postgraphics`) | Calling `dao.postgraphics.path/expand-stroke` directly at unit level:<br>1. `:join :miter` on the $90^\circ$ L-corner ($\mu = \sqrt{2} \le 4.0$) reaches the miter apex $(48 + w/2, 16 - w/2)$ and covers $(52, 12)$, whereas at an acute $20^\circ$ turn ($\mu \approx 5.76 > 4.0$) it falls back to `:bevel`.<br>2. `:join :round` and `:cap :round` arc vertices lie within $0.25\text{ px}$ of radius $r_{\text{core}}$ / $r_{\text{outer}}$.<br>3. `:cap :square` extends longitudinally by $\pm w/2$ past the endpoints, covering $(17, 32)$ and $(46, 32)$ on the $[20, 32] \to [44, 32]$ fixture.<br>4. `:draw/image` `:image/fit` (`:fill`, `:contain`, `:cover`, `:none`) and `:image/placeholder` produce exact destination quad bounds, UVs, and opacity colors. |
+| **G3: GPU vs. CPU 2D Raster Oracle Parity** | **W3-d** | `test/dao/postgraphics/w3_oracle_test.cljc` (`SURF_HEADLESS` $128 \times 128$, `res_id = 0`) | Compare `jolt_wgpu_test_readback` (mapped to Cartesian y-up via §4.4) against `dao.postgraphics.raster/render-2d!` on a $128 \times 128$ `RGBA8_UNORM` frame containing a self-intersecting filled/stroked Bézier path, an anisotropically scaled stroked circle, a clipped filled rect, a `:draw/image` (`:contain`), and a `:draw/text` run:<br>- Solid interior and background pixels: $\max |\Delta c| \le 1/255$ per channel.<br>- Analytical-AA fringe and bilinear glyph/image pixels: $\max |\Delta c| \le 4/255$, $\ge 99\%$ of frame pixels within $\pm 2/255$, and whole-frame RMSE $\le 1.5/255$. |
+| **G4: Text Metrics & `:start` / `:center` / `:end` Alignment** | **W3-a (unit) / W3-d (readback)** | `test/dao/postgraphics/font_test.cljc` + `w3_oracle_test.cljc` | 1. **Portable Astral Scalar Advance (M1)**: Using `s = (str "A" (dao.host.text/units->string [0xD83D 0xDE80]) "B")` (3 Unicode scalar values: `U+0041`, `U+1F680`, `U+0042`), `(font/measure-text-advance s 20.0 "monospace")` returns `36.0` ($3 \times 12.0\text{ px}$) identically on JVM, Jolt, JS, and Dart.<br>2. **Alignment Symmetry (W3-d readback)**: Render `"DAO"` at `:position [64 64] :font-size 20.0` ($W_{\text{run}} = 36.0\text{ px}$) under `:align :start`, `:align :center`, and `:align :end`. Assert from readback that the horizontal ink bounding box $[x_{\min}, x_{\max}]$ shifts by exact integer deltas $\Delta x = -18\text{ px}$ for `:center` and $\Delta x = -36\text{ px}$ for `:end` relative to `:start`.<br>3. **Transform Scale/Rotation Invariance**: Under `{:translate [10 20] :scale [2.5 2.5] :rotate 0.6}`, `:draw/text` emits upright unscaled glyph quads (`12.0 × 20.0` at `:font-size 20`) anchored at the transformed baseline point. |
+| **G5: Live macOS Window Text + Path Frame** | **W3-d** | `demo/postgraphics_mac.jolt` (`bb demo:postgraphics-mac --frames 300 --auto-close`) | Extend `demo/postgraphics_mac.jolt` to drive `lowering/lower-frame` → `wgpu-renderer/encode-frame` → `wgpu/run-effects!` for an $800 \times 600$ scene combining `:frame/clear`, `:draw/fill-rect`, a curved + self-intersecting `:draw/path` (with `:fill` and `:stroke`), and three `:draw/text` runs (`:start`, `:center`, `:end`). After presenting 300 live window frames, `pixel-check!` detaches the window, attaches `SURF_HEADLESS` (`kind = 2`, `800 × 600`, where default target `res_id = 0` carries `COPY_SRC`), replays the frame through `wgpu/run-effects!`, reads back `res_id = 0` with §4.4's Cartesian y-up row mapping, and asserts background, rect, path fill, path stroke, and glyph ink pixels within $\pm 1/255$ (`exit 0`). |
+| **G6: Atlas & Buffer Caching + Device-Lost Recovery** | **W3-c** | `test/dao/postgraphics/wgpu_renderer_test.cljc` (JVM + `bb test:jolt-postgraphics`) | Over 100 consecutive frames of a path + text + image scene in `mock_wgpu.cljc`, assert:<br>- `1` `:wgpu/create-texture` and `1` `:wgpu/write-texture` for the glyph atlas on frame 1; `0` texture creations/writes on frames `2..100`.<br>- `0` vertex `:wgpu/write-buffer` effects on frames `2..100` (static vertex buffers cached; only the per-frame uniform arena `:wgpu/write-buffer` + `:wgpu/submit-frame` emit).<br>- On `:wgpu/device-lost` followed by `:wgpu/ready` (`:device-epoch 2`), the atlas, static textures, pipelines, and vertex buffers re-mint with strictly higher `:res/id`s from retained frozen bytes. |
 
 ---
 
 ## 7. Slice Plan, Open Decisions & Risks
 
-### 7.1 Implementation Slice Plan (`W3-a` .. `W3-d`)
+### 7.1 Implementation Slice Plan (`W3-a`, `W3-b1`, `W3-b2`, `W3-c`, `W3-d`)
 
-1. **Slice W3-a — Font Atlas, Unicode Scalar Metrics & Lowering Prerequisite (`font.cljc`, `lowering.cljc`)**:
-   - Author `tools/gen_monospace_atlas.clj` and `src/cljc/dao/postgraphics/font.cljc` (96-glyph RLE coverage table, `atlas-rgba-bytes`, `string->codepoints`, `measure-text-advance`, `text-quad-vertices`).
-   - Update `src/cljc/dao/postgraphics/lowering.cljc` to retire `count * 0.6` (`r4` §2.1-1) in favor of `font/measure-text-advance`, emit `:baseline-x`/`:baseline-y` alongside `:screen-x`/`:screen-y`, and validate `:draw/path` segment tuples + `:stroke-width`.
-   - *Gate*: `test/dao/postgraphics/font_test.cljc` + existing `lowering` tests green on JVM and Jolt (Gate G4 metric/codepoint assertions).
-2. **Slice W3-b — Pure `.cljc` 2D Path Tessellator & Analytical-AA Packer (`path.cljc`)**:
-   - Author `src/cljc/dao/postgraphics/path.cljc`: affine pre-transform, de Casteljau quadratic/cubic flattening (`0.25 px`), Bentley–Ottmann + $y$-monotone non-zero-winding sweep triangulator, stroke expander (`:bevel`/`:miter`/`:round` joins, `:butt`/`:square`/`:round` caps), $\pm 0.5\text{-px}$ analytical-AA fringe generator, and `Packed12F` packers for `:draw/path`, `:draw/fill-rect`, `:draw/stroke-rect`, `:draw/fill-circle`, `:draw/stroke-circle`, and `:draw/image`.
-   - *Gate*: `test/dao/postgraphics/path_test.cljc` green on JVM and Jolt (Gates G1 and G2 geometry assertions).
-3. **Slice W3-c — WGSL Shaders, Renderer Integration & Native `VertexBufferLayout` (`wgsl.cljc`, `wgpu_renderer.cljc`, `mock_wgpu.cljc`, `context.rs`)**:
-   - Author `src/cljc/dao/postgraphics/wgsl.cljc` (`FILL_2D` and `IMAGE_2D`/`TEXT_2D` shaders).
-   - Update `src/cljc/dao/postgraphics/wgpu_renderer.cljc` to encode all v1 2D ops and `:draw/text`, manage the per-epoch font atlas texture/view/sampler and 1×1 white placeholder texture, and memoize static 2D vertex buffers.
-   - Update `src/cljc/dao/postgraphics/mock_wgpu.cljc` to check `@group(1)` texture binding on pipeline kind `1`.
+1. **Slice W3-a — Font Atlas, `dao.host.text/code-points` Metrics & Lowering Prerequisite (`font.cljc`, `lowering.cljc`, `bb.edn`)**:
+   - Author `tools/gen_monospace_atlas.clj` and `src/cljc/dao/postgraphics/font.cljc` (96-glyph 256-level area-integrated RLE coverage table, `atlas-rgba-bytes`, `glyph-advance-texels`, `measure-text-advance` over `dao.host.text/code-points`, `line-height`, `text-quad-vertices`).
+   - Update `src/cljc/dao/postgraphics/lowering.cljc`: retire `count * 0.6` (`r4` §2.1-1) in favor of `font/measure-text-advance`, emit `:baseline-x`/`:baseline-y` alongside `:screen-x`/`:screen-y`, reconcile default text color to `[1.0 1.0 1.0 1.0]`, and enforce strict `:draw/path` segment grammar (including post-`[:close]` rejection and unconditional validation before no-op elision) and `:image/src-rect` validation.
+   - Add `test:jolt-postgraphics` to `bb.edn` (running `src/dev/jolt_test_runner.clj` under `$JOLT_HOME/bin/jolt -Srepro -M:jolt:jolt-test` over the `dao.postgraphics.*` test suites).
+   - *Gate*: `test/dao/postgraphics/font_test.cljc` + `lowering` tests green on JVM and `bb test:jolt-postgraphics` (Gate G4 unit assertions).
+2. **Slice W3-b1 — Pure `.cljc` 2D Path Flattening, Non-Zero Winding Sweep Triangulation & Analytical-AA Fill Core/Fringe (`path.cljc` fill half)**:
+   - Author the curve flattening (`0.25 px`, `MAX_SUBDIV_DEPTH = 16`), $2^{-16}\text{-px}$ snap-first subpath assembly, pairwise intersection splitting + post-split re-pruning, Pass 1 non-zero-winding sweep triangulator, oriented exterior boundary extractor, and Pass 2 morphological-erosion ($W_{\text{in}} < 0$) AA core inset + sub-pixel fill fallback in `src/cljc/dao/postgraphics/path.cljc`.
+   - *Gate*: `test/dao/postgraphics/path_test.cljc` (Gate G1) green on JVM and `bb test:jolt-postgraphics`.
+3. **Slice W3-b2 — Pure `.cljc` Stroke Expansion & Unified 2D Shape / Image Packing (`path.cljc` stroke & primitives half)**:
+   - Extend `src/cljc/dao/postgraphics/path.cljc` with `expand-stroke` (unified box-filter trapezoid $r_{\text{core}} = |w - 1|/2$, $r_{\text{outer}} = (w + 1)/2$, $\alpha_{\text{peak}} = \min(1, w)$; `:bevel`/`:miter`/`:round` joins; `:butt`/`:square`/`:round` caps; translucent `src.a < 1.0` CW contour union via `triangulate-nonzero`), plus `Packed12F` packers for `:draw/path` (fill-before-stroke), `:draw/fill-rect`, `:draw/stroke-rect`, `:draw/fill-circle` / `:draw/stroke-circle` ($\sigma_{\max}(A)$ local-space $N$-gon ellipse construction), and `:draw/image` (`math/image-fit-rect` + placeholder/opacity/UV quad construction).
+   - *Gate*: `test/dao/postgraphics/path_test.cljc` (Gate G2b unit suite) green on JVM and `bb test:jolt-postgraphics`.
+4. **Slice W3-c — WGSL Shaders, Renderer Integration, `wgpu.jolt` Effect Interpreter & Native `VertexBufferLayout` (`wgsl.cljc`, `wgpu_renderer.cljc`, `mock_wgpu.cljc`, `wgpu.jolt`, `context.rs`)**:
+   - Author `src/cljc/dao/postgraphics/wgsl.cljc` (`FILL_2D` kind `0`, `IMAGE_2D`/`TEXT_2D` kind `1`, and `shader-for-cfg`).
+   - Update `src/cljc/dao/postgraphics/wgpu_renderer.cljc`: generalize `:pipeline-ids` cache key to include `kind`; encode all v1 2D ops and `:draw/text`; manage per-epoch font atlas texture/view/sampler, 1×1 white placeholder texture, and `:static-textures`; memoize static 2D vertex buffers.
+   - Update `src/cljc/dao/postgraphics/mock_wgpu.cljc` to enforce `@group(1)` texture binding on pipeline kind `1`.
+   - Update `src/jolt/dao/postgraphics/wgpu.jolt` to add `execute-effect!` / `run-effects!` (resolving 16-byte `:cfg-bytes` to WGSL via `wgsl/shader-for-cfg`).
    - Update `native/jolt-wgpu/src/context.rs:558` to attach the 48-byte `Packed12F` `wgpu::VertexBufferLayout` whenever `vs_main` declares `@location(_)` inputs.
-   - *Gate*: `test/dao/postgraphics/wgpu_renderer_test.cljc` (Gate G6) + `cargo test` in `native/jolt-wgpu` green.
-4. **Slice W3-d — CPU 2D Oracle Parity & Live macOS Window Demo (`raster.cljc`, `demo/postgraphics_mac.jolt`)**:
-   - Add `render-2d!` to `src/cljc/dao/postgraphics/raster.cljc` for CPU vs. GPU headless readback parity (`test/dao/postgraphics/w3_oracle_test.cljc`, Gate G3 & Gate G4 readback).
-   - Upgrade `demo/postgraphics_mac.jolt` (`bb demo:postgraphics-mac`) to render the live W3 path + aligned text scene and verify all five pixel-class readback probes (Gate G5).
+   - *Gate*: `test/dao/postgraphics/wgpu_renderer_test.cljc` (Gate G6) green on JVM and `bb test:jolt-postgraphics`, plus `bb probe:jolt-wgpu` (`cargo test`) green.
+5. **Slice W3-d — CPU 2D Oracle Parity & Live macOS Window Demo (`raster.cljc`, `w3_oracle_test.cljc`, `demo/postgraphics_mac.jolt`)**:
+   - Add `render-2d!` to `src/cljc/dao/postgraphics/raster.cljc` and author `test/dao/postgraphics/w3_oracle_test.cljc` comparing CPU oracle output against headless `jolt_wgpu_test_readback` (`res_id = 0` on `SURF_HEADLESS`) with §4.4's Cartesian y-up row mapping.
+   - Upgrade `demo/postgraphics_mac.jolt` (`bb demo:postgraphics-mac`) to render the live W3 path + aligned text scene via `wgpu/run-effects!` and verify all five pixel-class readback probes on `SURF_HEADLESS`.
+   - *Gate*: Gates G2a, G3, G4 (readback), and G5 green on JVM and Jolt.
 
 ### 7.2 Open Decisions
 
-- **Bitmap Coverage Atlas vs. SDF / MSDF for Large Display Typography (Open)**: W3 uses an 8-bit analytical-coverage bitmap atlas (`16 × 32` cell, `20.0 px` native EM height) stored in `RGBA8_UNORM`, which renders crisp, artifact-free glyphs across standard UI/HUD sizes (`10–28 px`) and satisfies v3's screen-space text contract without SDF corner-rounding or shader median-of-three branches. Whether a future version adds an MSDF atlas for large-scale display text (`> 48 px`), or relies on v3's guidance to pre-rasterize large/transformed display text as `:draw/image`, remains **Open**.
-- **Proportional Fonts, Kerning (`GPOS`) & Host Font-Byte Acquisition (Open)**: V3 scopes `:draw/text` to LTR single-style runs, leaves kerning and glyph outlines host-specific, and mandates fallback to System Monospace whenever exact upstream metric parity is not guaranteed (`dao.postgraphics.v3.md:141–186`). Supplying custom `.ttf`/`.otf` font bytes over `dao.stream` into a pure `.cljc` outline parser + shaper is out of scope for W3 and remains **Open** (`r4` §10.2).
-- **Exposing `:stroke-join`, `:stroke-cap`, and `:miter-limit` in Bytecode Validation (Open)**: V3 fixes `:bevel` joins and `:butt` caps in the producer bytecode contract (`dao.postgraphics.v3.md:298–316`). `dao.postgraphics.path/expand-stroke` implements `{:bevel :miter :round}` joins and `{:butt :square :round}` caps internally, but whether a post-v4 bytecode revision exposes `:stroke-join`, `:stroke-cap`, and `:miter-limit` keys on `:draw/path` remains **Open**.
-- **Consolidation with `src/cljc/datomworld/demo/earth_moon_mac.cljc` (Open)**: The merged tree (`origin/master` @ `5216f1d2`) contains `demo/postgraphics_mac.jolt` (the W2 direct-drive macOS SDL3 + `jolt-wgpu` demo) and `src/cljc/datomworld/demo/earth_moon_{scene,runner}.cljc`, whereas `src/cljc/datomworld/demo/earth_moon_mac.cljc` has not yet landed on master. W3-d grounds its live-window acceptance gate in `demo/postgraphics_mac.jolt`; once W4 lands 3D mesh pipelines in `wgpu-renderer` and `earth_moon_mac.cljc` is commissioned, the W3 HUD text/path overlay composes directly into the same pass stream.
+- **Bitmap Coverage Atlas vs. SDF / MSDF for Large Display Typography (Open)**: W3 uses a 256-level area-integrated coverage bitmap atlas (`16 × 32` cell, `20.0 px` native EM height) stored in `RGBA8_UNORM`, satisfying v3's screen-space text contract at standard UI/HUD sizes (`10–28 px`) without SDF corner-rounding artifacts. Whether a future slice adds an MSDF atlas for large display typography (`> 48 px`), or relies on v3's recommendation to pre-rasterize large/transformed text into `:draw/image`, remains **Open**.
+- **Proportional Fonts, Kerning (`GPOS`) & Host Font-Byte Acquisition (Open)**: V3 scopes `:draw/text` to LTR single-style runs, leaves kerning and glyph outlines host-specific, and mandates fallback to System Monospace whenever upstream metric parity is not guaranteed (`dao.postgraphics.v3.md:141–186`). Admitting custom `.ttf`/`.otf` font bytes over `dao.stream` into a pure `.cljc` shaper remains **Open** (`r4` §10.2).
+- **Exposing `:stroke-join`, `:stroke-cap`, and `:miter-limit` in Bytecode Validation (Open)**: V3 fixes `:bevel` joins and `:butt` caps in the `:draw/path` bytecode contract (`dao.postgraphics.v3.md:298–316`). `dao.postgraphics.path/expand-stroke` implements `{:bevel :miter :round}` joins and `{:butt :square :round}` caps internally (tested by Gate G2b), while exposing those keys on `:draw/path` ops is deferred to a post-v4 bytecode revision (**Open**).
+- **Consolidation with `src/cljc/datomworld/demo/earth_moon_mac.cljc` (Open)**: The merged tree (`origin/master` @ `5216f1d2`) contains `demo/postgraphics_mac.jolt` and `src/cljc/datomworld/demo/earth_moon_{scene,runner}.cljc`, whereas `src/cljc/datomworld/demo/earth_moon_mac.cljc` has not yet landed on master. W3-d grounds its live-window acceptance gate in `demo/postgraphics_mac.jolt`; once W4 lands 3D mesh pipelines in `wgpu-renderer` and `earth_moon_mac.cljc` is commissioned, the W3 HUD text/path overlay composes directly into the same pass stream.
 
 ### 7.3 Risks & Mitigations
 
-- **Sweep-Line Floating-Point Degeneracies on Nearly Collinear / Self-Overlapping Edges**:
-  - *Risk*: Floating-point rounding in segment-intersection coordinates can violate strict vertical sweep ordering on near-tangent Bézier subdivisions or coincident subpath edges.
-  - *Mitigation*: Snap flattened coordinates to the $2^{-16}\text{ px}$ fixed-point lattice before intersection detection, coalesce coincident segments by summing their $\delta_w \in \{+1, -1\}$ winding weights, use `EPSILON = 1.0e-6` collinearity checks, and bound curve recursion to `MAX_SUBDIV_DEPTH = 16`.
-- **Alpha Doubling on Translucent Self-Overlapping Strokes (`src.a < 1.0`)**:
-  - *Risk*: A thick stroke (`:stroke-width w`) with translucent alpha (`src.a < 1.0`) whose inner corner folds over itself or whose subpaths cross can double-blend overlapping triangles if emitted as raw per-segment quads.
-  - *Mitigation*: Clamp inner join vertices to the miter intersection $I_{\text{in}}$ (preventing local inner-corner fold-over), extrude the $1.0\text{-px}$ AA skirt only along the stroke's outer boundary, and when `(< (nth stroke-color 3) 1.0)` on a multi-segment/self-crossing stroke, feed the stroke's offset boundary polygon through `triangulate-nonzero` so every covered pixel is shaded at most once.
-- **Interpreter-Mode CPU Tessellation Cost on Mobile (`r4` §10.1)**:
-  - *Risk*: Chez Scheme interpreter mode on iOS (W5) executes $10\text{–}30\times$ slower than macOS JIT.
-  - *Mitigation*: `wgpu-renderer` memoizes the tessellated `Packed12F` bytevector per draw key `[(:op/kind draw) (:op draw) (:model-m draw)]` alongside `:static-buffers`, so steady-state UI/HUD paths and text labels tessellate and upload only on scene change. If dynamic per-frame path animation exceeds the W5 frame budget on iOS, `r4` §10.1's pure-seam fallback (`jolt_wgpu_tessellate_path`) can be activated without altering any stream, effect, or wire contract.
+- **Sweep-Line Robustness on Coincident / Near-Tangent Edges**:
+  - *Risk*: Floating-point rounding in segment intersections can perturb event ordering on near-tangent Bézier subdivisions or coincident subpath edges.
+  - *Mitigation*: Snap flattened coordinates and computed intersection points to the $2^{-16}\text{-px}$ fixed-point lattice before coalescing and active-edge insertion, re-prune zero-length split segments, merge collinear overlaps within `EPSILON = 1.0e-6` by summing $\delta_w \in \{+1, -1\}$, and cap subdivision depth at `MAX_SUBDIV_DEPTH = 16`.
+- **Overdraw on Translucent Self-Overlapping Strokes (`src.a < 1.0`)**:
+  - *Risk*: A stroke with translucent alpha (`src.a < 1.0`) whose segments or joins self-overlap would double-blend if emitted as raw per-segment triangle strips.
+  - *Mitigation*: As specified in §2.4-5, when `(< (nth stroke-color 3) 1.0)` on a multi-segment or multi-subpath stroke, each segment/join/cap box of half-width $w / 2$ is emitted as a CW contour ($W = +1$) and routed through `triangulate-nonzero` + AA core/fringe erosion so every covered pixel is shaded at most once.
+- **Interpreter-Mode CPU Tessellation Cost on Mobile & Frozen 18-Symbol ABI Boundary (Resolving M8)**:
+  - *Risk*: Chez Scheme interpreter mode on iOS (W5) executes $10\text{–}30\times$ slower than macOS JIT (`r4` §10.1).
+  - *Mitigation & ABI Constraint*: `wgpu-renderer` memoizes the tessellated `Packed12F` bytevector per structural draw key `[(:op/kind draw) (:op draw) (:model-m draw)]` alongside `:static-buffers`, so steady-state UI/HUD paths and text labels tessellate and upload only on scene change. Note that the `jolt_wgpu_tessellate_path` native fallback mentioned in `r4` §10.1 does **not** exist in `native/jolt-wgpu` and lies **outside the frozen-candidate 18-symbol C ABI** (`layout_version = 1`, `exports.{darwin,linux,ios,android}`); it is therefore **unavailable in W3–W5** and could only be introduced via a separate ABI-versioned slice (`layout_version = 2`) if W5 mobile benchmarks prove memoized `.cljc` tessellation insufficient.
