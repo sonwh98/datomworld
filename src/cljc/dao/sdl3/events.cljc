@@ -7,7 +7,8 @@
 ;; https://github.com/libsdl-org/SDL/blob/release-3.4.0/include/SDL3/SDL_events.h
 ;; type @0 (u32), reserved @4, timestamp @8 (u64 nanoseconds).
 ;; SDL_WindowEvent: windowID @16, data1 @20, data2 @24; there is no
-;; SDL2-style window subevent byte. Focus gained/lost = 0x20e/0x20f,
+;; SDL2-style window subevent byte. RESIZED = 0x206 (window units),
+;; PIXEL_SIZE_CHANGED = 0x207 (physical pixels), DISPLAY_SCALE_CHANGED = 0x214. Focus gained/lost = 0x20e/0x20f,
 ;; close requested = 0x210, occluded = 0x216; quit = 0x100.
 ;; SDL_KeyboardEvent: scancode @24, key @28, mod @32, down/repeat @36/37.
 ;; SDL_MouseMotionEvent: which @20, state @24, x/y @28/32.
@@ -42,6 +43,10 @@
              (1025 1026) {:input/kind :input/pointer :phase (if (= kind 1025) :down :up)
                           :id (binary/read-uint b 20 4) :button (binary/read-uint b 24 1)
                           :buttons buttons :keymods keymods :position (position)}
+             (518 519) {:input/kind :input/resize
+                        :width (binary/read-i32 b 20) :height (binary/read-i32 b 24)
+                        :size-unit (if (= kind 518) :window :pixel)}
+             532 {:input/kind :input/scale-changed}
              526 {:input/kind :input/focus-gained}
              527 {:input/kind :input/focus-lost}
              (256 528) {:input/kind :input/quit}

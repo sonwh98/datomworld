@@ -9,7 +9,8 @@
             [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb]
             [dao.postgraphics.binary :as binary]
-            [dao.host.bytes :as bytes]))
+            [dao.host.bytes :as bytes]
+            [datomworld.demo.window-resize :as resize]))
 
 
 (def queue-limit 64)
@@ -209,12 +210,12 @@
           profile (some #(when (= :profile (:runtime/source %)) (:runtime/value %)) (shared-values st))]
       (if (nil? phase) original
           (enqueue st :pointer
-               (merge (:ids st)
-                      {:input/kind :pointer :profile-id (:profile-id profile) :input-seq (:pointer-seq st)
-                       :pointer {:id id :type type :primary? (= id (first (sort pointers))) :buttons (or buttons 0)
-                                 :pressure (or pressure 0.0) :modifiers (or modifiers #{})}
-                       :phase phase
-                       :samples [{:time-us time :position (logical-position (:metrics st) position) :sample/kind :actual}]}) time)))
+                   (merge (:ids st)
+                          {:input/kind :pointer :profile-id (:profile-id profile) :input-seq (:pointer-seq st)
+                           :pointer {:id id :type type :primary? (= id (first (sort pointers))) :buttons (or buttons 0)
+                                     :pressure (or pressure 0.0) :modifiers (or modifiers #{})}
+                           :phase phase
+                           :samples [{:time-us time :position (logical-position (:metrics st) position) :sample/kind :actual}]}) time)))
     :input/focus-gained (enqueue-values st [(last (shared-values st))])
     :input/focus-lost (enqueue st :terminal {:message/kind :dao.terminal/focus-lost
                                              :generation-id (get-in st [:ids :generation-id])
@@ -475,7 +476,7 @@
               other-contact (admit first-contact
                                    (native-packet (assoc raw :phase :down :buttons 1 :id 9)))
               other-up (admit other-contact
-                             (native-packet (assoc raw :phase :up :buttons 0 :id 9)))]
+                              (native-packet (assoc raw :phase :up :buttons 0 :id 9)))]
           (check! (and (empty? (:contacts left))
                        (= :pan (get-in pan [:dao.stream/value :gesture/kind]))
                        (true? (get-in (first (:pending other-contact)) [:runtime/value :pointer :primary?]))
@@ -602,3 +603,7 @@
                 "SDL window/occlusion type or offsets differ" {:actual raw :expected expected})))
     (println "INPUT_GUI_SDL_CHECK PASS keyboard-offsets keyboard-mod-snapshots pointer-mod-fallback motion-offsets button-offsets timestamp physical-pixels button-bits focus occlusion close quit")
     :pass))
+
+
+(def resize-at resize/resize-at)
+(def event-metrics resize/event-metrics)

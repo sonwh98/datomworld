@@ -179,3 +179,11 @@
         tint? (and (> (nth lit 2) (+ 10 (nth lit 0))) (> (nth shadow 2) (nth shadow 0)))]
     {:lit lit :shadow shadow :hemisphere hemisphere? :texture-tint tint?
      :pass? (and hemisphere? tint?)}))
+
+
+(defn viewport-config
+  "Physical framebuffer extent controls both camera aspect and viewport.
+   The optional fallback is for callers that have not attached a surface."
+  [metrics cache]
+  (let [{:keys [pixel-width pixel-height]} (or metrics {:pixel-width 800 :pixel-height 600})]
+    {:viewport-width pixel-width :viewport-height pixel-height :resource-cache cache}))

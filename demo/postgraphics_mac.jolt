@@ -6,22 +6,22 @@
             [dao.postgraphics.binary :as binary]
             [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.wgpu-renderer :as renderer]
-            [dao.postgraphics.raster :as raster]))
+            [dao.postgraphics.raster :as raster]
+            [datomworld.demo.window-resize :as resize]))
 
 
 (def config {:f32-bits gpu/f32-bits :viewport-size [800 600] :supports-image? true})
 
 
-(def scene
-  [{:op/kind :frame/clear :color [0.1 0.2 0.3 1]}
-   {:op/kind :draw/fill-rect :rect [200 150 400 300] :color [0.8 0.4 0.2 1]}
-   {:op/kind :draw/path
-    :segments [[:move-to 80 80] [:line-to 180 180] [:line-to 80 180]
-               [:line-to 180 80] [:quad-to 130 40 80 80] [:close]]
-    :fill [0.2 0.8 0.4 1] :stroke [0.2 0.4 1 1] :stroke-width 4}
-   {:op/kind :draw/text :text "DAO postgraphics" :position [40 530] :font-size 20 :align :start}
-   {:op/kind :draw/text :text "DAO" :position [400 530] :font-size 20 :align :center}
-   {:op/kind :draw/text :text "DAO" :position [760 530] :font-size 20 :align :end}])
+(defn configure! [ctx s metrics]
+  (if (= metrics (:metrics s)) s
+      (let [{:keys [pixel-width pixel-height]} metrics
+            _ (gpu/checked (gpu/c-resize ctx pixel-width pixel-height))
+            config (resize/config metrics config)
+            s (reduce renderer/handle-event s (gpu/poll! ctx false))]
+        (println "RESIZE physical=" [pixel-width pixel-height])
+        (assoc s :metrics metrics :config config
+                 :lowered (lower/lower-frame (resize/overlay-scene metrics) config)))))
 
 
 (defn pixel-check!
@@ -29,17 +29,18 @@
   ;; §4.4: format changes invalidate pipelines, while IDs and resident geometry
   ;; remain monotonic on this context. Never reset to initial-state here.
   (gpu/checked (gpu/c-detach ctx))
-  (gpu/attach! ctx 2 800 600 (binary/frozen []))
-  (let [s (reduce renderer/handle-event s (gpu/poll! ctx false))
+  (let [{:keys [pixel-width pixel-height]} (:metrics s)
+        _ (gpu/attach! ctx 2 pixel-width pixel-height (binary/frozen []))
+        s (reduce renderer/handle-event s (gpu/poll! ctx false))
         [s effects] (renderer/encode-frame s lowered {})
         _ (gpu/run-effects! ctx effects)
         _ (gpu/poll! ctx true)
-        data (gpu/readback! ctx 0 800 600)
-        pixel #(raster/pixel-at-cartesian data 800 600 %1 %2)
-        rect (pixel 400 300) background (pixel 0 0)
+        data (gpu/readback! ctx 0 pixel-width pixel-height)
+        pixel #(raster/pixel-at-cartesian data pixel-width pixel-height %1 %2)
+        rect (pixel (quot pixel-width 2) (quot pixel-height 2)) background (pixel 0 0)
         fill (pixel 130 160) stroke (pixel 130 180)
         ;; D's left vertical stem: glyph x=1.5, top-down glyph y=7.5.
-        glyph (pixel 41 538)
+        glyph (pixel 41 (- pixel-height 62))
         near? (fn [a b] (every? true? (map #(<= -1 (- %1 %2) 1) a b)))
         pass? (and (near? rect [204 102 51 255]) (near? background [26 51 77 255])
                    (near? fill [51 204 102 255]) (near? stroke [51 102 255 255])
@@ -68,10 +69,12 @@
                            (if (< attempt max-retry-attempts) :retry :skipped)
                            (throw e))))]
       (case outcome
-        :retry (if (sdl/exit-requested?)
-                 [:exit s]
-                 (do (sdl/delay-ms 16)
-                     (recur (inc attempt) (reduce renderer/handle-event s (gpu/poll! ctx false)))))
+        :retry (let [s (if-let [poll (:window-poll s)] (poll s)
+                           (assoc s :exit? (sdl/exit-requested?)))]
+                 (cond (:exit? s) [:exit s]
+                       (and (:observed-metrics s) (not= (:metrics s) (:observed-metrics s))) [:resized s]
+                       :else (do (sdl/delay-ms 16)
+                                 (recur (inc attempt) (reduce renderer/handle-event s (gpu/poll! ctx false))))))
         :skipped [:skipped s]
         :presented
         (let [events (gpu/poll! ctx false)]
@@ -87,45 +90,60 @@
          (catch Exception e
            (if (= 2 (:expected (ex-data e)))
              (println "LAYOUT mismatch REFUSED expected=2 actual=1") (throw e))))
-    (let [frames (if-let [v (second (drop-while #(not= "--frames" %) args))] (Long/parseLong v) 300)]
+    (let [frames (if-let [v (second (drop-while #(not= "--frames" %) args))] (Long/parseLong v) 300)
+          resize-at (resize/resize-at args)]
       (when-not (pos? frames) (throw (ex-info "--frames must be positive" {})))
       (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
       (let [window (sdl/open!)]
         (try
           (let [ctx (gpu/create-context!)]
             (try
-              (gpu/attach! ctx 1 800 600 (sdl/handle-blob window))
+              (let [{:keys [pixel-width pixel-height]} (sdl/metrics window)]
+                (gpu/attach! ctx 1 pixel-width pixel-height (sdl/handle-blob window)))
               (let [events (gpu/bootstrap-events! ctx)
-                    initial (reduce renderer/handle-event (renderer/initial-state config) events)
-                    lowered (lower/lower-frame scene config)
+                    metrics (sdl/metrics window)
+                    live-config (resize/config metrics config)
+                    initial (assoc (reduce renderer/handle-event (renderer/initial-state live-config) events)
+                                   :metrics metrics
+                                   :lowered (lower/lower-frame (resize/overlay-scene metrics) live-config)
+                                   :window-poll (fn [s]
+                                                  (let [drained (sdl/drain-window! window)]
+                                                    (assoc s :exit? (:exit? drained)
+                                                             :observed-metrics (resize/event-metrics (:metrics s) drained)))))
                     start (sdl/ticks)
                     [rendered skipped final-state]
                     (loop [n 0 skipped 0 consecutive-skips 0 s initial]
-                      (if (or (= n frames) (sdl/exit-requested?))
-                        [n skipped s]
-                        (let [tick (sdl/ticks)
-                              [outcome s] (present-visible! ctx n s lowered)]
-                          (case outcome
-                            :exit [n skipped s]
-                            :skipped
-                            (let [skipped (inc skipped)
-                                  consecutive-skips (inc consecutive-skips)]
-                              (when (> consecutive-skips max-consecutive-skips)
-                                (throw (ex-info (str "Consecutive skipped-frame cap (" max-consecutive-skips ") exhausted")
-                                                {:frame n :skipped skipped
-                                                 :consecutive-skips consecutive-skips
-                                                 :cap max-consecutive-skips})))
-                              (let [remaining (- 16 (- (sdl/ticks) tick))]
-                                (when (pos? remaining) (sdl/delay-ms remaining)))
-                              (recur (inc n) skipped consecutive-skips s))
-                            :presented
-                            (do
-                              ;; FIFO is native vsync; also bound producer cadence.
-                              (let [remaining (- 16 (- (sdl/ticks) tick))]
-                                (when (pos? remaining) (sdl/delay-ms remaining)))
-                              (recur (inc n) skipped 0 s))))))
+                      (let [_ (when (and resize-at (= n (first resize-at)) (not (:resize-issued? s)))
+                                (sdl/resize-window! window (second resize-at) (nth resize-at 2)))
+                            s (cond-> s (and resize-at (= n (first resize-at))) (assoc :resize-issued? true))
+                            s ((:window-poll s) s)
+                            s (configure! ctx s (:observed-metrics s))]
+                        (if (or (= n frames) (:exit? s))
+                          [n skipped s]
+                          (let [tick (sdl/ticks)
+                                [outcome s] (present-visible! ctx n s (:lowered s))]
+                            (case outcome
+                              :exit [n skipped s]
+                              :resized (recur n skipped consecutive-skips s)
+                              :skipped
+                              (let [skipped (inc skipped)
+                                    consecutive-skips (inc consecutive-skips)]
+                                (when (> consecutive-skips max-consecutive-skips)
+                                  (throw (ex-info (str "Consecutive skipped-frame cap (" max-consecutive-skips ") exhausted")
+                                                  {:frame n :skipped skipped
+                                                   :consecutive-skips consecutive-skips
+                                                   :cap max-consecutive-skips})))
+                                (let [remaining (- 16 (- (sdl/ticks) tick))]
+                                  (when (pos? remaining) (sdl/delay-ms remaining)))
+                                (recur (inc n) skipped consecutive-skips s))
+                              :presented
+                              (do
+                                ;; FIFO is native vsync; also bound producer cadence.
+                                (let [remaining (- 16 (- (sdl/ticks) tick))]
+                                  (when (pos? remaining) (sdl/delay-ms remaining)))
+                                (recur (inc n) skipped 0 s)))))))
                     elapsed (- (sdl/ticks) start)]
-                (pixel-check! ctx final-state lowered)
+                (pixel-check! ctx final-state (:lowered final-state))
                 (println (str "DEMO frames=" rendered " skipped=" skipped
                               " avg-present-ms=" (double (/ elapsed (max 1 rendered)))
                               " pixel=PASS overlay=PASS readback=offscreen-identical-scene")))

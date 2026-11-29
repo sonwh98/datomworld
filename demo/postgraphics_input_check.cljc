@@ -6,6 +6,10 @@
   (:require [dao.postgraphics.binary :as binary]
             [dao.host.bytes :as bytes]
             [dao.sdl3.events :as sdl-events]
+            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.wgpu-renderer :as renderer]
+            [dao.postgraphics.raster :as raster]
+            [datomworld.demo.window-resize :as resize]
             #?(:jolt [jolt.scheme :as scheme])))
 
 
@@ -47,6 +51,12 @@
 
 (intern 'demo.input-gui-native-stubs 'f32-bits (:f32-bits config))
 (intern 'demo.input-gui-native-stubs 'assert-layout! (fn [_] 1))
+
+
+(intern 'demo.input-gui-native-stubs 'run-effects!
+        (fn [& args] (apply (ns-resolve 'demo.input-gui-native-stubs 'submit!) args)))
+
+
 (doseq [form (filter #(and (seq? %) (contains? #{'def 'defn} (first %))) mac-forms)] (eval form))
 (doseq [form (filter #(and (seq? %) (contains? #{'def 'defn} (first %))) driver-forms)] (eval form))
 
@@ -62,7 +72,9 @@
               (fn [_ _] (throw (ex-info "poll! must not run on skipped frame" {:code code}))))
       (let [st (present! :ctx base)
             after-resize (resize-before-input! :ctx base resized)
-            mac-outcome (present-visible! :ctx 0)]
+            mac-outcome (with-redefs [renderer/encode-frame (fn [st _ _] [st [{:req/id 1}]])
+                                      gpu/poll! (fn [_ _] [])]
+                          (first (present-visible! :ctx 0 {} {})))]
         (input/check! (and (= (* 3 (inc input/max-retry-attempts)) @attempts)
                            (= :skipped (:last-outcome st) (:last-outcome after-resize) mac-outcome)
                            (= 1 (:skipped-frames st) (:consecutive-skips st))
@@ -139,8 +151,9 @@
         exit-bytes (binary/frozen (concat (binary/u32 kind) (repeat 20 0)
                                           (binary/u32 scancode) (repeat 100 0)))
         host (assoc (headless-host)
-                    :exit-requested? (fn [] (and (= 2 (swap! exits inc))
-                                                (sdl-events/exit-requested? exit-bytes)))
+                    :exit-requested? (fn []
+                                       (and (= 2 (swap! exits inc))
+                                            (sdl-events/exit-requested? exit-bytes)))
                     :delay-ms (fn [_] (swap! delays inc)))
         base (assoc (input/initial ((:metrics host))) :pending [] :next-req 10 :host host)]
     (intern 'demo.input-gui-native-stubs 'submit!

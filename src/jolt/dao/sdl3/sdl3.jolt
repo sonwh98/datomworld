@@ -11,6 +11,7 @@
 (ffi/load-library (str (System/getProperty "user.dir") "/build/native/macos/jolt-sdl3/libjolt_sdl3.dylib"))
 (ffi/defcfn init "SDL_Init" [:uint32] :uint8)
 (ffi/defcfn create-window "SDL_CreateWindow" [:string :int32 :int32 :uint64] :pointer)
+(ffi/defcfn set-window-size "SDL_SetWindowSize" [:pointer :int32 :int32] :uint8)
 (ffi/defcfn poll-event "SDL_PollEvent" [:pointer] :uint8)
 (ffi/defcfn destroy-window "SDL_DestroyWindow" [:pointer] :void)
 (ffi/defcfn window-properties "SDL_GetWindowProperties" [:pointer] :uint32)
@@ -25,7 +26,9 @@
 (defn open!
   []
   (when (zero? (init 32)) (throw (ex-info (get-error) {})))
-  (let [w (create-window "dao.postgraphics" 800 600 0)]
+  ;; SDL_video.h release-3.4.0: SDL_WINDOW_RESIZABLE = UINT64_C(0x20).
+  ;; Set at creation so all demo windows support interactive resizing.
+  (let [w (create-window "dao.postgraphics" 800 600 32)]
     (when (ffi/null? w) (quit) (throw (ex-info (get-error) {})))
     (show-window w) w))
 
@@ -101,3 +104,24 @@
                                               (contains? #{1024 1025 1026} kind) (assoc button-masks id buttons)
                                               :else button-masks)]
                            (recur (conj events (decode-input b (metrics window) (modifier-state) buttons)) button-masks)))))))
+
+
+(defn resize-window!
+  "Main-thread scripted resize in window coordinates, including occluded windows.
+   SDL_SetWindowSize returns bool; framebuffer size is queried after pumping.
+   https://github.com/libsdl-org/SDL/blob/release-3.4.0/include/SDL3/SDL_video.h"
+  [window width height]
+  (when (zero? (set-window-size window width height))
+    (throw (ex-info (get-error) {:width width :height height}))))
+
+
+(defn drain-window!
+  "Drain lifecycle observations and query the final physical extent. Retry
+   callers retain this result explicitly; no resize is lost to an exit poll."
+  [window]
+  (let [drained (drain-input! window {})]
+    (assoc drained :metrics (metrics window)
+           :exit? (boolean (some #(or (= :input/quit (:input/kind %))
+                                      (and (= :input/keyboard (:input/kind %))
+                                           (:down? %) (= 41 (:scancode %))))
+                                 (:events drained))))))

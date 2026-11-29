@@ -25,8 +25,9 @@
 
 (defn present!
   [ctx st]
-  (let [{:keys [pixel-width pixel-height]} (:metrics st)]
-    (write-scene! ctx (:scene st) (:metrics st))
+  (let [metrics (or (:pending-metrics st) (:metrics st))
+        {:keys [pixel-width pixel-height]} metrics]
+    (write-scene! ctx (:scene st) metrics)
     (loop [attempt 0]
       (let [req (+ (:next-req st) attempt)
             commands (input/commands config req 0 2 1 (:scene st) pixel-width pixel-height)
@@ -36,11 +37,19 @@
                              (if (< attempt input/max-retry-attempts) :retry :skipped)
                              (throw e))))]
         (case outcome
-          ;; The shell exit poll drains/discards queued non-exit SDL events.
-          ;; It keeps quit/Escape responsive during a 300 x 16 ms retry storm.
-          :retry (if ((get-in st [:host :exit-requested?]))
-                   (assoc st :quit? true :last-outcome :exit :next-req (inc req))
-                   (do ((get-in st [:host :delay-ms]) 16) (recur (inc attempt))))
+          ;; Window retries retain observations for the next main-thread tick.
+          ;; Never run the discard-only exit poll on the live input host.
+          :retry (if-let [drain (get-in st [:host :retry-drain!])]
+                   (let [drained (drain (or (get-in st [:retry-drained :button-masks]) (:button-masks st) {}))]
+                     (if (seq (:events drained))
+                       (-> st (assoc :next-req (inc req) :retry-drained
+                                      (-> drained
+                                          (update :events #(vec (concat (get-in st [:retry-drained :events]) %)))
+                                          (update :polls + (get-in st [:retry-drained :polls] 0)))) input/skipped)
+                       (do ((get-in st [:host :delay-ms]) 16) (recur (inc attempt)))))
+                   (if ((get-in st [:host :exit-requested?]))
+                     (assoc st :quit? true :last-outcome :exit :next-req (inc req))
+                     (do ((get-in st [:host :delay-ms]) 16) (recur (inc attempt)))))
           :skipped (-> st (assoc :next-req (inc req)) input/skipped)
           :presented
           (let [events (gpu/poll! ctx false)]
@@ -55,10 +64,10 @@
       (do
         (gpu/checked (gpu/c-resize ctx (:pixel-width metrics) (:pixel-height metrics)))
         ;; Publish geometry only after the resized scene has been submitted.
-        (let [shown (present! ctx (assoc st :metrics metrics))
+        (let [shown (present! ctx (assoc st :metrics metrics :pending-metrics metrics))
               st (assoc shown :metrics (:metrics st))]
           (if (= :presented (:last-outcome st))
-            (input/pump! (input/presented st metrics))
+            (input/pump! (dissoc (input/presented st metrics) :pending-metrics))
             st)))))
 
 
@@ -69,10 +78,13 @@
     (or (= :input/quit (:input/kind raw))
           (and (= :input/keyboard (:input/kind raw)) (:down? raw) (= 41 (:scancode raw))))
     (assoc st :quit? true :quit-event (select-keys raw [:sdl/type :sdl/window-id :input/kind :scancode]))
+    (seq (:deferred-input st)) (update st :deferred-input conj raw)
     :else
-    (let [st (resize-before-input! ctx st (:metrics raw))]
-      (if (:quit? st) st
-          (input/pump! (input/admit st (input/native-packet raw)))))))
+    (let [metrics (input/event-metrics (:metrics st) raw)
+          st (resize-before-input! ctx st metrics)]
+      (cond (:quit? st) st
+            (not= metrics (:metrics st)) (update st :deferred-input (fnil conj []) raw)
+            :else (input/pump! (input/admit st (input/native-packet raw)))))))
 
 
 (defn read-scene!
@@ -100,6 +112,30 @@
       result)))
 
 
+(defn resized-pixel-check!
+  "After the scripted pair oracle, replay the last live scene at its current
+   physical extent. The pair stays in its original coordinate space."
+  [ctx st]
+  (let [metrics (:metrics st)
+        {:keys [pixel-width pixel-height dpi-scale]} metrics
+        scene (:scene st)
+        _ (gpu/checked (gpu/c-resize ctx pixel-width pixel-height))
+        _ (write-scene! ctx scene metrics)
+        _ (gpu/submit! ctx (input/commands config (+ 2 (:next-req st)) 0 3 1 scene pixel-width pixel-height))
+        _ (gpu/poll! ctx true)
+        data (gpu/readback! ctx 0 pixel-width pixel-height)
+        x (int (* dpi-scale (get-in scene [:center :x])))
+        y (- pixel-height 1 (int (* dpi-scale (get-in scene [:center :y]))))
+        [r g b a] (input/clear-colors (:color-index scene))
+        background (mapv #(int (* 255 %)) [r g b a])
+        center-visible? (and (<= 0 x) (< x pixel-width) (<= 0 y) (< y pixel-height))
+        pass? (and (input/near? (input/pixel data pixel-width 0 0) background)
+                   (or (not center-visible?)
+                       (input/near? (input/pixel data pixel-width x y) [204 102 51 255])))]
+    (input/check! pass? "Resized input scene pixel self-check failed" {:metrics metrics})
+    (println "INPUT_RESIZE_READBACK physical=" [pixel-width pixel-height] "pixel=PASS")))
+
+
 (defn headless-host
   []
   {:surface-kind 2 :headless? true
@@ -120,93 +156,106 @@
      :handle-blob ((sdl 'handle-blob) window)
      :ticks (sdl 'ticks) :delay-ms (sdl 'delay-ms)
      :exit-requested? (sdl 'exit-requested?)
+     :resize-window! (fn [w h] ((sdl 'resize-window!) window w h))
+     :retry-drain! (fn [masks] ((sdl 'drain-input!) window masks))
      :drain-input! (fn [masks] ((sdl 'drain-input!) window masks))}))
 
 
 (defn drive!
-  [ctx host frames scripted?]
-  (let [metrics ((:metrics host))
-        initial (cond-> (assoc (input/open-runtime! (input/initial metrics)) :next-req 1 :host host)
-                  scripted? (input/start-gate (:headless? host)))
-        start ((:ticks host))]
-    (try
-      (gpu/attach! ctx (:surface-kind host) (:pixel-width metrics) (:pixel-height metrics) (:handle-blob host))
-      (gpu/pipeline! ctx 2 (binary/encode-cfg (cond-> {:kind 0 :depth-attachment 0}
-                                                (:headless? host) (assoc :color-format 1))) input/shader)
-      (gpu/checked (gpu/c-buffer ctx 1 9 192))
-      (gpu/poll! ctx false)
-      (let [[st rendered polls observations]
-            (loop [st initial rendered 0 masks {} polls 0 observations 0 deferred []]
-              (if (or (:quit? st) (>= rendered frames))
-                [st rendered polls observations]
-                (let [tick ((:ticks host))
-                      drained ((:drain-input! host) masks)
-                      events (into deferred (:events drained))
-                      ;; Close remains immediate even while waiting for boot or
-                      ;; scripted presentation. Keep its raw type for diagnostics.
-                      close (first (filter #(or (= :input/quit (:input/kind %))
-                                                (and (= :input/keyboard (:input/kind %))
-                                                     (:down? %) (= 41 (:scancode %)))) events))]
-                  (if close
-                    [(native-input! ctx st close) rendered (+ polls (:polls drained))
-                     (+ observations (count (:events drained)))]
-                    (let [st (if scripted? (input/script-gate! st) st)
-                          st (present! ctx st)
-                          shown? (= :presented (:last-outcome st))
-                          first? (zero? rendered)
-                          st (input/gate-presented st)
-                          ;; Boot's frame 1 is published only after success.
-                          st (if shown?
-                               (input/pump! (if first? st (input/presented st (:metrics st))))
-                               st)
-                          ;; Preserve the before/after scene pair through any
-                          ;; skips. Forward drained observations once it is shown.
-                          ready? (and (not (:quit? st)) (or (pos? rendered) shown?)
-                                      (or (not scripted?) (get-in st [:gate :after])))
-                          st (if ready? (reduce (partial native-input! ctx) st events) st)
-                          st (if (and ready? (not (:quit? st)))
-                               (resize-before-input! ctx st ((:metrics host))) st)
-                          deferred (if ready? [] events)
-                          remaining (- 16 (- ((:ticks host)) tick))]
-                      (input/check! (<= (count deferred) 4096)
-                                    "SDL observations exceeded deferred scripted-gate queue cap"
-                                    {:cap 4096 :events (count deferred)})
-                      (when (and (not (:quit? st)) (pos? remaining)) ((:delay-ms host) remaining))
-                      (recur st (if shown? (inc rendered) rendered) (:button-masks drained)
-                             (+ polls (:polls drained)) (+ observations (count (:events drained))) deferred))))))]
-        (when scripted?
-          (input/check! (>= (get-in st [:gate :presentations]) frames)
-                        "Window closed before scripted gate finished"
-                        {:frames rendered :requested frames :quit-event (:quit-event st)})
-          (let [{:keys [before after metrics]} (:gate st)]
-            (input/check! (and before after (or (:headless? host) (pos? polls)))
-                          "Script/presentation or live SDL drain was not exercised" {})
-            (input/check! (= metrics (:metrics initial)) "DPI changed during scripted scene pair; rerun gate" {})
-            (let [result (pixel-check! ctx st before after metrics)]
-              (println (str (if (:headless? host) "INPUT_GUI_HEADLESS" "INPUT_GUI_MAC")
-                            " frames=" (get-in st [:gate :presentations]) " skipped=" (:skipped-frames st)
-                            " surface=" (if (:headless? host) "SURF_HEADLESS" "SURF_WINDOW")
-                            " sdl-polls=" polls " sdl-events=" observations
-                            " rect-moved=" (if (:rect-moved result) "PASS" "FAIL")
-                            " clear-toggled=" (if (:clear-toggled result) "PASS" "FAIL")
-                            " pixel=PASS readback=offscreen-identical-scene"
-                            " avg-present-ms=" (double (/ (- ((:ticks host)) start) rendered)))))))
-        (input/teardown! st))
-      (finally (input/close-runtime! initial)))))
+  ([ctx host frames scripted?] (drive! ctx host frames scripted? nil))
+  ([ctx host frames scripted? resize-at]
+    (let [metrics ((:metrics host))
+          initial (cond-> (assoc (input/open-runtime! (input/initial metrics)) :next-req 1 :host host)
+                    scripted? (input/start-gate (:headless? host)))
+          start ((:ticks host))]
+      (try
+        (gpu/attach! ctx (:surface-kind host) (:pixel-width metrics) (:pixel-height metrics) (:handle-blob host))
+        (gpu/pipeline! ctx 2 (binary/encode-cfg (cond-> {:kind 0 :depth-attachment 0}
+                                                  (:headless? host) (assoc :color-format 1))) input/shader)
+        (gpu/checked (gpu/c-buffer ctx 1 9 192))
+        (gpu/poll! ctx false)
+        (let [[st rendered polls observations]
+              (loop [st initial rendered 0 masks {} polls 0 observations 0 deferred []]
+                (if (or (:quit? st) (>= rendered frames))
+                  [st rendered polls observations]
+                  (let [tick ((:ticks host))
+                        _ (when (and resize-at (= rendered (first resize-at)) (not (:resize-issued? st)))
+                            ((:resize-window! host) (second resize-at) (nth resize-at 2)))
+                        st (cond-> st (and resize-at (= rendered (first resize-at))) (assoc :resize-issued? true))
+                        retry-drained (:retry-drained st)
+                        masks (or (:button-masks retry-drained) masks)
+                        drained ((:drain-input! host) masks)
+                        events (vec (concat deferred (:deferred-input st) (:events retry-drained) (:events drained)))
+                        st (-> st (dissoc :retry-drained) (assoc :deferred-input [] :button-masks (:button-masks drained)))
+                        ;; Close remains immediate even while waiting for boot or
+                        ;; scripted presentation. Keep its raw type for diagnostics.
+                        close (first (filter #(or (= :input/quit (:input/kind %))
+                                                  (and (= :input/keyboard (:input/kind %))
+                                                       (:down? %) (= 41 (:scancode %)))) events))]
+                    (if close
+                      [(native-input! ctx st close) rendered (+ polls (:polls drained))
+                       (+ observations (count (:events drained)))]
+                      (let [st (if scripted? (input/script-gate! st) st)
+                            st (present! ctx st)
+                            shown? (= :presented (:last-outcome st))
+                            first? (zero? rendered)
+                            st (input/gate-presented st)
+                            ;; Boot's frame 1 is published only after success.
+                            st (if shown?
+                                 (input/pump! (if (and first? (nil? (:pending-metrics st))) st
+                                               (dissoc (input/presented st (or (:pending-metrics st) (:metrics st))) :pending-metrics)))
+                                 st)
+                            ;; Preserve the before/after scene pair through any
+                            ;; skips. Forward drained observations once it is shown.
+                            ready? (and (not (:quit? st)) (or (pos? rendered) shown?)
+                                        (or (not scripted?) (get-in st [:gate :after])))
+                            st (if ready? (reduce (partial native-input! ctx) st events) st)
+                            st (if (and ready? (not (:quit? st)) (empty? (:deferred-input st)))
+                                 (resize-before-input! ctx st (input/event-metrics (:metrics st) {:metrics ((:metrics host))})) st)
+                            deferred (if ready? [] events)
+                            remaining (- 16 (- ((:ticks host)) tick))]
+                        (input/check! (<= (+ (count deferred) (count (:deferred-input st)) (count (get-in st [:retry-drained :events]))) 4096)
+                                      "SDL observations exceeded deferred scripted-gate queue cap"
+                                      {:cap 4096 :events (count deferred)})
+                        (when (and (not (:quit? st)) (pos? remaining)) ((:delay-ms host) remaining))
+                        (recur st (if shown? (inc rendered) rendered) (:button-masks drained)
+                               (+ polls (:polls drained)) (+ observations (count (:events drained))) deferred))))))]
+          (when scripted?
+            (input/check! (>= (get-in st [:gate :presentations]) frames)
+                          "Window closed before scripted gate finished"
+                          {:frames rendered :requested frames :quit-event (:quit-event st)})
+            (let [{:keys [before after metrics]} (:gate st)]
+              (input/check! (and before after (or (:headless? host) (pos? polls)))
+                            "Script/presentation or live SDL drain was not exercised" {})
+              (input/check! (= metrics (:metrics initial)) "DPI changed during scripted scene pair; rerun gate" {})
+              (let [result (pixel-check! ctx st before after metrics)]
+                (when (not= metrics (:metrics st)) (resized-pixel-check! ctx st))
+                (println (str (if (:headless? host) "INPUT_GUI_HEADLESS" "INPUT_GUI_MAC")
+                              " frames=" (get-in st [:gate :presentations]) " skipped=" (:skipped-frames st)
+                              " surface=" (if (:headless? host) "SURF_HEADLESS" "SURF_WINDOW")
+                              " sdl-polls=" polls " sdl-events=" observations
+                              " rect-moved=" (if (:rect-moved result) "PASS" "FAIL")
+                              " clear-toggled=" (if (:clear-toggled result) "PASS" "FAIL")
+                              " pixel=PASS readback=offscreen-identical-scene"
+                              " avg-present-ms=" (double (/ (- ((:ticks host)) start) rendered)))))))
+          (input/teardown! st))
+        (finally (input/close-runtime! initial))))))
 
 
 (defn main!
   [args]
   (let [frames (if-let [v (second (drop-while #(not= "--frames" %) args))] (Long/parseLong v) 300)
+        resize-at (input/resize-at args)
         headless? (boolean (some #{"--headless"} args))
         scripted? (or headless? (boolean (some #{"--auto-close"} args)))]
     (input/check! (>= frames (if scripted? 2 1)) "--frames must be positive (at least 2 for scripted gate)" {})
+    (input/check! (not (and headless? resize-at)) "--resize-at requires an SDL window" {})
     (input/self-check!)
     (input/extraction-check! sdl-events/decode-input config)
     (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
     (let [run! (fn [host]
                  (let [ctx (gpu/create-context!)]
-                   (try (drive! ctx host frames scripted?)
+                   (try (drive! ctx host frames scripted? resize-at)
                         (finally (gpu/checked (gpu/c-destroy-context ctx))))))]
       (if headless?
         (run! (headless-host))
