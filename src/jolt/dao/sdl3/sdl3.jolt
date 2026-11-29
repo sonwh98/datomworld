@@ -1,7 +1,10 @@
 (ns dao.sdl3.sdl3
   "Minimal macOS SDL3 shell; all calls stay on the process main thread."
-  (:require [jolt.ffi :as ffi] [dao.postgraphics.wgpu :as gpu]
-            [dao.postgraphics.binary :as binary]))
+  (:require
+    [dao.postgraphics.binary :as binary]
+    [dao.postgraphics.wgpu :as gpu]
+    [dao.sdl3.events :as events]
+    [jolt.ffi :as ffi]))
 
 
 (ffi/load-library "/opt/homebrew/lib/libSDL3.dylib")
@@ -40,6 +43,61 @@
                    (fn [p]
                      (loop [exit? false]
                        (if (zero? (poll-event p)) exit?
-                           (let [b (ffi/read-array p 128) kind (binary/read-uint b 0 4)
-                                 escape? (and (= kind 768) (= 41 (binary/read-uint b 24 4)))]
-                             (recur (or exit? escape? (= kind 256) (= kind 528)))))))))
+                           (let [b (ffi/read-array p 128)]
+                             (recur (or exit? (events/exit-requested? b)))))))))
+
+
+;; SDL 3.4 SDL_events.h: common timestamp @8, keyboard scancode @24,
+;; keycode @28, modifiers @32, down/repeat @36/37. Motion state @24,
+;; x/y @28/32; button/down @24/25, x/y @28/32. SDL_Event is 128 bytes
+;; on the supported macOS 64-bit ABI. No changes to the native wgpu ABI.
+(ffi/defcfn window-pixel-size "SDL_GetWindowSizeInPixels" [:pointer :pointer :pointer] :uint8)
+(ffi/defcfn window-pixel-density "SDL_GetWindowPixelDensity" [:pointer] :float)
+(ffi/defcfn modifier-state "SDL_GetModState" [] :uint16)
+
+
+(defn metrics
+  "Active physical framebuffer extent and pixels/window-coordinate scale.
+   SDL mouse x/y are window coordinates, promoted to physical pixels below."
+  [window]
+  (gpu/with-native 4
+                   (fn [w]
+                     (gpu/with-native 4
+                                      (fn [h]
+                                        (when (zero? (window-pixel-size window w h))
+                                          (throw (ex-info (get-error) {})))
+                                        (let [width (binary/read-i32 (ffi/read-array w 4) 0)
+                                              height (binary/read-i32 (ffi/read-array h 4) 0)
+                                              scale (window-pixel-density window)]
+                                          (when-not (pos? scale) (throw (ex-info (get-error) {})))
+                                          {:pixel-width width :pixel-height height :dpi-scale scale}))))))
+
+
+(def decode-input events/decode-input)
+
+
+(defn drain-input!
+  "Main-thread SDL_PollEvent drain. State masks are folded in event order,
+   rather than querying SDL's final button state for every queued transition.
+   The caller carries button masks between drains; no hidden host state."
+  [window button-masks]
+  (gpu/with-native 128
+                   (fn [p]
+                     (loop [events [] button-masks button-masks]
+                       (if (zero? (poll-event p))
+                         {:events events :button-masks button-masks :polls (inc (count events))}
+                         (let [b (ffi/read-array p 128) kind (binary/read-uint b 0 4)
+                               id (binary/read-uint b 20 4)
+                               prior (get button-masks id 0)
+                               button (binary/read-uint b 24 1)
+                               mask (if (<= 1 button 32) (bit-shift-left 1 (dec button)) 0)
+                               buttons (case kind
+                                         1024 (binary/read-uint b 24 4)
+                                         1025 (bit-or prior mask)
+                                         1026 (bit-and prior (bit-not mask))
+                                         prior)
+                               button-masks (cond
+                                              (= kind 527) {}
+                                              (contains? #{1024 1025 1026} kind) (assoc button-masks id buttons)
+                                              :else button-masks)]
+                           (recur (conj events (decode-input b (metrics window) (modifier-state) buttons)) button-masks)))))))

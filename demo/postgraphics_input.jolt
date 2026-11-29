@@ -1,0 +1,211 @@
+(ns demo.postgraphics-input-mac
+  "Main-thread SDL -> portable packets -> voxel boot configuration ->
+   dao.gui.event stream binding -> solid-2d scene. Readback replays the exact
+   before/after submitted scenes on a separate RGBA8 offscreen attachment."
+  (:require
+    [dao.postgraphics.binary :as binary]
+    [dao.postgraphics.wgpu :as gpu]
+    [dao.sdl3.events :as sdl-events]))
+
+
+;; Explicit file load keeps the demo helper out of production classpaths and
+;; avoids a .jolt/.cljc resolver collision. No deps.edn change is needed.
+(load-file "demo/postgraphics_input.cljc")
+(in-ns 'demo.postgraphics-input-mac)
+(alias 'input 'demo.postgraphics-input)
+
+(def config {:f32-bits gpu/f32-bits})
+
+
+(defn write-scene!
+  [ctx scene metrics]
+  (gpu/copy-in (input/uniforms config scene metrics)
+               #(gpu/checked (gpu/c-write-buffer ctx 1 0 %1 %2))))
+
+
+(defn present!
+  [ctx st]
+  (let [{:keys [pixel-width pixel-height]} (:metrics st)]
+    (write-scene! ctx (:scene st) (:metrics st))
+    (loop [attempt 0]
+      (let [req (+ (:next-req st) attempt)
+            commands (input/commands config req 0 2 1 (:scene st) pixel-width pixel-height)
+            outcome (try (gpu/submit! ctx commands) :presented
+                         (catch Exception e
+                           (if (contains? input/retryable-surface-codes (:code (ex-data e)))
+                             (if (< attempt input/max-retry-attempts) :retry :skipped)
+                             (throw e))))]
+        (case outcome
+          :retry (do ((get-in st [:host :delay-ms]) 16) (recur (inc attempt)))
+          :skipped (-> st (assoc :next-req (inc req)) input/skipped)
+          :presented
+          (let [events (gpu/poll! ctx false)]
+            (input/check! (some #(and (= :wgpu/frame-presented (:event %)) (= req (:req/id %))) events)
+                          "Missing presentation fact" {:req req :events events})
+            (assoc st :next-req (inc req) :consecutive-skips 0 :last-outcome :presented)))))))
+
+
+(defn resize-before-input!
+  [ctx st metrics]
+  (if (= metrics (:metrics st)) st
+      (do
+        (gpu/checked (gpu/c-resize ctx (:pixel-width metrics) (:pixel-height metrics)))
+        ;; Publish geometry only after the resized scene has been submitted.
+        (let [shown (present! ctx (assoc st :metrics metrics))
+              st (assoc shown :metrics (:metrics st))]
+          (if (= :presented (:last-outcome st))
+            (input/pump! (input/presented st metrics))
+            st)))))
+
+
+(defn native-input!
+  [ctx st raw]
+  (if (or (= :input/quit (:input/kind raw))
+          (and (= :input/keyboard (:input/kind raw)) (:down? raw) (= 41 (:scancode raw))))
+    (assoc st :quit? true :quit-event (select-keys raw [:sdl/type :sdl/window-id :input/kind :scancode]))
+    (let [st (resize-before-input! ctx st (:metrics raw))]
+      (input/pump! (input/admit st (input/native-packet raw))))))
+
+
+(defn read-scene!
+  [ctx req scene metrics]
+  (let [{:keys [pixel-width pixel-height]} metrics]
+    (write-scene! ctx scene metrics)
+    (gpu/submit! ctx (input/commands config req 5 3 1 scene pixel-width pixel-height))
+    (gpu/poll! ctx true)
+    (gpu/readback! ctx 4 pixel-width pixel-height)))
+
+
+(defn pixel-check!
+  [ctx st before after metrics]
+  (gpu/poll! ctx true)
+  (gpu/checked (gpu/c-detach ctx))
+  (let [{:keys [pixel-width pixel-height]} metrics]
+    (gpu/attach! ctx 2 pixel-width pixel-height (binary/frozen []))
+    (gpu/pipeline! ctx 3 (binary/encode-cfg {:kind 0 :color-format 1 :depth-attachment 0}) input/shader)
+    (gpu/texture! ctx 4 (binary/encode-descriptor :texture {:width pixel-width :height pixel-height :format 1 :usage 3}))
+    (gpu/view! ctx 5 4 (binary/encode-descriptor :view {}))
+    (let [pixels-before (read-scene! ctx (:next-req st) before metrics)
+          pixels-after (read-scene! ctx (inc (:next-req st)) after metrics)
+          result (input/pixel-oracle pixels-before pixels-after pixel-width pixel-height)]
+      (input/check! (:pass? result) "Input pixel self-check failed" result)
+      result)))
+
+
+(defn headless-host
+  []
+  {:surface-kind 2 :headless? true
+   :metrics (fn [] {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
+   :handle-blob (binary/frozen [])
+   :ticks (fn [] (System/currentTimeMillis))
+   ;; No display cadence or acquisition wait is needed for SURF_HEADLESS.
+   :delay-ms (fn [_] nil)
+   :drain-input! (fn [masks] {:events [] :button-masks masks :polls 0})})
+
+
+(defn window-host
+  [window]
+  (let [sdl (fn [name] (ns-resolve 'dao.sdl3.sdl3 name))]
+    {:surface-kind 1 :headless? false
+     :metrics (fn [] ((sdl 'metrics) window))
+     :handle-blob ((sdl 'handle-blob) window)
+     :ticks (sdl 'ticks) :delay-ms (sdl 'delay-ms)
+     :drain-input! (fn [masks] ((sdl 'drain-input!) window masks))}))
+
+
+(defn drive!
+  [ctx host frames scripted?]
+  (let [metrics ((:metrics host))
+        initial (cond-> (assoc (input/open-runtime! (input/initial metrics)) :next-req 1 :host host)
+                  scripted? (input/start-gate (:headless? host)))
+        start ((:ticks host))]
+    (try
+      (gpu/attach! ctx (:surface-kind host) (:pixel-width metrics) (:pixel-height metrics) (:handle-blob host))
+      (gpu/pipeline! ctx 2 (binary/encode-cfg (cond-> {:kind 0 :depth-attachment 0}
+                                                (:headless? host) (assoc :color-format 1))) input/shader)
+      (gpu/checked (gpu/c-buffer ctx 1 9 192))
+      (gpu/poll! ctx false)
+      (let [[st rendered polls observations]
+            (loop [st initial rendered 0 masks {} polls 0 observations 0 deferred []]
+              (if (or (:quit? st) (and scripted? (>= (get-in st [:gate :presentations]) frames)))
+                [st rendered polls observations]
+                (let [tick ((:ticks host))
+                      drained ((:drain-input! host) masks)
+                      events (into deferred (:events drained))
+                      ;; Close remains immediate even while waiting for boot or
+                      ;; scripted presentation. Keep its raw type for diagnostics.
+                      close (first (filter #(or (= :input/quit (:input/kind %))
+                                                (and (= :input/keyboard (:input/kind %))
+                                                     (:down? %) (= 41 (:scancode %)))) events))]
+                  (if close
+                    [(native-input! ctx st close) rendered (+ polls (:polls drained))
+                     (+ observations (count (:events drained)))]
+                    (let [st (if scripted? (input/script-gate! st) st)
+                          st (present! ctx st)
+                          shown? (= :presented (:last-outcome st))
+                          first? (zero? rendered)
+                          st (input/gate-presented st)
+                          ;; Boot's frame 1 is published only after success.
+                          st (if shown?
+                               (input/pump! (if first? st (input/presented st (:metrics st))))
+                               st)
+                          ;; Preserve the before/after scene pair through any
+                          ;; skips. Forward drained observations once it is shown.
+                          ready? (and (or (pos? rendered) shown?)
+                                      (or (not scripted?) (get-in st [:gate :after])))
+                          st (if ready? (reduce (partial native-input! ctx) st events) st)
+                          st (if ready? (resize-before-input! ctx st ((:metrics host))) st)
+                          deferred (if ready? [] events)
+                          remaining (- 16 (- ((:ticks host)) tick))]
+                      (input/check! (<= (count deferred) 4096)
+                                    "SDL observations exceeded deferred scripted-gate queue cap"
+                                    {:cap 4096 :events (count deferred)})
+                      (when (pos? remaining) ((:delay-ms host) remaining))
+                      (recur st (if shown? (inc rendered) rendered) (:button-masks drained)
+                             (+ polls (:polls drained)) (+ observations (count (:events drained))) deferred))))))]
+        (when scripted?
+          (input/check! (>= (get-in st [:gate :presentations]) frames)
+                        "Window closed before scripted gate finished"
+                        {:frames rendered :requested frames :quit-event (:quit-event st)})
+          (let [{:keys [before after metrics]} (:gate st)]
+            (input/check! (and before after (or (:headless? host) (pos? polls)))
+                          "Script/presentation or live SDL drain was not exercised" {})
+            (input/check! (= metrics (:metrics initial)) "DPI changed during scripted scene pair; rerun gate" {})
+            (let [result (pixel-check! ctx st before after metrics)]
+              (println (str (if (:headless? host) "INPUT_GUI_HEADLESS" "INPUT_GUI_MAC")
+                            " frames=" (get-in st [:gate :presentations]) " skipped=" (:skipped-frames st)
+                            " surface=" (if (:headless? host) "SURF_HEADLESS" "SURF_WINDOW")
+                            " sdl-polls=" polls " sdl-events=" observations
+                            " rect-moved=" (if (:rect-moved result) "PASS" "FAIL")
+                            " clear-toggled=" (if (:clear-toggled result) "PASS" "FAIL")
+                            " pixel=PASS readback=offscreen-identical-scene"
+                            " avg-present-ms=" (double (/ (- ((:ticks host)) start) rendered)))))))
+        (input/teardown! st))
+      (finally (input/close-runtime! initial)))))
+
+
+(defn main!
+  [args]
+  (let [frames (if-let [v (second (drop-while #(not= "--frames" %) args))] (Long/parseLong v) 300)
+        headless? (boolean (some #{"--headless"} args))
+        scripted? (or headless? (boolean (some #{"--auto-close"} args)))]
+    (input/check! (>= frames (if scripted? 2 1)) "--frames must be positive (at least 2 for scripted gate)" {})
+    (input/self-check!)
+    (input/extraction-check! sdl-events/decode-input config)
+    (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
+    (let [run! (fn [host]
+                 (let [ctx (gpu/create-context!)]
+                   (try (drive! ctx host frames scripted?)
+                        (finally (gpu/checked (gpu/c-destroy-context ctx))))))]
+      (if headless?
+        (run! (headless-host))
+        (do
+          ;; SDL and its AppKit shim are never loaded in headless mode.
+          (require 'dao.sdl3.sdl3)
+          (let [window ((ns-resolve 'dao.sdl3.sdl3 'open!))]
+            (try (run! (window-host window))
+                 (finally ((ns-resolve 'dao.sdl3.sdl3 'destroy-window) window)
+                          ((ns-resolve 'dao.sdl3.sdl3 'quit))))))))))
+
+
+(main! *command-line-args*)

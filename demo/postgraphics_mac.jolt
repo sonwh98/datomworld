@@ -46,6 +46,11 @@
     pass?))
 
 
+(def max-retry-attempts 300)
+(def max-consecutive-skips 1000)
+(def retryable-surface-codes #{-10 -12 -13})
+
+
 (defn present-visible!
   [ctx n]
   (loop [attempt 0]
@@ -53,14 +58,19 @@
           outcome (try (gpu/submit! ctx (commands req 0 1 800 600))
                        :presented
                        (catch Exception e
-                         (if (and (contains? #{-12 -13} (:code (ex-data e))) (< attempt 300)) :retry (throw e))))]
-      (if (= :retry outcome)
-        (if (sdl/exit-requested?) false
-            (do (sdl/delay-ms 16) (recur (inc attempt))))
+                         (if (contains? retryable-surface-codes (:code (ex-data e)))
+                           (if (< attempt max-retry-attempts) :retry :skipped)
+                           (throw e))))]
+      (case outcome
+        :retry (if (sdl/exit-requested?)
+                 :exit
+                 (do (sdl/delay-ms 16) (recur (inc attempt))))
+        :skipped :skipped
+        :presented
         (let [events (gpu/poll! ctx false)]
           (when-not (some #(and (= :wgpu/frame-presented (:event %)) (= req (:req/id %))) events)
             (throw (ex-info "Missing presentation fact" {:frame n :events events})))
-          true)))))
+          :presented)))))
 
 
 (defn main!
@@ -81,18 +91,34 @@
               (gpu/pipeline! ctx 1 (binary/encode-cfg {:depth-attachment 0}) shader)
               (gpu/poll! ctx false)
               (let [start (sdl/ticks)
-                    rendered (loop [n 0]
-                               (if (or (= n frames) (sdl/exit-requested?)) n
-                                   (let [tick (sdl/ticks)]
-                                     (if-not (present-visible! ctx n) n
-                                             (do
-                                               ;; FIFO is native vsync; also bound producer cadence.
-                                               (let [remaining (- 16 (- (sdl/ticks) tick))]
-                                                 (when (pos? remaining) (sdl/delay-ms remaining)))
-                                               (recur (inc n)))))))
+                    [rendered skipped]
+                    (loop [n 0 skipped 0 consecutive-skips 0]
+                      (if (or (= n frames) (sdl/exit-requested?))
+                        [n skipped]
+                        (let [tick (sdl/ticks)]
+                          (case (present-visible! ctx n)
+                            :exit [n skipped]
+                            :skipped
+                            (let [skipped (inc skipped)
+                                  consecutive-skips (inc consecutive-skips)]
+                              (when (> consecutive-skips max-consecutive-skips)
+                                (throw (ex-info "Consecutive skipped-frame cap (1000) exhausted"
+                                                {:frame n :skipped skipped
+                                                 :consecutive-skips consecutive-skips
+                                                 :cap max-consecutive-skips})))
+                              (let [remaining (- 16 (- (sdl/ticks) tick))]
+                                (when (pos? remaining) (sdl/delay-ms remaining)))
+                              (recur (inc n) skipped consecutive-skips))
+                            :presented
+                            (do
+                              ;; FIFO is native vsync; also bound producer cadence.
+                              (let [remaining (- 16 (- (sdl/ticks) tick))]
+                                (when (pos? remaining) (sdl/delay-ms remaining)))
+                              (recur (inc n) skipped 0))))))
                     elapsed (- (sdl/ticks) start)]
                 (pixel-check! ctx (inc (* 1000 rendered)))
-                (println (str "DEMO frames=" rendered " avg-present-ms=" (double (/ elapsed (max 1 rendered)))
+                (println (str "DEMO frames=" rendered " skipped=" skipped
+                              " avg-present-ms=" (double (/ elapsed (max 1 rendered)))
                               " pixel=PASS readback=offscreen-identical-scene")))
               (finally (gpu/checked (gpu/c-destroy-context ctx)))))
           (finally (sdl/destroy-window window) (sdl/quit)))))))

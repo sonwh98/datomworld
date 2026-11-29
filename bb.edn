@@ -1,11 +1,18 @@
 {:tasks
  {build:jolt-wgpu
-  {:doc "Build the W0a native wgpu cdylib (production eighteen-symbol ABI)"
+  {:doc "Build native wgpu production/demo images: macOS window/headless, Linux headless (production eighteen-symbol ABI)"
    :task (shell "bash" "tools/jolt-wgpu-build.sh" "build")}
 
   probe:jolt-wgpu
   {:doc "Run headless wgpu readback/panic probes and verify production exports"
    :task (shell "bash" "tools/jolt-wgpu-build.sh" "probe")}
+
+  demo:postgraphics-input-mac
+  {:doc "SDL3 keyboard/pointer via shared voxel input and dao.gui.event. --frames N --auto-close runs the windowed gate; --headless --frames N runs the SURF_HEADLESS scripted gate + readback without SDL; requires build:jolt-wgpu and JOLT_HOME or bootstrap:jolt."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bash" "-c"
+                        "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; if [ -z \"${JOLT_WGPU_LIBRARY:-}\" ]; then case $(uname -s) in Darwin) export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\" ;; *) export JOLT_WGPU_LIBRARY=\"$PWD/build/native/linux/jolt-wgpu/lib/demo/libjolt_wgpu.so\" ;; esac; fi; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/postgraphics_input.jolt \"$@\""
+                        "demo:postgraphics-input-mac" *command-line-args*)))}
 
   demo:earth-moon-mac
   {:doc "Shared Earth/Moon scene through the Jolt/Metal terminal; --frames N (600), --auto-close. Procedural textures; requires build:jolt-wgpu and JOLT_HOME or bootstrap:jolt."
