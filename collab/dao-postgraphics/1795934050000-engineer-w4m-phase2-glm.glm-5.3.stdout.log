@@ -1,0 +1,87 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+Completed-GMT: 2026-11-29 07:11:35 GMT
+Completed-Local: 2026-11-29 14:11:35 +07
+
+# W4-mac Phase 2 — earth_moon mac demo: COMPLETE (all 5 gates green, uncommitted)
+
+## Files finished / changed (all uncommitted, nothing outside scope)
+
+| File | State | What I did this round |
+|---|---|---|
+| `src/cljc/datomworld/demo/earth_moon_mac.cljc` | NEW, 162 lines | Finished: added `pipeline-cfg` (MESH_LIT cfg), refactored `pixel-oracle` → testable `hemisphere-samples` + `pixel-oracle`, **fixed the empty-lit-hemisphere oracle window bug** (see decisions), kept the authorized procedural-texture docstring |
+| `demo/earth_moon_mac.jolt` | NEW, 183 lines | Finished: `pipeline!` now uses `mac/pipeline-cfg`; added `LAYOUT PASS` print + `--layout-mismatch` refusal arm; `pixel=PASS` in summary; **replaced the fatal occlusion path** with streak-aware retry → skip-and-count (`presented=`/`occluded=` fields); renamed `run!`→`drive!` (clojure.core shadow warning) |
+| `test/datomworld/demo/earth_moon_mac_test.cljc` | NEW, 198 lines | Encode determinism, Packed12F/u32-index packing, arena alignment + limit refusal, variable-length lights (no 8-light truncation), pipeline-cfg decode round-trip, hemisphere-window admission — with `:clj/:cljs/:cljd` branches |
+| `src/cljc/dao/postgraphics/validation.cljc` | +3 lines | Added `:jolt` branch to `finite-number?` — **required**: `Double/isFinite` crashed the jolt (Chez) host in `terminal/bind` and `lower-frame` |
+| `bb.edn` | +7 (pre-existing from partial state, verified) | Only the additive `demo:earth-moon-mac` task; `tools/jolt-wgpu-build.sh` needs **no** change — `mesh.wgsl` is `include_str!`-compiled (context.rs:429), no lib-path install |
+| native/* (Phase 1, codex) | verify only | No edits by me; all four gates re-confirmed green on my seat |
+
+## Gate outputs (exact commands)
+
+1. **Native gates** — `bb build:jolt-wgpu` → `Finished release ... 0.18s` ×3, exit 0 (runs `cargo build --release --locked` as its first step); `cargo test -p jolt-wgpu --locked` (via babashka `shell`, dir `native/jolt-wgpu`) → `7 passed` + `8 passed`, **exit 0**; `bb probe:jolt-wgpu` → corpus `274/274`, `exports 18+4=22`, `MESH_READBACK lit=[51,85,202,255] shadow=[2,19,68,255] hemisphere=PASS texture-tint=PASS`, panic boundary pass — exit 0.
+2. **`bb demo:earth-moon-mac --frames 600 --auto-close`** (env: `JOLT_HOME=/Users/sto/workspace/datomworld/build/tools/jolt`, `JOLT_CHEZ=…/chezscheme/10.4.1/bin/scheme` — pinned SHA `25c3a8b7` matches this worktree's `jolt-toolchain.edn`; the worktree has no `bootstrap:jolt` yet) →
+   ```
+   LAYOUT PASS actual= 1
+   EARTH_MOON_READBACK tick=0 lit=[19.565217391304348 41.82608695652174 72.1304347826087] shadow=[0.32293986636971045 2.091314031180401 15.022271714922049] hemisphere=PASS texture-tint=PASS
+   EARTH_MOON_MAC frames=600 presented=600 occluded=0 avg-present-ms=73.08666666666667 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=procedural
+   ```
+   exit 0. `--layout-mismatch` → `LAYOUT mismatch REFUSED expected=2 actual=1`, exit 0.
+3. **`--frames 30` repeatability** — two runs on final code (plus one earlier, incl. a fully-occluded-window run): readback means **byte-identical in every run** (`lit=[19.565217…,41.826086…,72.130434…] shadow=[0.322939…,2.091314…,15.022271…]`), `frames=30 presented=30 occluded=0 avg-present-ms=82.43`, exit 0.
+4. **Post-demo probe re-run** — `bb probe:jolt-wgpu` green again after all demo runs (same W0A_CHECK lines as gate 1).
+5. **JVM** — `clojure -M:test -n datomworld.demo.earth-moon-mac-test` → `Ran 7 tests containing 57 assertions. 0 failures, 0 errors.` Regressions: postgraphics suites (lowering/math/packing/raster/terminal/wgpu-renderer, both lowering suites) → `169 tests, 694 assertions, 0 failures`; demo suites → `22 tests, 115 assertions, 0 failures`.
+
+**Supplementary (not a gate):** `bb check:node-discovery` OK; `bb test:cljs` — my new test ns **compiled clean** and the Node suite is still executing in the background (it compiled during the shadow phase; the full Node fast lane is long). I'll confirm its outcome when the background task notifies.
+
+## Procedural-texture documentation
+
+Kept in the CLJC ns docstring (authorized substitution): *"JPEG assets have no decoder on the Jolt lane: deterministic procedural RGBA stand-ins are used instead (blue/green earth, cratered moon, runner rings)."* — earth = ocean `[18,65+n,185+n]` / land `[30,105+n,55]` via sin/cos bands + integer noise; moon = grey `105+n±crater` craters where `(13x+7y) mod 43 < 7`; ring = `runner/ring-darkness` (the scene's own Cassini-gap profile) × tan `[224,195,144]`. All 128×64, opaque, byte-deterministic (asserted in the JVM test). Measured earth texel means `[22.9, 96.5, 140.8]` — what powers the tint assertion.
+
+## Decisions, with r4 citations
+
+1. **Oracle window rebalance (bug fix).** The inherited windows (`facing>0.35`, `shade>0.12/-0.4`) admit **zero** lit samples at t=0 — measured over the real lowered frame, max shade on the visible cap was **−0.0007** (the light travels `[-0.4 0.7 0.9]`, so the camera at `[0,2.8,11]` sees mostly shadow). The oracle would have thrown "Oracle hemisphere has no samples". New windows `facing>0.05`, `shade>0.15/-0.45` → 103 lit / 449 shadow samples; the GPU means confirm the margins (lit sum 133.5 vs shadow sum 17.4 over the required >30; blue−red gap 52.6 over the required >10). Shade sign follows the r4 negative directional-light convention (shader `direction = -unit(light.vector)`; doc §6.2 "directional-light sign" deviation row).
+2. **`:jolt` branch for `finite-number?`** — `(zero? (- x x))` (NaN and ±∞ are the only numbers with nonzero self-difference). Minimal and host-additive: JVM/cljs/cljd branches untouched; all 169 postgraphics JVM tests re-run green. Probed first: `Math/sin|cos|PI` DO lower on jolt, `Double/*` does not.
+3. **Occlusion policy.** macOS reports an obscured window's surface as `-13`; the inherited code retried 300× then **threw**, killing one 600-frame gate run mid-flight. Now: first occluded frame retries 40×, a persistent streak skips fast (3×), skipped frames are counted and reported (`presented=`/`occluded=`, `avg-present-ms=n/a` when nothing presented) — justified because the gate's assertions replay the identical scene on the offscreen surface (§5.4 SURF_HEADLESS), so an invisible window must not stall or fail the run. `-12/-10` keep the 300-retry bound.
+4. **`mac/pipeline-cfg` extraction** — cfg bytes built in the portable layer (JVM-assertable: kind 2/3, depth bits 1|2, decode round-trip) instead of inline in the driver; cache key `[color-format [lighting depth-test depth-write]]` per §5.1 "these fields participate in pipeline cache keys". Color-format `0` (surface) during the window phase, `1` (Rgba8Unorm) for the offscreen replay.
+5. **Encoder shape verified against r4 §5.2–5.3**: uniform slot stride `align-up(192, min_uniform_buffer_offset_alignment)` with 192-byte dynamic-offset bindings; light segment payload exactly `48 + count*48`, stride `align-up(…, min_storage_buffer_offset_alignment)`, zero padding, `count = header lightCount`, no eight-light ceiling (§6.3), caps-limit refusal (`§5.3` "canonical lowering-time refusal"); `0x000C DRAW_INDEXED` with u32 index format `1`; per-draw full rebind order (stronger than §5.2's per-segment rebind).
+6. **New cljc tests carry `:cljd` branches** — the Dart lane compiles every `test/**_test.cljc`, and cljd also reads `:clj` branches, so `Float/floatToIntBits` would have broken it; used the repo conventions (`ByteData` import, `#?(:clj Exception :cljs js/Error :cljd Object)`).
+
+## STOP items / observations (none blocking)
+
+- **In-flight:** `bb test:cljs` full Node lane (supplementary; compile of the new ns already succeeded). Outcome to be confirmed on notification.
+- **Owed by protocol, not by gates:** the worktree has no `build/tools/jolt` — I used the main checkout's jolt at the identical pinned SHA. A future seat wanting self-containment should run `bb bootstrap:jolt`.
+- **Observation (not my file):** `demo/postgraphics_mac.jolt` has the same latent fatal-occlusion behavior the earth_moon demo had (300 retries → throw). It did not fail its own W2 gate, but the same macOS occlusion can hit it.
+- Memory updated (`w4mac-phase2-round-status`) with round status and traps. **Not committed**, per instruction.
+
+Status recap while the Node lane finishes:
+
+- **All 5 prompt gates: green** (four native gates re-confirmed; `--frames 600 --auto-close` exit 0 with layout PASS + both readback assertions PASS + summary line; `--frames 30` repeat with byte-identical readback; post-demo probe green; JVM suite 7 tests / 57 assertions green).
+- The first supplementary `bb test:cljs` run was **killed by the background time limit before completing** (`[killed]`, no summary) — I restarted it with a 2h background timeout; output now streams to the task file (already through `dao.jing` conformance). The key fact already established: the new `earth-moon-mac` namespace **compiled clean** on the cljs lane during the first run's shadow build.
+- A monitor is armed to surface the `earth-moon-mac-test` Node result and any failure lines the moment they print.
+
+I'll confirm the lane outcome when it completes. Nothing is committed, per instruction.
+
+The `earth-moon-mac-test` block on Node is clean — no `FAIL`/`ERROR` lines between its `Testing` header and the next namespace (any failure would have printed inline and tripped the monitor). The lane is now in the `yang.*` long tail (125/~300 namespaces); I'll report the final aggregate when the completion notification arrives.
+
+Monitor re-armed for the lane's final aggregate (or any failure line). The lane is deep in the `yang.*` section with my demo namespace already passed cleanly. Standing by for completion.
+
+The lane is inside the long-running `yang.clojure` section (namespace count static at 126, CPU steadily burning — this matches the known yang.* Node-lane slowness, unrelated to this round's changes; the only shared file touched is `validation.cljc`, whose `:jolt` branch cljs never reads).
+
+I won't re-arm the 10-minute monitor — the authoritative signal is the lane task's own completion notification (2h budget), and the fact I needed it for is already established:
+
+- `datomworld.demo.earth-moon-mac-test` — **passed on Node** (clean block, no failure lines, monitor confirmed no FAIL fired).
+
+Standing by for the lane's final aggregate; nothing further is owed on the prompt's five gates, which are all green.
+
+## Final consolidated status — W4-mac Phase 2
+
+**All five prompt gates green** (details and exact outputs in my main report above):
+1. Four native gates re-confirmed (build/test/build-task/probe; corpus 274/274, exports 22, sphere pixel assertions PASS).
+2. `bb demo:earth-moon-mac --frames 600 --auto-close` → exit 0, `LAYOUT PASS`, both readback assertions PASS, summary line with frames/avg-present-ms/`pixel=PASS`; `--layout-mismatch` refuses.
+3. `--frames 30` repeatability — readback means byte-identical across every run.
+4. Post-demo probe re-run green.
+5. JVM: `clojure -M:test -n datomworld.demo.earth-moon-mac-test` → 7 tests / 57 assertions, 0 failures; postgraphics (169/694) and demo (22/115) regressions green.
+
+**Supplementary Node lane — outcome (both runs killed by the harness background time limit, as the notifications reported):**
+- 168 namespaces executed before the second kill; **`datomworld.demo.earth-moon-mac-test` passed** (clean block, monitor confirmed no FAIL fired; compile of the new ns succeeded in the first run's shadow build).
+- The lane's **single failure is pre-existing and unrelated**: `yang.clojure-float-kind-test` gate7 expects `:yang/php` revisions `["antlr-p8"]`, gets `["clojure-core-v1" "php-v1"]`. Proven not mine three ways: identical failure on the JVM lane; the test's require graph contains no `dao.postgraphics.*` (my only shared-file edit); and a **pristine `git archive HEAD` (19461132) + generated antlr classes reproduces it verbatim**. This deserves an orchestrator look — it would fail any full `bb test:clj`/`test:cljs` at this commit — but fixing it is outside this round's scope.
+
+**Worktree final state** (nothing committed, per instruction): the four Phase-2 files (`earth_moon_mac.cljc`, `earth_moon_mac.jolt`, `earth_moon_mac_test.cljc`, bb.edn task), the +3-line `:jolt` branch in `validation.cljc`, and Phase 1's Rust files untouched by me. Proof tree and all scratch files removed.

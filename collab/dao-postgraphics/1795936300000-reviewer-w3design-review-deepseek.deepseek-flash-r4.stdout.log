@@ -1,0 +1,75 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-29 09:16:39 GMT
+Completed-Local: 2026-11-29 16:16:39 +07
+
+# r4 verification — `docs/design/dao.postgraphics.w3.md` @ `8d3d9053`
+
+**Verdict: REQUEST-CHANGES.** The r3 blocker C1 (90° convex corner) is genuinely fixed, and L1–L7 are acceptably recorded — with one residual: the r4's corner patch is exact only at 90°, while the M3 contract still claims a 4/255 bound for **non-90°** corners. That claim is false for acute corners (a 45° apex is ~32/255 off), and G1-4/G3-1 contain no non-90° absolute fixture; G3-2 parity cannot catch it because both sides consume the same vertices. This is the remaining/new blocker (C2).
+
+Line numbers are the r4 doc (`git show 8d3d9053:docs/design/dao.postgraphics.w3.md`).
+
+## 1. C1 re-derivation: the 90° corner is fixed
+
+For the `1.5×1.5` square `[31.75,33.25]²`, the exact box-filter coverage of the corner pixel `[31,32]²` is
+`α = (x+0.5−31.75)₊ · (y+0.5−31.75)₊` at the pixel centre `(31.5,31.5)`:
+`(0.25)(0.25)=0.0625`.
+
+The r4 Case 1 (`w3.md:165–183`) now decomposes the AA zone from the surviving Pass 2 core boundary:
+- **Edge rectangles** (`:169–173`) give exact 1D `cov(d)=0.5−d` along each core edge; the core edge is at `d=−0.5` from the Pass 1 edge, and the outer rail at `d=+0.5`, so the edge neighbours read `0.250`.
+- **Corner patch** (`:174–183`): `X(u,v)=Q_j+(1−u)n_{out,j−1}+(1−v)n_{out,j}`, `cov(u,v)=u·v`. For the bottom-left core corner `Q_j=(32.25,32.25)`, the patch is `[31.25,32.25]²`, and the corner pixel centre maps to `(u,v)=(0.25,0.25)`; `u·v=0.0625` — exactly the 2D box-filter area. The patch, edge rectangles, and core partition the 1-px dilated support without overlap.
+- **Grid error**: the `K_c=4` triangle mesh interpolates `u·v`; the quadratic remainder over a half-cell triangle is `h_c²/4=1/(4K_c²)=1/64≈3.98/255`, within the G3 4/255 corner tolerance for arbitrary sub-pixel offsets.
+- **Fixture**: the 3×3 sum `1 + 4(0.25) + 4(0.0625)=2.250`; edge neighbours `0.250`; corners `0.0625` (`w3.md:647`); the 90° corner is now exact at the fixture's pixel centres, which are `K_c=4` grid nodes.
+
+**C1 fixed.** The r3 1D miter's `0.25` at the corner is replaced by the correct `0.0625`.
+
+## 2. Remaining/new blocker C2 — non-90° convex corners
+
+The corner patch `cov(u,v)=u·v` is exact only when the two edges are perpendicular. For a general convex corner the exact coverage is not the product of the two 1D edge coverages; the corner overlap term differs.
+
+**45° interior apex example.** A unit pixel centred on the shape apex of a 45° wedge has exact coverage equal to the triangle `0.5·0.5·0.5 = 0.125`. The corner-patch parameterization gives `u=v=0.5` at the apex (the 1D edge coverage is 0.5 on each side) → `u·v = 0.25`, an error of `0.125 ≈ 32/255`. Worse, for acute corners the apex lies **outside** the patch's `[0,1]²` domain: the apex is at `Q_j + c(n₁+n₂)` with `c = 0.25/sin²(θ/2)`; for `θ=45°`, `c=1.707>1`, while the patch's outer corner is at `c=1` (`X(0,0)`), so the patch does not even reach the apex pixel; the bevel projection at `‖X−Q‖>1.5` does not repair the coverage.
+
+The r4's own M3 line (`w3.md:635`) says: *"At non-90° corners … the piecewise-linear mesh is a bounded approximation governed by Gate G3's pixel-accuracy contract … fringe/corner pixels max |Δc| ≤ 4/255."* That is not supported:
+- G1-4 (`:647`) includes the 90° `1.5×1.5` square corner; **no non-90° absolute corner fixture**.
+- G3-1 (`:650`) runs the six fixtures (all straight/90°/compact); **no non-90° corner**.
+- G1-3 asserts the 5-point CW star's **centre** only; the acute tips (the non-90° case) are not asserted.
+- G3-2 is CPU/GPU parity over identical vertices; it cannot detect a wrong corner construction.
+
+So the M3/G1-4/G3-1 reconciliation is clean for 90° but not for non-90°: the M3 4/255 claim is unproven and false at acute corners (32/255 at 45°, larger for sharper apexes), and the gate set cannot falsify it.
+
+**Required fix:** either
+1. Use the exact 2D box-filter area for arbitrary convex corners (e.g., clip the corner wedge/triangle against each corner pixel and emit the exact area, analogous to Case 2b), or prove a bound for the `u·v` patch at non-90° angles and use it in M3; and
+2. Add an absolute non-90° corner fixture to G1-4/G3-1 (e.g., a 45° and/or the star's acute tips, with the closed-form 2D area per pixel, not just the centre), and correct the M3 line from "4/255 at non-90° corners" to the actual bound/construction.
+
+Until then, C2 is a remaining blocker: the design's own non-90° corner contract is not met by the construction and is not tested.
+
+## 3. L1–L7 ledger verification
+
+| Ledger | r4 evidence | Status |
+|---|---|---|
+| **L1** N=32 area claim | `w3.md:252–254`: `N ≥ 48`; `r≤0.5`; area error `≤0.57/255<1/255`; G1-4 disk uses `N=48` (`:647`). Re-derived: N=48 polygon vs `πr²` at `r=0.5` is 0.57/255. | **ACCEPTED** |
+| **L2** Case 2b holes/non-convex | `w3.md:193–198`: per-Pass-1-triangle Sutherland–Hodgman pixel clipping; holes `W=0` excluded; areas summed. | **ACCEPTED** |
+| **L3** curved thin strips | `w3.md:192`: `O(h·κ)` curvature bias, G3-bounded. | **ACCEPTED** (stated approximation) |
+| **L4** sub-pixel inter-component fringe overlap | `w3.md:192` and §7.3 `:696–698`: overlapping box-filter supports composite sequentially via source-over; documented. | **ACCEPTED** |
+| **L5** short-edge turns | `w3.md:167,171,173`: fringes from surviving positive-length core edges; no Pass-1 short-edge extrusion; G1-4 short-edge+90° fixture (`:647`). | **ACCEPTED** |
+| **L6** corner bound | `w3.md:181–183`: 90° `K_c=4` bound `1/64≈3.98/255<4/255`; M3 `:634`. | **PARTIAL** — 90° accepted; non-90° is C2 |
+| **L7** r2 ledgers | M4 `:307` "16×16 supersampled (257-level), 8-bit quantized"; M2 G1-2 `:647` "or rounding to the same lattice point"; M1 `:319` parameter renamed `s`; B6 caps `:236–237` marked internal/v3-butt; B1 image AA `:636`; translucent-fill fringe `:696–698`. | **ACCEPTED** |
+
+## 4. Scan for other new defects
+
+- **C2 above** (non-90° corner construction/M3/G1-4/G3-1) is the material one.
+- The r4 calls the corner patch "bilinear" (`w3.md:174–179`), but the mesh is 16 sub-quads = 32 **triangles** with linearly interpolated vertex coverage; the error bound (`:181–183`) is the triangle bound. Wording only; the bound is correct.
+- The G1-4 "six fixtures" count and the N1–N5 labels are consistent; the `1.5×1.5` square corner sample coordinates `(0.25,0.25)` are `K_c=4` grid nodes, so the 1/255 corner assertion is satisfiable at the fixture's fixed placement.
+- G5 replay wiring is unchanged from the accepted r3 version (`w3.md:652`): window `Bgra8Unorm` → headless `Rgba8Unorm`, `:wgpu/surface-reconfigured` folded into `renderer/handle-event`, pipeline re-mint at advancing `:next-res`, atlas/vertex reuse, `readback!` res 0, §4.4 row mapping. **Still fixed.**
+- No new binary/wire/ABI, Test 2, or font-atlas regressions were introduced by the r4 edits.
+
+## 5. What would flip this to APPROVE
+
+1. Fix C2: exact 2D corner coverage for arbitrary convex corners (or a proven non-90° bound), plus an absolute 45°/acute-tip fixture in G1-4/G3-1 and a corrected M3 non-90° line.
+2. (Recommended, not blocking) Rename the "bilinear" corner patch to "piecewise-linear triangle patch" for precision.
+
+Everything else in r4 — C1's 90° construction and proof, L1–L5 and L7, the 90° M3/G1-4/G3-1 reconciliation, the N1–N5 fixtures, G5 replay wiring, and the earlier B/M/N resolutions — is accepted.
+
+**Remaining blocker: C2 (non-90° convex-corner coverage and its M3/G1-4/G3-1 reconciliation). Verdict: REQUEST-CHANGES.**
+
+**Verification performed (read-only):** `git show 8d3d9053:docs/design/dao.postgraphics.w3.md` (701 lines), `git diff ed557100..8d3d9053`, the r4 §2.3-4/§2.4/§5.3/§6/§7 sections cited above, and the merged-stack references used in earlier rounds (`math.cljc:321`, `context.rs` headless/readback, `wgpu_renderer.cljc` pipeline/event handling). Re-derived the exact 90° box-filter corner coverage (`0.0625` at the corner pixel, 3×3 sum `2.25`), the `K_c=4` interpolation bound (`1/64`), and the non-90° 45° counterexample (`0.125` exact vs `0.25` patch; error 32/255). No repository files were edited.

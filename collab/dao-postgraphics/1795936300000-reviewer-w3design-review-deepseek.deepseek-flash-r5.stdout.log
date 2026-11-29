@@ -1,0 +1,51 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-29 09:33:03 GMT
+Completed-Local: 2026-11-29 16:33:03 +07
+
+# r5 verification — `docs/design/dao.postgraphics.w3.md` @ `ad5f854b`
+
+**Verdict: APPROVE (merge the design doc; ledgered items recorded).** C2 is resolved under the flip-condition I set: r5 generalizes the corner construction (exact apex node + exact 2D wedge area at the 9 interior nodes), proves a non-90° bound for `θ ∈ [45°, 135°]` (`≤12/255` per pixel, `≤1/255` mean), adds the `T_{45}` 45° apex fixture to G1-4/G3-1, and scopes the sub-45° acute case to the §7.3 ledger. The M3/G1-4/G3-1 reconciliation is consistent: 90° `≤3.98/255`, non-90° `[45,135]` `≤12/255`, G3-2 parity `≤4/255`, G1-4 `T_{45}` `≤12/255`, acute `<45°` ledgered. The remaining items are ledgers (L8–L11), not blockers.
+
+Line numbers are the r5 doc (`git show ad5f854b:docs/design/dao.postgraphics.w3.md`).
+
+## 1. C2 re-derivation and verification
+
+**The 90° corner remains exact.** At `θ=90°`, `ℓ=0.5`, `r_tip=√2/2`, `P_j^{eff}=P_j`; the 9 macro-control points of `w3.md:176–181` reduce identically to `X(u,v)=Q_j+(1−u)n_{out,j−1}+(1−v)n_{out,j}`, the r4 square patch. The corner pixel `(31.5,31.5)` maps to `(u,v)=(0.25,0.25)` and `cov=0.0625`; the 3×3 sum is `2.250`. The `K_c=4` triangle interpolation bound remains `h_c²/4 = 1/64 ≈3.98/255 < 4/255` (`:188–190`). ✓
+
+**The 45° apex is now exact.** For `θ_j ≥ 28.07°`, `ℓ_j = 0.5 cot(θ_j/2)` is unclamped and `P_j^{eff}=P_j`; the macro-node `(u,v)=(0.5,0.5)` is placed at the Pass 1 apex `P_j` (`:175–181`, `:191–192`). At a 45° apex with `P_0=(2.5,2.5)` at pixel centre `(2,2)`, the pixel square `[2,3]²` clipped by the 45° wedge is the right triangle of base 0.5 and height 0.5, area `0.125` — exactly the value the patch now assigns (`:191`). I re-derived this independently: the 45° wedge `x≥2.5, 2.5≤y≤2.5+(x−2.5)` gives the triangle `(2.5,2.5),(3,2.5),(3,3)`, area 0.125; the old ungeneralized `u·v` gave 0.25 (32/255 error). The `T_{45}` fixture (`:657`) asserts `0.125 ±1/255` at pixel `(2,2)`, `0.250 ±1/255` at the 90° corner `(12,2)`, and `0.500 ±1/255` on the diagonal `(3,3)` — I checked all three against the geometry (triangle `(2.5,2.5),(12.5,2.5),(12.5,12.5)`): the 90° corner pixel `[12,13]×[2,3]` intersects in `[12,12.5]×[2.5,3]` (area 0.25), and the diagonal pixel `[3,4]²` is cut in half by `y=x` (area 0.5). ✓
+
+**The non-90° construction is exact at all 9 interior nodes**, not just the apex: `w3.md:186–187` evaluates `cov(u_a,v_b)=Area(B_{X(u_a,v_b)} ∩ W_{P_j})` via half-plane Sutherland–Hodgman at `a,b∈{1,2,3}`. The boundary handoffs (`a=4`/`b=4`) use `cov=u/v`, and the outer boundary (`a=0`/`b=0`) is zero; this preserves C0 continuity with the 1D edge rectangles at all 5 shared nodes for every `θ∈(0,π)` (`:184–185`). The 4 macro-quadrants (inner kite, two outer half-fringes, outer tip kite) cover the sector; the 90° reduction is exact.
+
+**The non-90° bound is credible for the stated range.** For `θ∈[45°,135°]`, `ℓ_j≤1.2071`, sub-quad step `Δs=ℓ_j/2≤0.6036`; the doc combines the piecewise-linear interpolation remainder on the C¹ quadratic area spline (`≲0.025`) with the 1D Euclidean/axis-aligned box-filter handoff difference at a 45° edge (`(√2−1)/(2√2)−1/8≈0.0214`) to bound per-pixel error `≤0.047≈12/255`, mean `≤1/255` (`:191–193`). I accept this as a proof sketch with a falsifiable gate: the `T_{45}` sub-pixel translations `{0,0.25,0.5}²` assert `≤12/255` per pixel and `≤1/255` mean (`:657`), and G3-1 runs the same assertions on GPU readback (`:660`). The 12/255 is a *scoped absolute* bound, distinct from the G3-2 GPU-vs-CPU parity bound of 4/255 — both are stated consistently (`:645`, `:660`).
+
+**The acute case is scoped.** For `θ<45°`, `ℓ_j` grows and clamps at `ℓ_max=2.0` below `28.07°`; the doc explicitly routes these to the §7.3 acute-corner tolerance ledger (`:193`, `:706–708`) rather than claiming the 12/255 bound. That satisfies the second arm of the flip-condition (scoped M3 + acute ledger + the 45° fixture). The ledger records the tip-bevel truncation and the bounded aspect ratio; it does not claim an exact acute bound.
+
+**C2 is resolved** per the flip-condition. The generalized construction is exact at the 90° and 45° apexes and at all 9 interior nodes; the non-90° `[45,135]` bound is derived and gated; the acute `<45°` case is explicitly ledgered with the `T_{45}` fixture at the boundary.
+
+## 2. L1–L7 status
+
+L1–L5 and L7 are unchanged from the accepted r4 entries (`w3.md:252` L1 N=48/0.57/255; `:203–208` L2 per-triangle Sutherland–Hodgman with holes excluded; `:202` L3 curved-thin O(hκ) and L4 inter-component source-over; `:167,171,173` L5 positive-length core edges; `:307/319/236–237/646/709–711` L7: 16×16 supersampled 8-bit atlas, M2 wording, M1 `s` parameter, B6 caps internal/v3-butt, B1 image-AA extension, translucent-fill fringe). **Accepted.** L6 is now resolved for 90° (`:188–190`) and replaced by the scoped non-90° `[45,135]` 12/255 + acute `<45°` ledger (`:191–193`, `:706–708`). **Accepted with L8–L10 below.**
+
+## 3. M3 / G1-4 / G3-1 reconciliation
+
+- **M3** (`:641–645`): straight edges exact; 90° corner `≤3.98/255` (proven); non-90° `[45,135]` `≤12/255`, mean `≤1/255`; acute `<45°` ledgered; G3-2 parity `≤4/255` across all corners/edges.
+- **G1-4** (`:657`): long edge, short edge (collinear and 90° turn), `1.5×1.5` 90° square (center 1.0, edges 0.250, corners 0.0625, sum 2.250, max per-pixel `≤4/255` under sub-pixel offsets), `T_{45}` 45° apex (0.125, 90° corner 0.250, diagonal 0.500, sub-pixel `≤12/255`/mean `≤1/255`), disk, ribbons, dumbbell.
+- **G3-1** (`:660`): all seven fixtures through `encode-frame → run-effects! → readback`, closed-form assertions: `±2/255` at grid nodes, `≤4/255` for 90° arbitrary offsets, `≤12/255` for `T_{45}` arbitrary offsets with mean `≤1/255`. **G3-2** remains the CPU/GPU parity gate at `≤4/255`.
+- The only remaining mismatch is that the M3's older blanket "corner pixels `≤4/255`" is now correctly scoped to the G3-2 parity, with the non-90° absolute at 12/255; this is a coherent two-gate contract, not an inconsistency.
+
+## 4. New defects / ledger items (record, not blockers)
+
+- **L8 — obtuse corners `θ>135°`.** The proven non-90° bound is stated for `[45°,135°]`; `θ∈(135°,180°)` is not explicitly included, and the acute ledger covers `<45°` only. Near-straight obtuse corners have small `ℓ_j` and should satisfy the 12/255 bound by the same construction, but the doc should either extend the bound by symmetry/monotonicity or add an obtuse fixture. G3-2 parity covers them at 4/255; the absolute G3-1 does not.
+- **L9 — acute `<45°` has no absolute fixture.** The `T_{45}` fixture sits exactly at the boundary; the star's acute tips (G1-3) are asserted only at the centre. The acute ledger records the tip-bevel truncation but not a per-pixel number. Add an acute-tip fixture if W3 scenes rely on `<45°` tips (or record that they are accepted under the ledger).
+- **L10 — the 12/255 proof is a sketch.** The `0.025 + 0.0214` combination is a conservative derivation, not a fully formal bound; the `T_{45}` G3-1 fixture is the falsifier. Record that the fixture is normative for the 12/255 acceptance.
+- **L11 — 4-quadrant bilinear injectivity.** The doc asserts strictly convex macro-quadrants and a valid bilinear parameterization for `θ∈(0,π)` (with the `ℓ≤2.0` clamp); the 90° and 45° reductions are verified. Add a unit check that `X(u,v)` is injective/non-overlapping for the tested non-90° angles (the `T_{45}` fixture covers 45/90).
+- **Minor:** the `T_{45}` fixture names one 45° apex `(2,2)`, the 90° corner, and the diagonal; the second 45° vertex `P_2=(12.5,12.5)` is not separately asserted. G3-1's "across the whole triangle" wording covers it implicitly; name it or state it.
+
+## 5. Final verdict
+
+**APPROVE.** C2 is resolved per the flip-condition: the corner construction is generalized with an exact 90° and 45° apex, exact 2D wedge coverage at all interior nodes, a derived non-90° `[45°,135°]` bound (`≤12/255`, mean `≤1/255`) gated by the new `T_{45}` fixture on both CPU unit and GPU readback, and an explicit `<45°` acute ledger. L1–L7 are accepted; L6 is superseded by the scoped non-90° bound and acute ledger. The M3/G1-4/G3-1 assertions reconcile (90° `≤3.98/255`; non-90° `[45,135]` `≤12/255`; G3-2 parity `≤4/255`; acute `<45°` ledgered). L8–L11 should be recorded in the merge ledger: extend/record the obtuse `>135°` bound, add or disclaim an acute-tip absolute fixture, treat the `T_{45}` G3-1 fixture as the normative falsifier for the 12/255 bound, and add the macro-quadrant injectivity check.
+
+**Merge the design doc; ledger L8–L11.** No remaining blocker.
+
+**Verification performed (read-only):** `git show ad5f854b:docs/design/dao.postgraphics.w3.md` (714 lines), `git diff 8d3d9053..ad5f854b`, the r5 §2.3-4 Case 1 corner construction (`:165–193`), M3 (`:638–646`), G1-4 (`:657`), G3-1/G3-2 (`:660`), acute ledger (`:706–708`), plus the previously verified merged-stack references (`math.cljc:321`, `context.rs` headless/readback, `wgpu_renderer.cljc` pipeline/event handling). Re-derived the 90° corner coverage (0.0625, 3×3 sum 2.250), the `K_c=4` bound (1/64), the 45° apex area (0.125), the `T_{45}` named pixels (0.125/0.250/0.500), the 4-quadrant 90° reduction, and the non-90° bound terms (0.025 + 0.0214 = 0.047 ≈ 12/255). No repository files were edited.

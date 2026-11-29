@@ -1,0 +1,39 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+I've completed the full static review and written the plan/findings to the plan file. Execution is blocked because plan mode is active and this session exposes no `ExitPlanMode` tool (I searched; it isn't available). The remaining work is running the mandated gates, which write build artifacts, so I haven't run them.
+
+## What the static review found (commit `dc5570be`, 21 files)
+
+**The slices are spec-faithful.** Checklist items 1–7 pass statically:
+
+| # | Item | Key evidence |
+|---|---|---|
+| 1 | 16 B cfg preserved; Jolt `shader-for-cfg` → `pipeline!` | `wgpu.jolt:126-163`, `wgsl.cljc:82-87`, `binary.cljc:116-130`, `wgpu_renderer.cljc:51-57` |
+| 2 | Packed12F 48 B, locations 0–3; empty-buffers fix | `context.rs:45-59,461-466,606` + new unit test |
+| 3 | 0.25 px flatten, 2⁻¹⁶ snap-first, non-zero sweep, K=8/K=4, B6, erosion, union stroke | `path.cljc:59-140,185-238,318-371,405-479,525-646,676-694` |
+| 4 | 96-glyph supersampled RLE, scalar advances, alignment, slot-95 tofu | `font.cljc:311-379`, `tools/gen_monospace_atlas.clj:64-105` |
+| 5 | `measure-text-advance`; strict unconditional `:draw/path` grammar | `lowering.cljc:94-99,437-448,702-717`, `validation.cljc:85-102` |
+| 6 | All 2D dispatch, atlas/white caching, static geometry memo, group-1 mock, `render-2d!` | `wgpu_renderer.cljc:79-166,208-214`, `mock_wgpu.cljc:88-100`, `raster.cljc:731-775` |
+| 7 | `:wgpu/ready` after config+caps; demo processes before encode; guard retained | `wgpu.jolt:126-134`, `demo/postgraphics_mac.jolt:98-100`, `wgpu_renderer.cljc:173` |
+
+Read-only checks done: `git diff --check` clean, worktree clean, and the existing production dylib exports **exactly 22** symbols (18 `jolt_wgpu_*` + 4 objc2 runtime globals), matching `exports.darwin`.
+
+## Ledger observations (in the plan file)
+
+- **A. `bb test:jolt-postgraphics` was never run by the author** (assigned gate 2), yet the commit adds it and folds all 13 postgraphics suites into `test:jolt-core`; a failure would regress the core lane.
+- **B.** Design G2a/G3/G4 headless-GPU readback is not implemented — `w3_oracle_test` is CPU `render-2d!` only; the live demo checks 5 pixels.
+- **C.** K=8 at non-90° corners (K=4 at 90°) deviates from the frozen `K_c = 4` wording; the prompt anticipates this and the code comments it, but the author's report has no deviation ledger.
+- **D.** `:draw/image` from `:target-texture` is rejected (W4 boundary).
+- **E.** No arbitrary sub-pixel sweep for the 90° square; no `P0=P1` flattening loop.
+- **F.** `check-color!` now rejects present-but-nil colors in a shared namespace.
+
+## Remaining work (needs approval)
+
+1. `clojure -M:test -n dao.postgraphics.w3-integration-test -n dao.postgraphics.w3-oracle-test -n dao.postgraphics.path-test -n dao.postgraphics.font-test -n dao.postgraphics.wgsl-test -n dao.postgraphics.wgpu-renderer-test`
+2. `clojure -M:jolt tools/gen_monospace_atlas.clj --check`
+3. `cd native/jolt-wgpu && cargo build --release --locked && cargo test --locked`
+4. `bb build:jolt-wgpu && bb probe:jolt-wgpu` (corpus 274/274)
+5. `source /Users/sto/workspace/datomworld/build/tools/jolt-env.sh && bb test:jolt-postgraphics`
+6. Optionally the 120-frame demo.
+
+Provisional direction: **APPROVE with ledger**, contingent on the mandated gates being green and the Jolt lane not failing. If you approve, I'll run the gates and deliver the stamped final verdict (`Completed-GMT`/`Completed-Local`).

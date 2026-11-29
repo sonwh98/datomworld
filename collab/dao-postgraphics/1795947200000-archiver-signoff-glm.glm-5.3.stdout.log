@@ -1,0 +1,36 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through open.bigmodel.cn, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"auto_mode"}
+Completed-GMT: 2026-11-29 16:26:31 GMT
+Completed-Local: 2026-11-29 23:26:31 +0700
+
+**ARCHIVE SIGN-OFF (authorizes exactly items 1+2 as scoped)**
+
+Read-only verification performed on the working tree at master@7823045e; no files edited.
+
+## Scope confirmation
+
+- **Item 1 — session log** `orchestrator-logs/1795795157-…-postgraphics-wgpu-feasibility-review.md`: diff is 352 insertions, 0 deletions (pure tail append). The tail covers exactly the claimed events — W4-mac reopen + two-phase dispatch, codex-quota → glm takeover, pool rotations (darkstar/jupiter limits and resets), P0 submission-id fix (merged c773cea3), W3 design 5-round convergence (861bbcdf→545a55e7→ed557100→8d3d9053→ad5f854b) plus the sign-off saga including the orchestrator's own r1-not-r5 staging error corrected via 98c1d17d→57e5a400, W3-a/b/c (dc5570be), input-gui 4-fix cycle (76a2b57e/c3225b9d), and the earth_moon light-sign + row-flip + frame-level readback saga (7823045e). Every cited hash exists in the actual 0ae29d96..HEAD range (17 commits) with matching parentage.
+- **Item 2 — untracked collab/dao-postgraphics artifacts**: 46 files (within "~40-50"). All ids ≥ 1795933460000 (06:24 GMT), strictly postdating the 0ae29d96 boundary (06:06 GMT), with no name overlap against the 45 files that commit already archived.
+
+## Sampling (3 across the set)
+
+1. **Engineer prompt** `1795944500000-engineer-earthmoon-rowflip-jupiter.prompt.md` — branch light-fix, the inverted readback values ([18.0 70.6 125.4] vs [0.5 2.2 14.7]), and the design-r2 M7 (H-1)-y row-flip rationale all cross-reference the log's 18:45 +07 entry and the final post-fix state in the 00:15 +07 entry. Consistent.
+2. **Deepseek findings** `1795941500000-reviewer-w3bc-confirm-deepseek.deepseek-flash.findings.md` — APPROVE on dc5570be (21 files, parent c3225b9d — matches git exactly), Completed 19:33:53 +07, sits precisely between the dispatch (19:25) and merge+push (20:05) log entries, with reviewer-run gate transcripts. Consistent.
+3. **Sign-off/review slot** — no agy/gemini/argon artifact exists in the untracked set (every agy file in the directory is pre-0ae29d96 and already committed; agy's W3-design authorship is preserved as the merged git chain). Substituted the nearest peer: `1795939600000-architect-w3design-signoff.gpt-6.1-sol.stdout.log` — a usage-limit `turn.failed` record ("try again at 5:57 PM" = 17:57 +07) matching the log's 16:02 entry verbatim; the successful sign-offs ran on jupiter and are evidenced by the r2/r3 sign-off prompts + log entries. Consistent as the failure record it is.
+
+## Secrets
+
+Swept **all 46 files** (stronger than the 3-sample minimum): only matches are "token/tokens" (compiler-domain vocabulary inside captured command output), one "secretly" (prose), and the archiver prompt's own instruction words ("secrets (tokens/keys)"). No API keys, credentials, or private key material.
+
+## Exclusions confirmed
+
+The two other seats' logs (1794314498 yang-clojure, 1795360770 yin-repl), `src/cljc/dao/space/store/fs.cljc`, the `r3-fix-wt` gitlink, and all untracked paths outside `collab/dao-postgraphics/` + the one log (collab/general, collab/jolt, docs/design/yang.scheme.md, the two other orchestrator logs, .zcode/plans) are **not** in items 1+2 and remain untouched.
+
+## Non-blocking observations
+
+1. The prompt's parenthetical "last archive covered through the W3-design sign-off" is imprecise — 0ae29d96 (with twin closure commit c955de0b) actually covered through the W2-demo track closure; the W3-design sign-off (17:03 +07) postdates it. The operative boundary "post-0ae29d96" is nonetheless exactly correct for every scoped artifact, so this has no effect on the authorization.
+2. The set grew by one during verification (`1795947845000-engineer-real-textures.prompt.md`, the in-flight dispatch the log's final entry records); 46 files still fits "~40-50". Its stdout log currently lives only in the pt-tex worktree and belongs to the next archive.
+3. This sign-off session's own live stdout log is inside the scoped set — same live-capture pattern as prior archives; acceptable. The readback-debug pair from the row-flip round was already committed inside 7823045e, so there is no duplication and no gap.
+
+**The orchestrator may stage and commit exactly: the modified session log (item 1) + the 46 untracked collab/dao-postgraphics files (item 2), leaving all excluded paths untouched.**

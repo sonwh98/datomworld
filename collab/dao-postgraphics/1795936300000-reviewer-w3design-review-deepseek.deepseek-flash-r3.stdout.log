@@ -1,0 +1,82 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-29 09:05:27 GMT
+Completed-Local: 2026-11-29 16:05:27 +07
+
+# r3 verification — `docs/design/dao.postgraphics.w3.md` @ `ed557100`
+
+**Verdict: REQUEST-CHANGES.** N1–N5 and the G5 replay wiring are resolved, and the amended sub-pixel/thin-region construction is mathematically correct for the fixtures it targets (Case 2a trapezoid, Case 2b 2D area, local core trigger). One new blocker remains: the **per-edge fringe still does not produce 2D box-filter coverage at convex corners**, and the new N5 `1.5 × 1.5` square fixture is the exact test that exposes it. The design's own G3-1/G1-4 corner assertions cannot pass with the specified Case 1 construction as written.
+
+Line numbers are the r3 doc (`git show ed557100:docs/design/dao.postgraphics.w3.md`).
+
+## 1. Status of N1–N5 + G5
+
+| Item | r3 evidence | Status |
+|---|---|---|
+| **N1** sub-pixel fill profile/energy | §2.3-4 Case 2a (`w3.md:167–174`): exact B6 trapezoid with `w=h`, `r_core=(1−h)/2`, `r_outer=(1+h)/2`, `α_peak=h`, `α(d)=(1+h)/2−|d|`. Re-derived in §2 below. | **FIXED** (curved-strip ledger) |
+| **N2** thickness metric | §2.3-4 Step 4b (`w3.md:160–164`): trigger is local Pass-2 core emptiness, never `2A/U`; the 1.5 square is Case 1 with a non-empty core; a disk is Case 2b. | **FIXED** |
+| **N3** short-edge clamp | §2.3-4 Step 4a (`w3.md:154–159`): exact ±0.5 rails, no edge-length clamp; crossings resolved by Pass 2, not by moving the fringe. G1-4 short-edge fixture (`:624`). | **FIXED** for straight short edges; miter-turn/short-curved ledger |
+| **N4** thin neck | §2.3-4 Case 2a (`w3.md:167–174`): local Case 2a in the neck; Case 1 in the pads; dumbbell fixture (`:624`). | **FIXED** |
+| **N5** falsifiable absolute gate | G1-4 six closed-form fixtures (`w3.md:624`); G3-1 runs them through GPU readback against closed-form (`:627`); G3-2 keeps CPU/GPU parity. | **FIXED as fixtures**; the 1.5-square sum exposes C1 below |
+| **G5** replay wiring | G5 (`w3.md:629`): window `Bgra8Unorm` → headless `Rgba8Unorm`, drain poll, fold `:wgpu/surface-reconfigured {:surface-format 1}` into `renderer/handle-event` (clears `:pipeline-ids`/`:target-pool`, retains atlas and vertex buffers), re-`encode-frame`, `run-effects!`, `readback!` res 0 with §4.4 row mapping. | **FIXED** |
+
+## 2. Re-derivation of the amended construction
+
+**Case 2a (N1/N4) — correct.** For a locally 1D strip of thickness `h<1`, convolving the strip indicator with a 1-px box gives
+`α(d) = h` for `|d| ≤ (1−h)/2`, `α(d) = (1+h)/2 − |d|` on the skirts, `0` beyond `(1+h)/2`; the integral is `h`. The r3 formulas reproduce this exactly:
+- `h=0.4`: plateau to `|d|=0.30` at `α=0.40`; skirt `α(0.5)=0.20`; integral 0.40.
+- `h=0.8`: plateau to `|d|=0.10` at `α=0.80`; integral 0.80.
+The plateau rails `P_R−0.5u` and `P_L+0.5u` are the correct crossed −0.5 offset rails, and the plateau extends outside the geometric strip exactly as the box convolution requires. The dumbbell junction `h→1⁻` joins Case 2a (`r_core→0`, `α→1`) to the Case 1 pinch point with C0 position/alpha continuity. The G1-4 ribbon column sums (0.40/0.80) are mathematically exact because the 1-px box transform vanishes at nonzero integer frequencies (the sampled sum equals the integral for any sub-pixel placement). **N1/N4 fixed.**
+
+**Case 2b (N2) — correct.** For an isolated component with an empty eroded core and bbox ≤ 1 px in both axes, clipping the filled region against each unit pixel square and emitting one quad with `cov = Area(Ω∩pixel)` gives the exact per-pixel box coverage; the sum over pixels equals the area. The `r=0.4` disk area `πr²≈0.503` is correct. (The N=32 polygon approximates the disk; see ledger L1.)
+
+**Case 1 (N3 and normal fill) — correct on straight edges, wrong at convex corners.** The exact ±0.5 rails restore `cov(0)=0.5` for a straight short edge (e.g. `L=0.5` collinear), and the G1-4 short-edge fixture passes. But the N5 `1.5×1.5` square fixture exposes the corner:
+
+- Square `[31.75, 33.25]²`; pixel `[31,32]×[31,32]`; exact overlap area `0.25×0.25 = 0.0625`.
+- Case 1 emits the bottom-edge fringe quad with inner corner `(32.25,32.25)` at `cov=1` and outer corner `(31.25,31.25)` at `cov=0`. The corner pixel centre `(31.5,31.5)` lies on that miter diagonal at fraction `0.25` from the outer vertex, so the interpolated alpha is `0.25` (or `0.4375` if the adjacent left-edge quad also covers it, or `0` under the other top-left assignment). The exact 2D coverage is `0.0625`.
+- The 3×3 sum: exact `1 + 4×0.25 + 4×0.0625 = 2.25`; the per-edge construction yields `2.0`, `3.0`, or `3.75` depending on corner ownership. G1-4 asserts `2.25 ± 3/255` and G3-1 asserts each pixel against closed form within `±2/255`; both fail by 0.0625–0.375 per corner (16–96/255), far outside the M3 corner tolerance of 4/255 (`w3.md:612`).
+- The r3 Step 4a's `μ>2.0` bevel does not fire at a 90° corner (`μ=√2`), so there is no corner-extrusion geometry beyond the miter; the per-edge quads leave the corner pixel with the wrong 1D interpolant, not the 2D area.
+
+This is a real construction defect, not a fixture error: the fixtures are the correct ground truth. It is C1 below.
+
+## 3. New blocker C1 — convex-corner 2D coverage
+
+The r3 added the exact N5 fixtures but did not add a corner construction. Case 1's fringe is a per-edge 1D band; at a convex vertex, a pixel whose centre is outside both edge bands can still overlap the shape's corner (area `a²` where `a` is the corner overhang into the pixel), and the per-edge alpha at its centre is either the wrong 1D tangent value or zero. The result is a 16–96/255 error at every convex corner. The design's own `1.5×1.5` square 3×3 sum and G3-1 per-pixel assertions cannot pass, and the M3 claim "bounded ... 4/255 at corners" is false for this construction.
+
+**Required fix (one of):**
+1. Add an explicit corner quad/triangle per convex vertex, spanning the corner pixel region, whose vertex alphas produce the exact 2D box-filter area `Area(Ω ∩ pixel)` for the corner (a 2D corner extrusion), and clip the adjacent per-edge fringe quads so the corner is shaded exactly once; or
+2. Reuse Case 2b's Sutherland–Hodgman 2D area clipping for the corner pixel regions of Case 1 shapes; or
+3. If the design chooses to accept a corner approximation, remove the corner-inclusive 3×3-sum assertion and the per-corner G3-1 assertions and widen the M3 corner bound to match the measured worst case — but that weakens the analytical-AA contract, and the N5 fixtures were added precisely to make it falsifiable.
+
+Option 1 or 2 is recommended. The rest of the N5 fixture battery (long edge, short straight edge, ribbons, disk, dumbbell centres/neck) passes as written.
+
+## 4. G5 wiring verification
+
+G5 (`w3.md:629`) now does the right sequence:
+- window `Bgra8Unorm` frames; after detach, attach `SURF_HEADLESS` (`Rgba8Unorm`, res 0, COPY_SRC, `context.rs:321–322`);
+- drain `poll!`; feed `:wgpu/surface-reconfigured {:surface-format 1}` to `renderer/handle-event`, which clears `:pipeline-ids`/`:target-pool` but retains `:static-buffers`/`static-textures` (atlas, images) — matching the merged `wgpu_renderer.cljc` handler;
+- re-`encode-frame` so the new RGBA8 pipelines mint at advancing `:next-res` while reusing the resident vertex buffers/atlas in `ctx.resources`;
+- `run-effects!`, `readback!` on res 0, §4.4 Cartesian row mapping `y_rb=(H−1)−y`.
+This resolves the r2 replay/format mismatch. **G5 fixed.** (Ledger: the old window-format pipelines remain in `ctx.resources`; harmless, but the demo may destroy them for memory hygiene.)
+
+## 5. Other new defects / ledger items
+
+- **L1 — Case 2b N≥32 area claim (`w3.md:232–234`).** "sub-1/255 area accuracy for `r<1.0`" is false near `r=0.5`: N=32 gives polygon area `0.78037` vs `πr²=0.78540`, an error of 1.28/255. Case 2b's bbox ≤1 restricts disks to `r≤0.5`; the G1-4 `r=0.4` case is 0.82/255 and passes its ±2/255 tolerance. Change the claim to "<2/255 for `r≤0.5`" or raise N to 48.
+- **L2 — Case 2b holes/non-convex islands (`w3.md:175–178`).** Sutherland–Hodgman clipping is stated for a filled component; a sub-pixel island with a hole (or a non-convex island) needs the hole contour subtracted and a non-self-intersecting area. Specify.
+- **L3 — Case 2a curved thin strips (`w3.md:167–174`).** The B6 profile is exact for a locally straight strip; a curved thin strip's transverse coverage has an O(h·κ) curvature bias. The G1-4 ribbons/neck are straight. State the approximation and/or add a curved-ribbon tolerance.
+- **L4 — Case 2a plateau strips outside the shape.** The plateau extends outside the Pass 1 region (correct for the convolution); two adjacent thin components' plateau strips can overlap and double-blend. The translucent-stroke union (`w3.md:219–220`) does not cover thin fills. Add a union/fixture or state the limitation.
+- **L5 — N3 short curved edges.** The exact rails fix collinear short edges, but a short edge adjacent to a sharp turn can have a miter overshoot longer than the edge, twisting/degenerating the fringe quad; Pass 2 clips the core, not the fringe quad's self-intersection. Add a short-edge-plus-turn fixture or specify a bevel/clip for that case.
+- **L6 — M3 corner bound (`w3.md:612`).** Once C1 is fixed, restate the corner bound from the actual corner construction; the current "4/255 at corners" is not supported by the per-edge construction.
+- **L7 — r2 ledgers unchanged and acceptable:** M4 "exact 256-level (16×16) analytical" should read "16×16 supersampled, 8-bit quantized" (`w3.md:272`); M2's "2e-6 apart collapse" sentence is overbroad (`:113`); M1's `[text ...]` parameter shadows the `text` alias (valid in Clojure, but rename); B6's sub-pixel `:square`/`:round` cap extents for `w<1` (`:216–217`) are not v3 (v3 uses butt) — keep as an internal-engine limitation; B1's image AA skirt is an intentional extension beyond v1's AA list; translucent self-touching fill fringes remain a risk (not covered by the stroke union).
+
+## 6. What would flip this to APPROVE
+
+1. Add the convex-corner construction (Option 1 or 2) so the N5 `1.5×1.5` square 3×3 sum/per-pixel and the M3 corner bound are satisfiable; keep the N5 fixtures.
+2. Correct L1 (N≥32 area claim) and specify L2–L4 (Case 2b holes, Case 2a curved/overlap, N3 miter-turn).
+3. Record the L6/L7 ledger items; no other blockers.
+
+Everything else in r3 — N1/N2/N3/N4, the N5 fixture design, G5 replay wiring, the B1/B2/B4/B5/B6 and M1–M9 resolutions, the W3/W4 scope ledger, the 18-symbol/wire non-churn, and the Test 2 boundary — is accepted.
+
+**Remaining blocker: C1 (convex-corner 2D coverage) and its inconsistent M3/G1-4/G3-1 assertions. Verdict: REQUEST-CHANGES.**
+
+**Verification performed (read-only):** `git show ed557100:docs/design/dao.postgraphics.w3.md` (678 lines), `git diff 545a55e7..ed557100`, the r3 §2.3-4/§2.4/§5.3/§6 sections cited above, `math.cljc:321–354` (`image-fit-rect`), `native/jolt-wgpu/src/{context.rs,surface.rs}` (headless/window formats, COPY_SRC, readback, surface-reconfigured path), `src/cljc/dao/postgraphics/wgpu_renderer.cljc` (`handle-event`, pipeline cache), and the r3 G1-4/G3-1/G5 fixtures. Re-derived the B6 trapezoid, Case 2a 1D convolution, Case 2b area clipping, and the 1.5-square corner coverage independently. No repository files were edited.

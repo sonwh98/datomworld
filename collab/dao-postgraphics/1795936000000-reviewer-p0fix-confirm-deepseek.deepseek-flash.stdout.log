@@ -1,0 +1,28 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+I completed the full static review and wrote the execution plan. I could not run the two test gates: plan mode is active and forbids non-read-only commands, and neither `ExitPlanMode` nor `AskUserQuestion` is available in this session's toolset, so there is no approval channel for me to use.
+
+## What I verified statically (diff vs `5216f1d2`, two files, `git diff --check` clean)
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Every allocated `:submission-id` positive + monotonic per generation | **PASS** — `bind` seeds async `:submission-id`/`:next-submission-id` at `1`/`1` (`terminal.cljc:104`); `begin-submission!` allocates from `:next-submission-id` and increments both counters (`:146-158`); rejected (`:299-304`) and gap (`:311-312`) increments keep the pair in lockstep; the `:wgpu/ready` reset restarts at 1 (`:239-240`). |
+| 2 | Id equal across submit effect ↔ pending ↔ ack, incl. retry/recovery | **PASS** — renderer copies terminal `:submission-id` into submit metadata (`wgpu_renderer.cljc:239`), which equals `:next-submission-id` in the async path that `begin-submission!` records; mock copies it into `:wgpu/frame-presented` (`mock_wgpu.cljc:149`). The new `submit-pending-and-ack-share-positive-id-through-retry-and-recovery` asserts all three for 3 submissions, an append-retry (identical frozen effect), and device-loss/bumped-epoch recovery. |
+| 3 | Sync legacy accounting preserved; split spec-consistent? | **PASS** — hand-traced `terminal_test.cljc`: rejection id 1, gap id 0, final counter 4, presented-frame-id 1 all preserved. **Judgment:** positivity (`wgpu.md:134`) is scoped to outbound effects (§3.2); the sync path emits no effects (renderer forces `:async? true`) and §2.1-3/P0-3 require sync "pass unchanged". The split is spec-consistent; forcing positive ids on the sync binding would break the explicit compatibility gate and `terminal_test`. |
+| 4 | Exhaustion guard | **PASS** — rejects unless `1 ≤ id ≤ 9007199254740991` (`terminal.cljc:147-148`); last id allocatable, next refuses without wrapping, retries allowed. |
+| 5 | Run both gates | **PENDING** (blocked) |
+
+No other repo consumer assumes 0-based allocated ids; the only non-test consumers value-copy the field.
+
+Non-blocking ledger note: sync `drop-submission!` signals use the positive pending id while sync gap/rejection signals use the legacy 0-based count — not reachable as a collision in normal host flows (loss blocks ingress until a new generation resets counters).
+
+## Outstanding step to finish the dispatch
+
+From `/Users/sto/workspace/datomworld-pt-p0fix` (`.cpcache` warm, `timeout` at `/opt/homebrew/bin`):
+
+```
+timeout 120 clojure -M:test -n dao.postgraphics.terminal-async-accounting-test
+timeout 120 clojure -M:test -n dao.postgraphics.terminal-test
+```
+
+Plan written to `/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-foamy-bunny.md`. If both are green, the verdict is **APPROVE (commit + merge)**; any red gate means **REQUEST-CHANGES**. Approve exiting plan mode (or tell me to proceed) and I'll run them, report exact counts, and emit the stamped Completed-GMT/Completed-Local verdict.

@@ -1,0 +1,86 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-29 07:53:03 GMT
+Completed-Local: 2026-11-29 14:53:03 +07
+
+# r2 verification — `docs/design/dao.postgraphics.w3.md` @ `545a55e7`
+
+**Verdict: REQUEST-CHANGES.** r2 resolves B1, B2, B4, B5, B6 and M1–M9 (some with ledger items). **B3 is fixed for the normal-fill core inset, but the newly added sub-pixel/thin-region path has four re-derivable defects (N1–N4), and the acceptance gates (N5) cannot catch them. These remain blockers.**
+
+Line numbers below are the r2 doc (`git show 545a55e7:docs/design/dao.postgraphics.w3.md`).
+
+## 1. Status of the round-1 findings
+
+| Finding | r2 evidence | Status |
+|---|---|---|
+| **B1** `:draw/image` unspecified | §3.4 at `w3.md:349–390`: op fields/defaults, placeholder, `math/image-fit-rect`, UVs, caching. `math/image-fit-rect` exists at `math.cljc:321` and matches the doc's `:contain`/`:cover`/`:none`/`:fill` formulas. | **FIXED** (minor ledgers below) |
+| **B2** WGSL transport / handler | §1-3 at `w3.md:30`; §4.2 at `:392–430` chooses option (b): 16-byte `:cfg-bytes` unchanged, `wgpu.jolt` decodes and calls `shader-for-cfg`, then `pipeline!`; `execute-effect!` maps the effect set. This matches `mock_wgpu.cljc:107` / `binary.cljc:106–108` exact-16 and `wgpu.jolt:89–92`. | **FIXED** |
+| **B3** AA core inset | §2.3-4 at `w3.md:151–163`: oriented exterior loops, miter inset, Pass-2 `W_in < 0` erosion, normal-fill case and a sub-pixel case. Normal-fill geometry is coherent; the sub-pixel/thin-region path is not (N1–N4). | **PARTIAL — REMAINING BLOCKER** |
+| **B4** circle/ellipse under affine | §2.5-2 at `w3.md:207–226`: `σ_max(A)=(F+√(F²−4D²))/2` derivation is correct; local-space N-gon, transformed; `r_max=rσ_max`; the N formula is ≥2× the required bound. | **FIXED** |
+| **B5** G2 `:join`/`:cap` vs v3 bytecode | §2.4 at `w3.md:170–172`: bytecode never reads those keys; always `:bevel`/`:butt`; G2a tests bytecode, G2b tests the engine directly (`:605–606`). | **FIXED** |
+| **B6** sub-pixel stroke trapezoid | §2.4-1 at `w3.md:174–184`: `r_core=|w−1|/2`, `r_outer=(w+1)/2`, `α_peak=min(1,w)`. **Re-derived and correct** (see §3). | **FIXED** (extended-cap minor ledger) |
+| **M1** Jolt surrogate fixture | §3.2 at `w3.md:276–295` uses `text/code-points`; G4 at `:608` uses `units->string [0xD83D 0xDE80]` (U+1F680). | **FIXED** |
+| **M2** grid factor/order | §2.2-3 at `w3.md:110–114`: 2⁻¹⁶ correctly stated as ≈15.26× coarser than EPSILON; snap-first coalescing; G1-2 at `:604`. | **FIXED** (wording ledger) |
+| **M3** exactness overclaim | §5.3 at `w3.md:588–598`: exact straight-edge coverage, bounded corner/join/cap approximation, G3 tolerances. | **FIXED** as a qualification; **contradicted by N3** until the short-edge clamp is fixed |
+| **M4** font metrics / atlas | §3.1 at `w3.md:228–274`: `glyph-advance-texels`=12 for all slots incl. 95, family fallback, baseline/EM/gutter, 16×16 generation, RLE 14–22 KB. | **FIXED** (one wording ledger) |
+| **M5** scope vs r4 §9 | §1.2 at `w3.md:51–53` records the W3/W4 split citing the architect commission; the r4 §9 wording update is explicitly ledgered. The commission (`collab/dao-postgraphics/1795935000000-architect-w3-design-jupiter.prompt.md`) does include path tessellation. | **LEDGERED-ACCEPTABLY** |
+| **M6** Jolt lane | W3-a at `w3.md:621` adds `bb test:jolt-postgraphics`; all gates use it. | **FIXED** (task lands in W3-a) |
+| **M7** readback usage/orientation | §4.4-3 at `w3.md:488–500`: headless `res_id=0` has COPY_SRC (`context.rs:321–322`); Cartesian y-up → readback row `(H−1)−y` is correct. G3/G5 use it. | **FIXED** (new G5 wiring ledger) |
+| **M8** fallback symbol | §7.3 at `w3.md:656–658`: `jolt_wgpu_tessellate_path` does not exist and is outside the frozen 18-symbol ABI; unavailable W3–W5. | **FIXED** |
+| **M9** default colors | §2.1 at `w3.md:64–66`, §3.2 at `:297–310`: text/fill/stroke defaults reconciled to v1 `[1 1 1 1]`. | **FIXED** |
+
+## 2. B3 re-derivation: the new sub-pixel/thin-region path is unsound
+
+The normal-fill construction (exterior loops, inward miter, Pass-2 `W_in<0` core, per-segment `cov 1→0` fringe) is coherent for shapes with an inradius > 0.5. The new **Case 2** (`w3.md:162–163`) and its supporting criteria introduce four defects.
+
+**N1 — Case 2 does not implement the box-filter profile and does not conserve energy.**
+For a thin strip of width `h < 1`, convolving the strip with a 1-px box gives
+`α(d) = h` for `|d| ≤ (1−h)/2`, and `α(d) = (1+h)/2 − |d|` for `(1−h)/2 ≤ |d| ≤ (1+h)/2`; the integral is `h`.
+The doc instead keeps the strip's own half-width `h/2` as the α_peak plateau and adds a 0.5-px skirt from `h/2` to `h/2+0.5`. At `h=0.4`: exact plateau to `|d|=0.3`, doc to `0.2`; at `d=0.3` exact `0.4`, doc `0.32` (≈20/255 error); integral exact `0.4`, doc `h²+h/2=0.36`. At `h=0.8`: doc integral `1.04` (+30%). The claim "preserves cross-sectional coverage energy" (`:163`) is false except at `h=0.5`. G1-4 (`:604`) samples only the peak (`0.4±0.05`), so it passes. The B6 trapezoid with `w=h` is exactly the correct profile; Case 2 should use it (or a true 2D box-filter coverage), not "un-inset slabs + 0.5 fringe."
+
+**N2 — `h = 2A_net/U` is a hydraulic radius, not local thickness.**
+At `w3.md:159` the component is classified by `h=2A/U` and Case 2 is chosen when `h<1` (`:162`). For a compact square of side `s`: `A=s²`, `U=4s`, so `h=s/2`. A `1.5×1.5` square has `h=0.75<1` and is routed to Case 2 with `α_peak=0.75`, but its inradius is 0.75, its 0.5-erosion core is a 0.5×0.5 square (non-empty), and the correct center coverage is 1.0 — a 64/255 error. For a disk radius `r<1`, `h=r` but the exact center coverage is `πr²` (e.g., `r=0.4` → 0.503 vs 0.400). The doc already computes the Pass-2 eroded core; the correct trigger is the **local emptiness of the `W_in<0` core**, not `h`. Add a `1.5×1.5` square and a small disk fixture.
+
+**N3 — the short-edge clamp breaks the 0.5 edge coverage on ordinary flattened curves.**
+At `w3.md:156–158`, `d_in = min(0.5μ, 0.45·min(L_{i−1},L_i))` while `d_out = 0.5μ`; the fringe quad interpolates `cov` from 1 at `P_in` to 0 at `P_out`. At the geometric edge, the interpolated coverage is `d_out/(d_in+d_out)`, not 0.5. For `μ=1`: `L=0.5` → `d_in=0.225`, coverage `0.69`; `L=1.0` → `d_in=0.45`, coverage `0.526` (6.6/255, already above G3's 4/255 fringe tolerance). Flattening at 0.25 px routinely produces segments shorter than 1.11 px, so this affects curve **interiors**, not just corners. The fix is to keep the fringe's inner edge at the exact −0.5 offset (or exact miter at corners), clamp only the **core** inset, and clip the core at the fringe boundary; do not let the clamp move the fringe's inner edge. Add a short-segment test asserting 0.5 coverage at the geometric edge.
+
+**N4 — a thin neck in a thick component has no local fallback.**
+`h` and the "eroded core empty" test at `w3.md:159–163` are component-global. A thick body with a sub-pixel neck has `h≥1` (Case 1); the neck's eroded core is empty locally (excluded by `W_in<0`), so the neck loses its solid core; the two boundary fringes overlap and under-cover. The fallback must be per connected region of the Pass-2 core (or per slab), with local `α_peak`; add a dumbbell/thin-neck fixture.
+
+**N5 — G3 cannot falsify a wrong coverage construction.**
+G3 (`w3.md:607`) compares GPU readback against `raster/render-2d!` fed the **same** Packed12F vertices. N1/N3 are wrong in the vertices, so both sides render them identically and the parity gate passes. The only absolute fill-AA test is G1-4's peak sample (`:604`). G2a-5 is the right model (`:605`: sub-pixel stroke boundary 0.25 per row). Add absolute fill-coverage fixtures: a long straight edge at `d∈{−0.4,−0.2,0,0.2,0.4}` (0.9,0.7,0.5,0.3,0.1); a short (`L=0.5`) edge (0.5 at the edge); a `1.5×1.5` square (center 1.0); a `0.4`px ribbon profile/integral (Σ=0.4). Without these, the central analytical-AA claim is untested.
+
+## 3. B6 re-derivation: the trapezoid is correct
+
+At `w3.md:176–184`: `r_core=|w−1|/2`, `r_outer=(w+1)/2`, `α_peak=min(1,w)`, `Δr=r_outer−r_core=min(1,w)`.
+The trapezoid area is `α_peak·(2r_core+Δr) = α_peak·(|w−1|+min(1,w)) = α_peak·max(1,w) = w`. The doc's `α_peak·(r_core+r_outer)` equals the same because `r_core+r_outer=max(1,w)`; the formula is correct, if written unusually.
+Boundary-centered `w=0.5`: `α(0.5)=0.5·(0.75−0.5)/(0.75−0.25)=0.25`; two rows sum to 0.5. Pixel-center: `α(0)=0.5`; neighbours at `|d|=1>0.75` are 0. Correct. **B6 is fixed.**
+
+One new minor defect in the extended (non-v3) caps at `w3.md:201–202`: for `w<1`, `:cap :square` extends the core longitudinally by `r_core=(1−w)/2`; the geometric cap edge is at `w/2`, so the core should stop at `w/2−0.5 = −r_core` (inside the endpoint), not `+r_core`. `:cap :round` uses core radius `r_core=(1−w)/2`, which exceeds the geometric cap radius `w/2` for `w<0.5`. v3 bytecode uses butt only; G2b should test normal widths or mark sub-pixel square/round caps unsupported. Ledger, not a v3 blocker.
+
+## 4. Other new defects / ledger items
+
+- **G5 replay / surface format (`w3.md:609`).** After 300 window frames the demo attaches `SURF_HEADLESS` and "replays the frame through `run-effects!`." The window surface is BGRA8 (`surface.rs:223`), the headless target is `Rgba8Unorm` (`context.rs:321`), and the renderer's pipeline cache includes `(:surface-format s)` (`w3.md:401`). Replaying the window-encoded pipeline effects on the headless target is an attachment-format mismatch; the demo must feed `:wgpu/surface-reconfigured` (or start fresh renderer state) and **re-encode** before `run-effects!`. State this in G5/W3-d.
+- **M4 wording (`w3.md:272`).** "exact 256-level (16×16 sub-pixel grid) analytical area integration" — 16×16 is 256-point supersampling, not exact analytic integration. Say "16×16 supersampled coverage quantized to 8 bits." (Quality is acceptable; the word "exact" is not.)
+- **M2 wording (`w3.md:113`).** "two vertices that were 2e-6 apart … collapse to a single vertex immediately" is not guaranteed if they straddle a rounding cell; the G1-2 assertion (no `L=0` edges) still holds. Tighten the sentence.
+- **M3 exactness (`w3.md:592` vs `:156–158`).** "exact 1D box-filter coverage along a straight edge" is false for short edges under the current clamp (N3). Fixing N3 restores it.
+- **B1 image AA scope (`w3.md:377–390`).** The doc adds a ±0.5-px AA skirt to `:draw/image`, but v1's analytical-AA list is "rectangles, circles, paths, lines, text" (`dao.postgraphics.md:445–460`), not images. This is a defensible enhancement; record it as an intentional deviation or drop the skirt for images. Also state the format/filterability gate for `:target-texture` sources (W3 offscreen targets are RGBA8 per §1.2).
+- **B3 translucent fill fringe.** `w3.md:161` emits a fringe quad per exterior boundary segment; the translucent-stroke mitigation (`:204–205`) covers strokes only. A translucent **fill** whose exterior boundary self-touches (figure-eight) can double-blend at the touch. Add a fixture or union the fringe; ledger/risk.
+- **M1 parameter shadowing (`w3.md:278,284`).** `[text ...]` shadows the `:as text` alias for unqualified use; `(text/code-points text)` is valid in Clojure (verified), but rename to `s` to avoid compiler/host surprises.
+- **B6 extended sub-pixel caps** — see §3; ledger.
+- **G2b square-cap width (`w3.md:606`).** The gate says "extends by ±w/2" without stating `w`; the doc's core/skirt extents are `r_core`/`r_outer`. State the width and assert the coverage profile, not just the two pixels.
+
+## 5. What would flip this to APPROVE-with-ledger
+
+1. Fix B3 Case 2 to the B6 trapezoid with `w=h` (or a true 2D box-filter coverage); drop the "un-inset + 0.5 fringe" model; add the profile/integral gate (N1).
+2. Replace the `h=2A/U` trigger with the local Pass-2 eroded-core emptiness; add a `1.5×1.5` square, small disk, and dumbbell fixture (N2/N4).
+3. Keep the fringe's inner edge at the exact 0.5 offset; clamp only the core and clip it at the fringe; add a short-edge absolute coverage test (N3).
+4. Add absolute fill-AA fixtures in addition to the G3 parity gate (N5).
+5. State the G5 headless re-encode/`:wgpu/surface-reconfigured` step and the `:target-texture` filterability gate.
+6. Correct the M4 "exact" wording, the M2 collapse sentence, the B1 image-AA scope note, the B6 sub-pixel cap ledger, and the M1 parameter name.
+
+Everything else in r2 — B1/B2/B4/B5/B6, M1–M3, M5–M9, the ABI/wire non-churn, Test 2 purity, the readback row mapping, and the W3/W4 scope ledger — is accepted.
+
+**Remaining blockers: N1–N5 (B3 sub-pixel/thin path and gate falsifiability) and the G5 replay wiring. Verdict: REQUEST-CHANGES.**
+
+**Verification performed (read-only):** `git show 545a55e7:docs/design/dao.postgraphics.w3.md` (658 lines), `git diff 861bbcdf..545a55e7`, the r2 sections cited above, `math.cljc:321–354` (`image-fit-rect`), `src/jolt/dao/host/text.jolt` (string/scalar semantics), `native/jolt-wgpu/src/{context.rs,surface.rs}` (headless/ window formats, COPY_SRC, readback), `test/dao/host/text_test.cljc` (astral fixture precedent), and `collab/dao-postgraphics/1795935000000-architect-w3-design-jupiter.prompt.md` (W3 2D commission). No repository files were edited.

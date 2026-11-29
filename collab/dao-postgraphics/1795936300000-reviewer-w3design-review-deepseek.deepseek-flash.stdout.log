@@ -1,0 +1,124 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-29 07:35:06 GMT
+Completed-Local: 2026-11-29 14:35:06 +07
+
+# Task: adversarial review — `dao.postgraphics.w3` design (commit `861bbcdf`, on FETCH_HEAD)
+
+**Verdict: REQUEST-CHANGES.** The geometry core (Bézier flatness bounds, sweep-line rationale, stroke join/cap math) is sound and the grounding in the merged stack is largely accurate. Six blocking specification/geometry gaps and several portability/gate-wiring defects must be closed before implementation dispatch.
+
+## 1. Grounding verification (checklist item 5)
+
+Verified against `origin/master` @ `5216f1d2`:
+
+- `wgpu_renderer.cljc:77–106` fill-rect-only — **accurate**: `rect-vertices` (`:77–82`) rejects every other `:op/kind`; `draw-records` (`:94–106`) emits one 6-vertex rect draw.
+- `lowering.cljc:693` `count * 0.6` — **exact**; `:689–709` is the text block; `:706` defaults `:color` to `[0 0 0 1]`.
+- `context.rs:558` `buffers: &[]` — **exact**; `:438` parses WGSL via `naga::front::wgsl::parse_str`; `:432` `ALPHA_BLENDING`; `:554–560` is the `VertexState`.
+- `mock_wgpu.cljc:88–99` — the `(:draw :draw-indexed)` branch at `:88`; the proposed `:94` insertion is real.
+- `binary.cljc:128` kind range in `decode-cfg`; descriptor layouts `:135–138`; `size!` (`:106–108`) is exact-length.
+- `lib.rs:191–194` — create-pipeline reads a 16-byte cfg then `b[16..]` as non-empty UTF-8 WGSL. Feature-gated readback is funded (`tools/jolt-wgpu-build.sh:16,25`).
+- `wgpu.jolt:89–92` — `pipeline!` concatenates cfg + a **caller-supplied `wgsl` argument**; the namespace does not require `dao.postgraphics.wgsl`. The merged demo supplies an inline shader (`demo/postgraphics_mac.jolt:13–19,34,81`). The sentence at `w3.md:345` ("wgpu.jolt appends the … WGSL source bytes from `dao.postgraphics.wgsl`") is **not grounded**.
+- `packing.cljc:111–120` — 12 floats/vertex, interleaved pos/uv/normal/color; matches the 48-byte table.
+- v1/v3 cites verified: v1 `:376–388` constant-pixel stroke, `:395` white text default, `:418–423` straight alpha, `:795–840` image op; v3 `:94–140` font/baseline/align, `:193–283` image conventions, `:286–349` stroke/tolerance/non-zero/fill-before-stroke.
+
+No false claim was found on the three key lines named in the prompt (`wgpu_renderer.cljc:77–106`, `lowering.cljc:693`, `context.rs:558`). The only inaccurate grounding is the `wgpu.jolt`/`dao.postgraphics.wgsl` sentence.
+
+## 2. Blocking findings
+
+**B1 — `:draw/image` is claimed in scope but has no design section.**
+`w3.md:3`, `:37`, `:326`, `:513` all put `:draw/image` in the W3 surface, but no section specifies `:image/fit` (`:contain`/`:cover`/`:fill`/`:none`), `:image/src-rect` → UV mapping, CLAMP_TO_EDGE/bilinear sampling, `:opacity`, or `:image/placeholder`. Ground truth: v3 `:193–283` pins all of that; v1 `:795–840` adds the placeholder rule (opaque rect in the default fill color, fit/src-rect ignored, opacity still applied). The "1×1 white placeholder texture" at `w3.md:41`/`:517` is never tied to `:image/placeholder`. **Required:** add an image-lowering subsection (fit math, src-rect/UV, placeholder, opacity, resource/view/sampler lifecycle) or remove `:draw/image` from W3 scope.
+
+**B2 — WGSL transport and the native execution path are unspecified; the doc's grounding is inaccurate.**
+The effect `:wgpu/create-pipeline` carries only `:cfg-bytes`. `mock_wgpu.cljc:107` decodes it with `b/decode-cfg`, whose `size!` (`binary.cljc:106–108`) requires **exactly 16 bytes**. `wgpu.jolt/pipeline!` (`:89–92`) concatenates cfg with a `wgsl` argument it is given. The merged native stack has **no effect interpreter**: `demo/postgraphics_mac.jolt` calls `gpu/pipeline!`/`texture!`/`view!` directly (`:34–36,81`), and `wgpu.jolt` is FFI helpers only. Yet G3/G5 (`w3.md:497–499`) require running `encode-frame` end-to-end. The design must choose and state: (a) renderer appends WGSL to `:cfg-bytes` (then `mock_wgpu`'s exact-16 `decode-cfg` must change, and the "zero wire churn" claim needs qualification), or (b) the native handler/demo maps pipeline kind → shader from `dao.postgraphics.wgsl` (then that handler/interpreter must be added to the slice plan, which currently lists only renderer/mock/context.rs). As written, W3-c cannot be implemented without an unstated change to the mock or a new handler.
+
+**B3 — The analytical-AA core inset has no algorithm.**
+`w3.md:126` says "Inset Core Triangles (−0.5 px, cov=1.0)" and `:171–190` describes an inner core edge at −0.5 px and an outer fringe at +0.5 px. The only geometric construction given is boundary-edge extrusion from exterior loops. There is no algorithm for offsetting an arbitrary multi-contour, self-intersecting fill inward by 0.5 px (holes, islands inside holes, thin slivers, self-intersections), and no behavior for features thinner than 1 px. **Required:** specify how the core is produced (e.g., offset exterior loops from the sweep and re-run `triangulate-nonzero` on the offset boundary, or triangulate the original boundary under a stated overlap/clip rule) and define sub-pixel fills. Without this the "exact coverage" contract and G1/G3 are not implementable from the text.
+
+**B4 — Circle/ellipse under non-uniform transform is unspecified.**
+`w3.md:187` lowers `:draw/fill-circle`/`:draw/stroke-circle` to an N-gon "in screen space" with `N` computed from a single `r_screen`, while `w3.md:59–70` applies an arbitrary 2D affine (the doc explicitly claims anisotropic scale and shear support). A transformed circle is an ellipse; there is no single `r_screen`, and the chord bound must be computed in target space. **Required:** state that the N-gon is generated in local space and transformed (bounding `N` by the maximum singular value / screen-space curvature of the 2×2 linear part), or otherwise define the ellipse construction and the stroked-ellipse case.
+
+**B5 — G2's `:join`/`:cap` assertions conflict with the v3 bytecode contract.**
+The `:draw/path` schema (`w3.md:53`) has no `:join`, `:cap`, or `:miter-limit` field; v3 fixes bevel/butt and explicitly defers the others (`v3:298–315`). Yet G2 (`w3.md:496`) asserts behavior "under `:join :miter`", "`:join :round`", "`:cap :square`", and the open decision at `w3.md:529` says exposing those keys remains Open. **Required:** either state that G2 exercises `path/expand-stroke` directly at unit level (not through `:draw/path`), or define the extension fields and their validation. Do not silently read non-v3 keys from the op.
+
+**B6 — The sub-pixel stroke AA model halves the coverage energy and can erase a line.**
+`w3.md:182–183` says that for `0 < w < 1` px, `r_core = 0`, the centerline carries peak alpha `src.a * w`, and the skirts extend to `r_outer = ±0.5 px` with alpha 0 — a triangle of base 1 and height `w`, whose integral is `w/2`. The required coverage integral for a line of width `w` is `w`; r4's own model is a one-pixel-wide rectangle whose alpha is modulated by the width, which has area `w` (`docs/design/dao.postgraphics.wgpu.md:470`). Worse, when the centerline falls on a pixel boundary, both adjacent pixel centers sit at the triangle's base and sample alpha 0, so a sub-pixel line can disappear. The exact box-filter coverage is a trapezoid: plateau `w` over `|d| ≤ (1−w)/2`, tapering to 0 at `|d| = (1+w)/2`. **Required:** replace the `w < 1` branch with the r4 one-pixel rectangle (alpha `w`) or the exact trapezoid, and add a sub-pixel fixture with the line centered on a pixel boundary.
+
+## 3. Major findings (fix or ledger explicitly)
+
+**M1 — The G4 surrogate fixture is not portable to Jolt.**
+`w3.md:498` writes the U+1F680 rocket as a two-unit UTF-16 surrogate escape inside the source literal `"A…B"`. A Jolt/Chez string is a sequence of scalars and cannot hold a surrogate (`src/jolt/dao/host/text.jolt:8–11`: `integer->char` refuses `#xD800`), so the literal is either unreadable or represents two lone-surrogate scalars, not one astral codepoint. The project's portable precedent constructs astral strings with `dao.host.text/units->string` (`test/dao/host/text_test.cljc:140`). **Required:** build the fixture with `text/units->string [0xD83D 0xDE00]` (or an equivalent portable construction). Also, `font/string->codepoints` duplicates the existing host-boundary seam `dao.host.text/code-points` (`src/cljc/dao/host/text.cljc:92–110`); reuse it instead of adding a second UTF-16 decoder.
+
+**M2 — Grid-snap arithmetic is wrong, and its ordering can create degenerate edges.**
+`w3.md:131` says 2⁻¹⁶ px ≈ 1.525×10⁻⁵ is "65× finer than `EPSILON = 1.0e-6`"; it is **≈15.3× coarser** (1.525×10⁻⁵ / 1.0×10⁻⁶ = 15.26), though the "16384× finer than 0.25" claim is correct. Worse, `w3.md:83–86` coalesces consecutive vertices at `EPSILON = 1e-6` *before* the triangulator snaps to 2⁻¹⁶; two vertices 2×10⁻⁶ apart survive coalescing, then snap to the same grid point and produce a zero-length edge during intersection splitting. **Required:** correct the factor; snap before (or at) coalescing, or re-prune degenerate edges after snapping, and state the invariant.
+
+**M3 — "Exact analytical coverage at every pixel center" is an overclaim.**
+`w3.md:31` and `:480–486` claim exactness; the ±0.5-px linear-alpha tent is exact only along a straight infinite edge (which the math does achieve: α = 0.5 − d for |d| ≤ 0.5). At vertices, bevel joins, round caps, and the corner extrusion (`w3.md:180–181`, `μ_max = 2.0`) it is a bounded approximation. **Required:** qualify the claim and make G3's fringe tolerances (max 4/255, ≥99% within ±2/255, RMSE ≤ 1.5/255 at `w3.md:497`) the contract for the approximation.
+
+**M4 — Font metrics are under-specified and the parity claim is internal only.**
+`w3.md:193–224` gives em-height 20, advance 12, ascender 16, descender 4, baseline 18, line-height 24. The EM-box/baseline/alignment rules are derivable and v3-consistent. But `glyph-advance-texels` (called at `w3.md:255`) is never defined; slot 95 (U+FFFD) and all non-ASCII/control codepoints map to tofu (`w3.md:200–207`) without a stated advance; `font-family` resolution is not stated (all families should resolve to the embedded monospace per v3's mandated fallback, or be rejected); `line-height` is asserted but unused; and the atlas generation is described as "8-bit analytical-coverage … at 4×4 supersampled" (`w3.md:226`) — 4×4 supersampling yields only 17 coverage levels, which contradicts "8-bit analytical" and the "artifact-free 10–28 px" claim (`w3.md:527`). The "~7 KB of EDN vector literals" for 96×12×20 values is also implausible (a few tens of KB is more likely). **Required:** define `glyph-advance-texels` (state slot-95 advance), state family resolution, state the generation/quantization method, and scope parity to the embedded reference font.
+
+**M5 — Scope exceeds r4 §9 W3.**
+r4 W3 is "fonts & text" (`docs/design/dao.postgraphics.wgpu.md:596`); full 2D path/rect/circle/image parity is r4 W4 "full v1–v4 parity" (`:598`). This design moves 2D tessellation into W3 without amending r4. **Required:** amend r4 §9 (or record an orchestrator ledger decision) so the slice contract and the design agree; otherwise the doc is a W3/W4 hybrid with no owner.
+
+**M6 — The Jolt test lane is not wired for the gated suites.**
+G1/G2/G4 say "JVM + Jolt" (`w3.md:495–498`), but the J2 lane manifest covers only `test/dao/{host,jing,data,space,stream}` and `test/yin/vm` (`src/dev/jolt_j2_lane.clj:136–160`), and no `bb` task runs `test/dao/postgraphics` under Jolt (the only postgraphics task is `demo:postgraphics-mac`). **Required:** add the lane/bb task (or drop the Jolt leg).
+
+**M7 — G5/gate readback wiring is under-specified and partly at odds with the demo.**
+`w3.md:499` requires the demo to drive `lowering/lower-frame` → `wgpu-renderer/encode-frame`, but the demo currently calls the FFI directly (`demo/postgraphics_mac.jolt:34–36,81`) and its own docstring says the presented swapchain is not a readback source (`:7–10`). If the demo instead replays through the renderer, the renderer's offscreen targets use usage 6 (RENDER_ATTACHMENT | TEXTURE_BINDING) at `wgpu_renderer.cljc:67`, while `jolt_wgpu_test_readback` needs COPY_SRC (`context.rs:602–620`; the demo's readback texture uses usage 3 at `demo:35`). G3's headless-surface readback is fine (`context.rs:322` gives the surface target COPY_SRC), but G5 must state that pixel assertions come from an offscreen replay into a COPY_SRC texture and define the y-up → readback-row flip. **Required:** specify the readback target and row orientation, and add the effect-interpreter piece (see B2).
+
+**M8 — The `jolt_wgpu_tessellate_path` fallback is a new C symbol.**
+`w3.md:542` says the r4 §10.1 fallback "can be activated without altering any stream, effect, or wire contract." It does not exist in the merged tree and would be a 19th production symbol, i.e., an ABI change (r4 `:608` treats it as a future option). **Required:** state that it is out of the frozen 18-symbol ABI and unavailable in W3; if intended, it needs its own pre-freeze slice.
+
+**M9 — Fill/stroke default colors are not reconciled.**
+The doc flags only the text color default (`w3.md:292–293`: `lowering.cljc:706` uses `[0 0 0 1]` vs v1's white). The merged `rect-vertices` also defaults `:color` to `[0 0 0 1]` (`wgpu_renderer.cljc:80`), while v1 defaults fill and stroke colors to `[1.0 1.0 1.0 1.0]` (`dao.postgraphics.md:391–396`). W3 rewrites rect/path lowering, so reconcile fill/stroke defaults too, or explicitly preserve fixtures.
+
+## 4. Minor / ledger
+
+- **Winding sign labels:** `w3.md:495` labels the CCW outer square `+1`, but under the doc's own δ_w (+1 upward) convention a CCW square's left edge is downward, giving −1. The zero/non-zero conclusions are unaffected; fix the labels.
+- **Atlas gutter interval:** `w3.md:211` says a "2-texel bottom gutter" at `y_cell ∈ [26,32)`; that interval is 6 texels (the EM box ends at 22 and the 1.2 line block at 26). Correct the wording or the metric.
+- **No-op validation interplay:** `w3.md:55–57` says a no-op path emits zero draws, while `:60–75` validates segments unconditionally; decide whether a no-op with malformed segments is rejected.
+- **Slice gate assignment:** W3-a's gate (`w3.md:511`) includes G4 alignment readback, which needs W3-c; W3-b's gate (`:514`) includes G2 readback, which needs W3-c. Reassign gate components to slices.
+- **Pipeline cache key:** the merged key hardcodes `[color-format surface-format 1 0 0]` (`wgpu_renderer.cljc:51–54`); W3 must include pipeline kind (and the atlas sampler/view identity) in the key.
+- **Translucent stroke mitigation:** `w3.md:538–541` proposes feeding the offset boundary through `triangulate-nonzero` only for `src.a < 1` self-crossing strokes; the winding of that boundary is not established and the mitigation is not specified enough to implement. Make it a stated algorithm or a documented limitation.
+- **`:draw/path` validation after `[:close]`:** a `[:close]` followed by `[:line-to]` has a preceding `[:move-to]` and would be accepted; decide whether an implicit new subpath is allowed.
+- **Grid "eliminates predicate cycles":** `w3.md:131` is an overclaim; snapping reduces but does not eliminate robustness issues at coincident/tangent intersections.
+- **`:draw/image` resource lifecycle:** even after B1, state where `:image/source` resolves to a view/sampler and how `:image/src-rect` interacts with the 1×1 white placeholder.
+- **RLE size:** re-measure the "~7 KB" literal; if it is much larger, the checked-in-literal rationale still holds but the size claim should be corrected.
+
+## 5. Checklist answers
+
+1. **Binary format (§5 conventions):** Yes for what is specified — no new `cfg` kinds, no new `cmd` opcodes, no new C symbols; the descriptor values are in-domain, `usage = 4` is safe because `lib.rs:160` always ORs COPY_DST, and the sampler/view values validate against `lib.rs:167–183`. The exception is the WGSL transport (B2): the effect/mock contract is not specified.
+2. **Tessellation soundness:** The flattening bounds are mathematically correct — the quadratic bound `½‖C − (P₀+P₁)/2‖` is exact (max of `2t(1−t)`), and the cubic `(3/4)·max(‖C₁ − (2P₀+P₁)/3‖, ‖C₂ − (P₀+2P₁)/3‖)` is a valid conservative bound (from `B − L = 3t(1−t)[(1−t)U + tV]`). Stroke miter `μ = 1/sin(θ/2)`, the round-join K bound, and butt/square/round caps are correct; the outside-corner sign convention is correct. Coverage is exact for straight edges but not at corners/joins (M3); the core inset is unspecified (B3); the sub-pixel stroke tent halves the energy and can erase a line (B6); the grid arithmetic is wrong (M2).
+3. **Glyph atlas:** The EM-box, baseline, and `:start`/`:center`/`:end` rules are derivable from the proposed metrics and consistent with v3. Metric parity with v3's pinned producer-visible rules is derivable; parity with upstream/System Monospace is not claimed (correctly). Codepoints outside the 96-glyph set deterministically map to U+FFFD tofu, but the tofu advance and `glyph-advance-texels` are undefined (M4). The G4 surrogate fixture is not portable (M1).
+4. **Coordinate-space claim:** Consistent. Pre-transforming control points/anchors by `:model-m` into target-local y-up pixels, binding `model = I` and `mvp = P_ortho(W,H)` (which matches the merged renderer's projection at `wgpu_renderer.cljc:89`), and emitting glyph quads axis-aligned in target-local pixels implements v3's screen-pixel font/stroke rules and the r4 §6 Packed12F contract. Caveats: circles under anisotropic transforms (B4) and image fit (B1).
+5. **Grounding:** All three named lines are accurate; the descriptor/ABI/vertex-layout cites are accurate. The `wgpu.jolt` sentence is inaccurate about the WGSL source (B2). No other false grounding found.
+6. **Gates:** G1/G2/G3/G4/G6 are quantitative and falsifiable in principle. G3's CPU oracle is feasible with existing `rasterize-triangle!` (`raster.cljc:344`), `sample-texture` (`:119`), and `vertex-attrs`; G3's headless-surface readback is funded. G5 is under-specified (B2/M7) and the current demo bypasses the renderer. Unfunded pieces: the Jolt test lane (M6), the native effect interpreter/shader transport (B2), and the `jolt_wgpu_tessellate_path` fallback (M8).
+7. **Slice plan:** W3-a → W3-b → W3-c → W3-d is ordered and needs no new symbols, but W3-b is very large (flattening + sweep-line triangulation + stroke expansion + AA) and should be split; W3-c depends on B2's transport decision; W3-d depends on W3-c. Gate components are misassigned across slices (see Minor).
+8. **Test 2 / freezing:** Tessellation and font decompression are pure `.cljc`; the atlas is a checked-in RLE literal, so no runtime file I/O enters `lower-frame`/`encode-frame`; the build-time generator is outside the boundary. The 262,144-byte atlas must be frozen on publication and never used as a mutable packing destination. The generator's glyph-outline source and the "4×4 supersampled analytical" method are unspecified (M4); no other external I/O sneaks in.
+
+## 6. Positives worth preserving
+
+- The grounding is unusually accurate; the three named line cites are exact.
+- The flattening math is correct and conservative, including the degenerate `P₀ = P₁` case and the S-curve control-point bound.
+- The sweep-line choice is correctly justified against v3's self-intersection mandate, and the insight that AA fringes must be extruded only on exterior `0 ↔ w ≠ 0` boundaries (not every input edge) is the right one.
+- The straight-alpha/`SrcAlpha` blend analysis matches v1/v3 and the native `ALPHA_BLENDING` state.
+- No wire or symbol churn; Test 2 is respected.
+- The slice ordering and the CPU-oracle reuse path are sound.
+
+## 7. What would flip this to APPROVE-with-ledger
+
+1. Add the `:draw/image` lowering section (B1).
+2. Choose and document the pipeline WGSL transport + native handler/effect-interpreter piece; reconcile the mock's exact-16 decode (B2).
+3. Specify the AA core-inset construction and sub-pixel-fill behavior (B3).
+4. Specify circle/ellipse tessellation under affine transforms (B4).
+5. Reconcile G2's join/cap assertions with the v3 bytecode contract (B5).
+6. Fix the sub-pixel stroke AA model to conserve coverage and not erase boundary-centered lines (B6).
+7. Fix M1 (portable astral fixture; reuse `dao.host.text/code-points`) and M2 (grid factor/order).
+8. Add the Jolt test lane (M6).
+9. Amend r4 §9 or record the scope decision (M5).
+
+The remaining items can be ledgered and resolved during implementation.
+
+---
+
+**Verification performed (read-only):** `git show 861bbcdf:docs/design/dao.postgraphics.w3.md` (542 lines), full `docs/design/dao.postgraphics.wgpu.md` (r4, 617 lines), full `docs/design/dao.postgraphics.v3.md` (402 lines), cited v1 sections of `docs/design/dao.postgraphics.md`, and the merged sources `wgpu_renderer.cljc`, `lowering.cljc`, `binary.cljc`, `mock_wgpu.cljc`, `packing.cljc`, `raster.cljc`, `math.cljc`, `src/jolt/dao/postgraphics/wgpu.jolt`, `src/jolt/dao/host/text.jolt`, `native/jolt-wgpu/src/{context.rs,lib.rs,replay.rs}`, `demo/postgraphics_mac.jolt`, `tools/jolt-wgpu-build.sh`, `bb.edn`, and `src/dev/jolt_j2_lane.clj`. No repository files were edited.

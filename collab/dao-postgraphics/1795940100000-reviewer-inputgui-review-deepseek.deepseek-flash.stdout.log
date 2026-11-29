@@ -1,0 +1,49 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-29 10:52:33 GMT
+Completed-Local: 2026-11-29 17:52:33 +0700
+
+# Review — input-gui slice (`/Users/sto/workspace/datomworld-pt-input`)
+
+**Verdict: REQUEST-CHANGES**
+
+The crux fix is correct: SDL 526→528 misparse is real and the new parser handles it properly. But the slice does not meet the stated reuse contract, and it has one confirmed input-semantics regression plus a broken review premise. The rest is follow-up quality work.
+
+## Blocking findings
+
+### 1. The reuse wrap is not "packet framing only"; the primary-button gate is lost
+
+- Reference behavior: `src/cljc/datomworld/demo/voxel_input.cljc:357-363` drops a mouse press unless the primary bit is set (`(pos? (bit-and buttons 1))`); `:387` derives `:primary?` from the active pointer set.
+- Adapter: `demo/postgraphics_input.cljc:191-211`. `admit` maps any unknown-contact `:down` to `:down` (195-199) and hard-codes `:primary? true` (208). `native-packet` maps SDL right/middle to portable buttons 2/4 (169-172).
+- Failure: a right- or middle-button down starts a canonical contact. The pan recognizer (`voxel_input.cljc:87-96`) does not filter buttons — `grep buttons src/cljc/dao/gui/event/pointer.cljc` has no matches — so a secondary-button drag pans. The interpreter this slice claims to reuse deliberately rejects that. Tests only exercise `:buttons 1` (`postgraphics_input.cljc:462-464`).
+- The wrapper calls only `input/boot-values`, `input/surface`, `input/logical-key`, `input/focus-id`, `input/reduce-held`; it never uses `input/key!`/`pointer!`/`start!`, and re-encodes the envelopes itself (`postgraphics_input.cljc:1-6, 176-216, 253-262`). The file is unmodified (reuse-as-is at file level holds), but the wrap duplicates admission and changes semantics.
+- Fix: apply the same primary-button gate and `:primary?` derivation in `native-packet`/`admit` (small, testable), or route native transitions through the interpreter's entry points.
+
+### 2. Review premise is false (process, blocks the orchestrator's merge decision)
+
+- `git status --short` is empty. The delta is already committed as HEAD `76a2b57e` with parent `57e5a400`; the worktree is clean and detached.
+- The commit has **8** paths, not 9: `bb.edn`, `demo/postgraphics_mac.jolt`, `demo/postgraphics_input.{cljc,jolt}`, `demo/postgraphics_input_check.cljc`, `src/cljc/dao/sdl3/events.cljc`, `src/jolt/dao/sdl3/sdl3.jolt`, `tools/jolt-wgpu-build.sh`.
+- `bb.edn` is **not strictly additive**: the existing `build:jolt-wgpu` `:doc` was modified (hunk at `bb.edn:3`). Benign, but it violates the stated scope criterion.
+
+## Checklist verification (static)
+
+1. **Event parse vs SDL 3.4 — PASS.** Host header is SDL 3.4.20. Window events are 0x202–0x21a (514–538): focus-gained 526, focus-lost 527, close-requested 528, occluded 534 (`/opt/homebrew/include/SDL3/SDL_events.h:143-163`). `events.cljc:43-45` maps 526/527/528 correctly and leaves 534 without an `:input/kind`. Offsets match the real structs: windowID@16/data1@20/data2@24, keyboard scancode@24/key@28/mod@32/down@36/repeat@37, motion which@20/state@24/x@28/y@32, button which@20/button@24/x@28/y@32, timestamp@8 u64 ns. The poison test (`postgraphics_input_check.cljc:26-32`) proves bytes at 20/24 are never reinterpreted as a window subtype.
+2. **§2.1-5 adapter — PASS except finding 1.** DPI promotion at `events.cljc:28-30`; single y-up conversion at `postgraphics_input.cljc:36-40`; boot order coordinate→geometry→profile (`voxel_input.cljc:160-190`); on extent/DPI change `presented` emits coordinate-space-change then geometry and clears contacts (`postgraphics_input.cljc:104-118`) — the runtime cancels arenas on that message (`dao/gui/event.cljc:497`), so the missing terminal cancel packets are not a live defect. Geometry precedes pointer (`postgraphics_input.jolt:143-157`; self-check `:498`). Retain-retry is bounded at 64 and preserves exact envelopes (`postgraphics_input.cljc:15, 72-80, 219-231, 281-294`).
+3. **REUSE.** `voxel_input.cljc` blob unchanged vs HEAD (PASS); wrap not packet-framing-only (finding 1).
+4. **Skip semantics — PASS.** On `:skipped`, `presented`/`pump!` are skipped; `gate-presented` advances only on a real presentation; `script-gate!` admits only at `presentations == 1` (`postgraphics_input.jolt:143-151`, `postgraphics_input.cljc:329-349`). Skips neither publish geometry nor consume the scripted budget. Cap + throw exist (`:121-134`). Note the prompt's `r4 §4.4` citation is wrong — §4.4 is the diagnostics table; the skip rules are §2.1-3, §2.2, §3.5.
+5. **Headless — PASS.** `main!` requires `dao.sdl3.sdl3` only in the windowed branch (`postgraphics_input.jolt:200-208`); the pure `dao.sdl3.events` ns loads no SDL. The gate asserts no SDL namespace (`postgraphics_input_check.cljc:113-118`). Linux support is behaviorally additive.
+6. **No native objects on streams — PASS.** Decoding produces plain maps; `b` is consumed inside `with-native`; `metrics`/`drain-input!` free buffers in `finally`; `handle-blob` serializes the NSView u64 rather than leaking a pointer.
+7. **JVM gate — NOT RUN in this read-only planning turn.** Command: `cd /Users/sto/workspace/datomworld-pt-input && clojure -M demo/postgraphics_input_check.cljc` (expect `INPUT_GUI_CHECK`, `INPUT_GUI_SDL_CHECK`, `INPUT_GUI_DRIVER_CHECK` PASS). The orchestrator's headless-60/windowed-300 evidence is consistent with the static review, but this independent gate still needs to be run before merge.
+8. **Scope — PASS** for forbidden paths; `bb.edn` doc change noted above.
+
+## Follow-ups (non-blocking but recommended)
+
+- **Zero-extent/minimized surface is fatal.** Retry set is `#{-10 -12 -13}` (`postgraphics_input.cljc:18`, `postgraphics_mac.jolt:51`), but `native/jolt-wgpu/src/context.rs:343` returns `-11` for a suspended zero-extent window, and `viewport` throws on non-positive extent (`postgraphics_input.cljc:28-33`). Minimizing crashes instead of skipping.
+- **Skip cap is effectively unreachable:** 10000 (`postgraphics_input.cljc:17`) × 301 submissions × 16 ms ≈ 13.4 h; the mac demo uses 1000 (`postgraphics_mac.jolt:50`). The docstring says "aborts after max" while `check!` aborts on `max+1`.
+- **Linux probe unverified:** `tools/jolt-wgpu-build.sh:32-34` diffs `nm -D` output against `exports.darwin`; ELF-only symbols will likely fail, and `cargo test` at `:28` is debug while the artifact is release.
+- **Retry storm is unresponsive:** `postgraphics_input.jolt:30-39` never observes quit/Escape and never drains input (up to ~4.8 s); the mac demo checks `exit-requested?`, which itself drains and discards queued SDL events (`sdl3.jolt:40-47`).
+- **Modifier state is sampled per queued event** (`sdl3.jolt:103`), so earlier events can receive later modifier state. Output-gap handling hard-fails (`postgraphics_input.cljc:270-278`) where the reference recovers (`voxel_input.cljc:270-276`). `--frames` without `--auto-close` does not bound the run (`postgraphics_input.jolt:130,166`).
+
+## Bottom line
+
+Fix finding 1 (and run the JVM gate), correct the process record for finding 2, and this is approvable. The 526/528/534 work — the stated crux — is correct and well tested.

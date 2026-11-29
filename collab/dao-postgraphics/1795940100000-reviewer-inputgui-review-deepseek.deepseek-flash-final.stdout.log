@@ -1,0 +1,34 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-29 16:09:39 GMT
+Completed-Local: 2026-11-29 23:09:39 +0700
+
+# Final verdict — input-gui slice
+
+**APPROVE (commit+merge)**
+
+Reviewed `c3225b9d` (“input-gui fix4…”, parent `76a2b57e`; worktree clean). The fix delta is 4 files (`demo/postgraphics_input.cljc`, `demo/postgraphics_input.jolt`, `demo/postgraphics_input_check.cljc`, `src/cljc/dao/sdl3/events.cljc`), all within allowed paths.
+
+## Finding 1 — resolved
+
+- `demo/postgraphics_input.cljc:191-221`: an inactive `:down` is admitted only for non-mouse or when the primary bit is set (`pos? (bit-and buttons 1)`); an inactive right/middle down, move, or up now yields `nil` and returns the untouched `original` — no contact, no seq bump, no envelope. `:primary?` is derived from `(= id (first (sort (conj contacts id))))`, matching `voxel_input.cljc:357-363, 387`.
+- Right-drag moves with nonzero buttons are dropped rather than converted to hover; hover remains limited to zero-button raw hover (the documented composition addition).
+- `primary-button-check!` (`postgraphics_input.cljc:443-486`) asserts right-button down rejected, right drag emits no pan and does not move the scene, left drag still pans, and active-set `:primary?` is correct; it is invoked from `self-check!` (`:556`). This closes the gap with the reference interpreter.
+
+## Other claimed fixes — verified
+
+- **Retry responsiveness:** `postgraphics_input.jolt:39-45` consults `:host :exit-requested?` on retry and sets `:quit?`; both hosts now provide it (`:111`, `:122`); `native-input!` short-circuits on quit, and resize/delay are skipped after quit (`:67-77, :164-172`).
+- **Bounded run:** the loop terminates on `(>= rendered frames)` for all modes (`:140`), so `--frames` bounds windowed runs. (Residual: a surface that only ever skips does not advance `rendered`; it falls back to the skip cap — see below.)
+- **Modifier sampling documented:** `events.cljc` docstring now states keyboard uses the in-struct `mod` field and `keymods` is the mouse fallback; the new fixture asserts keyboard `[3 0]` snapshots vs pointer `192` fallback (`postgraphics_input_check.cljc:572-584`). The code already behaved this way; the check now pins it.
+
+## Remaining non-blocking residuals (track, do not block merge)
+
+1. `-11` zero-extent surface is still fatal: `retryable-surface-codes` is `#{-10 -12 -13}` (`postgraphics_input.cljc:18`), while `native/jolt-wgpu/src/context.rs:343` returns `-11` when the window surface is suspended at zero extent. Minimizing can still abort instead of skip.
+2. Consecutive-skip cap remains `10000` (`postgraphics_input.cljc:17`) vs `1000` in `postgraphics_mac.jolt:50`; at 301 submissions × 16 ms per skip that is ≈13 h before the “clear abort”.
+3. Linux probe remains unverified: `tools/jolt-wgpu-build.sh:32-34` diffs `nm -D` output against `exports.darwin`.
+4. Process: the original “uncommitted / 9 files” premise remains false — the delta is committed; `bb.edn` was not strictly additive (the `build:jolt-wgpu` `:doc` line was edited in `76a2b57e`). Merge the commits, not a dirty tree.
+5. Minor: the retry exit poll drains and discards non-exit SDL input during a retry storm; output-gap handling hard-fails where the reference recovers; `--frames` without `--auto-close` bounds the run but prints no gate result.
+
+## Verification note
+
+I verified the fix statically against `voxel_input.cljc` and the SDL 3.4 header. The reported JVM gate result (including the new right-button regressions) is consistent with the code; I did not independently re-execute the JVM gate in this read-only review turn. Merge target: `c3225b9d` (which includes `76a2b57e`).

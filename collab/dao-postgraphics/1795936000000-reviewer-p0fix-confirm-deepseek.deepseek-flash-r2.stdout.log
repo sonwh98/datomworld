@@ -1,0 +1,86 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-29 07:24:31 GMT
+Completed-Local: 2026-11-29 14:24:31 +07
+Coding-Agent: deepseek
+
+# P0 ledger fix confirmation — verdict: **APPROVE (commit + merge)**
+
+Reviewer: deepseek (independent family). Author of record: codex gpt-6.1-sol.
+Subject: uncommitted working-tree diff vs HEAD `5216f1d2`, two files —
+`src/cljc/dao/postgraphics/terminal.cljc` (+19/−8) and
+`test/dao/postgraphics/terminal_async_accounting_test.cljc` (+107/−4).
+Spec: `docs/design/dao.postgraphics.wgpu.md` §2.1-3, §3.2/:134, §3.3/:164, P0-3/:573.
+`git diff --check` clean; exactly the two permitted files modified.
+
+## Gate transcript (reviewer-run, this worktree)
+
+```
+$ cd /Users/sto/workspace/datomworld-pt-p0fix
+$ timeout 120 clojure -M:test -n dao.postgraphics.terminal-async-accounting-test
+Testing dao.postgraphics.terminal-async-accounting-test
+Ran 14 tests containing 112 assertions.
+0 failures, 0 errors.
+
+$ timeout 120 clojure -M:test -n dao.postgraphics.terminal-test
+Testing dao.postgraphics.terminal-test
+Ran 11 tests containing 38 assertions.
+0 failures, 0 errors.
+```
+
+Both counts match the orchestrator's report exactly (14/112 and 11/38). The old defect's signature
+(11 tests in the async suite) is now 14 with the four new regressions. I did not re-run the
+renderer suite; the orchestrator's 18/280 is consistent with my static check that
+`wgpu_renderer_test.cljc:41` passes `:submission-id 0` only as inert metadata to the pure
+`encode-frame` helper, with no assertion on it.
+
+## Checklist
+
+| # | Requirement | Evidence | Result |
+|---|---|---|---|
+| 1 | Allocated `:submission-id` positive (1-based), monotonic within a generation | `bind` seeds async `:submission-id`/`:next-submission-id` at `1`/`1` (`terminal.cljc:104`); recovery reset mirrors it (`:239-240`); `begin-submission!` allocates from `:next-submission-id` and increments both counters (`:146-158`); rejected (`:299-304`) and gap (`:311-312`) increment in lockstep, so async `:submission-id` ≡ `:next-submission-id` and sync keeps legacy = next−1. Restart at 1 only on a new generation. | PASS |
+| 2 | Id EQUAL across submit effect ↔ pending submission ↔ acknowledged outcome, incl. retry/recovery | Renderer copies `(get-in s [:terminal :submission-id])` into submit metadata (`wgpu_renderer.cljc:239`), equal to `:next-submission-id` in the async path that `begin-submission!` records; mock copies it into `:wgpu/frame-presented` (`mock_wgpu.cljc:149`). New `submit-pending-and-ack-share-positive-id-through-retry-and-recovery` asserts effect = pending = ack across 3 submissions, an append-retry (identical frozen effect, `identical?`), and a device-loss/bumped-epoch recovery restarting at 1. | PASS |
+| 3 | Sync legacy accounting preserved; split spec-consistent | Hand-traced `terminal_test`: rejection id 1, gap id 0, final counter 4, presented-frame-id 1 — all preserved; suite green (11/38). Judgment below. | PASS |
+| 4 | Exhaustion guard | `begin-submission!` rejects with `:resource-exhausted` unless `1 ≤ id ≤ 9007199254740991` (`terminal.cljc:147-148`); last id allocatable, next refuses without wrapping; retry checks the retained pending id, so retries stay allowed. Covered by `submission-counter-refuses-exhaustion-but-allows-retry`. | PASS |
+
+## Item 3 — does the sync path also need positive ids? (from the diff itself)
+
+**No. The split the diff introduces is the spec-consistent resolution; the sync path needs no
+further positivity change.**
+
+- The positivity clause is scoped: `wgpu.md:134` sits in **§3.2 Outbound Effects** — "`:submission-id`
+  is a positive portable safe integer allocated by the terminal" — and §3.3/:164 says
+  `:wgpu/frame-presented` copies it from the pending submission. The diff makes that field
+  positive on the **pending submission** in *both* modes: `begin-submission!` always assocs the
+  allocator value (`terminal.cljc:146-152`), and the guard enforces `1..(2^53−1)`. The violated
+  field in the original defect was exactly this one, and it is fixed everywhere it is recorded.
+- The sync *binding-level* `:submission-id` is a different thing: an internal legacy ingress
+  counter used to build the sync `:req-id` (`:262`) and the rejection signal (`:271`). The sync
+  path never constructs `:wgpu/submit-frame`; the real renderer forces `:async? true`
+  (`wgpu_renderer.cljc:308`, `renderer/bind`), so no sync value ever crosses a stream as effect
+  or event metadata. Sync terminals emit only `:dao.terminal/*` signals.
+- The spec explicitly requires this surface to stay put: §2.1-3 "keeping existing synchronous
+  terminals compatible via an immediate-ack path" and P0-3 "synchronous terminals pass unchanged".
+  `terminal_test` pins rejection id 1 and gap id 0. Making the sync binding positive would break
+  that gate or force a third counter, and would renumber frozen P0 signal ids — i.e., the
+  "positive sync binding" alternative is *less* spec-compliant, not more.
+- The only 0-based values left are the sync counter field and sync gap/rejection signal ids, for
+  which the spec states no positivity requirement. The sync *drop* signal now carries the positive
+  pending id (a strict improvement), and the async path — the only one the spec's effect/event
+  positivity binds — is uniformly positive.
+
+## Non-blocking observations (ledger only)
+
+1. Sync `drop-submission!` signals use the positive pending id while sync gap/rejection signals use
+   the 0-based legacy count. Not reachable as an id collision in normal flows: transport-loss sets
+   `:transport-disconnected?` and blocks ingress until a bumped-epoch `:wgpu/ready` resets the
+   generation's counters to `(0,1)`.
+2. The async invariant `:submission-id ≡ :next-submission-id` is maintained implicitly in five
+   update sites (`bind`, recovery reset, new-allocation, rejected step, gap step). It is correct
+   today and every site is paired, but a single allocation helper or a derived accessor would
+   remove the drift risk when new ingress outcomes are added.
+3. `:resource-exhausted` is not an enumerated rejection reason in the spec, but it exactly mirrors
+   the renderer's existing `mint` usage (`wgpu_renderer.cljc:21`).
+4. No unrelated edits, no dependency changes, no weakened existing assertions.
+
+**APPROVE — commit + merge** the two-file diff as-is, on the detached `5216f1d2` base.

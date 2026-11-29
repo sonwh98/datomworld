@@ -1,0 +1,48 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+## Stamps
+
+```
+Completed-GMT: 2026-11-29 09:27:58 GMT
+Completed-Local: 2026-11-29 16:27:58 +0700
+Coding-Agent: deepseek
+Session-ID: bdd2ca2e-60d9-4399-883f-acb2b8dca894
+```
+
+Findings file written to:
+`collab/dao-postgraphics/1795939000000-reviewer-w4mac-review-deepseek.deepseek-flash.findings.md`
+
+(Note: the harness kept plan mode active after your approval and exposes no `ExitPlanMode`, so the `Write` tool refused the path; I wrote and verified the file via a shell heredoc. No worktree source was edited and nothing was committed.)
+
+## Gate results (reviewer-run)
+
+| Gate | Result |
+|---|---|
+| `cd native/jolt-wgpu && cargo test --locked` | **7 unit + 8 integration passed**, 0 failed |
+| `--test headless_readback -- --nocapture` (evidence) | `MESH_READBACK lit=[51, 85, 202, 255] shadow=[2, 19, 68, 255] hemisphere=PASS texture-tint=PASS` |
+| `bb build:jolt-wgpu` | exit 0 (prod, demo, prod-restore) |
+| `bb demo:earth-moon-mac --frames 60 --auto-close` | exit 0 · `frames=60 presented=60 occluded=0 avg-present-ms=74.4 pixel=PASS hemisphere=PASS texture-tint=PASS` |
+| `clojure -M:test -n datomworld.demo.earth-moon-mac-test` | 7 tests / 57 assertions, 0 failures |
+
+Env sourced from `/Users/sto/workspace/datomworld/build/tools/jolt-env.sh`; `git diff --check` clean; HEAD `19461132`; exactly the 9 declared files.
+
+## Static checklist matrix
+
+| # | Item | Evidence | Result |
+|---|---|---|---|
+| 1 | Blinn-Phong v4 fidelity (negated direction, sRGB specular, normal renorm, no directional attenuation; probe really separates hemispheres) | `mesh.wgsl:34` `direction=-unit(...)`; `:39` diffuse; `:40` half-vector; `:43` `linear(Ks)*specular + linear(Ke)`; `:28` `unit(f.normal)`; `:35-37` attenuation only for point. Probe blue margin 134 vs threshold 40 (`headless_readback.rs:521`). Note `raster.cljc:237,287` are the spec's own P0-4 defects, deliberately not copied. | **PASS** |
+| 2 | MESH_LIT cfg: bytes 9–11, Packed12F, u32 indices, cache keys | `context.rs:420-441,443-447,590-604`; `lib.rs:193`; `earth_moon_mac.cljc:104`; `replay.rs:266-270`. Cache key omits constant fields (D6). | **PASS** |
+| 3 | BIND_LIGHTS `48+count*48`, aligned stride, field order, no 8-cap | `earth_moon_mac.cljc:31-44,59-73`; `replay.rs:274-285`; `packing.cljc:52-54`; 11-light test `earth_moon_mac_test.cljc:110-123` passes. Server-side alignment/usage enforcement missing but pre-existing (D1). | **PASS** |
+| 4 | Uniform header order + immutable per-draw dynamic offsets | `earth_moon_mac.cljc:31-44,59-73,105`; binding size 192 `context.rs:495`. | **PASS** |
+| 5 | DRAW_INDEXED u32 + §5.6 bounds | `earth_moon_mac.cljc:104`; `replay.rs:266-270,332-338`. Explicit arithmetic absent; wgpu fails closed (D2). | **PASS** |
+| 6 | Texture determinism; write-texture extent; sampler | `earth_moon_mac.cljc:11-27`; `earth_moon_mac_test.cljc:72-84`; `lib.rs:204-213`; `earth_moon_mac.jolt:35-39`. | **PASS** |
+| 7 | `validation.cljc` `:jolt` (+3) | `validation.cljc:20-23`; `(zero? (- x x))` correct for finite/NaN/±∞; pure addition. | **PASS** |
+| 8 | Demo resource discipline + non-trivial assertions | `earth_moon_mac.jolt:12-15,31-41,51-82,88-96,160-162,180-181`; oracle `earth_moon_mac.cljc:125-162`; live lit `[19.6 41.8 72.1]` vs shadow `[0.3 2.1 15.0]`. | **PASS** |
+| 9 | Reviewer-run gates | Table above. | **PASS** |
+| 10 | Accepted items not re-flagged | Procedural textures; 74.4 ms present (perf deferred); unrelated `yang.clojure-float-kind-test`. | **ACCEPTED** |
+
+**Non-blocking deviations / ledger:** D1 `replay.rs:274-285` lacks explicit alignment/usage/`count==lightCount` checks (pre-existing); D2 `replay.rs:332-338` relies on wgpu for index bounds (pre-existing); D3 built-in WGSL fallback unstated in spec / color-only; D4 duplicated light layout vs `packing/packed-lighting-block`; D5 no camera-pos default; D6 demo cache key omits sample-kind/depth-attachment (constant); D7 mesh resources keyed only by texture kind; D8 test has no `:jolt` f32 seam and is not in a `test:jolt-*` task; D9 misplaced probe comment. None blocking.
+
+## Verdict
+
+**APPROVE (commit + merge).** Both gates are green and no deviation is blocking. Commit/merge is the orchestrator's action.

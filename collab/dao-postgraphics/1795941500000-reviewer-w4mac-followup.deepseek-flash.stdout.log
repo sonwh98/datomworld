@@ -1,0 +1,46 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+## Stamps
+
+```
+Completed-GMT: 2026-11-29 16:14:11 GMT
+Completed-Local: 2026-11-29 23:14:11 +0700
+Coding-Agent: deepseek
+Session-ID: bdd2ca2e-60d9-4399-883f-acb2b8dca894
+```
+
+Findings written to:
+`collab/dao-postgraphics/1795941500000-reviewer-w4mac-followup.deepseek-flash.findings.md`
+(placed in the main tree, where this review's stdout log lives; written via shell heredoc because plan mode still blocks the `Write` tool and no `ExitPlanMode` is exposed).
+
+## Verdict: APPROVE (follow-up commit + merge)
+
+**Topology first:** `ddb98cbd..HEAD` contains one commit touching the subject files — `fb090cac` ("fix duplicate readback row flip + light classification sign") — plus the unrelated W3 r5 design-doc merges (`57e5a400`, `98c1d17d`, …) which touch only `docs/design/dao.postgraphics.w3.md`. Both logical fixes are inside `fb090cac`; the worktree is clean at that commit.
+
+### Fix 1 — light-sign packing + classification: **PASS**
+
+Same scene, `D = [-0.4 0.7 0.9]`:
+
+| path | packed vector | shader op | effective term |
+|---|---|---|---|
+| web (authority) | `+D` | `gpu.cljs:115` `dot(N, normalize(v))` | `N·D` |
+| native before | `+D` | `mesh.wgsl:34` `direction=-unit(v)` | `N·(-D)` ← mirrored |
+| native after | `-D` (`earth_moon_mac.cljc:47`) | `mesh.wgsl:34` unchanged | `N·D` |
+
+The shader's v4-normative negation is untouched; only the encoder negates, so `-(-D)=D`. The classifier was flipped to match (`earth_moon_mac.cljc:151` positive `:direction`, thresholds `:137-138`), exactly as `raster.cljc:237` already computed. Chain: packed `-D` → shader `-unit` → `N·D` ← oracle `N·D` ← web `N·D` ← CPU raster `N·D`.
+
+Independent evidence from my run: GPU/CPU tick-0 dumps have identical foreground sets (51,762 px each, IoU 0.999961, identical bbox `(279,72,713,542)`), identical quadrant luminance ordering (UL>UR>LL>LR on both), and Pearson r = 0.9139. Flips collapse agreement (identity ±2/255 35.4% vs h-flip 0.49%, v-flip 1.01%, rot-180 0.10%), so the sign/orientation is right. Caveat: the "99.72% foreground agreement" is mask-level; color-level agreement is limited by the known `raster.cljc:287` un-linearized-`Ks` defect (CPU brighter on the lit side), not by a sign error.
+
+### Fix 2 — row-flip removal: **PASS**
+
+`m/project` → `clip->screen` is top-first (`math.cljc:497`: `screen-y = (1-ndc_y)·h/2`), and the native readback is top-first, so **no flip** is correct. The committed code is the identity `row = y` (`earth_moon_mac.cljc:169-170`) with no `(H-1)-y` anywhere, plus a regression test `pixel-oracle-uses-top-first-rows` (`test:215-229`) that passes. One precision note: the failing flip was an *uncommitted intermediate layer*, so the net `ddb98cbd..HEAD` diff contains no flip-removal hunk — the commit contributes the flip-free form and the test, not a removal line.
+
+### Gates (reviewer-run at `fb090cac`)
+- `cargo test --locked`: 7 unit + 8 integration, 0 failed.
+- `clojure -M:test -n datomworld.demo.earth-moon-mac-test`: **8 tests / 58 assertions**, 0 failures (was 7/57; the new row test added 1/1).
+- `bb demo:earth-moon-mac --frames 60 --auto-close`: exit 0, `frames=60 presented=60 occluded=0 avg-present-ms=74.7 pixel=PASS hemisphere=PASS texture-tint=PASS`; `EARTH_MOON_READBACK lit=[18.04 70.65 125.45] shadow=[0.52 2.22 14.74]`. My run had 0 occluded frames; I did not reproduce the orchestrator's 120-frame occlusion branch.
+
+### Non-blocking observations (details in the file)
+Packed-sign convention is lane-relative and §5.3 doesn't name it; the demo slurps `mesh.wgsl` from source and duplicates the native substitution; debug dump scaffolding runs every invocation and pulls in the CPU rasterizer; `drive!` hard-depends on a `surface-reconfigured` event; stale `pipeline-cfg` docstring; the test still has no `:jolt` f32 seam and isn't in a `test:jolt-*` task.
+
+No source edits, no commit/merge performed.

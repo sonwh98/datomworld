@@ -1,0 +1,18 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+The plan is written to `/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-clever-giraffe.md`.
+
+Note: `ExitPlanMode`/`AskUserQuestion` are not exposed in this session's tool set, so I can't signal approval via the normal control — but the plan is complete and the remaining work is purely execution:
+
+**What I've already established (read-only):**
+- All nine checklist items map to concrete code and the static reading of the slice (Rust built-in MESH_LIT shader, cfg bytes 9–11, Packed12F layout, 48+count·48 light storage with alignment, dynamic uniform offsets, u32 indexing, deterministic procedural textures, the `:jolt` `finite-number?` branch, and the demo's resource/event/teardown handling) is **clean**.
+- No blocking defect found statically. The only gaps I can cite are pre-existing server-side validation omissions in `replay.rs` (explicit alignment/usage/`count==lightCount` checks; explicit index-range arithmetic) that the client (demo/arenas) and wgpu's own validation cover in practice.
+
+**What execution will do (needs approval to leave plan mode):**
+1. `cd native/jolt-wgpu && cargo test --locked`
+2. source the main tree's `build/tools/jolt-env.sh`, `bb build:jolt-wgpu`
+3. `bb demo:earth-moon-mac --frames 60 --auto-close`
+4. optionally `clojure -M:test -n datomworld.demo.earth-moon-mac-test`
+5. Write the stamped verdict to `/Users/sto/workspace/datomworld/collab/dao-postgraphics/1795939000000-reviewer-w4mac-review-deepseek.deepseek-flash.findings.md` (no source edits, no commit) — APPROVE only if both gates are green; otherwise REQUEST-CHANGES with the exact failing assertion.
+
+Approve to let me run the gates and produce the findings file.
