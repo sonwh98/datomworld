@@ -210,3 +210,18 @@
       (is (> (count samples) 100) "broad sampling base")
       (is (> (apply min (map :shade lit)) (apply max (map :shade shadow)))
           "the two windows never share the terminator band"))))
+
+
+(deftest pixel-oracle-uses-top-first-rows
+  (testing "projected y already maps to top-first readback rows"
+    (let [draw {:texture {:key :earth} :camera-pos [0 0 10]
+                :mvp (m/identity-mat4)
+                :lights [{:kind :directional :direction [0 1 0]}]
+                :op {:vertices [[0 0.5 0] [0 -0.5 0]]
+                     :normals [[0 1 1] [0 -1 1]]}}
+          lowered {:passes [{:draws [draw]}]}
+          ;; Positive light direction illuminates the top normal; projection is top-first.
+          data (b/frozen [20 80 140 255 1 2 14 255])]
+      (is (= {:lit [20.0 80.0 140.0] :shadow [1.0 2.0 14.0]
+              :hemisphere true :texture-tint true :pass? true}
+             (mac/pixel-oracle lowered data 1 2))))))

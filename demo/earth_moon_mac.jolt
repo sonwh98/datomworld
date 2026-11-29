@@ -1,13 +1,25 @@
 (ns demo.earth-moon-mac
   "Main-thread SDL/Metal interpreter for the shared Earth/Moon frame stream."
-  (:require [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
+  (:require [clojure.string :as str]
+            [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
             [dao.postgraphics.binary :as binary] [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.raster :as raster]
             [dao.postgraphics.terminal :as terminal] [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb] [dao.host.bytes :as bytes]
             [datomworld.demo.earth-moon-runner :as runner]
             [datomworld.demo.earth-moon-mac :as mac]))
 
 (def config {:f32-bits gpu/f32-bits})
+
+;; Mesh kinds 2/3 use the r4 shader, not W3's kind 0/1 shader selector.
+;; Supply WGSL explicitly: cfg-only creation depends on native built-ins.
+(def mesh-shader
+  (slurp (str (System/getProperty "user.dir") "/native/jolt-wgpu/src/mesh.wgsl")))
+
+(defn shader-for-draw [color-format draw]
+  (-> mesh-shader
+      (str/replace "MESH_LIT" (if (:lighting-enabled draw) "true" "false"))
+      (str/replace "OUTPUT_COLOR" (if (contains? #{1 2} color-format) "srgb(result)" "result"))))
 
 (defn mint! [state]
   (let [id (:next-res @state)]
@@ -45,7 +57,8 @@
         cache-key [(:format @state) key]]
     (or (get-in @state [:pipelines cache-key])
         (let [id (mint! state)]
-          (gpu/pipeline! ctx id (mac/pipeline-cfg (:format @state) draw) "")
+          (gpu/pipeline! ctx id (mac/pipeline-cfg (:format @state) draw)
+                         (shader-for-draw (:format @state) draw))
           (swap! state assoc-in [:pipelines cache-key] id) id))))
 
 (defn submit-present! [ctx state commands req]
@@ -112,8 +125,46 @@
       (throw (ex-info "Terminal did not present" (dissoc result :binding))))
     (:binding result)))
 
+(defn dump-frame! [path pixels width height]
+  (spit path (str "P3\n" width " " height "\n255\n"
+                  (str/join " " (for [i (range (* width height)) c (range 3)]
+                                     (bytes/get pixels (+ (* i 4) c)))) "\n")))
+
+(defn dump-oracle! [lowered width height]
+  (let [pixels (bytes/alloc (* width height 4))
+        depth (atom {})
+        sink {:viewport-w width :viewport-h height
+              :depth-get (fn [x y] (get @depth [x y] 1.0))
+              :depth-set! (fn [x y z] (swap! depth assoc [x y] z))
+              :put-pixel! (fn [x y r g b a]
+                            (doseq [[c v] (map-indexed vector [r g b a])]
+                              (bytes/set! pixels (+ (* 4 (+ x (* y width))) c)
+                                          (int (* 255 (max 0 (min 1 v)))))))}]
+    (doseq [pass (:passes lowered)]
+      (when (= :clear (get-in pass [:color :load]))
+        (let [[r g b a] (get-in pass [:color :clear-value])]
+          (doseq [y (range height) x (range width)]
+            ((:put-pixel! sink) x y r g b a))))
+      (when (= :clear (get-in pass [:depth :load])) (reset! depth {}))
+      ;; The CPU rasterizer consumes unsigned :rgba, the upload consumes bytes.
+      (raster/render-3d!
+        (update pass :draws
+                (fn [draws]
+                  (mapv (fn [draw]
+                          (update draw :texture
+                                  (fn [tex]
+                                    (assoc tex :rgba
+                                           (mapv #(bytes/get (:data-bytes tex) %)
+                                                 (range (bytes/length (:data-bytes tex))))))))
+                        draws)))
+        sink))
+    (dump-frame! "/tmp/earth-moon-cpu-tick0.ppm" pixels width height)))
+
 (defn drive! [ctx frames auto-close?]
-  (let [state (atom {:next-res 1 :next-req 1 :format 0 :resources {} :buffers {} :pipelines {} :mesh-cache {}})
+  (let [events (gpu/poll! ctx true)
+        format (:surface-format (last (filter #(= :wgpu/surface-reconfigured (:event %)) events)))
+        _ (binary/check! (contains? #{1 2 3 4} format) "Missing attached surface color format")
+        state (atom {:next-res 1 :next-req 1 :format format :resources {} :buffers {} :pipelines {} :mesh-cache {}})
         caps (gpu/capabilities ctx) cache (textures! ctx state)
         signals (:dao.stream/handle (rb/create! {:dao.stream/type rb/transport-type rb/capacity-key 8}))]
     (runner/set-earth-texture! :earth) (runner/set-moon-texture! :moon) (runner/set-ring-texture! :ring)
@@ -142,6 +193,9 @@
         (runner/reset-scene! 0)
         (step! binding)
         (let [pixels (gpu/readback! ctx 0 800 600)
+              _ (dump-frame! "/tmp/earth-moon-gpu-tick0.ppm" pixels 800 600)
+              _ (dump-oracle! (:last-lowered @state) 800 600)
+              _ (println "EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm")
               result (mac/pixel-oracle (:last-lowered @state) pixels 800 600)
               occluded (get @state :occluded 0)
               presented (- rendered occluded)]
@@ -175,7 +229,6 @@
           (let [ctx (gpu/create-context!)]
             (try
               (gpu/attach! ctx 1 800 600 (sdl/handle-blob window))
-              (gpu/poll! ctx true)
               (drive! ctx frames (boolean (some #{"--auto-close"} args)))
               (finally (gpu/checked (gpu/c-destroy-context ctx)))))
           (finally (sdl/destroy-window window) (sdl/quit)))))))

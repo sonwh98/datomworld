@@ -43,7 +43,8 @@
                  (mapcat (fn [light]
                            (concat (:color light) [(get light :intensity 1)]
                                    (case (:kind light)
-                                     :directional (concat (:direction light) [0])
+                                     ;; v4 normatively negates direction (from light); the web demo's source vector points to light (positive convention).
+                                     :directional (concat (map - (:direction light)) [0])
                                      :point (concat (:position light) [(get light :range 100)])
                                      [0 0 0 0])
                                    [(case (:kind light) :directional 1 :point 2 0) 0 0 0])) lights)))))
@@ -129,13 +130,17 @@
 
 
 (def visible-facing 0.05)
-(def lit-shade 0.15)
-(def shadow-shade -0.45)
+
+
+;; Tick zero: broad bright side versus a narrow dark crescent on the right.
+;; These windows stay clear of the terminator; the Moon is disjoint.
+(def lit-shade 0.45)
+(def shadow-shade -0.15)
 
 
 (defn hemisphere-samples
-  "Visible earth vertex samples classified by the r4 negative directional-light
-   convention: {:side :lit/:shadow, :x, :y, :shade} with integer screen
+  "Visible earth vertex samples classified by the scene's positive direction-to-light
+   convention (packing and the shader each negate it): {:side :lit/:shadow, :x, :y, :shade} with integer screen
    coordinates inside [0,width) x [0,height). Only normals clearly turned to
    the camera and clearly on one side of the terminator are kept, so the two
    means the oracle compares never share the terminator band."
@@ -143,7 +148,7 @@
   (let [earth (first (filter #(= :earth (get-in % [:texture :key])) (mapcat :draws (:passes lowered))))
         op (:op earth) camera (:camera-pos earth)
         light (first (filter #(= :directional (:kind %)) (:lights earth)))
-        direction (m/vec3-normalize (mapv - (:direction light)))]
+        direction (m/vec3-normalize (:direction light))]
     (keep (fn [[position normal]]
             (let [view (m/vec3-normalize (m/vec3-sub camera position))
                   facing (m/dot3 normal view) shade (m/dot3 normal direction)
@@ -156,11 +161,13 @@
 
 
 (defn pixel-oracle
-  "Classify visible earth samples using world normals and the r4 negative
-   directional-light convention. Compare means across the two hemispheres."
+  "Classify visible earth samples using world normals and the scene direction-to-light
+   convention. Compare means across the two hemispheres."
   [lowered data width height]
   (let [samples (map (fn [{:keys [side x y]}]
-                       (let [rgb (mapv #(bytes/get data (+ (* 4 (+ x (* y width))) %)) (range 3))]
+                       ;; math/project already maps NDC y-up to top-first rows.
+                       (let [row y
+                             rgb (mapv #(bytes/get data (+ (* 4 (+ x (* row width))) %)) (range 3))]
                          {:side side :rgb rgb}))
                      (hemisphere-samples lowered width height))
         side-mean (fn [side]
