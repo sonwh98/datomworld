@@ -4,6 +4,7 @@
             [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
             [dao.postgraphics.binary :as binary] [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.raster :as raster]
+            [dao.posix.file :as file]
             [dao.postgraphics.terminal :as terminal] [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb] [dao.host.bytes :as bytes]
             [datomworld.demo.earth-moon-runner :as runner]
@@ -40,17 +41,38 @@
     (swap! state assoc-in [:buffers key] buffer)
     (:id buffer)))
 
+(defn asset-textures []
+  (let [assets (mapv (fn [[kind name width height]]
+                       (let [data (file/read-all (str (System/getProperty "user.dir")
+                                                       "/build/assets/" name))]
+                         (when-not (= :absent data)
+                           (binary/check! (and (not= :not-regular data)
+                                               (= (* width height 4) (bytes/length data)))
+                                          (str "Invalid RGBA asset: " name))
+                           {:resource/kind :rgba :key kind :width width :height height
+                            :data-bytes data})))
+                     [[:earth "earth_1024.rgba" 1024 512]
+                      [:moon "moon_512.rgba" 512 256]])]
+    (if (every? some? assets)
+      (into {} (map (juxt :key identity) assets))
+      (do (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)")
+          {}))))
+
 (defn textures! [ctx state]
-  (reduce (fn [cache kind]
-            (let [resource (mac/texture kind 128 64)
-                  texture (mint! state) view (mint! state) sampler (mint! state)]
-              (gpu/texture! ctx texture (binary/encode-descriptor :texture {:width 128 :height 64 :format 1 :usage 4}))
-              (gpu/copy-in (:data-bytes resource) #(gpu/checked (gpu/c-write-texture ctx texture 0 %1 %2)))
-              (gpu/view! ctx view texture (binary/encode-descriptor :view {}))
-              (gpu/copy-in (binary/encode-descriptor :sampler {:mag-filter 1 :min-filter 1})
-                           #(gpu/checked (gpu/c-sampler ctx sampler %1 %2)))
-              (swap! state assoc-in [:resources kind] {:view-id view :sampler-id sampler})
-              (assoc cache kind resource))) {} [:earth :moon :ring]))
+  (let [assets (asset-textures)]
+    (swap! state assoc :texture-mode (if (seq assets) "real" "procedural"))
+    (reduce (fn [cache kind]
+              (let [resource (or (get assets kind) (mac/texture kind 128 64))
+                    texture (mint! state) view (mint! state) sampler (mint! state)]
+                (gpu/texture! ctx texture (binary/encode-descriptor :texture
+                                           {:width (:width resource) :height (:height resource)
+                                            :format 1 :usage 4}))
+                (gpu/copy-in (:data-bytes resource) #(gpu/checked (gpu/c-write-texture ctx texture 0 %1 %2)))
+                (gpu/view! ctx view texture (binary/encode-descriptor :view {}))
+                (gpu/copy-in (binary/encode-descriptor :sampler {:mag-filter 1 :min-filter 1})
+                             #(gpu/checked (gpu/c-sampler ctx sampler %1 %2)))
+                (swap! state assoc-in [:resources kind] {:view-id view :sampler-id sampler})
+                (assoc cache kind resource))) {} [:earth :moon :ring])))
 
 (defn pipeline! [ctx state draw]
   (let [key [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)]
@@ -208,7 +230,7 @@
                         " avg-present-ms="
                         (if (pos? presented) (double (/ elapsed presented)) "n/a")
                         " pixel=PASS readback=offscreen-identical-scene hemisphere=PASS"
-                        " texture-tint=PASS textures=procedural")))
+                        " texture-tint=PASS textures=" (:texture-mode @state))))
         (when-not auto-close?
           (loop [] (when-not (sdl/exit-requested?) (sdl/delay-ms 16) (recur)))))
       (finally

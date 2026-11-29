@@ -1,5 +1,9 @@
 {:tasks
- {build:jolt-wgpu
+ {assets:earth-moon-rgba
+  {:doc "Convert Earth/Moon JPEGs offline to top-first RGBA8 (sips + bb)"
+   :task (shell "bash" "tools/convert-earth-moon-assets.sh")}
+
+  build:jolt-wgpu
   {:doc "Build native wgpu production/demo images: macOS window/headless, Linux headless (production eighteen-symbol ABI)"
    :task (shell "bash" "tools/jolt-wgpu-build.sh" "build")}
 
@@ -15,7 +19,7 @@
                         "demo:postgraphics-input-mac" *command-line-args*)))}
 
   demo:earth-moon-mac
-  {:doc "Shared Earth/Moon scene through the Jolt/Metal terminal; --frames N (600), --auto-close. Procedural textures; requires build:jolt-wgpu and JOLT_HOME or bootstrap:jolt."
+  {:doc "Shared Earth/Moon scene through the Jolt/Metal terminal; --frames N (600), --auto-close. Real textures after assets:earth-moon-rgba, procedural fallback; requires build:jolt-wgpu, build:jolt-native (file wrapper), and JOLT_HOME or bootstrap:jolt."
    :task (System/exit
           (:exit (apply shell {:continue true} "bash" "-c"
                         "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/earth_moon_mac.jolt \"$@\""

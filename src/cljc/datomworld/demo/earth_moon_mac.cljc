@@ -1,7 +1,7 @@
 (ns datomworld.demo.earth-moon-mac
   "Native demo's portable resource realization and ordered binary encoding.
-   JPEG assets have no decoder on the Jolt lane: deterministic procedural RGBA
-   stand-ins are used instead (blue/green earth, cratered moon, runner rings)."
+   The Jolt driver loads offline-converted RGBA Earth/Moon assets. Deterministic
+   procedural textures remain the fallback; runner rings are always generated."
   (:require [dao.host.bytes :as bytes]
             [dao.postgraphics.binary :as b]
             [dao.postgraphics.packing :as packing]
