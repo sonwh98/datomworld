@@ -189,26 +189,32 @@
                 :repeat? (and (= :down phase) (boolean repeat?)) :modifiers (or modifiers #{})
                 :key {:code code :logical logical :location (or location :standard)}} time))
     :input/pointer
-    (let [active? (contains? (:contacts st) id)
+    (let [original st
+          active? (contains? (:contacts st) id)
           ;; SDL sends a down/up for each button. Canonical contacts have
           ;; one down and one final up; additional button changes are moves.
           phase (cond
-                  (= :cancel phase) :cancel
+                  (and active? (= :cancel phase)) :cancel
                   active? (if (zero? (or buttons 0)) :up :move)
-                  (= :down phase) :down
-                  :else :hover)
+                  (and (= :down phase)
+                       (or (not= :mouse type) (pos? (bit-and (or buttons 0) 1)))) :down
+                  ;; Raw hover is explicit; an unadmitted secondary drag
+                  ;; must not become either a contact or a hover movement.
+                  (and (contains? #{:hover :move} phase) (zero? (or buttons 0))) :hover)
+          pointers (conj (:contacts st) id)
           st (cond-> (update st :pointer-seq inc)
                (contains? #{:up :cancel} phase) (update :contacts disj id)
                (= :down phase) (update :contacts conj id))
           time (max (inc (:time-us st)) (long (or time-us 0)))
           profile (some #(when (= :profile (:runtime/source %)) (:runtime/value %)) (shared-values st))]
-      (enqueue st :pointer
+      (if (nil? phase) original
+          (enqueue st :pointer
                (merge (:ids st)
                       {:input/kind :pointer :profile-id (:profile-id profile) :input-seq (:pointer-seq st)
-                       :pointer {:id id :type type :primary? true :buttons (or buttons 0)
+                       :pointer {:id id :type type :primary? (= id (first (sort pointers))) :buttons (or buttons 0)
                                  :pressure (or pressure 0.0) :modifiers (or modifiers #{})}
                        :phase phase
-                       :samples [{:time-us time :position (logical-position (:metrics st) position) :sample/kind :actual}]}) time))
+                       :samples [{:time-us time :position (logical-position (:metrics st) position) :sample/kind :actual}]}) time)))
     :input/focus-gained (enqueue-values st [(last (shared-values st))])
     :input/focus-lost (enqueue st :terminal {:message/kind :dao.terminal/focus-lost
                                              :generation-id (get-in st [:ids :generation-id])
@@ -434,6 +440,53 @@
       (finally (close-runtime! st)))))
 
 
+(defn primary-button-check!
+  []
+  (let [metrics {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0}
+        st (-> (initial metrics) open-runtime! pump!)
+        raw {:input/kind :input/pointer :id 7 :buttons 4 :keymods 0
+             :position {:x 100.0 :y 100.0}}
+        admit-native (fn [s p] (pump! (admit s (native-packet p))))]
+    (try
+      (let [down (admit st (native-packet (assoc raw :phase :down)))
+            dragged (reduce admit-native st
+                            [(assoc raw :phase :down)
+                             (assoc raw :phase :move :position {:x 140.0 :y 110.0})
+                             (assoc raw :phase :move :position {:x 180.0 :y 120.0})
+                             (assoc raw :phase :up :buttons 0)])
+            gesture (stream/next (get-in st [:runtime :outputs :gesture])
+                                 (get-in st [:runtime :cursors :gesture]))]
+        (check! (and (empty? (:contacts down)) (empty? (:pending down))
+                     (= (:pointer-seq st) (:pointer-seq down)))
+                "Right-button down created a canonical contact" {})
+        (check! (and (empty? (:contacts dragged)) (= (:scene st) (:scene dragged))
+                     (= :dao.stream/blocked (:dao.stream/outcome gesture)))
+                "Right-button drag moved the scene or emitted a pan" {:gesture gesture})
+        ;; Positive control: the same native path must still recognize left drag.
+        (let [left (reduce admit-native dragged
+                           [(assoc raw :phase :down :buttons 1)
+                            (assoc raw :phase :move :buttons 1 :position {:x 140.0 :y 110.0})
+                            (assoc raw :phase :move :buttons 1 :position {:x 180.0 :y 120.0})
+                            (assoc raw :phase :up :buttons 0)])
+              pan (stream/next (get-in st [:runtime :outputs :gesture])
+                               (get-in st [:runtime :cursors :gesture]))
+              first-contact (admit (assoc st :pending [])
+                                   (native-packet (assoc raw :phase :down :buttons 1)))
+              other-contact (admit first-contact
+                                   (native-packet (assoc raw :phase :down :buttons 1 :id 9)))
+              other-up (admit other-contact
+                             (native-packet (assoc raw :phase :up :buttons 0 :id 9)))]
+          (check! (and (empty? (:contacts left))
+                       (= :pan (get-in pan [:dao.stream/value :gesture/kind]))
+                       (true? (get-in (first (:pending other-contact)) [:runtime/value :pointer :primary?]))
+                       (false? (get-in (last (:pending other-contact)) [:runtime/value :pointer :primary?]))
+                       (false? (get-in (last (:pending other-up)) [:runtime/value :pointer :primary?])))
+                  "Primary-button drag or active-set primary derivation failed" {:pan pan})))
+      (println "INPUT_GUI_PRIMARY_BUTTON_CHECK PASS right-button-rejected right-drag-no-pan left-drag-pan active-set-primary")
+      :pass
+      (finally (close-runtime! st)))))
+
+
 (defn self-check!
   "JVM/Jolt checks of the actual shared binding, asymmetric DPI/y-up,
    hover/drag, keyboard repeat/release/focus cancel, clipping and retry order.
@@ -500,6 +553,7 @@
         (check! (= 2 (get-in (pump! pointer) [:ids :coordinate-space-id])) "DPI change did not mint coordinate space" {})
         (check! (= :space (:code (native-packet {:input/kind :input/keyboard :scancode 44 :keycode 32 :keymods 3 :down? true :repeat? false}))) "Scancode mapping failed" {})
         (headless-gate-check!)
+        (primary-button-check!)
         (println "INPUT_GUI_CHECK PASS dpi-y-up hover drag keyboard repeat focus clipping geometry-order skipped-frame headless-scripted-gate retry-order streams")
         :pass)
       (finally (close-runtime! st)))))
@@ -515,6 +569,8 @@
         base [[8 (binary/uint 8 123456000)] [20 (binary/u32 7)]]
         key (decoder (fixture (concat base [[0 (binary/u32 768)] [24 (binary/u32 44)]
                                             [28 (binary/u32 32)] [32 (binary/uint 2 3)] [36 [1 1]]])) metrics 0 0)
+        released (decoder (fixture (concat base [[0 (binary/u32 769)] [24 (binary/u32 44)]
+                                                 [28 (binary/u32 32)] [32 (binary/uint 2 0)]])) metrics 3 0)
         motion-fields (concat base [[0 (binary/u32 1024)] [24 (binary/u32 1)]
                                     [28 (binary/f32 config 123.5)] [32 (binary/f32 config 45.25)]])
         motion (decoder (fixture motion-fields) metrics 192 1)
@@ -522,6 +578,9 @@
                                                [28 (binary/f32 config 123.5)] [32 (binary/f32 config 45.25)]])) metrics 192 1)]
     (check! (= {:scancode 44 :keycode 32 :keymods 3 :down? true :repeat? true :time-us 123456}
                (select-keys key [:scancode :keycode :keymods :down? :repeat? :time-us])) "SDL keyboard offsets differ" {:actual key})
+    (check! (and (= [3 0] (mapv :keymods [key released]))
+                 (= 192 (:keymods motion) (:keymods button)))
+            "SDL modifiers lost keyboard snapshots or pointer fallback" {})
     (check! (and (= :move (:phase motion)) (= 7 (:id motion)) (= {:x 247.0 :y 90.5} (:position motion)))
             "SDL motion offsets/physical promotion differ" {:actual motion})
     (check! (and (= :down (:phase button)) (= 1 (:buttons button)) (= (:position motion) (:position button)))
@@ -541,5 +600,5 @@
                      (or (< kind 514)
                          (= [7 528 41] ((juxt :sdl/window-id :sdl/data1 :sdl/data2) raw))))
                 "SDL window/occlusion type or offsets differ" {:actual raw :expected expected})))
-    (println "INPUT_GUI_SDL_CHECK PASS keyboard-offsets motion-offsets button-offsets timestamp physical-pixels button-bits focus occlusion close quit")
+    (println "INPUT_GUI_SDL_CHECK PASS keyboard-offsets keyboard-mod-snapshots pointer-mod-fallback motion-offsets button-offsets timestamp physical-pixels button-bits focus occlusion close quit")
     :pass))

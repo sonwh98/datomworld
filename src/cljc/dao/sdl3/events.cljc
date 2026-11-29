@@ -17,7 +17,9 @@
 
 (defn decode-input
   "Decode an owned SDL_Event byte snapshot. Pure extraction; unknown events
-   retain their numeric type. Portable key vocabulary lives in the demo."
+   retain their numeric type. Portable key vocabulary lives in the demo.
+   Keyboard modifiers always use the in-struct mod field; keymods is the
+   host's drain-time fallback for mouse structs, which have no mod field."
   [b metrics keymods buttons]
   (let [kind (binary/read-uint b 0 4)
         base (cond-> {:sdl/type kind :time-us (quot (binary/read-uint b 8 8) 1000) :metrics metrics}

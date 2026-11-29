@@ -36,7 +36,11 @@
                              (if (< attempt input/max-retry-attempts) :retry :skipped)
                              (throw e))))]
         (case outcome
-          :retry (do ((get-in st [:host :delay-ms]) 16) (recur (inc attempt)))
+          ;; The shell exit poll drains/discards queued non-exit SDL events.
+          ;; It keeps quit/Escape responsive during a 300 x 16 ms retry storm.
+          :retry (if ((get-in st [:host :exit-requested?]))
+                   (assoc st :quit? true :last-outcome :exit :next-req (inc req))
+                   (do ((get-in st [:host :delay-ms]) 16) (recur (inc attempt))))
           :skipped (-> st (assoc :next-req (inc req)) input/skipped)
           :presented
           (let [events (gpu/poll! ctx false)]
@@ -60,11 +64,15 @@
 
 (defn native-input!
   [ctx st raw]
-  (if (or (= :input/quit (:input/kind raw))
+  (cond
+    (:quit? st) st
+    (or (= :input/quit (:input/kind raw))
           (and (= :input/keyboard (:input/kind raw)) (:down? raw) (= 41 (:scancode raw))))
     (assoc st :quit? true :quit-event (select-keys raw [:sdl/type :sdl/window-id :input/kind :scancode]))
+    :else
     (let [st (resize-before-input! ctx st (:metrics raw))]
-      (input/pump! (input/admit st (input/native-packet raw))))))
+      (if (:quit? st) st
+          (input/pump! (input/admit st (input/native-packet raw)))))))
 
 
 (defn read-scene!
@@ -100,6 +108,7 @@
    :ticks (fn [] (System/currentTimeMillis))
    ;; No display cadence or acquisition wait is needed for SURF_HEADLESS.
    :delay-ms (fn [_] nil)
+   :exit-requested? (fn [] false)
    :drain-input! (fn [masks] {:events [] :button-masks masks :polls 0})})
 
 
@@ -110,6 +119,7 @@
      :metrics (fn [] ((sdl 'metrics) window))
      :handle-blob ((sdl 'handle-blob) window)
      :ticks (sdl 'ticks) :delay-ms (sdl 'delay-ms)
+     :exit-requested? (sdl 'exit-requested?)
      :drain-input! (fn [masks] ((sdl 'drain-input!) window masks))}))
 
 
@@ -127,7 +137,7 @@
       (gpu/poll! ctx false)
       (let [[st rendered polls observations]
             (loop [st initial rendered 0 masks {} polls 0 observations 0 deferred []]
-              (if (or (:quit? st) (and scripted? (>= (get-in st [:gate :presentations]) frames)))
+              (if (or (:quit? st) (>= rendered frames))
                 [st rendered polls observations]
                 (let [tick ((:ticks host))
                       drained ((:drain-input! host) masks)
@@ -151,16 +161,17 @@
                                st)
                           ;; Preserve the before/after scene pair through any
                           ;; skips. Forward drained observations once it is shown.
-                          ready? (and (or (pos? rendered) shown?)
+                          ready? (and (not (:quit? st)) (or (pos? rendered) shown?)
                                       (or (not scripted?) (get-in st [:gate :after])))
                           st (if ready? (reduce (partial native-input! ctx) st events) st)
-                          st (if ready? (resize-before-input! ctx st ((:metrics host))) st)
+                          st (if (and ready? (not (:quit? st)))
+                               (resize-before-input! ctx st ((:metrics host))) st)
                           deferred (if ready? [] events)
                           remaining (- 16 (- ((:ticks host)) tick))]
                       (input/check! (<= (count deferred) 4096)
                                     "SDL observations exceeded deferred scripted-gate queue cap"
                                     {:cap 4096 :events (count deferred)})
-                      (when (pos? remaining) ((:delay-ms host) remaining))
+                      (when (and (not (:quit? st)) (pos? remaining)) ((:delay-ms host) remaining))
                       (recur st (if shown? (inc rendered) rendered) (:button-masks drained)
                              (+ polls (:polls drained)) (+ observations (count (:events drained))) deferred))))))]
         (when scripted?

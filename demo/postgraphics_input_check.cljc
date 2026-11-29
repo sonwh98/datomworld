@@ -132,4 +132,55 @@
                   "Real close/quit was ignored or lost its diagnostic" {:type kind})))
 
 
-(println "INPUT_GUI_DRIVER_CHECK PASS native-calls=stubbed command-bytes retries fatal-errors missing-fact initial-skip script-skip headless-60 no-sdl real-close-abort")
+;; Each surface retry must give the host an opportunity to recognize exit.
+(doseq [code [-10 -12 -13]
+        [kind scancode] [[256 0] [528 0] [768 41]]]
+  (let [attempts (atom 0) exits (atom 0) delays (atom 0)
+        exit-bytes (binary/frozen (concat (binary/u32 kind) (repeat 20 0)
+                                          (binary/u32 scancode) (repeat 100 0)))
+        host (assoc (headless-host)
+                    :exit-requested? (fn [] (and (= 2 (swap! exits inc))
+                                                (sdl-events/exit-requested? exit-bytes)))
+                    :delay-ms (fn [_] (swap! delays inc)))
+        base (assoc (input/initial ((:metrics host))) :pending [] :next-req 10 :host host)]
+    (intern 'demo.input-gui-native-stubs 'submit!
+            (fn [_ _] (swap! attempts inc) (throw (ex-info "retry" {:code code}))))
+    (intern 'demo.input-gui-native-stubs 'poll!
+            (fn [_ _] (throw (ex-info "Exit must not poll a presentation" {}))))
+    (let [st (present! :ctx base)]
+      (input/check! (and (:quit? st) (= :exit (:last-outcome st))
+                         (= 2 @attempts) (= 2 @exits) (= 1 @delays)
+                         (= (:ids base) (:ids st)) (empty? (:pending st)))
+                    "Retry storm did not stop promptly on exit" {:code code}))
+    ;; A second independent retry exit occurs during resize-before-input!.
+    (reset! attempts 0) (reset! exits 0) (reset! delays 0)
+    (let [st (reduce (partial native-input! :ctx) base
+                     (repeat 2 {:input/kind :input/keyboard :scancode 44 :keycode 32
+                                :keymods 0 :down? true :metrics (assoc (:metrics base) :pixel-width 1000)}))]
+      (input/check! (and (:quit? st) (= 2 @attempts) (empty? (:pending st))
+                         (= (:key-seq base) (:key-seq st)))
+                    "Input was admitted after a retry exit during resize" {:code code}))))
+
+
+;; A non-scripted window run must finish at --frames, even after a skip.
+;; A fallback quit makes the pre-fix infinite-loop defect fail finitely.
+(let [attempts (atom 0) presentations (atom 0) drains (atom 0) req (atom nil)
+      host (assoc (headless-host) :headless? false :surface-kind 1
+                  :drain-input! (fn [masks]
+                                  {:events (if (> (swap! drains inc) 5) [{:input/kind :input/quit}] [])
+                                   :button-masks masks :polls 1}))]
+  (intern 'demo.input-gui-native-stubs 'submit!
+          (fn [_ commands]
+            (if (<= (swap! attempts inc) (inc input/max-retry-attempts))
+              (throw (ex-info "occluded" {:code -13}))
+              (do (swap! presentations inc)
+                  (reset! req (:req/id (binary/decode-commands commands)))))))
+  (intern 'demo.input-gui-native-stubs 'poll!
+          (fn [_ _] (if @req [{:event :wgpu/frame-presented :req/id @req}] [])))
+  (drive! :ctx host 2 false)
+  (input/check! (and (= 2 @presentations) (= 3 @drains))
+                "Non-scripted frame budget was ignored or consumed by a skip"
+                {:presentations @presentations :drains @drains}))
+
+
+(println "INPUT_GUI_DRIVER_CHECK PASS native-calls=stubbed command-bytes retries fatal-errors missing-fact initial-skip script-skip headless-60 no-sdl real-close-abort retry-exit frames-without-auto-close")
