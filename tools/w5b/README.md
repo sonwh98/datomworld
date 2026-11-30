@@ -41,10 +41,16 @@ rm -f bin/zuo
 make
 ```
 
-`DISABLE_EXPEDITOR` is required to compile `expeditor.c` without terminal/X11
-headers. `--disable-curses` alone did not guard the source; `--disable-x11`
-removes its separate X11 clipboard include. `DISABLE_ICONV` and `DISABLE_CURL`
-are also needed for this Android target. `--disable-auto-flags` avoids Linux
+The load-bearing flags are the configure switches: `--disable-curses` defines
+`DISABLE_CURSES`, which compiles `expeditor.c` against the bundled `nocurses.h`
+stub instead of requiring terminal headers (reviewer-verified in the generated
+`tarm64le/c/config.h`), and `--disable-x11` defines `DISABLE_X11`, removing the
+X11 clipboard include. The `-DDISABLE_EXPEDITOR/-DDISABLE_ICONV/-DDISABLE_CURL`
+CFLAGS are INERT for this build — config.h carries only `DISABLE_CURSES`,
+`DISABLE_X11`, and `DEFAULT_HEAP_PATH` — and are kept in the command only for
+provenance with earlier attempts; do not rely on them, and do not remove
+`--disable-curses`/`--disable-x11` thinking the macros handle it (verified
+2026-11-30: the build breaks without the configure switches). `--disable-auto-flags` avoids Linux
 link defaults `-lrt -lpthread`, which Android does not provide as separate
 libraries; the Android link uses `-lm -ldl -lz`. `ZLIB=-lz` links Android's
 system zlib and avoids Chez's bundled zlib build selecting macOS `libtool` for
