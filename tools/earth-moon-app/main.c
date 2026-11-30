@@ -88,7 +88,18 @@ static int64_t replay(int64_t ctx,const char *name) {
         case 8: result=jolt_wgpu_write_texture(ctx,id,0,p,n); break;
         }
         SDL_free(external_texture);
-        ok=checked(result); status=result;
+        status=result;
+        bool transient_surface=false;
+        if(result==-8) {
+            char error[2048]={0}; jolt_wgpu_last_error(error,sizeof(error));
+            transient_surface=strstr(error,"Surface::configure") &&
+                (strstr(error,"Invalid surface") || strstr(error,"queue family"));
+        }
+        if(result==-9 || result==-10 || result==-12 || result==-13 || transient_surface) {
+            // Expected transient lifecycle races: retire and reacquire the
+            // surface on the next loop without reporting a GPU operation error.
+            ok=false;
+        } else ok=checked(result);
     }
     SDL_free(data); return ok ? 0 : (status<0 ? status : -7);
 }
@@ -135,6 +146,12 @@ static bool attach(int64_t ctx,SDL_Window *window) {
     int64_t rc=jolt_wgpu_attach_surface(ctx,1,(uint32_t)width,(uint32_t)height,handle,sizeof(handle));
     if(rc<0) {
         char error[2048]={0}; jolt_wgpu_last_error(error,sizeof(error));
+        bool stale_surface=rc==-8 && strstr(error,"Surface::configure") &&
+            strstr(error,"Invalid surface");
+        if(stale_surface) {
+            LOG("SURFACE attach retry code=%lld %s",(long long)rc,error);
+            return false;
+        }
         LOG("GPU ERROR %lld %s",(long long)rc,error);
         LOG("SURFACE attach native=%p result=FAIL code=%lld %s",native,(long long)rc,error);
         return false;
@@ -195,7 +212,7 @@ int main(int argc,char **argv) {
             char diagnostic[2048]={0};
             if(result<0) jolt_wgpu_last_error(diagnostic,sizeof(diagnostic));
             bool stale_android_surface=result==-8 && strstr(diagnostic,"Surface::configure") &&
-                strstr(diagnostic,"queue family");
+                (strstr(diagnostic,"queue family") || strstr(diagnostic,"Invalid surface"));
             // TODO: matching wgpu diagnostic text is fragile; safe error fallthrough remains.
             if(result==-9 || result==-10 || result==-12 || result==-13 || stale_android_surface) {
                 // Android may destroy the surface just before SDL delivers
@@ -208,7 +225,7 @@ int main(int argc,char **argv) {
             if(result<0) {running=false;ok=false;break;}
             if(!presented(ctx)) {running=false;ok=false;break;}
             last=frame; ++count;
-            if(count==1 || count%120==0) LOG("APP_FRAME PASS presented=%u sample=%d tick=%llu",count,frame,(unsigned long long)SDL_GetTicks());
+            LOG("APP_FRAME PASS presented=%u sample=%d tick=%llu",count,frame,(unsigned long long)SDL_GetTicks());
         }
         SDL_Delay(5);
     }

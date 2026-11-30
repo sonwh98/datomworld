@@ -92,9 +92,25 @@
     {:viewport-width width :viewport-height height :resource-cache (texture-cache)}))
 
 
-(defn frame-model
-  [caps]
-  (let [lowered (lowered-frame)
+(defn now-ns
+  []
+  (System/nanoTime))
+
+
+(defn ms
+  [n]
+  (/ (double n) 1000000.0))
+
+
+(def g4-caps
+  {:min_uniform_buffer_offset_alignment 256
+   :min_storage_buffer_offset_alignment 256
+   :max_storage_buffer_binding_size 134217728})
+
+
+(defn frame-model-from-lowered
+  [lowered]
+  (let [caps g4-caps
         draws (vec (mapcat :draws (:passes lowered)))
         kinds (vec (distinct (map (fn [d] (get-in d [:texture :key])) draws)))
         tids (texture-ids kinds)
@@ -124,10 +140,19 @@
      :arenas arenas :pipelines pipelines :commands commands}))
 
 
-(def g4-caps
-  {:min_uniform_buffer_offset_alignment 256
-   :min_storage_buffer_offset_alignment 256
-   :max_storage_buffer_binding_size 134217728})
+(defn timed-lower
+  []
+  (let [t (now-ns) frame (lowered-frame)] [frame (- (now-ns) t)]))
+
+
+(defn timed-model
+  [lowered]
+  (let [t (now-ns) frame (frame-model-from-lowered lowered)] [frame (- (now-ns) t)]))
+
+
+(defn frame-model
+  [caps]
+  (frame-model-from-lowered (lowered-frame)))
 
 
 (defn wire-record
@@ -213,11 +238,14 @@
 
 (defn encode-wire!
   [render?]
-  (let [frame (frame-model g4-caps)
+  (let [encode-start (now-ns)
+        frame (frame-model g4-caps)
         wire (frame-wire frame)
+        encode-wall-ms (ms (- (now-ns) encode-start))
         path (str out-dir "earth-moon-tick0.records")]
     (write-file! path wire)
     (let [wire (read-wire-file path (bytes/length wire))]
+      (println "EARTH_MOON_ENCODE_WALL tick=0 wall_ms=" encode-wall-ms)
       (println "EARTH_MOON_ENCODE tick=0 records-bytes=" (bytes/length wire)
                " records-chk=" (chk wire) " draws=" (count (:draws frame))
                " kinds=" (pr-str (:kinds frame)))
@@ -247,8 +275,19 @@
 (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
 
 
+(defn report-pack
+  []
+  (let [[lowered lower-ns] (timed-lower)
+        [frame pack-ns] (timed-model lowered)
+        t (now-ns) wire (frame-wire frame) encode-ns (- (now-ns) t)]
+    (println "PACK_COMPONENT lower_ms=" (ms lower-ns) " pack_ms=" (ms pack-ns)
+             " encode_ms=" (ms encode-ns) " total_ms=" (ms (+ lower-ns pack-ns encode-ns))
+             " records_bytes=" (bytes/length wire))))
+
+
 (let [mode (first *command-line-args*)]
   (case mode
+    "report-pack" (report-pack)
     "wire" (encode-wire! false)
     "wire-render" (encode-wire! true)
     (println "usage: live-encode.clj wire|wire-render [tick] [real|procedural]")))

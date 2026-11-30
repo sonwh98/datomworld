@@ -218,3 +218,40 @@ The pulled readback was 1,920,000 bytes with SHA-256
 `2f5e77000e4302a94324e5f6febac64632bad95d2a268a0f732dfff6cea0751e`.
 No C ABI or shared CLJC source changes were needed. No APK integration or
 multi-frame animation was attempted.
+
+## W5 Android lifecycle soak and interpreter packing report
+
+The full-app soak defaults to the attached `emulator-5554`, runs 30
+HOME → Settings → Android Overview → Datom and screen-off/on cycles, locks
+portrait, verifies Datom is top-resumed before each screen toggle, records a
+per-cycle `DaoApp` log and PSS sample, and performs five independent
+`am send-trim-memory ... HIDDEN` requests on freshly launched/backgrounded
+processes. Override `ANDROID_SERIAL`, `SOAK_CYCLES`, `SOAK_TRIMS`, and
+`SOAK_PACKAGE` as needed. Example:
+
+```sh
+SOAK_PACKAGE=world.datom.soak tools/earth-moon-app/soak.sh
+```
+
+The run in `tools/earth-moon-app/soak-evidence/` used a side-by-side package
+because the preinstalled `world.datom` was signed by a different key. Build
+that variant without replacing the existing app or its data:
+
+```sh
+zsh -ic 'APP_ID=world.datom.soak bash tools/earth-moon-app/build.sh scene'
+adb -s emulator-5554 install -r build/android-app/datomworld.apk
+```
+
+`tools/earth-moon-app/pack-report.sh` reports five host Jolt interpreter
+medians for lower, resource/mesh packing, and binary record encoding, plus
+three device tick-0 live-encode medians. It expects the Android Chez/Jolt
+runtime and the real Earth/Moon texture assets prepared by steps 2–4.
+The output includes the device-to-host full-scene pack ratio and the
+measurement's ratio to the 2 ms steady-state reference; the full-scene
+one-time encode is reported for visibility and is not a steady-state threshold.
+
+The W5 evidence records a 30-cycle green run, five accepted low-memory trim
+simulations, individual cycle logs, and first/last cycle PSS values. A transient
+Android surface loss/invalid-surface race observed in the initial run was
+handled in the app shell by retrying acquisition without reporting an expected
+lifecycle race as a GPU operation failure; unrelated GPU errors remain fatal.

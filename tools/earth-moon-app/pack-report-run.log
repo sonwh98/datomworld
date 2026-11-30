@@ -1,0 +1,23 @@
+LAYOUT PASS actual= 1
+PACK_COMPONENT lower_ms= 35.711  pack_ms= 113.671  encode_ms= 238.068  total_ms= 387.45  records_bytes= 851918
+LAYOUT PASS actual= 1
+PACK_COMPONENT lower_ms= 39.098  pack_ms= 114.49  encode_ms= 240.017  total_ms= 393.605  records_bytes= 851918
+LAYOUT PASS actual= 1
+PACK_COMPONENT lower_ms= 36.96  pack_ms= 116.202  encode_ms= 241.493  total_ms= 394.655  records_bytes= 851918
+LAYOUT PASS actual= 1
+PACK_COMPONENT lower_ms= 36.033  pack_ms= 115.113  encode_ms= 241.005  total_ms= 392.151  records_bytes= 851918
+LAYOUT PASS actual= 1
+PACK_COMPONENT lower_ms= 36.959  pack_ms= 130.627  encode_ms= 286.949  total_ms= 454.535  records_bytes= 851918
+LAYOUT PASS actual= 1
+EARTH_MOON_ENCODE_WALL tick=0 wall_ms= 2186.422668
+EARTH_MOON_ENCODE tick=0 records-bytes= 3407822  records-chk= 589639125  draws= 3  kinds= [:earth :moon :ring]
+LAYOUT PASS actual= 1
+EARTH_MOON_ENCODE_WALL tick=0 wall_ms= 2695.165501
+EARTH_MOON_ENCODE tick=0 records-bytes= 3407822  records-chk= 589639125  draws= 3  kinds= [:earth :moon :ring]
+LAYOUT PASS actual= 1
+EARTH_MOON_ENCODE_WALL tick=0 wall_ms= 2280.553668
+EARTH_MOON_ENCODE tick=0 records-bytes= 3407822  records-chk= 589639125  draws= 3  kinds= [:earth :moon :ring]
+PACK REPORT host=mac-jolt-interpreter runs=5 median_lower_ms=36.959 median_pack_ms=115.113 median_encode_ms=241.005 median_total_ms=393.605
+PACK REPORT device=android-jolt-interpreter tick=0 runs=3 median_encode_wall_ms=2280.554
+PACK REPORT interpreter_multiple=5.79x device_vs_host_full_scene_pack
+PACK REPORT device_vs_2ms_reference=1140.28x full_scene_tick0_encode_wall_not_steady_state

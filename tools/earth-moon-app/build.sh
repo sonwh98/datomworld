@@ -46,7 +46,12 @@ find "$stage/classes" -name '*.class' > "$stage/class-files.txt"
 "$bt/d8" --min-api 28 --lib "$sdk/platforms/android-36/android.jar" --output "$stage/dex" @"$stage/class-files.txt"
 "$bt/aapt2" compile --dir tools/earth-moon-app/res -o "$stage/resources.zip"
 assets=(); [[ "$mode" == smoke ]] || assets=(-A "$stage/assets")
-"$bt/aapt2" link -o "$stage/base.apk" --manifest tools/earth-moon-app/AndroidManifest.xml \
+manifest=tools/earth-moon-app/AndroidManifest.xml
+if [[ -n ${APP_ID:-} && "$APP_ID" != world.datom ]]; then
+  manifest="$stage/AndroidManifest-$APP_ID.xml"
+  sed -e "s/package=\"world.datom\"/package=\"$APP_ID\"/" -e 's/android:name=\".MainActivity\"/android:name=\"world.datom.MainActivity\"/' tools/earth-moon-app/AndroidManifest.xml > "$manifest"
+fi
+"$bt/aapt2" link -o "$stage/base.apk" --manifest "$manifest" \
   -I "$sdk/platforms/android-36/android.jar" ${assets[@]+"${assets[@]}"} "$stage/resources.zip"
 cp "$stage/base.apk" "$stage/unsigned.apk"
 cp "$stage/dex/classes.dex" "$stage/apk/"

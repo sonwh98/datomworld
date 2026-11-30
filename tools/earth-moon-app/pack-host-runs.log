@@ -1,0 +1,10 @@
+LAYOUT PASS actual= 1
+PACK_COMPONENT lower_ms= 35.711  pack_ms= 113.671  encode_ms= 238.068  total_ms= 387.45  records_bytes= 851918
+LAYOUT PASS actual= 1
+PACK_COMPONENT lower_ms= 39.098  pack_ms= 114.49  encode_ms= 240.017  total_ms= 393.605  records_bytes= 851918
+LAYOUT PASS actual= 1
+PACK_COMPONENT lower_ms= 36.96  pack_ms= 116.202  encode_ms= 241.493  total_ms= 394.655  records_bytes= 851918
+LAYOUT PASS actual= 1
+PACK_COMPONENT lower_ms= 36.033  pack_ms= 115.113  encode_ms= 241.005  total_ms= 392.151  records_bytes= 851918
+LAYOUT PASS actual= 1
+PACK_COMPONENT lower_ms= 36.959  pack_ms= 130.627  encode_ms= 286.949  total_ms= 454.535  records_bytes= 851918

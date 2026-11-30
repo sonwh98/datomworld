@@ -1,0 +1,22 @@
+--------- beginning of main
+         1796063458.802 30439 30459 I DaoApp  : APP_FRAME PASS presented=35 sample=59 tick=12574
+         1796063458.905 30439 30459 I DaoApp  : APP_FRAME PASS presented=36 sample=60 tick=12676
+         1796063458.942 30439 30459 I DaoApp  : APP_FRAME PASS presented=37 sample=61 tick=12714
+         1796063458.965 30439 30459 I DaoApp  : LIFECYCLE background detached
+         1796063459.835 30439 30459 I DaoApp  : LIFECYCLE foreground
+         1796063459.850 30439 30459 I DaoApp  : SURFACE attach native=0xb40000770cce8870 extent=1080x2160 viewport-fit=letterbox result=OK
+         1796063459.875 30439 30459 I DaoApp  : SURFACE reconfigured epoch=3 extent=1080x2160 format=1
+         1796063459.875 30439 30459 I DaoApp  : APP_FRAME PASS presented=38 sample=74 tick=13647
+         1796063459.897 30439 30459 I DaoApp  : APP_FRAME PASS presented=39 sample=75 tick=13668
+         1796063459.945 30439 30459 I DaoApp  : APP_FRAME PASS presented=40 sample=76 tick=13716
+         1796063460.002 30439 30459 I DaoApp  : APP_FRAME PASS presented=41 sample=77 tick=13773
+         1796063460.067 30439 30459 I DaoApp  : APP_FRAME PASS presented=42 sample=78 tick=13838
+         1796063460.142 30439 30459 I DaoApp  : APP_FRAME PASS presented=43 sample=79 tick=13914
+         1796063460.199 30439 30459 I DaoApp  : APP_FRAME PASS presented=44 sample=80 tick=13971
+         1796063460.267 30439 30459 I DaoApp  : APP_FRAME PASS presented=45 sample=81 tick=14038
+         1796063460.332 30439 30459 I DaoApp  : APP_FRAME PASS presented=46 sample=82 tick=14103
+         1796063460.401 30439 30459 I DaoApp  : APP_FRAME PASS presented=47 sample=83 tick=14172
+         1796063460.465 30439 30459 I DaoApp  : APP_FRAME PASS presented=48 sample=84 tick=14237
+         1796063460.547 30439 30459 I DaoApp  : APP_FRAME PASS presented=49 sample=85 tick=14318
+         1796063460.620 30439 30459 I DaoApp  : APP_FRAME PASS presented=50 sample=86 tick=14391
+         1796063460.666 30439 30459 I DaoApp  : APP_FRAME PASS presented=51 sample=87 tick=14437

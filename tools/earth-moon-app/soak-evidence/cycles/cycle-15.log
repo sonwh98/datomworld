@@ -1,0 +1,20 @@
+--------- beginning of main
+         1796063486.332 30439 30459 I DaoApp  : APP_FRAME PASS presented=229 sample=112 tick=40103
+         1796063486.403 30439 30459 I DaoApp  : APP_FRAME PASS presented=230 sample=113 tick=40174
+         1796063486.451 30439 30459 I DaoApp  : LIFECYCLE background detached
+         1796063487.350 30439 30459 I DaoApp  : LIFECYCLE foreground
+         1796063487.370 30439 30459 I DaoApp  : SURFACE attach native=0xb40000770ccec260 extent=1080x2160 viewport-fit=letterbox result=OK
+         1796063487.398 30439 30459 I DaoApp  : SURFACE reconfigured epoch=17 extent=1080x2160 format=1
+         1796063487.398 30439 30459 I DaoApp  : APP_FRAME PASS presented=231 sample=7 tick=41169
+         1796063487.430 30439 30459 I DaoApp  : APP_FRAME PASS presented=232 sample=8 tick=41202
+         1796063487.471 30439 30459 I DaoApp  : APP_FRAME PASS presented=233 sample=9 tick=41243
+         1796063487.542 30439 30459 I DaoApp  : APP_FRAME PASS presented=234 sample=10 tick=41313
+         1796063487.599 30439 30459 I DaoApp  : APP_FRAME PASS presented=235 sample=11 tick=41371
+         1796063487.671 30439 30459 I DaoApp  : APP_FRAME PASS presented=236 sample=12 tick=41442
+         1796063487.739 30439 30459 I DaoApp  : APP_FRAME PASS presented=237 sample=13 tick=41511
+         1796063487.802 30439 30459 I DaoApp  : APP_FRAME PASS presented=238 sample=14 tick=41574
+         1796063487.865 30439 30459 I DaoApp  : APP_FRAME PASS presented=239 sample=15 tick=41637
+         1796063487.932 30439 30459 I DaoApp  : APP_FRAME PASS presented=240 sample=16 tick=41703
+         1796063488.000 30439 30459 I DaoApp  : APP_FRAME PASS presented=241 sample=17 tick=41772
+         1796063488.076 30439 30459 I DaoApp  : APP_FRAME PASS presented=242 sample=18 tick=41847
+         1796063488.132 30439 30459 I DaoApp  : APP_FRAME PASS presented=243 sample=19 tick=41903
