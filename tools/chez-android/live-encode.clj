@@ -282,7 +282,7 @@
         t (now-ns) wire (frame-wire frame) encode-ns (- (now-ns) t)]
     (println "PACK_COMPONENT lower_ms=" (ms lower-ns) " pack_ms=" (ms pack-ns)
              " encode_ms=" (ms encode-ns) " total_ms=" (ms (+ lower-ns pack-ns encode-ns))
-             " records_bytes=" (bytes/length wire))))
+             " records_bytes=" (bytes/length wire) " real_textures=" (if real? "true" "false"))))
 
 
 (let [mode (first *command-line-args*)]

@@ -1,10 +1,10 @@
 LAYOUT PASS actual= 1
-PACK_COMPONENT lower_ms= 35.711  pack_ms= 113.671  encode_ms= 238.068  total_ms= 387.45  records_bytes= 851918
+PACK_COMPONENT lower_ms= 23.31  pack_ms= 108.715  encode_ms= 1595.386  total_ms= 1727.411  records_bytes= 3407822  real_textures= true
 LAYOUT PASS actual= 1
-PACK_COMPONENT lower_ms= 39.098  pack_ms= 114.49  encode_ms= 240.017  total_ms= 393.605  records_bytes= 851918
+PACK_COMPONENT lower_ms= 24.147  pack_ms= 109.46  encode_ms= 1558.918  total_ms= 1692.525  records_bytes= 3407822  real_textures= true
 LAYOUT PASS actual= 1
-PACK_COMPONENT lower_ms= 36.96  pack_ms= 116.202  encode_ms= 241.493  total_ms= 394.655  records_bytes= 851918
+PACK_COMPONENT lower_ms= 23.548  pack_ms= 107.947  encode_ms= 1598.276  total_ms= 1729.771  records_bytes= 3407822  real_textures= true
 LAYOUT PASS actual= 1
-PACK_COMPONENT lower_ms= 36.033  pack_ms= 115.113  encode_ms= 241.005  total_ms= 392.151  records_bytes= 851918
+PACK_COMPONENT lower_ms= 23.458  pack_ms= 128.431  encode_ms= 1725.455  total_ms= 1877.344  records_bytes= 3407822  real_textures= true
 LAYOUT PASS actual= 1
-PACK_COMPONENT lower_ms= 36.959  pack_ms= 130.627  encode_ms= 286.949  total_ms= 454.535  records_bytes= 851918
+PACK_COMPONENT lower_ms= 25.545  pack_ms= 111.503  encode_ms= 1672.736  total_ms= 1809.784  records_bytes= 3407822  real_textures= true

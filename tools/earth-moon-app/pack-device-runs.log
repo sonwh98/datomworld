@@ -1,9 +1,9 @@
 LAYOUT PASS actual= 1
-EARTH_MOON_ENCODE_WALL tick=0 wall_ms= 2186.422668
+EARTH_MOON_ENCODE_WALL tick=0 wall_ms= 2589.845085
 EARTH_MOON_ENCODE tick=0 records-bytes= 3407822  records-chk= 589639125  draws= 3  kinds= [:earth :moon :ring]
 LAYOUT PASS actual= 1
-EARTH_MOON_ENCODE_WALL tick=0 wall_ms= 2695.165501
+EARTH_MOON_ENCODE_WALL tick=0 wall_ms= 2334.232501
 EARTH_MOON_ENCODE tick=0 records-bytes= 3407822  records-chk= 589639125  draws= 3  kinds= [:earth :moon :ring]
 LAYOUT PASS actual= 1
-EARTH_MOON_ENCODE_WALL tick=0 wall_ms= 2280.553668
+EARTH_MOON_ENCODE_WALL tick=0 wall_ms= 2186.751709
 EARTH_MOON_ENCODE tick=0 records-bytes= 3407822  records-chk= 589639125  draws= 3  kinds= [:earth :moon :ring]

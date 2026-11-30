@@ -1,100 +1,101 @@
 Warning: Activity not started, its current task has been brought to the front
-CAMPAIGN START serial=emulator-5554 cycles=30 trims=5
+CAMPAIGN START serial=emulator-5554 package=world.datom.soak cycles=30 trims=5
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 1/30 attach_frame=1 latency_ms=39 epochs=1
+Warning: Activity not started, intent has been delivered to currently running top-most instance.
+CYCLE 1/30 attach=2 foreground=2 epochs=2 latency_ms=153
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 2/30 attach_frame=1 latency_ms=46 epochs=1
+CYCLE 2/30 attach=2 foreground=2 epochs=2 latency_ms=104
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 3/30 attach_frame=1 latency_ms=59 epochs=1
+CYCLE 3/30 attach=2 foreground=2 epochs=2 latency_ms=76
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 4/30 attach_frame=1 latency_ms=46 epochs=1
+CYCLE 4/30 attach=2 foreground=2 epochs=2 latency_ms=52
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 5/30 attach_frame=1 latency_ms=48 epochs=1
+CYCLE 5/30 attach=2 foreground=2 epochs=2 latency_ms=144
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 6/30 attach_frame=1 latency_ms=49 epochs=1
+CYCLE 6/30 attach=2 foreground=2 epochs=2 latency_ms=175
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 7/30 attach_frame=1 latency_ms=35 epochs=1
+CYCLE 7/30 attach=2 foreground=2 epochs=2 latency_ms=128
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 8/30 attach_frame=1 latency_ms=52 epochs=1
+CYCLE 8/30 attach=2 foreground=2 epochs=2 latency_ms=104
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 9/30 attach_frame=1 latency_ms=37 epochs=1
+CYCLE 9/30 attach=2 foreground=2 epochs=2 latency_ms=62
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 10/30 attach_frame=1 latency_ms=36 epochs=1
+CYCLE 10/30 attach=2 foreground=2 epochs=2 latency_ms=100
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 11/30 attach_frame=1 latency_ms=50 epochs=1
+CYCLE 11/30 attach=2 foreground=2 epochs=2 latency_ms=104
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 12/30 attach_frame=1 latency_ms=65 epochs=1
+CYCLE 12/30 attach=2 foreground=2 epochs=2 latency_ms=83
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 13/30 attach_frame=1 latency_ms=49 epochs=1
+CYCLE 13/30 attach=2 foreground=2 epochs=2 latency_ms=391
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 14/30 attach_frame=1 latency_ms=51 epochs=1
+CYCLE 14/30 attach=2 foreground=2 epochs=2 latency_ms=85
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 15/30 attach_frame=1 latency_ms=48 epochs=1
+CYCLE 15/30 attach=2 foreground=2 epochs=2 latency_ms=78
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 16/30 attach_frame=1 latency_ms=46 epochs=1
+CYCLE 16/30 attach=2 foreground=2 epochs=2 latency_ms=95
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 17/30 attach_frame=1 latency_ms=49 epochs=1
+CYCLE 17/30 attach=2 foreground=2 epochs=2 latency_ms=78
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 18/30 attach_frame=1 latency_ms=40 epochs=1
+CYCLE 18/30 attach=2 foreground=2 epochs=2 latency_ms=91
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 19/30 attach_frame=1 latency_ms=40 epochs=1
+CYCLE 19/30 attach=2 foreground=2 epochs=2 latency_ms=117
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 20/30 attach_frame=1 latency_ms=31 epochs=1
+CYCLE 20/30 attach=2 foreground=2 epochs=2 latency_ms=111
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 21/30 attach_frame=1 latency_ms=50 epochs=1
+CYCLE 21/30 attach=2 foreground=2 epochs=2 latency_ms=136
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 22/30 attach_frame=1 latency_ms=46 epochs=1
+CYCLE 22/30 attach=2 foreground=2 epochs=2 latency_ms=427
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 23/30 attach_frame=1 latency_ms=41 epochs=2
+CYCLE 23/30 attach=2 foreground=2 epochs=2 latency_ms=87
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 24/30 attach_frame=1 latency_ms=55 epochs=1
+CYCLE 24/30 attach=2 foreground=2 epochs=2 latency_ms=96
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 25/30 attach_frame=1 latency_ms=35 epochs=1
+CYCLE 25/30 attach=2 foreground=2 epochs=2 latency_ms=162
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 26/30 attach_frame=1 latency_ms=43 epochs=1
+CYCLE 26/30 attach=2 foreground=2 epochs=2 latency_ms=124
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 27/30 attach_frame=1 latency_ms=42 epochs=1
+CYCLE 27/30 attach=2 foreground=2 epochs=2 latency_ms=309
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 28/30 attach_frame=1 latency_ms=50 epochs=1
+CYCLE 28/30 attach=2 foreground=2 epochs=2 latency_ms=69
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 29/30 attach_frame=1 latency_ms=96 epochs=1
+CYCLE 29/30 attach=2 foreground=2 epochs=2 latency_ms=59
 Warning: Activity not started, its current task has been brought to the front
 Warning: Activity not started, its current task has been brought to the front
-CYCLE 30/30 attach_frame=1 latency_ms=52 epochs=1
+CYCLE 30/30 attach=2 foreground=2 epochs=2 latency_ms=39
 TRIM simulation=1 level=HIDDEN result=sent attempts=1
 TRIM simulation=2 level=HIDDEN result=sent attempts=1
 TRIM simulation=3 level=HIDDEN result=sent attempts=1
 TRIM simulation=4 level=HIDDEN result=sent attempts=1
 TRIM simulation=5 level=HIDDEN result=sent attempts=1
-MEMINFO first-vs-last cycle | cycle=1 total-pss-kb=64117 | cycle=30 total-pss-kb=64042 delta=-0.12% post-trim-kb=56234
-SOAK SUMMARY cycles=30 failures=0 max-resume-latency-ms=96 meminfo-delta=-0.12% attach=30 foreground=30 epochs=31 mem-first-kb=64117 mem-last-kb=64042
+MEMINFO first-vs-last cycle | cycle=1 total-pss-kb=59322 | cycle=30 total-pss-kb=63928 delta=7.76% post-trim-kb=56810
+SOAK SUMMARY cycles=30 failures=0 max-resume-latency-ms=427 meminfo-delta=7.76% attach=60 foreground=60 epochs=60 mem-first-kb=59322 mem-last-kb=63928
 FAILURE COUNT 0
