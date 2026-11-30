@@ -18,6 +18,12 @@
                         "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; if [ -z \"${JOLT_WGPU_LIBRARY:-}\" ]; then case $(uname -s) in Darwin) export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\" ;; *) export JOLT_WGPU_LIBRARY=\"$PWD/build/native/linux/jolt-wgpu/lib/demo/libjolt_wgpu.so\" ;; esac; fi; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/postgraphics_input.jolt \"$@\""
                         "demo:postgraphics-input-mac" *command-line-args*)))}
 
+  demo:earth-moon-android
+  {:doc "On-emulator Jolt encode/render/readback; --tick N --frames N --no-pull --auto-close (emulator stays)."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bash" "tools/earth-moon-android/run.sh"
+                        *command-line-args*)))}
+
   demo:earth-moon-mac
   {:doc "Shared Earth/Moon scene through the Jolt/Metal terminal; --frames N (600), --auto-close. Real textures after assets:earth-moon-rgba, procedural fallback; requires build:jolt-wgpu, build:jolt-native (file wrapper), and JOLT_HOME or bootstrap:jolt."
    :task (System/exit

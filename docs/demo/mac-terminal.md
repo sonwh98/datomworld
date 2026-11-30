@@ -124,3 +124,52 @@ layout version instead of rendering with mismatched expectations.
   error).
 - **Fresh worktrees** — `build/` is gitignored, so rerun the build steps; `jolt-env.sh`
   resolves `JOLT_HOME` per worktree after `bb bootstrap:jolt`.
+
+## Android emulator
+
+```sh
+mise trust
+bb assets:earth-moon-rgba        # optional: real textures; otherwise procedural
+bb demo:earth-moon-android --tick 0
+bb demo:earth-moon-android --tick 30
+```
+
+Requires Android SDK adb/emulator, the `myandroid` API 36 arm64-v8a AVD,
+W5-E's Android Jolt binary and bundled bionic libraries, and the W5-A cross-built
+demo/readback build of `libjolt_wgpu.so` (submission uses the frozen eighteen-symbol ABI). Existing W5-E
+artifacts under `/data/local/tmp/` can be reused. For a fresh device, set
+`ANDROID_JOLT` to the binary, `ANDROID_JOLT_LIBS` to the bundled library directory,
+and `ANDROID_WGPU_LIBRARY` to the cross-built cdylib. Defaults use the W5-E local
+`/tmp/w5e-e1/` artifacts and
+`/tmp/w5e-demo-target/aarch64-linux-android/release/libjolt_wgpu.so`.
+The readback image must enable `test-readback`; the production image deliberately
+exports only eighteen symbols and cannot perform the demo pixel oracle.
+`ADB` overrides adb; `ANDROID_SERIAL` selects an emulator explicitly.
+The SDK environment variables are honored with a fallback to `~/Library/Android/sdk`.
+
+The driver starts `myandroid -gpu host` if no emulator is connected, waits for
+boot, compares SHA256 before pushing local artifacts and sources, then runs
+Clojure lowering/encoding and production-ABI offscreen rendering/readback on-device.
+No Android application or Termux installation is required. It generates the
+isolated W5-E classpath config on-device; repository `deps.edn` is unchanged.
+
+Expected output ends with:
+
+```text
+PHASE encode tick=0
+LAYOUT PASS actual= 1
+PHASE render tick=0
+LAYOUT PASS actual= 1
+EARTH_MOON_READBACK tick= 0 ... hemisphere= PASS texture-tint= PASS
+W5E_E3_READBACK bytes= 1920000 chk= ...
+<sha256>  build/demo/earth-moon-android/earth-moon-gpu-tick0.rgba
+EARTH_MOON_ANDROID frames=1 tick=0 textures=real readback=PASS device-pull=ok
+```
+
+Without converted assets, `textures=procedural`. Pulled frames are top-first
+800×600 RGBA8. `--tick N` uses N/60 seconds of scene time; `--frames N` renders
+sequential ticks starting at that tick, encoding and validating every frame.
+`--no-pull` keeps readback on-device and reports `device-pull=skipped`.
+`--auto-close` is accepted but always leaves the shared emulator running.
+Failures exit nonzero: 2 arguments, 3 device/boot, 4 artifacts, 5 encode/render,
+6 pull. A missing remote cdylib is pushed automatically when its local source exists.

@@ -1,0 +1,6 @@
+(require (quote [jolt.ffi :as ffi]))
+(println "W5E_E2_FFI jolt.ffi loaded")
+(ffi/load-library "/data/local/tmp/w5e-cdylib/libjolt_wgpu.so")
+(println "W5E_E2_FFI library loaded")
+(ffi/defcfn layout-version "jolt_wgpu_layout_version" [] :uint32)
+(println "W5E_E2_FFI layout=" (layout-version))
