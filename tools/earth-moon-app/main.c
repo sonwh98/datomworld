@@ -1,0 +1,165 @@
+// Android host-local interpreter: SDL events -> lifecycle actions, recorded
+// packed resource/command data -> the unchanged 18-symbol GPU ABI.
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <android/log.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#define LOG(...) __android_log_print(ANDROID_LOG_INFO,"DaoApp",__VA_ARGS__)
+extern uint32_t jolt_wgpu_layout_version(void);
+extern int64_t jolt_wgpu_last_error(void*,size_t);
+extern int64_t jolt_wgpu_create_context(const void*,size_t);
+extern int64_t jolt_wgpu_destroy_context(int64_t);
+extern int64_t jolt_wgpu_attach_surface(int64_t,uint32_t,uint32_t,uint32_t,const void*,size_t);
+extern int64_t jolt_wgpu_detach_surface(int64_t);
+extern int64_t jolt_wgpu_query_capabilities(int64_t,void*,size_t);
+extern int64_t jolt_wgpu_create_buffer(int64_t,uint64_t,uint32_t,uint64_t);
+extern int64_t jolt_wgpu_write_buffer(int64_t,uint64_t,uint64_t,const void*,size_t);
+extern int64_t jolt_wgpu_create_texture(int64_t,uint64_t,const void*,size_t);
+extern int64_t jolt_wgpu_write_texture(int64_t,uint64_t,uint32_t,const void*,size_t);
+extern int64_t jolt_wgpu_create_texture_view(int64_t,uint64_t,uint64_t,const void*,size_t);
+extern int64_t jolt_wgpu_create_sampler(int64_t,uint64_t,const void*,size_t);
+extern int64_t jolt_wgpu_create_pipeline(int64_t,uint64_t,const void*,size_t);
+extern int64_t jolt_wgpu_submit_frame(int64_t,const void*,size_t);
+extern int64_t jolt_wgpu_poll(int64_t,uint32_t,void*,size_t);
+static bool checked(int64_t n) {
+    if(n>=0) return true;
+    char error[2048]={0}; jolt_wgpu_last_error(error,sizeof(error));
+    LOG("GPU ERROR %lld %s",(long long)n,error); return false;
+}
+static uint32_t u32(const unsigned char *p) { uint32_t n; memcpy(&n,p,4); return n; }
+static uint64_t u64(const unsigned char *p) { uint64_t n; memcpy(&n,p,8); return n; }
+static int64_t replay(int64_t ctx,const char *name) {
+    size_t size=0; unsigned char *data=SDL_LoadFile(name,&size);
+    if(!data) { LOG("asset %s: %s",name,SDL_GetError()); return -1; }
+    size_t off=0; bool ok=true; int64_t status=0;
+    while(off<size && ok) {
+        if(size-off<20) { ok=false; break; }
+        unsigned char *r=data+off; uint32_t op=u32(r),arg=u32(r+12),n=u32(r+16); uint64_t id=u64(r+4);
+        off+=20; if(n>size-off) {ok=false;break;} const void *p=data+off; off+=n;
+        int64_t result=-1;
+        switch(op) {
+        case 1: result=jolt_wgpu_create_buffer(ctx,id,arg,n); break;
+        case 2: result=jolt_wgpu_write_buffer(ctx,id,0,p,n); break;
+        case 3: result=jolt_wgpu_create_texture(ctx,id,p,n); break;
+        case 4: result=jolt_wgpu_create_texture_view(ctx,id,arg,p,n); break;
+        case 5: result=jolt_wgpu_create_sampler(ctx,id,p,n); break;
+        case 6: result=jolt_wgpu_create_pipeline(ctx,id,p,n); break;
+        case 7: result=jolt_wgpu_submit_frame(ctx,p,n); break;
+        case 8: result=jolt_wgpu_write_texture(ctx,id,0,p,n); break;
+        }
+        ok=checked(result); status=result;
+    }
+    SDL_free(data); return ok ? 0 : (status<0 ? status : -7);
+}
+static bool presented(int64_t ctx) {
+    unsigned char facts[65536]; int64_t n=jolt_wgpu_poll(ctx,1,facts,sizeof(facts));
+    if(!checked(n) || n>(int64_t)sizeof(facts)) return false;
+    size_t off=0; bool found=false;
+    while(off<(size_t)n) {
+        if((size_t)n-off<14) return false;
+        unsigned kind=facts[off]|(facts[off+1]<<8);
+        if(kind==1) { found=true; off+=14; }
+        else if(kind==2) {
+            if((size_t)n-off<27) return false;
+            LOG("SURFACE reconfigured epoch=%u extent=%ux%u format=%u",
+                u32(facts+off+14),u32(facts+off+18),u32(facts+off+22),facts[off+26]);
+            off+=27;
+        } else { LOG("GPU asynchronous failure event=%u",kind); return false; }
+    }
+    return found;
+}
+static bool capabilities(int64_t ctx) {
+    unsigned char caps[37];
+    if(!checked(jolt_wgpu_query_capabilities(ctx,caps,sizeof(caps)))) return false;
+    uint32_t uniform=u32(caps+17), storage=u32(caps+21), limit=u32(caps+29);
+    LOG("CAPS uniform-align=%u storage-align=%u storage-limit=%u",uniform,storage,limit);
+    return uniform>0 && storage>0 && 256%uniform==0 && 256%storage==0 && limit>=256;
+}
+static bool attach(int64_t ctx,SDL_Window *window) {
+    void *native=SDL_GetPointerProperty(SDL_GetWindowProperties(window),SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER,NULL);
+    // SURF_WINDOW descriptor (docs/design/dao.postgraphics.wgpu.md §5.4):
+    // u32 version=1, u32 platform=3 (Android ANativeWindow*), u64 object, u64 display=0, u64 reserved=0.
+    uint64_t handle[4]={((uint64_t)3<<32)|1,(uintptr_t)native,0,0};
+    // Fixed landscape extent matches myandroid and the bundled host encoding.
+    int64_t rc=jolt_wgpu_attach_surface(ctx,1,2160,1080,handle,sizeof(handle));
+    if(rc<0) {
+        char error[2048]={0}; jolt_wgpu_last_error(error,sizeof(error));
+        LOG("GPU ERROR %lld %s",(long long)rc,error);
+        LOG("SURFACE attach native=%p result=FAIL code=%lld %s",native,(long long)rc,error);
+        return false;
+    }
+    LOG("SURFACE attach native=%p result=OK",native); return true;
+}
+int main(int argc,char **argv) {
+    (void)argc; (void)argv;
+    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE,"0");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON,"0");
+    if(!SDL_Init(SDL_INIT_VIDEO)) { LOG("SDL_Init FAIL %s",SDL_GetError()); return 1; }
+#ifdef APP_SMOKE
+    SDL_Window *window=SDL_CreateWindow("dao.postgraphics",800,600,0);
+    SDL_Renderer *renderer=SDL_CreateRenderer(window,NULL);
+    if(!renderer) {LOG("SDL renderer FAIL %s",SDL_GetError()); SDL_Quit();return 1;}
+    LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());
+    bool running=true;
+    while(running) {
+        SDL_Event e; while(SDL_PollEvent(&e)) if(e.type==SDL_EVENT_QUIT) running=false;
+        SDL_SetRenderDrawColor(renderer,7,16,39,255); SDL_RenderClear(renderer);
+        SDL_FRect rect={180,150,440,300}; SDL_SetRenderDrawColor(renderer,30,125,210,255);
+        SDL_RenderFillRect(renderer,&rect); SDL_RenderPresent(renderer); SDL_Delay(16);
+    }
+    SDL_DestroyRenderer(renderer);
+#else
+    SDL_Window *window=SDL_CreateWindow("dao.postgraphics",800,600,SDL_WINDOW_VULKAN);
+    if(!window) {LOG("SDL window FAIL %s",SDL_GetError());SDL_Quit();return 1;}
+    LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());
+    if(jolt_wgpu_layout_version()!=1) {SDL_Quit();return 1;}
+    uint64_t config[3]={1,0,0}; int64_t ctx=jolt_wgpu_create_context(config,sizeof(config));
+    bool ok=checked(ctx) && capabilities(ctx) && attach(ctx,window) && replay(ctx,"init.bin")==0;
+    bool running=ok, attached=ok, active=true;
+    uint64_t origin=SDL_GetTicks(); int last=-1; unsigned count=0;
+    while(running) {
+        SDL_Event e;
+        while(SDL_PollEvent(&e)) {
+            if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_TERMINATING) running=false;
+            if(e.type==SDL_EVENT_WILL_ENTER_BACKGROUND || e.type==SDL_EVENT_WINDOW_FOCUS_LOST) {
+                if(attached) checked(jolt_wgpu_detach_surface(ctx));
+                attached=false; active=false; LOG("LIFECYCLE background detached");
+            }
+            if(e.type==SDL_EVENT_DID_ENTER_FOREGROUND || e.type==SDL_EVENT_WINDOW_FOCUS_GAINED) {
+                active=true; last=-1; LOG("LIFECYCLE foreground");
+            }
+        }
+        if(!running) break;
+        if(!active) {SDL_Delay(25);continue;}
+        if(!attached) {attached=attach(ctx,window); if(!attached) {SDL_Delay(100);continue;}}
+        int frame=(int)(((SDL_GetTicks()-origin)*15/1000)%120);
+        if(frame!=last) {
+            char name[40]; snprintf(name,sizeof(name),"frame%03d.bin",frame);
+            int64_t result=replay(ctx,name);
+            char diagnostic[2048]={0};
+            if(result<0) jolt_wgpu_last_error(diagnostic,sizeof(diagnostic));
+            bool stale_android_surface=result==-8 && strstr(diagnostic,"Surface::configure") &&
+                strstr(diagnostic,"queue family");
+            if(result==-9 || result==-10 || result==-12 || result==-13 || stale_android_surface) {
+                // Android may destroy the surface just before SDL delivers
+                // WILL_ENTER_BACKGROUND. Retire it and let the next event step
+                // decide whether to sleep or attach the current native window.
+                checked(jolt_wgpu_detach_surface(ctx)); attached=false; last=-1;
+                LOG("SURFACE retry code=%lld",(long long)result);
+                SDL_Delay(25); continue;
+            }
+            if(result<0) {running=false;ok=false;break;}
+            if(!presented(ctx)) {running=false;ok=false;break;}
+            last=frame; ++count;
+            if(count==1 || count%120==0) LOG("APP_FRAME PASS presented=%u sample=%d tick=%llu",count,frame,(unsigned long long)SDL_GetTicks());
+        }
+        SDL_Delay(5);
+    }
+    if(ctx>0) checked(jolt_wgpu_destroy_context(ctx));
+    LOG("APP_EXIT %s frames=%u",ok?"PASS":"FAIL",count);
+#endif
+    SDL_DestroyWindow(window); SDL_Quit(); return 0;
+}

@@ -1,15 +1,27 @@
-//! AppKit ownership and display-independent surface policy.
+//! Platform window ownership and display-independent surface policy.
+//!
+//! `SURF_WINDOW` handle descriptor layout (32 bytes, little-endian, per
+//! `docs/design/dao.postgraphics.wgpu.md` §5.4):
+//! - bytes `0..4`:   `u32 version`  (must be `1`)
+//! - bytes `4..8`:   `u32 platform` (`1` = macOS AppKit `NSView*`, `2` = iOS UIKit `UIView*`,
+//!                                   `3` = Android `ANativeWindow*`, `4` = Xlib, `5` = Wayland)
+//! - bytes `8..16`:  `u64 object`   (nonzero native pointer bits)
+//! - bytes `16..24`: `u64 display`  (must be `0` for AppKit and Android)
+//! - bytes `24..32`: `u64 reserved` (must be `0`)
 use super::*;
 
 pub(super) struct WindowSurface {
-    // Drop the surface before releasing the retained view it was created from.
+    // Drop the surface before releasing the retained view/window it was created from.
     pub surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
     pub lost: bool,
     #[cfg(target_os = "macos")]
     _view: AppKitView,
+    #[cfg(target_os = "android")]
+    _window: AndroidWindow,
 }
 
+#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub(super) fn appkit_pointer(b: &[u8]) -> Result<usize> {
     descriptor(b, 32)?;
     if u32at(b, 4) != 1 || u64at(b, 8) == 0 || u64at(b, 16) != 0 || u64at(b, 24) != 0 {
@@ -19,6 +31,18 @@ pub(super) fn appkit_pointer(b: &[u8]) -> Result<usize> {
         );
     }
     usize::try_from(u64at(b, 8)).map_err(|_| (-7, "NSView pointer overflow".into()))
+}
+
+#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+pub(super) fn android_pointer(b: &[u8]) -> Result<usize> {
+    descriptor(b, 32)?;
+    if u32at(b, 4) != 3 || u64at(b, 8) == 0 || u64at(b, 16) != 0 || u64at(b, 24) != 0 {
+        return fail(
+            -7,
+            "expected Android ANativeWindow handle with zero display/reserved slots",
+        );
+    }
+    usize::try_from(u64at(b, 8)).map_err(|_| (-7, "ANativeWindow pointer overflow".into()))
 }
 
 pub(super) fn configuration(
@@ -33,13 +57,32 @@ pub(super) fn configuration(
     .into_iter()
     .find(|f| caps.formats.contains(f))
     .ok_or_else(|| (-8, "surface has no non-sRGB UNORM format".into()))?;
-    if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque)
-        || !caps.present_modes.contains(&wgpu::PresentMode::Fifo)
+    let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+        wgpu::CompositeAlphaMode::Opaque
+    } else if cfg!(target_os = "android")
+        && caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Inherit)
+    {
+        // Android Vulkan surfaces (VK_KHR_android_surface / SurfaceFlinger) commonly
+        // advertise INHERIT rather than OPAQUE; opacity is controlled by the native window.
+        wgpu::CompositeAlphaMode::Inherit
+    } else {
+        return fail(
+            -8,
+            format!(
+                "surface does not support opaque FIFO render attachments (alpha={:?} present={:?} usages={:?})",
+                caps.alpha_modes, caps.present_modes, caps.usages
+            ),
+        );
+    };
+    if !caps.present_modes.contains(&wgpu::PresentMode::Fifo)
         || !caps.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
     {
         return fail(
             -8,
-            "surface does not support opaque FIFO render attachments",
+            format!(
+                "surface does not support opaque FIFO render attachments (alpha={:?} present={:?} usages={:?})",
+                caps.alpha_modes, caps.present_modes, caps.usages
+            ),
         );
     }
     Ok(wgpu::SurfaceConfiguration {
@@ -49,7 +92,7 @@ pub(super) fn configuration(
         height: h,
         present_mode: wgpu::PresentMode::Fifo,
         desired_maximum_frame_latency: 2,
-        alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+        alpha_mode,
         view_formats: vec![],
     })
 }
@@ -78,16 +121,32 @@ extern "C" {
 extern "C" {
     fn pthread_main_np() -> std::ffi::c_int;
 }
+#[cfg(target_os = "android")]
+#[link(name = "android")]
+extern "C" {
+    fn ANativeWindow_acquire(window: *mut std::ffi::c_void);
+    fn ANativeWindow_release(window: *mut std::ffi::c_void);
+}
 
 pub(super) fn main_thread() -> Result<()> {
     #[cfg(target_os = "macos")]
-    if unsafe { pthread_main_np() } != 0 {
-        return Ok(());
+    {
+        if unsafe { pthread_main_np() } != 0 {
+            return Ok(());
+        }
+        fail(
+            -1,
+            "AppKit surface operations require the macOS main thread",
+        )
     }
-    fail(
-        -1,
-        "AppKit surface operations require the macOS main thread",
-    )
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Only macOS AppKit restricts view/surface operations to pthread_main_np().
+        // On Android, SDL3 runs the serialized native loop on its render thread
+        // (distinct from the JVM UI thread), and ANativeWindow/Vulkan surface
+        // operations are valid on that thread.
+        Ok(())
+    }
 }
 #[cfg(target_os = "macos")]
 struct AppKitView(usize);
@@ -99,6 +158,16 @@ impl Drop for AppKitView {
         }
     }
 }
+#[cfg(target_os = "android")]
+struct AndroidWindow(usize);
+#[cfg(target_os = "android")]
+impl Drop for AndroidWindow {
+    fn drop(&mut self) {
+        unsafe {
+            ANativeWindow_release(self.0 as *mut std::ffi::c_void);
+        }
+    }
+}
 impl WindowSurface {
     pub fn new(
         instance: &wgpu::Instance,
@@ -107,9 +176,9 @@ impl WindowSurface {
         h: u32,
         b: &[u8],
     ) -> Result<Self> {
-        let pointer = appkit_pointer(b)?;
         #[cfg(target_os = "macos")]
         {
+            let pointer = appkit_pointer(b)?;
             main_thread()?;
             // SAFETY: the ABI caller supplies a live NSView on the AppKit main
             // thread. Retain it before constructing raw handles; the stored owner
@@ -136,10 +205,41 @@ impl WindowSurface {
                 _view: view,
             })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "android")]
         {
-            let _ = (pointer, instance, adapter, w, h);
-            fail(-8, "SURF_WINDOW is implemented only for macOS AppKit")
+            let pointer = android_pointer(b)?;
+            let raw = std::ptr::NonNull::new(pointer as *mut std::ffi::c_void)
+                .ok_or_else(|| (-7, "null ANativeWindow pointer".into()))?;
+            // SAFETY: the ABI caller supplies a live ANativeWindow* (e.g. from SDL3).
+            // Acquire an NDK reference before constructing raw handles so the stored
+            // owner outlives Surface<'static> and every acquired frame guard.
+            unsafe { ANativeWindow_acquire(raw.as_ptr()) };
+            let window = AndroidWindow(pointer);
+            let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(raw_window_handle::RawDisplayHandle::Android(
+                    raw_window_handle::AndroidDisplayHandle::new(),
+                )),
+                raw_window_handle: raw_window_handle::RawWindowHandle::AndroidNdk(
+                    raw_window_handle::AndroidNdkWindowHandle::new(raw),
+                ),
+            };
+            let surface = unsafe { instance.create_surface_unsafe(target) }
+                .map_err(|e| (-5, e.to_string()))?;
+            let config = configuration(&surface.get_capabilities(adapter), w, h)?;
+            Ok(Self {
+                surface,
+                config,
+                lost: false,
+                _window: window,
+            })
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "android")))]
+        {
+            let _ = (instance, adapter, w, h, b);
+            fail(
+                -8,
+                "SURF_WINDOW is implemented only for macOS AppKit and Android ANativeWindow",
+            )
         }
     }
     pub fn format_code(&self) -> u8 {
@@ -215,6 +315,29 @@ mod tests {
             "{}",
             r#"W0A_CHECK {"check":"window_handle_validation","status":"pass","cases":7,"display_attached":false}"#
         );
+    }
+    #[test]
+    fn android_handle_validation_without_display() {
+        let mut b = 1u32.to_le_bytes().to_vec();
+        b.extend(3u32.to_le_bytes());
+        b.extend(0x1234_5678u64.to_le_bytes());
+        b.resize(32, 0);
+        assert_eq!(android_pointer(&b).unwrap(), 0x1234_5678);
+        // AppKit descriptor must reject Android platform tag and vice versa.
+        assert_eq!(appkit_pointer(&b).unwrap_err().0, -7);
+        for offset in [0, 4, 8, 16, 24] {
+            let mut invalid = b.clone();
+            invalid[offset] = if offset == 0 || offset == 4 || offset == 8 {
+                0
+            } else {
+                1
+            };
+            if offset == 8 {
+                invalid[8..16].fill(0);
+            }
+            assert_eq!(android_pointer(&invalid).unwrap_err().0, -7);
+        }
+        assert_eq!(android_pointer(&b[..31]).unwrap_err().0, -7);
     }
     #[test]
     fn opaque_unorm_configuration_without_display() {
