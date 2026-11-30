@@ -235,20 +235,40 @@
          (if finalize (finalize opts extra) opts))))))
 
 
+(defonce ^:private pending-store-releases
+  ;; The store handles whose release threw, kept reachable for retry — the
+  ;; same recovery shape as dao.space.store.fs's `held`: a close! that
+  ;; throws leaves the durable lock's disposal pending (the kernel lock is
+  ;; still live or the claim still recorded), so the handle must stay
+  ;; reachable or the lock outlives this process's bookkeeping with no way
+  ;; to release it. This is an explicit process-global exception to the
+  ;; no-hidden-global-state invariant, no wider than fs's own. A later
+  ;; `(store/close! handle)` (store/close! is idempotent) both retries the
+  ;; disposal and removes the entry again.
+  (atom #{}))
+
+
 (defn- release-store!
   "Release a failed replacement or a retired store: the
    composition's transport state first (its boards, dials and socket), then
    the store handle (a durable directory's exclusive lock). Cleanup errors
-   leave the outcome of the swap intact."
+   leave the outcome of the swap intact — and do not discard the handle:
+   a store whose close threw is recorded in `pending-store-releases`, so
+   the disposal stays retryable instead of the directory lock silently
+   outliving the process's bookkeeping. A store that closes (or is
+   re-closed) cleanly is dropped from the registry again."
   [composition opened]
   (let [close (:close! composition)
-        session (:session opened)]
+        session (:session opened)
+        handle (:index-store opened)]
     (when (and close session)
       (try (close session)
            (catch #?(:cljd Object :clj Throwable :cljs :default) _ nil)))
-    (try ((or (:close-store! composition) store/close!)
-          (:index-store opened))
-         (catch #?(:cljd Object :clj Throwable :cljs :default) _ nil))))
+    (try ((or (:close-store! composition) store/close!) handle)
+         (swap! pending-store-releases disj handle)
+         (catch #?(:cljd Object :clj Throwable :cljs :default) _
+           (when handle (swap! pending-store-releases conj handle))
+           nil))))
 
 
 (declare swap-store)
@@ -490,9 +510,9 @@
         repl (:repl state)]
     (try
       (if-some [reason (or (shell/swap-refusal repl)
-                          (when (or (not (composition-admitting? state))
-                                    (seq (get-in state [:session :awaiting])))
-                            "cannot switch index store while the storage composition is pending"))]
+                           (when (or (not (composition-admitting? state))
+                                     (seq (get-in state [:session :awaiting])))
+                             "cannot switch index store while the storage composition is pending"))]
         [state (str "Error: " reason)]
         (let [parse (:parse-store-command composition)
               command (if parse

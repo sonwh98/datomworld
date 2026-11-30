@@ -262,7 +262,28 @@
                          :cljs :default)
                       _
                  nil)))
-        (fs/unlock! lock)
+        ;; The startup cause stays the primary failure: the caller's retry
+        ;; decision belongs to it, not to the unwind. The unlock is wrapped
+        ;; so a throwing release (fs keeps the disposal pending on a throw)
+        ;; cannot replace it, and the lock stays reachable through the
+        ;; error's data — `(:pending-release (ex-data some-ex))` is the
+        ;; live release closure a later `fs/unlock!` retries. The claim in
+        ;; `fs/held` also stays recorded, so this process cannot re-lock
+        ;; the directory it still holds.
+        (try (fs/unlock! lock)
+             (catch #?(:cljd Object
+                       :clj Throwable
+                       :cljs :default)
+                    cleanup
+               (throw (ex-info (str "opening the index store at " dir
+                                    " failed: " (error-text e)
+                                    " — releasing its directory lock also"
+                                    " failed: " (error-text cleanup))
+                               {:dir dir
+                                :cause e
+                                :pending-release lock
+                                :cleanup cleanup}
+                               e))))
         (throw e)))))
 
 

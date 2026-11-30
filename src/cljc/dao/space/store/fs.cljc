@@ -218,12 +218,18 @@
                  (refuse-locked dir))))
      ;; the JVM's FileChannel.tryLock in the same family: a whole-file
      ;; fcntl(F_SETLK) write lock, close-on-exec; held elsewhere refuses after
-     ;; closing this handle only, and the release is that one close
+     ;; closing this handle only, and the release is that one close.
+     ;; The release is NOT swallowed into a completed state: close!
+     ;; restores its handle's retryable open state when an unlock
+     ;; submission failed before the worker ran, so a throw leaves this
+     ;; closure pending — the caller's next release! retries the
+     ;; disposal instead of the lock silently outliving the process's
+     ;; bookkeeping. A post-worker failure already disposed the
+     ;; descriptor and completes on retry without resubmitting.
      :jolt (let [h (posix-file/lock-file! path)]
              (if (= :held h)
                (refuse-locked dir)
-               (fn []
-                 (try (posix-file/close! h) (catch Throwable _ nil)))))
+               (fn [] (posix-file/close! h))))
      :clj (let [f (java.io.RandomAccessFile. ^String path "rw")]
             (try
               (let [fl (try (.tryLock (.getChannel f))
@@ -266,9 +272,23 @@
                            (throw e)))
            released? (volatile! false)]
        {:release! (fn []
+                    ;; A release! that throws leaves released? unset and
+                    ;; the claim in `held`, so a later release! retries
+                    ;; the disposal instead of the lock silently
+                    ;; outliving this process's bookkeeping: dropping
+                    ;; the claim (or reporting released) before disposal
+                    ;; is known would let this process re-lock a
+                    ;; directory it may still hold. What a throw means
+                    ;; differs by where the disposal failed: a submission
+                    ;; that failed before the worker ran leaves the
+                    ;; kernel lock genuinely live; a post-worker failure
+                    ;; (a negative close result — the worker ran) has
+                    ;; already disposed the descriptor, so the retry only
+                    ;; completes the bookkeeping and never re-closes. The
+                    ;; completed case stays idempotent through unlock!.
                     (when-not @released?
-                      (vreset! released? true)
                       (release!)
+                      (vreset! released? true)
                       (swap! held disj key)))}))))
 
 
