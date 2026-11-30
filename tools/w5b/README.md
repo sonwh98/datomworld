@@ -1,31 +1,22 @@
-# W5-B: Chez Scheme on Android (status)
+# W5-B: Chez Scheme and live Jolt on Android
 
-Worktree: W5-B, Chez Scheme v10.4.1, target `tarm64le` (AArch64 Android, API 21).
+**Result: gates 1–3 pass.** Chez Scheme 10.4.1 was cross-built for Android
+arm64 (`tarm64le`, API 21), pushed with its target boot heaps, and evaluated a
+Jolt/Clojure expression live on the emulator. Gate 4 (live earth_moon frame
+encode) was not attempted; the scoped milestone stops after gate 3.
 
-## Outcome
+## Gate 1: reproducible cross-build
 
-The Chez portable bootstrap completed and generated target boot heaps at
-`/tmp/chez-android/tarm64le/boot/tarm64le/{petite.boot,scheme.boot}`. The
-Android kernel executable did **not** finish building, so there is no runnable
-`scheme` binary, no adb hello-world probe, and no live Jolt evaluation. The
-failure is that Chez's `expeditor.c` enables curses support but the Android NDK
-has no `curses.h`:
+The original spike script uses a Linux NDK host path. On this macOS arm64 host,
+NDK 27 is installed through mise at
+`~/.local/share/mise/installs/android-sdk/1.0/ndk/27.0.12077973`, with host
+binaries under `toolchains/llvm/prebuilt/darwin-x86_64/bin`. Chez's
+`--toolprefix` expects `aarch64-linux-android21-gcc`, while the NDK supplies
+`aarch64-linux-android21-clang`; create a temporary compatibility shim outside
+the repository. The NDK also supplies `llvm-ar` and `llvm-ranlib` instead of the
+prefixed GNU names.
 
-```
-c/expeditor.c:752:11: fatal error: 'curses.h' file not found
-  752 | # include <curses.h>
-```
-
-Do not treat the generated `.boot` files as proof of an on-device Scheme
-runtime. Build gates 2–4 remain open.
-
-## Cross-build environment and commands tried
-
-The supplied `/tmp/w5b-run.sh` assumes a Linux NDK host directory. This machine
-is macOS arm64; use mise's NDK 27 Darwin toolchain. The NDK exposes
-`aarch64-linux-android21-clang`, whereas Chez's `--toolprefix` asks for
-`aarch64-linux-android21-gcc`, so the following temporary shim was used outside
-the repository:
+From a clean Chez v10.4.1 checkout:
 
 ```sh
 export NDK="$HOME/.local/share/mise/installs/android-sdk/1.0/ndk/27.0.12077973"
@@ -41,34 +32,87 @@ ln -sf "$TC/llvm-ranlib" /tmp/w5b-ndk-shims/aarch64-linux-android21-ranlib
 export PATH="/tmp/w5b-ndk-shims:$TC:$PATH"
 export CC_FOR_BUILD=cc
 cd /tmp/chez-android
-./configure --machine=tarm64le --toolprefix=aarch64-linux-android21- \
-  --cross --disable-iconv --disable-curses ZLIB=-lz
+./configure --machine=tarm64le \
+  --toolprefix=aarch64-linux-android21- \
+  --cross --disable-curses --disable-x11 --disable-auto-flags \
+  CFLAGS="-DDISABLE_EXPEDITOR -DDISABLE_ICONV -DDISABLE_CURL -O2" \
+  LIBS="-lm -ldl -lz" ZLIB=-lz
 rm -f bin/zuo
 make
 ```
 
-Important observed configure/build details:
+`DISABLE_EXPEDITOR` is required to compile `expeditor.c` without terminal/X11
+headers. `--disable-curses` alone did not guard the source; `--disable-x11`
+removes its separate X11 clipboard include. `DISABLE_ICONV` and `DISABLE_CURL`
+are also needed for this Android target. `--disable-auto-flags` avoids Linux
+link defaults `-lrt -lpthread`, which Android does not provide as separate
+libraries; the Android link uses `-lm -ldl -lz`. `ZLIB=-lz` links Android's
+system zlib and avoids Chez's bundled zlib build selecting macOS `libtool` for
+Android objects. `--cross` keeps `zuo` host-runnable; `CC_FOR_BUILD=cc` selects
+the host compiler. Remove `bin/zuo` after configuring so it is recreated for
+the host rather than reused from an earlier target configuration.
 
-- `--cross` is required so `zuo` runs on the host, while target objects use
-  Android clang. Remove an old `bin/zuo` after changing from non-cross config.
-- `ZLIB=-lz` avoids Chez's bundled zlib configure selecting macOS `libtool`
-  for Android objects.
-- `--disable-iconv` writes `DISABLE_ICONV` in generated config; the `Mf-config`
-  used for this attempt was manually given `-DDISABLE_ICONV` in `CFLAGS` because
-  `prim5.c` otherwise still compiled Android-incompatible iconv calls.
-- `--disable-curses` did not prevent the `expeditor.c` curses include in this
-  cross configuration. The configure option plus the later CFLAGS workaround
-  are not a complete/validated recipe.
+The successful `file` output was:
 
-The boot generation phase succeeded (including compiling the target core), but
-`make` ended at the curses header error above. No claim of a reproducible full
-cross-build is made. A follow-up should either properly configure Chez's
-expeditor to be disabled for this target, or provide a compatible curses
-implementation, then verify that the result is AArch64 ELF and run it under adb.
+```
+/tmp/chez-android/tarm64le/bin/tarm64le/scheme: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /system/bin/linker64, not stripped
+```
 
-## W5-E context
+The executable's `DT_NEEDED` entries were `libm.so`, `libdl.so`, `libz.so`,
+and `libc.so`.
 
-The worktree contains `.w5e/frame-commands.hex` and the existing
-`tools/earth-moon-app/encode.clj` host encoder. No W5-B files were added to those
-paths and no APK integration was attempted. A live Chez encode still requires
-finishing the runtime and running the Scheme/Jolt gates first.
+## Gate 2: adb hello-world
+
+Push the executable and generated target heaps while preserving Chez's machine
+heap directory:
+
+```sh
+adb -s emulator-5554 shell 'mkdir -p /data/local/tmp/w5b-chez/boot/tarm64le'
+adb -s emulator-5554 push /tmp/chez-android/tarm64le/bin/tarm64le/scheme /data/local/tmp/w5b-chez/scheme
+adb -s emulator-5554 push /tmp/chez-android/boot/tarm64le/petite.boot /tmp/chez-android/boot/tarm64le/scheme.boot /data/local/tmp/w5b-chez/boot/tarm64le/
+adb -s emulator-5554 push /tmp/w5b-hello.ss /data/local/tmp/w5b-chez/hello.ss
+adb -s emulator-5554 shell 'cd /data/local/tmp/w5b-chez && SCHEMEHEAPDIRS=/data/local/tmp/w5b-chez/boot/tarm64le ./scheme -q hello.ss'
+```
+
+The hello script contains `(display "hello")` and `(newline)`. Exact adb output:
+
+```
+hello
+```
+
+No extra shared libraries were pushed. Android supplied the executable's
+`libm.so`, `libdl.so`, `libz.so`, and `libc.so`; the W5-E bundled-bionic-libs
+workaround was unnecessary for this Chez build.
+
+## Gate 3: live Jolt expression under Chez
+
+The worktree Jolt bootstrap was run with mise (`zsh -ic 'bb bootstrap:jolt'`).
+It verified the pinned Jolt fork `25c3a8b7fd4b833412bd708a664e57b6ad67153f`
+and reported `jolt smoke (+ 1 2) => 3`. The source paths needed by the Jolt
+Chez launcher were pushed from that pinned worktree checkout to
+`/data/local/tmp/w5b-chez/jolt`: `host/`, `jolt-core/`, `stdlib/`,
+`compatibility/`, `vendor/irregex/`, and the `vendor/{fs,process,cli,grenadine,grenadine-generated}/` directories.
+
+Command run on the emulator:
+
+```sh
+cd /data/local/tmp/w5b-chez/jolt && \
+  SCHEMEHEAPDIRS=/data/local/tmp/w5b-chez/boot/tarm64le \
+  ../scheme --script host/chez/cli.ss -e "(+ 1 2)"
+```
+
+Exact output:
+
+```
+3
+```
+
+This executes Jolt's Clojure expression through its Chez `cli.ss` runtime on
+the emulator, not through the prebuilt Android Jolt executable and not through
+the recorded-frame replay.
+
+## Gate 4: live earth_moon encode
+
+Not attempted. The scoped live Jolt evaluation gate passed; the original task
+allows stopping here when the live encode is not completed within the slice.
+No APK integration was made.
