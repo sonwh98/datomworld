@@ -83,8 +83,9 @@ static bool attach(int64_t ctx,SDL_Window *window) {
     // SURF_WINDOW descriptor (docs/design/dao.postgraphics.wgpu.md §5.4):
     // u32 version=1, u32 platform=3 (Android ANativeWindow*), u64 object, u64 display=0, u64 reserved=0.
     uint64_t handle[4]={((uint64_t)3<<32)|1,(uintptr_t)native,0,0};
-    // Fixed landscape extent matches myandroid and the bundled host encoding.
-    int64_t rc=jolt_wgpu_attach_surface(ctx,1,2160,1080,handle,sizeof(handle));
+    // Fixed portrait extent matches myandroid's upright 1080x2160 display (ROTATION_0)
+    // and the bundled host encoding.
+    int64_t rc=jolt_wgpu_attach_surface(ctx,1,1080,2160,handle,sizeof(handle));
     if(rc<0) {
         char error[2048]={0}; jolt_wgpu_last_error(error,sizeof(error));
         LOG("GPU ERROR %lld %s",(long long)rc,error);
@@ -97,9 +98,10 @@ int main(int argc,char **argv) {
     (void)argc; (void)argv;
     SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE,"0");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON,"0");
+    SDL_SetHint(SDL_HINT_ORIENTATIONS,"Portrait");
     if(!SDL_Init(SDL_INIT_VIDEO)) { LOG("SDL_Init FAIL %s",SDL_GetError()); return 1; }
 #ifdef APP_SMOKE
-    SDL_Window *window=SDL_CreateWindow("dao.postgraphics",800,600,0);
+    SDL_Window *window=SDL_CreateWindow("dao.postgraphics",1080,2160,0);
     SDL_Renderer *renderer=SDL_CreateRenderer(window,NULL);
     if(!renderer) {LOG("SDL renderer FAIL %s",SDL_GetError()); SDL_Quit();return 1;}
     LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());
@@ -112,7 +114,7 @@ int main(int argc,char **argv) {
     }
     SDL_DestroyRenderer(renderer);
 #else
-    SDL_Window *window=SDL_CreateWindow("dao.postgraphics",800,600,SDL_WINDOW_VULKAN);
+    SDL_Window *window=SDL_CreateWindow("dao.postgraphics",1080,2160,SDL_WINDOW_VULKAN);
     if(!window) {LOG("SDL window FAIL %s",SDL_GetError());SDL_Quit();return 1;}
     LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());
     if(jolt_wgpu_layout_version()!=1) {SDL_Quit();return 1;}
