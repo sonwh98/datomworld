@@ -226,6 +226,10 @@ abi!(jolt_wgpu_poll(ctx:i64,wait:u32,buf:*mut u8,cap:usize) {
     if wait>1 {return fail(-1,"invalid wait flag");}
     with_ctx(ctx,|c| {
         c.device.poll(if wait==1 {wgpu::PollType::Wait {submission_index:None,timeout:Some(std::time::Duration::from_secs(30))}} else {wgpu::PollType::Poll}).map_err(|e|(-5,e.to_string()))?;
+        // Test-only hook used by the iOS Simulator harness to hold the real
+        // collect-safe poll entry open after its Metal wait has returned.
+        #[cfg(feature="simulator-gates")]
+        unsafe { chez_test_poll_hold(); }
         let mut facts=lock(&c.async_facts);
         let mut snapshot=c.events.clone();snapshot.extend(&facts.ordinary);
         if let Some(lost)=&facts.device_lost {snapshot.extend(lost);}
@@ -233,6 +237,8 @@ abi!(jolt_wgpu_poll(ctx:i64,wait:u32,buf:*mut u8,cap:usize) {
         if cap>=n {c.events.clear();facts.ordinary.clear();facts.device_lost=None;} Ok(result)
     })
 });
+#[cfg(feature="simulator-gates")]
+unsafe extern "C" { fn chez_test_poll_hold(); }
 #[cfg(any(test, feature = "test-readback"))]
 abi!(jolt_wgpu_test_readback(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,buf:*mut u8,cap:usize) {
     with_ctx(ctx,|c|c.readback(res_id,mip,x,y,w,h,buf,cap))

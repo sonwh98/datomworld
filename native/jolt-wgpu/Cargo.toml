@@ -15,6 +15,7 @@ naga = { version = "29", features = ["wgsl-in"] }
 [features]
 default = []
 test-readback = []
+simulator-gates = []
 test-panic = []
 
 [[bin]]

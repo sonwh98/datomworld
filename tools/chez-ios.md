@@ -1,10 +1,10 @@
 # Chez Scheme and Jolt on iOS — cross-build and static registration guide
 
-This guide records a Linux arm64-iOS Rust archive build, a Chez Scheme
-10.4.1 machine-name check, and a static registration audit. No Apple hardware
-was attached. App linking, Scheme symbol resolution at runtime, Metal rendering,
-and garbage collection during foreign calls have **not** been run on iOS.
-The final section gives their acceptance plan.
+This guide records the Linux stage-1 archive and ABI audit, followed by the
+2026-12-01 iOS Simulator build and runtime gates. Threaded Chez 10.4.1
+(`tpb64l`) and arm64 Simulator libffi were linked with the Rust Simulator
+archive and executed in an iOS 26.2 simulator. Physical-device runtime,
+UIKit presentation, and real-device GPU/lifecycle remain unproven.
 
 ## Checkout and toolchain
 
@@ -377,9 +377,9 @@ Also, `native/jolt-wgpu/src/surface.rs:230–237` deliberately returns `-8` for
 implemented yet. A headless Metal clear/draw/readback probe can exercise this
 archive, but it does not prove SDL/UIKit window presentation.
 
-## Collection during blocking foreign calls: device acceptance plan
+## Collection during blocking foreign calls: original acceptance plan
 
-**PLAN WRITTEN — NOT RUN.** Design §8.2 and
+At stage 1 this was **PLAN WRITTEN — NOT RUN**. Design §8.2 and
 `docs/design/yin.repl-jolt-implementation.md:926–950` require a full collection
 on another Scheme thread to complete while a long native call is still active.
 Four current bindings carry `:blocking`: context creation, pipeline creation,
@@ -477,7 +477,7 @@ in a packaged app remains the following falsifiable device test:
    static-resolution and collection risks be closed. The sentinel, source
    inspection and archive audit alone do not close them.
 
-## Recorded gates and remaining work
+## Stage-1 gate record (historical; superseded by the simulator run below)
 
 | Gate | Result |
 |---|---|
@@ -486,76 +486,322 @@ in a packaged app remains the following falsifiable device test:
 | Exact ABI allowlist, production and readback | PASS; 18 / 19 definitions; both diffs empty |
 | Chez interpreter machine name | CONFIRMED: threaded `tpb64l`, nonthreaded `pb64l` |
 | Registration manifest and binding audit | COMPLETE; zero unresolved names in corresponding builds; runtime resolution pending |
-| On-device blocking-FFI collection probe | PLAN WRITTEN; NOT RUN |
+| Blocking-FFI collection probe | PLAN WRITTEN; NOT RUN at stage 1 |
 
-The machine-name uncertainty is resolved. Static registration is bounded by a
-complete name/address manifest and matching archive definitions; execution
-remains unproven. The loader selection, bytecode/libffi packaging, SDK app
-link, UIKit support, GPU behavior and GC proof remain later integration work.
-Only this new build guide was changed; no Rust, CLJC, Jolt, demo, app or
-configuration source was changed.
+At the end of stage 1, runtime execution remained unproven. The simulator
+follow-up below supersedes that status for simulator runtime gates. Device
+`tpb64l` runtime behavior, UIKit presentation, and real-device GPU/lifecycle
+behavior remain unproven.
 
-## W0b stage 2 — arm64 iOS Simulator substitution (2026-12-01)
+## Earlier simulator archive-only run (2026-12-01; superseded below)
 
-**Owner-directed substitution:** no physical iPhone was available, so this
-stage used the installed iPhone 17 Pro simulator (iOS 26.2) on an Apple-silicon
-Mac running Xcode 27.2. This is simulator evidence only. It proves no behavior
-on a physical iPhone. Device-only items remain device machine-type runtime
-behavior and real-device GPU, lifecycle, and UIKit presentation.
+The earlier run built only the Rust `aarch64-apple-ios-sim` archive and listed
+the iPhone 17 Pro simulator as available; it did not boot or execute a
+simulator process. Its runtime gates were **NOT RUN**. A host macOS Chez
+`tarm64osx` library was correctly rejected as a substitute. The current
+simulator run below builds threaded `tpb64l` Chez and simulator libffi, then
+executes the runtime gates in the iOS 26.2 simulator.
 
-The requested Rust target spelling `aarch64-apple-ios-simulator` is not in the
-installed Rust 1.100.1 target list. That compiler names its arm64 simulator
-target `aarch64-apple-ios-sim`; this canonical target was installed and used
-for the same frozen Rust sources. No source or ABI changes were made. Exact
-build command:
+## iOS Simulator Chez runtime and gates (2026-12-01)
+
+This run used an Apple-silicon Mac, Xcode 27.2 (`iPhoneSimulator27.2.sdk`),
+and the booted iPhone 17 Pro simulator (iOS 26.2,
+`CE148143-6605-4730-BD87-7245E99776E6`). It built Chez 10.4.1 at commit
+`e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4` as threaded portable-bytecode
+machine `tpb64l`, libffi 3.4.7 at commit
+`1716f81e9a115d340429504563bc8e7fb2eeef2b` for arm64 iOS Simulator, and the
+Rust `aarch64-apple-ios-sim` test archive. The interpreter process itself
+reported `(machine-type) => tpb64l`; no macOS Chez library was linked or run.
+
+### Build libffi for the Simulator
+
+The Xcode-provided libffi project invokes `autoreconf` and expects `/usr/bin/python`,
+which are absent on this host. Autoconf/Automake were installed with Homebrew;
+libffi's generated configure script was then used directly. The default
+top-level make also enters documentation generation, which requires `makeinfo`;
+building the `libffi.la` target avoids that unrelated documentation step.
 
 ```sh
-timeout 600s cargo rustc --lib --crate-type staticlib --release --locked \
-  --target aarch64-apple-ios-sim
-timeout 600s cargo rustc --lib --crate-type staticlib --release --locked \
-  --target aarch64-apple-ios-sim --features test-readback
+timeout 300s brew install autoconf automake
+timeout 120s git clone --depth 1 --branch v3.4.7 \
+  https://github.com/libffi/libffi.git /tmp/libffi-ios-src
+cd /tmp/libffi-ios-src
+timeout 120s ./autogen.sh
+IOS_SIM_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+timeout 120s ./configure --host=aarch64-apple-darwin \
+  --enable-static --disable-shared --prefix=/tmp/chez-ios-prefix \
+  CC="xcrun --sdk iphonesimulator clang -isysroot $IOS_SIM_SDK -target arm64-apple-ios-simulator" \
+  CFLAGS="-O2 -arch arm64 -miphoneos-version-min=15.0"
+timeout 300s make -C aarch64-apple-darwin libffi.la
+mkdir -p /tmp/chez-ios-prefix/lib /tmp/chez-ios-prefix/include
+cp aarch64-apple-darwin/.libs/libffi.a /tmp/chez-ios-prefix/lib/libffi.a
+cp aarch64-apple-darwin/include/ffi.h \
+  aarch64-apple-darwin/include/ffitarget.h /tmp/chez-ios-prefix/include/
 ```
 
-Both builds passed. `llvm-nm` from the matching Rust 1.100.1 LLVM 23 toolchain
-was used; Xcode's LLVM reader rejected LLVM 23 bitcode in Rust standard
-library archive members, so its partial output was not used. Exact namespace
-diffs against `exports.darwin` (plus the gated readback symbol) were empty:
+The compile lines used the requested Simulator SDK and target, including the
+AArch64 assembly implementation:
 
 ```text
-production: 18 definitions; diff -u expected actual -> empty (0 bytes), exit 0
-readback:   19 definitions; diff -u expected actual -> empty (0 bytes), exit 0
+xcrun --sdk iphonesimulator clang -isysroot .../iPhoneSimulator27.2.sdk -target arm64-apple-ios-simulator ... -c ../src/aarch64/ffi.c -o src/aarch64/ffi.o
+xcrun --sdk iphonesimulator clang -isysroot .../iPhoneSimulator27.2.sdk -target arm64-apple-ios-simulator ... -c ../src/aarch64/sysv.S -o src/aarch64/sysv.o
+libtool: link: ar cr .libs/libffi.a ... src/aarch64/ffi.o
+libtool: link: ranlib .libs/libffi.a
 ```
 
-The audited archive SHA-256 values were:
+`file aarch64-apple-darwin/src/aarch64/ffi.o` reported `Mach-O 64-bit object arm64`.
+The headers also passed a compile-only check with `xcrun --sdk iphonesimulator clang`,
+`-isysroot "$IOS_SIM_SDK"`, and `-target arm64-apple-ios-simulator`. The resulting
+archive SHA-256 is
+`1760671b1e827e8a335376623b3542c7f1b6120e2a1bb6b27549eec807294758`.
+
+### Cross-build Chez 10.4.1 as `tpb64l`
+
+Chez's cross-build first creates a host portable-bytecode bootstrap and then
+uses it to generate the threaded target boot files. Its iOS configure mode
+needs `--disable-curses` and `--disable-x11`, as in the Android recipe. The
+first target link failed because `prim5.c` still referenced iconv even though
+`--disable-iconv` removed the iconv link library. The successful rebuild adds
+Chez's `-DDISABLE_ICONV` compile macro, removes the stale object/archive, and
+reconfigures with `--force` after the cross boot files have been generated.
+
+```sh
+timeout 120s git clone --depth 1 --branch v10.4.1 \
+  https://github.com/cisco/ChezScheme.git /tmp/chez-ios-src
+cd /tmp/chez-ios-src
+timeout 120s git submodule update --init --depth 1
+IOS_SIM_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+export CC="xcrun --sdk iphonesimulator clang"
+export CC_FOR_BUILD=clang
+export CFLAGS="-arch arm64 -isysroot $IOS_SIM_SDK -target arm64-apple-ios-simulator -DTARGET_OS_IPHONE=1"
+export LDFLAGS="-arch arm64 -isysroot $IOS_SIM_SDK -target arm64-apple-ios-simulator -L/tmp/chez-ios-prefix/lib"
+timeout 120s ./configure --cross --as-is --machine=tpb64l --os=tarm64ios \
+  --disable-curses --disable-x11 --enable-libffi --prefix=/tmp/chez-ios-prefix \
+  CPPFLAGS="-I/tmp/chez-ios-prefix/include" CC_FOR_BUILD=clang
+timeout 600s make
+```
+
+That first target link failed with undefined `_iconv`, `_iconv_open`, and
+`_iconv_close`. The corrected target configuration and rebuild were:
+
+```sh
+export CFLAGS="-arch arm64 -isysroot $IOS_SIM_SDK -target arm64-apple-ios-simulator -miphoneos-version-min=15.0 -DTARGET_OS_IPHONE=1 -DDISABLE_ICONV"
+export LDFLAGS="-arch arm64 -isysroot $IOS_SIM_SDK -target arm64-apple-ios-simulator -miphoneos-version-min=15.0 -L/tmp/chez-ios-prefix/lib"
+timeout 120s ./configure --cross --as-is --force --machine=tpb64l --os=tarm64ios \
+  --disable-curses --disable-x11 --disable-iconv --enable-libffi \
+  --prefix=/tmp/chez-ios-prefix CPPFLAGS="-I/tmp/chez-ios-prefix/include" \
+  CC_FOR_BUILD=clang
+rm -f tpb64l/c/prim5.o tpb64l/boot/tpb64l/libkernel.a \
+  tpb64l/bin/tpb64l/scheme
+timeout 600s make
+```
+
+Successful link tail:
 
 ```text
-production  8f575a65e9b43096a50c112eef25216d2e0b9a9bc042761f31592ddbec966511
-readback    73ae4d8f61e37773a454acf5404b47fd8a3110af8ce37d75ae6aa7d8d0ae49e3
+xcrun --sdk iphonesimulator clang ... -target arm64-apple-ios-simulator ... -L/tmp/chez-ios-prefix/lib -lffi
+: tpb64l/bin/tpb64l/scheme
 ```
 
-The Chez substitution is narrower than a runtime result: the host's
-Homebrew Chez 10.4.1 package supplies the `tarm64osx` machine and a macOS
-library, not an iOS Simulator Chez library. Its host machine type is relevant
-to a macOS-host process probe only. The DESIGN's `tpb64l` source-level
-confirmation remains intact, but no `(machine-type)` was observed in an iOS
-Simulator Chez process; runtime behavior of the device image also remains
-unverified. The installed simulator runtime is iOS 26.2, not macOS userland,
-and a macOS Chez library cannot be substituted for a simulator-linked Chez
-runtime without invalidating this gate.
+The resulting executable is arm64 Mach-O with `LC_BUILD_VERSION platform
+IOSSIMULATOR minos 15.0 sdk 27.2`. The target boot files are
+`xc-tpb64l/boot/tpb64l/{petite.boot,scheme.boot}` and are found relative to the
+conventional executable basename `scheme`. The kernel archive SHA-256 is
+`52755df45905df51a89cea3da58134cb431181d8f764bf8117dc03b37d0b4e74`.
 
-### Stage 2 gate record
+### Build the simulator Rust archive
+
+The simulator-specific `simulator-gates` Cargo feature adds a C hold hook
+inside `jolt_wgpu_poll` for the instrumented boundary proof. It is compiled
+alongside the existing `test-readback` feature; it does not add a public
+`jolt_wgpu_*` symbol. The normal production context creation was also corrected
+to request `adapter.limits()`: the simulator's Metal adapter reports 15
+inter-stage shader variables while wgpu desktop defaults request 16. No GPU
+gate limit or pixel assertion was relaxed.
+
+```sh
+cd native/jolt-wgpu
+timeout 600s cargo rustc --lib --crate-type staticlib --release --locked \
+  --target aarch64-apple-ios-sim --features test-readback,simulator-gates
+```
+
+Build tail:
+
+```text
+warning: `jolt-wgpu` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 3.62s
+```
+
+The archive SHA-256 is
+`6fd383226768e179c2ba9de1fe4433baa0ffb8176d4687108869c9a70237c523`.
+The matching Rust compiler is `rustc 1.100.1 (20ddd0171 2026-11-25)`.
+
+The namespace audit used the toolchain's `llvm-nm`; the `diff` emitted no
+output and exited 0, and the resulting list contained 19 names:
+
+```sh
+export LLVM_BIN="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin"
+"$LLVM_BIN/llvm-nm" --extern-only --defined-only --format=posix \
+  target/aarch64-apple-ios-sim/release/libjolt_wgpu.a > /tmp/chez-ios-simulator-readback.nm
+awk '$1 ~ /^_?jolt_wgpu_/ {sub(/^_/, "", $1); print $1}' \
+  /tmp/chez-ios-simulator-readback.nm | LC_ALL=C sort \
+  > /tmp/chez-ios-simulator-readback.symbols
+sed 's/^_//' exports.darwin | LC_ALL=C sort \
+  > /tmp/chez-ios-simulator-production.expected
+cp /tmp/chez-ios-simulator-production.expected \
+  /tmp/chez-ios-simulator-readback.expected
+printf '%s\n' jolt_wgpu_test_readback \
+  >> /tmp/chez-ios-simulator-readback.expected
+LC_ALL=C sort -o /tmp/chez-ios-simulator-readback.expected \
+  /tmp/chez-ios-simulator-readback.expected
+diff -u /tmp/chez-ios-simulator-readback.expected \
+  /tmp/chez-ios-simulator-readback.symbols
+wc -l /tmp/chez-ios-simulator-readback.symbols
+```
+
+Result: `19`, exactly 18 production symbols plus `jolt_wgpu_test_readback`.
+
+### Build and launch the embedded Chez harness
+
+[`tools/chez-ios-sim/registration.c`](./chez-ios-sim/registration.c) registers
+the 19 static Rust addresses in Chez's `CUSTOM_INIT`, provides the bounded GC
+coordinator, and prepares the headless Metal frames. The Scheme script binds
+and calls every one of the 19 registered Rust symbols, runs clear/draw/readback,
+and tests both collect-safe and ordinary foreign calls. For the real poll test,
+the result buffer is allocated with Chez `foreign-alloc`; the Chez manual
+forbids passing movable Scheme bytevectors to a `__collect_safe` call.
+
+```sh
+cd "$PWD"
+IOS_SIM_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+CHEZ=/tmp/chez-ios-src
+RUN="$CHEZ/tpb64l/bin/tpb64l"
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator \
+  -isysroot "$IOS_SIM_SDK" -arch arm64 -miphoneos-version-min=15.0 \
+  -I"$CHEZ/tpb64l/boot/tpb64l" -I"$CHEZ/tpb64l/c" -I"$CHEZ/c" \
+  -include "$PWD/tools/chez-ios-sim/registration.h" \
+  -DCUSTOM_INIT=register_ios_symbols -c "$CHEZ/c/main.c" \
+  -o "$RUN/chez-main.o"
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator \
+  -isysroot "$IOS_SIM_SDK" -arch arm64 -miphoneos-version-min=15.0 \
+  -std=c11 -D_POSIX_C_SOURCE=200809L -I"$CHEZ/tpb64l/boot/tpb64l" \
+  -c tools/chez-ios-sim/registration.c -o "$RUN/registration.o"
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator \
+  -isysroot "$IOS_SIM_SDK" -arch arm64 -miphoneos-version-min=15.0 \
+  "$RUN/chez-main.o" "$RUN/registration.o" \
+  native/jolt-wgpu/target/aarch64-apple-ios-sim/release/libjolt_wgpu.a \
+  "$CHEZ/tpb64l/boot/tpb64l/libkernel.a" "$CHEZ/tpb64l/zlib/libz.a" \
+  "$CHEZ/tpb64l/lz4/lib/liblz4.a" /tmp/chez-ios-prefix/lib/libffi.a \
+  -framework Metal -framework Foundation -framework QuartzCore \
+  -framework CoreGraphics -framework CoreFoundation -framework IOKit \
+  -framework CoreVideo -framework IOSurface -lm -o "$RUN/scheme"
+```
+
+The runner is named `scheme` so Chez loads the matching `scheme.boot` and
+`petite.boot`. It is a simulator-target Mach-O command-line executable launched
+directly inside CoreSimulator with `simctl spawn`; it is not a macOS executable
+and is not an app-bundle/device test.
+
+```sh
+SIM_UDID=CE148143-6605-4730-BD87-7245E99776E6
+timeout 120s xcrun simctl boot "$SIM_UDID"
+timeout 120s xcrun simctl bootstatus "$SIM_UDID" -b
+timeout 90s xcrun simctl spawn "$SIM_UDID" \
+  /tmp/chez-ios-src/tpb64l/bin/tpb64l/scheme \
+  --script "$PWD/tools/chez-ios-sim/runtime-gates.ss"
+```
+
+The launch exited 0. Runtime began with `machine-type=tpb64l`. All 19
+`SYMBOL_RESOLVED` lines were printed after `Sforeign_symbol`; each procedure
+was then invoked through Chez with its expected return value:
+
+```text
+SYMBOL_RESOLVED jolt_wgpu_layout_version via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_last_error via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_create_context via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_destroy_context via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_attach_surface via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_detach_surface via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_query_capabilities via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_create_buffer via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_create_texture via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_create_texture_view via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_create_sampler via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_create_pipeline via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_write_buffer via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_write_texture via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_destroy_resource via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_resize via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_submit_frame via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_poll via Sforeign_symbol
+SYMBOL_RESOLVED jolt_wgpu_test_readback via Sforeign_symbol
+```
+
+The invalid-context and malformed-descriptor calls deliberately assert the
+ABI's documented error codes; the valid Metal fixture exercises creation,
+attach, pipeline, submit, poll, readback, resource destruction, detach, and
+context destruction.
+
+```text
+SYMBOL_CALL jolt_wgpu_layout_version rc=1 expected=1 PASS
+SYMBOL_CALL jolt_wgpu_last_error rc=0 expected=0 PASS
+SYMBOL_CALL jolt_wgpu_create_context rc=-7 expected=-7 PASS
+SYMBOL_CALL jolt_wgpu_destroy_context rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_attach_surface rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_detach_surface rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_query_capabilities rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_create_buffer rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_create_texture rc=-7 expected=-7 PASS
+SYMBOL_CALL jolt_wgpu_create_texture_view rc=-7 expected=-7 PASS
+SYMBOL_CALL jolt_wgpu_create_sampler rc=-7 expected=-7 PASS
+SYMBOL_CALL jolt_wgpu_create_pipeline rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_write_buffer rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_write_texture rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_destroy_resource rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_resize rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_submit_frame rc=-7 expected=-7 PASS
+SYMBOL_CALL jolt_wgpu_poll rc=-1 expected=-1 PASS
+SYMBOL_CALL jolt_wgpu_test_readback rc=-1 expected=-1 PASS
+```
+
+### Simulator results
 
 | Gate | Result |
 |---|---|
-| Simulator-target release staticlib | PASS using Rust's canonical `aarch64-apple-ios-sim` spelling |
-| Exact public-symbol audit | PASS: production 18/18 and readback 19/19; both diffs empty |
-| Chez static registration and calls from interpreter | NOT RUN: no simulator-built Chez runtime/library or simulator harness was available; archive symbol equality is not runtime resolution |
-| `SURF_HEADLESS` Metal clear/draw/readback from interpreter | NOT RUN: no simulator interpreter harness; no pixels or ±1/255 claim are made. The simulator GPU path is real Metal and this probe remains meaningful when run. |
-| GC during blocking FFI strict timestamp ordering | NOT RUN: requires the threaded simulator Chez/libffi runtime and its native gate harness; no GC progress claim is made |
-| Physical-device checks | NOT RUN: physical iPhone unavailable; device `tpb64l` runtime, GPU, UIKit, and lifecycle remain device-only |
+| Threaded Chez runtime | **SIMULATOR-PROVEN**: `(machine-type)` was `tpb64l` in the iOS 26.2 process. |
+| Static registration and ABI | **SIMULATOR-PROVEN**: all 19 names resolved via `Sforeign_symbol`; every Scheme call returned its expected ABI result. The archive's Jolt namespace is 18 production plus 1 test-readback symbol. |
+| `SURF_HEADLESS` Metal | **SIMULATOR-PROVEN**: real Metal clear/draw/readback, 64×64 RGBA8, values within ±1/255. |
+| GC with blocking FFI | **SIMULATOR-PROVEN**: the collect-safe native sentinel and actual `jolt_wgpu_poll` call completed a full collection while their native call was active. The poll hold is test-only instrumentation inside the Rust entry. |
+| Natural GPU-wait overlap | **NOT OBSERVED**: the natural `device.poll` phase took 781,000 ns before the test hold; the GC collection ran during the instrumented hold. This is an instrumented boundary proof, not a claim that natural GPU wait alone outlasted GC. |
+| Physical iPhone | **DEVICE-ONLY / NOT RUN**: device `tpb64l` runtime, physical-device Metal behavior, UIKit presentation, and device lifecycle. |
 
-The static archive gates close only the simulator-target build and exported
-namespace checks. They do not close any runtime gate. The requested
-interpreter-driven probe plan must be resumed once a simulator-compatible
-threaded Chez 10.4.1 plus libffi build is available. No C-ABI, Rust, CLJC,
-demo, app, dependency, or configuration files were changed for this stage.
+Readback output (the clear color at the corner and shader triangle at center):
+
+```text
+SIM_READBACK center actual=[204,102,51,255] expected=[204,102,51,255] max_delta=0/255 tolerance=1/255 PASS
+SIM_READBACK corner actual=[26,51,77,255] expected=[26,51,77,255] max_delta=0/255 tolerance=1/255 PASS
+GPU_GATE SURF_HEADLESS=PASS backend=Metal simulator=true
+```
+
+Collection ordering evidence (monotonic nanoseconds; each row gives the
+observed strict order):
+
+```text
+GC_ORDER collect-safe entry=521384575228000 gc-start=521384575240000 gc-end=521384575495000 native-exit=521384576523000 result=PASS
+GC_ORDER ordinary-control entry=521384576915000 gc-start=521384576925000 native-exit=521386077011000 gc-end=521386078625000 result=PASS
+GC_REAL_POLL entry=521386089941000 gc-start=521386090798000 gc-end=521386091044000 hook-exit=521386091199000 shim-return=521386091422000 natural-prehook-ns=781000 order=PASS
+REAL_POLL_EVENTS bytes=41 surface-configured=27 frame-submitted-request=8 PASS
+IOS_SIMULATOR_GATES PASS machine-type=tpb64l
+```
+
+The test-only real-poll hook is gated by Cargo feature `simulator-gates`,
+pauses only after the real `jolt_wgpu_poll` has completed its Metal wait, and
+is not part of the production 18-symbol namespace. It lets another Chez thread
+collect while the real Rust FFI function remains on the stack. The ordinary
+FFI control demonstrates that collection stays incomplete until that call
+returns. All GC controls have finite five-second C deadlines; the simulator
+command has a 90-second timeout.
+
+Physical-device `tpb64l` runtime behavior and real-device GPU, UIKit, and
+lifecycle behavior remain device-only. No result in this section claims they
+were tested.

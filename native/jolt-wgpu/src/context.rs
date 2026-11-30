@@ -77,9 +77,15 @@ impl Context {
         if !adapter.features().contains(requested) {
             return fail(-4, "requested features unavailable");
         }
+        // Ask for the selected adapter's real limits. wgpu's desktop defaults
+        // can exceed simulator Metal limits (for example, 16 versus 15
+        // inter-stage shader variables), even when the requested workload is
+        // otherwise supported.
+        let required_limits = adapter.limits();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("jolt-wgpu"),
             required_features: requested,
+            required_limits,
             ..Default::default()
         }))
         .map_err(|e| (-5, e.to_string()))?;
