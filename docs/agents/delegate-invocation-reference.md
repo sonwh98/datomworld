@@ -620,6 +620,13 @@ Recognize it, apply the fix, and don't declare failure prematurely:
   cheaply before any implement dispatch: one echo command, then one file
   write. `--mode auto` is account-gated ("not available for this account")
   and silently falls back to default mode — do not rely on it.
+  Confirmed re-observed 2026-11-30 on jupiter (orchestrator ledger: an allow
+  rule was added to `~/.gemini/settings.json` as remediation and the denials
+  persisted under `accept-edits`) — the settings remediation from the quirk
+  above does NOT rescue this mode; dropping the mode flag is the only fix.
+  The no-mode-flag form is the standing dispatch recipe on jupiter and was
+  used successfully for an implementation lane (build + adb commands) on
+  2026-11-30 (darkstar, gemini-4-neon-high).
 - **AGY resume is `--conversation <id>`, not `--resume <id>`** — `--resume`
   is not an agy flag; passing it makes the CLI print its help text and exit
   with no work done (observed 2026-11-03). Resumes keep the original mode,
