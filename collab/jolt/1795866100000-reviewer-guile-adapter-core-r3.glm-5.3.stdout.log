@@ -1,0 +1,22 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+I'm blocked on the very first step, and per how these jolt sessions are configured I'd rather surface it now than guess at an adversarial review brief.
+
+## Blocker
+
+The prompt file lives outside this session's allowed directories:
+
+- `Read` of `/Users/sto/workspace/datomworld/collab/jolt/1795866100000-reviewer-guile-adapter-core-r3.prompt.md` → permission not granted
+- `cat` of the same path → hard-blocked: session file access is confined to `/Users/sto/workspace/jolt-guile-adapter-core`
+- No copy exists inside the worktree (`collab/` here holds only the older `yin-repl` artifacts), and the file was never committed to git (`git log --all -- "*1795866100000*"` is empty)
+
+So I cannot read the r3 brief — and a reviewer-gate brief is exactly the kind of thing I shouldn't reconstruct by guesswork: it defines the adjudication list, effort level, whether re-running witnesses is required, and the findings/verdict format (the yin-repl precedent writes findings into the worktree's `collab/` with a strict `Completed-GMT:` response header and an `APPROVED`/`CHANGES-REQUIRED` verdict line).
+
+## What I need (any one of these)
+
+1. **Approve/allowlist reads** of `/Users/sto/workspace/datomworld/collab/jolt/` (the Read permission prompt, or an additional working directory for this session), or
+2. **Copy the prompt into the worktree**, e.g. `cp /Users/sto/workspace/datomworld/collab/jolt/1795866100000-reviewer-guile-adapter-core-r3.prompt.md /Users/sto/workspace/jolt-guile-adapter-core/collab/` — note the brief may also reference r1/r2 findings files in that same directory; those would need to come along too, or
+3. **Paste the brief** into the chat.
+
+One heads-up: if the r3 deliverable is expected back in `/Users/sto/workspace/datomworld/collab/jolt/`, I'll also need write access there — otherwise I'll write the findings file inside this worktree (and say so in the final response, as the yin-repl brief instructs).
+
+Meanwhile the review target itself is ready and clean: branch `guile/adapter-core` at `c02320c5`, working tree clean — once I can read the brief I can start immediately.

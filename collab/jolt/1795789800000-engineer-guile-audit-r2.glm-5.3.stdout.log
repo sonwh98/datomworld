@@ -1,0 +1,28 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+Completed-GMT: 2026-11-27 15:42:32 GMT
+Completed-Local: 2026-11-27 22:42:32 +07
+
+## guile-audit-r2 complete
+
+**Witnesses: 13 executed / 13 pass / 0 fail** — full suite run under the external watchdog, `RUN-ALL: PASS`, verbatim outputs recorded in `host/guile/witnesses/results/*.out` (each `### exit=0` with its `Wn-VERDICT: PASS` marker). The one crash on record is w7's bad-mode raw foreign-thread entry (SIGSEGV, exit 11) — evidence by design, since the documented `scm_with_guile` entry passes cleanly beside it.
+
+**Capability matrix:**
+
+| area | verdict |
+|---|---|
+| 1 reader/emit parity | **GO** |
+| 2 threads | **GO** |
+| 3 escape continuations | **GO** |
+| 4 FFI (errno, blocking, foreign threads, dlopen, callbacks) | **GO** |
+| 5 GC + pinning | **GO** |
+| 6 I/O (fcntl locks via compiled shim on darwin) | **GO** |
+| 7 native compile / AOT | **PARTIAL** (VM bytecode + JIT; boot-file raises) |
+| 8 crypto | **PARTIAL** (libcrypto + getentropy reachable; BLAKE3 vendored) |
+| 9 performance | **GO (measured)** — boot 193 ms median, eval 3.7 µs, compiled 75.9× |
+| 10 platform | **PARTIAL** — darwin-arm64 executed, **Linux not run** |
+
+No NO-GO rows: both Gambit p1a killers are recorded PASSes (823 GC rounds during a 3 s blocked C call [w5]; concurrent foreign-pthread entry [w7]).
+
+**Commit SHA: `9a42ef47`** on `guile/audit` — 32 files, 3113 insertions, imperative message, no AI attribution. Working tree clean.
+
+**What execution corrected from r1's doc-tier claims** (all now cited to results lines in AUDIT.md): `#vu8(...)` reads natively (no read-hash-extend repair; boot actions are exactly `r6rs-hex-escapes` + `r7rs-symbols`); the manual's `make-mutex 'unowned` spelling raises on this build — only `'allow-external-unlock` works; the raw errno slot is unusable (Guile manages errno across foreign calls, so `#:return-errno?` capture is the only sound mechanism); callbacks are internally rooted (dropped-ref qsort survives GC); variadic `fcntl` EFAULTs through the FFI on darwin-arm64 (shim required, lock exclude/release proven causally); `stat:mtimensec` is dead at 0 (FFI `st_mtimespec` gives ms); `(srfi srfi-18)` exists while `(ice-9 sockets)` does not; `load-compiled` of a `define-module` file switches the current module. The r1 witness bugs themselves were also instructive — the T4 baton deadlock reproduced the exact lost-wakeup hazard the row exists to pin, and its fix is the contract's own predicate-loop rule.

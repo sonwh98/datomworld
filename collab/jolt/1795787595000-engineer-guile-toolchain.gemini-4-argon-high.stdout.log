@@ -1,0 +1,4 @@
+root agent idle; waiting for 2 background task(s) to finish
+error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h55m25s.
+AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h55m25s.","status":"RESOURCE_EXHAUSTED","error_code":429,"code_kind":"http","retryable":true,"error_id":"bc116bc4-23fe-4a2a-9091-c961c9c4d133-131"}
+{"conversation_id":"5917c2bd-de84-49e2-8ba4-4711b120933f","status":"ERROR","response":"","error":"Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h55m25s.","duration_seconds":1072.411411,"num_turns":1,"usage":{"input_tokens":315372,"output_tokens":24960,"thinking_tokens":17609,"cache_read_tokens":7615678,"total_tokens":340332},"finished_reason":"error"}

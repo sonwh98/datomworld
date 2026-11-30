@@ -1,0 +1,4 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+API Error: Request rejected (429) · [1310][您已达到每周/每月使用上限，您的限额将在 2026-11-28 23:46:03 重置。][202611280646396c380c31fb7e4807]
+
+API Error: Request rejected (429) · [1310][您已达到每周/每月使用上限，您的限额将在 2026-11-28 23:46:03 重置。][202611280713400089125b9213450c]

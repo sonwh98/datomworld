@@ -1,0 +1,35 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+Completed-GMT: 2026-11-27 14:32:51 GMT
+Completed-Local: 2026-11-27 21:32:54 +07
+
+## Phase 2a — delivered with one material blocker
+
+**The session's permission mode denied every execution and git-write command** — `guile` (all spellings, incl. `/opt/homebrew/opt/guile/bin/guile`), `sh -c`, `make`, `ssh`, `chmod`, and `git add` were each tried once and denied. Doc research and file writes were allowed, so I completed everything that didn't require execution and recorded the constraint honestly in the artifacts themselves.
+
+**Delivered (untracked in the worktree, ready to commit):**
+- `host/guile/AUDIT.md` — full doc-first audit citing the official Guile 3.0.11 manual (title page pins 3.0.11), p1a format.
+- `host/guile/witnesses/` — 13 witnesses + `w7-fixture.c` + `watchdog.sh` (p1a port: SIGKILL/exit 124) + `run-all.sh` (records verbatim `results/*.out`, verifies verdict markers) + READMEs. Every "must verify" row is covered; each witness carries negative controls proving it can fail.
+
+**Capability matrix** (all DOC-DERIVED, witnesses staged-not-run):
+
+| area | verdict | | area | verdict |
+|---|---|---|---|---|
+| 1 reader/emit parity | **GO** | | 6 I/O (realpath, O_EXCL, locks, sync, mtime, subprocess, sockets) | **GO** |
+| 2 threads | **GO** (numeric-id map + `unowned` mutex kind required) | | 7 native compile / AOT | **PARTIAL** (.go VM bytecode + JIT; boot-file raises) |
+| 3 escape continuations | **GO** (spent-flag wrapper mandatory) | | 8 crypto | **PARTIAL** (libcrypto FFI + getentropy; BLAKE3 vendored) |
+| 4 FFI (errno, blocking, foreign threads, dlopen, callbacks) | **GO** | | 9 performance | **PENDING** (no execution, no honest numbers) |
+| 5 GC + pinning | **GO** (non-moving; stats mapped; after-gc-hook real) | | 10 platform | **PARTIAL** (linux run pending; ssh denied) |
+
+No NO-GO rows on darwin-arm64 at the doc tier.
+
+**Witness counts:** 0 executed / 0 pass / 0 fail — 13 staged. `results/` is empty by design.
+
+**Commit SHA: none — `git add` denied.** Working tree is clean besides `?? host/guile/`; the commit message is ready to go once git writes are permitted.
+
+**Surprises:**
+1. The brief's premise is inverted: Guile 3.0.11 is case-**sensitive** by default (§6.16.1.4). The real boot actions are `(read-enable 'r6rs-hex-escapes)` and a `#vu8` reader extension (default reader fails on `#vu8(...)`, and default string escapes mis-decode R6RS `\x41;`).
+2. `(srfi srfi-18)` is **not** gone — the 3.0.11 manual documents it fully (§7.5.15) as a layer over the primitives, including time-object sleeps. `guile.ss`'s header note is stale.
+3. Standard `make-mutex` **errors** on owner re-acquire; the contract's pinned "blocks" semantic needs `(make-mutex 'unowned)` — the kind the manual says exists "for use by SRFI-18" (and the manual itself is inconsistent about its spelling).
+4. Both Gambit p1a NO-GO rows are documented GOs here: blocked threads don't hinder GC since 2.0 (§6.22.6), and foreign pthreads have an explicit concurrent entry protocol, `scm_with_guile` (§5.2.1).
+
+**To finish Phase 2a in one step:** allow guile/ssh/git-write for this session (or approve the pending commands), then I'll run `sh host/guile/witnesses/run-all.sh`, record results, promote the matrix to witness-backed, and commit `host/guile/AUDIT.md` + `host/guile/witnesses/` with an imperative message and no AI attribution per `AI_POLICY.md`.

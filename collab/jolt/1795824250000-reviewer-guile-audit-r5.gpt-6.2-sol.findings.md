@@ -1,0 +1,13 @@
+Completed-GMT: 2026-11-28 00:05:32 GMT
+Completed-Local: 2026-11-28 07:05:32 +07
+
+**REJECT `guile/audit` (`f3bace2b`).** Two of the four findings are resolved. W5 can still count a collection after the C call exits, and the audit still treats the standalone fence requirement as optional.
+
+| Finding | Final disposition | Evidence | Remaining action |
+|---|---|---|---|
+| P2 · W5 GC sampling window | Partially resolved | The worker now drains before the final snapshot, but the second active-flag read still occurs **before** `gc-stats`. An in-memory replay against the committed worker ended the C interval after that read and recorded the ensuing collection as an in-call delta of `1`. [w5-blocking-gc.scm:88](/Users/sto/workspace/jolt-guile-audit/host/guile/witnesses/w5-blocking-gc.scm:88) | Take the stats snapshot between the two active-flag reads and accept it only if both reads are active. |
+| P2 · W2 standalone fence semantics | Partially resolved | T6a is now correctly labeled a smoke test. It still passed with both fence bodies replaced in memory by no-ops. The audit keeps the threads tier at GO and proposes the dummy-box implementation, with actual standalone fences presented as optional. [w2-threads.scm:299](/Users/sto/workspace/jolt-guile-audit/host/guile/witnesses/w2-threads.scm:299), [AUDIT.md:507](/Users/sto/workspace/jolt-guile-audit/host/guile/AUDIT.md:507) | Mark standalone fence compliance unverified and require a Phase 2b implementation that establishes ordering in the host’s publication pattern. |
+| P3 · W12 failed child launches counted as boot timings | Resolved | The normal run passed and emitted a median. With `GUILE=/bin/false`, W12 exited nonzero, reported `median=invalid`, and emitted no `PERF-SUMMARY`. [w12-perf.scm:40](/Users/sto/workspace/jolt-guile-audit/host/guile/witnesses/w12-perf.scm:40) | None. |
+| P3 · W8 signed pre-epoch mtime | Resolved for the audit | The audit now selects signed FFI `stat` on both targets, and IO5c exercises that path on either platform. A read-only Darwin probe reproduced `-9750 ms` through FFI and `18446744073709551606` through core `stat`. The audit records Linux as unrun. [w8-files.scm:288](/Users/sto/workspace/jolt-guile-audit/host/guile/witnesses/w8-files.scm:288), [AUDIT.md:327](/Users/sto/workspace/jolt-guile-audit/host/guile/AUDIT.md:327) | None for this finding. Linux runtime verification remains pending. |
+
+The committed outputs contain 13 PASS markers and 13 zero exits. I did not rerun the aggregate script because it overwrites those files. The worktree remained clean.
