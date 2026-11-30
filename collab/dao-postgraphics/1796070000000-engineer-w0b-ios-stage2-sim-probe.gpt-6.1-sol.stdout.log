@@ -1,0 +1,2609 @@
+Reading additional input from stdin...
+OpenAI Codex v0.172.0
+--------
+workdir: /Users/sto/workspace/datomworld-pt-ios2
+model: gpt-6-luna
+provider: openai
+approval: on-request
+sandbox: danger-full-access
+reasoning effort: low
+reasoning summaries: none
+session id: 01a22dba-aca1-7a10-82d7-a826dacc5764
+--------
+user
+# Task: W0b iOS stage 2 — runtime probe on the iOS SIMULATOR (owner-directed substitution:
+# no physical iPhone available; record the caveat honestly everywhere)
+
+Role: Rust/Chez/iOS engineer (macOS host, Xcode 27.2, simulators installed:
+`xcrun simctl list devices available` shows iPhone 17 Pro etc., iOS 26.2)
+
+## Working directory
+Fresh worktree /Users/sto/workspace/datomworld-pt-ios2 (detached at master; check
+`git log --oneline -1`). tools/chez-ios.md (merged, 496 lines) holds stage-1's recipe,
+manifest, and the probe PLAN — read it first and execute that plan adapted to the
+simulator. Rust iOS targets may need installing (`rustup target add ...`).
+
+## Simulator-vs-device substitutions (do these, and DOCUMENT each as a substitution)
+- The stage-1 staticlib targeted `aarch64-apple-ios` (device). Simulator needs
+  `aarch64-apple-ios-simulator` (same frozen source, new target) — build it the same way
+  (`cargo rustc --lib --crate-type staticlib --release --locked --target
+  aarch64-apple-ios-simulator`), verify the symbol audit again (18 + 1 gated).
+- The Chez interpreter side: simulator processes are plain macOS arm64 userland, so the
+  host Chez machine type applies for the probe runtime; the DESIGN's device machine-type
+  question (tpb64l, stage-1-CONFIRMED at the source level) stays a device-stage item —
+  say so explicitly.
+- Metal on the simulator is real Metal (host GPU) — the clear/draw/readback probe is
+  meaningful there, NOT a stub.
+
+## Probe scope (execute the falsifiable plan from tools/chez-ios.md)
+1. **Runtime symbol resolution**: a minimal harness (small ObjC/Swift-free C main or a
+   simulator-runnable executable) that embeds/starts the probe: register the 18+1
+   symbols via Chez `Sforeign_symbol` semantics the way the iOS shell will, then have
+   the interpreter CALL each exported jolt_wgpu_* symbol through the registration —
+   assert every defcfn resolves and returns the expected ABI result. Zero unresolved.
+2. **SURF_HEADLESS attach + clear/draw/readback** on the simulator through the
+   staticlib: cleared-frame and quad-frame readbacks within ±1/255 (reuse the headless
+   probe's oracle — abi_and_headless_readback — driven from the embedded interpreter,
+   not from cargo test).
+3. **GC-during-blocking-FFI proof (§8.2)**: inside the simulator process, run a long
+   blocking native call while forcing a full GC (collection on another thread where the
+   host allows; otherwise use the Chez GC hook path the design describes) — assert the
+   GC completes and the call returns correct results; strict timestamp ordering per the
+   stage-1 plan.
+4. **Record everything in tools/chez-ios.md** as a new plain-language section: what was
+   substituted (simulator for device), what is proven here vs what remains device-only
+   (device machine-type runtime behavior, real-device GPU/lifecycle). Honest boundary —
+   do NOT claim device-proven anything.
+
+## Gates (exact outputs)
+1. Simulator-target staticlib builds; symbol audit exact (paste diff).
+2. Runtime resolution: every registered symbol callable from the interpreter (paste
+   probe output).
+3. Clear/draw/readback PASS on simulator (paste readback lines, ±1/255).
+4. GC-during-blocking-FFI proof PASS (paste the ordering evidence).
+5. tools/chez-ios.md extended with substitutions + honest provenance section.
+
+## Constraints
+- No C-ABI changes (frozen 18+4); no src/cljc/, demo/, tools/earth-moon-app/, deps.edn
+  changes; native/jolt-wgpu untouched unless a cfg for the simulator target is genuinely
+  required (minimal, justified).
+- FOREGROUND only, explicit timeouts; no backgrounding.
+- Commit on the worktree (report SHA); backup diff /tmp/w0b-ios-stage2.patch. No push.
+
+Begin the final response exactly with:
+Completed-GMT: <YYYY-MM-DD HH:MM:SS GMT>
+Completed-Local: <YYYY-MM-DD HH:MM:SS local-timezone-name>
+codex
+I’ll read the stage 1 recipe and architecture constraints first, then build and run the simulator probes with explicit timeouts. I’ll record the device-only boundary and simulator substitutions in the requested document, preserve the backup patch, and commit the completed work without pushing.
+exec
+/bin/zsh -lc "git log --oneline -1 && git status --short && sed -n '1,240p' tools/chez-ios.md && sed -n '1,240p' docs/design/datom.world.md" in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 457ms:
+5091644d merge: fix/closure-drift-p4 — the P4-a/P4-b closure re-record r3 (16 walked-not-committed files admitted)
+# Chez Scheme and Jolt on iOS — cross-build and static registration guide
+
+This guide records a Linux arm64-iOS Rust archive build, a Chez Scheme
+10.4.1 machine-name check, and a static registration audit. No Apple hardware
+was attached. App linking, Scheme symbol resolution at runtime, Metal rendering,
+and garbage collection during foreign calls have **not** been run on iOS.
+The final section gives their acceptance plan.
+
+## Checkout and toolchain
+
+Verified on 2026-11-30, Linux x86_64 (kernel 7.0.0-38-generic), against
+`origin/master` at `1fac29fad3ac816e284e1287b2c495397568e467`.
+`~/ci/datomworld` had unrelated uncommitted work; it was left untouched.
+The clean linked worktree `/home/sto/ci/dw-ios-w0b` was used:
+
+```sh
+cd /home/sto/ci/dw-ios-w0b
+timeout 120s git fetch origin master
+git checkout --detach origin/master
+git rev-parse HEAD
+# 1fac29fad3ac816e284e1287b2c495397568e467
+```
+
+The repository's `mise.toml` has no Rust entry and this revision has no
+`rust-toolchain.toml`. Use the existing rustup installation under `$HOME`,
+without changing mise or a global default. Exact provisioning commands run:
+
+```sh
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+timeout 300s rustup toolchain install 1.100.1 --profile minimal
+timeout 300s rustup target add --toolchain 1.100.1 aarch64-apple-ios
+timeout 300s rustup component add --toolchain 1.100.1 llvm-tools-preview
+rustc +1.100.1 --version --verbose
+cargo +1.100.1 --version
+rustup target list --toolchain 1.100.1 --installed
+```
+
+The toolchain was already installed; the first command verified it unchanged.
+The iOS standard library and matching LLVM tools were installed here. Versions:
+
+```text
+rustup 1.29.3
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+installed targets:
+  aarch64-apple-ios
+  x86_64-unknown-linux-gnu
+llvm-nm: LLVM version 23.1.5-rust-1.100.1-stable
+```
+
+All long-running commands were foreground commands with explicit `timeout`
+bounds. No background jobs, device commands, or Apple SDK installation were used.
+
+## Build the Rust static archive
+
+A Rust `staticlib` packages object code and its Rust dependencies into an ar
+archive. It does **not** perform final Apple SDK linking. This is why this build
+works on Linux: framework and system-library references can remain undefined
+until the later iOS app link, which will need Xcode and its SDK.
+
+There is a command-selection qualification. The exact requested command was run:
+
+```sh
+cd /home/sto/ci/dw-ios-w0b/native/jolt-wgpu
+timeout 600s cargo +1.100.1 build --release --locked --target aarch64-apple-ios
+```
+
+It exited **101**. `Cargo.toml` declares both `staticlib` and `cdylib`, plus the
+`android-gpu-probe` binary. Default `cargo build` tries to link the latter two
+as well. Relevant failure output (the long linker argument lists are omitted):
+
+```text
+warning: invoking "xcrun" "--sdk" "iphoneos" "--show-sdk-path" to find iPhoneOS.sdk failed: No such file or directory (os error 2)
+error: linking with `cc` failed: exit status: 1
+  = note: cc: error: unrecognized command-line option '-framework'
+          cc: error: unrecognized command-line option '-target'
+error: could not compile `jolt-wgpu` (bin "android-gpu-probe") due to 1 previous error; 1 warning emitted
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `jolt-wgpu` (lib) due to 1 previous error; 2 warnings emitted
+```
+
+Select only the static archive using Cargo's supported crate-type override.
+No `Cargo.toml`, target configuration, lockfile, build script, or Rust source
+changes are required:
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+timeout 600s cargo +1.100.1 rustc --lib --crate-type staticlib \
+  --release --locked --target aarch64-apple-ios
+```
+
+Successful initial build tail:
+
+```text
+   Compiling jolt-wgpu v0.1.0 (/home/sto/ci/dw-ios-w0b/native/jolt-wgpu)
+warning: function `configuration` is never used
+  --> src/surface.rs:48:15
+   |
+48 | pub(super) fn configuration(
+   |               ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `jolt-wgpu` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1.04s
+```
+
+The warning reflects unused window-surface configuration on iOS; it does not
+prevent archive generation. The production artifact is:
+
+```text
+native/jolt-wgpu/target/aarch64-apple-ios/release/libjolt_wgpu.a: current ar archive
+```
+
+An extracted crate object additionally reports:
+
+```text
+/tmp/w0b-ios-member.o: Mach-O 64-bit arm64 object, flags:<|SUBSECTIONS_VIA_SYMBOLS>
+```
+
+Build and retain a separate feature-enabled archive before restoring production:
+
+```sh
+cp target/aarch64-apple-ios/release/libjolt_wgpu.a /tmp/chez-ios-production.a
+timeout 600s cargo +1.100.1 rustc --lib --crate-type staticlib \
+  --release --locked --target aarch64-apple-ios --features test-readback
+cp target/aarch64-apple-ios/release/libjolt_wgpu.a /tmp/chez-ios-readback.a
+timeout 600s cargo +1.100.1 rustc --lib --crate-type staticlib \
+  --release --locked --target aarch64-apple-ios
+```
+
+Feature-enabled build tail:
+
+```text
+   Compiling jolt-wgpu v0.1.0 (/home/sto/ci/dw-ios-w0b/native/jolt-wgpu)
+warning: function `configuration` is never used
+  --> src/surface.rs:48:15
+   |
+48 | pub(super) fn configuration(
+   |               ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `jolt-wgpu` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1.11s
+```
+
+The final production rebuild succeeded in 0.05s and was byte-identical to the
+saved initial archive. SHA-256 values of the artifacts actually audited:
+
+```text
+production  9ed5542132c7033add7a6328a9c3b01356e6278b7e86096e42331aa2acc600f1
+readback    c8524ec576ee56419df4955c5176e22312849b0d71c08ed4fa62ac9d1cf062e3
+```
+
+The literal default-build gate fails; the intended release, locked, arm64-iOS
+**staticlib gate passes** through the command above. Changing the crate's
+existing output types just to make the default command green would alter other
+platform builds unnecessarily.
+
+## Check the eighteen-symbol ABI
+
+At this revision only `exports.darwin` exists; the design's `exports.ios` has
+not yet been added. Its eighteen names were independently compared with the
+numbered symbol rows in design §4.2 and found identical. The audit uses that
+existing allowlist and strips the Mach-O leading underscore. Register the C
+name without that underscore in Chez.
+
+The NDK 27 `llvm-nm` (LLVM 18.0.1) printed the shim symbols, but exited nonzero
+on Rust standard-library LLVM 23 bitcode members (`Unknown attribute kind`).
+That partial output was rejected. The final audit uses the toolchain-matched
+`llvm-nm` installed above, with no reader errors.
+
+Reproduce from `native/jolt-wgpu` after retaining the two archives:
+
+```sh
+export LLVM_BIN="$HOME/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin"
+timeout 60s "$LLVM_BIN/llvm-nm" --extern-only --defined-only --format=posix \
+  /tmp/chez-ios-production.a > /tmp/chez-ios-production.nm
+timeout 60s "$LLVM_BIN/llvm-nm" --extern-only --defined-only --format=posix \
+  /tmp/chez-ios-readback.a > /tmp/chez-ios-readback.nm
+sed 's/^_//' exports.darwin | LC_ALL=C sort > /tmp/chez-ios-allowlist.symbols
+for variant in production readback; do
+  awk '$1 ~ /^_?jolt_wgpu_/ {sub(/^_/, "", $1); print $1}' \
+    "/tmp/chez-ios-$variant.nm" | LC_ALL=C sort > "/tmp/chez-ios-$variant.symbols"
+done
+cp /tmp/chez-ios-allowlist.symbols /tmp/chez-ios-readback.expected
+printf '%s\n' jolt_wgpu_test_readback >> /tmp/chez-ios-readback.expected
+LC_ALL=C sort -o /tmp/chez-ios-readback.expected /tmp/chez-ios-readback.expected
+diff -u /tmp/chez-ios-allowlist.symbols /tmp/chez-ios-production.symbols
+diff -u /tmp/chez-ios-readback.expected /tmp/chez-ios-readback.symbols
+```
+
+Actual results (both diffs produce **zero bytes**, not a suppressed mismatch):
+
+```text
+production: 18 symbols; diff exit=0; diff stdout=''
+readback: 19 symbols; diff exit=0; diff stdout=''
+defcfn audit: 18 production + 1 gated; zero unresolved; 4 blocking
+```
+
+Production exported definitions, sorted (no deduplication; duplicate definitions
+would also fail the diff):
+
+```text
+jolt_wgpu_attach_surface
+jolt_wgpu_create_buffer
+jolt_wgpu_create_context
+jolt_wgpu_create_pipeline
+jolt_wgpu_create_sampler
+jolt_wgpu_create_texture
+jolt_wgpu_create_texture_view
+jolt_wgpu_destroy_context
+jolt_wgpu_destroy_resource
+jolt_wgpu_detach_surface
+jolt_wgpu_last_error
+jolt_wgpu_layout_version
+jolt_wgpu_poll
+jolt_wgpu_query_capabilities
+jolt_wgpu_resize
+jolt_wgpu_submit_frame
+jolt_wgpu_write_buffer
+jolt_wgpu_write_texture
+
+```
+
+The feature build adds exactly `jolt_wgpu_test_readback`, absent in production.
+This equality concerns the public **`jolt_wgpu_*` namespace**. A static Rust
+archive also contains Rust/runtime/dependency definitions and undefined Apple
+system references; it is not a dylib whose entire global symbol table has only
+eighteen entries. Nothing here proves final app-link symbol visibility or
+successful execution of any entry.
+
+## Confirm the Chez machine-type name
+---
+description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+---
+
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+
+## Core Philosophy
+
+Everything is data.
+Interpretation > abstraction.
+Explicit causality > implicit assumptions.
+Restrictions are a feature.
+
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+3. **Code and State are Datoms**: Code (Universal AST) and runtime execution state are structured datoms, enabling syntax independence and structural reflection.
+4. **Everything is a Continuation**: Computation is modeled as serializable, portable continuations that can pause, travel across streams, and resume anywhere.
+
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Tuples and Datoms
+
+Tuples are elements in an open moduli space, graded by dimension $n$. A tuple can be any dimension/size.
+A datom is the canonical persistent tuple `[e a v t m]` (entity, attribute, value, transaction, metadata). Persistent facts are immutable datoms.
+Source scope belongs to the interpreter, never to an appended tuple slot. Queries keep physical sources as separate db-values and express union or joins explicitly.
+
+See [`docs/design/datom.md`](./datom.md) for full specification.
+
+## Streams
+
+`dao.stream` is an I/O monad and the system's portable I/O ABI. Functions consume streams and produce streams.
+Hosts may install arbitrary local functions, including direct I/O; their availability and migration semantics must be explicit.
+Portable behavior cannot assume them; portable side effects appear as stream emissions. Direct-I/O host modules are explicitly local and non-migratable (owner decision, 2026-10-23).
+Streams are values that can be sent through streams.
+Streams carry whatever values the consumer needs: no datom requirement, no privileged payload shape.
+
+A stream has no privileged reader, and its meaning is not in it. Any number
+of interpreters may observe the same medium, and each constructs its own
+semantics from the same batches: a `yin.vm` evaluator observing a program
+stream constructs CESK state and executes it; `dao.space.index` observing
+the very same stream materializes covered indexes, so `dao.space.query/q`
+answers Datalog over the program as it grows. Neither knows the other
+exists. The medium is their only coupling, and each observer's ignorance of
+the other is load-bearing: the evaluator never consults an index to run,
+and the index never evaluates a form to index it. This is how axiom 2
+becomes architecture: one stream, many interpretations, none of them
+the stream's own.
+
+Functions can take anything and return anything.
+Agents are functions, closures, or continuations in `yin.vm` that communicate portably with the outside world through `dao.stream`. Portable agent behavior is specified through stream effects; host-local functions may also perform direct I/O.
+
+See [`docs/design/dao.stream.md`](./dao.stream.md) for full stream specification.
+See [`docs/design/yin.vm.streams-all-the-way-down.md`](./yin.vm.streams-all-the-way-down.md) for VM architecture.
+
+### Host Boundaries
+
+A host boundary is the dao.stream abstraction boundary; implementations do not add contracts.
+[datom.world.abi.md](./datom.world.abi.md) owns the doctrine, owner rulings, taxonomy, floor and custody rules.
+
+## Architectural Commitments
+
+- **`dao.jing` is syntax, agents are semantics**: the content-addressed encoding stays passive and payload-agnostic.
+- **Macros are stream topology**: an evaluator knows nothing about macro expansion; expansion happens on the syntax side of a medium boundary, upstream of any evaluator.
+- **Peer observers, one stream**: a generic evaluator and `dao.space` independently observe the same stream topic, as described under Streams. This is not a claim about any two consumers regardless of what they consume.
+- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+
+## Design Principles
+
+Code quality is measured by malleability: how cheaply can changes adapt without breaking promises?
+Stigmergic coordination emerges from sharing data across streams.
+
+**Systems emerge from interpreters of pure data.** Streams are the
+composition medium; each interpreter gives the same data a perspective
+without collapsing interpretation into execution or owning the truth.
+
+- `dao.space` emerges from `dao.space.index` and `dao.space.query` over
+  ordinary streams.
+- ShiBi capability, metering, and budget emerge from different
+  interpreters over the same tuples; no token object is stored.
+- The four VMs interpret one Universal AST; many syntaxes feed that AST.
+- The semantic AST in `dao.space` is queryable facts projected by the
+  auto-index observer.
+- Client and server are roles in one stigmergic behavior implemented by
+  interpreters, not distinct kinds of nodes.
+
+**Derive, don't persist.** Before adding a tag, slot, or field to any
+canonical content-hashed structure (an AST grammar, a datom schema, a row
+shape), check whether a correctly scoped Datalog query over
+`dao.space.query/q` can already compute the fact. If it can, it belongs as a
+query or projection: new persisted structure migrates every downstream
+consumer and duplicates authority over a fact a query derives fresh. The
+retired `:global` tag in
+[`docs/design/yin.vm.code-as-tuples.md`](./yin.vm.code-as-tuples.md) is the
+case study, including the scoping bug that a naive query introduced.
+
+See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+See [`docs/agents/vocabulary.md`](../agents/vocabulary.md) for domain vocabulary reference (biology, economics, physics, philosophy).
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+
+codex
+The checkout is at `5091644d`, with no reported working-tree changes. The stage 1 guide explicitly says the simulator runtime gates were still unrun. I’m reading the remaining probe plan and the native ABI/readback implementation now so I can drive the same frozen interfaces from the embedded Chez process.
+exec
+/bin/zsh -lc "sed -n '240,520p' tools/chez-ios.md && rg -n \"Sforeign_symbol|test_readback|SURF_HEADLESS|blocking|GC|abi_and_headless_readback|defcfn\" native/jolt-wgpu tools docs/design -g '"'!target'"'" in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 0ms:
+## Confirm the Chez machine-type name
+
+**CONFIRMED** against the design's `tpb64l` / `pb64l` class and the repository's
+Chez **10.4.1** pin in `jolt-toolchain.edn`. Use **`tpb64l`** for the threaded
+shell and GC-progress probe. `pb64l` is the nonthreaded variant and cannot
+satisfy the unrelated-Scheme-thread collection requirement.
+
+A fresh `git clone --depth 1 --branch v10.4.1
+https://github.com/cisco/ChezScheme.git` was inspected at commit
+`e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4`. This version's source mapping is
+in `s/cmacros.ss`, not a checked-in `s/cmachine.h`.
+
+Exact source lines from [s/cmacros.ss:376–382](https://github.com/cisco/ChezScheme/blob/e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4/s/cmacros.ss#L376-L382):
+
+```scheme
+(define-machine-types
+  any
+  pb        tpb
+  pb32l     tpb32l
+  pb32b     tpb32b
+  pb64l     tpb64l
+  pb64b     tpb64b
+```
+
+The macro creates `machine-type-alist` at line 373. The generated-name rule at
+[configure:613–619](https://github.com/cisco/ChezScheme/blob/e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4/configure#L613-L619) is:
+
+```sh
+if [ $pbarch = yes ] ; then
+    m=pb$bits$pbendian
+    if [ "$defaultthreads" = yes ] ; then
+        m=t$m
+        defaultflagsm=t$defaultflagsm
+    fi
+fi
+```
+
+`configure:113` initializes `pbendian=l`; lines 524–525 recognize `aarch64` /
+`arm64` as 64-bit. Thus the portable-bytecode name for arm64 little-endian is
+`pb64l`, prefixed with `t` for threading. The machine name encodes bytecode
+word width, endianness and threading, not an iOS OS suffix.
+[s/machine.zuo:19–43](https://github.com/cisco/ChezScheme/blob/e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4/s/machine.zuo#L19-L43) maps the `t` prefix to
+threading, `64` to word width, and `l` to `little`, then fills `tpbarch.def` /
+`pbarch.def`. Those templates include `pthreads` only for the threaded form.
+[BUILDING:149–151](https://github.com/cisco/ChezScheme/blob/e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4/BUILDING#L149-L151) explicitly documents `-m=tpb64l`
+for a threaded 64-bit little-endian target without native-code compilation.
+The same file's `tarm64ios` cross-build example is a native-code machine;
+it does not change the portable-bytecode pin.
+
+This retires uncertainty about the name, not iOS packaging, FFI availability,
+performance, or the runtime's actual `(machine-type)` result. No Chez iOS
+interpreter was compiled or run on this Linux host.
+
+## Static registration manifest
+
+A scan of every file under `src/cljc/` and `src/jolt/` found the following
+nineteen `jolt_wgpu_*` `defcfn` forms, all in
+`src/jolt/dao/postgraphics/wgpu.jolt`. No CLJC binding adds another wgpu
+symbol. Names below are qualified by `dao.postgraphics.wgpu`.
+
+| Jolt name | Source line | C name / registration string | Build | Blocking |
+|---|---:|---|---|---|
+| `layout-version` | 16 | `jolt_wgpu_layout_version` | production | no |
+| `c-last-error` | 28 | `jolt_wgpu_last_error` | production | no |
+| `c-create-context` | 29 | `jolt_wgpu_create_context` | production | yes |
+| `c-destroy-context` | 30 | `jolt_wgpu_destroy_context` | production | no |
+| `c-attach` | 31 | `jolt_wgpu_attach_surface` | production | no |
+| `c-detach` | 32 | `jolt_wgpu_detach_surface` | production | no |
+| `c-caps` | 33 | `jolt_wgpu_query_capabilities` | production | no |
+| `c-buffer` | 34 | `jolt_wgpu_create_buffer` | production | no |
+| `c-texture` | 35 | `jolt_wgpu_create_texture` | production | no |
+| `c-view` | 36 | `jolt_wgpu_create_texture_view` | production | no |
+| `c-sampler` | 37 | `jolt_wgpu_create_sampler` | production | no |
+| `c-pipeline` | 38 | `jolt_wgpu_create_pipeline` | production | yes |
+| `c-write-buffer` | 39 | `jolt_wgpu_write_buffer` | production | no |
+| `c-write-texture` | 40 | `jolt_wgpu_write_texture` | production | no |
+| `c-destroy-resource` | 41 | `jolt_wgpu_destroy_resource` | production | no |
+| `c-resize` | 42 | `jolt_wgpu_resize` | production | no |
+| `c-submit` | 43 | `jolt_wgpu_submit_frame` | production | yes |
+| `c-poll` | 44 | `jolt_wgpu_poll` | production | yes |
+| `c-readback` | 140 | `jolt_wgpu_test_readback` | test-readback | no |
+
+Cross-check: **18/18 production forms match the production archive; 1/1 optional
+form matches the readback archive; zero unresolved names in their intended
+builds**. Calling `readback!` against production would fail to resolve
+`jolt_wgpu_test_readback` by design. It defines that binding only when called,
+so production namespace loading does not require it.
+
+The shell must provide the C prototypes from design §4.2 and reference the
+actual functions (which also makes the static linker pull their archive
+members). After Chez initialization and boot-heap setup, register the following
+inside `SDL_AppInit`, before loading user Scheme/Jolt code. `SDL_main` must
+only enter `SDL_EnterAppMainCallbacks`; do not initialize Chez before it.
+
+```c
+/* Requires scheme.h and matching jolt-wgpu function declarations. */
+#define REGISTER_WGPU(symbol) Sforeign_symbol(#symbol, (void *)(symbol))
+REGISTER_WGPU(jolt_wgpu_layout_version);
+REGISTER_WGPU(jolt_wgpu_last_error);
+REGISTER_WGPU(jolt_wgpu_create_context);
+REGISTER_WGPU(jolt_wgpu_destroy_context);
+REGISTER_WGPU(jolt_wgpu_attach_surface);
+REGISTER_WGPU(jolt_wgpu_detach_surface);
+REGISTER_WGPU(jolt_wgpu_query_capabilities);
+REGISTER_WGPU(jolt_wgpu_create_buffer);
+REGISTER_WGPU(jolt_wgpu_create_texture);
+REGISTER_WGPU(jolt_wgpu_create_texture_view);
+REGISTER_WGPU(jolt_wgpu_create_sampler);
+REGISTER_WGPU(jolt_wgpu_create_pipeline);
+REGISTER_WGPU(jolt_wgpu_write_buffer);
+REGISTER_WGPU(jolt_wgpu_write_texture);
+REGISTER_WGPU(jolt_wgpu_destroy_resource);
+REGISTER_WGPU(jolt_wgpu_resize);
+REGISTER_WGPU(jolt_wgpu_submit_frame);
+REGISTER_WGPU(jolt_wgpu_poll);
+#ifdef JOLT_WGPU_TEST_READBACK
+/* Define this shell macro only when Cargo used --features test-readback. */
+REGISTER_WGPU(jolt_wgpu_test_readback);
+#endif
+#undef REGISTER_WGPU
+```
+
+Chez [c/foreign.c:188–204](https://github.com/cisco/ChezScheme/blob/e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4/c/foreign.c#L188-L204) inserts these name/address
+pairs into `S_G.foreign_static`; lines 98–106 look up the same strings, and
+lines 301–305 make `foreign-procedure` fail if a name has no entry. This supports
+the registration design but is not an on-device resolution proof.
+
+There is a known integration gap in the current handler: `wgpu.jolt:10–15`
+unconditionally chooses a dylib filename and calls `(ffi/load-library library)`.
+An environment variable supplies a string, so it cannot express Scheme/Jolt
+`nil`. The later iOS integration must select the design's process-symbol path
+(`load-library nil`, or skip the dylib load when explicitly using registered
+symbols) before requiring this namespace. The name audit does not make the
+current handler directly loadable on iOS. No handler changes were made here.
+
+Also, `native/jolt-wgpu/src/surface.rs:230–237` deliberately returns `-8` for
+`SURF_WINDOW` on targets other than macOS and Android; UIKit attachment is not
+implemented yet. A headless Metal clear/draw/readback probe can exercise this
+archive, but it does not prove SDL/UIKit window presentation.
+
+## Collection during blocking foreign calls: device acceptance plan
+
+**PLAN WRITTEN — NOT RUN.** Design §8.2 and
+`docs/design/yin.repl-jolt-implementation.md:926–950` require a full collection
+on another Scheme thread to complete while a long native call is still active.
+Four current bindings carry `:blocking`: context creation, pipeline creation,
+frame submission and polling. None has a `:string` argument. Caller-owned
+`ffi/alloc` buffers, freed only after return, avoid moving-GC pointer hazards.
+
+The pinned Jolt checkout (`25c3a8b7fd4b833412bd708a664e57b6ad67153f`) was inspected
+read-only under the existing main checkout's `build/tools/jolt`:
+
+- `stdlib/jolt/ffi.clj:1550–1570` explains collector safety and rejects string
+  arguments on blocking calls.
+- `jolt-core/jolt/backend_scheme/ffi.clj:473–495` selects
+  `sa-foreign-procedure-blocking` / `foreign-procedure __collect_safe`.
+- `host/chez/scheme-adapter-runtime.ss:930–932` expands that adapter to
+  `(foreign-procedure __collect_safe name args res)`.
+
+In Chez 10.4.1, [s/syntax.ss:9014](https://github.com/cisco/ChezScheme/blob/e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4/s/syntax.ss#L9014) maps `__collect_safe`
+to `adjust-active`. [s/pb.ss:1611–1632](https://github.com/cisco/ChezScheme/blob/e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4/s/pb.ss#L1611-L1632) preserves it
+in the portable-bytecode FFI descriptor; lines 1909–1937 route such calls to
+the arena/libffi path rather than the ordinary prototype fast path.
+[c/ffi.c:472–495](https://github.com/cisco/ChezScheme/blob/e95a7efbafa2cf3bd5343ea542e6bc909a7ab2c4/c/ffi.c#L472-L495) locks the descriptor, calls
+`Sdeactivate_thread()`, runs `ffi_call`, then reactivates the thread and unlocks
+the descriptor. That code is guarded by `PORTABLE_BYTECODE`, `ENABLE_LIBFFI`
+and (for deactivation) `PTHREADS`. The later iOS Chez build must therefore use
+`tpb64l` **with `--enable-libffi` and a working arm64-iOS libffi**, not assume
+that a plain portable-bytecode build implements these blocking signatures.
+No libffi cross-build or link proof was attempted here.
+
+The SDL loop calls into Scheme once per `SDL_AppIterate`. Only that owner
+thread calls the GPU shim. `SDL_AppEvent` stages observations without entering
+Scheme; Rust polls completion and does not call Scheme back. This avoids the
+native-callback cycle described by the design. Whether these properties hold
+in a packaged app remains the following falsifiable device test:
+
+1. On Apple hardware, link the readback archive and threaded bytecode Chez with
+   libffi into an SDL3 development shell. Record hardware, OS, SDK, Rust, Chez,
+   Jolt, libffi and archive hashes. Enforce `(machine-type) => tpb64l`; refuse a
+   nonthreaded image or unavailable blocking FFI. Set a 30-second external
+   watchdog for each trial, and collect monotonic native timestamps. Run long
+   waits in a controlled headless test phase, outside the normal SDL tick. Keep
+   the iOS main run loop responsive: a C test driver enters Scheme on one
+   registered, plain non-fiber owner thread; only that owner calls the shim.
+2. Initialize Chez and register the manifest inside `SDL_AppInit`, then load the
+   handler through its explicit process-symbol path. Enumerate all nineteen
+   names with `foreign-entry?` and bind them through the actual Jolt `defcfn`
+   declarations, including explicitly defining the optional readback binding.
+   Assert layout version `1`. An omitted registration in an isolated negative
+   control must cause a missing-entry error. Prevent process-dynamic lookup
+   from finding that omitted entry in the control (for example, restrict its
+   final executable export visibility); otherwise the lookup test is not
+   isolating static registration.
+3. Exercise all entries safely: create a headless context/target, query caps,
+   create/write resources, compile a pipeline, clear, draw, submit, poll and
+   read back, then resize/detach/destroy and read diagnostics. Assert no
+   missing-entry or ABI errors; clear/quad pixels must match the specified
+   values within ±1/255. A headless success does not satisfy the separate
+   future UIKit surface test; a UIKit attach returning current `-8` is a failure
+   of that window test, not a symbol-resolution failure.
+4. Add a **test-shell-only native gate** with pointer/integer arguments and the
+   same collect-safe calling convention as `c-poll`. It sets a C atomic
+   `entered` flag and holds the foreign call open until a separate native
+   watchdog/coordinator releases it. It never enters Scheme. Use a 5-second
+   observation window and a bounded native timeout so even a broken collector
+   cannot leave a permanently stuck test. This sentinel validates the
+   bytecode/libffi convention; it does not alone prove the real shim call.
+5. Start the collector Scheme thread before the owner enters the gate. It waits
+   for the C `entered` flag, records `gc-start`, performs `(collect
+   (collect-maximum-generation))`, then records `gc-end` and sets a C atomic
+   completion flag. The native coordinator releases the owner after observing
+   that flag or the deadline. The flags live in native memory, with explicit
+   atomic ordering; no Scheme mutex is held across the foreign call.
+   **Pass only if `entered < gc-start < gc-end < native-exit`, with GC completing
+   within 5 seconds and the native call still active.** Activity only after
+   native return, deadline expiry, a deadlock, or a crash fails the trial.
+6. Run an isolated negative control using the identical native gate bound
+   without `:blocking`. Expect collection to remain incomplete while the native
+   call is held, then complete after its bounded release. A positive control
+   with no parked call must collect normally. If these controls do not behave
+   as expected, reject the harness instead of claiming GC progress.
+7. Repeat with the **real `c-poll(ctx, 1, ...)` binding** and pending GPU work.
+   Record native entry/exit and the GC interval with test-only instrumentation
+   inside the poll entry (added only in the later test build). Increase bounded
+   GPU work until a collection fits within the real call. If GPU waits are too
+   short, a test-only native gate inside that real entry may lengthen its
+   lifetime; label that result as an instrumented boundary proof and report
+   natural GPU-wait overlap separately. Require the same strict ordering as
+   step 5 while the real Rust entry is active. A call that returns before GC
+   finishes is inconclusive, never a pass. Repeat at least 20 times, checking
+   output-buffer canaries, return codes, subsequent Scheme allocation and
+   unrelated-thread progress. Exercise the other three blocking bindings too;
+   report each observed overlap or lack of overlap separately.
+8. Run with no native-to-Scheme callbacks and audit that only the SDL iteration
+   owner invokes the shim. Save registration results, layout, pixels, control
+   outcomes and the ordered timestamp records. Only then can the runtime
+   static-resolution and collection risks be closed. The sentinel, source
+   inspection and archive audit alone do not close them.
+
+## Recorded gates and remaining work
+
+| Gate | Result |
+|---|---|
+| Rust toolchain and iOS target installed | PASS; versions above |
+| Release/locked iOS static archive | PASS with explicit staticlib selection; literal default `cargo build` FAILS on additional SDK-dependent outputs |
+| Exact ABI allowlist, production and readback | PASS; 18 / 19 definitions; both diffs empty |
+| Chez interpreter machine name | CONFIRMED: threaded `tpb64l`, nonthreaded `pb64l` |
+| Registration manifest and binding audit | COMPLETE; zero unresolved names in corresponding builds; runtime resolution pending |
+| On-device blocking-FFI collection probe | PLAN WRITTEN; NOT RUN |
+
+The machine-name uncertainty is resolved. Static registration is bounded by a
+complete name/address manifest and matching archive definitions; execution
+remains unproven. The loader selection, bytecode/libffi packaging, SDK app
+link, UIKit support, GPU behavior and GC proof remain later integration work.
+Only this new build guide was changed; no Rust, CLJC, Jolt, demo, app or
+configuration source was changed.
+tools/chez-android/live-encode.clj:25:(ffi/defcfn c-open "open" [:string :int32 :int32] :int32)
+tools/chez-android/live-encode.clj:26:(ffi/defcfn c-write "write" [:int32 :pointer :size_t] :int64)
+tools/chez-android/live-encode.clj:27:(ffi/defcfn c-close "close" [:int32] :int32)
+tools/chez-android/live-encode.clj:28:(ffi/defcfn c-chmod "chmod" [:string :int32] :int32)
+tools/chez-android/live-encode.clj:67:(ffi/defcfn c-read "read" [:int32 :pointer :size_t] :int64)
+docs/design/dao.space.v0.md:165:│ (byte substrate) │  │ (byte substrate) │       non-blocking — see dao.stream.file.md)
+docs/design/dao.space.v0.md:169:Three layers: **`dao.stream.file`** (a non-blocking byte stream over a file) →
+docs/design/dao.space.v0.md:842:1. **`src/cljc/dao/stream/file.cljc`** — `dao.stream.file`, a non-blocking byte
+docs/design/dao.space.v0.md:1051:| **Read Operations** | Blocking `in()` / `rd()` | Blocking `read()` / `take()` | Non-blocking `dao.space/q` / `match` (no blocking reads) |
+docs/design/dao.space.v0.md:1075:Tuple-space fix: There is no blocking read at all. `q`/`match` always return
+docs/design/dao.space.v0.md:1078:;; Non-blocking query (always returns immediately)
+docs/design/dao.space.v0.md:1272:- **Declarative queries** (Datalog) instead of imperative blocking
+docs/design/dao.space.v0.md:1297:2. **Non-Blocking** — `q` and `match` never block; there is no blocking read primitive. This prevents deadlocks and makes failure modes clear.
+docs/design/dao.space.v0.md:1299:3. **Declarative Coordination** — Agents describe what they need (via Datalog), not what to do (imperative blocking). This enables complex patterns without tight coupling.
+docs/design/yin.vm.debruijn.stack.md:566:signature `base entry val -> state` and, at each blocking instruction, a
+docs/design/yin.vm.debruijn.stack.md:615:5. Builders. Per blocking instruction, a `:stream/put` and `:stream/next`
+native/jolt-wgpu/src/lib.rs:237:abi!(jolt_wgpu_test_readback(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,buf:*mut u8,cap:usize) {
+docs/design/dao.jing.remote.implementation-plan.md:177:| J2 | Sends are serialized in submission order without blocking the submitter: a send issued while a previous one is incomplete is chained behind it, because `java.net.http.WebSocket` completes a second `sendText` exceptionally while one is pending | `[D]` **new** |
+docs/design/dao.jing.remote.implementation-plan.md:380:### D3 — the portable core is one step; it is the seed of the blocking driver's loop, not of a stepped client
+docs/design/dao.jing.remote.implementation-plan.md:410:  "Take and discard both RPC outboxes (N11). A blocking driver with one
+docs/design/dao.jing.remote.implementation-plan.md:445:lifetime; a blocking call has no outlet for them, so dropping is the honest
+docs/design/dao.jing.remote.implementation-plan.md:456:`call-step`'s per-id filter is the shape of a blocking loop with one awaited
+docs/design/dao.jing.remote.implementation-plan.md:457:call. A non-blocking remote handle — the stepped client the deleted
+docs/design/dao.jing.remote.implementation-plan.md:939:  in a sentence: the JVM constructor and server; D1's ruling (a blocking
+docs/design/dao.jing.remote.implementation-plan.md:1040:| a non-blocking remote handle — the stepped client with multi-id dispatch, and the consumer change it forces on B-tree hydration | `dao.data.btree.md` §5.4 / `dao.jing.md` *Open items* | §9 moves Decision 3's sketch there |
+docs/design/dao.jing.remote.implementation-plan.md:1158:- Nothing is owed to a later plan except D8's DHT node, the non-blocking
+docs/design/yang.php.md:392:against the pinned PHP CLI before the slice that claims it lands (the blocking
+docs/design/yang.php.md:402:  temporary, array-literal elements) copies the slot and `GC_ADDREF`s the
+docs/design/yang.php.md:1959:  blocking host operations; no generic VM instructions are charged.
+docs/design/yang.php.md:2455:### 17.3 Convergence and the blocking rule
+docs/design/yang.php.md:2473:failure is unclassified. A new finding lands in one of four bins, in blocking
+docs/design/yang.php.md:2480:4. a new corner (tracked, non-blocking).
+docs/design/yang.php.md:2520:13. (B8.13) The blocking rule of section 17.3 binding for `yang.php` landings
+docs/design/yang.php.md:2600:  `__clone`, and the blocking rule.
+docs/design/dao.agent.harness.md:365:their independent work without blocking or polling", realized as a
+native/jolt-wgpu/README.md:43:`SURF_HEADLESS` and macOS AppKit `SURF_WINDOW` are implemented. The caller owns
+native/jolt-wgpu/README.md:169:does not defer the W0b pre-freeze iOS static-symbol/GC probes to W5.
+docs/design/dao.jing.cbor.md:5:blocking findings, one medium-severity ambiguity (file-backend frame
+docs/design/dao.lease.implementation-plan.md:441:Finding 8's hazard is real: `stream/next` is non-blocking but a concurrently
+docs/design/dao.stream.host-effects.md:189:`defcfn` bindings in `src/jolt/dao/host/hash.jolt`, native digest
+docs/design/dao.stream.host-effects.md:221:Defect, verified: `coordinate/open!` answers the JVM blocking driver
+docs/design/dao.stream.host-effects.md:244:`src/clj/dao/jing/content/blocking.clj` outside the closure, and
+docs/design/dao.stream.host-effects.md:445:`defcfn`s), `native/jolt-crypto/jolt_crypto.c` (two wrappers),
+docs/design/dao.stream.host-effects.md:525:- Chez sketch: root via libcrypto `RAND_bytes` (`defcfn :pointer :int ->
+docs/design/dao.stream.host-effects.md:526:  :int :blocking`; non-1 fails startup); keyed/derive-key via the two
+docs/design/dao.stream.host-effects.md:527:  wrapper exports; storage seam over Chez ports plus `defcfn`s for `fsync`,
+docs/design/dao.stream.host-effects.md:543:| OQ-H6 | Keep the JVM blocking driver outside the closure for `facade.clj`? | Yes, with `facade.clj:21,58` re-pointed |
+docs/design/dao.stream.host-effects.md:604:- **OQ-H6 (2026-10-22, owner: "accept as recommended")**: the JVM blocking driver stays outside
+tools/chez-ios.md:194:printf '%s\n' jolt_wgpu_test_readback >> /tmp/chez-ios-readback.expected
+tools/chez-ios.md:205:defcfn audit: 18 production + 1 gated; zero unresolved; 4 blocking
+tools/chez-ios.md:233:The feature build adds exactly `jolt_wgpu_test_readback`, absent in production.
+tools/chez-ios.md:244:shell and GC-progress probe. `pb64l` is the nonthreaded variant and cannot
+tools/chez-ios.md:296:nineteen `jolt_wgpu_*` `defcfn` forms, all in
+tools/chez-ios.md:320:| `c-readback` | 140 | `jolt_wgpu_test_readback` | test-readback | no |
+tools/chez-ios.md:325:`jolt_wgpu_test_readback` by design. It defines that binding only when called,
+tools/chez-ios.md:336:#define REGISTER_WGPU(symbol) Sforeign_symbol(#symbol, (void *)(symbol))
+tools/chez-ios.md:357:REGISTER_WGPU(jolt_wgpu_test_readback);
+tools/chez-ios.md:380:## Collection during blocking foreign calls: device acceptance plan
+tools/chez-ios.md:385:Four current bindings carry `:blocking`: context creation, pipeline creation,
+tools/chez-ios.md:387:`ffi/alloc` buffers, freed only after return, avoid moving-GC pointer hazards.
+tools/chez-ios.md:393:  arguments on blocking calls.
+tools/chez-ios.md:395:  `sa-foreign-procedure-blocking` / `foreign-procedure __collect_safe`.
+tools/chez-ios.md:408:that a plain portable-bytecode build implements these blocking signatures.
+tools/chez-ios.md:420:   nonthreaded image or unavailable blocking FFI. Set a 30-second external
+tools/chez-ios.md:427:   names with `foreign-entry?` and bind them through the actual Jolt `defcfn`
+tools/chez-ios.md:454:   **Pass only if `entered < gc-start < gc-end < native-exit`, with GC completing
+tools/chez-ios.md:458:   without `:blocking`. Expect collection to remain incomplete while the native
+tools/chez-ios.md:461:   as expected, reject the harness instead of claiming GC progress.
+tools/chez-ios.md:463:   Record native entry/exit and the GC interval with test-only instrumentation
+tools/chez-ios.md:469:   step 5 while the real Rust entry is active. A call that returns before GC
+tools/chez-ios.md:472:   unrelated-thread progress. Exercise the other three blocking bindings too;
+tools/chez-ios.md:489:| On-device blocking-FFI collection probe | PLAN WRITTEN; NOT RUN |
+tools/chez-ios.md:494:link, UIKit support, GPU behavior and GC proof remain later integration work.
+docs/design/dao.postgraphics.v5.md:120:Production v5 includes **no GPU readback effect**. R4's `jolt_wgpu_test_readback` remains feature-gated test infrastructure and must not become application IO by accident. If GPU results later affect gameplay, they require a separately reviewed asynchronous readback/copy/result-event vocabulary with frozen bytes, correlation, epoch, bounds and failure outcomes. Recording those bytes permits replay of that observation; it does not make recomputation cross-host deterministic.
+docs/design/dao.postgraphics.v5.md:327:4. The handler copies into handler-owned `ffi/alloc` memory, never exposes a moving Chez bytevector to Rust, frees in `finally`, and emits fresh copied-out facts. Its private FFI copy is not a license to mutate the published source. Same four collect-safe blocking entries and single step owner as r4 remain.
+docs/design/yin.vm.semantic.md:331:`rd`. A blocking `stream-put` waits as `act(seg, pc+1, E,
+docs/design/yin.vm.semantic.md:672:| effectful call, non-tail | `:call rd f args false` whose operator yields a blocking effect | `act`, pending per the effect kind | per the kind's row |
+docs/design/jolt.host.ffi.md:9:- [yin.repl-jolt-implementation.md](./yin.repl-jolt-implementation.md) §7.5 (the task's “§935” is the blocking-call discussion around line 935): synchronous calls, non-fiber dispatch and unrelated-thread collection progress.
+docs/design/jolt.host.ffi.md:10:- [ffi.clj](../../build/tools/jolt/stdlib/jolt/ffi.clj): current Chez-facing `load-library`, `defcfn`, native allocation/copies and `:blocking` rules (foreign-functions commentary near line 1545).
+docs/design/jolt.host.ffi.md:36:| `resolve-symbol` | `[library declaration] -> entry` | Declaration is one row of §3. Captures library identity, full signature and blocking flag. Resolve by name inside that library/registry only; missing shape/symbol or unqualified blocking refuses before binding publication. AOT can implement this as lookup of a generated typed stub. |
+docs/design/jolt.host.ffi.md:37:| `call` | `[entry arguments] -> integer` | Synchronous exact-arity invocation. Validate scalar ranges and pointer provenance first. `:blocking` is captured from the declaration, not a caller override. Never converts a negative C result into a host exception automatically. |
+docs/design/jolt.host.ffi.md:52:Shared `bind-library [ffi locator table]` validates all declarations, loads the library, resolves/calls **only the layout row**, checks exact version equality, then resolves all remaining rows into a private candidate map. It publishes that map only if every resolution succeeds. Failure publishes no usable binding; already-loaded images remain pinned. Layout functions must be side-effect-free, zero-argument `:uint32` queries with `:blocking? false`; schema validation enforces this shape. The error row must have `[:pointer :size_t] :int64` with `:blocking? false` for this wgpu-specific diagnostic protocol. `layout-gate` is thus shared support, not a ninth backend primitive.
+docs/design/jolt.host.ffi.md:63:Schema v1: top-level keys exactly `:ffi/schema`, `:abi/id`, `:abi/layout`, `:abi/error`, `:abi/symbols`. Symbol map keys are local entry keywords; each row has exactly `:symbol` (C name string), `:args` (vector), `:ret` (keyword), `:blocking?` (boolean). Allowed types are `:int32`, `:uint32`, `:int64`, `:uint64`, `:size_t`, `:pointer`; pointer returns are excluded. Signed/unsigned domains are their exact C bit widths; `size_t` is the qualified target's unsigned pointer width. Integers must not pass through floating point. Unknown keys/types, duplicate C names, unknown layout/error keys or malformed declarations refuse before loading. Argument count/order is literal; no implicit casts or promotions.
+docs/design/jolt.host.ffi.md:75:   :blocking? false}
+docs/design/jolt.host.ffi.md:78:   :blocking? false}
+docs/design/jolt.host.ffi.md:81:   :blocking? true}
+docs/design/jolt.host.ffi.md:84:   :blocking? false}
+docs/design/jolt.host.ffi.md:87:   :blocking? false}
+docs/design/jolt.host.ffi.md:90:   :blocking? false}
+docs/design/jolt.host.ffi.md:93:   :blocking? false}
+docs/design/jolt.host.ffi.md:96:   :blocking? false}
+docs/design/jolt.host.ffi.md:99:   :blocking? false}
+docs/design/jolt.host.ffi.md:102:   :blocking? false}
+docs/design/jolt.host.ffi.md:105:   :blocking? false}
+docs/design/jolt.host.ffi.md:108:   :blocking? true}
+docs/design/jolt.host.ffi.md:111:   :blocking? false}
+docs/design/jolt.host.ffi.md:114:   :blocking? false}
+docs/design/jolt.host.ffi.md:117:   :blocking? false}
+docs/design/jolt.host.ffi.md:120:   :blocking? false}
+docs/design/jolt.host.ffi.md:123:   :blocking? true}
+docs/design/jolt.host.ffi.md:126:   :blocking? true}}}
+docs/design/jolt.host.ffi.md:129:All eighteen are transcribed from r4 §4.2, including the six-argument attach and five-argument view-creation shapes. The only blocking rows are create-context, create-pipeline, submit-frame and poll. Test readback is a separate feature-specific table/allowlist; it never leaks into production resolution. This example targets **r4 layout 1**. V5 §7 changes payload layout to 2 while retaining symbol shapes: select an explicitly versioned table with expected 2 and matching shared codecs; never accept either version indiscriminately or change r4's example to 2 without its payload changes.
+docs/design/jolt.host.ffi.md:170:## 4. Common `:blocking` contract and dispatch
+docs/design/jolt.host.ffi.md:172:`:blocking? true` means “this call may take long; retain stream-owner responsiveness and permit unrelated-thread collection.” It is a required semantic mode, not an optimization hint a backend may ignore. It does not mean async, spawn a worker, poll with wait=1, invoke a callback, release ownership, or return a future. `call` still returns synchronously to its caller. Bind refuses an unsupported blocking mode even when that invocation would use poll wait=0. A backend may implement blocking and ordinary calls identically **only after proving the common GC/progress laws**.
+docs/design/jolt.host.ffi.md:175:- **Carrier:** stable arguments, correct runtime release/reclaim or equivalent transition, rooting/lifetime, native error discipline, and unrelated-thread GC progress for the entire C call. No C-to-Jolt re-entry is part of this contract.
+docs/design/jolt.host.ffi.md:178:A plain thread blocked synchronously still stops **that thread's** event loop even when GC is safe. Likewise a green-thread worker sharing the same blocked VM is insufficient. The existing parser §7.5 synchronous non-fiber handoff is evidence for GC and fiber discipline, not proof that an SDL step owner waiting for its result remains responsive.
+docs/design/jolt.host.ffi.md:182:**Grounded:** `ffi.clj`'s foreign-functions commentary maps `:blocking` to collect-safe, explains active-thread collection stalls and forbids `:string` arguments in that mode. `sa-foreign-procedure-blocking` / Chez `__collect_safe` carry this obligation. Native allocated copies survive a moving collection. No callback means the callback-induced GC deadlock path described there is absent; it does not prove every thread/lifecycle path safe.
+docs/design/jolt.host.ffi.md:184:**Proposed:** generate literal `defcfn`/`foreign-fn` stubs from the common table at build time where runtime signature construction is unnecessary. A library-scoped adapter must preserve binding identity: the current stdlib loader/defcfn context is an implementation mechanism, not permission to resolve from an ambient or unrelated library. Use a non-fiber native owner for long work; scheduling a fiber onto a pinned carrier is not sufficient.
+docs/design/jolt.host.ffi.md:190:**Grounded:** the vendored FFI README qualifies stage 1 only on provisioned **single-threaded Gambit 4.9.8 / macOS arm64**; it provides registered ordinary shapes, scoped loading, native memory and invocation-local errno. It explicitly refuses blocking, callbacks, runtime signatures and other shapes. Generated `c-lambda` shims derive from `shapes.json`; exact pointers currently cross that internal bridge as integers with LP64 assertions. The new profile must wrap them as opaque tokens. Existing registration coverage does not imply the eighteen wgpu shapes are registered.
+docs/design/jolt.host.ffi.md:192:On that single-threaded runtime, a C call occupies the VM's executing OS thread; sibling Scheme green threads do not continue executing while it is parked in C. A Scheme `thread-start!` around a long call is therefore **not** a dispatch solution. The stage-2 note reports serialized second-thread callback entry and forbids generic concurrent foreign-thread re-entry; it explicitly disclaims blocking qualification. [Gambit 4.9.8 manual](https://gambitscheme.org/4.9.8/manual/) §§10, 16 describes threads and C compilation; it does not establish a release/claim protocol for this Jolt build.
+docs/design/jolt.host.ffi.md:196:**Open G1:** which supported runtime configuration can implement (a), its exact transition APIs, rooting and scheduler/GC behavior. No invented release API or silent dropping of `:blocking`. SMP/multiple-VM configure options are not proof for the provisioned build. **Verdict:** ordinary carrier foundation grounded; complete common contract blocked on a spike, independent of callbacks.
+docs/design/jolt.host.ffi.md:200:**Grounded:** vendored `scheme-adapter/guile.ss` is a stub in this checkout: it identifies `(system foreign)` / `pointer->procedure`, bytevector views and Boehm non-moving GC as candidates, and marks blocking/memory implementation unqualified. The target contract permits native runtime signature construction but still requires blocking GC progress.
+docs/design/jolt.host.ffi.md:202:The [GNU Guile manual, threads/blocking](https://www.gnu.org/software/guile/manual/guile.pdf) describes OS-thread operation and blocking in Guile mode; `scm_without_guile` excludes use of libguile APIs while outside that mode. Guile's Boehm–Demers–Weiser collector being non-moving does **not** mean it never coordinates/stops threads, that blocking is automatically responsive, or that roots may be dropped. Use registered Guile OS threads, preserve root lifetimes and keep the step owner separate from any long foreign call. If a C bridge leaves Guile mode, its work must be C-only until the documented return transition.
+docs/design/jolt.host.ffi.md:204:**Open U1:** pinned Guile/BDW versions and build options, actual `pointer->procedure` call transition, collection and independent heartbeat while C is blocked, and embedding thread registration on mobile. The official HTML/full-manual fetches were unavailable during authoring; indexed official manual excerpts and the local stub support candidate names, not executed qualification. Do not infer a no-op blocking mapping from the GC family. **Verdict:** standard primitives plausible/partly documented, public Jolt carrier and complete blocking mode need spikes.
+docs/design/jolt.host.ffi.md:210:| Shared load/resolve | Existing `ffi/load-library`, typed `defcfn`/`foreign-fn`; preserve per-library scope | Stage-1 bridge scoped load/resolve and registered generated `c-lambda` shapes; generate missing shapes from the one table | `(system foreign)` and `pointer->procedure` identified by local target contract; dynamic library/symbol lookup must be qualified against pinned Guile |
+docs/design/jolt.host.ffi.md:211:| Static/iOS | Shell registers eighteen `Sforeign_symbol` entries in `SDL_AppInit`; r4's nil/process loader path is a candidate needing W0b | Generate C-compiled Scheme stubs plus explicit static address registry linked with Rust archive; retain referenced symbols against dead stripping. No Chez registration API | Resolve loaded process symbols to pointers then `pointer->procedure`; exact lookup spelling/version and static registration fallback Open U2 |
+docs/design/jolt.host.ffi.md:212:| Native alloc/free | `ffi/alloc` / `ffi/free`, known zeroing/alignment; scoped release | Stage-1 native alloc/free bridge exists; verify zero-fill/alignment/size checks meet §2 | Explicit native malloc/free bridge or equivalent stable foreign allocation with deterministic release; bytevector allocation plus GC finalization alone does not implement `free` |
+docs/design/jolt.host.ffi.md:236:R4's SDL main-thread placement cannot be blindly retained while moving GPU operations to a worker. **Open T1:** qualify surface creation/attach/present affinity per platform. Any main-thread-only operation must use a bounded proven main-thread path or revise shell/shim placement through review; do not quietly violate SDL/OS affinity. A long main-thread operation that cannot be dispatched is a responsiveness failure, not an exception hidden under `:blocking`.
+docs/design/jolt.host.ffi.md:238:Retain r4 §3.5: separate reader/writer handles; autonomous handler polling; wait=0 in production; wait=1 only controlled test/headless points; epoch/request correlation; reliable terminal signals; full/retry retention; gaps/closed/non-retryable errors trigger recovery. No synchronous per-tick poll effect is added. GC/progress probes are local qualification machinery, not new portable effects. No callback mechanism is added to this contract.
+docs/design/jolt.host.ffi.md:248:This document intentionally changes neither r4 nor existing consumers. **Twelve r4 edit groups** cover all direct FFI/Chez assumptions found by searching `jolt.ffi|defcfn|Sforeign_symbol|Chez`; line numbers below refer to the inspected 616-line r4, not stable anchors.
+docs/design/jolt.host.ffi.md:254:| 3 | §2 diagram line 49 | Replace direct `jolt.ffi/defcfn` edge with shared table → `dao.host.ffi` carrier |
+docs/design/jolt.host.ffi.md:255:| 4 | §2.2 line 105 | Runtime initialization/static registry is backend-specific; preserve SDL_AppInit ordering, name `Sforeign_symbol` only for Chez |
+docs/design/jolt.host.ffi.md:257:| 6 | §7 heading and §7.1 lines 474, 488 | Shared native wrapper/table via injected carrier, generated backend stubs; remove direct defcfn requirement |
+docs/design/jolt.host.ffi.md:259:| 8 | §7.3 lines 529–532 | Common with-native/copies/layout/allowlist laws; Chez alloc and defcfn become examples |
+docs/design/jolt.host.ffi.md:262:| 11 | §8.2 line 556 | Replace Chez-only GC argument with §4/§6: separate owner responsiveness, GC progress and thread affinity; single native drain maintained |
+docs/design/jolt.host.ffi.md:263:| 12 | §9 W0b line 588 and §10 line 608 | Backend-specific static/GC/host proof gates and performance risks; retain Chez interpreter uncertainty as one lane, not all Jolt |
+docs/design/jolt.host.ffi.md:266:- `src/jolt/dao/posix/file.jolt`: loader/defcfn declarations, scoped memory/copies and layout checks; preserve exact errno/status/EINTR, fail-closed sync and filesystem effect semantics. It needs a broader schema revision for any shapes/types outside this wgpu floor, not forced conversion into the eighteen-symbol table.
+docs/design/jolt.host.ffi.md:279:| F0 — contract review | Freeze schema, eight entries, local manifest classification, dispatch/affinity decisions | Adversarial review resolves D1 and prevents arbitrary call being labeled P; parse literal EDN, exactly 18 unique rows/four blocking flags match r4; expected layout 1 versus v5 2 remains explicit |
+docs/design/jolt.host.ffi.md:280:| F1 — mock first | Shared table validator, bind/layout transaction, scoped memory/wrapper code using fake carrier | Wrong layout resolves/calls no operational entry and publishes nothing; missing symbol/shape/blocking capability leaves binding unavailable; allocation/copy/call failures release every prior acquisition exactly once; bad ranges/duplicate free refuse; zero-length/NUL/high-bit bytes preserved |
+docs/design/jolt.host.ffi.md:281:| F2 — Chez carrier | Generated typed stubs, scoped loader, allocation/copies and float seam | Public Jolt runs all 18 fixture shapes, signed minima/unsigned maxima and pointer-width limits (including high-arity attach/view); wrong library with same symbol cannot hijack binding; zero-fill/alignment; bit fixtures identical; C1 long-call/GC/heartbeat gates and failing negative control without collect-safe |
+docs/design/jolt.host.ffi.md:282:| F3 — Gambit spike then carrier | G1 decision, generated registered shapes from same table, memory/float parity | First assert current blocking refusal; qualify transition with unrelated green-thread heartbeat and real GC **before** long C returns, or mark in-process carrier unsupported. A separate process does not pass this carrier gate. No concurrent Scheme re-entry; shape digests regenerate identically |
+docs/design/jolt.host.ffi.md:286:Float fixtures are independent golden bits: ±0, ±infinity, canonical NaN, 1.5, halfway ties of both parity, minimum normal/subnormal, underflow and overflow, exact integer/ratio input coercion. Do not compare only one implementation to another. Native memory stress holds input/output live across forced collection, releases only after the C latch returns and proves mutation cannot affect already-published event bytes. Watchdog gates distinguish “GC requested” from completed collection and assert heartbeat movement **during**, not after, the blocked interval. Deliberately stalled/incorrect variants must fail the harness.
+docs/design/jolt.host.ffi.md:288:Static/mobile gates must execute on the actual target: all eighteen symbols resolve after link-time stripping, mismatched layout fails before context creation, no runtime compiler dependency, correct startup/affinity, bounded owner work and long-call GC/progress. Desktop success does not qualify iOS/Android or another backend. Production feature allowlists exclude readback; test builds allow exactly the additional fixture symbol. A backend remains unsupported until its full applicable gate set passes; shared source parity is the objective, not a waiver of runtime requirements.
+docs/design/jolt.host.ffi.md:296:| C1 | Chez per-platform collect-safe/static proof, interpreter machine types | Target-identified forced-GC and heartbeat/static fixtures; missing proof keeps lane unqualified |
+docs/design/jolt.host.ffi.md:297:| G1 | Gambit supported release/reclaim or equivalent GC/progress transition | Runtime-source audit + public Jolt long-call gate; current adapter refuses, no substitution of green thread for OS isolation |
+docs/design/jolt.host.ffi.md:298:| U1 | Guile version/build, BDW interaction and exact foreign transition | Pinned source audit and public Jolt blocking/GC/root/lifecycle tests; documentation family alone insufficient |
+docs/design/jolt.host.ffi.md:307:Grounding limits: no backend binary, GC/progress probe, GPU fixture or mobile app was executed while authoring. Local source proves mechanisms and explicit refusals, not end-to-end portability. Gambit blocking transition, Guile modern lookup/embedding and public FFI readiness, per-backend iOS static startup, surface worker affinity and exact float parity remain open. The contract is intentionally exercisable only on qualified hosts; it does not turn pending ports into supported backends by declaration.
+docs/design/yin.vm.ucf-revisions.md:256:- Reviewer verdict READY with seven P3s, none blocking
+docs/design/yin.vm.ucf-revisions.md:570:effectful `:call` can yield different blocking effects at the same pc.
+docs/design/dao.space.query.datomic-compat.md:1099:- Hard preemption of arbitrary synchronous blocking work.
+docs/design/agent.tzu.md:52:- `dao.db` and `dao.db.in-memory` are plain `.cljc` with no blocking deps → DB ops
+docs/design/dao.stream.file.md:30:- Non-blocking: `next`/`put!` never block the caller. (`close!` reconciles the
+docs/design/dao.stream.file.md:31:  final flush — blocking on clj; on Node/cljd/browser it returns promptly and
+docs/design/dao.stream.file.md:49:## Read/write non-blocking contract (all hosts)
+docs/design/dao.stream.file.md:87:non-blocking stream contract (so it can participate in the async runtime
+docs/design/dao.stream.file.md:129:throws the stored cause once the writer is poisoned (a non-blocking read), so a
+docs/design/dao.stream.file.md:188:| Host | `open!` (cheap, no content read) | `put!` async disk write | `close!` blocking flush |
+docs/design/dao.stream.file.md:190:| `:clj` | create-if-missing + `io/output-stream file :append true` (positions at EOF) | `clojure.core/agent` + `send-off`: serialized append to the `OutputStream` on the expandable I/O pool (`send-off`, not `send` — disk writes are blocking and must not run on the bounded CPU pool); `put!` returns immediately | `(await agent)` (throws opaque "needs restart" on failure), rethrow `(agent-error a)` for the real cause, `.close` the stream in `finally` (see durability note) |
+docs/design/dao.stream.file.md:193:| `:cljs` browser (OPFS) | **non-blocking**: `navigator.storage.getDirectory()` -> `getFileHandle(:path {:create true})` -> `getFile()` (learn size) -> `createWritable({keepExistingData:true})` -> `.seek(size)`; `next` returns `:blocked` until writes arrive | held `FileSystemWritableFileStream`; `.write(val)` (Promise, not awaited) | await pending `.write` Promises, then `await writable.close()` |
+docs/design/dao.stream.file.md:292:   6. `put!` is non-blocking (returns `:ok` immediately).
+docs/design/dao.stream.file.md:373:  hide write failures indefinitely. The read is non-blocking.
+docs/design/dao.stream.waitset.implementation-plan.md:19:`dao.stream` is total and non-blocking: `next` answers `blocked` as data and
+docs/design/dao.stream.waitset.implementation-plan.md:337:| `dao.jing.remote`'s `connect-content!` establishment wait — JVM-only host policy, named as such by `dao.stream.md` OD-5 | `src/cljc/dao/jing/remote.cljc:733-747`, stepping `await-established-step` (`:363`, one `rpc/poll!` at `:373`) per round, then `Thread/sleep` | The attachment's `/established` lifecycle element on one response medium, to a deadline | Single-stream | A driver plus waitset would replace the sleep-poll, and a nudge would end the sleep at establishment instead of at the next interval. Deliberately out of scope: this is the documented blocking host policy |
+docs/design/yin.repl.dao.space-index.md:172:  `open-first` and raise the C4 blocking-FFI refusal inline while the
+docs/design/dao.space.md:244:gaps: segment GC, k-way merge, and generic
+docs/design/yin.repl-jolt-gambit-ffi-stage2.md:38:2. **Owner-parked re-entry** (re-entry during a released blocking call): the
+docs/design/yin.repl-jolt-gambit-ffi-stage2.md:40:   one driving 3 real GC rounds from the foreign pthread) makes this shape
+docs/design/yin.repl-jolt-gambit-ffi-stage2.md:60:  handle. GC-during-callback must be a tested row, not an assumption
+docs/design/yin.repl-jolt-gambit-ffi-stage2.md:73:| GC during callback | real collection completes while the callback runs; rooted handle survives |
+docs/design/yin.repl-jolt-gambit-ffi-stage2.md:85:C4 must-not-assert list (no generic foreign-pthread claims, no blocking
+docs/design/yin.repl-jolt-gambit-ffi-stage2.md:103:(GC-adjacent) and lifetime discipline, both of which have decisive negative
+docs/design/yin.vm.debruijn.targets.md:468:existing Clojure engine. It runs until `:halt` or until a blocking or
+docs/design/yang.antlr.md:588:### 4.4 Non-blocking interfaces versus synchronous parsing
+docs/design/yang.antlr.md:1810:  without blocking, with the naive output.
+docs/design/yang.antlr.md:1821:blocking read cannot receive a signal, and several threads waiting on
+docs/design/agent.tzu.yin.vm.md:16:Currently, `agent.tzu` manages its conversation loop using host-level Clojure threads, blocking I/O (`ds/take!!`), and native JSON libraries. To align with the `datom.world` core philosophy, the agent must interact with the world solely through **data effects** (stigmergy). 
+docs/design/agent.tzu.yin.vm.md:38:- **Async Transformation**: Replace the blocking `ds/take!!` pattern with a Yin continuation yield. The agent will automatically "park" its state in `dao.stream` while waiting for the LLM API response.
+docs/design/yin.vm-portability.md:152:Parking and resuming continuations is not on this list: blocking is part of
+docs/design/dao.stream.wasm.md:74:close has only ok. Do not turn ordinary blocking or refusal into a trap.
+docs/design/dao.data.btree.md:236:unreferenced and harmless; reclaiming them is the segment-GC item in §7.
+docs/design/dao.data.btree.md:333:| `walk-addresses` | `ANode.walkAddresses` (`:120`), `Branch` (`:599`), `Leaf` (`:223`), `PersistentSortedSet.walkAddresses` (`:162`) | emits the root's own address first; descends into a subtree only while the callback returns truthy — the prune protocol that lets a GC mark phase skip already-visited shared subtrees across set versions |
+docs/design/dao.data.btree.md:594:                                    ;; the mark hook for segment GC, where pruning lets a
+docs/design/dao.data.btree.md:665:carries segment GC as an open item.
+docs/design/dao.data.btree.md:776:| CLJD | `:strong` | same reasoning; Flutter's GC is generational and would collect weak children aggressively between frames. |
+docs/design/dao.data.btree.md:844:   non-blocking reschedule pattern from `yin/repl.cljc` (Promise/Completer +
+docs/design/dao.data.btree.md:907:(hydrate! set)          ;; blocking variant, for hosts that CAN block against
+docs/design/dao.data.btree.md:914:(hydrate-async set)     ;; non-blocking variant, the only option on browser
+docs/design/dao.data.btree.md:933:backend would mean blocking, which is the one thing it cannot do). Letting
+docs/design/dao.data.btree.md:1264:- **Segment GC** — superseded index segments accumulate forever, and a
+docs/design/adr/0001-dao-space-as-storage-boundary.md:112:## Open questions (deferred, non-blocking)
+docs/design/yin.vm.code-as-tuples.md:581:conformance pairs this section used to name as blocking collisions are
+docs/design/yin.vm.code-as-tuples.md:2100:   inherited, still open, but **no longer blocking ordinary identity and
+docs/design/yin.vm.code-as-tuples.md:2102:   this item used to name as blocking (vector/list, vector/seq,
+docs/design/dao.stream.host-boundary.md:151:(scheduling, blocking driver); every entropy site; `yang/python/antlr/
+docs/design/dao.stream.host-boundary.md:332:| blocking content driver           | (V): JVM-lane IO inside a portable composition. Deferred (§9).                                          | driver;    |
+docs/design/dao.stream.host-boundary.md:382:| clj   | 142   | 133      | `clj/dao/jing/content/driver.clj` (blocking driver: clock, sleep, `locking`), `clj/dao/stream/datagram/jvm.clj`,    |
+docs/design/dao.stream.host-boundary.md:436:| (`ws.jvm/node/dart`, `datagram.jvm/node/dart`), the | `Timer`, a blocking queue); the ws     | ws seams also read a clock (`ws/jvm.clj:422`,            |
+docs/design/dao.stream.host-boundary.md:450:| `dao.jing.coordinate:80` selecting                  | JVM blocking driver with clock and     | External (property 4, 1). **Deferred** (§9.1).           |
+docs/design/dao.stream.host-boundary.md:1264:- the JVM blocking content driver selected at `coordinate.cljc:80`
+docs/design/dao.stream.host-boundary.md:1568:| `src/cljc/dao/jing/coordinate.cljc:63-82`;                   | JVM selection of the blocking driver; clock and sleep in the driver.                             |
+docs/design/yin.vm.telemetry.implementation-plan.md:18:and GC interpreters consume one canonical datom stream. The design's hook
+docs/design/yin.vm.telemetry.implementation-plan.md:323:- **GC reachability is out of scope.** The design caps v1 at "allocation and
+docs/design/dao.postgraphics.wgpu.md:12:- [yin.repl-jolt-implementation.md](./yin.repl-jolt-implementation.md): Jolt FFI (`jolt.ffi`), layout gates, blocking-FFI GC progress (§935), and `native/jolt-*` conventions.
+docs/design/dao.postgraphics.wgpu.md:25:4. **Owned, versioned C ABI over Rust `wgpu` (frozen only after native capability proof).** Rather than binding `wgpu-native`'s ~202-function `webgpu.h` directly in Chez Scheme—where `wgpu-native` lags the stabilized Sept 2025 `webgpu.h` header ([webgpu-native/webgpu-headers](https://github.com/webgpu-native/webgpu-headers)), has light maintainer bandwidth ([GPU Web F2F](https://github.com/gpuweb/gpuweb/wiki/GPU-Web-2024-09-F2F)), and has renumbered `SType` enums in patch bumps ([Hundo1018/wgpu-mojo](https://github.com/Hundo1018/wgpu-mojo))—`native/jolt-wgpu` wraps the actively maintained Rust [`wgpu`](https://github.com/gfx-rs/wgpu) crate (pinned to `=29.0.0`) behind a flat, handle-based `extern "C"` ABI (18 symbols, plus a feature-gated test readback symbol). The ABI layout version (`layout = 1`) is **not frozen until after pre-freeze native capability fixtures** in Slices W0a/W0b/W1 prove every ABI-sensitive feature (disjoint-mip same-texture passes, depth sampling, dynamic uniform offsets, storage-buffer light lists, non-sRGB UNORM blending, enabled-device HDR capabilities, and iOS static-symbol / GC constraints).
+docs/design/dao.postgraphics.wgpu.md:49:    └── jolt.ffi/defcfn ──► native/jolt-wgpu (Rust staticlib/cdylib, 18 extern "C" fns)
+docs/design/dao.postgraphics.wgpu.md:105:- **Supported startup path**: Per [SDL3/SDL_EnterAppMainCallbacks](https://wiki.libsdl.org/SDL3/SDL_EnterAppMainCallbacks), `SDL_EnterAppMainCallbacks` is the **only** call made inside `SDL_main`. Initialize Chez Scheme and register `Sforeign_symbol` entries inside `SDL_AppInit`, not before `SDL_EnterAppMainCallbacks`.
+docs/design/dao.postgraphics.wgpu.md:107:- **Tick composition & autonomous event delivery (§3.5)**: Each `SDL_AppIterate` tick (1) drains staged SDL observations → (2) reads available GPU facts with `stream/next` on the renderer's event-reader handle → (3) advances terminal/renderer, including tick-based ack deadlines → (4) flushes bounded outbound-pending effects/signals via their writer handles → (5) feeds ordered normalized envelopes to `dao.gui.event`. Independently, the handler's composition-supplied driver steps `jolt_wgpu_poll(ctx, 0, ...)` and deposits ready facts on its event-writer handle; remote handlers do this at the peer. No per-tick outbound `:wgpu/poll` request or synchronous same-tick return is required. Explicit test polls with `:wait? true` are reserved for controlled headless/test points, never the SDL tick thread; the FFI `:blocking` annotation denotes collect-safety, not a promise to block.
+docs/design/dao.postgraphics.wgpu.md:268:All handles are `i64` context IDs or Jolt-minted `u64` logical `:res/id`s (§3.1); the Rust `Context` indexes `HashMap<u64, …>` directly by that ID with zero handle translation. Every blob travels as a `(:pointer, :size_t)` pair — no `:string` argument appears anywhere, which is what lets the four `:blocking` entries below satisfy `jolt.ffi`'s collect-safe constraint (`:string` cannot combine with `:blocking`, `ffi.clj:1569–1570`). The layout version stays `= 1` and is **frozen only after W0a/W0b/W1** (§9).
+docs/design/dao.postgraphics.wgpu.md:274:| 3 | `jolt_wgpu_create_context` | `(cfg: *const u8, cfg_len: usize) -> i64` | `[:pointer :size_t] :int64`, `:blocking` | ctx id > 0, or `-3/-4/-5`; increments `:device-epoch`; cfg = §5.4 context record |
+docs/design/dao.postgraphics.wgpu.md:283:| 12 | `jolt_wgpu_create_pipeline` | `(ctx: i64, res_id: u64, cfg: *const u8, cfg_len: usize) -> i64` | `[:int64 :uint64 :pointer :size_t] :int64`, `:blocking` | §5.1 cfg; `-6` on compile/fixed-state failure |
+docs/design/dao.postgraphics.wgpu.md:288:| 17 | `jolt_wgpu_submit_frame` | `(ctx: i64, cmd: *const u8, cmd_len: usize) -> i64` | `[:int64 :pointer :size_t] :int64`, `:blocking` | `cmd` header carries `req_id` (§5.2); accepted (`0`) only after two-phase validation (§5.6); presentation outcome arrives via poll |
+docs/design/dao.postgraphics.wgpu.md:289:| 18 | `jolt_wgpu_poll` | `(ctx: i64, wait: u32, buf: *mut u8, cap: usize) -> i64` | `[:int64 :uint32 :pointer :size_t] :int64`, `:blocking` | `wait=0` non-blocking; drains packed facts (§5.5); if needed > cap, consumes no records; device-loss slot is non-evictable |
+docs/design/dao.postgraphics.wgpu.md:293:Feature-gated, outside the production eighteen: `jolt_wgpu_test_readback` `(ctx: i64, res_id: u64, mip: u32, x: u32, y: u32, w: u32, h: u32, buf: *mut u8, cap: usize) -> i64`, present only under the `test-readback` cargo feature (W0a ±1/255 comparisons; absent from production exports and allowlists).
+docs/design/dao.postgraphics.wgpu.md:295:Four rows are the round-2-driven additions over round 1's fourteen: `attach_surface`/`detach_surface` (surface lifecycle and `:surface-epoch` semantics), `query_capabilities` (enabled-device facts), and `create_texture_view` (mip/aspect view selection). `SURF_HEADLESS` is a `kind` value of `attach_surface`, not a symbol. Exactly the four `:blocking` entries of round 1 remain `:blocking` (context/pipeline creation, submit, poll), and all of them return.
+docs/design/dao.postgraphics.wgpu.md:302:- **Surface kind** (`attach_surface`): `1` SURF_WINDOW (platform handle blob), `2` SURF_HEADLESS (offscreen-only context for fixtures; `handle_len = 0`; present is a no-op and acquisition always succeeds at the configured extent).
+docs/design/dao.postgraphics.wgpu.md:395:**SURF_WINDOW handle blob** (32 bytes, handler-local only): `u32 version (=1)`, `u32 platform`, `u64 object`, `u64 display`, `u64 reserved (=0)`. On the 64-bit active platform matrix, pointer slots contain native pointer bits: platform `1` AppKit = `NSView*` object, display `0`; `2` UIKit = `UIView*` object, display `0`; `3` Android = retained `ANativeWindow*` object, display `0`; `4` Xlib = X11 Window ID object, `Display*` display; `5` Wayland = `wl_surface*` object, `wl_display*` display. Required slots are nonzero; unknown tags or nonzero reserved/unused slots reject. The shell constructs this blob from retained OS objects, and the handler/shim keeps them alive until detach (and outstanding surface work retires). `SURF_HEADLESS` has no blob (`handle_len = 0`). Initial width/height are explicit §4.2 attach arguments for both kinds, not fields in this blob.
+docs/design/dao.postgraphics.wgpu.md:488:| `dao.postgraphics.wgpu` | `.jolt` (new) | native handler: `defcfn` bindings, `with-native` copies, event mapping |
+docs/design/dao.postgraphics.wgpu.md:529:- **Memory**: copy-in/copy-out per the `file.jolt:121–133` / `hash.jolt:100–111` precedent — allocate via `ffi/alloc`, one `ffi/write-array` block copy in, read results out, free in `finally`. Chez bytevectors are GC-movable and are never handed to Rust; C only ever sees caller-owned `ffi/alloc` memory, including across `:blocking` waits.
+docs/design/dao.postgraphics.wgpu.md:532:- **defcfn vectors** are exactly §4.2's; the four `:blocking` entries carry no `:string` arguments.
+docs/design/dao.postgraphics.wgpu.md:534:### 7.4 iOS static `Sforeign_symbol` path
+docs/design/dao.postgraphics.wgpu.md:536:iOS links `jolt-wgpu` as a staticlib inside the SDL3 app shell. The shell registers every symbol via `Sforeign_symbol` inside `SDL_AppInit` — before any Scheme entry — and `wgpu.jolt` skips `ffi/load-library`: `(load-library nil)` addresses the process's own symbols (`ffi.clj:199–204`). That a `defcfn` resolves a statically registered symbol, and the exact Chez machine-type names (`tpb64l`/`pb64l` class), are **pre-freeze W0b proofs, not assumptions** (round-1-VM F7; §10).
+docs/design/dao.postgraphics.wgpu.md:554:### 8.2 Threading & the blocking-FFI GC constraint
+docs/design/dao.postgraphics.wgpu.md:556:One terminal step owner runs inside `SDL_AppIterate` and is the **only** Scheme thread that calls the shim — a single drain thread per process, which is also what makes §4.4's process-scoped diagnostics sound. `SDL_AppEvent` deposits raw events into a mutex-protected (or lock-free MPSC) staging queue and never calls Scheme (`abi.md` §7). The four `:blocking` defcfns are collect-safe (`ffi.clj:1550–1568`) and all return; the run loop's direction — C calls **into** Scheme per iteration — is what keeps the unrelated-thread GC-progress obligation satisfiable during blocking FFI (`yin.repl-jolt-implementation.md` §935): wgpu's poll model means no native callback ever re-enters Scheme, so the collect-safe-callback deadlock cannot form. W0b asserts a full collection started on another thread completes while a long blocking FFI call is active.
+docs/design/dao.postgraphics.wgpu.md:584:- headless mode: `SURF_HEADLESS` attach + feature-gated readback compares cleared/quad frames within ±1/255;
+docs/design/dao.postgraphics.wgpu.md:588:- *iOS*: staticlib links into the SDL3 shell; `Sforeign_symbol` registration resolves every `defcfn`; exact interpreter-mode Chez machine-type names are confirmed against the pin; a full GC completes during a long blocking FFI call (§8.2); a clear/draw/readback probe runs on-device.
+docs/design/dao.postgraphics.wgpu.md:600:**W5 — full-app mobile soak & interpreter-mode packing performance.** iOS and Android full-application lifecycle soak (backgrounding, surface churn); interpreter-mode packing measurements with the one-time full-scene pack report visible (no threshold — regression visibility). Static-symbol resolution, machine-type confirmation, and blocking-FFI GC proof are already required in W0b before freeze. Windows remains deferred and uncommissioned (§8.1).
+docs/design/dao.wasm.md:146:| `next` | `(handle, p, n, out, cap) -> len` | Decode cursor from `(p, n)`, perform **non-blocking** `dao.stream/next`, encode `ok`, `blocked`, `end`, `gap`, `cursor-mismatch`, `invalid-cursor`, `refused`, or `transport-error`. |
+docs/design/dao.wasm.md:147:| `append` | `(handle, p, n, out, cap) -> len` | Decode canonical Jing value from `(p, n)`, perform **non-blocking** `dao.stream/append!`, encode `ok`, `full`, `invalid-value`, `closed`, `refused`, or `transport-error`. |
+docs/design/dao.wasm.md:155:   `lock-object` so Chez's generational copying GC does not relocate it while
+docs/design/dao.wasm.md:162:- **Every `dao.stream` import is strictly synchronous and non-blocking at the
+docs/design/dao.wasm.md:220:   For third-party C/C++ code written in direct blocking style without `async` or
+tools/jolt-wgpu-build.sh:26:  # Linux has SURF_HEADLESS; the SDL/AppKit window shim is macOS-only.
+docs/design/dao.wordpress.md:232:wp-cron's non-blocking spawn is an `http-fetch` deposit to its own
+docs/design/dao.wordpress.md:234:task; timing is not real-time (corner C7). A blocking loopback is an
+docs/design/dao.wordpress.md:312:touches it lands (its 17.3 blocking rule).
+docs/design/dao.agent.md:159:independent work without blocking or polling.
+docs/design/yin.vm.semantic.evaluator.md:148:**DECIDED**: the retained value of a blocking `:stream-put` stays in the
+docs/design/yin.vm.semantic.evaluator.md:701:| any blocking step (`:stream-put :stream-next :ffi-call`, an effectful `:call`) | — | no |
+docs/design/yin.vm.semantic.evaluator.md:756:    if (:blocked? vm): stop                      ; the trace lane runs non-blocking programs only
+docs/design/test.subsystems.md:423:Open, for an Architect ruling each and none blocking Phase 0 to 3:
+docs/design/dao.postgraphics.w3.md:29:- `src/jolt/dao/postgraphics/wgpu.jolt` provides the 18 `defcfn` FFI bindings and thin copy-in helpers (`pipeline!` at `:89–92` concatenates a 16-byte `cfg` with a **caller-supplied** `wgsl` string argument; `demo/postgraphics_mac.jolt:9–15,34,81` passes an inline WGSL string and calls the FFI wrappers directly without an effect interpreter).
+docs/design/dao.postgraphics.w3.md:458:- In `src/jolt/dao/postgraphics/wgpu.jolt` (which currently holds only raw `defcfn` wrappers), Slice W3-c adds `(execute-effect! ctx effect)` and `(run-effects! ctx effects)`:
+docs/design/dao.postgraphics.w3.md:539:3. **Readback Target Usage (`COPY_SRC`), `SURF_WINDOW` $\to$ `SURF_HEADLESS` Replay-Wiring Contract & Cartesian Y-Up Row Flip (M7 & G5 Replay Ledger)**:
+docs/design/dao.postgraphics.w3.md:540:   - In `native/jolt-wgpu/src/context.rs:322`, attaching `SURF_HEADLESS` (`kind = 2`) creates the default surface target (`res_id = 0`) with `wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC` and format `Rgba8Unorm` (`surface_format = 1`, `context.rs:321,331`). Therefore, any frame encoded by `wgpu-renderer/encode-frame` targeting `:default` (`color_id = 0`) on a `SURF_HEADLESS` context can be read back directly with `(wgpu/readback! ctx 0 width height)` (`jolt_wgpu_test_readback(ctx, 0, 0, 0, 0, width, height, ...)`).
+docs/design/dao.postgraphics.w3.md:542:     On macOS Metal, `SURF_WINDOW` configures `Bgra8Unorm` (`surface_format = 2`), whereas `SURF_HEADLESS` configures `Rgba8Unorm` (`surface_format = 1`), and `Context::admit` (`context.rs:108`) enforces that no `:res/id` is ever reused within the same `ctx` (`self.used.insert(id)`). Therefore, when `pixel-check!` transitions a live context `ctx` from `SURF_WINDOW` to `SURF_HEADLESS`, it **must not** replay the window's `Bgra8Unorm` pipeline IDs or reset `renderer-state` to `initial-state` (`:next-res = 1`) on the same `ctx`. Instead, `pixel-check!` executes:
+docs/design/dao.postgraphics.w3.md:653:Every W3 slice is gated by quantitative, falsifiable assertions across pure `.cljc` unit tests (running on both the JVM lane `clojure -M:test` and the new Jolt lane `bb test:jolt-postgraphics`), headless GPU readback (`jolt_wgpu_test_readback`), and the live macOS SDL3 window demo:
+docs/design/dao.postgraphics.w3.md:660:| **G3: GPU Readback vs. CPU Rasterizer & Analytical Ground-Truth Oracle** | **W3-d** | `test/dao/postgraphics/w3_oracle_test.cljc` (`SURF_HEADLESS` $128 \times 128$, `res_id = 0`) | 1. **Closed-Form Ground-Truth Verification on GPU Readback (`N5`, `C1`, `C2`)**: Run all seven G1-4 analytical fill-coverage fixtures (long edge at $d \in \{-0.4..0.4\}$, short $L = 0.5\text{ px}$ edge, $1.5 \times 1.5$ $90^\circ$ square, $45^\circ$ acute-tip right triangle $T_{45}$, $r = 0.4$ sub-pixel disk, $0.4\text{ px}$ & $0.8\text{ px}$ ribbons, and $0.4\text{-px}$-neck dumbbell) through `wgpu-renderer/encode-frame` → `wgpu/run-effects!` → `jolt_wgpu_test_readback` and assert each named pixel against the closed-form box-filter ground-truth formula within $\pm 2/255$ at the grid-aligned fixture nodes ($\le 4/255$ across arbitrary sub-pixel offsets on the $90^\circ$ square; $\le 12/255$ across arbitrary sub-pixel offsets on the $45^\circ$ right triangle $T_{45}$ with mean absolute error $\le 1/255$).<br>2. **Composite Scene GPU vs. `raster/render-2d!` Parity**: On a $128 \times 128$ `RGBA8_UNORM` frame containing a self-intersecting filled/stroked Bézier path, an anisotropically scaled stroked circle, a clipped filled rect, a `:draw/image` (`:contain`), and a `:draw/text` run (comparing GPU readback against `raster/render-2d!` over the same `Packed12F` vertex stream):<br>  - Solid interior and background pixels: $\max |\Delta c| \le 1/255$ per channel.<br>  - Analytical-AA fringe and bilinear glyph/image pixels: $\max |\Delta c| \le 4/255$, $\ge 99\%$ of frame pixels within $\pm 2/255$, and whole-frame RMSE $\le 1.5/255$. |
+docs/design/dao.postgraphics.w3.md:662:| **G5: Live macOS Window Text + Path Frame** | **W3-d** | `demo/postgraphics_mac.jolt` (`bb demo:postgraphics-mac --frames 300 --auto-close`) | Extend `demo/postgraphics_mac.jolt` to drive `lowering/lower-frame` → `wgpu-renderer/encode-frame` → `wgpu/run-effects!` for an $800 \times 600$ scene combining `:frame/clear`, `:draw/fill-rect`, a curved + self-intersecting `:draw/path` (with `:fill` and `:stroke`), and three `:draw/text` runs (`:start`, `:center`, `:end`). After presenting 300 live window frames (`Bgra8Unorm`), `pixel-check!` follows §4.4's replay-wiring protocol: detach window → attach `SURF_HEADLESS` (`kind = 2`, `800 × 600`, `Rgba8Unorm`, `res_id = 0` with `COPY_SRC`) → drain `(gpu/poll! ctx false)` and fold `:wgpu/surface-reconfigured {:surface-format 1}` into `renderer/handle-event` (invalidating `:pipeline-ids` so fresh `RGBA8_UNORM` pipelines mint at advancing `:next-res` IDs while reusing resident vertex buffers and the font atlas in `ctx.resources`) → `encode-frame` → `wgpu/run-effects!` → `readback!` on `res_id = 0` with §4.4's Cartesian y-up row mapping, asserting background, rect, path fill, path stroke, and glyph ink pixels within $\pm 1/255$ (`exit 0`). |
+docs/design/dao.postgraphics.w3.md:690:   - Add `render-2d!` to `src/cljc/dao/postgraphics/raster.cljc` and author `test/dao/postgraphics/w3_oracle_test.cljc` verifying headless `jolt_wgpu_test_readback` (`res_id = 0` on `SURF_HEADLESS`, mapped via §4.4) against both the closed-form analytical box-filter ground-truth battery (G3-1) and `raster/render-2d!` (G3-2).
+docs/design/dao.postgraphics.w3.md:691:   - Upgrade `demo/postgraphics_mac.jolt` (`bb demo:postgraphics-mac`) to render the live W3 path + aligned text scene via `wgpu/run-effects!` and execute `pixel-check!` using §4.4's `SURF_WINDOW` (`Bgra8Unorm`) $\to$ `SURF_HEADLESS` (`Rgba8Unorm`) `poll!` + `renderer/handle-event` pipeline re-mint protocol.
+native/jolt-wgpu/probes/headless_readback.rs:49:fn abi_and_headless_readback() {
+native/jolt-wgpu/probes/headless_readback.rs:162:            jolt_wgpu_test_readback(ctx, 0, 0, 0, 0, 64, 64, pixels.as_mut_ptr(), pixels.len()),
+native/jolt-wgpu/probes/headless_readback.rs:195:        jolt_wgpu_test_readback(ctx, 0, 0, 0, 0, 64, 64, after.as_mut_ptr(), after.len());
+native/jolt-wgpu/probes/headless_readback.rs:236:            jolt_wgpu_test_readback(ctx, 0, 0, 0, 0, 64, 64, after.as_mut_ptr(), after.len()),
+native/jolt-wgpu/probes/headless_readback.rs:263:            jolt_wgpu_test_readback(ctx, 4, 0, 0, 0, 4, 4, read.as_mut_ptr(), read.len()),
+native/jolt-wgpu/probes/headless_readback.rs:514:        jolt_wgpu_test_readback(ctx, 0, 0, 0, 0, 64, 64, pixels.as_mut_ptr(), pixels.len()),
+docs/design/yang.wasm.md:125:`return_call`, WasmGC, bulk-memory/table instructions, multi-value, multi-memory, memory64,
+docs/design/yang.wasm.md:135:the reason for this deliberate cut, not an unresolved portability risk. WasmGC remains a
+docs/design/yang.wasm.md:235:| Engine state roots | ValueRefs/tokens for store, module-stores, free-env, primitives, modules, wait-set, ready-queue, parked, resources, heap/gc, owner, origin/ancestry, id-counter, `:yin.k/gate`, `:yin.k/issued`, and `:yin.k/closes`. Preserve all other extension keys as well. The actual issue-counter key is `:yin.k/issued`, distinct from id-counter; do not invent `:yin.k/next-issue`. These are state/arena retention roots, not an expansion of the engine’s logical heap-GC root set. The full existing state map is authoritative for engine extension keys. |
+docs/design/yang.wasm.md:361:| `:stream-make rd capacity` | Mint authorized `:stream/make` effect; engine calls supplied make-stream. Preserve default-capacity handling; rd/next. Nonblocking under current contract. |
+docs/design/yang.wasm.md:363:| `:stream-cursor rd sr` | Typed cursor effect, engine resource/cell handling, rd/next; nonblocking. |
+docs/design/yang.wasm.md:365:| `:stream-close rd sr` | Typed close effect and engine result, rd/next; nonblocking. |
+docs/design/yang.wasm.md:389:store/module-store writes, resources, heap/GC, counters and custody bookkeeping may have
+docs/design/yang.wasm.md:546:- **W3 — Effects:** use Jing stream adapters with the in-instance scheduler, GC, custody and two-step FFI; test full/blocked and once-only retry on Node + Wasmtime.
+docs/design/yang.wasm.md:547:- **W4 — Modules:** compile per-image rows, relocate once, install artifacts at materialized boundaries, preserve attach/spawn/store/GC law and CLJS↔wasm module-slice parity.
+docs/design/yang.wasm.md:560:threads/shared memory, WasmGC dependency, numeric NaN boxing, cross-node artifact service, or
+tools/earth-moon-android/render.clj:42:(ffi/defcfn c-open "open" [:string :int32 :int32] :int32)
+tools/earth-moon-android/render.clj:43:(ffi/defcfn c-write "write" [:int32 :pointer :size_t] :int64)
+tools/earth-moon-android/render.clj:44:(ffi/defcfn c-close "close" [:int32] :int32)
+tools/earth-moon-android/render.clj:80:(ffi/defcfn c-read "read" [:int32 :pointer :size_t] :int64)
+docs/design/dao.space.index.md:338:- **Segment GC** — superseded index segments accumulate forever.
+docs/design/dao.stream.ws.md:634:  blocking IO the endpoint's answer cannot arrive before `attach!` returns,
+native/jolt-wgpu/probes/w0a_capability_matrix.rs:238:    let rc = jolt_wgpu_test_readback(ctx, res_id, mip, 0, 0, w, h, buf.as_mut_ptr(), buf.len());
+docs/design/dao.space.query.md:499:  blocking.
+docs/design/dao.space.query.md:541:- **Segment GC and incremental indexing** — see `dao.space.index.md`.
+docs/design/dao.jing.md:435:  and the blocking driver as JVM host policy. Until that lands, it is as
+docs/design/dao.jing.md:440:  blocking driver as host policy over the portable non-waiting call step:
+docs/design/dao.jing.md:469:  flight: every exit of the blocking driver — return, timeout, terminal,
+docs/design/dao.jing.md:484:  coordinate. Diagnostics have no outlet under a blocking driver and are
+docs/design/dao.jing.md:593:  non-blocking remote handle with the `request-put` / `request-get` /
+docs/design/dao.jing.md:598:  blocking driver's per-id step, and it forces a consumer change on
+docs/design/vm-telemetry-design.md:15:Build a new shared CLJC telemetry module that all current CLJC VMs use to publish live VM state as datoms onto an explicit `dao.stream` sink. The first version is opt-in, disabled by default, and covers `ast-walker` and `semantic` — the two CLJC VMs that remain; `stack`, `register`, and `wasm` were deleted with the v1 models (`yin.vm.v2-consumers.implementation-plan.md`) and are not resurrected. It emits full state snapshots at runtime boundaries so downstream JIT and GC interpreters can consume one canonical stream.
+docs/design/vm-telemetry-design.md:52:- Keep GC support at "allocation and roots only" in v1.
+docs/design/dao.stream.remote.implementation-plan.md:39:- **The blocking driver** (`dao.jing.content.driver`, clj only): host
+docs/design/dao.stream.md:154:without blocking, a promise cannot be absorbed inside a function, because
+docs/design/dao.stream.md:159:**Non-blocking polling.** The operation returns immediately with whatever is
+docs/design/dao.stream.md:164:`next` is total and non-blocking (see Reading): every state of the stream
+docs/design/dao.stream.md:180:The hosts do not offer the same choices. The JVM has both blocking and
+docs/design/dao.stream.md:182:is no blocking read to call and no way to wait for one, because the single
+docs/design/dao.stream.md:186:A blocking contract is therefore unimplementable on most of the targets. A
+docs/design/dao.stream.md:188:of them, including the host that never needed it. Non-blocking polling is
+docs/design/dao.stream.md:486:The IO Model makes this contract non-blocking; hosts are asynchronous
+docs/design/dao.stream.md:573:It is total and non-blocking: every state of the stream has a defined data
+docs/design/dao.stream.md:832:- **a blocking take** — no operation waits.
+docs/design/dao.stream.md:901:**The assumption.** *The IO Model* argues that a blocking contract is
+docs/design/dao.stream.md:903:control on all of them", and concludes that non-blocking polling is the only
+docs/design/dao.stream.md:917:  blocking driver as host policy… a JVM thread polls and sleeps", and both
+docs/design/yin.vm.engine.md:169:after the blocking instruction, merged with the transport keys the engine
+docs/design/yin.vm.engine.md:419:3. **Engine completion:** its returned state becomes authoritative, including every extension key. Apply only the opcode's specified post-helper changes, then reload locals/shadow. Never overlay a stale header. Preserve post-effect `:value`, resources, heap/GC, stores, counters, queues and custody. A plain non-tail primitive updates destination/pc without automatically replacing `:value`.
+docs/design/yin.vm.engine.md:422:This is also a GC barrier: `:cell/new` may collect *inside* `handle-effect`.
+docs/design/yin.vm.engine.md:442:retention roots, not an expansion of the engine's logical heap-GC root set.
+docs/design/yin.vm.engine.md:549:#### E.2.3 Arena collection, GC root discipline, and snapshot isolation
+docs/design/yin.vm.engine.md:555:GC/inspection barrier. Mark the guest's materialized execution fields (for
+docs/design/yin.vm.engine.md:562:in-instance arena ownership and the existing logical heap GC distinct, with
+docs/design/yin.vm.engine.md:588:it does not implement resolve-var, primitives, stores, GC, continuations or the
+docs/design/yin.vm.engine.md:704:same errors must occur whether a stream failed immediately or after blocking.
+docs/design/yin.vm.engine.md:868:threads, exceptions, tail-call extension or WasmGC may slip in via Rust defaults.
+docs/design/yin.vm.engine.md:881:replacement, old-state replay and immutable snapshots. GC gates force collection
+docs/design/yin.vm.engine.md:897:transport, arbitrary FFI imports, WASI core, threads/shared memory, WasmGC,
+docs/design/dao.await.md:9:blocking stream API. The implementation reuses the existing pipeline:
+docs/design/dao.await.md:19:-> dao.stream provides non-blocking, outcome-returning transport
+docs/design/dao.await.md:24:callbacks, promises, or blocking calls as its core mechanism.
+docs/design/dao.await.md:45:- `dao.stream` exposes non-blocking operations — `cursor`, `next`,
+docs/design/dao.await.md:446:- Host thread or virtual-thread blocking semantics.
+docs/design/dao.await.md:535:6. Verify blocking read/write behavior through `yin.vm.engine` and wait-set
+docs/design/dao.lease.rationale.md:36:RMI's DGC, from which Jini inherited them. **That branch is reference counting
+native/jolt-wgpu/probes/android/README.md:22:and RGBA8 offscreen render/copy/map mechanism as SURF_HEADLESS. It performs a
+docs/design/yin.repl-jolt-implementation.md:461:| UDP                            | Narrow nonblocking SOCK_DGRAM adapter under the landed datagram contract (§8).                                          | J0b, J7     |
+docs/design/yin.repl-jolt-implementation.md:634:provisioned GCC bundle (`:111-113`). Assumption to verify at J0: the xPack
+docs/design/yin.repl-jolt-implementation.md:642:P: bind through `jolt.ffi/defcfn` and declared `:jolt/native` loader
+docs/design/yin.repl-jolt-implementation.md:651:encapsulated fallback if `defcfn` cannot express the binding. Start with the
+docs/design/yin.repl-jolt-implementation.md:698:Collect-safety (P): long BLAKE3/SHA calls are `:blocking` with owned
+docs/design/yin.repl-jolt-implementation.md:715:shared VM boundary traces; J0b UDP and J0c parser/GC/cache/lifetime regressions;
+docs/design/yin.repl-jolt-implementation.md:935:P: parse and completeness-probe entries are `:blocking` with arena/pointer
+docs/design/yin.repl-jolt-implementation.md:937:excludes `:string` with `:blocking`; `io_poller.clj:5-20` describes fiber
+docs/design/yin.repl-jolt-implementation.md:941:  `:blocking` entry directly; collect-safety already covers GC;
+docs/design/yin.repl-jolt-implementation.md:1015:  before the `:blocking` call returns. The worker's busy flag is taken on the
+docs/design/yin.repl-jolt-implementation.md:1020:  one synchronous blocking call.
+docs/design/yin.repl-jolt-implementation.md:1168:`yang.antlr.export` and `yang.antlr.packet` without overlays, and one `defcfn
+docs/design/yin.repl-jolt-implementation.md:1169::blocking` smoke call passes. It need not wait for unrelated UDP or codec work.
+docs/design/yin.repl-jolt-implementation.md:1211:`ffi/defcfn`, capturing native errors; `:457-537` supplies sockaddr helpers. Its
+docs/design/yin.repl-jolt-implementation.md:1215:nonblocking TCP layer over `jolt.io-poller` that reads a recv error as EOF;
+docs/design/yin.repl-jolt-implementation.md:1224:nonblocking and cleanup helpers; never a helper that hardcodes SOCK_STREAM.
+docs/design/yin.repl-jolt-implementation.md:1231:1. Bind nonblocking SOCK_DGRAM loopback sockets through FFI and read back the
+docs/design/yin.repl-jolt-implementation.md:1253:   spinning or blocking the scheduler; another fiber progresses; a packet wakes
+docs/design/yin.repl-jolt-implementation.md:1344:- a nonblocking partial-write queue with exact `:queued-bytes`;
+docs/design/yin.repl-jolt-implementation.md:1361:now, from an exact `:queued-bytes`, which only the adapter's own nonblocking
+docs/design/yin.repl-jolt-implementation.md:1530:| probe-only; not merged                      | transport on      | landed transport-error and send-failed on EAGAIN/EWOULDBLOCK and macOS ENOBUFS, nonblocking         |
+docs/design/yin.repl-jolt-implementation.md:1743:cold versus steady parse, long-tail programs, GC/retention and cross-stream
+docs/design/yin.repl-jolt-implementation.md:1761:- **Observable divergence.** Chez numeric carriers, Sorted dispatch, GC refs and
+docs/design/yin.repl-jolt-implementation.md:1914:  native+poller substrate on macOS for UDP: nonblocking fds, parking, wakeup,
+docs/design/yin.repl-jolt-implementation.md:1925:  bindings are added as narrow `defcfn`s in the adapter, never by reaching for
+docs/design/yin.repl-jolt-implementation.md:2045:| R5      | `:blocking` pointer calls, concurrent full-GC tests, measured stack budget and         | §6.3, §7.5, §7.6, J0c, J5 (as modified by W5)                      |
+docs/design/yin.repl-jolt-implementation.md:2141:| jolt `stdlib/jolt/socket.clj:12-23`                  | Recv error reads as EOF; nonblocking over `jolt.io-poller`. Confirmed.                                          |
+docs/design/yin.repl-jolt-implementation.md:2183:| jolt                                                 | | `sock-stream`, `c-send`/`c-recv`/`c-accept`(`accept4`)/`c-poll`/`c-ioctl`/`c-fcntl` `defcfn`s, `eagain?`,     |
+docs/design/yin.vm.linker.md:742:not a refusal: it is the "not yet" of a non-blocking read.
+docs/design/yin.vm.linker.md:2243:`fetch` as the blocking driver over a link runtime; export `verify` and
+docs/design/yin.vm.linker.md:2645:  boundary (section 6.1). A portable, non-blocking DHT client that could
+docs/design/dao.jing.dht.md:217:blocking, host policy), `dao.jing.content.async` (callback facade). No DHT
+docs/design/dao.jing.dht.md:555:### 5.2 The JVM blocking facade
+docs/design/daostream-udp-design.md:301:UDP sockets are blocking on receive. To provide non‑blocking `next` semantics, each `UdpTransport` must run a **background receiver thread** (JVM) or event‑driven callback (Node.js) that continuously reads datagrams and inserts them into the buffer.
+docs/design/dao.nao.md:234:- keep parked work from blocking runnable work
+docs/design/yin.vm.debruijn.register.md:558:A non-tail `:call`, a blocking stream operation, an FFI call, `:park`, and
+docs/design/yin.vm.debruijn.register.md:817:`:stream-make`, `:stream-cursor`, and `:stream-close` are nonblocking under
+docs/design/yin.vm.debruijn.register.md:1309:3. **Engine completion:** the returned engine state is the new authority, including its eight execution fields and every extension key. Apply only the current opcode's specified post-helper changes ([`yang.wasm.md`](./yang.wasm.md) §3.3–§3.4) to that returned state, then reimport it into memory. Never overlay a pre-helper header onto it. In particular `handle-effect` sets `:value` even for nonblocking effects; preserve that value, resource/heap/GC updates, stores, counters, queues and custody fields. A plain non-tail primitive call, by contrast, only updates `:pc`/`rd` in the kernel and does not automatically set `:value`.
+docs/design/yin.vm.debruijn.register.md:1317:#### 10.1.2 Dense register shadow, sparse saved frames, and register GC roots
+docs/design/yin.vm.debruijn.register.md:1322:shadow makes complete current state and GC roots available. **Sparse saved
+docs/design/yin.vm.debruijn.register.md:1577:Acceptance: every immediate/blocking stream and bridge success/error test in
+docs/design/yin.vm.debruijn.register.md:1595:nonblocking effect and verify a plain non-tail primitive leaves the previous
+docs/design/yin.vm.debruijn.register.md:1602:W3 correctness gates, not deferred GC optimizations. Assert exact seals on
+docs/design/yin.vm.debruijn.register.md:1611:reader: no second append/id/GC/resource update. Compare resulting records and
+docs/design/yin.vm.debruijn.register.md:1613:no response-refetch protocol. Internal gensym/park/GC never cross adapters.
+docs/design/yin.vm.debruijn.register.md:1630:validates arity/format and private store behavior. GC tests retain captured
+docs/design/yin.vm.universal-continuation-format.md:686:| effectful call | `:call`/`:tailcall` whose operator yields a blocking effect (`require`, stream-module functions, effect handlers) | `pc+1` | St minus the popped operator and args | the effect's resume value, per its kind as above |
+docs/design/dao.postgraphics.software.v2.md:51:  `dart/Expando` so decoded bytes are GC-eligible with the image.
+docs/design/dao.space.index.as-observer.md:442:GC clears the root → next fold or query refaults the root through the
+docs/design/dao.space.index.as-observer.md:812:| N2 | "Survives a forced GC" is not a deterministic test; soft clearing cannot be forced (glm P3) | Phase 0′ pins the hazard both ways through the `:test` ref-type and `clear-test-refs!` |
+docs/design/yin.vm.ffi.md:55:`:dao.stream.apply/call` is a non-blocking operation from the VM's perspective. The continuation parks and registers a waiter on the response stream. The VM's `run-loop` remains free to execute other continuations.
+docs/design/yin.vm.linker.dht.head.md:1357:2. **An unfinished load blocking newer heads (P1): still applicable,
+docs/design/yin.repl.dht-composition.md:137:admitted. Ordinary following continues without blocking evaluation.
+
+exec
+/bin/zsh -lc "command -v chezscheme || command -v scheme || true; rustc --version --verbose; cargo --version; rustup target list --installed; xcrun simctl list devices available; rg --files tools native/jolt-wgpu | rg '(chez|ios|probe|headless_readback|Cargo.toml|exports.darwin)'" in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 357ms:
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: aarch64-apple-darwin
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+aarch64-apple-darwin
+aarch64-linux-android
+== Devices ==
+-- iOS 26.2 --
+    iPhone 17 Pro (CE148143-6605-4730-BD87-7245E99776E6) (Shutdown) 
+    iPhone 17 Pro Max (2D625B1A-81F1-4E23-9166-BC6A220168B5) (Shutdown) 
+    iPhone Air (5F7BC493-DA7B-4828-B5C0-24386D3E562D) (Shutdown) 
+    iPhone 17 (B759A3E2-60EB-414A-9B3E-A6D1E3984020) (Shutdown) 
+    myios (D4C19FEC-7796-4E9E-A2F3-79A3BDAD7228) (Shutdown) 
+    iPad Pro 13-inch (M5) (2678CC6A-50C6-49F9-9E43-5F48D3E72A85) (Shutdown) 
+    iPad Pro 11-inch (M5) (B1E7BB7E-E496-45BA-BB81-DFCC493E46C9) (Shutdown) 
+    iPad mini (A17 Pro) (8142C70F-066F-4FE1-813B-518E0B6B3D9B) (Shutdown) 
+    iPad (A16) (B78BB8EF-9198-4F87-9928-64DF94ACE946) (Shutdown) 
+    iPad Air 13-inch (M3) (94C518D2-4D7B-450F-94D5-9C5E44A113EA) (Shutdown) 
+    iPad Air 11-inch (M3) (74197C4E-AC7B-4BC0-8EBA-AF4ECD03AD6E) (Shutdown) 
+tools/chez-ios.md
+native/jolt-wgpu/exports.darwin
+native/jolt-wgpu/probes/headless_readback.rs
+native/jolt-wgpu/probes/fixtures/replay-v1.bin
+native/jolt-wgpu/probes/fixtures/README.md
+native/jolt-wgpu/probes/fixtures/generate.py
+tools/chez-android/live-encode.clj
+tools/chez-android.md
+native/jolt-wgpu/probes/android/main.rs
+native/jolt-wgpu/probes/android/build.sh
+native/jolt-wgpu/probes/android/README.md
+native/jolt-wgpu/probes/w0a_capability_matrix.rs
+native/jolt-wgpu/Cargo.toml
+
+exec
+/bin/zsh -lc "ls /opt/homebrew/bin | rg 'scheme|chez' || true; find build/tools -maxdepth 4 -iname '*chez*' -o -name 'scheme' 2>/dev/null | head -60; sed -n '1,300p' native/jolt-wgpu/probes/headless_readback.rs; sed -n '1,300p' native/jolt-wgpu/src/lib.rs" in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 0ms:
+// Include the shim to keep the production crate-types exactly staticlib + cdylib.
+// cfg(test) enables the same readback implementation as feature test-readback.
+#[path = "../src/lib.rs"]
+mod shim;
+use shim::*;
+fn context_cfg() -> Vec<u8> {
+    let mut b = 1u32.to_le_bytes().to_vec();
+    b.resize(24, 0);
+    b
+}
+fn error() -> String {
+    unsafe {
+        let n = jolt_wgpu_last_error(std::ptr::null_mut(), 0);
+        let mut b = vec![0; n as usize + 1];
+        jolt_wgpu_last_error(b.as_mut_ptr(), b.len());
+        String::from_utf8_lossy(&b[..n as usize]).into_owned()
+    }
+}
+fn check(name: &str, cases: usize) {
+    println!("W0A_CHECK {{\"check\":\"{name}\",\"status\":\"pass\",\"cases\":{cases}}}");
+}
+fn ok(rc: i64) {
+    assert_eq!(rc, 0, "{}", error());
+}
+fn header(req: u64) -> Vec<u8> {
+    let mut b = 1u32.to_le_bytes().to_vec();
+    b.extend(req.to_le_bytes());
+    b
+}
+fn pass(b: &mut Vec<u8>, color: [f32; 4]) {
+    b.extend(1u16.to_le_bytes());
+    b.extend(0i64.to_le_bytes());
+    b.extend((-1i64).to_le_bytes());
+    b.extend([1, 0, 1, 0]);
+    for n in color {
+        b.extend(n.to_le_bytes());
+    }
+    b.extend(1f32.to_le_bytes());
+}
+const SHADER: &str = r#"
+@vertex fn vs_main(@builtin(vertex_index) i:u32)->@builtin(position) vec4<f32> {
+    var p=array<vec2<f32>,3>(vec2(-0.75,-0.75),vec2(0.75,-0.75),vec2(0.0,0.75));
+    return vec4(p[i],0.0,1.0);
+}
+@fragment fn fs_main()->@location(0) vec4<f32> {return vec4(0.8,0.4,0.2,1.0);}
+"#;
+// One serialized fixture: the ABI's last_error contract is process-scoped.
+#[test]
+fn abi_and_headless_readback() {
+    unsafe {
+        assert_eq!(jolt_wgpu_layout_version(), 1);
+        let cfg = context_cfg();
+        assert_eq!(jolt_wgpu_create_context(cfg.as_ptr(), 3), -7);
+        assert!(error().contains("descriptor"));
+        let mut tiny = [255u8; 4];
+        let full = jolt_wgpu_last_error(tiny.as_mut_ptr(), tiny.len());
+        assert!(full > 3);
+        assert_eq!(tiny[3], 0);
+        let saved = error();
+        assert_eq!(jolt_wgpu_last_error(std::ptr::null_mut(), 8), -1);
+        assert_eq!(error(), saved);
+        assert_eq!(jolt_wgpu_destroy_context(-123), -1);
+        assert!(error().contains("invalid context"));
+        check("layout_and_diagnostics", 4);
+        #[cfg(feature = "test-panic")]
+        {
+            let mut p = cfg.clone();
+            p[4..8].copy_from_slice(&0x50414e49u32.to_le_bytes());
+            assert_eq!(jolt_wgpu_create_context(p.as_ptr(), p.len()), -99);
+            assert!(error().contains("injected ABI panic"));
+            check("panic_boundary", 1);
+        }
+        let ctx = jolt_wgpu_create_context(cfg.as_ptr(), cfg.len());
+        assert!(ctx > 0, "{}", error());
+        struct Guard(i64);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                unsafe {
+                    jolt_wgpu_destroy_context(self.0);
+                }
+            }
+        }
+        let _guard = Guard(ctx);
+        ok(jolt_wgpu_attach_surface(
+            ctx,
+            2,
+            64,
+            64,
+            std::ptr::null(),
+            0,
+        ));
+        let mut caps = [0u8; 37];
+        assert_eq!(
+            jolt_wgpu_query_capabilities(ctx, caps.as_mut_ptr(), caps.len()),
+            37
+        );
+        assert_eq!(&caps[..4], &1u32.to_le_bytes());
+        assert_eq!(jolt_wgpu_poll(ctx, 1, std::ptr::null_mut(), 0), 27);
+        let mut short = [0u8; 26];
+        assert_eq!(jolt_wgpu_poll(ctx, 0, short.as_mut_ptr(), 26), 27);
+        assert_eq!(short, [0; 26]);
+        let mut events = [0u8; 128];
+        assert_eq!(jolt_wgpu_poll(ctx, 0, events.as_mut_ptr(), 128), 27);
+        assert_eq!(&events[..2], &2u16.to_le_bytes());
+        assert_eq!(shim::test_reject_corpus(ctx), 272);
+        assert_eq!(jolt_wgpu_poll(ctx, 0, events.as_mut_ptr(), events.len()), 0);
+        check("validator_zero_submission", 272);
+        // Unknown opcodes and all incomplete/nested pass forms must have zero submission.
+        let mut invalid = header(1);
+        invalid.extend(0xffffu16.to_le_bytes());
+        assert_eq!(
+            jolt_wgpu_submit_frame(ctx, invalid.as_ptr(), invalid.len()),
+            -7
+        );
+        let mut nested = header(1);
+        pass(&mut nested, [0.; 4]);
+        pass(&mut nested, [0.; 4]);
+        assert_eq!(
+            jolt_wgpu_submit_frame(ctx, nested.as_ptr(), nested.len()),
+            -7
+        );
+        let mut incomplete = header(1);
+        pass(&mut incomplete, [0.; 4]);
+        for end in 13..incomplete.len() + 1 {
+            assert_eq!(
+                jolt_wgpu_submit_frame(ctx, incomplete.as_ptr(), end),
+                -7,
+                "truncation at {end}"
+            );
+        }
+        assert_eq!(jolt_wgpu_poll(ctx, 0, events.as_mut_ptr(), 128), 0);
+        assert_eq!(shim::test_submission_count(ctx), 0);
+        let mut pipeline = 1u32.to_le_bytes().to_vec();
+        pipeline.extend(0u32.to_le_bytes());
+        pipeline.extend([1, 0, 0, 0, 0, 0, 0, 0]);
+        pipeline.extend(SHADER.as_bytes());
+        ok(jolt_wgpu_create_pipeline(
+            ctx,
+            1,
+            pipeline.as_ptr(),
+            pipeline.len(),
+        ));
+        let mut frame = header(7);
+        pass(&mut frame, [0.1, 0.2, 0.3, 1.]);
+        frame.extend(2u16.to_le_bytes());
+        let second = frame.len();
+        pass(&mut frame, [0.1, 0.2, 0.3, 1.]);
+        frame[second + 18] = 0; // LOAD preserves the clear from the preceding pass.
+        frame.extend(5u16.to_le_bytes());
+        frame.extend(1u64.to_le_bytes());
+        frame.extend(11u16.to_le_bytes());
+        frame.extend(3u32.to_le_bytes());
+        frame.extend(0u32.to_le_bytes());
+        frame.extend(1u32.to_le_bytes());
+        frame.extend(2u16.to_le_bytes());
+        ok(jolt_wgpu_submit_frame(ctx, frame.as_ptr(), frame.len()));
+        assert_eq!(shim::test_submission_count(ctx), 1);
+        assert_eq!(jolt_wgpu_poll(ctx, 1, events.as_mut_ptr(), 128), 14);
+        assert_eq!(&events[2..10], &7u64.to_le_bytes());
+        let mut pixels = vec![0u8; 64 * 64 * 4];
+        assert_eq!(
+            jolt_wgpu_test_readback(ctx, 0, 0, 0, 0, 64, 64, pixels.as_mut_ptr(), pixels.len()),
+            pixels.len() as i64,
+            "{}",
+            error()
+        );
+        let close = |pixel: &[u8], expected: [u8; 4]| {
+            for (actual, want) in pixel.iter().zip(expected) {
+                assert!(
+                    (*actual as i16 - want as i16).abs() <= 1,
+                    "actual={pixel:?}, expected={expected:?}"
+                );
+            }
+        };
+        close(
+            &pixels[(32 * 64 + 32) * 4..(32 * 64 + 32) * 4 + 4],
+            [204, 102, 51, 255],
+        );
+        close(&pixels[..4], [26, 51, 77, 255]);
+        println!(
+            "center {:?}, corner {:?}; tolerance ±1/255",
+            &pixels[(32 * 64 + 32) * 4..(32 * 64 + 32) * 4 + 4],
+            &pixels[..4]
+        );
+        check("ordered_pass_readback_pixels", 2);
+        // A later malformed record cannot execute an earlier valid clear/pass.
+        let mut broken = frame.clone();
+        broken.extend(0xffffu16.to_le_bytes());
+        assert_eq!(
+            jolt_wgpu_submit_frame(ctx, broken.as_ptr(), broken.len()),
+            -7
+        );
+        assert_eq!(shim::test_submission_count(ctx), 1);
+        let mut after = vec![0; pixels.len()];
+        jolt_wgpu_test_readback(ctx, 0, 0, 0, 0, 64, 64, after.as_mut_ptr(), after.len());
+        assert_eq!(after, pixels);
+        // Uniform bind group with a real dynamic offset, not a mocked upload.
+        ok(jolt_wgpu_create_buffer(ctx, 2, 9, 512));
+        let mut uniform = vec![0u8; 192];
+        for (i, n) in [0.2f32, 0.6, 0.8, 1.0].iter().enumerate() {
+            uniform[i * 4..i * 4 + 4].copy_from_slice(&n.to_le_bytes());
+        }
+        ok(jolt_wgpu_write_buffer(
+            ctx,
+            2,
+            256,
+            uniform.as_ptr(),
+            uniform.len(),
+        ));
+        let bound_source = format!(
+            "struct Uniforms {{ data: array<vec4<f32>,12> }}; @group(0) @binding(0) var<uniform> u:Uniforms;\n{}",
+            SHADER.replace("return vec4(0.8,0.4,0.2,1.0);", "return u.data[0];")
+        );
+        let mut bound_pipeline = pipeline[..16].to_vec();
+        bound_pipeline.extend(bound_source.as_bytes());
+        ok(jolt_wgpu_create_pipeline(
+            ctx,
+            3,
+            bound_pipeline.as_ptr(),
+            bound_pipeline.len(),
+        ));
+        let mut bound = header(8);
+        pass(&mut bound, [0.1, 0.2, 0.3, 1.]);
+        bound.extend(5u16.to_le_bytes());
+        bound.extend(3u64.to_le_bytes());
+        bound.extend(8u16.to_le_bytes());
+        bound.extend(2u64.to_le_bytes());
+        bound.extend(256u32.to_le_bytes());
+        bound.extend(11u16.to_le_bytes());
+        bound.extend(3u32.to_le_bytes());
+        bound.extend(0u32.to_le_bytes());
+        bound.extend(1u32.to_le_bytes());
+        bound.extend(2u16.to_le_bytes());
+        ok(jolt_wgpu_submit_frame(ctx, bound.as_ptr(), bound.len()));
+        assert_eq!(
+            jolt_wgpu_test_readback(ctx, 0, 0, 0, 0, 64, 64, after.as_mut_ptr(), after.len()),
+            after.len() as i64
+        );
+        close(
+            &after[(32 * 64 + 32) * 4..(32 * 64 + 32) * 4 + 4],
+            [51, 153, 204, 255],
+        );
+        check("dynamic_uniform_offset", 1);
+        // Texture uploads, explicit views, sampler creation, and resource retirement.
+        let mut desc = 1u32.to_le_bytes().to_vec();
+        desc.extend(4u32.to_le_bytes());
+        desc.extend(4u32.to_le_bytes());
+        desc.extend(1u16.to_le_bytes());
+        desc.extend(7u16.to_le_bytes());
+        desc.extend(1u32.to_le_bytes());
+        desc.extend(1u32.to_le_bytes());
+        ok(jolt_wgpu_create_texture(ctx, 4, desc.as_ptr(), desc.len()));
+        let texels = vec![128u8; 64];
+        ok(jolt_wgpu_write_texture(
+            ctx,
+            4,
+            0,
+            texels.as_ptr(),
+            texels.len(),
+        ));
+        let mut read = vec![0u8; 64];
+        assert_eq!(
+            jolt_wgpu_test_readback(ctx, 4, 0, 0, 0, 4, 4, read.as_mut_ptr(), read.len()),
+            64
+        );
+        assert_eq!(read, texels);
+        let mut view = 1u32.to_le_bytes().to_vec();
+        view.extend(0u32.to_le_bytes());
+        view.extend(1u32.to_le_bytes());
+        view.extend([0; 4]);
+        ok(jolt_wgpu_create_texture_view(
+            ctx,
+            5,
+            4,
+            view.as_ptr(),
+            view.len(),
+        ));
+        let mut sampler = 1u32.to_le_bytes().to_vec();
+        sampler.resize(14, 0);
+        ok(jolt_wgpu_create_sampler(
+            ctx,
+            6,
+            sampler.as_ptr(),
+            sampler.len(),
+        ));
+        // Leave the existing pending presentation untouched by running the mesh
+        // probe only after the legacy resize assertions below.
+        // Out-of-range mips are malformed input, not an enabled-device refusal.
+        let mut bad_view = view.clone();
+        bad_view[4..8].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(
+            jolt_wgpu_create_texture_view(ctx, 7, 4, bad_view.as_ptr(), bad_view.len()),
+            -7
+        );
+        bad_view[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(
+            jolt_wgpu_create_texture_view(ctx, 8, 4, bad_view.as_ptr(), bad_view.len()),
+            -7
+        );
+        assert_eq!(
+//! W0a native ABI. Caller owns all pointer lifetimes for the duration of a call.
+//! Calls are serialized by the host's single-step owner; registries are process scoped.
+#![allow(clippy::missing_safety_doc)]
+use std::{
+    collections::{HashMap, HashSet},
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
+};
+mod context;
+mod events;
+mod replay;
+mod surface;
+use context::*;
+type Result<T> = std::result::Result<T, (i64, String)>;
+fn fail<T>(code: i64, msg: impl Into<String>) -> Result<T> {
+    Err((code, msg.into()))
+}
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+static ERROR: Mutex<String> = Mutex::new(String::new());
+static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+#[derive(Default)]
+struct State {
+    next: i64,
+    device_epoch: u32,
+    contexts: HashMap<i64, Context>,
+}
+impl State {
+    fn next_handles(&self) -> Result<(i64, u32)> {
+        let id = self
+            .next
+            .checked_add(1)
+            .ok_or_else(|| (-5, "context IDs exhausted".into()))?;
+        let epoch = self
+            .device_epoch
+            .checked_add(1)
+            .ok_or_else(|| (-5, "device epochs exhausted".into()))?;
+        Ok((id, epoch))
+    }
+}
+fn state() -> MutexGuard<'static, State> {
+    lock(STATE.get_or_init(|| Mutex::new(State::default())))
+}
+fn boundary(f: impl FnOnce() -> Result<i64>) -> i64 {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(Ok(v)) => v,
+        Ok(Err((code, msg))) => {
+            *lock(&ERROR) = msg;
+            code
+        }
+        Err(p) => {
+            *lock(&ERROR) = p
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| p.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "Rust panic".into());
+            -99
+        }
+    }
+}
+fn with_ctx(id: i64, f: impl FnOnce(&mut Context) -> Result<i64>) -> Result<i64> {
+    let mut s = state();
+    f(s.contexts
+        .get_mut(&id)
+        .ok_or_else(|| (-1, "invalid context".into()))?)
+}
+unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8]> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if ptr.is_null() || len > isize::MAX as usize {
+        return fail(-1, "invalid input pointer/length");
+    }
+    Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
+}
+unsafe fn output(ptr: *mut u8, cap: usize, data: &[u8]) -> Result<i64> {
+    if cap >= data.len() && !data.is_empty() {
+        if ptr.is_null() {
+            return fail(-1, "null output");
+        }
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len()) };
+    }
+    Ok(data.len() as i64)
+}
+fn u16at(b: &[u8], n: usize) -> u16 {
+    u16::from_le_bytes(b[n..n + 2].try_into().unwrap())
+}
+fn u32at(b: &[u8], n: usize) -> u32 {
+    u32::from_le_bytes(b[n..n + 4].try_into().unwrap())
+}
+fn u64at(b: &[u8], n: usize) -> u64 {
+    u64::from_le_bytes(b[n..n + 8].try_into().unwrap())
+}
+fn f32at(b: &[u8], n: usize) -> f32 {
+    f32::from_bits(u32at(b, n))
+}
+fn descriptor(b: &[u8], len: usize) -> Result<()> {
+    if b.len() != len || u32at(b, 0) != 1 {
+        return fail(-7, "invalid descriptor size/version");
+    }
+    Ok(())
+}
+fn valid_id(id: u64) -> bool {
+    id > 0 && id <= (1u64 << 53) - 1
+}
+macro_rules! abi {
+    ($name:ident($($arg:ident:$ty:ty),*) $body:block) => {
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($($arg:$ty),*) -> i64 { boundary(|| $body) }
+    };
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_wgpu_layout_version() -> u32 {
+    boundary(|| Ok(1)) as u32
+}
+abi!(jolt_wgpu_last_error(buf:*mut u8,cap:usize) {
+    let e = lock(&ERROR);
+    if cap > 0 { if buf.is_null() { return Ok(-1); } // Preserve the diagnostic being queried.
+        let n = e.len().min(cap-1);
+        unsafe { std::ptr::copy_nonoverlapping(e.as_ptr(),buf,n); *buf.add(n)=0; }
+    } Ok(e.len() as i64)
+});
+abi!(jolt_wgpu_create_context(cfg:*const u8,cfg_len:usize) {
+    let b = unsafe { bytes(cfg,cfg_len)? }; descriptor(b,24)?;
+    #[cfg(feature="test-panic")]
+    if u32at(b,4)==0x50414e49 { panic!("injected ABI panic"); }
+    if u32at(b,4)!=0 || u64at(b,16)!=0 { return fail(-7,"nonzero context reserved fields"); }
+    let mut s=state();
+    let (next,epoch)=s.next_handles()?;
+    let ctx=Context::new(u64at(b,8), epoch)?;
+    s.next=next; s.device_epoch=epoch; s.contexts.insert(next,ctx); Ok(next)
+});
+abi!(jolt_wgpu_destroy_context(ctx:i64) { with_ctx(ctx,|c| {c.ensure_window_thread()?;Ok(0)})?; if state().contexts.remove(&ctx).is_none() { return fail(-1,"invalid context"); } Ok(0) });
+abi!(jolt_wgpu_attach_surface(ctx:i64,kind:u32,width:u32,height:u32,handle:*const u8,handle_len:usize) {
+    let b=unsafe { bytes(handle,handle_len)? };
+    with_ctx(ctx,|c| c.attach(kind,width,height,b))
+});
+abi!(jolt_wgpu_detach_surface(ctx:i64) { with_ctx(ctx,|c| c.detach()) });
+abi!(jolt_wgpu_resize(ctx:i64,width:u32,height:u32) { with_ctx(ctx,|c| { if !c.attached() { return fail(-11,"no surface attached"); } c.resize(width,height) }) });
+abi!(jolt_wgpu_query_capabilities(ctx:i64,buf:*mut u8,cap:usize) { with_ctx(ctx,|c| unsafe { output(buf,cap,&c.caps()) }) });
+abi!(jolt_wgpu_create_buffer(ctx:i64,res_id:u64,usage:u32,size:u64) {
+    with_ctx(ctx,|c| {
+        c.admit(res_id)?;
+        if usage==0 || usage & !31 !=0 || size==0 || size>c.device.limits().max_buffer_size { return fail(-1,"invalid buffer usage/size"); }
+        let mut u=wgpu::BufferUsages::empty();
+        for (bit,v) in [(1,wgpu::BufferUsages::COPY_DST),(2,wgpu::BufferUsages::VERTEX),(4,wgpu::BufferUsages::INDEX),(8,wgpu::BufferUsages::UNIFORM),(16,wgpu::BufferUsages::STORAGE)] { if usage&bit!=0 {u|=v;} }
+        let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let b=c.device.create_buffer(&wgpu::BufferDescriptor {label:None,size,usage:u,mapped_at_creation:false});
+        Context::check(scope,-8)?; c.resources.insert(res_id,Resource::Buffer(b)); Ok(0)
+    })
+});
+abi!(jolt_wgpu_create_texture(ctx:i64,res_id:u64,desc:*const u8,desc_len:usize) {
+    let b=unsafe {bytes(desc,desc_len)?}; descriptor(b,24)?;
+    with_ctx(ctx,|c| {
+        c.admit(res_id)?;
+        let (w,h,mips)=(u32at(b,4),u32at(b,8),u32at(b,16));
+        let format=format(u16at(b,12))?; let bits=u16at(b,14);
+        if w==0 || h==0 || mips==0 || bits & !15!=0 || u32at(b,20)!=1 {return fail(-7,"invalid texture descriptor");}
+        let mut usage=wgpu::TextureUsages::COPY_DST;
+        for (bit,v) in [(1,wgpu::TextureUsages::COPY_SRC),(2,wgpu::TextureUsages::RENDER_ATTACHMENT),(4,wgpu::TextureUsages::TEXTURE_BINDING),(8,wgpu::TextureUsages::STORAGE_BINDING)] {if bits&bit!=0 {usage|=v;}}
+        let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let t=c.device.create_texture(&wgpu::TextureDescriptor {label:None,size:wgpu::Extent3d{width:w,height:h,depth_or_array_layers:1},mip_level_count:mips,sample_count:1,dimension:wgpu::TextureDimension::D2,format,usage,view_formats:&[]});
+        Context::check(scope,-8)?; c.resources.insert(res_id,Resource::Texture(t)); Ok(0)
+    })
+});
+abi!(jolt_wgpu_create_texture_view(ctx:i64,view_id:u64,texture_id:u64,desc:*const u8,desc_len:usize) {
+    let b=unsafe {bytes(desc,desc_len)?}; descriptor(b,16)?;
+    with_ctx(ctx,|c| { c.admit(view_id)?; let t=c.texture(texture_id)?;
+        if u16at(b,14)!=0 || u16at(b,12)>1 || u32at(b,8)==0 {return fail(-7,"invalid view descriptor");}
+        if u32at(b,4).checked_add(u32at(b,8)).is_none_or(|end|end>t.mip_level_count()) {return fail(-7,"view mip range outside texture");}
+        let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let base_mip = u32at(b, 4);
+        let mip_count = u32at(b, 8);
+        let aspect = u16at(b, 12);
+        let format = t.format();
+        let v=t.create_view(&wgpu::TextureViewDescriptor {base_mip_level:base_mip,mip_level_count:Some(mip_count),aspect:if aspect==1 {wgpu::TextureAspect::DepthOnly} else {wgpu::TextureAspect::All},..Default::default()});
+        let extent=(t.width().checked_shr(base_mip).unwrap_or(0).max(1),t.height().checked_shr(base_mip).unwrap_or(0).max(1));
+        Context::check(scope,-8)?; c.resources.insert(view_id,Resource::View{view:v,parent:texture_id,extent,base_mip,mip_count,aspect,format}); Ok(0)
+    })
+});
+abi!(jolt_wgpu_create_sampler(ctx:i64,res_id:u64,desc:*const u8,desc_len:usize) {
+    let b=unsafe {bytes(desc,desc_len)?}; descriptor(b,14)?;
+    if (4..10).step_by(2).any(|n|u16at(b,n)>1) || u16at(b,10)>2 || u16at(b,12)!=0 {return fail(-7,"invalid sampler descriptor");}
+    with_ctx(ctx,|c| { c.admit(res_id)?;
+        let filter=|n|if u16at(b,n)==0 {wgpu::FilterMode::Nearest}else{wgpu::FilterMode::Linear};
+        let address=match u16at(b,10) {0=>wgpu::AddressMode::ClampToEdge,1=>wgpu::AddressMode::Repeat,_=>wgpu::AddressMode::MirrorRepeat};
+        let s=c.device.create_sampler(&wgpu::SamplerDescriptor {mag_filter:filter(4),min_filter:filter(6),mipmap_filter:if u16at(b,8)==0 {wgpu::MipmapFilterMode::Nearest}else{wgpu::MipmapFilterMode::Linear},address_mode_u:address,address_mode_v:address,address_mode_w:address,..Default::default()});
+        c.resources.insert(res_id,Resource::Sampler(s)); Ok(0)
+    })
+});
+abi!(jolt_wgpu_create_pipeline(ctx:i64,res_id:u64,cfg:*const u8,cfg_len:usize) {
+    let b=unsafe {bytes(cfg,cfg_len)?};
+    if b.len()<16 {return fail(-7,"short pipeline config");} descriptor(&b[..16],16)?;
+    if u32at(b,4)>6 || !matches!(b[8],0..=5|255) || b[9]>1 || b[10]>3 || b[11]>1 || b[12..16]!=[0;4] || (b[9]==0 && b[10]!=0) {return fail(-7,"invalid pipeline config");}
+    let wgsl=std::str::from_utf8(&b[16..]).map_err(|e|(-6,e.to_string()))?;
+    if wgsl.is_empty() && !matches!(u32at(b,4),2|3) {return fail(-6,"pipeline cfg must be followed by UTF-8 WGSL (W0a convention)");}
+    with_ctx(ctx,|c|c.pipeline(res_id,b,wgsl))
+});
+abi!(jolt_wgpu_write_buffer(ctx:i64,res_id:u64,offset:u64,data:*const u8,len:usize) {
+    let b=unsafe {bytes(data,len)?}; with_ctx(ctx,|c| {
+        let buffer=c.buffer(res_id)?;
+        if offset%4!=0 || len%4!=0 || offset.checked_add(len as u64).is_none_or(|end|end>buffer.size()) || !buffer.usage().contains(wgpu::BufferUsages::COPY_DST) {c.poisoned.insert(res_id);return fail(-7,"invalid buffer upload range/usage");}
+        let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation); c.queue.write_buffer(buffer,offset,b);
+        if let Err(e)=Context::check(scope,-8) {c.poisoned.insert(res_id);return Err(e);} Ok(0)
+    })
+});
+abi!(jolt_wgpu_write_texture(ctx:i64,res_id:u64,mip:u32,data:*const u8,len:usize) {
+    let b=unsafe {bytes(data,len)?}; with_ctx(ctx,|c| {
+        let t=c.texture(res_id)?;
+        if mip>=t.mip_level_count() {c.poisoned.insert(res_id);return fail(-7,"invalid mip");}
+        let (w,h)=((t.width()>>mip).max(1),(t.height()>>mip).max(1));
+        let pixel=match t.format() {wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Bgra8Unorm=>4,wgpu::TextureFormat::Rgba16Float=>8,wgpu::TextureFormat::Rgba32Float=>16,_=>{c.poisoned.insert(res_id);return fail(-8,"depth upload unsupported");}};
+        if (w as u64)*(h as u64)*pixel as u64!=len as u64 {c.poisoned.insert(res_id);return fail(-7,"texture upload length mismatch");}
+        let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        c.queue.write_texture(wgpu::TexelCopyTextureInfo {texture:t,mip_level:mip,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},b,wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(w*pixel),rows_per_image:Some(h)},wgpu::Extent3d{width:w,height:h,depth_or_array_layers:1});
+        if let Err(e)=Context::check(scope,-8) {c.poisoned.insert(res_id);return Err(e);} Ok(0)
+    })
+});
+abi!(jolt_wgpu_destroy_resource(ctx:i64,res_id:u64) {with_ctx(ctx,|c| {if c.resources.remove(&res_id).is_none(){return fail(-2,"unknown resource");} Ok(0)})});
+abi!(jolt_wgpu_submit_frame(ctx:i64,cmd:*const u8,cmd_len:usize) {
+    let b=unsafe {bytes(cmd,cmd_len)?}; let frame=replay::decode(b)?;
+    with_ctx(ctx,|c|replay::submit(c,&frame))
+});
+abi!(jolt_wgpu_poll(ctx:i64,wait:u32,buf:*mut u8,cap:usize) {
+    if wait>1 {return fail(-1,"invalid wait flag");}
+    with_ctx(ctx,|c| {
+        c.device.poll(if wait==1 {wgpu::PollType::Wait {submission_index:None,timeout:Some(std::time::Duration::from_secs(30))}} else {wgpu::PollType::Poll}).map_err(|e|(-5,e.to_string()))?;
+        let mut facts=lock(&c.async_facts);
+        let mut snapshot=c.events.clone();snapshot.extend(&facts.ordinary);
+        if let Some(lost)=&facts.device_lost {snapshot.extend(lost);}
+        let n=snapshot.len(); let result=unsafe {output(buf,cap,&snapshot)?};
+        if cap>=n {c.events.clear();facts.ordinary.clear();facts.device_lost=None;} Ok(result)
+    })
+});
+#[cfg(any(test, feature = "test-readback"))]
+abi!(jolt_wgpu_test_readback(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,buf:*mut u8,cap:usize) {
+    with_ctx(ctx,|c|c.readback(res_id,mip,x,y,w,h,buf,cap))
+});
+#[cfg(test)]
+pub fn test_submission_count(ctx: i64) -> u64 {
+    state().contexts[&ctx].submissions
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    #[test]
+    fn independent_device_epoch_exhaustion() {
+        let mut s = State::default();
+        s.next = 100;
+        s.device_epoch = 7;
+        assert_eq!(s.next_handles().unwrap(), (101, 8));
+        s.device_epoch = u32::MAX;
+        assert_eq!(s.next_handles().unwrap_err().0, -5);
+        assert_eq!(s.contexts.len(), 0);
+        assert_eq!(s.next, 100);
+        println!(
+            "{}",
+            r#"W0A_CHECK {"check":"independent_epoch_and_exhaustion","status":"pass","cases":2}"#
+        );
+    }
+}
+#[cfg(test)]
+pub fn test_reject_corpus(ctx: i64) -> usize {
+    let before = test_submission_count(ctx);
+    let mut rejected = 0;
+    for (name, expected, payload) in replay::fixture_records() {
+        if expected == -7 {
+            assert_eq!(
+                unsafe { jolt_wgpu_submit_frame(ctx, payload.as_ptr(), payload.len()) },
+                -7,
+                "{name}"
+            );
+            assert_eq!(
+                test_submission_count(ctx),
+                before,
+                "submission after {name}"
+            );
+            rejected += 1;
+        }
+    }
+    rejected
+}
+
+exec
+/bin/zsh -lc 'timeout 300s rustup target add aarch64-apple-ios-simulator && timeout 600s cargo rustc --lib --crate-type staticlib --release --locked --target aarch64-apple-ios-simulator' in /Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu
+ exited 1 in 0ms:
+error: toolchain 'stable-aarch64-apple-darwin' does not support target 'aarch64-apple-ios-simulator'
+note: you can see a list of supported targets with `rustc --print=target-list`
+note: if you are adding support for a new target to rustc itself, see https://rustc-dev-guide.rust-lang.org/building/new-target.html
+
+exec
+/bin/zsh -lc "rustc --print=target-list | rg 'apple-ios' && rustup toolchain list && cat native/jolt-wgpu/Cargo.toml" in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 68ms:
+aarch64-apple-ios
+aarch64-apple-ios-macabi
+aarch64-apple-ios-sim
+arm64e-apple-ios
+armv7s-apple-ios
+i386-apple-ios
+x86_64-apple-ios
+x86_64-apple-ios-macabi
+stable-aarch64-apple-darwin (active, default)
+[package]
+name = "jolt-wgpu"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+wgpu = "=29.0.0"
+raw-window-handle = "0.6"
+pollster = "0.4"
+naga = { version = "29", features = ["wgsl-in"] }
+
+[features]
+default = []
+test-readback = []
+test-panic = []
+
+[[bin]]
+name = "android-gpu-probe"
+path = "probes/android/main.rs"
+
+[[test]]
+name = "headless_readback"
+path = "probes/headless_readback.rs"
+
+[[test]]
+name = "w0a_capability_matrix"
+path = "probes/w0a_capability_matrix.rs"
+
+codex
+The installed Rust 1.100.1 toolchain calls the arm64 simulator target `aarch64-apple-ios-sim`; the requested `aarch64-apple-ios-simulator` name is not recognized by `rustc`. I’ll use the toolchain’s canonical simulator target and document that naming substitution. No Chez executable is on PATH, so I’m checking whether a pinned source/build is available before deciding how much runtime proof this host can actually run.
+exec
+/bin/zsh -lc 'timeout 300s rustup target add aarch64-apple-ios-sim && timeout 600s cargo rustc --lib --crate-type staticlib --release --locked --target aarch64-apple-ios-sim' in /Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu
+exec
+/bin/zsh -lc "ls -lh target/aarch64-apple-ios-sim/release/libjolt_wgpu.a; find /Users/sto -path '*ChezScheme*' -o -path '*/bin/scheme' 2>/dev/null | head -50; xcrun --sdk iphonesimulator --show-sdk-path;" in /Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu
+ succeeded in 44589ms:
+info: downloading component rust-std
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling cfg_aliases v0.2.2
+   Compiling bitflags v2.13.2
+   Compiling objc2 v0.6.5
+   Compiling objc2-encode v4.1.0
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling cfg-if v1.0.5
+   Compiling zerocopy v0.8.66
+   Compiling libc v0.2.191
+   Compiling num-traits v0.2.19
+   Compiling thiserror v2.0.21
+   Compiling naga v29.0.4
+   Compiling unicode-width v0.2.3
+   Compiling bit-vec v0.9.1
+   Compiling objc2-core-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling parking_lot_core v0.9.12
+   Compiling log v0.4.35
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling hashbrown v0.17.2
+   Compiling equivalent v1.0.3
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.16.1
+   Compiling objc2-foundation v0.3.2
+   Compiling indexmap v2.14.2
+   Compiling bit-set v0.9.1
+   Compiling codespan-reporting v0.13.1
+   Compiling smallvec v1.16.6
+   Compiling arrayvec v0.7.9
+   Compiling scopeguard v1.2.0
+   Compiling raw-window-handle v0.6.2
+   Compiling rustc-hash v1.1.0
+   Compiling once_cell v1.21.4
+   Compiling hexf-parse v0.2.1
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+   Compiling lock_api v0.4.14
+   Compiling wgpu-hal v29.0.4
+   Compiling profiling v1.0.18
+   Compiling wgpu-core v29.0.4
+   Compiling litrs v1.1.0
+   Compiling bytemuck v1.25.2
+   Compiling objc2-metal v0.3.2
+   Compiling zerocopy-derive v0.8.66
+   Compiling document-features v0.2.12
+   Compiling parking_lot v0.12.5
+   Compiling wgpu v29.0.0
+   Compiling static_assertions v1.1.0
+   Compiling jolt-wgpu v0.1.0 (/Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu)
+   Compiling pollster v0.4.0
+   Compiling objc2-quartz-core v0.3.2
+   Compiling wgpu-types v29.0.4
+   Compiling raw-window-metal v1.1.0
+   Compiling half v2.7.1
+   Compiling wgpu-naga-bridge v29.0.4
+   Compiling wgpu-core-deps-apple v29.0.4
+warning: function `configuration` is never used
+  --> src/surface.rs:48:15
+   |
+48 | pub(super) fn configuration(
+   |               ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `jolt-wgpu` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 35.51s
+
+exec
+/bin/zsh -lc 'timeout 600s cargo rustc --lib --crate-type staticlib --release --locked --target aarch64-apple-ios-sim' in /Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu
+ succeeded in 93ms:
+warning: function `configuration` is never used
+  --> src/surface.rs:48:15
+   |
+48 | pub(super) fn configuration(
+   |               ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `jolt-wgpu` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.17s
+
+exec
+/bin/zsh -lc "pwd; ls -lh target/aarch64-apple-ios-sim/release/libjolt_wgpu.a; ls /opt/homebrew/Cellar | rg -i 'chez|scheme' || true; find /Users/sto -path '*ChezScheme*' -o -path '*/bin/scheme' 2>/dev/null | head -50; xcrun --sdk iphonesimulator --show-sdk-path" in /Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu
+exec
+/bin/zsh -lc 'set -eu
+LLVM_BIN="$(xcrun --find llvm-nm)"
+ARCHIVE=target/aarch64-apple-ios-sim/release/libjolt_wgpu.a
+"$LLVM_BIN" --extern-only --defined-only --format=posix "$ARCHIVE" > /tmp/w0b-ios-sim.nm
+awk '"'"'$1 ~ /''^_?jolt_wgpu_/ {sub(/''^_/, "", $1); print $1}'"' /tmp/w0b-ios-sim.nm | LC_ALL=C sort > /tmp/w0b-ios-sim.symbols
+sed 's/"'^_//'"' exports.darwin | LC_ALL=C sort > /tmp/w0b-ios-sim.expected
+cp /tmp/w0b-ios-sim.expected /tmp/w0b-ios-sim-readback.expected
+printf '%s\\n' jolt_wgpu_test_readback >> /tmp/w0b-ios-sim-readback.expected
+LC_ALL=C sort -o /tmp/w0b-ios-sim-readback.expected /tmp/w0b-ios-sim-readback.expected
+diff -u /tmp/w0b-ios-sim.expected /tmp/w0b-ios-sim.symbols
+printf '%s\\n' '--- readback-feature simulator archive ---'
+timeout 600s cargo rustc --lib --crate-type staticlib --release --locked --target aarch64-apple-ios-sim --features test-readback
+cp target/aarch64-apple-ios-sim/release/libjolt_wgpu.a /tmp/w0b-ios-sim-readback.a
+\""'$LLVM_BIN" --extern-only --defined-only --format=posix /tmp/w0b-ios-sim-readback.a > /tmp/w0b-ios-sim-readback.nm
+awk '"'"'$1 ~ /''^_?jolt_wgpu_/ {sub(/''^_/, "", $1); print $1}'"' /tmp/w0b-ios-sim-readback.nm | LC_ALL=C sort > /tmp/w0b-ios-sim-readback.symbols
+diff -u /tmp/w0b-ios-sim-readback.expected /tmp/w0b-ios-sim-readback.symbols
+printf 'production=18 readback=19 diffs=empty\\n'
+printf 'production sha256: '; shasum -a 256 \""'$ARCHIVE"
+printf '"'readback sha256: '; shasum -a 256 /tmp/w0b-ios-sim-readback.a
+" in /Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu
+ exited 1 in 1987ms:
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(std-032d5d75ad155d9a.std.4d474039d585e394-cgu.0.rcgu.o): Not an int attribute (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(object-20969fac21fc4890.object.fbe2d4b5240e43c8-cgu.0.rcgu.o): Not an int attribute (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(memchr-4269dfadd3143d0f.memchr.ed74b4c67e61c6d2-cgu.0.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(addr2line-6829ce24e0a90956.addr2line.ccaca3e5e09b050-cgu.0.rcgu.o): Not an int attribute (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(gimli-0b6fbf6e830038ac.gimli.a13a25fc3c2ce67b-cgu.0.rcgu.o): Not an int attribute (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[cfg_if-ec713cb808bea668.cfg_if.919894063a7a1f4-cgu.0.rcgu.o]: no symbols
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(rustc_demangle-cacde25d5a53dbc4.rustc_demangle.323447ca8c2ccb6e-cgu.0.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[rustc_std_workspace_alloc-044a54b9dc0931aa.rustc_std_workspace_alloc.8dd092e53ba2057b-cgu.0.rcgu.o]: no symbols
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(miniz_oxide-cae9eed443ebb426.miniz_oxide.ae906912fdd2031a-cgu.0.rcgu.o): Not an int attribute (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[unwind-d1fc2685ea220683.unwind.d0dbd6b37c7a6592-cgu.0.rcgu.o]: no symbols
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[rustc_std_workspace_core-5b862ef0a41de8c1.rustc_std_workspace_core.f34e09ec6978c883-cgu.0.rcgu.o]: no symbols
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(alloc-bd3b22cc39e2e086.alloc.f3f0b5d103f6c134-cgu.0.rcgu.o): Not an int attribute (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(core-58bab101d4a90608.core.23f300596627935b-cgu.0.rcgu.o): Not an int attribute (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.000.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.001.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.002.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.003.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.004.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.005.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.006.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.007.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.008.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.009.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.012.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.014.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.020.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.021.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.025.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.029.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.031.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.040.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.050.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.051.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.115.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.153.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-nm: error: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a(compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.189.rcgu.o): Unknown attribute kind (105) (Producer: 'LLVM23.1.5-rust-1.100.1-stable' Reader: 'LLVM APPLE_1_2100.4.1.1_0')
+
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.248.rcgu.o]: no symbols
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.249.rcgu.o]: no symbols
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.251.rcgu.o]: no symbols
+
+exec
+/bin/zsh -lc 'rustup component add llvm-tools-preview && rustc --print sysroot' in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 8543ms:
+info: downloading component llvm-tools
+/Users/sto/.rustup/toolchains/stable-aarch64-apple-darwin
+
+exec
+/bin/zsh -lc 'find /Users/sto/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib -name llvm-nm -o -name llvm-ar' in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 0ms:
+/Users/sto/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-nm
+/Users/sto/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-ar
+
+codex
+The simulator archive builds successfully. Xcode’s bundled `llvm-nm` cannot read Rust 1.100.1’s LLVM 23 bitcode members, matching the stage 1 reader mismatch. I’ve installed the Rust toolchain’s matching LLVM tools and will use those for the exact namespace diff. Runtime execution still depends on Chez, which this checkout does not currently provide; I’m verifying that limitation and recording any gates that remain unproven instead of substituting C calls for the requested interpreter proof.
+ succeeded in 87349ms:
+ls: target/aarch64-apple-ios-sim/release/libjolt_wgpu.a: No such file or directory
+/Users/sto/.local/share/mise/installs/chezscheme/10.4.1/bin/scheme
+/Users/sto/workspace/jolt-ffi-allowfix/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld-pt-docs/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld-pt-soak/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-design/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-adapter-core/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-adapter-core/.cache/local/chezscheme-10.4.1/bin/scheme
+/Users/sto/workspace/jolt-guile-repl/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p2/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld/build/jolt-spike/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld/r3-fix-wt/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld/r3-fix-wt/build/jolt-spike/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-store-swap/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-stores/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-stores/.cache/local/chezscheme-10.4.1/bin/scheme
+/Users/sto/workspace/datomworld-guile-toolchain/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-adapter-gates/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-adapter-gates/.cache/local/chezscheme-10.4.1/bin/scheme
+/Users/sto/workspace/jolt-ffi-p1c/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p2b/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p1e/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-adapter-ci/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-audit/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-toolchain/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt/.cache/local/chezscheme-10.4.1/bin/scheme
+/Users/sto/workspace/jolt-guile-ffi/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-ffi/build/guile/paired-20dbfe76/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p2final/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p2final/.cache/local/chezscheme-10.4.1/bin/scheme
+/Users/sto/workspace/jolt-guile-integration/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld-orch/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p1f/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p1f/.cache/local/chezscheme-10.4.1/bin/scheme
+/Applications/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk
+
+ succeeded in 72487ms:
+/Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu
+-rw-r--r--@ 1 sto  staff    32M Dec  1 01:33 target/aarch64-apple-ios-sim/release/libjolt_wgpu.a
+/Users/sto/.local/share/mise/installs/chezscheme/10.4.1/bin/scheme
+/Users/sto/workspace/jolt-ffi-allowfix/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld-pt-docs/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld-pt-soak/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-design/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-adapter-core/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-adapter-core/.cache/local/chezscheme-10.4.1/bin/scheme
+/Users/sto/workspace/jolt-guile-repl/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p2/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld/build/jolt-spike/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld/r3-fix-wt/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld/r3-fix-wt/build/jolt-spike/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-store-swap/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-stores/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-stores/.cache/local/chezscheme-10.4.1/bin/scheme
+/Users/sto/workspace/datomworld-guile-toolchain/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-adapter-gates/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-adapter-gates/.cache/local/chezscheme-10.4.1/bin/scheme
+/Users/sto/workspace/jolt-ffi-p1c/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p2b/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p1e/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-adapter-ci/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-audit/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-toolchain/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt/.cache/local/chezscheme-10.4.1/bin/scheme
+/Users/sto/workspace/jolt-guile-ffi/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-guile-ffi/build/guile/paired-20dbfe76/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p2final/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p2final/.cache/local/chezscheme-10.4.1/bin/scheme
+/Users/sto/workspace/jolt-guile-integration/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/datomworld-orch/build/tools/jolt/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p1f/licenses/ChezScheme-NOTICE.txt
+/Users/sto/workspace/jolt-ffi-p1f/.cache/local/chezscheme-10.4.1/bin/scheme
+/Applications/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk
+
+exec
+/bin/zsh -lc 'set -eu
+LLVM_NM=/Users/sto/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-nm
+ARCHIVE=target/aarch64-apple-ios-sim/release/libjolt_wgpu.a
+"$LLVM_NM" --extern-only --defined-only --format=posix "$ARCHIVE" > /tmp/w0b-ios-sim.nm
+awk '"'"'$1 ~ /''^_?jolt_wgpu_/ {sub(/''^_/, "", $1); print $1}'"' /tmp/w0b-ios-sim.nm | LC_ALL=C sort > /tmp/w0b-ios-sim.symbols
+sed 's/"'^_//'"' exports.darwin | LC_ALL=C sort > /tmp/w0b-ios-sim.expected
+diff -u /tmp/w0b-ios-sim.expected /tmp/w0b-ios-sim.symbols
+timeout 600s cargo rustc --lib --crate-type staticlib --release --locked --target aarch64-apple-ios-sim --features test-readback
+cp \""'$ARCHIVE" /tmp/w0b-ios-sim-readback.a
+"$LLVM_NM" --extern-only --defined-only --format=posix /tmp/w0b-ios-sim-readback.a > /tmp/w0b-ios-sim-readback.nm
+awk '"'"'$1 ~ /''^_?jolt_wgpu_/ {sub(/''^_/, "", $1); print $1}'"' /tmp/w0b-ios-sim-readback.nm | LC_ALL=C sort > /tmp/w0b-ios-sim-readback.symbols
+cp /tmp/w0b-ios-sim.expected /tmp/w0b-ios-sim-readback.expected
+printf '%s\\n' jolt_wgpu_test_readback >> /tmp/w0b-ios-sim-readback.expected
+LC_ALL=C sort -o /tmp/w0b-ios-sim-readback.expected /tmp/w0b-ios-sim-readback.expected
+diff -u /tmp/w0b-ios-sim-readback.expected /tmp/w0b-ios-sim-readback.symbols
+printf 'production=18 readback=19 diffs=empty\\n'
+printf 'production sha256: '; shasum -a 256 \""'$ARCHIVE"
+printf '"'readback sha256: '; shasum -a 256 /tmp/w0b-ios-sim-readback.a
+" in /Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu
+ succeeded in 7834ms:
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[cfg_if-ec713cb808bea668.cfg_if.919894063a7a1f4-cgu.0.rcgu.o]: no symbols
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[rustc_std_workspace_alloc-044a54b9dc0931aa.rustc_std_workspace_alloc.8dd092e53ba2057b-cgu.0.rcgu.o]: no symbols
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[unwind-d1fc2685ea220683.unwind.d0dbd6b37c7a6592-cgu.0.rcgu.o]: no symbols
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[rustc_std_workspace_core-5b862ef0a41de8c1.rustc_std_workspace_core.f34e09ec6978c883-cgu.0.rcgu.o]: no symbols
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.248.rcgu.o]: no symbols
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.249.rcgu.o]: no symbols
+target/aarch64-apple-ios-sim/release/libjolt_wgpu.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.251.rcgu.o]: no symbols
+   Compiling jolt-wgpu v0.1.0 (/Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu)
+warning: function `configuration` is never used
+  --> src/surface.rs:48:15
+   |
+48 | pub(super) fn configuration(
+   |               ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `jolt-wgpu` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 3.42s
+/tmp/w0b-ios-sim-readback.a[cfg_if-ec713cb808bea668.cfg_if.919894063a7a1f4-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[rustc_std_workspace_alloc-044a54b9dc0931aa.rustc_std_workspace_alloc.8dd092e53ba2057b-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[unwind-d1fc2685ea220683.unwind.d0dbd6b37c7a6592-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[rustc_std_workspace_core-5b862ef0a41de8c1.rustc_std_workspace_core.f34e09ec6978c883-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.248.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.249.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.251.rcgu.o]: no symbols
+production=18 readback=19 diffs=empty
+production sha256: 73ae4d8f61e37773a454acf5404b47fd8a3110af8ce37d75ae6aa7d8d0ae49e3  target/aarch64-apple-ios-sim/release/libjolt_wgpu.a
+readback sha256: 73ae4d8f61e37773a454acf5404b47fd8a3110af8ce37d75ae6aa7d8d0ae49e3  /tmp/w0b-ios-sim-readback.a
+
+exec
+/bin/zsh -lc 'brew list --versions chezscheme 2>/dev/null || true; brew info chezscheme 2>/dev/null | head -20 || true; git status --short; git diff --stat' in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 2489ms:
+==> chezscheme: stable 10.4.1 (bottled)
+Implementation of the Chez Scheme language
+https://cisco.github.io/ChezScheme/
+Not installed
+From: https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/c/chezscheme.rb
+License: Apache-2.0
+==> Analytics
+install: 111 (30 days), 488 (90 days), 1,689 (365 days)
+install-on-request: 96 (30 days), 312 (90 days), 1,266 (365 days)
+build-error: 0 (30 days)
+
+exec
+/bin/zsh -lc 'timeout 300s brew install chezscheme' in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 14704ms:
+==> Auto-updating Homebrew...
+Adjust how often this is run with `$HOMEBREW_AUTO_UPDATE_SECS` or disable with
+`$HOMEBREW_NO_AUTO_UPDATE=1`. Hide these hints with `$HOMEBREW_NO_ENV_HINTS=1` (see `man brew`).
+==> Auto-updated Homebrew!
+==> Updated Homebrew from 7.0.17 (17fbd1a26b) to 7.0.18 (782d23ae5e).
+Updated 2 taps (homebrew/core and homebrew/cask).
+==> New Formulae
+levelrail: Command-line client for the Levelrail self-hosted deployment platform
+rustfs-cli: S3-compatible command-line client written in Rust
+==> New Casks
+anicraft: 2D animation editor
+bambusuite: Software for laser cutting, blade cutting and pen drawing
+bibigpt: AI video and audio summariser
+materialcraft: Node-based procedural material designer
+texturecraft: 3D texture painting tool
+
+You have 87 outdated formulae installed.
+
+The 7.0.18 changelog can be found at:
+  https://github.com/Homebrew/brew/releases/tag/7.0.18
+
+Warning: The following taps are not trusted:
+  clojure/tools
+
+Homebrew is currently ignoring formulae, casks and commands
+from these taps because tap trust is required.
+Prefer trusting only the specific formulae, casks or commands you need.
+Trust installed formulae from these taps with:
+  brew trust --formula clojure/tools/clojure
+Trust other specific casks and commands with:
+  brew trust --cask <user>/<tap>/<cask>
+  brew trust --command <user>/<tap>/<command>
+Whole-tap trust is broader and includes all current and future formulae,
+casks and commands from the listed taps. Trust whole taps with:
+  brew trust clojure/tools
+Untap them with:
+  brew untap clojure/tools
+For more information, see:
+  https://docs.brew.sh/Tap-Trust
+
+==> Downloading bottle manifests
+✔︎ Bottle Manifest chezscheme (10.4.1)
+==> Fetching downloads for: chezscheme
+✔︎ Bottle chezscheme (10.4.1)
+==> Pouring chezscheme--10.4.1.arm64_tahoe.bottle.tar.gz
+🍺  /opt/homebrew/Cellar/chezscheme/10.4.1: 53 files, 5.5MB
+
+exec
+/bin/zsh -lc 'brew --prefix chezscheme; find /opt/homebrew/Cellar/chezscheme/10.4.1 -maxdepth 4 -type f | head -30;' in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 0ms:
+/opt/homebrew/opt/chezscheme
+/opt/homebrew/Cellar/chezscheme/10.4.1/INSTALL_RECEIPT.json
+/opt/homebrew/Cellar/chezscheme/10.4.1/LICENSE
+/opt/homebrew/Cellar/chezscheme/10.4.1/.brew/chezscheme.rb
+/opt/homebrew/Cellar/chezscheme/10.4.1/sbom.spdx.json
+/opt/homebrew/Cellar/chezscheme/10.4.1/NOTICE
+/opt/homebrew/Cellar/chezscheme/10.4.1/README.md
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/fatfib.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/build.zuo
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/template.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/ez-grammar-test.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/socket.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/Makefile
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/rabbit.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/fft.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/ez-grammar.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/foreign.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/macro.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/power.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/m4.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/freq.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/matrix.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/queue.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/object.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/setof.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/compat.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/interpret.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/unify.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/fact.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/def.ss
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/rsa.ss
+
+exec
+/bin/zsh -lc "find /opt/homebrew/Cellar/chezscheme/10.4.1 -name scheme.h -o -name 'libkernel*' -o -name 'scheme' | head -20; rg -n 'Sscheme_init|Sforeign_symbol|Sscheme_load' /opt/homebrew/Cellar/chezscheme/10.4.1" in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 0ms:
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/tarm64osx/scheme.h
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/tarm64osx/libkernel.a
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/crepl.c:42:  Sscheme_init(NULL);
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/tarm64osx/scheme.h:223:EXPORT void Sforeign_symbol(const char *, void *);
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/tarm64osx/scheme.h:242:EXPORT void Sscheme_init(void (*)(void));
+
+exec
+/bin/zsh -lc "sed -n '1,150p' /opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/crepl.c; sed -n '200,270p' /opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/tarm64osx/scheme.h; rg -n 'Sbuild_heap|Sscheme_script|Sscheme_start|Sscheme_load' /opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1 -g '*.c' -g '*.h'" in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 0ms:
+/* crepl.c
+ * Copyright 1984-2017 Cisco Systems, Inc.
+ * 
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ * 
+ * http://www.apache.org/licenses/LICENSE-2.0
+ * 
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+This is a variant of main.c that implements a Scheme repl in C.
+It's not at all useful, but it highlights how to invoke Scheme
+without going through Sscheme_start.
+  
+Test in a workarea's examples subdirectory with:
+
+( cd ../c ; ln -sf ../examples/crepl.c . )
+( cd ../c ; make mainsrc=crepl.c )
+sh -c 'SCHEMEHEAPDIRS=../boot/%m ../bin/scheme'
+ */
+
+#include "scheme.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+#define CALL0(who) Scall0(Stop_level_value(Sstring_to_symbol(who)))
+#define CALL1(who, arg) Scall1(Stop_level_value(Sstring_to_symbol(who)), arg)
+
+static void custom_init(void) {}
+
+int main(int argc, char *argv[]) {
+  int n, new_argc = 1, ignoreflags = 0;
+  ptr p;
+
+  Sscheme_init(NULL);
+
+ /* process command-line arguments, registering boot and heap files */
+  for (n = 1; n < argc; n += 1) {
+    if (!ignoreflags && *argv[n] == '-') {
+      switch (*(argv[n]+1)) {
+        case '-': /* pass through remaining options */
+          if (*(argv[n]+2) != 0) break;
+          ignoreflags = 1;
+          continue;
+        case 'b': /* boot option, expects boot file pathname */
+          if (*(argv[n]+2) != 0) break;
+          if (++n == argc) {
+            (void) fprintf(stderr,"\n-b option requires argument\n");
+            exit(1);
+          }
+          Sregister_boot_file(argv[n]);
+          continue;
+        default:
+          break;
+      }
+    }
+    argv[new_argc++] = argv[n];
+  }
+
+ /* must call Sscheme_heap after registering boot and heap files
+  * Sscheme_heap() completes the initialization of the Scheme system
+  * and loads the boot or heap files.  Before loading boot files,
+  * it calls custom_init(). */
+  Sbuild_heap(argv[0], custom_init);
+
+  for (;;) {
+      CALL1("display", Sstring("* "));
+      p = CALL0("read");
+      if (Seof_objectp(p)) break;
+      p = CALL1("eval", p);
+      if (p != Svoid) CALL1("pretty-print", p);
+  }
+  CALL0("newline");
+
+ /* must call Scheme_deinit after saving the heap and before exiting */
+  Sscheme_deinit();
+
+  exit(0);
+}
+EXPORT ptr Sstring_of_length(const char *, iptr);
+EXPORT ptr Sstring_utf8(const char*, iptr);
+EXPORT ptr Sbox(ptr);
+EXPORT ptr Sinteger(iptr);
+EXPORT ptr Sunsigned(uptr);
+EXPORT ptr Sinteger32(Sint32_t);
+EXPORT ptr Sunsigned32(Suint32_t);
+EXPORT ptr Sinteger64(Sint64_t);
+EXPORT ptr Sunsigned64(Suint64_t);
+
+/* Records */
+#define Srecord_uniform_ref(x,i) (((ptr *)TO_VOIDP((uptr)(x)+9))[i])
+EXPORT ptr Srecord_type(ptr);
+EXPORT ptr Srecord_type_parent(ptr);
+EXPORT int Srecord_type_uniformp(ptr);
+EXPORT uptr Srecord_type_size(ptr);
+
+/* Miscellaneous */
+EXPORT ptr Stop_level_value(ptr);
+EXPORT void Sset_top_level_value(ptr, ptr);
+EXPORT void Slock_object(ptr);
+EXPORT void Sunlock_object(ptr);
+EXPORT int Slocked_objectp(ptr);
+EXPORT void Sforeign_symbol(const char *, void *);
+EXPORT void Sregister_symbol(const char *, void *);
+
+/* Support for calls into Scheme */
+EXPORT ptr Scall0(ptr);
+EXPORT ptr Scall1(ptr, ptr);
+EXPORT ptr Scall2(ptr, ptr, ptr);
+EXPORT ptr Scall3(ptr, ptr, ptr, ptr);
+EXPORT void Sinitframe(iptr);
+EXPORT void Sput_arg(iptr, ptr);
+EXPORT ptr Scall(ptr, iptr);
+/* Warning: Sforeign_callable_entry_point(x) returns a pointer into x. */
+#define Sforeign_callable_entry_point(x) ((void (*)(void))TO_VOIDP((uptr)(x)+65))
+#define Sforeign_callable_code_object(x) ((ptr)TO_VOIDP((uptr)(x)-65))
+
+/* Customization support. */
+EXPORT const char * Skernel_version(void);
+EXPORT void Sretain_static_relocation(void);
+EXPORT void Sset_verbose(int);
+EXPORT void Sscheme_init(void (*)(void));
+EXPORT void Sregister_boot_file(const char *);
+EXPORT void Sregister_boot_executable_relative_file(const char *, const char *);
+EXPORT void Sregister_boot_relative_file(const char *);
+EXPORT void Sregister_boot_file_fd(const char *, int);
+EXPORT void Sregister_boot_file_fd_region(const char *, int, iptr, iptr, int);
+EXPORT void Sregister_boot_file_bytes(const char *, void *, iptr);
+EXPORT void Sregister_heap_file(const char *);
+EXPORT void Scompact_heap(void);
+EXPORT void Ssave_heap(const char *, int);
+EXPORT void Sbuild_heap(const char *, void (*)(void));
+EXPORT void Senable_expeditor(const char *);
+EXPORT int Sscheme_start(int, const char *[]);
+EXPORT int Sscheme_script(const char *, int, const char *[]);
+EXPORT int Sscheme_program(const char *, int, const char *[]);
+EXPORT void Sscheme_deinit(void);
+EXPORT void Sscheme_register_signal_registerer(void (*f)(int));
+
+/* Thread support. */
+EXPORT int Sactivate_thread(void);
+EXPORT void Sdeactivate_thread(void);
+EXPORT int Sdestroy_thread(void);
+
+/* Features. */
+#define FEATURE_ICONV
+#define FEATURE_EXPEDITOR
+#define FEATURE_PTHREADS
+
+/* Locking macros. */
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/tarm64osx/scheme.h:252:EXPORT void Sbuild_heap(const char *, void (*)(void));
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/tarm64osx/scheme.h:254:EXPORT int Sscheme_start(int, const char *[]);
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/tarm64osx/scheme.h:255:EXPORT int Sscheme_script(const char *, int, const char *[]);
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/crepl.c:20:without going through Sscheme_start.
+/opt/homebrew/Cellar/chezscheme/10.4.1/lib/csv10.4.1/examples/crepl.c:71:  Sbuild_heap(argv[0], custom_init);
+
+exec
+/bin/zsh -lc 'set -eu
+LLVM_NM=/Users/sto/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/llvm-nm
+ARCHIVE=target/aarch64-apple-ios-sim/release/libjolt_wgpu.a
+cp "$ARCHIVE" /tmp/w0b-ios-sim-readback.a
+timeout 600s cargo rustc --lib --crate-type staticlib --release --locked --target aarch64-apple-ios-sim
+cp "$ARCHIVE" /tmp/w0b-ios-sim-production.a
+for variant in production readback; do
+ "$LLVM_NM" --extern-only --defined-only --format=posix "/tmp/w0b-ios-sim-$variant.a" > "/tmp/w0b-ios-sim-$variant.nm"
+ awk '"'"'$1 ~ /''^_?jolt_wgpu_/ {sub(/''^_/, "", $1); print $1}'"' \"/tmp/w0b-ios-sim-"'$variant.nm" | LC_ALL=C sort > "/tmp/w0b-ios-sim-$variant.symbols"
+done
+sed '"'s/"'^_//'"' exports.darwin | LC_ALL=C sort > /tmp/w0b-ios-sim-production.expected
+cp /tmp/w0b-ios-sim-production.expected /tmp/w0b-ios-sim-readback.expected
+printf '%s\\n' jolt_wgpu_test_readback >> /tmp/w0b-ios-sim-readback.expected
+LC_ALL=C sort -o /tmp/w0b-ios-sim-readback.expected /tmp/w0b-ios-sim-readback.expected
+diff -u /tmp/w0b-ios-sim-production.expected /tmp/w0b-ios-sim-production.symbols > /tmp/w0b-ios-production.diff || { cat /tmp/w0b-ios-production.diff; exit 1; }
+diff -u /tmp/w0b-ios-sim-readback.expected /tmp/w0b-ios-sim-readback.symbols > /tmp/w0b-ios-readback.diff || { cat /tmp/w0b-ios-readback.diff; exit 1; }
+printf 'production diff: '; wc -c < /tmp/w0b-ios-production.diff
+printf 'readback diff: '; wc -c < /tmp/w0b-ios-readback.diff
+shasum -a 256 /tmp/w0b-ios-sim-production.a /tmp/w0b-ios-sim-readback.a
+" in /Users/sto/workspace/datomworld-pt-ios2/native/jolt-wgpu
+ succeeded in 970ms:
+warning: function `configuration` is never used
+  --> src/surface.rs:48:15
+   |
+48 | pub(super) fn configuration(
+   |               ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `jolt-wgpu` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.17s
+/tmp/w0b-ios-sim-production.a[cfg_if-ec713cb808bea668.cfg_if.919894063a7a1f4-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-production.a[rustc_std_workspace_alloc-044a54b9dc0931aa.rustc_std_workspace_alloc.8dd092e53ba2057b-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-production.a[unwind-d1fc2685ea220683.unwind.d0dbd6b37c7a6592-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-production.a[rustc_std_workspace_core-5b862ef0a41de8c1.rustc_std_workspace_core.f34e09ec6978c883-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-production.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.248.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-production.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.249.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-production.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.251.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[cfg_if-ec713cb808bea668.cfg_if.919894063a7a1f4-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[rustc_std_workspace_alloc-044a54b9dc0931aa.rustc_std_workspace_alloc.8dd092e53ba2057b-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[unwind-d1fc2685ea220683.unwind.d0dbd6b37c7a6592-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[rustc_std_workspace_core-5b862ef0a41de8c1.rustc_std_workspace_core.f34e09ec6978c883-cgu.0.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.248.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.249.rcgu.o]: no symbols
+/tmp/w0b-ios-sim-readback.a[compiler_builtins-a89f8ab0f3ad35f0.compiler_builtins.45e9830ecdf02e17-cgu.251.rcgu.o]: no symbols
+production diff:        0
+readback diff:        0
+8f575a65e9b43096a50c112eef25216d2e0b9a9bc042761f31592ddbec966511  /tmp/w0b-ios-sim-production.a
+73ae4d8f61e37773a454acf5404b47fd8a3110af8ce37d75ae6aa7d8d0ae49e3  /tmp/w0b-ios-sim-readback.a
+
+codex
+The canonical simulator-target archive now passes an exact 18-symbol production diff and 19-symbol `test-readback` diff (both empty). Chez 10.4.1 is now installed, but Homebrew only supplies a `tarm64osx` runtime; it is not a simulator-built Chez library, and linking it would not prove the requested simulator interpreter behavior. I’m documenting the successful build/audit and marking runtime resolution, GPU readback, and GC ordering as unrun, with the concrete runtime limitation and required follow-up.
+apply patch
+patch: completed
+/Users/sto/workspace/datomworld-pt-ios2/tools/chez-ios.md
+diff --git a/tools/chez-ios.md b/tools/chez-ios.md
+index 7c5b64217de1404d4debee72ca23afd1f3b167e9..878125d8a4f106e0de39f02c98475fc0d56eea0d
+--- a/tools/chez-ios.md
++++ b/tools/chez-ios.md
+@@ -494,3 +494,68 @@
+ link, UIKit support, GPU behavior and GC proof remain later integration work.
+ Only this new build guide was changed; no Rust, CLJC, Jolt, demo, app or
+ configuration source was changed.
++
++## W0b stage 2 — arm64 iOS Simulator substitution (2026-12-01)
++
++**Owner-directed substitution:** no physical iPhone was available, so this
++stage used the installed iPhone 17 Pro simulator (iOS 26.2) on an Apple-silicon
++Mac running Xcode 27.2. This is simulator evidence only. It proves no behavior
++on a physical iPhone. Device-only items remain device machine-type runtime
++behavior and real-device GPU, lifecycle, and UIKit presentation.
++
++The requested Rust target spelling `aarch64-apple-ios-simulator` is not in the
++installed Rust 1.100.1 target list. That compiler names its arm64 simulator
++target `aarch64-apple-ios-sim`; this canonical target was installed and used
++for the same frozen Rust sources. No source or ABI changes were made. Exact
++build command:
++
++```sh
++timeout 600s cargo rustc --lib --crate-type staticlib --release --locked \
++  --target aarch64-apple-ios-sim
++timeout 600s cargo rustc --lib --crate-type staticlib --release --locked \
++  --target aarch64-apple-ios-sim --features test-readback
++```
++
++Both builds passed. `llvm-nm` from the matching Rust 1.100.1 LLVM 23 toolchain
++was used; Xcode's LLVM reader rejected LLVM 23 bitcode in Rust standard
++library archive members, so its partial output was not used. Exact namespace
++diffs against `exports.darwin` (plus the gated readback symbol) were empty:
++
++```text
++production: 18 definitions; diff -u expected actual -> empty (0 bytes), exit 0
++readback:   19 definitions; diff -u expected actual -> empty (0 bytes), exit 0
++```
++
++The audited archive SHA-256 values were:
++
++```text
++production  8f575a65e9b43096a50c112eef25216d2e0b9a9bc042761f31592ddbec966511
++readback    73ae4d8f61e37773a454acf5404b47fd8a3110af8ce37d75ae6aa7d8d0ae49e3
++```
++
++The Chez substitution is narrower than a runtime result: the host's
++Homebrew Chez 10.4.1 package supplies the `tarm64osx` machine and a macOS
++library, not an iOS Simulator Chez library. Its host machine type is relevant
++to a macOS-host process probe only. The DESIGN's `tpb64l` source-level
++confirmation remains intact, but no `(machine-type)` was observed in an iOS
++Simulator Chez process; runtime behavior of the device image also remains
++unverified. The installed simulator runtime is iOS 26.2, not macOS userland,
++and a macOS Chez library cannot be substituted for a simulator-linked Chez
++runtime without invalidating this gate.
++
++### Stage 2 gate record
++
++| Gate | Result |
++|---|---|
++| Simulator-target release staticlib | PASS using Rust's canonical `aarch64-apple-ios-sim` spelling |
++| Exact public-symbol audit | PASS: production 18/18 and readback 19/19; both diffs empty |
++| Chez static registration and calls from interpreter | NOT RUN: no simulator-built Chez runtime/library or simulator harness was available; archive symbol equality is not runtime resolution |
++| `SURF_HEADLESS` Metal clear/draw/readback from interpreter | NOT RUN: no simulator interpreter harness; no pixels or ±1/255 claim are made. The simulator GPU path is real Metal and this probe remains meaningful when run. |
++| GC during blocking FFI strict timestamp ordering | NOT RUN: requires the threaded simulator Chez/libffi runtime and its native gate harness; no GC progress claim is made |
++| Physical-device checks | NOT RUN: physical iPhone unavailable; device `tpb64l` runtime, GPU, UIKit, and lifecycle remain device-only |
++
++The static archive gates close only the simulator-target build and exported
++namespace checks. They do not close any runtime gate. The requested
++interpreter-driven probe plan must be resumed once a simulator-compatible
++threaded Chez 10.4.1 plus libffi build is available. No C-ABI, Rust, CLJC,
++demo, app, dependency, or configuration files were changed for this stage.
+
+exec
+/bin/zsh -lc "git diff --check && git status --short && git diff --stat && git diff -- tools/chez-ios.md | tail -120 && git diff > /tmp/w0b-ios-stage2.patch && ls -l /tmp/w0b-ios-stage2.patch && git add tools/chez-ios.md && git commit -m 'docs: record iOS simulator stage 2 evidence' && git rev-parse HEAD && git status --short" in /Users/sto/workspace/datomworld-pt-ios2
+ succeeded in 299ms:
+ M tools/chez-ios.md
+ tools/chez-ios.md | 65 +++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 65 insertions(+)
+diff --git a/tools/chez-ios.md b/tools/chez-ios.md
+index 7c5b6421..878125d8 100644
+--- a/tools/chez-ios.md
++++ b/tools/chez-ios.md
+@@ -494,3 +494,68 @@ remains unproven. The loader selection, bytecode/libffi packaging, SDK app
+ link, UIKit support, GPU behavior and GC proof remain later integration work.
+ Only this new build guide was changed; no Rust, CLJC, Jolt, demo, app or
+ configuration source was changed.
++
++## W0b stage 2 — arm64 iOS Simulator substitution (2026-12-01)
++
++**Owner-directed substitution:** no physical iPhone was available, so this
++stage used the installed iPhone 17 Pro simulator (iOS 26.2) on an Apple-silicon
++Mac running Xcode 27.2. This is simulator evidence only. It proves no behavior
++on a physical iPhone. Device-only items remain device machine-type runtime
++behavior and real-device GPU, lifecycle, and UIKit presentation.
++
++The requested Rust target spelling `aarch64-apple-ios-simulator` is not in the
++installed Rust 1.100.1 target list. That compiler names its arm64 simulator
++target `aarch64-apple-ios-sim`; this canonical target was installed and used
++for the same frozen Rust sources. No source or ABI changes were made. Exact
++build command:
++
++```sh
++timeout 600s cargo rustc --lib --crate-type staticlib --release --locked \
++  --target aarch64-apple-ios-sim
++timeout 600s cargo rustc --lib --crate-type staticlib --release --locked \
++  --target aarch64-apple-ios-sim --features test-readback
++```
++
++Both builds passed. `llvm-nm` from the matching Rust 1.100.1 LLVM 23 toolchain
++was used; Xcode's LLVM reader rejected LLVM 23 bitcode in Rust standard
++library archive members, so its partial output was not used. Exact namespace
++diffs against `exports.darwin` (plus the gated readback symbol) were empty:
++
++```text
++production: 18 definitions; diff -u expected actual -> empty (0 bytes), exit 0
++readback:   19 definitions; diff -u expected actual -> empty (0 bytes), exit 0
++```
++
++The audited archive SHA-256 values were:
++
++```text
++production  8f575a65e9b43096a50c112eef25216d2e0b9a9bc042761f31592ddbec966511
++readback    73ae4d8f61e37773a454acf5404b47fd8a3110af8ce37d75ae6aa7d8d0ae49e3
++```
++
++The Chez substitution is narrower than a runtime result: the host's
++Homebrew Chez 10.4.1 package supplies the `tarm64osx` machine and a macOS
++library, not an iOS Simulator Chez library. Its host machine type is relevant
++to a macOS-host process probe only. The DESIGN's `tpb64l` source-level
++confirmation remains intact, but no `(machine-type)` was observed in an iOS
++Simulator Chez process; runtime behavior of the device image also remains
++unverified. The installed simulator runtime is iOS 26.2, not macOS userland,
++and a macOS Chez library cannot be substituted for a simulator-linked Chez
++runtime without invalidating this gate.
++
++### Stage 2 gate record
++
++| Gate | Result |
++|---|---|
++| Simulator-target release staticlib | PASS using Rust's canonical `aarch64-apple-ios-sim` spelling |
++| Exact public-symbol audit | PASS: production 18/18 and readback 19/19; both diffs empty |
++| Chez static registration and calls from interpreter | NOT RUN: no simulator-built Chez runtime/library or simulator harness was available; archive symbol equality is not runtime resolution |
++| `SURF_HEADLESS` Metal clear/draw/readback from interpreter | NOT RUN: no simulator interpreter harness; no pixels or ±1/255 claim are made. The simulator GPU path is real Metal and this probe remains meaningful when run. |
++| GC during blocking FFI strict timestamp ordering | NOT RUN: requires the threaded simulator Chez/libffi runtime and its native gate harness; no GC progress claim is made |
++| Physical-device checks | NOT RUN: physical iPhone unavailable; device `tpb64l` runtime, GPU, UIKit, and lifecycle remain device-only |
++
++The static archive gates close only the simulator-target build and exported
++namespace checks. They do not close any runtime gate. The requested
++interpreter-driven probe plan must be resumed once a simulator-compatible
++threaded Chez 10.4.1 plus libffi build is available. No C-ABI, Rust, CLJC,
++demo, app, dependency, or configuration files were changed for this stage.
+-rw-r--r--@ 1 sto  wheel  4163 Dec  1 01:36 /tmp/w0b-ios-stage2.patch
+[detached HEAD 01c50eaa] docs: record iOS simulator stage 2 evidence
+ 1 file changed, 65 insertions(+)
+01c50eaa3d8f137a668af302a11bc96b14f4b94a
+
+codex
+Completed-GMT: 2026-12-01 01:36:30 GMT  
+Completed-Local: 2026-12-01 08:36:30 Asia/Ho_Chi_Minh
+
+Committed the stage 2 evidence to `01c50eaa3d8f137a668af302a11bc96b14f4b94a`. The backup diff is `/tmp/w0b-ios-stage2.patch`; the worktree is clean.
+
+The simulator-target staticlib build passed using Rust’s canonical target name, `aarch64-apple-ios-sim` (the requested `aarch64-apple-ios-simulator` name is unsupported by this Rust toolchain). Symbol audits passed with empty diffs: 18 production exports and 19 with the readback feature.
+
+**The interpreter runtime gates remain unrun:** the available Chez 10.4.1 package is built for macOS, not iOS Simulator. I did not claim runtime symbol resolution, Metal readback pixels, or GC-during-blocking-FFI ordering. The documentation records these limits and the owner-directed simulator substitution in [tools/chez-ios.md](/Users/sto/workspace/datomworld-pt-ios2/tools/chez-ios.md). No physical iPhone was available; device behavior remains unproven.
+tokens used
+62,463
+Completed-GMT: 2026-12-01 01:36:30 GMT  
+Completed-Local: 2026-12-01 08:36:30 Asia/Ho_Chi_Minh
+
+Committed the stage 2 evidence to `01c50eaa3d8f137a668af302a11bc96b14f4b94a`. The backup diff is `/tmp/w0b-ios-stage2.patch`; the worktree is clean.
+
+The simulator-target staticlib build passed using Rust’s canonical target name, `aarch64-apple-ios-sim` (the requested `aarch64-apple-ios-simulator` name is unsupported by this Rust toolchain). Symbol audits passed with empty diffs: 18 production exports and 19 with the readback feature.
+
+**The interpreter runtime gates remain unrun:** the available Chez 10.4.1 package is built for macOS, not iOS Simulator. I did not claim runtime symbol resolution, Metal readback pixels, or GC-during-blocking-FFI ordering. The documentation records these limits and the owner-directed simulator substitution in [tools/chez-ios.md](/Users/sto/workspace/datomworld-pt-ios2/tools/chez-ios.md). No physical iPhone was available; device behavior remains unproven.
