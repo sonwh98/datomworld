@@ -21,15 +21,15 @@ From a clean Chez v10.4.1 checkout:
 ```sh
 export NDK="$HOME/.local/share/mise/installs/android-sdk/1.0/ndk/27.0.12077973"
 export TC="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"
-mkdir -p /tmp/w5b-ndk-shims
-cat > /tmp/w5b-ndk-shims/aarch64-linux-android21-gcc <<'SH'
+mkdir -p /tmp/chez-ndk-shims
+cat > /tmp/chez-ndk-shims/aarch64-linux-android21-gcc <<'SH'
 #!/bin/sh
 exec "$HOME/.local/share/mise/installs/android-sdk/1.0/ndk/27.0.12077973/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android21-clang" "$@"
 SH
-chmod +x /tmp/w5b-ndk-shims/aarch64-linux-android21-gcc
-ln -sf "$TC/llvm-ar" /tmp/w5b-ndk-shims/aarch64-linux-android21-ar
-ln -sf "$TC/llvm-ranlib" /tmp/w5b-ndk-shims/aarch64-linux-android21-ranlib
-export PATH="/tmp/w5b-ndk-shims:$TC:$PATH"
+chmod +x /tmp/chez-ndk-shims/aarch64-linux-android21-gcc
+ln -sf "$TC/llvm-ar" /tmp/chez-ndk-shims/aarch64-linux-android21-ar
+ln -sf "$TC/llvm-ranlib" /tmp/chez-ndk-shims/aarch64-linux-android21-ranlib
+export PATH="/tmp/chez-ndk-shims:$TC:$PATH"
 export CC_FOR_BUILD=cc
 cd /tmp/chez-android
 ./configure --machine=tarm64le \
@@ -73,11 +73,11 @@ Push the executable and generated target heaps while preserving Chez's machine
 heap directory:
 
 ```sh
-adb -s emulator-5554 shell 'mkdir -p /data/local/tmp/w5b-chez/boot/tarm64le'
-adb -s emulator-5554 push /tmp/chez-android/tarm64le/bin/tarm64le/scheme /data/local/tmp/w5b-chez/scheme
-adb -s emulator-5554 push /tmp/chez-android/boot/tarm64le/petite.boot /tmp/chez-android/boot/tarm64le/scheme.boot /data/local/tmp/w5b-chez/boot/tarm64le/
-adb -s emulator-5554 push /tmp/w5b-hello.ss /data/local/tmp/w5b-chez/hello.ss
-adb -s emulator-5554 shell 'cd /data/local/tmp/w5b-chez && SCHEMEHEAPDIRS=/data/local/tmp/w5b-chez/boot/tarm64le ./scheme -q hello.ss'
+adb -s emulator-5554 shell 'mkdir -p /data/local/tmp/chez-android/boot/tarm64le'
+adb -s emulator-5554 push /tmp/chez-android/tarm64le/bin/tarm64le/scheme /data/local/tmp/chez-android/scheme
+adb -s emulator-5554 push /tmp/chez-android/boot/tarm64le/petite.boot /tmp/chez-android/boot/tarm64le/scheme.boot /data/local/tmp/chez-android/boot/tarm64le/
+adb -s emulator-5554 push /tmp/chez-hello.ss /data/local/tmp/chez-android/hello.ss
+adb -s emulator-5554 shell 'cd /data/local/tmp/chez-android && SCHEMEHEAPDIRS=/data/local/tmp/chez-android/boot/tarm64le ./scheme -q hello.ss'
 ```
 
 The hello script contains `(display "hello")` and `(newline)`. Exact adb output:
@@ -96,14 +96,14 @@ The worktree Jolt bootstrap was run with mise (`zsh -ic 'bb bootstrap:jolt'`).
 It verified the pinned Jolt fork `25c3a8b7fd4b833412bd708a664e57b6ad67153f`
 and reported `jolt smoke (+ 1 2) => 3`. The source paths needed by the Jolt
 Chez launcher were pushed from that pinned worktree checkout to
-`/data/local/tmp/w5b-chez/jolt`: `host/`, `jolt-core/`, `stdlib/`,
+`/data/local/tmp/chez-android/jolt`: `host/`, `jolt-core/`, `stdlib/`,
 `compatibility/`, `vendor/irregex/`, and the `vendor/{fs,process,cli,grenadine,grenadine-generated}/` directories.
 
 Command run on the emulator:
 
 ```sh
-cd /data/local/tmp/w5b-chez/jolt && \
-  SCHEMEHEAPDIRS=/data/local/tmp/w5b-chez/boot/tarm64le \
+cd /data/local/tmp/chez-android/jolt && \
+  SCHEMEHEAPDIRS=/data/local/tmp/chez-android/boot/tarm64le \
   ../scheme --script host/chez/cli.ss -e "(+ 1 2)"
 ```
 
