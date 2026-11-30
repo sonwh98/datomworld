@@ -329,6 +329,10 @@
    ;; the waitset library's result carries the store its :advance wrote
    "src/cljc/dao/stream/waitset.cljc"
    {["check" :map] 1}
+   ;; W5 postgraphics landing: segment constructs the lowering state map;
+   ;; its color and depth :store entries specify attachment store operations.
+   "src/cljc/dao/postgraphics/lowering.cljc"
+   {["segment" :map] 2}
    ;; a dao.space published-index handle, not a VM store; and the two
    ;; datomic-compat published-read sites (the query value the reader
    ;; returns, and the checked-source realization), whose payloads name
