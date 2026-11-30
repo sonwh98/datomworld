@@ -74,14 +74,14 @@
                          *command-line-args*)))}
 
   jolt
-  {:doc "Run jolt -Srepro -M:jolt with the arguments given (a script path, -e ...), under build/tools/jolt-env.sh (Lane B: --target chez|gambit; a fail-closed identity preflight child runs first, then the arguments pass through unchanged)"
+  {:doc "Run jolt -Srepro -M:jolt with the arguments given (a script path, -e ...), under build/tools/jolt-env.sh (Lane B: --target chez|gambit|guile; a fail-closed identity preflight child runs first, then the arguments pass through unchanged)"
    :task (System/exit
            (:exit (apply shell {:continue true} "bb" "-cp" "src/dev"
                          "src/dev/jolt_target_run.clj" "--"
                          *command-line-args*)))}
 
   smoke:jolt-target
-  {:doc "Lane B target-aware launcher smoke: run a trivial child under the requested host scheme through the jolt-launch seam (--target chez, the default, or --target gambit via JOLT_GAMBIT) and fail closed unless the child itself reports jolt-target: <target> (needs bb bootstrap:jolt; the gambit leg needs the mise-pinned gsi)"
+  {:doc "Lane B target-aware launcher smoke: run a trivial child under the requested host scheme through the jolt-launch seam (--target chez, the default, --target gambit via JOLT_GAMBIT, or --target guile via JOLT_GUILE) and fail closed unless the child itself reports jolt-target: <target> (needs bb bootstrap:jolt; the gambit leg needs the mise-pinned gsi)"
    :task (System/exit
            (:exit (apply shell {:continue true} "bb" "-cp" "src/dev"
                          "src/dev/jolt_target_smoke.clj"
@@ -304,7 +304,7 @@
                          *command-line-args*)))}
 
   yin-repl
-  {:doc "Launch yin.repl on JVM, Node, Dart, Jolt Chez or Jolt Gambit. Run bb yin-repl --help for backend options."
+  {:doc "Launch yin.repl on JVM, Node, Dart, Jolt Chez, Jolt Gambit, or Jolt Guile. Run bb yin-repl --help for backend options."
    :task (System/exit
            (:exit (apply shell {:continue true :shutdown nil} "bb" "-cp" "src/dev"
                          "src/dev/yin_repl_launch.clj" *command-line-args*)))}

@@ -13,7 +13,10 @@
 ;;             host/gambit/gambitcheck.ss` under GAMBIT_PREFIX — see
 ;;             host/gambit/ffi/README.md in the jolt checkout)
 ;;
-;; Every launch exports JOLT_TARGET=<chez|gambit> into the child; the child
+;;   :guile  -> ". build/tools/jolt-env.sh && exec \"$JOLT_GUILE\""
+;;              with --no-auto-compile; -s selects the source session.
+;;
+;; Every launch exports JOLT_TARGET=<chez|gambit|guile> into the child; the child
 ;; (or the driver on its behalf) prints the identity line
 ;; "jolt-target: <target>" and the driver ASSERTS the observed line equals the
 ;; requested target before trusting any pass/fail. Absent line or mismatch is
@@ -26,7 +29,7 @@
             [clojure.string :as str]))
 
 
-(def known-targets #{:chez :gambit})
+(def known-targets #{:chez :gambit :guile})
 
 
 (defn resolve-target
@@ -55,7 +58,7 @@
         (cond
           (= "--target" a)
           (do (when-not (seq (rest args))
-                (throw (ex-info "--target needs a value (chez or gambit)"
+                (throw (ex-info "--target needs a value (chez, gambit, or guile)"
                                 {:arg a})))
               (recur (subvec args 2) (resolve-target (nth args 1)) acc))
           (str/starts-with? a "--target=") (recur (subvec args 1) (resolve-target (subs a 9)) acc)
@@ -103,7 +106,11 @@
              :chez (str "export JOLT_TARGET=chez"
                         " && exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt" alias script "\"$@\"")
              :gambit (str "export JOLT_TARGET=gambit"
-                          " && exec \"$JOLT_GAMBIT\"" script "\"$@\""))))))
+                          " && exec \"$JOLT_GAMBIT\"" script "\"$@\"")
+             :guile (str "case \"${JOLT_GUILE:-}\" in /*) ;; *) "
+                         "echo 'Run bb bootstrap:jolt to resolve JOLT_GUILE' >&2; exit 1;; esac && "
+                         "export JOLT_TARGET=guile"
+                         " && exec \"$JOLT_GUILE\" --no-auto-compile" script "\"$@\""))))))
 
 
 (defn run-child
@@ -177,7 +184,8 @@
 
 (def ^:private identity-probe-forms
   {:chez "(do (println (str \"jolt-target: \" (or (System/getenv \"JOLT_TARGET\") \"chez\"))))"
-   :gambit "(begin (display \"jolt-target: \")(display (or (getenv \"JOLT_TARGET\") \"gambit\"))(newline))"})
+   :gambit "(begin (display \"jolt-target: \")(display (or (getenv \"JOLT_TARGET\") \"gambit\"))(newline))"
+   :guile "(if (string=? (version) \"3.0.11\") (display \"jolt-target: guile\\n\") (exit 1))"})
 
 
 (defn identity-probe-form
@@ -192,10 +200,10 @@
    fork's Gambit FFI tier carries no native wrapper / build CLI yet —
    host/gambit/ffi/README.md): `lane` names the refusing driver in the error."
   [target lane]
-  (when (= :gambit (resolve-target target))
+  (when (not= :chez (resolve-target target))
     (binding [*out* *err*]
-      (println lane "FAILED: target gambit is not qualified for this lane;"
-               "the Gambit FFI tier does not carry it yet"
+      (println lane "FAILED: target" (name (resolve-target target)) "is not qualified for this lane;"
+               "this lane requires the Chez FFI tier"
                "(jolt fork host/gambit/ffi/README.md); refusing to run"))
     (System/exit 1)))
 
@@ -209,7 +217,10 @@
   ([target context {:keys [identity-opt-out]}]
    (let [t (resolve-target target)]
      (when-not (true? identity-opt-out)
-       (let [r (run-child {:target t} "-e" (identity-probe-form t))]
+       (let [r (run-child {:target t} (if (= t :guile) "-c" "-e") (identity-probe-form t))]
+         (when-not (zero? (:exit r))
+           (throw (ex-info (str context " identity preflight failed: " (:err r))
+                           {:exit (:exit r)})))
          (assert-child-target! {:target t
                                 :output (str (:out r) (:err r))
                                 :context context})
