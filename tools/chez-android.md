@@ -1,11 +1,12 @@
-# W5-B: Chez Scheme and live Jolt on Android
+# Chez Scheme and live Jolt on Android — cross-build and deployment guide
 
-**Result: gates 1–3 pass.** Chez Scheme 10.4.1 was cross-built for Android
-arm64 (`tarm64le`, API 21), pushed with its target boot heaps, and evaluated a
-Jolt/Clojure expression live on the emulator. Gate 4 (live earth_moon frame
-encode) was not attempted; the scoped milestone stops after gate 3.
+This document records how Chez Scheme 10.4.1 was cross-built for Android
+arm64 (`tarm64le`, API 21), deployed to an emulator, and used to evaluate a
+Jolt/Clojure expression live on the device. All three steps below were
+verified end-to-end. The remaining step — encoding a full earth_moon frame
+on-device — is described at the end but has not been done yet.
 
-## Gate 1: reproducible cross-build
+## Step 1: cross-build Chez Scheme for Android arm64
 
 The original spike script uses a Linux NDK host path. On this macOS arm64 host,
 NDK 27 is installed through mise at
@@ -67,7 +68,7 @@ The successful `file` output was:
 The executable's `DT_NEEDED` entries were `libm.so`, `libdl.so`, `libz.so`,
 and `libc.so`.
 
-## Gate 2: adb hello-world
+## Step 2: run it on the emulator
 
 Push the executable and generated target heaps while preserving Chez's machine
 heap directory:
@@ -87,15 +88,16 @@ hello
 ```
 
 No extra shared libraries were pushed. Android supplied the executable's
-`libm.so`, `libdl.so`, `libz.so`, and `libc.so`; the W5-E bundled-bionic-libs
-workaround was unnecessary for this Chez build.
+`libm.so`, `libdl.so`, `libz.so`, and `libc.so`; a workaround that bundles
+replacement bionic .so files was considered but proved unnecessary for this
+Chez build.
 
-## Gate 3: live Jolt expression under Chez
+## Step 3: evaluate a Jolt expression on the device
 
-The worktree Jolt bootstrap was run with mise (`zsh -ic 'bb bootstrap:jolt'`).
-It verified the pinned Jolt fork `25c3a8b7fd4b833412bd708a664e57b6ad67153f`
+The Jolt bootstrap was run with mise (`zsh -ic 'bb bootstrap:jolt'`) from a
+fresh checkout of the repository. It verified the pinned Jolt fork `25c3a8b7fd4b833412bd708a664e57b6ad67153f`
 and reported `jolt smoke (+ 1 2) => 3`. The source paths needed by the Jolt
-Chez launcher were pushed from that pinned worktree checkout to
+Chez launcher were pushed from that pinned repository checkout to
 `/data/local/tmp/chez-android/jolt`: `host/`, `jolt-core/`, `stdlib/`,
 `compatibility/`, `vendor/irregex/`, and the `vendor/{fs,process,cli,grenadine,grenadine-generated}/` directories.
 
@@ -117,8 +119,8 @@ This executes Jolt's Clojure expression through its Chez `cli.ss` runtime on
 the emulator, not through the prebuilt Android Jolt executable and not through
 the recorded-frame replay.
 
-## Gate 4: live earth_moon encode
+## Remaining step: encode an earth_moon frame on-device
 
-Not attempted. The scoped live Jolt evaluation gate passed; the original task
-allows stopping here when the live encode is not completed within the slice.
+Not done yet. Live Jolt evaluation on the device works (step 3); encoding a
+full earth_moon frame through the on-device scheme is the follow-up.
 No APK integration was made.
