@@ -1,0 +1,8 @@
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.host.gate-test
+
+Ran 14 tests containing 193 assertions.
+0 failures, 0 errors.

@@ -3,8 +3,8 @@
 {:lane :cljd,
  :root yin.repl.main,
  :features #{:cljd :clj},
- :total 163,
- :shared 157,
+ :total 165,
+ :shared 159,
  :lane-specific 6,
  :class-legend
  {:codec-track "codec track, untouched (§8.3)",
@@ -257,6 +257,10 @@
    :ns yang.clojure.core-module,
    :shared true,
    :classes #{:none}}
+  {:file "src/cljc/yang/clojure/numeric.cljc",
+   :ns yang.clojure.numeric,
+   :shared true,
+   :classes #{:none}}
   {:file "src/cljc/yang/clojure/prelude.cljc",
    :ns yang.clojure.prelude,
    :shared true,
@@ -277,6 +281,10 @@
    :ns yang.core.module,
    :shared true,
    :classes #{:none}}
+  {:file "src/cljc/yang/core/numeric_token.cljc",
+   :ns yang.core.numeric-token,
+   :shared true,
+   :classes #{:dialect-arm}}
   {:file "src/cljc/yang/core/prelude.cljc",
    :ns yang.core.prelude,
    :shared true,
