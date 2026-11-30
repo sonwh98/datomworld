@@ -1,0 +1,24 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+The orchestrator's 23:38 `guileyinrepl` rerun (`run.SQNg4w`) failed earlier still — at the identity preflight, before `jolt-env.sh` existed; their guiledht run got past that via make's own resolution. Both facts noted for the report.
+
+---
+
+**Report — EUy8BL startup refusal: root cause, fix, and execution status**
+
+**Session:** 779b6f3d-6c1d-4b91-b270-1f3360463702 (r3 continuation) · **Branch:** `guile/stores` @ `3a7ad07a` (pushed)
+
+## The call site found
+
+- **Thrower:** `host/guile/host-statics.ss:31` — `joltffi-public-blocking-raise`, whose Guile-specific message is the one in the log. Its only reachable producers are the four `"file"` host members registered by the *shared* Gambit file at `host/gambit/host-statics.ss:201-207`: the `java.io.File` constructor is shimmed (`make-jhost "file" path`, `getPath` answers via `jhost-state`), but `exists`/`isDirectory`/`canWrite`/`mkdirs` route to that refusal (verified: no other in-tree caller of the Guile message exists).
+- **Caller:** the child's startup store open (`--index-store dht:<dir>`) executes upstream `dao.space.store`'s `:clj` branch — no `:jolt` reader conditional — which runs the `java.io.File` preflight; per the recorded P1e probes, that is `src/cljc/dao/space/store.cljc:114-126` (`dir-refusal` → `(java.io.File. dir)` + member checks), cited in `collab/yin-repl/1795360785000-architect-store-swap-design…findings.md:234`. On Gambit the P3 slice intercepted at `posix-file/realpath` (the C4 boundary) *before* any File call; on Guile `realpath` is now real, so execution proceeds into the preflight and the refusing members fire — which is exactly why this surfaced only now, with real seams behind it.
+
+## The fix (working tree, `host/guile/host-statics.ss`, +25 lines)
+
+After the shared load, re-register the four members with real Guile-core implementations — the audit-qualified w8 filesystem surface: `exists` = `file-exists?`; `isDirectory` = guarded `stat:type`; `canWrite` = `access? … W_OK`; `mkdirs` = recursive `mkdir` with JVM semantics (true only when the leaf was created; EEXIST/failure → false). `register-host-methods!` merges per member, so `getPath` and the Gambit C4 refusal in the shared file are untouched — Gambit behavior is unchanged. Unwritable directories still flow into upstream's named `dir-refusal`; no success is faked. Run-sheet addendum records the whole chain plus the suggested commit `fix(guile): answer java.io.File preflight members for the durable stores`.
+
+## Gate verdicts — not run, and why
+
+This session still denies every execution form — `make` (bare, `-n`, env-prefixed), both guile paths, `sh`, `source` (structurally blocked: "evaluates arguments as shell code") — and `git add`/commit. So I could not run `make guiledht`/`guiledht-durable` and could not commit; the fix sits as an uncommitted working-tree edit (tree diff: exactly the 25 lines in `host/guile/host-statics.ss`; nothing else touched — your parallel `guileyinrepl` run is unaffected, and note it will *need* this fix for transcript rows 14–19, which swap to `file:`/`dht:` stores through the same preflight).
+
+**To close out:** commit the file, then serially (env inline — a sourced file can't persist across my tool calls anyway):
+`JOLT_GUILE=/Users/sto/.local/share/mise/installs/guile/3.0.11/bin/guile make guiledht`, then the same with `guiledht-durable` (7200s budgets embedded). If a *new* member refusal appears further down the startup path, extend the same registration — the collab record shows no other File members on this path. Full details: `build/guile-5b/EVIDENCE-RUN-SHEET.md` addendum.

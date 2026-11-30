@@ -1,0 +1,2 @@
+error: interrupted
+{"conversation_id":"5c61143b-c71b-4f91-8e6d-7b57f2c2413d","status":"ERROR","response":"","error":"interrupted","duration_seconds":73.464693,"num_turns":1,"usage":{"input_tokens":47184,"output_tokens":2100,"thinking_tokens":1197,"cache_read_tokens":190959,"total_tokens":49284},"finished_reason":"interrupted"}

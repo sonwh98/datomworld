@@ -1,0 +1,57 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+All verification is done. Here is the deliverable.
+
+---
+
+**Role:** Engineer (Phase 5b `guile/stores`, r3 resume) · **Model:** glm-5.3 · **Date:** 2026-11-30 (+07) · **Branch:** `guile/stores` @ `3a7ad07a` = `origin/guile/stores` (verified `git rev-parse` agree; tree clean)
+
+## ⚠️ Headline: this session could not execute anything
+
+Every execution, write, and cross-repo path was auto-denied by the session's permission mode — probed before planning, per my memory of this track's conditioning: `make guiledht`, `guile --version`, `mise ls`, `ssh jupiter`, `git commit --dry-run`, `python3 -c`, sandbox-disabled runs, and Write/Edit inside the worktree all returned "requires approval" (auto-denied); reads outside the worktree (the r2 stdout log at `~/workspace/datomworld/collab/jolt/…`, `~/.claude-glm/settings.json`) were hard-fenced. Only narrow read-only commands ran. **No gate was run by me; nothing was committed; nothing was pushed.** What follows is a full read-only verification of the landed state plus the turnkey run plan. To actually finish the slice, re-run this brief in a session that permits `make`, `guile`, `ssh`, and `git push` (or approve those prompts).
+
+## What the prior round's 4 commits did (read from `git log -p 8597bb9e..HEAD`)
+
+- **`a89e2603` feat(guile): wire durable Yin stores and UDP transport** (+866/−62, 15 files) — the core slice. `host/guile/yin-file.ss` (content-log frames s32be-length-prefixed, `O_NOFOLLOW` opens, fcntl-lock hold-table keyed by dev/ino so a same-process second open is refused instead of silently dropping the POSIX lock, realpath, `O_DIRECTORY` fsync, `O_EXCL` write-new with 0600 private mode); `host/guile/yin-udp.ss` (nonblocking UDP, select-readiness, native EAGAIN/EWOULDBLOCK errno → nil); jolt overlays `dao/posix/file.jolt` (fail-closed log wrapper) and `dao/stream/udp.jolt` (native `bind!` with bind-failed/closed/send-failed events, 64-datagram step budget); `jolt.guile.yin` rewired from the mem-only refusal to the real `yin.shell.main` composition with `jolt.ffi` host-module retention; boot factored into reusable `guile-yin-launch` + fixture roots; gates `test/guile/yin-dht.py` (imports the Gambit durable driver), `yin-dht-main.ss`, fixture `test/guile/fixtures/p5b/durable.jolt` (crypto KATs, exclusive-create, alias-lock, precommit, realpath probes), Makefile targets `guiledht`/`guiledht-durable`; platform.c `jolt_guile_lock_file` (non-variadic `F_SETLK` whole-file write lock, exactly the audit's prescribed shim); transcript extended 17→24 rows; **P3 fix** (message aligned) + **P3 pin** (new "adapter variadic backstop" refusal row in `ffi-gate.ss`).
+- **`6aab26a1` chore(gambit): refresh seed** — 124-line `host/gambit/seed/image.ss` re-mint (the emitter change re-minted, as 5a predicted).
+- **`f77e6c5a` test(guile)** — exact recovery bytes (restart must truncate the appended `\x00\x00` garbage back to the valid log) and stale-HEAD-temporary probe (`random-uuid` redefined so `atomic-replace!`'s exclusive temp create collides → "cannot replace …HEAD", HEAD unchanged, stale bytes intact).
+- **`3a7ad07a` fix(guile): retain host modules across Yin store switches** — `:ws {}` + `:composition-spec?` on the composition so `jolt.ffi` survives switches; gate seeds the RFC 8032 TEST-1 Ed25519 publisher key via `--dht-key` and asserts the signed-principal disclosure banner + no-WebSocket-listener line; transcript extended to 28 rows (dht def/reset/mem/recovered-HEAD).
+
+## What I added
+
+No code changes (execution/write denied). I verified read-only: the two riders' closures (below), the transcript's 28 rows against the implementation and the Gambit precedent message shapes (`Switched index store to …`, `is locked by another process`, `state: resumed from`, `dht: node … listening on` all match `test/gambit/*`), the audit Area-6 GO rows against the landed seams, the gate driver's regex/reply accounting (28 forms ↔ 28 rows; REPLIES alternation covers every probe reply and both failure shapes), CI wiring (DHT gates correctly absent from public `CI-GATES` — they're private-Datomworld verification per DESIGN), and the push state (HEAD = `origin/guile/stores`).
+
+## Gate status + evidence (as found; none run by me)
+
+**darwin-arm64, tree `3a7ad07a` (post-push, 22:36–22:37):**
+- `guileffi` **PASS (full)** incl. the new P3 backstop row — `build/guile/qualification/guileffi.Ekzran/gate.log:24-25`
+- `gambitseedcheck` **PASS** ("seed is current") — `build/guile/qualification/gambitseedcheck.GUhxoX/gate.log`
+- `guiledht`, `guiledht-durable`, `guileyinrepl` — **killed mid-boot at the r2 session's quota death** (runs `build/guile/guiledht/run.opQMFo`, `guiledht-durable/run.UkO7Yz`, `guileyinrepl/run.Vb97KC`; boots were progressing normally, ~320 s in, no errors before the kill). No completed run exists.
+- `guilecheck` **141/0** and `emittedheads` **254 OK** — `build/guile/darwin.vbPKSc/` at 22:29 (pre-`3a7ad07a`, but that commit touches only Yin-source/gate files these gates never load)
+- `adaptercheck`, `deadhost` — **failed on chez provisioning races** (`.cache/local/chezscheme-10.4.1` incomplete at 22:29; provisioning succeeded by 22:33 per `emittedheads.log`, so plain re-runs should pass)
+- `guileyinrepl` additionally needs `bb` on PATH (the 22:29 sweep died on `FileNotFoundError: 'bb'` — run gates from a mise-activated shell)
+
+**linux-x86_64:** no evidence exists. Jupiter leg entirely outstanding.
+
+## Rider closures
+
+- **P3 (backstop message)** — **closed with green post-push evidence**: `host/guile/host-ffi.ss:39` now reads "variadic **and by-value** signatures are unsupported…", matching emitter/README/gate, and the new adapter-level row pins it (`guileffi.Ekzran/gate.log:25`, PASS).
+- **P2 (jolt-layer crypto overlay row)** — **code-closed, evidence pending**: the fixture's `check-crypto` (`test/guile/fixtures/p5b/durable.jolt:21-49`) runs the real overlays — `dao.host.hash/sha256-bytes` FIPS "abc" KAT, `dao.host.sign` keypair-from-seed/sign/verify + tamper rejection, plus `yin.vm.linker.sign` envelope and `yin.vm.linker.head` trace/verify — asserted as `:write-new-crypto-ok` by `source.probe("crypto", …)` (`test/guile/yin-dht.py:131`). It first executes when `guiledht` runs green.
+
+## Capability dispositions (audit Area 6, all GO — none refused)
+
+| Surface | Disposition | Asserted by |
+|---|---|---|
+| realpath through symlinks | Qualified (`canonicalize-path`) | `:alias-lock-realpath-ok` probe |
+| Exclusive create (O_EXCL, 0600) | Qualified | `:write-new-ok` + python `st_mode == 0o600`; stale-temp + precommit probes pin `atomic-replace!` |
+| Advisory locking | Qualified via compiled non-variadic `F_SETLK` shim + dev/ino hold table | `:alias-lock-ok`, rival exit 1 "is locked by another process", HEAD unchanged; transcript lock rows |
+| Directory sync | Qualified (fsync on `O_DIRECTORY` fd) | restart-survival + exact-recovery-bytes assertions |
+| mtime (`sa-file-mtime-ms`) | Qualified (3a, signed FFI stat) | `guilecheck` §6 (141/0) |
+| UDP transport | Qualified (nonblocking + select + native errno) | two-peer idle replication, same bytes back |
+
+## Decisions
+
+1. Did not route gate execution through alternate invocation shapes (e.g. the python driver directly) after `make`/`guile` denials — that would launder a declined permission rather than adjust to it. 2. Treated the 22:29 `guilecheck`/`emittedheads` logs as valid for the final tree (diff-reachability reasoning above) but flagged their pre-commit timestamps. 3. Updated my memory: this conditioning now hit an *engineer* brief, so probe-before-planning applies regardless of role.
+
+## Unfinished work (the execution leg, turnkey)
+
+On **darwin** (mise shell so `bb` + guile 3.0.11 are on PATH, `DATOMWORLD_ROOT=../datomworld`): `make guiledht` and `make guiledht-durable` in tmux, 7200 s budgets, one log dir per run (both already embed 7200 s watchdogs); re-run `guileyinrepl`, `adaptercheck`, `deadhost`. On **jupiter** (`~/ci` scratch, paired checkouts at `3a7ad07a`, `JOLT_REQUIRE_GUILE=1`): the same plus `guileffi`, `guilecheck`. Top runtime risk to watch: the `--dht-key` surface and the two new banner assertions from `3a7ad07a` have never executed past boot (the shared `yin.shell.dht` options are confirmed real in the architect's store-swap design, but the exact disclosure strings are datomworld-side and unverified here). No new commits expected unless a gate fails; `guile/stores` is already pushed at `3a7ad07a`.

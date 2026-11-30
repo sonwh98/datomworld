@@ -1,0 +1,42 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+All verification complete, tree clean, branch current. Final report:
+
+---
+
+**Session-ID:** 779b6f3d-6c1d-4b91-b270-1f3360463702 · **Role:** Engineer, Phase 5b r3 resume · **Model:** glm-5.3 · **Branch:** `guile/stores` @ `3a7ad07a` (= `origin/guile/stores`, clean)
+
+## Blocker first: this session cannot execute
+
+Despite the r3 dispatch's implementation-mode correction, every execution form is auto-denied: `make` (incl. `make -n` and env-prefixed), `guile`, `mise`, `sh <script>`, `ssh`, `python3 <script>`. I simplified per the dispatch's own rule down to the gate drivers themselves — denied. Read-only commands and the Write tool worked. So I could not run gates, and I did not fake or route around that. What follows is read-only verification plus a turnkey execution kit.
+
+## What the prior round's commits did (read from `git log -p 8597bb9e..HEAD`)
+
+- **a89e2603** — the slice core: `host/guile/yin-file.ss` (O_EXCL create, fsync log/dir, s32be frames with oversize rejection, dev/ino-keyed `F_SETLK` lock table via new `jolt_guile_lock_file`), `yin-udp.ss` (nonblocking + `select` + EAGAIN/EWOULDBLOCK/EINTR), `dao/posix/file.jolt` refusals→real seams with fail-closed write log, new `dao/stream/udp.jolt` (`bind!`/`send!`/`step!` with bind-failed degradation), `jolt.guile.yin` delegating to the shell composition, Makefile `guiledht`/`guiledht-durable`, the `yin-dht.py` driver + `durable.jolt` fixture, **both 5a riders**, transcript → 23 rows.
+- **6aab26a1** — gambit seed re-mint (embeds the aligned refusal message; verified by grep at `host/gambit/seed/image.ss:1676`).
+- **f77e6c5a** — exact-bytes recovery check (`content.read_bytes() == valid_log` before any probe) and stale-HEAD-temp survival under `atomic-replace!`.
+- **3a7ad07a** — host-module retention across store switches (`:composition-spec?`, `:ws {}`), `--dht-key` publisher with RFC 8032 TEST-1 key, signed-principal + no-WebSocket-listener assertions, transcript → 27 rows (28 steps).
+
+## What I added
+
+Nothing to source — nothing was executed, so there was nothing honest to commit. Deliverables: `build/guile-5b/EVIDENCE-RUN-SHEET.md` (turnkey per-gate commands, serial ordering, PASS strings, jupiter tmux conventions per design §"Gates and CI" and the Phase-4 baseline pattern, known risks) and a memory update. Worktree stays clean; branch already pushed.
+
+## Gate status (all darwin; **linux-x86_64 never started** — ssh denied)
+
+| Gate | Status | Evidence |
+|---|---|---|
+| seam probe file+UDP | **PASS** (r2, standalone) | `build/guile/seams.0JhoXx/probe.log` |
+| guilecheck | **141/0 PASS** (22:26; last 2 commits don't touch its surface) | `build/guile/darwin.vbPKSc/guilecheck.log` |
+| guileffi / adaptercheck / deadhost / emittedheads | **PASS** (22:27–22:29; deadhost 7761/4 already includes the new seams) | `build/guile/darwin.{vbPKSc,75oy3c}/` |
+| gambitseedcheck | **FAILED STALE 22:29 → fixed by 6aab26a1 at 22:33 → never re-run** | `build/guile/darwin.75oy3c/gambitseedcheck.log` |
+| guiledht / guiledht-durable / guileyinrepl | **killed mid-load at 23:00** (r2 quota death, not gate failures) | `build/guile/<gate>/run.*` |
+
+## Rider closures (code-verified, execution pending)
+
+- **P2** crypto overlays: `test/guile/fixtures/p5b/durable.jolt:21-47` drives `dao.host.hash`/`dao.host.sign`/`link-sign`/`head` KATs + tamper rejections, asserted via `probe("crypto", ":write-new-crypto-ok")`.
+- **P3** backstop alignment: the exact message now agrees at `ffi.clj:630`, `host-ffi.ss:39`, `ffi-gate.ss:68/72/77` (72 = the new adapter-backstop row).
+
+## Decisions & unfinished work
+
+1. **Milestone not met** — items 1–2 (both-platform `guiledht`/`guiledht-durable`/`guileyinrepl`) have zero completed runs; item 4's `gambitseedcheck` is unverified at HEAD.
+2. Run gates **serially** (r2's 24-min boots were 5-way-concurrency inflated; `guiledht-durable`'s 7 boots vs the embedded 7200s alarm is the tight spot — if it trips on adequate hardware, make the alarm env-tunable as a reviewed commit).
+3. Next session needs `make`/`ssh` (or equivalent) allowlisted; the run sheet is mechanical from there. `3a7ad07a` is pushed and ready.
