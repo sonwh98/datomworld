@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="world.datom.postgraphics" android:versionCode="1" android:versionName="0.1">
+    package="world.datom" android:versionCode="1" android:versionName="0.1">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
-    <application android:label="dao.postgraphics" android:icon="@mipmap/ic_launcher"
+    <application android:label="DatomWorld" android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:hasCode="true" android:debuggable="true" android:extractNativeLibs="true"
         android:allowBackup="false">

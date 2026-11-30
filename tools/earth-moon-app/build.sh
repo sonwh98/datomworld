@@ -51,6 +51,6 @@ if [[ ! -f "$stage/debug.keystore" ]]; then
     -dname 'CN=Android Debug,O=datom.world,C=VN'
 fi
 "$bt/apksigner" sign --ks "$stage/debug.keystore" --ks-pass pass:android \
-  --out "$stage/dao-postgraphics.apk" "$stage/aligned.apk"
-"$bt/apksigner" verify --verbose "$stage/dao-postgraphics.apk"
-echo "APP_BUILD PASS mode=$mode apk=$stage/dao-postgraphics.apk"
+  --out "$stage/datomworld.apk" "$stage/aligned.apk"
+"$bt/apksigner" verify --verbose "$stage/datomworld.apk"
+echo "APP_BUILD PASS mode=$mode apk=$stage/datomworld.apk"

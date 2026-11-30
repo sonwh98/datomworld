@@ -101,7 +101,7 @@ int main(int argc,char **argv) {
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"Portrait");
     if(!SDL_Init(SDL_INIT_VIDEO)) { LOG("SDL_Init FAIL %s",SDL_GetError()); return 1; }
 #ifdef APP_SMOKE
-    SDL_Window *window=SDL_CreateWindow("dao.postgraphics",1080,2160,0);
+    SDL_Window *window=SDL_CreateWindow("DatomWorld",1080,2160,0);
     SDL_Renderer *renderer=SDL_CreateRenderer(window,NULL);
     if(!renderer) {LOG("SDL renderer FAIL %s",SDL_GetError()); SDL_Quit();return 1;}
     LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());
@@ -114,7 +114,7 @@ int main(int argc,char **argv) {
     }
     SDL_DestroyRenderer(renderer);
 #else
-    SDL_Window *window=SDL_CreateWindow("dao.postgraphics",1080,2160,SDL_WINDOW_VULKAN);
+    SDL_Window *window=SDL_CreateWindow("DatomWorld",1080,2160,SDL_WINDOW_VULKAN);
     if(!window) {LOG("SDL window FAIL %s",SDL_GetError());SDL_Quit();return 1;}
     LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());
     if(jolt_wgpu_layout_version()!=1) {SDL_Quit();return 1;}

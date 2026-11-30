@@ -192,7 +192,7 @@ Build, install, and launch:
 bash tools/earth-moon-app/build.sh scene    # APK at build/android-app/dao-postgraphics.apk
                                             # ("smoke" mode = SDL video-only gate)
 ~/Library/Android/sdk/platform-tools/adb install -r build/android-app/dao-postgraphics.apk
-~/Library/Android/sdk/platform-tools/adb shell am start -n world.datom.postgraphics/.MainActivity
+~/Library/Android/sdk/platform-tools/adb shell am start -n world.datom/.MainActivity
 ```
 
 Expected: the earth/moon scene renders and animates in portrait (ROTATION_0) with

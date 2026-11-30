@@ -1,4 +1,4 @@
-package world.datom.postgraphics;
+package world.datom;
 
 import org.libsdl.app.SDLActivity;
 
