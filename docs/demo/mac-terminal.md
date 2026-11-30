@@ -173,3 +173,48 @@ sequential ticks starting at that tick, encoding and validating every frame.
 `--auto-close` is accepted but always leaves the shared emulator running.
 Failures exit nonzero: 2 arguments, 3 device/boot, 4 artifacts, 5 encode/render,
 6 pull. A missing remote cdylib is pushed automatically when its local source exists.
+
+### Android app (interactive APK)
+
+The offscreen demo above drives a headless cdylib over adb. The installable app
+renders the same earth/moon scene in a real window on the emulator through
+SDL3 + the production `libjolt_wgpu.so` (ANativeWindow surface, Vulkan), with an
+app icon you can launch from the home screen. Details and the record-envelope
+format live in [`tools/earth-moon-app/README.md`](../../tools/earth-moon-app/README.md).
+
+Prerequisites: the same Android SDK/adb/emulator via mise as the demo above,
+plus `bb assets:earth-moon-rgba` for real textures (otherwise procedural).
+One-time per build host: the mise Android SDK + NDK 27 toolchain (`mise trust`).
+
+Build, install, and launch:
+
+```sh
+bash tools/earth-moon-app/build.sh scene    # APK at build/android-app/dao-postgraphics.apk
+                                            # ("smoke" mode = SDL video-only gate)
+~/Library/Android/sdk/platform-tools/adb install -r build/android-app/dao-postgraphics.apk
+~/Library/Android/sdk/platform-tools/adb shell am start -n world.datom.postgraphics/.MainActivity
+```
+
+Expected: the earth/moon scene renders and animates in portrait (ROTATION_0) with
+the same timeline and rotation directions as `bb demo:earth-moon-mac`, real
+textures when the `.rgba` assets were converted first, and the launcher icon on
+the home screen. The app logcats under the `DaoApp` tag (`SURFACE attach ... OK`,
+`APP_FRAME PASS presented=N`); `adb logcat -d -s DaoApp:I` shows them.
+
+Troubleshooting:
+
+- **App exits to the home screen immediately** — check `adb logcat -d -s DaoApp:I`:
+  a `GPU ERROR -7 ... NSView` / `SURFACE attach result=FAIL` line means the installed
+  APK predates the Android surface path (rebuild + reinstall; `build/` is gitignored,
+  so a stale APK from an older tree is the usual cause).
+- **Scene rotated 90°** — the build must run in portrait ROTATION_0; a forced
+  landscape orientation inside the physically-portrait emulator makes SurfaceFlinger
+  rotate the activity (and `adb screencap` hides it). Fixed on master; rebuild if
+  you see it.
+- **Moon orbits the wrong way** — must match the mac demo's direction; a stale
+  landscape-era timeline negation in `encode.clj` caused this (fixed on master).
+- **Stale cdylib in the APK** — rebuild the Android cdylib first (`cargo build
+  --release --locked --target aarch64-linux-android` via the NDK toolchain, as
+  wired in `tools/earth-moon-app/build.sh`), then rerun `build.sh scene`.
+- Keep the debug keystore under `build/android-app/` so reinstalls keep the same
+  signing identity (update-in-place installs).
