@@ -1,0 +1,8 @@
+(require (quote [dao.host.bytes :as bytes]) (quote [jolt.scheme :as scheme]))
+(def b (bytes/from-vector [1 2 3 255]))
+(println "LEN" (bytes/length b))
+(def scheme-len (scheme/eval-string "(lambda (bv) (bytevector-length bv))"))
+(println "SCHEME_LEN" (scheme-len b))
+(def write-bytes (scheme/eval-string "(lambda (path bv) (let ([p (open-output-file path)]) (put-bytevector p bv) (close-output-port p)))"))
+(write-bytes "/data/local/tmp/w5e-e3/out/bv-test.bin" b)
+(println "WROTE")
