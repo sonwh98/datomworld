@@ -1,0 +1,49 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-30 05:12:55 GMT
+Completed-Local: 2026-11-30 12:12:55 +07
+
+# W5-A adversarial review — commit `8939d9f7`
+
+## Verdict: **APPROVE**
+
+All six checklist items are substantively satisfied. I found no correctness, ABI, or scope blocker. The findings below are documentation/robustness nits plus explicitly disclosed scope boundaries. (I re-checked the built artifacts and the captured gate logs; I did not re-run the builds or the emulator.)
+
+## Independently verified (not just read from the README)
+
+| Claim | Check | Result |
+|---|---|---|
+| 18 exports | `llvm-nm -D --defined-only libjolt_wgpu.so` | exactly 18, all `jolt_wgpu_*`, no extras |
+| Dynamic deps | `llvm-readelf -d` | `libandroid.so`, `libdl.so`, `libm.so`, `libc.so` only; all 89 undefined symbols resolve to those |
+| Checksum | Python FNV-1a over 4096×`FF 00 00 FF` | `79d66447807a4325` — exact match to `README.md:48` |
+| Android ELF | `file` | ELF64 AArch64 shared object / PIE, correct target |
+| Mac gates | `/tmp/w5a-bb-probe.log`, `/tmp/w5a-bb-build.log` | 8 + 9 tests, corpus 274, exports `abi:18,runtime:4,total:22`; build exit 0 |
+| Scope | `git show 8939d9f7 --stat` | 4 files, all under `native/jolt-wgpu/`; no `src/cljc`, `src/jolt`, `docs/`, `deps.edn` |
+
+## Checklist
+
+**1. Build config — PASS.** `probes/android/build.sh:5-18` sets only the target-scoped `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` to NDK 27's `aarch64-linux-android28-clang` (`:16`), with `test -x` (`:17`) and `--locked` (`:18`). No `cargo-ndk`, no `.cargo/config.toml`, no host leakage — the script's env is process-local, so the mac build is untouched. wgpu is still exactly `=29.0.0` (`Cargo.toml:10`). API 28 is correct *and* minimal: `getrandom` is absent from NDK libc stubs at 21/24/26 and present at 28, and the cdylib's undefined set includes `getrandom` (more on the comment below).
+
+**2. Probe soundness — PASS, with one hardening nit.** `main.rs:3` uses the same `new_without_display_handle` instance as production (`src/context.rs:68`); `:7` uses the same default `request_adapter`; `:10-13` the same device defaults. Real GPU evidence is sound: the selected adapter is `Apple M1 Pro` / `Vulkan` / `MoltenVK 1.4.0` / `IntegratedGpu`, and the GLES adapter is also the host-translator, not a software rasterizer. The render path is a genuine clear → `copy_texture_to_buffer` → `map_async` → poll/recv → mapped readback (`:39-86`), with `bytes_per_row=256`, `rows_per_image=64` exactly matching 64×64 RGBA (`:69-70`, buffer `16384`), and every one of the 4096 pixels asserted `[255,0,0,255]` (`:88-93`). The checksum is deterministic and I recomputed it. Nit: the probe does not *assert* the adapter is non-CPU; a `device_type == Cpu` / fallback check would make the "no silent software fallback" claim mechanical (`:7-9`). Also note the checksum is printed, not compared to a golden value — the per-pixel assert is the real gate, which is fine for this constant-clear smoke test.
+
+**3. ABI discipline — PASS.** cdylib exports exactly 18, independently confirmed. The bin is a separate ELF and contains zero `jolt_wgpu_*` symbols (verified by `llvm-nm`), so it cannot perturb the cdylib. Because the cdylib's `BIND_NOW` dynamic set resolves entirely to the four NEEDED libs, loadability is very likely — but see gap 3 below (it was never actually dlopen'd). Mac remains 18+4=22.
+
+**4. Scope — PASS.** Only `Cargo.toml`, `probes/android/{README.md,build.sh,main.rs}` changed. The probe follows existing conventions (`probes/` subdirectory; `[[bin]]`/`[[test]]` path entries in `Cargo.toml:20-26`, matching `headless_readback`). Placeholder nits: `build.sh` is mode 100644 (invoked via `bash`, same as `tools/jolt-wgpu-build.sh`), and the `[[bin]]` at `Cargo.toml:20-22` is unconditional, so host `cargo build`/`cargo test` now also build the probe (confirmed: `target/release/android-gpu-probe`; a 0-test runner in `cargo test`). Harmless, but it does broaden the host build graph.
+
+**5. README — PASS with one labeling inaccuracy.** Reproduction commands (`README.md:5-10`), NDK/linker description (`:12-19`), and the honesty about what is *not* tested (`:24-26`, `:35-37`) are accurate. The evidence block at `:39-49` is mislabeled: its first two lines (`/vendor/lib64/hw/vulkan.ranchu.so`, `36`) came from the engineer's composite `ls …; getprop …; probe` command (engineer log line 58 / `/tmp/w5a-emulator.log`), not from `main.rs`, which prints only `available_adapter=`, `selected_adapter=`, `downlevel=`, `render=`. A reader following the two-line reproduction snippet will not see those first two lines. Fix by splitting them into a "device context" block or extending the snippet.
+
+**6. Backend choice / W5-D gaps — PASS, with a concrete gap list.** Offscreen-only is correct for W5-A, and the emulator Vulkan (MoltenVK passthrough through ranchu) is a real host GPU, not a software fallback. Gaps the windowed phase must cover:
+- `src/surface.rs:139-143`: `SURF_WINDOW` returns `-8` for every non-macOS target. W5-D must implement `ANativeWindow_acquire`/release, `RawWindowHandle::AndroidNdk` + `RawDisplayHandle::Android`, and retained-object lifetime around `create_surface_unsafe`.
+- `src/surface.rs:14-21`: `appkit_pointer` hardcodes platform tag `1`; spec §4.2 (`docs/design/dao.postgraphics.wgpu.md:395`) defines Android as tag `3` (`ANativeWindow*`). Needs platform-tagged parsing/validation.
+- `src/surface.rs:24-45`: `configuration` requires Bgra8/Rgba8 UNORM + Opaque + FIFO + `RENDER_ATTACHMENT`. Verify against real Android surface caps (format/alpha/present-mode/frame-latency differ by driver).
+- W0b lifecycle (`dao.postgraphics.wgpu.md:589`): destroy/recreate mid-frame, device/surface epochs, `:wgpu/surface-reconfigured`, suspend/resume without aliasing — none exercised here.
+- Emulator MoltenVK ≠ physical Mali/Adreno/Xclipse drivers; W5-D's device matrix needs a physical Vulkan device and ideally a GLES-only device (subgroup sizes, downlevel flags, present modes differ).
+- The actual `libjolt_wgpu.so` was never loaded on device; W5-D should exercise `jolt_wgpu_layout_version`/`create_context` through the real cdylib (and eventually an APK shell for linker-namespace/SELinux constraints).
+- `exports.android` is still missing, but that is explicitly deferred to W5 packaging by the crate ledger (`native/jolt-wgpu/README.md:167`) and spec §7.3 (`dao.postgraphics.wgpu.md:531`); W5-A now supplies the empirical evidence to author it.
+
+## Non-blocking nits
+1. `README.md:39-49` evidence provenance (above).
+2. `build.sh:15` attributes API 28 to "wgpu's Android hardware-buffer symbols"; the observed binding symbol is libc `getrandom` (API 28). Comment-only.
+3. Probe lacks an explicit non-CPU adapter assertion (`main.rs:7-9`).
+
+**Bottom line:** the cross-build, the 18-symbol ABI on Android, and a real on-emulator wgpu offscreen pass are all verified and honestly scoped. APPROVE for merge; the README provenance fix and the W5-D items should be tracked as follow-ups.
