@@ -494,3 +494,68 @@ remains unproven. The loader selection, bytecode/libffi packaging, SDK app
 link, UIKit support, GPU behavior and GC proof remain later integration work.
 Only this new build guide was changed; no Rust, CLJC, Jolt, demo, app or
 configuration source was changed.
+
+## W0b stage 2 — arm64 iOS Simulator substitution (2026-12-01)
+
+**Owner-directed substitution:** no physical iPhone was available, so this
+stage used the installed iPhone 17 Pro simulator (iOS 26.2) on an Apple-silicon
+Mac running Xcode 27.2. This is simulator evidence only. It proves no behavior
+on a physical iPhone. Device-only items remain device machine-type runtime
+behavior and real-device GPU, lifecycle, and UIKit presentation.
+
+The requested Rust target spelling `aarch64-apple-ios-simulator` is not in the
+installed Rust 1.100.1 target list. That compiler names its arm64 simulator
+target `aarch64-apple-ios-sim`; this canonical target was installed and used
+for the same frozen Rust sources. No source or ABI changes were made. Exact
+build command:
+
+```sh
+timeout 600s cargo rustc --lib --crate-type staticlib --release --locked \
+  --target aarch64-apple-ios-sim
+timeout 600s cargo rustc --lib --crate-type staticlib --release --locked \
+  --target aarch64-apple-ios-sim --features test-readback
+```
+
+Both builds passed. `llvm-nm` from the matching Rust 1.100.1 LLVM 23 toolchain
+was used; Xcode's LLVM reader rejected LLVM 23 bitcode in Rust standard
+library archive members, so its partial output was not used. Exact namespace
+diffs against `exports.darwin` (plus the gated readback symbol) were empty:
+
+```text
+production: 18 definitions; diff -u expected actual -> empty (0 bytes), exit 0
+readback:   19 definitions; diff -u expected actual -> empty (0 bytes), exit 0
+```
+
+The audited archive SHA-256 values were:
+
+```text
+production  8f575a65e9b43096a50c112eef25216d2e0b9a9bc042761f31592ddbec966511
+readback    73ae4d8f61e37773a454acf5404b47fd8a3110af8ce37d75ae6aa7d8d0ae49e3
+```
+
+The Chez substitution is narrower than a runtime result: the host's
+Homebrew Chez 10.4.1 package supplies the `tarm64osx` machine and a macOS
+library, not an iOS Simulator Chez library. Its host machine type is relevant
+to a macOS-host process probe only. The DESIGN's `tpb64l` source-level
+confirmation remains intact, but no `(machine-type)` was observed in an iOS
+Simulator Chez process; runtime behavior of the device image also remains
+unverified. The installed simulator runtime is iOS 26.2, not macOS userland,
+and a macOS Chez library cannot be substituted for a simulator-linked Chez
+runtime without invalidating this gate.
+
+### Stage 2 gate record
+
+| Gate | Result |
+|---|---|
+| Simulator-target release staticlib | PASS using Rust's canonical `aarch64-apple-ios-sim` spelling |
+| Exact public-symbol audit | PASS: production 18/18 and readback 19/19; both diffs empty |
+| Chez static registration and calls from interpreter | NOT RUN: no simulator-built Chez runtime/library or simulator harness was available; archive symbol equality is not runtime resolution |
+| `SURF_HEADLESS` Metal clear/draw/readback from interpreter | NOT RUN: no simulator interpreter harness; no pixels or ±1/255 claim are made. The simulator GPU path is real Metal and this probe remains meaningful when run. |
+| GC during blocking FFI strict timestamp ordering | NOT RUN: requires the threaded simulator Chez/libffi runtime and its native gate harness; no GC progress claim is made |
+| Physical-device checks | NOT RUN: physical iPhone unavailable; device `tpb64l` runtime, GPU, UIKit, and lifecycle remain device-only |
+
+The static archive gates close only the simulator-target build and exported
+namespace checks. They do not close any runtime gate. The requested
+interpreter-driven probe plan must be resumed once a simulator-compatible
+threaded Chez 10.4.1 plus libffi build is available. No C-ABI, Rust, CLJC,
+demo, app, dependency, or configuration files were changed for this stage.
