@@ -5,6 +5,8 @@
          '[datomworld.demo.earth-moon-scene :as scene])
 
 
+;; Recorded frame uniforms use a fixed portrait aspect. main.c attaches the
+;; live pixel extent and letterboxes recorded viewport commands when needed.
 (def width 1080)
 (def height 2160)
 
@@ -35,12 +37,22 @@
   (+ 200 i))
 
 
+(defn real-textures?
+  []
+  (every? #(.isFile (io/file "build/assets" %)) ["earth_1024.rgba" "moon_512.rgba"]))
+
+
 (defn texture
   [kind width height]
-  (if (#{:earth :moon} kind)
-    (let [[file w h] (if (= kind :earth) ["earth_1024.rgba" 1024 512] ["moon_512.rgba" 512 256])]
-      {:resource/kind :rgba :key kind :width w :height h
-       :data-bytes (java.nio.file.Files/readAllBytes (.toPath (clojure.java.io/file "build/assets" file)))})
+  (if (and (real-textures?) (#{:earth :moon} kind))
+    (let [[file w h] (if (= kind :earth) ["earth_1024.rgba" 1024 512] ["moon_512.rgba" 512 256])
+          path (io/file "build/assets" file)]
+      (if (.isFile path)
+        (let [data (java.nio.file.Files/readAllBytes (.toPath path))]
+          (when-not (= (* w h 4) (alength data))
+            (throw (ex-info (str "Invalid RGBA asset: " file) {:bytes (alength data) :expected (* w h 4)})))
+          {:resource/kind :rgba :key kind :width w :height h :data-bytes data})
+        (mac/texture kind width height)))
     (mac/texture kind width height)))
 
 
@@ -131,9 +143,18 @@
 
 (let [dir (io/file (or (first *command-line-args*) "build/android-app/assets"))]
   (.mkdirs dir)
+  (when-not (real-textures?)
+    (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)"))
   (write-frame! (io/file dir "init.bin") (frame-model caps 0) true)
   ;; 120 recorded samples at 15 Hz, selected by the live SDL monotonic tick.
   (dotimes [i 120]
     (write-frame! (io/file dir (format "frame%03d.bin" i)) (frame-model caps (* i 4)) false)
     (when (zero? (mod i 20)) (println "ENCODE" i)))
-  (println (str "APP_ENCODE PASS frames=120 viewport=" width "x" height " textures=offline-rgba")))
+  (doseq [file ["earth_1024.rgba" "moon_512.rgba"]
+          :let [source (io/file "build/assets" file) target (io/file dir file)]]
+    (if (real-textures?)
+      (java.nio.file.Files/copy (.toPath source) (.toPath target)
+                                (into-array java.nio.file.CopyOption [java.nio.file.StandardCopyOption/REPLACE_EXISTING]))
+      (java.nio.file.Files/deleteIfExists (.toPath target))))
+  (println (str "APP_ENCODE PASS frames=120 viewport=" width "x" height
+                " textures=" (if (real-textures?) "real" "procedural"))))

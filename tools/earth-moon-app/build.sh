@@ -23,7 +23,15 @@ mode=${1:-scene}
 flags=()
 if [[ "$mode" == smoke ]]; then flags+=(-DAPP_SMOKE); elif [[ "$mode" != scene ]]; then echo 'usage: build.sh [smoke|scene]' >&2;exit 2; fi
 if [[ "$mode" == scene ]]; then
-  bash tools/convert-earth-moon-assets.sh
+  if [[ ! -s build/assets/earth_1024.rgba || ! -s build/assets/moon_512.rgba ]]; then
+    if command -v sips >/dev/null 2>&1; then
+      bash tools/convert-earth-moon-assets.sh
+    else
+      echo 'RGBA source assets unavailable; encoder will use procedural Earth/Moon textures'
+    fi
+  else
+    echo 'RGBA source assets reused from build/assets'
+  fi
   clojure -M tools/earth-moon-app/encode.clj "$stage/assets"
 fi
 mkdir -p "$stage/apk/lib/arm64-v8a" "$stage/classes" "$stage/dex"

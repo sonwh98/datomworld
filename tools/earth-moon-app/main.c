@@ -31,6 +31,32 @@ static bool checked(int64_t n) {
 }
 static uint32_t u32(const unsigned char *p) { uint32_t n; memcpy(&n,p,4); return n; }
 static uint64_t u64(const unsigned char *p) { uint64_t n; memcpy(&n,p,8); return n; }
+static bool earth_real=false, moon_real=false;
+static uint32_t surface_width=1080, surface_height=2160;
+static void put_f32(unsigned char *p,float value) { memcpy(p,&value,sizeof(value)); }
+static size_t command_size(uint32_t op) {
+    static const uint8_t sizes[]={0,42,2,26,18,10,18,19,14,19,18,14,18};
+    return op<sizeof(sizes) ? sizes[op] : 0;
+}
+static void letterbox_viewports(unsigned char *data,size_t size) {
+    if(size<12 || u32(data)!=1) return;
+    double scale_x=(double)surface_width/1080.0, scale_y=(double)surface_height/2160.0;
+    double scale=scale_x<scale_y ? scale_x : scale_y;
+    float width=(float)(1080.0*scale), height=(float)(2160.0*scale);
+    float x=(float)(((double)surface_width-width)*0.5), y=(float)(((double)surface_height-height)*0.5);
+    size_t off=12;
+    while(off<size) {
+        if(size-off<2) return;
+        uint32_t op=(uint32_t)data[off] | ((uint32_t)data[off+1]<<8);
+        size_t record=command_size(op);
+        if(record<2 || record>size-off) return;
+        if(op==3) {
+            put_f32(data+off+2,x); put_f32(data+off+6,y);
+            put_f32(data+off+10,width); put_f32(data+off+14,height);
+        }
+        off+=record;
+    }
+}
 static int64_t replay(int64_t ctx,const char *name) {
     size_t size=0; unsigned char *data=SDL_LoadFile(name,&size);
     if(!data) { LOG("asset %s: %s",name,SDL_GetError()); return -1; }
@@ -39,7 +65,16 @@ static int64_t replay(int64_t ctx,const char *name) {
         if(size-off<20) { ok=false; break; }
         unsigned char *r=data+off; uint32_t op=u32(r),arg=u32(r+12),n=u32(r+16); uint64_t id=u64(r+4);
         off+=20; if(n>size-off) {ok=false;break;} const void *p=data+off; off+=n;
-        int64_t result=-1;
+        int64_t result=-1; unsigned char *external_texture=NULL;
+        if(op==8 && (id==1 || id==4)) {
+            const char *asset=id==1 ? "earth_1024.rgba" : "moon_512.rgba";
+            size_t expected=id==1 ? 1024u*512u*4u : 512u*256u*4u, asset_size=0;
+            external_texture=SDL_LoadFile(asset,&asset_size);
+            if(external_texture && asset_size==expected) {
+                p=external_texture; n=(uint32_t)asset_size;
+                if(id==1) earth_real=true; else moon_real=true;
+            } else if(external_texture) { SDL_free(external_texture); external_texture=NULL; }
+        }
         switch(op) {
         case 1: result=jolt_wgpu_create_buffer(ctx,id,arg,n); break;
         case 2: result=jolt_wgpu_write_buffer(ctx,id,0,p,n); break;
@@ -47,9 +82,12 @@ static int64_t replay(int64_t ctx,const char *name) {
         case 4: result=jolt_wgpu_create_texture_view(ctx,id,arg,p,n); break;
         case 5: result=jolt_wgpu_create_sampler(ctx,id,p,n); break;
         case 6: result=jolt_wgpu_create_pipeline(ctx,id,p,n); break;
-        case 7: result=jolt_wgpu_submit_frame(ctx,p,n); break;
+        case 7:
+            letterbox_viewports((unsigned char *)p,n);
+            result=jolt_wgpu_submit_frame(ctx,p,n); break;
         case 8: result=jolt_wgpu_write_texture(ctx,id,0,p,n); break;
         }
+        SDL_free(external_texture);
         ok=checked(result); status=result;
     }
     SDL_free(data); return ok ? 0 : (status<0 ? status : -7);
@@ -78,21 +116,31 @@ static bool capabilities(int64_t ctx) {
     LOG("CAPS uniform-align=%u storage-align=%u storage-limit=%u",uniform,storage,limit);
     return uniform>0 && storage>0 && 256%uniform==0 && 256%storage==0 && limit>=256;
 }
+static void initial_window_size(int *width,int *height) {
+    const SDL_DisplayMode *mode=SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+    *width=(mode && mode->w>0) ? mode->w : 1;
+    *height=(mode && mode->h>0) ? mode->h : 1;
+}
 static bool attach(int64_t ctx,SDL_Window *window) {
     void *native=SDL_GetPointerProperty(SDL_GetWindowProperties(window),SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER,NULL);
+    int width=0,height=0;
+    if(!SDL_GetWindowSizeInPixels(window,&width,&height) || width<=0 || height<=0) {
+        LOG("SURFACE extent unavailable: %s",SDL_GetError()); return false;
+    }
     // SURF_WINDOW descriptor (docs/design/dao.postgraphics.wgpu.md §5.4):
     // u32 version=1, u32 platform=3 (Android ANativeWindow*), u64 object, u64 display=0, u64 reserved=0.
     uint64_t handle[4]={((uint64_t)3<<32)|1,(uintptr_t)native,0,0};
-    // Fixed portrait extent matches myandroid's upright 1080x2160 display (ROTATION_0)
-    // and the bundled host encoding.
-    int64_t rc=jolt_wgpu_attach_surface(ctx,1,1080,2160,handle,sizeof(handle));
+    // The recorded scene keeps its 1080x2160 projection; recorded viewports
+    // are centered and letterboxed to the current native pixel extent.
+    int64_t rc=jolt_wgpu_attach_surface(ctx,1,(uint32_t)width,(uint32_t)height,handle,sizeof(handle));
     if(rc<0) {
         char error[2048]={0}; jolt_wgpu_last_error(error,sizeof(error));
         LOG("GPU ERROR %lld %s",(long long)rc,error);
         LOG("SURFACE attach native=%p result=FAIL code=%lld %s",native,(long long)rc,error);
         return false;
     }
-    LOG("SURFACE attach native=%p result=OK",native); return true;
+    surface_width=(uint32_t)width; surface_height=(uint32_t)height;
+    LOG("SURFACE attach native=%p extent=%dx%d viewport-fit=letterbox result=OK",native,width,height); return true;
 }
 int main(int argc,char **argv) {
     (void)argc; (void)argv;
@@ -101,7 +149,8 @@ int main(int argc,char **argv) {
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"Portrait");
     if(!SDL_Init(SDL_INIT_VIDEO)) { LOG("SDL_Init FAIL %s",SDL_GetError()); return 1; }
 #ifdef APP_SMOKE
-    SDL_Window *window=SDL_CreateWindow("DatomWorld",1080,2160,0);
+    int window_width=0,window_height=0; initial_window_size(&window_width,&window_height);
+    SDL_Window *window=SDL_CreateWindow("DatomWorld",window_width,window_height,0);
     SDL_Renderer *renderer=SDL_CreateRenderer(window,NULL);
     if(!renderer) {LOG("SDL renderer FAIL %s",SDL_GetError()); SDL_Quit();return 1;}
     LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());
@@ -114,12 +163,14 @@ int main(int argc,char **argv) {
     }
     SDL_DestroyRenderer(renderer);
 #else
-    SDL_Window *window=SDL_CreateWindow("DatomWorld",1080,2160,SDL_WINDOW_VULKAN);
+    int window_width=0,window_height=0; initial_window_size(&window_width,&window_height);
+    SDL_Window *window=SDL_CreateWindow("DatomWorld",window_width,window_height,SDL_WINDOW_VULKAN);
     if(!window) {LOG("SDL window FAIL %s",SDL_GetError());SDL_Quit();return 1;}
     LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());
     if(jolt_wgpu_layout_version()!=1) {SDL_Quit();return 1;}
     uint64_t config[3]={1,0,0}; int64_t ctx=jolt_wgpu_create_context(config,sizeof(config));
     bool ok=checked(ctx) && capabilities(ctx) && attach(ctx,window) && replay(ctx,"init.bin")==0;
+    if(ok) LOG("APP_TEXTURES earth=%s moon=%s",earth_real?"real":"procedural",moon_real?"real":"procedural");
     bool running=ok, attached=ok, active=true;
     uint64_t origin=SDL_GetTicks(); int last=-1; unsigned count=0;
     while(running) {
@@ -145,6 +196,7 @@ int main(int argc,char **argv) {
             if(result<0) jolt_wgpu_last_error(diagnostic,sizeof(diagnostic));
             bool stale_android_surface=result==-8 && strstr(diagnostic,"Surface::configure") &&
                 strstr(diagnostic,"queue family");
+            // TODO: matching wgpu diagnostic text is fragile; safe error fallthrough remains.
             if(result==-9 || result==-10 || result==-12 || result==-13 || stale_android_surface) {
                 // Android may destroy the surface just before SDL delivers
                 // WILL_ENTER_BACKGROUND. Retire it and let the next event step

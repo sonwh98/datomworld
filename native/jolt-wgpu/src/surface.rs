@@ -128,25 +128,19 @@ extern "C" {
     fn ANativeWindow_release(window: *mut std::ffi::c_void);
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn main_thread() -> Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        if unsafe { pthread_main_np() } != 0 {
-            return Ok(());
-        }
-        fail(
-            -1,
-            "AppKit surface operations require the macOS main thread",
-        )
+    if unsafe { pthread_main_np() } != 0 {
+        return Ok(());
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        // Only macOS AppKit restricts view/surface operations to pthread_main_np().
-        // On Android, SDL3 runs the serialized native loop on its render thread
-        // (distinct from the JVM UI thread), and ANativeWindow/Vulkan surface
-        // operations are valid on that thread.
-        Ok(())
-    }
+    fail(
+        -1,
+        "AppKit surface operations require the macOS main thread",
+    )
+}
+#[cfg(not(target_os = "macos"))]
+pub(super) fn main_thread() -> Result<()> {
+    Ok(())
 }
 #[cfg(target_os = "macos")]
 struct AppKitView(usize);
