@@ -1577,4 +1577,5 @@
       (when (seq (frontend/revisions catalog :yang/python))
         (is (= ["clojure-core-v1" "py-v1"] (frontend/revisions catalog :yang/python))))
       (when (seq (frontend/revisions catalog :yang/php))
-        (is (= ["antlr-p8"] (frontend/revisions catalog :yang/php)))))))
+        ;; P4-b (464ee737) installed both PHP descriptor revisions.
+        (is (= ["clojure-core-v1" "php-v1"] (frontend/revisions catalog :yang/php)))))))
