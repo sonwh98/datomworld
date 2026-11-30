@@ -1,0 +1,86 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-11-29 17:50:07 GMT
+Completed-Local: 2026-11-30 00:50:07 +07
+
+# Adversarial Review — resizable-window slice
+
+**Commit:** `3b7caa36ba48e6d387d064ecf6988b99481ca1db` (`3b7caa36`) vs `0930ee38`
+**Worktree:** `/Users/sto/workspace/datomworld-pt-resize`
+**Reviewer:** deepseek-flash (independent family)
+**Spec:** r4 `docs/design/dao.postgraphics.wgpu.md` §2.1-5 (coordinate-space publication), §2.2 (physical pixels / unfiltered resize admission), §4.4 (acquisition outcomes); SDL 3.4.0 `SDL_events.h` / `SDL_video.h`.
+**Method:** static review of the diff and full control flow, SDL constants/layout checked against release-3.4.0 and the installed 3.4.20 headers, plus the orchestrator-executed gate evidence in `collab/dao-postgraphics/1795952000000-reviewer-resize-confirm-deepseek.evidence.md`. My own suite runs were blocked by plan mode and are not re-executed here; I accept the orchestrator evidence as recorded.
+
+## Verdict
+
+**APPROVE (commit+merge)** — with a ledger of non-blocking follow-ups (F1–F7). No blocking correctness defect was found: the resize parse, physical-extent wiring, live viewport/aspect, and coordinate-space ordering are correct, and every mandated suite and live gate is green.
+
+## Checklist results
+
+### 1. WINDOW_RESIZED parse — PASS
+
+- `src/cljc/dao/sdl3/events.cljc:25-30` reads `type` u32@0, timestamp u64@8, `windowID` u32@16, and `data1`/`data2` as **signed i32** @20/@24 (`src/cljc/dao/postgraphics/binary.cljc:90-92`).
+- Ground truth: `SDL_EVENT_WINDOW_RESIZED = 0x206` (518, window units), `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED = 0x207` (519, pixels), `SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED = 0x214` (532); window events are exactly `WINDOW_FIRST..WINDOW_LAST` = 514..538. The parser maps 518/519 at `events.cljc:46-49` and 532 at `:49`; the range check at `:27` is exact FIRST..LAST. `SDL_WindowEvent` fields are `Sint32 data1/data2` (`SDL_events.h:323-331`); signed i32 is correct.
+- No other event type misparses. 535–538 (enter/leave fullscreen, destroyed, HDR state) receive only the shared window fields and no `:input/kind`; keyboard=768/769, motion=1024, buttons=1025/1026 do not overlap.
+- Sizing deliberately does **not** trust `data1/data2`: `window_resize.cljc:9-17` takes the drain-time queried metrics, and `sdl3.jolt:62-76,106` queries `SDL_GetWindowSizeInPixels` + `SDL_GetWindowPixelDensity` per decoded event. Zero/absent extents retain the previous drawable extent.
+
+### 2. gpu/resize wiring — PASS, with a stated physical/logical simplification
+
+- All three drivers pass the SDL pixel extent unmultiplied to `gpu/c-resize`: `demo/postgraphics_mac.jolt:16-24`, `demo/earth_moon_mac.jolt:236-244,300-305`, `demo/postgraphics_input.jolt:61-71`. The native shim reconfigures the surface and recreates `DEPTH24_PLUS` at exactly `(w,h)` (`native/jolt-wgpu/src/context.rs:281-306`, `depth_for` `:216-233`), emitting `surface-reconfigured` with the same extent (`:235-240`).
+- **Simplification to state:** `open!` creates the window with flags `32` (RESIZABLE) only, not `SDL_WINDOW_HIGH_PIXEL_DENSITY` (0x2000). On macOS SDL therefore reports 1× window coordinates as “pixel size” and pixel density 1.0, so the surface is configured at 1× logical resolution and `--resize-at` (SDL window coordinates) maps 1:1. The values printed as “physical” are SDL’s pixel extent, not Retina backing pixels. This is inherited from the pre-existing window creation and matches the engineer prompt’s allowed “state the simplification” path; it is not a merge blocker.
+
+### 3. Metrics/viewport — PASS
+
+- **Earth aspect is live:** `earth_moon_mac.jolt:124-125` lowers every presented frame with `mac/viewport-config (:metrics @state) cache` (`src/cljc/datomworld/demo/earth_moon_mac.cljc:184-189`); `lowering.cljc:470-477,576` and `math.cljc:398-410` derive the camera aspect from the active target extent. Nothing is cached at startup.
+- **Overlay centering is live:** `window_resize.cljc:41-52` builds rect/text from `pixel-width/pixel-height`; `configure!` recomputes config and re-lowers on every extent change (`postgraphics_mac.jolt:16-24`), and the readback oracle follows `(:metrics s)`/final lowered (`:32-43,146`).
+- **Coordinate space precedes resized pointers:** `postgraphics_input.cljc:105-119` mints a new id and enqueues coordinate-change then geometry only after the resized frame presents; `presented` sets the new metrics before any admission. `native-input!` presents first and defers the raw event if the resize did not present (`postgraphics_input.jolt:61-87`); deferred raws cannot overtake the coordinate/geometry pair (`:81`). Asserted at `postgraphics_input.cljc:552` and `window_resize_test.clj:104-151`.
+
+### 4. Skip-semantics interaction — PASS
+
+- Base: `:resized` recurs with the **same** `n`/`skipped`/`consecutive-skips` (`postgraphics_mac.jolt:127`), so a resize consumes neither the frame budget nor the skip cap; the outer guard makes it once-only.
+- Input: the scripted budget counts confirmed presentations only (`postgraphics_input.jolt:178-179,221`; `gate-presented` at `postgraphics_input.cljc:346-356`). A resize caught during an acquisition retry stops the retry, retains the drained events, and records one transient `input/skipped` (`postgraphics_input.jolt:42-52`); a successful resized presentation resets the streak (`postgraphics_input.cljc:113`). Quit/Escape is checked before presentation and exits without a skip.
+- Earth: the resize is applied inside an already-counted loop iteration; the skip (if any) increments the counters, not the resize event itself. No resize is dropped: base keeps `:observed-metrics`, input retains the raw events, earth keeps `:observed-metrics` for the next iteration.
+- Regression coverage: `windowed-skip` suite green (7/85).
+
+### 5. Executed gates — PASS (orchestrator evidence)
+
+From `1795952000000-reviewer-resize-confirm-deepseek.evidence.md:6-13`:
+
+| Gate | Result |
+|---|---|
+| `clojure -M:test -n datamworld.demo.window-resize-test` | Ran 9 tests, 54 assertions, **0 failures, 0 errors** |
+| `clojure -M:test -n datamworld.demo.earth-moon-mac-test` | Ran 8 tests, 58 assertions, **0 failures, 0 errors** |
+| `clojure -M:test -n datamworld.demo.windowed-skip-test` | Ran 7 tests, 85 assertions, **0 failures, 0 errors** |
+| `clojure -M:test -n dao.postgraphics.wgpu-renderer-test` | Ran 18 tests, 280 assertions, **0 failures, 0 errors** |
+| Live mac (Metal) | `RESIZE physical=[1000 700]` marker present; overlay/text re-rendered and asserted at 1000×700; `READBACK PASS`; exit 0 |
+| Live earth_moon | 120 frames, presented=120, skipped=0 |
+
+### 6. New defects / adversarial ledger (all non-blocking)
+
+- **F1 (medium-low, new) — redundant reconfigure + depth recreation on deferred-resize replay.** `resize-before-input!` gates on `(:metrics st)` rather than `:pending-metrics` (`postgraphics_input.jolt:61-68`), so each replay of a deferred resize re-runs `c-resize` (surface configure + new depth texture) though the prior attempt already reconfigured. Exercised by `window_resize_test.clj:124-151`, which does not assert a single call. *Disposition: follow-up; idempotent and bounded, no ordering/correctness violation.*
+- **F2 (low, new) — earth can swallow a close/quit at the scripted-resize poll.** `earth_moon_mac.jolt:233-235` ignores the `:exit?` returned by `poll-window!`; `drain-window!` already consumed the event (`sdl3.jolt:118-127`), so the next top-of-loop poll cannot see it. *Narrow race (microseconds after the top poll); follow-up.*
+- **F3 (low, new) — stale-extent replay in input.** Deferred raws carry drain-time metrics; replaying an older one can reconfigure to an older extent for one frame before the bottom host-metrics correction (`postgraphics_input.jolt:213-214`) re-advances. Packets remain internally consistent (a new coordinate space is minted), and §3.5 explicitly permits one stretched frame across a resize. *Follow-up/UX, not a protocol violation.*
+- **F4 (low) — `--resize-at` semantics are not uniform.** Base keys on loop `n` and may fire at `N == frames`; earth cannot fire at `N == frames`; input keys on successful presentations, not loop frames as `window_resize.cljc:20-23` says (`postgraphics_mac.jolt:116-121`, `earth_moon_mac.jolt:229-235`, `postgraphics_input.jolt:179-184`). *Document or unify; gate unaffected.*
+- **F5 (low, dev-only) — `--resize-at` accepts extents smaller than the overlay/readback samples.** `postgraphics_mac.jolt:43` samples `(- pixel-height 62)` and `(pixel 130 180)`; below those bounds `raster/pixel-at-cartesian` (`raster.cljc:755-759`) indexes past the buffer and bounds-checked `bytes/get` throws. Gate uses 1000×700. *Validate minimum extents for the gate or guard samples.*
+- **F6 (note) — earth stores raw drain metrics without `valid-metrics?`** (`earth_moon_mac.jolt:211-215`). A minimized zero map is truthy but the `pos?` guard prevents `c-resize`, and the next drain restores it. *No action required for this slice.*
+- **F7 (note, pre-existing) — context-loss paths (`-9` surface lost, `-11` zero extent) remain fatal**, with no detach/reattach recovery. Unchanged by this commit and outside the slice’s goal. *Follow-up when context recovery is in scope.*
+
+Ruled out during review: double-fire of `--resize-at` (base/input have `:resize-issued?`, earth’s `n` is strictly increasing); resize loss during retry (base/earth/input each retain the metric or event); replay chronology inversion (present-time retry drains precede the reduce that populates `:deferred-input`, and the merge order preserves that); coordinate/geometry overtaking (`flush!`/`pump!` retain FIFO); and a suspected test-harness nil-runtime failure (`input/pump!` is deliberately redefined to `identity` in that test at `window_resize_test.clj:139-151`).
+
+## Ledger disposition
+
+| Item | Severity | Merge impact |
+|---|---|---|
+| F1 replay double-reconfigure | medium-low | not blocking; follow-up |
+| F2 earth poll swallows exit | low | not blocking; follow-up |
+| F3 stale-extent replay | low | not blocking; spec-permitted one frame |
+| F4 `--resize-at` inconsistency | low | not blocking; documentation |
+| F5 small-extent validation | low (dev flag) | not blocking |
+| F6 unvalidated observed metrics | note | no action |
+| F7 context-loss recovery | pre-existing | out of scope |
+
+**APPROVE (commit+merge).** The resize slice satisfies the r4 checklist and its machine/live gates; F1–F5 are worth a small follow-up but do not block merge.
+
+---
+
+**Delivery note:** plan mode is still active, so I could not create `collab/dao-postgraphics/1795952000000-reviewer-resize-confirm-deepseek.deepseek-flash.findings.md` with Write or a shell redirect (both are non-read-only). This message is the full stdout fallback; it begins with the required stamps and is ready to be saved verbatim.

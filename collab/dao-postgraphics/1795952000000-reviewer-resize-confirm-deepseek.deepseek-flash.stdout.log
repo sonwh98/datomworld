@@ -1,0 +1,32 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+I finished the read-only portion of the review and wrote the execution plan here:
+
+`/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-vast-catmull.md`
+
+**Where it stands**
+
+Static review is complete against SDL 3.4 headers and the r4 spec. All six checklist mechanics check out:
+
+- The window-event parse is exact: 518/0x206 RESIZED (window units), 519/0x207 PIXEL_SIZE_CHANGED (pixels), signed `Sint32` data1/data2 at offsets 20/24, window range 514–538 = FIRST..LAST. No other kind misparses.
+- All three drivers call `c-resize` with `SDL_GetWindowSizeInPixels` values; the native shim reconfigures the surface and recreates depth at that extent.
+- Earth's aspect is derived per frame from live metrics; base re-lowers the overlay centered at the new extent; input mints coordinate-space-change + geometry before admitting a resized pointer.
+- Base's resize recurs without advancing the frame counter or skip cap; the input scripted budget counts presentations only.
+
+**New non-blocking findings** (none blocks the primary gate):
+
+1. `resize-before-input!` compares against `:metrics`, not `:pending-metrics`, so a replayed deferred resize re-runs `c-resize` (surface configure + depth recreate) each attempt.
+2. Earth's scripted-resize poll at `earth_moon_mac.jolt:233-235` ignores `:exit?`; a close/quit consumed by that drain cannot be seen by the next poll.
+3. Deferred raws carry drain-time metrics, so replaying an older resize can transiently re-apply an older extent for one frame before the host-metrics correction.
+
+**Blocked step**
+
+The review mandates running the JVM suites myself, but plan mode forbids non-read-only execution (the runs write `.cpcache`/`target`). The remaining commands are:
+
+```bash
+clojure -M:test -n datomworld.demo.window-resize-test
+clojure -M:test -n datomworld.demo.earth-moon-mac-test
+clojure -M:test -n datomworld.demo.windowed-skip-test
+```
+
+Approve exiting plan mode (the `ExitPlanMode` tool isn't exposed in this session, so I can't request it programmatically) and I'll run those, then post the final review starting with Completed-GMT/Completed-Local and the verdict. Current leaning is **APPROVE with the findings above**, contingent on those suites being green.

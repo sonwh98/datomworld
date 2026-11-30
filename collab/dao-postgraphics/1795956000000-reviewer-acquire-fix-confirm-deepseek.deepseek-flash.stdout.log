@@ -1,0 +1,40 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+I've completed the read-only half of the review and written the plan. One note: this session doesn't expose `ExitPlanMode`/`AskUserQuestion`, so I can't formally submit the plan through them — here it is, and I'll execute as soon as you approve.
+
+## What I verified read-only
+
+**Commit** `dca4f272` (worktree `datomworld-pt-acquire`, parent `33867e91`), touching only `demo/postgraphics_mac.jolt` and `src/jolt/dao/sdl3/sdl3.jolt`.
+
+- **Ordering (checklist 1):** window is created hidden (`demo/postgraphics_mac.jolt:99`), surface attached (`:106`), first frame encoded and all non-submit effects executed while hidden (`:123-127`), only then shown (`:130`) and pumped (`:133`); the first `present-visible!` is at `:145`. `encode-frame` always appends `:wgpu/submit-frame` last (`src/cljc/dao/postgraphics/wgpu_renderer.cljc:203-204`), and only that effect reaches native acquire (`src/jolt/dao/postgraphics/wgpu.jolt:160,165-167`). No acquire can precede show+pump. Attach does precede show, but attach does not acquire.
+- **Outcome mapping (checklist 2):** `retryable-surface-codes #{-10 -12 -13}`, `max-retry-attempts 300`, `max-consecutive-skips 10000` are untouched (`demo/postgraphics_mac.jolt:55-57,63-85`), matching native `surface.rs:62-66` and r4 §4.4 (`docs/design/dao.postgraphics.wgpu.md:309-327`).
+- **Boundaries (checklist 3):** no native/C/deps edits; `SDL_ShowWindow` is SDL's existing public symbol and `dao_sdl3_show` already existed (`native/jolt-sdl3/shim.m:11`). Pure `encode-frame` stays in `.cljc`; the new GPU calls live in the `.jolt` demo shell, so Test 2 is intact.
+- **Teardown:** context destroyed before window destroy + `SDL_Quit` (`demo/postgraphics_mac.jolt:173-174`).
+
+Three P3 notes for the findings: the new post-show drain at `:133` discards its result (a quit/ESC arriving exactly there is lost); the engineer's own trace attributes the ~6.3 s delay to the pure first-frame encode, not native acquire (<1 ms), so the fix's demonstrated effect is "don't show a window until content is ready"; and `earth_moon_mac` still uses the shown-before-attach path.
+
+## Plan (full text at `/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-vectorized-stallman.md`)
+
+1. Run the JVM postgraphics suites (same 13-namespace command as the engineer's run; expect 204 tests / 1316 assertions green).
+2. Run `datomworld.demo.windowed-skip-test` + `datomworld.demo.window-resize-test` (these compile the edited `.jolt` files on the JVM and exercise the changed `present-visible!`).
+3. Jolt load/compile check without a GUI: `bb demo:postgraphics-mac --layout-mismatch` → expect `LAYOUT mismatch REFUSED expected=2 actual=1`.
+4. Write `collab/dao-postgraphics/1795956000000-reviewer-acquire-fix-confirm-deepseek.deepseek-flash.findings.md` with the Completed stamps, the file:line checklist answers, the P3 findings, and the quoted test output; verdict APPROVE unless a run fails.
+
+No source files, commits, or pushes. Approve and I'll run steps 1–4.
+
+The second exploration finished and confirmed the map, with two useful corrections to my verification plan:
+
+- The postgraphics lane does **not** include the demo-adjacent JVM tests; those must be run separately (`datomworld.demo.window-resize-test`, `windowed-skip-test`, `earth-moon-mac-test`). `window-resize-test` is the only JVM check that evaluates the `defn`s in `src/jolt/dao/sdl3/sdl3.jolt`.
+- The canonical form-level compile gate is `demo/postgraphics_input_check.cljc` (its header documents both JVM and Jolt invocations); it evals `demo/postgraphics_mac.jolt`'s defs. Neither it nor the tests eval `sdl3.jolt`'s defs, so the real Jolt load (`bb demo:postgraphics-mac --layout-mismatch`, which requires the namespace without opening a window) is needed to compile both edited files under Jolt.
+
+The plan file now has the final verification set:
+
+1. 13 JVM postgraphics suites (the exact command from the engineer's log; expect 204 tests / 1316 assertions green).
+2. Three demo-adjacent JVM tests (compile/exercise the edited `.jolt` sources).
+3. `clojure -M demo/postgraphics_input_check.cljc` **and** the same file under `jolt -Srepro -M:jolt` (expect `INPUT_GUI_DRIVER_CHECK PASS`).
+4. `bb demo:postgraphics-mac --layout-mismatch` (Jolt load/compile of both files, no window; expect `LAYOUT mismatch REFUSED`).
+5. Then write `collab/dao-postgraphics/1795956000000-reviewer-acquire-fix-confirm-deepseek.deepseek-flash.findings.md` with Completed stamps, verdict, file:line checklist answers, and P3 notes — including the newly confirmed coverage gap that no test exercises the `:prepared-effects` branch (all `present-visible!` tests pass `{}` state and stub `encode-frame`), and the transparency note that `SDL_ShowWindow` is a new `ffi/defcfn` but not a new `jolt_wgpu_*` ABI symbol.
+
+Plan: `/Users/sto/.claude-deepseek/plans/read-users-sto-workspace-datomworld-coll-vectorized-stallman.md`.
+
+This session has no ExitPlanMode tool, so I can't submit the plan through it. Please approve (or exit plan mode) and I'll run steps 1–4 and produce the findings file.
