@@ -17,6 +17,10 @@ default = []
 test-readback = []
 test-panic = []
 
+[[bin]]
+name = "android-gpu-probe"
+path = "probes/android/main.rs"
+
 [[test]]
 name = "headless_readback"
 path = "probes/headless_readback.rs"
