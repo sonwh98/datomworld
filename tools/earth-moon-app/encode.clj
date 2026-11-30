@@ -55,9 +55,9 @@
                     (if (= :camera3d/set (:op/kind op))
                       (update op :camera3d/position #(mapv (fn [c] (* c portrait-camera-scale)) %))
                       op))
-                  ;; Android presentation uses the opposite visible rotation convention.
-                  ;; Reverse only this bundled timeline; shared scene and lighting stay intact.
-                  (scene/frame-from-seconds (- (/ tick 60.0)) {:earth-tex :earth :moon-tex :moon :ring-tex :ring}))]
+                  ;; Portrait ROTATION_0 presents identically to the mac window:
+                  ;; the same scene timeline, no rotation-convention compensation.
+                  (scene/frame-from-seconds (/ tick 60.0) {:earth-tex :earth :moon-tex :moon :ring-tex :ring}))]
     (lower/lower-frame
       ops
       {:viewport-width width :viewport-height height :resource-cache (texture-cache)})))
