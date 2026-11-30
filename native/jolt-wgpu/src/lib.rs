@@ -170,9 +170,13 @@ abi!(jolt_wgpu_create_texture_view(ctx:i64,view_id:u64,texture_id:u64,desc:*cons
         if u16at(b,14)!=0 || u16at(b,12)>1 || u32at(b,8)==0 {return fail(-7,"invalid view descriptor");}
         if u32at(b,4).checked_add(u32at(b,8)).is_none_or(|end|end>t.mip_level_count()) {return fail(-7,"view mip range outside texture");}
         let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let v=t.create_view(&wgpu::TextureViewDescriptor {base_mip_level:u32at(b,4),mip_level_count:Some(u32at(b,8)),aspect:if u16at(b,12)==1 {wgpu::TextureAspect::DepthOnly} else {wgpu::TextureAspect::All},..Default::default()});
-        let extent=(t.width().checked_shr(u32at(b,4)).unwrap_or(0).max(1),t.height().checked_shr(u32at(b,4)).unwrap_or(0).max(1));
-        Context::check(scope,-8)?; c.resources.insert(view_id,Resource::View{view:v,parent:texture_id,extent}); Ok(0)
+        let base_mip = u32at(b, 4);
+        let mip_count = u32at(b, 8);
+        let aspect = u16at(b, 12);
+        let format = t.format();
+        let v=t.create_view(&wgpu::TextureViewDescriptor {base_mip_level:base_mip,mip_level_count:Some(mip_count),aspect:if aspect==1 {wgpu::TextureAspect::DepthOnly} else {wgpu::TextureAspect::All},..Default::default()});
+        let extent=(t.width().checked_shr(base_mip).unwrap_or(0).max(1),t.height().checked_shr(base_mip).unwrap_or(0).max(1));
+        Context::check(scope,-8)?; c.resources.insert(view_id,Resource::View{view:v,parent:texture_id,extent,base_mip,mip_count,aspect,format}); Ok(0)
     })
 });
 abi!(jolt_wgpu_create_sampler(ctx:i64,res_id:u64,desc:*const u8,desc_len:usize) {

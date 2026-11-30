@@ -24,3 +24,7 @@ path = "probes/android/main.rs"
 [[test]]
 name = "headless_readback"
 path = "probes/headless_readback.rs"
+
+[[test]]
+name = "w0a_capability_matrix"
+path = "probes/w0a_capability_matrix.rs"

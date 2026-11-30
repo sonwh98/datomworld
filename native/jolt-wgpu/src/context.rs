@@ -6,11 +6,16 @@ pub(super) enum Resource {
         view: wgpu::TextureView,
         parent: u64,
         extent: (u32, u32),
+        base_mip: u32,
+        mip_count: u32,
+        aspect: u16,
+        format: wgpu::TextureFormat,
     },
     Sampler(wgpu::Sampler),
     Pipeline {
         pipeline: wgpu::RenderPipeline,
         empty_groups: Vec<(u32, wgpu::BindGroup)>,
+        texture_sample_kind: u8,
     },
 }
 pub(super) struct Context {
@@ -467,17 +472,39 @@ impl Context {
         let color = if b[8] == 255 {
             None
         } else {
+            let target_format = format(if b[8] == 0 {
+                self.surface_format()?
+            } else {
+                b[8] as u16
+            })?;
+            if target_format == wgpu::TextureFormat::Depth24Plus {
+                return fail(-7, "depth format cannot be used as color target");
+            }
+            let blend = if u32at(b, 4) == 6 {
+                None
+            } else {
+                Some(wgpu::BlendState::ALPHA_BLENDING)
+            };
+            let features = target_format.guaranteed_format_features(self.device.features());
+            if !features
+                .allowed_usages
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            {
+                return fail(-8, "color format is not renderable on enabled device");
+            }
+            if blend.is_some()
+                && !features
+                    .flags
+                    .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
+            {
+                return fail(
+                    -8,
+                    "color format is not blendable on enabled device; missing FLOAT32_BLENDABLE",
+                );
+            }
             Some(wgpu::ColorTargetState {
-                format: format(if b[8] == 0 {
-                    self.surface_format()?
-                } else {
-                    b[8] as u16
-                })?,
-                blend: if u32at(b, 4) == 6 {
-                    None
-                } else {
-                    Some(wgpu::BlendState::ALPHA_BLENDING)
-                },
+                format: target_format,
+                blend,
                 write_mask: wgpu::ColorWrites::ALL,
             })
         };
@@ -641,6 +668,7 @@ impl Context {
             Resource::Pipeline {
                 pipeline: p,
                 empty_groups,
+                texture_sample_kind: b[11],
             },
         );
         Ok(0)
@@ -665,8 +693,13 @@ impl Context {
         } else {
             self.texture(id)?
         };
-        if t.format() != wgpu::TextureFormat::Rgba8Unorm
-            || mip >= t.mip_level_count()
+        let bpp: usize = match t.format() {
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm => 4,
+            wgpu::TextureFormat::Rgba16Float => 8,
+            wgpu::TextureFormat::Rgba32Float => 16,
+            _ => return fail(-1, "invalid readback range/format"),
+        };
+        if mip >= t.mip_level_count()
             || w == 0
             || h == 0
             || x.checked_add(w)
@@ -678,7 +711,7 @@ impl Context {
         }
         let needed = (w as usize)
             .checked_mul(h as usize)
-            .and_then(|n| n.checked_mul(4))
+            .and_then(|n| n.checked_mul(bpp))
             .ok_or_else(|| (-1, "readback overflow".into()))?;
         if cap < needed {
             return Ok(needed as i64);
@@ -686,7 +719,10 @@ impl Context {
         if ptr.is_null() {
             return fail(-1, "null readback output");
         }
-        let stride = (w * 4).div_ceil(256) * 256;
+        let row_bytes = (w as usize)
+            .checked_mul(bpp)
+            .ok_or_else(|| (-1, "readback overflow".into()))?;
+        let stride = row_bytes.div_ceil(256) * 256;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: stride as u64 * h as u64,
@@ -705,7 +741,7 @@ impl Context {
                 buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(stride),
+                    bytes_per_row: Some(stride as u32),
                     rows_per_image: Some(h),
                 },
             },
@@ -733,9 +769,9 @@ impl Context {
         for row in 0..h as usize {
             unsafe {
                 std::ptr::copy_nonoverlapping(
-                    mapped.as_ptr().add(row * stride as usize),
-                    ptr.add(row * w as usize * 4),
-                    w as usize * 4,
+                    mapped.as_ptr().add(row * stride),
+                    ptr.add(row * row_bytes),
+                    row_bytes,
                 );
             }
         }

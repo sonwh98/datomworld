@@ -124,23 +124,98 @@ pub(super) fn submit(c: &mut Context, f: &Frame<'_>) -> Result<i64> {
     let acquired = c.acquire()?;
     let c = &mut *acquired.context;
     for s in &f.segments {
-        c.view(u64at(s.begin, 2) as i64, false)?;
-        c.view(u64at(s.begin, 10) as i64, true)?;
+        let color_id = u64at(s.begin, 2) as i64;
+        let depth_id = u64at(s.begin, 10) as i64;
+        c.view(color_id, false)?;
+        c.view(depth_id, true)?;
+        let mut writable = Vec::new();
+        for raw_id in [color_id, depth_id] {
+            if raw_id > 0 {
+                if let Resource::View {
+                    parent,
+                    base_mip,
+                    mip_count,
+                    aspect,
+                    ..
+                } = c.resource(raw_id as u64)?
+                {
+                    writable.push((*parent, *base_mip, *base_mip + *mip_count, *aspect));
+                }
+            }
+        }
         let mut pipeline = None;
+        let mut pipeline_sample_kind = None;
         for &(op, r) in &s.records {
             match op {
                 5 => {
-                    c.pipeline_ref(u64at(r, 2))?;
+                    let Resource::Pipeline {
+                        texture_sample_kind,
+                        ..
+                    } = c.resource(u64at(r, 2))?
+                    else {
+                        return fail(-7, "expected pipeline");
+                    };
                     pipeline = Some(u64at(r, 2));
+                    pipeline_sample_kind = Some(*texture_sample_kind);
                 }
                 6..=8 | 10 => {
-                    c.buffer(u64at(r, 2))?;
+                    let b = c.buffer(u64at(r, 2))?;
+                    if op == 8 {
+                        let align = c.device.limits().min_uniform_buffer_offset_alignment as u64;
+                        let offset = u32at(r, 10) as u64;
+                        if offset % align != 0
+                            || offset.checked_add(192).is_none_or(|end| end > b.size())
+                        {
+                            return fail(-7, "misaligned or out-of-bounds uniform offset");
+                        }
+                    } else if op == 10 {
+                        let align = c.device.limits().min_storage_buffer_offset_alignment as u64;
+                        let offset = u32at(r, 10) as u64;
+                        let size = 48u64.saturating_add(u32at(r, 14) as u64 * 48);
+                        if offset % align != 0
+                            || offset.checked_add(size).is_none_or(|end| end > b.size())
+                            || size > c.device.limits().max_storage_buffer_binding_size
+                        {
+                            return fail(-7, "misaligned or out-of-bounds light storage segment");
+                        }
+                    }
                 }
                 9 => {
-                    if !matches!(c.resource(u64at(r, 3))?, Resource::View { .. })
-                        || !matches!(c.resource(u64at(r, 11))?, Resource::Sampler(_))
-                    {
+                    let Resource::View {
+                        parent,
+                        base_mip,
+                        mip_count,
+                        aspect,
+                        format,
+                        ..
+                    } = c.resource(u64at(r, 3))?
+                    else {
                         return fail(-7, "invalid texture binding kinds");
+                    };
+                    if !matches!(c.resource(u64at(r, 11))?, Resource::Sampler(_)) {
+                        return fail(-7, "invalid texture binding kinds");
+                    }
+                    let (s_start, s_end) = (*base_mip, *base_mip + *mip_count);
+                    for &(w_parent, w_start, w_end, w_aspect) in &writable {
+                        if *parent == w_parent
+                            && s_start < w_end
+                            && w_start < s_end
+                            && (*aspect == w_aspect || *aspect == 0 || w_aspect == 0)
+                        {
+                            return fail(-7, "overlapping sampled and writable texture subresource");
+                        }
+                    }
+                    if pipeline_sample_kind == Some(0)
+                        && *format != wgpu::TextureFormat::Depth24Plus
+                        && !format
+                            .guaranteed_format_features(c.device.features())
+                            .flags
+                            .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+                    {
+                        return fail(
+                            -8,
+                            "sampled format is not filterable on enabled device; missing FLOAT32_FILTERABLE",
+                        );
                     }
                 }
                 11 | 12 => {
@@ -211,6 +286,8 @@ fn encode(c: &Context, f: &Frame<'_>) -> Result<wgpu::CommandBuffer> {
             ..Default::default()
         });
         let mut pipeline = None;
+        let mut pipeline_id: Option<u64> = None;
+        let mut uniform_bg: Option<(u64, u64, wgpu::BindGroup)> = None;
         let mut clipped = false;
         for &(op, r) in &s.records {
             match op {
@@ -239,14 +316,16 @@ fn encode(c: &Context, f: &Frame<'_>) -> Result<wgpu::CommandBuffer> {
                     }
                 }
                 5 => {
-                    let p = c.pipeline_ref(u64at(r, 2))?;
+                    let id = u64at(r, 2);
+                    let p = c.pipeline_ref(id)?;
                     pass.set_pipeline(p);
-                    if let Resource::Pipeline { empty_groups, .. } = c.resource(u64at(r, 2))? {
+                    if let Resource::Pipeline { empty_groups, .. } = c.resource(id)? {
                         for (group, binding) in empty_groups {
                             pass.set_bind_group(*group, binding, &[]);
                         }
                     }
                     pipeline = Some(p);
+                    pipeline_id = Some(id);
                 }
                 6 => {
                     let b = c.buffer(u64at(r, 2))?;
@@ -271,31 +350,55 @@ fn encode(c: &Context, f: &Frame<'_>) -> Result<wgpu::CommandBuffer> {
                         },
                     );
                 }
-                8 | 10 => {
+                8 => {
+                    let p = pipeline.ok_or_else(|| (-7, "binding before pipeline".into()))?;
+                    let pid = pipeline_id.unwrap();
+                    let bid = u64at(r, 2);
+                    let b = c.buffer(bid)?;
+                    let offset = u32at(r, 10) as u64;
+                    if offset.checked_add(192).is_none_or(|end| end > b.size()) {
+                        return fail(-7, "binding outside buffer");
+                    }
+                    let reuse = matches!(&uniform_bg, Some((p0, b0, _)) if *p0 == pid && *b0 == bid);
+                    if !reuse {
+                        let binding = c.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: None,
+                            layout: &p.get_bind_group_layout(0),
+                            entries: &[wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                    buffer: b,
+                                    offset: 0,
+                                    size: wgpu::BufferSize::new(192),
+                                }),
+                            }],
+                        });
+                        uniform_bg = Some((pid, bid, binding));
+                    }
+                    let (_, _, bg) = uniform_bg.as_ref().unwrap();
+                    pass.set_bind_group(0, bg, &[offset as u32]);
+                }
+                10 => {
                     let p = pipeline.ok_or_else(|| (-7, "binding before pipeline".into()))?;
                     let b = c.buffer(u64at(r, 2))?;
                     let offset = u32at(r, 10) as u64;
-                    let (group, size, base, dynamic) = if op == 8 {
-                        (0, 192, 0, vec![offset as u32])
-                    } else {
-                        (2, 48 + u32at(r, 14) as u64 * 48, offset, vec![])
-                    };
+                    let size = 48 + u32at(r, 14) as u64 * 48;
                     if offset.checked_add(size).is_none_or(|end| end > b.size()) {
                         return fail(-7, "binding outside buffer");
                     }
                     let binding = c.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: None,
-                        layout: &p.get_bind_group_layout(group),
+                        layout: &p.get_bind_group_layout(2),
                         entries: &[wgpu::BindGroupEntry {
                             binding: 0,
                             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                                 buffer: b,
-                                offset: base,
+                                offset,
                                 size: wgpu::BufferSize::new(size),
                             }),
                         }],
                     });
-                    pass.set_bind_group(group, &binding, &dynamic);
+                    pass.set_bind_group(2, &binding, &[]);
                 }
                 9 => {
                     let p = pipeline.ok_or_else(|| (-7, "binding before pipeline".into()))?;
