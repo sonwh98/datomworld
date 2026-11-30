@@ -1,0 +1,110 @@
+[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}
+Completed-GMT: 2026-11-30 08:09:36 GMT
+Completed-Local: 2026-11-30 15:09:36 +07
+
+# W5-E E2/E3 — PASS (E3 milestone reached)
+
+Both phases ran self-contained on `emulator-5554` (API 36, arm64-v8a, Apple M1 Pro / MoltenVK 1.4.0), adb direct on the local Mac, everything under `/data/local/tmp`. No Termux, no APK, no Gradle.
+
+## E2 — cdylib + W5-A probe in the current layout
+
+Pushed the production cross-built `libjolt_wgpu.so` (from `datomworld-pt-android/native/jolt-wgpu/target/aarch64-linux-android/release/`), re-ran the probe, and loaded the cdylib through `jolt.ffi`:
+
+```text
+$ adb shell 'chmod 755 /data/local/tmp/w5a-android-gpu-probe && cd /data/local/tmp && HOME=/data/local/tmp ./w5a-android-gpu-probe'
+selected_adapter=... driver: "MoltenVK", driver_info: "1.4.0", backend: Vulkan ...
+render=PASS size=64x64 rgba=[255,0,0,255] bytes=16384 checksum_fnv1a64=79d66447807a4325
+PROBE_EXIT=0
+```
+
+```text
+$ HOME=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp/w5e-lib ./w5e-jolt /data/local/tmp/w5e-e2-ffi.clj
+W5E_E2_FFI jolt.ffi loaded
+W5E_E2_FFI library loaded
+W5E_E2_FFI layout= 1
+FFI_EXIT=0
+```
+
+Artifact: `libjolt_wgpu.so` sha256 `abc7f6f1…cff2fc079e`; `nm -D` on-device/local shows exactly the **18** frozen `jolt_wgpu_*` symbols. ELF64 AArch64 shared object.
+
+## E3 — earth_moon encode + offscreen render on-device under Jolt
+
+Pushed `src/jolt`, `src/cljc`, `src/clj` to `/data/local/tmp/w5e-e3/src` with `deps.edn` (`{:paths ["src/jolt" "src/cljc" "src/clj"]}`) and a two-mode driver `w5e-e3.clj` (`encode` | `render`).
+
+**Stage 1 — encode one frame to a file (Jolt on-device):**
+
+```text
+$ jolt w5e-e3.clj encode
+W5E_E3_ENCODE commands-bytes= 580  commands-chk= 375539707  draws= 3  kinds= [:earth :moon :ring]
+W5E_E3_ENCODE manifest-chars= 2334
+W5E_E3_ENCODE wrote frame-manifest.edn frame-commands.hex
+ENCODE_EXIT=0
+```
+
+The driver ran the real closure on-device: `scene/frame-from-seconds` → `lower/lower-frame` → `mac/texture` / `mac/mesh-resource` / `mac/arenas` / `mac/commands` (via `dao.postgraphics.binary` + `math` + `packing`), writing the encoded frame (`frame-commands.hex`, 580 bytes) and a resource manifest (texture/mesh/arena/pipeline IDs + checksums). Manifest excerpt:
+
+```clojure
+:textures [{:key :earth :id 1 :view-id 2 :sampler-id 3 :width 128 :height 64 :rgba-len 32768 ...}
+           {:key :moon  :id 4 ...} {:key :ring :id 7 ...}]
+:draws [{:i 0 :kind :earth :vertex-id 10 :index-id 11 :index-count 14700 :vertex-len 122688 :index-len 58800 ...}
+        {:i 1 :kind :moon  ...} {:i 2 :kind :ring ...}]
+:uniform {:id 100 :len 768} :light {:id 101 :len 768}
+:pipelines [{:key [true true true] :id 200 :cfg-hex "01000000020000000101030000000000"}]
+```
+
+**Stage 2 — render that file through the cdylib (Jolt `jolt.ffi` → 18-symbol ABI), readback on-device:**
+
+```text
+$ jolt w5e-e3.clj render
+W5E_E3_ATTACH facts= [{:event :wgpu/surface-reconfigured, :surface-epoch 1, :width 800, :height 600, :surface-format 1, ...}]
+W5E_E3_FILE_MATCH commands-bytes= 580  commands-chk= 375539707
+W5E_E3_SUBMIT facts= [{:event :wgpu/frame-presented, :req/id 1, :device-epoch 1}]
+EARTH_MOON_READBACK tick=0 lit= [18.042316258351892 70.64810690423162 125.4543429844098]  shadow= [0.5217391304347826 2.217391304347826 14.73913043478261]  hemisphere= PASS  texture-tint= PASS
+W5E_E3_READBACK bytes= 1920000  chk= 2932152473
+RENDER_EXIT=0
+```
+
+The render stage reads the frame from disk, asserts `bytes/equal?` against the re-derived encode, re-checks every resource checksum in the manifest, uploads textures/vertex/index/uniform/light buffers, creates the MESH_LIT pipeline (built-in shader from the 16-byte cfg), submits the file's command stream, polls `:wgpu/frame-presented`, and reads back 800×600 RGBA (`jolt_wgpu_test_readback`, target id 0). The tested `mac/pixel-oracle` passes: lit hemisphere is blue-led `[18.0, 70.6, 125.5]`, shadow face dark `[0.5, 2.2, 14.7]`, both blue-dominant.
+
+**Pixel evidence pulled from the emulator (hashes match device ↔ local):**
+
+```text
+2d57d84abee8abac4b10e2e387497d2b47fe87aad175e958a2b2a726621cbe5e  earth-moon-gpu-tick0.rgba  (1,920,000 bytes)
+b8e26aaf428bc4232d79abe4633b6eb5c3e53a920b4c7b9a599f677b9385f24a  frame-manifest.edn
+eaba3d0f47f489a0430ca0c4f9f5c8e4c85b1726c6b64cbeb12e5e4aa156921e  frame-commands.hex
+```
+
+Region stats from the pulled RGBA: earth window mean `(21.0, 67.9, 123.4)` (blue-led), moon window mean `(62.0, 68.4, 76.3)` (gray), ~50k non-background pixels. The frame was converted to `/Users/sto/workspace/datomworld-pt-android/.w5e/earth-moon-gpu-tick0.png` and visually confirms the textured blue/green Earth, tan ring, and gray Moon.
+
+**Determinism:** a second encode+render produced identical `commands-chk=375539707`, identical oracle means, and `readback chk=2932152473`.
+
+## Frozen-ABI deviation (disclosed)
+
+The production cdylib has **no readback export** (18-symbol ABI), so the readback render used a second image built from the same source with the pre-existing feature-gated `test-readback` symbol (`--features test-readback`, the same feature the macOS demo build already uses). The production artifact was left byte-identical and independently exercised on-device with only the 18 frozen symbols:
+
+```text
+PROD_ATTACH [{:event :wgpu/surface-reconfigured, ... :surface-format 1 ...}]
+PROD_SUBMIT [{:event :wgpu/frame-presented, :req/id 1, :device-epoch 1}]
+PROD_ABI_EXIT=0
+```
+
+Images: production sha256 `abc7f6f1…` (18 symbols); demo/readback sha256 `83f20d9a…` (18 + `jolt_wgpu_test_readback`). No ABI signature or behavior changed.
+
+## Gates
+
+| Gate | Result | Evidence |
+|---|---|---|
+| E2 probe Vulkan-init via adb shell | **PASS** | `render=PASS … checksum_fnv1a64=79d66447807a4325`, exit 0 |
+| E2 cdylib load + layout via `jolt.ffi` | **PASS** | `W5E_E2_FFI layout= 1` |
+| E3 on-device encode under Jolt | **PASS** | 580-byte frame, 3 draws, chk 375539707 |
+| E3 on-device render + readback + oracle | **PASS** | `hemisphere= PASS texture-tint= PASS`, 1,920,000 bytes, chk 2932152473 |
+| Production 18-symbol ABI submits/presents on-device | **PASS** | `PROD_SUBMIT … :frame-presented` |
+| JVM `earth-moon-mac-test` (encode path unchanged) | **PASS** | 8 tests, 58 assertions, 0 failures/errors |
+| `bb build:jolt-wgpu` / `bb probe:jolt-wgpu` | **PASS** | `MESH_READBACK … hemisphere=PASS texture-tint=PASS`; `exports abi=18` |
+
+## Notes / constraints
+
+- Textures are the documented procedural fallbacks (the encode closure’s `mac/texture`), not the converted `.rgba` JPEG assets; the E2/E3 brief scoped stage deps to the encode closure. Real assets can be added later via `bb assets:earth-moon-rgba` plus a Jolt file read (`dao.posix.file` needs `bb build:jolt-native`).
+- No tracked repository files were modified. Scratch/evidence lives untracked in `datomworld-pt-android/.w5e/`; device artifacts in `/data/local/tmp/w5e-e3/` and `/data/local/tmp/w5e-cdylib/`.
+- The pre-existing dirty submodule `r3-fix-wt` (yang test files) is unrelated and untouched.
+- No blockers. E2 and E3 are complete; the milestone — the earth_moon scene encoded by Clojure/Jolt and rendered by the wgpu cdylib on the Android emulator, with on-device readback — is demonstrated.

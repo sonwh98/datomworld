@@ -1,0 +1,35 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through open.bigmodel.cn, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+[claude-code:unrecognized_model] {"model":"glm-5.3-flash","query_source":"auto_mode"}
+Completed-GMT: 2026-11-30 09:32:07 GMT
+Completed-Local: 2026-11-30 16:32:07 +07
+
+# Verdict: **TOP-UP ARCHIVE SIGN-OFF**
+
+Authorizing exactly the session-log tail + the untracked `collab/dao-postgraphics/` artifacts — with one scope correction the orchestrator must honor.
+
+## Authorized set
+
+1. **Session log tail** — the 176 uncommitted insertions in `orchestrator-logs/1795795157-zcode-glm-5.3-flash-postgraphics-wgpu-feasibility-review.md` (the rounds since the first top-up: lunch-window triple dispatch, W5-B Chez saga, W5-E Termux→self-contained→E1→E2/E3 milestone, `bb demo:earth-moon-android` merge, W5-D APK dispatches, the topup2 dispatch entry).
+2. **11 untracked files** in `collab/dao-postgraphics/` — the W5-E arc (termux/selfcontained/e23-deepseek prompts + the e23 deepseek PASS log), the skipfix-review and W5-B chez-spike dispatch prompts, the W5-D apk-icon prompt, and the two archiver-signoff prompt/log pairs (topup + topup2).
+3. **Nothing else.** No untracked input-gui/resize/real-textures artifacts exist outside the collab dir — verified, not trusted.
+
+## Scope correction (verified against `git log --name-only`, not the prompt's claim)
+
+The prompt says **~166 untracked files; the reality is 11**. The bulk of the directory (173 files now tracked) was already archived by `ba0ba2e2`, `39b639d4`, `d8768d55`, and `bc9f459d` — the frame-dump PNGs, resize/real-textures/skipfix/docs-round artifacts are all in. The archive commit must stage exactly the 11 + the log tail.
+
+## Verification performed (read-only, firsthand)
+
+- **All 11 files read** — each consistent with the log narrative (round names, exec ids, worktrees, sha256s, gate matrices). The e23 deepseek log is substantive, stamps match its mtime exactly, and it honestly discloses the frozen-ABI deviation (test-readback feature build alongside the byte-identical production 18-symbol image).
+- **3-artifact sample**: codex dispatch log (`1795947845000-engineer-real-textures.gpt-6.1-sol.stdout.log` ↔ log lines 957–965, `exec_4866a5f9`); deepseek findings (`…w3bc-confirm-deepseek.deepseek-flash.findings.md` ↔ lines 888/899, APPROVE, reviewer-independence disclosed); docs-round artifact (`…docs-mac-terminal-evidence-jupiter.prompt.md` ↔ lines 1006/1100 — the failed agy attempts and the orchestrator's openly-noted self-authoring deviation). All consistent.
+- **Narrative cross-checks**: `afba5e6d` really contains the bb task + `tools/earth-moon-android/run.sh` + the mac-terminal Android section; worktrees `pt-android`(@`afba5e6d`) and `pt-apk`(@`13f79448`) exist.
+- **Secrets**: pattern scan over all 11 files + the 176-line tail — zero hits.
+- **Exclusions untouched**: takeover logs, fs.cljc/store.cljc/main.cljc (already committed by their seat), `r3-fix-wt`, `yang.scheme.md`, `.zcode/plans`, the guile-port log `1795860869`, `collab/jolt/`, `collab/yang-php/` — all excluded. **`e0624a75` fact correction**: it is no longer local-only (merged into HEAD via `13f79448` at 08:37 GMT, 12 min after this prompt was authored) — regardless, not authorized here.
+
+## Non-blocking ledger notes
+
+1. **Top-up 1's `mise.toml` android-sdk "23.0" pin never landed** — the file still reads `"latest"` and is clean. Land it as its own `chore(toolchain)` commit or record the intentional reversion.
+2. **Top-up 3 will be needed**: skipfix-review verdict, W5-B Chez findings, W5-D APK results + the `1795964000000-engineer-w5d-fix-nav-animation` brief (referenced in the log, not yet on disk).
+3. **Stamp hygiene**: several GMT↔local header pairs are mutually inconsistent this round (e.g. the e23 prompt's Created 10:45 GMT postdates its output's Completed 08:09 GMT). Stamp from `date -u` at write time. Tolerated — commit timestamps and mtimes carry the true ordering.
+
+The orchestrator may proceed with its `docs(archive)` commit per the log's "Next" line, staging exactly the authorized set. No files were edited; the full report is also in the plan file at `/Users/sto/.claude-glm/plans/read-collab-dao-postgraphics-17959620000-unified-plum.md`.
