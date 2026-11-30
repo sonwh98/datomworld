@@ -3,8 +3,8 @@
 This document records how Chez Scheme 10.4.1 was cross-built for Android
 arm64 (`tarm64le`, API 21), deployed to an emulator, and used to evaluate a
 Jolt/Clojure expression live on the device. All three steps below were
-verified end-to-end. The remaining step — encoding a full earth_moon frame
-on-device — is described at the end but has not been done yet.
+verified end-to-end. The final step encodes and renders one live earth_moon
+frame on-device.
 
 ## Step 1: cross-build Chez Scheme for Android arm64
 
@@ -119,8 +119,102 @@ This executes Jolt's Clojure expression through its Chez `cli.ss` runtime on
 the emulator, not through the prebuilt Android Jolt executable and not through
 the recorded-frame replay.
 
-## Remaining step: encode an earth_moon frame on-device
+## Step 4: encode and render one live earth_moon frame
 
-Not done yet. Live Jolt evaluation on the device works (step 3); encoding a
-full earth_moon frame through the on-device scheme is the follow-up.
-No APK integration was made.
+`tools/chez-android/live-encode.clj` uses the same scene, lowering, packing,
+resource IDs, texture data, pipeline descriptors, and layout-1 command encoder
+as the existing offscreen Earth/Moon renderer. It emits the complete record
+stream with 20-byte headers, writes it to disk, reads that file back, and
+replays the parsed records into the production `libjolt_wgpu.so`. The final
+submit record is rendered and read back through the test readback symbol. This
+helper encodes one frame; it is not APK integration.
+
+The following commands use the running `emulator-5554`, the Chez installation
+from steps 2–3, and the readback-enabled library already on the emulator at
+`/data/local/tmp/w5e-cdylib/libjolt_wgpu.so`. If the host Jolt checkout or
+native libraries are not yet materialized, prepare them first:
+
+```sh
+zsh -ic 'bb bootstrap:jolt'
+zsh -ic 'bb build:jolt-wgpu'
+```
+
+Create a shared asset directory and pull the real Earth and Moon textures used
+by the emulator render. The host and device encode use the same texture bytes:
+
+```sh
+mkdir -p /tmp/w5b-g4/assets /tmp/w5b-g4/host/out /tmp/w5b-g4/device/out
+adb -s emulator-5554 pull /data/local/tmp/w5e-e3/assets/earth_1024.rgba /tmp/w5b-g4/assets/earth_1024.rgba
+adb -s emulator-5554 pull /data/local/tmp/w5e-e3/assets/moon_512.rgba /tmp/w5b-g4/assets/moon_512.rgba
+```
+
+Generate the host reference with the same helper and tick 0:
+
+```sh
+zsh -ic '
+  source build/tools/jolt-env.sh
+  export JOLT_PWD="$PWD"
+  export JOLT_WGPU_LIBRARY="$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib"
+  export EARTH_MOON_ASSETS=/tmp/w5b-g4/assets
+  export EARTH_MOON_OUT=/tmp/w5b-g4/host/out/
+  timeout 300 "$JOLT_HOME/bin/jolt" -Srepro -M:jolt \
+    tools/chez-android/live-encode.clj wire 0 real
+'
+```
+
+Arrange the worktree's Jolt and CLJC source files under the device project. The
+Jolt Chez source root from step 3 stays at `/data/local/tmp/w5b-chez/jolt`:
+
+```sh
+adb -s emulator-5554 shell 'mkdir -p /data/local/tmp/w5b-g4/project/src /data/local/tmp/w5b-g4/project/assets /data/local/tmp/w5b-g4/project/out'
+adb -s emulator-5554 push src/cljc /data/local/tmp/w5b-g4/project/src/
+adb -s emulator-5554 push src/jolt /data/local/tmp/w5b-g4/project/src/
+adb -s emulator-5554 push src/clj /data/local/tmp/w5b-g4/project/src/
+adb -s emulator-5554 push tools/chez-android/live-encode.clj /data/local/tmp/w5b-g4/project/live-encode.clj
+adb -s emulator-5554 push /tmp/w5b-g4/assets/earth_1024.rgba /tmp/w5b-g4/assets/moon_512.rgba /data/local/tmp/w5b-g4/project/assets/
+adb -s emulator-5554 shell 'printf "{:paths [\"src/jolt\" \"src/cljc\" \"src/clj\"] :aliases {:jolt {}}}\n" > /data/local/tmp/w5b-g4/project/deps.edn'
+```
+
+Run the live encode and GPU replay through the on-device Scheme and Jolt source
+runtime:
+
+```sh
+timeout 300 adb -s emulator-5554 shell 'cd /data/local/tmp/w5b-chez/jolt && \
+  SCHEMEHEAPDIRS=/data/local/tmp/w5b-chez/boot/tarm64le \
+  JOLT_PWD=/data/local/tmp/w5b-g4/project \
+  JOLT_WGPU_LIBRARY=/data/local/tmp/w5e-cdylib/libjolt_wgpu.so \
+  EARTH_MOON_ASSETS=/data/local/tmp/w5b-g4/project/assets \
+  EARTH_MOON_OUT=/data/local/tmp/w5b-g4/project/out/ \
+  ../scheme --script host/chez/cli.ss -Srepro -M:jolt \
+  /data/local/tmp/w5b-g4/project/live-encode.clj wire-render 0 real'
+```
+
+The device printed:
+
+```
+EARTH_MOON_ENCODE tick=0 records-bytes= 3407822  records-chk= 589639125  draws= 3  kinds= [:earth :moon :ring]
+EARTH_MOON_READBACK tick= 0  lit= [17.648106904231625 27.97327394209354 49.363028953229396]  shadow= [1.5217391304347827 6.978260869565218 19.934782608695652]  hemisphere= PASS  texture-tint= PASS
+EARTH_MOON_RECORD_REPLAY records= 30  readback-bytes= 1920000  chk= 3484880798
+```
+
+The host and device record files were each 3,407,822 bytes. Their SHA-256
+digests are identical, and `cmp` reported no difference:
+
+```
+7fb987372387be0fc421adac7738e6b0919e2aaf7ef224dae0efca6c81161d5d  host/earth-moon-tick0.records
+7fb987372387be0fc421adac7738e6b0919e2aaf7ef224dae0efca6c81161d5d  device/earth-moon-tick0.records
+```
+
+Pull the device files and compare them with the host output:
+
+```sh
+adb -s emulator-5554 pull /data/local/tmp/w5b-g4/project/out/earth-moon-tick0.records /tmp/w5b-g4/device/out/earth-moon-tick0.records
+adb -s emulator-5554 pull /data/local/tmp/w5b-g4/project/out/earth-moon-gpu-tick0.rgba /tmp/w5b-g4/device/out/earth-moon-gpu-tick0.rgba
+cmp /tmp/w5b-g4/host/out/earth-moon-tick0.records /tmp/w5b-g4/device/out/earth-moon-tick0.records
+shasum -a 256 /tmp/w5b-g4/host/out/earth-moon-tick0.records /tmp/w5b-g4/device/out/earth-moon-tick0.records
+```
+
+The pulled readback was 1,920,000 bytes with SHA-256
+`2f5e77000e4302a94324e5f6febac64632bad95d2a268a0f732dfff6cea0751e`.
+No C ABI or shared CLJC source changes were needed. No APK integration or
+multi-frame animation was attempted.
