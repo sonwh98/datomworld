@@ -6,11 +6,27 @@ data is replayed through the production static GPU library. The scene stays
 upright in portrait; its viewport is letterboxed using the SDL pixel size
 reported by the simulator.
 
+## Touch controls
+
+- Drag one finger left or right to scrub through the 120 recorded frames. The
+  animation continues at the selected position when you lift your finger.
+- Tap once to pause; tap again to resume.
+- Drag two fingers vertically to adjust playback speed from 0.25× to 4×.
+  Moving them upward speeds playback; moving them downward slows it.
+- A thin native UIKit layer at the bottom marks the current loop position.
+
+Scrubbing works with the existing records: each `frameNNN.bin` already contains
+the transformed vertices for that point in the eight-second loop, so replay can
+select any frame without running an encoder. The frame records do not contain a
+camera-independent scene. Camera orbit and zoom require live re-encoding with
+the new camera and belong to the future W0b stage-3 hosted Clojure integration.
+
 ## Build and run
 
 ```sh
 bb assets:earth-moon-rgba   # optional: real Earth and Moon maps
 bb demo:earth-moon-ios
+bb demo:earth-moon-ios --frames 0  # leave the simulator interactive
 ```
 
 The build expects the Chez iOS simulator source and ffi prefix described in
@@ -30,3 +46,8 @@ the simulator only if this task booted it.
 When converted RGBA files exist, the app uses real textures. Otherwise the
 encoder prints one procedural-texture notice and generates the same scene with
 procedural Earth and Moon maps.
+
+For a touch session, `--frames 0` leaves the simulator app running and saves a
+baseline at `build/demo/earth-moon-ios/scrub/start.png`. Capture mid-loop and
+paused screenshots from the simulator after dragging and tapping; `simctl` does
+not provide touch injection, so those gestures are performed on the simulator.

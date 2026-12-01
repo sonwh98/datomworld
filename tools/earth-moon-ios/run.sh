@@ -28,7 +28,11 @@ timeout 120s xcrun simctl install "$SIM" "$APP"
 timeout 120s xcrun simctl launch --console-pty "$SIM" world.datom.earthmoon --frames "$FRAMES" > "$STAGE/launch.log" 2>&1 &
 LAUNCH_PID=$!
 for ((i=0;i<90;i++)); do
-  [[ $(grep -c "APP_FRAME PASS presented=" "$STAGE/launch.log" 2>/dev/null || true) -ge 100 ]] && break
+  if [[ "$FRAMES" == 0 ]]; then
+    [[ $(grep -c "APP_FRAME PASS presented=" "$STAGE/launch.log" 2>/dev/null || true) -ge 10 ]] && break
+  else
+    [[ $(grep -c "APP_FRAME PASS presented=" "$STAGE/launch.log" 2>/dev/null || true) -ge 100 ]] && break
+  fi
   kill -0 "$LAUNCH_PID" 2>/dev/null || break
   sleep 1
 done
@@ -40,7 +44,11 @@ done
 PRESENTS=$(awk '/APP_FRAME PASS presented=/{n=$0; sub(/^.*presented=/,"",n); sub(/ .*/,"",n); if(n+0>max)max=n+0} END{print max+0}' "$STAGE/launch.log")
 if [[ "$FRAMES" == 0 ]]; then
   [[ "$PRESENTS" -ge 10 ]] || { echo "IOS_APP_ORACLE FAIL presented=$PRESENTS (<10)"; exit 5; }
-  echo "IOS_INTERACTIVE leaving the app running — close it from the simulator when done"
+  mkdir -p "$STAGE/scrub"
+  timeout 60s xcrun simctl io "$SIM" screenshot "$STAGE/scrub/start.png"
+  echo "IOS_INTERACTIVE leaving the app running for touch interaction; baseline=$STAGE/scrub/start.png"
+  echo "IOS_DEMO INTERACTIVE simulator=$SIM presented=$PRESENTS"
+  exit 0
 else
   [[ "$PRESENTS" -ge 100 ]] || { echo "IOS_APP_ORACLE FAIL presented=$PRESENTS (<100)"; exit 5; }
 fi
