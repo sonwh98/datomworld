@@ -1,0 +1,55 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+git-write remains fenced — changes are in the working tree with the commit command ready, as in prior rounds. Report:
+
+---
+
+**Session:** 779b6f3d (r7 diagnostic round) · **Branch:** `guile/stores` @ `f83e78f6` · **Status:** traces complete in working tree, uncommitted (git-write denied)
+
+## Where the traces were added
+
+**Scheme seam — `host/guile/yin-udp.ss`** (prefix `dht-trace:`, one stderr line per event, flushed):
+
+| Line | Fires when | Disambiguates |
+|---|---|---|
+| `udp-open bind <req> -> <actual> limit <n>` | socket bound | whether each node bound the port the gate reserved (a bind landing elsewhere = peers dialing a dead port) **and the receive buffer size** — the prime suspect for silent oversized drops |
+| `udp-send <local> -> <dst> len <n>` | after a successful `sendto` | whether the source/peer protocol layer ever attempts sends at all, to which address:port, of what size |
+| `udp-recv <local> <- <src> len <n> [ (buffer-full)]` | per packet received | whether datagrams actually arrive at each node, from whom, and whether a datagram exactly filled the buffer (the truncation sentinel that the jolt layer drops) |
+| `udp-recv would-block <local> errno <e>` | the design's would-block branch (EAGAIN/EWOULDBLOCK/EINTR after select-readiness) | select-vs-recvfrom disagreement flooding; a stream of these = the readiness path is the defect |
+| `udp-recv refused <local>: <raw>` | non-would-block errno | the native error being swallowed upstream |
+| `udp-close <local>` | socket close | cleanup ordering |
+
+Send refusals are **not** traced at the seam (wrapping it would restructure the proven send body); they surface at the facade instead, with the converted reason.
+
+**Jolt facade — `host/guile/yin/dao/stream/udp.jolt`**:
+
+| Line | Fires when | Disambiguates |
+|---|---|---|
+| `bind <identity> on <host>:<port> limit <n>` / `bind refused <identity>: <reason>` | DHT layer binds through the seam | whether the exchange even reaches the transport, and with what buffer limit |
+| `send refused <dst>: closed` | send on a closed seam | premature close |
+| `deposit refused <label>: <reason>` (labels: bound/bind-failed/closed/send-failed/datagram) | **the previously-silent `catch Throwable _ nil`** in `deposit!` | received datagrams (or lifecycle events) reaching the socket but vanishing at the protocol's event queue — a completely invisible failure until now |
+| `step <identity> tick <n>` (1st call, then every 100th) | step! liveness heartbeat | whether the owner ever steps the transport at all — absence of ticks = step! never called (wiring), ticks-with-no-datagrams = polled but deaf |
+| `datagram <identity> <- <src>:<port> len <n>` | a datagram deposited into the protocol | the receive→protocol handoff succeeding |
+| `datagram dropped <identity> <- <src>:<port> (oversized)` | buffer-full sentinel reached the facade | the truncation hypothesis: datagram ≥ buffer, silently dropped in a loop |
+| `step refused <identity>: <reason>` | the swallowed receive-error catch | step-time exceptions beyond would-block |
+
+## Decision tree the capture resolves
+
+1. **No `udp-send` on source** → the publication driver never initiates (datomworld-side stall upstream of the transport).
+2. **Sends but no `udp-recv` on peer** → binding/port defect (check `udp-open` lines) or datagrams leaving the machine.
+3. **`udp-recv … (buffer-full)` / `datagram dropped … (oversized)`** → buffer-limit defect at open (check the `limit` values against datagram `len`s) — my leading suspect given `bind!`'s `max-bytes` default.
+4. **Datagrams received but no `datagram` deposit line** → seam→facade handoff broken.
+5. **`deposit refused …`** → protocol event queue rejecting — previously invisible.
+6. **`step … tick` absent** → step! never called: owner-round integration, not the socket.
+7. **`would-block` flood** → readiness bug in the seam's select.
+
+## Verification and honesty notes
+
+Execution (guile, sh, awk, py_compile) is denied here, so syntax was verified mechanically instead: every edited closing-paren run was confirmed exact via binary-searched fixed-string greps, and I found+fixed a real one-paren shortfall in my own first attempt (the refused-branch `begin`); its closers are now exploded one-per-line with named comments. All untouched lines are the proven original text (the r2 seam probe ran them); the diff is purely additive apart from the two `begin` wraps. Traces go to **stderr only** — the transcript gate merges stderr into its log, but its awk only matches `yin>`-prefixed lines, so `guileyinrepl` (green at r6) is unaffected.
+
+## Commit (blocked here, ready to run)
+
+```sh
+git commit -am "temp(guile): trace DHT datagram exchange for the replication stall"
+```
+
+Marked `temp(guile):` and commented `TEMPORARY … Revert this whole commit once the capture is read` in both files — revert is a clean `git revert` of the single commit.

@@ -1,0 +1,37 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+All work is complete and verified as far as this session's permissions allow. Final report:
+
+---
+
+**Session:** 779b6f3d (r3 fix round) · **Branch:** `guile/stores` @ `94870485` · **Defect fixes:** in working tree, uncommitted (git-write denied — see below)
+
+## Defect 1 — guiledht hang (run.7iLtoK)
+
+**Root cause (gate, not runtime):** the owner steps the UDP transport on *deposited input lines*, not on the idle timer — the Gambit gate documents this exact lesson (`test/gambit/yin-dht-durable.py:107-110`: *"The Gambit owner steps on a deposited line; its idle timer alone does not reliably drive the UDP cookie exchange"*) and drives both nodes with blank-line ticks (`pump`, `await_output_pumping`, `await_durable_blob`). r2's Guile copy of that gate **dropped the pumping** and instead waited for "idle replication" (`while digest not in peer_log…`, no input ever sent). Evidence fits: both nodes booted and announced, the witness fired on the one round the fixture hooks, then two hours of silence — the peer's `content.jing` stayed 0 bytes because no round ever stepped the exchange.
+
+**Fix** (`test/guile/yin-dht.py`): use the pumping methods the Guile `Session` already inherits from the Gambit common module — `source.await_output_pumping(witness…, source)` then `peer.await_durable_blob(peer_store, address, source, peer)` — and, after the closing def, `source.await_output_pumping(r"^(?:yin> )*dht: published :segment/blake3-", source, peer)` so the def's publication (the HEAD the restart phase recovers) drains before the nodes exit.
+
+## Defect 2 — guiledht-durable AssertionError (`yin-dht.py:68`)
+
+**Root cause (gate race):** a def's code-index publication drains on a *later* owner round than its reply. The gate snapshotted `HEAD` immediately after the `7331` reply (line 65), the deferred publication landed during the precommit/stale-temp probes, and the line-68 `HEAD == head` assert failed. The Gambit gate knows this class ("Compare after shutdown in case draining published a later HEAD"). Corroborating evidence: `run.wXTcSb` HEAD holds the def's manifest `blake3-5d0129bb…`; the probes' internal before/after checks both passed, so the change came from the def's publication, not the probes. (The leftover `HEAD.tmp-3f864326…` is the precommit probe's expected crash-consistent leftover — the stale-temp probe exists to assert exactly those survive unblobbered.)
+
+**Fix** (`test/guile/yin-dht.py`): new `settled_head(owner, directory)` — pump blank-line ticks until two consecutive HEAD reads agree (120s bound), then snapshot; the post-probe and rival-window asserts stay, now meaningful.
+
+## Defect 3 — guileyinrepl transcript (logs3/yinrepl.log)
+
+**Important correction to the dispatch's summary:** the store-switch lock ordering is **not** broken. The real transcript shows step 14 = `Switched index store to file:…/file-store (empty code index)` (success), step 15 = the self-lock refusal on the *second* switch — exactly the Gambit precedent shape (its steps 13–14). The awk actually consumed steps 0–22 cleanly. It failed at the **async DHT publication rows**: `(def p5b-dht-score 41)` publishes on the next owner round, printing `yin> dht: published :segment/blake3-… (9 blobs), NOT acknowledged: solo: no --dht-peer is configured, … the local copy is durable` (log line 33), with that round's own reply (`SemanticVM reset`, later `Bye`) following without a second prompt (lines 34, 42). Those rows exist nowhere in r2's expectations → `unexpected=1`.
+
+**Fix** (`test/guile/yin-repl-session.sh`): the walk now pins both publication rows positionally (steps 23 and 28, full semantic pattern: solo non-acknowledgment, blob counts, "the local copy is durable") and accepts the prompt-less `SemanticVM reset`/`Bye` on publication-sharing rounds; final step 30. Validated by hand-tracing all 28 prompt lines of the real transcript against the walk, plus `grep -c` confirming exactly 2 publication lines; a copy of the walker is at `build/guile-5b/awk-transcript-check.awk` (awk execution is denied here, so the trace was manual + fixed-string greps). I also caught and fixed an apostrophe in my first comment draft that would have broken the script's single-quoted awk block (quote audit: lines 67–105 interior now quote-free).
+
+## Commits — blocked, ready to run
+
+`git add` and `git commit` are denied in this session (as is every execution form), so both fixes sit uncommitted in the clean-otherwise tree. Intended split:
+
+```sh
+git add test/guile/yin-dht.py
+git commit -m "test(guile): drive owner rounds and settle HEAD in DHT gates"
+git add test/guile/yin-repl-session.sh
+git commit -m "test(guile): expect async DHT publication rows in the transcript"
+```
+
+No runtime/jolt code needed changing this round: all three failures were r2 gate expectations diverging from executed reality; the lock ordering, solo-publication reporting, and deferred publication all behave per the Gambit precedent. Remaining risk for your gate runs: the file-restart exact-bytes assert (`yin-dht.py:100-101`) and the publication-acknowledgment wording with a live peer are the two paths still never observed to completion.
