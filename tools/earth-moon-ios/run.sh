@@ -4,13 +4,16 @@ cd "$(dirname "$0")/../.."
 STAGE="$PWD/build/demo/earth-moon-ios"
 mkdir -p "$STAGE"
 AUTO_CLOSE=no
+FRAMES=120
 while (($#)); do
   case "$1" in
     --auto-close) AUTO_CLOSE=yes; shift ;;
-    --help) echo 'Usage: bb demo:earth-moon-ios [--auto-close]'; exit 0 ;;
+    --frames) FRAMES="${2:-120}"; shift 2 ;;
+    --help) echo 'Usage: bb demo:earth-moon-ios [--auto-close] [--frames N]'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+# FRAMES=0 runs interactively until you close the window from the simulator.
 SIM=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone 17 Pro \(/ {print $2; exit}')
 [[ -n "$SIM" ]] || { echo 'IOS_SIMULATOR no available iPhone' >&2; exit 3; }
 STATE=$(xcrun simctl list devices | awk -v id="$SIM" 'index($0,id){if($0~/Booted/) print "Booted"; else print "Shutdown"}')
@@ -22,7 +25,7 @@ timeout 180s xcrun simctl bootstatus "$SIM" -b
 timeout 300s bash tools/earth-moon-ios/build.sh | tee "$STAGE/build.log"
 APP="$PWD/build/ios-app/app/Payload/DatomWorld.app"
 timeout 120s xcrun simctl install "$SIM" "$APP"
-timeout 120s xcrun simctl launch --console-pty "$SIM" world.datom.earthmoon > "$STAGE/launch.log" 2>&1 &
+timeout 120s xcrun simctl launch --console-pty "$SIM" world.datom.earthmoon --frames "$FRAMES" > "$STAGE/launch.log" 2>&1 &
 LAUNCH_PID=$!
 for ((i=0;i<90;i++)); do
   [[ $(grep -c "APP_FRAME PASS presented=" "$STAGE/launch.log" 2>/dev/null || true) -ge 100 ]] && break
@@ -35,9 +38,14 @@ for ((i=0;i<30;i++)); do
   sleep 1
 done
 PRESENTS=$(awk '/APP_FRAME PASS presented=/{n=$0; sub(/^.*presented=/,"",n); sub(/ .*/,"",n); if(n+0>max)max=n+0} END{print max+0}' "$STAGE/launch.log")
-[[ "$PRESENTS" -ge 100 ]] || { echo "IOS_APP_ORACLE FAIL presented=$PRESENTS (<100)"; exit 5; }
+if [[ "$FRAMES" == 0 ]]; then
+  [[ "$PRESENTS" -ge 10 ]] || { echo "IOS_APP_ORACLE FAIL presented=$PRESENTS (<10)"; exit 5; }
+  echo "IOS_INTERACTIVE leaving the app running — close it from the simulator when done"
+else
+  [[ "$PRESENTS" -ge 100 ]] || { echo "IOS_APP_ORACLE FAIL presented=$PRESENTS (<100)"; exit 5; }
+fi
 timeout 60s xcrun simctl io "$SIM" screenshot "$STAGE/screen.png"
-kill "$LAUNCH_PID" 2>/dev/null || true
+if [[ "$FRAMES" != 0 ]]; then kill "$LAUNCH_PID" 2>/dev/null || true; fi
 wait "$LAUNCH_PID" 2>/dev/null || true
 timeout 15s xcrun simctl terminate "$SIM" world.datom.earthmoon >/dev/null 2>&1 || true
 python3 - "$STAGE/screen.png" <<'PY'
