@@ -433,48 +433,11 @@ NS=<namespace> clojure -Sdeps '{:aliases {:t {:extra-paths ["test"]}}}' -M:t tim
 # load) is paid by the first test in file order; check before tagging that test alone.
 ```
 
-**Sharding the JVM lane by subsystem** (the quick tier; run on a server, see below). The
-shards come from `bb test:sub:list <subsystem>` for the 13 subsystems that hold JVM
-tests, so each subsystem is one JVM; the script also checks that the shards cover every
-JVM test namespace under `test/`:
-
-```sh
-#!/usr/bin/env bash
-# Usage: shard-jvm.sh <clone> [parallel]  -- JVM lane sharded by subsystem (fast tests, -e :slow)
-set -u
-export PATH="$HOME/.local/bin:/snap/bin:$PATH"
-cd "$1" || exit 2
-PAR="${2:-8}"
-mise trust >/dev/null 2>&1
-eval "$(mise env -s bash)"
-OUT="$1/target-ci/shards"; rm -rf "$OUT"; mkdir -p "$OUT"
-ts() { date +%H:%M:%S; }
-echo "start $(ts) $(git rev-parse --short HEAD) par=$PAR" | tee "$OUT/summary.txt"
-npm ci --silent >"$OUT/npm.log" 2>&1                   && echo "npm ok $(ts)" | tee -a "$OUT/summary.txt"
-bb build:yin-repl-node >"$OUT/build-node.log" 2>&1     && echo "node repl built $(ts)" | tee -a "$OUT/summary.txt"
-bb gen:antlr >"$OUT/antlr.log" 2>&1             && echo "antlr ok $(ts)" | tee -a "$OUT/summary.txt"
-SUBS="yang.python yin.repl yin.vm yin.vm.ucf dao.stream dao.jing dao.gui dao.space demo dao.data dao.postgraphics yang.base dao.base"
-: > "$OUT/covered.txt"
-for s in $SUBS; do
-  bb test:sub:list "$s" 2>/dev/null | awk "/^clj:/{f=1;next} /^[A-Za-z]/{f=0} f{gsub(/ /,\"\");print}" > "$OUT/ns-$s.txt"
-  cat "$OUT/ns-$s.txt" >> "$OUT/covered.txt"
-  echo "$s $(wc -l < "$OUT/ns-$s.txt")" >> "$OUT/plan.txt"
-done
-# coverage: every JVM test namespace under test/ vs the union of the shards
-find test -type f \( -name "*_test.clj" -o -name "*_test.cljc" \) | sed -e "s#^test/##" -e "s#\.cljc\?\$##" -e "s#/#.#g" -e "s#_#-#g" | sort -u > "$OUT/all.txt"
-sort -u "$OUT/covered.txt" > "$OUT/covered.sorted"
-comm -23 "$OUT/all.txt" "$OUT/covered.sorted" > "$OUT/ns-uncovered.txt"
-echo "all=$(wc -l < $OUT/all.txt) covered=$(wc -l < $OUT/covered.sorted) uncovered=$(wc -l < $OUT/ns-uncovered.txt)" | tee -a "$OUT/summary.txt"
-run_shard() {
-  s=$1; f="$OUT/ns-$s.txt"; [ -s "$f" ] || return 0
-  args=(); while read -r n; do args+=(-n "$n"); done < "$f"
-  t0=$(date +%s); clojure -M:test -e :slow "${args[@]}" >"$OUT/$s.log" 2>&1; rc=$?
-  echo "$s rc=$rc secs=$(( $(date +%s)-t0 )) $(ts) $(grep -E "^Ran " "$OUT/$s.log" | tail -1)" | tee -a "$OUT/summary.txt"
-}
-export -f run_shard; export OUT; export -f ts
-printf "%s\n" $SUBS uncovered | xargs -P "$PAR" -I{} bash -c "run_shard {}"
-echo "done $(ts)" | tee -a "$OUT/summary.txt"
-```
+**Sharding the JVM quick lane** (run on a server): use `bb test:quick-sharded`
+for the registry-driven plan, coverage check, var splits, and explicit `unmapped`
+residual described above. The full-host nightly driver invokes that same task.
+The old host-local `shard-jvm.sh` used a hard-coded subsystem list and can leave
+namespaces in a single serial uncovered shard; do not use it for nightly runs.
 
 **The slow tier** runs each tagged namespace on its own JVM, a few at a time:
 
