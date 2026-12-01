@@ -10,6 +10,11 @@
     pool). jupiter's agy adds NO capacity — it's only useful for locality (files on
     jupiter), not quota headroom. shiva likewise same meter unless owner says otherwise.
   - agy on jupiter: OAuth login completed 2026-12-01 (probe SUCCESS, gemini-4-carbon-medium).
+  - **darkstar agy model catalog: NO gemini-4-argon-\* tiers** (only orchestrator-argon,
+    reserved for orchestration). So on darkstar the delegate pools are neon+hydrogen
+    (one fast window) only; when that window caps, agy is unavailable on darkstar and
+    the reviewer/implementation falls to codex (different lane) or deepseek per owner
+    rule. Verified 2026-12-01 via `agy models`.
   - The 2026-12-01 "Individual quota reached / resets 67h" 429 on gemini-4-neon-high was a
     neon/hydrogen-window cap after the big W0a lane (~84% of overall quota remained).
     Lesson: on agy 429 switch to the ARGON pool (separate window) or wait for the fast
