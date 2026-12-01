@@ -1,0 +1,3 @@
+kimi version 2.5.2
+error: failed to run prompt: provider.api_error: Your account org-8c042dd118d446e7976db1b0dcc0d871 <ak-fagu7u33xufi11cfu3bi> is suspended due to insufficient balance, please recharge your account or check your plan and billing details
+See log: /Users/sto/.kimi-code/logs/kimi-code.log

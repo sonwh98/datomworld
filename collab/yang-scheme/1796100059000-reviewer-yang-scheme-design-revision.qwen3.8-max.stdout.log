@@ -1,0 +1,4 @@
+Warning: Node.js 25.6.1 can cause high temporary memory usage during shell safety checks. Upgrade to Node.js 26.12.1. Qwen Code will continue normally. See https://github.com/QwenLM/qwen-code/issues/15165
+Quota exhausted: Your token-plan 1-month quota has been exhausted. The quota will reset at 12-04 16:00:00 UTC.
+
+Please retry after the reset time, or switch to another API key / auth method. (cause: insufficient_quota: 429 Your token-plan 1-month quota has been exhausted. The quota will reset at 12-04 16:00:00 UTC.)

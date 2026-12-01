@@ -1,0 +1,44 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through open.bigmodel.cn, which isn't compatible with this update. Nothing breaks: auto mode keeps working, and its classifier requests are billed as before. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+Completed-GMT: 2026-12-01 07:25:44 GMT
+Completed-Local: 2026-12-01 14:25:44 +07
+
+# Re-review — `docs/design/yang.scheme.md` (411 lines), narrow scope per plan §Verification
+
+Read in full; nothing treated as verified on the engineer's say-so. Every citation added by the reconciliation was checked against the repository.
+
+## Blocking item 1 — P1 foreign-entry confinement (§7.1 `:246-249`, §7.2 `:253-265`, §6.1 `:205-206`) — CLOSED
+
+- **Mechanism (a) chosen, correctly.** `:246` captures the innermost `:scm/foreign-entry` `:id` (or `nil`) *from the captured stack at capture time*. `:248` pushes a thunk-less marker (`{:kind :scm/foreign-entry :id … :parent …}`) at every `:yang.call/entry` into `scm` and **only** there; checks *before* any winding or transfer; on mismatch raises `:scm/continuation-crosses-foreign-entry` instead of transferring; the error exits through `:yang.call/raise` so the foreign runtime runs its own `restore!`. `:265` details the entry's normal/exception exits (unwind `after` thunks to the marker, pop, restore `scm.rt/handlers`, translate to the protocol). The example names the exact hazard (`clj/make-callable` under `yrt.effect/try-value`) — accurate to `prelude.cljc:105`.
+- **Trace against the original scenario:** Scheme top level under the `run-unit` marker R calls `clojure.core/map` → Scheme lambda entered via `:yang.call/entry` (marker F1) → invokes `k` captured under R → R ≠ F1 → fail-closed → the Clojure `try-value` handler path is taken, `clj.rt/ctx` restored. The nested-callback case (P under F1 → Clojure fn → Q under F2 → escape to k under F1) is also correctly refused, since a foreign frame sits between.
+- **Risk row `:411` and S3 gate `:378` present** with the exact assertions from the plan (`clj.rt/ctx` frame-identical; subsequent Clojure `throw` reaches its own handler).
+
+**Re-review check A — no contradiction with §6.1 zero-`%capture` Scheme→Scheme: PASSES.** `:205` adds "push no `:scm/foreign-entry` marker frame" to the Scheme→Scheme bullet; `:206` restricts the push to foreign-to-Scheme entries; `:248` states "and **only** `:yang.call/entry`". All Scheme→Scheme paths go through `scm/invoke-callable` → `:scm/direct-entry` (`apply` `:222`, `(scheme base)`'s own `map`/`for-each` compiled from Scheme). SRFI-1/miniKanren (S4) and the S2 100k-CPS gate are unaffected. `run-unit` pushing a marker (`:265`) is not a Scheme→Scheme call and keeps the Yin-Yang puzzle working (capture and invoke share R).
+
+**Re-review check B — §7.2 LCA walk with thunk-less markers: PASSES.** Because the snapshot is a persistent list, equal innermost `:id` means the same frame object at the same depth; both stacks extend the prefix through that marker, so the LCA is at or above it and the walk touches only frames above it. `:264` says exactly this ("the walk never crosses a marker"), with "(any marker carries no thunks)" as belt-and-braces. Winding order is unchanged from the version I verified against the R7RS `dynamic-wind` example.
+
+## Blocking item 2 — P2 `clojure-core-v1` control row (§8 `:296`, `:304`) — CLOSED
+
+- `raise-continuable` and returning handlers → `:refused` (`:control/raise-continuable`), with the correct rationale (`yrt.effect/raise` abortive, `try-orelse` post-`restore!` — matches `effect.cljc:36-49`, `:63`). `guard`→`try-orelse`, `dynamic-wind`→`try-finally` (single pass), `parameterize`→swap+`try-finally` — as planned.
+- Capability keys `:mutation/{locals,pairs,vectors,strings}`, `:control/{call-cc,call-ec,raise-continuable}`, `:modules/dynamic-eval` listed (`:290`, `:293`, `:296-297`, `:304`). **Verified:** `semantics.cljc:83-84` is exactly `#{:cell :single-assignment :supported :refused :ambient-only}` over `vals`, with keys constrained only to qualified keywords; `capability` defaults missing keys to `:refused` (`:25-27`). The engineer's `:control/call-cc`+`:control/call-ec` encoding therefore validates, keeps `:yang.semantics/schema 1` (consistent with the new §1.2 clause), and supersedes my plan's `:full`/`:escape-only` — which would have failed that check. The engineer was right to deviate.
+- S5 gate `:380` includes the `raise-continuable` refusal fixture. The "extent-liveness guard" on `clj.scm/call-ec` is a necessary addition: `yrt.effect/call-ec`'s `exit` has no post-return liveness check of its own (`effect.cljc:84-97`).
+
+## Blocking item 3 — P2 `(scheme base)` bootstrap (§5.2 `:181`, §8 `:304`, §9 `:316`, S1 `:376`) — CLOSED
+
+- `:181`: `(scheme base)` compiled from a pinned R7RS source bundle; derived forms enumerated as `syntax-rules`; `cond-expand` selects profile-specific control definitions; syntax interface ships in the frontend closure. Built-in table = primitive-syntax list + §6 core forms — which matches the §6 calculus at `:197-198` — "nothing else"; "zero host compiler state" is now grounded. S1 grep gate present. `:304`/`:316` are consistent with it.
+
+## P3 ride-alongs — spot-checked, no contradictions introduced
+
+`§1.2:53` (name-admission/no-re-pin claim is correct against the preludes recipe and `validate-profile`, which pins only guest `:yang.prelude/components`); `§2.5:69` (orphan `scm.rt/globals` dropped); `§3:78,83` + S0 (`#!fold-case` as explicit superset); `§5.3.4:191` + `§9:319` + S5 (lowering-time capability, no runtime gate, "introduce key, default `:refused`"); `§6.1:202-204` (`:tail?` as static marking, `tails.cljc:12-33` accurate); `§9:318` + S5 (call/cc × effects compensation, consistent with `ast.md` "the store is not rolled back"); `§10:330` + D2 `:392` + S2 (`cbor.cljc:290-296` accurate); `§11.1:355,359` (door rationale; `prelude_admission.cljc:178-181` and `prelude.cljc:82-85,155-171` accurate); `§11.2:367` (Jolt arm order matches `src/jolt/README.md`); S0 encoding-injectivity fixtures; S3 wrong-number-of-values assertion. All edits fall within the planned scope; none contradict §6, §7, or each other.
+
+## Non-blocking notes for the next touch (not commit gates)
+
+- `§2.5:72` still reads "Full multi-shot `call/cc` works within a task"; §7.1 now refines this to "within a task and within a `:scm/foreign-entry` extent". A parenthetical cross-reference would keep the invariant statement exact.
+- `§8:296` lists `:control/call-cc :refused` beside an *offered* escape-only `call/cc`. Per the landed model a construct is lowered only when its capability is in `#{:supported :cell :single-assignment}` (`semantics.cljc:264`), so the frontend contract should state that the `call/cc` form is guarded by `:control/call-ec`, with `:control/call-cc` declaring multi-shot availability — otherwise an implementer could wire the guard to the refused key.
+- Optional: S2 could also assert zero `:scm/foreign-entry` pushes in the measured Scheme→Scheme chain, and the bootstrap paragraph could name the shim library through which the `(scheme base)` source imports `scm` primitives.
+
+## Decision
+
+All three blocking items are closed exactly per the plan's verification section; both re-review checks pass; the ride-alongs introduced no contradictions; every new repository citation is accurate. The remaining notes are one-clause polish items that do not affect the soundness of any claim the design makes.
+
+SIGN-OFF — the revised `docs/design/yang.scheme.md` (2026-12-01, 411 lines) is authorized for commit.
