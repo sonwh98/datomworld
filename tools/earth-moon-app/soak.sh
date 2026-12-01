@@ -4,6 +4,10 @@ cd "$(dirname "$0")/../.."
 ADB=${ADB:-"$HOME/Library/Android/sdk/platform-tools/adb"}
 SERIAL=${ANDROID_SERIAL:-emulator-5554}
 PKG=${SOAK_PACKAGE:-world.datom}
+# A SOAK_PACKAGE other than the installed app means a side-by-side campaign build:
+# it is throwaway tooling and is uninstalled at the end of the run (launcher-icon hygiene).
+SIDE_BY_SIDE=no
+[[ "$PKG" != world.datom ]] && SIDE_BY_SIDE=yes
 OUT=${SOAK_OUT:-build/android-soak}
 CYCLES=${SOAK_CYCLES:-30}
 TRIMS=${SOAK_TRIMS:-5}
@@ -185,4 +189,8 @@ fi
 printf 'MEMINFO first-vs-last cycle | cycle=1 total-pss-kb=%s | cycle=%s total-pss-kb=%s delta=%s%% post-trim-kb=%s\n' "${mem_first:-NA}" "$CYCLES" "${mem_last:-NA}" "$mem_delta" "${mem_after_trim:-NA}"
 printf 'SOAK SUMMARY cycles=%s failures=%s max-resume-latency-ms=%s meminfo-delta=%s%% attach=%s foreground=%s epochs=%s mem-first-kb=%s mem-last-kb=%s\n' "$CYCLES" "$failures" "$max_latency" "$mem_delta" "$attaches" "$foregrounds" "$epochs" "${mem_first:-NA}" "${mem_last:-NA}"
 printf 'FAILURE COUNT %s\n' "$failures"
+if [[ "$SIDE_BY_SIDE" == yes ]]; then
+  "$ADB" -s "$SERIAL" uninstall "$PKG" >/dev/null 2>&1 || true
+  echo "SOAK_CLEANUP uninstalled side-by-side campaign package $PKG"
+fi
 (( failures == 0 ))
