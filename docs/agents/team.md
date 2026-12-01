@@ -50,7 +50,7 @@ The Orchestrator routes work using these cost profiles. Flat subscriptions are p
 | Provider        | Cost Structure                         | Routing Notes                                                                                               |
 +=================+========================================+=============================================================================================================+
 | agy             | Flat: Included                         | Treated as a flat subscription. Use freely within budget. `gemini-4-hydrogen` and `gemini-4-neon` share     |
-|                 |                                        | the fast-resetting quota window (separate from `gemini-4-argon`'s longer-resetting pool); prefer            |
+|                 |                                        | the fast-resetting quota window (separate from `gemini-4-carbon`'s longer-resetting pool); prefer             |
 |                 |                                        | Hydrogen over Neon for speed/token efficiency, not separate quota capacity.                                 |
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
 | qwen            | Token Plan subscription (Alibaba Cloud | The `qwen` CLI is Alibaba's own coding agent (`@qwen-code/qwen-code@0.17.0`, npm-global under nvm node      |
@@ -116,31 +116,26 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 |                             | multimodal support. **Best for:** High-volume agentic loops,       | **Avoid for:** Core security capability enforcement; top-level      |
 |                             | visual/frontend inspection, rapid TDD/QA, and subagents.           | architecture.                                                       |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `gemini-4-argon`            | Frontier reasoning with configurable effort and deep synthesis     | Higher latency/cost at medium/high effort than Flash-tier models;   |
-|                             | across large multi-file specs and codebases; strong architectural  | sandboxed headless CLI cannot run local JVM (`clojure`) suites.     |
-|                             | judgment, invariant verification, and surgical cross-checking.     | **Avoid for:** High-volume trivial edits, mechanical sweeps, or     |
-|                             | **Best for:** System architecture, design/code review, complex     | headless tasks requiring in-session JVM test execution.             |
-|                             | debugging, and multi-step implementation.                          |                                                                     |
-+-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `gemini-4-carbon`           | Strongest Gemini 4 frontier reasoning model (extends Argon with   | Slowest and most verbose Gemini 4 tier (heavy thinking-token burn; |
-|                             | deeper verification loops); 1M unified context, long decode up to | higher latency/cost: $2/$10 per 1M intro, $4/$20 from 2026-12-01). |
-|                             | 1M tokens, multimodal input (text/image/video/audio/PDF), and     | No xhigh effort, explicit caching (implicit only), or Live API;    |
-|                             | configurable effort (low/medium/high). Excels at cybersecurity,   | strict JSON needs explicit schemas. **Avoid for:** Routine edits,  |
-|                             | formal/invariant verification, and long-horizon coding. **Best    | high-volume/latency-sensitive TDD or QA loops (use Hydrogen/Neon), |
-|                             | for:** Hardest architecture, security sign-offs, cross-subsystem  | tasks where Argon or Neon already suffice, and same-family Gemini  |
-|                             | root-cause debugging, and complex multi-step engineering.         | review of Gemini-authored work.                                    |
+| `gemini-4-carbon`           | Strongest Gemini 4 frontier reasoning model (replaces the         | Slowest and most verbose Gemini 4 tier (heavy thinking-token burn; |
+|                             | removed Argon tier, with deeper verification loops); 1M unified   | higher latency/cost: $2/$10 per 1M intro, $4/$20 from 2026-12-01). |
+|                             | context, long decode up to 1M tokens, multimodal input            | No xhigh effort, explicit caching (implicit only), or Live API;    |
+|                             | (text/image/video/audio/PDF), and configurable effort             | strict JSON needs explicit schemas. **Avoid for:** Routine edits,  |
+|                             | (low/medium/high). Excels at cybersecurity, formal/invariant      | high-volume/latency-sensitive TDD or QA loops (use Hydrogen/Neon), |
+|                             | verification, and long-horizon coding. **Best for:** Hardest      | tasks where Carbon or Neon already suffice, and same-family Gemini  |
+|                             | architecture, security sign-offs, cross-subsystem root-cause      |
+|                             | debugging, and complex multi-step engineering.                    | review of Gemini-authored work.                                    |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
 | `gemini-4-hydrogen`         | Fast, low-latency Gemini 4 workhorse (~2x cheaper per token than   | Defaults to high effort (adds reasoning token overhead if untuned); |
-|                             | Neon); 1M unified context, multimodal support, and configurable    | shallower reasoning than Neon and sits below Argon on high-order    |
+|                             | Neon); 1M unified context, multimodal support, and configurable    | shallower reasoning than Neon and sits below Carbon on high-order    |
 |                             | effort (low/medium/high/xhigh). **Best for:** High-throughput      | axiomatic proofs. **Avoid for:** Complex multi-file coding/debugging|
 |                             | agentic loops, rapid TDD/QA, bounded subagent execution (paired    | where Neon reduces turns; top-level consensus/cryptographic         |
-|                             | with Neon/Argon planning), and routine/high-volume automation.     | sign-offs (use Argon/Astra).                                        |
+|                             | with Neon/Carbon planning), and routine/high-volume automation.     | sign-offs (use Carbon/Astra).                                       |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `gemini-4-neon`             | Successor to Hydrogen positioned below Argon; 1M context,          | Slower and ~2x costlier than Hydrogen for simple/high-volume tasks; |
-|                             | multimodal support, and configurable effort (low/medium/high/      | sits below Argon on top-level axiomatic proofs and architectural    |
+| `gemini-4-neon`             | Successor to Hydrogen positioned below Carbon; 1M context,         | Slower and ~2x costlier than Hydrogen for simple/high-volume tasks; |
+|                             | multimodal support, and configurable effort (low/medium/high/      | sits below Carbon on top-level axiomatic proofs and architectural    |
 |                             | xhigh); stronger coding/reasoning than Hydrogen at ~2x token       | sign-offs. **Avoid for:** Routine/mechanical sweeps or low-latency  |
 |                             | cost. **Best for:** Complex multi-file coding, debugging, planner  | loops (use Hydrogen/Flash); highest-stakes consensus or             |
-|                             | roles (paired with Hydrogen/Flash executors), and tool-heavy       | cryptographic sign-offs (use Argon/Astra).                          |
+|                             | roles (paired with Hydrogen/Flash executors), and tool-heavy       | cryptographic sign-offs (use Carbon/Astra).                          |
 |                             | agentic workflows.                                                 |                                                                     |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
 | `glm-5.3`                   | Scaled post-training for exceptional long-horizon tasks and        | Heavier footprint; can overcomplicate simple data framing. **Avoid  |

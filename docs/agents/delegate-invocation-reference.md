@@ -259,8 +259,8 @@ the extra directories explicitly (qwen: `--include-directories <dir>`; claude fa
 |                | or display name pins the  |                            |                      |                           |                      |                    |
 |                | effort (`--effort` is     |                            |                      |                           |                      |                    |
 |                | redundant). Models:       |                            |                      |                           |                      |                    |
-|                | `gemini-4-argon-{low,medi |                            |                      |                           |                      |                    |
-|                | um,high}`,                |                            |                      |                           |                      |                    |
+|                | `gemini-4-carbon-{low,med |                            |                      |                           |                      |                    |
+|                | ium,high}`,                |                            |                      |                           |                      |                    |
 |                | `gemini-3.8-flash-{low,me |                            |                      |                           |                      |                    |
 |                | dium,high}`,              |                            |                      |                           |                      |                    |
 |                | `claude-opus-5-5-{low,med |                            |                      |                           |                      |                    |
@@ -637,11 +637,14 @@ Recognize it, apply the fix, and don't declare failure prematurely:
   never assume a silent first minutes means failure; the JSON status line
   (`"status":"SUCCESS"`/`"ERROR"`) lands only at the turn's end.
 - **AGY's model catalog is per-host and every model name carries its effort
-  suffix** (measured 2026-11-03 on the laptop, agy 1.4.12: `agy models`
-  offers `gemini-4-argon-{low,medium,high}`,
+  suffix** (measured 2026-11-03 on the laptop, agy 1.4.12; updated
+  2026-12-01: `gemini-4-argon-*` was REMOVED and replaced by
+  `gemini-4-carbon-*`; darkstar also does not carry argon tiers at all
+  — `agy models` is authoritative per host). Typical catalog:
+  `gemini-4-carbon-{low,medium,high}`, `gemini-4-neon/-hydrogen-{low,...,xhigh}`,
   `gemini-3.8-flash-{low,medium,high}`, `claude-opus-5-5-{low,medium,high}`,
   `claude-sonnet-5-5-{low,medium,high}`, `gpt-oss-120b-medium`, displayed as
-  "Gemini 4 Argon (High)" etc.; shiva offers the same shape). `--model`
+  "Gemini 4 Carbon (High)" etc.). `--model`
   accepts the ID or the display name — `gemini-3.8-flash-high` and
   `"Gemini 3.8 Flash (High)"` both probe OK — while the pre-4.0 aliases
   (`gemini-3.1-ultra`, `gemini-3.1-pro-high`) are rejected ("model … is not
@@ -650,12 +653,12 @@ Recognize it, apply the fix, and don't declare failure prematurely:
   unsupported for some entries), so the canonical dispatch omits it.
   **AGY quota windows are per model and independent**: in one probe set argon
   answered `RESOURCE_EXHAUSTED … resets in 142h` while `gemini-3.8-flash-high`
-  completed a real turn seconds later — probe per model before dispatch and
-  record each model's window as measured (see
-  [`routing-status.md`](routing-status.md) 2026-11-03 0x:xx and 04:0x
-  entries). Run `agy models` on the dispatch host before writing the model
-  name into a brief; the routing split (flash implements, argon for hard
-  problems and architectural review) selects within the host's list.
+  completed a real turn seconds later (same behavior re-observed 2026-12-01:
+  neon/hydrogen window capped ~56h while overall quota remained). Probe per
+  model before dispatch and record each model's window as measured. Run
+  `agy models` on the dispatch host before writing the model name into a
+  brief; the routing split (flash/hydrogen implement, carbon for hard problems
+  and architectural review) selects within the host's list.
 - **AGY auto-denial and interruption recovery**: an interrupted turn is
   resumable by `--conversation <id>` with a "continue to completion" prompt;
   the resumed turn re-derives its state from the conversation and completes
