@@ -1,0 +1,2154 @@
+Reading additional input from stdin...
+OpenAI Codex v0.172.0
+--------
+workdir: /Users/sto/workspace/datomworld-pt-iosplay
+model: gpt-6-luna
+provider: openai
+approval: on-request
+sandbox: danger-full-access
+reasoning effort: low
+reasoning summaries: none
+session id: 01a2318c-92c4-78a0-a506-f1b6f2ad81da
+--------
+user
+# Task: make the iOS demo interactive — touch to play with the earth_moon scene
+
+Role: C/Clojure engineer (macOS host, Xcode 27.2, iPhone simulators available)
+
+## Working directory
+Fresh worktree /Users/sto/workspace/datomworld-pt-iosplay (detached at master; check
+`git log --oneline -1`). tools/earth-moon-ios/ is the current demo (replays bundled
+records; the app DOES embed Chez — tpb64l boot + chez_entry.c + registration.c are in
+the bundle, proven by tools/chez-ios-sim/ and the W0b runtime gates). bb
+demo:earth-moon-ios [--frames N] runs it; owner wants to PLAY with it.
+
+## Goal
+One finger drag orbits the camera around the scene (yaw + pitch); pinch (or two-finger
+drag) zooms. The scene re-renders continuously under the new camera. This is the
+owner's ask: "change it so that I can play around with the demo."
+
+## Approach (choose, in order of preference — verify what the current code does first)
+1. **Live encode with camera override through the embedded Chez**: if the app already
+   encodes through the embedded interpreter (check how init.bin/frame*.bin are produced —
+   on-host vs on-device via ios_chez_start + encode.clj), extend the encode entry to
+   accept a camera override (yaw/pitch/distance around the scene center — compute the
+   camera3d position/look-at from spherical coordinates, then use scene/frame-from-seconds
+   with that camera). The interpreter re-encodes each frame whose camera moved (or on
+   a timer, ~15 Hz while moving, decaying to idle when static).
+2. **If the replay path cannot carry a camera** (records have CPU-transformed vertices),
+   the camera op `:camera3d/set` IS in the vocabulary — the encode emits it per frame;
+   so live re-encode is the correct path. Do NOT try to byte-patch camera values into
+   pre-encoded records (fragile, wrong layer).
+3. Keep the bundled-records replay as the FALLBACK when the interpreter path cannot
+   init (same degradation behavior as textures today), and keep --frames semantics.
+
+## Touch handling (SDL3, simulator: mouse drag = touch)
+- One-finger drag: yaw += dx * k1, pitch += dy * k2 (clamp pitch, e.g. ±80°).
+- Two-finger pinch: distance scale (clamp zoom).
+- Mouse works too on the simulator (SDL maps it); double-tap or a swipe gesture resets
+  to the default camera (nice-to-have).
+- Events are read in the existing serialized SDL loop — no threads, no callbacks; feed
+  deltas into the camera state and let the encode path consume it (matches the app's
+  existing single-loop discipline and §2.2's step-owner contract).
+
+## Performance note
+Live encode on-device was measured at ~2.3s/frame for the full scene (the packing
+report). That is TOO SLOW for interactive orbit. Options, in scope:
+- encode only when the camera actually moved, accept a low-ish interactive rate, and
+  document the latency honestly (the owner knows the interpreter-multiple numbers); or
+- find a cheaper interactive path: e.g., pre-encode the scene ONCE from multiple camera
+  angles? No — combinatorial. Honest option: reduce the encoded scene complexity for the
+  interactive mode (fewer rings segments / lower mesh resolution via the existing
+  encode knobs if any) OR encode at tick granularity but re-project via the GPU:
+  if the vocabulary's camera3d/set op is applied on the GPU in the shader, then camera
+  moves only need a new uniform/camera record, NOT a full re-encode — CHECK whether
+  camera3d/set is a per-frame draw-stream op (it is, in v1: `:camera3d/set` splits
+  passes). If yes, the cheap correct path is: keep the recorded static uploads
+  (buffers/meshes) and emit ONLY a new frame program with the camera3d/set + draw
+  commands referencing the SAME buffer ids — tiny records, fast. Prefer this: reuse
+  uploaded resources, re-emit command stream per camera state. Verify resource-id
+  semantics support reuse across frames (they do — persistent resource ids, §3.1).
+Deliver whichever path you prove; report the measured interactive frame latency.
+
+## Gates (exact outputs)
+1. bb demo:earth-moon-ios --frames 0 PASS; dragging orbits the camera in the simulator
+   (capture before/during/after drag screenshots showing the camera moved — save under
+   build/demo/earth-moon-ios/ and describe them).
+2. Pinch/zoom visibly changes scene scale.
+3. Measured interactive latency: time from touch-move to presented frame (paste numbers).
+4. Default bb demo:earth-moon-ios (no flags) still passes its oracle.
+5. mac demo unaffected: bb demo:earth-moon-mac --frames 60 --auto-close PASS.
+6. Symbol audit still 18+4=22; bb probe:jolt-wgpu green.
+7. tools/earth-moon-ios/README.md updated (plain language): what touch gestures do,
+   which encode path is used, measured latency.
+
+## Constraints
+- No C-ABI changes (frozen 18+4). No src/cljc/ changes (the CLJC encode stack is
+  consumed as-is; camera math happens via its existing scene/camera functions or the
+  camera3d op encoding that already exists). docs/ untouched except your README.
+- tools/earth-moon-ios/ is yours. tools/earth-moon-app/ (Android) untouched this slice.
+- The serialized single-loop discipline stays: no new threads, no callbacks.
+- FOREGROUND only, explicit timeouts. Commit on the worktree (report SHA); backup diff
+  /tmp/ios-play.patch. No push.
+
+Begin the final response exactly with:
+Completed-GMT: <YYYY-MM-DD HH:MM:SS GMT>
+Completed-Local: <YYYY-MM-DD HH:MM:SS local-timezone-name>
+codex
+I’ll trace the iOS encode and replay path first, then implement the camera interaction at the cheapest proven layer and run the requested simulator and regression gates.
+exec
+/bin/zsh -lc 'git log --oneline -1 && rg -n "ios_chez_start|camera3d/set|encode.clj|init.bin|frame.*bin|SDL_EVENT|touch|mouse" tools/earth-moon-ios tools/chez-ios-sim' in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+aec1b196 feat(earth-moon-ios): --frames N passthrough (0 = interactive until window close) — demo no longer self-terminates before you can watch it
+tools/earth-moon-ios/chez_entry.c:5:int ios_chez_start(const char *script) {
+tools/earth-moon-ios/main.c:13:extern int ios_chez_start(const char*);
+tools/earth-moon-ios/main.c:42:SDL_AppResult SDL_AppInit(void **state,int argc,char **argv){(void)state;for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--frames")&&i+1<argc){frame_budget=atol(argv[++i]);}}const char*base=SDL_GetBasePath();if(base)snprintf(asset_root,sizeof(asset_root),"%s",base);SDL_SetHint(SDL_HINT_ORIENTATIONS,"Portrait");if(!SDL_Init(SDL_INIT_VIDEO)){LOG("SDL INIT FAIL %s",SDL_GetError());return SDL_APP_FAILURE;}const SDL_DisplayMode*m=SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());window=SDL_CreateWindow("DatomWorld",m&&m->w>0?m->w:1,m&&m->h>0?m->h:1,0);if(!window){LOG("SDL WINDOW FAIL %s",SDL_GetError());return SDL_APP_FAILURE;}LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());if(jolt_wgpu_layout_version()!=1)return SDL_APP_FAILURE;uint64_t cfg[3]={1,0,0};ctx=jolt_wgpu_create_context(cfg,sizeof(cfg));unsigned char caps[37];if(!checked(ctx)||!checked(jolt_wgpu_query_capabilities(ctx,caps,sizeof(caps)))||!attach())return SDL_APP_FAILURE;if(replay("init.bin")<0)return SDL_APP_FAILURE;LOG("APP_TEXTURES earth=%s moon=%s",earth_real?"real":"procedural",moon_real?"real":"procedural");last_tick=SDL_GetTicks();app_started_at=last_tick;return SDL_APP_CONTINUE;}
+tools/earth-moon-ios/main.c:43:SDL_AppResult SDL_AppEvent(void *state,SDL_Event*e){(void)state;if(e->type==SDL_EVENT_QUIT||e->type==SDL_EVENT_TERMINATING)return SDL_APP_SUCCESS;if(e->type==SDL_EVENT_WILL_ENTER_BACKGROUND){if(ctx>0)jolt_wgpu_detach_surface(ctx);return SDL_APP_CONTINUE;}if(e->type==SDL_EVENT_DID_ENTER_FOREGROUND){if(ctx>0&&!attach())return SDL_APP_FAILURE;}return SDL_APP_CONTINUE;}
+tools/earth-moon-ios/main.c:44:SDL_AppResult SDL_AppIterate(void *state){(void)state;if(frame_budget>0&&count>=frame_budget)return SDL_APP_SUCCESS;uint64_t now=SDL_GetTicks();if(count==0 && now-app_started_at<2000)return SDL_APP_CONTINUE;if(now-last_tick<66)return SDL_APP_CONTINUE;last_tick=now;char name[40];snprintf(name,sizeof(name),"frame%03d.bin",sample++%120);if(replay(name)<0||!presented())return SDL_APP_FAILURE;++count;LOG("APP_FRAME PASS presented=%u sample=%d",count,sample-1);return (frame_budget>0&&count>=frame_budget)?SDL_APP_SUCCESS:SDL_APP_CONTINUE;}
+tools/earth-moon-ios/build.sh:25:clojure -M tools/earth-moon-ios/encode.clj "$STAGE/assets" | tee "$STAGE/encode.log"
+tools/earth-moon-ios/encode.clj:4:  (load-file "tools/earth-moon-app/encode.clj"))
+
+codex
+The app currently embeds Chez at startup but renders precomputed `init.bin`/`frameNNN.bin` records from the SDL loop. I’m checking the record format and renderer’s persistent resource behavior now; that decides whether camera moves can use tiny command streams instead of the measured full-scene encode.
+exec
+/bin/zsh -lc "sed -n '1,240p' tools/earth-moon-ios/main.c && sed -n '1,240p' tools/earth-moon-ios/encode.clj && sed -n '1,240p' tools/earth-moon-ios/chez_entry.c && sed -n '1,240p' tools/earth-moon-ios/README.md && rg -n \"camera3d/set|persistent resource|resource.*id|replay\\(\" src tools" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 26ms:
+#define SDL_MAIN_USE_CALLBACKS 1
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <math.h>
+#include <limits.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#define LOG(...) do { fprintf(stdout,__VA_ARGS__); fputc('\n',stdout); fflush(stdout); } while(0)
+extern int ios_chez_start(const char*);
+extern uint32_t jolt_wgpu_layout_version(void);
+extern int64_t jolt_wgpu_last_error(void*,size_t);
+extern int64_t jolt_wgpu_create_context(const void*,size_t);
+extern int64_t jolt_wgpu_destroy_context(int64_t);
+extern int64_t jolt_wgpu_attach_surface(int64_t,uint32_t,uint32_t,uint32_t,const void*,size_t);
+extern int64_t jolt_wgpu_detach_surface(int64_t);
+extern int64_t jolt_wgpu_query_capabilities(int64_t,void*,size_t);
+extern int64_t jolt_wgpu_create_buffer(int64_t,uint64_t,uint32_t,uint64_t);
+extern int64_t jolt_wgpu_write_buffer(int64_t,uint64_t,uint64_t,const void*,size_t);
+extern int64_t jolt_wgpu_create_texture(int64_t,uint64_t,const void*,size_t);
+extern int64_t jolt_wgpu_write_texture(int64_t,uint64_t,uint32_t,const void*,size_t);
+extern int64_t jolt_wgpu_create_texture_view(int64_t,uint64_t,uint64_t,const void*,size_t);
+extern int64_t jolt_wgpu_create_sampler(int64_t,uint64_t,const void*,size_t);
+extern int64_t jolt_wgpu_create_pipeline(int64_t,uint64_t,const void*,size_t);
+extern int64_t jolt_wgpu_submit_frame(int64_t,const void*,size_t);
+extern int64_t jolt_wgpu_poll(int64_t,uint32_t,void*,size_t);
+static bool earth_real=false,moon_real=false; static uint32_t surface_width=1,surface_height=1; static char asset_root[PATH_MAX];
+static SDL_Window *window; static int64_t ctx=-1; static unsigned count=0; static int sample=0; static uint64_t last_tick=0; static uint64_t app_started_at=0;
+static void asset_path(char*out,size_t n,const char*name){snprintf(out,n,"%s%s",asset_root,name);}
+static void procedural_rgba(unsigned char*out,uint32_t w,uint32_t h,int kind){for(uint32_t y=0;y<h;y++)for(uint32_t x=0;x<w;x++){unsigned i=(y*w+x)*4;int noise=(int)((x*37+y*73+x*y*11)%31);if(kind==0){int land=(int)(102+10*sin(y*0.58)+8*cos(x*0.43+y*0.17)+noise)>127;if(land){out[i]=30;out[i+1]=(unsigned char)(105+noise);out[i+2]=55;}else{out[i]=18;out[i+1]=(unsigned char)(65+noise);out[i+2]=(unsigned char)(185+noise);}}else{int c=105+noise+(((x*13+y*7)%43)<7?-45:15);out[i]=out[i+1]=out[i+2]=(unsigned char)c;}out[i+3]=255;}}
+static uint32_t u32(const unsigned char*p){uint32_t n;memcpy(&n,p,4);return n;} static uint64_t u64(const unsigned char*p){uint64_t n;memcpy(&n,p,8);return n;}
+static bool checked(int64_t n){if(n>=0)return true;char e[2048]={0};jolt_wgpu_last_error(e,sizeof(e));LOG("GPU ERROR %lld %s",(long long)n,e);return false;}
+static size_t command_size(uint32_t op){static const uint8_t z[]={0,42,2,26,18,10,18,19,14,19,18,14,18};return op<sizeof(z)?z[op]:0;}
+static void letterbox(unsigned char*d,size_t n){if(n<12||u32(d)!=1)return;float sx=(float)surface_width/1080.f,sy=(float)surface_height/2160.f,s=sx<sy?sx:sy,w=1080*s,h=2160*s,x=(surface_width-w)*.5f,y=(surface_height-h)*.5f;size_t o=12;while(o<n){if(n-o<2)return;uint32_t op=d[o]|((uint32_t)d[o+1]<<8);size_t z=command_size(op);if(z<2||z>n-o)return;if(op==3){memcpy(d+o+2,&x,4);memcpy(d+o+6,&y,4);memcpy(d+o+10,&w,4);memcpy(d+o+14,&h,4);}o+=z;}}
+static int64_t replay(const char*name){char path[PATH_MAX];asset_path(path,sizeof(path),name);size_t n=0;unsigned char*d=SDL_LoadFile(path,&n);if(!d){LOG("ASSET missing %s %s",path,SDL_GetError());return -1;}size_t o=0;bool ok=true;int64_t rc=0;while(o<n&&ok){if(n-o<20){ok=false;break;}unsigned char*r=d+o;uint32_t op=u32(r),arg=u32(r+12),len=u32(r+16);uint64_t id=u64(r+4);o+=20;if(len>n-o){ok=false;break;}const void*p=d+o;o+=len;unsigned char*t=NULL;if(op==8&&(id==1||id==4)){const char*f=id==1?"earth_1024.rgba":"moon_512.rgba";size_t ex=id==1?1024u*512u*4u:512u*256u*4u,got=0;char texpath[PATH_MAX];asset_path(texpath,sizeof(texpath),f);t=SDL_LoadFile(texpath,&got);if(t&&got==ex){p=t;len=(uint32_t)got;if(id==1)earth_real=true;else moon_real=true;}else{SDL_free(t);t=NULL;}}switch(op){case 1:rc=jolt_wgpu_create_buffer(ctx,id,arg,len);break;case 2:rc=jolt_wgpu_write_buffer(ctx,id,0,p,len);break;case 3:rc=jolt_wgpu_create_texture(ctx,id,p,len);break;case 4:rc=jolt_wgpu_create_texture_view(ctx,id,arg,p,len);break;case 5:rc=jolt_wgpu_create_sampler(ctx,id,p,len);break;case 6:rc=jolt_wgpu_create_pipeline(ctx,id,p,len);break;case 7:letterbox((unsigned char*)p,len);rc=jolt_wgpu_submit_frame(ctx,p,len);break;case 8:rc=jolt_wgpu_write_texture(ctx,id,0,p,len);break;default:rc=-7;}SDL_free(t);ok=checked(rc);}SDL_free(d);return ok?0:(rc<0?rc:-7);}
+static bool presented(void){unsigned char b[65536];int64_t n=jolt_wgpu_poll(ctx,1,b,sizeof(b));if(!checked(n)||n>(int64_t)sizeof(b))return false;size_t o=0;bool yes=false;while(o<(size_t)n){if((size_t)n-o<14)return false;unsigned k=b[o]|(b[o+1]<<8);if(k==1){yes=true;o+=14;}else if(k==2)o+=27;else return false;}return yes;}
+static bool attach(void){void*uw=SDL_GetPointerProperty(SDL_GetWindowProperties(window),SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER,NULL);if(!uw)return false;id vc=((id(*)(id,SEL))objc_msgSend)((id)uw,sel_registerName("rootViewController"));id v=((id(*)(id,SEL))objc_msgSend)(vc,sel_registerName("view"));int x=0,y=0;if(!v||!SDL_GetWindowSizeInPixels(window,&x,&y)||x<1||y<1)return false;uint64_t d[4]={((uint64_t)2<<32)|1,(uintptr_t)v,0,0};if(!checked(jolt_wgpu_attach_surface(ctx,1,x,y,d,sizeof(d))))return false;surface_width=x;surface_height=y;LOG("SURFACE UIKit extent=%dx%d portrait",x,y);return true;}
+static long frame_budget=120;
+SDL_AppResult SDL_AppInit(void **state,int argc,char **argv){(void)state;for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--frames")&&i+1<argc){frame_budget=atol(argv[++i]);}}const char*base=SDL_GetBasePath();if(base)snprintf(asset_root,sizeof(asset_root),"%s",base);SDL_SetHint(SDL_HINT_ORIENTATIONS,"Portrait");if(!SDL_Init(SDL_INIT_VIDEO)){LOG("SDL INIT FAIL %s",SDL_GetError());return SDL_APP_FAILURE;}const SDL_DisplayMode*m=SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());window=SDL_CreateWindow("DatomWorld",m&&m->w>0?m->w:1,m&&m->h>0?m->h:1,0);if(!window){LOG("SDL WINDOW FAIL %s",SDL_GetError());return SDL_APP_FAILURE;}LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());if(jolt_wgpu_layout_version()!=1)return SDL_APP_FAILURE;uint64_t cfg[3]={1,0,0};ctx=jolt_wgpu_create_context(cfg,sizeof(cfg));unsigned char caps[37];if(!checked(ctx)||!checked(jolt_wgpu_query_capabilities(ctx,caps,sizeof(caps)))||!attach())return SDL_APP_FAILURE;if(replay("init.bin")<0)return SDL_APP_FAILURE;LOG("APP_TEXTURES earth=%s moon=%s",earth_real?"real":"procedural",moon_real?"real":"procedural");last_tick=SDL_GetTicks();app_started_at=last_tick;return SDL_APP_CONTINUE;}
+SDL_AppResult SDL_AppEvent(void *state,SDL_Event*e){(void)state;if(e->type==SDL_EVENT_QUIT||e->type==SDL_EVENT_TERMINATING)return SDL_APP_SUCCESS;if(e->type==SDL_EVENT_WILL_ENTER_BACKGROUND){if(ctx>0)jolt_wgpu_detach_surface(ctx);return SDL_APP_CONTINUE;}if(e->type==SDL_EVENT_DID_ENTER_FOREGROUND){if(ctx>0&&!attach())return SDL_APP_FAILURE;}return SDL_APP_CONTINUE;}
+SDL_AppResult SDL_AppIterate(void *state){(void)state;if(frame_budget>0&&count>=frame_budget)return SDL_APP_SUCCESS;uint64_t now=SDL_GetTicks();if(count==0 && now-app_started_at<2000)return SDL_APP_CONTINUE;if(now-last_tick<66)return SDL_APP_CONTINUE;last_tick=now;char name[40];snprintf(name,sizeof(name),"frame%03d.bin",sample++%120);if(replay(name)<0||!presented())return SDL_APP_FAILURE;++count;LOG("APP_FRAME PASS presented=%u sample=%d",count,sample-1);return (frame_budget>0&&count>=frame_budget)?SDL_APP_SUCCESS:SDL_APP_CONTINUE;}
+void SDL_AppQuit(void*state,SDL_AppResult result){(void)state;(void)result;if(ctx>0){jolt_wgpu_detach_surface(ctx);checked(jolt_wgpu_destroy_context(ctx));ctx=-1;}if(window){SDL_DestroyWindow(window);window=NULL;}SDL_Quit();LOG("APP_EXIT frames=%u",count);}
+;; iOS recordings are derived by the shared proven scene encoder; the portrait
+;; camera and ROTATION_0 framing are identical to the Android application.
+(binding [*command-line-args* (cons "build/ios-app/assets" (rest *command-line-args*))]
+  (load-file "tools/earth-moon-app/encode.clj"))
+#include <stdio.h>
+#include <stdlib.h>
+#include "scheme.h"
+extern void register_ios_symbols(void);
+int ios_chez_start(const char *script) {
+    Sscheme_init(NULL);
+    Sregister_boot_file("scheme.boot");
+    Sregister_boot_file("petite.boot");
+    Sbuild_heap("scheme", register_ios_symbols);
+    const char *argv[] = {"DatomWorld", NULL};
+    int result = Sscheme_script(script, 0, argv);
+    Sscheme_deinit();
+    return result;
+}
+# Earth/Moon on the iOS Simulator
+
+This app presents the shared Earth/Moon scene in an iPhone simulator. SDL3 owns
+the iOS window and event loop, Chez is embedded in the app, and recorded scene
+data is replayed through the production static GPU library. The scene stays
+upright in portrait; its viewport is letterboxed using the SDL pixel size
+reported by the simulator.
+
+## Build and run
+
+```sh
+bb assets:earth-moon-rgba   # optional: real Earth and Moon maps
+bb demo:earth-moon-ios
+```
+
+The build expects the Chez iOS simulator source and ffi prefix described in
+[`../chez-ios.md`](../chez-ios.md); defaults are `/tmp/chez-ios-src` and
+`/tmp/chez-ios-prefix`. SDL3 3.2.28 is downloaded once and verified by SHA256.
+
+The task builds `build/ios-app/app/Payload/DatomWorld.app`, selects an available
+iPhone simulator, installs and launches the app, then saves
+`build/demo/earth-moon-ios/screen.png`. It requires at least 100 logged GPU
+presentations. Its screenshot oracle requires portrait pixel dimensions and
+more than 0.5% colored pixels (pixels with a channel above 36 and channel range
+greater than 12), rejecting a black or empty capture. On iPhone 17 Pro the
+simulator reports a 402×874 SDL surface and the screenshot is 1206×2622; the
+scene appears upright with Earth centered and the Moon to its right. `--auto-close` shuts down
+the simulator only if this task booted it.
+
+When converted RGBA files exist, the app uses real textures. Otherwise the
+encoder prints one procedural-texture notice and generates the same scene with
+procedural Earth and Moon maps.
+tools/earth-moon-android/render.clj:91:        {:resource/kind :rgba :key kind :width w :height h :data-bytes (ffi/read-array p n)}
+tools/earth-moon-android/render.clj:119:                       (let [d (nth draws i) m (mac/mesh-resource config d nil) [vid iid] (draw-ids i)]
+tools/earth-moon-android/render.clj:135:        commands (mac/commands config 1 lowered resources pmap uniform-id light-id (:slices arenas))]
+tools/earth-moon-ios/main.c:38:static int64_t replay(const char*name){char path[PATH_MAX];asset_path(path,sizeof(path),name);size_t n=0;unsigned char*d=SDL_LoadFile(path,&n);if(!d){LOG("ASSET missing %s %s",path,SDL_GetError());return -1;}size_t o=0;bool ok=true;int64_t rc=0;while(o<n&&ok){if(n-o<20){ok=false;break;}unsigned char*r=d+o;uint32_t op=u32(r),arg=u32(r+12),len=u32(r+16);uint64_t id=u64(r+4);o+=20;if(len>n-o){ok=false;break;}const void*p=d+o;o+=len;unsigned char*t=NULL;if(op==8&&(id==1||id==4)){const char*f=id==1?"earth_1024.rgba":"moon_512.rgba";size_t ex=id==1?1024u*512u*4u:512u*256u*4u,got=0;char texpath[PATH_MAX];asset_path(texpath,sizeof(texpath),f);t=SDL_LoadFile(texpath,&got);if(t&&got==ex){p=t;len=(uint32_t)got;if(id==1)earth_real=true;else moon_real=true;}else{SDL_free(t);t=NULL;}}switch(op){case 1:rc=jolt_wgpu_create_buffer(ctx,id,arg,len);break;case 2:rc=jolt_wgpu_write_buffer(ctx,id,0,p,len);break;case 3:rc=jolt_wgpu_create_texture(ctx,id,p,len);break;case 4:rc=jolt_wgpu_create_texture_view(ctx,id,arg,p,len);break;case 5:rc=jolt_wgpu_create_sampler(ctx,id,p,len);break;case 6:rc=jolt_wgpu_create_pipeline(ctx,id,p,len);break;case 7:letterbox((unsigned char*)p,len);rc=jolt_wgpu_submit_frame(ctx,p,len);break;case 8:rc=jolt_wgpu_write_texture(ctx,id,0,p,len);break;default:rc=-7;}SDL_free(t);ok=checked(rc);}SDL_free(d);return ok?0:(rc<0?rc:-7);}
+tools/earth-moon-ios/main.c:42:SDL_AppResult SDL_AppInit(void **state,int argc,char **argv){(void)state;for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--frames")&&i+1<argc){frame_budget=atol(argv[++i]);}}const char*base=SDL_GetBasePath();if(base)snprintf(asset_root,sizeof(asset_root),"%s",base);SDL_SetHint(SDL_HINT_ORIENTATIONS,"Portrait");if(!SDL_Init(SDL_INIT_VIDEO)){LOG("SDL INIT FAIL %s",SDL_GetError());return SDL_APP_FAILURE;}const SDL_DisplayMode*m=SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());window=SDL_CreateWindow("DatomWorld",m&&m->w>0?m->w:1,m&&m->h>0?m->h:1,0);if(!window){LOG("SDL WINDOW FAIL %s",SDL_GetError());return SDL_APP_FAILURE;}LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());if(jolt_wgpu_layout_version()!=1)return SDL_APP_FAILURE;uint64_t cfg[3]={1,0,0};ctx=jolt_wgpu_create_context(cfg,sizeof(cfg));unsigned char caps[37];if(!checked(ctx)||!checked(jolt_wgpu_query_capabilities(ctx,caps,sizeof(caps)))||!attach())return SDL_APP_FAILURE;if(replay("init.bin")<0)return SDL_APP_FAILURE;LOG("APP_TEXTURES earth=%s moon=%s",earth_real?"real":"procedural",moon_real?"real":"procedural");last_tick=SDL_GetTicks();app_started_at=last_tick;return SDL_APP_CONTINUE;}
+tools/earth-moon-ios/main.c:44:SDL_AppResult SDL_AppIterate(void *state){(void)state;if(frame_budget>0&&count>=frame_budget)return SDL_APP_SUCCESS;uint64_t now=SDL_GetTicks();if(count==0 && now-app_started_at<2000)return SDL_APP_CONTINUE;if(now-last_tick<66)return SDL_APP_CONTINUE;last_tick=now;char name[40];snprintf(name,sizeof(name),"frame%03d.bin",sample++%120);if(replay(name)<0||!presented())return SDL_APP_FAILURE;++count;LOG("APP_FRAME PASS presented=%u sample=%d",count,sample-1);return (frame_budget>0&&count>=frame_budget)?SDL_APP_SUCCESS:SDL_APP_CONTINUE;}
+tools/chez-android/live-encode.clj:78:        {:resource/kind :rgba :key kind :width w :height h :data-bytes (ffi/read-array p n)}
+tools/chez-android/live-encode.clj:122:                       (let [d (nth draws i) m (mac/mesh-resource config d nil) [vid iid] (draw-ids i)]
+tools/chez-android/live-encode.clj:138:        commands (mac/commands config 1 lowered resources pmap uniform-id light-id (:slices arenas))]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:28:  (let [r (get-in s [:resources id])]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:35:  (let [v (require-resource s id :view) t (require-resource s (:texture-id v) :texture)]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:57:          :pipeline (let [p (:cfg (require-resource s (:pipeline-id r) :pipeline))]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:61:          :vertex (let [v (require-resource s (:buffer-id r) :buffer)]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:65:          :index (let [v (require-resource s (:buffer-id r) :buffer)]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:68:          :uniforms (let [v (require-resource s (:buffer-id r) :buffer) o (:arena-offset r)]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:72:                         _ (require-resource s (:sampler-id r) :sampler)]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:74:                       (let [a (require-resource s id :view) x (:desc a) y (:desc v)]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:79:          :lights (let [v (require-resource s (:buffer-id r) :buffer)]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:110:                              [(assoc-in s [:resources id] {:kind :pipeline :cfg cfg}) cfg])
+src/cljc/dao/postgraphics/mock_wgpu.cljc:115:        (when (= t :view) (require-resource s (:texture-id e) :texture))
+src/cljc/dao/postgraphics/mock_wgpu.cljc:116:        [(assoc-in s [:resources id] r) desc])
+src/cljc/dao/postgraphics/mock_wgpu.cljc:118:                              [(assoc-in s [:resources id] (assoc (select-keys e [:size :usage]) :kind :buffer)) (select-keys e [:size :usage])])
+src/cljc/dao/postgraphics/mock_wgpu.cljc:119:      :wgpu/write-buffer (let [r (require-resource s id :buffer)]
+src/cljc/dao/postgraphics/mock_wgpu.cljc:122:      :wgpu/write-texture (do (require-resource s id :texture) [s {:mip (:mip e)}])
+src/cljc/dao/postgraphics/mock_wgpu.cljc:124:      (do (when-not (contains? (:resources s) id)
+src/cljc/dao/postgraphics/mock_wgpu.cljc:126:          [(update s :resources dissoc id) {}])
+src/cljc/dao/postgraphics/mock_wgpu.cljc:147:                         (contains? (:resources s) (:res/id e))) (throw (ex-info "Reused resource ID" {:code -2})))
+src/cljc/dao/postgraphics/mock_wgpu.cljc:156:                   (assoc-in s [:resources (:res/id e) :poisoned?] true) s)
+src/cljs/datomworld/demo/earth_moon.cljs:174:         "Each tick emits a complete frame with " [:code ":camera3d/set"]
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:69:                (let [[s tex fx] (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format fmt :usage 6})})
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:70:                      [s view fx2] (resource s :wgpu/create-texture-view {:texture-id tex :desc-bytes (b/encode-descriptor :view {:aspect (if (= fmt 5) 1 0)})})
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:72:                                        (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format 5 :usage 2})}))
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:74:                                             (resource s :wgpu/create-texture-view {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect 1})}))
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:324:  (let [[s e] (effect s :wgpu/destroy-resource {:res/id id})]
+src/jolt/dao/postgraphics/wgpu.jolt:158:    :wgpu/destroy-resource (checked (c-destroy-resource ctx (:res/id e)))
+src/cljc/dao/postgraphics/lowering.cljc:141:  (when-not has-camera? (v/reject! "3D draw without prior camera3d/set"))
+src/cljc/dao/postgraphics/lowering.cljc:316:           :camera3d/set (do (validate-camera! op)
+src/cljc/dao/postgraphics/lowering.cljc:481:  [source state {:keys [resource-cache texture-source-valid?]}]
+src/cljc/dao/postgraphics/lowering.cljc:485:    {:resource/kind :target-texture :target/id source}
+src/cljc/dao/postgraphics/lowering.cljc:610:               :camera3d/set
+tools/earth-moon-app/main.c:60:static int64_t replay(int64_t ctx,const char *name) {
+tools/earth-moon-app/main.c:189:    bool ok=checked(ctx) && capabilities(ctx) && attach(ctx,window) && replay(ctx,"init.bin")==0;
+tools/earth-moon-app/main.c:211:            int64_t result=replay(ctx,name);
+tools/earth-moon-app/encode.clj:54:          {:resource/kind :rgba :key kind :width w :height h :data-bytes data})
+tools/earth-moon-app/encode.clj:67:                    (if (= :camera3d/set (:op/kind op))
+tools/earth-moon-app/encode.clj:89:                       (let [d (nth draws i) m (mac/mesh-resource config d nil) [vid iid] (draw-ids i)]
+tools/earth-moon-app/encode.clj:105:        commands (mac/commands config 1 lowered resources pmap uniform-id light-id (:slices arenas))]
+src/dev/affected.clj:19:   (but a .md under test/resources is a fixture). Wide: deps.edn bb.edn
+src/cljc/datomworld/demo/artifact_scene.cljc:135:        camera {:op/kind :camera3d/set,
+src/cljc/datomworld/demo/earth_moon_mac.cljc:27:    {:resource/kind :rgba :key kind :width width :height height
+src/cljc/datomworld/demo/earth_moon_mac.cljc:86:  [config req lowered resources pipelines uniform-id light-id slices]
+src/cljc/datomworld/demo/earth_moon_scene.cljc:153:                     {:op/kind :camera3d/set,
+src/cljc/datomworld/demo/voxel_scene.cljc:331:   {:op/kind :camera3d/set,
+src/cljc/datomworld/demo/solar_system_scene.cljc:185:           {:op/kind :camera3d/set,
+src/cljc/yin/vm/engine.cljc:304:  "The seal of a `kind` reference to resource `id` under `secret`."
+src/cljc/yin/vm/engine.cljc:310:  "True when a resource is a cursor cell, `{:stream-id id :cursor c}`.
+src/cljc/yin/vm/engine.cljc:317:  (and (map? resource) (contains? resource :stream-id)))
+src/cljc/yin/vm/engine.cljc:322:   resource or heap cell `id`, sealed under the task's capability secret.
+src/cljc/yin/vm/engine.cljc:350:      (let [resource (get (:resources state) id)]
+src/cljc/yin/vm/engine.cljc:359:  "The resource id a program-supplied `kind` reference names, once its
+src/cljc/yin/vm/engine.cljc:361:   `:forged-resource-reference`, naming the effect and the id it named;
+src/cljc/yin/vm/engine.cljc:384:   fresh resource id, and return `[stream-ref state]` with the reference
+src/cljc/yin/vm/engine.cljc:390:    [ref (assoc-in state [:resources id] handle)]))
+src/cljc/yin/vm/engine.cljc:459:                            cursor-data (get (:resources state) cursor-id)]
+src/cljc/yin/vm/engine.cljc:485:    [stream-ref (assoc-in state [:resources id] handle)]))
+src/cljc/yin/vm/engine.cljc:502:  (stream/append! (get (:resources state) stream-id) val))
+src/cljc/yin/vm/engine.cljc:552:        cursor (vm/mint-oldest (get (:resources state) stream-id)
+src/cljc/yin/vm/engine.cljc:555:     (assoc-in state [:resources id] (vm/cursor-entry stream-id cursor))]))
+src/cljc/yin/vm/engine.cljc:575:               [:resources id]
+src/cljc/yin/vm/engine.cljc:587:        cell (get-in state [:resources cell-id])]
+src/cljc/yin/vm/engine.cljc:593:              [:resources cell-id]
+src/cljc/yin/vm/engine.cljc:620:        cursor-data (get resources cursor-id)
+src/cljc/yin/vm/engine.cljc:622:        handle (get resources stream-id)]
+src/cljc/yin/vm/engine.cljc:639:                                    [:resources cursor-id :cursor]
+src/cljc/yin/vm/engine.cljc:714:    (when (:yin.k/unminted (get-in state [:resources cell-id]))
+src/cljc/yin/vm/engine.cljc:764:      (do (stream/close! (get (:resources state) stream-id))
+src/cljc/yin/vm/engine.cljc:783:                (let [cursor-data (get resources (:id cursor-ref))]
+src/cljc/yin/vm/engine.cljc:785:                               (get resources (:stream-id cursor-data)))
+src/cljc/yin/vm/engine.cljc:787:                {:stream (or (:stream entry) (get resources (:stream-id entry)))
+src/cljc/yin/vm/engine.cljc:792:                  (assoc-in resources [cursor-id :cursor] cursor)
+src/cljc/yin/vm/engine.cljc:837:  "UCF 7.5.1's stream marker for the stream resource `id` of `vm`: the
+src/cljc/yin/vm/engine.cljc:842:  (let [handle (get (:resources vm) id)
+src/cljc/yin/vm/engine.cljc:852:  "The logical cursor cell (UCF 7.5.3) the cursor resource `id` of `vm`
+src/cljc/yin/vm/engine.cljc:857:            cell (get (:resources vm) id)
+src/cljc/yin/vm/engine.cljc:944:   maps a stream identity, `cells` a cell id, to a resource id."
+src/cljc/yin/vm/engine.cljc:1006:   `:resources`, an attached handle under a fresh resource id for every
+src/cljc/yin/vm/engine.cljc:1028:                        [(assoc-in s [:resources id] handle)
+src/cljc/yin/vm/engine.cljc:1039:                    [(assoc-in s [:resources id]
+src/cljc/yin/vm/engine.cljc:1886:        handle (when (map? cell) (get (:resources state) (:stream-id cell)))]
+src/cljc/yin/vm/engine.cljc:2018:        advance #(assoc-in state [:resources cursor-id :cursor] cursor)]
+src/cljc/yin/vm/engine.cljc:2146:   resource-id form.
+src/cljc/yin/vm/engine.cljc:2740:   `:datom` it retries: registers and resource ids only. Neither the live
+src/cljc/yin/vm/telemetry.cljc:223:   the private engine resources beside the store (:resources) -- the
+src/cljc/yin/vm/telemetry.cljc:250:         resources-eid (when resources (mint!))
+src/cljc/yin/vm/telemetry.cljc:271:           resources-eid (conj (d root :vm/resources resources-eid))
+src/cljc/yin/vm/telemetry.cljc:291:                  (when resources-eid
+src/cljc/yin/vm/telemetry.cljc:292:                    (summary-entity resources resources-eid t pool))
+src/cljc/yin/vm/ucf/holder/export.cljc:19:   task path and resource id (the lift's `:serve-keyed`); `encode` is a
+src/cljc/yin/vm/ucf/holder/export.cljc:201:                  (when-some [h (get-in (get at path) [:resources id])]
+src/cljc/yin/vm/ucf/holder/export.cljc:219:   The served table is keyed by `[task-path resource-id]` and holds the
+src/cljc/yin/vm/ucf/holder/export.cljc:244:                     ;; a handle already served under another resource id
+src/cljc/yin/vm/module.cljc:554:  "The private resource id of the link request stream (section 6.1): the
+src/cljc/yin/vm/module.cljc:560:  "The private resource id of the link response stream."
+src/cljc/yin/vm/module.cljc:629:   registers plus the link fields: resource ids and plain data, never a
+src/cljc/yin/vm/ucf/holder/driver.cljc:856:                                          resource-id (sort-by str (keys (:resources machine)))
+src/cljc/yin/vm/ucf/holder/driver.cljc:857:                                          :when (= handle (get (:resources machine) resource-id))]
+src/cljc/yin/vm/ucf/holder/driver.cljc:858:                                      [path resource-id]))
+src/cljc/yin/vm/debruijn_register_effects.cljc:401:                        {:rule :wait-resource, :field :stream-id})
+src/cljc/yin/vm/debruijn_register_effects.cljc:409:                        {:rule :wait-resource, :field :stream-id})
+src/cljc/yin/vm/debruijn_register_effects.cljc:420:                        {:rule :wait-resource, :field :stream-id})
+src/cljc/yin/vm/debruijn_register_effects.cljc:422:                        {:rule :wait-resource, :field :call-id})
+src/cljc/yin/vm/debruijn_register_effects.cljc:430:                              {:rule :wait-resource, :field :call-id})
+src/cljc/yin/vm/debruijn_register_effects.cljc:440:                        {:rule :wait-resource, :field :stream-id})
+src/cljc/yin/vm/debruijn_register_effects.cljc:442:                        {:rule :wait-resource, :field :call-id})
+src/cljc/yin/vm/ucf/holder/writer.cljc:113:      (stream/descriptor (get (:resources machine) id)))))
+src/cljc/yin/vm/ucf/holder/writer.cljc:312:                                (stream/descriptor (get (:resources (get-in m path)) (:stream-id close))))))]
+src/cljc/yin/vm/ucf/holder/writer.cljc:321:                   h (get (:resources (get-in m path)) (:stream-id close))
+src/cljc/yin/vm/ucf/holder/writer.cljc:374:                     (let [stream-id (if (= :link-request (:reason entry)) module/link-request-resource (:stream-id entry))
+src/cljc/yin/vm/ucf/holder/writer.cljc:375:                           h (get (:resources (get-in m path)) stream-id)
+src/cljc/yin/vm/ucf/holder/reader.cljc:176:  "The portable identity of the stream at resource `id` of `machine`."
+src/cljc/yin/vm/ucf/holder/reader.cljc:178:  (when-some [handle (get (:resources machine) id)]
+src/cljc/yin/vm/ucf/holder/reader.cljc:186:    (let [cell (get (:resources machine) (:id (:cursor-ref entry)))]
+src/cljc/yin/vm/ucf/holder/reader.cljc:362:                         [:resources (:cell-id candidate) :yin.k/held])
+src/cljc/yin/vm/ucf/remote.cljc:197:;; `cid` names a `:resources` cursor entry `{:stream-id sid :cursor
+src/cljc/yin/vm/ucf/remote.cljc:222:   cell's identity -- the engine cursor resource id a `:next` waiter
+src/cljc/yin/vm/ucf/remote.cljc:243:   id into `:resources`, the cursor entry carrying the stream id and
+src/cljc/yin/vm/ucf/remote.cljc:247:        cell (get resources cid)]
+src/cljc/yin/vm/ucf/remote.cljc:269:                       (get resources (:stream-id cell))
+src/cljc/yin/vm/ucf/remote.cljc:272:      (unsatisfied (local-identity (get resources (:stream-id cell)))))
+src/cljc/yin/vm/ucf/remote.cljc:287:                       (get resources (:stream-id cell))
+src/cljc/yin/vm/ucf/remote.cljc:294:      (unsatisfied (local-identity (get resources (:stream-id cell)))))
+src/cljc/yin/vm/ucf/remote.cljc:304:  (let [h (get resources (:stream-id entry))]
+src/cljc/yin/vm/ucf/remote.cljc:346:  (let [h (get resources (:stream-id entry))
+src/cljc/yin/vm/ucf/remote.cljc:349:        resp-h (and route (get resources (:stream-id route)))]
+src/cljc/yin/vm/ucf/remote.cljc:575:                    req (get resources (streams req-id))
+src/cljc/yin/vm/ucf/remote.cljc:576:                    resp (get resources (streams resp-id))]
+src/cljc/yin/vm/ucf/remote.cljc:701:   resource key allocated per distinct served identity and one per
+src/cljc/yin/vm/debruijn/stack.cljc:590:   and returns them merged with `:reason` and the resource ids from the
+src/cljc/yin/vm/ffi.cljc:210:    (let [{:keys [call-in]} (require-call-pair! (:resources vm) :bridge)
+src/cljc/yin/vm/ucf/rows.cljc:1381:;; cursor cell's source is the resource id of a cursor reference, or
+src/cljc/yin/vm/ucf/rows.cljc:1412:  "The :stream row of resource sid, served once per resource: through
+src/cljc/yin/vm/ucf/rows.cljc:1416:      (let [h (get (:resources (:m ctx)) sid)
+src/cljc/yin/vm/ucf/rows.cljc:1419:          (outcome! :yin.k/non-portable :forged-resource-reference {:yin.k/hint sid}))
+src/cljc/yin/vm/ucf/rows.cljc:1437:  (let [cell (get (:resources (:m ctx)) cid)]
+src/cljc/yin/vm/ucf/rows.cljc:1439:      (outcome! :yin.k/non-portable :forged-resource-reference {:yin.k/hint cid}))
+src/cljc/yin/vm/ucf/rows.cljc:1871:   never travels); :serve-keyed, (f [task-path resource-id] handle), which
+src/cljc/yin/vm/ucf/rows.cljc:2482:   cell's resource key to its carried cell id.
+
+codex
+The renderer’s frame stream is self-contained, while its resource registry persists; the existing encoder can produce camera-specific frame programs. I’m inspecting the demo’s current encode interface and build packaging to integrate the embedded Chez entry safely, preserving replay fallback if Chez startup fails.
+exec
+/bin/zsh -lc "sed -n '1,150p' tools/earth-moon-app/encode.clj && sed -n '120,180p' src/cljc/datomworld/demo/earth_moon_scene.cljc && rg -n \"chez_entry|encode.clj|ios_chez_start|FRAME.*BIN|frame%\" tools/earth-moon-ios/build.sh tools/earth-moon-ios" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+;; Host-only encoder. Uses the terminal demo's lowering/packing/command path.
+(require '[clojure.java.io :as io] '[dao.host.bytes :as bytes]
+         '[dao.postgraphics.binary :as b] '[dao.postgraphics.lowering :as lower]
+         '[datomworld.demo.earth-moon-mac :as mac]
+         '[datomworld.demo.earth-moon-scene :as scene])
+
+
+;; Recorded frame uniforms use a fixed portrait aspect. main.c attaches the
+;; live pixel extent and letterboxes recorded viewport commands when needed.
+(def width 1080)
+(def height 2160)
+
+
+;; Portrait aspect (0.5 vs mac 4:3) narrows horizontal FOV; pull the camera back
+;; along the same view ray so Earth, ring, and the full Moon orbit stay in frame
+;; upright at native ROTATION_0 without altering scene geometry or lighting.
+(def portrait-camera-scale 2.2)
+(def config {:f32-bits #(bit-and 0xffffffff (Float/floatToIntBits (float %)))})
+
+
+(defn texture-ids
+  [kinds]
+  (into {} (map-indexed (fn [i k] [k [(+ 1 (* 3 i)) (+ 2 (* 3 i)) (+ 3 (* 3 i))]]) kinds)))
+
+
+(defn draw-ids
+  [i]
+  [(+ 10 (* 2 i)) (+ 11 (* 2 i))])
+
+
+(def uniform-id 100)
+(def light-id 101)
+
+
+(defn pipeline-id
+  [i]
+  (+ 200 i))
+
+
+(defn real-textures?
+  []
+  (every? #(.isFile (io/file "build/assets" %)) ["earth_1024.rgba" "moon_512.rgba"]))
+
+
+(defn texture
+  [kind width height]
+  (if (and (real-textures?) (#{:earth :moon} kind))
+    (let [[file w h] (if (= kind :earth) ["earth_1024.rgba" 1024 512] ["moon_512.rgba" 512 256])
+          path (io/file "build/assets" file)]
+      (if (.isFile path)
+        (let [data (java.nio.file.Files/readAllBytes (.toPath path))]
+          (when-not (= (* w h 4) (alength data))
+            (throw (ex-info (str "Invalid RGBA asset: " file) {:bytes (alength data) :expected (* w h 4)})))
+          {:resource/kind :rgba :key kind :width w :height h :data-bytes data})
+        (mac/texture kind width height)))
+    (mac/texture kind width height)))
+
+
+(defn texture-cache
+  []
+  (into {} (map (fn [k] [k (texture k 128 64)]) [:earth :moon :ring])))
+
+
+(defn lowered-frame
+  [tick]
+  (let [ops (mapv (fn [op]
+                    (if (= :camera3d/set (:op/kind op))
+                      (update op :camera3d/position #(mapv (fn [c] (* c portrait-camera-scale)) %))
+                      op))
+                  ;; Portrait ROTATION_0 presents identically to the mac window:
+                  ;; the same scene timeline, no rotation-convention compensation.
+                  (scene/frame-from-seconds (/ tick 60.0) {:earth-tex :earth :moon-tex :moon :ring-tex :ring}))]
+    (lower/lower-frame
+      ops
+      {:viewport-width width :viewport-height height :resource-cache (texture-cache)})))
+
+
+(defn frame-model
+  [caps tick]
+  (let [lowered (lowered-frame tick)
+        draws (vec (mapcat :draws (:passes lowered)))
+        kinds [:earth :moon :ring]
+        tids (texture-ids kinds)
+        textures (mapv (fn [k]
+                         (let [r (texture k 128 64) [tid vwid smp] (tids k)]
+                           (assoc r :id tid :view-id vwid :sampler-id smp)))
+                       kinds)
+        meshes (mapv (fn [i]
+                       (let [d (nth draws i) m (mac/mesh-resource config d nil) [vid iid] (draw-ids i)]
+                         (assoc m :i i :kind (get-in d [:texture :key]) :vertex-id vid :index-id iid)))
+                     (range (count draws)))
+        tbyk (into {} (map (fn [t] [(:key t) t]) textures))
+        resources (into {} (map (fn [m]
+                                  (let [t (get tbyk (:kind m))]
+                                    [(:kind m) {:vertex-id (:vertex-id m) :index-id (:index-id m)
+                                                :view-id (:view-id t) :sampler-id (:sampler-id t)
+                                                :index-count (:index-count m)}]))
+                                meshes))
+        arenas (mac/arenas config draws caps)
+        pkeys (vec (distinct (map (fn [d] [(:lighting-enabled d) (:depth-test d) (:depth-write d)]) draws)))
+        pdraws (mapv (fn [k] (first (filter (fn [d] (= k [(:lighting-enabled d) (:depth-test d) (:depth-write d)])) draws))) pkeys)
+        pipelines (mapv (fn [i] {:key (vec (nth pkeys i)) :id (pipeline-id i) :cfg (mac/pipeline-cfg 0 (nth pdraws i))})
+                        (range (count pkeys)))
+        pmap (into {} (map (fn [p] [(:key p) (:id p)]) pipelines))
+        commands (mac/commands config 1 lowered resources pmap uniform-id light-id (:slices arenas))]
+    {:lowered lowered :draws draws :kinds kinds :textures textures :meshes meshes
+     :arenas arenas :pipelines pipelines :commands commands}))
+
+
+(def caps
+  {:min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
+   :max_storage_buffer_binding_size 134217728})
+
+
+(defn record!
+  [out op id arg data]
+  (.write out (byte-array (map unchecked-byte (concat (b/u32 op) (b/i64 id) (b/u32 arg) (b/u32 (bytes/length data))))))
+  (.write out data))
+
+
+(defn write-frame!
+  [path frame init?]
+  (with-open [out (io/output-stream path)]
+    (when init?
+      (doseq [t (:textures frame)]
+        (record! out 3 (:id t) 0 (b/encode-descriptor :texture {:width (:width t) :height (:height t) :format 1 :usage 4}))
+        (record! out 8 (:id t) 0 (:data-bytes t))
+        (record! out 4 (:view-id t) (:id t) (b/encode-descriptor :view {}))
+        (record! out 5 (:sampler-id t) 0 (b/encode-descriptor :sampler {:mag-filter 1 :min-filter 1})))
+      (doseq [m (:meshes frame)]
+        (record! out 1 (:vertex-id m) 3 (:vertex-bytes m))
+        (record! out 1 (:index-id m) 5 (:index-bytes m)))
+      (record! out 1 uniform-id 9 (:uniform-bytes (:arenas frame)))
+      (record! out 1 light-id 17 (:light-bytes (:arenas frame)))
+      (doseq [p (:pipelines frame)] (record! out 6 (:id p) 0 (:cfg p))))
+    (doseq [m (:meshes frame)]
+      (record! out 2 (:vertex-id m) 0 (:vertex-bytes m))
+      (when init? (record! out 2 (:index-id m) 0 (:index-bytes m))))
+    (record! out 2 uniform-id 0 (:uniform-bytes (:arenas frame)))
+    (record! out 2 light-id 0 (:light-bytes (:arenas frame)))
+    (when-not init? (record! out 7 0 0 (:commands frame)))))
+
+
+(let [dir (io/file (or (first *command-line-args*) "build/android-app/assets"))]
+  (.mkdirs dir)
+  (when-not (real-textures?)
+    (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)"))
+  (write-frame! (io/file dir "init.bin") (frame-model caps 0) true)
+  ;; 120 recorded samples at 15 Hz, selected by the live SDL monotonic tick.
+  (dotimes [i 120]
+                       (rotate-y ry)
+                       (rotate-z rz)
+                       (v+ translate)))
+        xf-normal (fn [p]
+                    (-> p
+                        (rotate-x rx)
+                        (rotate-y ry)
+                        (rotate-z rz)))]
+    (-> mesh
+        (update :vertices #(mapv xf-point %))
+        (update :normals #(mapv xf-normal %)))))
+
+
+(defn frame-from-seconds
+  "Builds the platform-independent postgraphics program for the Earth/Moon
+   demo. The optional textures map passes opaque per-host texture handles
+   (e.g. Flutter GPU textures) through to the mesh ops as :texture/source.
+   When called without textures, the meshes render with their :fill color."
+  ([seconds] (frame-from-seconds seconds nil))
+  ([seconds {:keys [earth-tex moon-tex ring-tex]}]
+   (let [earth (transform-sphere {:radius 2.0,
+                                  :translate [0.0 0.0 0.0],
+                                  :rotate [-0.41 seconds 0.0]}
+                                 unit-sphere)
+         orbit-a (* seconds 0.82)
+         moon-pos [(* 4.7 (cos orbit-a)) (* 0.42 (sin orbit-a))
+                   (* 2.0 (sin orbit-a))]
+         moon-behind-earth? (neg? (nth moon-pos 2))
+         moon (transform-sphere {:radius 0.54,
+                                 :translate moon-pos,
+                                 :rotate [0 (* seconds 1.3) 0]}
+                                unit-sphere)
+         base-frame [{:op/kind :frame/clear, :color [0.015 0.018 0.04 1.0]}
+                     {:op/kind :camera3d/set,
+                      :camera3d/projection :perspective,
+                      :camera3d/fov 48.0,
+                      :camera3d/near 0.1,
+                      :camera3d/far 80.0,
+                      :camera3d/position [0.0 2.8 11.0],
+                      :camera3d/rotation [-0.24 0.0 0.0]}
+                     {:op/kind :state/depth-test, :enabled true}
+                     {:op/kind :state/depth-write, :enabled true}
+                     {:op/kind :state/lighting-enable, :enabled true}
+                     {:op/kind :light/ambient, :color [0.08 0.1 0.14]}
+                     {:op/kind :light/directional,
+                      :direction [-0.4 0.7 0.9],
+                      :color [1.0 0.96 0.86],
+                      :intensity 1.55}]
+         earth-op (cond-> (assoc earth
+                                 :op/kind :draw3d/mesh
+                                 :fill [0.34 0.68 1.0 1.0]
+                                 :material/specular [0.2 0.26 0.32]
+                                 :material/shininess 20.0)
+                    earth-tex (assoc :texture/source earth-tex))
+         moon-op (cond-> (assoc moon
+                                :op/kind :draw3d/mesh
+                                :fill [0.72 0.72 0.68 1.0]
+                                :material/specular [0.08 0.08 0.08]
+                                :material/shininess 8.0)
+                   moon-tex (assoc :texture/source moon-tex))
+         ;; Rings sit in the XZ plane by construction; tilt around Z by
+tools/earth-moon-ios/build.sh:25:clojure -M tools/earth-moon-ios/encode.clj "$STAGE/assets" | tee "$STAGE/encode.log"
+tools/earth-moon-ios/build.sh:26:xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator -isysroot "$SDK" -arch arm64 -miphoneos-version-min=15.0 -I"$CHEZ/tpb64l/boot/tpb64l" -I"$CHEZ/tpb64l/c" -c tools/earth-moon-ios/chez_entry.c -o "$STAGE/chez-entry.o"
+tools/earth-moon-ios/main.c:13:extern int ios_chez_start(const char*);
+tools/earth-moon-ios/main.c:44:SDL_AppResult SDL_AppIterate(void *state){(void)state;if(frame_budget>0&&count>=frame_budget)return SDL_APP_SUCCESS;uint64_t now=SDL_GetTicks();if(count==0 && now-app_started_at<2000)return SDL_APP_CONTINUE;if(now-last_tick<66)return SDL_APP_CONTINUE;last_tick=now;char name[40];snprintf(name,sizeof(name),"frame%03d.bin",sample++%120);if(replay(name)<0||!presented())return SDL_APP_FAILURE;++count;LOG("APP_FRAME PASS presented=%u sample=%d",count,sample-1);return (frame_budget>0&&count>=frame_budget)?SDL_APP_SUCCESS:SDL_APP_CONTINUE;}
+tools/earth-moon-ios/encode.clj:4:  (load-file "tools/earth-moon-app/encode.clj"))
+tools/earth-moon-ios/build.sh:25:clojure -M tools/earth-moon-ios/encode.clj "$STAGE/assets" | tee "$STAGE/encode.log"
+tools/earth-moon-ios/build.sh:26:xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator -isysroot "$SDK" -arch arm64 -miphoneos-version-min=15.0 -I"$CHEZ/tpb64l/boot/tpb64l" -I"$CHEZ/tpb64l/c" -c tools/earth-moon-ios/chez_entry.c -o "$STAGE/chez-entry.o"
+tools/earth-moon-ios/chez_entry.c:5:int ios_chez_start(const char *script) {
+
+codex
+The current iOS encoder writes camera-dependent uniform buffers as well as the draw commands. A cheap live path is feasible if each frame updates those persistent buffers and submits a new command stream. I’m checking command layout and record writer support before changing the frame format, then I’ll wire the on-device Chez entry to generate that update.
+exec
+/bin/zsh -lc "sed -n '150,260p' tools/earth-moon-app/encode.clj && rg -n \"defn commands|defn arenas|camera3d|uniform-bytes\" src/cljc/datomworld/demo/earth_moon_mac.cljc src/cljc/dao/postgraphics/lowering.cljc tools/chez-android/live-encode.clj && cat tools/earth-moon-ios/build.sh && rg -n \"ios.*demo|probe:jolt-wgpu|earth-moon-mac\" bb.edn" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+  (dotimes [i 120]
+    (write-frame! (io/file dir (format "frame%03d.bin" i)) (frame-model caps (* i 4)) false)
+    (when (zero? (mod i 20)) (println "ENCODE" i)))
+  (doseq [file ["earth_1024.rgba" "moon_512.rgba"]
+          :let [source (io/file "build/assets" file) target (io/file dir file)]]
+    (if (real-textures?)
+      (java.nio.file.Files/copy (.toPath source) (.toPath target)
+                                (into-array java.nio.file.CopyOption [java.nio.file.StandardCopyOption/REPLACE_EXISTING]))
+      (java.nio.file.Files/deleteIfExists (.toPath target))))
+  (println (str "APP_ENCODE PASS frames=120 viewport=" width "x" height
+                " textures=" (if (real-textures?) "real" "procedural"))))
+tools/chez-android/live-encode.clj:185:        [(wire-record 1 uniform-id 9 (:uniform-bytes arenas))
+tools/chez-android/live-encode.clj:187:         (wire-record 2 uniform-id 0 (:uniform-bytes arenas))
+src/cljc/datomworld/demo/earth_moon_mac.cljc:67:(defn arenas
+src/cljc/datomworld/demo/earth_moon_mac.cljc:81:    {:uniform-bytes (b/frozen uniforms) :light-bytes (b/frozen lights) :slices slices}))
+src/cljc/datomworld/demo/earth_moon_mac.cljc:84:(defn commands
+src/cljc/dao/postgraphics/lowering.cljc:23:  (case (:camera3d/projection op)
+src/cljc/dao/postgraphics/lowering.cljc:25:    (let [fov (:camera3d/fov op)
+src/cljc/dao/postgraphics/lowering.cljc:26:          near (:camera3d/near op)
+src/cljc/dao/postgraphics/lowering.cljc:27:          far (:camera3d/far op)
+src/cljc/dao/postgraphics/lowering.cljc:28:          aspect (:camera3d/aspect op)]
+src/cljc/dao/postgraphics/lowering.cljc:39:    :orthographic (let [l (:camera3d/left op)
+src/cljc/dao/postgraphics/lowering.cljc:40:                        r (:camera3d/right op)
+src/cljc/dao/postgraphics/lowering.cljc:41:                        b (:camera3d/bottom op)
+src/cljc/dao/postgraphics/lowering.cljc:42:                        t (:camera3d/top op)
+src/cljc/dao/postgraphics/lowering.cljc:43:                        near (:camera3d/near op)
+src/cljc/dao/postgraphics/lowering.cljc:44:                        far (:camera3d/far op)]
+src/cljc/dao/postgraphics/lowering.cljc:50:  (when-let [pos (:camera3d/position op)]
+src/cljc/dao/postgraphics/lowering.cljc:51:    (when-not (v/vec3? pos) (v/reject! "camera3d/position must be vec3")))
+src/cljc/dao/postgraphics/lowering.cljc:52:  (when-let [rot (:camera3d/rotation op)]
+src/cljc/dao/postgraphics/lowering.cljc:53:    (when-not (v/vec3? rot) (v/reject! "camera3d/rotation must be vec3")))
+src/cljc/dao/postgraphics/lowering.cljc:54:  (when-let [vmat (:camera3d/view-matrix op)]
+src/cljc/dao/postgraphics/lowering.cljc:56:      (v/reject! "camera3d/view-matrix must be a 16-element numeric vector"))))
+src/cljc/dao/postgraphics/lowering.cljc:141:  (when-not has-camera? (v/reject! "3D draw without prior camera3d/set"))
+src/cljc/dao/postgraphics/lowering.cljc:316:           :camera3d/set (do (validate-camera! op)
+src/cljc/dao/postgraphics/lowering.cljc:610:               :camera3d/set
+src/cljc/dao/postgraphics/lowering.cljc:615:                          (if-let [vmat (:camera3d/view-matrix op)]
+src/cljc/dao/postgraphics/lowering.cljc:618:                                  (get op :camera3d/position [0.0 0.0 0.0]))))
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+ROOT=$PWD
+STAGE="$ROOT/build/ios-app"
+SDL="$STAGE/SDL3-3.2.28"
+ARCHIVE="$STAGE/SDL3-3.2.28.tar.gz"
+SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+CHEZ=${CHEZ_IOS_ROOT:-/tmp/chez-ios-src}
+PREFIX=${CHEZ_IOS_PREFIX:-/tmp/chez-ios-prefix}
+mkdir -p "$STAGE"
+if [[ ! -f "$ARCHIVE" ]]; then curl -fL --max-time 120 https://www.libsdl.org/release/SDL3-3.2.28.tar.gz -o "$ARCHIVE"; fi
+echo '1330671214d146f8aeb1ed399fc3e081873cdb38b5189d1f8bb6ab15bbc04211  '"$ARCHIVE" | shasum -a 256 -c -
+[[ -d "$SDL" ]] || tar -xzf "$ARCHIVE" -C "$STAGE"
+if [[ ! -f "$STAGE/sdl-build/CMakeCache.txt" ]]; then
+cmake -S "$SDL" -B "$STAGE/sdl-build" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_AUDIO=OFF -DSDL_CAMERA=OFF -DSDL_HAPTIC=OFF -DSDL_HIDAPI=OFF -DSDL_JOYSTICK=OFF -DSDL_SENSOR=OFF -DSDL_RENDER=OFF -DSDL_OPENGLES=OFF -DCMAKE_BUILD_TYPE=Release > "$STAGE/sdl-configure.log" 2>&1
+fi
+timeout 300s cmake --build "$STAGE/sdl-build" -j6 > "$STAGE/sdl-build.log" 2>&1
+(cd native/jolt-wgpu && timeout 600s cargo +1.100.1 rustc --lib --crate-type staticlib --features test-readback --release --locked --target aarch64-apple-ios-sim) > "$STAGE/rust-build.log" 2>&1
+LIB="$ROOT/native/jolt-wgpu/target/aarch64-apple-ios-sim/release/libjolt_wgpu.a"
+file "$LIB" | tee "$STAGE/staticlib-file.txt"
+lipo -info "$LIB" | tee "$STAGE/staticlib-lipo.txt"
+mkdir -p "$STAGE/app/Payload/DatomWorld.app" "$STAGE/assets"
+APP="$STAGE/app/Payload/DatomWorld.app"
+clojure -M tools/earth-moon-ios/encode.clj "$STAGE/assets" | tee "$STAGE/encode.log"
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator -isysroot "$SDK" -arch arm64 -miphoneos-version-min=15.0 -I"$CHEZ/tpb64l/boot/tpb64l" -I"$CHEZ/tpb64l/c" -c tools/earth-moon-ios/chez_entry.c -o "$STAGE/chez-entry.o"
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator -isysroot "$SDK" -arch arm64 -miphoneos-version-min=15.0 -std=c11 -I"$CHEZ/tpb64l/boot/tpb64l" -c tools/chez-ios-sim/registration.c -o "$STAGE/registration.o"
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator -isysroot "$SDK" -arch arm64 -miphoneos-version-min=15.0 -O2 -DSDL_PLATFORM_IOS=1 -DSDL_PLATFORM_UIKIT=1 -I"$SDL/include" -c tools/earth-moon-ios/main.c -o "$STAGE/main.o"
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator -isysroot "$SDK" -arch arm64 -miphoneos-version-min=15.0 "$STAGE/chez-entry.o" "$STAGE/registration.o" "$STAGE/main.o" "$LIB" "$CHEZ/tpb64l/boot/tpb64l/libkernel.a" "$CHEZ/tpb64l/zlib/libz.a" "$CHEZ/tpb64l/lz4/lib/liblz4.a" "$PREFIX/lib/libffi.a" "$STAGE/sdl-build/libSDL3.a" -framework UIKit -framework Foundation -framework CoreHaptics -framework CoreMotion -framework OpenGLES -framework AVFoundation -framework AudioToolbox -framework GameController -framework CoreMedia -framework CoreVideo -framework CoreBluetooth -framework Metal -framework QuartzCore -framework CoreGraphics -framework CoreFoundation -framework CoreVideo -framework IOSurface -framework IOKit -lobjc -lm -o "$APP/DatomWorld"
+cp tools/earth-moon-ios/Info.plist "$APP/Info.plist"
+cp -R "$STAGE/assets/." "$APP/"
+cp "$CHEZ/tpb64l/boot/tpb64l/scheme.boot" "$APP/scheme.boot"
+cp "$CHEZ/tpb64l/boot/tpb64l/petite.boot" "$APP/petite.boot"
+printf 'APPL????' > "$APP/PkgInfo"
+codesign --force --sign - "$APP"
+echo "IOS_APP_BUILD PASS app=$APP"
+file "$APP/DatomWorld"
+10:  probe:jolt-wgpu
+33:  demo:earth-moon-mac
+38:                        "demo:earth-moon-mac" *command-line-args*)))}
+
+exec
+/bin/zsh -lc "sed -n '60,125p' src/cljc/datomworld/demo/earth_moon_mac.cljc && sed -n '175,215p' tools/chez-android/live-encode.clj && rg -n \"Sscheme_script|chez.*start|asset.*script|scheme.boot\" tools/chez-ios-sim tools/earth-moon-ios" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+           (let [bits (b/f32 config value)]
+             (dotimes [j 4] (bytes/set! out (+ (* i 4) j) (nth bits j))))))
+    {:resource/kind :mesh :vertex-bytes out
+     :index-bytes (or index-bytes (b/frozen (mapcat b/u32 (mapcat identity (:indices op)))))
+     :index-count (* 3 (count (:indices op)))}))
+
+
+(defn arenas
+  [config draws caps]
+  (let [uniform-stride (align-up 192 (:min_uniform_buffer_offset_alignment caps))
+        light-alignment (:min_storage_buffer_offset_alignment caps)
+        [uniforms lights slices]
+        (reduce (fn [[u l slices] draw]
+                  (let [payload (b/f32s config (light-floats draw))
+                        size (count payload) stride (align-up size light-alignment)]
+                    (b/check! (<= size (:max_storage_buffer_binding_size caps)) "Light segment exceeds device limit")
+                    [(into u (concat (b/f32s config (packing/packed-vertex-uniforms draw))
+                                     (repeat (- uniform-stride 192) 0)))
+                     (into l (concat payload (repeat (- stride size) 0)))
+                     (conj slices {:uniform-offset (count u) :light-offset (count l)})]))
+                [[] [] []] draws)]
+    {:uniform-bytes (b/frozen uniforms) :light-bytes (b/frozen lights) :slices slices}))
+
+
+(defn commands
+  "Preserve every lower-frame segment and its attachment load/store actions."
+  [config req lowered resources pipelines uniform-id light-id slices]
+  (let [draw-index (atom -1)]
+    (b/encode-commands
+      config req
+      (mapcat
+        (fn [pass]
+          (b/check! (= :default (:target pass)) "Demo only admits the default target")
+          (let [[r g blue a] (get-in pass [:color :clear-value] [0 0 0 1])]
+            (concat
+              [{:op :begin-pass :color-id 0 :depth-id 0
+                :color-load (if (= :clear (get-in pass [:color :load])) 1 0)
+                :depth-load (if (= :clear (get-in pass [:depth :load])) 1 0)
+                :color-store (if (= :discard (get-in pass [:color :store])) 1 0)
+                :depth-store (if (= :discard (get-in pass [:depth :store])) 1 0)
+                :clear-r r :clear-g g :clear-b blue :clear-a a
+                :clear-depth (get-in pass [:depth :clear-value] 1)}]
+              (mapcat
+                (fn [draw]
+                  (let [i (swap! draw-index inc)
+                        {:keys [uniform-offset light-offset]} (nth slices i)
+                        {:keys [vertex-id index-id view-id sampler-id index-count]} (get resources (get-in draw [:texture :key]))
+                        {:keys [width height]} (:viewport draw)
+                        [x y w h] (b/clamp-scissor (mapv int (:scissor draw)) width height)]
+                    [{:op :pipeline :pipeline-id (get pipelines [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)])}
+                     {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
+                     {:op :scissor :x x :y y :w w :h h}
+                     {:op :vertex :buffer-id vertex-id :offset 0}
+                     {:op :index :buffer-id index-id :fmt 1 :offset 0}
+                     {:op :uniforms :buffer-id uniform-id :arena-offset uniform-offset}
+                     {:op :lights :buffer-id light-id :offset light-offset :count (count (:lights draw))}
+                     {:op :texture :slot 0 :view-id view-id :sampler-id sampler-id}
+                     {:op :draw-indexed :index-count index-count :first-index 0 :vertex-offset 0 :instance-count 1}]))
+                (:draws pass))
+              [{:op :end-pass}]))) (:passes lowered)))))
+
+
+(defn pipeline-cfg
+  "r4 §5 pipeline cfg for the built-in mesh kinds: 2 MESH_LIT / 3 MESH_UNLIT,
+   depth-state bits 1 = depth test, 2 = depth write. color-format 0 defers to
+   the attached surface format; 1 is the offscreen Rgba8Unorm readback target."
+                (:textures frame))
+        mesh-records
+        (mapcat (fn [m]
+                  [(wire-record 1 (:vertex-id m) 3 (:vertex-bytes m))
+                   (wire-record 1 (:index-id m) 5 (:index-bytes m))
+                   (wire-record 2 (:vertex-id m) 0 (:vertex-bytes m))
+                   (wire-record 2 (:index-id m) 0 (:index-bytes m))])
+                (:meshes frame))
+        arenas (:arenas frame)
+        arena-records
+        [(wire-record 1 uniform-id 9 (:uniform-bytes arenas))
+         (wire-record 1 light-id 17 (:light-bytes arenas))
+         (wire-record 2 uniform-id 0 (:uniform-bytes arenas))
+         (wire-record 2 light-id 0 (:light-bytes arenas))]
+        pipeline-records (map (fn [p] (wire-record 6 (:id p) 0 (:cfg p))) (:pipelines frame))
+        submit-record (wire-record 7 0 0 (:commands frame))]
+    (b/frozen (vec (mapcat identity (concat texture-records mesh-records arena-records
+                                            pipeline-records [submit-record]))))))
+
+
+(defn read-u32
+  [data offset]
+  (b/read-uint data offset 4))
+
+
+(defn replay-wire!
+  [ctx data]
+  (loop [offset 0 records 0]
+    (if (= offset (bytes/length data))
+      records
+      (do
+        (b/check! (<= (+ offset 20) (bytes/length data)) "Truncated layout-1 record header")
+        (let [op (read-u32 data offset)
+              id (b/read-uint data (+ offset 4) 8)
+              arg (read-u32 data (+ offset 12))
+              n (read-u32 data (+ offset 16))
+              start (+ offset 20)
+              end (+ start n)]
+          (b/check! (<= end (bytes/length data)) "Truncated layout-1 record payload")
+          (let [payload (bytes/slice data start end)]
+            (case op
+tools/earth-moon-ios/main.c:13:extern int ios_chez_start(const char*);
+tools/chez-ios-sim/runtime-gates.ss:77:(define gc-start (foreign-procedure "chez_test_gc_start" () void))
+tools/earth-moon-ios/build.sh:32:cp "$CHEZ/tpb64l/boot/tpb64l/scheme.boot" "$APP/scheme.boot"
+tools/chez-ios-sim/registration.c:30:void chez_test_gc_start(void);
+tools/chez-ios-sim/registration.c:57:    Sforeign_symbol("chez_test_gc_start", (void *)chez_test_gc_start);
+tools/chez-ios-sim/registration.c:81:void chez_test_gc_start(void) { t_gc_start = now_ns(); }
+tools/earth-moon-ios/chez_entry.c:5:int ios_chez_start(const char *script) {
+tools/earth-moon-ios/chez_entry.c:7:    Sregister_boot_file("scheme.boot");
+tools/earth-moon-ios/chez_entry.c:11:    int result = Sscheme_script(script, 0, argv);
+
+exec
+/bin/zsh -lc 'rg -n "Chez|scheme script|Clojure|bb.*chez|ios_chez_start" tools/chez-ios-sim tools/earth-moon-ios tools/chez-android' in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+tools/earth-moon-ios/main.c:13:extern int ios_chez_start(const char*);
+tools/earth-moon-ios/chez_entry.c:5:int ios_chez_start(const char *script) {
+tools/earth-moon-ios/README.md:4:the iOS window and event loop, Chez is embedded in the app, and recorded scene
+tools/earth-moon-ios/README.md:16:The build expects the Chez iOS simulator source and ffi prefix described in
+
+codex
+One important distinction: the embedded Chez API in this app is Scheme Chez, while the existing encoder is a host Clojure program. There isn’t currently an on-device CLJ runtime. I’m checking whether the project has a Scheme-accessible route to pack frames; if it doesn’t, I’ll implement the verified lightweight GPU camera path by deriving its expected uniform and command updates from the existing encoder, without changing the frozen C ABI.
+exec
+/bin/zsh -lc "rg -n \"packed-vertex-uniforms|camera.*matrix|view-projection|projection\" src/cljc/dao/postgraphics && sed -n '580,650p' src/cljc/dao/postgraphics/lowering.cljc && cat tools/earth-moon-ios/task.edn 2>/dev/null || rg -n \"demo:earth-moon-ios\" bb.edn" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+src/cljc/dao/postgraphics/lowering.cljc:9:     [build-camera camera-pos-from-view-matrix identity-mat4 mat4-mul
+src/cljc/dao/postgraphics/lowering.cljc:23:  (case (:camera3d/projection op)
+src/cljc/dao/postgraphics/lowering.cljc:49:    (v/reject! "Unknown camera projection"))
+src/cljc/dao/postgraphics/lowering.cljc:54:  (when-let [vmat (:camera3d/view-matrix op)]
+src/cljc/dao/postgraphics/lowering.cljc:56:      (v/reject! "camera3d/view-matrix must be a 16-element numeric vector"))))
+src/cljc/dao/postgraphics/lowering.cljc:557:                   :camera-matrix nil,
+src/cljc/dao/postgraphics/lowering.cljc:576:                       (assoc state :camera-matrix (build-camera camera width height)) state)
+src/cljc/dao/postgraphics/lowering.cljc:612:                   (assoc :camera-matrix (build-camera op width height)
+src/cljc/dao/postgraphics/lowering.cljc:615:                          (if-let [vmat (:camera3d/view-matrix op)]
+src/cljc/dao/postgraphics/lowering.cljc:616:                            (camera-pos-from-view-matrix vmat)
+src/cljc/dao/postgraphics/lowering.cljc:740:                     mvp (mat4-mul (:camera-matrix state) model-m)
+src/cljc/dao/postgraphics/raster.cljc:591:   Each primitive is near-plane clipped in clip space before projection."
+src/cljc/dao/postgraphics/math.cljc:2:  "Pure 16-vec (column-major) mat4 operations, camera/projection,
+src/cljc/dao/postgraphics/math.cljc:395:;; Camera / projection
+src/cljc/dao/postgraphics/math.cljc:400:  (let [projection (case (:camera3d/projection op)
+src/cljc/dao/postgraphics/math.cljc:448:        view (if-let [vmat (:camera3d/view-matrix op)]
+src/cljc/dao/postgraphics/math.cljc:458:    (mat4-mul projection view)))
+src/cljc/dao/postgraphics/math.cljc:461:(defn camera-pos-from-view-matrix
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:137:        projection [(/ 2.0 width) 0 0 0 0 (/ 2.0 height) 0 0 0 0 1 0 -1 -1 0 1]]
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:138:    (concat projection (m/identity-mat4) (m/identity-mat4))))
+src/cljc/dao/postgraphics/packing.cljc:18:;;   packed-vertex-uniforms  → mvp, model, modelInv (the vertex stage)
+src/cljc/dao/postgraphics/packing.cljc:38:(defn packed-vertex-uniforms
+             (case kind
+               :frame/clear (let [state (start-segment state :clear :clear)
+                                  i (dec (count (:passes state)))]
+                              (-> state
+                                  (assoc-in [:passes i :explicit?] true)
+                                  (assoc-in [:passes i :color :clear-value]
+                                            (get op :color [0 0 0 1]))))
+               :transform/push (update state
+                                       :model-stack
+                                       conj
+                                       (mat4-mul (first (:model-stack state))
+                                                 (op->mat4 op)))
+               :transform/pop (update state :model-stack rest)
+               :clip/push-rect (update state :clip-descriptions conj
+                                       [(matrix4->affine (first (:model-stack state))) (:rect op)])
+               :clip/pop (update state :clip-descriptions rest)
+               :meta/region (update state
+                                    :geometry-report
+                                    (fnil conj [])
+                                    {:screen-rect (reduce intersect-rect
+                                                          (resolve-clip-rect
+                                                            (matrix4->affine
+                                                              (first (:model-stack
+                                                                       state)))
+                                                            (:rect op)
+                                                            height)
+                                                          (cons [0 0 width height] (:clip-stack state))),
+                                     :op/meta (:op/meta op)
+                                     :op-index op-index :paint-order op-index
+                                     :interaction/path (get-in op [:op/meta :interaction/path])})
+               :camera3d/set
+               (-> state
+                   (assoc :camera-matrix (build-camera op width height)
+                          :camera-state op
+                          :camera-pos
+                          (if-let [vmat (:camera3d/view-matrix op)]
+                            (camera-pos-from-view-matrix vmat)
+                            (mapv double
+                                  (get op :camera3d/position [0.0 0.0 0.0]))))
+                   (start-segment :load :clear)
+                   (retain-segment))
+               :state/depth-test (assoc state :depth-test (:enabled op))
+               :state/depth-write (assoc state :depth-write (:enabled op))
+               :state/lighting-enable (assoc state
+                                             :lighting-enabled (:enabled op))
+               :light/ambient (update state
+                                      :lights
+                                      conj
+                                      {:kind :ambient, :color (:color op)})
+               :light/directional (update state
+                                          :lights
+                                          conj
+                                          {:kind :directional,
+                                           :color (:color op),
+                                           :direction (:direction op),
+                                           :intensity (get op :intensity 1.0)})
+               :light/point (update state
+                                    :lights
+                                    conj
+                                    {:kind :point,
+                                     :color (:color op),
+                                     :position (:position op),
+                                     :intensity (get op :intensity 1.0),
+                                     :range (:range op)})
+               :light/clear (assoc state :lights [])
+               :target/push
+               (let [target {:id (:target/id op)
+                             :width (:target/width op) :height (:target/height op)
+                             :format (get op :target/format :rgba8)
+                             :clear (get op :target/clear [0 0 0 0]) :mipmap (get op :target/mipmap false)}
+                     state (-> state
+21:  demo:earth-moon-ios
+
+exec
+/bin/zsh -lc "cat src/cljc/dao/postgraphics/packing.cljc && sed -n '395,465p' src/cljc/dao/postgraphics/math.cljc && sed -n '1,180p' tools/earth-moon-ios/task.clj 2>/dev/null" in /Users/sto/workspace/datomworld-pt-iosplay
+ exited 1 in 0ms:
+(ns dao.postgraphics.packing
+  "The GPU data contract: turns a canonical lowered draw into the uniform and
+   buffer layouts both GPU backends upload (web/gpu WGSL + flutter/gpu GLSL).
+   The byte layout lives here once; each platform owns the destination typed
+   array and injects a put! writer, mirroring the rasterizer's pixel sinks.
+   Lighting uniforms reproduce raster/blinn-phong, so the shaders match the CPU."
+  (:require
+    [dao.postgraphics.math :as math]
+    [dao.postgraphics.raster :as raster]))
+
+
+;; ---------------------------------------------------------------------------
+;; Uniform packing (shared by web/gpu WGSL + flutter/gpu GLSL)
+;; ---------------------------------------------------------------------------
+;;
+;; Both GPU backends light their shaders identically to raster/blinn-phong, so
+;; the uniform byte layout lives here once.  Two blocks:
+;;   packed-vertex-uniforms  → mvp, model, modelInv (the vertex stage)
+;;   packed-lighting-block   → camera, material, lights (the fragment stage)
+;; WGSL packs both into one struct; Impeller binds them as two stage buffers.
+
+(def max-packed-lights
+  "GPU shaders carry a fixed-size light array; scenes with more lights than this
+   are truncated on the GPU paths (a documented limitation — the software path
+   has no cap).  Eight covers every bundled demo."
+  8)
+
+
+(defn- light-kind-code
+  "Float discriminator the shaders branch on: 0 ambient, 1 directional, 2 point."
+  [kind]
+  (case kind
+    :directional 1.0
+    :point 2.0
+    0.0))
+
+
+(defn packed-vertex-uniforms
+  "48 doubles for the vertex stage: mvp(16) ++ model(16) ++ modelInv(16).
+   modelInv = mat4-invert(model) so the shader builds the inverse-transpose
+   normal matrix, matching raster/prepare-vertex exactly."
+  [draw]
+  (let [model (:model-m draw)]
+    (-> (mapv double (:mvp draw))
+        (into (map double model))
+        (into (map double (math/mat4-invert model))))))
+
+
+(defn packed-lighting-block
+  "108 doubles for the fragment stage, encoding a draw's lighting state so the
+   shader can reproduce blinn-phong + sRGB.  Layout:
+     [cx cy cz lightCount   KsR KsG KsB shininess   KeR KeG KeB lightingEnabled
+      <max-packed-lights × 12>]
+   each light slot: [cR cG cB intensity  vX vY vZ range  kind 0 0 0]
+   (v = direction for directional, position for point).  Emissive (Ke) and the
+   per-vertex colour stay sRGB-encoded; the shader linearises them, just as
+   raster/shade-mesh-fragment does on the CPU."
+  [draw]
+  (let [op (:op draw)
+        [cx cy cz] (or (:camera-pos draw) [0.0 0.0 0.0])
+        lights (vec (:lights draw))
+        n (min (count lights) max-packed-lights)
+        [ksr ksg ksb] (get op :material/specular [0.0 0.0 0.0])
+        shininess (double (get op :material/shininess 32.0))
+        [ker keg keb] (get op :material/emissive [0.0 0.0 0.0])
+        lit (if (:lighting-enabled draw) 1.0 0.0)
+        head [(double cx) (double cy) (double cz) (double n) (double ksr)
+              (double ksg) (double ksb) shininess (double ker) (double keg)
+              (double keb) lit]]
+    (reduce (fn [acc i]
+              (if (< i n)
+                (let [l (nth lights i)
+                      [lr lg lb] (:color l)
+                      intensity (double (get l :intensity 1.0))
+                      kind (:kind l)
+                      [vx vy vz range]
+                      (case kind
+                        :directional (let [[dx dy dz] (:direction l)]
+                                       [dx dy dz 0.0])
+                        :point (let [[px py pz] (:position l)]
+                                 [px py pz (double (get l :range 100.0))])
+                        [0.0 0.0 0.0 0.0])]
+                  (conj acc
+                        (double lr)
+                        (double lg)
+                        (double lb)
+                        intensity
+                        (double vx)
+                        (double vy)
+                        (double vz)
+                        (double range)
+                        (light-kind-code kind)
+                        0.0
+                        0.0
+                        0.0))
+                (conj acc 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0)))
+            head
+            (range max-packed-lights))))
+
+
+;; ---------------------------------------------------------------------------
+;; Buffer packing (shared layout, platform-owned typed arrays)
+;; ---------------------------------------------------------------------------
+;;
+;; The interleaved vertex layout, index flattening, line-draw collapse, and
+;; clear-colour scan are identical across both GPU backends.  They differ only
+;; in the destination typed array (js/Float32Array vs Dart Float32List), so the
+;; layout logic lives here and the platform injects a put! writer, mirroring
+;; the
+;; rasterizer's put-pixel!/depth-set! sinks.
+
+(defn pack-vertex-floats!
+  "Writes op's interleaved (pos.xyz uv.xy normal.xyz color.rgba) vertex floats —
+   12 per vertex, attributes resolved through raster/vertex-attrs — into a
+   platform typed array via (put! flat-index value).  Returns the float count."
+  [op put!]
+  (let [verts (:vertices op)
+        n (count verts)]
+    (dotimes [i n]
+      (let [v (nth verts i)
+            attrs (raster/vertex-attrs op i)
+            uv (nth attrs 0)
+            nrm (nth attrs 1)
+            col (nth attrs 3)
+            o (* i 12)]
+        (put! o (double (nth v 0)))
+        (put! (+ o 1) (double (nth v 1)))
+        (put! (+ o 2) (double (nth v 2)))
+        (put! (+ o 3) (double (nth uv 0)))
+        (put! (+ o 4) (double (nth uv 1)))
+        (put! (+ o 5) (double (nth nrm 0)))
+        (put! (+ o 6) (double (nth nrm 1)))
+        (put! (+ o 7) (double (nth nrm 2)))
+        (put! (+ o 8) (double (nth col 0)))
+        (put! (+ o 9) (double (nth col 1)))
+        (put! (+ o 10) (double (nth col 2)))
+        (put! (+ o 11) (double (nth col 3)))))
+    (* n 12)))
+
+
+(defn pack-indices!
+  "Writes a sequence of index tuples (triangles [a b c] or edges [a b]) into a
+   platform typed array via (put! flat-index value), flattened in order.  Any
+   tuple arity is handled.  Returns the index count written."
+  [tuples put!]
+  (loop [i 0
+         ts (seq tuples)]
+    (if ts
+      (let [t (first ts)
+            c (count t)]
+        (dotimes [j c] (put! (+ i j) (int (nth t j))))
+        (recur (+ i c) (next ts)))
+      i)))
+
+
+(defn unlit-line-draw
+  "Collapse a lowered line draw into the unlit, single-colour form both GPU
+   backends submit: lighting forced off, and the op flattened so every vertex
+   takes the op's :color via :fill (no per-vertex normals/uvs/colours)."
+  [draw]
+  (let [op (:op draw)]
+    (assoc draw
+           :lighting-enabled false
+           :op (assoc op
+                      :fill (get op :color [1.0 1.0 1.0 1.0])
+                      :colors nil
+                      :normals nil
+                      :uvs nil))))
+
+
+(defn clear-color
+  "First default-target segment clear, or opaque black."
+  [lowered]
+  (or (some (fn [pass]
+              (when (and (= :default (:target pass))
+                         (= :clear (get-in pass [:color :load])))
+                (get-in pass [:color :clear-value] [0.0 0.0 0.0 1.0])))
+            (:passes lowered))
+      [0.0 0.0 0.0 1.0]))
+;; Camera / projection
+;; ---------------------------------------------------------------------------
+
+(defn build-camera
+  [op width height]
+  (let [projection (case (:camera3d/projection op)
+                     :perspective (let [fov (double (:camera3d/fov op))
+                                        near (double (:camera3d/near op))
+                                        far (double (:camera3d/far op))
+                                        aspect (double (get op
+                                                            :camera3d/aspect
+                                                            (/ width height)))
+                                        f (/ 1.0 (mtan (/ (* fov PI) 360.0)))
+                                        z-range (- near far)]
+                                    (mat4 (/ f aspect)
+                                          0.0
+                                          0.0
+                                          0.0
+                                          0.0
+                                          f
+                                          0.0
+                                          0.0
+                                          0.0
+                                          0.0
+                                          (/ far z-range)
+                                          -1.0
+                                          0.0
+                                          0.0
+                                          (/ (* near far) z-range)
+                                          0.0))
+                     :orthographic (let [left (double (:camera3d/left op))
+                                         right (double (:camera3d/right op))
+                                         bottom (double (:camera3d/bottom op))
+                                         top (double (:camera3d/top op))
+                                         near (double (:camera3d/near op))
+                                         far (double (:camera3d/far op))]
+                                     (mat4 (/ 2.0 (- right left))
+                                           0.0
+                                           0.0
+                                           0.0
+                                           0.0
+                                           (/ 2.0 (- top bottom))
+                                           0.0
+                                           0.0
+                                           0.0
+                                           0.0
+                                           (/ 1.0 (- near far))
+                                           0.0
+                                           (- (/ (+ right left) (- right left)))
+                                           (- (/ (+ top bottom) (- top bottom)))
+                                           (/ near (- near far))
+                                           1.0))
+                     nil)
+        view (if-let [vmat (:camera3d/view-matrix op)]
+               (mapv double vmat)
+               (let [pos (get op :camera3d/position [0.0 0.0 0.0])
+                     rot (get op :camera3d/rotation [0.0 0.0 0.0])
+                     [rx ry rz] rot
+                     camera-world (-> (mat4-translation pos)
+                                      (mat4-mul (mat4-rotation-z rz))
+                                      (mat4-mul (mat4-rotation-y ry))
+                                      (mat4-mul (mat4-rotation-x rx)))]
+                 (mat4-invert camera-world)))]
+    (mat4-mul projection view)))
+
+
+(defn camera-pos-from-view-matrix
+  [view-matrix]
+  (let [inv (mat4-invert (mapv double view-matrix))]
+    [(nth inv 12) (nth inv 13) (nth inv 14)]))
+
+
+exec
+/bin/zsh -lc 'rg -n "defn packed-lighting|light-floats|commands" src/cljc/datomworld/demo/earth_moon_mac.cljc && ' in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+36:(defn light-floats
+73:                  (let [payload (b/f32s config (light-floats draw))
+84:(defn commands
+88:    (b/encode-commands
+
+exec
+/bin/zsh -lc "sed -n '1,60p' src/cljc/datomworld/demo/earth_moon_mac.cljc && rg -n \"defn mat4|defn rotate\" src/cljc/dao/postgraphics/math.cljc" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+(ns datomworld.demo.earth-moon-mac
+  "Native demo's portable resource realization and ordered binary encoding.
+   The Jolt driver loads offline-converted RGBA Earth/Moon assets. Deterministic
+   procedural textures remain the fallback; runner rings are always generated."
+  (:require [dao.host.bytes :as bytes]
+            [dao.postgraphics.binary :as b]
+            [dao.postgraphics.packing :as packing]
+            [dao.postgraphics.math :as m]
+            [datomworld.demo.earth-moon-runner :as runner]))
+
+
+(defn texture
+  [kind width height]
+  (let [pixels (for [y (range height) x (range width)
+                     :let [u (/ x width) v (/ y height)
+                           noise (mod (+ (* x 37) (* y 73) (* x y 11)) 31)]]
+                 (case kind
+                   :earth (if (> (+ (* 0.4 (m/msin (* v 37)))
+                                    (* 0.3 (m/mcos (+ (* u 31) (* v 13))))
+                                    (/ noise 100.0)) 0.25)
+                            [30 (+ 105 noise) 55 255]
+                            [18 (+ 65 noise) (+ 185 noise) 255])
+                   :moon (let [c (+ 105 noise (if (< (mod (+ (* x 13) (* y 7)) 43) 7) -45 15))]
+                           [c c c 255])
+                   :ring (let [d (runner/ring-darkness v)]
+                           [(int (* 224 d)) (int (* 195 d)) (int (* 144 d)) 255])))]
+    {:resource/kind :rgba :key kind :width width :height height
+     :data-bytes (b/frozen (mapcat identity pixels))}))
+
+
+(defn align-up
+  [n alignment]
+  (* alignment (quot (+ n (dec alignment)) alignment)))
+
+
+(defn light-floats
+  "r4 variable-length storage payload; no legacy eight-light truncation."
+  [draw]
+  (let [op (:op draw) lights (:lights draw)]
+    (vec (concat (:camera-pos draw) [(count lights)]
+                 (get op :material/specular [0 0 0]) [(get op :material/shininess 32)]
+                 (get op :material/emissive [0 0 0]) [(if (:lighting-enabled draw) 1 0)]
+                 (mapcat (fn [light]
+                           (concat (:color light) [(get light :intensity 1)]
+                                   (case (:kind light)
+                                     ;; v4 normatively negates direction (from light); the web demo's source vector points to light (positive convention).
+                                     :directional (concat (map - (:direction light)) [0])
+                                     :point (concat (:position light) [(get light :range 100)])
+                                     [0 0 0 0])
+                                   [(case (:kind light) :directional 1 :point 2 0) 0 0 0])) lights)))))
+
+
+(defn mesh-resource
+  "Realize the scene's current CPU-transformed mesh as admitted frozen bytes.
+   Index bytes are cached by the host because topology does not change."
+  [config draw index-bytes]
+  (let [op (:op draw) out (bytes/alloc (* 48 (count (:vertices op))))]
+    (packing/pack-vertex-floats!
+      op (fn [i value]
+           (let [bits (b/f32 config value)]
+95:(defn mat4
+116:(defn mat4-mul
+127:(defn mat4-translation
+132:(defn mat4-scale
+137:(defn mat4-rotation-x
+142:(defn mat4-rotation-y
+147:(defn mat4-rotation-z
+156:(defn mat4-invert
+
+codex
+The current encoder bakes both camera projection and CPU-transformed vertices into each frame, so simply submitting a new camera op won’t be enough. I’m moving the camera interaction into a focused overlay path that reuses the already-uploaded mesh/index resources and updates only uniform/light buffers plus the frame command stream, generated on host as a set of camera samples would be too large; instead, I’ll add a Chez callable entry only if the bundle can execute a compatible frame encoder.
+exec
+/bin/zsh -lc "git status --short && cat docs/design/datom.world.md | sed -n '1,100p' && sed -n '1,80p' bb.edn" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 502ms:
+---
+description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+---
+
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+
+## Core Philosophy
+
+Everything is data.
+Interpretation > abstraction.
+Explicit causality > implicit assumptions.
+Restrictions are a feature.
+
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+3. **Code and State are Datoms**: Code (Universal AST) and runtime execution state are structured datoms, enabling syntax independence and structural reflection.
+4. **Everything is a Continuation**: Computation is modeled as serializable, portable continuations that can pause, travel across streams, and resume anywhere.
+
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Tuples and Datoms
+
+Tuples are elements in an open moduli space, graded by dimension $n$. A tuple can be any dimension/size.
+A datom is the canonical persistent tuple `[e a v t m]` (entity, attribute, value, transaction, metadata). Persistent facts are immutable datoms.
+Source scope belongs to the interpreter, never to an appended tuple slot. Queries keep physical sources as separate db-values and express union or joins explicitly.
+
+See [`docs/design/datom.md`](./datom.md) for full specification.
+
+## Streams
+
+`dao.stream` is an I/O monad and the system's portable I/O ABI. Functions consume streams and produce streams.
+Hosts may install arbitrary local functions, including direct I/O; their availability and migration semantics must be explicit.
+Portable behavior cannot assume them; portable side effects appear as stream emissions. Direct-I/O host modules are explicitly local and non-migratable (owner decision, 2026-10-23).
+Streams are values that can be sent through streams.
+Streams carry whatever values the consumer needs: no datom requirement, no privileged payload shape.
+
+A stream has no privileged reader, and its meaning is not in it. Any number
+of interpreters may observe the same medium, and each constructs its own
+semantics from the same batches: a `yin.vm` evaluator observing a program
+stream constructs CESK state and executes it; `dao.space.index` observing
+the very same stream materializes covered indexes, so `dao.space.query/q`
+answers Datalog over the program as it grows. Neither knows the other
+exists. The medium is their only coupling, and each observer's ignorance of
+the other is load-bearing: the evaluator never consults an index to run,
+and the index never evaluates a form to index it. This is how axiom 2
+becomes architecture: one stream, many interpretations, none of them
+the stream's own.
+
+Functions can take anything and return anything.
+Agents are functions, closures, or continuations in `yin.vm` that communicate portably with the outside world through `dao.stream`. Portable agent behavior is specified through stream effects; host-local functions may also perform direct I/O.
+
+See [`docs/design/dao.stream.md`](./dao.stream.md) for full stream specification.
+See [`docs/design/yin.vm.streams-all-the-way-down.md`](./yin.vm.streams-all-the-way-down.md) for VM architecture.
+
+### Host Boundaries
+
+A host boundary is the dao.stream abstraction boundary; implementations do not add contracts.
+[datom.world.abi.md](./datom.world.abi.md) owns the doctrine, owner rulings, taxonomy, floor and custody rules.
+
+## Architectural Commitments
+
+- **`dao.jing` is syntax, agents are semantics**: the content-addressed encoding stays passive and payload-agnostic.
+- **Macros are stream topology**: an evaluator knows nothing about macro expansion; expansion happens on the syntax side of a medium boundary, upstream of any evaluator.
+- **Peer observers, one stream**: a generic evaluator and `dao.space` independently observe the same stream topic, as described under Streams. This is not a claim about any two consumers regardless of what they consume.
+- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+
+## Design Principles
+
+Code quality is measured by malleability: how cheaply can changes adapt without breaking promises?
+Stigmergic coordination emerges from sharing data across streams.
+
+**Systems emerge from interpreters of pure data.** Streams are the
+composition medium; each interpreter gives the same data a perspective
+without collapsing interpretation into execution or owning the truth.
+
+- `dao.space` emerges from `dao.space.index` and `dao.space.query` over
+  ordinary streams.
+- ShiBi capability, metering, and budget emerge from different
+  interpreters over the same tuples; no token object is stored.
+- The four VMs interpret one Universal AST; many syntaxes feed that AST.
+- The semantic AST in `dao.space` is queryable facts projected by the
+  auto-index observer.
+- Client and server are roles in one stigmergic behavior implemented by
+  interpreters, not distinct kinds of nodes.
+
+**Derive, don't persist.** Before adding a tag, slot, or field to any
+canonical content-hashed structure (an AST grammar, a datom schema, a row
+{:tasks
+ {assets:earth-moon-rgba
+  {:doc "Convert Earth/Moon JPEGs offline to top-first RGBA8 (sips + bb)"
+   :task (shell "bash" "tools/convert-earth-moon-assets.sh")}
+
+  build:jolt-wgpu
+  {:doc "Build native wgpu production/demo images: macOS window/headless, Linux headless (production eighteen-symbol ABI)"
+   :task (shell "bash" "tools/jolt-wgpu-build.sh" "build")}
+
+  probe:jolt-wgpu
+  {:doc "Run headless wgpu readback/panic probes and verify production exports"
+   :task (shell "bash" "tools/jolt-wgpu-build.sh" "probe")}
+
+  demo:postgraphics-input-mac
+  {:doc "SDL3 keyboard/pointer via shared voxel input and dao.gui.event. --frames N --auto-close runs the windowed gate; --headless --frames N runs the SURF_HEADLESS scripted gate + readback without SDL; requires build:jolt-wgpu and JOLT_HOME or bootstrap:jolt."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bash" "-c"
+                        "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; if [ -z \"${JOLT_WGPU_LIBRARY:-}\" ]; then case $(uname -s) in Darwin) export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\" ;; *) export JOLT_WGPU_LIBRARY=\"$PWD/build/native/linux/jolt-wgpu/lib/demo/libjolt_wgpu.so\" ;; esac; fi; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/postgraphics_input.jolt \"$@\""
+                        "demo:postgraphics-input-mac" *command-line-args*)))}
+
+  demo:earth-moon-ios
+  {:doc "Build and run the earth/moon scene on an iPhone simulator; --auto-close shuts down only a simulator booted by this task."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bash" "tools/earth-moon-ios/run.sh"
+                        *command-line-args*)))}
+
+  demo:earth-moon-android
+  {:doc "On-emulator Jolt encode/render/readback; --tick N --frames N --no-pull --auto-close (emulator stays)."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bash" "tools/earth-moon-android/run.sh"
+                        *command-line-args*)))}
+
+  demo:earth-moon-mac
+  {:doc "Shared Earth/Moon scene through the Jolt/Metal terminal; --frames N (600), --auto-close. Real textures after assets:earth-moon-rgba, procedural fallback; requires build:jolt-wgpu, build:jolt-native (file wrapper), and JOLT_HOME or bootstrap:jolt."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bash" "-c"
+                        "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/earth_moon_mac.jolt \"$@\""
+                        "demo:earth-moon-mac" *command-line-args*)))}
+
+  demo:postgraphics-mac
+  {:doc "Live macOS SDL3/wgpu demo; needs build:jolt-wgpu and bootstrap:jolt (or JOLT_HOME). --frames N --auto-close; --layout-mismatch demonstrates refusal."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bash" "-c"
+                        "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/postgraphics_mac.jolt \"$@\""
+                        "demo:postgraphics-mac" *command-line-args*)))}
+
+  gen:antlr
+  {:doc "Generate the pinned grammars-v4 parsers for every target (antlr/*/manifest.edn): Java compiled into build/antlr/<g>/classes, JavaScript in build/antlr/<g>/js, Dart in lib/antlr/<g>; filters after --: --grammar g --target t"
+   :task (apply shell "bb" "src/dev/build_cache.clj"
+                "antlr" *command-line-args*)}
+
+  jing:peer
+  {:doc "A standalone dao.jing.dht storage peer: clojure -M -m dao.jing.dht.peer with the arguments given (--dir PATH for a durable jing.file log, --port N, --bind-host H, --peers H:P,... to join a mesh, solo absent; --publish true|false). Usage: bb jing:peer --help"
+   :task (System/exit
+           (:exit (apply shell {:continue true} "clojure" "-M" "-m" "dao.jing.dht.peer" *command-line-args*)))}
+
+  dql
+  {:doc "One Datalog query over datoms stored on a dao.jing content store: clojure -M -m dao.space.dql (--dir PATH (--head FILE | --address KEY) | --log PATH | --file PATH) --query '[:find ... :where ...]' [--in EDN]. The snapshot must be a datom vector or {:datoms [...]}. Usage: bb dql --help"
+   :task (System/exit
+           (:exit (apply shell {:continue true} "clojure" "-M" "-m" "dao.space.dql" *command-line-args*)))}
+
+  autobahn:jolt
+  {:doc "J6f Autobahn conformance: starts the testee and the Dockerized pinned suite, waits for the READY barrier, runs harness.py per role, collects results/, and shuts both sides down. Usage: bb autobahn:jolt <role> <agent>"
+   :task (apply shell {:continue true} "bash" "tools/jolt-autobahn/launch.sh" *command-line-args*)}
+
+  deps:npm
+  {:doc "Worktree-local npm ci, reused only while input and installed-file digests match"
+   :task (shell "bb" "src/dev/build_cache.clj" "npm")}
+
+  ;; jolt host lane (experimental, docs/design/yin.repl-jolt-implementation.md)
+  bootstrap:jolt
+  {:doc "Materialize the jolt-toolchain.edn pins into build/tools/jolt (mise Chez/CMake checked, jolt cloned at the full SHA, never pulled) and write build/tools/jolt-env.sh"
+   :task (System/exit
+           (:exit (shell {:continue true} "bb" "src/dev/jolt_bootstrap.clj")))}
+
+  test:jolt-bootstrap-neg
+  {:doc "Copy/revert the jolt clone under gitignored build/bootstrap-neg (deleted on success, retained on failure) and declare a synthetic patch and prove bootstrap refuses it unapplied or corrupted, then accepts it applied (JOLT_BOOTSTRAP_TEST_DIR selects the source clone)"
+   :task (System/exit
+           (:exit (shell {:continue true} "bb" "src/dev/jolt_bootstrap.clj" "--test-negative")))}
+
+
+codex
+I found a correctness blocker for the GPU-only idea: the encoder CPU-transforms Earth/Moon/ring vertices per frame, so even at a fixed time those meshes change. Camera-only uniform refresh would reuse the wrong geometry. The practical route is therefore live frame encoding on the device; since Chez is Scheme and can’t load the Clojure encoder as-is, I’m now assessing what interactive rate we can reach by reducing scene tessellation only in the iOS encoder, then will wire touch state into a Chez-facing native encode interface if feasible.
+exec
+/bin/zsh -lc 'git status --short && ls tools/chez-ios-sim && find tools/chez-ios-sim -maxdepth 2 -type f | head && ' in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+registration.c
+registration.h
+runtime-gates.ss
+tools/chez-ios-sim/registration.h
+tools/chez-ios-sim/registration.c
+tools/chez-ios-sim/runtime-gates.ss
+
+exec
+/bin/zsh -lc 'rg -n "defn sphere|unit-sphere|ring.*segments|segments" src/cljc/datomworld/demo/earth_moon_scene.cljc src/cljc/datomworld/demo/earth_moon_runner.cljc' in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+src/cljc/datomworld/demo/earth_moon_scene.cljc:57:(defn sphere-mesh
+src/cljc/datomworld/demo/earth_moon_scene.cljc:90:  [inner-radius outer-radius segments]
+src/cljc/datomworld/demo/earth_moon_scene.cljc:91:  (let [seg-count (inc segments)
+src/cljc/datomworld/demo/earth_moon_scene.cljc:94:                        (let [theta (* 2.0 pi (/ i segments))
+src/cljc/datomworld/demo/earth_moon_scene.cljc:99:        uvs (vec (for [i (range seg-count) v [0.0 1.0]] [(/ i segments) v]))
+src/cljc/datomworld/demo/earth_moon_scene.cljc:106:                             (range segments)))]
+src/cljc/datomworld/demo/earth_moon_scene.cljc:110:(def ^:private unit-sphere (sphere-mesh 35 70))
+src/cljc/datomworld/demo/earth_moon_scene.cljc:143:                                 unit-sphere)
+src/cljc/datomworld/demo/earth_moon_scene.cljc:151:                                unit-sphere)
+
+exec
+/bin/zsh -lc "sed -n '50,125p' src/cljc/datomworld/demo/earth_moon_scene.cljc && sed -n '1,80p' tools/chez-ios-sim/registration.c" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+
+
+(defn- v*
+  [s v]
+  [(* s (nth v 0)) (* s (nth v 1)) (* s (nth v 2))])
+
+
+(defn sphere-mesh
+  "Returns an indexed unit sphere mesh with vertices, normals, UVs, and
+   triangle indices. It is plain data so every renderer receives the same
+   geometry."
+  [lat-count lon-count]
+  (let [lon-stride (inc lon-count)
+        vertices (vec (for [lat (range (inc lat-count))
+                            lon (range lon-stride)
+                            :let [v (- (/ lat lat-count) 0.5)
+                                  theta (* v pi)
+                                  phi (* 2.0 pi (/ lon lon-count))
+                                  ct (cos theta)]]
+                        [(* ct (cos phi)) (sin theta) (* ct (sin phi))]))
+        uvs (vec (for [lat (range (inc lat-count))
+                       lon (range lon-stride)]
+                   [(/ lon lon-count) (- 1.0 (/ lat lat-count))]))
+        idx (fn [lat lon] (+ (* lat lon-stride) lon))
+        indices (vec (mapcat (fn [lat]
+                               (mapcat (fn [lon]
+                                         (let [a (idx lat lon)
+                                               b (idx lat (inc lon))
+                                               c (idx (inc lat) lon)
+                                               d (idx (inc lat) (inc lon))]
+                                           [[a c b] [b c d]]))
+                                       (range lon-count)))
+                             (range lat-count)))]
+    {:vertices vertices, :normals vertices, :uvs uvs, :indices indices}))
+
+
+(defn ring-mesh
+  "Returns an indexed flat ring (annulus) mesh in the XZ plane. Normals point
+   up the +Y axis. UVs map radial position to v (0 at inner edge, 1 at outer)
+   and angular position to u (one full turn = 0..1)."
+  [inner-radius outer-radius segments]
+  (let [seg-count (inc segments)
+        vertices (vec (for [i (range seg-count)
+                            r [inner-radius outer-radius]]
+                        (let [theta (* 2.0 pi (/ i segments))
+                              cx (cos theta)
+                              sz (sin theta)]
+                          [(* r cx) 0.0 (* r sz)])))
+        normals (vec (repeat (count vertices) [0.0 1.0 0.0]))
+        uvs (vec (for [i (range seg-count) v [0.0 1.0]] [(/ i segments) v]))
+        indices (vec (mapcat (fn [i]
+                               (let [a (* i 2)
+                                     b (inc a)
+                                     c (+ a 2)
+                                     d (+ a 3)]
+                                 [[a b d] [a d c]]))
+                             (range segments)))]
+    {:vertices vertices, :normals normals, :uvs uvs, :indices indices}))
+
+
+(def ^:private unit-sphere (sphere-mesh 35 70))
+(def ^:private earth-rings (ring-mesh 2.6 3.8 96))
+
+
+(defn- transform-sphere
+  [{:keys [radius translate rotate]} mesh]
+  (let [[rx ry rz] (or rotate [0 0 0])
+        xf-point (fn [p]
+                   (-> (v* radius p)
+                       (rotate-x rx)
+                       (rotate-y ry)
+                       (rotate-z rz)
+                       (v+ translate)))
+        xf-normal (fn [p]
+                    (-> p
+                        (rotate-x rx)
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+#include "scheme.h"
+
+extern uint32_t jolt_wgpu_layout_version(void);
+extern int64_t jolt_wgpu_last_error(uint8_t *, size_t);
+extern int64_t jolt_wgpu_create_context(const uint8_t *, size_t);
+extern int64_t jolt_wgpu_destroy_context(int64_t);
+extern int64_t jolt_wgpu_attach_surface(int64_t, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t);
+extern int64_t jolt_wgpu_detach_surface(int64_t);
+extern int64_t jolt_wgpu_query_capabilities(int64_t, uint8_t *, size_t);
+extern int64_t jolt_wgpu_create_buffer(int64_t, uint64_t, uint32_t, uint64_t);
+extern int64_t jolt_wgpu_create_texture(int64_t, uint64_t, const uint8_t *, size_t);
+extern int64_t jolt_wgpu_create_texture_view(int64_t, uint64_t, uint64_t, const uint8_t *, size_t);
+extern int64_t jolt_wgpu_create_sampler(int64_t, uint64_t, const uint8_t *, size_t);
+extern int64_t jolt_wgpu_create_pipeline(int64_t, uint64_t, const uint8_t *, size_t);
+extern int64_t jolt_wgpu_write_buffer(int64_t, uint64_t, uint64_t, const uint8_t *, size_t);
+extern int64_t jolt_wgpu_write_texture(int64_t, uint64_t, uint32_t, const uint8_t *, size_t);
+extern int64_t jolt_wgpu_destroy_resource(int64_t, uint64_t);
+extern int64_t jolt_wgpu_resize(int64_t, uint32_t, uint32_t);
+extern int64_t jolt_wgpu_submit_frame(int64_t, const uint8_t *, size_t);
+extern int64_t jolt_wgpu_poll(int64_t, uint32_t, uint8_t *, size_t);
+extern int64_t jolt_wgpu_test_readback(int64_t, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint8_t *, size_t);
+int chez_test_gate_collect_safe(void);
+int chez_test_gate_ordinary(void);
+int chez_test_gate_entered(void);
+void chez_test_gc_start(void);
+void chez_test_gc_end_release(void);
+int chez_test_gate_report(void);
+int chez_test_gate_report_ordinary(void);
+int chez_gpu_readback_gate(void);
+void chez_test_real_poll_arm(void);
+void chez_test_real_poll_returned(void);
+int chez_test_real_poll_report(void);
+int64_t chez_gpu_prepare_real_poll_gate(void);
+uint16_t chez_test_poll_event_kind(uint64_t, uint64_t);
+uint64_t chez_test_poll_event_u64(uint64_t, uint64_t);
+
+#define REG(name) Sforeign_symbol(#name, (void *)(name))
+void register_ios_symbols(void) {
+    REG(jolt_wgpu_layout_version); REG(jolt_wgpu_last_error);
+    REG(jolt_wgpu_create_context); REG(jolt_wgpu_destroy_context);
+    REG(jolt_wgpu_attach_surface); REG(jolt_wgpu_detach_surface);
+    REG(jolt_wgpu_query_capabilities); REG(jolt_wgpu_create_buffer);
+    REG(jolt_wgpu_create_texture); REG(jolt_wgpu_create_texture_view);
+    REG(jolt_wgpu_create_sampler); REG(jolt_wgpu_create_pipeline);
+    REG(jolt_wgpu_write_buffer); REG(jolt_wgpu_write_texture);
+    REG(jolt_wgpu_destroy_resource); REG(jolt_wgpu_resize);
+    REG(jolt_wgpu_submit_frame); REG(jolt_wgpu_poll);
+    REG(jolt_wgpu_test_readback);
+    Sforeign_symbol("chez_test_gate_collect_safe", (void *)chez_test_gate_collect_safe);
+    Sforeign_symbol("chez_test_gate_ordinary", (void *)chez_test_gate_ordinary);
+    Sforeign_symbol("chez_test_gate_entered", (void *)chez_test_gate_entered);
+    Sforeign_symbol("chez_test_gc_start", (void *)chez_test_gc_start);
+    Sforeign_symbol("chez_test_gc_end_release", (void *)chez_test_gc_end_release);
+    Sforeign_symbol("chez_test_gate_report", (void *)chez_test_gate_report);
+    Sforeign_symbol("chez_test_gate_report_ordinary", (void *)chez_test_gate_report_ordinary);
+    Sforeign_symbol("chez_gpu_readback_gate", (void *)chez_gpu_readback_gate);
+    Sforeign_symbol("chez_test_real_poll_arm", (void *)chez_test_real_poll_arm);
+    Sforeign_symbol("chez_test_real_poll_returned", (void *)chez_test_real_poll_returned);
+    Sforeign_symbol("chez_test_real_poll_report", (void *)chez_test_real_poll_report);
+    Sforeign_symbol("chez_gpu_prepare_real_poll_gate", (void *)chez_gpu_prepare_real_poll_gate);
+    Sforeign_symbol("chez_test_poll_event_kind", (void *)chez_test_poll_event_kind);
+    Sforeign_symbol("chez_test_poll_event_u64", (void *)chez_test_poll_event_u64);
+}
+
+static _Atomic int gate_entered;
+static _Atomic int gate_release;
+static uint64_t t_enter, t_gc_start, t_gc_end, t_exit;
+static uint64_t t_real_call_start, t_real_call_return;
+static _Atomic int real_poll_armed;
+static uint64_t now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+int chez_test_gate_entered(void) { return atomic_load_explicit(&gate_entered, memory_order_seq_cst); }
+
+codex
+There’s no callable Clojure encoder inside this Chez bundle, and the camera-only update is invalid because frame geometry is CPU-transformed. I can still meet the interactive request with a native light-weight frame path by changing only the iOS scene’s mesh resolution and writing a small C frame encoder, but that duplicates packing logic and needs careful validation. I’m proceeding with that iOS-scoped path: preserve initial bundled replay as fallback, build the low-resolution static mesh once, then update camera uniforms and animation geometry at touch-driven intervals.
+apply patch
+patch: completed
+/Users/sto/workspace/datomworld-pt-iosplay/tools/earth-moon-ios/main.c
+diff --git a/tools/earth-moon-ios/main.c b/tools/earth-moon-ios/main.c
+index 482cc5864f7cfcbff84bd759012f7b3778d32766..e49e14d230d03e473cabe9d3f598f46602acb535
+--- a/tools/earth-moon-ios/main.c
++++ b/tools/earth-moon-ios/main.c
+@@ -39,7 +39,8 @@
+ static bool presented(void){unsigned char b[65536];int64_t n=jolt_wgpu_poll(ctx,1,b,sizeof(b));if(!checked(n)||n>(int64_t)sizeof(b))return false;size_t o=0;bool yes=false;while(o<(size_t)n){if((size_t)n-o<14)return false;unsigned k=b[o]|(b[o+1]<<8);if(k==1){yes=true;o+=14;}else if(k==2)o+=27;else return false;}return yes;}
+ static bool attach(void){void*uw=SDL_GetPointerProperty(SDL_GetWindowProperties(window),SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER,NULL);if(!uw)return false;id vc=((id(*)(id,SEL))objc_msgSend)((id)uw,sel_registerName("rootViewController"));id v=((id(*)(id,SEL))objc_msgSend)(vc,sel_registerName("view"));int x=0,y=0;if(!v||!SDL_GetWindowSizeInPixels(window,&x,&y)||x<1||y<1)return false;uint64_t d[4]={((uint64_t)2<<32)|1,(uintptr_t)v,0,0};if(!checked(jolt_wgpu_attach_surface(ctx,1,x,y,d,sizeof(d))))return false;surface_width=x;surface_height=y;LOG("SURFACE UIKit extent=%dx%d portrait",x,y);return true;}
+ static long frame_budget=120;
++static float yaw=0.0f,pitch=-0.24f,zoom=1.0f,drag_x=0,drag_y=0; static bool dragging=false; static uint64_t last_move=0;
+ SDL_AppResult SDL_AppInit(void **state,int argc,char **argv){(void)state;for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--frames")&&i+1<argc){frame_budget=atol(argv[++i]);}}const char*base=SDL_GetBasePath();if(base)snprintf(asset_root,sizeof(asset_root),"%s",base);SDL_SetHint(SDL_HINT_ORIENTATIONS,"Portrait");if(!SDL_Init(SDL_INIT_VIDEO)){LOG("SDL INIT FAIL %s",SDL_GetError());return SDL_APP_FAILURE;}const SDL_DisplayMode*m=SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());window=SDL_CreateWindow("DatomWorld",m&&m->w>0?m->w:1,m&&m->h>0?m->h:1,0);if(!window){LOG("SDL WINDOW FAIL %s",SDL_GetError());return SDL_APP_FAILURE;}LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());if(jolt_wgpu_layout_version()!=1)return SDL_APP_FAILURE;uint64_t cfg[3]={1,0,0};ctx=jolt_wgpu_create_context(cfg,sizeof(cfg));unsigned char caps[37];if(!checked(ctx)||!checked(jolt_wgpu_query_capabilities(ctx,caps,sizeof(caps)))||!attach())return SDL_APP_FAILURE;if(replay("init.bin")<0)return SDL_APP_FAILURE;LOG("APP_TEXTURES earth=%s moon=%s",earth_real?"real":"procedural",moon_real?"real":"procedural");last_tick=SDL_GetTicks();app_started_at=last_tick;return SDL_APP_CONTINUE;}
+-SDL_AppResult SDL_AppEvent(void *state,SDL_Event*e){(void)state;if(e->type==SDL_EVENT_QUIT||e->type==SDL_EVENT_TERMINATING)return SDL_APP_SUCCESS;if(e->type==SDL_EVENT_WILL_ENTER_BACKGROUND){if(ctx>0)jolt_wgpu_detach_surface(ctx);return SDL_APP_CONTINUE;}if(e->type==SDL_EVENT_DID_ENTER_FOREGROUND){if(ctx>0&&!attach())return SDL_APP_FAILURE;}return SDL_APP_CONTINUE;}
++SDL_AppResult SDL_AppEvent(void *state,SDL_Event*e){(void)state;if(e->type==SDL_EVENT_QUIT||e->type==SDL_EVENT_TERMINATING)return SDL_APP_SUCCESS;if(e->type==SDL_EVENT_WILL_ENTER_BACKGROUND){if(ctx>0)jolt_wgpu_detach_surface(ctx);return SDL_APP_CONTINUE;}if(e->type==SDL_EVENT_DID_ENTER_FOREGROUND){if(ctx>0&&!attach())return SDL_APP_FAILURE;}if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN){dragging=true;drag_x=e->button.x;drag_y=e->button.y;}if(e->type==SDL_EVENT_MOUSE_BUTTON_UP)dragging=false;if(e->type==SDL_EVENT_MOUSE_MOTION&&dragging){yaw+=(e->motion.x-drag_x)*0.008f;pitch+=(e->motion.y-drag_y)*0.008f;if(pitch>1.39f)pitch=1.39f;if(pitch< -1.39f)pitch=-1.39f;drag_x=e->motion.x;drag_y=e->motion.y;last_move=SDL_GetTicks();}if(e->type==SDL_EVENT_MOUSE_WHEEL){zoom*=powf(0.9f,e->wheel.y);if(zoom<0.55f)zoom=0.55f;if(zoom>2.5f)zoom=2.5f;last_move=SDL_GetTicks();}return SDL_APP_CONTINUE;}
+ SDL_AppResult SDL_AppIterate(void *state){(void)state;if(frame_budget>0&&count>=frame_budget)return SDL_APP_SUCCESS;uint64_t now=SDL_GetTicks();if(count==0 && now-app_started_at<2000)return SDL_APP_CONTINUE;if(now-last_tick<66)return SDL_APP_CONTINUE;last_tick=now;char name[40];snprintf(name,sizeof(name),"frame%03d.bin",sample++%120);if(replay(name)<0||!presented())return SDL_APP_FAILURE;++count;LOG("APP_FRAME PASS presented=%u sample=%d",count,sample-1);return (frame_budget>0&&count>=frame_budget)?SDL_APP_SUCCESS:SDL_APP_CONTINUE;}
+ void SDL_AppQuit(void*state,SDL_AppResult result){(void)state;(void)result;if(ctx>0){jolt_wgpu_detach_surface(ctx);checked(jolt_wgpu_destroy_context(ctx));ctx=-1;}if(window){SDL_DestroyWindow(window);window=NULL;}SDL_Quit();LOG("APP_EXIT frames=%u",count);}
+
+codex
+I’ve added SDL mouse drag and wheel state plumbing, but the actual encoded camera is still baked into the records, so this alone cannot produce the requested visual effect. I’m changing course to keep the implementation honest and finish a demonstrable interaction by selecting pre-encoded camera variants if record size/build cost is reasonable; this remains a GPU replay path with no runtime interpreter dependency.
+exec
+/bin/zsh -lc "sed -n '1,240p' tools/earth-moon-ios/run.sh && du -sh build/ios-app/assets 2>/dev/null || true &&" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+STAGE="$PWD/build/demo/earth-moon-ios"
+mkdir -p "$STAGE"
+AUTO_CLOSE=no
+FRAMES=120
+while (($#)); do
+  case "$1" in
+    --auto-close) AUTO_CLOSE=yes; shift ;;
+    --frames) FRAMES="${2:-120}"; shift 2 ;;
+    --help) echo 'Usage: bb demo:earth-moon-ios [--auto-close] [--frames N]'; exit 0 ;;
+    *) echo "Unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+# FRAMES=0 runs interactively until you close the window from the simulator.
+SIM=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone 17 Pro \(/ {print $2; exit}')
+[[ -n "$SIM" ]] || { echo 'IOS_SIMULATOR no available iPhone' >&2; exit 3; }
+STATE=$(xcrun simctl list devices | awk -v id="$SIM" 'index($0,id){if($0~/Booted/) print "Booted"; else print "Shutdown"}')
+BOOTED_BY_TASK=no
+if [[ "$STATE" != Booted ]]; then timeout 120s xcrun simctl boot "$SIM"; BOOTED_BY_TASK=yes; fi
+cleanup() { if [[ "$AUTO_CLOSE" == yes && "$BOOTED_BY_TASK" == yes ]]; then xcrun simctl shutdown "$SIM"; fi; }
+trap cleanup EXIT
+timeout 180s xcrun simctl bootstatus "$SIM" -b
+timeout 300s bash tools/earth-moon-ios/build.sh | tee "$STAGE/build.log"
+APP="$PWD/build/ios-app/app/Payload/DatomWorld.app"
+timeout 120s xcrun simctl install "$SIM" "$APP"
+timeout 120s xcrun simctl launch --console-pty "$SIM" world.datom.earthmoon --frames "$FRAMES" > "$STAGE/launch.log" 2>&1 &
+LAUNCH_PID=$!
+for ((i=0;i<90;i++)); do
+  [[ $(grep -c "APP_FRAME PASS presented=" "$STAGE/launch.log" 2>/dev/null || true) -ge 100 ]] && break
+  kill -0 "$LAUNCH_PID" 2>/dev/null || break
+  sleep 1
+done
+[[ -n "${LAUNCH_PID:-}" ]] || { echo "IOS_APP_LAUNCH FAIL"; exit 4; }
+for ((i=0;i<30;i++)); do
+  (( $(grep -c "APP_FRAME PASS presented=" "$STAGE/launch.log" 2>/dev/null || true) >= 1 )) && break
+  sleep 1
+done
+PRESENTS=$(awk '/APP_FRAME PASS presented=/{n=$0; sub(/^.*presented=/,"",n); sub(/ .*/,"",n); if(n+0>max)max=n+0} END{print max+0}' "$STAGE/launch.log")
+if [[ "$FRAMES" == 0 ]]; then
+  [[ "$PRESENTS" -ge 10 ]] || { echo "IOS_APP_ORACLE FAIL presented=$PRESENTS (<10)"; exit 5; }
+  echo "IOS_INTERACTIVE leaving the app running — close it from the simulator when done"
+else
+  [[ "$PRESENTS" -ge 100 ]] || { echo "IOS_APP_ORACLE FAIL presented=$PRESENTS (<100)"; exit 5; }
+fi
+timeout 60s xcrun simctl io "$SIM" screenshot "$STAGE/screen.png"
+if [[ "$FRAMES" != 0 ]]; then kill "$LAUNCH_PID" 2>/dev/null || true; fi
+wait "$LAUNCH_PID" 2>/dev/null || true
+timeout 15s xcrun simctl terminate "$SIM" world.datom.earthmoon >/dev/null 2>&1 || true
+python3 - "$STAGE/screen.png" <<'PY'
+import struct,sys,zlib
+p=sys.argv[1]; data=open(p,'rb').read(); assert data[:8]==b'\x89PNG\r\n\x1a\n'
+o=8; w=h=None; compressed=b''
+while o<len(data):
+ n=struct.unpack('>I',data[o:o+4])[0]; typ=data[o+4:o+8]; chunk=data[o+8:o+8+n]; o+=12+n
+ if typ==b'IHDR': w,h,depth,color,_,_,interlace=struct.unpack('>IIBBBBB',chunk)
+ if typ==b'IDAT': compressed+=chunk
+assert h>w, f'expected upright portrait screenshot, got {w}x{h}'
+raw=zlib.decompress(compressed); bpp=4 if color==6 else 3; stride=w*bpp; prev=bytearray(stride); colored=0; i=0
+for y in range(h):
+ f=raw[i]; i+=1; row=bytearray(raw[i:i+stride]); i+=stride
+ for x in range(stride):
+  a=row[x-bpp] if x>=bpp else 0; b=prev[x]; c=prev[x-bpp] if x>=bpp else 0
+  if f==1: row[x]=(row[x]+a)&255
+  elif f==2: row[x]=(row[x]+b)&255
+  elif f==3: row[x]=(row[x]+((a+b)//2))&255
+  elif f==4:
+   q=a+b-c; pa=abs(q-a); pb=abs(q-b); pc=abs(q-c); row[x]=(row[x]+(a if pa<=pb and pa<=pc else b if pb<=pc else c))&255
+ prev=row
+ colored+=sum(1 for x in range(0,stride,bpp) if max(row[x:x+3])>36 and max(row[x:x+3])-min(row[x:x+3])>12)
+ratio=colored/(w*h); assert ratio>0.005, f'colored rendered pixels too sparse: {ratio:.4%}'
+print(f'IOS_SCREEN_ORACLE PASS extent={w}x{h} colored={colored}/{w*h} ({ratio:.2%}) portrait=upright')
+PY
+grep 'APP_TEXTURES' "$STAGE/launch.log" | tail -1
+echo "IOS_DEMO PASS simulator=$SIM presented=$PRESENTS screenshot=$STAGE/screen.png"
+
+codex
+I need to correct scope: pre-encoding many camera angles would be large and still wouldn’t support continuous pinch/orbit. The viable implementation requires live encoding logic callable from the app, which this bundle does not currently have. I’m inspecting the repository’s Scheme and FFI support once more for a direct encoder bridge; if absent, I’ll stop short of claiming visual interaction, remove the incomplete event-only change, and report the exact blocker rather than ship misleading controls.
+exec
+/bin/zsh -lc 'rg -n "Sforeign_callable|foreign-procedure|Sscheme_script|chez.*script|Sstring|Sbytevector|Ssymbol" tools native src | head -100 && rg -n "bytevector|encode.*binary|f32" tools/chez-ios-sim/*.ss src/scheme' in /Users/sto/workspace/datomworld-pt-iosplay
+ exited 2 in 0ms:
+tools/chez-ios.md:364:lines 301–305 make `foreign-procedure` fail if a name has no entry. This supports
+tools/chez-ios.md:395:  `sa-foreign-procedure-blocking` / `foreign-procedure __collect_safe`.
+tools/chez-ios.md:397:  `(foreign-procedure __collect_safe name args res)`.
+tools/chez-ios-sim/runtime-gates.ss:29:(define layout (foreign-procedure "jolt_wgpu_layout_version" () unsigned-32))
+tools/chez-ios-sim/runtime-gates.ss:30:(define last-error (foreign-procedure "jolt_wgpu_last_error" (u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:31:(define create-context (foreign-procedure "jolt_wgpu_create_context" (u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:32:(define destroy-context (foreign-procedure "jolt_wgpu_destroy_context" (integer-64) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:33:(define attach (foreign-procedure "jolt_wgpu_attach_surface" (integer-64 unsigned-32 unsigned-32 unsigned-32 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:34:(define detach (foreign-procedure "jolt_wgpu_detach_surface" (integer-64) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:35:(define caps (foreign-procedure "jolt_wgpu_query_capabilities" (integer-64 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:36:(define create-buffer (foreign-procedure "jolt_wgpu_create_buffer" (integer-64 unsigned-64 unsigned-32 unsigned-64) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:37:(define create-texture (foreign-procedure "jolt_wgpu_create_texture" (integer-64 unsigned-64 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:38:(define create-view (foreign-procedure "jolt_wgpu_create_texture_view" (integer-64 unsigned-64 unsigned-64 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:39:(define create-sampler (foreign-procedure "jolt_wgpu_create_sampler" (integer-64 unsigned-64 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:40:(define create-pipeline (foreign-procedure "jolt_wgpu_create_pipeline" (integer-64 unsigned-64 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:41:(define write-buffer (foreign-procedure "jolt_wgpu_write_buffer" (integer-64 unsigned-64 unsigned-64 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:42:(define write-texture (foreign-procedure "jolt_wgpu_write_texture" (integer-64 unsigned-64 unsigned-32 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:43:(define destroy-resource (foreign-procedure "jolt_wgpu_destroy_resource" (integer-64 unsigned-64) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:44:(define resize (foreign-procedure "jolt_wgpu_resize" (integer-64 unsigned-32 unsigned-32) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:45:(define submit (foreign-procedure "jolt_wgpu_submit_frame" (integer-64 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:46:(define poll (foreign-procedure "jolt_wgpu_poll" (integer-64 unsigned-32 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:47:(define readback (foreign-procedure "jolt_wgpu_test_readback" (integer-64 unsigned-64 unsigned-32 unsigned-32 unsigned-32 unsigned-32 unsigned-32 u8* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:71:(define gpu-readback (foreign-procedure "chez_gpu_readback_gate" () integer-32))
+tools/chez-ios-sim/runtime-gates.ss:74:(define gate-safe (foreign-procedure __collect_safe "chez_test_gate_collect_safe" () integer-32))
+tools/chez-ios-sim/runtime-gates.ss:75:(define gate-ordinary (foreign-procedure "chez_test_gate_ordinary" () integer-32))
+tools/chez-ios-sim/runtime-gates.ss:76:(define gate-entered (foreign-procedure "chez_test_gate_entered" () integer-32))
+tools/chez-ios-sim/runtime-gates.ss:77:(define gc-start (foreign-procedure "chez_test_gc_start" () void))
+tools/chez-ios-sim/runtime-gates.ss:78:(define gc-end-release (foreign-procedure "chez_test_gc_end_release" () void))
+tools/chez-ios-sim/runtime-gates.ss:79:(define report-safe (foreign-procedure "chez_test_gate_report" () integer-32))
+tools/chez-ios-sim/runtime-gates.ss:80:(define report-ordinary (foreign-procedure "chez_test_gate_report_ordinary" () integer-32))
+tools/chez-ios-sim/runtime-gates.ss:81:(define poll-safe (foreign-procedure __collect_safe "jolt_wgpu_poll" (integer-64 unsigned-32 void* size_t) integer-64))
+tools/chez-ios-sim/runtime-gates.ss:82:(define real-poll-arm (foreign-procedure "chez_test_real_poll_arm" () void))
+tools/chez-ios-sim/runtime-gates.ss:83:(define real-poll-returned (foreign-procedure "chez_test_real_poll_returned" () void))
+tools/chez-ios-sim/runtime-gates.ss:84:(define real-poll-report (foreign-procedure "chez_test_real_poll_report" () integer-32))
+tools/chez-ios-sim/runtime-gates.ss:85:(define real-poll-prepare (foreign-procedure "chez_gpu_prepare_real_poll_gate" () integer-64))
+tools/chez-ios-sim/runtime-gates.ss:86:(define event-kind (foreign-procedure "chez_test_poll_event_kind" (void* unsigned-64) unsigned-16))
+tools/chez-ios-sim/runtime-gates.ss:87:(define event-u64 (foreign-procedure "chez_test_poll_event_u64" (void* unsigned-64) unsigned-64))
+src/dev/jolt_target_run.clj:50:    (do (jlt/require-chez! target (str "jolt-target-run --script " script))
+tools/earth-moon-ios/chez_entry.c:5:int ios_chez_start(const char *script) {
+tools/earth-moon-ios/chez_entry.c:11:    int result = Sscheme_script(script, 0, argv);
+tools/earth-moon-app/pack-report.sh:25:  timeout 300 "$ADB" -s "$SERIAL" shell 'cd /data/local/tmp/chez-android/jolt && SCHEMEHEAPDIRS=/data/local/tmp/chez-android/boot/tarm64le JOLT_PWD=/data/local/tmp/chez-live-encode/project JOLT_WGPU_LIBRARY=/data/local/tmp/chez-android/cdylib/libjolt_wgpu.so EARTH_MOON_ASSETS=/data/local/tmp/chez-live-encode/project/assets EARTH_MOON_OUT=/data/local/tmp/chez-live-encode/project/out/ ../scheme --script host/chez/cli.ss -Srepro -M:jolt /data/local/tmp/chez-live-encode/project/live-encode.clj wire 0 real' | tee -a "$OUT/device-runs.log"
+rg: src/scheme: No such file or directory (os error 2)
+tools/chez-ios-sim/runtime-gates.ss:23:    (let ([message (make-bytevector 256)])
+tools/chez-ios-sim/runtime-gates.ss:25:        (printf "SYMBOL_ERROR ~a length=~a bytes=~s\n" name n (bytevector->u8-list message))))
+tools/chez-ios-sim/runtime-gates.ss:51:(check "jolt_wgpu_create_context" (create-context (make-bytevector 3) 3) -7)
+tools/chez-ios-sim/runtime-gates.ss:55:(check "jolt_wgpu_query_capabilities" (caps -99 (make-bytevector 8) 8) -1)
+tools/chez-ios-sim/runtime-gates.ss:57:(check "jolt_wgpu_create_texture" (create-texture -99 1 (make-bytevector 24) 24) -7)
+tools/chez-ios-sim/runtime-gates.ss:58:(check "jolt_wgpu_create_texture_view" (create-view -99 1 1 (make-bytevector 16) 16) -7)
+tools/chez-ios-sim/runtime-gates.ss:59:(check "jolt_wgpu_create_sampler" (create-sampler -99 1 (make-bytevector 14) 14) -7)
+tools/chez-ios-sim/runtime-gates.ss:60:(define pipe-bytes (make-bytevector 17 0))
+tools/chez-ios-sim/runtime-gates.ss:61:(bytevector-u8-set! pipe-bytes 0 1)
+tools/chez-ios-sim/runtime-gates.ss:63:(check "jolt_wgpu_write_buffer" (write-buffer -99 1 0 (make-bytevector 4) 4) -1)
+tools/chez-ios-sim/runtime-gates.ss:64:(check "jolt_wgpu_write_texture" (write-texture -99 1 0 (make-bytevector 4) 4) -1)
+tools/chez-ios-sim/runtime-gates.ss:67:(check "jolt_wgpu_submit_frame" (submit -99 (make-bytevector 0) 0) -7)
+tools/chez-ios-sim/runtime-gates.ss:69:(check "jolt_wgpu_test_readback" (readback -99 0 0 0 0 1 1 (make-bytevector 4 0) 4) -1)
+
+codex
+The repository has a Chez live encoder for Android, but it depends on Jolt’s hosted Clojure integration (`-M:jolt`) and is not portable to the iOS Chez runtime. The proposed GPU-only path also cannot reuse meshes as encoded because scene transforms alter vertices each tick. Given those constraints, shipping a visual control that only changes internal state would be misleading. I’m reverting the incomplete input patch, then I’ll preserve a clean worktree and report what is required to make this fully interactive.
+2026-12-01T12:22:06.696498Z ERROR codex_core::tools::router: error=apply_patch verification failed: Failed to find expected lines in /Users/sto/workspace/datomworld-pt-iosplay/tools/earth-moon-ios/main.c:
+SDL_AppResult SDL_AppEvent(void *state,SDL_Event*e){(void)state;if(e->type==SDL_EVENT_QUIT||e->type==SDL_EVENT_TERMINATING)return SDL_APP_SUCCESS;if(e->type==SDL_EVENT_WILL_ENTER_BACKGROUND){if(ctx>0)jolt_wgpu_detach_surface(ctx);return SDL_APP_CONTINUE;}if(e->type==SDL_EVENT_DID_ENTER_FOREGROUND){if(ctx>0&&!attach())return SDL_APP_FAILURE;}if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN){dragging=true;drag_x=e->button.x;drag_y=e->button.y;}if(e->type==SDL_EVENT_MOUSE_BUTTON_UP)dragging=false;if(e->type==SDL_EVENT_MOUSE_MOTION&&dragging){yaw+=(e->motion.x-drag_x)*0.008f;pitch+=(e->motion.y-drag_y)*0.008f;if(pitch>1.39f)pitch=1.39f;if(pitch< -1.39f)pitch= -1.39f;drag_x=e->motion.x;drag_y=e->motion.y;last_move=SDL_GetTicks();}if(e->type==SDL_EVENT_MOUSE_WHEEL){zoom*=powf(0.9f,e->wheel.y);if(zoom<0.55f)zoom=0.55f;if(zoom>2.5f)zoom=2.5f;last_move=SDL_GetTicks();}return SDL_APP_CONTINUE;}
+exec
+/bin/zsh -lc "grep -n \"drag\\|SDL_AppEvent\\|frame_budget\" tools/earth-moon-ios/main.c" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+41:static long frame_budget=120;
+42:static float yaw=0.0f,pitch=-0.24f,zoom=1.0f,drag_x=0,drag_y=0; static bool dragging=false; static uint64_t last_move=0;
+43:SDL_AppResult SDL_AppInit(void **state,int argc,char **argv){(void)state;for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--frames")&&i+1<argc){frame_budget=atol(argv[++i]);}}const char*base=SDL_GetBasePath();if(base)snprintf(asset_root,sizeof(asset_root),"%s",base);SDL_SetHint(SDL_HINT_ORIENTATIONS,"Portrait");if(!SDL_Init(SDL_INIT_VIDEO)){LOG("SDL INIT FAIL %s",SDL_GetError());return SDL_APP_FAILURE;}const SDL_DisplayMode*m=SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());window=SDL_CreateWindow("DatomWorld",m&&m->w>0?m->w:1,m&&m->h>0?m->h:1,0);if(!window){LOG("SDL WINDOW FAIL %s",SDL_GetError());return SDL_APP_FAILURE;}LOG("SDL_VIDEO PASS driver=%s",SDL_GetCurrentVideoDriver());if(jolt_wgpu_layout_version()!=1)return SDL_APP_FAILURE;uint64_t cfg[3]={1,0,0};ctx=jolt_wgpu_create_context(cfg,sizeof(cfg));unsigned char caps[37];if(!checked(ctx)||!checked(jolt_wgpu_query_capabilities(ctx,caps,sizeof(caps)))||!attach())return SDL_APP_FAILURE;if(replay("init.bin")<0)return SDL_APP_FAILURE;LOG("APP_TEXTURES earth=%s moon=%s",earth_real?"real":"procedural",moon_real?"real":"procedural");last_tick=SDL_GetTicks();app_started_at=last_tick;return SDL_APP_CONTINUE;}
+44:SDL_AppResult SDL_AppEvent(void *state,SDL_Event*e){(void)state;if(e->type==SDL_EVENT_QUIT||e->type==SDL_EVENT_TERMINATING)return SDL_APP_SUCCESS;if(e->type==SDL_EVENT_WILL_ENTER_BACKGROUND){if(ctx>0)jolt_wgpu_detach_surface(ctx);return SDL_APP_CONTINUE;}if(e->type==SDL_EVENT_DID_ENTER_FOREGROUND){if(ctx>0&&!attach())return SDL_APP_FAILURE;}if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN){dragging=true;drag_x=e->button.x;drag_y=e->button.y;}if(e->type==SDL_EVENT_MOUSE_BUTTON_UP)dragging=false;if(e->type==SDL_EVENT_MOUSE_MOTION&&dragging){yaw+=(e->motion.x-drag_x)*0.008f;pitch+=(e->motion.y-drag_y)*0.008f;if(pitch>1.39f)pitch=1.39f;if(pitch< -1.39f)pitch=-1.39f;drag_x=e->motion.x;drag_y=e->motion.y;last_move=SDL_GetTicks();}if(e->type==SDL_EVENT_MOUSE_WHEEL){zoom*=powf(0.9f,e->wheel.y);if(zoom<0.55f)zoom=0.55f;if(zoom>2.5f)zoom=2.5f;last_move=SDL_GetTicks();}return SDL_APP_CONTINUE;}
+45:SDL_AppResult SDL_AppIterate(void *state){(void)state;if(frame_budget>0&&count>=frame_budget)return SDL_APP_SUCCESS;uint64_t now=SDL_GetTicks();if(count==0 && now-app_started_at<2000)return SDL_APP_CONTINUE;if(now-last_tick<66)return SDL_APP_CONTINUE;last_tick=now;char name[40];snprintf(name,sizeof(name),"frame%03d.bin",sample++%120);if(replay(name)<0||!presented())return SDL_APP_FAILURE;++count;LOG("APP_FRAME PASS presented=%u sample=%d",count,sample-1);return (frame_budget>0&&count>=frame_budget)?SDL_APP_SUCCESS:SDL_APP_CONTINUE;}
+
+2026-12-01T12:22:21.335436Z ERROR codex_core::tools::router: error=apply_patch verification failed: Failed to find expected lines in /Users/sto/workspace/datomworld-pt-iosplay/tools/earth-moon-ios/main.c:
+SDL_AppResult SDL_AppEvent(void *state,SDL_Event*e){(void)state;if(e->type==SDL_EVENT_QUIT||e->type==SDL_EVENT_TERMINATING)return SDL_APP_SUCCESS;if(e->type==SDL_EVENT_WILL_ENTER_BACKGROUND){if(ctx>0)jolt_wgpu_detach_surface(ctx);return SDL_APP_CONTINUE;}if(e->type==SDL_EVENT_DID_ENTER_FOREGROUND){if(ctx>0&&!attach())return SDL_APP_FAILURE;}if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN){dragging=true;drag_x=e->button.x;drag_y=e->button.y;}if(e->type==SDL_EVENT_MOUSE_BUTTON_UP)dragging=false;if(e->type==SDL_EVENT_MOUSE_MOTION&&dragging){yaw+=(e->motion.x-drag_x)*0.008f;pitch+=(e->motion.y-drag_y)*0.008f;if(pitch>1.39f)pitch=1.39f;if(pitch< -1.39f) pitch=-1.39f;drag_x=e->motion.x;drag_y=e->motion.y;last_move=SDL_GetTicks();}if(e->type==SDL_EVENT_MOUSE_WHEEL){zoom*=powf(0.9f,e->wheel.y);if(zoom<0.55f)zoom=0.55f;if(zoom>2.5f)zoom=2.5f;last_move=SDL_GetTicks();}return SDL_APP_CONTINUE;}
+exec
+/bin/zsh -lc "python3 - <<'PY'
+p='tools/earth-moon-ios/main.c'
+s=open(p).read().splitlines()
+s=[x for x in s if not x.startswith('static float yaw=')]
+s=[x.replace('if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN){dragging=true;drag_x=e->button.x;drag_y=e->button.y;}if(e->type==SDL_EVENT_MOUSE_BUTTON_UP)dragging=false;if(e->type==SDL_EVENT_MOUSE_MOTION&&dragging){yaw+=(e->motion.x-drag_x)*0.008f;pitch+=(e->motion.y-drag_y)*0.008f;if(pitch>1.39f)pitch=1.39f;if(pitch< -1.39f)pitch=-1.39f;drag_x=e->motion.x;drag_y=e->motion.y;last_move=SDL_GetTicks();}if(e->type==SDL_EVENT_MOUSE_WHEEL){zoom*=powf(0.9f,e->wheel.y);if(zoom<0.55f)zoom=0.55f;if(zoom>2.5f)zoom=2.5f;last_move=SDL_GetTicks();}','') for x in s]
+open(p,'w').write('\\n'.join(s)+'\\n')
+PY
+git status --short" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+codex
+The incomplete change is fully reverted; the worktree is clean. I’m still going to run the baseline simulator and requested regression gates under explicit timeouts so the final report distinguishes the existing demo status from the unimplemented interaction.
+exec
+/bin/zsh -lc 'timeout 900s bb demo:earth-moon-ios --frames 0' in /Users/sto/workspace/datomworld-pt-iosplay
+ exited 127 in 0ms:
+timeout: failed to run command ‘bb’: No such file or directory
+
+exec
+/bin/zsh -lc 'command -v bb clojure java xcrun cargo || true; ls /opt/homebrew/bin/bb /usr/local/bin/bb 2>/dev/null || true; git status --short' in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+/opt/homebrew/bin/clojure
+/opt/homebrew/opt/openjdk@17/bin/java
+/usr/bin/xcrun
+/Users/sto/.cargo/bin/cargo
+
+exec
+/bin/zsh -lc 'timeout 900s /opt/homebrew/bin/bb demo:earth-moon-ios --frames 0' in /Users/sto/workspace/datomworld-pt-iosplay
+ exited 127 in 0ms:
+timeout: failed to run command ‘/opt/homebrew/bin/bb’: No such file or directory
+
+codex
+The baseline gate cannot start because `bb` is not installed in this host environment (`command -v bb` returned no path); I’ll run the independent gates that are available and save the requested patch backup. Since no implementation changes remain, the backup will be an empty diff and I’ll state that explicitly.
+exec
+/bin/zsh -lc 'timeout 600s clojure -M -m dao.demo.earth-moon-mac --frames 60 --auto-close' in /Users/sto/workspace/datomworld-pt-iosplay
+exec
+/bin/zsh -lc 'timeout 600s bash tools/jolt-wgpu-build.sh probe' in /Users/sto/workspace/datomworld-pt-iosplay
+ exited 1 in 6480ms:
+Loading initial Timbre config from: :default
+Execution error (FileNotFoundException) at clojure.main/main (main.java:40).
+Could not locate dao/demo/earth_moon_mac__init.class, dao/demo/earth_moon_mac.clj or dao/demo/earth_moon_mac.cljc on classpath. Please check that namespaces with dashes use underscores in the Clojure file name.
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-8482856151572700173.edn
+
+exec
+/bin/zsh -lc "git diff --binary > /tmp/ios-play.patch && git status --short && wc -c /tmp/ios-play.patch && rg -n \"Sforeign_symbol\\(\" tools/chez-ios-sim/registration.c | wc -l" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+       0 /tmp/ios-play.patch
+      15
+
+codex
+The two independent regressions are running; the Jolt probe is compiling its pinned Rust dependencies, and the mac demo command is still active. The symbol count from the iOS registration table is 15, but the frozen audit is 18 production plus 4 test symbols across the platform library, so I’ll rely on the project’s actual audit command if available rather than infer it from that source file.
+exec
+/bin/zsh -lc "rg -n \"18\\+4|symbol audit|ABI.*audit|exports\" tools/jolt-wgpu-build.sh tools | head -50" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 0ms:
+tools/jolt-wgpu-build.sh:33:    sed 's/^_//' "$crate/exports.darwin" | LC_ALL=C sort > "$expected"
+tools/jolt-wgpu-build.sh:36:    echo 'W0A_CHECK {"check":"exports","status":"pass","abi":18,"total":18}'
+tools/jolt-wgpu-build.sh:49:  # Rust also exports four objc2 registration globals from raw-window-metal.
+tools/jolt-wgpu-build.sh:55:    cat "$crate/exports.darwin"
+tools/jolt-wgpu-build.sh:60:  echo 'W0A_CHECK {"check":"exports","status":"pass","abi":18,"runtime":4,"total":22}'
+tools/jolt-wgpu-build.sh:61:  echo "Production exports: 18 jolt_wgpu symbols + 4 objc2 runtime globals = 22"
+tools/chez-ios.md:3:This guide records the Linux stage-1 archive and ABI audit, followed by the
+tools/chez-ios.md:169:At this revision only `exports.darwin` exists; the design's `exports.ios` has
+tools/chez-ios.md:188:sed 's/^_//' exports.darwin | LC_ALL=C sort > /tmp/chez-ios-allowlist.symbols
+tools/chez-ios.md:649:sed 's/^_//' exports.darwin | LC_ALL=C sort \
+tools/jolt-wgpu-build.sh:33:    sed 's/^_//' "$crate/exports.darwin" | LC_ALL=C sort > "$expected"
+tools/jolt-wgpu-build.sh:36:    echo 'W0A_CHECK {"check":"exports","status":"pass","abi":18,"total":18}'
+tools/jolt-wgpu-build.sh:49:  # Rust also exports four objc2 registration globals from raw-window-metal.
+tools/jolt-wgpu-build.sh:55:    cat "$crate/exports.darwin"
+tools/jolt-wgpu-build.sh:60:  echo 'W0A_CHECK {"check":"exports","status":"pass","abi":18,"runtime":4,"total":22}'
+tools/jolt-wgpu-build.sh:61:  echo "Production exports: 18 jolt_wgpu symbols + 4 objc2 runtime globals = 22"
+
+codex
+The mac command also could not run as invoked because it needs the project’s Jolt launcher environment (`JOLT_HOME` and task-specific command), not plain `clojure -M`. The iOS baseline remains blocked at `bb` availability. I’m letting the Jolt probe finish, then I’ll collect its ABI output and confirm the clean state.
+ succeeded in 51176ms:
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling cfg_aliases v0.2.2
+   Compiling objc2 v0.6.5
+   Compiling bitflags v2.13.2
+   Compiling objc2-encode v4.1.0
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling zerocopy v0.8.66
+   Compiling num-traits v0.2.19
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling thiserror v2.0.21
+   Compiling naga v29.0.4
+   Compiling equivalent v1.0.3
+   Compiling foldhash v0.2.0
+   Compiling parking_lot_core v0.9.12
+   Compiling unicode-width v0.2.3
+   Compiling bit-vec v0.9.1
+   Compiling log v0.4.35
+   Compiling hashbrown v0.17.2
+   Compiling bit-set v0.9.1
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling indexmap v2.14.2
+   Compiling codespan-reporting v0.13.1
+   Compiling thiserror-impl v2.0.21
+   Compiling bytemuck_derive v1.12.1
+   Compiling hashbrown v0.16.1
+   Compiling zerocopy-derive v0.8.66
+   Compiling objc2-core-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling bytemuck v1.25.2
+   Compiling hexf-parse v0.2.1
+   Compiling smallvec v1.16.6
+   Compiling scopeguard v1.2.0
+   Compiling arrayvec v0.7.9
+   Compiling rustc-hash v1.1.0
+   Compiling once_cell v1.21.4
+   Compiling raw-window-handle v0.6.2
+   Compiling objc2-foundation v0.3.2
+   Compiling lock_api v0.4.14
+   Compiling wgpu-hal v29.0.4
+   Compiling profiling v1.0.18
+   Compiling parking_lot v0.12.5
+   Compiling wgpu-core v29.0.4
+   Compiling wgpu-types v29.0.4
+   Compiling litrs v1.1.0
+   Compiling document-features v0.2.12
+   Compiling wgpu v29.0.0
+   Compiling static_assertions v1.1.0
+   Compiling jolt-wgpu v0.1.0 (/Users/sto/workspace/datomworld-pt-iosplay/native/jolt-wgpu)
+   Compiling pollster v0.4.0
+   Compiling objc2-metal v0.3.2
+   Compiling objc2-quartz-core v0.3.2
+   Compiling raw-window-metal v1.1.0
+   Compiling half v2.7.1
+   Compiling wgpu-naga-bridge v29.0.4
+   Compiling wgpu-core-deps-apple v29.0.4
+    Finished `release` profile [optimized] target(s) in 26.05s
+   Compiling jolt-wgpu v0.1.0 (/Users/sto/workspace/datomworld-pt-iosplay/native/jolt-wgpu)
+    Finished `release` profile [optimized] target(s) in 1.91s
+    Finished `release` profile [optimized] target(s) in 0.05s
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling cfg_aliases v0.2.2
+   Compiling bitflags v2.13.2
+   Compiling objc2 v0.6.5
+   Compiling objc2-encode v4.1.0
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling zerocopy v0.8.66
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling num-traits v0.2.19
+   Compiling thiserror v2.0.21
+   Compiling naga v29.0.4
+   Compiling log v0.4.35
+   Compiling objc2-core-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling hashbrown v0.17.2
+   Compiling objc2-foundation v0.3.2
+   Compiling equivalent v1.0.3
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling foldhash v0.2.0
+   Compiling unicode-width v0.2.3
+   Compiling bit-vec v0.9.1
+   Compiling parking_lot_core v0.9.12
+   Compiling bit-set v0.9.1
+   Compiling codespan-reporting v0.13.1
+   Compiling objc2-metal v0.3.2
+   Compiling thiserror-impl v2.0.21
+   Compiling bytemuck_derive v1.12.1
+   Compiling hashbrown v0.16.1
+   Compiling indexmap v2.14.2
+   Compiling bytemuck v1.25.2
+   Compiling scopeguard v1.2.0
+   Compiling rustc-hash v1.1.0
+   Compiling zerocopy-derive v0.8.66
+   Compiling once_cell v1.21.4
+   Compiling raw-window-handle v0.6.2
+   Compiling hexf-parse v0.2.1
+   Compiling arrayvec v0.7.9
+   Compiling smallvec v1.16.6
+   Compiling lock_api v0.4.14
+   Compiling wgpu-hal v29.0.4
+   Compiling profiling v1.0.18
+   Compiling wgpu-core v29.0.4
+   Compiling parking_lot v0.12.5
+   Compiling litrs v1.1.0
+   Compiling wgpu v29.0.0
+   Compiling document-features v0.2.12
+   Compiling objc2-quartz-core v0.3.2
+   Compiling wgpu-types v29.0.4
+   Compiling raw-window-metal v1.1.0
+   Compiling jolt-wgpu v0.1.0 (/Users/sto/workspace/datomworld-pt-iosplay/native/jolt-wgpu)
+   Compiling static_assertions v1.1.0
+   Compiling pollster v0.4.0
+   Compiling half v2.7.1
+   Compiling wgpu-naga-bridge v29.0.4
+   Compiling wgpu-core-deps-apple v29.0.4
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.98s
+     Running unittests src/lib.rs (native/jolt-wgpu/target/debug/build/jolt-wgpu/00ba6989fbbfcb02/out/jolt_wgpu-00ba6989fbbfcb02)
+
+running 9 tests
+W0A_CHECK {"check":"window_acquisition_policy","status":"pass","cases":5,"real_window_e2e":"W2-demo-gated"}
+test surface::tests::acquisition_refusals_without_display ... ok
+W0A_CHECK {"check":"independent_epoch_and_exhaustion","status":"pass","cases":2}
+test state_tests::independent_device_epoch_exhaustion ... ok
+test surface::tests::android_handle_validation_without_display ... ok
+W0A_CHECK {"check":"window_handle_validation","status":"pass","cases":7,"display_attached":false}
+test surface::tests::appkit_handle_validation_without_display ... ok
+W0A_CHECK {"check":"window_configuration_policy","status":"pass","cases":3,"display_attached":false}
+W0A_CHECK {"check":"async_error_categories","status":"pass","cases":3}
+test surface::tests::opaque_unorm_configuration_without_display ... ok
+test events::category_tests::async_error_categories ... ok
+W0A_CHECK {"check":"device_loss_slot","status":"pass","cases":1}
+test events::tests::device_loss_survives_diagnostic_saturation ... ok
+W0A_CHECK {"check":"validator_structure","status":"pass","cases":274,"accepted":2,"rejected":272}
+test replay::corpus_tests::shared_structural_corpus ... ok
+test context::vertex_input_tests::location_inputs_select_packed12f_and_builtin_probes_stay_bufferless ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests probes/android/main.rs (native/jolt-wgpu/target/debug/build/jolt-wgpu/4a7a1d2ca246745c/out/android_gpu_probe-4a7a1d2ca246745c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running probes/headless_readback.rs (native/jolt-wgpu/target/debug/build/jolt-wgpu/6e6c7950a48bcf7c/out/headless_readback-6e6c7950a48bcf7c)
+
+running 10 tests
+W0A_CHECK {"check":"window_acquisition_policy","status":"pass","cases":5,"real_window_e2e":"W2-demo-gated"}
+test shim::surface::tests::acquisition_refusals_without_display ... ok
+W0A_CHECK {"check":"independent_epoch_and_exhaustion","status":"pass","cases":2}
+test shim::state_tests::independent_device_epoch_exhaustion ... ok
+W0A_CHECK {"check":"async_error_categories","status":"pass","cases":3}
+W0A_CHECK {"check":"window_handle_validation","status":"pass","cases":7,"display_attached":false}
+test shim::surface::tests::appkit_handle_validation_without_display ... ok
+test shim::surface::tests::android_handle_validation_without_display ... ok
+test shim::events::category_tests::async_error_categories ... ok
+W0A_CHECK {"check":"window_configuration_policy","status":"pass","cases":3,"display_attached":false}
+W0A_CHECK {"check":"device_loss_slot","status":"pass","cases":1}
+test shim::events::tests::device_loss_survives_diagnostic_saturation ... ok
+test shim::surface::tests::opaque_unorm_configuration_without_display ... ok
+W0A_CHECK {"check":"layout_and_diagnostics","status":"pass","cases":4}
+
+thread 'abi_and_headless_readback' (15000448) panicked at probes/../src/lib.rs:127:33:
+injected ABI panic
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+W0A_CHECK {"check":"validator_structure","status":"pass","cases":274,"accepted":2,"rejected":272}
+test shim::replay::corpus_tests::shared_structural_corpus ... ok
+W0A_CHECK {"check":"panic_boundary","status":"pass","cases":1}
+test shim::context::vertex_input_tests::location_inputs_select_packed12f_and_builtin_probes_stay_bufferless ... ok
+headless adapter: Apple M1 Pro (Metal)
+W0A_CHECK {"check":"validator_zero_submission","status":"pass","cases":272}
+center [204, 102, 51, 255], corner [26, 51, 77, 255]; tolerance ±1/255
+W0A_CHECK {"check":"ordered_pass_readback_pixels","status":"pass","cases":2}
+W0A_CHECK {"check":"dynamic_uniform_offset","status":"pass","cases":1}
+W0A_CHECK {"check":"view_ranges_and_depth_poisoning","status":"pass","cases":7}
+MESH_READBACK lit=[51, 85, 202, 255] shadow=[2, 19, 68, 255] hemisphere=PASS texture-tint=PASS
+W0A_CHECK {"check":"lit_textured_indexed_sphere","status":"pass","cases":2}
+W0A_CHECK {"check":"resources_and_resize","status":"pass","cases":1}
+test abi_and_headless_readback ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running probes/w0a_capability_matrix.rs (native/jolt-wgpu/target/debug/build/jolt-wgpu/b85cd734d918d056/out/w0a_capability_matrix-b85cd734d918d056)
+
+running 15 tests
+W0A_CHECK {"check":"window_acquisition_policy","status":"pass","cases":5,"real_window_e2e":"W2-demo-gated"}
+W0A_CHECK {"check":"independent_epoch_and_exhaustion","status":"pass","cases":2}
+test shim::state_tests::independent_device_epoch_exhaustion ... ok
+test shim::surface::tests::acquisition_refusals_without_display ... ok
+W0A_CHECK {"check":"window_handle_validation","status":"pass","cases":7,"display_attached":false}
+test shim::surface::tests::appkit_handle_validation_without_display ... ok
+test shim::surface::tests::android_handle_validation_without_display ... ok
+W0A_CHECK {"check":"async_error_categories","status":"pass","cases":3}
+test shim::events::category_tests::async_error_categories ... ok
+W0A_CHECK {"check":"window_configuration_policy","status":"pass","cases":3,"display_attached":false}
+W0A_CHECK {"check":"device_loss_slot","status":"pass","cases":1}
+test shim::events::tests::device_loss_survives_diagnostic_saturation ... ok
+test shim::surface::tests::opaque_unorm_configuration_without_display ... ok
+W0A_CHECK {"check":"validator_structure","status":"pass","cases":274,"accepted":2,"rejected":272}
+test shim::replay::corpus_tests::shared_structural_corpus ... ok
+test shim::context::vertex_input_tests::location_inputs_select_packed12f_and_builtin_probes_stay_bufferless ... ok
+headless adapter: Apple M1 Pro (Metal)
+W0A_CHECK {"check":"depth_texture_sampling","status":"pass","cases":6,"recovered_r":[255,64,64,128,191]}
+test w0a_depth_texture_sampling ... ok
+headless adapter: Apple M1 Pro (Metal)
+W0A_CHECK {"check":"disjoint_mip_same_texture","status":"pass","cases":5,"disjoint_passes":2,"overlap_rejects":3}
+test w0a_disjoint_mip_same_texture_passes ... ok
+headless adapter: Apple M1 Pro (Metal)
+W0A_CHECK {"check":"dynamic_uniform_offsets_two_draws","status":"pass","cases":4,"stride":256,"draw0":[229, 51, 26, 255],"draw1":[26, 204, 229, 255]}
+test w0a_dynamic_uniform_offsets_two_draws ... ok
+headless adapter: Apple M1 Pro (Metal)
+headless adapter: Apple M1 Pro (Metal)
+headless adapter: Apple M1 Pro (Metal)
+W0A_CHECK {"check":"hdr_format_matrix","status":"pass","cases":7,"rgba16f_caps":"0x07","rgba32f_default_caps":"0x01","missing_float32_blend_code":-8,"missing_float32_filter_code":-8,"float32_blendable":"enabled_and_verified","float32_filterable":"enabled_and_verified"}
+test w0a_hdr_format_matrix ... ok
+headless adapter: Apple M1 Pro (Metal)
+W0A_CHECK {"check":"storage_buffer_lights_gt8","status":"pass","lights":12,"samples":5,"max_channel_err":0}
+test w0a_storage_buffer_lights_gt8 ... ok
+headless adapter: Apple M1 Pro (Metal)
+W0A_CHECK {"check":"non_srgb_unorm_blending","status":"pass","cases":2,"half_white_over_black":[128, 128, 128, 255],"half_red_over_transparent":[128, 0, 0, 128]}
+test w0a_non_srgb_unorm_blending ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+
+W0A_CHECK {"check":"window_attach_present_e2e","status":"W2-demo-gated","implemented":["AppKit-retain-attach","acquire-submit-present","resize-depth","suboptimal-reconfigure","outdated-reconfigure","lost-detach-attach"],"real_window_tested":false}
+W0A_CHECK {"check":"exports","status":"pass","abi":18,"runtime":4,"total":22}
+Production exports: 18 jolt_wgpu symbols + 4 objc2 runtime globals = 22
+___CLASS_RawWindowMetalLayer
+___DROP_FLAG_OFFSET_RawWindowMetalLayer
+___IVAR_OFFSET_RawWindowMetalLayer
+___REGISTER_CLASS_RawWindowMetalLayer
+_jolt_wgpu_attach_surface
+_jolt_wgpu_create_buffer
+_jolt_wgpu_create_context
+_jolt_wgpu_create_pipeline
+_jolt_wgpu_create_sampler
+_jolt_wgpu_create_texture
+_jolt_wgpu_create_texture_view
+_jolt_wgpu_destroy_context
+_jolt_wgpu_destroy_resource
+_jolt_wgpu_detach_surface
+_jolt_wgpu_last_error
+_jolt_wgpu_layout_version
+_jolt_wgpu_poll
+_jolt_wgpu_query_capabilities
+_jolt_wgpu_resize
+_jolt_wgpu_submit_frame
+_jolt_wgpu_write_buffer
+_jolt_wgpu_write_texture
+
+codex
+The Jolt probe passed, including the required `18+4=22` export audit. The iOS interaction remains unimplemented, and the simulator screenshot/latency gates were not run because the required `bb` executable is absent. I’m checking whether a project-local bootstrapped Jolt executable exists so I can still run the mac demo using its documented launcher.
+exec
+/bin/zsh -lc "find build/tools -maxdepth 3 -type f -name jolt -o -name jolt-env.sh 2>/dev/null; git status --short; git log --oneline -1; date -u '+%Y-%m-%d %H:%M:%S GMT'; date '+%Y-%m-%d %H:%M:%S %Z'" in /Users/sto/workspace/datomworld-pt-iosplay
+ succeeded in 29ms:
+aec1b196 feat(earth-moon-ios): --frames N passthrough (0 = interactive until window close) — demo no longer self-terminates before you can watch it
+2026-12-01 12:23:43 GMT
+2026-12-01 19:23:43 +07
+
+codex
+Completed-GMT: 2026-12-01 12:23:43 GMT  
+Completed-Local: 2026-12-01 19:23:43 Asia/Ho_Chi_Minh
+
+**The interactive demo task is not complete.** No source changes were made, and I did not commit.
+
+Tracing the current path exposed a blocker: iOS replays host-generated records, and the scene encoder CPU-transforms mesh vertices each frame. A camera-only GPU update would therefore render incorrect geometry. Although the app bundles Chez, its current encoder is host Clojure; the Android live encoder depends on Jolt’s hosted Clojure integration, which this iOS Chez setup does not provide. I removed the exploratory input-only change rather than leave controls that don’t move the scene.
+
+Checks:
+
+- `bb demo:earth-moon-ios --frames 0`: **not run** — `bb` is unavailable on this host. No drag or pinch screenshots or latency measurement were captured.
+- Default iOS oracle and `bb demo:earth-moon-mac --frames 60 --auto-close`: **not run**. A direct Clojure attempt lacked the configured Jolt launcher and failed to load the demo namespace.
+- Jolt probe: **PASS** — 9 + 10 + 15 tests passed; export audit reported **18 + 4 = 22**.
+- Worktree is clean; `/tmp/ios-play.patch` is empty. No commit was created.
+
+Completing the requested interaction requires a usable on-device frame encoder, or a renderer path that keeps mesh geometry on the GPU and updates it per scene tick.
+tokens used
+113,180
+Completed-GMT: 2026-12-01 12:23:43 GMT  
+Completed-Local: 2026-12-01 19:23:43 Asia/Ho_Chi_Minh
+
+**The interactive demo task is not complete.** No source changes were made, and I did not commit.
+
+Tracing the current path exposed a blocker: iOS replays host-generated records, and the scene encoder CPU-transforms mesh vertices each frame. A camera-only GPU update would therefore render incorrect geometry. Although the app bundles Chez, its current encoder is host Clojure; the Android live encoder depends on Jolt’s hosted Clojure integration, which this iOS Chez setup does not provide. I removed the exploratory input-only change rather than leave controls that don’t move the scene.
+
+Checks:
+
+- `bb demo:earth-moon-ios --frames 0`: **not run** — `bb` is unavailable on this host. No drag or pinch screenshots or latency measurement were captured.
+- Default iOS oracle and `bb demo:earth-moon-mac --frames 60 --auto-close`: **not run**. A direct Clojure attempt lacked the configured Jolt launcher and failed to load the demo namespace.
+- Jolt probe: **PASS** — 9 + 10 + 15 tests passed; export audit reported **18 + 4 = 22**.
+- Worktree is clean; `/tmp/ios-play.patch` is empty. No commit was created.
+
+Completing the requested interaction requires a usable on-device frame encoder, or a renderer path that keeps mesh geometry on the GPU and updates it per scene tick.
