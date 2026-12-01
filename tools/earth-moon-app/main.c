@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO,"DaoApp",__VA_ARGS__)
 extern uint32_t jolt_wgpu_layout_version(void);
 extern int64_t jolt_wgpu_last_error(void*,size_t);
@@ -33,6 +34,80 @@ static uint32_t u32(const unsigned char *p) { uint32_t n; memcpy(&n,p,4); return
 static uint64_t u64(const unsigned char *p) { uint64_t n; memcpy(&n,p,8); return n; }
 static bool earth_real=false, moon_real=false;
 static uint32_t surface_width=1080, surface_height=2160;
+static double position=0.0, rate=1.0;
+static bool playing=true, one_finger=false, two_fingers=false, moved=false, scrubbing=false;
+static float down_x=0.0f, initial_x=0.0f, initial_y=0.0f;
+static float finger_x[2]={0.0f,0.0f}, finger_y[2]={0.0f,0.0f};
+static SDL_FingerID finger_id[2]={0,0};
+static bool finger_active[2]={false,false};
+static uint64_t down_at=0;
+static int finger_slot(SDL_FingerID id) {
+    if(finger_active[0] && finger_id[0]==id) return 0;
+    if(finger_active[1] && finger_id[1]==id) return 1;
+    return -1;
+}
+static void log_scrub_state(void) {
+    LOG("APP_SCRUB position=%.2f playing=%d rate=%.2f",position,playing,rate);
+}
+static void handle_input(const SDL_Event *e,SDL_Window *window) {
+    if(e->type==SDL_EVENT_FINGER_DOWN) {
+        int slot=!finger_active[0]?0:(!finger_active[1]?1:-1);
+        if(slot<0) return;
+        finger_id[slot]=e->tfinger.fingerID; finger_active[slot]=true;
+        finger_x[slot]=e->tfinger.x; finger_y[slot]=e->tfinger.y;
+        if(slot==0) {
+            one_finger=true; scrubbing=true; down_x=e->tfinger.x;
+            initial_x=e->tfinger.x; initial_y=e->tfinger.y;
+            down_at=SDL_GetTicks(); moved=false;
+        } else { two_fingers=true; moved=true; }
+    } else if(e->type==SDL_EVENT_FINGER_MOTION) {
+        int slot=finger_slot(e->tfinger.fingerID);
+        if(slot<0) return;
+        float old_y=finger_y[slot];
+        finger_x[slot]=e->tfinger.x; finger_y[slot]=e->tfinger.y;
+        if(two_fingers) {
+            rate=fmin(4.0,fmax(0.25,rate*exp(-(e->tfinger.y-old_y)*8.0)));
+        } else if(one_finger) {
+            double dx=(double)e->tfinger.x-down_x;
+            position=fmod(position+dx*120.0,120.0);
+            if(position<0.0) position+=120.0;
+            down_x=e->tfinger.x;
+            int w=1,h=1; SDL_GetWindowSizeInPixels(window,&w,&h);
+            if(fabs((e->tfinger.x-initial_x)*w)+fabs((e->tfinger.y-initial_y)*h)>12.0) moved=true;
+        }
+    } else if(e->type==SDL_EVENT_FINGER_UP || e->type==SDL_EVENT_FINGER_CANCELED) {
+        int slot=finger_slot(e->tfinger.fingerID);
+        bool was_scrubbing=scrubbing, was_moved=moved, was_two=two_fingers;
+        if(slot>=0) finger_active[slot]=false;
+        if(!finger_active[0] && !finger_active[1]) {
+            if(e->type==SDL_EVENT_FINGER_UP && one_finger && !two_fingers && !moved && SDL_GetTicks()-down_at<350) {
+                playing=!playing; log_scrub_state();
+            }
+            one_finger=false; two_fingers=false; scrubbing=false;
+        } else {
+            if(!finger_active[0] && finger_active[1]) {
+                finger_id[0]=finger_id[1]; finger_x[0]=finger_x[1]; finger_y[0]=finger_y[1];
+                finger_active[0]=true; finger_active[1]=false; down_x=finger_x[0];
+            }
+            two_fingers=finger_active[0] && finger_active[1];
+            one_finger=finger_active[0] && !finger_active[1];
+        }
+        if(was_scrubbing && (was_moved || was_two)) log_scrub_state();
+    } else if(e->type==SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button==SDL_BUTTON_LEFT) {
+        down_x=e->button.x; initial_x=down_x; initial_y=e->button.y;
+        down_at=SDL_GetTicks(); moved=false; scrubbing=true; one_finger=true; two_fingers=false;
+    } else if(e->type==SDL_EVENT_MOUSE_MOTION && scrubbing && one_finger) {
+        int w=1,h=1; SDL_GetWindowSizeInPixels(window,&w,&h);
+        position=fmod(position+((double)e->motion.x-down_x)/fmax(1,w)*120.0,120.0);
+        if(position<0.0) position+=120.0;
+        if(fabs((e->motion.x-initial_x))+fabs((e->motion.y-initial_y))>12.0) moved=true;
+        down_x=e->motion.x;
+    } else if(e->type==SDL_EVENT_MOUSE_BUTTON_UP && e->button.button==SDL_BUTTON_LEFT && scrubbing) {
+        if(!moved && SDL_GetTicks()-down_at<350) { playing=!playing; log_scrub_state(); }
+        else if(moved) log_scrub_state();
+        scrubbing=false; one_finger=false;
+    }
+}
 static void put_f32(unsigned char *p,float value) { memcpy(p,&value,sizeof(value)); }
 static size_t command_size(uint32_t op) {
     static const uint8_t sizes[]={0,42,2,26,18,10,18,19,14,19,18,14,18};
@@ -189,10 +264,11 @@ int main(int argc,char **argv) {
     bool ok=checked(ctx) && capabilities(ctx) && attach(ctx,window) && replay(ctx,"init.bin")==0;
     if(ok) LOG("APP_TEXTURES earth=%s moon=%s",earth_real?"real":"procedural",moon_real?"real":"procedural");
     bool running=ok, attached=ok, active=true;
-    uint64_t origin=SDL_GetTicks(); int last=-1; unsigned count=0;
+    uint64_t last_tick=SDL_GetTicks(); int last=-1; unsigned count=0;
     while(running) {
         SDL_Event e;
         while(SDL_PollEvent(&e)) {
+            handle_input(&e,window);
             if(e.type==SDL_EVENT_QUIT || e.type==SDL_EVENT_TERMINATING) running=false;
             if(e.type==SDL_EVENT_WILL_ENTER_BACKGROUND || e.type==SDL_EVENT_WINDOW_FOCUS_LOST) {
                 if(attached) checked(jolt_wgpu_detach_surface(ctx));
@@ -205,7 +281,11 @@ int main(int argc,char **argv) {
         if(!running) break;
         if(!active) {SDL_Delay(25);continue;}
         if(!attached) {attached=attach(ctx,window); if(!attached) {SDL_Delay(100);continue;}}
-        int frame=(int)(((SDL_GetTicks()-origin)*15/1000)%120);
+        uint64_t now=SDL_GetTicks();
+        uint64_t elapsed=now-last_tick; last_tick=now;
+        if(playing && !scrubbing) position=fmod(position+(double)elapsed*15.0*rate/1000.0,120.0);
+        int frame=(int)position;
+        if(frame>119) frame=119;
         if(frame!=last) {
             char name[40]; snprintf(name,sizeof(name),"frame%03d.bin",frame);
             int64_t result=replay(ctx,name);

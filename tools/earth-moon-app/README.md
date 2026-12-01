@@ -37,9 +37,10 @@ the interpreter still checks record bounds and every ABI result.
 `frame119.bin` contain dynamic vertex/light/uniform uploads and commands.
 The scene already applies transforms on the CPU, so each recorded sample carries
 transformed vertices. SDL monotonic ticks select a sample at 15 Hz; recording
-wraps every eight seconds. This finite recorded scene is the commissioned minimal
-milestone. Live Jolt encoding, arbitrary extents/rotation, and interactive scene
-input are follow-ups.
+wraps every eight seconds. Drag horizontally to scrub the 120 recorded samples;
+a short tap pauses or resumes playback. Drag vertically with two fingers to
+adjust playback speed from 0.25x to 4x. These controls select recorded frames.
+Camera orbit and zoom need live scene encoding and remain a stage-3 follow-up.
 
 SDL 3.2.28 is fetched from its official release archive and SHA256 checked by the
 build script. Its Java source is compiled directly from that same release.

@@ -37,8 +37,8 @@ fi
 mkdir -p "$stage/apk/lib/arm64-v8a" "$stage/classes" "$stage/dex"
 cp "$stage/sdl-build/libSDL3.so" native/jolt-wgpu/target/aarch64-linux-android/release/libjolt_wgpu.so "$stage/apk/lib/arm64-v8a/"
 "$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android28-clang" \
-  -shared -fPIC -O2 -Wall -Wextra ${flags[@]+"${flags[@]}"} -I"$sdl/include" \
-  tools/earth-moon-app/main.c -L"$stage/apk/lib/arm64-v8a" -lSDL3 -ljolt_wgpu -llog \
+  -shared -fPIC -O2 -Wall -Wextra -Werror=tautological-compare -Werror=type-limits ${flags[@]+"${flags[@]}"} -I"$sdl/include" \
+  tools/earth-moon-app/main.c -L"$stage/apk/lib/arm64-v8a" -lSDL3 -ljolt_wgpu -llog -lm \
   -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$stage/apk/lib/arm64-v8a/libmain.so"
 find "$sdl/android-project/app/src/main/java" tools/earth-moon-app/java -name '*.java' > "$stage/java-sources.txt"
 javac --release 8 -classpath "$sdk/platforms/android-36/android.jar" -d "$stage/classes" @"$stage/java-sources.txt"
