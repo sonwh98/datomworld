@@ -50,6 +50,11 @@ static void log_scrub_state(void) {
     LOG("APP_SCRUB position=%.2f playing=%d rate=%.2f",position,playing,rate);
 }
 static void handle_input(const SDL_Event *e,SDL_Window *window) {
+    // Keep the touch path authoritative. SDL can synthesize mouse events for
+    // touch contacts; ignore those defensively even with synthesis disabled.
+    if((e->type==SDL_EVENT_MOUSE_BUTTON_DOWN || e->type==SDL_EVENT_MOUSE_BUTTON_UP) &&
+       e->button.which==SDL_TOUCH_MOUSEID) return;
+    if(e->type==SDL_EVENT_MOUSE_MOTION && e->motion.which==SDL_TOUCH_MOUSEID) return;
     if(e->type==SDL_EVENT_FINGER_DOWN) {
         int slot=!finger_active[0]?0:(!finger_active[1]?1:-1);
         if(slot<0) return;
@@ -236,6 +241,7 @@ static bool attach(int64_t ctx,SDL_Window *window) {
 }
 int main(int argc,char **argv) {
     (void)argc; (void)argv;
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE,"0");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON,"0");
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"Portrait");
