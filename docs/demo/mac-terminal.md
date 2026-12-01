@@ -218,3 +218,23 @@ Troubleshooting:
   wired in `tools/earth-moon-app/build.sh`), then rerun `build.sh scene`.
 - Keep the debug keystore under `build/android-app/` so reinstalls keep the same
   signing identity (update-in-place installs).
+
+### iOS Simulator app
+
+The simulator app packages SDL3, the production iOS simulator static library,
+embedded Chez, and the recorded Earth/Moon scene into an installable app bundle.
+It keeps the scene upright in portrait and derives the surface extent from SDL's
+pixel measurements. UIKit `UIView` ownership is retained for the lifetime of the
+wgpu surface. The task requires the local iOS Chez build from `tools/chez-ios.md`.
+
+```sh
+bb assets:earth-moon-rgba     # optional; procedural textures work without it
+bb demo:earth-moon-ios
+```
+
+The task chooses an available iPhone simulator, boots it only when needed,
+installs and launches the app, checks the app's presentation count, captures a
+screenshot under `build/demo/earth-moon-ios/`, and verifies a portrait image
+with non-dark colored pixels. `--auto-close` shuts the simulator down only when
+this invocation booted it. Build details and the screenshot oracle are in
+[`tools/earth-moon-ios/README.md`](../../tools/earth-moon-ios/README.md).

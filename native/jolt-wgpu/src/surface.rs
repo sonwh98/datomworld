@@ -17,6 +17,8 @@ pub(super) struct WindowSurface {
     pub lost: bool,
     #[cfg(target_os = "macos")]
     _view: AppKitView,
+    #[cfg(target_os = "ios")]
+    _view: UIKitView,
     #[cfg(target_os = "android")]
     _window: AndroidWindow,
 }
@@ -43,6 +45,15 @@ pub(super) fn android_pointer(b: &[u8]) -> Result<usize> {
         );
     }
     usize::try_from(u64at(b, 8)).map_err(|_| (-7, "ANativeWindow pointer overflow".into()))
+}
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(super) fn uikit_pointer(b: &[u8]) -> Result<usize> {
+    descriptor(b, 32)?;
+    if u32at(b, 4) != 2 || u64at(b, 8) == 0 || u64at(b, 16) != 0 || u64at(b, 24) != 0 {
+        return fail(-7, "expected UIKit UIView handle with zero display/reserved slots");
+    }
+    usize::try_from(u64at(b, 8)).map_err(|_| (-7, "UIView pointer overflow".into()))
 }
 
 pub(super) fn configuration(
@@ -127,6 +138,13 @@ extern "C" {
     fn ANativeWindow_acquire(window: *mut std::ffi::c_void);
     fn ANativeWindow_release(window: *mut std::ffi::c_void);
 }
+#[cfg(target_os = "ios")]
+#[link(name = "objc")]
+extern "C" {
+    fn objc_retain(object: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn objc_release(object: *mut std::ffi::c_void);
+    fn pthread_main_np() -> std::ffi::c_int;
+}
 
 #[cfg(target_os = "macos")]
 pub(super) fn main_thread() -> Result<()> {
@@ -138,9 +156,15 @@ pub(super) fn main_thread() -> Result<()> {
         "AppKit surface operations require the macOS main thread",
     )
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub(super) fn main_thread() -> Result<()> {
     Ok(())
+}
+#[cfg(target_os = "ios")]
+pub(super) fn main_thread() -> Result<()> {
+    if unsafe { pthread_main_np() } != 0 { Ok(()) } else {
+        fail(-1, "UIKit surface operations require the iOS main thread")
+    }
 }
 #[cfg(target_os = "macos")]
 struct AppKitView(usize);
@@ -161,6 +185,12 @@ impl Drop for AndroidWindow {
             ANativeWindow_release(self.0 as *mut std::ffi::c_void);
         }
     }
+}
+#[cfg(target_os = "ios")]
+struct UIKitView(usize);
+#[cfg(target_os = "ios")]
+impl Drop for UIKitView {
+    fn drop(&mut self) { unsafe { objc_release(self.0 as *mut std::ffi::c_void); } }
 }
 impl WindowSurface {
     pub fn new(
@@ -227,7 +257,28 @@ impl WindowSurface {
                 _window: window,
             })
         }
-        #[cfg(not(any(target_os = "macos", target_os = "android")))]
+        #[cfg(target_os = "ios")]
+        {
+            let pointer = uikit_pointer(b)?;
+            main_thread()?;
+            let retained = unsafe { objc_retain(pointer as *mut std::ffi::c_void) };
+            let retained = std::ptr::NonNull::new(retained)
+                .ok_or_else(|| (-1, "UIView retain failed".into()))?;
+            let view = UIKitView(retained.as_ptr() as usize);
+            let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(raw_window_handle::RawDisplayHandle::UiKit(
+                    raw_window_handle::UiKitDisplayHandle::new(),
+                )),
+                raw_window_handle: raw_window_handle::RawWindowHandle::UiKit(
+                    raw_window_handle::UiKitWindowHandle::new(retained),
+                ),
+            };
+            let surface = unsafe { instance.create_surface_unsafe(target) }
+                .map_err(|e| (-5, e.to_string()))?;
+            let config = configuration(&surface.get_capabilities(adapter), w, h)?;
+            Ok(Self { surface, config, lost: false, _view: view })
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
         {
             let _ = (instance, adapter, w, h, b);
             fail(

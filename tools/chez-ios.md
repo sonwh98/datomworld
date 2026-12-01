@@ -805,3 +805,20 @@ command has a 90-second timeout.
 Physical-device `tpb64l` runtime behavior and real-device GPU, UIKit, and
 lifecycle behavior remain device-only. No result in this section claims they
 were tested.
+
+## SDL iOS simulator app
+
+`tools/earth-moon-ios/build.sh` reuses the iOS simulator static archive,
+`Sforeign_symbol` registration, and Chez boot files to produce an app bundle
+without Xcode project generation. It builds SDL3 3.2.28 for arm64 simulator,
+links the UIKit SDL shell with the production static library, and places the
+boot files and recorded Earth/Moon envelope in the app resources. The shell
+uses the SDL UIKit window property to obtain its root `UIView`; the GPU surface
+branch validates platform 2, retains that view, requires the main thread, and
+releases it after the surface is dropped. The public export allowlist does not
+change.
+
+Run `bb demo:earth-moon-ios` from the repository root. It uses an available
+iPhone simulator, renders recorded frames, captures a screenshot, and checks
+that the image is portrait with colored scene pixels. `--auto-close` shuts down
+only a simulator booted by that invocation.
