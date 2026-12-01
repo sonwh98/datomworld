@@ -26,6 +26,7 @@
                 :jolt [[yang.python.antlr.parser :as python.antlr.parser]
                        [yin.repl.host.common :as host-common]])
             [clojure.string :as str]
+            [dao.space.store.fs :as fs]
             [dao.stream.waitset.cadence :as cadence]
             [dao.stream.waitset.driver :as wake]
             [yin.repl :as shell]
@@ -236,16 +237,97 @@
 
 
 (defonce ^:private pending-store-releases
-  ;; The store handles whose release threw, kept reachable for retry — the
-  ;; same recovery shape as dao.space.store.fs's `held`: a close! that
-  ;; throws leaves the durable lock's disposal pending (the kernel lock is
-  ;; still live or the claim still recorded), so the handle must stay
+  ;; The releases whose close threw, kept reachable for retry — the same
+  ;; recovery shape as dao.space.store.fs's `held`: a close! that throws
+  ;; leaves the durable lock's disposal pending (the kernel lock is still
+  ;; live or the claim still recorded), so the retry operation must stay
   ;; reachable or the lock outlives this process's bookkeeping with no way
   ;; to release it. This is an explicit process-global exception to the
-  ;; no-hidden-global-state invariant, no wider than fs's own. A later
-  ;; `(store/close! handle)` (store/close! is idempotent) both retries the
-  ;; disposal and removes the entry again.
-  (atom #{}))
+  ;; no-hidden-global-state invariant, no wider than fs's own. Each entry
+  ;; keeps the exact close operation that threw — a store handle closed
+  ;; through `store/close!`, or a `:pending-release` lock released through
+  ;; `fs/unlock!` — plus its consecutive failure count. The next
+  ;; `(use-store ...)` retries every entry; a success drops it, a failure
+  ;; counts it. An entry past `pending-release-retries` consecutive
+  ;; failures stays (releases stay retryable forever) but is surfaced as a
+  ;; warning in `(repl-state)` instead of silently accumulating.
+  (atom {}))
+
+
+(def ^:private pending-release-retries
+  "Consecutive failed retries after which a pending release is reported in
+   `(repl-state)`'s warning instead of only being retried silently."
+  3)
+
+
+(defn- record-pending-release!
+  "Record `key`'s throwing release for retry, keeping any failure count an
+   earlier recording already accumulated. Nothing is recorded for a nil
+   key: a release with no identity cannot be retried selectively."
+  [key close!]
+  (when (and key close!)
+    (swap! pending-store-releases
+           (fn [registry]
+             (if (contains? registry key)
+               registry
+               (assoc registry key {:close! close! :failures 0}))))))
+
+
+(defn- retry-pending-stores!
+  "Retry every recorded release once, oldest failures first: an entry
+   whose close succeeds is dropped from the registry, an entry that throws
+   again stays with one more consecutive failure. Answers `[pending
+   exhausted]` — the entries still recorded and the entries past
+   `pending-release-retries` consecutive failures."
+  []
+  (let [registry (swap! pending-store-releases
+                        (fn [registry]
+                          (reduce-kv
+                            (fn [registry key {:keys [close!]}]
+                              (let [released? (try (close!) true
+                                                   (catch #?(:cljd Object
+                                                             :clj Throwable
+                                                             :cljs :default)
+                                                          _
+                                                     false))]
+                                (if released?
+                                  (dissoc registry key)
+                                  (update-in registry [key :failures] inc))))
+                            registry
+                            registry)))]
+    [(count registry)
+     (count (filter #(>= (:failures %) pending-release-retries)
+                    (vals registry)))]))
+
+
+(defn- record-thrown-open!
+  "A failed open that carries `:pending-release` (the store's open kept the
+   directory lock reachable through the error's data) must not lose its
+   only retry handle in the display path: record the lock's own unlock for
+   retry, then rethrow."
+  [error]
+  (when-some [lock (:pending-release (ex-data error))]
+    (record-pending-release! lock #(fs/unlock! lock)))
+  error)
+
+
+(defn- pending-release-warning
+  "The warning line a swap outcome appends and `(repl-state)` shows while
+  store releases are still pending, or nil. A count past
+  `pending-release-retries` consecutive failures is stated apart from the
+  pending count: those keep being retried, they are only no longer
+  expected to succeed silently."
+  []
+  (let [registry @pending-store-releases
+        exhausted (count (filter #(>= (:failures %)
+                                      pending-release-retries)
+                                 (vals registry)))]
+    (when (pos? (count registry))
+      (str "warning: " (count registry) " index-store release(s) still"
+           " pending"
+           (when (pos? exhausted)
+             (str ", " exhausted " past " pending-release-retries
+                  " failed retries"))))))
 
 
 (defn- release-store!
@@ -253,21 +335,23 @@
    composition's transport state first (its boards, dials and socket), then
    the store handle (a durable directory's exclusive lock). Cleanup errors
    leave the outcome of the swap intact — and do not discard the handle:
-   a store whose close threw is recorded in `pending-store-releases`, so
-   the disposal stays retryable instead of the directory lock silently
-   outliving the process's bookkeeping. A store that closes (or is
-   re-closed) cleanly is dropped from the registry again."
+   a store whose close threw is recorded in `pending-store-releases` with
+   the exact close operation that threw, so the disposal stays retryable
+   (the next `(use-store ...)` retries it) instead of the directory lock
+   silently outliving the process's bookkeeping. A store that closes (or
+   is re-closed) cleanly is dropped from the registry again."
   [composition opened]
   (let [close (:close! composition)
         session (:session opened)
-        handle (:index-store opened)]
+        handle (:index-store opened)
+        close-store! (or (:close-store! composition) store/close!)]
     (when (and close session)
       (try (close session)
            (catch #?(:cljd Object :clj Throwable :cljs :default) _ nil)))
-    (try ((or (:close-store! composition) store/close!) handle)
-         (swap! pending-store-releases disj handle)
+    (try (close-store! handle)
+         (swap! pending-store-releases dissoc handle)
          (catch #?(:cljd Object :clj Throwable :cljs :default) _
-           (when handle (swap! pending-store-releases conj handle))
+           (record-pending-release! handle #(close-store! handle))
            nil))))
 
 
@@ -308,7 +392,12 @@
          composition-spec? (:composition-spec? composition)
          comp-store (when (and open composition-spec?
                                (composition-spec? spec))
-                      (open spec opts))
+                      (try (open spec opts)
+                           (catch #?(:cljd Object :clj Throwable :cljs :default) e
+                             ;; the same preserve-the-retry-handle contract
+                             ;; the swap path keeps (record-thrown-open!)
+                             (record-thrown-open! e)
+                             (throw e))))
          repl-inputs (cond-> (if comp-store
                                (merge {:index-store (:index-store comp-store)
                                        :recovery (:recovery comp-store)
@@ -328,7 +417,11 @@
                  (catch #?(:cljd Object :clj Throwable :cljs :default) e
                    (when comp-store (release-store! composition comp-store))
                    (throw e)))]
-     (cond-> (assoc state :composition composition :swap-store swap-store)
+     (cond-> (assoc state :composition composition :swap-store swap-store
+                    ;; `(repl-state)` states what this host still owes its
+                    ;; stores: the host, not the engine, owns the release
+                    ;; registry and its warning.
+                    :state-warnings pending-release-warning)
        (:session comp-store) (assoc :session (:session comp-store))))))
 
 
@@ -503,11 +596,26 @@
     result))
 
 
+(defn- swap-outcome
+  "The swap's outcome text with the post-swap pending-release note
+   appended: what the swap recorded, what the entry retry dropped, and how
+   many entries are past the retry bound — so a thrown close is never just
+   recorded, it is reported by the very command that recorded it."
+  [text]
+  (if-some [note (pending-release-warning)]
+    (str text "\n" note)
+    text))
+
+
 (defn swap-store
-  "Handle a local prompt's store command and replace its engine and transport."
+  "Handle a local prompt's store command and replace its engine and transport.
+   The swap is also the one retry owner `pending-store-releases` has: every
+   `(use-store ...)` first retries each recorded release once, and the
+   outcome states what is still pending after it."
   [state args]
   (let [composition (:composition state)
-        repl (:repl state)]
+        repl (:repl state)
+        _ (retry-pending-stores!)]
     (try
       (if-some [reason (or (shell/swap-refusal repl)
                            (when (or (not (composition-admitting? state))
@@ -522,9 +630,15 @@
           ;; A startup parser alone cannot enable composition-only targets.
           (when-not (or parse (store/describe-spec (:spec command)))
             (throw (ex-info "(use-store ...) expects a store: mem, file:<dir>" {})))
-          (replace-store state command)))
+          (let [[state' text] (replace-store state command)]
+            [state' (swap-outcome text)])))
       (catch #?(:cljd Object :clj Throwable :cljs :default) error
-        [state (shell/format-swap-error repl error)]))))
+        ;; The failed open must not lose its only retry handle in this
+        ;; display path: a store open that threw after taking the directory
+        ;; lock keeps the lock reachable as `:pending-release`, and that
+        ;; release is recorded here exactly as a startup refusal's is.
+        (record-thrown-open! error)
+        [state (swap-outcome (shell/format-swap-error repl error))]))))
 
 
 (def bind-all-host

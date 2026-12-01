@@ -449,10 +449,19 @@
         (evaluate-locally state line))
 
       (= 'repl-state command)
-      (cond-> (evaluate-locally state line)
-        (:connection state)
-        (publish :yin.repl.driver/result
-                 (repl/format-value (connect/summary (:connection state)))))
+      (let [state' (cond-> (evaluate-locally state line)
+                     (:connection state)
+                     (publish :yin.repl.driver/result
+                              (repl/format-value
+                                (connect/summary (:connection state)))))
+            warn (:state-warnings state)]
+        ;; The host's own warnings ride the `(repl-state)` answer as a
+        ;; notice beside the engine's summary: a host-owned condition (a
+        ;; store release still pending) is not engine state, but it belongs
+        ;; in the operator's state view.
+        (if-some [warning (when warn (warn))]
+          (publish state' :yin.repl.driver/notice warning)
+          state'))
 
       (and (remote-routed? state) (not command))
       (cond
