@@ -3,7 +3,9 @@
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>DatomWorld</string>
 <key>CFBundleIdentifier</key><string>world.datom.earthmoon</string>
-<key>CFBundleName</key><string>DatomWorld</string>
+<key>CFBundleName</key><string>Datom</string>
+<key>CFBundleDisplayName</key><string>Datom</string>
+<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon120</string><string>AppIcon180</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>

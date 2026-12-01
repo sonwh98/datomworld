@@ -28,6 +28,7 @@ xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator -isysroot "$
 xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator -isysroot "$SDK" -arch arm64 -miphoneos-version-min=15.0 -O2 -DSDL_PLATFORM_IOS=1 -DSDL_PLATFORM_UIKIT=1 -I"$SDL/include" -c tools/earth-moon-ios/main.c -o "$STAGE/main.o"
 xcrun --sdk iphonesimulator clang -target arm64-apple-ios-simulator -isysroot "$SDK" -arch arm64 -miphoneos-version-min=15.0 "$STAGE/chez-entry.o" "$STAGE/registration.o" "$STAGE/main.o" "$LIB" "$CHEZ/tpb64l/boot/tpb64l/libkernel.a" "$CHEZ/tpb64l/zlib/libz.a" "$CHEZ/tpb64l/lz4/lib/liblz4.a" "$PREFIX/lib/libffi.a" "$STAGE/sdl-build/libSDL3.a" -framework UIKit -framework Foundation -framework CoreHaptics -framework CoreMotion -framework OpenGLES -framework AVFoundation -framework AudioToolbox -framework GameController -framework CoreMedia -framework CoreVideo -framework CoreBluetooth -framework Metal -framework QuartzCore -framework CoreGraphics -framework CoreFoundation -framework CoreVideo -framework IOSurface -framework IOKit -lobjc -lm -o "$APP/DatomWorld"
 cp tools/earth-moon-ios/Info.plist "$APP/Info.plist"
+cp tools/earth-moon-ios/AppIcon120.png tools/earth-moon-ios/AppIcon180.png "$APP/"
 cp -R "$STAGE/assets/." "$APP/"
 cp "$CHEZ/tpb64l/boot/tpb64l/scheme.boot" "$APP/scheme.boot"
 cp "$CHEZ/tpb64l/boot/tpb64l/petite.boot" "$APP/petite.boot"
