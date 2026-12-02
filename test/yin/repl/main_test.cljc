@@ -394,10 +394,15 @@
         (is (str/includes? refusal ":yang/python") refusal))
       #?(:cljd nil
          :default
-         (is (= [(str "Error: unavailable-parser: Yin REPL language :python"
-                      " is not in the frontend catalog; installed: :clojure :php"
-                      " :python :typescript (ids :yang/clojure :yang/php :yang/python"
-                      " :yang/typescript)")]
+         ;; frontends/standard installs TypeScript only on :clj; Node consumes
+         ;; CST packets (docs/design/yang.typescript.md, portability, lines 111-115).
+         (is (= [#?(:cljs (str "Error: unavailable-parser: Yin REPL language :python"
+                                " is not in the frontend catalog; installed: :clojure :php"
+                                " :python (ids :yang/clojure :yang/php :yang/python)")
+                    :default (str "Error: unavailable-parser: Yin REPL language :python"
+                                  " is not in the frontend catalog; installed: :clojure :php"
+                                  " :python :typescript (ids :yang/clojure :yang/php :yang/python"
+                                  " :yang/typescript)"))]
                 (get-in t [5 1]))))
       (is (= ["3"] (get-in t [6 1]))))
     #?(:cljd
@@ -408,7 +413,7 @@
          (is (not= ["3"] (get-in t [8 1]))
              "the php source is not evaluated as php without the frontend"))
        :default
-       (do
+       (testing "php is installed"
          (is (= "Switched to :yang/php" (first (get-in t [7 1]))))
          (is (= ["3"] (get-in t [8 1])))))
     (is (= "Switched to :yang/clojure" (first (get-in t [9 1]))))
