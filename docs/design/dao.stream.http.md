@@ -1,6 +1,6 @@
 # DaoStream HTTP Boundary
 
-Status: design, not implemented. Subordinate to
+Status: implemented (core + JVM `http-kit` adapter); portable raw-TCP edges proposed in [`dao.stream.http.server.md`](./dao.stream.http.server.md). Subordinate to
 [`dao.stream.md`](./dao.stream.md), which is the contract and wins on any
 disagreement; sibling of [`dao.stream.ws.md`](./dao.stream.ws.md), whose
 deposit model and admission rule it reuses. Every sentence below is a rule.
@@ -39,8 +39,8 @@ written against the contract may not reach for them.
 ## Events in
 
 Wire framing, header parsing and size limits happen below the transform;
-an over-limit or malformed request is answered there (400, 413, 503) and is
-not an event. Every valid request is deposited unjudged. In these examples
+a wire or admission refusal is answered there (400, 413, 414, 417, 431, 501, 503, or 505) and is
+not an event. Every admitted request is deposited unjudged. In these examples
 the exchange id is `[incarnation n]` and strings stand for byte values:
 
 ```clojure
@@ -143,13 +143,12 @@ ordinary streams, so a peer that cannot listen may run the answering
 interpreter against reflections of them served by a reachable peer that
 runs only this boundary. The boundary records no role beyond the exchange.
 
-Hosts: clj (http-kit is already a dependency of the WebSocket transport),
-cljs on Node, cljd. A browser has no listener.
+The existing JVM adapter uses http-kit. The proposed [portable server](./dao.stream.http.server.md) defines raw-TCP edges for JVM, Node.js, Dart, and Jolt. A browser has no listener.
 
 ## Deferred
 
 - An HTTP channel for `dao.stream.remote.md` (request maps by POST, answers
   by a long-lived response) for peers that cannot open a WebSocket.
 - Request bodies as streams rather than one bounded value.
-- TLS termination, CORS and compression: below the transform, unspecified
-  here.
+- TLS termination and compression: below the transform, unspecified here.
+- CORS: composed as an interpreter above the boundary, unspecified here.
