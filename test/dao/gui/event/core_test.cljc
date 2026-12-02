@@ -32,10 +32,11 @@
   (let [state (event/initial-state)]
     (is (= 2 (:dao.gui.event/state-version state)))
     (is (= #{:dao.gui.event/state-version :generation-id :last-runtime-time-us
-             :last-runtime-seq :last-keyboard-seq :active-coordinate-space-id
+             :last-runtime-seq :last-source-priority :last-keyboard-seq
+             :last-wheel-seq :active-coordinate-space-id
              :coordinate-spaces :geometry :profiles :subscriptions
              :subscription-order :pointers :arenas :next-arena-id :timers :focus
-             :keys-down}
+             :keys-down :hovers :hover-cursor}
            (set (keys state))))
     (is (nil? (:generation-id state)))
     (is (nil? (:last-runtime-time-us state)))
@@ -48,7 +49,10 @@
     (is (= [] (:subscription-order state)))
     (is (= {} (:pointers state)))
     (is (= {} (:arenas state)))
-    (is (= 0 (:next-arena-id state)))))
+    (is (= 0 (:next-arena-id state)))
+    ;; v2 hover-path tracking starts empty with the default cursor
+    (is (= {} (:hovers state)))
+    (is (= :default (:hover-cursor state)))))
 
 
 ;; ---------------------------------------------------------------------------
@@ -284,7 +288,9 @@
                                  (u/rt 0 u/t0
                                        :subscription (u/sub-add "s1"
                                                                 ::save))))))
-        torn (step base (u/rt 1 u/t0 :control (u/teardown)))
+        ;; control precedes subscription at one equal timestamp (canonical
+        ;; source order), so the teardown arrives strictly later in time
+        torn (step base (u/rt 1 (inc u/t0) :control (u/teardown)))
         after (step (:state torn)
                     (u/rt 2 u/t0 :subscription (u/sub-add "s2" ::map)))]
     (is (= [] (:outputs torn)))
@@ -365,8 +371,8 @@
 
 (deftest replay-folds-outputs-in-input-order
   (let [inputs [(u/rt 0 u/t0 :subscription (u/sub-add "s1" ::save))
-                (u/rt 1 u/t0 :control (u/teardown))
-                (u/rt 2 u/t0 :subscription (u/sub-add "ignored" ::map))]
+                (u/rt 1 (inc u/t0) :control (u/teardown))
+                (u/rt 2 (+ u/t0 2) :subscription (u/sub-add "ignored" ::map))]
         {:keys [state outputs]} (event/replay (event/initial-state) inputs)]
     (is (= [] outputs))
     ;; teardown released the registry; the post-teardown add was ignored

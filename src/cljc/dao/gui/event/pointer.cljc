@@ -1,14 +1,19 @@
 ;; Pointer packet lifecycle, capture, gesture arenas, recognizer machine
 ;; stepping, arena resolution, and subscriber dispatch. Everything here is
 ;; a pure function of the interpreter value and canonical input data.
+;; v2 additions: v6 affine/3D-projected hit testing with exact local
+;; positions, hover-path tracking with synthetic :pointer/enter and
+;; :pointer/leave transitions and cursor-request effects, and normalized
+;; :wheel routing over declarative :scroll/can-scroll metadata.
 ;; Specification: docs/design/dao.gui.event.md sections Normalized Pointer
 ;; Packets, Frame And Input Causality, Hit Testing And Capture,
 ;; Multi-Pointer Joining, Gesture Arena, Gesture Output, Subscriber Model,
-;; Timers.
+;; Timers; docs/design/dao.gui.event.v2.md sections 2 and 3.
 (ns dao.gui.event.pointer
   (:require [dao.gui.event.decl :as decl]
             [dao.gui.event.fault :as fault]
             [dao.gui.event.geom :as geom]
+            [dao.gui.event.hit :as hit]
             [dao.gui.event.recognizer :as recognizer]
             [dao.gui.event.trace :as trace]))
 
@@ -45,17 +50,21 @@
   "Append one event followed by its fan-out dispatches."
   [acc subscriptions event]
   (let [dispatches (keep (fn [sub]
-                           (when (if (= :pointer (:event-kind sub))
-                                   (and (:raw? sub)
-                                        (= :pointer (:event/kind event))
-                                        (= (:node-id sub) (:node-id event)))
-                                   (and (= :gesture (:event/kind event))
-                                        (= (:node-id sub) (:node-id event))
-                                        (= (:event-kind sub)
-                                           (:gesture/kind event))
-                                        (or (nil? (:gesture/phases sub))
-                                            (contains? (:gesture/phases sub)
-                                                       (:phase event)))))
+                           (when (cond (= :pointer (:event-kind sub))
+                                       (and (:raw? sub)
+                                            (= :pointer (:event/kind event))
+                                            (= (:node-id sub) (:node-id event)))
+                                       (= :wheel (:event-kind sub))
+                                       (and (= :wheel (:event/kind event))
+                                            (= (:node-id sub) (:node-id event)))
+                                       :else
+                                       (and (= :gesture (:event/kind event))
+                                            (= (:node-id sub) (:node-id event))
+                                            (= (:event-kind sub)
+                                               (:gesture/kind event))
+                                            (or (nil? (:gesture/phases sub))
+                                                (contains? (:gesture/phases sub)
+                                                           (:phase event)))))
                              {:dispatch/kind :dao.gui.event/subscriber,
                               :subscription/id (:subscription/id sub),
                               :subscriber/id (:subscriber/id sub),
@@ -64,6 +73,15 @@
                               :event event}))
                          subscriptions)]
     (update acc :events into (concat [event] dispatches))))
+
+
+(defn- live-subscriptions
+  "Current registrations in registration order, evaluated against the
+  live registry (hover, enter/leave, and wheel dispatch are not arena
+  snapshots)."
+  [state]
+  (vec (map (fn [id] (get-in state [:subscriptions id]))
+            (:subscription-order state))))
 
 
 ;; ---------------------------------------------------------------------------
@@ -160,30 +178,32 @@
 ;; Hit testing
 ;; ---------------------------------------------------------------------------
 
-(defn- region-contains?
-  "Half-open containment [x, x+width) x [y, y+height). Malformed
-  non-numeric coordinates match no region: the reducer stays total."
-  [bounds x y]
-  (and (number? x)
-       (number? y)
-       (<= (:x bounds) (double x))
-       (< (double x) (+ (:x bounds) (:width bounds)))
-       (<= (:y bounds) (double y))
-       (< (double y) (+ (:y bounds) (:height bounds)))))
+(defn- hit-info
+  "One hit result: the region plus the exact local-space position, or nil
+  when the region maps no local coordinates at that point."
+  [region x y]
+  {:region region,
+   :local (hit/apply-local (:local-map region) x y)})
 
 
 (defn- hit-region
-  "Topmost region containing the point, or nil, or ::ambiguous when two
-  regions share the greatest effective paint order."
+  "Topmost region containing the point, with its exact local position, or
+  nil, or ::ambiguous when two regions share the greatest effective paint
+  order. Broad-phase AABB first, then the region's exact containment
+  (local extent through :inv-affine / homography, or the screen quad)."
   [regions x y]
-  (let [hits (vec (filter (fn [region] (region-contains? (:bounds region) x y))
-                          regions))]
-    (cond (empty? hits) nil
-          (= 1 (count hits)) (first hits)
-          :else (let [top (apply max (map :paint-order hits))
-                      tops (filter (fn [region] (= (:paint-order region) top))
-                                   hits)]
-                  (if (= 1 (count tops)) (first tops) ::ambiguous)))))
+  (when (and (number? x) (number? y))
+    (let [hits (vec (filter (fn [region]
+                              (hit/region-contains? region (double x) (double y)))
+                            regions))]
+      (cond (empty? hits) nil
+            (= 1 (count hits)) (hit-info (first hits) x y)
+            :else (let [top (apply max (map :paint-order hits))
+                        tops (filter (fn [region] (= (:paint-order region) top))
+                                     hits)]
+                    (if (= 1 (count tops))
+                      (hit-info (first tops) x y)
+                      ::ambiguous))))))
 
 
 ;; ---------------------------------------------------------------------------
@@ -984,25 +1004,41 @@
    :hit-node-id (:node-id region),
    :path (:interaction/path region),
    :arena-id (:arena-id arena),
-   :position (get-in (final-sample packet) [:position])})
+   :position (get-in (final-sample packet) [:position]),
+   ;; capture-consistent local mapping: moves keep reporting local
+   ;; positions in the captured geometry even after the frame changes
+   :local-map (:local-map region),
+   :v6? (:v6? region)})
 
 
 (defn- raw-pointer-event
+  "Targeted raw pointer output. v1 axis-aligned regions produce the exact
+  v1 envelope; regions carrying v6 transformed geometry additionally
+  report the root :position and the exact :local-position derived from
+  the captured region mapping."
   [packet pointer arena]
-  {:event/kind :pointer,
-   :phase (:phase packet),
-   :generation-id (:generation-id packet),
-   :frame-id (:frame-id packet),
-   :coordinate-space-id (:coordinate-space-id packet),
-   :profile-id (:profile-id packet),
-   :input-seq (:input-seq packet),
-   :pointer (:pointer packet),
-   :samples (:samples packet),
-   :node-id (:hit-node-id pointer),
-   :arena-id (:arena-id pointer),
-   :arena/status (:status arena),
-   :origin-frame-id (:frame-id pointer),
-   :target-path (vec (map :node-id (:path pointer)))})
+  (let [base {:event/kind :pointer,
+              :phase (:phase packet),
+              :generation-id (:generation-id packet),
+              :frame-id (:frame-id packet),
+              :coordinate-space-id (:coordinate-space-id packet),
+              :profile-id (:profile-id packet),
+              :input-seq (:input-seq packet),
+              :pointer (:pointer packet),
+              :samples (:samples packet),
+              :node-id (:hit-node-id pointer),
+              :arena-id (:arena-id pointer),
+              :arena/status (:status arena),
+              :origin-frame-id (:frame-id pointer),
+              :target-path (vec (map :node-id (:path pointer)))}]
+    (if-not (:v6? pointer)
+      base
+      (let [position (get-in (final-sample packet) [:position])
+            enriched (assoc base :position position)
+            local (hit/apply-local (:local-map pointer)
+                                   (:x position)
+                                   (:y position))]
+        (if (some? local) (assoc enriched :local-position local) enriched)))))
 
 
 (defn- fan-raw
@@ -1575,9 +1611,12 @@
                                :hit-node-id nil,
                                :path nil,
                                :arena-id nil,
-                               :position (get-in sample [:position])})
+                               :position (get-in sample [:position]),
+                               :local-map nil,
+                               :v6? false})
                       :else
-                      (join-or-create-arena acc packet hit time-us))))))))
+                      (join-or-create-arena acc packet (:region hit)
+                                            time-us))))))))
 
 
 (defn- step-one-candidate*
@@ -1810,11 +1849,147 @@
                      (if arena (:subscriptions arena) [])))))))
 
 
+;; ---------------------------------------------------------------------------
+;; Hover-path tracking, synthetic enter/leave, and cursor effects (v2)
+;; ---------------------------------------------------------------------------
+
+(defn- hover-transition
+  "Split an old and a new hover path into leaves and enters around their
+  shared prefix. Leaves are ordered innermost-first and enters
+  outermost-first, so a move between two nodes under one shared ancestor
+  emits exactly one leave followed by one enter."
+  [old-path new-path]
+  (let [shared (count (take-while (fn [[a b]] (= a b))
+                                  (map vector (vec old-path) (vec new-path))))
+        leaves (vec (reverse (drop shared (vec old-path))))
+        enters (vec (drop shared (vec new-path)))]
+    {:leaves leaves, :enters enters}))
+
+
+(defn- hover-transition-event
+  "One synthetic :pointer/enter or :pointer/leave transition value. These
+  are first-class pointer events: they fan out to raw pointer
+  subscriptions for their node and carry the root :position plus the
+  :local-position whenever a local mapping resolves."
+  [src phase node-id path position local]
+  (let [base {:event/kind :pointer,
+              :phase phase,
+              :generation-id (:generation-id src),
+              :frame-id (:frame-id src),
+              :coordinate-space-id (:coordinate-space-id src),
+              :profile-id (:profile-id src),
+              :input-seq (:input-seq src),
+              :pointer (:pointer src),
+              :position position,
+              :node-id node-id,
+              :arena-id nil,
+              :arena/status nil,
+              :origin-frame-id nil,
+              :target-path (vec path)}]
+    (if (some? local) (assoc base :local-position local) base)))
+
+
+(defn- hover-cursor-of
+  "Effective cursor kind for the current hover state: the innermost node
+  along the lowest pointer id's hover path whose :op/meta declares
+  :gui/cursor, or :default when nothing is hovered or no ancestor
+  declares one."
+  [state]
+  (let [hovers (:hovers state)
+        pid (first (trace/edn-sort (keys hovers)))
+        path (vec (get-in hovers [pid :path] []))]
+    (if (empty? path)
+      :default
+      (or (some (fn [node-id]
+                  (get-in state [:geometry :node-metas node-id :gui/cursor]))
+                (reverse path))
+          :default))))
+
+
+(defn- update-hover-cursor
+  "Emit one :dao.gui.event/cursor-request effect when the effective
+  cursor kind changed."
+  [acc]
+  (let [cursor (hover-cursor-of (:state acc))]
+    (if (= cursor (:hover-cursor (:state acc)))
+      acc
+      (-> acc
+          (assoc-in [:state :hover-cursor] cursor)
+          (update :effects conj {:effect/kind :dao.gui.event/cursor-request,
+                                 :cursor/kind cursor})))))
+
+
+(defn- transition-hover
+  "Resolve one hover position for pointer-id against the active hit
+  index: emit the path-change transitions, store the new hover record,
+  optionally emit the raw :hover packet event (pointer packets only, never
+  presentation refreshes), and refresh the cursor effect."
+  [acc pid old-record h pos src emit-hover-event?]
+  (let [region (:region h)
+        old-path (vec (get old-record :path []))
+        new-path (if region
+                   (vec (map :node-id (:interaction/path region)))
+                   [])
+        {:keys [leaves enters]} (hover-transition old-path new-path)
+        old-map (:local-map old-record)
+        local-at (fn [local-map]
+                   (hit/apply-local local-map (:x pos) (:y pos)))
+        subs (fn [state] (live-subscriptions state))
+        acc (assoc-in acc
+                      [:state :hovers pid]
+                      {:path new-path,
+                       :position pos,
+                       :local-map (:local-map region),
+                       :v6? (boolean (:v6? region)),
+                       :src src})
+        acc (reduce (fn [acc node-id]
+                      (acc-event acc
+                                 (subs (:state acc))
+                                 (hover-transition-event
+                                   src :leave node-id old-path pos
+                                   (local-at old-map))))
+                    acc
+                    leaves)
+        acc (reduce (fn [acc node-id]
+                      (acc-event acc
+                                 (subs (:state acc))
+                                 (hover-transition-event
+                                   src :enter node-id new-path pos
+                                   (local-at (:local-map region)))))
+                    acc
+                    enters)
+        acc (if (and emit-hover-event? (some? region))
+              (let [base {:event/kind :pointer,
+                          :phase :hover,
+                          :generation-id (:generation-id src),
+                          :frame-id (:frame-id src),
+                          :coordinate-space-id (:coordinate-space-id src),
+                          :profile-id (:profile-id src),
+                          :input-seq (:input-seq src),
+                          :pointer (:pointer src),
+                          :samples (:samples src),
+                          :node-id (:node-id region),
+                          :arena-id nil,
+                          :arena/status nil,
+                          :origin-frame-id nil,
+                          :target-path new-path}
+                    event (if-not (:v6? region)
+                            base
+                            (let [local (local-at (:local-map region))]
+                              (if (some? local)
+                                (assoc base :position pos :local-position local)
+                                base)))]
+                (acc-event acc (subs (:state acc)) event))
+              acc)]
+    (update-hover-cursor acc)))
+
+
 (defn- process-hover
   [acc packet _time-us]
   (let [pointer-id (get-in packet [:pointer :id])
         active-contact? (contains? (:pointers (:state acc)) pointer-id)
-        sample (final-sample packet)]
+        sample (final-sample packet)
+        pos (:position sample)]
     (cond active-contact? (update acc
                                   :diagnostics
                                   conj
@@ -1822,36 +1997,236 @@
                                     :dao.gui.event/duplicate-pointer-down
                                     :error :hover-for-active-contact
                                     :pointer-id pointer-id))
-          :else (let [hit (hit-region (get-in (:state acc) [:geometry :regions])
-                                      (get-in sample [:position :x])
-                                      (get-in sample [:position :y]))]
-                  (if (or (nil? hit) (= ::ambiguous hit))
-                    acc
-                    (let [event {:event/kind :pointer,
-                                 :phase :hover,
-                                 :generation-id (:generation-id packet),
-                                 :frame-id (:frame-id packet),
-                                 :coordinate-space-id (:coordinate-space-id
-                                                        packet),
-                                 :profile-id (:profile-id packet),
-                                 :input-seq (:input-seq packet),
-                                 :pointer (:pointer packet),
-                                 :samples (:samples packet),
-                                 :node-id (:node-id hit),
-                                 :arena-id nil,
-                                 :arena/status nil,
-                                 :origin-frame-id nil,
-                                 :target-path (vec (map :node-id
-                                                        (:interaction/path hit)))}
-                          subscriptions
-                          (filter (fn [sub]
-                                    (and (= :pointer (:event-kind sub))
-                                         (:raw? sub)
-                                         (= (:node-id hit) (:node-id sub))))
-                                  (map (fn [id]
-                                         (get-in (:state acc) [:subscriptions id]))
-                                       (:subscription-order (:state acc))))]
-                      (acc-event acc subscriptions event)))))))
+          :else (let [h (hit-region (get-in (:state acc) [:geometry :regions])
+                                    (:x pos)
+                                    (:y pos))]
+                  (let [acc (if (= ::ambiguous h)
+                              (update acc :diagnostics conj
+                                      (fault/diagnostic
+                                        :dao.gui.event/unsupported-region
+                                        :error :ambiguous-precedence))
+                              acc)
+                        old-record (get-in (:state acc) [:hovers pointer-id])
+                        src {:generation-id (:generation-id packet),
+                             :frame-id (:frame-id packet),
+                             :coordinate-space-id (:coordinate-space-id
+                                                    packet),
+                             :profile-id (:profile-id packet),
+                             :input-seq (:input-seq packet),
+                             :pointer (:pointer packet),
+                             :samples (:samples packet)}]
+                    (transition-hover acc pointer-id old-record
+                                      (when-not (= ::ambiguous h) h) pos src
+                                      true))))))
+
+
+(defn refresh-hovers
+  "Re-hit-test every tracked hover position against newly presented
+  geometry. Synthetic enter and leave transitions fire on presentation
+  changes without pointer movement (a layout shift under a stationary
+  pointer); the stored position is re-resolved in the new frame. Returns
+  {:state ... :outputs [...]}. Called by the geometry step after the new
+  hit index is installed."
+  [state frame-id]
+  (let [acc (reduce (fn [acc pid]
+                      (let [record (get-in acc [:state :hovers pid])
+                            pos (:position record)
+                            h (hit-region (get-in acc [:state :geometry :regions])
+                                          (:x pos)
+                                          (:y pos))
+                            src (assoc (:src record) :frame-id frame-id)]
+                        (let [acc (if (= ::ambiguous h)
+                                    (update acc :diagnostics conj
+                                            (fault/diagnostic
+                                              :dao.gui.event/unsupported-region
+                                              :error :ambiguous-precedence))
+                                    acc)]
+                          (transition-hover acc pid record
+                                            (when-not (= ::ambiguous h) h)
+                                            pos src false))))
+                    (acc-new state)
+                    (trace/edn-sort (keys (:hovers state))))]
+    {:state (:state acc), :outputs (acc-outputs acc)}))
+
+
+(defn clear-hovers
+  "Drop all tracked hover state — terminal reset, coordinate-space change,
+  input loss, and teardown all invalidate hover hit resolution — emitting
+  the pending :pointer/leave transitions and the cursor return to
+  :default. Returns [state outputs]."
+  [state]
+  (let [acc (reduce (fn [acc pid]
+                      (let [record (get-in acc [:state :hovers pid])
+                            pos (:position record)
+                            path (vec (get record :path []))
+                            src (:src record)
+                            local (hit/apply-local (:local-map record)
+                                                   (:x pos)
+                                                   (:y pos))]
+                        (reduce (fn [acc node-id]
+                                  (acc-event acc
+                                             (live-subscriptions (:state acc))
+                                             (hover-transition-event
+                                               src :leave node-id path pos
+                                               local)))
+                                acc
+                                (vec (reverse path)))))
+                    (acc-new state)
+                    (trace/edn-sort (keys (:hovers state))))
+        acc (assoc-in acc [:state :hovers] {})
+        acc (update-hover-cursor acc)]
+    [(:state acc) (acc-outputs acc)]))
+
+
+;; ---------------------------------------------------------------------------
+;; Wheel routing (v2)
+;; ---------------------------------------------------------------------------
+
+(def ^:private legal-wheel-phases
+  #{:began :changed :ended :momentum :discrete})
+
+
+(def ^:private legal-wheel-units #{:pixel :line :page})
+
+
+(def ^:private wheel-modifiers
+  #{:shift :control :alt :meta :caps-lock :num-lock :scroll-lock})
+
+
+(defn- malformed-wheel-event?
+  [value]
+  (or (not (map? (:position value)))
+      (not (fault/finite-number? (:x (:position value))))
+      (not (fault/finite-number? (:y (:position value))))
+      (not (map? (:delta value)))
+      (not (fault/finite-number? (get (:delta value) :x 0)))
+      (not (fault/finite-number? (get (:delta value) :y 0)))
+      (not (integer? (:input-seq value)))
+      (and (contains? value :time-us) (not (integer? (:time-us value))))
+      (and (contains? value :frame-id) (not (integer? (:frame-id value))))
+      (not (contains? legal-wheel-phases (:phase value)))
+      (and (contains? value :delta/unit)
+           (not (contains? legal-wheel-units (:delta/unit value))))
+      (and (contains? value :modifiers)
+           (or (not (set? (:modifiers value)))
+               (not (every? wheel-modifiers (:modifiers value)))))))
+
+
+(defn- wheel-directions
+  "Scroll directions demanded by a wheel delta in GUI Cartesian logical
+  pixels (y up): a negative y component scrolls up and a positive one
+  down; a negative x scrolls left and a positive one right."
+  [delta]
+  (let [dx (double (get delta :x 0))
+        dy (double (get delta :y 0))]
+    (cond-> #{}
+      (neg? dx) (conj :left)
+      (pos? dx) (conj :right)
+      (neg? dy) (conj :up)
+      (pos? dy) (conj :down))))
+
+
+(defn- scroll-target
+  "Innermost interaction-path entry whose :op/meta :scroll/can-scroll
+  covers every direction demanded by the wheel delta, or nil. Selection is
+  declarative and one-shot: the reducer picks the target in a single
+  deterministic step instead of consulting a synchronous consumed?
+  callback."
+  [path node-metas directions]
+  (first (keep (fn [entry]
+                 (let [can (get (:op/meta entry) :scroll/can-scroll
+                                (get-in node-metas [(:node-id entry)
+                                                    :scroll/can-scroll]))]
+                   (when (and (set? can)
+                              (every? (fn [d] (contains? can d)) directions))
+                     (:node-id entry))))
+               (reverse (vec path)))))
+
+
+(defn- wheel-event
+  "Targeted wheel dispatch value: the normalized value plus the selected
+  scroll target, the hit path, and its local position. An ancestor
+  without a hit region of its own uses the original hit coordinates."
+  [packet h target-node-id local]
+  (let [region (:region h)
+        base {:event/kind :wheel,
+              :phase (:phase packet),
+              :generation-id (:generation-id packet),
+              :frame-id (:frame-id packet),
+              :coordinate-space-id (:coordinate-space-id packet),
+              :input-seq (:input-seq packet),
+              :time-us (:time-us packet),
+              :position (:position packet),
+              :delta (:delta packet),
+              :delta/unit (or (:delta/unit packet) :pixel),
+              :modifiers (or (:modifiers packet) #{}),
+              :node-id target-node-id,
+              :target-path (vec (map :node-id (:interaction/path region)))}]
+    (if (some? local) (assoc base :local-position local) base)))
+
+
+(defn step-wheel
+  "One normalized :wheel runtime value: validated, hit-tested at
+  :position against active presented geometry, and routed to the
+  innermost scroll-capable target along the hit interaction path. A value
+  demanding no direction, hitting nothing, or finding no capable target
+  dispatches nothing (dropped without a diagnostic, like a hover miss).
+  Wheel input sequences are modality-local with their own anchor; a gap
+  emits :input-sequence-gap and re-anchors without cancelling anything,
+  because wheel routing holds no state between values."
+  [state runtime-input]
+  (let [packet (:runtime/value runtime-input)
+        {:keys [generation-id coordinate-space-id input-seq]} packet
+        {adopted :state fault-out :fault}
+        (fault/adopt-or-stale-generation state generation-id)]
+    (cond (malformed-wheel-event? packet)
+          {:state state,
+           :outputs [(fault/diagnostic :dao.gui.event/malformed-wheel-event
+                                       :error :malformed-wheel-event)]}
+          (some? fault-out) {:state state, :outputs [fault-out]}
+          (not= coordinate-space-id (:active-coordinate-space-id adopted))
+          {:state state,
+           :outputs [(fault/diagnostic :dao.gui.event/coordinate-space-mismatch
+                                       :error :coordinate-space-mismatch
+                                       :coordinate-space-id coordinate-space-id)]}
+          :else
+          (let [expected (:last-wheel-seq adopted)
+                gap? (and (some? expected) (not= input-seq (inc expected)))
+                base (assoc adopted :last-wheel-seq input-seq)
+                gap-out (when gap?
+                          (fault/diagnostic :dao.gui.event/input-sequence-gap
+                                            :error :missing-input-seq
+                                            :input-seq input-seq))
+                {:keys [regions node-metas]} (:geometry base)
+                {:keys [x y]} (:position packet)
+                h (hit-region regions x y)
+                directions (wheel-directions (:delta packet))
+                target (when (and (map? h) (seq directions))
+                         (scroll-target (:interaction/path (:region h))
+                                        node-metas directions))
+                acc (cond (= ::ambiguous h)
+                          (-> (acc-new base)
+                              (update :diagnostics
+                                      conj
+                                      (fault/diagnostic
+                                        :dao.gui.event/unsupported-region
+                                        :error :ambiguous-precedence)))
+                          (nil? target)
+                          (acc-new base)
+                          :else
+                          (let [target-hit (if (= target (get-in h [:region :node-id]))
+                                             h
+                                             (hit-region
+                                               (filter #(= target (:node-id %)) regions)
+                                               x y))]
+                            (acc-event (acc-new base)
+                                       (live-subscriptions base)
+                                       (wheel-event packet h target
+                                                    (:local (if (map? target-hit)
+                                                              target-hit h))))))]
+            {:state (:state acc),
+             :outputs (cond-> (acc-outputs acc)
+                        gap-out (conj gap-out))}))))
 
 
 ;; ---------------------------------------------------------------------------

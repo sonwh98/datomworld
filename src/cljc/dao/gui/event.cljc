@@ -12,6 +12,7 @@
 (ns dao.gui.event
   (:require [dao.gui.event.decl :as decl]
             [dao.gui.event.fault :as fault]
+            [dao.gui.event.hit :as hit]
             [dao.gui.event.keyboard :as keyboard]
             [dao.gui.event.pointer :as pointer]
             [dao.gui.event.trace :as trace]
@@ -22,9 +23,10 @@
 
 
 (def legal-runtime-sources
-  "The only legal :runtime/source values in version 2."
+  "The only legal :runtime/source values. V2 extends the closed v1 set
+  with :wheel, :text, :gamepad, and :foreign-surface."
   #{:geometry :profile :pointer :keyboard :timer :subscription :terminal
-    :control})
+    :control :wheel :text :gamepad :foreign-surface})
 
 
 (def standard-gesture-kinds
@@ -51,7 +53,52 @@
   {:pointer #{:pointer},
    :keyboard #{:keyboard},
    :timer #{:dao.gui.event/timer-fired},
-   :control #{:dao.gui.event/teardown}})
+   :control #{:dao.gui.event/teardown},
+   ;; v2 modalities: :wheel is implemented by this slice; :text, :gamepad,
+   ;; and :foreign-surface validate against these kind tables now and
+   ;; receive their reducers in slices ev2-2 through ev2-4
+   :wheel #{:wheel},
+   :text #{:text-commit :ime-preedit},
+   :gamepad #{:gamepad},
+   :foreign-surface #{:foreign-surface/attached :foreign-surface/detached
+                      :foreign-surface/gesture-yield
+                      :foreign-surface/cursor}})
+
+
+(def ^:private source-priorities
+  {:control 0,
+   :terminal 1,
+   :geometry 1,
+   :profile 1,
+   :subscription 2,
+   :keyboard 3,
+   :text 4,
+   :pointer 5,
+   :wheel 6,
+   :gamepad 7,
+   ;; priority 8 is reserved for :xr (dao.postgraphics.v9.md section 4.1)
+   :foreign-surface 9,
+   :timer 10})
+
+
+(defn source-priority
+  "The v2 equal-timestamp source priority of one canonical input:
+  control values first, then terminal reset / coordinate-space /
+  input-loss / profile / geometry / foreign-surface lifecycle values,
+  then subscription and focus commands, keyboard, text, pointer, wheel,
+  gamepad, reserved :xr, inbound foreign-surface events, and finally
+  timer results. The multiplexer emits values already in this order —
+  dao.gui.event retains no hidden sorting buffer — so the reducer treats
+  a strictly regressing priority at one equal timestamp as a protocol
+  violation (:dao.gui.event/late-runtime-input), while :runtime/seq
+  remains the final tie-break inside one priority."
+  [source value]
+  (if (= :foreign-surface source)
+    (if (contains? #{:foreign-surface/attached :foreign-surface/detached}
+                   (:input/kind value))
+      1
+      9)
+    (get source-priorities source)))
 
 
 ;; ---------------------------------------------------------------------------
@@ -65,7 +112,9 @@
    :generation-id nil,
    :last-runtime-time-us nil,
    :last-runtime-seq -1,
+   :last-source-priority nil,
    :last-keyboard-seq nil,
+   :last-wheel-seq nil,
    :focus {:id nil, :node-id nil, :generation-id nil},
    :keys-down [],
    :active-coordinate-space-id nil,
@@ -77,7 +126,10 @@
    :pointers {},
    :arenas {},
    :next-arena-id 0,
-   :timers {}})
+   :timers {},
+   ;; v2 hover-path tracking per pointer id and the current cursor kind
+   :hovers {},
+   :hover-cursor :default})
 
 
 (defn fixture-projection
@@ -140,7 +192,7 @@
 
 (defn- legal-event-kind?
   [k]
-  (or (contains? #{:pointer :keyboard} k)
+  (or (contains? #{:pointer :keyboard :wheel} k)
       (contains? standard-gesture-kinds k)
       (qualified-keyword? k)))
 
@@ -207,6 +259,9 @@
                                (nil? node-id)
                                (not (legal-event-kind? event-kind))
                                (and (= :keyboard event-kind) raw?)
+                               ;; the wheel stream is already raw device
+                               ;; data, like the keyboard stream
+                               (and (= :wheel event-kind) raw?)
                                (and (= :keyboard event-kind) (some? phases))
                                (and (= :keyboard event-kind)
                                     (some? keyboard-phases)
@@ -259,8 +314,9 @@
         [k-cancelled k-outputs] (keyboard/cancel-held-keys cancelled
                                                            (:runtime/seq
                                                              runtime-input)
-                                                           :teardown)]
-    {:state (-> k-cancelled
+                                                           :teardown)
+        [h-st h-outs] (pointer/clear-hovers k-cancelled)]
+    {:state (-> h-st
                 (assoc :closed true)
                 (assoc :focus {:id nil, :node-id nil, :generation-id nil})
                 (assoc :subscriptions {})
@@ -268,7 +324,7 @@
                 (assoc :pointers {})
                 (assoc :arenas {})),
      ;; pointer cancels precede keyboard cancels in teardown
-     :outputs (into outputs k-outputs)}))
+     :outputs (-> (vec outputs) (into k-outputs) (into h-outs))}))
 
 
 ;; ---------------------------------------------------------------------------
@@ -276,8 +332,13 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- valid-region?
+  "v1 axis-aligned regions carry :bounds and :paint-order; v6 transformed
+  regions additionally carry a screen :quad, an :inv-affine or
+  :inv-homography, and a :local-size. The AABB broad phase stays
+  mandatory for every shape."
   [region]
-  (let [bounds (:bounds region)]
+  (let [bounds (:bounds region)
+        local-size (:local-size region)]
     (and (map? bounds)
          (fault/finite-number? (:x bounds))
          (fault/finite-number? (:y bounds))
@@ -285,40 +346,105 @@
          (fault/finite-number? (:height bounds))
          (>= (:width bounds) 0)
          (>= (:height bounds) 0)
-         (fault/finite-number? (:paint-order region)))))
+         (fault/finite-number? (:paint-order region))
+         (or (nil? (:quad region))
+             (and (vector? (:quad region))
+                  (= 4 (count (:quad region)))
+                  (every? hit/finite-pair? (:quad region))))
+         (or (nil? (:inv-affine region))
+             (hit/finite-vec? (:inv-affine region) 6))
+         (or (nil? (:inv-homography region))
+             (hit/finite-vec? (:inv-homography region) 9))
+         (or (nil? local-size)
+             (and (map? local-size)
+                  (fault/finite-number? (:width local-size))
+                  (fault/finite-number? (:height local-size))
+                  (>= (:width local-size) 0)
+                  (>= (:height local-size) 0))))))
 
 
 (defn- validate-node
   "Validate one presented node. Returns {:regions [...] :diagnostics [...]}
-  where regions carry the node's interaction path for hit testing."
+  where regions carry the node's interaction path for hit testing and the
+  resolved v6 local mapping. The presented node's :op/meta is merged into
+  its own interaction-path entry (the entry's explicit meta wins per key)
+  so wheel routing and cursor resolution read one authoritative place."
   [node]
   (let [node-id (:node-id node)
-        path (vec (:interaction/path node))
+        node-meta (:op/meta node)
+        path0 (vec (:interaction/path node))
+        path (mapv (fn [entry]
+                     (if (= node-id (:node-id entry))
+                       (update entry
+                               :op/meta
+                               (fn [m] (merge node-meta (or m {}))))
+                       entry))
+                   path0)
         recognizers-by-node (into {}
                                   (map (fn [entry]
                                          [(:node-id entry)
                                           (vec (:recognizers entry))])
                                        path))]
-    (reduce (fn [{:keys [regions diagnostics seen]} region]
+    (reduce (fn [{:keys [regions diagnostics]} region]
               (if (valid-region? region)
-                {:regions (conj regions
-                                {:node-id node-id,
-                                 :interaction/path path,
-                                 :recognizers-by-node recognizers-by-node,
-                                 :touch-action (:touch-action node),
-                                 :bounds (:bounds region),
-                                 :paint-order (:paint-order region)}),
-                 :diagnostics diagnostics,
-                 :seen seen}
+                (let [local-map (hit/resolve-local-map region)]
+                  (if (= ::hit/degenerate local-map)
+                    {:regions regions,
+                     :diagnostics
+                     (conj diagnostics
+                           (fault/diagnostic
+                             :dao.gui.event/unsupported-region
+                             :warning :unresolvable-geometry
+                             :node-id node-id))}
+                    {:regions (conj regions
+                                    {:node-id node-id,
+                                     :interaction/path path,
+                                     :recognizers-by-node recognizers-by-node,
+                                     :touch-action (:touch-action node),
+                                     :bounds (:bounds region),
+                                     :paint-order (:paint-order region),
+                                     :quad (when (:quad region)
+                                             (mapv (fn [p]
+                                                     [(double (nth p 0))
+                                                      (double (nth p 1))])
+                                                   (:quad region))),
+                                     :local-map local-map,
+                                     :v6? (boolean (or (:quad region)
+                                                       (:inv-affine region)
+                                                       (:inv-homography
+                                                         region)))}),
+                     :diagnostics diagnostics}))
                 {:regions regions,
                  :diagnostics (conj diagnostics
                                     (fault/diagnostic
                                       :dao.gui.event/unsupported-region
                                       :warning :invalid-region
-                                      :node-id node-id)),
-                 :seen seen}))
-            {:regions [], :diagnostics [], :seen #{}}
+                                      :node-id node-id))}))
+            {:regions [], :diagnostics []}
             (:regions node))))
+
+
+(defn- node-meta-index
+  "node-id -> op/meta over every presented node and interaction path:
+  the per-node index behind cursor resolution for hover paths that
+  persist across frames. Node meta merges first; explicit path-entry
+  metadata wins per key."
+  [nodes]
+  (reduce (fn [acc node]
+            (as-> acc a
+                  (reduce (fn [acc entry]
+                            (if-some [m (:op/meta entry)]
+                              (update acc
+                                      (:node-id entry)
+                                      (fn [prev] (merge (or prev {}) m)))
+                              acc))
+                          a
+                          (:interaction/path node))
+                  (if-some [m (:op/meta node)]
+                    (update a (:node-id node) #(merge m (or % {})))
+                    a)))
+          {}
+          (vec nodes)))
 
 
 (defn- validate-path-declarations
@@ -399,11 +525,20 @@
                                        (into (:diagnostics node-result))),
                                    :seen (:seen path-result)}))
                               {:regions [], :diagnostics [], :seen #{}}
-                              (vec (:nodes value)))]
-                  {:state (assoc adopted
-                                 :geometry {:active value,
-                                            :regions (:regions validated)}),
-                   :outputs (:diagnostics validated)}))))
+                              (vec (:nodes value)))
+                      installed (assoc adopted
+                                       :geometry
+                                       {:active value,
+                                        :regions (:regions validated),
+                                        :node-metas (node-meta-index
+                                                      (:nodes value))})
+                      ;; presentation changes re-resolve tracked hover
+                      ;; positions: enter/leave fire without pointer movement
+                      {hover-state :state, hover-outputs :outputs}
+                      (pointer/refresh-hovers installed frame-id)]
+                  {:state hover-state,
+                   :outputs (into (vec (:diagnostics validated))
+                                  hover-outputs)}))))
 
 
 (defn- step-profile
@@ -453,7 +588,8 @@
                    :arenas {}
                    :timers timers
                    :last-input-seq nil
-                   :last-keyboard-seq nil),
+                   :last-keyboard-seq nil
+                   :last-wheel-seq nil),
      :outputs timer-effects}))
 
 
@@ -464,9 +600,12 @@
                                                  (:runtime/seq runtime-input)
                                                  :reset
                                                  false)
+        ;; reset invalidates hover hit resolution: the pending leave
+        ;; transitions are observable before the generation state clears
+        [h-st h-outs] (pointer/clear-hovers st)
         {gen-st :state, gen-outs :outputs}
-        (clear-generation-state st (:generation-id value))]
-    {:state gen-st, :outputs (into outs gen-outs)}))
+        (clear-generation-state h-st (:generation-id value))]
+    {:state gen-st, :outputs (into (into outs h-outs) gen-outs)}))
 
 
 (defn- step-coordinate-space-change
@@ -496,22 +635,28 @@
       :else (let [[cancel-state cancel-outputs]
                   (pointer/cancel-all-arenas adopted :coordinate-space-change)
                   [timers timer-effects] (fault/scheduled-timer-cancels
-                                           (:timers cancel-state))]
-              {:state (-> cancel-state
-                          (assoc :active-coordinate-space-id
-                                 coordinate-space-id)
-                          (update :coordinate-spaces
-                                  assoc
-                                  coordinate-space-id
-                                  {:id coordinate-space-id,
-                                   :viewport {:width (:width viewport),
-                                              :height (:height viewport)}})
-                          (assoc :geometry {:active nil})
-                          (assoc :timers timers)),
+                                           (:timers cancel-state))
+                  ;; positions no longer resolve in the old space: hover
+                  ;; tracking drops with observable leaves
+                  [space-state space-outputs]
+                  (pointer/clear-hovers
+                    (-> cancel-state
+                        (assoc :active-coordinate-space-id coordinate-space-id)
+                        (update :coordinate-spaces
+                                assoc
+                                coordinate-space-id
+                                {:id coordinate-space-id,
+                                 :viewport {:width (:width viewport),
+                                            :height (:height viewport)}})
+                        (assoc :geometry {:active nil})
+                        (assoc :timers timers)))]
+              {:state space-state,
                ;; the arena cancellations are observable output, not an
                ;; implementation detail: cancellation effects before
                ;; cancellation events before their dispatches
-               :outputs (into (vec cancel-outputs) timer-effects)}))))
+               :outputs (-> (vec cancel-outputs)
+                            (into timer-effects)
+                            (into space-outputs))}))))
 
 
 (defn- step-input-loss
@@ -531,9 +676,10 @@
                                                                (:runtime/seq
                                                                  runtime-input)
                                                                :input-loss
-                                                               false)]
+                                                               false)
+        [h-st h-outs] (pointer/clear-hovers k-cancelled)]
     ;; pointer cancels precede keyboard cancels in input-loss
-    {:state k-cancelled, :outputs (into outputs k-outputs)}))
+    {:state h-st, :outputs (-> (vec outputs) (into k-outputs) (into h-outs))}))
 
 
 (defn- step-terminal
@@ -573,6 +719,17 @@
   (pointer/step-timer state runtime-input))
 
 
+(defn- step-deferred-modality
+  "The :text, :gamepad, and :foreign-surface sources are legal runtime
+  input as of v2 — their envelopes validate against the source/kind
+  tables and the equal-timestamp priority order — but their reducers are
+  delivered by slices ev2-2 (text and IME), ev2-3 (gamepad and spatial
+  focus), and ev2-4 (foreign-surface forwarding and gesture yield). Until
+  then the values hold interpreter state without observable effect."
+  [state _value]
+  {:state state, :outputs []})
+
+
 (def ^:private source-handlers
   {:subscription step-subscription,
    :control step-teardown,
@@ -581,7 +738,11 @@
    :terminal step-terminal,
    :pointer step-pointer,
    :keyboard keyboard/step-keyboard,
-   :timer step-timer})
+   :timer step-timer,
+   :wheel pointer/step-wheel,
+   :text step-deferred-modality,
+   :gamepad step-deferred-modality,
+   :foreign-surface step-deferred-modality})
 
 
 ;; ---------------------------------------------------------------------------
@@ -629,21 +790,39 @@
                                       :dao.gui.event/late-runtime-input
                                       :error
                                       :regressing-time)])}
-            (let [handler (get source-handlers source)
-                  ;; All handlers except geometry and profile consume the
-                  ;; full envelope; those two handlers need only the value.
-                  handler-args (if (contains? #{:pointer :keyboard :timer
-                                                :subscription :terminal
-                                                :control}
-                                              source)
-                                 [state runtime-input]
-                                 [state value])
-                  {handler-state :state, outputs :outputs} (apply handler
-                                                                  handler-args)]
-              {:state (assoc handler-state
-                             :last-runtime-time-us time-us
-                             :last-runtime-seq rt-seq),
-               :outputs (tag-outputs rt-seq (vec outputs))})))))))
+            (let [priority (source-priority source value)]
+              (if (and (= time-us (:last-runtime-time-us state))
+                       (some? (:last-source-priority state))
+                       (< priority (:last-source-priority state)))
+                ;; the v2 equal-timestamp priority order binds the
+                ;; multiplexer; a strictly regressing priority at one
+                ;; timestamp is a protocol violation, not a reordering
+                ;; instruction — the reducer never sorts
+                {:state state,
+                 :outputs (tag-outputs
+                            rt-seq
+                            [(fault/diagnostic
+                               :dao.gui.event/late-runtime-input
+                               :error
+                               :source-priority-order
+                               :runtime/source source)])}
+                (let [handler (get source-handlers source)
+                      ;; All handlers except geometry and profile consume
+                      ;; the full envelope; those two handlers need only
+                      ;; the value.
+                      handler-args (if (contains? #{:pointer :keyboard :timer
+                                                    :subscription :terminal
+                                                    :control :wheel}
+                                                  source)
+                                     [state runtime-input]
+                                     [state value])
+                      {handler-state :state, outputs :outputs}
+                      (apply handler handler-args)]
+                  {:state (assoc handler-state
+                                 :last-runtime-time-us time-us
+                                 :last-runtime-seq rt-seq
+                                 :last-source-priority priority),
+                   :outputs (tag-outputs rt-seq (vec outputs))})))))))))
 
 
 (defn replay
@@ -668,13 +847,16 @@
 
 (defn- route-destination
   "Destination stream key of one reducer output. Routing never reorders:
-  pending records keep complete reducer-output order."
+  pending records keep complete reducer-output order. Wheel events ride
+  the targeted pointer stream: the seven runtime-owned outputs of one
+  binding are unchanged by v2."
   [output]
   (cond (:diagnostic/kind output) :diagnostic
         (:dispatch/kind output) :dispatch
         (:effect/kind output) :effects
         (= :gesture (:event/kind output)) :gesture
         (= :pointer (:event/kind output)) :pointer
+        (= :wheel (:event/kind output)) :pointer
         (= :keyboard (:event/kind output)) :keyboard
         :else :trace))
 
