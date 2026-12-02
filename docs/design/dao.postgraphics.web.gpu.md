@@ -597,8 +597,8 @@ shape as the Flutter host.
 
 ```text
 (postgraphics-widget frame-stream
-                     & {:keys [on-error
-                               signal-stream
+                     & {:keys [signal-stream
+                               on-error          ; deprecated, host-local
                                canvas-attrs
                                submit!
                                viewport-size
@@ -621,8 +621,8 @@ The WebGPU terminal consumes the cursor, not the transport.
 
 Options:
 
-- `:on-error` - optional callback invoked for every canonical frame rejection
-- `:signal-stream` - optional stream for canonical terminal signals
+- `:signal-stream` - optional stream for canonical terminal signals (the widget's public error interface for canonical frame rejections; when omitted, no canonical signal is emitted and only a host-local console diagnostic is produced outside the canonical contract)
+- `:on-error` - **deprecated, host-local, outside the canonical contract**; still accepted by `web.cljs` for existing callers and removed together with the Flutter and shared-terminal callbacks in slice `pg-onerror-removal`
 - `:canvas-attrs` - optional Hiccup attributes merged onto the internal canvas
 - `:submit!` - optional host encoder called as `(submit! canvas lowered-frame)`
 - `:viewport-size` - optional function returning `[width height]`

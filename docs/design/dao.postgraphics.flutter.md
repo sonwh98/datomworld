@@ -530,8 +530,8 @@ getter, the VM MAY detect disposal lazily — by trapping the Flutter
 runtime error that occurs when `ImageShader` is constructed against a
 disposed image — and convert it to the canonical rejection. A
 disposed image that survives `validate-frame!` and is detected only
-during paint MUST still emit a Frame Rejection Signal and invoke
-`:on-error`. The rejected frame is treated as not-presented, with the
+during paint MUST still emit a Frame Rejection Signal on
+`:signal-stream` (planned — see § Two-Phase Validation). The rejected frame is treated as not-presented, with the
 same partial-paint semantics as any runtime-guard rejection (see
 § Two-Phase Validation below).
 
@@ -564,14 +564,14 @@ Validation runs in two phases per accepted frame:
    `camera-matrix` before a 3D draw, disposed `ui.Image` detection)
    are re-checked inside the op loop as a defensive measure.
 
-A runtime-guard throw produces the same canonical Frame Rejection
-Signal as a pre-paint failure and invokes the same `:on-error`
-callback (see § Widget API > Options > `:on-error`). Both phases of
-rejection emit the same signal shape and the same callback event —
-producers cannot distinguish runtime-guard from pre-paint rejections
-through the canonical contract. The op loop has already executed some
-prefix of the frame's draws when a runtime guard fires, so the canvas
-may carry partial drawing at the moment the guard throws. Two
+*Planned target contract (pending `PostgraphicsPainter` wiring):* A runtime-guard throw produces the same canonical Frame Rejection
+Signal on `:signal-stream` as a pre-paint failure (see § Widget API >
+Options > `:signal-stream`), with a host-local diagnostic fallback when
+`:signal-stream` is omitted. Both phases of rejection emit the same
+signal shape — producers cannot distinguish runtime-guard from pre-paint
+rejections through the canonical contract. The op loop has already
+executed some prefix of the frame's draws when a runtime guard fires, so
+the canvas may carry partial drawing at the moment the guard throws. Two
 producer-observable consequences follow:
 
 - The VM treats the rejected frame as not-presented for interactive
@@ -590,8 +590,8 @@ producer-observable consequences follow:
 The contract: runtime guards SHOULD duplicate checks already in
 `validate-frame!`. If a producer observes a runtime-guard rejection
 that `validate-frame!` did not catch, that is a VM bug — the
-producer-observable behavior is the same either way (signal + on-
-error), but the spec does not promise additional behaviors that depend
+producer-observable behavior is the same either way (canonical
+`:signal-stream` rejection), but the spec does not promise additional behaviors that depend
 on which phase fired.
 
 ### Out of Scope
@@ -650,9 +650,10 @@ The Flutter VM is wrapped as a Flutter `Widget` via `postgraphics-widget`.
 
 ```text
 (postgraphics-widget frame-stream
-                     & {:keys [on-error
-                               signal-stream
-                               shader/strict-lights]})
+                     & {:keys [signal-stream
+                               shader/strict-lights
+                               on-error         ; deprecated, host-local
+                               on-paint-error]})  ; deprecated, host-local
   → Flutter Widget
 ```
 
@@ -667,22 +668,27 @@ read from `frame-stream`.
 
 **Options**
 
-- `:on-error` — optional. A function `(fn [^Exception e] ...)` invoked
-  for **every canonical frame rejection**, regardless of which phase
-  raised it: pre-paint `validate-frame!` failures and runtime-guard
-  failures during paint (see § Flutter-Specific Validation > Two-Phase
-  Validation). The widget continues rendering the last accepted frame.
-  If `:on-error` is `nil`, the VM emits a `dart:core/print` diagnostic
-  instead. `:on-error` is advisory; the same rejection event also
-  produces a Frame Rejection Signal on `:signal-stream` when one is
-  provided (see § Frame ID Rules). The contract is that the callback
-  and the signal fire as one event: every signal corresponds to one
-  `:on-error` invocation (or one `print`) and vice versa.
 - `:signal-stream` — optional. A `dao.stream` to which the VM emits
   canonical terminal signals (`:dao.terminal/reset`,
   `:dao.terminal/rejection`, `:dao.terminal/frame-skipped`, and reserved
-  `:dao.terminal/protocol-error`). Required for participants in `dao.gui.event`.
-  When omitted, signals are dropped silently.
+  `:dao.terminal/protocol-error`). This is the widget's public error
+  interface for both pre-paint `validate-frame!` failures and
+  runtime-guard failures during paint (one `:dao.terminal/rejection`
+  signal per rejected frame; legacy callback consumers adapt
+  `:signal-stream` on the caller side). Target contract: until the
+  planned `PostgraphicsPainter` wiring lands, pre-paint rejections emit
+  on `:signal-stream` and paint failures are reported by `dart/print`
+  only. Required for participants in
+  `dao.gui.event`. When omitted, no canonical signal is emitted; a
+  host-local `dart/print` diagnostic is the only trace and is outside
+  the canonical contract.
+- `:on-error`, `:on-paint-error` — **deprecated, host-local, outside
+  the canonical contract.** Still accepted by the current implementation
+  (`flutter.cljd`, `terminal.cljc`) for existing callers; never a
+  substitute for `:signal-stream` and never required by any canonical
+  participant. Removal is tracked as slice `pg-onerror-removal`, which
+  deletes them from `flutter.cljd`, `web.cljs`, and the shared
+  `terminal.cljc` binding together.
 - `:shader/strict-lights` — optional, defaults to `false`. When `true`,
   3D mesh frames with more than `MAX_LIGHTS = 8` active lights are
   rejected with `:reason :validation-failure` rather than silently

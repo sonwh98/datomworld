@@ -98,7 +98,9 @@ listener, over the DaoStream v2 contract:
   (see *Cadence*).
 - `(step binding)` performs one `next` and returns `{:binding :status}`:
   - `ok` — validate and present; `:presented`, or `:rejected` after appending
-    a Frame Rejection Signal and calling `:on-error`
+    a Frame Rejection Signal (the binding also invokes the deprecated
+    host-local `:on-error` when one was supplied; outside the canonical
+    contract, removed in slice `pg-onerror-removal`)
   - `blocked` — `:blocked`, binding unchanged
   - `gap` — append a Frame Skipped Signal and adopt the recovery cursor the
     outcome carries (never a fabricated position); `:gap`
