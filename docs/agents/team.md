@@ -112,10 +112,6 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 | `deepseek-v4-pro`           | Legacy 1.6T MoE architecture. **Best for:** Advanced logic         | Actively being superseded by V4.1-Flash; high cost and undercooked  |
 |                             | workflows and adversarial reviews.                                 | relative to size. **Avoid for:** General use (use Flash instead).   |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `gemini-3.8-flash`          | Lightning-fast; highly cost-efficient; 1M+ context with native     | Can oversimplify subtle invariant edge cases vs frontier models.    |
-|                             | multimodal support. **Best for:** High-volume agentic loops,       | **Avoid for:** Core security capability enforcement; top-level      |
-|                             | visual/frontend inspection, rapid TDD/QA, and subagents.           | architecture.                                                       |
-+-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
 | `gemini-4-carbon`           | Strongest Gemini 4 frontier reasoning model (replaces the         | Slowest and most verbose Gemini 4 tier (heavy thinking-token burn; |
 |                             | removed Argon tier, with deeper verification loops); 1M unified   | higher latency/cost: $2/$10 per 1M intro, $4/$20 from 2026-12-01). |
 |                             | context, long decode up to 1M tokens, multimodal input            | No xhigh effort, explicit caching (implicit only), or Live API;    |
@@ -160,19 +156,9 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 |                             | acceptance criteria. **Best for:** TDD loops, simple linting,      | Escalate multi-step refactors and disputed findings to Terra, Sol,  |
 |                             | extraction, and scoped text edits.                                 | or Astra.                                                           |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `gpt-6-astra`               | Most capable end-to-end model. **Best for:** Hardest architecture, | Highest cost. Reserve for the highest-risk or most difficult work   |
-|                             | security, research, coding, computer-use, and long-horizon tasks.  | under the subscription policy.                                      |
-|                             | Capability includes implementation across any role.                |                                                                     |
-+-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
 | `gpt-6-luna`                | Most affordable GPT-6 model; optimized for high-volume tasks and   | Low-cost does not mean suitable for unbounded design or the hardest |
 |                             | fast response times. Improved factuality and coding. **Best for:** | invariant reasoning. Escalate complex architecture/security.        |
 |                             | High-volume tasks, extraction, scoped searches, and routine QA.    |                                                                     |
-+-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `gpt-6.1-sol`               | Intelligent everyday workhorse with near-Astra intelligence, 1M+   | More expensive than Luna. Use Astra when the task is the hardest    |
-|                             | context window, and 95% prompt cache discount. Upgraded reasoning  | end-to-end problem requiring frontier architectural verification.   |
-|                             | effort control (low to max), +6.4% DeepSWE / +7% OSWorld gains over|                                                                     |
-|                             | predecessor. **Best for:** Complex implementation, advanced coding,|                                                                     |
-|                             | high-stakes security, and architectural review.                    |                                                                     |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
 | `gpt-6.1-terra`             | Balanced intelligence and cost. **Best for:** Default production   | Use Sol or Astra for the hardest reasoning, high-risk security, or  |
 |                             | engineering, integration work, network streams, VM runtimes,       | architecture decisions. Validate compiler-lowering and other        |
