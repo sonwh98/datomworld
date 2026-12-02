@@ -67,6 +67,7 @@ bb yin-repl --backend node        # builds target/yin-repl.js on first use
 bb yin-repl --backend dart        # builds build/yin-repl-peer on first use
 bb yin-repl --backend jolt-chez   # bootstraps jolt if needed; identity-gated
 bb yin-repl --backend jolt-gambit # compiled Yin boot cached in build/gambit-yin/
+bb yin-repl --backend jolt-guile  # source-backed Guile session (Guile 3.0.11 via mise)
 ```
 
 `jolt-gambit` runs a REAL Yin session under the Gambit backend (the compiled
@@ -83,6 +84,24 @@ capability summary: JVM/Node/Dart = full (all frontends, all stores);
 `jolt-chez` = full minus native-parser availability as provisioned;
 `jolt-gambit` = core Yin (Clojure frontend, yin.vm, qualified FFI) with
 subprocess/blocking-capability frontends refusing inline.
+
+`jolt-guile` runs a REAL Yin session under the Guile 3.0.11 backend (source
+boot; the interpreter resolves through `bb bootstrap:jolt`, which exports
+`JOLT_GUILE` and requires the pinned version). Capability summary (evidence:
+`make guileyinrepl`/`make guiledht`/`make guiledht-durable` in the jolt clone,
+two-platform PASS transcripts at `host/guile/PARITY.md`; the acceptance gate
+is `host/guile/yin-repl-session.sh` — an ordered state machine over real
+`yin>` replies): Clojure frontend, yin.vm, `file:` durable stores with
+restart recovery, `dht:` stores with two-node UDP replication and
+publish/fetch signed by an Ed25519 principal, and a qualified fixed-signature
+FFI set (loader, memory, calls with boundary errno capture, same-thread and
+attached `[:int32] → :int32` callables, socket `ioctl`/`fcntl` wrappers,
+SHA-256/Ed25519/entropy/BLAKE3). Refusals are message-carrying and asserted
+by name in the gates — notably: `:yang/python` (`unavailable-parser`),
+by-value/variadic FFI signatures, layouts, AOT exports, and
+auto arenas; every refusal leaves the session alive. Requires the mise Guile
+(`bb bootstrap:jolt`); see `host/guile/PARITY.md` in the jolt clone for the
+six-backend matrix.
 
 ### Local In-Memory REPL
 Start an interactive prompt on the JVM with an in-memory index store:
