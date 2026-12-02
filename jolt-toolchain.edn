@@ -6,11 +6,24 @@
 ;; (`qualify:jolt-upgrade`, §6.4), with the explicit exception recorded below.
 {:jolt
  {:origin "https://github.com/sonwh98/jolt"
-  :sha "25c3a8b7fd4b833412bd708a664e57b6ad67153f"
-  :committed "2026-11-27T10:30:00+07:00"
-  ;; owner decision 2026-10-22, pinned ahead of the first qualify:jolt-upgrade
-  ;; run (section 6.4 ruling 4 exception); requalified by the manual section 6
-  ;; checklist (collab review 1792692000000)
+  :sha "45fe5194b76c25bb94175b9eb3bff122916c82a8"
+  :committed "2026-12-01T16:00:00+07:00"
+  ;; Guile port pin advance (governing brief 6.10, 2026-12-01): the
+  ;; guile-capable tip of fork branch guile/stores. Scope of this pin per
+  ;; host (evidence: jolt host/guile/PARITY.md + the gate logs cited in the
+  ;; merge messages on datomworld master 20dbfe76/6490e8f5 lineage):
+  ;; - jolt-chez: full minus native-parser as provisioned (unchanged lane)
+  ;; - jolt-gambit: unchanged lane (compiled boot, qualified FFI, C4
+  ;;   refusals); gambit-ffi branches unchanged and contained
+  ;; - jolt-guile: source-booted Yin (Clojure frontend, yin.vm, file:
+  ;;   durable stores with restart recovery, dht: two-node signed UDP
+  ;;   replication, qualified fixed-signature FFI, mem store), on
+  ;;   darwin-arm64 AND linux-x86_64; refusals asserted by name in
+  ;;   guileffi/guileyinrepl; gaps in docs/agents/known-gaps.md
+  ;; Verified per brief 6.10: Chez unit+selfhost+smoke green at this SHA's
+  ;; lineage; Gambit seed checks green; fresh bb bootstrap:jolt on a clean
+  ;; shiva clone verifies this exact :sha and the submodule map; full bb
+  ;; test in the landing batch.
   :tag :none
   :nearest-release-tag {:tag "v0.8.23"
                         :sha "a0ac71c3f638fe55158bd01b4ecbb0dd3d7545e5"}
