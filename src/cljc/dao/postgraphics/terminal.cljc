@@ -82,7 +82,7 @@
    nil until the first presentation, then 0, 1, ...; rejections and skips do
    not advance it."
   [frame-handle
-   {:keys [validate-frame! present-frame! on-error signal-handle generation-id
+   {:keys [validate-frame! present-frame! signal-handle generation-id
            generation-id-fn async? ack-timeout-ms max-outbound],
     :or {validate-frame! identity,
          present-frame! (fn [_] nil),
@@ -106,7 +106,6 @@
                    :closed? false,
                    :validate-frame! validate-frame!,
                    :present-frame! present-frame!,
-                   :on-error on-error,
                    :signal-handle signal-handle} (reset-signal generation-id))))
 
 
@@ -266,7 +265,6 @@
               p (:pending-submission b)]
           {:binding (ack-presentation! b p) :status :presented})))
     (catch #?(:clj Exception :cljs :default :cljd Object) e
-      (when-let [on-error (:on-error binding)] (on-error e))
       {:binding (emit-signal! (assoc binding :lifecycle :terminal-outcome)
                               (rejection-signal (:submission-id binding) (rejection-reason e)))
        :status :rejected})))

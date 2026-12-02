@@ -35,7 +35,7 @@
 ;; Backend capability gate: the painter and frame validation both lower with
 ;; render targets and image ops unsupported, so the demo frame contract above
 ;; is exactly what the widget can present. Paint-error behavior (exceptions
-;; caught per paint attempt, routed to :on-paint-error, no automatic backend
+;; caught per paint attempt, reported with dart/print, no automatic backend
 ;; fallback or retry) lives in PostgraphicsPainter.paint and requires the
 ;; Dart/Flutter runtime, so it is not unit-testable from this cljd namespace.
 (deftest backend-policy-declares-supported-pipelines

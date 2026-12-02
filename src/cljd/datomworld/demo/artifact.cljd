@@ -277,7 +277,4 @@
                                             .child
                                             (pg/postgraphics-widget
                                               frame-stream
-                                              :signal-stream signal-stream
-                                              :on-error (fn [e] (core/print e))
-                                              :on-paint-error
-                                              (fn [e] (core/print e)))))))))))
+                                              :signal-stream signal-stream)))))))))

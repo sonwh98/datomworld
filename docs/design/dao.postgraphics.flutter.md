@@ -651,9 +651,7 @@ The Flutter VM is wrapped as a Flutter `Widget` via `postgraphics-widget`.
 ```text
 (postgraphics-widget frame-stream
                      & {:keys [signal-stream
-                               shader/strict-lights
-                               on-error         ; deprecated, host-local
-                               on-paint-error]})  ; deprecated, host-local
+                               shader/strict-lights]})
   → Flutter Widget
 ```
 
@@ -672,23 +670,11 @@ read from `frame-stream`.
   canonical terminal signals (`:dao.terminal/reset`,
   `:dao.terminal/rejection`, `:dao.terminal/frame-skipped`, and reserved
   `:dao.terminal/protocol-error`). This is the widget's public error
-  interface for both pre-paint `validate-frame!` failures and
-  runtime-guard failures during paint (one `:dao.terminal/rejection`
-  signal per rejected frame; legacy callback consumers adapt
-  `:signal-stream` on the caller side). Target contract: until the
-  planned `PostgraphicsPainter` wiring lands, pre-paint rejections emit
-  on `:signal-stream` and paint failures are reported by `dart/print`
-  only. Required for participants in
-  `dao.gui.event`. When omitted, no canonical signal is emitted; a
-  host-local `dart/print` diagnostic is the only trace and is outside
-  the canonical contract.
-- `:on-error`, `:on-paint-error` — **deprecated, host-local, outside
-  the canonical contract.** Still accepted by the current implementation
-  (`flutter.cljd`, `terminal.cljc`) for existing callers; never a
-  substitute for `:signal-stream` and never required by any canonical
-  participant. Removal is tracked as slice `pg-onerror-removal`, which
-  deletes them from `flutter.cljd`, `web.cljs`, and the shared
-  `terminal.cljc` binding together.
+  interface for pre-paint validation failures and is required for
+  participants in `dao.gui.event`. Without a signal stream, pre-paint
+  failures produce a host-local `dart/print` diagnostic. Paint failures
+  produce a `dart/print` diagnostic pending the planned
+  `PostgraphicsPainter` signal wiring.
 - `:shader/strict-lights` — optional, defaults to `false`. When `true`,
   3D mesh frames with more than `MAX_LIGHTS = 8` active lights are
   rejected with `:reason :validation-failure` rather than silently

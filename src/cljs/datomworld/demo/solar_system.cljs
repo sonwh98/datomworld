@@ -70,9 +70,7 @@
                    :border-color "rgba(160,190,255,0.28)",
                    :border-radius 18,
                    :background "#050711",
-                   :box-shadow "0 28px 90px rgba(0,0,0,0.48)"})}
-        :on-error
-        #(js/console.error "postgraphics frame rejected" %)])}))
+                   :box-shadow "0 28px 90px rgba(0,0,0,0.48)"})}])}))
 
 
 (defn main-view

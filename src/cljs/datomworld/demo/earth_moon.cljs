@@ -107,8 +107,7 @@
                    :border-radius 22,
                    :background "#040612",
                    :box-shadow "0 30px 100px rgba(0,0,0,0.55)"})}
-        :resolve-resource (fn [source _state] source) :on-error
-        #(js/console.error "earth/moon frame rejected" %)])}))
+        :resolve-resource (fn [source _state] source)])}))
 
 
 (defn main-view

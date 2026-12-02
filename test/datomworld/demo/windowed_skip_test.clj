@@ -202,8 +202,7 @@
         codes (atom [-10 -12 -13 nil])
         lowered {:passes [] :geometry-report [{:node-id :earth}]}
         binding (terminal/bind frames {:async? true :signal-handle signals :generation-id "skip-test"
-                                       :present-frame! #(invoke :earth 'present-frame! nil state {} {} %)
-                                       :on-error (fn [e] (throw e))})
+                                       :present-frame! #(invoke :earth 'present-frame! nil state {} {} %)})
         cursor (:dao.stream/cursor (stream/cursor signals :dao.stream/newest))]
     (try
       (with-redefs-fn {(get-in @demos [:earth 'max-retry-attempts]) 0

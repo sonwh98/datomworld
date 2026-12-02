@@ -400,10 +400,7 @@
                    :background "#040612",
                    :box-shadow "0 30px 100px rgba(0,0,0,0.55)"})}
         :canvas-ref install-pointer-listeners! :viewport-size
-        (fn [] @viewport*) :signal-stream signal-stream :on-error
-        (fn [error] (prn "artifact frame rejected" error))
-        :on-paint-error
-        (fn [error] (prn "artifact paint failed" error))])}))
+        (fn [] @viewport*) :signal-stream signal-stream])}))
 
 
 (defn- reset-scene!
