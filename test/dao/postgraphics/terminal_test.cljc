@@ -113,21 +113,18 @@
     (is (= "gen-b" (:generation-id (first (signals sig)))))))
 
 
-(deftest rejected-frame-appends-rejection-and-calls-on-error
+(deftest rejected-frame-appends-rejection
   (let [frames (ring)
         accepted (atom [])
         sig (ring)
-        errors (atom [])
         binding (term/bind frames
                            (merge (validating-presenter accepted)
-                                  {:signal-handle sig,
-                                   :on-error #(swap! errors conj %)}))]
+                                  {:signal-handle sig}))]
     (term/put-frame! frames [:frame/ok])
     (term/put-frame! frames :unsupported)
     (let [[_ ss] (statuses binding 3)]
       (is (= [:presented :rejected :blocked] ss)))
     (is (= [[:frame/ok]] @accepted))
-    (is (= 1 (count @errors)))
     (is (= {:message/kind :dao.terminal/rejection,
             :submission-id 1,
             :reason :unsupported-op}

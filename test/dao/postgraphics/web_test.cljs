@@ -104,14 +104,12 @@
     (let [frames (make-stream)
           signals (make-stream)
           submissions (atom [])
-          errors (atom [])
           handle (#'web/bind-frame-stream!
                   nil
                   frames
                   {:viewport-size (fn [] [100 50]),
                    :signal-stream signals,
                    :generation-id "web-test",
-                   :on-error #(swap! errors conj %),
                    :backend {:submit! (fn [_canvas lowered]
                                         (swap! submissions conj lowered)),
                              :supports-render-targets? true,
@@ -126,12 +124,52 @@
       (is (= "web-test" (:generation-id handle)))
       (is (= 1 (count @submissions)) "only the valid frame is submitted")
       (is (= :draw-2d (get-in @submissions [0 :passes 0 :draws 0 :pipeline])))
-      (is (= 1 (count @errors)) "the invalid frame triggers on-error")
       (is (= [{:message/kind :dao.terminal/reset, :generation-id "web-test"}
               {:message/kind :dao.terminal/rejection,
                :submission-id 1,
                :reason :validation-failure}]
              (values signals))))))
+
+
+(deftest rejection-diagnostics-follow-signal-stream-configuration
+  (doseq [wired? [true false]]
+    (testing (str "signal stream wired: " wired?)
+      (let [frames (make-stream)
+            signals (when wired? (make-stream))
+            diagnostics (atom [])
+            frame [{:op/kind :draw/fill-rect, :rect [0 0 10 10], :color [1 1 1 1]}]
+            failure (ex-info "Backend submission failed"
+                             {:dao.postgraphics/reason :device-lost})
+            opts {:viewport-size (fn [] [100 50]),
+                  :generation-id "diagnostics-test",
+                  :backend {:submit! (fn [_canvas _lowered] (throw failure)),
+                            :supports-render-targets? true,
+                            :supports-image? true}}
+            handle (#'web/bind-frame-stream!
+                    nil frames (cond-> opts wired? (assoc :signal-stream signals)))
+            original-error (.-error js/console)]
+        (try
+          (set! (.-error js/console) (fn [& args] (swap! diagnostics conj (vec args))))
+          (terminal/put-frame! frames
+                               [{:op/kind :draw/fill-rect, :rect [0 0 -1 1]}])
+          (terminal/put-frame! frames frame)
+          (is (= :blocked (#'web/tick! handle)))
+          (finally (set! (.-error js/console) original-error)))
+        (if wired?
+          (do
+            (is (empty? @diagnostics))
+            (is (= [{:message/kind :dao.terminal/reset, :generation-id "diagnostics-test"}
+                    {:message/kind :dao.terminal/rejection, :submission-id 0,
+                     :reason :validation-failure}
+                    {:message/kind :dao.terminal/rejection, :submission-id 1,
+                     :reason :device-lost}]
+                   (values signals))))
+          (do
+            (is (= ["Postgraphics frame rejected" "Postgraphics frame rejected"]
+                   (mapv first @diagnostics)))
+            (is (= :validation-failure
+                   (:dao.postgraphics/reason (ex-data (second (first @diagnostics))))))
+            (is (identical? failure (second (second @diagnostics))))))))))
 
 
 (deftest binding-mints-at-newest-and-signals-gaps

@@ -260,7 +260,7 @@
 
 (deftype PostgraphicsPainter
   [frame* submit! image-holder decoding? frame-seq*
-   rendered-seq* backend-mode on-paint-error]
+   rendered-seq* backend-mode]
   :extends
   m/CustomPainter
 
@@ -302,7 +302,6 @@
                 :text (paint-text! canvas draw)
                 nil)))
           (catch Object e
-            (when on-paint-error (on-paint-error e))
             (dart/print (str "Paint failed: " e)))))))
 
 
@@ -371,7 +370,7 @@
        image is painted even if the frame stream has since paused.  The
        seq guard in paint-3d! stops that decode-triggered repaint from kicking
        a redundant re-render."
-  [frame-stream & {:keys [on-error on-paint-error signal-stream backend on-bind]}]
+  [frame-stream & {:keys [signal-stream backend on-bind]}]
   (let [backend-mode (resolve-backend-mode backend (gpu-render/gpu-available?))]
     (f/widget :managed
               [frame* (atom []) :dispose nil :refresh-on :never frame-seq*
@@ -382,23 +381,27 @@
                (atom
                  (terminal/bind
                    frame-stream
-                   {:validate-frame! #(lower/validate-frame!
-                                        %
-                                        {:supports-render-targets? false,
-                                         :supports-image? false,
-                                         :texture-source-valid?
-                                         (fn [s]
-                                           (or (instance? gpu/Texture s)
-                                               (instance? tex/PgTexture s)))}),
+                   {:validate-frame!
+                    (fn [frame]
+                      (try
+                        (lower/validate-frame!
+                          frame
+                          {:supports-render-targets? false,
+                           :supports-image? false,
+                           :texture-source-valid?
+                           (fn [s]
+                             (or (instance? gpu/Texture s)
+                                 (instance? tex/PgTexture s)))})
+                        (catch Object e
+                          (when-not signal-stream
+                            (dart/print
+                              (str "Invalid frame rejected ("
+                                   (name (terminal/rejection-reason e))
+                                   "): " e)))
+                          (throw e)))),
                     :present-frame!
                     (fn [frame] (reset! frame* frame) (swap! frame-seq* inc)),
-                    :signal-handle signal-stream,
-                    :on-error (or on-error
-                                  (fn [e]
-                                    (dart/print
-                                      (str "Invalid frame rejected ("
-                                           (name (terminal/rejection-reason e))
-                                           "): " e))))})) :dispose nil
+                    :signal-handle signal-stream})) :dispose nil
                :refresh-on :never _bound (when on-bind (on-bind)) :dispose nil
                :refresh-on :never _ticker (start-frame-ticker! binding*)
                :dispose cancel-frame-ticker! :refresh-on :never]
@@ -411,8 +414,7 @@
                                                     decoding?
                                                     frame-seq*
                                                     rendered-seq*
-                                                    backend-mode
-                                                    on-paint-error)))))
+                                                    backend-mode)))))
 
 
 (defn postgraphics-widget
@@ -420,8 +422,6 @@
   frame-stream, a DaoStream v2 handle.
 
   Options:
-  - :on-error      callback receiving the exception when a frame is rejected
-  - :on-paint-error callback receiving exceptions raised while painting
   - :backend       :auto (default), :gpu, or :software
   - :signal-stream DaoStream v2 writer to which canonical terminal signals
                    (:dao.terminal/reset, :dao.terminal/rejection) are emitted;
@@ -430,10 +430,8 @@
                    binds (cursor minted at :dao.stream/newest). Frames put
                    before binding are never presented, so a producer emits its
                    initial frame here."
-  [frame-stream & {:keys [on-error on-paint-error signal-stream backend on-bind]}]
+  [frame-stream & {:keys [signal-stream backend on-bind]}]
   (frame-stream-widget frame-stream
-                       :on-error on-error
-                       :on-paint-error on-paint-error
                        :signal-stream signal-stream
                        :backend backend
                        :on-bind on-bind))
