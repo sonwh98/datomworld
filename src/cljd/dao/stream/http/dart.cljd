@@ -719,8 +719,6 @@
 
 (defn- accept-socket!
   [boundary listener-state opts ^io/Socket socket]
-  ;; Prevent any unhandled error on socket.done from escaping into the Zone.
-  (-> (.-done socket) (.catchError (fn [_] nil)))
   (let [admitted? (volatile! false)]
     (swap! listener-state
            (fn [ls]
@@ -730,7 +728,8 @@
                (do (vreset! admitted? true)
                    ls))))
     (if-not @admitted?
-      (try (.destroy socket) (catch Object _ nil))
+      (do (-> (.-done socket) (.catchError (fn [_] nil)))
+          (try (.destroy socket) (catch Object _ nil)))
       (let [_ (try (.setOption socket io/SocketOption.tcpNoDelay true)
                    (catch Object _ nil))
             conn (atom {:closed? false
@@ -765,8 +764,12 @@
                    (do (vreset! keep? true)
                        (update ls :connections conj conn)))))
         (if-not @keep?
-          (try (.destroy socket) (catch Object _ nil))
-          (let [req-timer (async/Timer.
+          (do (-> (.-done socket) (.catchError (fn [_] nil)))
+              (try (.destroy socket) (catch Object _ nil)))
+          (let [_ (-> (.-done socket)
+                      (.catchError (fn [_]
+                                     (on-async-failure! boundary listener-state socket conn))))
+                req-timer (async/Timer.
                             (core/Duration .milliseconds (:request-timeout-ms opts))
                             (fn []
                               (let [cur @conn]

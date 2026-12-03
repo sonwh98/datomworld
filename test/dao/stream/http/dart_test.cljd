@@ -3,7 +3,9 @@
    (dao.stream.http.dart) over dao.stream.http and dao.stream.http.wire."
   (:require ["dart:async" :as async]
             ["dart:core" :as core]
+            ["dart:convert" :as convert]
             ["dart:io" :as io]
+            ["dart:typed_data" :as typed]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dao.host.bytes :as bytes]
@@ -12,7 +14,7 @@
             [dao.stream.http :as http]
             [dao.stream.http.dart :as dart]
             [dao.stream.ringbuffer :as ring])
-  (:import ["dart:typed_data" Uint8List]))
+  (:import ["dart:typed_data" ByteData Uint8List]))
 
 
 ;; -----------------------------------------------------------------------------
@@ -156,6 +158,22 @@
   (.flush sock))
 
 
+(defn- reset-peer!
+  [^io/Socket sock]
+  ;; SO_LINGER with a zero timeout sends a reset even when the client has
+  ;; consumed all response bytes. A clean FIN can be a write half-close.
+  (let [windows? io/Platform.isWindows
+        option (if (or io/Platform.isLinux io/Platform.isAndroid) 13 128)
+        linger (ByteData. (if windows? 4 8))]
+    (if windows?
+      (.setInt16 linger 0 1 typed/Endian.host)
+      (.setInt32 linger 0 1 typed/Endian.host))
+    (.setRawOption sock (io/RawSocketOption. io/RawSocketOption.levelSocket
+                                            option
+                                            (.asUint8List (.-buffer linger))))
+    (.destroy sock)))
+
+
 (defn- parse-raw-http
   "Split a raw HTTP/1.1 wire response into `{:status :headers :raw-body}`."
   [raw]
@@ -176,19 +194,22 @@
 
 (defn- decode-chunked-body
   [raw-body]
-  (loop [rest-str raw-body
-         acc []]
-    (let [idx (str/index-of rest-str "\r\n")]
-      (when idx
-        (let [size-hex (subs rest-str 0 idx)
-              n (core/int.parse size-hex .radix 16)
-              after-line (subs rest-str (+ idx 2))]
-          (if (zero? n)
-            (when (= "\r\n" after-line)
-              (apply str acc))
-            (when (<= (+ n 2) (count after-line))
-              (recur (subs after-line (+ n 2))
-                     (conj acc (subs after-line 0 n))))))))))
+  (let [wire-bytes (text/utf8-encode raw-body)
+        ;; Latin-1 gives the framing scanner one character per wire byte.
+        wire-str (.decode convert/latin1 wire-bytes)]
+    (loop [offset 0
+           acc []]
+      (when-let [idx (str/index-of wire-str "\r\n" offset)]
+        (let [n (core/int.parse (subs wire-str offset idx) .radix 16)
+              start (+ idx 2)
+              end (+ start n)
+              next-offset (+ end 2)]
+          (when (and (<= next-offset (count wire-str))
+                     (= "\r\n" (subs wire-str end next-offset)))
+            (if (zero? n)
+              (when (= next-offset (count wire-str))
+                (text/utf8-decode (concat-chunks acc)))
+              (recur next-offset (conj acc (bytes/slice wire-bytes start end))))))))))
 
 
 ;; -----------------------------------------------------------------------------
@@ -198,6 +219,7 @@
 (deftest invalid-listener-options-fail-synchronously
   (let [{:keys [boundary]} (make-rig)]
     (is (thrown? Object (dart/listen! nil {})))
+    #_{:clj-kondo/ignore [:type-mismatch]}
     (is (thrown? Object (dart/listen! boundary "not-a-map")))
     (is (thrown? Object (dart/listen! boundary {:bind-port -1})))
     (is (thrown? Object (dart/listen! boundary {:bind-port 70000})))
@@ -608,15 +630,7 @@
                    {:http/exchange id :http/effect :http/chunk
                     :http/body ": ready\n\n"})
             (is (await (poll-until #(str/includes? (collected-string col) ": ready") 3000)))
-            ;; Abruptly tear down client socket and write into broken pipe
-            (.destroy sock)
-            (await (sleep! 20))
-            (loop [i 0]
-              (when (and (< i 8) (contains? (http/open-exchanges boundary) id))
-                (emit! rig {:http/exchange id :http/effect :http/chunk
-                            :http/body (apply str (repeat 2048 "data: ping\n\n"))})
-                (await (sleep! 15))
-                (recur (inc i))))
+            (reset-peer! sock)
             (is (await (poll-until
                          #(= [:http/request :http/closed]
                              (mapv :http/event (events-for ingress id)))
@@ -804,7 +818,7 @@
               col (attach-collector stalled)]
           ;; Send partial request line with no CRLF terminator
           (await (send-str! stalled "GET /never-finishes HTTP/1.1\r\nHost: loc"))
-          (is (= 1 (dart/open-connections listener)))
+          (is (await (poll-until #(= 1 (dart/open-connections listener)) 2000)))
           (is (await (poll-until #(and (:done? @col)
                                        (zero? (dart/open-connections listener)))
                                  2000)))
