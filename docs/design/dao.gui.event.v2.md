@@ -108,6 +108,7 @@ For 3D viewports, FPS/action games, and infinite-drag sliders/gizmos:
 - Application requests lock via `{:subscription/op :pointer-lock/request :node-id ::viewport-3d}` → reducer emits `{:effect/kind :dao.gui.event/pointer-lock-request :locked? true}`.
 - While locked, the terminal emits `{:input/kind :pointer-delta :dx <num> :dy <num> :buttons <mask> :modifiers #{} :time-us <int>}` routed directly to the lock-owning `:node-id` without hit-testing.
 - Host Escape / focus loss / window switch emits `:dao.terminal/pointer-lock-lost`, clearing lock state cleanly and notifying subscribers.
+- Send deltas on `:runtime/source :pointer` and host loss on `:runtime/source :terminal` using `:message/kind`. The pointer output carries the targeted `:event/kind :pointer-delta` or `:pointer-lock-lost` value. Subscriptions use those same event kinds.
 
 ---
 
@@ -124,8 +125,8 @@ For 3D viewports, FPS/action games, and infinite-drag sliders/gizmos:
  :value 1.0                            ; [0.0, 1.0] for buttons/triggers; [-1.0, 1.0] for axes
  :pressed? true}
 ```
-- Deadzones and repeat timers are explicit profile thresholds (deterministic across replay, matching v2's `InputProfile` model).
-- Supports optional haptic feedback via `{:effect/kind :dao.gui.event/gamepad-rumble :gamepad/id 0 :low 0.5 :high 0.2 :duration-ms 80}`.
+- `:gamepad/deadzone` in the selected input profile's `:thresholds` is an inclusive per-axis magnitude threshold. The default is `0.25`. A directional press or threshold crossing navigates immediately. A positive `:gamepad/repeat-us` enables repeats on subsequent held samples at or beyond that interval, measured using runtime timestamps. The latest profile applies when the event omits `:profile-id`. Raw gamepad values appear on `:trace` as `:event/kind :gamepad`.
+- A `{:subscription/op :gamepad/rumble :gamepad/id 0 :low 0.5 :high 0.2 :duration-ms 80}` command requests optional host haptic feedback via `{:effect/kind :dao.gui.event/gamepad-rumble :gamepad/id 0 :low 0.5 :high 0.2 :duration-ms 80}`.
 
 ### 6.2 Spatial Directional Focus Navigation
 - Derives focusable node bounds, `:focus/scope`, and `:focus/order` directly from `:meta/region` `:op/meta` in the authoritative presented-geometry stream (single source of truth per `datom.world.md` Axiom 2).

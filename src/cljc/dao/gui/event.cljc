@@ -14,6 +14,8 @@
             [dao.gui.event.fault :as fault]
             [dao.gui.event.hit :as hit]
             [dao.gui.event.keyboard :as keyboard]
+            [dao.gui.event.navigation :as navigation]
+            [dao.gui.event.pointer-lock :as lock]
             [dao.gui.event.pointer :as pointer]
             [dao.gui.event.text :as text]
             [dao.gui.event.trace :as trace]
@@ -47,17 +49,14 @@
    :terminal #{:dao.terminal/reset :dao.terminal/coordinate-space-change
                :dao.terminal/input-loss :dao.terminal/rejection
                :dao.terminal/frame-skipped :dao.terminal/protocol-error
-               :dao.terminal/focus-lost}})
+               :dao.terminal/focus-lost :dao.terminal/pointer-lock-lost}})
 
 
 (def ^:private input-kind-sources
-  {:pointer #{:pointer},
+  {:pointer #{:pointer :pointer-delta},
    :keyboard #{:keyboard},
    :timer #{:dao.gui.event/timer-fired},
    :control #{:dao.gui.event/teardown},
-   ;; v2 modalities: :wheel is implemented by this slice; :text, :gamepad,
-   ;; and :foreign-surface validate against these kind tables now and
-   ;; receive their reducers in slices ev2-2 through ev2-4
    :wheel #{:wheel},
    :text #{:text-commit :ime-preedit},
    :gamepad #{:gamepad},
@@ -184,7 +183,8 @@
       (and (contains? input-kind-sources source)
            (contains? (get input-kind-sources source) (:input/kind value)))
       (and (= :subscription source)
-           (contains? #{:add :remove :focus/set :focus/clear :ime/set-rect}
+           (contains? #{:add :remove :focus/set :focus/clear :ime/set-rect
+                        :pointer-lock/request :gamepad/rumble}
                       (:subscription/op value)))))
 
 
@@ -194,7 +194,8 @@
 
 (defn- legal-event-kind?
   [k]
-  (or (contains? #{:pointer :keyboard :wheel :text-commit :ime-preedit} k)
+  (or (contains? #{:pointer :keyboard :wheel :text-commit :ime-preedit
+                   :pointer-delta :pointer-lock-lost} k)
       (contains? standard-gesture-kinds k)
       (qualified-keyword? k)))
 
@@ -210,6 +211,30 @@
         {:keys [subscription/op subscription/id]} value
         rt-seq (:runtime/seq runtime-input)]
     (cond (= :ime/set-rect op) (text/step-ime-rect state value)
+          (= :pointer-lock/request op)
+          (if-some [owner (:node-id value)]
+            (let [{next-state :state, outputs :outputs}
+                  (if (= owner (:pointer-lock state))
+                    {:state state, :outputs []}
+                    (lock/release state :replaced rt-seq))]
+              {:state (assoc next-state :pointer-lock owner),
+               :outputs (conj outputs {:effect/kind :dao.gui.event/pointer-lock-request,
+                                       :locked? true, :node-id owner})})
+            {:state state,
+             :outputs [(fault/diagnostic :dao.gui.event/malformed-subscription-command
+                                         :error :malformed-subscription-command)]})
+
+          (= :gamepad/rumble op)
+          (let [{:keys [gamepad/id low high duration-ms]} value]
+            (if (and (some? id) (every? fault/finite-number? [low high duration-ms])
+                     (<= 0 low 1) (<= 0 high 1) (<= 0 duration-ms))
+              {:state state,
+               :outputs [{:effect/kind :dao.gui.event/gamepad-rumble,
+                          :gamepad/id id, :low low, :high high, :duration-ms duration-ms}]}
+              {:state state,
+               :outputs [(fault/diagnostic :dao.gui.event/malformed-subscription-command
+                                           :error :malformed-subscription-command)]}))
+
           (= :focus/clear op)
           ;; Subscription commands are application-driven, not
           ;; terminal-bound, so focus/clear validates only :focus-id and
@@ -323,16 +348,19 @@
         [t-cancelled t-outputs] (text/cancel-preedit k-cancelled
                                                      (:runtime/seq runtime-input)
                                                      :teardown)
-        [h-st h-outs] (pointer/clear-hovers t-cancelled)]
-    {:state (-> h-st
+        [h-st h-outs] (pointer/clear-hovers t-cancelled)
+        {next-state :state, lock-outs :outputs}
+        (lock/release h-st :teardown (:runtime/seq runtime-input))]
+    {:state (-> next-state
                 (assoc :closed true)
+                (dissoc :gamepad-held)
                 (assoc :focus {:id nil, :node-id nil, :generation-id nil})
                 (assoc :subscriptions {})
                 (assoc :subscription-order [])
                 (assoc :pointers {})
                 (assoc :arenas {})),
      ;; pointer cancels precede keyboard cancels in teardown
-     :outputs (-> (vec outputs) (into k-outputs) (into t-outputs) (into h-outs))}))
+     :outputs (-> (vec outputs) (into k-outputs) (into t-outputs) (into h-outs) (into lock-outs))}))
 
 
 ;; ---------------------------------------------------------------------------
@@ -388,6 +416,8 @@
                                (fn [m] (merge node-meta (or m {}))))
                        entry))
                    path0)
+        focus-meta (merge node-meta
+                          (:op/meta (first (filter #(= node-id (:node-id %)) path))))
         recognizers-by-node (into {}
                                   (map (fn [entry]
                                          [(:node-id entry)
@@ -410,6 +440,7 @@
                                      :recognizers-by-node recognizers-by-node,
                                      :touch-action (:touch-action node),
                                      :bounds (:bounds region),
+                                     :op/meta (merge focus-meta (:op/meta region)),
                                      :paint-order (:paint-order region),
                                      :quad (when (:quad region)
                                              (mapv (fn [p]
@@ -613,8 +644,9 @@
         ;; transitions are observable before the generation state clears
         [h-st h-outs] (pointer/clear-hovers st)
         {gen-st :state, gen-outs :outputs}
-        (clear-generation-state h-st (:generation-id value))]
-    {:state gen-st, :outputs (into (into outs h-outs) gen-outs)}))
+        (clear-generation-state (dissoc h-st :gamepad-held :last-gamepad-seq) (:generation-id value))
+        {next-state :state, lock-outs :outputs} (lock/release gen-st :reset (:runtime/seq runtime-input))]
+    {:state next-state, :outputs (into (into (into outs h-outs) gen-outs) lock-outs)}))
 
 
 (defn- step-coordinate-space-change
@@ -686,9 +718,11 @@
                                                                  runtime-input)
                                                                :input-loss
                                                                false)
-        [h-st h-outs] (pointer/clear-hovers k-cancelled)]
+        [h-st h-outs] (pointer/clear-hovers k-cancelled)
+        {next-state :state, lock-outs :outputs} (lock/release h-st :input-loss (:runtime/seq runtime-input))]
     ;; pointer cancels precede keyboard cancels in input-loss
-    {:state h-st, :outputs (-> (vec outputs) (into k-outputs) (into h-outs))}))
+    {:state (dissoc next-state :gamepad-held),
+     :outputs (-> (vec outputs) (into k-outputs) (into h-outs) (into lock-outs))}))
 
 
 (defn- step-terminal
@@ -699,6 +733,13 @@
       :dao.terminal/coordinate-space-change
       (step-coordinate-space-change state runtime-input)
       :dao.terminal/input-loss (step-input-loss state runtime-input)
+      :dao.terminal/pointer-lock-lost
+      (let [generation-id (:generation-id value)
+            stale (when (some? generation-id)
+                    (:fault (fault/adopt-or-stale-generation state generation-id)))]
+        (if stale
+          {:state state, :outputs [stale]}
+          (lock/release state (or (:reason value) :host) (:runtime/seq runtime-input))))
       :dao.terminal/focus-lost
       (let [focus (:focus state)]
         (if (and (= (:focus-id value) (:id focus))
@@ -720,7 +761,9 @@
 
 (defn- step-pointer
   [state runtime-input]
-  (pointer/step-pointer state runtime-input))
+  (if (= :pointer-delta (get-in runtime-input [:runtime/value :input/kind]))
+    (lock/delta state (:runtime/value runtime-input) (:runtime/seq runtime-input))
+    (pointer/step-pointer state runtime-input)))
 
 
 (defn- step-timer
@@ -729,12 +772,7 @@
 
 
 (defn- step-deferred-modality
-  "The :gamepad and :foreign-surface sources are legal runtime
-  input as of v2 — their envelopes validate against the source/kind
-  tables and the equal-timestamp priority order — but their reducers are
-  delivered by slices ev2-3 (gamepad and spatial
-  focus), and ev2-4 (foreign-surface forwarding and gesture yield). Until
-  then the values hold interpreter state without observable effect."
+  "Foreign-surface events are reserved for ev2-4."
   [state _value]
   {:state state, :outputs []})
 
@@ -746,11 +784,11 @@
    :profile step-profile,
    :terminal step-terminal,
    :pointer step-pointer,
-   :keyboard keyboard/step-keyboard,
+   :keyboard navigation/step-keyboard,
    :timer step-timer,
    :wheel pointer/step-wheel,
    :text text/step-text,
-   :gamepad step-deferred-modality,
+   :gamepad navigation/step-gamepad,
    :foreign-surface step-deferred-modality})
 
 
@@ -821,7 +859,7 @@
                       ;; the value.
                       handler-args (if (contains? #{:pointer :keyboard :text :timer
                                                     :subscription :terminal
-                                                    :control :wheel}
+                                                    :control :wheel :gamepad}
                                                   source)
                                      [state runtime-input]
                                      [state value])
@@ -864,8 +902,8 @@
         (:dispatch/kind output) :dispatch
         (:effect/kind output) :effects
         (= :gesture (:event/kind output)) :gesture
-        (= :pointer (:event/kind output)) :pointer
-        (= :wheel (:event/kind output)) :pointer
+        (contains? #{:pointer :wheel :pointer-delta :pointer-lock-lost}
+                   (:event/kind output)) :pointer
         (contains? #{:keyboard :text-commit :ime-preedit}
                    (:event/kind output)) :keyboard
         :else :trace))
