@@ -12,6 +12,7 @@
 (ns dao.gui.event
   (:require [dao.gui.event.decl :as decl]
             [dao.gui.event.fault :as fault]
+            [dao.gui.event.foreign :as foreign]
             [dao.gui.event.hit :as hit]
             [dao.gui.event.keyboard :as keyboard]
             [dao.gui.event.navigation :as navigation]
@@ -116,6 +117,9 @@
    :last-keyboard-seq nil,
    :last-text-seq nil,
    :last-wheel-seq nil,
+   :foreign-attachments {},
+   :foreign-yield-order [],
+   :foreign-yields {},
    :focus {:id nil, :node-id nil, :generation-id nil},
    :keys-down [],
    :active-coordinate-space-id nil,
@@ -629,6 +633,8 @@
                    :last-input-seq nil
                    :last-keyboard-seq nil
                    :last-text-seq nil
+                   :foreign-yields {}
+                   :foreign-yield-order []
                    :last-wheel-seq nil),
      :outputs timer-effects}))
 
@@ -771,10 +777,20 @@
   (pointer/step-timer state runtime-input))
 
 
-(defn- step-deferred-modality
-  "Foreign-surface events are reserved for ev2-4."
-  [state _value]
-  {:state state, :outputs []})
+(defn- step-foreign-surface
+  [state {:keys [input/kind foreign/id attachment/gen] :as value}]
+  (case kind
+    :foreign-surface/gesture-yield (pointer/step-gesture-yield state value)
+    {:state (cond
+              (and (= :foreign-surface/attached kind) (some? id) (some? gen))
+              (assoc-in state [:foreign-attachments id] gen)
+
+              (and (= :foreign-surface/detached kind) (some? gen)
+                   (= gen (get-in state [:foreign-attachments id])))
+              (update state :foreign-attachments dissoc id)
+
+              :else state),
+     :outputs []}))
 
 
 (def ^:private source-handlers
@@ -789,7 +805,7 @@
    :wheel pointer/step-wheel,
    :text text/step-text,
    :gamepad navigation/step-gamepad,
-   :foreign-surface step-deferred-modality})
+   :foreign-surface step-foreign-surface})
 
 
 ;; ---------------------------------------------------------------------------
@@ -869,7 +885,9 @@
                                  :last-runtime-time-us time-us
                                  :last-runtime-seq rt-seq
                                  :last-source-priority priority),
-                   :outputs (tag-outputs rt-seq (vec outputs))})))))))))
+                   :outputs (tag-outputs rt-seq
+                                         (foreign/focused-effects state handler-state
+                                                                  rt-seq outputs))})))))))))
 
 
 (defn replay

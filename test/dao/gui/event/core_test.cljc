@@ -28,12 +28,13 @@
 ;; Initial state schema
 ;; ---------------------------------------------------------------------------
 
-(deftest initial-state-matches-version-1-schema
+(deftest initial-state-matches-version-2-schema
   (let [state (event/initial-state)]
     (is (= 2 (:dao.gui.event/state-version state)))
     (is (= #{:dao.gui.event/state-version :generation-id :last-runtime-time-us
              :last-runtime-seq :last-source-priority :last-keyboard-seq :last-text-seq
              :last-wheel-seq :active-coordinate-space-id
+             :foreign-attachments :foreign-yield-order :foreign-yields
              :coordinate-spaces :geometry :profiles :subscriptions
              :subscription-order :pointers :arenas :next-arena-id :timers :focus
              :keys-down :hovers :hover-cursor}

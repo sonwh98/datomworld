@@ -12,6 +12,7 @@
 (ns dao.gui.event.pointer
   (:require [dao.gui.event.decl :as decl]
             [dao.gui.event.fault :as fault]
+            [dao.gui.event.foreign :as foreign]
             [dao.gui.event.geom :as geom]
             [dao.gui.event.hit :as hit]
             [dao.gui.event.recognizer :as recognizer]
@@ -995,13 +996,17 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- pointer-record
-  [arena packet region profile-id]
+  [state arena packet region profile-id]
   {:pointer/id (get-in packet [:pointer :id]),
    :generation-id (:generation-id packet),
    :frame-id (:frame-id packet),
    :coordinate-space-id (:coordinate-space-id packet),
    :profile-id profile-id,
    :hit-node-id (:node-id region),
+   :foreign-region
+   (when-some [gen (get-in state [:foreign-attachments
+                                  (get-in region [:op/meta :foreign/id])])]
+     (assoc region :attachment/gen gen)),
    :path (:interaction/path region),
    :arena-id (:arena-id arena),
    :position (get-in (final-sample packet) [:position]),
@@ -1041,9 +1046,39 @@
         (if (some? local) (assoc enriched :local-position local) enriched)))))
 
 
+(defn- forward-pointer
+  [acc region packet]
+  (if-let [id (get-in region [:op/meta :foreign/id])]
+    (let [local-map (:local-map region)
+          samples (mapv (fn [sample]
+                          (let [{:keys [x y]} (:position sample)]
+                            (assoc sample :position (hit/apply-local local-map x y))))
+                        (:samples packet))]
+      (if-let [effect (and (every? :position samples)
+                           (foreign/effect (:state acc) id (:origin/seq acc)
+                                           :foreign-surface/input
+                                           {:packet (assoc packet :samples samples)}))]
+        (cond-> (update acc :effects conj effect)
+          (= :move (:phase packet))
+          (update :state foreign/remember effect region
+                  (let [{:keys [position time-us]} (final-sample packet)]
+                    (assoc packet :position position
+                           :time-us time-us
+                           :modifiers (get-in packet [:pointer :modifiers] #{})))))
+        acc))
+    acc))
+
+
 (defn- fan-raw
   [acc pointer arena packet subscriptions]
-  (acc-event acc subscriptions (raw-pointer-event packet pointer arena)))
+  (-> acc
+      (forward-pointer (let [region (:foreign-region pointer)
+                             id (get-in region [:op/meta :foreign/id])]
+                         (when (= (:attachment/gen region)
+                                  (get-in acc [:state :foreign-attachments id]))
+                           region))
+                       packet)
+      (acc-event subscriptions (raw-pointer-event packet pointer arena))))
 
 
 ;; ---------------------------------------------------------------------------
@@ -1257,7 +1292,7 @@
                 (update :state
                         assoc-in
                         [:pointers pointer-id]
-                        (pointer-record arena packet region profile-id)))
+                        (pointer-record state arena packet region profile-id)))
         ;; dormant candidates warn once, when installed
         acc (update acc
                     :diagnostics
@@ -1314,7 +1349,8 @@
                 (update :state
                         assoc-in
                         [:pointers pointer-id]
-                        (pointer-record (assoc arena :arena-id arena-id)
+                        (pointer-record (:state acc)
+                                        (assoc arena :arena-id arena-id)
                                         packet
                                         region
                                         (:profile-id arena))))
@@ -2015,7 +2051,8 @@
                              :input-seq (:input-seq packet),
                              :pointer (:pointer packet),
                              :samples (:samples packet)}]
-                    (transition-hover acc pointer-id old-record
+                    (transition-hover (forward-pointer acc (:region h) packet)
+                                      pointer-id old-record
                                       (when-not (= ::ambiguous h) h) pos src
                                       true))))))
 
@@ -2201,6 +2238,11 @@
                 {:keys [x y]} (:position packet)
                 h (hit-region regions x y)
                 directions (wheel-directions (:delta packet))
+                foreign-id (get-in h [:region :op/meta :foreign/id])
+                effect (when (and foreign-id (:local h) (seq directions))
+                         (foreign/effect base foreign-id (:runtime/seq runtime-input)
+                                         :foreign-surface/input
+                                         {:packet (assoc packet :position (:local h))}))
                 target (when (and (map? h) (seq directions))
                          (scroll-target (:interaction/path (:region h))
                                         node-metas directions))
@@ -2211,6 +2253,11 @@
                                       (fault/diagnostic
                                         :dao.gui.event/unsupported-region
                                         :error :ambiguous-precedence)))
+                          foreign-id
+                          (if effect
+                            (-> (acc-new (foreign/remember base effect (:region h) packet))
+                                (update :effects conj effect))
+                            (acc-new base))
                           (nil? target)
                           (acc-new base)
                           :else
@@ -2229,6 +2276,45 @@
                         gap-out (conj gap-out))}))))
 
 
+(defn step-gesture-yield
+  [state {:keys [axis delta velocity] :as value}]
+  (let [{:keys [state pending] :as result} (foreign/correlate state value)]
+    (if-not pending
+      result
+      (let [{:keys [wheel region regions]} pending
+            delta (cond
+                    (and (#{:x :y} axis) (fault/finite-number? delta)) {axis delta}
+                    (and (map? delta)
+                         (every? #(fault/finite-number? (get delta % 0)) [:x :y])) delta
+                    :else {})
+            directions (wheel-directions delta)
+            path (->> (:interaction/path region)
+                      reverse
+                      (drop-while #(not= (:node-id region) (:node-id %)))
+                      rest
+                      (remove #(get-in % [:op/meta :foreign/id]))
+                      reverse)
+            target (when (seq directions) (scroll-target path {} directions))
+            {:keys [x y]} (:position wheel)
+            target-hit (hit-region (filter #(= target (:node-id %)) regions) x y)
+            local (if (map? target-hit)
+                    (:local target-hit)
+                    (hit/apply-local (:local-map region) x y))
+            acc (acc-new state)]
+        {:state state,
+         :outputs (if target
+                    (acc-outputs
+                      (acc-event acc (live-subscriptions state)
+                                 (assoc (wheel-event
+                                          (assoc wheel :delta delta
+                                                 :phase (if (= :wheel (:input/kind wheel))
+                                                          (:phase wheel) :changed))
+                                          {:region region} target local)
+                                        :axis axis, :velocity velocity,
+                                        :origin/seq (:origin/seq value))))
+                    [])}))))
+
+
 ;; ---------------------------------------------------------------------------
 ;; Entry points
 ;; ---------------------------------------------------------------------------
@@ -2240,7 +2326,8 @@
         validated (validate-packet (acc-new state) packet)]
     (if (:drop validated)
       {:state state, :outputs (vec (filter some? (:drop validated)))}
-      (let [acc (case (:phase packet)
+      (let [validated (update validated :acc assoc :origin/seq (:runtime/seq runtime-input))
+            acc (case (:phase packet)
                   :down (process-down (:acc validated) packet time-us)
                   :move (process-move (:acc validated) packet time-us)
                   :up (process-up (:acc validated) packet time-us)
