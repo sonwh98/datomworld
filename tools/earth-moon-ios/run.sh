@@ -4,12 +4,16 @@ cd "$(dirname "$0")/../.."
 STAGE="$PWD/build/demo/earth-moon-ios"
 mkdir -p "$STAGE"
 AUTO_CLOSE=no
-FRAMES=120
+FRAMES=0
+GATE=no
 while (($#)); do
   case "$1" in
     --auto-close) AUTO_CLOSE=yes; shift ;;
-    --frames) FRAMES="${2:-120}"; shift 2 ;;
-    --help) echo 'Usage: bb demo:earth-moon-ios [--auto-close] [--frames N]'; exit 0 ;;
+    --gate) GATE=yes; FRAMES=120 ;;
+    --frames) FRAMES="${2:-0}"; shift 2 ;;
+    --help) echo 'Usage: bb demo:earth-moon-ios [--auto-close] [--frames N] [--gate]
+  default: runs interactively until you close it
+  --gate: bounded 120-frame run with the PASS/FAIL oracle (for CI/nightly)'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
