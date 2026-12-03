@@ -18,7 +18,7 @@
                         (if (js/isNaN x) 0x7fc00000
                             (let [f (js/Float32Array. 1) u (js/Uint32Array. (.-buffer f))]
                               (aset f 0 x) (aget u 0)))))
-   :viewport-size [64 64] :supports-render-targets? true
+   :viewport-size [64 64] :supports-render-targets? true :supports-image? true
    :generation-id "g" :generation-id-fn (constantly "recovered")})
 
 
@@ -349,3 +349,206 @@
     (is (= destroyed retried))
     (is (= -2 (:code (first repeated))))
     (is (= -2 (:code (first obsolete))))))
+
+
+(def persistent-id :cache/sidebar)
+
+
+(defn lifecycle-request
+  [s kind]
+  {:effect kind :device-epoch (:device-epoch s) :target/id persistent-id
+   :width 32 :height 24})
+
+
+(defn create-persistent
+  [s]
+  (renderer/handle-effect s (lifecycle-request s :wgpu/create-persistent-target)))
+
+
+(defn persistent-frame
+  [load-op revision guard draws]
+  (into [(merge {:op/kind :target/push :target/id persistent-id :target/persistent? true
+                 :target/load load-op :target/next-revision revision} guard)]
+        (conj draws {:op/kind :target/pop})))
+
+
+(def persistent-sample
+  [{:op/kind :draw/image :image/source persistent-id :rect [0 0 32 24]}])
+
+
+(defn rejection-data
+  [f]
+  (try (f) nil
+       (catch #?(:clj Exception :cljs :default :cljd Object :jolt Exception) e
+         (ex-data e))))
+
+
+(defn submit-records
+  [rig]
+  (->> (values (:effects rig))
+       (filter #(= :wgpu/submit-frame (:effect %)))
+       last :cmd-bytes b/decode-commands :records))
+
+
+(deftest persistent-target-lifecycle-and-dirty-rect
+  (let [rig (update (rig {}) :r create-persistent)
+        rig (cycle-rig rig)
+        target (get-in rig [:r :persistent-targets persistent-id])
+        allocation (:allocation target)
+        color-id (:color-id allocation)
+        submit (fn [rig frame]
+                 (terminal/put-frame! (:frames rig) frame)
+                 (cycle-rig rig))]
+    (is (= 4 (count (:resource-ids allocation))))
+    (is (every? #(contains? (get-in rig [:h :resources]) %) (:resource-ids allocation)))
+    (let [uninitialized (submit rig persistent-sample)]
+      (is (= {:reason :validation-failure :target/id persistent-id :target/uninitialized? true}
+             (select-keys (last (values (:signals uninitialized)))
+                          [:reason :target/id :target/uninitialized?])))
+      (is (nil? (get-in uninitialized [:r :persistent-targets persistent-id :revision])))
+      (is (empty? (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects uninitialized)))))
+      (let [written (submit uninitialized (persistent-frame :clear 1 {} [rect]))
+            sampled (reduce (fn [rig _]
+                              (let [rig (submit rig persistent-sample)
+                                    records (submit-records rig)]
+                                (is (= [0] (mapv :color-id (filter #(= :begin-pass (:op %)) records))))
+                                (is (= [color-id] (mapv :view-id (filter #(= :texture (:op %)) records))))
+                                rig))
+                            written (range 99))
+            dirty (submit sampled (persistent-frame :load 2 {:target/expected-revision 1}
+                                                    [{:op/kind :clip/push-rect :rect [2 3 10 11]}
+                                                     rect {:op/kind :clip/pop}]))
+            records (submit-records dirty)]
+        (is (= (get-in written [:r :persistent-targets]) (get-in sampled [:r :persistent-targets])))
+        (is (= [[color-id 0 0]] (mapv (juxt :color-id :color-load :depth-load)
+                                      (filter #(= :begin-pass (:op %)) records))))
+        (is (= [[2 10 10 11]] (mapv (juxt :x :y :w :h) (filter #(= :scissor (:op %)) records))))
+        (is (= 2 (get-in dirty [:r :persistent-targets persistent-id :revision])))
+        (doseq [guard [{} {:target/expected-revision 1}]]
+          (let [before (count (values (:effects dirty)))
+                rejected (submit dirty (persistent-frame :load 3 guard [rect]))]
+            (is (= before (count (values (:effects rejected)))))
+            (is (= (get-in dirty [:r :persistent-targets]) (get-in rejected [:r :persistent-targets])))
+            (is (= {:message/kind :dao.terminal/rejection :reason :target-revision-mismatch
+                    :target/id persistent-id :expected-revision (:target/expected-revision guard)
+                    :actual-revision 2}
+                   (dissoc (last (values (:signals rejected))) :submission-id)))))
+        (let [destroyed (cycle-rig (update dirty :r #(renderer/handle-effect
+                                                       % (lifecycle-request % :wgpu/destroy-persistent-target))))]
+          (is (empty? (get-in destroyed [:r :persistent-targets])))
+          (is (not-any? #(contains? (get-in destroyed [:h :resources]) %) (:resource-ids allocation)))
+          (is (= :validation-failure
+                 (:reason (last (values (:signals (submit destroyed persistent-sample))))))))))))
+
+
+(deftest persistent-target-epoch-invalidation
+  (let [s (create-persistent (ready-state))
+        epoch (:device-epoch s)
+        lowered (lower/lower-frame (persistent-frame :clear "initial" {} [rect])
+                                   (assoc config :persistent-targets (:persistent-targets s)))
+        [s _] (renderer/encode-frame s lowered {:generation-id "g" :submission-id 1})]
+    (doseq [event [{:event :wgpu/device-lost :device-epoch epoch}
+                   {:message/kind :dao.terminal/reset}]]
+      (let [lost (renderer/handle-event s event)
+            ready (renderer/handle-event lost {:event :wgpu/ready :device-epoch (inc epoch)})]
+        (is (empty? (:persistent-targets lost)))
+        (is (= :validation-failure
+               (:dao.postgraphics/reason
+                 (rejection-data #(renderer/handle-effect ready (lifecycle-request s :wgpu/create-persistent-target))))))
+        (is (= :validation-failure
+               (:dao.postgraphics/reason (rejection-data #(lower/lower-frame persistent-sample config)))))
+        (is (nil? (get-in (create-persistent ready) [:persistent-targets persistent-id :revision])))))))
+
+
+(deftest persistent-target-revision-publishes-on-ack
+  (let [rig (cycle-rig (update (rig {:delay #{:wgpu/submit-frame}}) :r create-persistent))
+        _ (terminal/put-frame! (:frames rig) (persistent-frame :clear 1 {} [rect]))
+        waiting (cycle-rig rig)
+        [h events] (mock/release-delayed (:h waiting))]
+    (is (nil? (get-in waiting [:r :persistent-targets persistent-id :revision])))
+    (doseq [event events] (stream/append! (:events waiting) event))
+    (is (= 1 (get-in (cycle-rig (assoc waiting :h h))
+                     [:r :persistent-targets persistent-id :revision])))))
+
+
+(deftest persistent-target-frame-validation
+  (let [targets (:persistent-targets (create-persistent (ready-state)))
+        opts (assoc config :persistent-targets targets)
+        local {:op/kind :target/push :target/id :local :target/width 8 :target/height 8}
+        pop-target {:op/kind :target/pop}
+        sample (first persistent-sample)
+        rejection #(rejection-data (fn [] (lower/lower-frame % opts)))]
+    (doseq [draws [[sample] [local sample pop-target]]]
+      (is (= :validation-failure
+             (:dao.postgraphics/reason (rejection (persistent-frame :clear 1 {} draws))))))
+    (is (= {:dao.postgraphics/reason :target-revision-mismatch :target/id persistent-id
+            :expected-revision 1 :actual-revision nil}
+           (rejection (persistent-frame :load 2 {:target/expected-revision 1} [rect]))))
+    (doseq [push [(assoc local :target/id persistent-id)
+                  (assoc local :target/persistent? :yes)]]
+      (is (= :validation-failure (:dao.postgraphics/reason (rejection [push pop-target])))))
+    (doseq [descriptor [{:target/width 32} {:target/height 24}
+                        {:target/format :rgba8} {:target/mipmap false}]]
+      (is (= :validation-failure
+             (:dao.postgraphics/reason (rejection (persistent-frame :clear 1 descriptor [rect]))))))
+    (let [written (persistent-frame :clear 1 {} [rect])]
+      (is (nil? (rejection (conj written (assoc sample :target/expected-revision 1)))))
+      (doseq [expected [nil 2]]
+        (is (= {:dao.postgraphics/reason :target-revision-mismatch :target/id persistent-id
+                :expected-revision expected :actual-revision 1}
+               (rejection (conj written (assoc sample :target/expected-revision expected)))))))))
+
+
+(deftest persistent-target-stream-reset
+  (let [{:keys [r events] :as rig} (cycle-rig (update (rig {}) :r create-persistent))]
+    (is (contains? (:persistent-targets r) persistent-id))
+    (stream/append! events {:message/kind :dao.terminal/reset :device-epoch (:device-epoch r)})
+    (let [reset-state (renderer/step-until-blocked (:r rig))]
+      (is (false? (:ready? reset-state)))
+      (is (empty? (:persistent-targets reset-state)))
+      (is (empty? (:pending-lifecycle reset-state))))))
+
+
+(deftest persistent-target-failed-frame-preserves-revision
+  (let [rig (cycle-rig (update (rig {}) :r create-persistent))
+        _ (terminal/put-frame! (:frames rig) (persistent-frame :clear 1 {} [rect]))
+        written (cycle-rig rig)
+        _ (terminal/put-frame! (:frames written)
+                               (persistent-frame :load 2 {:target/expected-revision 1} [rect]))
+        failed (cycle-rig (assoc-in written [:h :fail :wgpu/submit-frame] -7))]
+    (is (= 1 (get-in written [:r :persistent-targets persistent-id :revision])))
+    (is (some #(= :wgpu/error (:event %)) (values (:events failed))))
+    (is (nil? (get-in failed [:r :terminal :pending-submission])))
+    (is (= (get-in written [:r :persistent-targets]) (get-in failed [:r :persistent-targets])))))
+
+
+(deftest persistent-target-lifecycle-outcomes
+  (let [created (update (rig {}) :r create-persistent)
+        accepted (cycle-rig created)
+        failed (cycle-rig (assoc-in (update (rig {}) :r create-persistent)
+                                    [:h :fail :wgpu/create-texture] -7))
+        limited (assoc-in (:r (rig {})) [:capabilities :max_texture_dimension_2d] 16)
+        ready-without-caps (renderer/handle-event (renderer/initial-state config)
+                                                  {:event :wgpu/ready :device-epoch 1})]
+    (is (seq (get-in created [:r :pending-lifecycle])))
+    (is (empty? (get-in accepted [:r :pending-lifecycle])))
+    (is (contains? (get-in accepted [:r :persistent-targets]) persistent-id))
+    (is (some #(= :wgpu/error (:event %)) (values (:events failed))))
+    (is (empty? (get-in failed [:r :persistent-targets])))
+    (is (empty? (get-in failed [:r :pending-lifecycle])))
+    (is (= :unsupported-op (:dao.postgraphics/reason (rejection-data #(create-persistent limited)))))
+    (is (empty? (:pending-lifecycle (renderer/step-until-blocked limited))))
+    (is (contains? (:persistent-targets (create-persistent ready-without-caps)) persistent-id))))
+
+
+(deftest stale-lifecycle-error-preserves-recreated-target
+  (let [{:keys [r events]} (update (rig {}) :r create-persistent)
+        old-request (first (keys (:pending-lifecycle r)))
+        recreated (-> r
+                      (renderer/handle-effect (lifecycle-request r :wgpu/destroy-persistent-target))
+                      create-persistent)]
+    (stream/append! events {:event :wgpu/error :device-epoch (:device-epoch r)
+                            :req/id old-request :code -7})
+    (let [settled (renderer/step-until-blocked recreated)]
+      (is (= (:persistent-targets recreated) (:persistent-targets settled)))
+      (is (= (dissoc (:pending-lifecycle recreated) old-request) (:pending-lifecycle settled))))))

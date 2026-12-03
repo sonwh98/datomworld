@@ -15,7 +15,7 @@
 (defn initial-state
   [config]
   {:config (merge {:supports-image? true} config) :ready? false :next-req 1 :next-res 1 :pipeline-ids {}
-   :target-pool {} :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []})
+   :target-pool {} :persistent-targets {} :pending-lifecycle {} :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []})
 
 
 (defn- mint
@@ -57,23 +57,73 @@
               [(assoc-in s [:pipeline-ids key] id) id fx]))))
 
 
+(defn- allocate-target
+  [s {:keys [width height format mipmap]}]
+  (when mipmap (v/reject! :unsupported-op "W1 target mip generation requires W4"))
+  (let [fmt (case format :rgba8 1 :rgba16f 3 :rgba32f 4 :depth 5
+                  (v/reject! :unsupported-op "Unsupported target format"))
+        [s tex fx] (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format fmt :usage 6})})
+        [s view fx2] (resource s :wgpu/create-texture-view {:texture-id tex :desc-bytes (b/encode-descriptor :view {:aspect (if (= fmt 5) 1 0)})})
+        [s depth fx3] (if (= fmt 5) [s tex []]
+                          (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format 5 :usage 2})}))
+        [s depth-view fx4] (if (= fmt 5) [s view []]
+                               (resource s :wgpu/create-texture-view {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect 1})}))]
+    [s {:color-id (if (= fmt 5) -1 view) :depth-id depth-view :format (if (= fmt 5) 255 fmt)
+        :resource-ids (vec (distinct [view depth-view tex depth]))}
+     (vec (concat fx fx2 fx3 fx4))]))
+
+
 (defn- target
   [s id registry]
-  (if (= id :default) [s {:color-id 0 :depth-id 0 :format 0} []]
-      (let [{:keys [width height format mipmap]} (get registry id)
-            _ (when mipmap (v/reject! :unsupported-op "W1 target mip generation requires W4"))
-            fmt (case format :rgba8 1 :rgba16f 3 :rgba32f 4 :depth 5
-                      (v/reject! :unsupported-op "Unsupported target format"))
-            key [id width height fmt]]
-        (if-let [t (get-in s [:target-pool key])] [s t []]
-                (let [[s tex fx] (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format fmt :usage 6})})
-                      [s view fx2] (resource s :wgpu/create-texture-view {:texture-id tex :desc-bytes (b/encode-descriptor :view {:aspect (if (= fmt 5) 1 0)})})
-                      [s depth fx3] (if (= fmt 5) [s view []]
-                                        (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format 5 :usage 2})}))
-                      [s depth-view fx4] (if (= fmt 5) [s depth []]
-                                             (resource s :wgpu/create-texture-view {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect 1})}))
-                      t {:color-id (if (= fmt 5) -1 view) :depth-id depth-view :format (if (= fmt 5) 255 fmt)}]
-                  [(assoc-in s [:target-pool key] t) t (vec (concat fx fx2 fx3 fx4))])))))
+  (if (= id :default)
+    [s {:color-id 0 :depth-id 0 :format 0} []]
+    (if-let [allocation (get-in s [:persistent-targets id :allocation])]
+      [s allocation []]
+      (let [{:keys [width height format mipmap] :as descriptor} (get registry id)
+            key [id width height format mipmap]]
+        (if-let [allocation (get-in s [:target-pool key])]
+          [s allocation []]
+          (let [[s allocation effects] (allocate-target s descriptor)]
+            [(assoc-in s [:target-pool key] allocation) allocation effects]))))))
+
+
+(defn handle-effect
+  "Translate a producer lifecycle request into device-queue resource effects.
+   Call on the same serialized renderer state as step-until-blocked."
+  [s {:keys [device-epoch target/id width height format mipmap?]
+      :or {format :rgba8 mipmap? false} :as request}]
+  (when-not (and (:ready? s) (= device-epoch (:device-epoch s)))
+    (v/reject! "Persistent target request requires the active device epoch"))
+  (when (get-in s [:terminal :pending-submission])
+    (v/reject! :not-ready "Persistent target request requires the current submission to settle"))
+  (when-not (and (keyword? id) (not (#{:default :image/placeholder} id)))
+    (v/reject! "Invalid persistent target id"))
+  (let [entry (get-in s [:persistent-targets id])]
+    (case (:effect request)
+      :wgpu/create-persistent-target
+      (do
+        (when (or entry (not (and (integer? width) (pos? width)
+                                  (integer? height) (pos? height) (boolean? mipmap?))))
+          (v/reject! "Duplicate persistent target or invalid descriptor"))
+        (let [limit (get-in s [:capabilities :max_texture_dimension_2d])
+              _ (when (and (integer? limit) (or (> width limit) (> height limit)))
+                  (v/reject! :unsupported-op "Persistent target exceeds device texture limits"))
+              descriptor {:id id :width width :height height :format format :mipmap mipmap?}
+              [s allocation effects] (allocate-target s descriptor)
+              pending {:target/id id :allocation allocation}]
+          (-> s
+              (assoc-in [:persistent-targets id] (assoc descriptor :allocation allocation))
+              (update :pending-lifecycle into (map (fn [effect] [(:req/id effect) pending]) effects))
+              (update :outbound-pending into effects))))
+      :wgpu/destroy-persistent-target
+      (do
+        (when-not entry (v/reject! "Unknown persistent target"))
+        (reduce (fn [s resource-id]
+                  (let [[s e] (effect s :wgpu/destroy-resource {:res/id resource-id})]
+                    (update s :outbound-pending conj e)))
+                (update s :persistent-targets dissoc id)
+                (get-in entry [:allocation :resource-ids])))
+      (v/reject! :unsupported-op "Unsupported renderer lifecycle effect"))))
 
 
 (defn- sampler
@@ -142,7 +192,10 @@
   [s draw format]
   (let [kind (if (contains? #{:draw/text :draw/image} (:op/kind draw)) 1 0)
         image (when (= :draw/image (:op/kind draw)) (image-resource draw))
-        _ (when (= :target-texture (:resource/kind image))
+        allocation (when (:target/persistent? image)
+                     (get-in s [:persistent-targets (:target/id image) :allocation]))
+        _ (when (and (= :target-texture (:resource/kind image))
+                     (not (pos? (:color-id allocation -1))))
             (v/reject! :unsupported-op "Target texture sampling requires W4"))
         [s geo] (geometry s draw image)]
     (if (zero? (:count geo)) [s [] []]
@@ -150,8 +203,9 @@
               [s vertex fx2] (if-let [id (:buffer-id geo)] [s id []] (buffer s 3 (:bytes geo)))
               s (assoc-in s [:geometry-cache (:key geo) :buffer-id] vertex)
               [s view fx3] (if (= 1 kind)
-                             (texture s (if (= :draw/text (:op/kind draw))
-                                          {:width 256 :height 256 :rgba (font/atlas-rgba-bytes) :cache-key :font-atlas} image))
+                             (if allocation [s (:color-id allocation) []]
+                                 (texture s (if (= :draw/text (:op/kind draw))
+                                              {:width 256 :height 256 :rgba (font/atlas-rgba-bytes) :cache-key :font-atlas} image)))
                              [s nil []])
               [s samp fx4] (if (= 1 kind) (sampler s) [s nil []])
               {:keys [width height]} (:viewport draw)
@@ -171,6 +225,11 @@
    No byte array returned by this function is subsequently mutated."
   [s lowered metadata]
   (when-not (:ready? s) (v/reject! :not-ready "Awaiting wgpu ready"))
+  (when (or (and (:persistent-targets-before lowered)
+                 (not= (:persistent-targets-before lowered) (:persistent-targets s)))
+            (and (nil? (:persistent-targets-before lowered))
+                 (some #(contains? (:persistent-targets s) %) (keys (:target-registry lowered)))))
+    (v/reject! "Persistent target state changed since frame lowering"))
   (let [[s effects records]
         (reduce (fn [[s effects records] pass]
                   (let [[s t fx] (target s (:target pass) (:target-registry lowered))
@@ -202,12 +261,13 @@
         req (:next-req s)
         [s submit] (effect s :wgpu/submit-frame
                            (merge metadata {:cmd-bytes (b/encode-commands (:config s) req records)}))]
-    [s (conj effects submit)]))
+    [(cond-> s (:persistent-targets lowered) (assoc :persistent-targets (:persistent-targets lowered)))
+     (conj effects submit)]))
 
 
 (defn- discard-resources
   [s]
-  (-> s (assoc :ready? false :pipeline-ids {} :target-pool {} :outbound-pending [])
+  (-> s (assoc :ready? false :pipeline-ids {} :target-pool {} :persistent-targets {} :pending-lifecycle {} :outbound-pending [])
       (update :static-buffers #(into {} (map (fn [[k entry]] [k (dissoc entry :id)]) %)))
       (dissoc :sampler-id)
       (update :geometry-cache #(into {} (map (fn [[k entry]] [k (dissoc entry :buffer-id)]) %)))
@@ -216,7 +276,7 @@
 
 (defn handle-event
   [s event]
-  (let [tag (:event event) epoch (:device-epoch event)
+  (let [tag (or (:event event) (:message/kind event)) epoch (:device-epoch event)
         stale? (and epoch (:device-epoch s) (< epoch (:device-epoch s)))]
     (if stale? s
         (cond
@@ -225,6 +285,7 @@
             (-> (discard-resources s) (assoc :ready? true :device-epoch epoch
                                              :surface-format (:surface-format event) :capabilities (:capabilities event))) s)
           (= tag :wgpu/device-lost) (discard-resources s)
+          (= tag :dao.terminal/reset) (discard-resources s)
           (= tag :wgpu/surface-reconfigured) (assoc s :surface-format (:surface-format event) :pipeline-ids {} :target-pool {})
           (contains? #{:surface/suspended :surface/surface-destroyed} tag) (assoc s :suspended? true)
           (= tag :surface/resumed) (assoc s :suspended? false)
@@ -237,8 +298,7 @@
   (let [s (initial-state config) config (:config s)]
     (assoc s :event-reader events :effect-writer effects
            :event-cursor (:dao.stream/cursor (stream/cursor events :dao.stream/newest))
-           :terminal (terminal/bind frames (assoc config :async? true
-                                                  :validate-frame! #(lower/validate-frame! % config))))))
+           :terminal (terminal/bind frames (assoc config :async? true)))))
 
 
 (defn- lose
@@ -248,19 +308,37 @@
 
 (defn- event-step
   [s event]
-  (let [t (terminal/handle-event! (:terminal s) event)
+  (let [previous-state s
+        t (if (and (= :dao.terminal/reset (or (:event event) (:message/kind event)))
+                   (or (nil? (:device-epoch event)) (= (:device-epoch s) (:device-epoch event))))
+            (terminal/transport-lost! (:terminal s))
+            (terminal/handle-event! (:terminal s) event))
         s (assoc (handle-event s event) :terminal t)
         s (if (:transport-disconnected? t) (discard-resources s) s)
         s (if (and (= :wgpu/ready (:event event)) (:ready? s))
             (assoc-in s [:terminal :device-epoch] (:device-epoch s)) s)
-        p (:pending-submission t)]
+        p (:pending-submission t)
+        previous (get-in previous-state [:terminal :pending-submission])
+        s (if (and (= :wgpu/frame-presented (:event event)) previous (nil? p))
+            (assoc s :persistent-targets (:persistent-targets previous))
+            s)]
     (cond
+      (and (contains? #{:wgpu/ok :wgpu/error :wgpu/unsupported} (:event event))
+           (= (:device-epoch s) (:device-epoch event))
+           (get-in s [:pending-lifecycle (:req/id event)]))
+      (let [{:keys [target/id] expected-allocation :allocation}
+            (get-in s [:pending-lifecycle (:req/id event)])]
+        (cond-> (update s :pending-lifecycle dissoc (:req/id event))
+          (and (not= :wgpu/ok (:event event))
+               (= (:allocation (get-in s [:persistent-targets id])) expected-allocation))
+          (update :persistent-targets dissoc id)))
       (and (contains? #{:wgpu/error :wgpu/unsupported} (:event event))
            (= (:device-epoch s) (:device-epoch event)) p
            (contains? (:request-ids p) (:req/id event)))
-      (-> (assoc (discard-resources s) :ready? true) (assoc :terminal (terminal/drop-submission! t))
-          (update :static-buffers #(into {} (map (fn [[k entry]] [k (dissoc entry :id)]) %)))
-          (assoc :pipeline-ids {} :target-pool {} :outbound-pending []))
+      (assoc (discard-resources s)
+             :ready? true
+             :persistent-targets (:persistent-targets s)
+             :terminal (terminal/drop-submission! t))
       (contains? #{:surface/resize :surface/scale-changed} (:event event))
       (if (:ready? s)
         (let [[s e] (effect s :wgpu/resize (select-keys event [:width :height]))]
@@ -297,12 +375,14 @@
   (let [s (-> s drain-events flush-effects)
         s (update s :terminal terminal/flush-outbound!)]
     (if (or (not (:ready? s)) (:suspended? s) (seq (:outbound-pending s))) s
-        (let [present (fn [frame]
-                        (let [lowered (lower/lower-frame frame (:config s))
+        (let [opts (assoc (:config s) :persistent-targets (:persistent-targets s))
+              present (fn [frame]
+                        (let [lowered (lower/lower-frame frame opts)
                               [next-state effects] (encode-frame s lowered
                                                                  {:generation-id (get-in s [:terminal :generation-id])
                                                                   :submission-id (get-in s [:terminal :submission-id])})]
-                          {:renderer-state next-state :effects effects :req-id (:req/id (last effects))
+                          {:renderer-state (assoc next-state :persistent-targets (:persistent-targets s))
+                           :persistent-targets (:persistent-targets next-state) :effects effects :req-id (:req/id (last effects))
                            :device-epoch (:device-epoch s) :geometry-report (:geometry-report lowered)
                            :request-ids (set (map :req/id effects))}))
               result (terminal/step-until-blocked (assoc (:terminal s) :present-frame! present) 1)
