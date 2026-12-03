@@ -276,77 +276,192 @@
   (atom 0))
 
 
+(defonce ^:private pending-release-generation
+  ;; Monotonic entry generation assigned on every insertion into
+  ;; `pending-store-releases`, so a retry pass applies each callback's outcome
+  ;; only to the exact entry generation that supplied that callback.
+  (atom 0))
+
+
+(defonce ^:private pending-release-reservations
+  ;; Count of active slot reservations held across in-flight store open /
+  ;; install / cleanup windows, so concurrent callers cannot oversubscribe
+  ;; `pending-release-limit`.
+  (atom 0))
+
+
 (def ^:private pending-release-retry-lock
-  #?(:jolt nil
+  #?(:cljd nil
+     :jolt nil
      :clj (Object.)
      :default nil))
 
 
+(def ^:private pending-release-state-lock
+  #?(:cljd nil
+     :jolt nil
+     :clj (Object.)
+     :default nil))
+
+
+(defn- with-pending-release-lock
+  "Serialize in-memory capacity checks, reservation transitions, and registry
+   updates on the JVM. Never held while running I/O or release callbacks."
+  [f]
+  #?(:cljd (f)
+     :jolt (f)
+     :clj (locking pending-release-state-lock
+            (f))
+     :default (f)))
+
+
+(defn- consume-pending-release-reservation!
+  "Mark `reservation` as consumed and decrement `pending-release-reservations`
+   once. Caller must hold `pending-release-state-lock`."
+  [reservation]
+  (when (and reservation (compare-and-set! reservation true false))
+    (swap! pending-release-reservations #(max 0 (dec %)))
+    true))
+
+
+(defn- pending-release-reserve-or-status!
+  "Atomically claim one capacity slot in `pending-store-releases` if active
+   entries plus in-flight reservations are below `pending-release-limit`.
+   Answers `{:reservation token}` on success or `{:reservation nil :pending n
+   :reserved r}` when at or above the limit."
+  []
+  (with-pending-release-lock
+    (fn []
+      (let [pending (count @pending-store-releases)
+            reserved @pending-release-reservations]
+        (if (< (+ pending reserved) pending-release-limit)
+          (do (swap! pending-release-reservations inc)
+              {:reservation (atom true)})
+          {:reservation nil
+           :pending pending
+           :reserved reserved})))))
+
+
+(defn- pending-release-reserve!
+  "Atomically claim one capacity slot in `pending-store-releases` for an
+   in-flight handle-acquiring or cleanup window, or return nil if the registry
+   (plus active reservations) is already at `pending-release-limit`."
+  []
+  (:reservation (pending-release-reserve-or-status!)))
+
+
+(defn- release-pending-release-slot!
+  "Return an unused reservation from `pending-release-reserve!` back to the
+   capacity pool. Idempotent: a reservation already converted to a registry
+   entry or already released is a no-op."
+  [reservation]
+  (when reservation
+    (with-pending-release-lock
+      (fn []
+        (consume-pending-release-reservation! reservation)))))
+
+
 (defn- record-pending-release!
-  "Record `key`'s throwing release for retry, keeping any failure count an
-   earlier recording already accumulated. Nothing is recorded for a nil
-   key: a release with no identity cannot be retried selectively. When the
-   registry already holds `pending-release-limit` distinct entries, refuses
+  "Record `key`'s throwing release for retry, keeping any failure count and
+   generation an earlier recording already accumulated. Nothing is recorded
+   for a nil key: a release with no identity cannot be retried selectively.
+   When the registry (plus active reservations) already holds
+   `pending-release-limit` distinct entries, the 2-arity form refuses
    admission for a new key and counts the refusal in `pending-release-overflow`
-   while leaving existing entries retryable."
-  [key close!]
-  (when (and key close!)
-    (let [outcome (volatile! nil)]
-      (swap! pending-store-releases
-             (fn [registry]
-               (cond
-                 (contains? registry key)
-                 (do (vreset! outcome :existing)
-                     registry)
+   while leaving existing entries retryable.
 
-                 (>= (count registry) pending-release-limit)
-                 (do (vreset! outcome :refused)
-                     registry)
+   The 3-arity form accepts an options map:
+   - `:reservation` — a slot token previously obtained from
+     `pending-release-reserve!`, consumed atomically when a new entry is
+     inserted.
+   - `:force?` — when true (used when a real lock or store handle was already
+     acquired and failed cleanup), never strands the handle: if no reservation
+     was held and the soft limit is already reached, still records an emergency
+     entry so future retries can release it."
+  ([key close!]
+   (record-pending-release! key close! nil))
+  ([key close! {:keys [reservation force?]}]
+   (when (and key close!)
+     (let [gen (swap! pending-release-generation inc)]
+       (with-pending-release-lock
+         (fn []
+           (let [outcome (volatile! nil)]
+             (swap! pending-store-releases
+                    (fn [registry]
+                      (let [reserved (if (and reservation @reservation) 1 0)
+                            other-reserved (max 0 (- @pending-release-reservations
+                                                     reserved))]
+                        (cond
+                          (contains? registry key)
+                          (do (vreset! outcome :existing)
+                              registry)
 
-                 :else
-                 (do (vreset! outcome (if (empty? registry) :first :added))
-                     (assoc registry key {:close! close! :failures 0})))))
-      (case @outcome
-        :first (reset! pending-release-overflow 0)
-        :refused (swap! pending-release-overflow inc)
-        nil)
-      (not= @outcome :refused))))
+                          (and (not force?)
+                               (zero? reserved)
+                               (>= (+ (count registry) other-reserved)
+                                   pending-release-limit))
+                          (do (vreset! outcome :refused)
+                              registry)
+
+                          :else
+                          (do (vreset! outcome (if (empty? registry) :first :added))
+                              (assoc registry key {:close! close!
+                                                   :failures 0
+                                                   :gen gen}))))))
+             (case @outcome
+               :first (do (reset! pending-release-overflow 0)
+                          (consume-pending-release-reservation! reservation))
+               :added (consume-pending-release-reservation! reservation)
+               :refused (swap! pending-release-overflow inc)
+               :existing nil)
+             (not= @outcome :refused))))))))
 
 
 (defn- run-retry-pass!
   "Execute one retry pass over a snapshot of `pending-store-releases` outside
    any `swap!` update function, so a concurrent registry mutation can never
-   re-run a release callback that already executed. Results are applied in a
-   pure `swap!` afterward: keys concurrently removed are not resurrected and
-   keys concurrently added are preserved."
+   re-run a release callback that already executed. Outcomes carry the `:gen`
+   of the entry that supplied each callback and are applied in a pure `swap!`
+   afterward only when the current entry's `:gen` matches: keys concurrently
+   removed are not resurrected, keys concurrently added are preserved, and a
+   key removed and reinserted during the pass is never deleted or mutated by
+   the stale callback's outcome."
   []
   (let [snapshot @pending-store-releases
         outcomes (reduce-kv
-                   (fn [acc key {:keys [close!]}]
-                     (let [released? (try (close!) true
-                                          (catch #?(:cljd Object
-                                                    :clj Throwable
-                                                    :cljs :default)
-                                                 _
-                                            false))]
-                       (assoc acc key released?)))
+                   (fn [acc key {:keys [close! gen]}]
+                     (if-not close!
+                       acc
+                       (let [released? (try (close!) true
+                                            (catch #?(:cljd Object
+                                                      :clj Throwable
+                                                      :cljs :default)
+                                                   _
+                                              false))]
+                         (assoc acc key {:gen gen :released? released?}))))
                    {}
                    snapshot)
         registry (if (empty? outcomes)
                    @pending-store-releases
-                   (swap! pending-store-releases
-                          (fn [registry]
-                            (reduce-kv
-                              (fn [reg key released?]
-                                (if-not (contains? reg key)
-                                  reg
-                                  (if released?
-                                    (dissoc reg key)
-                                    (update-in reg [key :failures] inc))))
-                              registry
-                              outcomes))))]
+                   (with-pending-release-lock
+                     (fn []
+                       (swap! pending-store-releases
+                              (fn [registry]
+                                (reduce-kv
+                                  (fn [reg key {:keys [gen released?]}]
+                                    (let [current (get reg key)]
+                                      (if (and current (= (:gen current) gen))
+                                        (if released?
+                                          (dissoc reg key)
+                                          (update-in reg [key :failures] inc))
+                                        reg)))
+                                  registry
+                                  outcomes))))))]
     (when (empty? registry)
-      (reset! pending-release-overflow 0))
+      (with-pending-release-lock
+        (fn []
+          (when (empty? @pending-store-releases)
+            (reset! pending-release-overflow 0)))))
     [(count registry)
      (count (filter #(>= (:failures %) pending-release-retries)
                     (vals registry)))]))
@@ -359,7 +474,8 @@
    `[pending exhausted]` — the entries still recorded and the entries past
    `pending-release-retries` consecutive failures."
   []
-  #?(:jolt (run-retry-pass!)
+  #?(:cljd (run-retry-pass!)
+     :jolt (run-retry-pass!)
      :clj (locking pending-release-retry-lock
             (run-retry-pass!))
      :default (run-retry-pass!)))
@@ -369,20 +485,27 @@
   "A failed open that carries `:pending-release` (the store's open kept the
    directory lock reachable through the error's data) must not lose its
    only retry handle in the display path: record the lock's own unlock for
-   retry, then rethrow."
-  [error]
-  (when-some [lock (:pending-release (ex-data error))]
-    (record-pending-release! lock #(fs/unlock! lock)))
-  error)
+   retry (converting `reservation` if held, or admitting an emergency entry
+   past the soft limit so an already-acquired lock is never stranded), then
+   return `error`."
+  ([error]
+   (record-thrown-open! error nil))
+  ([error reservation]
+   (when-some [lock (:pending-release (ex-data error))]
+     (record-pending-release! lock #(fs/unlock! lock)
+                              {:reservation reservation :force? true}))
+   error))
 
 
 (defn- pending-release-warning
   "The warning line a swap outcome appends and `(repl-state)` shows while
-  store releases are still pending, or nil. A count past
-  `pending-release-retries` consecutive failures is stated apart from the
-  pending count: those keep being retried, they are only no longer
-  expected to succeed silently. When the registry hits `pending-release-limit`
-  or has refused additional entries, the warning says so."
+   store releases are still pending, or nil. A count past
+   `pending-release-retries` consecutive failures is stated apart from the
+   pending count: those keep being retried, they are only no longer
+   expected to succeed silently. When the registry hits or exceeds
+   `pending-release-limit` (including emergency entries recorded so an
+   already-acquired lock is never stranded) or has refused additional entries,
+   the warning says so."
   []
   (let [registry @pending-store-releases
         n (count registry)
@@ -398,6 +521,9 @@
                   " failed retries"))
            (when (or (>= n pending-release-limit) (pos? overflow))
              (str "; registry limit (" pending-release-limit ") reached"
+                  (when (> n pending-release-limit)
+                    (str " (" (- n pending-release-limit)
+                         " emergency release(s) tracked beyond limit)"))
                   (when (pos? overflow)
                     (str ", " overflow
                          " additional release(s) refused"))))))))
@@ -409,23 +535,35 @@
    the store handle (a durable directory's exclusive lock). Cleanup errors
    leave the outcome of the swap intact — and do not discard the handle:
    a store whose close threw is recorded in `pending-store-releases` with
-   the exact close operation that threw, so the disposal stays retryable
-   (the next `(use-store ...)` retries it) instead of the directory lock
-   silently outliving the process's bookkeeping. A store that closes (or
-   is re-closed) cleanly is dropped from the registry again."
-  [composition opened]
-  (let [close (:close! composition)
-        session (:session opened)
-        handle (:index-store opened)
-        close-store! (or (:close-store! composition) store/close!)]
-    (when (and close session)
-      (try (close session)
-           (catch #?(:cljd Object :clj Throwable :cljs :default) _ nil)))
-    (try (close-store! handle)
-         (swap! pending-store-releases dissoc handle)
-         (catch #?(:cljd Object :clj Throwable :cljs :default) _
-           (record-pending-release! handle #(close-store! handle))
-           nil))))
+   the exact close operation that threw (converting `reservation` if held,
+   or admitting an emergency entry past the soft limit so an acquired handle
+   is never stranded), so the disposal stays retryable (the next
+   `(use-store ...)` retries it) instead of the directory lock silently
+   outliving the process's bookkeeping. A store that closes (or is re-closed)
+   cleanly is dropped from the registry again."
+  ([composition opened]
+   (let [reservation (pending-release-reserve!)]
+     (try
+       (release-store! composition opened reservation)
+       (finally
+         (release-pending-release-slot! reservation)))))
+  ([composition opened reservation]
+   (let [close (:close! composition)
+         session (:session opened)
+         handle (:index-store opened)
+         close-store! (or (:close-store! composition) store/close!)]
+     (when (and close session)
+       (try (close session)
+            (catch #?(:cljd Object :clj Throwable :cljs :default) _ nil)))
+     (try (close-store! handle)
+          (with-pending-release-lock
+            (fn []
+              (when (empty? (swap! pending-store-releases dissoc handle))
+                (reset! pending-release-overflow 0))))
+          (catch #?(:cljd Object :clj Throwable :cljs :default) _
+            (record-pending-release! handle #(close-store! handle)
+                                     {:reservation reservation :force? true})
+            nil)))))
 
 
 (declare swap-store)
@@ -463,39 +601,45 @@
    (let [spec (:index-store-spec opts)
          open (:open composition)
          composition-spec? (:composition-spec? composition)
-         comp-store (when (and open composition-spec?
-                               (composition-spec? spec))
-                      (try (open spec opts)
-                           (catch #?(:cljd Object :clj Throwable :cljs :default) e
-                             ;; the same preserve-the-retry-handle contract
-                             ;; the swap path keeps (record-thrown-open!)
-                             (record-thrown-open! e)
-                             (throw e))))
-         repl-inputs (cond-> (if comp-store
-                               (merge {:index-store (:index-store comp-store)
-                                       :recovery (:recovery comp-store)
-                                       :publication-policy
-                                       (:publication-policy comp-store)}
-                                      (:engine-inputs comp-store))
-                               {:index-store-spec spec})
-                       true (assoc :publisher-key (:publisher-key opts)
-                                   :principals (:principals opts)
-                                   :admission (:admission opts {})
-                                   :custody (:custody opts))
-                       (:vm-type opts) (assoc :vm-type (:vm-type opts)))
-         state (try
-                 (driver/create-state
-                   {:host (or (:adapter opts) (host/websocket))
-                    :repl (repl.frontends/create-state repl-inputs)})
-                 (catch #?(:cljd Object :clj Throwable :cljs :default) e
-                   (when comp-store (release-store! composition comp-store))
-                   (throw e)))]
-     (cond-> (assoc state :composition composition :swap-store swap-store
-                    ;; `(repl-state)` states what this host still owes its
-                    ;; stores: the host, not the engine, owns the release
-                    ;; registry and its warning.
-                    :state-warnings pending-release-warning)
-       (:session comp-store) (assoc :session (:session comp-store))))))
+         reservation (pending-release-reserve!)]
+     (try
+       (let [comp-store (when (and open composition-spec?
+                                   (composition-spec? spec))
+                          (try (open spec opts)
+                               (catch #?(:cljd Object :clj Throwable :cljs :default) e
+                                 ;; the same preserve-the-retry-handle contract
+                                 ;; the swap path keeps (record-thrown-open!)
+                                 (record-thrown-open! e reservation)
+                                 (throw e))))
+             repl-inputs (cond-> (if comp-store
+                                   (merge {:index-store (:index-store comp-store)
+                                           :recovery (:recovery comp-store)
+                                           :publication-policy
+                                           (:publication-policy comp-store)}
+                                          (:engine-inputs comp-store))
+                                   {:index-store-spec spec})
+                           true (assoc :publisher-key (:publisher-key opts)
+                                       :principals (:principals opts)
+                                       :admission (:admission opts {})
+                                       :custody (:custody opts))
+                           (:vm-type opts) (assoc :vm-type (:vm-type opts)))
+             state (try
+                     (driver/create-state
+                       {:host (or (:adapter opts) (host/websocket))
+                        :repl (repl.frontends/create-state repl-inputs)})
+                     (catch #?(:cljd Object :clj Throwable :cljs :default) e
+                       (if comp-store
+                         (release-store! composition comp-store reservation)
+                         (record-thrown-open! e reservation))
+                       (throw e)))]
+         (cond-> (assoc state :composition composition :swap-store swap-store
+                        ;; `(repl-state)` states what this host still owes its
+                        ;; stores: the host, not the engine, owns the release
+                        ;; registry and its warning.
+                        :state-warnings pending-release-warning)
+           (:session comp-store) (assoc :session (:session comp-store))))
+       (finally
+         (release-pending-release-slot! reservation))))))
 
 
 ;; =============================================================================
@@ -634,39 +778,47 @@
 
 (defn- replace-store
   "Prepare the full replacement before retiring the active store."
-  [state {:keys [spec opts label]}]
-  (let [composition (:composition state)
-        claims? (:composition-spec? composition)
-        composed? (and claims? (claims? spec))
-        opts (assoc opts :index-store-spec spec :ws-host (:host state))
-        opened (if composed?
-                 ((:open composition) spec opts)
-                 {:index-store (store/open spec)})
-        result (try
-                 (let [inputs (merge (select-keys opts [:publisher-key :principals
-                                                        :follow :admission])
-                                     (select-keys opened [:index-store :recovery
-                                                          :publication-policy])
-                                     (:engine-inputs opened)
-                                     {:index-store-spec spec})
-                       repl (shell/install-store (:repl state) inputs)
-                       next-state (cond-> (assoc state :repl repl :swapped-in-session? true)
-                                    (:session opened) (assoc :session (:session opened))
-                                    (nil? (:session opened)) (dissoc :session))
-                       summary (shell/swap-summary spec (:index-recovery repl) label)
-                       banner-lines (:banner-lines composition)]
-                   [next-state
-                    (if composed?
-                      (str/join "\n" (concat [summary]
-                                             (when banner-lines (banner-lines opts))
-                                             (composition-startup-lines next-state)))
-                      summary)])
-                 (catch #?(:cljd Object :clj Throwable :cljs :default) error
-                   (release-store! composition opened)
-                   (throw error)))]
-    (release-store! composition {:session (:session state)
-                                 :index-store (get-in state [:repl :index-store])})
-    result))
+  ([state command]
+   (let [reservation (pending-release-reserve!)]
+     (try
+       (replace-store state command reservation)
+       (finally
+         (release-pending-release-slot! reservation)))))
+  ([state {:keys [spec opts label]} reservation]
+   (let [composition (:composition state)
+         claims? (:composition-spec? composition)
+         composed? (and claims? (claims? spec))
+         opts (assoc opts :index-store-spec spec :ws-host (:host state))
+         opened (if composed?
+                  ((:open composition) spec opts)
+                  {:index-store (store/open spec)})
+         result (try
+                  (let [inputs (merge (select-keys opts [:publisher-key :principals
+                                                         :follow :admission])
+                                      (select-keys opened [:index-store :recovery
+                                                           :publication-policy])
+                                      (:engine-inputs opened)
+                                      {:index-store-spec spec})
+                        repl (shell/install-store (:repl state) inputs)
+                        next-state (cond-> (assoc state :repl repl :swapped-in-session? true)
+                                     (:session opened) (assoc :session (:session opened))
+                                     (nil? (:session opened)) (dissoc :session))
+                        summary (shell/swap-summary spec (:index-recovery repl) label)
+                        banner-lines (:banner-lines composition)]
+                    [next-state
+                     (if composed?
+                       (str/join "\n" (concat [summary]
+                                              (when banner-lines (banner-lines opts))
+                                              (composition-startup-lines next-state)))
+                       summary)])
+                  (catch #?(:cljd Object :clj Throwable :cljs :default) error
+                    (release-store! composition opened reservation)
+                    (throw error)))]
+     (release-store! composition
+                     {:session (:session state)
+                      :index-store (get-in state [:repl :index-store])}
+                     reservation)
+     result)))
 
 
 (defn- swap-outcome
@@ -680,10 +832,24 @@
     text))
 
 
+(defn- capacity-refusal-reason
+  "The error reason when `pending-release-reserve-or-status!` refuses a swap
+   because active pending releases plus in-flight reservations already fill
+   `pending-release-limit`."
+  [{:keys [pending reserved]}]
+  (str "cannot switch index store: "
+       pending " pending store releases"
+       (when (pos? reserved)
+         (str " and " reserved " in-flight"))
+       " at registry limit (" pending-release-limit ")"))
+
+
 (defn swap-store
   "Handle a local prompt's store command and replace its engine and transport.
    The swap is also the one retry owner `pending-store-releases` has: every
-   `(use-store ...)` first retries each recorded release once, and the
+   `(use-store ...)` first retries each recorded release once, atomically
+   reserves a registry slot across the entire open/install/cleanup window (so
+   concurrent owners cannot oversubscribe `pending-release-limit`), and the
    outcome states what is still pending after it."
   [state args]
   (let [composition (:composition state)
@@ -693,29 +859,33 @@
       (if-some [reason (or (shell/swap-refusal repl)
                            (when (or (not (composition-admitting? state))
                                      (seq (get-in state [:session :awaiting])))
-                             "cannot switch index store while the storage composition is pending")
-                           (when (>= (count @pending-store-releases)
-                                     pending-release-limit)
-                             (str "cannot switch index store: "
-                                  (count @pending-store-releases)
-                                  " pending store releases at registry limit ("
-                                  pending-release-limit ")")))]
+                             "cannot switch index store while the storage composition is pending"))]
         [state (swap-outcome (str "Error: " reason))]
-        (let [parse (:parse-store-command composition)
-              command (if parse
-                        (parse args)
-                        (shell/parse-store-command args (or (:parse-store-arg composition)
-                                                            store/parse-arg)))]
-          ;; A startup parser alone cannot enable composition-only targets.
-          (when-not (or parse (store/describe-spec (:spec command)))
-            (throw (ex-info "(use-store ...) expects a store: mem, file:<dir>" {})))
-          (let [[state' text] (replace-store state command)]
-            [state' (swap-outcome text)])))
+        (let [{:keys [reservation] :as attempt} (pending-release-reserve-or-status!)]
+          (if-not reservation
+            [state (swap-outcome (str "Error: " (capacity-refusal-reason attempt)))]
+            (try
+              (let [parse (:parse-store-command composition)
+                    command (if parse
+                              (parse args)
+                              (shell/parse-store-command args (or (:parse-store-arg composition)
+                                                                  store/parse-arg)))]
+                ;; A startup parser alone cannot enable composition-only targets.
+                (when-not (or parse (store/describe-spec (:spec command)))
+                  (throw (ex-info "(use-store ...) expects a store: mem, file:<dir>" {})))
+                (let [[state' text] (replace-store state command reservation)]
+                  [state' (swap-outcome text)]))
+              (catch #?(:cljd Object :clj Throwable :cljs :default) error
+                ;; The failed open must not lose its only retry handle in this
+                ;; display path: a store open that threw after taking the directory
+                ;; lock keeps the lock reachable as `:pending-release`, and that
+                ;; release is recorded here (converting the reservation) exactly
+                ;; as a startup refusal's is.
+                (record-thrown-open! error reservation)
+                [state (swap-outcome (shell/format-swap-error repl error))])
+              (finally
+                (release-pending-release-slot! reservation))))))
       (catch #?(:cljd Object :clj Throwable :cljs :default) error
-        ;; The failed open must not lose its only retry handle in this
-        ;; display path: a store open that threw after taking the directory
-        ;; lock keeps the lock reachable as `:pending-release`, and that
-        ;; release is recorded here exactly as a startup refusal's is.
         (record-thrown-open! error)
         [state (swap-outcome (shell/format-swap-error repl error))]))))
 
