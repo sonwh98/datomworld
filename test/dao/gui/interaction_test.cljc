@@ -233,3 +233,146 @@
                    [::transform :recognizers 0 :config :contact-loss])))
     (doseq [[dimension value] [[:width -1] [:height -1]]]
       (is (some? (compile-error [:gui/button {:node-id ::bad, dimension value}] capabilities))))))
+
+
+(defn- draw-translations
+  [frame]
+  (second
+    (reduce (fn [[stack draws] {:keys [op/kind translate rect]}]
+              (case kind
+                :transform/push [(conj stack (mapv + (peek stack) translate)) draws]
+                :transform/pop [(pop stack) draws]
+                :draw/fill-rect [stack (conj draws [(peek stack) (subvec rect 2)])]
+                [stack draws]))
+            [[[0 0]] []] frame)))
+
+
+(deftest constrained-layouts
+  (let [tile [:rect {:width 20 :height 10}]
+        result (fn [root] (draw-translations (compile-tree root)))]
+    (is (= [[[0 2.0] [20 10]] [[25 2.0] [75.0 10]]]
+           (result [:gui/row {:width 100 :height 14 :gap 5 :cross-align :center}
+                    tile (assoc-in tile [1 :flex] {:grow 1})])))
+    (is (= [[[0 0] [15.0 10]] [[15.0 0] [15.0 10]]]
+           (result [:gui/row {:width 30} tile tile])))
+    (is (= [[[0 0] [40.0 10]] [[40.0 0] [20.0 10]]]
+           (result [:gui/row {:width 60}
+                    [:rect {:width 100 :height 10}]
+                    [:rect {:width 50 :height 10}]])))
+    (is (= [[[0 0] [20 10]] [[22 0] [20 10]] [[0 12] [20 10]]]
+           (result [:gui/wrap {:width 42 :gap 2} tile tile tile])))
+    (is (= [[[0 0] [10 10]] [[12 0] [20 10]] [[34 0] [35.0 10]] [[71.0 0] [30.0 10]]]
+           (result [:gui/grid {:width 101 :gap 2
+                               :columns [[:px 10] :auto [:minmax [:px 7] [:fr 1]] [:fr 2]]}
+                    tile tile tile tile])))
+    (is (= [[[4 1] [14 7]]]
+           (result [:rect {:width 20 :height 10 :padding [1 2 2 4]}])))
+    (is (= [[[0 0] [40 20.0]]]
+           (result [:rect {:max-width 40 :max-height 40 :aspect-ratio 2}])))
+    (is (= [[[0 0] [12 7]]]
+           (result [:rect {:min-width 12 :min-height 7}])))
+    (let [button (fn [id z]
+                   [:gui/button {:node-id id :on-tap [:tap] :z-index z
+                                 :width 20 :height 10}])
+          frame (compile-tree [:gui/stack {:width 40 :height 20 :alignment :center}
+                               (button ::front 4) (button ::back -1)])
+          metadata (metadata-by-node frame)]
+      (is (= {:op/kind :transform/push :translate [10.0 5.0]} (first frame)))
+      (is (< (:op/precedence (::back metadata)) (:op/precedence (::front metadata)))))))
+
+
+(deftest aspect-ratio-controls-layout-size
+  (let [tile [:rect {:width 8 :height 6}]
+        component (fn [_] tile)
+        cases [{:node [:rect {:width 40 :height 40 :aspect-ratio 2}]
+                :expected [[[0 0] [40 20.0]] [[0 20.0] [8 6]]]}
+               {:node [:rect {:width 40 :height 10 :aspect-ratio 2}]
+                :expected [[[0 0] [20 10.0]] [[0 10] [8 6]]]}
+               {:node [component {:aspect-ratio 2 :min-width 16}]
+                :expected [[[0 0] [16 6]] [[0 8.0] [8 6]]]}
+               {:node [component {:aspect-ratio 1}]
+                :expected [[[0 0] [8 6]] [[0 8.0] [8 6]]]}]]
+    (doseq [{:keys [node expected]} cases]
+      (let [result (gui/compile [:gui/column node tile] nil {} capabilities)]
+        (is (= #{:frame :diagnostics} (set (keys result))))
+        (is (= [] (:diagnostics result)))
+        (is (= expected (draw-translations (:frame result))))))))
+
+
+(deftest virtualizes-large-list-and-table
+  (doseq [tag [:gui/list :gui/table]
+          extent [10 (constantly 10)]]
+    (let [calls (volatile! [])
+          frame (compile-tree
+                  [tag {:width 50 :height 33 :item-count 100000 :item-extent extent
+                        :viewport-offset 500002
+                        :render-item (fn [i]
+                                       (vswap! calls conj i)
+                                       [:rect {:width 50 :height 10}])}])]
+      (is (= (vec (range 49998 50006)) @calls))
+      (is (= [[0 -22] [50 10]] (first (draw-translations frame))))
+      (is (= {:op/kind :clip/push-rect :rect [0 0 50 33]} (first frame)))))
+  (let [calls (volatile! [])
+        frame (compile-tree
+                [:gui/list {:width 50 :height 30 :item-count 5 :item-extent (constantly 10)
+                            :viewport-offset 23
+                            :render-item (fn [i]
+                                           (vswap! calls conj i)
+                                           [:rect {:width 50 :height (+ 10 i)}])}])]
+    (is (= [0 1 2 3 4] @calls))
+    (is (= [[0 -3] [50 12]] (nth (draw-translations frame) 2)))))
+
+
+(deftest memo-replays-at-current-placement
+  (doseq [profile [4 6]]
+    (let [caps (assoc capabilities :postgraphics/version profile)
+          calls (volatile! 0)
+          widget (fn [{:keys [width]}]
+                   (vswap! calls inc)
+                   [:clip {:width 30 :height 25}
+                    [:rect {:width width :height 25 :node-id ::memo-item :on-tap [:tap]}]])
+          form (fn [id offset width]
+                 [:gui/scroll {:node-id id :width 90 :height 90 :offset [0 offset]}
+                  [widget {:width width :gui/memo-key [::widget {:width width} nil nil caps]}]])
+          initial (gui/compile (form ::first-parent 0 20) nil {:unrelated 1} caps {})
+          changed (form ::second-parent 7 20)
+          hit (gui/compile changed nil {:unrelated 2} caps (:cache-out initial))
+          miss (gui/compile changed nil {} caps {})
+          updated (gui/compile (form ::second-parent 7 21) nil {} caps (:cache-out hit))]
+      (is (= [] (:diagnostics initial) (:diagnostics hit) (:diagnostics miss)
+             (:diagnostics updated)))
+      (is (= 3 @calls))
+      (is (= (:cache-out initial) (:cache-out hit)))
+      (is (= (:frame miss) (:frame hit)))
+      (is (= [::second-parent ::memo-item]
+             (mapv :node-id (:interaction/path (::memo-item (metadata-by-node (:frame hit)))))))
+      (is (not= (:frame updated) (:frame hit))))))
+
+
+(deftest ineligible-subtrees-stay-uncached
+  (let [widget (fn [_] [:rect {:width 10 :height 10}])
+        db {:x 1}
+        overlay (fn [_] (gui/overlay [:rect {:width 4 :height 4}]))]
+    (doseq [[form reason]
+            [[[widget {:gui/memo-key [::fn-dep {:f identity} nil nil capabilities]}]
+              :function-dependency]
+             [[widget {:x 1 :gui/memo-key [::undeclared {} nil nil capabilities]}]
+              :undeclared-props]
+             [[widget {:gui/memo-key [::db {} nil db capabilities]}] :whole-db]
+             [[:rect {:width 10 :height 10
+                      :gui/memo-key [::primitive {} nil nil capabilities]}]
+              :undeclared-props]
+             [[:gui/list {:width 10 :height 10 :item-count 1 :item-extent 10
+                          :render-item widget
+                          :gui/memo-key [::virtual {} nil nil capabilities]}]
+              :function-dependency]
+             [[:rect {:width 10 :height 10 :data {:snapshot db}
+                      :gui/memo-key [::nested-db {:width 10 :height 10 :data {:snapshot db}}
+                                     nil nil capabilities]}]
+              :whole-db]
+             [[overlay {:gui/memo-key [::overlay {} nil nil capabilities]}] :overlay]]]
+      (let [result (gui/compile form nil db capabilities {})]
+        (is (seq (:frame result)))
+        (is (= {} (:cache-out result)))
+        (is (= :dao.gui/memo-ineligible (get-in result [:diagnostics 0 :diagnostic/kind])))
+        (is (= reason (get-in result [:diagnostics 0 :reason])))))))
