@@ -84,3 +84,4 @@ Disposable lane clones are checked with `git status --porcelain --untracked-file
 - Disposable-clone hygiene exercise: initial fixture script rc=1 (expression typo), corrected exercise rc=0; tracked and untracked dirt removed and clean status verified. `git diff --check`: rc=0.
 - Initial focused include shard: rc=1, `PhpLexer` absent before ANTLR generation. The post-generation rerun result is recorded below.
 - Post-generation focused shard `clojure -M:test -i :slow -n yang.php.antlr.include-test -v yang.php.antlr.include-test/linked-profile-matches-bundled-test`: rc=0, 1 test, 3 assertions, 0 failures/errors. No full slow tier was run.
+- First branch commit and push: rc=0; branch `fix/slow-weights-r2` published. Final findings update is a follow-up commit.
