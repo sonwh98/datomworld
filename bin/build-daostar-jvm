@@ -1,0 +1,40 @@
+#!/usr/bin/env bb
+(require '[babashka.fs :as fs]
+         '[babashka.process :refer [shell]]
+         '[clojure.string :as str])
+
+(when (> (count *command-line-args*) 1)
+  (binding [*out* *err*]
+    (println "Usage: bin/build-daostar-jvm [OUTPUT.jar]"))
+  (System/exit 2))
+
+(let [repo   (str (fs/parent (fs/parent (fs/absolutize *file*))))
+      output (str (fs/absolutize (or (first *command-line-args*)
+                                     (str repo "/target/dao-star-standalone.jar"))))
+      stage  (str (fs/create-temp-dir {:prefix "daostar-jvm-"}))]
+  (try
+    (let [classes (str stage "/classes")]
+      (fs/create-dirs classes)
+      (let [cp (:out (shell {:dir repo :out :string}
+                            "clojure" "-Srepro" "-Spath"))
+            cp (str/trim cp)]
+        (shell {:dir repo}
+               "java" (str "-Dclojure.compile.path=" classes) "-cp" cp
+               "clojure.main" "-e"
+               "(require 'dao.await 'dao.star.standalone 'dao.stream.http.nio) (compile 'dao.star.standalone-main)")
+        (doseq [entry (str/split cp #":")
+                :when (and (str/starts-with? entry "/")
+                           (str/ends-with? entry ".jar"))]
+          (shell {:dir classes} "jar" "xf" entry))
+        (fs/copy-tree (str repo "/src/clj") classes {:replace-existing true})
+        (fs/copy-tree (str repo "/src/cljc") classes {:replace-existing true})
+        (fs/copy (str repo "/demo/daostar-cart/resources/public/js/datastar.js")
+                 (str classes "/datastar.js")
+                 {:replace-existing true})
+        (fs/create-dirs (fs/parent output))
+        (let [tmp-jar (str stage "/standalone.jar")]
+          (shell "jar" "cfe" tmp-jar "dao.star.standalone_main" "-C" classes ".")
+          (fs/move tmp-jar output {:replace-existing true}))
+        (println output)))
+    (finally
+      (fs/delete-tree stage))))

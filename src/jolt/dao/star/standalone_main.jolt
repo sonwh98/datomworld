@@ -52,8 +52,24 @@
        "<button type=\"button\" data-on:click=\"@post('/k/" token
        "')\">Increment</button></main>"))
 
-(defn -main [& [port]]
-  (let [manifest (edn/read-string (slurp (io/resource "ast-manifest.edn")))
+(defn- parse-args
+  [args]
+  (loop [args args
+         opts {:host "127.0.0.1" :port 8080}]
+    (if (empty? args)
+      opts
+      (let [[k v & more] args]
+        (case k
+          "--port" (recur more (assoc opts :port (or (parse-long v) (throw (ex-info "Invalid --port" {:port v})))))
+          "--host" (recur more (assoc opts :host v))
+          (if-let [p (parse-long k)]
+            (recur (rest args) (assoc opts :port p))
+            (throw (ex-info "Unknown argument" {:arg k}))))))))
+
+
+(defn -main [& args]
+  (let [{:keys [host port]} (parse-args args)
+        manifest (edn/read-string (slurp (io/resource "ast-manifest.edn")))
         address (get manifest program-id)
         datoms (or (resolve-ast address)
                    (throw (ex-info "Missing embedded AST" {:address address})))
@@ -75,12 +91,13 @@
                        "<main id=\"counter\"><a href=\"/\">Start a new session</a>"
                        "</main>\n\n"))})
         server (http/listen! boundary
-                 {:port (if port (parse-long port) 8080)
+                 {:host host
+                  :port port
                   :wire-limits {:allowed-methods #{"GET" "POST" "DELETE"}}})]
     (try
       (println "Universal AST" address)
       (println "Listening on" (:port server))
       (while true
-        (step! (poller/clock-ms))
+        (step! (long (poller/clock-ms)))
         (http/step! server 25))
       (finally (http/stop! server)))))

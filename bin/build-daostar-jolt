@@ -1,0 +1,39 @@
+#!/usr/bin/env bb
+(require '[babashka.fs :as fs]
+         '[babashka.process :refer [shell]]
+         '[clojure.string :as str])
+
+(when (not= 1 (count *command-line-args*))
+  (binding [*out* *err*]
+    (println "Usage: bin/build-daostar-jolt OUTPUT"))
+  (System/exit 2))
+
+(let [output (str (fs/absolutize (first *command-line-args*)))
+      repo   (str (fs/parent (fs/parent (fs/absolutize *file*))))
+      jolt   (or (System/getenv "JOLT_EXE")
+                 (str (fs/home) "/workspace/jolt/bin/jolt"))
+      stage  (str (fs/create-temp-dir {:prefix "daostar-jolt-"}))]
+  (try
+    (let [res-dir (str stage "/resources")
+          bld-dir (str stage "/build")]
+      (fs/create-dirs res-dir)
+      (fs/create-dirs bld-dir)
+      (fs/create-sym-link (str stage "/jolt-src") (str repo "/src/jolt"))
+      (fs/create-sym-link (str stage "/cljc-src") (str repo "/src/cljc"))
+      (fs/create-sym-link (str stage "/clj-src") (str repo "/src/clj"))
+      (fs/create-sym-link (str stage "/jolt-toolchain.edn") (str repo "/jolt-toolchain.edn"))
+      (fs/create-sym-link (str bld-dir "/native") (str repo "/build/native"))
+      (fs/copy (str repo "/demo/daostar-cart/resources/public/js/datastar.js")
+               (str res-dir "/datastar.js"))
+      (spit (str stage "/deps.edn")
+            (str "{:paths [\"jolt-src\" \"cljc-src\" \"clj-src\" \"resources\"]\n"
+                 " :jolt/build {:embed [\"resources\"]}}\n"))
+      (fs/create-dirs (fs/parent output))
+      (let [env (assoc (into {} (System/getenv)) "JOLT_PWD" stage)]
+        (shell {:dir stage :extra-env env}
+               jolt "-M" "-e"
+               "(require 'dao.star.standalone-main) (println (dao.star.standalone-main/embed-ast! (str (System/getProperty \"user.dir\") \"/resources\")))")
+        (shell {:dir stage :extra-env env}
+               jolt "build" "-m" "dao.star.standalone-main" "-o" output)))
+    (finally
+      (fs/delete-tree stage))))
