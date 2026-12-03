@@ -37,7 +37,8 @@
   (doseq [{:keys [close!]} (vals (deref @(registry-atom)))
           :when close!]
     (try (close!) (catch Throwable _ nil)))
-  (reset! @(registry-atom) {}))
+  (reset! @(registry-atom) {})
+  (reset! @#'yin.repl.main/pending-release-overflow 0))
 
 
 (defn- temp-dir
@@ -207,3 +208,127 @@
         (try (fs/unlock! lock) (catch Throwable _ nil))
         (cleanup-dir! dir-a)
         (cleanup-dir! dir-b)))))
+
+
+(deftest a-hundred-distinct-permanent-failures-do-not-grow-the-registry-past-limit
+  (reset-registry!)
+  (let [record! @#'yin.repl.main/record-pending-release!
+        retry! @#'yin.repl.main/retry-pending-stores!
+        warning @#'yin.repl.main/pending-release-warning
+        limit @#'yin.repl.main/pending-release-limit
+        allow-close? (atom false)
+        admitted (atom [])]
+    (try
+      (testing "100 distinct permanent failures never grow the registry past the limit"
+        (doseq [i (range 100)]
+          (let [k (keyword (str "perm-fail-" i))
+                ok? (record! k (fn []
+                                 (when-not @allow-close?
+                                   (throw (ex-info "permanent failure" {:k k})))))]
+            (when ok? (swap! admitted conj k))
+            (retry!)
+            (is (<= (count (entry-keys)) limit)
+                "registry size never exceeds pending-release-limit")))
+        (is (= limit (count (entry-keys))))
+        (is (= limit (count @admitted)))
+        (is (= [limit limit] (retry!))
+            "final retry sees only the bounded admitted entries, all past threshold")
+        (let [w (warning)]
+          (is (str/includes? (str w) (str "registry limit (" limit ") reached"))
+              "warning reports the registry limit")
+          (is (str/includes? (str w) (str (- 100 limit) " additional release(s) refused"))
+              "warning reports refused admissions")))
+      (testing "swap-store refuses to switch while the registry is at the limit"
+        (let [dir-a (temp-dir)
+              state (boot dir-a :once)]
+          (try
+            (let [[state' text] (swap-to state "file:mem")]
+              (is (identical? state state')
+                  "swap-store does not replace the store while at the limit")
+              (is (str/includes? (str text) "Error: cannot switch index store"))
+              (is (str/includes? (str text) "registry limit"))
+              (is (= limit (count (entry-keys)))))
+            (finally
+              (close-state-store! state)
+              (cleanup-dir! dir-a)))))
+      (testing "existing admitted entries remain retryable and clear the warning once they succeed"
+        (reset! allow-close? true)
+        (is (= [0 0] (retry!)))
+        (is (empty? (entry-keys)))
+        (is (nil? (warning))))
+      (finally
+        (reset-registry!)))))
+
+
+(deftest a-retry-pass-with-concurrent-mutation-never-reruns-a-release
+  (reset-registry!)
+  (let [record! @#'yin.repl.main/record-pending-release!
+        retry! @#'yin.repl.main/retry-pending-stores!]
+    (try
+      (testing "mutating the registry inside a release callback never re-runs the callback"
+        (let [calls-a (atom 0)
+              calls-b (atom 0)
+              added-key :concurrent-inside-callback]
+          (record! :k-a (fn []
+                          (swap! calls-a inc)
+                          ;; Directly mutate the registry during the retry pass;
+                          ;; if releases ran inside swap!, CAS retry would re-run :k-a.
+                          (record! added-key (fn [] nil))
+                          nil))
+          (record! :k-b (fn []
+                          (swap! calls-b inc)
+                          (throw (ex-info "still failing" {}))))
+          (retry!)
+          (is (= 1 @calls-a) ":k-a ran exactly once despite concurrent registry mutation")
+          (is (= 1 @calls-b) ":k-b ran exactly once despite concurrent registry mutation")
+          (is (not (contains? (entry-keys) :k-a)) "succeeded entry was dropped")
+          (is (contains? (entry-keys) :k-b) "failed entry stayed recorded")
+          (is (contains? (entry-keys) added-key) "concurrently added entry was preserved")))
+      (reset-registry!)
+      (testing "concurrent thread mutation during a slow retry pass never re-runs releases and preserves consistency"
+        (let [entered (promise)
+              mutated (promise)
+              calls (atom 0)
+              removed-calls (atom 0)]
+          (record! :slow-k (fn []
+                             (swap! calls inc)
+                             (deliver entered true)
+                             @mutated
+                             nil))
+          (record! :removed-during-pass (fn []
+                                          (swap! removed-calls inc)
+                                          (throw (ex-info "fails" {}))))
+          (let [retry-fut (future (retry!))]
+            @entered
+            ;; Concurrently add one key and remove :removed-during-pass while retry! is mid-pass.
+            (swap! @(registry-atom) dissoc :removed-during-pass)
+            (record! :added-by-other-thread (fn [] nil))
+            (deliver mutated true)
+            @retry-fut)
+          (is (= 1 @calls) ":slow-k executed once despite concurrent thread mutation")
+          (is (<= @removed-calls 1) ":removed-during-pass ran at most once")
+          (is (not (contains? (entry-keys) :slow-k)))
+          (is (not (contains? (entry-keys) :removed-during-pass))
+              "concurrently removed key was not resurrected as a ghost entry")
+          (is (contains? (entry-keys) :added-by-other-thread))))
+      (reset-registry!)
+      (testing "two concurrent retry-pending-stores! calls serialize so a succeeding release runs once"
+        (let [entered (promise)
+              proceed (promise)
+              calls (atom 0)]
+          (record! :once-only (fn []
+                                (swap! calls inc)
+                                (deliver entered true)
+                                @proceed
+                                nil))
+          (let [f1 (future (retry!))
+                _ @entered
+                f2 (future (retry!))]
+            (Thread/sleep 20)
+            (deliver proceed true)
+            @f1
+            @f2)
+          (is (= 1 @calls) "serialized retry passes ran the release exactly once")
+          (is (empty? (entry-keys)))))
+      (finally
+        (reset-registry!)))))

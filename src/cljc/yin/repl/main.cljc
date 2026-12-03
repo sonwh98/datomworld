@@ -260,44 +260,109 @@
   3)
 
 
+(def ^:private pending-release-limit
+  "Maximum distinct pending releases admitted into `pending-store-releases`.
+   Once the registry holds this many entries, new failures are refused
+   admission (and surfaced in the warning) and `(use-store ...)` refuses to
+   switch stores until existing entries drain, while all recorded entries
+   remain retryable."
+  8)
+
+
+(def ^:private pending-release-overflow
+  "Count of distinct failed releases refused admission since the registry last
+   became non-empty because `pending-store-releases` was already at
+   `pending-release-limit`."
+  (atom 0))
+
+
+(def ^:private pending-release-retry-lock
+  #?(:jolt nil
+     :clj (Object.)
+     :default nil))
+
+
 (defn- record-pending-release!
   "Record `key`'s throwing release for retry, keeping any failure count an
    earlier recording already accumulated. Nothing is recorded for a nil
-   key: a release with no identity cannot be retried selectively."
+   key: a release with no identity cannot be retried selectively. When the
+   registry already holds `pending-release-limit` distinct entries, refuses
+   admission for a new key and counts the refusal in `pending-release-overflow`
+   while leaving existing entries retryable."
   [key close!]
   (when (and key close!)
-    (swap! pending-store-releases
-           (fn [registry]
-             (if (contains? registry key)
-               registry
-               (assoc registry key {:close! close! :failures 0}))))))
+    (let [outcome (volatile! nil)]
+      (swap! pending-store-releases
+             (fn [registry]
+               (cond
+                 (contains? registry key)
+                 (do (vreset! outcome :existing)
+                     registry)
+
+                 (>= (count registry) pending-release-limit)
+                 (do (vreset! outcome :refused)
+                     registry)
+
+                 :else
+                 (do (vreset! outcome (if (empty? registry) :first :added))
+                     (assoc registry key {:close! close! :failures 0})))))
+      (case @outcome
+        :first (reset! pending-release-overflow 0)
+        :refused (swap! pending-release-overflow inc)
+        nil)
+      (not= @outcome :refused))))
 
 
-(defn- retry-pending-stores!
-  "Retry every recorded release once, oldest failures first: an entry
-   whose close succeeds is dropped from the registry, an entry that throws
-   again stays with one more consecutive failure. Answers `[pending
-   exhausted]` — the entries still recorded and the entries past
-   `pending-release-retries` consecutive failures."
+(defn- run-retry-pass!
+  "Execute one retry pass over a snapshot of `pending-store-releases` outside
+   any `swap!` update function, so a concurrent registry mutation can never
+   re-run a release callback that already executed. Results are applied in a
+   pure `swap!` afterward: keys concurrently removed are not resurrected and
+   keys concurrently added are preserved."
   []
-  (let [registry (swap! pending-store-releases
-                        (fn [registry]
-                          (reduce-kv
-                            (fn [registry key {:keys [close!]}]
-                              (let [released? (try (close!) true
-                                                   (catch #?(:cljd Object
-                                                             :clj Throwable
-                                                             :cljs :default)
-                                                          _
-                                                     false))]
-                                (if released?
-                                  (dissoc registry key)
-                                  (update-in registry [key :failures] inc))))
-                            registry
-                            registry)))]
+  (let [snapshot @pending-store-releases
+        outcomes (reduce-kv
+                   (fn [acc key {:keys [close!]}]
+                     (let [released? (try (close!) true
+                                          (catch #?(:cljd Object
+                                                    :clj Throwable
+                                                    :cljs :default)
+                                                 _
+                                            false))]
+                       (assoc acc key released?)))
+                   {}
+                   snapshot)
+        registry (if (empty? outcomes)
+                   @pending-store-releases
+                   (swap! pending-store-releases
+                          (fn [registry]
+                            (reduce-kv
+                              (fn [reg key released?]
+                                (if-not (contains? reg key)
+                                  reg
+                                  (if released?
+                                    (dissoc reg key)
+                                    (update-in reg [key :failures] inc))))
+                              registry
+                              outcomes))))]
+    (when (empty? registry)
+      (reset! pending-release-overflow 0))
     [(count registry)
      (count (filter #(>= (:failures %) pending-release-retries)
                     (vals registry)))]))
+
+
+(defn- retry-pending-stores!
+  "Retry every recorded release once (serialized across concurrent callers on
+   the JVM): an entry whose close succeeds is dropped from the registry, an
+   entry that throws again stays with one more consecutive failure. Answers
+   `[pending exhausted]` — the entries still recorded and the entries past
+   `pending-release-retries` consecutive failures."
+  []
+  #?(:jolt (run-retry-pass!)
+     :clj (locking pending-release-retry-lock
+            (run-retry-pass!))
+     :default (run-retry-pass!)))
 
 
 (defn- record-thrown-open!
@@ -316,18 +381,26 @@
   store releases are still pending, or nil. A count past
   `pending-release-retries` consecutive failures is stated apart from the
   pending count: those keep being retried, they are only no longer
-  expected to succeed silently."
+  expected to succeed silently. When the registry hits `pending-release-limit`
+  or has refused additional entries, the warning says so."
   []
   (let [registry @pending-store-releases
+        n (count registry)
         exhausted (count (filter #(>= (:failures %)
                                       pending-release-retries)
-                                 (vals registry)))]
-    (when (pos? (count registry))
-      (str "warning: " (count registry) " index-store release(s) still"
+                                 (vals registry)))
+        overflow @pending-release-overflow]
+    (when (pos? n)
+      (str "warning: " n " index-store release(s) still"
            " pending"
            (when (pos? exhausted)
              (str ", " exhausted " past " pending-release-retries
-                  " failed retries"))))))
+                  " failed retries"))
+           (when (or (>= n pending-release-limit) (pos? overflow))
+             (str "; registry limit (" pending-release-limit ") reached"
+                  (when (pos? overflow)
+                    (str ", " overflow
+                         " additional release(s) refused"))))))))
 
 
 (defn- release-store!
@@ -620,8 +693,14 @@
       (if-some [reason (or (shell/swap-refusal repl)
                            (when (or (not (composition-admitting? state))
                                      (seq (get-in state [:session :awaiting])))
-                             "cannot switch index store while the storage composition is pending"))]
-        [state (str "Error: " reason)]
+                             "cannot switch index store while the storage composition is pending")
+                           (when (>= (count @pending-store-releases)
+                                     pending-release-limit)
+                             (str "cannot switch index store: "
+                                  (count @pending-store-releases)
+                                  " pending store releases at registry limit ("
+                                  pending-release-limit ")")))]
+        [state (swap-outcome (str "Error: " reason))]
         (let [parse (:parse-store-command composition)
               command (if parse
                         (parse args)
