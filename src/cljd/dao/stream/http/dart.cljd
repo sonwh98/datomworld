@@ -849,8 +849,11 @@
     (throw (ex-info "Invalid DaoStream HTTP boundary" {:boundary boundary})))
   (when-not (or (nil? opts) (map? opts))
     (throw (ex-info "Invalid Dart HTTP listener options" {:opts opts})))
-  (let [bind-host (or (:bind-host opts) "127.0.0.1")
-        bind-port (if (contains? opts :bind-port) (:bind-port opts) 0)
+  (let [bind-host (or (:host opts) (:bind-host opts) "127.0.0.1")
+        bind-port (cond
+                    (contains? opts :port) (:port opts)
+                    (contains? opts :bind-port) (:bind-port opts)
+                    :else 0)
         backlog (if (contains? opts :backlog) (:backlog opts) 0)
         v6-only? (boolean (:v6-only? opts false))
         shared? (boolean (:shared? opts false))

@@ -170,13 +170,15 @@
    :max-connections, :max-write-bytes, :request-timeout-ms and :drain-timeout-ms.
    Call step! on the same owner as boundary and composition operations."
   ([boundary] (listen! boundary {}))
-  ([boundary {:keys [host port wire-limits max-connections max-write-bytes
+  ([boundary {:keys [host port bind-host bind-port wire-limits max-connections max-write-bytes
                      request-timeout-ms drain-timeout-ms]
-              :or {host "127.0.0.1" port 0 max-connections 128 max-write-bytes 262144
+              :or {max-connections 128 max-write-bytes 262144
                    request-timeout-ms 10000 drain-timeout-ms 5000}}]
-   (when-not (every? #(and (integer? %) (pos? %))
-                     [max-connections max-write-bytes request-timeout-ms drain-timeout-ms])
-     (throw (ex-info "Invalid HTTP listener limits" {})))
+   (let [host (or host bind-host "127.0.0.1")
+         port (if (some? port) port (or bind-port 0))]
+     (when-not (every? #(and (integer? %) (pos? %))
+                       [max-connections max-write-bytes request-timeout-ms drain-timeout-ms])
+       (throw (ex-info "Invalid HTTP listener limits" {})))
    (when (:stopped? @(:state boundary))
      (throw (ex-info "HTTP boundary is stopped" {})))
    (let [parser (wire/parser (update wire-limits :max-body-bytes
@@ -200,7 +202,7 @@
              (http/on-stop! boundary #(close-host! server))
              server)
            (catch Throwable e (ffi/free buffer) (throw e))))
-       (catch Throwable e (tcp/close! (:fd opened)) (throw e))))))
+       (catch Throwable e (tcp/close! (:fd opened)) (throw e)))))))
 
 (defn- reading? [c]
   (and (:parser c) (not (:read-eof? c))))

@@ -148,56 +148,59 @@
 
 (defn listen!
   "Bind a Node listener. Returns a Promise of the listener and actual port.
-   Options include :wire-limits, :max-connections, :max-write-bytes,
+   Options include :host, :port, :wire-limits, :max-connections, :max-write-bytes,
    :request-timeout-ms and :drain-timeout-ms. The event loop steps egress."
-  [boundary {:keys [bind-host bind-port wire-limits max-connections max-write-bytes
-                    request-timeout-ms drain-timeout-ms]
-             :or {bind-host "127.0.0.1" bind-port 0 max-connections 256
-                  max-write-bytes 262144 request-timeout-ms 10000 drain-timeout-ms 5000}}]
-  (let [parser (wire/parser (update wire-limits :max-body-bytes
-                                    #(min (or % 1048576)
-                                          (:max-body-bytes boundary))))
-        connections (atom {})
-        server (net/createServer
-                 #js {:allowHalfOpen true}
-                 (fn [socket]
-                   (attach! boundary connections ^js socket parser max-write-bytes
-                            request-timeout-ms drain-timeout-ms)))
-        timer (atom nil)
-        stopped (atom nil)]
-    (set! (.-maxConnections server) max-connections)
-    (letfn [(stop
-              []
-              (or @stopped
-                  (let [done (js/Promise. (fn [resolve _] (.close server (fn [] (resolve nil)))))]
-                    (reset! stopped done)
-                    (js/clearInterval @timer)
-                    (try
-                      (http/stop! boundary)
-                      (finally
-                        (doseq [conn (vals @connections)] (close! conn))))
-                    done)))]
-      (js/Promise.
-        (fn [resolve reject]
-          (.on server "error" (fn [error] (reject error) (stop)))
-          (.listen server bind-port bind-host
-                   (fn []
-                     (http/on-stop! boundary stop)
-                     (reset! timer
-                             (js/setInterval
-                               (fn []
-                                 (let [now (js/performance.now)]
-                                   (doseq [{:keys [state] :as conn} (vals @connections)
-                                           :let [deadline (:deadline @state)]
-                                           :when (and deadline (<= deadline now))]
-                                     (lost! boundary conn)))
-                                 (http/egress-step boundary))
-                               10))
-                     (if (:stopped? @(:state boundary))
-                       (do (stop) (reject (js/Error. "HTTP boundary is stopped")))
-                       (resolve {:http.node/server server
-                                 :http.node/port (.-port (.address server))
-                                 :http.node/stop stop})))))))))
+  ([boundary] (listen! boundary {}))
+  ([boundary {:keys [host port bind-host bind-port wire-limits max-connections max-write-bytes
+                     request-timeout-ms drain-timeout-ms]
+              :or {max-connections 256
+                   max-write-bytes 262144 request-timeout-ms 10000 drain-timeout-ms 5000}}]
+   (let [bind-host (or host bind-host "127.0.0.1")
+         bind-port (if (some? port) port (or bind-port 0))
+         parser (wire/parser (update wire-limits :max-body-bytes
+                                     #(min (or % 1048576)
+                                           (:max-body-bytes boundary))))
+         connections (atom {})
+         server (net/createServer
+                  #js {:allowHalfOpen true}
+                  (fn [socket]
+                    (attach! boundary connections ^js socket parser max-write-bytes
+                             request-timeout-ms drain-timeout-ms)))
+         timer (atom nil)
+         stopped (atom nil)]
+     (set! (.-maxConnections server) max-connections)
+     (letfn [(stop
+               []
+               (or @stopped
+                   (let [done (js/Promise. (fn [resolve _] (.close server (fn [] (resolve nil)))))]
+                     (reset! stopped done)
+                     (js/clearInterval @timer)
+                     (try
+                       (http/stop! boundary)
+                       (finally
+                         (doseq [conn (vals @connections)] (close! conn))))
+                     done)))]
+       (js/Promise.
+         (fn [resolve reject]
+           (.on server "error" (fn [error] (reject error) (stop)))
+           (.listen server bind-port bind-host
+                    (fn []
+                      (http/on-stop! boundary stop)
+                      (reset! timer
+                              (js/setInterval
+                                (fn []
+                                  (let [now (js/performance.now)]
+                                    (doseq [{:keys [state] :as conn} (vals @connections)
+                                            :let [deadline (:deadline @state)]
+                                            :when (and deadline (<= deadline now))]
+                                      (lost! boundary conn)))
+                                  (http/egress-step boundary))
+                                10))
+                      (if (:stopped? @(:state boundary))
+                        (do (stop) (reject (js/Error. "HTTP boundary is stopped")))
+                        (resolve {:http.node/server server
+                                  :http.node/port (.-port (.address server))
+                                  :http.node/stop stop}))))))))))
 
 
 (defn stop-listening!

@@ -67,20 +67,24 @@
 
 
 (defn listen!
-  "Bind an http-kit listener for `boundary`.  Options: `:bind-host`,
-   `:bind-port` (0 for ephemeral).  The boundary's `:max-body-bytes` bounds
+  "Bind an http-kit listener for `boundary`.  Options: `:host` (default
+   \"127.0.0.1\"), `:port` (default 0 for ephemeral); `:bind-host` and
+   `:bind-port` are accepted as aliases.  The boundary's `:max-body-bytes` bounds
    http-kit's own body read, so an oversize request is answered 413 before it
    is assembled.  Registers the listener's stop with the boundary and answers
    `{:http.jvm/server server :http.jvm/port port}`."
-  [boundary {:keys [bind-host bind-port]}]
-  (let [server (kit/run-server (handler boundary)
-                               {:ip bind-host
-                                :port bind-port
-                                :max-body (:max-body-bytes boundary)
-                                :legacy-return-value? false})]
-    (http/on-stop! boundary #(kit/server-stop! server {:timeout 100}))
-    {:http.jvm/server server
-     :http.jvm/port (kit/server-port server)}))
+  ([boundary] (listen! boundary {}))
+  ([boundary {:keys [host port bind-host bind-port]}]
+   (let [ip (or host bind-host "127.0.0.1")
+         p (if (some? port) port (or bind-port 0))
+         server (kit/run-server (handler boundary)
+                                {:ip ip
+                                 :port p
+                                 :max-body (:max-body-bytes boundary)
+                                 :legacy-return-value? false})]
+     (http/on-stop! boundary #(kit/server-stop! server {:timeout 100}))
+     {:http.jvm/server server
+      :http.jvm/port (kit/server-port server)})))
 
 
 (defn stop-listening!

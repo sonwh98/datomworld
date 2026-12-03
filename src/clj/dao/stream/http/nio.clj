@@ -244,11 +244,13 @@
 
 
 (defn- bind!
-  [boundary {:keys [bind-host bind-port wire-limits max-connections max-write-bytes
+  [boundary {:keys [host port bind-host bind-port wire-limits max-connections max-write-bytes
                     request-timeout-ms drain-timeout-ms]
-             :or {bind-host "127.0.0.1" bind-port 0 max-connections 256
+             :or {max-connections 256
                   max-write-bytes 262144 request-timeout-ms 10000 drain-timeout-ms 5000}}]
-  (let [parser (wire/parser (update wire-limits :max-body-bytes
+  (let [bind-host (or host bind-host "127.0.0.1")
+        bind-port (if (some? port) port (or bind-port 0))
+        parser (wire/parser (update wire-limits :max-body-bytes
                                     #(min (or % 1048576)
                                           (:max-body-bytes boundary))))
         selector (Selector/open)]
@@ -276,11 +278,12 @@
   "Bind a listener and return its actual :http.nio/port. Call step!,
    boundary operations, and shutdown on the same owner thread.
    Takes the same options as listen!."
-  [boundary opts]
-  (let [{:http.nio/keys [running] :as host} (bind! boundary opts)]
-    (http/on-stop! boundary #(when (compare-and-set! running true false)
-                               (close-host! host)))
-    (assoc host :http.nio/stop #(http/stop! boundary))))
+  ([boundary] (listen-stepped! boundary {}))
+  ([boundary opts]
+   (let [{:http.nio/keys [running] :as host} (bind! boundary opts)]
+     (http/on-stop! boundary #(when (compare-and-set! running true false)
+                                (close-host! host)))
+     (assoc host :http.nio/stop #(http/stop! boundary)))))
 
 
 (defn step!
@@ -291,22 +294,23 @@
 
 (defn listen!
   "Bind a listener driven by a dedicated selector thread. Options include
-   :wire-limits, :max-connections, :max-write-bytes, :request-timeout-ms,
-   and :drain-timeout-ms. Returns the actual :http.nio/port."
-  [boundary opts]
-  (let [{:http.nio/keys [running ^Selector selector] :as host} (bind! boundary opts)
-        stop #(when (compare-and-set! running true false) (.wakeup selector))
-        thread (Thread. (fn []
-                          (try
-                            (while @running (poll! host 10))
-                            (finally
-                              (try (http/stop! boundary)
-                                   (finally (close-host! host))))))
-                        "dao-http-nio")]
-    (.setDaemon thread true)
-    (http/on-stop! boundary stop)
-    (.start thread)
-    (assoc host :http.nio/thread thread :http.nio/stop stop)))
+   :host, :port, :wire-limits, :max-connections, :max-write-bytes,
+   :request-timeout-ms, and :drain-timeout-ms. Returns the actual :http.nio/port."
+  ([boundary] (listen! boundary {}))
+  ([boundary opts]
+   (let [{:http.nio/keys [running ^Selector selector] :as host} (bind! boundary opts)
+         stop #(when (compare-and-set! running true false) (.wakeup selector))
+         thread (Thread. (fn []
+                           (try
+                             (while @running (poll! host 10))
+                             (finally
+                               (try (http/stop! boundary)
+                                    (finally (close-host! host))))))
+                         "dao-http-nio")]
+     (.setDaemon thread true)
+     (http/on-stop! boundary stop)
+     (.start thread)
+     (assoc host :http.nio/thread thread :http.nio/stop stop))))
 
 
 (defn stop-listening!
