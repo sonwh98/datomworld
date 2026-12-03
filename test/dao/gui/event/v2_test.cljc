@@ -776,25 +776,14 @@
                                    {:input/kind :dao.gui.event/timer-fired}))))
 
 
-(deftest deferred-modality-sources-validate-and-hold-state
+(deftest foreign-surface-source-validates-and-holds-state
   (let [state (boot-with (scroll-tree-nodes))
-        cases [[:gamepad {:input/kind :gamepad,
-                          :generation-id u/generation,
-                          :input-seq 88,
-                          :time-us u/t0,
-                          :gamepad/id 0,
-                          :event/type :button,
-                          :control :south,
-                          :value 1.0,
-                          :pressed? true}]
-               [:foreign-surface {:input/kind :foreign-surface/attached,
-                                  :foreign/id ::chromium,
-                                  :attachment/gen 3}]]]
-    (doseq [[i [source value]] (map-indexed vector cases)]
-      (let [{:keys [outputs state]} (step* state
-                                           (u/rt (+ 10 i) u/t0 source value))]
-        (is (= [] outputs) (str "no outputs for " source))
-        (is (= u/t0 (:last-runtime-time-us state)))))))
+        input (u/rt 10 u/t0 :foreign-surface
+                    {:input/kind :foreign-surface/attached,
+                     :foreign/id ::chromium, :attachment/gen 3})
+        result (step* state input)]
+    (is (empty? (:outputs result)))
+    (is (= u/t0 (get-in result [:state :last-runtime-time-us])))))
 
 
 (deftest deferred-modality-kind-mismatches-are-unrecognized
@@ -1093,3 +1082,217 @@
              ((juxt :event/kind :event/phase :text)
               (:dao.stream/value result))))
       (is (= 4 (get-in final-binding [:state :last-text-seq]))))))
+
+
+(deftest pointer-lock-routes-delta-and-host-loss-to-the-owner
+  (let [initial (boot-with-subs []
+                                {:subscription/op :add, :subscription/id :delta,
+                                 :event-kind :pointer-delta, :node-id :viewport}
+                                {:subscription/op :add, :subscription/id :loss,
+                                 :event-kind :pointer-lock-lost, :node-id :viewport}
+                                {:subscription/op :add, :subscription/id :other,
+                                 :event-kind :pointer-delta, :node-id :other})
+        delta {:input/kind :pointer-delta, :dx -4.5, :dy 3, :buttons 1,
+               :modifiers #{:shift}, :time-us (+ u/t0 12)}
+        locked (event/step initial
+                           (editor-input 11 :subscription
+                                         {:subscription/op :pointer-lock/request,
+                                          :node-id :viewport}))
+        moved (event/step (:state locked) (editor-input 12 :pointer delta))
+        loss (event/step (:state moved)
+                         (editor-input 13 :terminal
+                                       {:message/kind :dao.terminal/pointer-lock-lost,
+                                        :reason :escape}))]
+    (is (= [{:effect/kind :dao.gui.event/pointer-lock-request,
+             :node-id :viewport, :locked? true, :runtime/seq 11, :output/seq 0}]
+           (:outputs locked)))
+    (is (= [:pointer-delta :viewport -4.5 3 1 #{:shift} (+ u/t0 12)]
+           ((juxt :event/kind :node-id :dx :dy :buttons :modifiers :time-us)
+            (first (:outputs moved)))))
+    (is (= [:delta] (keep :subscription/id (:outputs moved))))
+    (is (= [:pointer-lock-lost :viewport :escape]
+           ((juxt :event/kind :node-id :reason) (first (:outputs loss)))))
+    (is (= [:loss] (keep :subscription/id (:outputs loss))))
+    (is (= 12 (get-in moved [:outputs 1 :event :runtime/seq])))
+    (is (= 13 (get-in loss [:outputs 1 :event :runtime/seq])))
+    (let [teardown (event/step (:state moved)
+                               (editor-input 13 :control {:input/kind :dao.gui.event/teardown}))]
+      (is (= :teardown (get-in teardown [:outputs 1 :event :reason])))
+      (is (= 13 (get-in teardown [:outputs 1 :event :runtime/seq])))
+      (is (nil? (:pointer-lock (:state teardown)))))
+    (is (nil? (:pointer-lock (:state loss))))
+    (is (empty? (:outputs (event/step (:state loss) (editor-input 14 :pointer delta)))))))
+
+
+(defn- focus-node
+  [id x y order scope]
+  (node id [{:node-id id}]
+        [(assoc (rect-region x y 2 2)
+                :op/meta {:a11y/states #{:focusable},
+                          :focus/order order, :focus/scope scope})]))
+
+
+(defn- nav-key
+  [seq input-seq code modifiers focus-id]
+  (editor-input seq :keyboard
+                {:input/kind :keyboard, :generation-id u/generation,
+                 :input-seq input-seq, :time-us (+ u/t0 seq), :focus-id focus-id,
+                 :key {:code code, :location :standard}, :phase :down,
+                 :modifiers modifiers, :repeat? false}))
+
+
+(defn- pad
+  [runtime-seq input-seq type control value pressed?]
+  (editor-input runtime-seq :gamepad
+                {:input/kind :gamepad, :generation-id u/generation,
+                 :input-seq input-seq, :time-us (+ u/t0 runtime-seq), :gamepad/id 0,
+                 :event/type type, :control control, :value value, :pressed? pressed?}))
+
+
+(defn- focus-at
+  [state id]
+  (:state (event/step state (editor-input 10 :subscription
+                                          {:subscription/op :focus/set,
+                                           :focus/id id, :node-id id}))))
+
+
+(defn- requested-focus
+  [result]
+  (let [effect (first (filter #(= :dao.gui.event/focus-request (:effect/kind %))
+                              (:outputs result)))]
+    (is (= (:node-id effect) (get-in result [:state :focus :node-id])))
+    (:node-id effect)))
+
+
+(deftest grid-focus-agrees-across-keyboard-dpad-and-stick
+  (let [state (boot-with [(focus-node :a 0 0 -9007199254740991 :grid)
+                          (focus-node :b 20 0 1 :grid)
+                          (focus-node :c 0 -20 2 :grid)
+                          (focus-node :d 20 -20 nil :grid)
+                          (focus-node :outside 4 0 9007199254740991 :other)
+                          (focus-node :invalid 2 0 9007199254740992 :grid)])
+        start (focus-at state :a)]
+    (is (= :a (requested-focus (event/step state (nav-key 11 0 :tab #{} nil)))))
+    (is (= :d (requested-focus (event/step start (nav-key 11 0 :tab #{:shift} :a)))))
+    (doseq [[first-input second-input]
+            [[(nav-key 11 0 :ArrowRight #{} :a) (nav-key 12 1 :ArrowDown #{} :b)]
+             [(pad 11 0 :button :dpad-right 1 true) (pad 12 1 :button :dpad-down 1 true)]
+             [(pad 11 0 :axis :left-x 0.6 false) (pad 12 1 :axis :left-y 0.6 false)]]]
+      (let [right (event/step start first-input)]
+        (is (= :b (requested-focus right)))
+        (is (= :d (requested-focus (event/step (:state right) second-input))))))
+    (is (= :outside (requested-focus
+                      (event/step (focus-at state :c) (nav-key 11 0 :tab #{} :c)))))))
+
+
+(deftest directional-focus-ties-use-quantized-score-order-and-printed-id
+  (doseq [[orders expected] [[[nil 5 5] "a"] [[4 5 5] :z]]]
+    (let [state (focus-at
+                  (boot-with [(focus-node :start 0 0 0 :grid)
+                              (focus-node :z 10 2 (nth orders 0) :grid)
+                              (focus-node :a 10 -2 (nth orders 1) :grid)
+                              (focus-node "a" 10 2.00001 (nth orders 2) :grid)
+                              (focus-node :outside-cone 1 2 -1 :grid)])
+                  :start)]
+      (is (= expected (requested-focus
+                        (event/step state (pad 11 0 :button :dpad-right 1 true))))))))
+
+
+(deftest gamepad-profile-deadzone-repeat-and-rumble
+  (let [grid (boot-with [(focus-node :a 0 0 0 :grid)
+                         (focus-node :b 20 0 1 :grid)
+                         (focus-node :c 40 0 2 :grid)
+                         (focus-node :d 60 0 3 :grid)])
+        profile (u/input-profile {:profile-id 99,
+                                  :thresholds {:gamepad/deadzone 0.5,
+                                               :gamepad/repeat-us 5}})
+        profiled (:state (event/step grid (editor-input 9 :profile profile)))
+        start (focus-at profiled :a)
+        quiet (event/step start (pad 11 0 :axis :left-x 0.49 false))
+        crossing (event/step (:state quiet) (pad 12 1 :axis :left-x 0.5 false))
+        held (event/step (:state crossing) (pad 16 2 :axis :left-x 0.8 false))
+        repeat-event (event/step (:state held) (pad 17 3 :axis :left-x 0.8 false))
+        neutral (event/step (:state repeat-event) (pad 18 4 :axis :left-x 0 false))
+        recross (event/step (:state neutral) (pad 19 5 :axis :left-x 1 false))
+        rumble (event/step (:state recross)
+                           (editor-input 20 :subscription
+                                         {:subscription/op :gamepad/rumble,
+                                          :gamepad/id 0, :low 0.5, :high 0.2,
+                                          :duration-ms 80}))]
+    (is (= [:gamepad] (mapv :event/kind (:outputs quiet))))
+    (is (= :a (get-in quiet [:state :focus :node-id])))
+    (is (= :b (requested-focus crossing)))
+    (is (= [:gamepad] (mapv :event/kind (:outputs held))))
+    (is (= :c (requested-focus repeat-event)))
+    (is (= :d (requested-focus recross)))
+    (is (= [{:effect/kind :dao.gui.event/gamepad-rumble,
+             :gamepad/id 0, :low 0.5, :high 0.2, :duration-ms 80,
+             :runtime/seq 20, :output/seq 0}]
+           (:outputs rumble)))))
+
+
+(deftest directional-focus-rounds-half-to-even
+  (doseq [[half near expected] [[1.0625 1.0624 :preferred]
+                                [1.0635 1.0634 :near]]]
+    (let [state (focus-at (boot-with [(focus-node :start 0 0 nil :grid)
+                                      (focus-node :preferred half 0 0 :grid)
+                                      (focus-node :near near 0 1 :grid)])
+                          :start)]
+      (is (= expected (requested-focus
+                        (event/step state (pad 11 0 :button :dpad-right 1 true))))))))
+
+
+(deftest keyboard-navigation-respects-chords-and-preserves-shift-tab-releases
+  (let [start (focus-at (boot-with [(focus-node :a 0 0 0 :grid)
+                                    (focus-node :b 20 0 1 :grid)]) :a)]
+    (doseq [[code modifiers] [[:tab #{:control}] [:tab #{:alt}]
+                              [:arrow-right #{:meta}] [:arrow-right #{:shift}]]]
+      (is (= :a (get-in (event/step start (nav-key 11 0 code modifiers :a))
+                        [:state :focus :node-id]))))
+    (let [shift (event/step start (nav-key 11 0 :shift-left #{:shift} :a))
+          tab (event/step (:state shift) (nav-key 12 1 :tab #{:shift} :a))
+          tab-up (event/step (:state tab)
+                             (assoc-in (nav-key 13 2 :tab #{:shift} :b)
+                                       [:runtime/value :phase] :up))
+          shift-up (event/step (:state tab-up)
+                               (assoc-in (nav-key 14 3 :shift-left #{} :b)
+                                         [:runtime/value :phase] :up))]
+      (is (= :b (requested-focus tab)))
+      (is (= [:down] (keep :event/phase (:outputs tab))))
+      (is (= #{:shift-left :tab} (set (get-in tab [:state :keys-down]))))
+      (is (= [:up] (keep :event/phase (:outputs tab-up))))
+      (is (= [:up] (keep :event/phase (:outputs shift-up))))
+      (is (empty? (get-in shift-up [:state :keys-down]))))))
+
+
+(deftest gamepad-validates-local-sequence-time-and-profile
+  (let [start (boot-with [])
+        input (pad 11 0 :button :south 1 true)
+        diagnostic #(get-in % [:outputs 0 :diagnostic/kind])]
+    (doseq [field [:input-seq :time-us]]
+      (is (= :dao.gui.event/malformed-gamepad-event
+             (diagnostic (event/step start (update input :runtime/value dissoc field))))))
+    (let [unknown (event/step start (assoc-in input [:runtime/value :profile-id] 99))
+          gap (event/step (:state unknown) (pad 12 2 :button :south 1 true))]
+      (is (= :dao.gui.event/profile-mismatch (diagnostic unknown)))
+      (is (= :dao.gui.event/input-sequence-gap (diagnostic gap)))
+      (is (= [1 2] ((juxt :expected-seq :actual-seq) (first (:outputs gap)))))
+      (is (= 2 (get-in gap [:state :last-gamepad-seq]))))))
+
+
+(deftest pointer-lock-validates-input-without-an-owner
+  (let [start (boot-with [])
+        diagnostic (fn [source value]
+                     (get-in (event/step start (editor-input 11 source value))
+                             [:outputs 0 :diagnostic/kind]))
+        delta {:input/kind :pointer-delta, :dx 2, :dy 3, :buttons 0,
+               :modifiers #{}, :time-us (+ u/t0 11), :generation-id :stale}]
+    (is (= :dao.gui.event/malformed-pointer-delta
+           (diagnostic :pointer (dissoc delta :dx))))
+    (is (= :dao.gui.event/stale-generation-input (diagnostic :pointer delta)))
+    (is (= :dao.gui.event/stale-generation-input
+           (diagnostic :terminal {:message/kind :dao.terminal/pointer-lock-lost,
+                                  :generation-id :stale})))
+    (doseq [op [:pointer-lock/request :gamepad/rumble]]
+      (is (= :dao.gui.event/malformed-subscription-command
+             (diagnostic :subscription {:subscription/op op}))))))
