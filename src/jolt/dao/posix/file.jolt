@@ -32,6 +32,7 @@
   (:require
     [clojure.string :as str]
     [dao.host.text :as text]
+    [clojure.java.io :as io]
     [jolt.ffi :as ffi]))
 
 
@@ -47,8 +48,21 @@
          (if (#{"aarch64" "arm64"} arch) "arm64" "x86_64"))))
 
 
+(def ^:private root-dir
+  (let [cwd (System/getProperty "user.dir")
+        suffix "/src/jolt/dao/posix/file.jolt"]
+    (if (.exists (java.io.File. (str cwd "/build/native/" platform "/jolt-file")))
+      cwd
+      (let [res (some-> (io/resource "dao/posix/file.jolt") str)
+            path (when (and res (str/starts-with? res "file:"))
+                   (subs res (count "file:")))]
+        (if (and path (str/ends-with? path suffix))
+          (subs path 0 (- (count path) (count suffix)))
+          cwd)))))
+
+
 (def ^:private library
-  (str (System/getProperty "user.dir") "/build/native/" platform
+  (str root-dir "/build/native/" platform
        "/jolt-file/lib/libjolt_file"
        (if (str/starts-with? platform "darwin") ".dylib" ".so")))
 

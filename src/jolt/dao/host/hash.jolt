@@ -34,6 +34,7 @@
    `digest-bytes`), hosted in `dao.jing`."
   (:require
     [clojure.edn :as edn]
+    [clojure.java.io :as io]
     [clojure.string :as str]
     [dao.host.bytes :as bytes]
     [jolt.ffi :as ffi]))
@@ -52,16 +53,28 @@
          (if (#{"aarch64" "arm64"} arch) "arm64" "x86_64"))))
 
 
+(def ^:private root-dir
+  (let [cwd (System/getProperty "user.dir")
+        suffix "/src/jolt/dao/host/hash.jolt"]
+    (if (try (slurp (str cwd "/jolt-toolchain.edn")) true (catch Exception _ false))
+      cwd
+      (let [res (some-> (io/resource "dao/host/hash.jolt") str)
+            path (when (and res (str/starts-with? res "file:"))
+                   (subs res (count "file:")))]
+        (if (and path (str/ends-with? path suffix))
+          (subs path 0 (- (count path) (count suffix)))
+          cwd)))))
+
+
 (def ^:private library
-  ;; the wrapper `bb build:jolt-native` builds, under the working directory
-  (str (System/getProperty "user.dir") "/build/native/" platform
+  ;; the wrapper `bb build:jolt-native` builds, under the datomworld root
+  (str root-dir "/build/native/" platform
        "/jolt-crypto/lib/libjolt_crypto"
        (if (str/starts-with? platform "darwin") ".dylib" ".so")))
 
 
 (def ^:private libcrypto-declaration
-  (get-in (edn/read-string (slurp (str (System/getProperty "user.dir")
-                                       "/jolt-toolchain.edn")))
+  (get-in (edn/read-string (slurp (str root-dir "/jolt-toolchain.edn")))
           [:native :libcrypto]))
 
 
