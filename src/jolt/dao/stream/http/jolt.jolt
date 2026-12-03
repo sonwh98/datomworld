@@ -1,0 +1,279 @@
+(ns dao.stream.http.jolt
+  "Single-owner HTTP/1.1 TCP listener. The composition steps the listener,
+   ingress consumers, and any exchange lease judge on the same thread."
+  (:require [dao.host.text :as text]
+            [dao.stream.http :as http]
+            [dao.stream.http.wire :as wire]
+            [dao.stream.waitset.driver :as driver]
+            [dao.stream.ws.tcp :as tcp]
+            [jolt.ffi :as ffi]
+            [jolt.io-poller :as poller]
+            [jolt.socket.native :as native]))
+
+(def ^:private transfer-size 8192)
+
+(defn- close-connection! [server connection]
+  (when-let [fd (:fd @connection)]
+    (reset! connection {})
+    (swap! (:connections server) dissoc fd)
+    (tcp/close! fd))
+  nil)
+
+(defn- lost! [server connection]
+  (when-let [id (:exchange @connection)]
+    (http/peer-closed! (:boundary server) id))
+  (close-connection! server connection))
+
+(defn- queue! [server connection bs]
+  (let [n (if bs (alength bs) 0)]
+    (when (<= (+ (:queued @connection) n) (:max-write-bytes server))
+      (when (pos? n)
+        (swap! connection (fn [c]
+                            (-> c
+                                (assoc-in [:output (:tail c)] bs)
+                                (update :tail inc)
+                                (update :queued + n)))))
+      true)))
+
+(defn- flush! [server connection]
+  (let [{:keys [fd output offset head]} @connection]
+    (if-let [bs (get output head)]
+      (let [buf (:buffer server)
+            size (alength bs)
+            n (min transfer-size (- size offset))]
+        (ffi/write-array buf :byte bs 0 offset n)
+        (let [r (tcp/send-chunk! fd buf n)]
+          (cond
+            (:error r) false
+            (:n r)
+            (let [sent (:n r)
+                  next-offset (+ offset sent)]
+              (swap! connection
+                     (fn [c]
+                       (let [c (update c :queued - sent)]
+                         (if (= next-offset size)
+                           (-> c (update :output dissoc head) (update :head inc) (assoc :offset 0))
+                           (assoc c :offset next-offset)))))
+              true)
+            :else true)))
+      true)))
+
+(defn- utf8-size [s]
+  (reduce (fn [n ch]
+            (let [cp (int ch)]
+              (+ n (cond (< cp 128) 1 (< cp 2048) 2 (< cp 65536) 3 :else 4))))
+          0 s))
+
+(defn- chunk-size [framer payload]
+  (let [n (if (string? payload) (utf8-size payload) (alength payload))]
+    (if (and (pos? n) (= :chunked (:mode framer)))
+      (loop [q (quot n 16) total (+ n 5)]
+        (if (zero? q) total (recur (quot q 16) (inc total))))
+      n)))
+
+(defn- available [server connection]
+  (- (:max-write-bytes server) (:queued @connection)))
+
+(defn- enqueue-frame! [server connection reserve encode]
+  (and (:fd @connection)
+       (<= reserve (available server connection))
+       (let [[framer bs] (encode)]
+         (when (and framer (queue! server connection bs))
+           (swap! connection assoc :framer framer)
+           (flush! server connection)))))
+
+(defn- drain! [server connection]
+  (swap! connection assoc :exchange nil
+         :deadline (+ (poller/clock-ms) (:drain-timeout-ms server)) :draining? true)
+  true)
+
+(defn- seam [server connection method]
+  {:head! (fn [status headers]
+            (boolean
+              (enqueue-frame! server connection 0
+                              #(wire/encode-head method status headers
+                                                 {:max-bytes (available server connection)}))))
+   :write! (fn [payload]
+             (let [framer (:framer @connection)]
+               (enqueue-frame! server connection (chunk-size framer payload)
+                               #(wire/encode-chunk framer payload))))
+   :end! (fn []
+           (let [framer (:framer @connection)]
+             (and (enqueue-frame! server connection (if (= :chunked (:mode framer)) 5 0)
+                                  #(wire/encode-end framer))
+                  (drain! server connection))))
+   :close! #(close-connection! server connection)})
+
+(defn- refuse! [server connection status]
+  (let [[_ bs] (wire/encode-head nil status {"content-length" "0"}
+                                 {:max-bytes (available server connection)})]
+    (if (and bs (queue! server connection bs))
+      (do (swap! connection assoc :parser nil :pending nil :read-eof? true)
+          (drain! server connection))
+      (close-connection! server connection))))
+
+(defn- admit! [server connection request]
+  (let [r (http/accept! (:boundary server) request (seam server connection (:method request)))]
+    (case (:http/status r)
+      :http/accepted (when (:fd @connection)
+                       (swap! connection assoc :exchange (:http/exchange r) :deadline nil))
+      :http/gone nil
+      :http/too-large (refuse! server connection 413)
+      (refuse! server connection 503))))
+
+(defn- parse! [server connection chunk offset]
+  (let [[parser result] (wire/feed (:parser @connection) chunk offset)
+        next-offset (:consumed parser)]
+    (swap! connection assoc :parser parser
+           :pending (when (< next-offset (alength chunk)) [chunk next-offset]))
+    (if (and (:continue? result)
+             (not (queue! server connection (text/utf8-encode "HTTP/1.1 100 Continue\r\n\r\n"))))
+      (lost! server connection)
+      (case (:outcome result)
+        :complete (admit! server connection (:request result))
+        :refused (refuse! server connection (:status result))
+        :overflow (lost! server connection)
+        nil))))
+
+(defn- receive! [server connection]
+  (let [{:keys [fd parser pending]} @connection]
+    (if pending
+      (let [[chunk offset] pending] (parse! server connection chunk offset))
+      (let [buf (:buffer server)
+            r (tcp/recv-chunk! fd buf transfer-size)]
+        (cond
+          (= :eof r) (if (= :complete (:phase parser))
+                       (swap! connection assoc :read-eof? true)
+                       (lost! server connection))
+          (:n r) (parse! server connection (ffi/read-array buf (:n r)) 0)
+          (:error r) (lost! server connection))))))
+
+(defn- accept-one! [server]
+  (when-let [fd (:fd (tcp/accept! @(:listener server)))]
+    (swap! (:connections server) assoc fd
+           (atom {:fd fd :parser (:parser server)
+                  :deadline (+ (poller/clock-ms) (:request-timeout-ms server))
+                  :output {} :offset 0 :queued 0 :head 0 :tail 0}))))
+
+(defn- close-host! [server]
+  (when-let [fd @(:listener server)]
+    (reset! (:listener server) nil)
+    (tcp/close! fd)
+    (doseq [connection (vals @(:connections server))]
+      (close-connection! server connection))
+    (driver/close! (:wake server))
+    (ffi/free (:buffer server))))
+
+(defn listen!
+  "Start on a numeric address or localhost and return an owner-local server
+   with its actual :port. Config options are :host, :port, :wire-limits,
+   :max-connections, :max-write-bytes, :request-timeout-ms and :drain-timeout-ms.
+   Call step! on the same owner as boundary and composition operations."
+  ([boundary] (listen! boundary {}))
+  ([boundary {:keys [host port wire-limits max-connections max-write-bytes
+                     request-timeout-ms drain-timeout-ms]
+              :or {host "127.0.0.1" port 0 max-connections 128 max-write-bytes 262144
+                   request-timeout-ms 10000 drain-timeout-ms 5000}}]
+   (when-not (every? #(and (integer? %) (pos? %))
+                     [max-connections max-write-bytes request-timeout-ms drain-timeout-ms])
+     (throw (ex-info "Invalid HTTP listener limits" {})))
+   (when (:stopped? @(:state boundary))
+     (throw (ex-info "HTTP boundary is stopped" {})))
+   (let [parser (wire/parser (update wire-limits :max-body-bytes
+                                         #(min (or % 1048576)
+                                               (or (:max-body-bytes boundary) 1048576)
+                                               1048576)))
+         addr (tcp/parse-address host port)
+         opened (if (:error addr) addr (tcp/listen! addr))]
+     (when (:error opened)
+       (throw (ex-info "Cannot start HTTP listener" opened)))
+     (try
+       (let [buffer (ffi/alloc transfer-size)]
+         (try
+           (let [wake (driver/make-wake)
+                 server {:boundary boundary :port (:port opened)
+                         :listener (atom (:fd opened)) :connections (atom {})
+                         :parser parser :buffer buffer :wake wake
+                         :max-connections max-connections :max-write-bytes max-write-bytes
+                         :request-timeout-ms request-timeout-ms
+                         :drain-timeout-ms drain-timeout-ms}]
+             (http/on-stop! boundary #(close-host! server))
+             server)
+           (catch Throwable e (ffi/free buffer) (throw e))))
+       (catch Throwable e (tcp/close! (:fd opened)) (throw e))))))
+
+(defn- reading? [c]
+  (and (:parser c) (not (:read-eof? c))))
+
+(defn- interests [server connections]
+  (cond->
+    (into [] (keep (fn [[fd connection]]
+                     (let [c @connection
+                           events (bit-or (if (and (reading? c) (not (:pending c))) native/pollin 0)
+                                          (if (pos? (:queued c)) native/pollout 0))]
+                       (when (pos? events) [fd events]))))
+          connections)
+    (< (count connections) (:max-connections server))
+    (conj [@(:listener server) native/pollin])))
+
+(defn- deadline [connections]
+  (reduce (fn [due connection]
+            (let [{:keys [pending deadline draining? queued]} @connection
+                  runnable? (or pending (and draining? (zero? queued)))
+                  next-due (if runnable? (poller/clock-ms) deadline)]
+              (if (and next-due (or (nil? due) (< next-due due))) next-due due)))
+          nil (vals connections)))
+
+(defn- visit! [server connection events now]
+  (let [{:keys [fd queued deadline draining? pending] :as c} @connection]
+    (when fd
+      (cond
+        (or (and deadline (>= now deadline))
+            (pos? (bit-and events (bit-or native/pollerr native/pollnval))))
+        (lost! server connection)
+
+        :else
+        (do
+          (when (and (reading? c)
+                     (or pending (pos? (bit-and events (bit-or native/pollin native/pollhup)))))
+            (receive! server connection))
+          (when (and (:fd @connection) (pos? queued)
+                     (pos? (bit-and events (bit-or native/pollout native/pollhup))))
+            (when-not (flush! server connection)
+              (lost! server connection)))
+          (when (and draining? (= 0 (:queued @connection)))
+            (close-connection! server connection)))))))
+
+(defn step!
+  "Interpret egress and run one readiness turn, waiting at most wait-ms.
+   Use a finite cadence when another owner produces effects. Returns server."
+  ([server] (step! server 0))
+  ([server wait-ms]
+   (try
+     (http/egress-step (:boundary server))
+     (when-let [listener @(:listener server)]
+       ;; Visit this snapshot before accepting so reused fd numbers cannot
+       ;; inherit readiness from the current poll.
+       (let [connections @(:connections server)]
+         (driver/sleep-fds!
+           (:wake server) wait-ms
+           {:interest #(interests server connections)
+            :deadline #(deadline connections)
+            :pump! (fn [ready]
+                     (let [events (into {} ready)
+                           now (poller/clock-ms)]
+                       (doseq [[fd connection] connections]
+                         (visit! server connection (get events fd 0) now))
+                       (when (contains? events listener)
+                         (accept-one! server))))}
+           nil)))
+     server
+     (catch Throwable e
+       (http/stop! (:boundary server))
+       (throw e)))))
+
+(defn stop!
+  "Stop admission, publish boundary terminals, and release host resources."
+  [server]
+  (http/stop! (:boundary server))
+  nil)

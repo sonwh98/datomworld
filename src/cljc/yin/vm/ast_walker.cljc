@@ -1048,6 +1048,38 @@
                    resume-from-run-queue))
 
 
+(defn run-fuel
+  "Resume loaded work with at most fuel CESK transitions. The returned VM
+   remains active when fuel is exhausted before it blocks or halts."
+  [vm fuel]
+  (when-not (and (integer? fuel) (pos? fuel))
+    (throw (ex-info "Fuel must be a positive integer" {:fuel fuel})))
+  (let [left (volatile! fuel)]
+    (ffi/maybe-run
+      vm
+      (fn [state]
+        (loop [v state]
+          (cond
+            (engine/active-continuation? v)
+            (if (zero? @left)
+              v
+              (do (vswap! left dec)
+                  (recur (vm-step v))))
+
+            (vm-blocked? v)
+            (let [polled (engine/check-wait-set v)]
+              (if-let [resumed (resume-from-run-queue polled)]
+                (recur resumed)
+                (telemetry/emit-snapshot polled :blocked)))
+
+            (seq (:ready-queue v))
+            (if-let [resumed (resume-from-run-queue v)]
+              (recur resumed)
+              v)
+
+            :else (telemetry/emit-snapshot v :halt)))))))
+
+
 (defn- vm-eval
   "Evaluate an AST: convert it to datoms, load it, and run. When ast is
    non-nil it is loaded first; when nil, the current state resumes. Either

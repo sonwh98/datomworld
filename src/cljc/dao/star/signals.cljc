@@ -2,42 +2,39 @@
   "Decode a request's client signals from an `:http/request` event
    (docs/design/dao.star.md, Signals).
 
-   Signals are the client's unverified claim, so on the JVM and ClojureScript
-   `decode` is total: a missing, malformed or non-map input answers `{}` and
-   nothing throws.  (The one exception is the ClojureDart seam, below.)  GET and DELETE
-   carry them in the query parameter the spec names, every other method in the
-   JSON body.  The JSON parse is the host's; a host without one decodes
-   nothing.
-
-   Scope: the JSON and URL-decoding seams are implemented for the JVM and
-   ClojureScript only.  On ClojureDart they are unimplemented, and `decode`
-   throws `ex-info` naming the seam (`:dao.star.signals/seam`) rather than
-   answer `{}`, which would be indistinguishable from absent signals."
+   Missing, malformed and non-map inputs answer `{}`. GET and DELETE
+   carry signals in the query parameter, other methods in the JSON body."
   (:require [clojure.string :as str]
             [dao.host.bytes :as bytes]
             [dao.host.text :as text]
+            #?@(:cljd [["dart:convert" :as convert]
+                       ["dart:core" :as dart]])
             #?(:clj [clojure.data.json :as json])))
 
 
-#_{:clj-kondo/ignore [:unused-private-var]}
-
-
-(defn- unimplemented
-  [seam]
-  (throw (ex-info (str "dao.star.signals: no " (name seam) " seam on this host")
-                  {:dao.star.signals/seam seam})))
+#?(:cljd
+   (defn- dart-json->clj
+     [value]
+     (cond
+       (dart/is? value dart/Map)
+       (into {}
+             (map (fn [entry]
+                    [(keyword (key entry)) (dart-json->clj (val entry))]))
+             value)
+       (dart/is? value dart/List) (mapv dart-json->clj value)
+       :else value)))
 
 
 (defn- parse-json
   [s]
-  #?(:cljd (unimplemented :json)
+  #?(:cljd (dart-json->clj (convert/jsonDecode s))
      :clj (json/read-str s :key-fn keyword)
      :cljs (js->clj (js/JSON.parse s) :keywordize-keys true)))
 
 
 (defn- url-decode
   [s]
-  #?(:cljd (unimplemented :url-decode)
+  #?(:cljd (dart/Uri.decodeQueryComponent s)
      :clj (java.net.URLDecoder/decode ^String s "UTF-8")
      :cljs (js/decodeURIComponent (str/replace s "+" " "))))
 
@@ -67,7 +64,5 @@
                 (body-text (:http/body event)))
           parsed (when (and (string? raw) (not (empty? raw))) (parse-json raw))]
       (if (map? parsed) parsed {}))
-    (catch #?(:cljd Object :clj Throwable :cljs :default) e
-      (if (:dao.star.signals/seam (ex-data e))
-        (throw e)
-        {}))))
+    (catch #?(:cljd Object :clj Throwable :cljs :default) _
+      {})))

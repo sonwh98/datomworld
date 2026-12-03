@@ -253,6 +253,18 @@
    just re-runs the VM. Its scheduler polls each parked entry against its transport — next for a
    parked read, append! for a parked writer — and continues the continuation
    of every entry the poll resolves. Entries the poll does not resolve stay
-   parked, so the result may still be blocked."
-  [blocked]
-  (result-map (:proc blocked) (vm/eval (:vm blocked) nil)))
+   parked, so the result may still be blocked.
+
+   With a positive :step-budget, resume executes at most that many CESK
+   transitions. An active result carries :yielded? true and can be resumed
+   again with either arity."
+  ([result]
+   (resume result {}))
+  ([{:keys [proc vm] :as result} {:keys [step-budget]}]
+   (let [initial-env (if (:yielded? result) (::resume-env result) (:env vm))
+         after (if (some? step-budget)
+                 (ast-walker/run-fuel vm step-budget)
+                 (vm/run vm))
+         yielded? (and (not (vm/blocked? after)) (not (vm/halted? after)))]
+     (cond-> (result-map proc (engine/restore-initial-env initial-env after))
+       yielded? (assoc :yielded? true ::resume-env initial-env)))))

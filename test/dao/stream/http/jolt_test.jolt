@@ -1,0 +1,206 @@
+(ns dao.stream.http.jolt-test
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is run-tests]]
+            [dao.host.text :as text]
+            [dao.stream :as stream]
+            [dao.stream.http :as http]
+            [dao.stream.http.jolt :as jolt]
+            [dao.stream.ringbuffer :as ring]
+            [dao.stream.ws.tcp :as tcp]
+            [jolt.ffi :as ffi]
+            [jolt.io-poller :as poller]))
+
+(defn- medium []
+  (:dao.stream/handle
+    (ring/create! {:dao.stream/type :dao.stream/ringbuffer
+                   :dao.stream.ringbuffer/capacity 32})))
+
+(defn- events [h]
+  (loop [cursor (:dao.stream/cursor (stream/cursor h stream/anchor-oldest)), out []]
+    (let [r (stream/next h cursor)]
+      (if (= :dao.stream/ok (:dao.stream/outcome r))
+        (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
+        out))))
+
+(defn- with-client [options f]
+  (let [ingress (medium)
+        egress (medium)
+        boundary (http/make-boundary
+                   {:ingress {:dao.stream/handle ingress :dao.stream/surface #{:writer}}
+                    :egress {:dao.stream/handle egress :dao.stream/surface #{:reader}}
+                    :ingress-admission {:retention :evict-oldest :capacity 32
+                                        :value-domain :portable-values
+                                        :lifetime :outlives-boundary}
+                    :http/max-open 4 :http/max-body-bytes 1024})
+        server (jolt/listen! boundary options)]
+    (try
+      (let [{:keys [fd state] :as result}
+            (tcp/connect! (tcp/parse-address "localhost" (:port server)))]
+        (when-not fd (throw (ex-info "Client connect failed" result)))
+        (try
+          (when (= :connecting state)
+            (poller/wait-ready fd :write (poller/deadline-ms 1000))
+            (is (= :connected (tcp/connect-result fd))))
+          (f server fd ingress egress)
+          (finally (tcp/close! fd))))
+      (finally (jolt/stop! server)))))
+
+(defn- send! [fd s]
+  (let [bs (text/utf8-encode s)
+        n (alength bs)
+        buf (ffi/alloc n)]
+    (try
+      (loop [offset 0, attempts 0]
+        (when (< offset n)
+          (when (= attempts 100)
+            (throw (ex-info "Client write did not finish" {})))
+          (ffi/write-array buf :byte bs 0 offset (- n offset))
+          (let [r (tcp/send-chunk! fd buf (- n offset))]
+            (when (:error r) (throw (ex-info "Client write failed" r)))
+            (recur (+ offset (or (:n r) 0)) (inc attempts)))))
+      (finally (ffi/free buf)))))
+
+(defn- until! [server ready]
+  (loop [n 0]
+    (or (ready)
+        (if (= n 100)
+          (throw (ex-info "HTTP test timed out" {}))
+          (do (jolt/step! server 10) (recur (inc n)))))))
+
+(defn- response! [server fd done?]
+  (let [buf (ffi/alloc 4096)
+        received (atom "")]
+    (try
+      (until! server
+              (fn []
+                (let [r (tcp/recv-chunk! fd buf 4096)]
+                  (cond
+                    (= :eof r) @received
+                    (:n r) (let [s (swap! received str (ffi/read-bytes buf (:n r)))]
+                             (when (done? s) s))
+                    (:error r) (throw (ex-info "Client read failed" r))))))
+      (finally (ffi/free buf)))))
+
+(defn- emit! [egress request effect fields]
+  (stream/append! egress
+                  (merge {:http/exchange (:http/exchange request) :http/effect effect} fields)))
+
+(def ^:private get-request "GET /hello HTTP/1.1\r\nHost: localhost\r\n\r\n")
+
+(deftest fragmented-request-and-half-close
+  (with-client {:wire-limits {:max-work-bytes 8}}
+    (fn [server fd ingress egress]
+      (send! fd "GET /hello?q=1 HTTP/1.1\r\n")
+      (dotimes [_ 4] (jolt/step! server 10))
+      (is (empty? (events ingress)))
+      (send! fd (str "Host: localhost\r\n\r\n" get-request))
+      (tcp/shutdown! fd :write)
+      (let [request (until! server #(first (events ingress)))]
+        (jolt/step! server 10)
+        (is (= [:get "/hello" "q=1"] (mapv request [:http/method :http/path :http/query])))
+        (emit! egress request :http/head {:http/status 200 :http/headers {"content-length" "2"}})
+        (emit! egress request :http/chunk {:http/body "ok"})
+        (emit! egress request :http/end {})
+        (is (= "HTTP/1.1 200 \r\nconnection: close\r\ncontent-length: 2\r\n\r\nok"
+               (response! server fd (constantly false))))
+        (is (= [:http/request :http/ended] (mapv :http/event (events ingress))))))))
+
+(deftest sse-chunks-arrive-before-end
+  (with-client {}
+    (fn [server fd ingress egress]
+      (send! fd get-request)
+      (let [request (until! server #(first (events ingress)))
+            real-send tcp/send-chunk!]
+        (emit! egress request :http/head {:http/status 200 :http/headers {"content-type" "text/event-stream"}})
+        (emit! egress request :http/chunk {:http/body ""})
+        (emit! egress request :http/chunk {:http/body "data: one\n\n"})
+        (with-redefs [tcp/send-chunk! (fn [fd buf n] (real-send fd buf (min n 3)))]
+          (let [first-response (response! server fd #(str/ends-with? % "b\r\ndata: one\n\n\r\n"))]
+            (is (str/includes? first-response "transfer-encoding: chunked\r\n"))
+            (is (= [:http/request] (mapv :http/event (events ingress)))))
+          (emit! egress request :http/chunk {:http/body "data: two\n\n"})
+          (emit! egress request :http/end {})
+          (is (= "b\r\ndata: two\n\n\r\n0\r\n\r\n"
+                 (response! server fd (constantly false)))))
+        (is (= [:http/request :http/ended] (mapv :http/event (events ingress))))))))
+
+(deftest expect-and-malformed-requests
+  (with-client {}
+    (fn [server fd ingress egress]
+      (send! fd (str "POST /upload HTTP/1.1\r\nHost: localhost\r\n"
+                     "Content-Length: 2\r\nExpect: 100-continue\r\n\r\n"))
+      (is (= "HTTP/1.1 100 Continue\r\n\r\n"
+             (response! server fd #(str/ends-with? % "\r\n\r\n"))))
+      (is (empty? (events ingress)))
+      (send! fd "ok")
+      (let [request (until! server #(first (events ingress)))]
+        (is (= "ok" (text/utf8-decode (:http/body request))))
+        (emit! egress request :http/head {:http/status 204})
+        (emit! egress request :http/end {})
+        (is (str/starts-with? (response! server fd (constantly false)) "HTTP/1.1 204 ")))))
+  (doseq [[headers status] [["Host: localhost\r\nHost: localhost\r\n" 400]
+                            ["Host: localhost\r\nContent-Length: 2\r\nExpect: other\r\n" 417]]]
+    (with-client {}
+      (fn [server fd ingress _]
+        (send! fd (str "POST / HTTP/1.1\r\n" headers "\r\n"))
+        (is (str/starts-with? (response! server fd (constantly false))
+                              (str "HTTP/1.1 " status " ")))
+        (is (empty? (events ingress)))))))
+
+(deftest bounded-backpressure
+  (with-client {:max-write-bytes 100}
+    (fn [server fd ingress egress]
+      (send! fd get-request)
+      (let [request (until! server #(first (events ingress)))]
+        (with-redefs [tcp/send-chunk! (fn [_ _ _] :would-block)]
+          (emit! egress request :http/head {:http/status 200})
+          (jolt/step! server)
+          (is (= [:http/request] (mapv :http/event (events ingress))))
+          (emit! egress request :http/chunk {:http/body (apply str (repeat 50 "x"))})
+          (jolt/step! server))
+        (is (= "" (response! server fd (constantly false))))
+        (is (= [:http/request :http/closed] (mapv :http/event (events ingress))))))))
+
+(deftest suffix-limit-closes-open-exchange
+  (with-client {:wire-limits {:max-suffix-bytes 4}}
+    (fn [server fd ingress _]
+      (send! fd get-request)
+      (until! server #(first (events ingress)))
+      (send! fd "1234")
+      (dotimes [_ 2] (jolt/step! server 10))
+      (is (= [:http/request] (mapv :http/event (events ingress))))
+      (send! fd "5")
+      (is (= "" (response! server fd (constantly false))))
+      (is (= [:http/request :http/closed] (mapv :http/event (events ingress)))))))
+
+(deftest drain-failure-after-end-keeps-one-terminal
+  (with-client {}
+    (fn [server fd ingress egress]
+      (send! fd get-request)
+      (let [request (until! server #(first (events ingress)))]
+        (with-redefs [tcp/send-chunk! (fn [_ _ _] :would-block)]
+          (emit! egress request :http/head {:http/status 200})
+          (emit! egress request :http/end {})
+          (jolt/step! server))
+        (is (= [:http/request :http/ended] (mapv :http/event (events ingress))))
+        (with-redefs [tcp/send-chunk! (fn [_ _ _] {:error :send-failed})]
+          (is (= "" (response! server fd (constantly false)))))
+        (is (= [:http/request :http/ended] (mapv :http/event (events ingress))))))))
+
+(deftest shutdown-is-idempotent
+  (with-client {}
+    (fn [server fd ingress _]
+      (send! fd get-request)
+      (until! server #(first (events ingress)))
+      (jolt/stop! server)
+      (jolt/stop! server)
+      (jolt/step! server)
+      (is (= "" (response! server fd (constantly false))))
+      (is (nil? @(:listener server)))
+      (is (empty? @(:connections server)))
+      (is (= [:http/request :http/closed] (mapv :http/event (events ingress)))))))
+
+(defn -main [& _]
+  (let [{:keys [fail error]} (run-tests 'dao.stream.http.jolt-test)]
+    (when (pos? (+ fail error))
+      (System/exit 1))))

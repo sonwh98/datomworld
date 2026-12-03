@@ -1,0 +1,1012 @@
+(ns dao.stream.http.dart-test
+  "Loopback tests for the Dart raw-TCP HTTP/1.1 & SSE host edge
+   (dao.stream.http.dart) over dao.stream.http and dao.stream.http.wire."
+  (:require ["dart:async" :as async]
+            ["dart:core" :as core]
+            ["dart:io" :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [dao.host.bytes :as bytes]
+            [dao.host.text :as text]
+            [dao.stream :as stream]
+            [dao.stream.http :as http]
+            [dao.stream.http.dart :as dart]
+            [dao.stream.ringbuffer :as ring])
+  (:import ["dart:typed_data" Uint8List]))
+
+
+;; -----------------------------------------------------------------------------
+;; Stream & boundary test helpers
+;; -----------------------------------------------------------------------------
+
+(defn- medium
+  [capacity]
+  (:dao.stream/handle
+    (ring/create! {:dao.stream/type :dao.stream/ringbuffer
+                   :dao.stream.ringbuffer/capacity capacity})))
+
+
+(def ^:private default-admission
+  {:retention :evict-oldest
+   :capacity 64
+   :value-domain :portable-values
+   :lifetime :outlives-boundary})
+
+
+(defn- make-rig
+  ([] (make-rig {}))
+  ([{:keys [ingress egress max-open max-body inc capacity]
+     :or {max-open 8 max-body 4096 capacity 64}}]
+   (let [in-h (or ingress (medium capacity))
+         eg-h (or egress (medium capacity))]
+     {:ingress in-h
+      :egress eg-h
+      :boundary (http/make-boundary
+                  (cond-> {:ingress {:dao.stream/handle in-h
+                                     :dao.stream/surface #{:writer}}
+                           :ingress-admission (assoc default-admission :capacity capacity)
+                           :egress {:dao.stream/handle eg-h
+                                    :dao.stream/surface #{:reader}}
+                           :http/max-open max-open
+                           :http/max-body-bytes max-body}
+                    inc (assoc :http/incarnation inc)))})))
+
+
+(defn- drain
+  [handle]
+  (loop [c (:dao.stream/cursor (stream/cursor handle stream/anchor-oldest))
+         out []]
+    (let [r (stream/next handle c)]
+      (if (= :dao.stream/ok (:dao.stream/outcome r))
+        (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
+        out))))
+
+
+(defn- events-for
+  [ingress id]
+  (filterv #(= id (:http/exchange %)) (drain ingress)))
+
+
+(defn- request-events
+  [ingress]
+  (filterv #(= :http/request (:http/event %)) (drain ingress)))
+
+
+(defn- terminal-events
+  [ingress id]
+  (filterv #(#{:http/ended :http/closed} (:http/event %))
+           (events-for ingress id)))
+
+
+(defn- emit!
+  [{:keys [boundary egress]} & effects]
+  (doseq [ef effects]
+    (stream/append! egress ef))
+  (http/egress-step boundary))
+
+
+;; -----------------------------------------------------------------------------
+;; Async event-loop & raw TCP client helpers
+;; -----------------------------------------------------------------------------
+
+(defn- now-ms
+  []
+  (.-millisecondsSinceEpoch (core/DateTime.now)))
+
+
+(defn- sleep!
+  [ms]
+  (async/Future.delayed (core/Duration .milliseconds ms)))
+
+
+(defn- poll-until
+  [pred timeout-ms]
+  (let [deadline (+ (now-ms) timeout-ms)]
+    (loop []
+      (let [v (pred)]
+        (cond
+          v v
+          (< deadline (now-ms)) nil
+          :else (do (await (sleep! 5))
+                    (recur)))))))
+
+
+(defn- concat-chunks
+  [chunks]
+  (let [total (reduce + 0 (map bytes/length chunks))
+        out (bytes/alloc total)]
+    (reduce (fn [pos c]
+              (let [n (bytes/length c)]
+                (bytes/copy! c 0 out pos n)
+                (+ pos n)))
+            0 chunks)
+    out))
+
+
+(defn- attach-collector
+  [^io/Socket sock]
+  (-> (.-done sock) (.catchError (fn [_] nil)))
+  (let [box (atom {:chunks [] :done? false :error nil :sub nil})
+        sub (.listen sock
+                     (fn [^Uint8List data]
+                       (swap! box update :chunks conj (bytes/slice data 0 (bytes/length data))))
+                     .onError
+                     (fn [e]
+                       (swap! box assoc :error (str e) :done? true))
+                     .onDone
+                     (fn []
+                       (swap! box assoc :done? true)))]
+    (swap! box assoc :sub sub)
+    box))
+
+
+(defn- collected-bytes
+  [box]
+  (concat-chunks (:chunks @box)))
+
+
+(defn- collected-string
+  [box]
+  (text/utf8-decode (collected-bytes box)))
+
+
+(defn- send-str!
+  [^io/Socket sock s]
+  (.add sock (text/utf8-encode s))
+  (.flush sock))
+
+
+(defn- parse-raw-http
+  "Split a raw HTTP/1.1 wire response into `{:status :headers :raw-body}`."
+  [raw]
+  (when-let [idx (str/index-of raw "\r\n\r\n")]
+    (let [head (subs raw 0 idx)
+          body (subs raw (+ idx 4))
+          lines (str/split head #"\r\n")
+          [_ code] (re-matches #"HTTP/1\.1 ([0-9]{3}).*" (first lines))
+          headers (into {}
+                        (map (fn [line]
+                               (let [[_ k v] (re-matches #"([^:]+):\s*(.*)" line)]
+                                 [(str/lower-case k) v])))
+                        (rest lines))]
+      {:status (core/int.parse code)
+       :headers headers
+       :raw-body body})))
+
+
+(defn- decode-chunked-body
+  [raw-body]
+  (loop [rest-str raw-body
+         acc []]
+    (let [idx (str/index-of rest-str "\r\n")]
+      (when idx
+        (let [size-hex (subs rest-str 0 idx)
+              n (core/int.parse size-hex .radix 16)
+              after-line (subs rest-str (+ idx 2))]
+          (if (zero? n)
+            (when (= "\r\n" after-line)
+              (apply str acc))
+            (when (<= (+ n 2) (count after-line))
+              (recur (subs after-line (+ n 2))
+                     (conj acc (subs after-line 0 n))))))))))
+
+
+;; -----------------------------------------------------------------------------
+;; 1. Synchronous validation
+;; -----------------------------------------------------------------------------
+
+(deftest invalid-listener-options-fail-synchronously
+  (let [{:keys [boundary]} (make-rig)]
+    (is (thrown? Object (dart/listen! nil {})))
+    (is (thrown? Object (dart/listen! boundary "not-a-map")))
+    (is (thrown? Object (dart/listen! boundary {:bind-port -1})))
+    (is (thrown? Object (dart/listen! boundary {:bind-port 70000})))
+    (is (thrown? Object (dart/listen! boundary {:max-connections 0})))
+    (is (thrown? Object (dart/listen! boundary {:max-write-bytes 0})))
+    (is (thrown? Object (dart/listen! boundary {:request-timeout-ms 0})))
+    (is (thrown? Object (dart/listen! boundary {:drain-timeout-ms -5})))
+    (is (thrown? Object (dart/listen! boundary {:allowed-methods #{"BAD METHOD"}})))))
+
+
+;; -----------------------------------------------------------------------------
+;; 2. HTTP/1.1 requests: GET, POST (fixed & chunked), HEAD, 204, empty writes
+;; -----------------------------------------------------------------------------
+
+(deftest http-1-1-requests-and-framing-modes
+  (let [{:keys [boundary ingress] :as rig} (make-rig {:max-body 2048})
+        listener (await (dart/listen! boundary {:bind-host "127.0.0.1" :bind-port 0}))
+        port (:http.dart/port listener)]
+    (try
+      (is (pos? port))
+
+      (testing "POST with Content-Length, repeated headers, UTF-8 + byte chunks, and empty writes"
+        (let [sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock
+                            (str "POST /items?tag=a&tag=b HTTP/1.1\r\n"
+                                 "Host: 127.0.0.1:" port "\r\n"
+                                 "X-Tag: alpha\r\n"
+                                 "X-Tag: beta\r\n"
+                                 "Cookie: c1=1\r\n"
+                                 "Cookie: c2=2\r\n"
+                                 "Content-Length: 11\r\n"
+                                 "\r\n"
+                                 "{\"hello\":1}")))
+          (let [ev (await (poll-until #(first (request-events ingress)) 3000))]
+            (is (some? ev))
+            (is (= :post (:http/method ev)))
+            (is (= "/items" (:http/path ev)))
+            (is (= "tag=a&tag=b" (:http/query ev)))
+            (is (= "alpha, beta" (get-in ev [:http/headers "x-tag"])))
+            (is (= "c1=1; c2=2" (get-in ev [:http/headers "cookie"])))
+            (is (= "{\"hello\":1}" (text/utf8-decode (:http/body ev))))
+            (let [id (:http/exchange ev)]
+              (emit! rig
+                     {:http/exchange id :http/effect :http/head
+                      :http/status 201
+                      :http/headers {"content-type" "text/plain; charset=utf-8"
+                                     "Connection" "keep-alive"}}
+                     {:http/exchange id :http/effect :http/chunk :http/body ""}
+                     {:http/exchange id :http/effect :http/chunk :http/body (bytes/alloc 0)}
+                     {:http/exchange id :http/effect :http/chunk :http/body "héllo "}
+                     {:http/exchange id :http/effect :http/chunk
+                      :http/body (text/utf8-encode "dart")}
+                     {:http/exchange id :http/effect :http/end})
+              (is (await (poll-until #(:done? @col) 3000)))
+              (.destroy sock)
+              (let [resp (parse-raw-http (collected-string col))]
+                (is (= 201 (:status resp)))
+                (is (= "close" (get-in resp [:headers "connection"])))
+                (is (= "chunked" (get-in resp [:headers "transfer-encoding"])))
+                (is (= "héllo dart" (decode-chunked-body (:raw-body resp)))))
+              (is (await (poll-until
+                           #(= [:http/request :http/ended]
+                               (mapv :http/event (events-for ingress id)))
+                           3000)))))))
+
+      (testing "POST with chunked request body and fixed Content-Length response"
+        (let [before-n (count (request-events ingress))
+              sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock
+                            (str "POST /chunked HTTP/1.1\r\n"
+                                 "Host: localhost\r\n"
+                                 "Transfer-Encoding: chunked\r\n"
+                                 "\r\n"
+                                 "5;ext=1\r\nhello\r\n"
+                                 "6\r\n world\r\n"
+                                 "0\r\n\r\n")))
+          (let [ev (await (poll-until
+                            #(let [rs (request-events ingress)]
+                               (when (> (count rs) before-n) (last rs)))
+                            3000))]
+            (is (some? ev))
+            (is (= "hello world" (text/utf8-decode (:http/body ev))))
+            (let [id (:http/exchange ev)]
+              (emit! rig
+                     {:http/exchange id :http/effect :http/head
+                      :http/status 200
+                      :http/headers {"content-length" "7"
+                                     "content-type" "text/plain"}}
+                     {:http/exchange id :http/effect :http/chunk :http/body "ok:"}
+                     {:http/exchange id :http/effect :http/chunk :http/body "done"}
+                     {:http/exchange id :http/effect :http/end})
+              (is (await (poll-until #(:done? @col) 3000)))
+              (.destroy sock)
+              (let [resp (parse-raw-http (collected-string col))]
+                (is (= 200 (:status resp)))
+                (is (= "7" (get-in resp [:headers "content-length"])))
+                (is (nil? (get-in resp [:headers "transfer-encoding"])))
+                (is (= "ok:done" (:raw-body resp))))
+              (is (= [:http/request :http/ended]
+                     (mapv :http/event (events-for ingress id))))))))
+
+      (testing "HEAD and 204 responses suppress body and chunk framing"
+        (let [before-n (count (request-events ingress))
+              sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock "HEAD /ping HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (let [ev (await (poll-until
+                            #(let [rs (request-events ingress)]
+                               (when (> (count rs) before-n) (last rs)))
+                            3000))
+                id (:http/exchange ev)]
+            (is (= :head (:http/method ev)))
+            (emit! rig
+                   {:http/exchange id :http/effect :http/head
+                    :http/status 200
+                    :http/headers {"content-type" "text/plain"}}
+                   {:http/exchange id :http/effect :http/end})
+            (is (await (poll-until #(:done? @col) 3000)))
+            (.destroy sock)
+            (let [resp (parse-raw-http (collected-string col))]
+              (is (= 200 (:status resp)))
+              (is (nil? (get-in resp [:headers "transfer-encoding"])))
+              (is (= "" (:raw-body resp)))))))
+
+      (finally
+        (await (dart/stop-listening! listener))))))
+
+
+;; -----------------------------------------------------------------------------
+;; 3. Fragmented input, pipelined suffix, Expect: 100-continue, and 417
+;; -----------------------------------------------------------------------------
+
+(deftest fragmented-pipelined-and-expect-continue
+  (let [{:keys [boundary ingress] :as rig} (make-rig {:max-body 1024})
+        listener (await (dart/listen! boundary
+                                      {:bind-host "127.0.0.1"
+                                       :bind-port 0
+                                       :max-work-bytes 12
+                                       :max-suffix-bytes 64}))
+        port (:http.dart/port listener)]
+    (try
+      (testing "fragmented request across small work-budget turns"
+        (let [sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (doseq [part ["GET /frag" "?x=1 HTTP/" "1.1\r\nHo" "st: local" "host\r\n\r\n"]]
+            (await (send-str! sock part))
+            (await (sleep! 5)))
+          (let [ev (await (poll-until #(first (request-events ingress)) 3000))
+                id (:http/exchange ev)]
+            (is (= "/frag" (:http/path ev)))
+            (is (= "x=1" (:http/query ev)))
+            (emit! rig
+                   {:http/exchange id :http/effect :http/head :http/status 200}
+                   {:http/exchange id :http/effect :http/chunk :http/body "whole"}
+                   {:http/exchange id :http/effect :http/end})
+            (is (await (poll-until #(:done? @col) 3000)))
+            (.destroy sock)
+            (is (= "whole" (decode-chunked-body (:raw-body (parse-raw-http (collected-string col)))))))))
+
+      (testing "same-buffer pipelined second request is discarded within :max-suffix-bytes"
+        (let [before-n (count (request-events ingress))
+              sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock
+                            (str "GET /first HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                                 "GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n")))
+          (let [ev (await (poll-until
+                            #(let [rs (request-events ingress)]
+                               (when (> (count rs) before-n) (last rs)))
+                            3000))
+                id (:http/exchange ev)]
+            (is (= "/first" (:http/path ev)))
+            (emit! rig
+                   {:http/exchange id :http/effect :http/head :http/status 200}
+                   {:http/exchange id :http/effect :http/chunk :http/body "only-one"}
+                   {:http/exchange id :http/effect :http/end})
+            (is (await (poll-until #(:done? @col) 3000)))
+            (.destroy sock)
+            (is (= (inc before-n) (count (request-events ingress)))
+                "second pipelined request is never parsed or deposited")
+            (let [raw (collected-string col)]
+              (is (= 1 (count (re-seq #"HTTP/1\.1 " raw))))
+              (is (= "only-one" (decode-chunked-body (:raw-body (parse-raw-http raw)))))))))
+
+      (testing "post-completion suffix overflow closes an open exchange with :http/closed"
+        (let [before-n (count (request-events ingress))
+              sock (await (io/Socket.connect "127.0.0.1" port))
+              _col (attach-collector sock)]
+          (await (send-str! sock "GET /open HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (let [ev (await (poll-until
+                            #(let [rs (request-events ingress)]
+                               (when (> (count rs) before-n) (last rs)))
+                            3000))
+                id (:http/exchange ev)]
+            (is (some? id))
+            ;; Exceed :max-suffix-bytes (64) while exchange is still open
+            (await (send-str! sock (apply str (repeat 80 "X"))))
+            (is (await (poll-until
+                         #(= [:http/request :http/closed]
+                             (mapv :http/event (events-for ingress id)))
+                         3000)))
+            (.destroy sock))))
+
+      (testing "Expect: 100-continue emits interim 100 before body and completes"
+        (let [before-n (count (request-events ingress))
+              sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock
+                            (str "POST /cont HTTP/1.1\r\n"
+                                 "Host: localhost\r\n"
+                                 "Expect: 100-continue\r\n"
+                                 "Content-Length: 5\r\n"
+                                 "\r\n")))
+          (is (await (poll-until
+                       #(str/starts-with? (collected-string col)
+                                          "HTTP/1.1 100 Continue\r\n\r\n")
+                       3000)))
+          (await (send-str! sock "hello"))
+          (let [ev (await (poll-until
+                            #(let [rs (request-events ingress)]
+                               (when (> (count rs) before-n) (last rs)))
+                            3000))
+                id (:http/exchange ev)]
+            (is (= "hello" (text/utf8-decode (:http/body ev))))
+            (emit! rig
+                   {:http/exchange id :http/effect :http/head :http/status 200}
+                   {:http/exchange id :http/effect :http/chunk :http/body "accepted"}
+                   {:http/exchange id :http/effect :http/end})
+            (is (await (poll-until #(:done? @col) 3000)))
+            (.destroy sock)
+            (let [after-100 (subs (collected-string col)
+                                  (count "HTTP/1.1 100 Continue\r\n\r\n"))
+                  resp (parse-raw-http after-100)]
+              (is (= 200 (:status resp)))
+              (is (= "accepted" (decode-chunked-body (:raw-body resp))))))))
+
+      (testing "unsupported Expect header is refused with 417 before body arrival"
+        (let [before-n (count (request-events ingress))
+              sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock
+                            (str "POST /bad-expect HTTP/1.1\r\n"
+                                 "Host: localhost\r\n"
+                                 "Expect: 100-magic\r\n"
+                                 "Content-Length: 100\r\n"
+                                 "\r\n")))
+          (is (await (poll-until #(:done? @col) 3000)))
+          (.destroy sock)
+          (is (= 417 (:status (parse-raw-http (collected-string col)))))
+          (is (= before-n (count (request-events ingress))))))
+
+      (finally
+        (await (dart/stop-listening! listener))))))
+
+
+;; -----------------------------------------------------------------------------
+;; 4. Wire & admission refusals and response length mismatches
+;; -----------------------------------------------------------------------------
+
+(deftest wire-admission-refusals-and-length-mismatches
+  (let [{:keys [boundary ingress] :as rig} (make-rig {:max-open 1 :max-body 8})
+        listener (await (dart/listen! boundary
+                                      {:bind-host "127.0.0.1"
+                                       :bind-port 0
+                                       :allowed-methods #{"GET" "POST"}
+                                       :max-target-bytes 32
+                                       :max-head-bytes 256}))
+        port (:http.dart/port listener)
+        raw-call (fn [wire-req]
+                   (let [sock (await (io/Socket.connect "127.0.0.1" port))
+                         col (attach-collector sock)]
+                     (await (send-str! sock wire-req))
+                     (await (poll-until #(:done? @col) 3000))
+                     (.destroy sock)
+                     (:status (parse-raw-http (collected-string col)))))]
+    (try
+      (is (= 400 (await (raw-call "GET /bad\nHost: localhost\r\n\r\n")))
+          "bare LF refused with 400")
+      (is (= 400 (await (raw-call "GET / HTTP/1.1\r\n\r\n")))
+          "missing Host refused with 400")
+      (is (= 414 (await (raw-call (str "GET /" (apply str (repeat 40 "a"))
+                                       " HTTP/1.1\r\nHost: localhost\r\n\r\n"))))
+          "target overflow refused with 414")
+      (is (= 431 (await (raw-call (str "GET / HTTP/1.1\r\nHost: localhost\r\nX-Big: "
+                                       (apply str (repeat 300 "h")) "\r\n\r\n"))))
+          "header overflow refused with 431")
+      (is (= 501 (await (raw-call "DELETE /x HTTP/1.1\r\nHost: localhost\r\n\r\n")))
+          "method outside allowlist refused with 501")
+      (is (= 505 (await (raw-call "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")))
+          "HTTP/1.0 refused with 505")
+      (is (= 413 (await (raw-call (str "POST /big HTTP/1.1\r\nHost: localhost\r\n"
+                                       "Content-Length: 9\r\n\r\n123456789"))))
+          "body exceeding :http/max-body-bytes refused with 413")
+      (is (empty? (drain ingress))
+          "no refused request is deposited onto ingress")
+
+      (testing ":http/full answers 503 when :http/max-open is saturated"
+        (let [s1 (await (io/Socket.connect "127.0.0.1" port))
+              c1 (attach-collector s1)]
+          (await (send-str! s1 "GET /hold HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (let [ev1 (await (poll-until #(first (request-events ingress)) 3000))
+                id1 (:http/exchange ev1)]
+            (is (some? id1))
+            (is (= 503 (await (raw-call "GET /busy HTTP/1.1\r\nHost: localhost\r\n\r\n"))))
+            (is (= 1 (count (request-events ingress))))
+            ;; Premature fixed-length end closes the held exchange with :http/closed
+            (emit! rig
+                   {:http/exchange id1 :http/effect :http/head
+                    :http/status 200 :http/headers {"content-length" "10"}}
+                   {:http/exchange id1 :http/effect :http/chunk :http/body "short"}
+                   {:http/exchange id1 :http/effect :http/end})
+            (is (await (poll-until #(:done? @c1) 3000)))
+            (.destroy s1)
+            (is (= [:http/request :http/closed]
+                   (mapv :http/event (events-for ingress id1)))))))
+
+      (testing "fixed-length overflow closes the exchange with :http/closed"
+        (let [before-n (count (request-events ingress))
+              s2 (await (io/Socket.connect "127.0.0.1" port))
+              c2 (attach-collector s2)]
+          (await (send-str! s2 "GET /over HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (let [ev2 (await (poll-until
+                             #(let [rs (request-events ingress)]
+                                (when (> (count rs) before-n) (last rs)))
+                             3000))
+                id2 (:http/exchange ev2)]
+            (emit! rig
+                   {:http/exchange id2 :http/effect :http/head
+                    :http/status 200 :http/headers {"content-length" "3"}}
+                   {:http/exchange id2 :http/effect :http/chunk :http/body "too-long"})
+            (is (await (poll-until #(:done? @c2) 3000)))
+            (.destroy s2)
+            (is (= [:http/request :http/closed]
+                   (mapv :http/event (events-for ingress id2)))))))
+
+      (finally
+        (await (dart/stop-listening! listener))))))
+
+
+;; -----------------------------------------------------------------------------
+;; 5. SSE chunked streaming, peer disconnect, and post-end failure
+;; -----------------------------------------------------------------------------
+
+(deftest sse-chunked-streaming-and-disconnects
+  (let [{:keys [boundary ingress] :as rig} (make-rig)
+        listener (await (dart/listen! boundary {:bind-host "127.0.0.1" :bind-port 0}))
+        port (:http.dart/port listener)]
+    (try
+      (testing "live incremental SSE events stream as HTTP/1.1 chunks before :http/end"
+        (let [sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock
+                            (str "GET /events HTTP/1.1\r\n"
+                                 "Host: localhost\r\n"
+                                 "Accept: text/event-stream\r\n\r\n")))
+          (let [ev (await (poll-until #(first (request-events ingress)) 3000))
+                id (:http/exchange ev)]
+            (is (= "text/event-stream" (get-in ev [:http/headers "accept"])))
+            (emit! rig {:http/exchange id :http/effect :http/head
+                        :http/status 200
+                        :http/headers {"content-type" "text/event-stream"
+                                       "cache-control" "no-cache"}})
+            (emit! rig {:http/exchange id :http/effect :http/chunk
+                        :http/body "event: patch\ndata: {\"n\":1}\n\n"})
+            (is (await (poll-until
+                         #(str/includes? (collected-string col) "data: {\"n\":1}\n\n")
+                         3000))
+                "first SSE event arrives while stream remains open")
+            (is (false? (:done? @col)))
+            (is (contains? (http/open-exchanges boundary) id))
+
+            (emit! rig {:http/exchange id :http/effect :http/chunk
+                        :http/body "event: patch\ndata: {\"n\":2}\n\n"})
+            (is (await (poll-until
+                         #(str/includes? (collected-string col) "data: {\"n\":2}\n\n")
+                         3000))
+                "second SSE event arrives incrementally")
+
+            (emit! rig {:http/exchange id :http/effect :http/end})
+            (is (await (poll-until #(:done? @col) 3000)))
+            (.destroy sock)
+            (let [resp (parse-raw-http (collected-string col))]
+              (is (= 200 (:status resp)))
+              (is (= "chunked" (get-in resp [:headers "transfer-encoding"])))
+              (is (= (str "event: patch\ndata: {\"n\":1}\n\n"
+                          "event: patch\ndata: {\"n\":2}\n\n")
+                     (decode-chunked-body (:raw-body resp)))))
+            (is (= [:http/request :http/ended]
+                   (mapv :http/event (events-for ingress id))))
+            (is (= 1 (count (terminal-events ingress id)))))))
+
+      (testing "peer disconnect on open SSE stream deposits exactly one :http/closed"
+        (let [before-n (count (request-events ingress))
+              sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock "GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (let [ev (await (poll-until
+                            #(let [rs (request-events ingress)]
+                               (when (> (count rs) before-n) (last rs)))
+                            3000))
+                id (:http/exchange ev)]
+            (emit! rig
+                   {:http/exchange id :http/effect :http/head
+                    :http/status 200
+                    :http/headers {"content-type" "text/event-stream"}}
+                   {:http/exchange id :http/effect :http/chunk
+                    :http/body ": ready\n\n"})
+            (is (await (poll-until #(str/includes? (collected-string col) ": ready") 3000)))
+            ;; Abruptly tear down client socket and write into broken pipe
+            (.destroy sock)
+            (await (sleep! 20))
+            (loop [i 0]
+              (when (and (< i 8) (contains? (http/open-exchanges boundary) id))
+                (emit! rig {:http/exchange id :http/effect :http/chunk
+                            :http/body (apply str (repeat 2048 "data: ping\n\n"))})
+                (await (sleep! 15))
+                (recur (inc i))))
+            (is (await (poll-until
+                         #(= [:http/request :http/closed]
+                             (mapv :http/event (events-for ingress id)))
+                         3000)))
+            (is (= 1 (count (terminal-events ingress id)))))))
+
+      (testing "failure after :http/end keeps single :http/ended terminal"
+        (let [before-n (count (request-events ingress))
+              sock (await (io/Socket.connect "127.0.0.1" port))
+              _col (attach-collector sock)]
+          (await (send-str! sock "GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (let [ev (await (poll-until
+                            #(let [rs (request-events ingress)]
+                               (when (> (count rs) before-n) (last rs)))
+                            3000))
+                id (:http/exchange ev)]
+            (emit! rig
+                   {:http/exchange id :http/effect :http/head :http/status 200}
+                   {:http/exchange id :http/effect :http/chunk :http/body "bye"}
+                   {:http/exchange id :http/effect :http/end})
+            (.destroy sock)
+            (await (sleep! 30))
+            (is (= [:http/request :http/ended]
+                   (mapv :http/event (events-for ingress id))))
+            (is (= 1 (count (terminal-events ingress id)))))))
+
+      (finally
+        (await (dart/stop-listening! listener))))))
+
+
+;; -----------------------------------------------------------------------------
+;; 6. Half-closed GET
+;; -----------------------------------------------------------------------------
+
+(deftest half-closed-get-receives-full-response
+  (let [{:keys [boundary ingress] :as rig} (make-rig)
+        listener (await (dart/listen! boundary {:bind-host "127.0.0.1" :bind-port 0}))
+        port (:http.dart/port listener)]
+    (try
+      (let [sock (await (io/Socket.connect "127.0.0.1" port))
+            col (attach-collector sock)]
+        ;; Send complete GET and immediately close client's write half (TCP FIN)
+        (.add sock (text/utf8-encode "GET /half?mode=fin HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+        (await (.flush sock))
+        (await (.close sock))
+
+        (let [ev (await (poll-until #(first (request-events ingress)) 3000))
+              id (:http/exchange ev)]
+          (is (some? id))
+          (is (= "/half" (:http/path ev)))
+          (is (= "mode=fin" (:http/query ev)))
+          ;; Give the server event loop time to observe the peer's clean FIN
+          (await (sleep! 40))
+          (is (contains? (http/open-exchanges boundary) id)
+              "clean FIN on a completed GET must not close the exchange")
+          (is (empty? (terminal-events ingress id)))
+
+          ;; Stream multi-chunk response back over the preserved send half
+          (emit! rig
+                 {:http/exchange id :http/effect :http/head
+                  :http/status 200
+                  :http/headers {"content-type" "text/plain"}}
+                 {:http/exchange id :http/effect :http/chunk :http/body "part-1:"})
+          (await (sleep! 10))
+          (emit! rig
+                 {:http/exchange id :http/effect :http/chunk :http/body "part-2"}
+                 {:http/exchange id :http/effect :http/end})
+
+          (is (await (poll-until #(:done? @col) 3000)))
+          (.destroy sock)
+          (let [resp (parse-raw-http (collected-string col))]
+            (is (= 200 (:status resp)))
+            (is (= "part-1:part-2" (decode-chunked-body (:raw-body resp)))))
+          (is (= [:http/request :http/ended]
+                 (mapv :http/event (events-for ingress id))))
+          (is (await (poll-until #(zero? (dart/open-connections listener)) 3000)))))
+      (finally
+        (await (dart/stop-listening! listener))))))
+
+
+;; -----------------------------------------------------------------------------
+;; 7. Backpressure: bounded write queue overflow & partial drain recovery
+;; -----------------------------------------------------------------------------
+
+(deftest backpressure-overflow-and-drain-recovery
+  (let [{:keys [boundary ingress] :as rig} (make-rig)
+        listener (await (dart/listen! boundary
+                                      {:bind-host "127.0.0.1"
+                                       :bind-port 0
+                                       :max-write-bytes 2048}))
+        port (:http.dart/port listener)]
+    (try
+      (testing "single chunk exceeding :max-write-bytes fails :write! and closes exchange"
+        (let [sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock "GET /huge-chunk HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (let [ev (await (poll-until #(first (request-events ingress)) 3000))
+                id (:http/exchange ev)]
+            (emit! rig
+                   {:http/exchange id :http/effect :http/head :http/status 200}
+                   {:http/exchange id :http/effect :http/chunk
+                    :http/body (apply str (repeat 3000 "A"))})
+            (is (await (poll-until #(:done? @col) 3000)))
+            (.destroy sock)
+            (is (empty? (http/open-exchanges boundary)))
+            (is (= [:http/request :http/closed]
+                   (mapv :http/event (events-for ingress id)))))))
+
+      (testing "cumulative burst exceeding :max-write-bytes on slow reader drops exchange"
+        (let [before-n (count (request-events ingress))
+              sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (.pause ^async/StreamSubscription (:sub @col))
+          (await (send-str! sock "GET /slow-overflow HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (let [ev (await (poll-until
+                            #(let [rs (request-events ingress)]
+                               (when (> (count rs) before-n) (last rs)))
+                            3000))
+                id (:http/exchange ev)
+                chunk-500 (apply str (repeat 500 "B"))]
+            ;; Queue head + 5 * ~506 bytes > 2048 cap while head flush is in flight
+            (emit! rig
+                   {:http/exchange id :http/effect :http/head :http/status 200}
+                   {:http/exchange id :http/effect :http/chunk :http/body chunk-500}
+                   {:http/exchange id :http/effect :http/chunk :http/body chunk-500}
+                   {:http/exchange id :http/effect :http/chunk :http/body chunk-500}
+                   {:http/exchange id :http/effect :http/chunk :http/body chunk-500}
+                   {:http/exchange id :http/effect :http/chunk :http/body chunk-500})
+            (.resume ^async/StreamSubscription (:sub @col))
+            (is (await (poll-until #(:done? @col) 3000)))
+            (.destroy sock)
+            (is (not (contains? (http/open-exchanges boundary) id)))
+            (is (= [:http/request :http/closed]
+                   (mapv :http/event (events-for ingress id)))))))
+
+      (testing "paused slow reader within :max-write-bytes drains intact once resumed"
+        (let [before-n (count (request-events ingress))
+              sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (.pause ^async/StreamSubscription (:sub @col))
+          (await (send-str! sock "GET /slow-ok HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (let [ev (await (poll-until
+                            #(let [rs (request-events ingress)]
+                               (when (> (count rs) before-n) (last rs)))
+                            3000))
+                id (:http/exchange ev)
+                expected (str (apply str (repeat 300 "1"))
+                              (apply str (repeat 300 "2"))
+                              (apply str (repeat 300 "3")))]
+            (emit! rig
+                   {:http/exchange id :http/effect :http/head :http/status 200}
+                   {:http/exchange id :http/effect :http/chunk :http/body (apply str (repeat 300 "1"))}
+                   {:http/exchange id :http/effect :http/chunk :http/body (apply str (repeat 300 "2"))}
+                   {:http/exchange id :http/effect :http/chunk :http/body (apply str (repeat 300 "3"))}
+                   {:http/exchange id :http/effect :http/end})
+            (await (sleep! 20))
+            (.resume ^async/StreamSubscription (:sub @col))
+            (is (await (poll-until #(:done? @col) 3000)))
+            (.destroy sock)
+            (let [resp (parse-raw-http (collected-string col))]
+              (is (= 200 (:status resp)))
+              (is (= expected (decode-chunked-body (:raw-body resp)))))
+            (is (= [:http/request :http/ended]
+                   (mapv :http/event (events-for ingress id)))))))
+
+      (finally
+        (await (dart/stop-listening! listener))))))
+
+
+;; -----------------------------------------------------------------------------
+;; 8. Clean shutdown & pre-admission / drain timeouts
+;; -----------------------------------------------------------------------------
+
+(deftest clean-shutdown-and-timeouts
+  (testing "incomplete pre-admission request times out and releases host socket"
+    (let [{:keys [boundary ingress]} (make-rig)
+          listener (await (dart/listen! boundary
+                                        {:bind-host "127.0.0.1"
+                                         :bind-port 0
+                                         :request-timeout-ms 80
+                                         :drain-timeout-ms 80}))
+          port (:http.dart/port listener)]
+      (try
+        (let [stalled (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector stalled)]
+          ;; Send partial request line with no CRLF terminator
+          (await (send-str! stalled "GET /never-finishes HTTP/1.1\r\nHost: loc"))
+          (is (= 1 (dart/open-connections listener)))
+          (is (await (poll-until #(and (:done? @col)
+                                       (zero? (dart/open-connections listener)))
+                                 2000)))
+          (.destroy stalled)
+          (is (empty? (drain ingress))))
+        (finally
+          (await (dart/stop-listening! listener))))))
+
+  (testing "stop-listening! closes open exchanges, releases partial sockets, and refuses new dials"
+    (let [{:keys [boundary ingress] :as rig} (make-rig)
+          listener (await (dart/listen! boundary {:bind-host "127.0.0.1" :bind-port 0}))
+          port (:http.dart/port listener)
+          sse-sock (await (io/Socket.connect "127.0.0.1" port))
+          sse-col (attach-collector sse-sock)
+          idle-sock (await (io/Socket.connect "127.0.0.1" port))
+          idle-col (attach-collector idle-sock)]
+      (await (send-str! sse-sock "GET /live HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+      (await (send-str! idle-sock "GET /partial"))
+      (let [ev (await (poll-until #(first (request-events ingress)) 3000))
+            id (:http/exchange ev)]
+        (emit! rig
+               {:http/exchange id :http/effect :http/head
+                :http/status 200
+                :http/headers {"content-type" "text/event-stream"}}
+               {:http/exchange id :http/effect :http/chunk :http/body ": open\n\n"})
+        (is (= 2 (dart/open-connections listener)))
+
+        ;; Clean shutdown (called twice to assert idempotency)
+        (await (dart/stop-listening! listener))
+        (await (dart/stop-listening! listener))
+
+        (is (empty? (http/open-exchanges boundary)))
+        (is (= 0 (dart/open-connections listener)))
+        (is (= [:http/request :http/closed]
+               (mapv :http/event (events-for ingress id))))
+        (is (= 1 (count (terminal-events ingress id))))
+        (is (await (poll-until #(and (:done? @sse-col) (:done? @idle-col)) 2000)))
+        (.destroy sse-sock)
+        (.destroy idle-sock)
+
+        ;; Port is closed and no longer accepts connections
+        (let [refused? (try
+                         (let [s (await (io/Socket.connect "127.0.0.1" port))]
+                           (.destroy s)
+                           false)
+                         (catch Object _ true))]
+          (is (true? refused?))))))
+
+  (testing "egress medium close triggers boundary stop and stops the Dart listener"
+    (let [{:keys [boundary egress]} (make-rig)
+          listener (await (dart/listen! boundary {:bind-host "127.0.0.1" :bind-port 0}))
+          port (:http.dart/port listener)]
+      (stream/close! egress)
+      (http/egress-step boundary)
+      ;; Allow underlying ServerSocket.close future to settle
+      (await (dart/stop-listening! listener))
+      (let [refused? (try
+                       (let [s (await (io/Socket.connect "127.0.0.1" port))]
+                         (.destroy s)
+                         false)
+                       (catch Object _ true))]
+        (is (true? refused?)))))
+
+  (testing ":http/gone (closed ingress) drops socket with no synthesized response and drain-timeout reclaims lingering sockets"
+    (let [closed-in (doto (medium 4) stream/close!)
+          {:keys [boundary]} (make-rig {:ingress closed-in})
+          listener (await (dart/listen! boundary {:bind-host "127.0.0.1" :bind-port 0}))
+          port (:http.dart/port listener)]
+      (try
+        (let [sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock "GET /gone HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (is (await (poll-until #(:done? @col) 2000)))
+          (.destroy sock)
+          (is (= "" (collected-string col))
+              ":http/gone closes socket with no synthesized HTTP response")
+          (is (= 0 (dart/open-connections listener))))
+        (finally
+          (await (dart/stop-listening! listener)))))
+    (let [{:keys [boundary ingress] :as rig} (make-rig)
+          listener (await (dart/listen! boundary
+                                        {:bind-host "127.0.0.1"
+                                         :bind-port 0
+                                         :drain-timeout-ms 80}))
+          port (:http.dart/port listener)]
+      (try
+        (let [sock (await (io/Socket.connect "127.0.0.1" port))
+              col (attach-collector sock)]
+          (await (send-str! sock "GET /drain-cap HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+          (let [ev (await (poll-until #(first (request-events ingress)) 3000))
+                id (:http/exchange ev)]
+            (emit! rig
+                   {:http/exchange id :http/effect :http/head :http/status 200}
+                   {:http/exchange id :http/effect :http/chunk :http/body "done"}
+                   {:http/exchange id :http/effect :http/end})
+            ;; Client deliberately never sends FIN back; drain timer must still reclaim host socket
+            (is (await (poll-until #(zero? (dart/open-connections listener)) 2000)))
+            (.destroy sock)
+            (is (= "done" (decode-chunked-body (:raw-body (parse-raw-http (collected-string col))))))))
+        (finally
+          (await (dart/stop-listening! listener)))))))
+
+
+;; -----------------------------------------------------------------------------
+;; 9. Standalone stream composition: pipeline gate + peer observer
+;; -----------------------------------------------------------------------------
+
+(deftest standalone-pipeline-gate-and-peer-observer
+  (let [{:keys [boundary ingress egress]} (make-rig)
+        gated (medium 32)
+        listener (await (dart/listen! boundary {:bind-host "127.0.0.1" :bind-port 0}))
+        port (:http.dart/port listener)
+        gate-cur (atom (:dao.stream/cursor (stream/cursor ingress stream/anchor-oldest)))
+        app-cur (atom (:dao.stream/cursor (stream/cursor gated stream/anchor-oldest)))
+        obs-in-cur (atom (:dao.stream/cursor (stream/cursor ingress stream/anchor-oldest)))
+        obs-eg-cur (atom (:dao.stream/cursor (stream/cursor egress stream/anchor-oldest)))
+        forwarded (atom #{})
+        audit-log (atom [])
+        step-all!
+        (fn []
+          ;; 1. Pipeline gate interpreter
+          (loop []
+            (let [r (stream/next ingress @gate-cur)]
+              (when (= :dao.stream/ok (:dao.stream/outcome r))
+                (reset! gate-cur (:dao.stream/cursor r))
+                (let [ev (:dao.stream/value r)
+                      id (:http/exchange ev)]
+                  (if (= :http/request (:http/event ev))
+                    (if (= "Bearer secret" (get-in ev [:http/headers "authorization"]))
+                      (do (swap! forwarded conj id)
+                          (stream/append! gated ev))
+                      (do (stream/append! egress {:http/exchange id :http/effect :http/head
+                                                  :http/status 401
+                                                  :http/headers {"content-type" "text/plain"}})
+                          (stream/append! egress {:http/exchange id :http/effect :http/chunk
+                                                  :http/body "unauthorized"})
+                          (stream/append! egress {:http/exchange id :http/effect :http/end})))
+                    (when (contains? @forwarded id)
+                      (swap! forwarded disj id)
+                      (stream/append! gated ev))))
+                (recur))))
+          ;; 2. Application handler over gated ingress
+          (loop []
+            (let [r (stream/next gated @app-cur)]
+              (when (= :dao.stream/ok (:dao.stream/outcome r))
+                (reset! app-cur (:dao.stream/cursor r))
+                (let [ev (:dao.stream/value r)
+                      id (:http/exchange ev)]
+                  (when (= :http/request (:http/event ev))
+                    (stream/append! egress {:http/exchange id :http/effect :http/head
+                                            :http/status 200
+                                            :http/headers {"content-type" "text/plain"}})
+                    (stream/append! egress {:http/exchange id :http/effect :http/chunk
+                                            :http/body (str "hello " (:http/path ev))})
+                    (stream/append! egress {:http/exchange id :http/effect :http/end})))
+                (recur))))
+          ;; 3. Host boundary egress interpreter
+          (http/egress-step boundary)
+          ;; 4. Independent peer observer over raw ingress & egress
+          (loop []
+            (let [r (stream/next ingress @obs-in-cur)]
+              (when (= :dao.stream/ok (:dao.stream/outcome r))
+                (reset! obs-in-cur (:dao.stream/cursor r))
+                (swap! audit-log conj [:in (:http/event (:dao.stream/value r))])
+                (recur))))
+          (loop []
+            (let [r (stream/next egress @obs-eg-cur)]
+              (when (= :dao.stream/ok (:dao.stream/outcome r))
+                (reset! obs-eg-cur (:dao.stream/cursor r))
+                (let [v (:dao.stream/value r)]
+                  (when (= :http/head (:http/effect v))
+                    (swap! audit-log conj [:status (:http/status v)])))
+                (recur)))))]
+    (try
+      ;; Unauthorized request short-circuited at pipeline gate
+      (let [s1 (await (io/Socket.connect "127.0.0.1" port))
+            c1 (attach-collector s1)]
+        (await (send-str! s1 "GET /secret HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+        (is (await (poll-until #(do (step-all!) (:done? @c1)) 3000)))
+        (.destroy s1)
+        (is (= 401 (:status (parse-raw-http (collected-string c1))))))
+
+      ;; Authorized request forwarded to downstream app
+      (let [s2 (await (io/Socket.connect "127.0.0.1" port))
+            c2 (attach-collector s2)]
+        (await (send-str! s2
+                          (str "GET /secret HTTP/1.1\r\n"
+                               "Host: localhost\r\n"
+                               "Authorization: Bearer secret\r\n\r\n")))
+        (is (await (poll-until #(do (step-all!) (:done? @c2)) 3000)))
+        (.destroy s2)
+        (let [resp (parse-raw-http (collected-string c2))]
+          (is (= 200 (:status resp)))
+          (is (= "hello /secret" (decode-chunked-body (:raw-body resp))))))
+
+      ;; Drain final terminal observation
+      (step-all!)
+      (is (= [[:status 401] [:status 200]]
+             (filterv #(= :status (first %)) @audit-log)))
+      (is (= [[:in :http/request] [:in :http/ended]
+              [:in :http/request] [:in :http/ended]]
+             (filterv #(= :in (first %)) @audit-log)))
+
+      (finally
+        (await (dart/stop-listening! listener))))))

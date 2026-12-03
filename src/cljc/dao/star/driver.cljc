@@ -50,15 +50,18 @@
      :program                  a `dao.await` process reading `in`, writing `out`
      :project-fn :begin-fn     the composition's projections
      :units :lineage-renewal-interval :exchange-renewal-interval
+     :step-budget              optional positive CESK transition budget per resume
      :session-capacity         declared capacity of each session medium
      :facts-declaration        the session-facts medium's declaration; refused
                                (`:refused :session-facts`) unless
                                `:retention :complete`
      :lease-capacity           declared capacity of the lease media"
-  [{:keys [program project-fn begin-fn] :as config}]
+  [{:keys [program project-fn begin-fn step-budget] :as config}]
   (when-not (and (map? program) (fn? project-fn) (fn? begin-fn))
     (throw (ex-info "the driver needs :program, :project-fn and :begin-fn"
                     {:refused :config})))
+  (when (and (some? step-budget) (not (and (integer? step-budget) (pos? step-budget))))
+    (throw (ex-info "step-budget must be a positive integer" {:step-budget step-budget})))
   (lease/check-facts-declaration! (:facts-declaration config))
   (atom {:config config
          :begin-cursor (lease/oldest-cursor (:begin config))
@@ -321,23 +324,31 @@
 
 
 (defn- consume!
-  "Step the parked continuation with one input and stage its successor.  Every
-   consumed input yields a successor, whether or not the program emitted a new
-   model: when it did not, the previous model is retained."
+  "Resume one input. Keep its exchange with the VM across budget yields,
+   then stage and publish the transition once the VM parks or halts."
   [driver s m]
-  (let [sess (get-in @driver [:sessions s])
-        input {:signals (signals/decode (:event m))}]
-    (stream/append! (:vm-in sess) input)
-    (let [result (await/resume (:result sess))
-          {:keys [cursor model emitted? gap?]} (last-model (:vm-out sess) (:out-cursor sess))]
-      (update-session! driver s assoc :result result :out-cursor cursor
-                       :unpublished {:successor (str (random-uuid))
-                                     :predecessor (get-in sess [:latest :occurrence])
-                                     :model (if emitted? model (get-in sess [:latest :model]))
-                                     :exchange (:exchange m)
-                                     :halted? (not (:blocked? result))})
-      (when gap? (forget! driver s))
-      (publish! driver s))))
+  (let [{:keys [config]} @driver
+        sess (get-in @driver [:sessions s])
+        exchange (if m (:exchange m) (:running-exchange sess))]
+    (when m
+      (stream/append! (:vm-in sess) {:signals (signals/decode (:event m))}))
+    (let [result (await/resume (:result sess) (select-keys config [:step-budget]))]
+      (if (:yielded? result)
+        (update-session! driver s assoc :result result :running-exchange exchange)
+        (let [{:keys [cursor model emitted? gap?]} (last-model (:vm-out sess) (:out-cursor sess))]
+          (update-session! driver s
+                           (fn [x]
+                             (-> x
+                                 (dissoc :running-exchange)
+                                 (assoc :result result :out-cursor cursor
+                                        :unpublished
+                                        {:successor (when (:blocked? result) (str (random-uuid)))
+                                         :predecessor (get-in sess [:latest :occurrence])
+                                         :model (if emitted? model (get-in sess [:latest :model]))
+                                         :exchange exchange
+                                         :halted? (not (:blocked? result))}))))
+          (when gap? (forget! driver s))
+          (publish! driver s))))))
 
 
 (defn- subscribe!
@@ -408,7 +419,7 @@
   [driver s]
   (loop []
     (let [sess (get-in @driver [:sessions s])]
-      (when (and sess (not (:unpublished sess)))
+      (when (and sess (not (:unpublished sess)) (not (:running-exchange sess)))
         (let [r (stream/next (:medium sess) (:cursor sess))]
           (case (:dao.stream/outcome r)
             :dao.stream/ok
@@ -432,7 +443,8 @@
     (observe-subscriptions! driver s)
     (doseq [[_ a] (get-in @driver [:sessions s :subs])]
       (lease/renew-if-due! a))
-    (flush-subscriptions! driver s)
+    (when-not (:running-exchange (get-in @driver [:sessions s]))
+      (flush-subscriptions! driver s))
     (when (seq (:subs (get-in @driver [:sessions s])))
       (lease/renew-if-due! (:agent sess)))))
 
@@ -447,7 +459,12 @@
       (flush-begin! driver s)
       (when (lease/release-pending? agent) (lease/release! agent))
       (when (:unpublished sess) (publish! driver s))
-      (read-messages! driver s)
+      (cond
+        (not (:running-exchange sess)) (read-messages! driver s)
+        (lease/past-bound? agent)
+        (do (update-session! driver s dissoc :running-exchange)
+            (read-messages! driver s))
+        (lease/holding? agent) (consume! driver s nil))
       (tick-subscriptions! driver s)))
   driver)
 

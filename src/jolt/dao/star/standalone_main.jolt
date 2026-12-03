@@ -1,0 +1,86 @@
+(ns dao.star.standalone-main
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [dao.await :as await]
+            [dao.jing :as jing]
+            [dao.star.standalone :as standalone]
+            [dao.stream.http.jolt :as http]
+            [jolt.io-poller :as poller]
+            [jolt.scheme :as scheme]
+            [yin.vm :as vm]))
+
+(def ^:private program-id 'dao.star.standalone-main/counter)
+
+(defn embed-ast!
+  "Build step. Store the application's Universal AST datoms and its address."
+  [root]
+  (let [program (await/go*
+                  '[(let [cursor (await/cursor in)]
+                      (await/>! out 0)
+                      (do (def count-inputs
+                            (fn [n]
+                              (let [input (await/<! cursor)
+                                    next (+ n (get (get input :signals) :inc 1))]
+                                (await/>! out next)
+                                (count-inputs next))))
+                          (count-inputs 0)))])
+        datoms (:datoms program)
+        address (jing/segment-key datoms)
+        path (str root "/" (name address) ".fasl")]
+    (let [out (scheme/call "open-file-output-port" path)]
+      (try (scheme/call "fasl-write" (pr-str datoms) out)
+           (finally (scheme/call "close-port" out))))
+    (spit (str root "/ast-manifest.edn") (pr-str {program-id address}))
+    address))
+
+(defn resolve-ast
+  "Read and verify the datoms at an embedded content address."
+  [address]
+  (when-let [resource (and (jing/segment-address? address)
+                           (io/resource (str (name address) ".fasl")))]
+    (let [datoms (with-open [in (io/input-stream resource)]
+                   (let [bytes (scheme/call "na-bytearray->bv" (.readAllBytes in))
+                         port (scheme/call "open-bytevector-input-port" bytes)]
+                     (try (edn/read-string (scheme/call "fasl-read" port))
+                          (finally (scheme/call "close-port" port)))))]
+      (when-not (= address (jing/segment-key datoms))
+        (throw (ex-info "Embedded AST address mismatch" {:address address})))
+      datoms)))
+
+(defn- counter-view [token n]
+  (str "<main id=\"counter\"><output>" n "</output>"
+       "<button type=\"button\" data-on:click=\"@post('/k/" token
+       "')\">Increment</button></main>"))
+
+(defn -main [& [port]]
+  (let [manifest (edn/read-string (slurp (io/resource "ast-manifest.edn")))
+        address (get manifest program-id)
+        datoms (or (resolve-ast address)
+                   (throw (ex-info "Missing embedded AST" {:address address})))
+        datastar (slurp (io/resource "datastar.js"))
+        {:keys [boundary step!]}
+        (standalone/assemble
+          {:program {:type :dao.await/process :ast (vm/datoms->ast datoms)
+                     :datoms datoms :env {}}
+           :begin-fn (fn [token]
+                       (str "<!doctype html><html><head><meta charset=\"utf-8\">"
+                            "<title>Counter</title><script type=\"module\">"
+                            datastar "</script></head><body data-init=\"@get('/s/"
+                            token "')\">" (counter-view token 0) "</body></html>"))
+           :project-fn (fn [token model]
+                         (str "event: datastar-patch-elements\ndata: elements "
+                              (counter-view token model) "\n\n"))
+           :subscribe-expired-fn
+           (fn [] (str "event: datastar-patch-elements\ndata: elements "
+                       "<main id=\"counter\"><a href=\"/\">Start a new session</a>"
+                       "</main>\n\n"))})
+        server (http/listen! boundary
+                 {:port (if port (parse-long port) 8080)
+                  :wire-limits {:allowed-methods #{"GET" "POST" "DELETE"}}})]
+    (try
+      (println "Universal AST" address)
+      (println "Listening on" (:port server))
+      (while true
+        (step! (poller/clock-ms))
+        (http/step! server 25))
+      (finally (http/stop! server)))))

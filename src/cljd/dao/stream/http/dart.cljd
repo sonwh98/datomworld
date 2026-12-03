@@ -1,0 +1,940 @@
+(ns dao.stream.http.dart
+  "The dart:io raw-TCP host effect edge for the DaoStream HTTP boundary
+   (docs/design/dao.stream.http.server.md).
+
+   Uses dart:io ServerSocket and Socket directly over dao.stream.http.wire
+   with zero third-party HTTP dependencies. Socket events remain strictly
+   confined below dao.stream.http and cross the boundary only through
+   `http/accept!` and `http/peer-closed!` on the isolate event loop.
+
+   Each accepted connection owns an immutable `wire/parser`, an optional
+   response framer once `:head!` succeeds, a bounded outbound write queue,
+   and bounded incomplete-request and response-drain lifetimes."
+  (:require ["dart:async" :as async]
+            ["dart:core" :as core]
+            ["dart:io" :as io]
+            [dao.host.bytes :as bytes]
+            [dao.host.text :as text]
+            [dao.stream.http :as http]
+            [dao.stream.http.wire :as wire])
+  (:import ["dart:typed_data" Uint8List]))
+
+
+;; -----------------------------------------------------------------------------
+;; Pure bounded FIFO queue (zero retained prefix references)
+;; -----------------------------------------------------------------------------
+
+(def ^:private q-empty
+  {:front [] :fidx 0 :back []})
+
+
+(defn- q-normalize
+  [q]
+  (if (< (:fidx q) (count (:front q)))
+    q
+    (if (empty? (:back q))
+      q-empty
+      {:front (:back q) :fidx 0 :back []})))
+
+
+(defn- q-empty?
+  [q]
+  (and (>= (:fidx q) (count (:front q)))
+       (empty? (:back q))))
+
+
+(defn- q-conj
+  [q x]
+  (update q :back conj x))
+
+
+(defn- q-peek
+  [q]
+  (let [q (q-normalize q)]
+    (when (< (:fidx q) (count (:front q)))
+      (nth (:front q) (:fidx q)))))
+
+
+(defn- q-pop
+  [q]
+  (let [q (q-normalize q)]
+    (if (< (:fidx q) (count (:front q)))
+      (q-normalize (update q :fidx inc))
+      q-empty)))
+
+
+(defn- q-replace-head
+  [q x]
+  (let [q (q-normalize q)]
+    (assoc-in q [:front (:fidx q)] x)))
+
+
+;; -----------------------------------------------------------------------------
+;; Wire & capacity helpers
+;; -----------------------------------------------------------------------------
+
+(def ^:private max-coalesce-bytes 16384)
+
+(def ^:private default-max-write-bytes 262144)
+
+(def ^:private default-request-timeout-ms 15000)
+
+(def ^:private default-drain-timeout-ms 10000)
+
+
+(def ^:private continue-frame
+  (text/utf8-encode "HTTP/1.1 100 Continue\r\n\r\n"))
+
+
+(def ^:private wire-limit-keys
+  [:allowed-methods
+   :max-target-bytes
+   :max-head-bytes
+   :max-body-bytes
+   :max-wire-bytes
+   :max-chunk-line-bytes
+   :max-suffix-bytes
+   :max-work-bytes])
+
+
+(defn- positive-int?
+  [x]
+  (and (integer? x) (pos? x)))
+
+
+(defn- non-neg-int?
+  [x]
+  (and (integer? x) (not (neg? x))))
+
+
+(defn- hex-digit-count
+  [n]
+  (loop [x n digits 1]
+    (let [q (quot x 16)]
+      (if (zero? q)
+        digits
+        (recur q (inc digits))))))
+
+
+(defn- utf8-len-bounded
+  "Exact UTF-8 byte length of `s` if valid (paired surrogates) and `<= limit`,
+   otherwise nil. Allocates nothing."
+  [s limit]
+  (let [units (text/unit-count s)]
+    (when (<= units limit)
+      (loop [i 0 total 0]
+        (cond
+          (> total limit) nil
+          (= i units) total
+          :else
+          (let [u (text/code-unit s i)]
+            (cond
+              (<= u 0x7F)
+              (recur (inc i) (inc total))
+
+              (<= u 0x7FF)
+              (recur (inc i) (+ total 2))
+
+              (<= 0xD800 u 0xDBFF)
+              (if (and (< (inc i) units)
+                       (<= 0xDC00 (text/code-unit s (inc i)) 0xDFFF))
+                (recur (+ i 2) (+ total 4))
+                nil)
+
+              (<= 0xDC00 u 0xDFFF)
+              nil
+
+              :else
+              (recur (inc i) (+ total 3)))))))))
+
+
+(defn- framed-chunk-size
+  "Exact wire byte count `wire/encode-chunk` will emit for `payload-len` bytes
+   under `framer`, or nil when the write is framing-invalid."
+  [framer payload-len]
+  (let [mode (:mode framer)]
+    (cond
+      (= :ended mode) nil
+      (zero? payload-len) 0
+      (= :bodyless mode) nil
+      (= :fixed mode) (when (<= payload-len (:remaining framer)) payload-len)
+      (= :chunked mode) (+ (hex-digit-count payload-len) 2 payload-len 2)
+      :else nil)))
+
+
+(defn- buffered-bytes
+  [conn-state]
+  (+ (:queued-bytes conn-state) (:in-flight-bytes conn-state)))
+
+
+(defn- pop-write-batch
+  "Pop one outbound Uint8List batch (coalescing multiple small queued chunks up
+   to `max-coalesce-bytes`), returning `[batch batch-len rest-queue]`."
+  [q]
+  (let [first-chunk (q-peek q)
+        q1 (q-pop q)
+        len1 (bytes/length first-chunk)]
+    (if (or (q-empty? q1) (>= len1 max-coalesce-bytes))
+      [first-chunk len1 q1]
+      (loop [chunks [first-chunk]
+             total len1
+             cur q1]
+        (if-let [nxt (q-peek cur)]
+          (let [nlen (bytes/length nxt)]
+            (if (<= (+ total nlen) max-coalesce-bytes)
+              (recur (conj chunks nxt) (+ total nlen) (q-pop cur))
+              (let [out (bytes/alloc total)]
+                (reduce (fn [pos c]
+                          (let [clen (bytes/length c)]
+                            (bytes/copy! c 0 out pos clen)
+                            (+ pos clen)))
+                        0 chunks)
+                [out total cur])))
+          (let [out (bytes/alloc total)]
+            (reduce (fn [pos c]
+                      (let [clen (bytes/length c)]
+                        (bytes/copy! c 0 out pos clen)
+                        (+ pos clen)))
+                    0 chunks)
+            [out total cur]))))))
+
+
+;; -----------------------------------------------------------------------------
+;; Connection lifecycle & non-blocking write pump
+;; -----------------------------------------------------------------------------
+
+(defn- disarm-req-timer!
+  [conn]
+  (let [old-timer (volatile! nil)]
+    (swap! conn
+           (fn [s]
+             (vreset! old-timer (:req-timer s))
+             (assoc s :req-timer nil)))
+    (when-let [^async/Timer t @old-timer]
+      (.cancel t))))
+
+
+(defn- cleanup-conn!
+  "Idempotently destroy `socket`, cancel timers and subscriptions, release
+   per-connection buffers and wire state, and remove `conn` from listener."
+  [listener-state ^io/Socket socket conn]
+  (let [[old _] (swap-vals! conn
+                            (fn [s]
+                              (if (:closed? s)
+                                s
+                                {:closed? true
+                                 :socket nil
+                                 :exchange-id nil
+                                 :parser nil
+                                 :framer nil
+                                 :request-method (:request-method s)
+                                 :request-done? true
+                                 :refused? (:refused? s)
+                                 :refused-bytes 0
+                                 :in-queue q-empty
+                                 :in-scheduled? false
+                                 :in-paused? false
+                                 :write-queue q-empty
+                                 :queued-bytes 0
+                                 :in-flight-bytes 0
+                                 :flushing? false
+                                 :write-failed? (:write-failed? s)
+                                 :peer-eof? true
+                                 :closing? true
+                                 :send-closed? true
+                                 :read-sub nil
+                                 :req-timer nil
+                                 :drain-timer nil})))]
+    (when-not (:closed? old)
+      (swap! listener-state update :connections disj conn)
+      (when-let [^async/Timer t (:req-timer old)]
+        (.cancel t))
+      (when-let [^async/Timer t (:drain-timer old)]
+        (.cancel t))
+      (when-let [^async/StreamSubscription sub (:read-sub old)]
+        (-> (.cancel sub) (.catchError (fn [_] nil))))
+      (try
+        (.destroy socket)
+        (catch Object _ nil)))))
+
+
+(defn- on-async-failure!
+  "Handle an asynchronous definitive socket or drain failure on the isolate
+   event loop. Invokes `http/peer-closed!` only if an exchange is still bound."
+  [boundary listener-state ^io/Socket socket conn]
+  (let [xid (volatile! nil)]
+    (swap! conn
+           (fn [s]
+             (if (:closed? s)
+               s
+               (do (vreset! xid (:exchange-id s))
+                   (assoc s :exchange-id nil :write-failed? true)))))
+    (cleanup-conn! listener-state socket conn)
+    (when-let [id @xid]
+      (http/peer-closed! boundary id))))
+
+
+(defn- arm-drain-timer!
+  [listener-state ^io/Socket socket conn drain-timeout-ms]
+  (let [timer (async/Timer.
+                (core/Duration .milliseconds drain-timeout-ms)
+                (fn []
+                  (cleanup-conn! listener-state socket conn)))]
+    (swap! conn
+           (fn [s]
+             (if (:closed? s)
+               (do (.cancel timer) s)
+               (do (when-let [^async/Timer prev (:drain-timer s)]
+                     (.cancel prev))
+                   (assoc s :drain-timer timer)))))))
+
+
+(defn- pump!
+  "Advance outbound writes on `socket` with at most one `flush` in flight.
+   When `sync-seam?` is true, a synchronous host exception marks `:write-failed?`
+   and returns false without re-entrantly calling `http/peer-closed!`."
+  [boundary listener-state ^io/Socket socket conn sync-seam?]
+  (let [action (volatile! :noop)
+        batch-box (volatile! nil)]
+    (swap! conn
+           (fn [s]
+             (cond
+               (or (:closed? s) (:write-failed? s) (:flushing? s) (:send-closed? s))
+               s
+
+               (not (q-empty? (:write-queue s)))
+               (let [[batch blen q'] (pop-write-batch (:write-queue s))]
+                 (vreset! action :flush)
+                 (vreset! batch-box batch)
+                 (assoc s
+                        :write-queue q'
+                        :queued-bytes (- (:queued-bytes s) blen)
+                        :in-flight-bytes blen
+                        :flushing? true))
+
+               (:closing? s)
+               (do (vreset! action :close-send)
+                   (assoc s :send-closed? true))
+
+               :else s)))
+    (case @action
+      :noop true
+
+      :flush
+      (try
+        (.add socket ^Uint8List @batch-box)
+        (-> (.flush socket)
+            (.then (fn [_]
+                     (let [more? (volatile! false)]
+                       (swap! conn
+                              (fn [s]
+                                (if (:closed? s)
+                                  s
+                                  (do (vreset! more? true)
+                                      (assoc s :in-flight-bytes 0 :flushing? false)))))
+                       (when @more?
+                         (pump! boundary listener-state socket conn false)))))
+            (.catchError (fn [_]
+                           (on-async-failure! boundary listener-state socket conn))))
+        true
+        (catch Object _
+          (if sync-seam?
+            (do (swap! conn assoc :write-failed? true :flushing? false :in-flight-bytes 0)
+                false)
+            (do (on-async-failure! boundary listener-state socket conn)
+                false))))
+
+      :close-send
+      (do
+        (try
+          (-> (.close socket)
+              (.then (fn [_]
+                       (when (:peer-eof? @conn)
+                         (cleanup-conn! listener-state socket conn))))
+              (.catchError (fn [_]
+                             (cleanup-conn! listener-state socket conn))))
+          (catch Object _
+            (cleanup-conn! listener-state socket conn)))
+        true))))
+
+
+(defn- enqueue-raw!
+  "Atomically admit `bs` (`Uint8List`) to `conn`'s write queue under
+   `max-write-bytes` (all-or-failure)."
+  [conn bs max-write-bytes]
+  (let [n (bytes/length bs)
+        admitted? (volatile! false)]
+    (if (zero? n)
+      true
+      (do
+        (swap! conn
+               (fn [s]
+                 (if (or (:closed? s)
+                         (:write-failed? s)
+                         (:send-closed? s)
+                         (> (+ (buffered-bytes s) n) max-write-bytes))
+                   s
+                   (do (vreset! admitted? true)
+                       (-> s
+                           (update :write-queue q-conj bs)
+                           (update :queued-bytes + n))))))
+        @admitted?))))
+
+
+;; -----------------------------------------------------------------------------
+;; The 4-function dao.stream.http socket seam
+;; -----------------------------------------------------------------------------
+
+(defn- make-seam
+  [boundary listener-state ^io/Socket socket conn max-write-bytes drain-timeout-ms]
+  {:head!
+   (fn [status headers]
+     (let [s @conn]
+       (if (or (:closed? s) (:closing? s) (:write-failed? s) (some? (:framer s)))
+         false
+         (try
+           (let [[framer head-bytes] (wire/encode-head (:request-method s) status headers
+                                                       {:max-bytes (- max-write-bytes
+                                                                      (buffered-bytes s))})
+                 n (when head-bytes (bytes/length head-bytes))
+                 admitted? (volatile! false)]
+             (swap! conn
+                    (fn [cur]
+                      (if (or (nil? n)
+                              (:closed? cur)
+                              (:closing? cur)
+                              (:write-failed? cur)
+                              (some? (:framer cur))
+                              (> (+ (buffered-bytes cur) n) max-write-bytes))
+                        cur
+                        (do (vreset! admitted? true)
+                            (-> cur
+                                (assoc :framer framer)
+                                (update :write-queue q-conj head-bytes)
+                                (update :queued-bytes + n))))))
+             (if @admitted?
+               (pump! boundary listener-state socket conn true)
+               false))
+           (catch Object _ false)))))
+
+   :write!
+   (fn [chunk]
+     (let [s @conn
+           framer (:framer s)]
+       (if (or (:closed? s) (:closing? s) (:write-failed? s) (nil? framer))
+         false
+         (let [avail (- max-write-bytes (buffered-bytes s))
+               raw-len (cond
+                         (bytes/bytes? chunk) (bytes/length chunk)
+                         (string? chunk) (utf8-len-bounded chunk avail)
+                         :else nil)
+               framed-len (when (some? raw-len)
+                            (framed-chunk-size framer raw-len))]
+           (if (or (nil? framed-len) (> framed-len avail))
+             false
+             (try
+               (let [[framer' out-bytes] (wire/encode-chunk framer chunk)
+                     n (if out-bytes (bytes/length out-bytes) 0)
+                     admitted? (volatile! false)]
+                 (swap! conn
+                        (fn [cur]
+                          (if (or (:closed? cur)
+                                  (:closing? cur)
+                                  (:write-failed? cur)
+                                  (not= framer (:framer cur))
+                                  (> (+ (buffered-bytes cur) n) max-write-bytes))
+                            cur
+                            (do (vreset! admitted? true)
+                                (cond-> (assoc cur :framer framer')
+                                  (pos? n) (update :write-queue q-conj out-bytes)
+                                  (pos? n) (update :queued-bytes + n))))))
+                 (if @admitted?
+                   (if (pos? n)
+                     (pump! boundary listener-state socket conn true)
+                     true)
+                   false))
+               (catch Object _ false)))))))
+
+   :end!
+   (fn []
+     (let [s @conn
+           framer (:framer s)]
+       (if (or (:closed? s) (:closing? s) (:write-failed? s) (nil? framer))
+         false
+         (try
+           (let [[ended-framer end-bytes] (wire/encode-end framer)
+                 n (if end-bytes (bytes/length end-bytes) 0)
+                 admitted? (volatile! false)]
+             (swap! conn
+                    (fn [cur]
+                      (if (or (:closed? cur)
+                              (:closing? cur)
+                              (:write-failed? cur)
+                              (not= framer (:framer cur))
+                              (> (+ (buffered-bytes cur) n) max-write-bytes))
+                        cur
+                        (do (vreset! admitted? true)
+                            (cond-> (assoc cur
+                                           :framer ended-framer
+                                           :exchange-id nil
+                                           :closing? true)
+                              (pos? n) (update :write-queue q-conj end-bytes)
+                              (pos? n) (update :queued-bytes + n))))))
+             (if @admitted?
+               (do (arm-drain-timer! listener-state socket conn drain-timeout-ms)
+                   (pump! boundary listener-state socket conn true))
+               false))
+           (catch Object _ false)))))
+
+   :close!
+   (fn []
+     (cleanup-conn! listener-state socket conn)
+     true)})
+
+
+;; -----------------------------------------------------------------------------
+;; Edge refusals & inbound wire parser driver
+;; -----------------------------------------------------------------------------
+
+(defn- send-refusal!
+  "Format an edge status response (`400`, `413`, `414`, `417`, `431`, `501`,
+   `503`, `505`) via `wire/encode-head` and drain-then-close the connection."
+  [boundary listener-state ^io/Socket socket conn method status drain-timeout-ms max-write-bytes]
+  (disarm-req-timer! conn)
+  (try
+    (let [[framer head-bytes] (wire/encode-head (or method :get)
+                                                status
+                                                {"content-length" "0"
+                                                 "content-type" "text/plain"}
+                                                {:max-bytes (- max-write-bytes
+                                                               (buffered-bytes @conn))})
+          [ended-framer _] (when framer (wire/encode-end framer))
+          n (when head-bytes (bytes/length head-bytes))
+          queued? (volatile! false)]
+      (swap! conn
+             (fn [s]
+               (if (or (nil? n) (:closed? s) (:closing? s) (:write-failed? s)
+                       (> (+ (buffered-bytes s) n) max-write-bytes))
+                 s
+                 (do (vreset! queued? true)
+                     (-> s
+                         (assoc :request-done? true
+                                :refused? true
+                                :parser nil
+                                :framer ended-framer
+                                :closing? true)
+                         (update :write-queue q-conj head-bytes)
+                         (update :queued-bytes + n))))))
+      (if @queued?
+        (do (arm-drain-timer! listener-state socket conn drain-timeout-ms)
+            (pump! boundary listener-state socket conn false))
+        (cleanup-conn! listener-state socket conn)))
+    (catch Object _
+      (cleanup-conn! listener-state socket conn))))
+
+
+(defn- pause-reads!
+  [conn]
+  (let [sub-box (volatile! nil)]
+    (swap! conn
+           (fn [s]
+             (if (or (:closed? s) (:peer-eof? s) (:in-paused? s) (nil? (:read-sub s)))
+               s
+               (do (vreset! sub-box (:read-sub s))
+                   (assoc s :in-paused? true)))))
+    (when-let [^async/StreamSubscription sub @sub-box]
+      (try (.pause sub) (catch Object _ nil)))))
+
+
+(defn- resume-reads!
+  [conn]
+  (let [sub-box (volatile! nil)]
+    (swap! conn
+           (fn [s]
+             (if (or (:closed? s) (:peer-eof? s) (not (:in-paused? s)) (nil? (:read-sub s)))
+               (assoc s :in-paused? false)
+               (do (vreset! sub-box (:read-sub s))
+                   (assoc s :in-paused? false)))))
+    (when-let [^async/StreamSubscription sub @sub-box]
+      (try (.resume sub) (catch Object _ nil)))))
+
+
+(defn- step-inbound!
+  "Process at most one `:max-work-bytes` parser slice from `conn`'s `:in-queue`
+   and schedule continuation on the event loop if unread slices remain."
+  [boundary listener-state ^io/Socket socket conn opts]
+  (let [{:keys [max-write-bytes drain-timeout-ms max-suffix-bytes]} opts
+        s @conn]
+    (when-not (or (:closed? s) (:refused? s))
+      (if-let [[chunk offset] (q-peek (:in-queue s))]
+        (let [[parser' result] (wire/feed (:parser s) chunk offset)
+              next-offset (:consumed parser')
+              more-in-chunk? (< next-offset (bytes/length chunk))
+              outcome (:outcome result)]
+          (swap! conn
+                 (fn [cur]
+                   (if (:closed? cur)
+                     cur
+                     (assoc cur
+                            :parser parser'
+                            :in-queue (if more-in-chunk?
+                                        (q-replace-head (:in-queue cur) [chunk next-offset])
+                                        (q-pop (:in-queue cur)))))))
+          (let [continue-ok? (if (and (:continue? result) (not= :overflow outcome))
+                               (if (enqueue-raw! conn continue-frame max-write-bytes)
+                                 (pump! boundary listener-state socket conn false)
+                                 (do (cleanup-conn! listener-state socket conn)
+                                     false))
+                               true)]
+            (when (and continue-ok? (not (:closed? @conn)))
+              (case outcome
+                nil nil
+                :discarded nil
+
+                :overflow
+                (on-async-failure! boundary listener-state socket conn)
+
+                :refused
+                (send-refusal! boundary listener-state socket conn
+                               nil (:status result) drain-timeout-ms max-write-bytes)
+
+                :complete
+                (let [request (:request result)
+                      method (:method request)
+                      _ (disarm-req-timer! conn)
+                      _ (swap! conn assoc
+                               :request-done? true
+                               :request-method method)
+                      seam (make-seam boundary listener-state socket conn
+                                      max-write-bytes drain-timeout-ms)
+                      accepted (http/accept! boundary request seam)]
+                  (case (:http/status accepted)
+                    :http/accepted
+                    (swap! conn
+                           (fn [cur]
+                             (if (:closed? cur)
+                               cur
+                               (assoc cur :exchange-id (:http/exchange accepted)))))
+
+                    :http/too-large
+                    (send-refusal! boundary listener-state socket conn
+                                   method 413 drain-timeout-ms max-write-bytes)
+
+                    (:http/full :http/stopped)
+                    (send-refusal! boundary listener-state socket conn
+                                   method 503 drain-timeout-ms max-write-bytes)
+
+                    :http/gone
+                    (cleanup-conn! listener-state socket conn))))))
+          (let [after @conn]
+            (cond
+              (or (:closed? after) (:refused? after))
+              (when (and (:refused? after) (not (:closed? after)))
+                (let [rem-bytes (loop [q (:in-queue after) acc 0]
+                                  (if-let [[c off] (q-peek q)]
+                                    (recur (q-pop q) (+ acc (- (bytes/length c) off)))
+                                    acc))]
+                  (swap! conn assoc :in-queue q-empty :refused-bytes rem-bytes)
+                  (if (> rem-bytes max-suffix-bytes)
+                    (cleanup-conn! listener-state socket conn)
+                    (resume-reads! conn))))
+
+              (not (q-empty? (:in-queue after)))
+              (do (pause-reads! conn)
+                  (let [sched? (volatile! false)]
+                    (swap! conn
+                           (fn [cur]
+                             (if (or (:closed? cur) (:in-scheduled? cur))
+                               cur
+                               (do (vreset! sched? true)
+                                   (assoc cur :in-scheduled? true)))))
+                    (when @sched?
+                      (async/Timer.run
+                        (fn []
+                          (swap! conn assoc :in-scheduled? false)
+                          (step-inbound! boundary listener-state socket conn opts))))))
+
+              :else
+              (do (resume-reads! conn)
+                  (let [fin-state @conn]
+                    (when (and (:peer-eof? fin-state)
+                               (not (:request-done? fin-state))
+                               (not (:closing? fin-state)))
+                      (cleanup-conn! listener-state socket conn)))))))
+        (do (resume-reads! conn)
+            (let [fin-state @conn]
+              (when (and (:peer-eof? fin-state)
+                         (not (:request-done? fin-state))
+                         (not (:closing? fin-state)))
+                (cleanup-conn! listener-state socket conn))))))))
+
+
+(defn- on-socket-data!
+  [boundary listener-state ^io/Socket socket conn opts ^Uint8List chunk]
+  (let [n (bytes/length chunk)]
+    (when (pos? n)
+      (let [s @conn]
+        (cond
+          (:closed? s) nil
+
+          (:refused? s)
+          (let [total (+ (:refused-bytes s) n)]
+            (if (> total (:max-suffix-bytes opts))
+              (cleanup-conn! listener-state socket conn)
+              (swap! conn assoc :refused-bytes total)))
+
+          :else
+          (let [run-now? (volatile! false)]
+            (swap! conn
+                   (fn [cur]
+                     (if (:closed? cur)
+                       cur
+                       (let [idle? (and (q-empty? (:in-queue cur))
+                                        (not (:in-scheduled? cur)))]
+                         (vreset! run-now? idle?)
+                         (update cur :in-queue q-conj [chunk 0])))))
+            (if @run-now?
+              (step-inbound! boundary listener-state socket conn opts)
+              (pause-reads! conn))))))))
+
+
+(defn- on-socket-done!
+  "Clean TCP FIN from peer. Preserves the response path for a completed request
+   (half-closed GET/POST); closes incomplete pre-admission requests."
+  [listener-state ^io/Socket socket conn]
+  (let [s @conn]
+    (when-not (:closed? s)
+      (swap! conn assoc :peer-eof? true :read-sub nil :in-paused? false)
+      (when (q-empty? (:in-queue @conn))
+        (let [cur @conn]
+          (cond
+            (:send-closed? cur)
+            (cleanup-conn! listener-state socket conn)
+
+            (and (not (:request-done? cur)) (not (:closing? cur)))
+            (cleanup-conn! listener-state socket conn)
+
+            :else nil))))))
+
+
+(defn- accept-socket!
+  [boundary listener-state opts ^io/Socket socket]
+  ;; Prevent any unhandled error on socket.done from escaping into the Zone.
+  (-> (.-done socket) (.catchError (fn [_] nil)))
+  (let [admitted? (volatile! false)]
+    (swap! listener-state
+           (fn [ls]
+             (if (or (:stopped? ls)
+                     (>= (count (:connections ls)) (:max-connections opts)))
+               ls
+               (do (vreset! admitted? true)
+                   ls))))
+    (if-not @admitted?
+      (try (.destroy socket) (catch Object _ nil))
+      (let [_ (try (.setOption socket io/SocketOption.tcpNoDelay true)
+                   (catch Object _ nil))
+            conn (atom {:closed? false
+                        :socket socket
+                        :exchange-id nil
+                        :parser (:initial-parser opts)
+                        :framer nil
+                        :request-method nil
+                        :request-done? false
+                        :refused? false
+                        :refused-bytes 0
+                        :in-queue q-empty
+                        :in-scheduled? false
+                        :in-paused? false
+                        :write-queue q-empty
+                        :queued-bytes 0
+                        :in-flight-bytes 0
+                        :flushing? false
+                        :write-failed? false
+                        :peer-eof? false
+                        :closing? false
+                        :send-closed? false
+                        :read-sub nil
+                        :req-timer nil
+                        :drain-timer nil})
+            keep? (volatile! false)]
+        (swap! listener-state
+               (fn [ls]
+                 (if (or (:stopped? ls)
+                         (>= (count (:connections ls)) (:max-connections opts)))
+                   ls
+                   (do (vreset! keep? true)
+                       (update ls :connections conj conn)))))
+        (if-not @keep?
+          (try (.destroy socket) (catch Object _ nil))
+          (let [req-timer (async/Timer.
+                            (core/Duration .milliseconds (:request-timeout-ms opts))
+                            (fn []
+                              (let [cur @conn]
+                                (when-not (or (:request-done? cur) (:closed? cur))
+                                  (cleanup-conn! listener-state socket conn)))))
+                sub (.listen socket
+                             (fn [^Uint8List chunk]
+                               (on-socket-data! boundary listener-state socket conn opts chunk))
+                             .onError
+                             (fn [_]
+                               (on-async-failure! boundary listener-state socket conn))
+                             .onDone
+                             (fn []
+                               (on-socket-done! listener-state socket conn)))]
+            (swap! conn
+                   (fn [cur]
+                     (if (:closed? cur)
+                       (do (.cancel req-timer)
+                           (-> (.cancel sub) (.catchError (fn [_] nil)))
+                           cur)
+                       (do (when (:request-done? cur) (.cancel req-timer))
+                           (cond-> cur
+                             (not (:request-done? cur)) (assoc :req-timer req-timer)
+                             (not (:peer-eof? cur)) (assoc :read-sub sub))))))))))))
+
+
+;; -----------------------------------------------------------------------------
+;; Public listener lifecycle
+;; -----------------------------------------------------------------------------
+
+(defn open-connections
+  "Number of host sockets currently tracked by `listener` (including
+   pre-admission, open-exchange, and draining sockets)."
+  [listener]
+  (count (:connections @(:http.dart/state listener))))
+
+
+(defn stop-listening!
+  "Stop admission, step boundary stop, and release all remaining host sockets
+   and timers once. Idempotent; executes state transitions synchronously and
+   returns a Future that completes when the underlying ServerSocket closes."
+  [listener]
+  (let [listener-state (:http.dart/state listener)
+        boundary (:http.dart/boundary listener)
+        ^io/ServerSocket server (:http.dart/server listener)
+        first-stop? (volatile! false)
+        accept-sub (volatile! nil)]
+    (swap! listener-state
+           (fn [ls]
+             (if (:stopped? ls)
+               ls
+               (do (vreset! first-stop? true)
+                   (vreset! accept-sub (:accept-sub ls))
+                   (assoc ls :stopped? true :accept-sub nil)))))
+    (when @first-stop?
+      (when-let [^async/StreamSubscription sub @accept-sub]
+        (-> (.cancel sub) (.catchError (fn [_] nil))))
+      (let [close-fut (-> (.close server)
+                          (.then (fn [_] listener))
+                          (.catchError (fn [_] listener)))]
+        (swap! listener-state assoc :close-future close-fut))
+      (http/stop! boundary)
+      (doseq [conn (:connections @listener-state)]
+        (when-let [^io/Socket sock (:socket @conn)]
+          (cleanup-conn! listener-state sock conn))
+        (swap! listener-state update :connections disj conn)))
+    (or (:close-future @listener-state)
+        (async/Future.value listener))))
+
+
+(defn- validate-listen-opts
+  [boundary opts]
+  (when-not (and (map? boundary)
+                 (contains? boundary :state)
+                 (positive-int? (:max-open boundary))
+                 (positive-int? (:max-body-bytes boundary)))
+    (throw (ex-info "Invalid DaoStream HTTP boundary" {:boundary boundary})))
+  (when-not (or (nil? opts) (map? opts))
+    (throw (ex-info "Invalid Dart HTTP listener options" {:opts opts})))
+  (let [bind-host (or (:bind-host opts) "127.0.0.1")
+        bind-port (if (contains? opts :bind-port) (:bind-port opts) 0)
+        backlog (if (contains? opts :backlog) (:backlog opts) 0)
+        v6-only? (boolean (:v6-only? opts false))
+        shared? (boolean (:shared? opts false))
+        max-connections (if (contains? opts :max-connections)
+                          (:max-connections opts)
+                          (max 64 (* 4 (:max-open boundary))))
+        max-write-bytes (if (contains? opts :max-write-bytes)
+                          (:max-write-bytes opts)
+                          default-max-write-bytes)
+        request-timeout-ms (if (contains? opts :request-timeout-ms)
+                             (:request-timeout-ms opts)
+                             default-request-timeout-ms)
+        drain-timeout-ms (if (contains? opts :drain-timeout-ms)
+                           (:drain-timeout-ms opts)
+                           default-drain-timeout-ms)
+        wire-explicit (merge (:wire-limits opts)
+                             (select-keys opts wire-limit-keys))
+        max-body (min (or (:max-body-bytes wire-explicit) 1048576)
+                      (or (:max-body-bytes boundary) 1048576)
+                      1048576)
+        max-head (get wire-explicit :max-head-bytes 16384)
+        wire-limits (cond-> (assoc wire-explicit :max-body-bytes max-body)
+                      (and (not (contains? wire-explicit :max-wire-bytes))
+                           (integer? max-body)
+                           (integer? max-head))
+                      (assoc :max-wire-bytes (max 2097152 (+ max-body max-head 65536))))
+        initial-parser (wire/parser wire-limits)]
+    (when-not (and (or (string? bind-host) (instance? io/InternetAddress bind-host))
+                   (integer? bind-port) (<= 0 bind-port 65535)
+                   (non-neg-int? backlog)
+                   (positive-int? max-connections)
+                   (positive-int? max-write-bytes)
+                   (positive-int? request-timeout-ms)
+                   (positive-int? drain-timeout-ms))
+      (throw (ex-info "Invalid Dart HTTP listener options" {:opts opts})))
+    {:bind-host bind-host
+     :bind-port bind-port
+     :backlog backlog
+     :v6-only? v6-only?
+     :shared? shared?
+     :max-connections max-connections
+     :max-write-bytes max-write-bytes
+     :request-timeout-ms request-timeout-ms
+     :drain-timeout-ms drain-timeout-ms
+     :max-suffix-bytes (get-in initial-parser [:limits :max-suffix-bytes])
+     :initial-parser initial-parser}))
+
+
+(defn- bind-listener!
+  [boundary validated]
+  (let [{:keys [bind-host bind-port backlog v6-only? shared?]} validated
+        ^io/ServerSocket server (await (io/ServerSocket.bind
+                                         bind-host bind-port
+                                         .backlog backlog
+                                         .v6Only v6-only?
+                                         .shared shared?))]
+    (try
+      (let [listener-state (atom {:stopped? false
+                                  :connections #{}
+                                  :accept-sub nil
+                                  :close-future nil})
+            sub (.listen server
+                         (fn [^io/Socket sock]
+                           (accept-socket! boundary listener-state validated sock))
+                         .onError
+                         (fn [_] nil))
+            _ (swap! listener-state assoc :accept-sub sub)
+            listener {:http.dart/server server
+                      :http.dart/host (.-address (.-address server))
+                      :http.dart/port (.-port server)
+                      :http.dart/boundary boundary
+                      :http.dart/state listener-state}]
+        (http/on-stop! boundary #(stop-listening! listener))
+        (when (:stopped? @(:state boundary))
+          (await (stop-listening! listener)))
+        listener)
+      (catch Object e
+        (-> (.close server) (.catchError (fn [_] nil)))
+        (throw e)))))
+
+
+(defn listen!
+  "Bind a dart:io ServerSocket listener for `boundary`. Validates options
+   synchronously and returns a Future resolving to
+   `{:http.dart/server :http.dart/host :http.dart/port :http.dart/boundary
+     :http.dart/state}`."
+  ([boundary] (listen! boundary {}))
+  ([boundary opts]
+   (let [validated (validate-listen-opts boundary opts)]
+     (bind-listener! boundary validated))))

@@ -111,7 +111,7 @@
    `:duration`.  Answers a map of every part."
   ([] (world {}))
   ([{:keys [program ingress-capacity session-capacity retire? duration-ms subscription-max-ms
-            driver-tick-capacity]
+            driver-tick-capacity step-budget]
      :or {program counter-program ingress-capacity 64 session-capacity 64
           retire? true duration-ms 100 subscription-max-ms 1000000
           driver-tick-capacity 64}}]
@@ -132,7 +132,7 @@
          drv (driver/make-driver
                {:facts facts-medium :egress egress :begin begin
                 :tick (:driver ticks) :lineage-lease lineage-lease
-                :exchange-lease exchange-lease :program program
+                :exchange-lease exchange-lease :program program :step-budget step-budget
                 :project-fn project :begin-fn begin-page :units units
                 :lineage-renewal-interval interval
                 :exchange-renewal-interval interval
@@ -410,6 +410,43 @@
       (is (= "text/html" (get-in (first (effects w x)) [:http/headers "content-type"]))
           "handed to the root program as begin")
       (is (= 2 (count (driver/sessions (:driver w))))))))
+
+
+(deftest budgeted-resume-defers-publication-until-park-or-halt
+  (doseq [[program halted? expected-count] [[counter-program false 1]
+                                            [one-shot-program true 99]]]
+    (testing (if halted? "halt" "park")
+      (let [w (start! (world {:program program :step-budget 1}))
+            s (begin-lineage! w)
+            before (values (:facts w))
+            x (input! w s)
+            drv (:driver w)]
+        (is (true? (get-in @drv [:sessions s :result :yielded?])))
+        (is (false? (get-in @drv [:sessions s :result :blocked?])))
+        (is (= before (values (:facts w))) "a yield appends no fact, including :ended")
+        (is (nil? (get-in @drv [:sessions s :unpublished])))
+        (is (= {:occurrence s :model {:count 0}} (driver/latest drv s)))
+        (is (empty? (effects w x)))
+        (dotimes [_ 100] (pump! w))
+        (is (= [:http/head :http/chunk :http/end] (mapv :http/effect (effects w x))))
+        (is (str/includes? (sse-text w x) (str ">" expected-count "<")))
+        (if halted?
+          (is (= [(facts/ended s :halted)]
+                 (filterv #(= :ended (facts/fact-kind %)) (values (:facts w)))))
+          (is (= [(facts/consumption s (occ-of (sse-text w x)) s)]
+                 (consumption-facts w))))))))
+
+
+(deftest a-yielded-driver-at-its-bound-begins-on-the-next-input
+  (let [w (start! (world {:step-budget 1}))
+        s (begin-lineage! w)
+        x (input! w s)]
+    (is (true? (get-in @(:driver w) [:sessions s :result :yielded?])))
+    (stream/append! (get-in w [:ticks :driver]) (dl/tick {:ms 150}))
+    (let [next-x (input! w s)]
+      (is (empty? (effects w x)))
+      (is (empty? (consumption-facts w)))
+      (is (= "text/html" (get-in (first (effects w next-x)) [:http/headers "content-type"]))))))
 
 
 (deftest the-program-halting-ends-the-lineage-and-releases
