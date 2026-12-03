@@ -15,6 +15,7 @@
             [dao.gui.event.hit :as hit]
             [dao.gui.event.keyboard :as keyboard]
             [dao.gui.event.pointer :as pointer]
+            [dao.gui.event.text :as text]
             [dao.gui.event.trace :as trace]
             [dao.stream :as ds]))
 
@@ -114,6 +115,7 @@
    :last-runtime-seq -1,
    :last-source-priority nil,
    :last-keyboard-seq nil,
+   :last-text-seq nil,
    :last-wheel-seq nil,
    :focus {:id nil, :node-id nil, :generation-id nil},
    :keys-down [],
@@ -182,7 +184,7 @@
       (and (contains? input-kind-sources source)
            (contains? (get input-kind-sources source) (:input/kind value)))
       (and (= :subscription source)
-           (contains? #{:add :remove :focus/set :focus/clear}
+           (contains? #{:add :remove :focus/set :focus/clear :ime/set-rect}
                       (:subscription/op value)))))
 
 
@@ -192,7 +194,7 @@
 
 (defn- legal-event-kind?
   [k]
-  (or (contains? #{:pointer :keyboard :wheel} k)
+  (or (contains? #{:pointer :keyboard :wheel :text-commit :ime-preedit} k)
       (contains? standard-gesture-kinds k)
       (qualified-keyword? k)))
 
@@ -207,7 +209,8 @@
   (let [value (:runtime/value runtime-input)
         {:keys [subscription/op subscription/id]} value
         rt-seq (:runtime/seq runtime-input)]
-    (cond (= :focus/clear op)
+    (cond (= :ime/set-rect op) (text/step-ime-rect state value)
+          (= :focus/clear op)
           ;; Subscription commands are application-driven, not
           ;; terminal-bound, so focus/clear validates only :focus-id and
           ;; intentionally omits a generation check.
@@ -259,6 +262,8 @@
                                (nil? node-id)
                                (not (legal-event-kind? event-kind))
                                (and (= :keyboard event-kind) raw?)
+                               (and (contains? #{:text-commit :ime-preedit} event-kind)
+                                    raw?)
                                ;; the wheel stream is already raw device
                                ;; data, like the keyboard stream
                                (and (= :wheel event-kind) raw?)
@@ -315,7 +320,10 @@
                                                            (:runtime/seq
                                                              runtime-input)
                                                            :teardown)
-        [h-st h-outs] (pointer/clear-hovers k-cancelled)]
+        [t-cancelled t-outputs] (text/cancel-preedit k-cancelled
+                                                     (:runtime/seq runtime-input)
+                                                     :teardown)
+        [h-st h-outs] (pointer/clear-hovers t-cancelled)]
     {:state (-> h-st
                 (assoc :closed true)
                 (assoc :focus {:id nil, :node-id nil, :generation-id nil})
@@ -324,7 +332,7 @@
                 (assoc :pointers {})
                 (assoc :arenas {})),
      ;; pointer cancels precede keyboard cancels in teardown
-     :outputs (-> (vec outputs) (into k-outputs) (into h-outs))}))
+     :outputs (-> (vec outputs) (into k-outputs) (into t-outputs) (into h-outs))}))
 
 
 ;; ---------------------------------------------------------------------------
@@ -589,6 +597,7 @@
                    :timers timers
                    :last-input-seq nil
                    :last-keyboard-seq nil
+                   :last-text-seq nil
                    :last-wheel-seq nil),
      :outputs timer-effects}))
 
@@ -720,10 +729,10 @@
 
 
 (defn- step-deferred-modality
-  "The :text, :gamepad, and :foreign-surface sources are legal runtime
+  "The :gamepad and :foreign-surface sources are legal runtime
   input as of v2 — their envelopes validate against the source/kind
   tables and the equal-timestamp priority order — but their reducers are
-  delivered by slices ev2-2 (text and IME), ev2-3 (gamepad and spatial
+  delivered by slices ev2-3 (gamepad and spatial
   focus), and ev2-4 (foreign-surface forwarding and gesture yield). Until
   then the values hold interpreter state without observable effect."
   [state _value]
@@ -740,7 +749,7 @@
    :keyboard keyboard/step-keyboard,
    :timer step-timer,
    :wheel pointer/step-wheel,
-   :text step-deferred-modality,
+   :text text/step-text,
    :gamepad step-deferred-modality,
    :foreign-surface step-deferred-modality})
 
@@ -810,7 +819,7 @@
                       ;; All handlers except geometry and profile consume
                       ;; the full envelope; those two handlers need only
                       ;; the value.
-                      handler-args (if (contains? #{:pointer :keyboard :timer
+                      handler-args (if (contains? #{:pointer :keyboard :text :timer
                                                     :subscription :terminal
                                                     :control :wheel}
                                                   source)
@@ -847,9 +856,9 @@
 
 (defn- route-destination
   "Destination stream key of one reducer output. Routing never reorders:
-  pending records keep complete reducer-output order. Wheel events ride
-  the targeted pointer stream: the seven runtime-owned outputs of one
-  binding are unchanged by v2."
+  pending records keep complete reducer-output order. Wheel events use
+  the targeted pointer stream. Committed text and IME preedit use the
+  targeted keyboard stream."
   [output]
   (cond (:diagnostic/kind output) :diagnostic
         (:dispatch/kind output) :dispatch
@@ -857,7 +866,8 @@
         (= :gesture (:event/kind output)) :gesture
         (= :pointer (:event/kind output)) :pointer
         (= :wheel (:event/kind output)) :pointer
-        (= :keyboard (:event/kind output)) :keyboard
+        (contains? #{:keyboard :text-commit :ime-preedit}
+                   (:event/kind output)) :keyboard
         :else :trace))
 
 

@@ -778,20 +778,7 @@
 
 (deftest deferred-modality-sources-validate-and-hold-state
   (let [state (boot-with (scroll-tree-nodes))
-        cases [[:text {:input/kind :text-commit,
-                       :generation-id u/generation,
-                       :input-seq 55,
-                       :focus-id nil,
-                       :time-us u/t0,
-                       :text "hi"}]
-               [:text {:input/kind :ime-preedit,
-                       :generation-id u/generation,
-                       :input-seq 56,
-                       :focus-id nil,
-                       :time-us u/t0,
-                       :text "pre",
-                       :selection {:start 0, :length 3}}]
-               [:gamepad {:input/kind :gamepad,
+        cases [[:gamepad {:input/kind :gamepad,
                           :generation-id u/generation,
                           :input-seq 88,
                           :time-us u/t0,
@@ -895,3 +882,214 @@
                      (= :leave (:phase o))))
               (:outputs first-run)))
     (is (= 2 (count (wheel-events (:outputs first-run)))))))
+
+
+(defn- editor-input
+  [seq source value]
+  (u/rt seq (+ u/t0 seq) source value))
+
+
+(defn- editor-text
+  [seq kind focus-id text attrs]
+  (editor-input seq :text
+                (merge {:input/kind kind,
+                        :generation-id u/generation,
+                        :input-seq seq,
+                        :focus-id focus-id,
+                        :time-us (+ u/t0 seq),
+                        :text text}
+                       attrs)))
+
+
+(defn- focused-editor
+  []
+  (:state
+    (event/replay
+      (boot-with (scroll-tree-nodes))
+      [(editor-input 10 :subscription
+                     {:subscription/op :add, :subscription/id ::preedit,
+                      :event-kind :ime-preedit, :node-id ::editor})
+       (editor-input 11 :subscription
+                     {:subscription/op :add, :subscription/id ::commit,
+                      :event-kind :text-commit, :node-id ::editor})
+       (editor-input 12 :subscription
+                     {:subscription/op :focus/set, :focus/id ::editing,
+                      :node-id ::editor})])))
+
+
+(deftest cjk-composition-and-commit
+  (let [state (focused-editor)
+        inputs [(editor-text 13 :ime-preedit ::editing "に"
+                             {:selection {:start 1, :length 0}})
+                (editor-text 14 :ime-preedit ::editing "にほん"
+                             {:selection {:start 0, :length 3}})
+                (editor-text 15 :ime-preedit ::editing "𠮷本"
+                             {:selection {:start 1, :length 1}})
+                (editor-text 16 :text-commit ::editing "𠮷本" {})
+                (editor-input 17 :subscription
+                              {:subscription/op :focus/clear,
+                               :focus/id ::editing})]
+        result (event/replay state inputs)
+        outputs (:outputs result)
+        events (filter :event/kind outputs)]
+    (is (= result (event/replay state inputs)))
+    (is (= [[:ime-preedit :update "に"] [:ime-preedit :update "にほん"]
+            [:ime-preedit :update "𠮷本"] [:text-commit :commit "𠮷本"]]
+           (mapv (juxt :event/kind :event/phase :text) events)))
+    (is (= [{:start 1, :length 0} {:start 0, :length 3} {:start 1, :length 1}]
+           (keep :selection events)))
+    (is (every? #(= [::editing ::editor] ((juxt :focus-id :node-id) %)) events))
+    (is (= [::preedit ::preedit ::preedit ::commit]
+           (keep :subscription/id outputs)))
+    (is (nil? (:ime-preedit (:state result))))))
+
+
+(deftest composition-cancels-on-focus-and-terminal-loss
+  (doseq [[source value reason]
+          [[:subscription {:subscription/op :focus/clear, :focus/id ::editing}
+            :focus-lost]
+           [:subscription {:subscription/op :focus/set, :focus/id ::next,
+                           :node-id ::next-editor} :focus-lost]
+           [:terminal {:message/kind :dao.terminal/focus-lost,
+                       :generation-id u/generation, :focus-id ::editing}
+            :focus-lost]
+           [:terminal {:message/kind :dao.terminal/reset,
+                       :generation-id "next"} :reset]
+           [:terminal {:message/kind :dao.terminal/input-loss} :input-loss]]]
+    (let [state (:state (event/step (focused-editor)
+                                    (editor-text 13 :ime-preedit ::editing "日本"
+                                                 {:selection {:start 0, :length 2}})))
+          result (event/step state (editor-input 14 source value))
+          [cancel :as events] (filter :event/kind (:outputs result))]
+      (is (= 1 (count events)))
+      (is (= [:ime-preedit :cancel ::editing ::editor "日本" reason 14]
+             ((juxt :event/kind :event/phase :focus-id :node-id :text :reason
+                    :runtime/seq) cancel)))
+      (is (= [::preedit] (keep :subscription/id (:outputs result))))
+      (is (nil? (:ime-preedit (:state result)))))))
+
+
+(deftest text-and-ime-rect-check-focus
+  (let [state (focused-editor)
+        rect [10 20 2 18]
+        request (fn [id]
+                  (editor-input 13 :subscription
+                                {:subscription/op :ime/set-rect,
+                                 :focus/id id, :rect rect}))
+        [effect] (:outputs (event/step state (request ::editing)))]
+    (is (= {:effect/kind :dao.gui.event/ime-rect-request,
+            :focus-id ::editing, :node-id ::editor,
+            :generation-id u/generation, :rect rect,
+            :runtime/seq 13, :output/seq 0}
+           effect))
+    (doseq [input [(request ::stale)
+                   (editor-text 13 :text-commit ::stale "日本" {})
+                   (editor-text 13 :ime-preedit ::stale "に"
+                                {:selection {:start 1, :length 0}})]]
+      (let [{:keys [outputs state]} (event/step state input)]
+        (is (= [:dao.gui.event/focus-mismatch] (mapv :diagnostic/kind outputs)))
+        (is (nil? (:ime-preedit state)))))
+    (is (empty? (:outputs (event/step state
+                                      (editor-text 13 :text-commit nil "日本" {})))))
+    (is (= [:dao.gui.event/stale-generation-input]
+           (mapv :diagnostic/kind
+                 (:outputs (event/step state
+                                       (editor-text 13 :text-commit ::editing "日本"
+                                                    {:generation-id "stale"}))))))))
+
+
+(deftest teardown-cancels-active-preedit
+  (let [state (:state (event/step (focused-editor)
+                                  (editor-text 13 :ime-preedit ::editing "かな"
+                                               {:selection {:start 2, :length 0}})))
+        result (event/step state (editor-input 14 :control
+                                               {:input/kind :dao.gui.event/teardown}))
+        cancel (first (filter :event/kind (:outputs result)))]
+    (is (= [:ime-preedit :cancel :teardown "かな"]
+           ((juxt :event/kind :event/phase :reason :text) cancel)))
+    (is (= [::preedit] (keep :subscription/id (:outputs result))))
+    (is (nil? (:ime-preedit (:state result))))))
+
+
+(deftest malformed-text-and-ime-rect-inputs
+  (let [state (focused-editor)
+        malformed-text [(editor-text 13 :text-commit ::editing nil {})
+                        (editor-text 13 :ime-preedit ::editing "かな"
+                                     {:selection {:start -1, :length 1}})
+                        (editor-text 13 :ime-preedit ::editing "かな"
+                                     {:selection {:start 0, :length 3}})]
+        malformed-rect (fn [rect]
+                         (editor-input 13 :subscription
+                                       {:subscription/op :ime/set-rect,
+                                        :focus/id ::editing, :rect rect}))]
+    (doseq [input malformed-text]
+      (is (= [:malformed-text-event]
+             (mapv :reason (:outputs (event/step state input))))))
+    (doseq [rect [[1 2 -1 10] [1 2 10 -1] [1 2 3] [1 2 ##NaN 10]]]
+      (is (= [:malformed-subscription-command]
+             (mapv :reason
+                   (:outputs (event/step state (malformed-rect rect)))))))))
+
+
+(deftest empty-preedit-clears-active-composition
+  (let [state (:state (event/step (focused-editor)
+                                  (editor-text 13 :ime-preedit ::editing "かな"
+                                               {:selection {:start 0, :length 2}})))
+        result (event/step state
+                           (editor-text 14 :ime-preedit ::editing ""
+                                        {:selection {:start 0, :length 0}}))]
+    (is (nil? (:ime-preedit (:state result))))
+    (is (= "" (:text (first (filter #(= :ime-preedit (:event/kind %))
+                                    (:outputs result))))))))
+
+
+(deftest text-sequence-gap-reanchors
+  (let [state (focused-editor)
+        first-result (event/step state
+                                 (editor-text 13 :text-commit ::editing "a" {}))
+        second-result (event/step (:state first-result)
+                                  (editor-text 15 :text-commit ::editing "b" {}))]
+    (is (= [:dao.gui.event/input-sequence-gap]
+           (mapv :diagnostic/kind (filter :diagnostic/kind
+                                          (:outputs second-result)))))
+    (is (= 15 (get-in second-result [:state :last-text-seq])))
+    (is (= 16 (get-in (:state (event/step (:state second-result)
+                                          (editor-text 16 :text-commit ::editing "c" {})))
+                      [:last-text-seq])))))
+
+
+(deftest text-binding-advance-routes-keyboard-output
+  (let [input-stream (-> (rb/create! {:dao.stream/type rb/transport-type, rb/capacity-key 16}) :dao.stream/handle)
+        keyboard-stream (-> (rb/create! {:dao.stream/type rb/transport-type, rb/capacity-key 16}) :dao.stream/handle)
+        outputs {:effects (-> (rb/create! {:dao.stream/type rb/transport-type, rb/capacity-key 16}) :dao.stream/handle), :trace (-> (rb/create! {:dao.stream/type rb/transport-type, rb/capacity-key 16}) :dao.stream/handle),
+                 :pointer (-> (rb/create! {:dao.stream/type rb/transport-type, rb/capacity-key 16}) :dao.stream/handle), :keyboard keyboard-stream,
+                 :gesture (-> (rb/create! {:dao.stream/type rb/transport-type, rb/capacity-key 16}) :dao.stream/handle), :dispatch (-> (rb/create! {:dao.stream/type rb/transport-type, rb/capacity-key 16}) :dao.stream/handle),
+                 :diagnostic (-> (rb/create! {:dao.stream/type rb/transport-type, rb/capacity-key 16}) :dao.stream/handle)}
+        cursor (:dao.stream/cursor (ds/cursor input-stream ds/anchor-oldest))
+        binding (event/bind {:inputs {:runtime-input input-stream},
+                             :outputs outputs, :cursor cursor})]
+    (doseq [input [(u/rt 0 u/t0 :terminal space-input)
+                   (u/rt 1 u/t0 :geometry (geom 42 (scroll-tree-nodes)))
+                   (u/rt 2 u/t0 :profile (u/input-profile {}))
+                   (editor-input 3 :subscription
+                                 {:subscription/op :focus/set,
+                                  :focus/id ::editing, :node-id ::editor})
+                   (editor-text 4 :text-commit ::editing "日本" {})]]
+      (ds/append! input-stream input))
+    (let [final-binding
+          (loop [binding binding, remaining 32]
+            (if (zero? remaining)
+              binding
+              (let [{next-binding :binding, status :status}
+                    (event/advance binding)]
+                (if (= :blocked status)
+                  binding
+                  (recur next-binding (dec remaining))))))
+          result (ds/next keyboard-stream
+                          (:dao.stream/cursor
+                            (ds/cursor keyboard-stream ds/anchor-oldest)))]
+      (is (= :dao.stream/ok (:dao.stream/outcome result)))
+      (is (= [:text-commit :commit "日本"]
+             ((juxt :event/kind :event/phase :text)
+              (:dao.stream/value result))))
+      (is (= 4 (get-in final-binding [:state :last-text-seq]))))))

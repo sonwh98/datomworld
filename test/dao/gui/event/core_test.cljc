@@ -32,7 +32,7 @@
   (let [state (event/initial-state)]
     (is (= 2 (:dao.gui.event/state-version state)))
     (is (= #{:dao.gui.event/state-version :generation-id :last-runtime-time-us
-             :last-runtime-seq :last-source-priority :last-keyboard-seq
+             :last-runtime-seq :last-source-priority :last-keyboard-seq :last-text-seq
              :last-wheel-seq :active-coordinate-space-id
              :coordinate-spaces :geometry :profiles :subscriptions
              :subscription-order :pointers :arenas :next-arena-id :timers :focus

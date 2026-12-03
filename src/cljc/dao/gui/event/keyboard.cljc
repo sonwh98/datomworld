@@ -1,5 +1,6 @@
 (ns dao.gui.event.keyboard
   (:require [dao.gui.event.fault :as fault]
+            [dao.gui.event.text :as text]
             [dao.gui.event.trace :as trace]))
 
 
@@ -46,7 +47,9 @@
   ([state runtime-seq reason]
    (clear-focus-and-keys state runtime-seq reason true))
   ([state runtime-seq reason emit-effect?]
-   (let [[st outputs] (cancel-held-keys state runtime-seq reason)
+   (let [[st key-outs] (cancel-held-keys state runtime-seq reason)
+         [st text-outs] (text/cancel-preedit st runtime-seq reason)
+         outputs (into key-outs text-outs)
          effect {:effect/kind :dao.gui.event/focus-request, :operation :clear}]
      [(assoc st :focus {:id nil, :node-id nil, :generation-id nil})
       (if emit-effect? (conj outputs effect) outputs)])))
@@ -54,7 +57,8 @@
 
 (defn set-focus
   [state runtime-seq focus-value]
-  (let [[st outputs] (cancel-held-keys state runtime-seq :focus-lost)
+  (let [[st key-outs] (cancel-held-keys state runtime-seq :focus-lost)
+        [st text-outs] (text/cancel-preedit st runtime-seq :focus-lost)
         effect {:effect/kind :dao.gui.event/focus-request,
                 :operation :set,
                 :focus-id (:focus/id focus-value),
@@ -64,7 +68,7 @@
             :focus {:id (:focus/id focus-value),
                     :node-id (:node-id focus-value),
                     :generation-id (:generation-id state)})
-     (into (vec outputs) [effect])]))
+     (conj (into key-outs text-outs) effect)]))
 
 
 (defn- malformed-keyboard-event?
