@@ -328,7 +328,7 @@
     :linux-x86_64 {:canonical-path "/usr/lib/x86_64-linux-gnu/libcrypto.so.3"
                    :version-num 805306576
                    :version "OpenSSL 3.0.13 30 Jan 2024"
-                   :sha256 "6866ed711dab8927e1bf82bf1cd30e828bdfc34f3cc1e83b1c9eb01ce6c37d9a"}}
+                   :sha256 "2785b623b3867b92d9c996b65b475a2e7ea048fd62155b80db5fbc1ead88b05e"}}
    ;; Debian runtime packages: checked by `bb build:jolt-native`, NOT by
    ;; `bb bootstrap:jolt` (which checks only :os-packages :debian :required,
    ;; libssl-dev among them); macOS: Homebrew openssl@3, unenforced
