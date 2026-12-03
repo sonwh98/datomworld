@@ -7,11 +7,16 @@
             [dao.postgraphics.wgpu-renderer :as renderer]
             [dao.postgraphics.mock-wgpu :as mock]
             [dao.postgraphics.terminal :as terminal]
-            [dao.stream :as stream] [dao.stream.ringbuffer :as rb]))
+            [dao.stream :as stream] [dao.stream.ringbuffer :as rb]
+            #?(:cljd ["dart:typed_data" :as td])))
 
 
 (def config
-  {:f32-bits #?(:cljd (fn [_] (throw (ex-info "Inject Dart adapter for Dart lane" {})))
+  {:f32-bits #?(:cljd (fn [x]
+                        (if (.-isNaN ^double x) 0x7fc00000
+                            (let [bd (td/ByteData. 4)]
+                              (.setFloat32 bd 0 x)
+                              (.getUint32 bd 0))))
                 :jolt (scheme/eval-string "(lambda (x) (let ([v (inexact x)]) (if (flnan? v) #x7fc00000 (let ([b (make-bytevector 4)]) (bytevector-ieee-single-set! b 0 v (endianness little)) (bytevector-u32-ref b 0 (endianness little))))))")
                 :clj (fn [x] (if (Double/isNaN (double x)) 0x7fc00000 (Float/floatToIntBits (float x))))
                 :cljs (fn [x]

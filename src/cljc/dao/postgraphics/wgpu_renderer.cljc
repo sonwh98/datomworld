@@ -209,7 +209,8 @@
                              [s nil []])
               [s samp fx4] (if (= 1 kind) (sampler s) [s nil []])
               {:keys [width height]} (:viewport draw)
-              [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw)) width height)]
+              [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw))
+                                           (int width) (int height))]
           [s (vec (concat fx fx2 fx3 fx4))
            (cond-> [{:op :pipeline :pipeline-id pipe}
                     {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
