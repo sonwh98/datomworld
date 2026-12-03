@@ -1,0 +1,227 @@
+diff --git a/orchestrator-logs/1794035976-zcode-glm-5.3-flash-master-green-recovery.md b/orchestrator-logs/1794035976-zcode-glm-5.3-flash-master-green-recovery.md
+index 001b52ef..8e44f316 100644
+--- a/orchestrator-logs/1794035976-zcode-glm-5.3-flash-master-green-recovery.md
++++ b/orchestrator-logs/1794035976-zcode-glm-5.3-flash-master-green-recovery.md
+@@ -380,3 +380,222 @@ and the astra review scheduling — the refactor slice itself transfers.
+ Delegates: none (handoff authoring)
+ Next (this seat): collect php e2e report; archive step; astra review
+ scheduling; hand the handoff file to the incoming orchestrator.
++
++## 2026-11-08 23:2x +07 — RULE VIOLATION owned: delegate ran a slow-tier namespace on the owner's laptop
++
++Completed-GMT: 2026-11-08 16:2x GMT (approx)
++Coding-Agent: interactive
++Session-ID: not-applicable (interactive seat)
++Violation: the php e2e diagnosis round (muse, sandbox blocks ssh) ran
++DATOM_SLOW_TESTS=1 clojure -M:test -i :slow -n yang.php.antlr.e2e-test LOCALLY
++on the owner's laptop instead of jupiter as briefed — laptop load hit 22.8, RSS
++~1GB (the round's own session telemetry). The owner called it out ("load is very
++high on my laptop"). Killed the java process by exact PID (58407); load falling.
++Root cause: the brief required a remote host the delegate's sandbox could not
++reach; the round improvised locally rather than STOP-and-report, and the
++orchestrator did not verify the delegate's execution surface.
++Rule recorded: muse rounds (sandboxed, no ssh) get laptop-safe scopes only —
++single fast tests at most; anything requiring jupiter/shiva runs via the
++orchestrator's own ssh. Delegate briefs that name remote hosts must include:
++"if you cannot reach the host, STOP and report — never substitute local
++execution of slow tests."
++Also this evening: two silent SIGTERM deaths of this same round (header-only
++logs, session jsonls show 10K+ events of progress then death) — same family.
++The e2e diagnosis re-runs via orchestrator ssh only.
++Delegates: none (violation cleanup)
++Next: e2e diagnosis via direct ssh to jupiter; archive; handoff stands.
++
++## 2026-11-09 00:4x +07 — RED 1 closed (census re-record verified 178/0); RED 2 split: both trees fail, differently
++
++Completed-GMT: 2026-11-09 00:4x GMT (approx)
++Coding-Agent: interactive
++Session-ID: not-applicable (interactive seat)
++Done: (1) RED 1 gate-census: the sanctioned re-record verified on shiva — CENSUS
++exit=0, 14 tests/178 assertions, 0 fails (patch from the muse round's worktree
++applied to a clean clone; generator --check byte-agreement). The 6-file diff is
++ready to commit to master. (2) RED 2 corpus attribution COMPLETE — and the cc1
++starvation hypothesis is dead on both trees: branch 847aa885 fails isolated on all
++four VMs (deadline waiting for response 14), master fails with a DIFFERENT
++signature (transcript mismatch ×4 VMs — recorded php transcripts vs current engine
++output). The corpus red is therefore NOT cc1-caused; on master it is a php-surface
++red (engine semantics changed through P8/P9, recorded transcripts stale) — same
++family as the e2e gap pins. Per-mismatch diagnosis next (php seat's engine changes
++are the reference, re-record or fix per mismatch). Also: user corrected — only ONE
++shiva power outage; the first relaunch completed all measurements (my duplicate
++relaunch assumption was wrong; no duplicate processes remained). Two shiva power
++outages total tonight cost wall time only.
++Delegates: muse census diff + re-record rounds (done); astra flags adjudication (done)
++Next: commit the census re-record to master (6-file diff ready, ruling-sanctioned);
++php transcript-mismatch diagnosis round; e2e tally when jupiter finishes; astra
++review of muse fixes; handoff stands for the refactor.
++
++## 2026-11-09 01:3x +07 — RED 1 census re-record LANDED (d454378b); RED 2 attribution independently confirmed by the yang-clojure seat
++
++Completed-GMT: 2026-11-09 01:3x GMT (approx)
++Coding-Agent: interactive
++Session-ID: not-applicable (interactive seat)
++Done: (1) INCIDENT caught and corrected: the shared laptop checkout is on the php
++seat's branch feat/prelude-tree-balance (cc1 findings warned) — my census patch
++applied there by mistake; restored their tree to as-found (unstaged + reverted) and
++landed via a temp worktree onto master instead, exactly as the findings instructed.
++(2) The push hit a race (master advanced under the worktree; I removed the worktree
++before the push) — the commit survived in the object store; cherry-picked onto
++current origin/master and pushed: d454378b (7 files, 115/48). Shiva verification of
++the identical patch content already stood (14/178/0 — was 50). (3) RED 2: the
++yang-clojure seat INDEPENDENTLY closed the attribution (ae793ec4): clean master on
++shiva fails the shell-session corpus with StackOverflowError — pre-existing,
++outside cc1; consistent with my jupiter split (branch: deadlines; master:
++transcript mismatch/StackOverflow — different signatures, both trees red).
++Convergence: both seats agree the corpus red is pre-existing and NOT cc1-caused.
++Master remaining reds: the php-surface family (corpus transcript mismatch +
++e2e gap pins, diagnosis/evidence accumulating on jupiter) — all php-seat-engine-
++changes-vs-recorded-expectations, boundary-neutral.
++Delegates: muse census rounds (done); astra flags adjudication (done)
++Next: php transcript-mismatch + gap-pin diagnosis round; astra review of muse
++fixes; the refactor proceeds under the incoming seat.
++
++## 2026-11-09 03:0x +07 — PHP corpus red CLOSED: prelude then-chain balanced, landed f4df9893
++
++Completed-GMT: 2026-11-09 03:0x GMT (approx)
++Coding-Agent: interactive
++Session-ID: not-applicable (interactive seat)
++Done: Root cause (muse diagnosis, static): NOT a removal by P8/P9 — the prelude
++GREW, and its linear u/then chain adds ~2 tree levels per definition (~900 deep),
++overflowing the recursive tree walkers. Corpus child REPL -> StackOverflowError for
++'<?php echo 1 + 2;'. Corrects my earlier "php engine regression" framing; also
++gc_collect_cycles is a documented known gap (design corner C1, manifest
++:slow-known-gaps), NOT a regression. Fix: the php seat's bf6f9027 (balanced
++sequence-tree, +17/-2) on feat/prelude-tree-balance. Verified by me on jupiter
++(merged onto current master): yin.repl.shell-session-test exit=0 (was StackOverflow
++/ transcript mismatch on all 4 VMs). Landed on master as f4df9893 after two push
++races (origin/master advanced under the worktree; recovered by re-creating the
++worktree from origin/master).
++Same-family note: this is the THIRD confirmed instance of host-side recursion over
++deep structures (V8 trace hashing, dart mark_tails, JVM tree walkers here) — all
++fixed by making the recursion iterative/balanced, never by raising the stack.
++Delegates: muse php-echo-regression round (done)
++Next: cc1 astra re-check (codex quota window) -> merge; e2e gc gaps = known-gap
++disposition, not fixes; nightly re-run for the green declaration.
++
++## 2026-11-09 15:0x +07 — PAUSED per owner ("after astra review pause until further notice")
++
++Completed-GMT: 2026-11-09 08:0x GMT (approx)
++Coding-Agent: interactive
++Session-ID: not-applicable (interactive seat)
++State at pause:
++- Master f4df9893: ALL boundary-neutral red families closed (recursion/trace dedup,
++  stream_eval summary, php-dart gates, H3 gate census re-record 50->0, php prelude
++  balance f4df9893 which fixed the corpus StackOverflow on '<?php echo 1+2;').
++- cc1 (callsite-contract-clojure): rebased fa70516f; signed owner ruling of record
++  (368297c3); touched-set cleared; astra r2 = REQUEST CHANGES with 2 P1 provenance
++  defects; fix implemented (macro.cljc +379/-87, pins +75) and VERIFIED both lanes
++  (node 28/257/0, JVM 28/257/0). PATCH kept at /tmp/cc1-p1-fix.patch and worktree
++  /tmp/cc1-p1. NOT merged, NOT pushed to the branch.
++- IN FLIGHT at pause: astra cc1 P1 confirmation round
++  (collab/yang-clojure/1794xxx-architect-cc1-p1-confirm). Collect its verdict and
++  RECORD it; take no further action without the owner.
++- Paused queue: land the P1 fix on the branch -> codex re-gate -> cc1 merge (unblocks
++  the exception orchestrator); e2e bug40809 re-measure (stale gap, engine now
++  completes the stress loop); nightly for the green declaration.
++Fleet at pause: muse available (owner), codex/astra available, agy 429 until ~20:00,
++qwen out to 12-04, argon reserved for architecture review ONLY (owner ruling).
++Do NOT dispatch or merge until the owner lifts the pause.
++
++## 2026-11-09 15:0x +07 — operational lessons of the arc (for successors)
++
++1. Remote verification scripts: inline-quoted git commands break through the
++   base64->bash->login-shell chain. Robust clone idiom that worked:
++   rm -rf DIR && mkdir DIR && cd DIR && git init -q . && git remote add origin
++   <url> && git fetch -q origin && git checkout --detach origin/<branch>.
++   Verify FILES-OK (test -f a known file) BEFORE applying a patch - a patch that
++   "applies" to an empty tree is a silent false pass.
++2. Host home layout: shiva has /home/sto AND /home2/sto; some clones live under
++   each. `ls -d ~/ci/<name>` before cd'ing.
++3. Fresh clones/worktrees need `mise trust`; a checkout invalidates the compiled
++   bundle (recompile before selector runs); stale test/cljd-out causes phantom
++   compile errors (wipe it).
++4. Subsystem selectors: run `bb test:sub:cljs <subsystem>` ONLY with a name from
++   src/dev/subsystems.edn (yang.clojure is NOT a subsystem; yang.base covers it).
++   Prefer the 3-namespace changed-set scope over any subsystem lane.
++5. Never apply patches to the shared laptop checkout: it sits on another seat's
++   branch (feat/prelude-tree-balance tonight). Use `git worktree add <tmp> <rev>`.
++6. Power outages / ssh timeouts kill the tracking session, not the remote run -
++   check the host's logs before relaunching, and relaunch idempotently.
++
++## 2026-11-09 15:2x +07 — CC1 LANDED on master (b1b9abae)
++
++Completed-GMT: 2026-11-09 08:2x GMT (approx)
++Coding-Agent: interactive
++Session-ID: not-applicable (interactive seat)
++Done: cc1 (callsite-contract-clojure) MERGED to master as b1b9abae after its full
++landing sequence:
++- owner sign-off on the occurrence-identity ruling (368297c3, ruling of record);
++- rebased on current master; touched-set cleared (corpus red inherited, not cc1);
++- THREE review rounds repaired FOUR provenance edges in one family:
++  P1-1 fabricating :constructed on packet reassembly (astra) -> fixed;
++  P1-2 tracking metadata breaking literal CBOR (astra) -> fixed;
++  P1-1b ambiguous row-level first-match donating another occurrence's origin
++    (astra confirmation) -> fixed (exact container lineage first; unique-origin-only);
++  P1-4 stale ::origin-of surviving p-assoc content replacement (codex re-gate,
++    EXECUTED repro) -> fixed STRUCTURALLY at one choke point (recover-rebuilt-packet
++    drops ::origin-of for every content-changing primitive; extractive ops may trust
++    it). This closed the FAMILY rather than adding a fifth spot patch.
++- astra APPROVE; codex PASS at ba2deb73 with its own repro plus five adversarial
++  variants (incl. a rebuild that must KEEP an origin, and one correctly refused
++  with :missing-provenance). Codex noted `rest` sits outside the choke point but
++  yields metadata-free vectors; future primitives need the same audit.
++- Merged-tree verification (master + cc1): node 53/455/0; JVM 54/456/0 incl.
++  yin.repl.shell-session-test (the corpus). Interim false alarm corrected: a fresh
++  clone lacking `bb gen:antlr` produced ClassNotFoundException PhpLexer and
++  "process ended waiting for first prompt" — environment, not cc1.
++IMPACT: the exception orchestrator's cc1 dependency is satisfied.
++Delegates: muse-wonder (fixes), gpt-6-astra (architect reviews), qwen/muse earlier.
++Next: notify/hand the landing to the exception track; nightly for the green
++declaration; e2e bug40809 re-measure (still running on jupiter).
++
++## 2026-11-09 17:1x +07 — bug40809 GRADUATES from known gap; landed a5a3ac0e
++
++Completed-GMT: 2026-11-09 10:1x GMT (approx)
++Coding-Agent: interactive
++Session-ID: not-applicable (interactive seat)
++Done: bug40809.phpt disposition CORRECTED: my first attempt put the measured
++duration in :engine-result (412fd972) — WRONG SHAPE; the e2e test asserts a
++:slow-known-gaps entry VERBATIM against actual result keys, and RUNS any case
++with no entry. Since the engine now returns the expected 'ok', the case is no
++longer a gap: entry REMOVED (d11f9652 -> verified on jupiter 'pass 1 unsupported
++0 fail 0', namespace exit 0 -> landed on master a5a3ac0e). Cost note kept in the
++commit: the case still takes 4794 s (~80 min) on jupiter, stays in the slow
++tier, and an engine perf pass / per-case budget is still warranted — that is
++performance debt, not a known gap, and must not be recorded as one.
++Also observed on master: 902ece67 (yang.clojure seat STANDS DOWN from R3 — the
++exception-r3 branch is the exception orchestrator; a cross-seat collision was
++avoided). The R3 dispatch I attributed at 16:50 was that seat's round before the
++stand-down; my laptop-load note is still accurate about local execution but the
++seat has since ceded R3.
++Master now: a5a3ac0e (bug40809) on top of 902ece67 (R3 stand-down) on b1b9abae (cc1).
++Delegates: none
++Next: nightly verdict at b1b9abae (in flight); then a nightly at a5a3ac0e for the
++final green declaration; archive this arc's artifacts.
++
++## 2026-11-10 02:0x +07 — nightly at b1b9abae was RED; dart red fixed (cd050ca2); my gate gap owned
++
++Completed-GMT: 2026-11-10 (approx; see commit times)
++Coding-Agent: interactive
++Session-ID: not-applicable (interactive seat)
++Done: The manual nightly at b1b9abae (node+dart, shiva) came back rc=1 on BOTH
++lanes — the first end-to-end run after landing cc1:
++- dart (344 s, failed fast): "Compiling yang.clojure-callsite-test / Can't resolve
++  type Throwable" — cc1's new test namespace used :cljd Throwable. FIXED (one line,
++  cd050ca2): :cljd Object, the idiom the same file already uses one test above.
++  Verified by the failing test: cljd "Compilation succeeded"; JVM 19/236/0.
++- node (37534 s): yang.python shard rc=1 (yang.python.antlr.dht-import-test, 5 FAIL
++  + several ERROR: "this host's own publication of the committed packets is the
++  JVM's artifact: same manifests, blobs and envelopes" with :blobs-differ addresses)
++  and dao.stream shard rc=1 (corpus-jvm-serves-node-decodes-over-cbor). Attribution
++  in progress (bisect f4df9893 vs b1b9abae on the node lane).
++GATE GAP OWNED: build-n-test.md requires tri-host verification from G1 upward
++("cross-host bugs show only on Node or Dart"). For cc1 I ran JVM and node only —
++the dart leg was skipped, and the nightly then caught a compile error that code
++review could not. This seat's error, not the reviewers'.
++Delegates: muse-wonder (cljd fix, session in collab/yang-clojure/1794250231000)
++Next: close the node reds, then a nightly on all three lanes before declaring green.
