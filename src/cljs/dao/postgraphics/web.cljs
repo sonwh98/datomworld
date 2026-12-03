@@ -83,16 +83,26 @@
                        :viewport-size viewport-size,
                        :resource-cache resource-cache,
                        :host host}
+        with-diagnostic (fn [f]
+                          (try
+                            (f)
+                            (catch :default e
+                              (when-not signal-stream
+                                (js/console.error "Postgraphics frame rejected" e))
+                              (throw e))))
         binding (terminal/bind
                   frame-stream
                   (merge
                     opts
                     {:signal-handle signal-stream,
-                     :validate-frame! #(lower/validate-frame! % lowering-opts),
+                     :validate-frame!
+                     (fn [frame]
+                       (with-diagnostic #(lower/validate-frame! frame lowering-opts))),
                      :present-frame!
                      (fn [frame]
-                       (let [lowered (lower/lower-frame frame lowering-opts)]
-                         (submit! canvas lowered)))}))]
+                       (with-diagnostic
+                         #(let [lowered (lower/lower-frame frame lowering-opts)]
+                            (submit! canvas lowered))))}))]
     (merge host
            {:binding* (atom binding),
             :generation-id (:generation-id binding),
@@ -120,7 +130,6 @@
    renders everywhere.
 
   Options:
-  - :on-error      callback receiving the exception when a frame is rejected
   - :signal-stream DaoStream v2 writer for canonical terminal signals
   - :canvas-attrs  Hiccup attrs merged onto the internal canvas
   - :viewport-size function returning [width height]

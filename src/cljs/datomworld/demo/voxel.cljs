@@ -238,8 +238,7 @@
                            :background "#06050f",
                            :box-shadow "0 30px 100px rgba(0,0,0,0.55)"})
                         :cursor "grab")}
-         :canvas-ref install-canvas! :on-error
-         #(js/console.error "voxel frame rejected" %)] [controls-overlay]])}))
+         :canvas-ref install-canvas!] [controls-overlay]])}))
 
 
 (defn main-view

@@ -122,31 +122,36 @@
           :presented)))))
 
 (defn present-frame! [ctx state cache caps frame]
-  (let [lowered (lower/lower-frame frame (mac/viewport-config (:metrics @state) cache))
-        draws (vec (mapcat :draws (:passes lowered)))
-        _ (doseq [draw draws]
-            (let [kind (get-in draw [:texture :key])
-                  previous (get-in @state [:mesh-cache kind])
-                  mesh (mac/mesh-resource config draw (:index-bytes previous))
-                  vertex (buffer! ctx state [kind :vertex] 3 (:vertex-bytes mesh))
-                  index (or (get-in @state [:resources kind :index-id])
-                            (buffer! ctx state [kind :index] 5 (:index-bytes mesh)))]
-              (swap! state assoc-in [:mesh-cache kind] mesh)
-              (swap! state update-in [:resources kind] merge
-                     {:vertex-id vertex :index-id index :index-count (:index-count mesh)})))
-        arenas (mac/arenas config draws caps)
-        uniform (buffer! ctx state :uniform 9 (:uniform-bytes arenas))
-        lights (buffer! ctx state :lights 17 (:light-bytes arenas))
-        pipelines (into {} (map (fn [draw] [[(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)]
-                                           (pipeline! ctx state draw)]) draws))
-        req (:next-req @state)
-        commands (mac/commands config req lowered (:resources @state) pipelines uniform lights (:slices arenas))]
-    (swap! state update :next-req inc)
-    (let [outcome (submit-present! ctx state commands req)]
-      (when (= :presented outcome)
-        (swap! state assoc :last-lowered lowered))
-      (cond-> {:req-id req :device-epoch 0 :outcome outcome}
-        (= :presented outcome) (assoc :geometry-report (:geometry-report lowered))))))
+  (try
+    (let [lowered (lower/lower-frame frame (mac/viewport-config (:metrics @state) cache))
+          draws (vec (mapcat :draws (:passes lowered)))
+          _ (doseq [draw draws]
+              (let [kind (get-in draw [:texture :key])
+                    previous (get-in @state [:mesh-cache kind])
+                    mesh (mac/mesh-resource config draw (:index-bytes previous))
+                    vertex (buffer! ctx state [kind :vertex] 3 (:vertex-bytes mesh))
+                    index (or (get-in @state [:resources kind :index-id])
+                              (buffer! ctx state [kind :index] 5 (:index-bytes mesh)))]
+                (swap! state assoc-in [:mesh-cache kind] mesh)
+                (swap! state update-in [:resources kind] merge
+                       {:vertex-id vertex :index-id index :index-count (:index-count mesh)})))
+          arenas (mac/arenas config draws caps)
+          uniform (buffer! ctx state :uniform 9 (:uniform-bytes arenas))
+          lights (buffer! ctx state :lights 17 (:light-bytes arenas))
+          pipelines (into {} (map (fn [draw] [[(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)]
+                                             (pipeline! ctx state draw)]) draws))
+          req (:next-req @state)
+          commands (mac/commands config req lowered (:resources @state) pipelines uniform lights (:slices arenas))]
+      (swap! state update :next-req inc)
+      (let [outcome (submit-present! ctx state commands req)]
+        (when (= :presented outcome)
+          (swap! state assoc :last-lowered lowered))
+        (cond-> {:req-id req :device-epoch 0 :outcome outcome}
+          (= :presented outcome) (assoc :geometry-report (:geometry-report lowered)))))
+    (catch Exception e
+      (if (nil? (:dao.postgraphics/reason (ex-data e)))
+        {:req-id 0 :device-epoch 0 :outcome :fatal-error :error e}
+        (throw e)))))
 
 (defn step! [binding]
   (let [result (terminal/step binding)]
@@ -162,7 +167,10 @@
                :presented (terminal/ack-presentation!
                             (terminal/submission-accepted! binding 0) pending)
                :skipped (terminal/drop-submission! binding)
-               :exit (terminal/drop-submission! binding))
+               :exit (terminal/drop-submission! binding)
+               :fatal-error (do
+                              (terminal/drop-submission! binding)
+                              (throw (:error pending))))
              :last-outcome outcome))))
 
 (defn dump-frame! [path pixels width height]
@@ -219,8 +227,7 @@
       (try
         (let [binding (terminal/bind runner/frame-stream
                                     {:signal-handle signals :generation-id "earth-moon-mac" :async? true
-                                     :present-frame! #(present-frame! ctx state cache caps %)
-                                     :on-error (fn [e] (throw e))})
+                                     :present-frame! #(present-frame! ctx state cache caps %)})
               start (sdl/ticks)
               _ (runner/reset-scene! 0)
               [binding rendered]

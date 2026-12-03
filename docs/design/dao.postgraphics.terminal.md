@@ -98,7 +98,7 @@ listener, over the DaoStream v2 contract:
   (see *Cadence*).
 - `(step binding)` performs one `next` and returns `{:binding :status}`:
   - `ok` — validate and present; `:presented`, or `:rejected` after appending
-    a Frame Rejection Signal and calling `:on-error`
+    a Frame Rejection Signal to the optional signal handle
   - `blocked` — `:blocked`, binding unchanged
   - `gap` — append a Frame Skipped Signal and adopt the recovery cursor the
     outcome carries (never a fabricated position); `:gap`
@@ -150,9 +150,10 @@ interactively active.
 
 Validation MAY be realized in one phase or multiple phases. A host that uses
 runtime guards after an initial validation pass still owes the same producer-
-visible contract: an invalid frame emits the canonical rejection signal, does
-not become the new interactive truth, and triggers the host's documented error
-hook if one exists.
+visible contract. An invalid frame leaves the last presented frame active and
+emits the canonical rejection signal when `:signal-stream` is configured. When
+`:signal-stream` is omitted, the host uses its local diagnostic fallback if it
+provides one.
 
 ## VM-Local State
 
