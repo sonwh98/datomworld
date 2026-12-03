@@ -669,7 +669,7 @@
                   (let [[lx ly] (m/transform-point inverse (subvec vertex 0 2))
                         tx (max 0 (min 1 (/ (- lx dx) dw)))
                         ty (max 0 (min 1 (/ (- ly dy) dh)))]
-                    (assoc vertex 3 (/ (+ ex (* tx ew)) width)
+                    (assoc (assoc vertex 3 (/ (+ ex (* tx ew)) width))
                            4 (/ (+ ey (* (- 1 ty) eh)) height)))) vertices)))))
 
 
