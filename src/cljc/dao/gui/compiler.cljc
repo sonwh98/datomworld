@@ -1,11 +1,13 @@
 (ns dao.gui.compiler
   {:clj-kondo/config '{:linters {:unused-namespace {:exclude
                                                     [clojure.string]}}}}
+  (:refer-clojure :exclude [compile])
   (:require
     #?(:cljd ["dart:math" :as math])
     [clojure.string :as str]
     [dao.gui.event.decl :as decl]
-    [dao.gui.event.policy :as policy]))
+    [dao.gui.event.policy :as policy]
+    [dao.gui.layout :as layout]))
 
 
 (def ^:dynamic *evaluation-path* [])
@@ -13,6 +15,10 @@
 (def ^:dynamic *capabilities* nil)
 (def ^:dynamic *current-context* nil)
 (def ^:dynamic *constraints* nil)
+(def ^:dynamic ^:private *memo-cache* nil)
+(def ^:dynamic ^:private *memo-enabled?* false)
+(def ^:dynamic ^:private *diagnostics* nil)
+(def ^:dynamic ^:private *memo-reads* nil)
 (def ^:private local-absolute-coords-key ::local-absolute-coords?)
 
 
@@ -32,10 +38,11 @@
       (ex-info
         "read-atom called on an atom missing from the snapshot; declare it in the runtime's :atoms so it is watched"
         {:atom a, :path *evaluation-path*}))
-    :else (get *snapshot* a)))
+    :else (do (when *memo-reads* (vswap! *memo-reads* conj a))
+              (get *snapshot* a))))
 
 
-(declare compile-node)
+(declare compile-node compile-box)
 
 
 (declare shift-absolute-coords)
@@ -487,7 +494,8 @@
 (def ^:private layout-only-attrs
   "Keys consumed by the compiler for layout/constraint reasons; never emitted
    into the frame program, regardless of which primitive carries them."
-  #{:max-width :max-height :node-id :gui/id :gui/gestures :gui/touch-action
+  #{:min-width :min-height :max-width :max-height :padding :aspect-ratio
+    :flex :alignment :z-index :gui/memo-key :gui/cache-layer? :node-id :gui/id :gui/gestures :gui/touch-action
     :gui/focusable :on-tap :on-wheel :on-hover :on-key :on-text})
 
 
@@ -505,16 +513,215 @@
                     {:path *evaluation-path*, k v}))))
 
 
+(defn- node-attrs
+  [node]
+  (if (and (vector? node) (map? (second node))) (second node) {}))
+
+
+(defn- layout-child
+  [child index constraints ctx]
+  (binding [*evaluation-path* (conj *evaluation-path* index)]
+    (compile-node child constraints ctx)))
+
+
+(defn- tight
+  [box axis value]
+  (if (= axis :width)
+    (assoc box :min-width value :max-width value)
+    (assoc box :min-height value :max-height value)))
+
+
+(defn- place
+  [child x y]
+  (assoc child :x x :y y))
+
+
+(defn- flex-layout
+  [tag attrs children box ctx]
+  (let [row? (not= tag :gui/column)
+        wrap? (= tag :gui/wrap)
+        [main cross limit] (if row? [:width :height :max-width]
+                               [:height :width :max-height])
+        child-box (assoc (layout/loose box) ::box-layout? true)
+        gap (:gap attrs 0)
+        available (get box limit)
+        measurement-box (assoc child-box limit :unbounded)
+        measured (mapv #(reject-raw-ops-in-sized-layout
+                          (layout-child %1 %2 measurement-box ctx))
+                       children (range))
+        flexes (mapv #(get (node-attrs %) :flex {}) children)
+        bases (mapv #(get %2 :basis (main %1)) measured flexes)
+        lines (if (and wrap? (number? available))
+                (first (reduce (fn [[lines used] i]
+                                 (let [basis (bases i)
+                                       next (+ used gap basis)]
+                                   (if (and (seq lines) (<= next available))
+                                     [(update lines (dec (count lines)) conj i) next]
+                                     [(conj lines [i]) basis])))
+                               [[] 0] (range (count measured))))
+                [(vec (range (count measured)))])
+        used (fn [sizes] (+ (reduce + 0 sizes) (* gap (max 0 (dec (count sizes))))))
+        main-size (layout/size box attrs main
+                               (if (and (number? available)
+                                        (or (some #(pos? (:grow % 0)) flexes)
+                                            (not= :start (:main-align attrs :start))))
+                                 available
+                                 (reduce max 0 (map #(used (map bases %)) lines))))
+        children (vec children)
+        cross-align (:cross-align attrs :start)
+        [cross-size placed]
+        (reduce (fn [[cross-origin placed] line]
+                  (let [sizes (layout/flex-sizes (mapv bases line) (mapv flexes line)
+                                                 (max 0 (- main-size (* gap (max 0 (dec (count line)))))))
+                        results (mapv (fn [i extent]
+                                        (let [child (measured i)]
+                                          (if (= extent (main child)) child
+                                              (layout-child (children i) i (tight child-box main extent) ctx))))
+                                      line sizes)
+                        baseline #(get % :baseline (cross %))
+                        ascent (reduce max 0 (map baseline results))
+                        natural-cross (if (= cross-align :baseline)
+                                        (+ ascent (reduce max 0 (map #(- (cross %) (baseline %)) results)))
+                                        (reduce max 0 (map cross results)))
+                        line-cross (if wrap? natural-cross
+                                       (layout/size box attrs cross natural-cross))
+                        [start extra-gap] (layout/alignment (:main-align attrs)
+                                                            (max 0 (- main-size (used sizes)))
+                                                            (count line))
+                        [_ placed]
+                        (reduce (fn [[origin placed] [i extent child]]
+                                  (let [child (if (and (= cross-align :stretch)
+                                                       (not= line-cross (cross child)))
+                                                (layout-child (children i) i
+                                                              (tight (tight child-box main extent)
+                                                                     cross line-cross) ctx)
+                                                child)
+                                        offset (if (= cross-align :baseline)
+                                                 (- ascent (baseline child))
+                                                 (first (layout/alignment cross-align
+                                                                          (- line-cross (cross child)) 1)))
+                                        cross-pos (+ cross-origin offset)]
+                                    [(+ origin extent gap extra-gap)
+                                     (conj placed (if row? (place child origin cross-pos)
+                                                      (place child cross-pos origin)))]))
+                                [start placed] (map vector line sizes results))]
+                    [(+ cross-origin line-cross gap) placed]))
+                [0 []] lines)]
+    (assoc (emit-placed-children placed)
+           main main-size cross (layout/size box attrs cross (max 0 (- cross-size gap))))))
+
+
+(defn- stack-layout
+  [attrs children box ctx]
+  (let [results (mapv #(layout-child %1 %2 (assoc (layout/loose box) ::box-layout? true) ctx) children (range))
+        w (layout/size box attrs :width (reduce max 0 (map :width results)))
+        h (layout/size box attrs :height (reduce max 0 (map :height results)))
+        alignments {:top-left [0 0], :top-center [0.5 0], :top-right [1 0],
+                    :center-left [0 0.5], :center [0.5 0.5], :center-right [1 0.5],
+                    :bottom-left [0 1], :bottom-center [0.5 1], :bottom-right [1 1]}
+        placed (map (fn [node child]
+                      (let [a (get (node-attrs node) :alignment (:alignment attrs :top-left))
+                            [x y] (get alignments a a)]
+                        (place child (* x (- w (:width child))) (* y (- h (:height child))))))
+                    children results)]
+    (assoc (emit-placed-children
+             (map second
+                  (sort-by first
+                           (map-indexed (fn [i [node child]]
+                                          [[(get (node-attrs node) :z-index 0) i] child])
+                                        (map vector children placed)))))
+           :width w :height h)))
+
+
+(defn- grid-layout
+  [attrs children box ctx]
+  (let [columns (:columns attrs [:auto])
+        n (count columns)
+        _ (when (zero? n) (throw (ex-info "Grid requires a column" {})))
+        children (vec children)
+        rows (vec (take (max (count (:rows attrs)) (quot (+ (count children) (dec n)) n))
+                        (concat (:rows attrs) (repeat :auto))))
+        gap (:gap attrs 0)
+        child-box (assoc (layout/loose box) ::box-layout? true)
+        intrinsic (fn [results axis count index]
+                    (reduce-kv (fn [sizes i child] (update sizes (index i) max (axis child)))
+                               (vec (repeat count 0)) results))
+        col #(mod % n)
+        row #(quot % n)
+        measured (mapv #(layout-child %1 %2 child-box ctx) children (range))
+        widths (layout/tracks columns (intrinsic measured :width n col) (:max-width box) gap)
+        measured (mapv (fn [i child]
+                         (let [width (widths (col i))]
+                           (if (= width (:width child)) child
+                               (layout-child (children i) i (tight child-box :width width) ctx))))
+                       (range (count children)) measured)
+        heights (layout/tracks rows (intrinsic measured :height (count rows) row)
+                               (:max-height box) gap)
+        xs (vec (reductions + 0 (map #(+ % gap) widths)))
+        ys (vec (reductions + 0 (map #(+ % gap) heights)))
+        placed (map-indexed
+                 (fn [i child]
+                   (let [height (heights (row i))
+                         child (if (= height (:height child)) child
+                                   (layout-child (children i) i
+                                                 (tight (tight child-box :width (widths (col i)))
+                                                        :height height) ctx))]
+                     (place child (xs (col i)) (ys (row i)))))
+                 measured)]
+    (assoc (emit-placed-children placed)
+           :width (layout/size box attrs :width (max 0 (- (peek xs) gap)))
+           :height (layout/size box attrs :height (max 0 (- (peek ys) gap))))))
+
+
+(defn- virtual-layout
+  [attrs box ctx]
+  (let [{:keys [item-count item-extent render-item viewport-offset overscan]
+         :or {item-count 0 viewport-offset 0 overscan 2}} attrs
+        _ (when-not (and (nat-int? item-count) (nat-int? overscan)
+                         (number? viewport-offset) (fn? render-item))
+            (throw (ex-info "Invalid virtual list attributes" {})))
+        [vw vh] (:viewport-size *capabilities* [0 0])
+        w (layout/size box attrs :width (if (number? (:max-width box)) (:max-width box) vw))
+        h (layout/size box attrs :height (if (number? (:max-height box)) (:max-height box) vh))
+        _ (require-compatible-transform! ctx "Virtual viewport under non-translation transform")
+        offset (max 0 viewport-offset)
+        {:keys [position start indices]} (layout/window item-count item-extent offset h overscan)
+        children (mapv (fn [i]
+                         (let [row-box (assoc (layout/loose box) ::box-layout? true
+                                              :max-width w :max-height :unbounded)]
+                           (layout-child (render-item i) i
+                                         (if (fn? item-extent) row-box
+                                             (tight row-box :height item-extent))
+                                         ctx)))
+                       indices)
+        extents (mapv (fn [i child]
+                        (if (fn? item-extent) (:height child)
+                            (- (position (inc i)) (position i))))
+                      indices children)
+        prefix (vec (reductions + 0 extents))
+        anchor (if (seq indices) (prefix (- start (first indices))) 0)
+        origin (- (position start) offset anchor)
+        emitted (emit-placed-children (map-indexed #(place %2 0 (+ origin (prefix %1))) children))
+        [x y] (if (affine-profile?) [0 0] [(:abs-x ctx) (:abs-y ctx)])]
+    (assoc emitted :width w :height h
+           :content-height (+ (position item-count) (peek prefix)
+                              (- (reduce + 0 (map #(- (position (inc %)) (position %)) indices))))
+           :flow (if (and (pos? w) (pos? h))
+                   (into [{:op/kind :clip/push-rect, :rect [x y w h]}]
+                         (conj (:flow emitted) {:op/kind :clip/pop}))
+                   (:flow emitted)))))
+
+
 (defn- handle-primitive
   [tag attrs children constraints ctx metadata]
   (let [abs-x (:abs-x ctx)
-        abs-y (:abs-y ctx)
-        ;; Allow overriding constraints via attributes
-        constraints (cond-> constraints
-                      (:max-width attrs) (assoc :max-width (:max-width attrs))
-                      (:max-height attrs) (assoc :max-height
-                                                 (:max-height attrs)))]
+        abs-y (:abs-y ctx)]
     (case tag
+      (:gui/row :gui/column :gui/wrap)
+      (flex-layout tag attrs children (layout/box constraints attrs) ctx)
+      :gui/grid (grid-layout attrs children (layout/box constraints attrs) ctx)
+      :gui/stack (stack-layout attrs children (layout/box constraints attrs) ctx)
+      (:gui/list :gui/table) (virtual-layout attrs (layout/box constraints attrs) ctx)
       (:column :row :stack :gui/button :gui/text-input)
       (let [layout-tag (if (#{:gui/button :gui/text-input} tag) :stack tag)
             _ (when (#{:gui/button :gui/text-input} tag)
@@ -525,10 +732,10 @@
             layout (resolve-child-placements child-results layout-tag constraints)
             emitted (emit-placed-children (:children layout))]
         (assoc emitted
-               :width (if (= layout-tag tag) (:width layout)
-                          (or (:width attrs) (:width layout)))
-               :height (if (= layout-tag tag) (:height layout)
-                           (or (:height attrs) (:height layout)))))
+               :width (layout/size (if (::box-layout? constraints) constraints {})
+                                   attrs :width (:width layout))
+               :height (layout/size (if (::box-layout? constraints) constraints {})
+                                    attrs :height (:height layout))))
       :text (let [measure-text (:measure-text *capabilities*)
                   _ (when-not measure-text
                       (throw (ex-info "measure-text capability missing"
@@ -548,8 +755,11 @@
                                                                 "sans-serif"),
                                           :max-width max-w,
                                           :max-height max-h})]
-              {:width (:width measured),
-               :height (:height measured),
+              {:width (if (::box-layout? constraints)
+                        (layout/size constraints {} :width (:width measured)) (:width measured)),
+               :height (if (::box-layout? constraints)
+                         (layout/size constraints {} :height (:height measured)) (:height measured)),
+               :baseline (:baseline measured 0),
                :flow [(merge {:op/kind :draw/text,
                               :text value,
                               :position [0 0],
@@ -559,7 +769,9 @@
       :rect (let [w (:width attrs 0)
                   h (:height attrs 0)
                   _ (check-non-negative-dim! :rect :width w)
-                  _ (check-non-negative-dim! :rect :height h)]
+                  _ (check-non-negative-dim! :rect :height h)
+                  w (if (::box-layout? constraints) (layout/size constraints {} :width w) w)
+                  h (if (::box-layout? constraints) (layout/size constraints {} :height h) h)]
               {:width w,
                :height h,
                :flow [(merge {:op/kind :draw/fill-rect, :rect [0 0 w h]}
@@ -576,11 +788,13 @@
                                  {:path *evaluation-path*, :attrs attrs})))
                (check-non-negative-dim! :image :width w)
                (check-non-negative-dim! :image :height h)
-               {:width w,
-                :height h,
-                :flow [(merge {:op/kind :draw/image, :rect [0 0 w h]}
-                              (op-attrs attrs :width :height))],
-                :overlay []})
+               (let [w (if (::box-layout? constraints) (layout/size constraints {} :width w) w)
+                     h (if (::box-layout? constraints) (layout/size constraints {} :height h) h)]
+                 {:width w,
+                  :height h,
+                  :flow [(merge {:op/kind :draw/image, :rect [0 0 w h]}
+                                (op-attrs attrs :width :height))],
+                  :overlay []}))
       (:clip :gui/scroll)
       (let [w (:width attrs 0)
             h (:height attrs 0)]
@@ -594,7 +808,7 @@
               [ox oy] (if scroll? offset [0 0])
               axis (:axis attrs :y)
               child-ctx (assoc ctx :abs-x (- abs-x ox) :abs-y (- abs-y oy))
-              clip-constraints (assoc constraints
+              clip-constraints (assoc (layout/loose constraints)
                                       :max-width (if (and scroll? (#{:x :free} axis))
                                                    :unbounded w)
                                       :max-height (if (and scroll? (#{:y :free} axis))
@@ -660,7 +874,7 @@
     node))
 
 
-(defn- compile-node
+(defn- compile-node-raw
   [node constraints ctx]
   (binding [*current-context* ctx
             *constraints* constraints]
@@ -678,10 +892,10 @@
         (keyword? (first node))
         ;; Primitive
         (let [[tag attrs children] (normalize-hiccup node)]
-          (let [tag (get {:gui/stack :stack, :gui/row :row, :gui/column :column,
-                          :gui/text :text, :gui/image :image} tag tag)]
+          (let [tag (get {:gui/text :text, :gui/image :image} tag tag)]
             (if (#{:column :row :stack :text :image :rect :clip :transform :gui/scroll
-                   :gui/button :gui/text-input} tag)
+                   :gui/button :gui/text-input :gui/row :gui/column :gui/wrap
+                   :gui/grid :gui/stack :gui/list :gui/table} tag)
               (binding [*evaluation-path* (conj *evaluation-path* tag)]
                 (let [metadata (interaction tag attrs)
                       _ (when metadata
@@ -734,6 +948,173 @@
       (and (map? node) (:flow node)) (merge {:width 0, :height 0} node)
       :else (throw (ex-info "Invalid node type"
                             {:node node, :path *evaluation-path*})))))
+
+
+(defn- memo-warning!
+  [reason]
+  (when *diagnostics*
+    (vswap! *diagnostics* conj {:diagnostic/kind :dao.gui/memo-ineligible
+                                :severity :warning :path *evaluation-path* :reason reason})))
+
+
+(defn- relative-regions
+  [flow prefix-size]
+  (reduce-kv (fn [entry i op]
+               (if (= (:op/kind op) :meta/region)
+                 (update entry :regions conj
+                         [i (cond-> op
+                              (::authored-region? op)
+                              (update-in [:op/meta :interaction/path] #(subvec % prefix-size)))])
+                 (update entry :flow conj op)))
+             {:flow [] :regions []} flow))
+
+
+(defn- replay-memo
+  [{:keys [flow regions contribution]} ctx]
+  (let [path (:interaction/path ctx)
+        ops (loop [ops [], visual (seq flow), regions (seq regions)]
+              (cond
+                (= (count ops) (ffirst regions))
+                (let [op (second (first regions))]
+                  (recur (conj ops (cond-> op
+                                     (::authored-region? op)
+                                     (update-in [:op/meta :interaction/path] #(into path %))))
+                         visual (next regions)))
+                visual (recur (conj ops (first visual)) (next visual) regions)
+                :else ops))]
+    (assoc contribution :flow (shift-absolute-coords ops (:abs-x ctx) (:abs-y ctx)))))
+
+
+(defn- contains-function?
+  [value]
+  (boolean (some fn? (tree-seq coll? seq value))))
+
+
+(defn- memo-reason
+  [attrs dependencies]
+  (let [[id props _ db-slice] dependencies
+        actual-props (dissoc attrs :gui/memo-key :gui/cache-layer?)]
+    (cond
+      (not (and (vector? dependencies) (= 5 (count dependencies)) (some? id)))
+      :invalid-dependencies
+      (or (contains-function? props) (contains-function? actual-props)
+          (contains-function? db-slice))
+      :function-dependency
+      (not= (or props {}) actual-props)
+      :undeclared-props
+      (or (and (some? *snapshot*) (identical? db-slice *snapshot*))
+          (and (some #(contains? *capabilities* %) [:db-pull :db-q]) (nil? db-slice))
+          (and (some? *snapshot*)
+               (or (not (map? *snapshot*)) (seq *snapshot*))
+               (some #(identical? % *snapshot*) (tree-seq coll? seq actual-props))))
+      :whole-db)))
+
+
+(defn- compile-memo
+  [node attrs constraints ctx]
+  (let [dependencies (:gui/memo-key attrs)
+        reason (memo-reason attrs dependencies)
+        _ (when (and (:gui/cache-layer? attrs) (not (:translate-only? ctx)))
+            (memo-warning! :non-translate-cache-layer))]
+    (if reason
+      (do (memo-warning! reason) (compile-box node attrs constraints ctx))
+      (let [key [dependencies constraints *capabilities* (:translate-only? ctx)
+                 (if (fn? (first node)) (drop 2 node) node)]
+            entry (when *memo-enabled?* (get @*memo-cache* key))]
+        (if (and entry (every? #(and (contains? *snapshot* %)
+                                     (= (get (nth dependencies 3) %) (get *snapshot* %)))
+                               (:reads entry)))
+          (do (when *memo-reads* (vswap! *memo-reads* into (:reads entry)))
+              (replay-memo entry ctx))
+          (let [diagnostic-count (count @*diagnostics*)
+                reads (volatile! #{})
+                result (binding [*memo-reads* reads] (compile-box node attrs constraints ctx))
+                db-slice (nth dependencies 3)
+                undeclared? (some #(or (not (map? db-slice)) (not (contains? db-slice %))
+                                       (not= (get db-slice %) (get *snapshot* %))) @reads)
+                _ (when *memo-reads* (vswap! *memo-reads* into @reads))]
+            (when undeclared? (memo-warning! :undeclared-db-read))
+            (when (seq (:overlay result)) (memo-warning! :overlay))
+            (when (and *memo-enabled?* (= diagnostic-count (count @*diagnostics*)))
+              (let [local-flow (shift-absolute-coords (:flow result) (- (:abs-x ctx))
+                                                      (- (:abs-y ctx)))
+                    entry (assoc (relative-regions local-flow (count (:interaction/path ctx)))
+                                 :contribution (dissoc result :flow)
+                                 :reads @reads)]
+                (vswap! *memo-cache* assoc key entry)))
+            result))))))
+
+
+(defn- inset-box
+  [box horizontal vertical]
+  (reduce (fn [box [key inset]]
+            (update box key #(if (= :unbounded %) % (max 0 (- % inset)))))
+          box [[:min-width horizontal] [:max-width horizontal]
+               [:min-height vertical] [:max-height vertical]]))
+
+
+(defn- compile-box
+  [node attrs constraints ctx]
+  (let [padding (:padding attrs)
+        _ (when (and (contains? attrs :padding)
+                     (not (and (vector? padding) (= 4 (count padding))
+                               (every? #(and (number? %) (<= 0 %)) padding))))
+            (throw (ex-info "Padding must be a vector of four non-negative numbers"
+                            {:padding padding})))
+        ratio (:aspect-ratio attrs)
+        explicit? (some #(contains? attrs %) [:min-width :max-width :min-height :max-height])]
+    (if (or padding ratio explicit?)
+      (let [[t r b l] (or padding [0 0 0 0])
+            horizontal (+ l r)
+            vertical (+ t b)
+            box (layout/box constraints attrs)
+            inner (inset-box box horizontal vertical)
+            unbounded-ratio? (and ratio (= :unbounded (:max-width inner) (:max-height inner)))
+            inner (if ratio
+                    (let [_ (when-not (and (number? ratio) (pos? ratio))
+                              (throw (ex-info "Aspect ratio must be positive" {:aspect-ratio ratio})))
+                          {w :max-width h :max-height} inner
+                          candidates (filter number? [w (when (number? h) (* h ratio))])
+                          width (when (seq candidates) (reduce min candidates))]
+                      (if (some? width)
+                        (-> inner (tight :width width)
+                            (tight :height (double (/ width ratio))))
+                        inner))
+                    inner)
+            node (if (keyword? (first node))
+                   (into [(first node) (cond-> attrs
+                                         (or padding ratio)
+                                         (dissoc :min-width :max-width :min-height :max-height)
+                                         (and (or padding ratio) (some? (:width attrs)))
+                                         (assoc :width (:max-width inner))
+                                         (and (or padding ratio) (some? (:height attrs)))
+                                         (assoc :height (:max-height inner)))]
+                         (drop 2 node))
+                   node)
+            inner (cond-> (assoc inner ::box-layout? true)
+                    (and padding (number? (:width attrs))) (tight :width (:max-width inner))
+                    (and padding (number? (:height attrs))) (tight :height (:max-height inner)))
+            child (compile-node-raw node inner ctx)
+            width (if unbounded-ratio?
+                    (max (:width child) (* ratio (:height child))
+                         (:min-width inner) (* ratio (:min-height inner)))
+                    (:width child))
+            height (if unbounded-ratio? (double (/ width ratio)) (:height child))
+            outer-size (fn [axis measured]
+                         (layout/size box (if ratio {} attrs) axis measured))]
+        (cond-> (merge child (emit-placed-children [(place child l t)])
+                       {:width (outer-size :width (+ horizontal width))
+                        :height (outer-size :height (+ vertical height))})
+          (some? (:baseline child)) (update :baseline + t)))
+      (compile-node-raw node constraints ctx))))
+
+
+(defn- compile-node
+  [node constraints ctx]
+  (let [attrs (node-attrs node)]
+    (if (and *memo-cache* (contains? attrs :gui/memo-key))
+      (compile-memo node attrs constraints ctx)
+      (compile-box node attrs constraints ctx))))
 
 
 (defn- fn-accepts-arity?
@@ -823,7 +1204,8 @@
             *capabilities* capabilities
             *evaluation-path* []]
     (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
-          constraints {:max-width :unbounded, :max-height :unbounded}
+          constraints {:min-width 0, :max-width :unbounded,
+                       :min-height 0, :max-height :unbounded}
           result
           (case (resolve-root-mode root-form props)
             :root-non-fn (compile-node root-form constraints ctx)
@@ -856,3 +1238,26 @@
                                          [:op/meta :op/precedence] i))])
                 [seen (conj frame op)]))
             [#{} []] ops))))))
+
+
+(defn compile
+  "Compile a frame with diagnostics. The optional cache is an immutable
+   map owned by the caller. Memo keys declare all render dependencies."
+  ([form props db capabilities]
+   (dissoc (compile form props db capabilities nil) :cache-out))
+  ([form props db capabilities cache-in]
+   (let [cache (volatile! (or cache-in {}))
+         diagnostics (volatile! [])]
+     (binding [*memo-cache* cache
+               *memo-enabled?* (some? cache-in)
+               *diagnostics* diagnostics
+               *memo-reads* nil]
+       (try
+         (let [frame (compile-ui form props db capabilities)]
+           {:frame frame :cache-out @cache :diagnostics @diagnostics})
+         (catch #?(:clj Exception :cljs :default :cljd Object :jolt Exception) e
+           {:frame [] :cache-out (or cache-in {})
+            :diagnostics (conj @diagnostics
+                               (merge {:diagnostic/kind :dao.gui/component-exception
+                                       :severity :error :exception e}
+                                      (ex-data e)))}))))))
