@@ -266,7 +266,9 @@
           {:binding (ack-presentation! b p) :status :presented})))
     (catch #?(:clj Exception :cljs :default :cljd Object) e
       {:binding (emit-signal! (assoc binding :lifecycle :terminal-outcome)
-                              (rejection-signal (:submission-id binding) (rejection-reason e)))
+                              (merge (rejection-signal (:submission-id binding) (rejection-reason e))
+                                     (select-keys (ex-data e) [:target/id :target/uninitialized?
+                                                               :expected-revision :actual-revision])))
        :status :rejected})))
 
 
