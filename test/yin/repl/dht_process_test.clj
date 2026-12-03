@@ -37,6 +37,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [clojure.walk :as walk]
             [dao.datom :as datom]
             [dao.jing :as jing]
             [dao.jing.dht :as jing.dht]
@@ -459,13 +460,21 @@
                         (transcript d))
                     (type! d (str "(dao.space.dht/q :" manifest " (quote "
                                   (pr-str remote-query) "))"))
-                    (is (await-line d (re-pattern
-                                        (str "^(yin> )*"
-                                             (java.util.regex.Pattern/quote
-                                               (pr-str expected))
-                                             "$"))
-                                    exchange-ms)
-                        (str (pr-str expected) "\n" (transcript d))))))
+                    ;; The shell renders symbols quoted, including inside
+                    ;; sets, and set iteration order is not a contract.
+                    (let [line (await-line d #"^(yin> )*#\{.*\[4242\].*\}$"
+                                           exchange-ms)
+                          answer (when line
+                                   (binding [*read-eval* false]
+                                     (walk/postwalk
+                                       #(if (and (seq? %) (= 2 (count %))
+                                                 (= 'quote (first %))
+                                                 (symbol? (second %)))
+                                          (second %) %)
+                                       (read-string
+                                         (str/replace line #"^(yin> )*" "")))))]
+                      (is (= (set expected) answer)
+                          (str (pr-str expected) "\n" (transcript d)))))))
               (testing "each directory is its own, and each is locked"
                 (is (= 4 (count (set (take 4 dirs)))))
                 (doseq [dir (take 4 dirs)]
