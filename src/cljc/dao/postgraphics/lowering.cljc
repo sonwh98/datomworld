@@ -321,7 +321,9 @@
              (do (when-not (v/positive-rect? (:rect op))
                    (v/reject!
                      "clip/push-rect :rect must be [x y w h] with w>0, h>0"))
-                 (when-not (matrix4-translation-only? (first model-stack))
+                 (when-not (if (<= 6 (or (:postgraphics/version opts) 4))
+                             (matrix4-affine? (first model-stack))
+                             (matrix4-translation-only? (first model-stack)))
                    (v/reject!
                      "clip/push-rect requires translate-only ancestry"))
                  (recur (next ops)
@@ -348,7 +350,9 @@
                      "meta/region :rect must be [x y w h] with w>0, h>0"))
                  (when-not (contains? op :op/meta)
                    (v/reject! "meta/region missing :op/meta"))
-                 (when-not (matrix4-translation-only? (first model-stack))
+                 (when-not (if (<= 6 (or (:postgraphics/version opts) 4))
+                             (matrix4-affine? (first model-stack))
+                             (matrix4-translation-only? (first model-stack)))
                    (v/reject! "meta/region requires translate-only ancestry"))
                  (recur (next ops)
                         model-stack

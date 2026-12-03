@@ -3,7 +3,9 @@
                                                     [clojure.string]}}}}
   (:require
     #?(:cljd ["dart:math" :as math])
-    [clojure.string :as str]))
+    [clojure.string :as str]
+    [dao.gui.event.decl :as decl]
+    [dao.gui.event.policy :as policy]))
 
 
 (def ^:dynamic *evaluation-path* [])
@@ -39,6 +41,25 @@
 (declare shift-absolute-coords)
 
 
+(defn- affine-profile?
+  []
+  (<= 6 (or (:postgraphics/version *capabilities*) 4)))
+
+
+(defn- transform-ops
+  [push ops]
+  (into [push] (conj (vec ops) {:op/kind :transform/pop})))
+
+
+(defn- require-compatible-transform!
+  [ctx message]
+  (when (and (not (affine-profile?)) (not (:translate-only? ctx)))
+    (throw (ex-info message
+                    {:diagnostic/kind :dao.gui/translate-only-violation,
+                     :path *evaluation-path*,
+                     :enclosing-transform (:non-translate-cause ctx)}))))
+
+
 (defn overlay
   "Wraps child ops in the overlay layer, anchored at the current absolute translation."
   [child-ops]
@@ -46,12 +67,10 @@
     (throw (ex-info "overlay must be called during compilation" {})))
   (let [ctx *current-context*
         constraints *constraints*]
-    (when-not (:translate-only? ctx)
-      (throw (ex-info "Overlay emitted under non-translation transform"
-                      {:path *evaluation-path*,
-                       :enclosing-transform (:non-translate-cause ctx)})))
-    (let [ax (:abs-x ctx)
-          ay (:abs-y ctx)
+    (require-compatible-transform! ctx
+                                   "Overlay emitted under non-translation transform")
+    (let [ax (if (affine-profile?) 0 (:abs-x ctx))
+          ay (if (affine-profile?) 0 (:abs-y ctx))
           ;; Compile local-coordinate subtrees with abs-x/abs-y reset to 0
           ;; so absolute-screen-space ops (e.g. :clip/push-rect) emit at
           ;; the inner origin. We then reapply the outer overlay anchor
@@ -165,7 +184,7 @@
    Extend this predicate, not the call sites, when new screen-space ops
    appear."
   [op]
-  (or (= :clip/push-rect (:op/kind op))
+  (or (and (not (affine-profile?)) (= :clip/push-rect (:op/kind op)))
       (and (= :transform/push (:op/kind op)) (:absolute? op))))
 
 
@@ -196,7 +215,11 @@
             [shifted-flow shifted-overlay]
             (if needs-translate?
               [(shift-absolute-coords child-flow x y)
-               (shift-absolute-coords child-overlay x y)]
+               (if (affine-profile?)
+                 (when (seq child-overlay)
+                   (transform-ops {:op/kind :transform/push, :translate [x y]}
+                                  child-overlay))
+                 (shift-absolute-coords child-overlay x y))]
               [child-flow child-overlay])]
         (when needs-translate?
           (vswap! flow conj {:op/kind :transform/push, :translate [x y]}))
@@ -360,10 +383,112 @@
      :height (max 0 (- (max max-y 0) (min min-y 0)))}))
 
 
+(def ^:private event-attrs
+  {:on-tap :tap, :on-wheel :wheel, :on-hover :pointer, :on-key :keyboard,
+   :on-text :text})
+
+
+(defn- interaction-error!
+  [reason data]
+  (throw (ex-info "Invalid GUI interaction"
+                  (assoc data :reason reason :path *evaluation-path*))))
+
+
+(defn- canonical-recognizer
+  [recognizer]
+  (let [{:keys [config arena]} recognizer]
+    (when-not (and (map? recognizer)
+                   (every? #{:recognizer/id :gesture/kind :machine :config :arena}
+                           (keys recognizer))
+                   (or (not (contains? recognizer :config)) (map? config))
+                   (or (not (contains? recognizer :arena))
+                       (and (map? arena)
+                            (every? #{:priority :mode :coexistence/group}
+                                    (keys arena)))))
+      (interaction-error! :malformed-declaration {:recognizer recognizer}))
+    (let [contacts (:contacts config)
+          default-contact-loss (if (= :dao.gui.event/transform (:machine recognizer))
+                                 :degrade
+                                 :end)
+          canonical (assoc recognizer
+                           :config (cond-> (merge {:join-after-accept false,
+                                                   :contact-loss default-contact-loss} config)
+                                     (integer? contacts)
+                                     (assoc :contacts {:min contacts, :max contacts}))
+                           :arena (merge {:priority 0, :mode :exclusive,
+                                          :coexistence/group nil} arena))]
+      (when-let [reason (decl/validate-declaration canonical)]
+        (interaction-error! reason {:recognizer recognizer}))
+      canonical)))
+
+
+(defn- interaction
+  [tag attrs]
+  (let [scroll? (= :gui/scroll tag)
+        node-id (get attrs :node-id (when scroll? (:gui/id attrs)))
+        gestures (:gui/gestures attrs [])
+        events (into #{} (keep (fn [[attr kind]]
+                                 (when (some? (get attrs attr)) kind)))
+                     event-attrs)
+        touch-action (:gui/touch-action attrs :auto)
+        focusable? (:gui/focusable attrs)
+        axis (:axis attrs :y)]
+    (when-not (vector? gestures)
+      (interaction-error! :invalid-gestures {:node-id node-id}))
+    (when-not (policy/valid-authored-policy? touch-action)
+      (interaction-error! :invalid-touch-action {:node-id node-id}))
+    (when (or scroll? (seq gestures) (seq events) focusable?
+              (contains? attrs :gui/touch-action))
+      (when (nil? node-id)
+        (interaction-error! :missing-node-id {}))
+      (let [arena {:mode :cooperative, :coexistence/group [node-id :scroll]}
+            recognizers (mapv canonical-recognizer
+                              (cond-> gestures
+                                (contains? events :tap)
+                                (conj {:recognizer/id [node-id :tap],
+                                       :gesture/kind :tap, :machine :dao.gui.event/tap,
+                                       :config {:count 1, :contacts 1}})
+                                scroll?
+                                (conj {:recognizer/id [node-id :pan],
+                                       :gesture/kind :pan, :machine :dao.gui.event/pan,
+                                       :config {:axis axis, :contacts 1}, :arena arena}
+                                      {:recognizer/id [node-id :fling],
+                                       :gesture/kind :fling, :machine :dao.gui.event/fling,
+                                       :config {:contacts 1}, :arena arena})))
+            ids (map :recognizer/id recognizers)]
+        (when-not (= (count ids) (count (set ids)))
+          (interaction-error! :duplicate-recognizer {:node-id node-id}))
+        (cond-> {:node-id node-id,
+                 :recognizers recognizers,
+                 :touch-action (if (and scroll? (not (contains? attrs :gui/touch-action)))
+                                 :none touch-action),
+                 :interactive-events (cond-> (into (cond-> events scroll? (conj :wheel))
+                                                   (map :gesture/kind) recognizers)
+                                       focusable? (conj :focus)
+                                       (contains? attrs :gui/touch-action)
+                                       (conj :touch-policy))}
+          focusable? (assoc :a11y/states #{:focusable})
+          (and (not scroll?) (contains? events :wheel))
+          (assoc :scroll/can-scroll #{:up :down :left :right}))))))
+
+
+(defn- add-region
+  [{:keys [width height], :as contribution} ctx metadata]
+  (if (and metadata (pos? width) (pos? height))
+    (update contribution :flow
+            #(into [{:op/kind :meta/region,
+                     ::authored-region? true,
+                     :rect [0 0 width height],
+                     :op/meta (assoc metadata :interaction/path (:interaction/path ctx))}]
+                   %))
+    contribution))
+
+
 (def ^:private layout-only-attrs
   "Keys consumed by the compiler for layout/constraint reasons; never emitted
    into the frame program, regardless of which primitive carries them."
-  #{:max-width :max-height})
+  #{:max-width :max-height :node-id :gui/id :gui/gestures :gui/touch-action
+    :gui/focusable :on-tap :on-wheel :on-hover :on-key :on-text})
 
 
 (defn- op-attrs
@@ -381,9 +506,8 @@
 
 
 (defn- handle-primitive
-  [tag attrs children constraints ctx]
-  (let [translate-only? (:translate-only? ctx)
-        abs-x (:abs-x ctx)
+  [tag attrs children constraints ctx metadata]
+  (let [abs-x (:abs-x ctx)
         abs-y (:abs-y ctx)
         ;; Allow overriding constraints via attributes
         constraints (cond-> constraints
@@ -391,13 +515,20 @@
                       (:max-height attrs) (assoc :max-height
                                                  (:max-height attrs)))]
     (case tag
-      (:column :row :stack)
-      (let [child-results (compile-children children constraints ctx tag)
-            layout (resolve-child-placements child-results tag constraints)
+      (:column :row :stack :gui/button :gui/text-input)
+      (let [layout-tag (if (#{:gui/button :gui/text-input} tag) :stack tag)
+            _ (when (#{:gui/button :gui/text-input} tag)
+                (doseq [dimension [:width :height]
+                        :when (some? (get attrs dimension))]
+                  (check-non-negative-dim! tag dimension (get attrs dimension))))
+            child-results (compile-children children constraints ctx layout-tag)
+            layout (resolve-child-placements child-results layout-tag constraints)
             emitted (emit-placed-children (:children layout))]
         (assoc emitted
-               :width (:width layout)
-               :height (:height layout)))
+               :width (if (= layout-tag tag) (:width layout)
+                          (or (:width attrs) (:width layout)))
+               :height (if (= layout-tag tag) (:height layout)
+                           (or (:height attrs) (:height layout)))))
       :text (let [measure-text (:measure-text *capabilities*)
                   _ (when-not measure-text
                       (throw (ex-info "measure-text capability missing"
@@ -450,31 +581,44 @@
                 :flow [(merge {:op/kind :draw/image, :rect [0 0 w h]}
                               (op-attrs attrs :width :height))],
                 :overlay []})
-      :clip (let [w (:width attrs 0)
-                  h (:height attrs 0)]
-              (check-non-negative-dim! :clip :width w)
-              (check-non-negative-dim! :clip :height h)
-              (when-not translate-only?
-                (throw (ex-info "Clip emitted under non-translation transform"
-                                {:path *evaluation-path*,
-                                 :enclosing-transform (:non-translate-cause
-                                                        ctx)})))
-              (let [clip-constraints (assoc constraints
-                                            :max-width w
-                                            :max-height h)
-                    child-results
-                    (compile-children children clip-constraints ctx :stack)
-                    layout (resolve-child-placements child-results
-                                                     :stack
-                                                     clip-constraints)
-                    emitted (emit-placed-children (:children layout))]
-                {:width w,
-                 :height h,
-                 :flow (vec (concat [{:op/kind :clip/push-rect,
-                                      :rect [abs-x abs-y w h]}]
-                                    (:flow emitted)
-                                    [{:op/kind :clip/pop}])),
-                 :overlay (:overlay emitted)}))
+      (:clip :gui/scroll)
+      (let [w (:width attrs 0)
+            h (:height attrs 0)]
+        (check-non-negative-dim! :clip :width w)
+        (check-non-negative-dim! :clip :height h)
+        (require-compatible-transform! ctx "Clip emitted under non-translation transform")
+        (let [scroll? (= :gui/scroll tag)
+              offset (get attrs :offset [0 0])
+              _ (when (and scroll? (not (vec-of-2-numbers? offset)))
+                  (interaction-error! :invalid-scroll-offset {:offset offset}))
+              [ox oy] (if scroll? offset [0 0])
+              axis (:axis attrs :y)
+              child-ctx (assoc ctx :abs-x (- abs-x ox) :abs-y (- abs-y oy))
+              clip-constraints (assoc constraints
+                                      :max-width (if (and scroll? (#{:x :free} axis))
+                                                   :unbounded w)
+                                      :max-height (if (and scroll? (#{:y :free} axis))
+                                                    :unbounded h))
+              layout (resolve-child-placements
+                       (compile-children children clip-constraints child-ctx :stack)
+                       :stack clip-constraints)
+              emitted (emit-placed-children (:children layout))
+              push {:op/kind :transform/push, :translate [(- ox) (- oy)]}
+              [x y] (if (affine-profile?) [0 0] [abs-x abs-y])
+              capacity (cond-> #{}
+                         (and (#{:x :free} axis) (pos? ox)) (conj :left)
+                         (and (#{:x :free} axis) (< (+ ox w) (:width layout))) (conj :right)
+                         (and (#{:y :free} axis) (pos? oy)) (conj :up)
+                         (and (#{:y :free} axis) (< (+ oy h) (:height layout))) (conj :down))
+              metadata (cond-> metadata scroll? (assoc :scroll/can-scroll capacity))
+              content (if scroll? (transform-ops push (:flow emitted)) (:flow emitted))
+              overlays (:overlay emitted)]
+          (update (add-region {:width w, :height h, :flow content,
+                               :overlay (if (and scroll? (affine-profile?) (seq overlays))
+                                          (transform-ops push overlays) overlays)}
+                              ctx metadata)
+                  :flow #(into [{:op/kind :clip/push-rect, :rect [x y w h]}]
+                               (conj % {:op/kind :clip/pop})))))
       :transform
       (let [_ (validate-transform-attrs attrs)
             translate (:translate attrs [0 0])
@@ -486,8 +630,7 @@
                       (assoc ctx
                              :abs-x (+ abs-x (first translate))
                              :abs-y (+ abs-y (second translate)))
-                      (assoc ctx
-                             :translate-only? false
+                      (assoc ctx :translate-only? false
                              :non-translate-cause *evaluation-path*))
             child-results
             (compile-children children constraints new-ctx :stack)
@@ -497,10 +640,13 @@
             bounds (transform-bounds (:width layout) (:height layout) attrs)]
         {:width (:width bounds),
          :height (:height bounds),
-         :flow (vec (concat [push-op]
-                            (:flow emitted)
-                            [{:op/kind :transform/pop}])),
-         :overlay (:overlay emitted)}))))
+         :flow (transform-ops push-op (:flow (add-region (merge emitted
+                                                                (select-keys layout [:width :height]))
+                                                         ctx metadata))),
+         :overlay (let [ops (:overlay emitted)]
+                    (if (and (affine-profile?) (seq ops))
+                      (transform-ops push-op ops)
+                      ops))}))))
 
 
 (defn- normalize-hiccup
@@ -532,13 +678,29 @@
         (keyword? (first node))
         ;; Primitive
         (let [[tag attrs children] (normalize-hiccup node)]
-          (if (#{:column :row :stack :text :image :rect :clip :transform}
-               tag)
-            (binding [*evaluation-path* (conj *evaluation-path* tag)]
-              (assoc (handle-primitive tag attrs children constraints ctx)
-                     local-absolute-coords-key true))
-            (throw (ex-info "Unknown primitive tag"
-                            {:tag tag, :path *evaluation-path*}))))
+          (let [tag (get {:gui/stack :stack, :gui/row :row, :gui/column :column,
+                          :gui/text :text, :gui/image :image} tag tag)]
+            (if (#{:column :row :stack :text :image :rect :clip :transform :gui/scroll
+                   :gui/button :gui/text-input} tag)
+              (binding [*evaluation-path* (conj *evaluation-path* tag)]
+                (let [metadata (interaction tag attrs)
+                      _ (when metadata
+                          (require-compatible-transform!
+                            (if (and (= :transform tag)
+                                     (some attrs [:scale :rotate :matrix]))
+                              (assoc ctx :translate-only? false
+                                     :non-translate-cause *evaluation-path*)
+                              ctx)
+                            "Interactive region emitted under non-translation transform"))
+                      ctx (cond-> ctx metadata
+                                  (update :interaction/path conj metadata))
+                      result (handle-primitive tag attrs children constraints ctx metadata)]
+                  (assoc (if (#{:clip :transform :gui/scroll} tag)
+                           result
+                           (add-region result ctx metadata))
+                         local-absolute-coords-key true)))
+              (throw (ex-info "Unknown primitive tag"
+                              {:tag tag, :path *evaluation-path*})))))
         (fn? (first node))
         ;; User component as function: [my-comp props? child*]
         (let [comp-fn (first node)
@@ -650,14 +812,17 @@
    - root-form: The hiccup/component to evaluate.
    - props: Props for the root component (if any).
    - snapshot: Atom snapshot map.
-   - capabilities: Map containing capabilities like :measure-text.
+   - capabilities: Map containing :measure-text and :postgraphics/version
+     (defaults to 4 for legacy terminals).
+   A :gui/scroll takes :width, :height, :offset [x y], and :axis
+   (:y by default, :x or :free). The application supplies the current offset.
    Returns a complete dao.postgraphics frame program (a vector of ops):
    the root contribution's :flow followed by its :overlay."
   [root-form props snapshot capabilities]
   (binding [*snapshot* snapshot
             *capabilities* capabilities
             *evaluation-path* []]
-    (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0}
+    (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
           constraints {:max-width :unbounded, :max-height :unbounded}
           result
           (case (resolve-root-mode root-form props)
@@ -672,4 +837,22 @@
                                   (if (arity-mismatch? e)
                                     (compile-node [root-form] constraints ctx)
                                     (throw e)))))]
-      (vec (concat (:flow result) (:overlay result))))))
+      (let [ops (vec (concat (:flow result) (:overlay result)))]
+        (second
+          (reduce-kv
+            (fn [[seen frame] i op]
+              (if (::authored-region? op)
+                (let [{:keys [node-id recognizers interactive-events]} (:op/meta op)
+                      ids (concat (map #(vector node-id (:recognizer/id %)) recognizers)
+                                  (map #(vector node-id %) interactive-events))
+                      duplicated? (some #(contains? seen %) ids)]
+                  (when duplicated?
+                    (interaction-error! (if (seq recognizers)
+                                          :duplicate-recognizer
+                                          :duplicate-interactive-target)
+                                        {:node-id node-id}))
+                  [(into seen ids)
+                   (conj frame (assoc-in (dissoc op ::authored-region?)
+                                         [:op/meta :op/precedence] i))])
+                [seen (conj frame op)]))
+            [#{} []] ops))))))

@@ -300,10 +300,14 @@
 
 (defn resolve-clip-rect
   [m rect viewport-height]
-  (when-not (:translate-only? m)
-    (reject! "clip/push-rect requires translate-only ancestry"))
   (let [[x y w h] rect]
-    [(+ x (:tx m)) (- viewport-height (+ y (:ty m) h)) w h]))
+    (if (:translate-only? m)
+      [(+ x (:tx m)) (- viewport-height (+ y (:ty m) h)) w h]
+      {:clip/quad (mapv (fn [pt]
+                          (let [[sx sy] (transform-point m pt)]
+                            [sx (- viewport-height sy)]))
+                        [[x y] [(+ x w) y] [(+ x w) (+ y h)] [x (+ y h)]])
+       :clip/bounds (cart-rect->screen (transformed-rect m rect) viewport-height)})))
 
 
 (defn affine-scale-x
