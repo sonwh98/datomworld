@@ -7,7 +7,8 @@
     [clojure.string :as str]
     [dao.gui.event.decl :as decl]
     [dao.gui.event.policy :as policy]
-    [dao.gui.layout :as layout]))
+    [dao.gui.layout :as layout]
+    [dao.gui.text :as text]))
 
 
 (def ^:dynamic *evaluation-path* [])
@@ -15,6 +16,7 @@
 (def ^:dynamic *capabilities* nil)
 (def ^:dynamic *current-context* nil)
 (def ^:dynamic *constraints* nil)
+(def ^:dynamic ^:private *theme* {})
 (def ^:dynamic ^:private *memo-cache* nil)
 (def ^:dynamic ^:private *memo-enabled?* false)
 (def ^:dynamic ^:private *diagnostics* nil)
@@ -496,7 +498,7 @@
    into the frame program, regardless of which primitive carries them."
   #{:min-width :min-height :max-width :max-height :padding :aspect-ratio
     :flex :alignment :z-index :gui/memo-key :gui/cache-layer? :node-id :gui/id :gui/gestures :gui/touch-action
-    :gui/focusable :on-tap :on-wheel :on-hover :on-key :on-text})
+    :gui/style :gui/theme :gui/focusable :on-tap :on-wheel :on-hover :on-key :on-text})
 
 
 (defn- op-attrs
@@ -712,6 +714,139 @@
                    (:flow emitted)))))
 
 
+(defn- editor?
+  [tag]
+  (contains? #{:gui/text-area :gui/text-input} tag))
+
+
+(defn- token
+  [category value]
+  (if (keyword? value) (get-in *theme* [category value]) value))
+
+
+(defn- styled
+  [tag {:keys [width height] :as result} {:keys [gui/style]}]
+  (if (and (affine-profile?) style (pos? width) (pos? height))
+    (let [{:keys [fill stroke stroke-width radius elevation blur blend]} style
+          fill (token :palette fill)
+          stroke (token :palette stroke)
+          radius (or (token :radii radius) 0)
+          radii (if (number? radius) (vec (repeat 4 radius)) radius)
+          bounds {:rect [0 0 width height] :radii radii}
+          shadow (when-let [shadow (token :elevation elevation)]
+                   (update shadow :color (partial token :palette)))
+          blur (if (number? blur) {:radius blur} blur)
+          decoration
+          (cond-> []
+            (:color shadow) (conj (merge {:op/kind :draw/box-shadow :offset [0 0]
+                                          :spread 0 :blur-radius 0}
+                                         shadow bounds))
+            (pos? (or (:radius blur) 0)) (conj (merge blur bounds {:op/kind :backdrop/blur}))
+            (or fill stroke)
+            (into (cond-> []
+                    blend (conj {:op/kind :state/blend-2d :mode blend})
+                    true (conj (merge bounds
+                                      (cond-> {:op/kind :draw/rrect}
+                                        fill (assoc :fill fill)
+                                        stroke (assoc :stroke stroke)
+                                        stroke-width (assoc :stroke-width stroke-width))))
+                    blend (conj {:op/kind :state/blend-2d :mode :source-over}))))]
+      (assoc result :flow (if (and (= :rect tag) (or fill stroke))
+                            decoration
+                            (into decoration (:flow result)))))
+    result))
+
+
+(defn- range-rects
+  [shape [a b]]
+  (keep (fn [{[start end] :range :keys [width height y carets]}]
+          (let [lo (max (min a b) start)
+                hi (min (max a b) end)
+                x-at (fn [offset]
+                       (or (get carets offset)
+                           (when (= offset end) width)
+                           (first (text/caret-rect shape offset))))]
+            (when (< lo hi)
+              (let [x1 (x-at lo) x2 (x-at hi)]
+                (when (and (some? x1) (some? x2) (pos? height))
+                  (let [width (abs (- x2 x1))]
+                    (when (pos? width)
+                      [(min x1 x2) y width height])))))))
+        (:lines shape)))
+
+
+(defn- shaped-text
+  [tag attrs constraints]
+  (let [editor? (editor? tag)
+        id (:gui/id attrs)
+        _ (when (and editor? (nil? id))
+            (throw (ex-info "Text editor requires :gui/id" {:tag tag})))
+        shaper (:shape-text *capabilities*)
+        _ (when-not shaper
+            (throw (ex-info "shape-text capability missing" {:tag tag})))
+        state (when editor?
+                (when *memo-reads* (vswap! *memo-reads* conj [:gui/state id]))
+                (merge (text/editor-state (:value attrs ""))
+                       (get-in *snapshot* [:gui/state id]) (:gui/state attrs)))
+        {:keys [value selection composition]} (when editor? (text/display state))
+        typography (merge {:font-size 14}
+                          (token :typography (get-in attrs [:gui/style :typography]))
+                          (select-keys attrs [:font-family :font-size :weight :italic? :color :underline?]))
+        resolve-color (fn [style]
+                        (if-let [color (token :palette (:color style))]
+                          (assoc style :color color)
+                          (dissoc style :color)))
+        spans (mapv #(resolve-color (merge typography %))
+                    (if editor? [{:text value}] (:spans attrs [])))
+        offsets (reductions + 0 (map #(count (text/scalars (:text %))) spans))
+        span-ranges (map #(assoc %1 :range [%2 %3]) spans offsets (rest offsets))
+        padding (or (token :spacing (get-in attrs [:gui/style :padding])) 0)
+        [top right bottom left] (if (number? padding) (repeat 4 padding) padding)
+        horizontal (+ left right)
+        vertical (+ top bottom)
+        limit (:max-width (layout/box constraints attrs))
+        wrap? (if editor? (get attrs :wrap? (or (= :gui/text-area tag) (:multiline? attrs))) (get attrs :wrap? true))
+        shape (shaper {:spans spans
+                       :max-width (if (and wrap? (number? limit))
+                                    (max 0 (- limit horizontal)) :unbounded)
+                       :wrap? wrap?})
+        w (layout/size constraints attrs :width (+ (:width shape) horizontal))
+        h (layout/size constraints attrs :height (+ (:height shape) vertical))
+        [sx sy] (:scroll-offset state [0 0])
+        origin [(- left sx) (- top sy)]
+        focused? (and editor? (or (:focused? attrs) (:focused? state)))
+        caret (when focused? (text/caret-rect shape (second selection)))
+        color (:color (resolve-color typography) [0 0 0 1])
+        draw (fn [rect fill] {:op/kind :draw/fill-rect :rect rect :color fill})
+        ops (vec (concat
+                   (when (and focused? selection)
+                     (map #(draw % (or (token :palette :selection) [0.25 0.5 1 0.35]))
+                          (range-rects shape selection)))
+                   (if (affine-profile?)
+                     (map #(assoc % :op/kind :draw/glyph-run) (:glyph-runs shape))
+                     [{:op/kind :draw/text :text (apply str (map :text spans))
+                       :position [0 0] :font-size (:font-size typography) :color color}])
+                   (for [{:keys [underline? range color]} span-ranges
+                         :when underline?
+                         [x y width _] (range-rects shape range)]
+                     (draw [x y width 1] (or color [0 0 0 1])))
+                   (when composition
+                     (for [[x y width _] (range-rects shape composition)]
+                       (draw [x y width 1] color)))
+                   (when caret [(draw caret color)])))
+        ops (if (= [0 0] origin) ops
+                (transform-ops {:op/kind :transform/push :translate origin} ops))]
+    {:width w :height h :overlay []
+     :text-geometry {:shape (dissoc shape :glyph-runs) :origin origin
+                     :caret (when caret
+                              (let [[x y cw ch] caret]
+                                [(+ x (first origin)) (+ y (second origin)) cw ch]))}
+     :flow (if (and editor? (pos? w) (pos? h))
+             (into [{:op/kind :clip/push-rect :rect [0 0 w h]}]
+                   (conj ops {:op/kind :clip/pop}))
+             ops)}))
+
+
 (defn- handle-primitive
   [tag attrs children constraints ctx metadata]
   (let [abs-x (:abs-x ctx)
@@ -722,9 +857,10 @@
       :gui/grid (grid-layout attrs children (layout/box constraints attrs) ctx)
       :gui/stack (stack-layout attrs children (layout/box constraints attrs) ctx)
       (:gui/list :gui/table) (virtual-layout attrs (layout/box constraints attrs) ctx)
-      (:column :row :stack :gui/button :gui/text-input)
-      (let [layout-tag (if (#{:gui/button :gui/text-input} tag) :stack tag)
-            _ (when (#{:gui/button :gui/text-input} tag)
+      (:gui/rich-text :gui/text-area :gui/text-input) (shaped-text tag attrs constraints)
+      (:column :row :stack :gui/button)
+      (let [layout-tag (if (= :gui/button tag) :stack tag)
+            _ (when (= :gui/button tag)
                 (doseq [dimension [:width :height]
                         :when (some? (get attrs dimension))]
                   (check-non-negative-dim! tag dimension (get attrs dimension))))
@@ -894,10 +1030,20 @@
         (let [[tag attrs children] (normalize-hiccup node)]
           (let [tag (get {:gui/text :text, :gui/image :image} tag tag)]
             (if (#{:column :row :stack :text :image :rect :clip :transform :gui/scroll
-                   :gui/button :gui/text-input :gui/row :gui/column :gui/wrap
+                   :gui/button :gui/text-input :gui/text-area :gui/rich-text :gui/row :gui/column :gui/wrap
                    :gui/grid :gui/stack :gui/list :gui/table} tag)
               (binding [*evaluation-path* (conj *evaluation-path* tag)]
-                (let [metadata (interaction tag attrs)
+                (let [editor-attrs (if (editor? tag)
+                                     (merge {:node-id (:gui/id attrs)
+                                             :on-tap true :on-hover true :on-text true :on-key true
+                                             :gui/focusable true
+                                             :gui/gestures [{:recognizer/id [(:gui/id attrs) :select]
+                                                             :gesture/kind :pan
+                                                             :machine :dao.gui.event/pan
+                                                             :config {:axis :free :contacts 1}}]}
+                                            attrs)
+                                     attrs)
+                      metadata (interaction tag editor-attrs)
                       _ (when metadata
                           (require-compatible-transform!
                             (if (and (= :transform tag)
@@ -908,7 +1054,14 @@
                             "Interactive region emitted under non-translation transform"))
                       ctx (cond-> ctx metadata
                                   (update :interaction/path conj metadata))
-                      result (handle-primitive tag attrs children constraints ctx metadata)]
+                      result (styled tag (handle-primitive tag attrs children constraints ctx metadata) attrs)
+                      metadata (cond-> metadata
+                                 (and metadata (:text-geometry result))
+                                 (assoc :text/geometry (:text-geometry result))
+                                 (editor? tag)
+                                 (assoc :text/editor-id (:gui/id attrs)
+                                        :text/single-line? (and (= tag :gui/text-input)
+                                                                (not (:multiline? attrs)))))]
                   (assoc (if (#{:clip :transform :gui/scroll} tag)
                            result
                            (add-region result ctx metadata))
@@ -1018,12 +1171,19 @@
             (memo-warning! :non-translate-cache-layer))]
     (if reason
       (do (memo-warning! reason) (compile-box node attrs constraints ctx))
-      (let [key [dependencies constraints *capabilities* (:translate-only? ctx)
+      (let [key [dependencies constraints *capabilities* *theme*
+                 (:translate-only? ctx)
                  (if (fn? (first node)) (drop 2 node) node)]
-            entry (when *memo-enabled?* (get @*memo-cache* key))]
-        (if (and entry (every? #(and (contains? *snapshot* %)
-                                     (= (get (nth dependencies 3) %) (get *snapshot* %)))
-                               (:reads entry)))
+            entry (when *memo-enabled?* (get @*memo-cache* key))
+            editor-reads (fn [reads]
+                           (into {} (keep (fn [read]
+                                            (when (vector? read)
+                                              [read (get-in *snapshot* read)])))
+                                 reads))]
+        (if (and entry (= (:editor-reads entry) (editor-reads (:reads entry)))
+                 (every? #(and (contains? *snapshot* %)
+                               (= (get (nth dependencies 3) %) (get *snapshot* %)))
+                         (remove vector? (:reads entry))))
           (do (when *memo-reads* (vswap! *memo-reads* into (:reads entry)))
               (replay-memo entry ctx))
           (let [diagnostic-count (count @*diagnostics*)
@@ -1031,7 +1191,8 @@
                 result (binding [*memo-reads* reads] (compile-box node attrs constraints ctx))
                 db-slice (nth dependencies 3)
                 undeclared? (some #(or (not (map? db-slice)) (not (contains? db-slice %))
-                                       (not= (get db-slice %) (get *snapshot* %))) @reads)
+                                       (not= (get db-slice %) (get *snapshot* %)))
+                                  (remove vector? @reads))
                 _ (when *memo-reads* (vswap! *memo-reads* into @reads))]
             (when undeclared? (memo-warning! :undeclared-db-read))
             (when (seq (:overlay result)) (memo-warning! :overlay))
@@ -1040,7 +1201,8 @@
                                                       (- (:abs-y ctx)))
                     entry (assoc (relative-regions local-flow (count (:interaction/path ctx)))
                                  :contribution (dissoc result :flow)
-                                 :reads @reads)]
+                                 :reads @reads
+                                 :editor-reads (editor-reads @reads))]
                 (vswap! *memo-cache* assoc key entry)))
             result))))))
 
@@ -1112,9 +1274,10 @@
 (defn- compile-node
   [node constraints ctx]
   (let [attrs (node-attrs node)]
-    (if (and *memo-cache* (contains? attrs :gui/memo-key))
-      (compile-memo node attrs constraints ctx)
-      (compile-box node attrs constraints ctx))))
+    (binding [*theme* (merge-with merge *theme* (:gui/theme attrs))]
+      (if (and *memo-cache* (contains? attrs :gui/memo-key))
+        (compile-memo node attrs constraints ctx)
+        (compile-box node attrs constraints ctx)))))
 
 
 (defn- fn-accepts-arity?
@@ -1195,6 +1358,16 @@
    - snapshot: Atom snapshot map.
    - capabilities: Map containing :measure-text and :postgraphics/version
      (defaults to 4 for legacy terminals).
+   :shape-text accepts {:spans [...] :max-width number-or-:unbounded :wrap? bool}.
+   It returns :width, :height, :glyph-runs (v6 glyph payloads), :lines
+   (maps with :range [start end], :y, :width, :height and optional
+   :carets {offset x}), and :carets {offset [x y width height]}.
+   Text offsets count Unicode scalars. Editors read [:gui/state id] from
+   the snapshot and accept :gui/state overrides. Editor regions expose
+   :text/geometry for dao.gui.text/step and IME placement.
+   Inherited :gui/theme maps can be provided in the snapshot or props.
+   :gui/style uses :fill/:stroke, :radius, :elevation, :typography and
+   :padding for literal values or theme token keys, plus :blur and :blend.
    A :gui/scroll takes :width, :height, :offset [x y], and :axis
    (:y by default, :x or :free). The application supplies the current offset.
    Returns a complete dao.postgraphics frame program (a vector of ops):
@@ -1202,6 +1375,7 @@
   [root-form props snapshot capabilities]
   (binding [*snapshot* snapshot
             *capabilities* capabilities
+            *theme* (merge-with merge (:gui/theme snapshot) (:gui/theme props))
             *evaluation-path* []]
     (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
           constraints {:min-width 0, :max-width :unbounded,

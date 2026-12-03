@@ -3,6 +3,7 @@
             [dao.gui.compiler :as gui]
             [dao.gui.event :as event]
             [dao.gui.event.util :as u]
+            [dao.gui.text :as text]
             [dao.postgraphics.lowering :as lowering]))
 
 
@@ -376,3 +377,231 @@
         (is (= {} (:cache-out result)))
         (is (= :dao.gui/memo-ineligible (get-in result [:diagnostics 0 :diagnostic/kind])))
         (is (= reason (get-in result [:diagnostics 0 :reason])))))))
+
+
+(defn- fixture-shaper
+  [{:keys [spans]}]
+  (let [width (* 10 (reduce + (map #(count (text/scalars (:text %))) spans)))
+        count-chars (quot width 10)]
+    {:width width :height 20
+     :lines [{:range [0 count-chars] :y 0 :width width :height 20}]
+     :carets (into {} (map (fn [i] [i [(* i 10) 0 1 20]]))
+                   (range (inc count-chars)))
+     :glyph-runs [{:glyph/atlas ::atlas :glyph/mode :coverage
+                   :glyph/quads [{:dst [0 0 10 20] :uv [0 0 1 1]}]}]}))
+
+
+(deftest text-editor-replays-focused-input
+  (let [base (assoc (text/editor-state "前\n後") :selection [0 1])
+        ime {:event/kind :ime-preedit :event/phase :update :text "にほん"
+             :selection {:start 1 :length 2}}
+        key (fn [code modifiers]
+              {:event/kind :keyboard :event/phase :down
+               :focus-id ::editor :key {:code code}
+               :modifiers modifiers})
+        commit (fn [s] {:event/kind :text-commit :event/phase :commit :text s})
+        trace [ime (commit "日本") (key :a #{:control}) (key :c #{:control})
+               (key :v #{:control}) (commit "別\n語") (key :z #{:control})
+               (key :z #{:control :shift})]
+        replay #(rest (reductions (fn [{:keys [state]} event] (text/step state event {}))
+                                  {:state base} trace))
+        [preedit committed _ copied pasted replaced undone redone] (replay)]
+    (is (= (replay) (replay)))
+    (is (= "前\n後" (get-in preedit [:state :value])))
+    (is (= {:value "にほん\n後" :selection [1 3] :composition [0 3]}
+           (text/display (:state preedit))))
+    (is (nil? (get-in (text/step (:state preedit) (assoc ime :event/phase :cancel) {})
+                      [:state :preedit])))
+    (is (= "日本\n後" (get-in committed [:state :value])))
+    (is (= [{:effect/kind :dao.gui/clipboard-write :focus-id ::editor :text "日本\n後"}]
+           (:effects copied)))
+    (is (= [{:effect/kind :dao.gui/clipboard-read :focus-id ::editor}] (:effects pasted)))
+    (is (= [0 4] (get-in undone [:state :selection])))
+    (is (= (:state replaced) (:state redone)))
+    (is (= "日本\n後" (get-in (text/step base (commit "日本\n") {:single-line? true}) [:state :value])))
+    (let [shape (fixture-shaper {:spans [{:text "前\n後"}]})
+          packet (fn [phase x]
+                   {:event/kind :pointer :phase phase :pointer {:id 1}
+                    :local-position {:x x :y 0}})]
+      (is (= [1 3] (:selection
+                     (reduce #(-> (text/step %1 %2 {:shape shape}) :state)
+                             base [(packet :down 10) (packet :move 20) (packet :up 30)])))))))
+
+
+(deftest lowers-shaped-and-themed-widgets
+  (let [requests (atom [])
+        caps (assoc capabilities :shape-text
+                    (fn [spec] (swap! requests conj spec) (fixture-shaper spec)))
+        gradient {:paint/kind :linear-gradient :start [0 0] :end [100 0]
+                  :stops [[0 [0 0 0 1]] [1 [1 1 1 1]]]}
+        db {:gui/theme {:palette {:surface gradient :accent [1 0 0 1]} :radii {:medium 8}
+                        :spacing {:inset 4} :typography {:body {:font-size 18}}
+                        :elevation {:raised {:blur-radius 4 :color [0 0 0 0.5]}}}
+            :gui/state {::editor {:value "日本\n語" :selection [0 2] :scroll-offset [0 3]}}}
+        style {:fill :surface :radius :medium :elevation :raised :padding :inset
+               :typography :body :blur 5 :blend :multiply}
+        widget (fn [tag]
+                 [tag {:gui/id ::editor :node-id ::field :width 100 :height 32
+                       :focused? true :multiline? true :gui/style style}])]
+    (doseq [tag [:gui/text-input :gui/text-area]]
+      (let [frame (gui/compile-ui (widget tag) nil db caps)
+            kinds (mapv :op/kind frame)
+            metadata (::field (metadata-by-node frame))
+            rect (first (filter #(= :draw/rrect (:op/kind %)) frame))]
+        (is (= ::editor (:text/editor-id metadata)))
+        (is (= #{:focus :pointer :tap :pan :keyboard :text} (:interactive-events metadata)))
+        (is (= {:spans [{:text "日本\n語" :font-size 18}] :wrap? true :max-width 92}
+               (peek @requests)))
+        (is (= [8 8 8 8] (:radii rect)))
+        (is (= gradient (:fill rect)))
+        (is (= [[0.25 0.5 1 0.35] [0 0 0 1]]
+               (mapv :color (filter #(= :draw/fill-rect (:op/kind %)) frame))))
+        (is (= [:meta/region :draw/box-shadow :backdrop/blur :state/blend-2d
+                :draw/rrect :state/blend-2d :clip/push-rect :transform/push
+                :draw/fill-rect :draw/glyph-run :draw/fill-rect :transform/pop :clip/pop]
+               kinds))
+        (is (= {:subscription/op :ime/set-rect :focus/id ::field :rect [24 1 1 20]}
+               (text/ime-rect-request ::field (get-in metadata [:text/geometry :caret]))))))
+    (let [rich [:gui/rich-text {:width 30
+                                :spans [{:text "A" :font-family :sans :italic? true :weight 700}
+                                        {:text "漢" :underline? true :color :accent}]}]
+          frame (gui/compile-ui rich nil db caps)]
+      (is (= 30 (:max-width (peek @requests))))
+      (is (= [{:text "A" :font-size 14 :font-family :sans :italic? true :weight 700}
+              {:text "漢" :font-size 14 :underline? true :color [1 0 0 1]}]
+             (:spans (peek @requests))))
+      (is (= [:draw/glyph-run :draw/fill-rect] (mapv :op/kind frame))))
+    (is (empty? (gui/compile-ui [:gui/button {:width 10 :height 10 :gui/style style}]
+                                nil db {:postgraphics/version 4})))))
+
+
+(deftest routed-ime-commit-and-candidate-rect
+  (let [t u/t0
+        packet (fn [seq kind fields]
+                 (u/rt (+ seq 3) (+ t seq) :text
+                       (merge {:input/kind kind :input-seq seq :generation-id u/generation
+                               :time-us (+ t seq) :focus-id ::editor} fields)))
+        inputs [(u/rt 0 t :terminal (u/coordinate-space-change {:coordinate-space-id u/space-id}))
+                (u/rt 1 t :subscription {:subscription/op :focus/set :focus/id ::editor
+                                         :node-id ::field})
+                (u/rt 2 t :subscription (text/ime-rect-request ::editor [4 8 1 20]))
+                (packet 0 :ime-preedit {:text "にほん" :selection {:start 0 :length 3}})
+                (packet 1 :text-commit {:text "日本"})]
+        outputs (:outputs (event/replay (event/initial-state) inputs))
+        edits (filter #(#{:ime-preedit :text-commit} (:event/kind %)) outputs)]
+    (is (= [:ime-preedit :text-commit] (mapv :event/kind edits)))
+    (is (= [::field ::field] (mapv :node-id edits)))
+    (is (= [[4 8 1 20]] (mapv :rect (filter #(= :dao.gui.event/ime-rect-request
+                                                (:effect/kind %)) outputs))))
+    (is (= "日本" (:value (reduce #(-> (text/step %1 %2 {}) :state)
+                                (text/editor-state "") edits))))))
+
+
+(deftest wrapped-shape-offset-geometry
+  (let [shape {:carets {0 [0 20 1 20] 1 [10 20 1 20] 2 [0 0 1 20]
+                        3 [10 0 1 20] 4 [20 0 1 20]}}
+        down {:event/kind :keyboard :event/phase :down :key {:code :arrow-down}
+              :modifiers #{:shift}}
+        ;; The shaper's line coordinates and editor navigation share the
+        ;; same local coordinate frame.
+        state (assoc (text/editor-state "日本語文") :selection [1 1])]
+    (is (= 1 (text/hit-test shape [11 30])))
+    (is (= 3 (text/hit-test shape [11 10])))
+    (is (= [10 20 1 20] (text/caret-rect shape 1)))
+    (is (= [1 3] (get-in (text/step state down {:shape shape}) [:state :selection])))
+    (is (= ["A" "😀" "日"] (vec (text/scalars "A😀日"))))))
+
+
+(deftest preedit-is-shaped-without-changing-committed-value
+  (let [shape {:width 20 :height 40
+               :lines [{:range [0 2] :y 20 :width 20 :height 20}
+                       {:range [2 4] :y 0 :width 20 :height 20}]
+               :carets {0 [0 20 1 20] 1 [10 20 1 20] 2 [0 0 1 20]
+                        3 [10 0 1 20] 4 [20 0 1 20]}}
+        caps (assoc capabilities :shape-text
+                    (fn [{:keys [spans max-width]}]
+                      (is (= 20 max-width))
+                      (is (= ["あ日本い"] (mapv :text spans)))
+                      shape))
+        state (assoc (text/editor-state "あい")
+                     :selection [1 1]
+                     :preedit {:text "日本" :range [1 1] :selection {:start 2 :length 0}})
+        frame (gui/compile-ui [:gui/text-area {:gui/id ::editor :width 20 :focused? true}]
+                              nil {:gui/state {::editor state}} caps)
+        rectangles (mapv :rect (filter #(= :draw/fill-rect (:op/kind %)) frame))]
+    (is (= "あい" (:value state)))
+    (is (= [[10 20 10 1] [0 0 10 1] [10 0 1 20]] rectangles))))
+
+
+(deftest axis-aligned-editor-drag-replays
+  (let [caps (assoc capabilities :postgraphics/version 4 :shape-text fixture-shaper)
+        frame (gui/compile-ui [:column
+                               [:rect {:width 60 :height 40}]
+                               [:gui/text-area {:gui/id ::editor :value "abcd"
+                                                :width 60 :height 30
+                                                :gui/style {:padding [3 2 1 5]}}]]
+                              nil nil caps)
+        {:keys [screen-rect op/meta paint-order]}
+        (first (:geometry-report (lowering/lower-frame frame caps)))
+        [x y width height] screen-rect
+        bounds {:x x :y y :width width :height height}
+        geometry {:message/kind :dao.terminal/presented-geometry
+                  :generation-id u/generation :coordinate-space-id u/space-id
+                  :frame-id u/frame-id
+                  :nodes [(assoc meta :regions [{:bounds bounds :paint-order paint-order}])]}
+        {:keys [shape origin]} (get-in (metadata-by-node frame) [::editor :text/geometry])
+        [ox oy] origin
+        inputs [(u/rt 0 u/t0 :terminal (u/coordinate-space-change {:coordinate-space-id u/space-id}))
+                (u/rt 1 u/t0 :geometry geometry)
+                (u/rt 2 u/t0 :profile (u/input-profile {}))
+                (u/rt 3 u/t0 :subscription (assoc (u/sub-add "select" ::editor :pointer) :raw? true))
+                (pointer 4 :down 1 (+ x ox 10) (+ y oy 5))
+                (pointer 5 :move 1 (+ x ox 20) (+ y oy 5))
+                (pointer 6 :up 1 (+ x ox 40) (+ y oy 5))]
+        events (into [] (comp (filter #(= "select" (:subscription/id %))) (map :event))
+                     (:outputs (event/replay (event/initial-state) inputs)))
+        states (rest (reductions (fn [state packet]
+                                   (:state (text/step state packet {:shape shape :origin origin :bounds bounds})))
+                                 (text/editor-state "abcd") events))]
+    (is (= [:down :move :up] (mapv :phase events)))
+    (is (not-any? :local-position events))
+    (is (= [[1 1] [1 2] [1 4]] (mapv :selection states)))
+    (is (nil? (:selection-pointer (last states))))))
+
+
+(deftest editor-enter-follows-line-mode
+  (doseq [code [:enter :Enter]]
+    (let [state (assoc (text/editor-state "abc") :selection [1 2])
+          event {:event/kind :keyboard :phase :down :key {:code code}}]
+      (is (= "a\nc" (get-in (text/step state event {}) [:state :value])))
+      (is (= state (:state (text/step state event {:single-line? true})))))))
+
+
+(deftest editor-memo-invalidates-only-for-read-state
+  (let [calls (volatile! [])
+        caps (assoc capabilities :shape-text
+                    (fn [{:keys [spans] :as request}]
+                      (vswap! calls conj (:text (first spans)))
+                      (fixture-shaper request)))
+        editor (fn [_] [:gui/text-input {:gui/id ::editor}])
+        form [editor {:gui/memo-key [::editor-widget {} nil nil caps]}]
+        run (fn [states cache] (gui/compile form nil {:gui/state states} caps cache))
+        initial (run {} {})
+        hit (run {::other {:value "other"}} (:cache-out initial))
+        miss (run {::editor {:value "changed"}} (:cache-out hit))]
+    (is (= ["" "changed"] @calls))
+    (is (= (:frame initial) (:frame hit)))
+    (is (not= (:frame hit) (:frame miss)))))
+
+
+(deftest styled-rect-emits-only-resolved-decoration
+  (let [theme {:palette {:black [0 0 0 1]}
+               :elevation {:raised {:color :black}}}
+        frame (gui/compile-ui [:rect {:width 30 :height 20 :gui/theme theme
+                                      :gui/style {:fill :black :stroke :unknown :radius 4
+                                                  :elevation :raised :blur 0}}]
+                              nil {:gui/theme theme} capabilities)]
+    (is (= [:draw/box-shadow :draw/rrect] (mapv :op/kind frame)))
+    (is (= [0 0 0 1] (:color (first frame)) (:fill (second frame))))
+    (is (not (contains? (second frame) :stroke)))
+    (is (not-any? #(or (contains? % :gui/style) (contains? % :gui/theme)) frame))))
