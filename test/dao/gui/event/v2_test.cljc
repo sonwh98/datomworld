@@ -1296,3 +1296,140 @@
     (doseq [op [:pointer-lock/request :gamepad/rumble]]
       (is (= :dao.gui.event/malformed-subscription-command
              (diagnostic :subscription {:subscription/op op}))))))
+
+
+(defn- chromium-nodes
+  []
+  [(node ::chromium-node
+         [(entry ::outer {:scroll/can-scroll #{:up :down}})
+          (entry ::chromium-node {:foreign/id ::chromium})]
+         [(rect-region 24 16 96 32)])])
+
+
+(defn- surface-input
+  [seq kind gen attrs]
+  (editor-input seq :foreign-surface
+                (merge {:input/kind kind, :foreign/id ::chromium,
+                        :attachment/gen gen}
+                       attrs)))
+
+
+(defn- chromium-effects
+  [outputs]
+  (filterv #(= ::chromium (:foreign/id %)) (filter :effect/kind outputs)))
+
+
+(deftest chromium-local-input-focus-and-ime
+  (let [boot (boot-with (chromium-nodes))
+        down (down-input 11 (+ u/t0 11) 1 40.0 20.0)
+        wheel (wheel-input 12 (+ u/t0 12) {})
+        state (:state (step* boot (surface-input 10 :foreign-surface/attached 3 {})))
+        {:keys [outputs]}
+        (event/replay state
+                      [down wheel
+                       (editor-input 13 :subscription
+                                     {:subscription/op :focus/set,
+                                      :focus/id ::editing, :node-id ::chromium-node})
+                       (editor-text 14 :ime-preedit ::editing "に"
+                                    {:selection {:start 1, :length 0}})
+                       (editor-text 15 :text-commit ::editing "日" {})
+                       (editor-input 16 :subscription
+                                     {:subscription/op :focus/clear,
+                                      :focus/id ::editing})])
+        [click scroll focus preedit commit blur :as effects] (chromium-effects outputs)]
+    (is (empty? (chromium-effects (:outputs (event/replay boot [down wheel])))))
+    (is (= [:foreign-surface/input :foreign-surface/input :foreign-surface/focus
+            :foreign-surface/ime :foreign-surface/ime :foreign-surface/focus]
+           (mapv :effect/kind effects)))
+    (is (= [11 12 13 14 15 16] (mapv :origin/seq effects)))
+    (is (= [3 3 3 3 3 3] (mapv :attachment/gen effects)))
+    (is (= {:x 16.0 :y 4.0} (get-in click [:packet :samples 0 :position])
+           (get-in scroll [:packet :position])))
+    (is (= {:x 0.0 :y -48.0} (get-in scroll [:packet :delta])))
+    (is (true? (:focused? focus)))
+    (is (= [:preedit "に" {:start 1 :length 0}]
+           ((juxt :phase :text :selection) preedit)))
+    (is (= [:commit "日"] ((juxt :phase :text) commit)))
+    (is (false? (:focused? blur)))))
+
+
+(deftest chromium-overlay-intercepts-input
+  (let [overlay (node ::overlay [(entry ::overlay)]
+                      [(rect-region 24 16 96 32 101)])
+        {:keys [outputs]}
+        (event/replay (boot-with (conj (chromium-nodes) overlay))
+                      [(surface-input 10 :foreign-surface/attached 3 {})
+                       (down-input 11 (+ u/t0 11) 1 40.0 20.0)
+                       (wheel-input 12 (+ u/t0 12) {})])]
+    (is (= ::overlay (:node-id (first (pointer-events outputs)))))
+    (is (empty? (chromium-effects outputs)))
+    (is (empty? (wheel-events outputs)))))
+
+
+(deftest chromium-overscroll-yield-is-correlated-once
+  (let [state (:state (event/replay (boot-with-subs (chromium-nodes)
+                                                    (u/sub-add "outer" ::outer :wheel))
+                                    [(surface-input 10 :foreign-surface/attached 3 {})
+                                     (surface-input 11 :foreign-surface/detached 2 {})
+                                     (wheel-input 12 (+ u/t0 12) {})]))
+        yield (fn [seq origin gen]
+                (surface-input seq :foreign-surface/gesture-yield gen
+                               {:origin/seq origin, :axis :y, :delta -18, :velocity -2}))
+        after-layout (:state (step* state (editor-input 13 :geometry (geom 43 []))))
+        handed-off (step* after-layout (yield 14 12 3))
+        duplicate (step* (:state handed-off) (yield 15 12 3))
+        detached (:state (step* (:state duplicate)
+                                (surface-input 16 :foreign-surface/detached 3 {})))
+        stale (step* detached (yield 17 12 3))
+        filled (:state (event/replay state (mapv #(wheel-input % (+ u/t0 %) {})
+                                                 (range 13 45))))
+        late (step* filled (yield 45 12 3))
+        reset-state (:state (step* state (editor-input 13 :terminal
+                                                       {:message/kind :dao.terminal/reset,
+                                                        :generation-id "fresh-generation"})))
+        after-reset (step* reset-state (yield 14 12 3))]
+    (is (= [::outer {:y -18} -2 12 {:x 16.0 :y 4.0}]
+           ((juxt :node-id :delta :velocity :origin/seq :local-position)
+            (first (wheel-events (:outputs handed-off))))))
+    (is (= ["outer"] (into [] (keep :subscription/id) (:outputs handed-off))))
+    (is (= 32 (count (:foreign-yields filled))))
+    (doseq [[result kind] [[duplicate :dao.gui.event/duplicate-gesture-yield]
+                           [stale :dao.gui.event/stale-attachment-gesture-yield]
+                           [late :dao.gui.event/late-gesture-yield]
+                           [after-reset :dao.gui.event/late-gesture-yield]]]
+      (is (= [kind] (mapv :diagnostic/kind (:outputs result))))
+      (is (empty? (wheel-events (:outputs result)))))))
+
+
+(deftest chromium-move-yield-preserves-sample-metadata
+  (let [time-us (+ u/t0 12)
+        move (assoc-in (move-input 12 time-us 1 44.0 22.0)
+                       [:runtime/value :pointer :modifiers] #{:shift})
+        {:keys [outputs]}
+        (event/replay (boot-with (chromium-nodes))
+                      [(surface-input 10 :foreign-surface/attached 3 {})
+                       (down-input 11 (+ u/t0 11) 1 40.0 20.0)
+                       move
+                       (surface-input 13 :foreign-surface/gesture-yield 3
+                                      {:origin/seq 12, :axis :y, :delta -18})])]
+    (is (= [[::outer :changed 12 time-us #{:shift} {:x 20.0 :y 6.0}]]
+           (mapv (juxt :node-id :phase :origin/seq :time-us :modifiers :local-position)
+                 (wheel-events outputs))))))
+
+
+(deftest chromium-pointer-capture-is-bound-to-attachment
+  (let [captured (:state (event/replay (boot-with (chromium-nodes))
+                                       [(surface-input 10 :foreign-surface/attached 3 {})
+                                        (down-input 11 (+ u/t0 11) 1 40.0 20.0)]))
+        up (assoc-in (up-input 14 (+ u/t0 14) 1 50.0 20.0)
+                     [:runtime/value :input-seq] 12)
+        release (step* captured up)
+        replaced (event/replay captured
+                               [(surface-input 12 :foreign-surface/detached 3 {})
+                                (surface-input 13 :foreign-surface/attached 4 {})
+                                up])
+        [effect] (chromium-effects (:outputs release))]
+    (is (= :up (get-in effect [:packet :phase])))
+    (is (= {:x 26.0 :y 4.0} (get-in effect [:packet :samples 0 :position])))
+    (is (= 3 (:attachment/gen effect)))
+    (is (empty? (chromium-effects (:outputs replaced))))))
