@@ -7,7 +7,7 @@
   (:require
     [dao.postgraphics.math :refer
      [approx-zero? build-camera camera-pos-from-view-matrix identity-mat4
-      mat4-mul matrix-valid-numbers? matrix4-affine? matrix4->affine
+      mat4-invert mat4-mul matrix-valid-numbers? matrix4-affine? matrix4->affine
       matrix4-translation-only? op->mat4 resolve-clip-rect
       transform-point transformed-rect cart-rect->screen]]
     [dao.gui.event.policy :as policy]
@@ -22,33 +22,46 @@
 
 (defn validate-camera!
   [op]
-  (case (:camera3d/projection op)
-    :perspective
-    (let [fov (:camera3d/fov op)
-          near (:camera3d/near op)
-          far (:camera3d/far op)
-          aspect (:camera3d/aspect op)]
-      (when-not (and (v/finite-number? fov)
-                     (v/finite-number? near)
-                     (v/finite-number? far))
-        (v/reject! "Perspective camera missing numeric fov, near, or far"))
-      (when-not (and (> fov 0.0) (< fov 180.0))
-        (v/reject! "FOV must be in (0, 180)"))
-      (when-not (> near 0.0) (v/reject! "Near must be > 0"))
-      (when-not (> (- far near) v/EPSILON) (v/reject! "Far must exceed near"))
-      (when (and aspect (not (and (v/finite-number? aspect) (> aspect 0.0))))
-        (v/reject! "Aspect must be positive")))
-    :orthographic (let [l (:camera3d/left op)
-                        r (:camera3d/right op)
-                        b (:camera3d/bottom op)
-                        t (:camera3d/top op)
-                        near (:camera3d/near op)
-                        far (:camera3d/far op)]
-                    (when-not (every? v/finite-number? [l r b t near far])
-                      (v/reject! "Orthographic camera missing numeric bounds"))
-                    (when-not (> r l) (v/reject! "Right must be > left"))
-                    (when-not (> t b) (v/reject! "Top must be > bottom")))
-    (v/reject! "Unknown camera projection"))
+  (if (or (= :camera3d/set-v5 (:op/kind op))
+          (contains? op :camera3d/projection-matrix))
+    (do
+      (let [pmatrix (:camera3d/projection-matrix op)]
+        (when-not (matrix-valid-numbers? pmatrix 16)
+          (v/reject! ":camera3d/projection-matrix must be a 16-element finite numeric vector"))
+        (when (every? #(zero? (double %)) pmatrix)
+          (v/reject! ":camera3d/projection-matrix must not be all zeros")))
+      (let [vmat (:camera3d/view-matrix op)]
+        (when-not (matrix-valid-numbers? vmat 16)
+          (v/reject! ":camera3d/view-matrix must be a 16-element finite numeric vector"))
+        (when-not (every? v/finite-number? (mat4-invert (mapv double vmat)))
+          (v/reject! ":camera3d/view-matrix must have a finite inverse"))))
+    (case (:camera3d/projection op)
+      :perspective
+      (let [fov (:camera3d/fov op)
+            near (:camera3d/near op)
+            far (:camera3d/far op)
+            aspect (:camera3d/aspect op)]
+        (when-not (and (v/finite-number? fov)
+                       (v/finite-number? near)
+                       (v/finite-number? far))
+          (v/reject! "Perspective camera missing numeric fov, near, or far"))
+        (when-not (and (> fov 0.0) (< fov 180.0))
+          (v/reject! "FOV must be in (0, 180)"))
+        (when-not (> near 0.0) (v/reject! "Near must be > 0"))
+        (when-not (> (- far near) v/EPSILON) (v/reject! "Far must exceed near"))
+        (when (and aspect (not (and (v/finite-number? aspect) (> aspect 0.0))))
+          (v/reject! "Aspect must be positive")))
+      :orthographic (let [l (:camera3d/left op)
+                          r (:camera3d/right op)
+                          b (:camera3d/bottom op)
+                          t (:camera3d/top op)
+                          near (:camera3d/near op)
+                          far (:camera3d/far op)]
+                      (when-not (every? v/finite-number? [l r b t near far])
+                        (v/reject! "Orthographic camera missing numeric bounds"))
+                      (when-not (> r l) (v/reject! "Right must be > left"))
+                      (when-not (> t b) (v/reject! "Top must be > bottom")))
+      (v/reject! "Unknown camera projection")))
   (when-let [pos (:camera3d/position op)]
     (when-not (v/vec3? pos) (v/reject! "camera3d/position must be vec3")))
   (when-let [rot (:camera3d/rotation op)]
@@ -587,10 +600,49 @@
 ;;                              fn taking [source], returns truthy if valid.
 ;; ---------------------------------------------------------------------------
 
+(defn- validate-eye-scopes!
+  [frame opts]
+  (loop [ops (seq frame) eye nil seen #{} target-depth 0 transform-depth 0 clip-depth 0 saved-depths nil]
+    (if-let [ops (seq ops)]
+      (let [op (first ops)
+            _ (when-not (map? op) (v/reject! "Op must be a map"))
+            kind (:op/kind op)]
+        (when (and (#{:xr/eye-begin :xr/eye-end} kind)
+                   (not= :xr-stereo (:surface/kind opts)))
+          (v/reject! "Eye scopes require an xr-stereo surface"))
+        (case kind
+          :xr/eye-begin
+          (let [next-eye (:xr/eye op)]
+            (when-not (#{:left :right} next-eye)
+              (v/reject! "Invalid XR eye"))
+            (when eye (v/reject! "Nested XR eye scope"))
+            (when (pos? target-depth)
+              (v/reject! "XR eye scope cannot open inside an offscreen target"))
+            (when (contains? seen next-eye) (v/reject! "Duplicate XR eye"))
+            (recur (next ops) next-eye (conj seen next-eye) target-depth transform-depth clip-depth
+                   [transform-depth clip-depth]))
+          :xr/eye-end
+          (do (when-not eye (v/reject! "XR eye end without begin"))
+              (when (pos? target-depth)
+                (v/reject! "XR eye scope cannot close inside an offscreen target"))
+              (when (not= saved-depths [transform-depth clip-depth])
+                (v/reject! "XR eye scope has unbalanced transform or clip stack"))
+              (recur (next ops) nil seen target-depth transform-depth clip-depth nil))
+          :target/push (recur (next ops) eye seen (inc target-depth) transform-depth clip-depth saved-depths)
+          :target/pop (recur (next ops) eye seen (max 0 (dec target-depth)) transform-depth clip-depth saved-depths)
+          :transform/push (recur (next ops) eye seen target-depth (inc transform-depth) clip-depth saved-depths)
+          :transform/pop (recur (next ops) eye seen target-depth (max 0 (dec transform-depth)) clip-depth saved-depths)
+          :clip/push-rect (recur (next ops) eye seen target-depth transform-depth (inc clip-depth) saved-depths)
+          :clip/pop (recur (next ops) eye seen target-depth transform-depth (max 0 (dec clip-depth)) saved-depths)
+          (recur (next ops) eye seen target-depth transform-depth clip-depth saved-depths)))
+      (when eye (v/reject! "Unclosed XR eye scope")))))
+
+
 (defn validate-frame!
   ([frame] (validate-frame! frame {}))
   ([frame opts]
    (when-not (vector? frame) (v/reject! "Frame must be a vector"))
+   (validate-eye-scopes! frame opts)
    (loop [ops (seq frame)
           model-stack (list (identity-mat4))
           clip-depth 0
@@ -698,15 +750,18 @@
                         has-camera?
                         lighting-enabled?
                         persistent-targets))
-             :camera3d/set (do (validate-camera! op)
-                               (recur (next ops)
-                                      model-stack
-                                      clip-depth
-                                      target-stack
-                                      produced-targets
-                                      true
-                                      lighting-enabled?
-                                      persistent-targets))
+             (:xr/eye-begin :xr/eye-end)
+             (recur (next ops) model-stack clip-depth target-stack produced-targets
+                    has-camera? lighting-enabled? persistent-targets)
+             (:camera3d/set :camera3d/set-v5) (do (validate-camera! op)
+                                                  (recur (next ops)
+                                                         model-stack
+                                                         clip-depth
+                                                         target-stack
+                                                         produced-targets
+                                                         true
+                                                         lighting-enabled?
+                                                         persistent-targets))
              :state/depth-test
              (do (when-not (boolean? (:enabled op))
                    (v/reject! "state/depth-test :enabled must be boolean"))
@@ -1078,11 +1133,13 @@
   (let [active (first (:target-stack state))
         pass (cond-> (segment (:id active) color depth (:op-index state))
                true (assoc :sample-count (get active :sample-count 1))
+               (:xr/eye state) (assoc :xr/eye (:xr/eye state))
                (:resolve-to active) (assoc :resolve-to (:resolve-to active)))
         i (dec (count (:passes state)))]
     (if (and (>= i 0) (empty? (get-in state [:passes i :draws]))
              (or (not (:explicit? (get-in state [:passes i])))
-                 (and (= (:target pass) (get-in state [:passes i :target]))
+                 (and (= (:xr/eye pass) (get-in state [:passes i :xr/eye]))
+                      (= (:target pass) (get-in state [:passes i :target]))
                       (= :clear color))))
       (assoc-in state [:passes i] pass)
       (update state :passes conj pass))))
@@ -1115,7 +1172,8 @@
       (let [active (first (:target-stack state))
             over-pass (-> (segment (:id active) :clear :clear (:op-index state))
                           (assoc :sample-count (get active :sample-count 1))
-                          (cond-> (:resolve-to active) (assoc :resolve-to (:resolve-to active)))
+                          (cond-> (:resolve-to active) (assoc :resolve-to (:resolve-to active))
+                                  (:xr/eye state) (assoc :xr/eye (:xr/eye state)))
                           (assoc-in [:color :clear-value] [0 0 0 0])
                           (assoc :layer :over-layer
                                  :platform-view/split split
@@ -1199,6 +1257,15 @@
            (recur
              (next ops)
              (case kind
+               :xr/eye-begin
+               (let [state (-> state (assoc :xr/eye (:xr/eye op))
+                               (start-segment :clear :clear) retain-segment)]
+                 (if (= :alpha-blend (:xr/environment-blend opts))
+                   (assoc-in state [:passes (dec (count (:passes state))) :color :clear-value]
+                             [0 0 0 0])
+                   state))
+               :xr/eye-end
+               (-> state (dissoc :xr/eye) (start-segment :load :load))
                :frame/clear (let [state (start-segment state :clear :clear)
                                   i (dec (count (:passes state)))]
                               (-> state
@@ -1223,17 +1290,17 @@
                                 (if (and (platform-view? op) (< op-index last-draw))
                                   (split-platform-view state op width height)
                                   state)))
-               :camera3d/set
-               (-> state
-                   (assoc :camera-matrix (build-camera op width height)
-                          :camera-state op
-                          :camera-pos
-                          (if-let [vmat (:camera3d/view-matrix op)]
-                            (camera-pos-from-view-matrix vmat)
-                            (mapv double
-                                  (get op :camera3d/position [0.0 0.0 0.0]))))
-                   (start-segment :load :clear)
-                   (retain-segment))
+               (:camera3d/set :camera3d/set-v5)
+               (let [pass (peek (:passes state))]
+                 (cond-> (assoc state
+                                :camera-matrix (build-camera op width height)
+                                :camera-state op
+                                :camera-pos (if-let [vmat (:camera3d/view-matrix op)]
+                                              (camera-pos-from-view-matrix vmat)
+                                              (mapv double (get op :camera3d/position [0.0 0.0 0.0]))))
+                   (not (and (:xr/eye pass) (empty? (:draws pass))
+                             (= :clear (get-in pass [:depth :load]))))
+                   (-> (start-segment :load :clear) retain-segment)))
                :state/depth-test (assoc state :depth-test (:enabled op))
                :state/depth-write (assoc state :depth-write (:enabled op))
                :state/lighting-enable (assoc state

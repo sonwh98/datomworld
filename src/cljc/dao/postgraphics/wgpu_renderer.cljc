@@ -268,10 +268,30 @@
               (update :outbound-pending conj e)))))))
 
 
+(defn- xr-session-effect
+  [s request kind]
+  (when-not (and (:ready? s) (= (:device-epoch s) (get request :device-epoch (:device-epoch s))))
+    (v/reject! :not-ready "XR session request requires the active device epoch"))
+  (let [id (surface-id s request)
+        session (get-in s [:surfaces id :xr/session-epoch])
+        attach? (= :xr/attach-session kind)]
+    (if attach?
+      (when (or (get-in s [:attaching-surfaces id]) session)
+        (v/reject! :not-ready "XR session already attached or pending"))
+      (when-not (and session (= session (:xr/session-epoch request)))
+        (v/reject! :not-ready "XR detach requires the active session epoch")))
+    (let [[s e] (effect s kind (assoc (dissoc request :req/id :effect) :surface/id id))]
+      (cond-> (update s :outbound-pending conj e)
+        attach? (assoc-in [:attaching-surfaces id] e)
+        (not attach?) (detach-surface id)))))
+
+
 (defn handle-effect
   "Queue a lifecycle request on the active device."
   [s request]
   (case (or (:effect request) (:effect/kind request))
+    :xr/attach-session (xr-session-effect s request :xr/attach-session)
+    :xr/detach-session (xr-session-effect s request :xr/detach-session)
     (:wgpu/attach-surface :wgpu/detach-surface) (surface-effect s request)
     :wgpu/import-external-texture (external-effect s request)
     :foreign-surface/detach
@@ -669,6 +689,16 @@
         [s submit] (effect s :wgpu/submit-frame
                            (cond-> (merge metadata {:surface/id id :surface-epoch (:surface-epoch surface)
                                                     :cmd-bytes (b/encode-commands (:config s) req records)})
+                             (= :xr-stereo (:surface/kind surface))
+                             (merge (cond-> {:xr/pass-eyes (mapv :xr/eye (:passes lowered))
+                                             :alpha-mode (:alpha-mode surface :opaque)}
+                                      (some? (:xr/session-epoch surface))
+                                      (assoc :xr/session-epoch (:xr/session-epoch surface))
+                                      (some? (:xr/frame-seq surface))
+                                      (assoc :xr/frame-seq (:xr/frame-seq surface))
+                                      (some? (:xr/eyes surface))
+                                      (assoc :xr/submitted-eyes (:xr/eyes surface)))
+                                    (select-keys metadata [:xr/session-epoch :xr/frame-seq :alpha-mode :xr/submitted-eyes]))
                              (seq (:platform-view/splits lowered))
                              (assoc :platform-view/splits (:platform-view/splits lowered))))]
     [(cond-> (dissoc s :encoding-surface) (:persistent-targets lowered) (assoc :persistent-targets (:persistent-targets lowered)))
@@ -708,6 +738,15 @@
           (update :attaching-surfaces dissoc id)))))
 
 
+(defn- xr-session-event?
+  [s id event]
+  (let [surface (get-in s [:surfaces id])
+        session (:xr/session-epoch surface)]
+    (and session (= session (:xr/session-epoch event))
+         (= (:device-epoch s) (get event :device-epoch (:device-epoch s)))
+         (= (:surface-epoch surface) (get event :surface-epoch (:surface-epoch surface))))))
+
+
 (defn handle-event
   [s event]
   (let [tag (or (:event event) (:message/kind event))
@@ -722,6 +761,46 @@
             (assoc :ready? true :device-epoch epoch :primary-surface-id id
                    :capabilities (:capabilities event))
             (configure-surface event id))
+        s)
+      (= tag :xr/ready)
+      (let [request (get-in s [:attaching-surfaces id])
+            blend (get event :xr/environment-blend (:xr/environment-blend request :opaque))
+            caps (:xr/capabilities event)]
+        (if (and (= epoch (:device-epoch s))
+                 (= :xr/attach-session (:effect request))
+                 (or (nil? (:req/id event)) (= (:req/id event) (:req/id request))))
+          (-> s
+              (detach-surface id)
+              (configure-surface (merge {:width (:eye-width caps) :height (:eye-height caps)} event) id)
+              (update-in [:surfaces id] merge
+                         {:surface/kind :xr-stereo
+                          :xr/session-epoch (:xr/session-epoch event)
+                          :xr/capabilities caps
+                          :xr/environment-blend blend
+                          :alpha-mode (if (= blend :alpha-blend) :premultiplied :opaque)}))
+          s))
+      (= tag :xr/frame-begin)
+      (let [seq-no (:xr/frame-seq event)
+            previous (get-in s [:surfaces id :xr/frame-seq])]
+        (if (and (xr-session-event? s id event) (integer? seq-no)
+                 (or (nil? previous) (> seq-no previous)))
+          (update-in s [:surfaces id] merge
+                     (select-keys event [:xr/frame-seq :xr/predicted-display-time-us
+                                         :xr/should-render? :xr/head-pose :xr/eyes]))
+          s))
+      (= tag :xr/session-state)
+      (if (and (= :lost (:state event)) (xr-session-event? s id event))
+        (let [s (discard-resources s)]
+          (if-let [t (:terminal s)]
+            (let [g ((:generation-id-fn t))]
+              (update s :terminal
+                      #(-> %
+                           (assoc :generation-id g
+                                  :presented-frame-id nil
+                                  :submission-id (if (:async? %) 1 0)
+                                  :next-submission-id 1)
+                           (terminal/emit-signal! (terminal/reset-signal g)))))
+            s))
         s)
       (#{:wgpu/device-lost :dao.terminal/reset} tag) (discard-resources s)
       (and (#{:wgpu/error :wgpu/unsupported} tag)
@@ -830,8 +909,13 @@
                                        (:append-accepted? t) terminal/submission-accepted!))))
             deadline (get-in s [:surfaces id :terminal :ack-deadline-ms])]
         (if (and deadline (>= timestamp deadline))
-          (surface-effect s {:effect :wgpu/detach-surface :surface/id id
-                             :device-epoch (:device-epoch s)})
+          (if (= :xr-stereo (get-in s [:surfaces id :surface/kind]))
+            (xr-session-effect s {:surface/id id
+                                  :xr/session-epoch (get-in s [:surfaces id :xr/session-epoch])
+                                  :device-epoch (:device-epoch s)}
+                               :xr/detach-session)
+            (surface-effect s {:effect :wgpu/detach-surface :surface/id id
+                               :device-epoch (:device-epoch s)}))
           s))
       s)))
 
@@ -865,7 +949,8 @@
         (tick-surface s id event)
         (reduce #(tick-surface %1 %2 event) s
                 (concat (remove #{primary} (keys (:surfaces s))) [primary])))
-      (= :surface/surface-destroyed tag) (handle-event s event)
+      (#{:surface/surface-destroyed :xr/ready :xr/frame-begin :xr/session-state} tag)
+      (handle-event s event)
       (= :wgpu/ready tag) (active-event-step s event)
       :else (on-surface s id #(active-event-step % event)))))
 
@@ -910,12 +995,22 @@
 (defn- advance-frame
   [s id busy? read]
   (let [surface (get-in s [:surfaces id])
+        xr? (= :xr-stereo (:surface/kind surface))
         size (when (and (:width surface) (:height surface)) [(:width surface) (:height surface)])
         opts (cond-> (assoc (:config s) :persistent-targets (:persistent-targets s))
-               size (assoc :viewport-size size))
+               size (assoc :viewport-size size)
+               xr? (merge (select-keys surface [:surface/kind :xr/environment-blend])))
         validate (get-in s [:terminal :validate-frame!])
         present (fn [frame]
                   (require-surface s id)
+                  (when (and xr?
+                             (or (nil? (:xr/frame-seq surface))
+                                 (not= (:xr/session-epoch surface) (:xr/session-epoch frame))
+                                 (not= (:xr/frame-seq surface) (:xr/frame-seq frame))))
+                    (throw (ex-info "Submission does not match the active XR frame"
+                                    {:dao.postgraphics/reason :stale-xr-frame
+                                     :xr/session-epoch (:xr/session-epoch frame)
+                                     :xr/frame-seq (:xr/frame-seq frame)})))
                   (when (or busy? (:suspended? surface))
                     (v/reject! :not-ready "Surface cannot accept another frame"))
                   (let [frame (if (map? frame) (:frame frame) frame)
@@ -932,10 +1027,12 @@
                                                (mapcat (comp :cascades :shadow/source :op)
                                                        (mapcat :draws (:passes lowered))))))
                             (v/reject! :not-ready "Persistent target has an outstanding write"))
-                        [next-state effects] (encode-frame s lowered
-                                                           {:surface/id id
-                                                            :generation-id (get-in s [:terminal :generation-id])
-                                                            :submission-id (get-in s [:terminal :submission-id])})
+                        metadata (cond-> {:surface/id id
+                                          :generation-id (get-in s [:terminal :generation-id])
+                                          :submission-id (get-in s [:terminal :submission-id])}
+                                   xr? (merge (select-keys surface [:xr/session-epoch :xr/frame-seq :alpha-mode])
+                                              {:xr/submitted-eyes (:xr/eyes surface)}))
+                        [next-state effects] (encode-frame s lowered metadata)
                         submit (last effects)]
                     {:renderer-state (assoc next-state :persistent-targets (:persistent-targets s))
                      :persistent-targets (merge (select-keys (:persistent-targets s)

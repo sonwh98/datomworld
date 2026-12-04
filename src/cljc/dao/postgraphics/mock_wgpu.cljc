@@ -12,6 +12,11 @@
   ([options] (merge {:device-epoch 1 :surface-epoch 1 :surface-format 2
                      :width 64 :height 64 :surfaces {} :primary-surface-id :primary :resources {} :seen {} :records []
                      :delayed [] :outbound-pending [] :fail {} :delay #{}
+                     :xr/capabilities {:modes #{:immersive-vr :immersive-ar}
+                                       :environment-blends #{:opaque :alpha-blend}
+                                       :foveation-levels #{:none :fixed-low}
+                                       :multiview? false :max-quad-layers 4
+                                       :eye-width 1280 :eye-height 1440}
                      :compression/features #{:texture-compression-bc}
                      ;; v8-2 §3.1: wire codes admitting 4x MSAA textures. The
                      ;; 32-bit float color format (4) is excluded by default.
@@ -32,15 +37,32 @@
                     :max_texture_dimension_2d 8192 :max_storage_buffer_binding_size 134217728 :max_bind_groups 4}}))
 
 
+(defn xr-frame-begin
+  [s id frame]
+  (let [surface (get-in s [:surfaces id])]
+    (merge frame {:event :xr/frame-begin :surface/id id
+                  :device-epoch (:device-epoch s)
+                  :surface-epoch (:surface-epoch surface)
+                  :xr/session-epoch (:xr/session-epoch surface)})))
+
+
 (defn handle-event
   "Invalidate mock device resources on loss or reset."
   [s event]
-  (if (and (#{:wgpu/device-lost :dao.terminal/reset} (or (:event event) (:message/kind event)))
-           (= (:device-epoch s) (get event :device-epoch (:device-epoch s))))
-    (-> s
-        (update :device-epoch inc)
-        (assoc :resources {} :seen {} :delayed [] :outbound-pending []))
-    s))
+  (let [tag (or (:event event) (:message/kind event))
+        id (get event :surface/id (:primary-surface-id s))
+        session (get-in s [:surfaces id :xr/session-epoch])
+        xr-lost? (and (= :xr/session-state tag) (= :lost (:state event))
+                      session (= session (:xr/session-epoch event)))]
+    (if (and (or xr-lost? (#{:wgpu/device-lost :dao.terminal/reset} tag))
+             (= (:device-epoch s) (get event :device-epoch (:device-epoch s))))
+      (-> s
+          (update :device-epoch inc)
+          (update :surfaces #(reduce-kv (fn [m k surface]
+                                          (assoc m k (if (= :xr-stereo (:surface/kind surface)) nil surface)))
+                                        {} %))
+          (assoc :resources {} :seen {} :delayed [] :outbound-pending []))
+      s)))
 
 
 (defn- require-resource
@@ -228,13 +250,42 @@
         [(-> s (assoc :last-surface-epoch epoch) (assoc-in [:surfaces id] surface)) surface])
       :wgpu/detach-surface
       [(assoc-in s [:surfaces (get e :surface/id (:primary-surface-id s))] nil) {}]
+      :xr/attach-session
+      (let [id (get e :surface/id (:primary-surface-id s))
+            caps (:xr/capabilities s)
+            blend (:xr/environment-blend e :opaque)
+            epoch (inc (:last-surface-epoch s (:surface-epoch s)))
+            surface {:surface/kind :xr-stereo :surface-epoch epoch
+                     :surface-format (:surface-format s)
+                     :width (:eye-width caps) :height (:eye-height caps)
+                     :xr/session-epoch epoch :xr/environment-blend blend
+                     :xr/capabilities caps
+                     :alpha-mode (if (= blend :alpha-blend) :premultiplied :opaque)}]
+        (when-not (and (contains? (:modes caps) (:xr/mode e))
+                       (contains? (:environment-blends caps) blend)
+                       (contains? (:foveation-levels caps) (:xr/foveation e :none))
+                       (or (not (:xr/multiview? e)) (:multiview? caps)))
+          (throw (ex-info "Unsupported XR session configuration" {:code -8})))
+        [(-> s (assoc :last-surface-epoch epoch) (assoc-in [:surfaces id] surface)) surface])
+      :xr/detach-session
+      (let [id (get e :surface/id (:primary-surface-id s))
+            session (get-in s [:surfaces id :xr/session-epoch])]
+        [(if (and session (= session (:xr/session-epoch e)))
+           (assoc-in s [:surfaces id] nil)
+           s) {}])
       :wgpu/submit-frame
       (let [id (get e :surface/id (:primary-surface-id s))
             surface (get (:surfaces s) id
                          (when (= id (:primary-surface-id s)) s))]
         (when-not surface
           (throw (ex-info "Surface is not attached" {:code -11})))
-        [s (submit (merge s surface) e)])
+        (when (and (= :xr-stereo (:surface/kind surface))
+                   (or (not= (:xr/session-epoch e) (:xr/session-epoch surface))
+                       (not= (:alpha-mode e) (:alpha-mode surface))))
+          (throw (ex-info "Submission does not match XR surface" {:code -7})))
+        [s (merge (submit (merge s surface) e)
+                  (select-keys e [:xr/session-epoch :xr/frame-seq :xr/submitted-eyes
+                                  :xr/pass-eyes :alpha-mode]))])
       :wgpu/resize
       (let [id (get e :surface/id (:primary-surface-id s))
             surface (get (:surfaces s) id
@@ -272,6 +323,7 @@
                            base)
                     ok (assoc base :event :wgpu/ok)
                     events (case (:effect e)
+                             :xr/attach-session [(merge base decoded {:event :xr/ready})]
                              :wgpu/submit-frame
                              [(merge base {:event :wgpu/frame-presented} (select-keys e [:generation-id :submission-id]))]
                              (:wgpu/attach-surface :wgpu/resize)

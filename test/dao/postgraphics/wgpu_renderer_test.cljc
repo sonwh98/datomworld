@@ -1725,3 +1725,115 @@
            (mapv :reason (filter #(= :dao.terminal/rejection (:message/kind %))
                                  (values (:signals stale-after-loss))))))
     (is (= 1 (get-in reinit-after-loss [:r :persistent-targets :taa/hist-a :revision])))))
+
+
+(def xr-attach
+  (surface-request :xr/attach-session :stereo
+                   {:xr/mode :immersive-ar :xr/environment-blend :alpha-blend
+                    :xr/foveation :none :xr/multiview? false}))
+
+
+(deftest xr-stereo-session-and-frame-causality
+  (let [{:keys [h events effects frames signals] :as attached}
+        (cycle-rig (update (rig {}) :r renderer/handle-effect xr-attach))
+        eyes {:left {:viewport [0 0 1280 1440]} :right {:viewport [0 0 1280 1440]}}
+        begin (mock/xr-frame-begin h :stereo {:xr/frame-seq 5 :xr/predicted-display-time-us 1000
+                                              :xr/should-render? true :xr/head-pose {:position [0 0 0]}
+                                              :xr/eyes eyes})
+        session (:xr/session-epoch begin)
+        ops (into [] (mapcat (fn [eye]
+                               [{:op/kind :xr/eye-begin :xr/eye eye}
+                                rect {:op/kind :xr/eye-end}])) [:left :right])
+        frame {:surface/id :stereo :xr/session-epoch session :xr/frame-seq 5 :frame ops}
+        _ (stream/append! events begin)
+        _ (terminal/put-frame! frames (assoc frame :xr/frame-seq 4))
+        stale (cycle-rig attached)
+        _ (terminal/put-frame! frames (assoc frame :xr/session-epoch (inc session)))
+        wrong-session (cycle-rig stale)
+        submits #(filterv (fn [e] (= :wgpu/submit-frame (:effect e))) (values effects))]
+    (is (= :xr-stereo (get-in attached [:r :surfaces :stereo :surface/kind])))
+    (is (= eyes (get-in wrong-session [:r :surfaces :stereo :xr/eyes])))
+    (is (empty? (submits)))
+    (is (= [{:reason :stale-xr-frame :xr/session-epoch session :xr/frame-seq 4}
+            {:reason :stale-xr-frame :xr/session-epoch (inc session) :xr/frame-seq 5}]
+           (mapv #(select-keys % [:reason :xr/session-epoch :xr/frame-seq])
+                 (filter #(= :dao.terminal/rejection (:message/kind %)) (values signals)))))
+    (terminal/put-frame! frames frame)
+    (let [submitted (cycle-rig wrong-session)
+          [submit] (submits)
+          passes (filter #(= :begin-pass (:op %))
+                         (:records (b/decode-commands (:cmd-bytes submit))))
+          lost-event (assoc begin :event :xr/session-state :state :lost)]
+      (is (= 1 (count (submits))))
+      (is (= {:xr/session-epoch session :xr/frame-seq 5 :xr/submitted-eyes eyes
+              :alpha-mode :premultiplied :xr/pass-eyes [:left :right]}
+             (select-keys submit [:xr/session-epoch :xr/frame-seq :xr/submitted-eyes
+                                  :alpha-mode :xr/pass-eyes])))
+      (is (= [0 0] (mapv (comp int :clear-a) passes)))
+      (is (some #(= :wgpu/frame-presented (:event %)) (values events)))
+      (is (nil? (get-in (mock/handle-event (:h submitted) lost-event) [:surfaces :stereo])))
+      (let [detach (surface-request :xr/detach-session :stereo {:xr/session-epoch session})
+            detached (cycle-rig (update submitted :r renderer/handle-effect detach))]
+        (is (nil? (get-in detached [:r :surfaces :stereo])))
+        (is (nil? (get-in detached [:h :surfaces :stereo]))))
+      (stream/append! events lost-event)
+      (stream/append! events begin)
+      (let [pre-loss-gen (get-in submitted [:r :terminal :generation-id])
+            lost (renderer/step-until-blocked (:r submitted))
+            resets (filterv #(= :dao.terminal/reset (:message/kind %)) (values signals))]
+        (is (empty? (:surfaces lost)))
+        (is (nil? (get-in lost [:terminal :presented-frame-id])))
+        (is (not= pre-loss-gen (get-in lost [:terminal :generation-id])))
+        (is (= 2 (count resets)))
+        (is (= (get-in lost [:terminal :generation-id]) (:generation-id (last resets))))
+        ;; Submitting before any :xr/frame-begin after re-attach rejects with :stale-xr-frame
+        (let [h2 (assoc (:h submitted) :device-epoch 2 :resources {})
+              _ (stream/append! events (mock/ready (mock/initial-state {:device-epoch 2})))
+              r2 (-> lost
+                     renderer/step-until-blocked
+                     (renderer/handle-effect (assoc xr-attach :device-epoch 2)))
+              reattached (cycle-rig {:r r2 :h h2 :frames frames :events events :effects effects :signals signals})
+              _ (terminal/put-frame! frames {:surface/id :stereo :xr/session-epoch 1 :xr/frame-seq 1 :frame ops})
+              no-begin (cycle-rig reattached)]
+          (is (= :xr-stereo (get-in reattached [:r :surfaces :stereo :surface/kind])))
+          (is (= :stale-xr-frame (:reason (last (values signals)))))
+          (is (not (nil? no-begin))))))))
+
+
+(deftest xr-stereo-ack-deadline-timeout-detaches-session
+  (let [eyes {:left {:viewport [0 0 1280 1440]} :right {:viewport [0 0 1280 1440]}}
+        ops (into [] (mapcat (fn [eye]
+                               [{:op/kind :xr/eye-begin :xr/eye eye}
+                                rect {:op/kind :xr/eye-end}])) [:left :right])
+        {:keys [h frames events effects signals] :as setup}
+        (cycle-rig (update (rig {:delay #{:wgpu/submit-frame}}) :r renderer/handle-effect xr-attach))
+        begin (mock/xr-frame-begin h :stereo {:xr/frame-seq 1 :xr/predicted-display-time-us 1000
+                                              :xr/should-render? true :xr/head-pose {:position [0 0 0]}
+                                              :xr/eyes eyes})
+        session (:xr/session-epoch begin)
+        _ (stream/append! events begin)
+        _ (terminal/put-frame! frames {:surface/id :stereo :xr/session-epoch session :xr/frame-seq 1 :frame ops})
+        waiting (cycle-rig setup)
+        _ (stream/append! events {:event :surface/tick :surface/id :stereo :timestamp-ms 10})
+        armed (cycle-rig waiting)
+        deadline (get-in armed [:r :surfaces :stereo :terminal :ack-deadline-ms])
+        _ (stream/append! events {:event :surface/tick :surface/id :stereo :timestamp-ms deadline})
+        timed-out (cycle-rig armed)]
+    (is (some? deadline))
+    (is (nil? (get-in timed-out [:r :surfaces :stereo])))
+    (is (nil? (get-in timed-out [:h :surfaces :stereo])))
+    (is (= [{:effect :xr/detach-session :xr/session-epoch session :surface/id :stereo}]
+           (mapv #(select-keys % [:effect :xr/session-epoch :surface/id])
+                 (filter #(= :xr/detach-session (:effect %)) (values effects)))))
+    (is (= 1 (count (filter #(= :dao.terminal/frame-skipped (:message/kind %)) (values signals)))))))
+
+
+(deftest xr-refuses-unsupported-session-options
+  (doseq [option [{:xr/mode :inline} {:xr/environment-blend :additive}
+                  {:xr/foveation :fixed-high} {:xr/multiview? true}]]
+    (let [{:keys [r h events]} (cycle-rig (update (rig {}) :r renderer/handle-effect
+                                                  (merge xr-attach option)))]
+      (is (= {:event :wgpu/unsupported :code -8}
+             (select-keys (last (values events)) [:event :code])))
+      (is (nil? (get-in r [:surfaces :stereo])))
+      (is (nil? (get-in h [:surfaces :stereo]))))))
