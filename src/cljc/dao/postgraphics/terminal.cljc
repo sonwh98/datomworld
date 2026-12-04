@@ -268,7 +268,8 @@
       {:binding (emit-signal! (assoc binding :lifecycle :terminal-outcome)
                               (merge (rejection-signal (:submission-id binding) (rejection-reason e))
                                      (select-keys (ex-data e) [:target/id :target/uninitialized?
-                                                               :expected-revision :actual-revision])))
+                                                               :expected-revision :actual-revision
+                                                               :surface/id :event :code])))
        :status :rejected})))
 
 
@@ -278,43 +279,46 @@
    in-flight submissions, and epoch recovery block ingress.
 
    On a frame-lane gap adopt the recovery cursor and account one skip.
-   End or invalid transport outcomes close the binding."
-  [{:keys [frame-handle cursor closed? submission-id presented-frame-id]
-    :as binding}]
-  (let [binding (flush-outbound! binding)]
-    (cond
-      closed? {:binding binding :status :closed}
-      (or (:pending-submission binding) (seq (:outbound-pending binding))
-          (:transport-disconnected? binding))
-      {:binding binding :status :blocked}
-      :else
-      (let [read (if (some? cursor)
-                   (stream/next frame-handle cursor)
-                   {:dao.stream/outcome :dao.stream/invalid-cursor})
-            outcome (:dao.stream/outcome read)]
-        (case outcome
-          :dao.stream/ok
-          (let [{b :binding status :status} (accept-frame! binding (:dao.stream/value read))]
-            {:binding (assoc b :cursor (:dao.stream/cursor read)
-                             :next-submission-id (if (= :rejected status)
-                                                   (inc (:next-submission-id binding))
-                                                   (:next-submission-id b))
-                             :submission-id (if (= :rejected status)
-                                              (inc submission-id)
-                                              (:submission-id b)))
-             :status status})
-          :dao.stream/blocked {:binding binding :status :blocked}
-          :dao.stream/gap
-          {:binding (-> binding
-                        (emit-signal! (frame-skipped-signal submission-id))
-                        (assoc :cursor (:dao.stream/cursor read)
-                               :submission-id (inc submission-id)
-                               :next-submission-id (inc (:next-submission-id binding))))
-           :status :gap}
-          {:binding (-> binding
-                        (emit-signal! (transport-error-signal outcome presented-frame-id))
-                        (assoc :closed? true))
-           :status (if (= :dao.stream/end outcome) :end :error)})))))
+   End or invalid transport outcomes close the binding. The optional second
+   argument is a read already obtained at the binding cursor."
+  ([binding] (step binding nil))
+  ([{:keys [frame-handle cursor closed? submission-id presented-frame-id]
+     :as binding} ingress-read]
+   (let [binding (flush-outbound! binding)]
+     (cond
+       closed? {:binding binding :status :closed}
+       (or (:pending-submission binding) (seq (:outbound-pending binding))
+           (:transport-disconnected? binding))
+       {:binding binding :status :blocked}
+       :else
+       (let [read (or ingress-read
+                      (if (some? cursor)
+                        (stream/next frame-handle cursor)
+                        {:dao.stream/outcome :dao.stream/invalid-cursor}))
+             outcome (:dao.stream/outcome read)]
+         (case outcome
+           :dao.stream/ok
+           (let [{b :binding status :status} (accept-frame! binding (:dao.stream/value read))]
+             {:binding (assoc b :cursor (:dao.stream/cursor read)
+                              :next-submission-id (if (= :rejected status)
+                                                    (inc (:next-submission-id binding))
+                                                    (:next-submission-id b))
+                              :submission-id (if (= :rejected status)
+                                               (inc submission-id)
+                                               (:submission-id b)))
+              :status status})
+           :dao.stream/blocked {:binding binding :status :blocked}
+           :dao.stream/gap
+           {:binding (-> binding
+                         (emit-signal! (frame-skipped-signal submission-id))
+                         (assoc :cursor (:dao.stream/cursor read)
+                                :submission-id (inc submission-id)
+                                :next-submission-id (inc (:next-submission-id binding))))
+            :status :gap}
+           {:binding (-> binding
+                         (emit-signal! (transport-error-signal outcome presented-frame-id))
+                         (assoc :closed? true))
+            :status (if (= :dao.stream/end outcome) :end :error)}))))))
 
 
 (def ^:private progress-statuses #{:presented :rejected :gap})
