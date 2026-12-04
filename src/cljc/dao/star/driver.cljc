@@ -393,7 +393,11 @@
       (do (update-session! driver s (fn [x]
                                       (-> x
                                           (update :subs dissoc (:exchange m))
-                                          (update :sub-staged disj (:exchange m)))))
+                                          (update :sub-staged disj (:exchange m))
+                                          (update :pending-inputs
+                                                  (fn [pis]
+                                                    (vec (remove #(= (:exchange m) (:exchange %))
+                                                                 pis)))))))
           :consumed)
 
       (not (lease/granted? agent)) :wait
@@ -404,6 +408,15 @@
       (not (lease/holding? agent)) :wait
 
       (= :subscribe (:kind m)) (do (subscribe! driver s m) :consumed)
+
+      (contains? #{:exporting :remote} (:mode2-state sess))
+      (if (and (= :input (:kind m))
+               (= (:token m) (get-in sess [:latest :occurrence])))
+        (do (update-session! driver s update :pending-inputs (fnil conj []) m)
+            :consumed)
+        (let [{:keys [occurrence model]} (:latest sess)]
+          (answer! config (:exchange m) occurrence model)
+          :consumed))
 
       (and (= :input (:kind m))
            (= (:token m) (get-in sess [:latest :occurrence])))
@@ -475,4 +488,63 @@
   (begin-step! driver)
   (doseq [s (sessions driver)]
     (session-step! driver s))
+  driver)
+
+
+;; -----------------------------------------------------------------------------
+;; Mode 2 custody transitions
+;; -----------------------------------------------------------------------------
+
+(defn begin-export!
+  "Enter Mode 2 exporting for lineage `s`: flush pending publication, record
+   custody occurrence `k`, and hold matching routed inputs in `:pending-inputs`
+   without resuming the Mode 1 VM."
+  [driver s k]
+  (when-let [sess (get-in @driver [:sessions s])]
+    (when (:unpublished sess) (publish! driver s))
+    (update-session! driver s assoc
+                     :mode2-state :exporting
+                     :custody-occurrence k
+                     :pending-inputs (or (:pending-inputs sess) [])))
+  driver)
+
+
+(defn mark-remote!
+  "Mark lineage `s` as remotely held under custody occurrence `k`."
+  [driver s k]
+  (update-session! driver s assoc
+                   :mode2-state :remote
+                   :custody-occurrence k)
+  driver)
+
+
+(defn cancel-export!
+  "Restore ordinary Mode 1 dispatch for `s` after a refused handoff."
+  [driver s]
+  (update-session! driver s dissoc :mode2-state :custody-occurrence)
+  driver)
+
+
+(defn admit-successor!
+  "Admit a returning Mode 2 successor for `s`: install fresh public token
+   `successor-token`, updated `model`, and optional `result`; publish the
+   projection; and deliver at most one held pending input matching the token
+   whose exchange has not closed."
+  [driver s {:keys [successor-token model result]}]
+  (when-let [sess (get-in @driver [:sessions s])]
+    (let [{:keys [config]} @driver
+          pending (:pending-inputs sess)
+          expected (get-in sess [:latest :occurrence])
+          matching (first (filter #(= expected (:token %)) pending))]
+      (update-session! driver s
+                       (fn [x]
+                         (-> x
+                             (dissoc :mode2-state :custody-occurrence :pending-inputs)
+                             (assoc :latest {:occurrence successor-token :model model})
+                             (cond-> (some? result) (assoc :result result)))))
+      (when (lease/holding? (:agent sess))
+        (observe-subscriptions! driver s)
+        (patch! config (get-in @driver [:sessions s])))
+      (when matching
+        (consume! driver s (assoc matching :token successor-token)))))
   driver)

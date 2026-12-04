@@ -1,0 +1,235 @@
+(ns dao.star.custody-test
+  (:require #?(:clj [clojure.test :refer [deftest is testing]]
+               :cljs [cljs.test :refer-macros [deftest is testing]])
+            [dao.jing :as jing]
+            [dao.star.custody :as custody]
+            [dao.star.facts :as facts]
+            [dao.star.lease :as star-lease]
+            [dao.stream :as stream]
+            [dao.stream.ringbuffer :as ring]
+            [dao.datom :as datom]
+            [yin.vm.ucf.ledger :as ledger]))
+
+
+(defn- tx-record
+  [t e0 facts-vec]
+  (let [datoms (first
+                 (reduce (fn [[acc e] f]
+                           (let [ds (mapv (fn [[a v]] [e a v t datom/default-op]) f)]
+                             [(into acc ds) (inc e)]))
+                         [[] e0]
+                         facts-vec))]
+    {:dao.space/transaction {:t t :datoms datoms}}))
+
+
+(deftest grammatical-redaction-folds-with-unmodified-ledger
+  (let [arb "arb-1"
+        k-own "0c000000-0000-4000-8000-000000000001"
+        k-for "0c000000-0000-4000-8000-000000000002"
+        t0-id (ledger/target-identity arb 2)
+        t1-id (ledger/target-identity arb 3)
+        history [{:lineage "s-own" :position 0
+                  :value (facts/export "s-own" "occ-0" (jing/segment-key [:pack-own]) k-own {:yin.k/modules {}})}
+                 {:lineage "s-other" :position 1
+                  :value (facts/export "s-other" "occ-1" (jing/segment-key [:pack-other]) k-for {:yin.k/modules {}})}]
+        r0 (tx-record 0 datom/first-user-id
+                      [[[:yin.k/custody :yin.k/offered]
+                        [:yin.k/occurrence k-own]
+                        [:yin.k/id (jing/segment-key [:v-own])]
+                        [:yin.k/policy :yin.k/exclusive]
+                        [:yin.k/medium :m]
+                        [:yin.k/baseline {:yin.k/occurrence k-own
+                                          :yin.k/kind :parked
+                                          :yin.k/arbitration {:dao.stream/identity arb}}]]
+                       [[:dao.lease/status :dao.lease/accepted]
+                        [:dao.lease/lease "L-own"]
+                        [:dao.lease/proposal "p-own"]
+                        [:dao.lease/subject {:yin.k/occurrence k-own}]
+                        [:dao.lease/holder "h-own"]
+                        [:dao.lease/duration {:s 10}]]
+                       [[:yin.k/custody :yin.k/bound]
+                        [:yin.k/occurrence k-own]
+                        [:dao.lease/lease "L-own"]
+                        [:dao.lease/holder "h-own"]
+                        [:yin.k/epoch 0]]])
+        r1 (tx-record 1 (+ datom/first-user-id 3)
+                      [[[:yin.k/custody :yin.k/offered]
+                        [:yin.k/occurrence k-for]
+                        [:yin.k/id (jing/segment-key [:v-for])]
+                        [:yin.k/policy :yin.k/exclusive]
+                        [:yin.k/medium :m]
+                        [:yin.k/baseline {:yin.k/occurrence k-for
+                                          :yin.k/kind :parked
+                                          :yin.k/arbitration {:dao.stream/identity arb}}]]
+                       [[:dao.lease/status :dao.lease/accepted]
+                        [:dao.lease/lease "L-for"]
+                        [:dao.lease/proposal "p-for"]
+                        [:dao.lease/subject {:yin.k/occurrence k-for}]
+                        [:dao.lease/holder "h-for"]
+                        [:dao.lease/duration {:s 10}]]
+                       [[:yin.k/custody :yin.k/bound]
+                        [:yin.k/occurrence k-for]
+                        [:dao.lease/lease "L-for"]
+                        [:dao.lease/holder "h-for"]
+                        [:yin.k/epoch 0]]])
+        r2 (tx-record 2 (+ datom/first-user-id 6)
+                      [[[:yin.k/custody :yin.k/enrolled]
+                        [:yin.k/target t0-id]
+                        [:yin.k/effect-kinds ledger/effect-kinds]]
+                       [[:yin.k/custody :yin.k/input]
+                        [:yin.k/occurrence k-own]
+                        [:dao.lease/lease "L-own"]
+                        [:yin.k/input-seq 0]
+                        [:yin.k/source {:channel :own-ws}]
+                        [:yin.k/observed {:secret "own-input"}]]
+                       [[:yin.k/custody :yin.k/admitted]
+                        [:yin.k/target t0-id]
+                        [:yin.k/op-id "op-own"]
+                        [:yin.k/intent (ledger/intent t0-id {:qty 2})]
+                        [:yin.k/value {:qty 2}]
+                        [:yin.k/result ledger/ok-result]]])
+        r3 (tx-record 3 (+ datom/first-user-id 9)
+                      [[[:yin.k/custody :yin.k/enrolled]
+                        [:yin.k/target t1-id]
+                        [:yin.k/effect-kinds ledger/effect-kinds]]
+                       [[:yin.k/custody :yin.k/input]
+                        [:yin.k/occurrence k-for]
+                        [:dao.lease/lease "L-for"]
+                        [:yin.k/input-seq 0]
+                        [:yin.k/source {:channel :foreign-ws :secret "leak"}]
+                        [:yin.k/observed {:secret "foreign-input"}]]
+                       [[:yin.k/custody :yin.k/admitted]
+                        [:yin.k/target t1-id]
+                        [:yin.k/op-id "op-for"]
+                        [:yin.k/intent (ledger/intent t1-id {:qty 99})]
+                        [:yin.k/value {:qty 99}]
+                        [:yin.k/result ledger/ok-result]]])
+        redacted (custody/redact-ledger history "s-own" [r0 r1 r2 r3])]
+    (testing "redacted view folds cleanly via unmodified ledger/fold-record"
+      (is (vector? (:records redacted)))
+      (let [proj (custody/fold-redacted-ledger arb (:records redacted))
+            own-inputs (get-in proj [:occurrences k-own :yin.k/inputs])
+            for-inputs (get-in proj [:occurrences k-for :yin.k/inputs])
+            own-admitted (first (get-in proj [:targets t0-id :values]))
+            for-admitted (first (get-in proj [:targets t1-id :values]))]
+        (is (nil? (::ledger/defect proj)))
+        (is (= 4 (:next-t proj)))
+        (is (= {:secret "own-input"} (:yin.k/observed (first own-inputs))))
+        (is (= {:qty 2} own-admitted))
+        (is (= :dao.star/redacted (:yin.k/observed (first for-inputs))))
+        (is (= {:dao.star/redacted true} (:yin.k/source (first for-inputs))))
+        (is (= :dao.star/redacted for-admitted))
+        (is (= "redacted"
+               (some (fn [[_ a v]] (when (= :yin.k/intent a) v))
+                     (get-in (nth (:records redacted) 3) [:dao.space/transaction :datoms]))))))
+    (testing "unresolved payload-bearing record fails closed"
+      (let [ambig (tx-record 0 datom/first-user-id
+                             [[[:yin.k/custody arb]
+                               [:yin.k/target (ledger/target-identity arb 0)]
+                               [:yin.k/op-id "op-unk"]
+                               [:yin.k/intent "abc"]
+                               [:yin.k/value 1]
+                               [:yin.k/result ledger/ok-result]]])]
+        (is (= {::custody/defect :unresolved-ownership}
+               (custody/redact-ledger history "s-own" [ambig])))))))
+
+
+(deftest kept-cursor-read-ledger-and-remote-boundary
+  (let [outcomes (atom [{:dao.stream/outcome :dao.stream/blocked}
+                        {:dao.stream/outcome :dao.stream/ok
+                         :dao.stream/value {:t 0}
+                         :dao.stream/cursor :c1
+                         :dao.stream/more [{:dao.stream/outcome :dao.stream/ok
+                                            :dao.stream/value {:t 1}
+                                            :dao.stream/cursor :c2}
+                                           {:dao.stream/outcome :dao.stream/blocked}]}
+                        {:dao.stream/outcome :dao.stream/gap
+                         :dao.stream/cursor :c0}])
+        fake-remote (reify
+                      stream/IDaoStreamDescriptor
+                      (descriptor [_] {:dao.stream/remote? true :dao.stream/identity :ledger})
+
+
+                      stream/IDaoStreamReader
+
+                      (cursor [_ _] {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor :c0})
+
+                      (next
+                        [_ _]
+                        (let [n (first @outcomes)]
+                          (swap! outcomes rest)
+                          n)))
+        r0 (custody/make-ledger-reader fake-remote)
+        r1 (custody/read-ledger-step! r0)
+        r2 (custody/read-ledger-step! r1)
+        r3 (custody/read-ledger-step! r2)]
+    (is (false? (:confirmed? r1)) "lone remote blocked is pending, not confirmed")
+    (is (true? (:confirmed? r2)) "ok with :more ending in blocked confirms remote boundary")
+    (is (= [{:t 0} {:t 1}] (:records r2)))
+    (is (true? (:gapped? r3)) "gap resets dense prefix to 0")
+    (is (= [] (:records r3)))))
+
+
+(deftest allow-list-budgets-delegated-serve-and-semantic-module-fetch
+  (let [snapshot {:bindings {"s1" {:channel :ws-1 :generation 1 :digest "d"}}}
+        small-bytes (jing/canonical-bytes {:ok true})]
+    (is (true? (custody/allow-listed-channel? snapshot "s1" :ws-1)))
+    (is (false? (custody/allow-listed-channel? snapshot "s1" :ws-other)))
+    (is (= {:ok? false
+            :error {:dao.star/error :unauthorized-channel
+                    :dao.stream.remote/channel :ws-other}}
+           (custody/admit-return! {:snapshot snapshot :lineage "s1" :channel :ws-other
+                                   :bytes small-bytes :max-bytes 1024})))
+    (is (= :bytes
+           (get-in (custody/admit-return! {:snapshot snapshot :lineage "s1" :channel :ws-1
+                                           :bytes small-bytes :max-bytes 1})
+                   [:error :dao.star/budget])))
+    (let [delegated-h (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
+                                                         ring/capacity-key 4}))
+          non-server-h (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
+                                                          ring/capacity-key 4}))
+          serve! (custody/make-delegated-serve {delegated-h {:dao.stream/identity :srv-1}})]
+      (is (= {:dao.stream/identity :srv-1} (serve! delegated-h)))
+      (is (nil? (serve! non-server-h))))
+    (let [mod-img [:mod/code]
+          img-addr (jing/segment-key mod-img)
+          manifest {:yin.module/name 'cart.mod
+                    :yin.module/derivations {:yin.semantic/code img-addr}}
+          manifest-addr (jing/segment-key manifest)
+          attempts (atom 0)
+          fetch-fn (fn [addr]
+                     (swap! attempts inc)
+                     (cond
+                       (and (= addr manifest-addr) (= 1 @attempts)) {:ok? false}
+                       (= addr manifest-addr) {:ok? true :bytes (jing/canonical-bytes manifest) :value manifest}
+                       (= addr img-addr) {:ok? true :bytes (jing/canonical-bytes mod-img) :value mod-img}
+                       :else {:ok? false}))]
+      (is (= :native-kernel-refuses-modules
+             (get-in (custody/fetch-missing-modules {:kernel :register
+                                                     :missing-names ['cart.mod]
+                                                     :policy-names ['cart.mod]
+                                                     :pinned-modules {'cart.mod manifest-addr}
+                                                     :fetch-fn fetch-fn})
+                     [:error :dao.star/reason])))
+      (let [res (custody/fetch-missing-modules {:kernel :semantic
+                                                :missing-names ['cart.mod]
+                                                :policy-names ['cart.mod]
+                                                :pinned-modules {'cart.mod manifest-addr}
+                                                :fetch-fn fetch-fn})]
+        (is (true? (:ok? res)))
+        (is (= manifest-addr (get-in res [:admitted-modules 'cart.mod :yin.module/address])))
+        (is (= img-addr (get-in res [:admitted-modules 'cart.mod :yin.semantic/address])))))))
+
+
+(deftest notice-dedup-and-remote-lineage-lease-coupling
+  (let [dedup (custody/make-notice-deduper)
+        a1 (jing/segment-key [:a1])
+        n1 {:dao.star/address a1 :dao.star/arbitration "arb-1" :dao.star/content {:x 1}}]
+    (is (nil? (dedup "arb-1" (assoc n1 :dao.star/arbitration "arb-other"))))
+    (is (= n1 (dedup "arb-1" n1)))
+    (is (nil? (dedup "arb-1" n1)))
+    (let [proj {:occurrences {"K1" {:dao.lease/lease "L1"}}}
+          proj-closed (assoc-in proj [:occurrences "K1" :yin.k/closed] {:dao.lease/lease "L1"})]
+      (is (true? (custody/lineage-custody-active? proj "K1")))
+      (is (false? (custody/lineage-custody-active? proj-closed "K1")))
+      (is (fn? star-lease/step-remote-lineage!)))))

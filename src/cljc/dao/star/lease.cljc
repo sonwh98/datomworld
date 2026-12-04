@@ -398,3 +398,20 @@
                           (when (:max s) {:dao.lease/max (:max s)}))))
     (swap! x (fn [s] (update s :judge (:step s))))
     x))
+
+
+;; -----------------------------------------------------------------------------
+;; Mode 2 custody coupling
+;; -----------------------------------------------------------------------------
+
+(defn step-remote-lineage!
+  "While a lineage is parked remotely under custody occurrence `k`, renew
+   its lineage lease when `custody-active?` reports a fresh grant or renewal
+   on the authoritative arbitration ledger, even without local UI events.
+   Returns `{:holding? bool :lapsed? bool}`."
+  [lineage-agent custody-active? k]
+  (step! lineage-agent)
+  (when (and (holding? lineage-agent) (custody-active? k))
+    (renew-if-due! lineage-agent))
+  {:holding? (holding? lineage-agent)
+   :lapsed? (boolean (:lapsed? @lineage-agent))})
