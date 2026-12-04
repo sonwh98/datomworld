@@ -7,27 +7,35 @@
             [dao.star.facts :as facts]
             [dao.stream :as stream]
             [dao.stream.middleware :as middleware]
-            [dao.stream.ringbuffer :as ring]))
+            [dao.stream.ringbuffer :as ring]
+            #?@(:cljd [["dart:math" :as dart-math]
+                       ["dart:typed_data" :as dart-td]])))
 
-(defn- ring! [capacity]
+
+(defn- ring!
+  [capacity]
   (or (:dao.stream/handle
-       (ring/create! {:dao.stream/type ring/transport-type
-                      ring/capacity-key capacity}))
+        (ring/create! {:dao.stream/type ring/transport-type
+                       ring/capacity-key capacity}))
       (throw (ex-info "Invalid stream capacity" {:capacity capacity}))))
+
 
 (defn decision-medium
   "Allocate the private, evict-oldest authorization medium."
   []
   (ring! 1))
 
-(defn- manifest-images [store address]
+
+(defn- manifest-images
+  [store address]
   (when-let [bytes ((:get-bytes-fn store) address nil)]
     (try
       (let [manifest (jing/segment-value address bytes)]
         (filter jing/segment-address?
                 (cons (:yin.module/tree manifest)
                       (vals (:yin.module/derivations manifest)))))
-      (catch #?(:clj Exception :cljs :default) _ nil))))
+      (catch #?(:cljd Object :clj Exception :cljs :default) _ nil))))
+
 
 (defn publish-index!
   "Replay a dense attributed history from position zero through position
@@ -52,6 +60,7 @@
                         {:addresses {} :bindings {}} history))]
     (stream/append! decision (assoc index :position position))))
 
+
 (defn visible?
   "True when the gate's snapshot covers the export and admits the address.
    required-position is the current exclusive session-history watermark."
@@ -60,14 +69,19 @@
        (= required-position (:position snapshot))
        (contains? (get-in snapshot [:addresses lineage]) address)))
 
-(defn- identity-of [h]
+
+(defn- identity-of
+  [h]
   (:dao.stream/identity (stream/descriptor h)))
 
-(defn- get-request? [v]
+
+(defn- get-request?
+  [v]
   (and (map? v)
        (= #{:jing/request :jing/get} (set (keys v)))
        (some? (:jing/request v))
        (jing/segment-address? (:jing/get v))))
+
 
 (def ^:private gets-only
   {:dao.stream.middleware/in (fn [_ req] req)
@@ -79,17 +93,26 @@
        (assoc outcome :dao.stream/value nil)
        outcome))})
 
-(defn- secure-credential []
-  (jing/bytes->base64
-   #?(:clj (let [bytes (byte-array 32)]
-             (.nextBytes (java.security.SecureRandom.) bytes)
-             bytes)
-      :cljs (.getRandomValues
-             (or (.-crypto js/globalThis)
-                 (.-webcrypto (js/require "node:crypto")))
-             (js/Uint8Array. 32)))))
 
-(defn- issue! [binding channel]
+(defn- secure-credential
+  []
+  (jing/bytes->base64
+    #?(:cljd (let [rng (dart-math/Random.secure)
+                   bytes (dart-td/Uint8List 32)]
+               (dotimes [i 32]
+                 (aset bytes i (.nextInt rng 256)))
+               bytes)
+       :clj (let [bytes (byte-array 32)]
+              (.nextBytes (java.security.SecureRandom.) bytes)
+              bytes)
+       :cljs (.getRandomValues
+               (or (.-crypto js/globalThis)
+                   (.-webcrypto (js/require "node:crypto")))
+               (js/Uint8Array. 32)))))
+
+
+(defn- issue!
+  [binding channel]
   (let [secret (secure-credential)]
     (swap! binding (fn [old]
                      {:generation (inc (:generation old 0))
@@ -97,9 +120,12 @@
                       :digest (jing/sha256 secret)}))
     secret))
 
-(defn- live-gate [decision verify]
+
+(defn- live-gate
+  [decision verify]
   (middleware/gate {:dao.stream.middleware/decision decision
                     :dao.stream.middleware/verify verify}))
+
 
 (defn open!
   "Allocate a lineage service. live? reads the lineage lease, position reads
@@ -130,23 +156,23 @@
                           (nil? ((middleware/channel-allow-list #{channel})
                                  nil ctx req)))))
         request-gate (live-gate
+                       decision
+                       (fn [snapshot ctx req]
+                         (let [[v] (:dao.stream.remote/args req)]
+                           (when-not (and (allowed? snapshot ctx req)
+                                          (= :dao.stream/append! (:dao.stream.remote/op req))
+                                          (get-request? v)
+                                          (visible? snapshot (position) lineage (:jing/get v)))
+                             :dao.star/unauthorized))))
+        answer-gate (live-gate
                       decision
                       (fn [snapshot ctx req]
-                        (let [[v] (:dao.stream.remote/args req)]
-                          (when-not (and (allowed? snapshot ctx req)
-                                         (= :dao.stream/append! (:dao.stream.remote/op req))
-                                         (get-request? v)
-                                         (visible? snapshot (position) lineage (:jing/get v)))
-                            :dao.star/unauthorized))))
-        answer-gate (live-gate
-                     decision
-                     (fn [snapshot ctx req]
-                       (when-not (and (allowed? snapshot ctx req)
-                                      (= (position) (:position snapshot))
-                                      (map? (:addresses snapshot))
-                                      (#{:dao.stream/cursor :dao.stream/next}
-                                       (:dao.stream.remote/op req)))
-                         :dao.star/unauthorized)))
+                        (when-not (and (allowed? snapshot ctx req)
+                                       (= (position) (:position snapshot))
+                                       (map? (:addresses snapshot))
+                                       (#{:dao.stream/cursor :dao.stream/next}
+                                        (:dao.stream.remote/op req)))
+                          :dao.star/unauthorized)))
         bind-middleware
         {:dao.stream.middleware/in
          (fn [ctx req]
@@ -195,6 +221,7 @@
                    (stream/close! h))
                  (keys entries))}))
 
+
 (defn coordinate
   "Build the public coordinate over the supplied channel descriptor."
   [service channel]
@@ -206,6 +233,7 @@
      :dao.jing/requests (descriptor (:requests service))
      :dao.jing/answers (descriptor (:answers service))}))
 
+
 (defn track-appends
   "Wrap the outbound channel writer before attaching. owned? selects the
    content request entry. On accepted sends remember the transport id for r."
@@ -213,8 +241,12 @@
   (reify
     stream/IDaoStreamDescriptor
     (descriptor [_] (stream/descriptor writer))
+
+
     stream/IDaoStreamWriter
-    (append! [_ wire]
+
+    (append!
+      [_ wire]
       (let [result (stream/append! writer wire)
             [v] (:dao.stream.remote/args wire)]
         (when (and (= :dao.stream/ok (:dao.stream/outcome result))
@@ -223,6 +255,7 @@
                    (get-request? v))
           (record! (:jing/request v) (:dao.stream.remote/id wire)))
         result))))
+
 
 (defn fetch-state
   "Set up a single-attempt fetch. Install the events cursor before sending.
@@ -237,9 +270,14 @@
          reader (reify
                   stream/IDaoStreamDescriptor
                   (descriptor [_] (stream/descriptor answers))
+
+
                   stream/IDaoStreamReader
+
                   (cursor [_ anchor] (stream/cursor answers anchor))
-                  (next [_ cursor]
+
+                  (next
+                    [_ cursor]
                     (let [r (stream/next answers cursor)]
                       (when (or (= :dao.stream/ok (:dao.stream/outcome r))
                                 (:dao.stream.remote/reason r))
@@ -251,7 +289,9 @@
       :events events
       :event-cursor (:dao.stream/cursor (stream/cursor events :dao.stream/newest))})))
 
-(defn- source-event [state wire-id budget]
+
+(defn- source-event
+  [state wire-id budget]
   (loop [state state, left budget]
     (if (pos? left)
       (let [r (stream/next (:events state) (:event-cursor state))
@@ -265,6 +305,7 @@
           :dao.stream/gap [state {:dao.stream/outcome :dao.stream/gap}]
           [state nil]))
       [state nil])))
+
 
 (defn fetch-step
   "Advance one get attempt with a bounded poll. wire-id-for reads the mapping

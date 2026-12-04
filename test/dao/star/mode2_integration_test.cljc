@@ -1,5 +1,6 @@
 (ns dao.star.mode2-integration-test
-  (:require #?(:clj [clojure.test :refer [deftest is testing]]
+  (:require #?(:cljd [cljd.test :refer [deftest is testing]]
+               :clj [clojure.test :refer [deftest is testing]]
                :cljs [cljs.test :refer-macros [deftest is testing]])
             [dao.datom :as datom]
             [dao.jing :as jing]

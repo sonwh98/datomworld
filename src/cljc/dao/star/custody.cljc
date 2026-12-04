@@ -257,9 +257,9 @@
 (defn validate-frame-size
   "Enforce `:max-bytes` before decoding hostile return bytes."
   [bytes max-bytes]
-  (let [n #?(:clj (alength ^bytes bytes)
-             :cljs (.-length bytes)
-             :cljd (.-length bytes))]
+  (let [n #?(:cljd (.-length bytes)
+             :clj (alength ^bytes bytes)
+             :cljs (.-length bytes))]
     (if (and (some? max-bytes) (> n max-bytes))
       {:ok? false
        :error {:dao.star/error :budget-exceeded

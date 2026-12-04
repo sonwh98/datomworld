@@ -1,5 +1,6 @@
 (ns dao.star.content-test
-  (:require #?(:clj [clojure.test :refer [deftest is testing]]
+  (:require #?(:cljd [cljd.test :refer [deftest is testing]]
+               :clj [clojure.test :refer [deftest is testing]]
                :cljs [cljs.test :refer-macros [deftest is testing]])
             [dao.jing :as jing]
             [dao.star.content :as content]
@@ -8,17 +9,25 @@
             [dao.stream.remote :as remote]
             [dao.stream.ringbuffer :as ring]))
 
-(defn- buffer []
+
+(defn- buffer
+  []
   (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
                                      ring/capacity-key 64})))
 
-(defn- identity-of [h]
+
+(defn- identity-of
+  [h]
   (:dao.stream/identity (stream/descriptor h)))
 
-(defn- read-from [h anchor]
+
+(defn- read-from
+  [h anchor]
   (stream/next h (:dao.stream/cursor (stream/cursor h anchor))))
 
-(defn- peer [table]
+
+(defn- peer
+  [table]
   (let [outbound (buffer)
         inbound (buffer)
         events (buffer)
@@ -26,19 +35,21 @@
         channel (:dao.stream/descriptor (stream/descriptor outbound))
         cursor (atom (:dao.stream/cursor (stream/cursor outbound :dao.stream/oldest)))
         attach! (remote/attacher
-                 {:dao.stream.remote/channels
-                  {channel {:reader inbound
-                            :writer (content/track-appends outbound (constantly true)
-                                                           #(swap! ids assoc %1 %2))}}
-                  :dao.stream.remote/events events})]
+                  {:dao.stream.remote/channels
+                   {channel {:reader inbound
+                             :writer (content/track-appends outbound (constantly true)
+                                                            #(swap! ids assoc %1 %2))}}
+                   :dao.stream.remote/events events})]
     {:channel channel :events events :ids ids :inbound inbound :outbound outbound
      :mirror! #(swap! cursor (fn [c] (remote/mirror-step @table outbound c inbound)))
      :attach! (fn [identity]
                 (:dao.stream/handle (attach! {:dao.stream/type :dao.stream/remote
-                                             :dao.stream/identity identity
-                                             :dao.stream/channel channel})))}))
+                                              :dao.stream/identity identity
+                                              :dao.stream/channel channel})))}))
 
-(defn- wire! [peer identity op arg]
+
+(defn- wire!
+  [peer identity op arg]
   (let [id (str (random-uuid))
         inbound (:inbound peer)
         cursor (:dao.stream/cursor (stream/cursor inbound :dao.stream/newest))]
@@ -54,15 +65,21 @@
           (= :dao.stream/ok (:dao.stream/outcome r)) (recur (:dao.stream/cursor r))
           :else r)))))
 
-(defn- append! [peer entry value]
+
+(defn- append!
+  [peer entry value]
   (:dao.stream/outcome (wire! peer entry :dao.stream/append! value)))
 
-(defn- fetch-state [peer service]
+
+(defn- fetch-state
+  [peer service]
   (let [attach! (:attach! peer)]
     (content/fetch-state (attach! (:requests service))
                          (attach! (:answers service)) (:events peer))))
 
-(defn- drive-fetch! [peer service address serve? initial]
+
+(defn- drive-fetch!
+  [peer service address serve? initial]
   (loop [state initial, tick 0]
     (let [{:keys [state completion] :as result}
           (content/fetch-step state address @(:ids peer) 8 tick 40)]
@@ -72,8 +89,11 @@
             (when (and serve? (> tick 3)) ((:serve! service) 8))
             (recur state (inc tick)))))))
 
-(defn- fetch! [peer service address serve?]
+
+(defn- fetch!
+  [peer service address serve?]
   (:completion (drive-fetch! peer service address serve? (fetch-state peer service))))
+
 
 (deftest gate-3-content-round-trip
   (let [payload {:yin.k/continuation [1 2 3]}
@@ -111,8 +131,9 @@
         replacement (peer table)
         export (facts/export "a" "park" pack "custody" {:yin.k/modules {'demo.mod manifest}})
         get-pack {:jing/request "request" :jing/get pack}
-        read-answers (fn [peer service] (wire! peer (:answers service) :dao.stream/cursor
-                                                :dao.stream/newest))]
+        read-answers (fn [peer service]
+                       (wire! peer (:answers service) :dao.stream/cursor
+                              :dao.stream/newest))]
     (is (= :export (facts/fact-kind export)))
     (is (= "custody" (:dao.star/custody-occurrence export)))
     (is (= {'demo.mod manifest} (get-in export [:dao.star/modules :yin.k/modules])))
@@ -127,7 +148,7 @@
     (is (= :dao.stream/refused (append! q (:binding a) (:bootstrap-credential a))))
     (is (= :dao.star/bound
            (:dao.stream/value (read-from (:binding-acknowledgments a)
-                                        :dao.stream/oldest))))
+                                         :dao.stream/oldest))))
     (let [fact (:dao.stream/value (read-from private-a :dao.stream/oldest))]
       (is (= (identity-of (:outbound p)) (:dao.stream.remote/channel fact)))
       (is (= (jing/sha256 (:bootstrap-credential a)) (:dao.star/credential-digest fact)))
@@ -208,6 +229,7 @@
     (swap! table #(apply dissoc % ((:reclaim! b))))
     (is (= :dao.stream.remote/not-found (:lost (fetch! q b pack true))))))
 
+
 (deftest duplicate-answers-complete-once
   (let [requests (buffer)
         answers (buffer)
@@ -234,6 +256,7 @@
   (let [requests (buffer)
         answers (reify stream/IDaoStreamReader
                   (cursor [_ _] {:dao.stream/outcome :dao.stream/closed})
+
                   (next [_ _] (throw (ex-info "Closed reader was polled" {}))))
         initial (content/fetch-state requests answers (buffer))
         {:keys [state completion]}
