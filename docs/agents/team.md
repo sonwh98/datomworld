@@ -134,10 +134,6 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 |                             | roles (paired with Hydrogen/Flash executors), and tool-heavy       | cryptographic sign-offs (use Carbon/Astra).                          |
 |                             | agentic workflows.                                                 |                                                                     |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `glm-5.3`                   | Scaled post-training for exceptional long-horizon tasks and        | Heavier footprint; can overcomplicate simple data framing. **Avoid  |
-|                             | cybersecurity. **Best for:** Complex programming workflows, VMs,   | for:** UI/UX, canvas, or WebGPU tasks.                              |
-|                             | storage, indexing, DHTs, and networking.                           |                                                                     |
-+-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
 | `glm-5.3-flash`             | High performance at a lower computational cost; steep discounts    | Limited complex reasoning on novel architectures; self-assessment   |
 |                             | off-peak and weekend boosts. Excels when claims are checkable      | is unreliable — judge it behaviorally. **Avoid for:** Core          |
 |                             | against an authority: evidence gathering, citation verification,   | architecture, unbounded design authorship, peak-hour execution if   |
