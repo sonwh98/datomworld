@@ -15,6 +15,11 @@
                   :closure-defines {datomworld.demo/WEBSOCKET_PORT 8090}
                   :modules {:main {:init-fn datomworld.demo/init}}}
 
+          :mode2-cart {:target :browser
+                       :output-dir "target/mode2-cart/js"
+                       :asset-path "/js/mode2"
+                       :modules {:main {:init-fn dao.star.mode2-browser/init}}}
+
           :test {:target :node-test
                  :output-to "target/node-tests.js"
                  ;; V8 defaults to ~984 KiB: recursive guest frames and the
