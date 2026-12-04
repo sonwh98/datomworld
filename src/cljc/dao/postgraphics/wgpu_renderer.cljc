@@ -438,8 +438,10 @@
         effects (into effects uniform-effects)
         req (:next-req s)
         [s submit] (effect s :wgpu/submit-frame
-                           (merge metadata {:surface/id id :surface-epoch (:surface-epoch surface)
-                                            :cmd-bytes (b/encode-commands (:config s) req records)}))]
+                           (cond-> (merge metadata {:surface/id id :surface-epoch (:surface-epoch surface)
+                                                    :cmd-bytes (b/encode-commands (:config s) req records)})
+                             (seq (:platform-view/splits lowered))
+                             (assoc :platform-view/splits (:platform-view/splits lowered))))]
     [(cond-> (dissoc s :encoding-surface) (:persistent-targets lowered) (assoc :persistent-targets (:persistent-targets lowered)))
      (conj effects submit)]))
 

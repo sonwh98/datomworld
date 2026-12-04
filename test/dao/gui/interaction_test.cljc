@@ -947,3 +947,121 @@
                            :screen-rect [0 0 nil 10]}]}]
     (is (= [[::multipart {:x 2 :y 3 :width 10 :height 6}]]
            (mapv (juxt :node-id :bounds) (a11y/accessibility-tree geometry))))))
+
+
+(defn- platform-view-tree
+  [translate attrs]
+  [:transform {:translate translate}
+   [:gui/foreign-surface (merge {:foreign/id ::app :width 40 :height 25
+                                 :target/kind :cef-osr :mode :platform-view}
+                                attrs)]])
+
+
+(deftest platform-view-tracks-axis-aligned-bounds
+  (let [attached (foreign/step nil (compile-tree (platform-view-tree [30 10] {})))]
+    (is (= [{:effect/kind :foreign-surface/attach :foreign/id ::app :attachment/gen 1
+             :width 40.0 :height 25.0 :scale 1 :mode :platform-view
+             :target/kind :cef-osr :config {}
+             :rect [30.0 10.0 40.0 25.0]}]
+           (:effects attached)))
+    (is (= [30.0 10.0 40.0 25.0] (:rect (get-in attached [:state :attachments ::app]))))
+    (let [moved (foreign/step (:state attached)
+                              (compile-tree (platform-view-tree [60 10] {})))]
+      (is (= [{:effect/kind :foreign-surface/resize :foreign/id ::app :attachment/gen 1
+               :width 40.0 :height 25.0 :scale 1 :rect [60.0 10.0 40.0 25.0]}]
+             (:effects moved)))
+      (is (= [60.0 10.0 40.0 25.0]
+             (:rect (get-in moved [:state :attachments ::app])))))
+    (let [resized (foreign/step (:state attached)
+                                (compile-tree (platform-view-tree [30 10] {:width 50})))]
+      (is (= [{:effect/kind :foreign-surface/resize :foreign/id ::app :attachment/gen 1
+               :width 50.0 :height 25.0 :scale 1 :rect [30.0 10.0 50.0 25.0]}]
+             (:effects resized))))
+    (let [unchanged (foreign/step (:state attached)
+                                  (compile-tree (platform-view-tree [30 10] {})))]
+      (is (= {:state (:state attached) :effects [] :runtime-input []} unchanged)))
+    ;; External-texture mode keeps the v7-4 effect shape: no layout rect.
+    (is (not-any? #(contains? % :rect)
+                  (:effects (foreign/step
+                              nil (compile-tree
+                                    [:transform {:translate [30 10]}
+                                     [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
+                                                            :target/kind :cef-osr}]])))))))
+
+
+(deftest platform-view-overlay-splits-lowered-frame
+  (let [frame (compile-tree
+                [:stack
+                 [:rect {:width 20 :height 20}]
+                 [:transform {:translate [30 10]}
+                  [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
+                                         :mode :platform-view :scale nil
+                                         :target/kind nil :config nil}
+                   [(fn []
+                      (gui/overlay [:gui/button {:width 40 :height 30 :node-id ::dropdown
+                                                 :on-tap true}
+                                    [:rect {:width 40 :height 30}]]))]]]])
+        lowered (lowering/lower-frame frame capabilities)]
+    (is (= [:under-layer :over-layer] (mapv :layer (:passes lowered))))
+    (is (= [[[0 0 20 20]] [[0 0 40 30]]]
+           (mapv (fn [pass] (mapv (comp :rect :op) (:draws pass))) (:passes lowered))))
+    (is (= [nil [0 0 0 0]]
+           (mapv #(get-in % [:color :clear-value]) (:passes lowered))))
+    (is (= [{:foreign/id ::app :rect [30.0 365.0 40.0 25.0]}]
+           (:platform-view/splits lowered)))))
+
+
+(deftest platform-view-unsupported-placements-emit-explicitly
+  (let [diegetic (compile-tree
+                   [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+                    [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen
+                                       :quad3d [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]}
+                     [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
+                                            :mode :platform-view :scale nil
+                                            :target/kind nil :config nil}]]])
+        rotated (compile-tree
+                  [:transform {:rotate 0.5}
+                   [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
+                                          :mode :platform-view :scale nil
+                                          :target/kind nil :config nil}]])
+        rotated-clip [{:op/kind :transform/push :rotate 0.5}
+                      {:op/kind :clip/push-rect :rect [0 0 40 25]}
+                      {:op/kind :transform/pop}
+                      {:op/kind :meta/region :rect [0 0 40 25]
+                       :op/meta {:foreign/id ::app
+                                 :foreign/surface {:mode :platform-view}}}
+                      {:op/kind :clip/pop}]
+        attached (foreign/step nil (compile-tree (platform-view-tree [30 10] {})))
+        refused (foreign/step (:state attached) rotated)]
+    (is (= [{:effect/kind :foreign-surface/unsupported :foreign/id ::app
+             :reason :world-3d-space}]
+           (:effects (foreign/step nil diegetic))))
+    (is (empty? (get-in (foreign/step nil diegetic) [:state :attachments])))
+    (is (= [{:effect/kind :foreign-surface/unsupported :foreign/id ::app
+             :reason :non-axis-aligned-transform}]
+           (:effects (foreign/step nil rotated))))
+    (is (= [{:effect/kind :foreign-surface/unsupported :foreign/id ::app
+             :reason :non-axis-aligned-clip}]
+           (:effects (foreign/step nil rotated-clip))))
+    ;; An attached platform view is refused explicitly — detach plus the
+    ;; unsupported notice — never silently kept or degraded.
+    (is (= [:foreign-surface/detach :foreign-surface/unsupported]
+           (mapv :effect/kind (:effects refused))))
+    (is (= {:effect/kind :foreign-surface/unsupported :foreign/id ::app
+            :reason :non-axis-aligned-transform :attachment/gen 1}
+           (last (:effects refused))))
+    (is (empty? (get-in refused [:state :attachments])))
+    (is (= [{:effect/kind :foreign-surface/unsupported :foreign/id ::app
+             :reason :non-axis-aligned-transform}]
+           (:effects (foreign/step nil (compile-tree
+                                         [:transform {:rotate 3.141592653589793}
+                                          [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
+                                                                 :mode :platform-view :scale nil
+                                                                 :target/kind nil :config nil}]])))))
+    (is (= [{:effect/kind :foreign-surface/unsupported :foreign/id ::app
+             :reason :non-axis-aligned-transform}]
+           (:effects (foreign/step nil (compile-tree
+                                         [:transform {:scale [-1 1]}
+                                          [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
+                                                                 :mode :platform-view :scale nil
+                                                                 :target/kind nil :config nil}]])))))))

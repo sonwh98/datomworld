@@ -6,8 +6,8 @@
    with passes + target-registry."
   (:require
     [dao.postgraphics.math :refer
-     [build-camera camera-pos-from-view-matrix identity-mat4 mat4-mul
-      matrix-valid-numbers? matrix4-affine? matrix4->affine
+     [approx-zero? build-camera camera-pos-from-view-matrix identity-mat4
+      mat4-mul matrix-valid-numbers? matrix4-affine? matrix4->affine
       matrix4-translation-only? op->mat4 resolve-clip-rect
       transform-point transformed-rect cart-rect->screen]]
     [dao.gui.event.policy :as policy]
@@ -60,6 +60,43 @@
 (defn foreign-id?
   [id]
   (or (keyword? id) (and (string? id) (seq id))))
+
+
+(defn platform-view?
+  "True when a :meta/region op carries a :foreign/surface realizing in the
+   host-composited :platform-view mode (v7 §4.3.2)."
+  [op]
+  (= :platform-view (get-in op [:op/meta :foreign/surface :mode])))
+
+
+(defn axis-aligned-2d?
+  "True when a column-major mat4 keeps axis-aligned rects axis-aligned:
+   a 2D affine transform with a positive diagonal linear part (translation plus
+   positive per-axis scale). Rotation, reflection, shear, and perspective do not."
+  [mat]
+  (and (matrix4-affine? mat)
+       (approx-zero? (nth mat 1))
+       (approx-zero? (nth mat 4))
+       (> (double (nth mat 0)) v/EPSILON)
+       (> (double (nth mat 5)) v/EPSILON)))
+
+
+(defn- affine-diagonal?
+  "True when a resolved 2D affine map's linear part is positive diagonal, so the
+   clip rect it places stays axis-aligned (rotated or reflected clip quads are not)."
+  [{:keys [m00 m01 m10 m11]}]
+  (and (approx-zero? m01)
+       (approx-zero? m10)
+       (> (double m00) v/EPSILON)
+       (> (double m11) v/EPSILON)))
+
+
+(defn- reject-platform-view!
+  [op cause]
+  (throw (ex-info (str "[foreign-surface/unsupported] :platform-view foreign surface "
+                       (get-in op [:op/meta :foreign/id]) " " cause)
+                  {:dao.postgraphics/reason :foreign-surface/unsupported
+                   :foreign/id (get-in op [:op/meta :foreign/id])})))
 
 
 (defn- external-source?
@@ -365,7 +402,18 @@
                                 lighting-enabled?
                                 persistent-targets))
              :meta/region
-             (do (when-not (v/positive-rect? (:rect op))
+             (do (when (platform-view? op)
+                   (cond
+                     (> (count target-stack) 1)
+                     (reject-platform-view! op
+                                            "cannot be placed inside an offscreen target")
+                     (= :world-3d (:region/space op))
+                     (reject-platform-view! op
+                                            "cannot be placed in :region/space :world-3d")
+                     (not (axis-aligned-2d? (first model-stack)))
+                     (reject-platform-view! op
+                                            "requires an axis-aligned 2D transform ancestry")))
+                 (when-not (v/positive-rect? (:rect op))
                    (v/reject!
                      "meta/region :rect must be [x y w h] with w>0, h>0"))
                  (when-not (contains? op :op/meta)
@@ -666,6 +714,12 @@
    :op-index op-index :draws []})
 
 
+(def ^:private draw-kinds
+  #{:draw/fill-rect :draw/stroke-rect :draw/fill-circle :draw/stroke-circle
+    :draw/path :draw/text :draw/image
+    :draw3d/lines :draw3d/triangles :draw3d/mesh})
+
+
 (defn- start-segment
   [state color depth]
   (let [pass (segment (:id (first (:target-stack state))) color depth (:op-index state))
@@ -681,6 +735,37 @@
 (defn- retain-segment
   [state]
   (assoc-in state [:passes (dec (count (:passes state))) :explicit?] true))
+
+
+(defn- split-platform-view
+  "Close the active segment as the under-layer and open an over-layer
+   segment cleared to transparent above a host-composited platform view
+   (v7 §4.3.2). Later draws — dao.gui overlays with higher :op/precedence —
+   land in the over-layer and composite above the native child view.
+   If the active pass is already an :over-layer, only record the split so
+   earlier over-layer draws and :layer are preserved."
+  [state op width height]
+  (let [affine (matrix4->affine (first (:model-stack state)))
+        split {:foreign/id (get-in op [:op/meta :foreign/id])
+               :rect (reduce intersect-rect
+                             (cart-rect->screen (transformed-rect affine (:rect op))
+                                                height)
+                             (cons [0 0 width height]
+                                   (map clip-screen-rect (:clip-stack state))))}
+        i (dec (count (:passes state)))
+        state (update state :platform-view/splits (fnil conj []) split)]
+    (if (= :over-layer (get-in state [:passes i :layer]))
+      state
+      (let [over-pass (-> (segment (:id (first (:target-stack state)))
+                                   :clear :clear (:op-index state))
+                          (assoc-in [:color :clear-value] [0 0 0 0])
+                          (assoc :layer :over-layer
+                                 :platform-view/split split
+                                 :explicit? true))]
+        (-> state
+            (assoc-in [:passes i :layer] :under-layer)
+            (assoc-in [:passes i :explicit?] true)
+            (update :passes conj over-pass))))))
 
 
 (defn- append-draw
@@ -707,7 +792,19 @@
   ([frame] (lower-frame frame {}))
   ([frame opts]
    (validate-frame! frame opts)
-   (let [{:keys [width height]} (viewport opts)]
+   (let [{:keys [width height]} (viewport opts)
+         last-draw (:last-draw
+                     (reduce (fn [{:keys [depth last-draw]} [i op]]
+                               (case (:op/kind op)
+                                 :target/push {:depth (inc depth) :last-draw last-draw}
+                                 :target/pop {:depth (max 0 (dec depth)) :last-draw last-draw}
+                                 {:depth depth
+                                  :last-draw (if (and (zero? depth)
+                                                      (contains? draw-kinds (:op/kind op)))
+                                               i
+                                               last-draw)}))
+                             {:depth 0 :last-draw -1}
+                             (map-indexed vector frame)))]
      (loop [ops (seq (map-indexed vector frame))
             state {:model-stack (list (identity-mat4)),
                    :clip-stack (), :clip-descriptions (),
@@ -721,7 +818,8 @@
                    :depth-write false,
                    :lighting-enabled false,
                    :lights [],
-                   :geometry-report []}]
+                   :geometry-report [],
+                   :platform-view/splits []}]
        (if-not ops
          {:viewport {:width width, :height height},
           :passes (let [passes (filterv #(or (seq (:draws %)) (:explicit? %)) (:passes state))]
@@ -729,7 +827,8 @@
           :target-registry (:target-registry state),
           :persistent-targets (:persistent-targets state),
           :persistent-targets-before (:persistent-targets opts),
-          :geometry-report (vec (:geometry-report state))}
+          :geometry-report (vec (:geometry-report state)),
+          :platform-view/splits (vec (:platform-view/splits state))}
          (let [[op-index op] (first ops)
                state (assoc state :op-index op-index)
                {:keys [width height]} (first (:target-stack state))
@@ -757,8 +856,15 @@
                :clip/push-rect (update state :clip-descriptions conj
                                        [(matrix4->affine (first (:model-stack state))) (:rect op)])
                :clip/pop (update state :clip-descriptions rest)
-               :meta/region (update state :geometry-report (fnil conj [])
-                                    (presented-region state op width height))
+               :meta/region (if (and (platform-view? op)
+                                     (some (fn [[affine _]] (not (affine-diagonal? affine)))
+                                           (:clip-descriptions state)))
+                              (reject-platform-view! op "requires axis-aligned clip ancestry")
+                              (let [state (update state :geometry-report (fnil conj [])
+                                                  (presented-region state op width height))]
+                                (if (and (platform-view? op) (< op-index last-draw))
+                                  (split-platform-view state op width height)
+                                  state)))
                :camera3d/set
                (-> state
                    (assoc :camera-matrix (build-camera op width height)
