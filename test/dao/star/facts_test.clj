@@ -1,5 +1,6 @@
 (ns dao.star.facts-test
   (:require [clojure.test :refer [deftest is testing]]
+            [dao.jing :as jing]
             [dao.star.facts :as facts]))
 
 
@@ -52,3 +53,23 @@
     (testing "a lapse of a lease the index never saw granted changes nothing"
       (is (= base (facts/index-step base {:dao.lease/status :dao.lease/lapsed
                                           :dao.lease/lease "X" :dao.lease/cause :silence}))))))
+
+
+(deftest export-facts-are-separate-from-current-occurrence
+  (let [pack (jing/segment-key [:pack])
+        manifest (jing/segment-key [:manifest])
+        image (jing/segment-key [:image])
+        closure {:yin.k/modules {'example.mod manifest 'host.mod nil}}
+        export (facts/export "s" "old" pack "custody" closure)
+        index (facts/index-step facts/empty-index (facts/root "s"))
+        fold #(facts/export-index-step %1 %2 export (constantly [image]))]
+    (is (= {:dao.star/lineage "s" :dao.star/occurrence "old"
+            :dao.star/export pack :dao.star/custody-occurrence "custody"
+            :dao.star/modules closure}
+           export))
+    (is (= :export (facts/fact-kind export)))
+    (is (not (facts/valid-fact? (dissoc export :dao.star/custody-occurrence))))
+    (is (not (facts/valid-fact? (assoc-in export [:dao.star/modules :yin.k/modules 'bad] "raw"))))
+    (is (= index (facts/index-step index export)))
+    (is (= {} (fold {} "foreign")))
+    (is (= {"s" #{pack manifest image}} (fold (fold {} "s") "s")))))

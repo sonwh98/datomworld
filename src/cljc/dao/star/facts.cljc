@@ -1,15 +1,16 @@
 (ns dao.star.facts
-  "The session-facts grammar of dao.star Mode 1 (docs/design/dao.star.md,
+  "The session-facts grammar of dao.star (docs/design/dao.star.md,
    Sessions and request kinds), as pure functions.
 
-   Three facts are written, only through the constructors here: a lineage's
+   Facts are written through the constructors here: a lineage's
    root, a consumption (one transition of one lineage), and the end of a
-   lineage.  `valid-fact?` guards readers: anything else on the medium (lease
+   lineage, and a Mode 2 export.  `valid-fact?` guards readers: anything else on the medium (lease
    renewals, foreign values) is noise to be ignored, never thrown on.
 
    `index-step` folds one fact, or one lineage-lease record, into the
    occurrence -> lineage -> current index a router materializes.  The index is
-   derived state, rebuilt from the media; nothing here keeps a table.")
+   derived state, rebuilt from the media; nothing here keeps a table."
+  (:require [dao.jing :as jing]))
 
 
 (defn root
@@ -33,13 +34,34 @@
   {:dao.star/lineage lineage :dao.star/ended reason})
 
 
+(defn export
+  "Record the published pack, custody occurrence and task module closure."
+  [lineage occurrence address custody-occurrence modules]
+  {:dao.star/lineage lineage
+   :dao.star/occurrence occurrence
+   :dao.star/export address
+   :dao.star/custody-occurrence custody-occurrence
+   :dao.star/modules modules})
+
+
+(defn- module-closure?
+  [closure]
+  (let [pins (:yin.k/modules closure)]
+    (and (= #{:yin.k/modules} (set (keys closure)))
+         (map? pins)
+         (every? (fn [[name address]]
+                   (and (symbol? name) (nil? (namespace name))
+                        (or (nil? address) (jing/segment-address? address))))
+                 pins))))
+
+
 (defn- id?
   [x]
   (and (string? x) (not (empty? x))))
 
 
 (defn fact-kind
-  "`:root`, `:consumption`, `:ended`, or nil for anything else.  Facts have
+  "`:root`, `:consumption`, `:ended`, `:export`, or nil for anything else.  Facts have
    exactly the keys the constructors produce; a value with more is not one."
   [x]
   (when (map? x)
@@ -62,6 +84,15 @@
         (and (= ks #{:dao.star/lineage :dao.star/ended})
              (keyword? (:dao.star/ended x)))
         :ended
+
+        (and (= ks #{:dao.star/lineage :dao.star/occurrence :dao.star/export
+                     :dao.star/custody-occurrence :dao.star/modules})
+             (id? occurrence)
+             (id? (:dao.star/custody-occurrence x))
+             (jing/segment-address? (:dao.star/export x))
+             (map? (:dao.star/modules x))
+             (module-closure? (:dao.star/modules x)))
+        :export
 
         :else nil))))
 
@@ -109,6 +140,8 @@
                          (assoc-in [:occurrence o2] s))
                      index))
 
+    :export index
+
     :ended (update index :ended conj (:dao.star/lineage x))
 
     (cond
@@ -140,3 +173,16 @@
       (= token (get-in index [:current s])) {:kind :current :lineage s}
       :else {:kind :consumed :lineage s})
     {:kind :unknown}))
+
+
+(defn export-index-step
+  "Fold one attributed session fact into a separate lineage address index.
+   manifest-images resolves only images named by the verified pinned manifest."
+  [index lineage fact manifest-images]
+  (if (and (= lineage (:dao.star/lineage fact))
+           (= :export (fact-kind fact)))
+    (let [pins (keep identity (vals (get-in fact [:dao.star/modules :yin.k/modules])))]
+      (update index lineage (fnil into #{})
+              (concat [(:dao.star/export fact)] pins
+                      (mapcat manifest-images pins))))
+    index))
