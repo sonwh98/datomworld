@@ -423,6 +423,10 @@
 
 (defn- canonical-value*
   [cx x]
+  (when (and (:verify-source-owner? cx)
+             (values/host-typed? x)
+             (not (values/owned-by? x (get-in cx [:kernel :owner]))))
+    (refuse! :yin.k/non-portable :foreign-value {:yin.k/hint (values/kind-of x)}))
   (cond
     (values/closure? x) (values/closure (:owner cx) (canonical-closure cx (values/payload x)))
     (values/continuation? x)
@@ -929,7 +933,9 @@
     (refuse! :yin.k/unsupported :installs {:yin.k/names (vec (keys (:installs k)))}))
   (when-let [sym (some (fn [[sym x]] (when (holds-procedure? x) sym)) (sort-by (comp str key) (:free-env k)))]
     (refuse! :yin.k/non-portable :free-env-value {:yin.k/key sym}))
-  (let [cx (assoc (lift-context k space (:owner template)) :diagnostics (:diagnostics opts))
+  (let [cx (assoc (lift-context k space (:owner template))
+                  :diagnostics (:diagnostics opts)
+                  :verify-source-owner? (:verify-source-owner? opts))
         conv #(canonical-value cx %)
         running (when (engine/active-continuation? k)
                   (lift-running cx (select-keys k (get live-fields (kernel-kind k)))))
@@ -1010,7 +1016,12 @@
    (`lower-running` over its control, window, env and K). Delivers
    nothing, runs nothing."
   [m k]
-  (let [[sp address] (machine-space m)
+  (let [fenced? (contains? m :yin.k/recovery-waits)
+        m (cond-> m
+            fenced? (assoc :wait-set (:yin.k/recovery-waits m)
+                           :ready-queue (:yin.k/recovery-ready m)
+                           :parked (:yin.k/recovery-parked m)))
+        [sp address] (machine-space m)
         k (attach-space k sp)
         lx (lower-context k sp address)
         conv #(positional-value lx %)
@@ -1019,36 +1030,44 @@
         value (:value m)
         parked-value? (and (map? value) (= :parked-continuation (:type value)) (contains? parked (:id value)))
         running (when-let [{:keys [segment pc]} (:control m)]
-                  (lower-running lx {:segment segment :pc pc :env (:env m) :window (:window m) :k (:k m)}))]
-    (assoc k
-           :resources (:resources m)
-           :free-env (:free-env m)
-           :store (conv (:store m))
-           :module-stores (conv (or (:module-stores m) {}))
-           :parked parked
-           :wait-set (mapv #(lower-state lx %) (:wait-set m))
-           :ready-queue (mapv (fn [e]
-                                (let [entry (lower-state lx (dissoc e :value :status :resource-updates :refusal))
-                                      entry (assoc entry :value (conv (:value e)) :status (:status e)
-                                                   :resource-updates (:resource-updates e))]
-                                  (if (contains? e :refusal)
-                                    (assoc entry :refusal (conv (:refusal e)))
-                                    entry)))
-                              (:ready-queue m))
-           :value (if running nil (if parked-value? (get parked (:id value)) (conv value)))
-           :id-counter (:id-counter m)
-           :halted? (if running false (:halted? m))
-           :blocked? (if running false (:blocked? m))
-           :pc (or (:pc running) (:pc k))
-           :frames (or (:frames running) (:frames k))
-           :continuation (or (:continuation running) (:continuation k))
-           :store-of (if running (get running :store-of) (:store-of k))
-           :registers (if (= :register (:kind lx))
-                        (get running :registers (:registers k))
-                        (:registers k))
-           :stack (if (= :stack (:kind lx))
-                    (get running :stack (:stack k))
-                    (:stack k)))))
+                  (lower-running lx {:segment segment :pc pc :env (:env m) :window (:window m) :k (:k m)}))
+        native (assoc (merge k (select-keys m [:yin.k/custody :yin.k/gate :yin.k/issued
+                                               :yin.k/recovery-cell-ids]))
+                      ::space sp
+                      :capability-secret (:capability-secret m)
+                      :resources (:resources m)
+                      :free-env (:free-env m)
+                      :store (conv (:store m))
+                      :module-stores (conv (or (:module-stores m) {}))
+                      :parked parked
+                      :wait-set (mapv #(lower-state lx %) (:wait-set m))
+                      :ready-queue (mapv (fn [e]
+                                           (let [entry (lower-state lx (dissoc e :value :status :resource-updates :refusal))
+                                                 entry (assoc entry :value (conv (:value e)) :status (:status e)
+                                                              :resource-updates (:resource-updates e))]
+                                             (if (contains? e :refusal)
+                                               (assoc entry :refusal (conv (:refusal e)))
+                                               entry)))
+                                         (:ready-queue m))
+                      :value (if running nil (if parked-value? (get parked (:id value)) (conv value)))
+                      :id-counter (:id-counter m)
+                      :halted? (if running false (:halted? m))
+                      :blocked? (if running false (:blocked? m))
+                      :pc (or (:pc running) (:pc k))
+                      :frames (or (:frames running) (:frames k))
+                      :continuation (or (:continuation running) (:continuation k))
+                      :store-of (if running (get running :store-of) (:store-of k))
+                      :registers (if (= :register (:kind lx))
+                                   (get running :registers (:registers k))
+                                   (:registers k))
+                      :stack (if (= :stack (:kind lx))
+                               (get running :stack (:stack k))
+                               (:stack k)))]
+    (cond-> native
+      fenced? (assoc :yin.k/recovery-waits (:wait-set native)
+                     :yin.k/recovery-ready (:ready-queue native)
+                     :yin.k/recovery-parked (:parked native)
+                     :wait-set [] :ready-queue [] :parked {}))))
 
 
 (defn- lexical-names
@@ -1213,5 +1232,13 @@
    (let [task (rows/decode wire (merge rows/default-budget (:budget opts)))]
      (when (= :task (:kind task))
        (when-let [d (lower-defect task (kernel-kind k))]
-         (throw (ex-info "Layout refused" d))))
+         (throw (ex-info "Layout refused" d)))
+       (let [slots (:slots task)
+             requires (nth slots 10)
+             module-op? #{:link-request :link-response :install}]
+         (when (or (seq (:yin.k/modules requires))
+                   (seq (:yin.k/host-exports requires))
+                   (some #(module-op? (first (:slots (second (:slots %))))) (nth slots 13))
+                   (some #(module-op? (first (:slots (second (:slots %))))) (nth slots 18)))
+           (refuse! :yin.k/unsupported :installs {}))))
      (kernel-task (rows/lower-task scratch wire attach! opts) k))))

@@ -67,7 +67,8 @@
    holders' owed control writes, the fronts' unread requests and the
    judge's undelivered queue.  No thread, timer or step owner lives
    here: the REPL's tick, or a test, or stage E calls the steps."
-  (:require [dao.lease :as lease]
+  (:require [dao.jing :as jing]
+            [dao.lease :as lease]
             [dao.stream :as stream]
             [dao.stream.journal :as journal]
             [dao.stream.journal.file :as file-journal]
@@ -280,10 +281,29 @@
                         (do (swap! frames assoc [h kind] (atom []))
                             (get @frames [h kind]))))]
     {:dao.stream.journal/durability journal/memory-durability
+     :reclaim! (fn [holder]
+                 (swap! frames dissoc [holder :progress] [holder :reply])
+                 {:dao.stream/outcome :dao.stream/ok})
      :progress-backend! (fn [holder]
                           (journal/memory-backend (frame-at! holder :progress) nil))
      :reply-backend! (fn [holder]
                        (journal/memory-backend (frame-at! holder :reply) nil))}))
+
+
+(defn- file-journal-segment
+  [h reclaimable?]
+  (if reclaimable?
+    (let [typed (cond
+                  (string? h) [:string h]
+                  (symbol? h) [:symbol (namespace h) (name h)]
+                  (keyword? h) [:keyword (namespace h) (name h)]
+                  :else (check! false "a string, symbol, or keyword candidate identity" {:holder h}))]
+      (jing/digest-bytes :blake3 (jing/canonical-bytes typed)))
+    (let [segment (str h)]
+      (check! (not (re-find #"[\\/]" segment))
+              "a holder identity that names one path segment"
+              {:holder h})
+      segment)))
 
 
 (defn file-journals
@@ -293,30 +313,49 @@
    The substrate is the stable recovery configuration -- the same `root`
    handed to a fresh composition reopens the same histories under the
    same identities, so a restarted process never mints the fresh reply
-   journal the driver's assembly refuses.  A holder identity names one
-   path segment; one that cannot is a refused addition.  The
-   composition closes the backends it opens at `close!`.  It declares
+   journal the driver's assembly refuses. With `{:reclaimable? true}`,
+   use a separate candidate-v1 directory with file names derived from
+   typed string, symbol or keyword holder identities. Use the same
+   option on reopen. Legacy journals retain their existing path and can
+   only be opened through the original one-argument form. Reclamation
+   requires the candidate namespace. The composition closes the
+   backends it opens at `close!`. It declares
    dao.stream.journal.file/durability (:failure-model :process-crash):
    the production substrate, capable of an exclusive composition that
    requires :process-crash (not :power-loss)."
-  [root]
-  (let [open! (fn [h kind]
-                (let [segment (str h)]
-                  (check! (not (re-find #"[\\/]" segment))
-                          "a holder identity that names one path segment"
-                          {:holder h})
-                  (let [r (file-journal/backend! (str root "/" segment "-"
-                                                      (name kind)))]
-                    (check! (= :dao.stream/ok (:dao.stream/outcome r))
-                            (str "a " (name kind)
-                                 " journal directory the substrate can lock")
-                            {:holder h
-                             :dao.stream.journal/defect
-                             (:dao.stream.journal/defect r)})
-                    (get r ::file-journal/backend))))]
-    {:dao.stream.journal/durability file-journal/durability
-     :progress-backend! (fn [holder] (open! holder :progress))
-     :reply-backend! (fn [holder] (open! holder :reply))}))
+  ([root] (file-journals root {}))
+  ([root {:keys [reclaimable?]}]
+   (let [root (if reclaimable? (str root "/candidate-v1") root)
+         path (fn [h kind]
+                (str root "/" (file-journal-segment h reclaimable?) "-" (name kind)))
+         open! (fn [h kind]
+                 (let [r (file-journal/backend! (path h kind))]
+                   (check! (= :dao.stream/ok (:dao.stream/outcome r))
+                           (str "a " (name kind) " journal directory the substrate can lock")
+                           {:holder h
+                            :dao.stream.journal/defect (:dao.stream.journal/defect r)})
+                   (get r ::file-journal/backend)))]
+     (cond-> {:dao.stream.journal/durability file-journal/durability
+              :progress-backend! (fn [holder] (open! holder :progress))
+              :reply-backend! (fn [holder] (open! holder :reply))}
+       reclaimable?
+       (assoc :reclaim! (fn [holder]
+                          (let [r (file-journal/reclaim! (path holder :progress))]
+                            (if (= :dao.stream/ok (:dao.stream/outcome r))
+                              (file-journal/reclaim! (path holder :reply))
+                              r))))))))
+
+
+(defn reclaim-journals!
+  "Reclaim a detached candidate's journals. The caller's predicate must
+   confirm durable terminal retirement and fencing of all retries under
+   this identity, including opens in other processes. Close the old
+   composition's journal handles before calling this operation."
+  [journals holder retired-and-fenced?]
+  (check! (and (fn? (:reclaim! journals)) (retired-and-fenced? holder))
+          "a supported journal substrate and durably retired, fenced identity"
+          {:holder holder})
+  ((:reclaim! journals) holder))
 
 
 (defn- oldest
@@ -608,6 +647,20 @@
 ;; =============================================================================
 
 
+(defn- distinct-inbound
+  "Reserve a unique logical inbound stream per exclusive holder front."
+  [c h inbound]
+  (let [inbound (or inbound (ring-handle (:inbound-capacity c)))]
+    (when (= :exclusive (:mode c))
+      (let [identity (:dao.stream/identity (stream/descriptor inbound))]
+        (check! (and (some? identity)
+                     (not-any? #(= identity (:dao.stream/identity (stream/descriptor %)))
+                               (vals (:inbounds c))))
+                "an inbound stream identity unique to this holder"
+                {:holder h :dao.stream/identity identity})))
+    inbound))
+
+
 (defn- holder-media
   "The per-holder media the composition mints (or takes from `config`'s
    :inbound): the inbound stream, the reply journal -- one durable
@@ -625,12 +678,13 @@
    to: the fork path sends and reads nothing."
   [c h config]
   (let [fork? (= :fork (:mode c))
-        inbound (or (:inbound config) (ring-handle (:inbound-capacity c)))
+        inbound (distinct-inbound c h (:inbound config))
         ;; the exclusive composition's failure model, the model each
         ;; answered backend must itself cover; a fork demands nothing
         required (when-not fork? (:failure-model c))
-        progress (substrate-journal (get-in c [:journals :progress-backend!])
-                                    h :progress required)
+        progress (when-not (:remote? config)
+                   (substrate-journal (get-in c [:journals :progress-backend!])
+                                      h :progress required))
         ;; a refused reply journal releases the progress backend the
         ;; substrate already opened for this holder before it refuses
         reply-entry (try
@@ -638,7 +692,7 @@
                         (substrate-journal (get-in c [:journals :reply-backend!])
                                            h :reply required))
                       (catch #?(:cljd Object :clj Throwable :cljs :default) e
-                        (close-backend! progress)
+                        (when progress (close-backend! progress))
                         (throw e)))
         reply (if fork? (log-handle) (:journal reply-entry))
         lease (log-handle)]
@@ -671,7 +725,8 @@
    :units, :source-index, :enroll!, :journals -- is a composition seam,
    refused at add-holder, never overridable by a holder config."
   [:bytes :address :machine :arbitration :protection :receiver :yin.k/admitted-modules
-   :attach! :observe! :serve! :renewal-interval :fuel :inbound])
+   :attach! :observe! :serve! :renewal-interval :fuel :inbound
+   :kernel :kernel-space :semantic-template :candidacy-deferral])
 
 
 (defn- check-holder-config-keys!
@@ -726,6 +781,25 @@
                                (when (= author h) (:lease-medium media)))}))
 
 
+(defn remote-holder
+  "Add one exclusive remote entry. Its inbound identifies the author to
+   the front and its reply journal provides the attributed reply inbox.
+   The client runs its own driver against these media and the same authority."
+  [c h {:keys [inbound]}]
+  (check! (= :exclusive (:mode c)) "an exclusive composition" {})
+  (check! (and (some? h) (not (contains? (:inbounds c) h)))
+          "a fresh holder identity" {:holder h})
+  (let [media (holder-media c h {:inbound inbound :remote? true})
+        lease-medium (:lease-medium media)]
+    (-> c
+        (assoc-in [:inbounds h] (:inbound media))
+        (assoc-in [:lease-media h] lease-medium)
+        (assoc-in [:reply-journals h] {:backend (:reply-backend media)
+                                       :journal (:reply media)})
+        (assoc-in [:fronts h] (front-of c h media))
+        (update :judge lease/wire-facts lease-medium (oldest lease-medium) h))))
+
+
 (defn- arbitration-of
   "The holder's config with the composition's arbitration decision
    applied: an exclusive composition names its own arbitration medium --
@@ -744,7 +818,7 @@
 (defn- add-holder
   [c h config make]
   (check! (map? config) (str "holder " (pr-str h) "'s config") {})
-  (check! (not (contains? (:holders c) h))
+  (check! (not (contains? (:inbounds c) h))
           "a fresh holder identity" {:holder h})
   (check-holder-config-keys! h config)
   (let [config (arbitration-of c h config)

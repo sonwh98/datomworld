@@ -40,6 +40,7 @@
   (:require [yin.vm :as vm]
             [dao.jing :as jing]
             [dao.jing.cbor :as cbor]
+            [yin.vm.ucf.holder.kernel :as kernel]
             [yin.vm.ucf.rows :as rows]
             [yin.vm.ucf.rows.checkpoint :as checkpoint]))
 
@@ -177,10 +178,10 @@
   [machine record keyed]
   (try
     {:status :ok
-     :wire (rows/lift-task (reinstated machine record) nil
-                           {:header (:header record)
-                            :source-index (:source-index record)
-                            :serve-keyed keyed})}
+     :wire (kernel/lift-task (reinstated machine record) nil
+                             {:header (:header record)
+                              :source-index (:source-index record)
+                              :serve-keyed keyed})}
     (catch #?(:cljd Object :clj Throwable :cljs :default) e
       (let [d (ex-data e)]
         (if (and (map? d) (contains? d :yin.k/status)) d (throw e))))))
@@ -266,7 +267,7 @@
   [m]
   (let [value (:value m)]
     (cond
-      (some? (:control m)) :running
+      (kernel/running? m) :running
       (and (map? value) (= :parked-continuation (:type value))
            (contains? (:parked m) (:id value))) :parked
       (or (seq (:wait-set m)) (seq (:ready-queue m))) :blocked
@@ -522,8 +523,8 @@
               _ (when-not (valid-state? task state)
                   (invalid! {:yin.k/reason :state}))
               attached (atom {})
-              restored (rows/lower-task
-                         receiver wire
+              restored (kernel/lower-task
+                         (kernel/configure receiver opts) wire
                          (fn [descriptor]
                            (let [identity (:dao.stream/identity descriptor)]
                              (if (contains? @attached identity)

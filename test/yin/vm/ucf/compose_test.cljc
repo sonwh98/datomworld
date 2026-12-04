@@ -285,7 +285,7 @@
   the world's own scratch root by default); `:store` overrides the
   content store (the cut store of the D16 storage rows).  Public: the
   REPL wiring rows drive this world."
-  [& {:keys [inbound journals store]}]
+  [& {:keys [inbound journals store source-options] :or {source-options identity}}]
   (let [dir (temp-dir)
         jroot (temp-dir)
         journals (or journals (compose/file-journals jroot))
@@ -309,10 +309,10 @@
         attach! (fn [descriptor]
                   (swap! attaches inc)
                   ((attach-over {"prog-c" prog}) descriptor))
-        source-config (merge (holder-seams "prog-c" {})
-                             {:machine (parked-reader-over (int-stream "prog-c"))
-                              :attach! attach!
-                              :inbound inbound})
+        source-config (source-options (merge (holder-seams "prog-c" {})
+                                             {:machine (parked-reader-over (int-stream "prog-c"))
+                                              :attach! attach!
+                                              :inbound inbound}))
         c (compose/source c "h1" source-config)]
     {:dir dir
      :jroot jroot

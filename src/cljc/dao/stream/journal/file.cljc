@@ -127,3 +127,25 @@
    Idempotent."
   [backend]
   ((::close! backend)))
+
+
+(defn reclaim!
+  "Remove journal content under the backend directory lock. The caller
+   has durably retired the identity and fenced new opens."
+  [dir]
+  (if-let [lock (try (ensure-dir! dir)
+                     (fs/lock! dir)
+                     (catch #?(:cljd Object :clj Throwable :cljs :default) _
+                       nil))]
+    (try
+      (let [path (str dir "/" content-name)]
+        #?(:clj (java.nio.file.Files/deleteIfExists (.toPath (java.io.File. path)))
+           :cljs (let [fs (js/require "node:fs")]
+                   (when (.existsSync fs path) (.unlinkSync fs path)))
+           :cljd (let [file (dart-io/File. path)]
+                   (when (.existsSync file) (.deleteSync file))))
+        (result :dao.stream/ok))
+      (catch #?(:cljd Object :clj Throwable :cljs :default) _
+        (failure :reclaim-failed))
+      (finally (fs/unlock! lock)))
+    (failure :locked)))

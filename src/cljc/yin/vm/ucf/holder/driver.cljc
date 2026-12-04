@@ -117,7 +117,7 @@
             [dao.lease :as lease]
             [dao.stream :as stream]
             [yin.vm :as vm]
-            [yin.vm.semantic :as sr]
+            [yin.vm.ucf.holder.kernel :as kernel]
             [yin.vm.ucf.authority.completion :as completion]
             [yin.vm.ucf.authority.front :as front]
             [yin.vm.ucf.custody :as custody]
@@ -127,7 +127,6 @@
             [yin.vm.ucf.holder.reader :as reader]
             [yin.vm.ucf.holder.writer :as writer]
             [yin.vm.ucf.ledger :as ledger]
-            [yin.vm.ucf.rows :as rows]
             [yin.vm.ucf.rows.checkpoint :as checkpoint]))
 
 
@@ -195,6 +194,9 @@
   (check! (or (nil? (:fuel config))
               (and (integer? (:fuel config)) (pos? (:fuel config))))
           "positive integer fuel or nil" {:fuel (:fuel config)})
+  (when-let [window (:candidacy-deferral config)]
+    (check! (lease/duration? window) "a positive candidacy deferral duration" {})
+    (lease/compare-durations units window window))
   (doseq [s seams]
     (check! (fn? (get config s)) (str "the seam " (name s)) {}))
   (doseq [key (vals inbox/lanes)]
@@ -225,8 +227,9 @@
    :protection (:protection config)
    :renewal-interval (:renewal-interval config)
    :fuel (:fuel config)
+   :candidacy-deferral (:candidacy-deferral config)
    :units units
-   :receiver (:receiver config)
+   :receiver (kernel/configure (:receiver config) (dissoc config :kernel-space))
    :seams (-> (select-keys config (into (into seams optional-seams) (vals inbox/lanes)))
               (assoc :journal (:journal config)
                      :content-store (:store config)
@@ -361,7 +364,7 @@
                           :arbitration (get-in config [:arbitration :dao.stream/identity])
                           :export {:role (if (some? (:arbitration config))
                                            :yin.k/first nil)
-                                   :machine machine
+                                   :machine (kernel/configure machine config)
                                    :arbitration (:arbitration config)})
                    (:inbox (fold-journal (journal-records (:journal config)))))))
 
@@ -1578,9 +1581,9 @@
     (if (or (= ::undecodable wire) (not (map? wire)))
       {:yin.k/status :yin.k/undecodable}
       (try
-        (let [m (rows/lower-task (assoc (:receiver state) :attach-stream attach!) wire attach!
-                                 (assoc opts :yin.k/admitted-modules
-                                        (:yin.k/admitted-modules (:config state))))]
+        (let [m (kernel/lower-task (assoc (:receiver state) :attach-stream attach!) wire attach!
+                                   (assoc opts :yin.k/admitted-modules
+                                          (:yin.k/admitted-modules (:config state))))]
           {:status :ok :vm m})
         (catch #?(:cljd Object :clj Throwable :cljs :default) e
           (let [d (ex-data e)]
@@ -1741,7 +1744,18 @@
   [state k rid answer]
   (let [state (assoc-in state [k :offer :answer] answer)]
     (if (admitted? answer)
-      (ack! state :yin.k/offer (get-in state [k :occurrence]) rid answer)
+      (if (and (= :export k) (:candidacy-deferral state) (nil? (:deferred state)))
+        (let [occurrence (get-in state [k :occurrence])
+              deadline (lease/add-duration (:units state) (clock state)
+                                           (:candidacy-deferral state))
+              deferred {:yin.k/occurrence occurrence :yin.k/deadline deadline}]
+          (journal! state (assoc deferred :yin.k/journal :yin.k/ack
+                                 :yin.k/action :yin.k/offer :yin.k/request-id rid
+                                 :yin.k/answer answer))
+          (assoc state :deferred deferred))
+        (if (and (= :export k) (:deferred state))
+          state
+          (ack! state :yin.k/offer (get-in state [k :occurrence]) rid answer)))
       state)))
 
 
@@ -1928,6 +1942,19 @@
   (collect-inbox state))
 
 
+(defn- defer-proposal?
+  [state records]
+  (when-let [{:yin.k/keys [occurrence deadline]} (:deferred state)]
+    (and (= occurrence (:occurrence state))
+         (neg? (lease/compare-durations (:units state) (clock state) deadline))
+         ;; The caller has folded the ledger and found no live lease.
+         (not-any? (fn [fact]
+                     (and (= :dao.lease/accepted (:dao.lease/status fact))
+                          (= (custody/subject occurrence) (:dao.lease/subject fact))
+                          (not= (:me state) (:dao.lease/holder fact))))
+                   (mapcat (comp record-facts second) records)))))
+
+
 (defn- step-proposing
   "Observe the grant from the ledger even while the inbox is
    unavailable -- a late grant to a stopped candidate is accepted and
@@ -1953,7 +1980,9 @@
                     (if (or (:dao.lease/lease entry) (never-granted-again? entry))
                       (with-status state :yin.k/not-holder
                         (occurrence-state projection (:occurrence state)))
-                      (propose state projection)))
+                      (if (defer-proposal? state own-records)
+                        state
+                        (propose (dissoc state :deferred) projection))))
                   (unsatisfied state :fold-defect {}))))))))))
 
 
@@ -2159,7 +2188,7 @@
        (let [m0 (:machine state)
              fuel (:fuel state)
              m1 (if (and (= :running (vm/gate-mode m0)) (not (:halted? m0)))
-                  (if fuel (sr/run-fuel m0 fuel) (vm/run m0)) m0)]
+                  (kernel/run m0 fuel) m0)]
          ;; :bytes is fixed for this holder's life; future re-checkpointing must reset this count.
          (-> state (assoc :machine m1) (update :completed-slices (fnil inc 0)))))
      (fn [state]
@@ -2544,8 +2573,12 @@
         cell (rebuilt-cell state folded mint)
         proposal-intent (intent-of folded :yin.k/proposal (:occurrence mint))
         proposal-id (get-in proposal-intent [:yin.k/request :dao.lease/proposal])
-        request-id (get-in proposal-intent [:yin.k/request :yin.k/request-id])]
-    (cond-> (assoc state
+        request-id (get-in proposal-intent [:yin.k/request :yin.k/request-id])
+        offer (intent-of folded :yin.k/offer (:occurrence mint))
+        ack (get-in folded [:answers (get-in offer [:yin.k/request :yin.k/request-id])])
+        deferred (when (and (nil? proposal-intent) (:yin.k/deadline ack))
+                   (select-keys ack [:yin.k/occurrence :yin.k/deadline]))]
+    (cond-> (assoc state :deferred deferred
                    :export cell
                    :occurrence (:occurrence cell)
                    :status :yin.k/ok
