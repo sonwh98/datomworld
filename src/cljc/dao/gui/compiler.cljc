@@ -8,7 +8,8 @@
     [dao.gui.event.decl :as decl]
     [dao.gui.event.policy :as policy]
     [dao.gui.layout :as layout]
-    [dao.gui.text :as text]))
+    [dao.gui.text :as text]
+    [dao.postgraphics.math :as pg]))
 
 
 (def ^:dynamic *evaluation-path* [])
@@ -847,11 +848,175 @@
              ops)}))
 
 
+(defn- surface-box
+  [tag attrs constraints]
+  (doseq [axis [:width :height]
+          :when (contains? attrs axis)]
+    (check-non-negative-dim! tag axis (get attrs axis)))
+  (let [size (fn [axis]
+               (layout/size constraints attrs axis 0))]
+    {:width (size :width), :height (size :height), :flow [], :overlay []}))
+
+
+(defn- viewport-3d
+  [attrs children constraints ctx]
+  (let [{:keys [width height] :as box} (surface-box :gui/viewport-3d attrs constraints)
+        ops (:ops attrs [])
+        camera (last (filter #(= :camera3d/set (:op/kind %)) ops))]
+    (when-not (:translate-only? ctx)
+      (throw (ex-info "A 3D viewport requires translation-only ancestry" {:path *evaluation-path*})))
+    (if (and (pos? width) (pos? height))
+      (let [content (compile-node (into [:stack] children)
+                                  (dissoc (layout/loose constraints) ::box-layout?)
+                                  (assoc ctx :world-camera camera :world-size [width height]))]
+        (assoc box
+               :flow (into [{:op/kind :viewport/push, :rect [0 0 width height]}
+                            {::viewport-ops (or ops [])}]
+                           (conj (:flow content) {:op/kind :viewport/pop}))
+               :overlay (:overlay content)))
+      box)))
+
+
+(defn- world-anchor
+  [attrs children constraints ctx]
+  (let [point (:point attrs)
+        camera (or (:world-camera ctx) (:camera3d *capabilities*))
+        [width height] (or (:world-size ctx) (:viewport-size *capabilities*))
+        empty-box {:width 0 :height 0 :flow [] :overlay []}]
+    (when-not (and camera (number? width) (pos? width) (number? height) (pos? height))
+      (throw (ex-info "A world anchor requires an active camera and viewport" {:path *evaluation-path*})))
+    (when-not (and (vector? point) (= 3 (count point)) (every? number? point))
+      (throw (ex-info "A world anchor requires a 3D point" {:path *evaluation-path*})))
+    (let [[x y z w :as clip] (pg/clip-coords (pg/build-camera camera width height) point)]
+      (if (and (pos? w) (<= (- w) x w) (<= (- w) y w) (<= 0 z w))
+        (let [{:keys [screen-x screen-y]} (pg/clip->screen clip width height)
+              ax (+ screen-x (if (affine-profile?) 0 (:abs-x ctx)))
+              ay (+ (- height screen-y) (if (affine-profile?) 0 (:abs-y ctx)))
+              content (compile-node (into [:stack] children)
+                                    (dissoc (layout/loose constraints) ::box-layout?)
+                                    (assoc ctx :abs-x 0 :abs-y 0))]
+          (assoc empty-box :overlay
+                 (transform-ops {:op/kind :transform/push :translate [ax ay] :absolute? true}
+                                (shift-absolute-coords (into (:flow content) (:overlay content))
+                                                       ax ay))))
+        empty-box))))
+
+
+(defn- intersect-rect
+  [[x y w h] [cx cy cw ch]]
+  (let [left (max x cx)
+        bottom (max y cy)]
+    [left bottom (- (min (+ x w) (+ cx cw)) left)
+     (- (min (+ y h) (+ cy ch)) bottom)]))
+
+
+(defn- texture-regions
+  [ops quad width height]
+  (let [[a b c d] quad
+        world-point (fn [[x y]]
+                      (let [u (/ x (double width))
+                            v (/ y (double height))]
+                        (mapv (fn [a b c d]
+                                (+ (* (- 1 u) (- 1 v) a) (* u (- 1 v) b)
+                                   (* u v c) (* (- 1 u) v d)))
+                              a b c d)))]
+    (:regions
+      (reduce (fn [{:keys [models clips] :as acc} op]
+                (case (:op/kind op)
+                  :transform/push (update acc :models conj
+                                          (pg/mat4-mul (peek models) (pg/op->mat4 op)))
+                  :transform/pop (update acc :models pop)
+                  :clip/push-rect
+                  (let [rect (cond->> (:rect op)
+                               (affine-profile?)
+                               (pg/transformed-rect (pg/matrix4->affine (peek models)))
+                               (peek clips) (intersect-rect (peek clips)))]
+                    (update acc :clips conj rect))
+                  :clip/pop (update acc :clips pop)
+                  :meta/region
+                  (if-let [[x y w h :as rect] (:rect op)]
+                    (let [matrix (pg/matrix4->affine (peek models))
+                          bounds (when (peek clips) (pg/transformed-rect matrix rect))
+                          [l b cw ch :as visible] (when bounds (intersect-rect bounds (peek clips)))
+                          corners (if (and visible (not= bounds visible))
+                                    [[l b] [(+ l cw) b] [(+ l cw) (+ b ch)] [l (+ b ch)]]
+                                    (mapv #(pg/transform-point matrix %)
+                                          [[x y] [(+ x w) y] [(+ x w) (+ y h)] [x (+ y h)]]))]
+                      (if (or (nil? visible) (and (pos? cw) (pos? ch)))
+                        (update acc :regions conj
+                                (assoc (dissoc op :rect)
+                                       :region/space :world-3d
+                                       :local-size {:width w :height h}
+                                       :quad3d (mapv world-point corners)))
+                        acc))
+                    acc)
+                  acc))
+              {:models [(pg/identity-mat4)] :clips [] :regions []}
+              ops))))
+
+
+(defn- diegetic-3d
+  [attrs children constraints ctx metadata]
+  (let [{:keys [width height] :as box} (surface-box :gui/diegetic-3d attrs constraints)
+        {:keys [target/id quad3d]} attrs]
+    (when-not (and (keyword? id) (vector? quad3d) (= 4 (count quad3d))
+                   (every? #(and (vector? %) (= 3 (count %)) (every? number? %)) quad3d))
+      (throw (ex-info "A diegetic surface requires a keyword target ID and four 3D corners"
+                      {:path *evaluation-path*})))
+    (if (and (pos? width) (pos? height))
+      (let [content (compile-node (into [:stack] children)
+                                  (-> {} (tight :width width) (tight :height height))
+                                  (assoc ctx :abs-x 0 :abs-y 0 :translate-only? true))
+            ops (into (:flow content) (:overlay content))
+            pixel-size (fn [size]
+                         (let [floor (pg/mfloor size)]
+                           (if (< floor size) (inc floor) floor)))
+            target {:op/kind :target/push :target/id id
+                    :target/width (pixel-size width) :target/height (pixel-size height)}
+            regions (texture-regions ops quad3d width height)
+            surface-region {:op/kind :meta/region, ::authored-region? true,
+                            :region/space :world-3d, :quad3d quad3d,
+                            :local-size {:width width :height height},
+                            :op/meta (assoc (or metadata {:node-id id}) :target/id id
+                                            :interaction/path (:interaction/path ctx))}
+            pass (into [target] (remove #(= :meta/region (:op/kind %)) ops))]
+        ;; Targets inherit the active model and clip stacks. Render the
+        ;; texture before flow so the layout around the mesh cannot move or
+        ;; clip its texture contents.
+        (assoc box :flow
+               (into [{::offscreen-pass (conj pass {:op/kind :target/pop})}]
+                     (cond->> regions
+                       (or metadata (empty? regions)) (cons surface-region)))))
+      box)))
+
+
+(defn- foreign-surface
+  [attrs children constraints ctx]
+  (let [{:keys [width height] :as box} (surface-box :gui/foreign-surface attrs constraints)
+        id (:foreign/id attrs)
+        mode (or (:mode attrs) :external-texture)
+        rect [0 0 width height]
+        _ (when-not (and (some? id) (#{:external-texture :platform-view} mode))
+            (throw (ex-info "Invalid foreign surface ID or composition mode"
+                            {:foreign/id id :mode mode :path *evaluation-path*})))
+        content (compile-node (into [:stack] children)
+                              (dissoc (layout/loose constraints) ::box-layout?) ctx)]
+    (assoc box :flow
+           (cond->> (:flow content)
+             (and (= mode :external-texture) (pos? width) (pos? height))
+             (into [{:op/kind :draw/image :rect rect :image/source [:external id]}]))
+           :overlay (:overlay content))))
+
+
 (defn- handle-primitive
   [tag attrs children constraints ctx metadata]
   (let [abs-x (:abs-x ctx)
         abs-y (:abs-y ctx)]
     (case tag
+      :gui/viewport-3d (viewport-3d attrs children constraints ctx)
+      :gui/world-anchor (world-anchor attrs children constraints ctx)
+      :gui/diegetic-3d (diegetic-3d attrs children constraints ctx metadata)
+      :gui/foreign-surface (foreign-surface attrs children constraints ctx)
       (:gui/row :gui/column :gui/wrap)
       (flex-layout tag attrs children (layout/box constraints attrs) ctx)
       :gui/grid (grid-layout attrs children (layout/box constraints attrs) ctx)
@@ -1031,7 +1196,8 @@
           (let [tag (get {:gui/text :text, :gui/image :image} tag tag)]
             (if (#{:column :row :stack :text :image :rect :clip :transform :gui/scroll
                    :gui/button :gui/text-input :gui/text-area :gui/rich-text :gui/row :gui/column :gui/wrap
-                   :gui/grid :gui/stack :gui/list :gui/table} tag)
+                   :gui/grid :gui/stack :gui/list :gui/table
+                   :gui/viewport-3d :gui/world-anchor :gui/diegetic-3d :gui/foreign-surface} tag)
               (binding [*evaluation-path* (conj *evaluation-path* tag)]
                 (let [editor-attrs (if (editor? tag)
                                      (merge {:node-id (:gui/id attrs)
@@ -1043,7 +1209,15 @@
                                                              :config {:axis :free :contacts 1}}]}
                                             attrs)
                                      attrs)
-                      metadata (interaction tag editor-attrs)
+                      metadata (if (= tag :gui/foreign-surface)
+                                 (let [id (:foreign/id attrs)]
+                                   (merge (interaction tag (assoc editor-attrs :node-id (:node-id attrs id)))
+                                          {:node-id (:node-id attrs id), :foreign/id id,
+                                           :foreign/surface {:mode (or (:mode attrs) :external-texture),
+                                                             :target/kind (or (:target/kind attrs) :remote),
+                                                             :config (or (:config attrs) {}),
+                                                             :scale (or (:scale attrs) 1)}}))
+                                 (interaction tag editor-attrs))
                       _ (when metadata
                           (require-compatible-transform!
                             (if (and (= :transform tag)
@@ -1062,7 +1236,7 @@
                                  (assoc :text/editor-id (:gui/id attrs)
                                         :text/single-line? (and (= tag :gui/text-input)
                                                                 (not (:multiline? attrs)))))]
-                  (assoc (if (#{:clip :transform :gui/scroll} tag)
+                  (assoc (if (#{:clip :transform :gui/scroll :gui/diegetic-3d} tag)
                            result
                            (add-region result ctx metadata))
                          local-absolute-coords-key true)))
@@ -1172,7 +1346,7 @@
     (if reason
       (do (memo-warning! reason) (compile-box node attrs constraints ctx))
       (let [key [dependencies constraints *capabilities* *theme*
-                 (:translate-only? ctx)
+                 (:translate-only? ctx) (:world-camera ctx) (:world-size ctx)
                  (if (fn? (first node)) (drop 2 node) node)]
             entry (when *memo-enabled?* (get @*memo-cache* key))
             editor-reads (fn [reads]
@@ -1350,6 +1524,42 @@
         :else :root-fallback))
 
 
+(defn- emit-offscreen-passes
+  [ops]
+  (let [passes (keep ::offscreen-pass ops)]
+    (into (into [] (mapcat emit-offscreen-passes) passes)
+          (remove ::offscreen-pass ops))))
+
+
+(defn- isolate-world-ops
+  "Keeps viewport rectangles in layout space and their 3D contents in world space."
+  [ops]
+  (first
+    (reduce (fn [[frame translations] op]
+              (let [[tx ty :as translation] (peek translations)
+                    world-ops (cond
+                                (contains? op ::viewport-ops) (::viewport-ops op)
+                                (= :world-3d (:region/space op)) [op])]
+                (cond
+                  (some? world-ops)
+                  [(into frame (if (and (seq world-ops) (not (and (zero? tx) (zero? ty))))
+                                 (transform-ops {:op/kind :transform/push :translate [(- tx) (- ty)]}
+                                                world-ops)
+                                 world-ops))
+                   translations]
+
+                  (= :transform/push (:op/kind op))
+                  [(conj frame op)
+                   (conj translations (mapv + translation (or (:translate op) [0 0])))]
+
+                  (= :transform/pop (:op/kind op))
+                  [(conj frame op) (if (next translations) (pop translations) translations)]
+
+                  :else [(conj frame op) translations])))
+            [[] [[0 0]]]
+            ops)))
+
+
 (defn compile-ui
   "Pure compiler entry point.
    Inputs:
@@ -1370,6 +1580,13 @@
    :padding for literal values or theme token keys, plus :blur and :blend.
    A :gui/scroll takes :width, :height, :offset [x y], and :axis
    (:y by default, :x or :free). The application supplies the current offset.
+   A :gui/viewport-3d takes :width, :height, :ops and optional GUI children.
+   Its final :camera3d/set supplies child :gui/world-anchor nodes with
+   projection. A root anchor takes :point and uses capability :camera3d
+   and :viewport-size. A :gui/diegetic-3d takes :target/id, :width, :height,
+   and :quad3d ordered from the texture's lower-left around its perimeter.
+   A :gui/foreign-surface takes :foreign/id, :width, :height, optional
+   :mode, :target/kind, :config and :scale, and GUI children.
    Returns a complete dao.postgraphics frame program (a vector of ops):
    the root contribution's :flow followed by its :overlay."
   [root-form props snapshot capabilities]
@@ -1393,7 +1610,7 @@
                                   (if (arity-mismatch? e)
                                     (compile-node [root-form] constraints ctx)
                                     (throw e)))))]
-      (let [ops (vec (concat (:flow result) (:overlay result)))]
+      (let [ops (isolate-world-ops (emit-offscreen-passes (concat (:flow result) (:overlay result))))]
         (second
           (reduce-kv
             (fn [[seen frame] i op]
