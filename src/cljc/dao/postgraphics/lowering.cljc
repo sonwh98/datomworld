@@ -126,12 +126,19 @@
                  (contains? produced-targets source)
                  (not (contains? (:resource-cache opts) source))))
     (when (or (= source (:id (first target-stack)))
+              (= source (:resolve-to (first target-stack)))
               (and (contains? (:persistent-targets opts) source)
                    (some #(= source (:id %)) target-stack)))
       (v/reject! "Cannot sample an active render target"))
     (when-not (or (contains? produced-targets source)
                   (contains? (:persistent-targets opts) source))
       (v/reject! "Texture source refers to a missing render target"))
+    ;; v8-2 §3.1/§5: multisampled targets are never directly sampleable; only
+    ;; their hardware-resolved single-sample target is.
+    (let [sample-count (or (get-in produced-targets [source :sample-count])
+                           (get-in (:persistent-targets opts) [source :sample-count]))]
+      (when (> (or sample-count 1) 1)
+        (v/reject! "Cannot sample an unresolved multisampled target")))
     (when-let [target (get (:persistent-targets opts) source)]
       (when-not (:initialized? target)
         (throw (ex-info "Cannot sample an uninitialized persistent target"
@@ -327,7 +334,7 @@
           model-stack (list (identity-mat4))
           clip-depth 0
           target-stack (list {:id :default})
-          produced-targets #{}
+          produced-targets {}
           has-camera? false
           lighting-enabled? false
           persistent-targets (or (:persistent-targets opts) {})]
@@ -544,7 +551,8 @@
                    (v/reject! "target/mipmap must be boolean"))
                  (when (and (true? (:target/persistent? op))
                             (some #(contains? op %) [:target/width :target/height
-                                                     :target/format :target/mipmap]))
+                                                     :target/format :target/mipmap
+                                                     :target/sample-count]))
                    (v/reject! "Persistent target descriptors belong to the lifecycle effect"))
                  (when (true? (:target/persistent? op))
                    (let [target (get persistent-targets (:target/id op))
@@ -563,32 +571,91 @@
                                         :target/id (:target/id op)
                                         :expected-revision (:target/expected-revision op)
                                         :actual-revision (:revision target)})))))
-                 (when (contains? op :target/clear) (v/check-color! op :target/clear))
-                 (recur (next ops)
-                        model-stack
-                        clip-depth
-                        (conj target-stack {:id (:target/id op)})
-                        (conj produced-targets (:target/id op))
-                        has-camera?
-                        lighting-enabled?
-                        (if (and (= kind :target/push) (true? (:target/persistent? op)))
-                          (assoc-in persistent-targets [(:target/id op)]
-                                    (assoc (get persistent-targets (:target/id op))
-                                           :initialized? true :revision (:target/next-revision op)))
-                          persistent-targets))))
+                 ;; v8-2 §3.1 explicit MSAA grammar: :target/sample-count (1 or 4)
+                 ;; plus a single-sample :target/resolve-to receiver of the
+                 ;; hardware resolve performed at :target/pop.
+                 (let [id (:target/id op)
+                       persistent? (true? (:target/persistent? op))
+                       entry (when persistent? (get persistent-targets id))
+                       sample-count (if persistent?
+                                      (get entry :sample-count 1)
+                                      (get op :target/sample-count 1))
+                       resolve-id (:target/resolve-to op)
+                       [width height format] (if persistent?
+                                               [(get entry :width) (get entry :height)
+                                                (get entry :format :rgba8)]
+                                               [(:target/width op) (:target/height op)
+                                                (get op :target/format :rgba8)])]
+                   (when-not (contains? #{1 4} sample-count)
+                     (v/reject! ":target/sample-count must be 1 or 4"))
+                   (when (contains? op :target/resolve-to)
+                     (when-not (and (keyword? resolve-id)
+                                    (not (#{:default :image/placeholder} resolve-id)))
+                       (v/reject! ":target/resolve-to must name a render target id")))
+                   (when (= 4 sample-count)
+                     (when (= :depth format)
+                       (v/reject! "Multisampled targets require a color format"))
+                     (when-not resolve-id
+                       (v/reject! ":target/sample-count 4 requires :target/resolve-to")))
+                   (when (and (contains? op :target/resolve-to) resolve-id)
+                     (when-not (= 4 sample-count)
+                       (v/reject! ":target/resolve-to requires :target/sample-count 4"))
+                     (when (= resolve-id id)
+                       (v/reject! "Multisampled target cannot resolve into itself"))
+                     (when (some #(= resolve-id (:id %)) target-stack)
+                       (v/reject! "Cannot resolve into an active render target"))
+                     (let [resolve-entry (or (when (contains? produced-targets resolve-id)
+                                               (get produced-targets resolve-id))
+                                             (get persistent-targets resolve-id))]
+                       (if-not resolve-entry
+                         (v/reject! ":target/resolve-to names an unknown target")
+                         (do
+                           (when (> (get resolve-entry :sample-count 1) 1)
+                             (v/reject! ":target/resolve-to must be a single-sample target"))
+                           (when-not (and (= width (:width resolve-entry))
+                                          (= height (:height resolve-entry))
+                                          (= format (get resolve-entry :format :rgba8)))
+                             (v/reject! ":target/resolve-to width, height and format must match the multisampled target"))))))
+                   (when (contains? op :target/clear) (v/check-color! op :target/clear))
+                   (recur (next ops)
+                          model-stack
+                          clip-depth
+                          (conj target-stack {:id id
+                                              :sample-count sample-count
+                                              :resolve-to resolve-id})
+                          (assoc produced-targets id {:width width :height height
+                                                      :format format
+                                                      :sample-count sample-count})
+                          has-camera?
+                          lighting-enabled?
+                          (if persistent?
+                            (assoc-in persistent-targets [id]
+                                      (assoc (get persistent-targets id)
+                                             :initialized? true :revision (:target/next-revision op)))
+                            persistent-targets)))))
              :target/pop (if-not (:supports-render-targets? opts)
                            (v/reject! :unsupported-op
                                       "target/pop not supported by this backend")
                            (if (<= (count target-stack) 1)
                              (v/reject! "target/pop without target/push")
-                             (recur (next ops)
-                                    model-stack
-                                    clip-depth
-                                    (rest target-stack)
-                                    produced-targets
-                                    has-camera?
-                                    lighting-enabled?
-                                    persistent-targets)))
+                             (let [resolve-id (:resolve-to (first target-stack))]
+                               ;; v8-2: popping a 4x target performs the hardware
+                               ;; resolve, so the resolve target becomes produced.
+                               (recur (next ops)
+                                      model-stack
+                                      clip-depth
+                                      (rest target-stack)
+                                      (if resolve-id
+                                        (update produced-targets resolve-id
+                                                (fn [entry]
+                                                  (-> (or entry
+                                                          (select-keys (get persistent-targets resolve-id)
+                                                                       [:width :height :format]))
+                                                      (assoc :sample-count 1))))
+                                        produced-targets)
+                                      has-camera?
+                                      lighting-enabled?
+                                      persistent-targets))))
              (:draw/fill-rect :draw/stroke-rect :draw/fill-circle
                               :draw/stroke-circle :draw/path
                               :draw/text :draw/image)
@@ -651,7 +718,9 @@
       {:resource/kind :target-texture :target/id source :target/persistent? true
        :width width :height height})
     (and (keyword? source) (contains? (:target-registry state) source))
-    {:resource/kind :target-texture :target/id source}
+    (do (when (> (get-in state [:target-registry source :sample-count] 1) 1)
+          (v/reject! "Cannot sample an unresolved multisampled target"))
+        {:resource/kind :target-texture :target/id source})
     (contains? resource-cache source)
     (or (get resource-cache source)
         (v/reject! :unloadable-image "Resource cache entry is not realized"))
@@ -722,7 +791,10 @@
 
 (defn- start-segment
   [state color depth]
-  (let [pass (segment (:id (first (:target-stack state))) color depth (:op-index state))
+  (let [active (first (:target-stack state))
+        pass (cond-> (segment (:id active) color depth (:op-index state))
+               true (assoc :sample-count (get active :sample-count 1))
+               (:resolve-to active) (assoc :resolve-to (:resolve-to active)))
         i (dec (count (:passes state)))]
     (if (and (>= i 0) (empty? (get-in state [:passes i :draws]))
              (or (not (:explicit? (get-in state [:passes i])))
@@ -756,8 +828,10 @@
         state (update state :platform-view/splits (fnil conj []) split)]
     (if (= :over-layer (get-in state [:passes i :layer]))
       state
-      (let [over-pass (-> (segment (:id (first (:target-stack state)))
-                                   :clear :clear (:op-index state))
+      (let [active (first (:target-stack state))
+            over-pass (-> (segment (:id active) :clear :clear (:op-index state))
+                          (assoc :sample-count (get active :sample-count 1))
+                          (cond-> (:resolve-to active) (assoc :resolve-to (:resolve-to active)))
                           (assoc-in [:color :clear-value] [0 0 0 0])
                           (assoc :layer :over-layer
                                  :platform-view/split split
@@ -811,7 +885,7 @@
                    :target-stack (list {:id :default :width width :height height}),
                    :target-registry {},
                    :persistent-targets (:persistent-targets opts),
-                   :passes [(segment :default :clear :clear 0)],
+                   :passes [(assoc (segment :default :clear :clear 0) :sample-count 1)],
                    :camera-matrix nil,
                    :camera-pos nil,
                    :depth-test false,
@@ -903,23 +977,48 @@
                :target/push
                (let [persistent? (true? (:target/persistent? op))
                      id (:target/id op)
+                     resolve-id (:target/resolve-to op)
                      load-op (if persistent? (get op :target/load :clear) :clear)
-                     target (if persistent?
-                              (persistent-write op (get-in state [:persistent-targets id]))
-                              {:id id
-                               :width (:target/width op) :height (:target/height op)
-                               :format (get op :target/format :rgba8)
-                               :clear (get op :target/clear [0 0 0 0]) :mipmap (get op :target/mipmap false)})
+                     base (if persistent?
+                            (persistent-write op (get-in state [:persistent-targets id]))
+                            {:id id
+                             :width (:target/width op) :height (:target/height op)
+                             :format (get op :target/format :rgba8)
+                             :clear (get op :target/clear [0 0 0 0]) :mipmap (get op :target/mipmap false)
+                             :sample-count (get op :target/sample-count 1)})
+                     ;; The persistent state entry stays free of per-frame
+                     ;; resolve bindings; stack and registry entries carry them
+                     ;; for pass wiring.
+                     entry (if (and persistent? (not (contains? base :sample-count)))
+                             (assoc base :sample-count
+                                    (get-in state [:persistent-targets id :sample-count] 1))
+                             base)
+                     target (cond-> entry resolve-id (assoc :resolve-to resolve-id))
                      state (-> state
                                (update :target-stack conj target)
-                               (assoc-in [:target-registry (:id target)] target)
-                               (cond-> persistent? (assoc-in [:persistent-targets id] target))
+                               (assoc-in [:target-registry id] target)
+                               (cond-> persistent? (assoc-in [:persistent-targets id] entry))
                                (start-segment load-op load-op))]
                  (-> state
                      (assoc-in [:passes (dec (count (:passes state))) :explicit?] true)
                      (assoc-in [:passes (dec (count (:passes state))) :color :clear-value]
                                (get op :target/clear [0 0 0 0]))))
-               :target/pop (-> state (update :target-stack rest) (start-segment :load :load))
+               :target/pop
+               (let [popped (first (:target-stack state))
+                     state (-> state (update :target-stack rest) (start-segment :load :load))]
+                 (if-let [rid (:resolve-to popped)]
+                   ;; v8-2: record the hardware MSAA resolve into the registry
+                   ;; so downstream draws sample the single-sample resolve
+                   ;; target, and in-flight readers of a persistent resolve
+                   ;; target serialize behind this write.
+                   (let [entry (or (get-in state [:target-registry rid])
+                                   (-> (get-in state [:persistent-targets rid])
+                                       (select-keys [:width :height :format])
+                                       (assoc :id rid
+                                              :sample-count (get-in state [:persistent-targets rid :sample-count] 1))))]
+                     (assoc-in state [:target-registry rid]
+                               (assoc entry :resolved-from (:id popped))))
+                   state))
                :draw/fill-rect (append-draw state
                                             {:pipeline :draw-2d,
                                              :op/kind kind,

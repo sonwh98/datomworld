@@ -12,7 +12,10 @@
   ([options] (merge {:device-epoch 1 :surface-epoch 1 :surface-format 2
                      :width 64 :height 64 :surfaces {} :primary-surface-id :primary :resources {} :seen {} :records []
                      :delayed [] :outbound-pending [] :fail {} :delay #{}
-                     :compression/features #{:texture-compression-bc}}
+                     :compression/features #{:texture-compression-bc}
+                     ;; v8-2 §3.1: wire codes admitting 4x MSAA textures. The
+                     ;; 32-bit float color format (4) is excluded by default.
+                     :msaa-4x-formats #{1 2 3 5}}
                     options)))
 
 
@@ -23,7 +26,7 @@
     {:event :wgpu/ready :req/id 0 :device-epoch (:device-epoch s)
      :surface-epoch (:surface-epoch s) :surface-format (:surface-format s)
      :capabilities {:surface/alpha-modes (:surface/alpha-modes s) :version 1 :enabled-features [bits 0]
-                    :compression/features features
+                    :compression/features features :msaa-4x-formats (:msaa-4x-formats s)
                     :formats (into {} (for [i (range 1 6)] [i {:renderable? true :blendable? (not= 5 i) :filterable? (not= 5 i)}]))
                     :min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
                     :max_texture_dimension_2d 8192 :max_storage_buffer_binding_size 134217728 :max_bind_groups 4}}))
@@ -62,18 +65,35 @@
     (loop [rs (:records cmd) pass nil pipe nil vertex nil uniform nil sampled [] decoded []]
       (if-let [r (first rs)]
         (case (:op r)
-          :begin-pass
+          (:begin-pass :begin-pass-msaa)
           (let [c (:color-id r) d (:depth-id r)
                 [_ ct] (when (pos? c) (view s c 0))
                 [_ dt] (when (pos? d) (view s d 1))
+                [_ rt] (when (and (= :begin-pass-msaa (:op r)) (:resolve-id r))
+                         (view s (:resolve-id r) 0))
                 extent (if ct [(get-in ct [:desc :width]) (get-in ct [:desc :height])]
                            (if dt [(get-in dt [:desc :width]) (get-in dt [:desc :height])] [(:width s) (:height s)]))
-                fmt (if (= c -1) 255 (if ct (get-in ct [:desc :format]) (:surface-format s)))]
+                fmt (if (= c -1) 255 (if ct (get-in ct [:desc :format]) (:surface-format s)))
+                sc (if ct (get-in ct [:desc :sample-count] 1)
+                       (if dt (get-in dt [:desc :sample-count] 1) 1))]
             (when (and ct dt) (b/check! (= (select-keys (:desc ct) [:width :height :sample-count]) (select-keys (:desc dt) [:width :height :sample-count])) "Attachment extents differ"))
-            (recur (next rs) (assoc r :extent extent :format fmt) nil nil nil [] (conj decoded r)))
+            (when (zero? c) (b/check! (= 1 sc) "Swapchain color cannot pair with multisampled depth"))
+            (when (zero? d) (b/check! (= 1 sc) "Default depth cannot pair with multisampled color"))
+            ;; v8-2 §3.1: hardware resolve target must be single-sample with
+            ;; matching extent and format, else the submit rejects with -7.
+            (when (= :begin-pass-msaa (:op r))
+              (b/check! (and ct (> (get-in ct [:desc :sample-count] 1) 1))
+                        "MSAA resolve requires a multisampled color attachment"))
+            (when rt
+              (b/check! (= 1 (get-in rt [:desc :sample-count] 1)) "Resolve target must be single-sample")
+              (when ct (b/check! (= (select-keys (:desc ct) [:width :height :format])
+                                    (select-keys (:desc rt) [:width :height :format]))
+                                 "Resolve target extent/format mismatch")))
+            (recur (next rs) (assoc r :extent extent :format fmt :sample-count sc) nil nil nil [] (conj decoded r)))
           :pipeline (let [p (:cfg (require-resource s (:pipeline-id r) :pipeline))]
                       (b/check! (= (if (zero? (:color-format p)) (:surface-format s) (:color-format p)) (:format pass)) "Pipeline format mismatch")
                       (b/check! (= (:depth-attachment p) (if (= -1 (:depth-id pass)) 0 1)) "Pipeline depth mismatch")
+                      (b/check! (= (get p :sample-count 1) (get pass :sample-count 1)) "Pipeline/attachment sample_count mismatch")
                       (recur (next rs) pass p vertex uniform sampled (conj decoded r)))
           :vertex (let [v (require-resource s (:buffer-id r) :buffer)]
                     (b/check! (odd? (quot (:usage v) 2)) "Not vertex usage")
@@ -88,14 +108,16 @@
           :texture (let [id (:view-id r)
                          aspect (get pipe :texture-sample-kind 0)
                          external (get-in s [:resources id])
-                         v (if (= :external-texture (:kind external))
-                             (do (b/check! (and (zero? aspect)
-                                                (= (:device-epoch s) (:device-epoch external)))
-                                           "Invalid external texture binding")
-                                 external)
-                             (first (view s id aspect)))
+                         [v t] (if (= :external-texture (:kind external))
+                                 (do (b/check! (and (zero? aspect)
+                                                    (= (:device-epoch s) (:device-epoch external)))
+                                               "Invalid external texture binding")
+                                     [external nil])
+                                 (view s id aspect))
+                         _ (when t (b/check! (= 1 (get-in t [:desc :sample-count] 1))
+                                             "Cannot bind multisampled texture"))
                          _ (require-resource s (:sampler-id r) :sampler)]
-                     (doseq [id [(:color-id pass) (:depth-id pass)] :when (pos? id)]
+                     (doseq [id [(:color-id pass) (:depth-id pass) (:resolve-id pass)] :when (and id (pos? id))]
                        (let [a (require-resource s id :view) x (:desc a) y (:desc v)]
                          (b/check! (not (and (= (:texture-id a) (:texture-id v)) (= (:aspect x) (:aspect y))
                                              (< (:base-mip x) (+ (:base-mip y) (:mip-count y)))
@@ -152,6 +174,9 @@
                   (when-not (and (zero? (mod (:width desc) (:block-w spec)))
                                  (zero? (mod (:height desc) (:block-h spec))))
                     (throw (ex-info "Compressed texture dimensions must be block-aligned" {:code -7}))))
+                (when (= 4 (:sample-count desc))
+                  (when-not (contains? (:msaa-4x-formats s) (:format desc))
+                    (throw (ex-info "Format does not support 4x MSAA" {:code -8}))))
                 (when (> (:mip-count desc) (b/expected-mip-count (:width desc) (:height desc)))
                   (throw (ex-info "Texture mip-count exceeds full mip chain" {:code -7}))))
             r (cond-> {:kind t :desc desc} (= t :view) (assoc :texture-id (:texture-id e)))]

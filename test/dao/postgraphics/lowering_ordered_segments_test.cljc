@@ -83,7 +83,7 @@
     (is (= (m/build-camera camera 80 40) (:mvp (first draws))))
     (is (= (m/build-camera camera 200 100) (:mvp (second draws))))
     (is (= {:id :A :width 80 :height 40 :format :rgba16f
-            :clear [1 0 0 1] :mipmap true} (get-in r [:target-registry :A])))
+            :clear [1 0 0 1] :mipmap true :sample-count 1} (get-in r [:target-registry :A])))
     (is (= [1 0 0 1] (get-in r [:passes 0 :color :clear-value])))
     (is (= :mesh-3d (get-in r [:passes 1 :rebind :pipeline])))))
 

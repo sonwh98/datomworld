@@ -411,7 +411,16 @@
    ;; isolated-receiver above
    "src/cljc/yin/vm/semantic/layout.cljc"
    {["canonical-task" "assoc"] 1
-    ["kernel-task" "assoc"] 1}})
+    ["kernel-task" "assoc"] 1}
+   ;; dao.star Mode 2 (42771a4c): open!'s read-store wraps the dao.jing
+   ;; byte-store handle with a put-bytes-fn that refuses -- the read-only
+   ;; content service never writes; make-browser-holder assembles the
+   ;; browser holder's carrier descriptor, whose `:store` is the same
+   ;; synchronous byte-store handle shape as ucf/compose's composition
+   "src/cljc/dao/star/content.cljc"
+   {["open!" "assoc"] 1}
+   "src/cljc/dao/star/custody.cljc"
+   {["make-browser-holder" :map] 1}})
 
 
 (deftest every-store-mutation-is-on-the-allowlist
