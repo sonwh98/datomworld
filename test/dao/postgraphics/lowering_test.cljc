@@ -834,3 +834,107 @@
                                    {:surface/kind :xr-stereo :xr/environment-blend :opaque})]
     (is (approx-vec= [0.0 0.0 5.0] (get-in lowered [:passes 0 :draws 0 :camera-pos])))
     (is (nil? (get-in lowered [:passes 0 :color :clear-value])))))
+
+
+(def xr-quad
+  {:op/kind :xr/layer-quad :layer/id :panel :layer/source [:external :foreign/id]
+   :layer/space :world :layer/pose {:position [0 0 -2] :orientation [0 0 0 1]}
+   :layer/size [2 4] :layer/order 10 :layer/alpha-mode :opaque :op/meta {:panel :workspace}})
+
+
+(deftest xr-compositor-layer-geometry
+  (let [head {:position [3 4 5] :orientation [0 1 0 0]}
+        local (assoc xr-quad :layer/id :head :layer/space :head-locked)
+        cylinder (assoc local :op/kind :xr/layer-cylinder :layer/id :curve :layer/radius-m 3)
+        lowered (lower/lower-frame [xr-quad local cylinder]
+                                   {:surface/kind :xr-stereo :xr/head-pose head})
+        [world locked curve] (:geometry-report lowered)]
+    (is (= [:panel :head :curve] (mapv :layer/id (:xr/layers lowered))))
+    (is (= [0 1 2] (mapv :layer/submission-index (:geometry-report lowered))))
+    (is (= {:xr/layer? true :layer/id :panel :layer/order 10 :layer/submission-index 0
+            :layer/space :world :region/space :world-3d :op/meta {:panel :workspace}}
+           (dissoc world :quad3d)))
+    (is (= [[-1.0 -2.0 -2.0] [1.0 -2.0 -2.0] [1.0 2.0 -2.0] [-1.0 2.0 -2.0]]
+           (:quad3d world)))
+    (is (= [[4.0 2.0 7.0] [2.0 2.0 7.0] [2.0 6.0 7.0] [4.0 6.0 7.0]]
+           (:quad3d locked)))
+    (is (= {:pose {:position [3.0 4.0 7.0] :orientation [0.0 1.0 0.0 0.0]}
+            :radius-m 3 :width-m 2 :height-m 4}
+           (:xr/cylinder curve)))))
+
+
+(deftest xr-compositor-layer-refusals
+  (let [opts {:surface/kind :xr-stereo :supports-render-targets? true}
+        bad-frames [[{:op/kind :xr/eye-begin :xr/eye :left} xr-quad {:op/kind :xr/eye-end}]
+                    [{:op/kind :target/push :target/id :off :target/width 16 :target/height 16}
+                     xr-quad {:op/kind :target/pop}]
+                    [xr-quad xr-quad]
+                    [(assoc-in xr-quad [:layer/pose :orientation] [0 0 0 2])]
+                    [(assoc xr-quad :layer/size [2 0])]
+                    [(assoc xr-quad :op/kind :xr/layer-cylinder :layer/radius-m -1)]
+                    [(assoc xr-quad :layer/source :missing)]
+                    [(assoc xr-quad :layer/source [:external])]
+                    [(assoc xr-quad :layer/space :head-locked)]]
+        refusal (fn [ops opts]
+                  (try (lower/lower-frame ops opts) nil
+                       (catch #?(:cljd Object :cljs :default :clj Exception) e
+                         (ex-data e))))]
+    (doseq [[ops options] (conj (mapv #(vector % opts) bad-frames) [[xr-quad] {}])]
+      (is (= :validation-failure (:dao.postgraphics/reason (refusal ops options))) (pr-str ops)))
+    (is (= {:dao.postgraphics/reason :wgpu/unsupported :event :wgpu/unsupported :code -8}
+           (refusal [xr-quad] (assoc opts :xr/capabilities {:max-quad-layers 0}))))
+    ;; Pose quaternion norm boundary (<= 1e-4 accepted, > 1e-4 rejected), odd-length seq pose, bad fields
+    (is (some? (lower/lower-frame [(assoc-in xr-quad [:layer/pose :orientation] [0 0 0 1.00005])] opts)))
+    (doseq [bad-layer [(assoc-in xr-quad [:layer/pose :orientation] [0 0 0 1.0002])
+                       (assoc xr-quad :layer/pose '(:position [0 0 0]))
+                       (assoc xr-quad :layer/id "panel")
+                       (assoc xr-quad :layer/space :stage)
+                       (assoc xr-quad :layer/alpha-mode :additive)
+                       (assoc xr-quad :layer/order ##NaN)
+                       (assoc xr-quad :op/kind :xr/layer-cylinder)]]
+      (is (= :validation-failure (:dao.postgraphics/reason (refusal [bad-layer] opts)))))
+    ;; Invalid :xr/head-pose for :head-locked
+    (is (= :validation-failure
+           (:dao.postgraphics/reason (refusal [(assoc xr-quad :layer/space :head-locked)]
+                                              (assoc opts :xr/head-pose {:position [0 0 0] :orientation [0 0 0 2]})))))
+    ;; Target sources: frame-local color target, :depth target refusal, active target refusal,
+    ;; 4x MSAA refusal vs resolved 1x target, persistent target expected-revision match/mismatch
+    (let [local-color [{:op/kind :target/push :target/id :ui :target/width 32 :target/height 32 :target/format :rgba8}
+                       {:op/kind :target/pop}
+                       (assoc xr-quad :layer/source :ui)]
+          depth-target [{:op/kind :target/push :target/id :d :target/width 32 :target/height 32 :target/format :depth}
+                        {:op/kind :target/pop}
+                        (assoc xr-quad :layer/source :d)]
+          active-target [{:op/kind :target/push :target/id :ui :target/width 32 :target/height 32 :target/format :rgba8}
+                         (assoc xr-quad :layer/source :ui)
+                         {:op/kind :target/pop}]
+          msaa-pair [{:op/kind :target/push :target/id :hdr :target/width 32 :target/height 32 :target/format :rgba8}
+                     {:op/kind :target/pop}
+                     {:op/kind :target/push :target/id :msaa :target/width 32 :target/height 32
+                      :target/format :rgba8 :target/sample-count 4 :target/resolve-to :hdr}
+                     {:op/kind :target/pop}]
+          p-opts (assoc opts :persistent-targets
+                        {:panel {:width 32 :height 32 :format :rgba8 :revision 2 :initialized? true}
+                         :uninit {:width 32 :height 32 :format :rgba8 :revision 1 :initialized? false}})]
+      (is (some? (lower/lower-frame local-color opts)))
+      (is (= :validation-failure (:dao.postgraphics/reason (refusal depth-target opts))))
+      (is (= :validation-failure (:dao.postgraphics/reason (refusal active-target opts))))
+      (is (= :validation-failure (:dao.postgraphics/reason (refusal (conj msaa-pair (assoc xr-quad :layer/source :msaa)) opts))))
+      (is (some? (lower/lower-frame (conj msaa-pair (assoc xr-quad :layer/source :hdr)) opts)))
+      (is (= :validation-failure (:dao.postgraphics/reason (refusal [(assoc xr-quad :layer/source :uninit)] p-opts))))
+      (is (= :validation-failure
+             (:dao.postgraphics/reason
+               (refusal [{:op/kind :target/push :target/id :ui :target/width 32 :target/height 32 :target/format :rgba8}
+                         {:op/kind :target/pop}
+                         (assoc xr-quad :layer/source :ui :target/expected-revision 1)]
+                        p-opts))))
+      ;; Pre-write persistent layer read at rev 2 followed by rev 3 write in the same frame succeeds
+      (is (some? (lower/lower-frame [(assoc xr-quad :layer/source :panel :target/expected-revision 2)
+                                     {:op/kind :target/push :target/id :panel :target/persistent? true
+                                      :target/load :clear :target/next-revision 3}
+                                     {:op/kind :target/pop}]
+                                    p-opts)))
+      ;; Mismatched :target/expected-revision throws :target-revision-mismatch
+      (is (= :target-revision-mismatch
+             (:dao.postgraphics/reason
+               (refusal [(assoc xr-quad :layer/source :panel :target/expected-revision 1)] p-opts)))))))

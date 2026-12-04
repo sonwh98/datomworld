@@ -764,3 +764,42 @@
   (when-let [{[a b] :verts, [ab bb] :attrs}
              (clip-line-plane-attrs v1 v2 b1 b2 w-distance)]
     (clip-line-plane-attrs a b ab bb z-distance)))
+
+
+(defn- finite-vector?
+  [n xs]
+  (and (vector? xs) (= n (count xs)) (every? finite-number? xs)))
+
+
+(defn valid-pose?
+  [pose]
+  (when (map? pose)
+    (let [{:keys [position orientation]} pose]
+      (and (finite-vector? 3 position)
+           (finite-vector? 4 orientation)
+           (<= (mabs (- (msqrt (reduce + (map #(* (double %) (double %)) orientation))) 1.0)) 1.0e-4)))))
+
+
+(defn- quaternion-mul
+  [[x y z w] [a b c d]]
+  [(+ (* w a) (* x d) (* y c) (- (* z b)))
+   (+ (* w b) (* y d) (* z a) (- (* x c)))
+   (+ (* w c) (* z d) (* x b) (- (* y a)))
+   (- (* w d) (* x a) (* y b) (* z c))])
+
+
+(defn pose-point
+  [{:keys [position orientation]} [a b c]]
+  (let [[x y z w] orientation
+        inverse [(- x) (- y) (- z) w]
+        rotated (quaternion-mul (quaternion-mul orientation [a b c 0]) inverse)
+        norm-squared (reduce + (map #(* (double %) (double %)) orientation))]
+    (mapv + position (map #(/ % norm-squared) (take 3 rotated)))))
+
+
+(defn compose-poses
+  [parent local]
+  (let [orientation (quaternion-mul (:orientation parent) (:orientation local))
+        norm (msqrt (reduce + (map #(* (double %) (double %)) orientation)))]
+    {:position (pose-point parent (:position local))
+     :orientation (mapv #(/ % norm) orientation)}))

@@ -508,6 +508,42 @@
     view-id))
 
 
+(defn- imported-external
+  [s foreign-id]
+  (let [entry (get-in s [:external-textures foreign-id])]
+    (when-not (and (:imported? entry) (= (:device-epoch s) (:device-epoch entry)))
+      (v/reject! "External texture is not imported in this device epoch"))
+    entry))
+
+
+(defn- encode-xr-layers
+  [s effects lowered]
+  (let [registry (:target-registry lowered)]
+    (reduce (fn [[s effects layers] layer]
+              (let [source (:layer/source layer)
+                    [s view-id layer-effects]
+                    (if (keyword? source)
+                      (let [persistent (get (or (:persistent-targets lowered)
+                                                (:persistent-targets s)) source)
+                            _ (when (and (nil? (:persistent-targets-before lowered))
+                                         (contains? layer :target/expected-revision))
+                                (if-not (and (:initialized? persistent)
+                                             (some? (:revision persistent)))
+                                  (v/reject! "XR layer expected revision requires an initialized persistent target")
+                                  (when (not= (:target/expected-revision layer)
+                                              (:revision persistent))
+                                    (throw (ex-info "XR layer target revision mismatch"
+                                                    {:dao.postgraphics/reason :target-revision-mismatch
+                                                     :target/id source
+                                                     :expected-revision (:target/expected-revision layer)
+                                                     :actual-revision (:revision persistent)})))))
+                            [s allocation effects] (target s source registry)]
+                        [s (target-view-id s source allocation registry) effects])
+                      [s (:res/id (imported-external s (second source))) []])]
+                [s (into effects layer-effects) (conj layers (assoc layer :view-id view-id))]))
+            [s effects []] (:xr/layers lowered))))
+
+
 (defn- bind-target-views
   "Ensure every named target is allocated and return its bindable view ids in
    the given order, so a draw can sample inactive target views."
@@ -562,10 +598,7 @@
         image (when (= :draw/image op-kind) (image-resource draw))
         source (or image (:texture draw))
         external (when (= :external-texture (:resource/kind source))
-                   (let [entry (get-in s [:external-textures (:foreign/id source)])]
-                     (when-not (and (:imported? entry) (= (:device-epoch s) (:device-epoch entry)))
-                       (v/reject! "External texture is not imported in this device epoch"))
-                     entry))
+                   (imported-external s (:foreign/id source)))
         ;; v8-3 §4.1: every cascade's depth view binds alongside the mesh's
         ;; color map, which needs a mixed-binding pipeline kind.
         shadow (when mesh? (get-in draw [:op :shadow/source]))
@@ -645,6 +678,8 @@
     (v/reject! "Persistent target state changed since frame lowering"))
   (let [id (surface-id s metadata)
         surface (require-surface s id)
+        _ (lower/check-xr-layer-limit! (count (:xr/layers lowered))
+                                       (get-in surface [:xr/capabilities :max-quad-layers] 0))
         s (assoc s :encoding-surface id)
         [s effects records]
         (reduce (fn [[s effects records] pass]
@@ -673,6 +708,7 @@
                                                 [s (into fx rfx) [begin]] (:draws pass))]
                     [s (into effects fx) (into records (conj commands {:op :end-pass}))]))
                 [s [] []] (:passes lowered))
+        [s effects layers] (encode-xr-layers s effects lowered)
         alignment (get-in s [:capabilities :min_uniform_buffer_offset_alignment] 256)
         stride (* alignment (quot (+ 191 alignment) alignment))
         slices (filterv #(= :uniforms (:op %)) records)
@@ -699,6 +735,7 @@
                                       (some? (:xr/eyes surface))
                                       (assoc :xr/submitted-eyes (:xr/eyes surface)))
                                     (select-keys metadata [:xr/session-epoch :xr/frame-seq :alpha-mode :xr/submitted-eyes]))
+                             (seq layers) (assoc :xr/layers layers)
                              (seq (:platform-view/splits lowered))
                              (assoc :platform-view/splits (:platform-view/splits lowered))))]
     [(cond-> (dissoc s :encoding-surface) (:persistent-targets lowered) (assoc :persistent-targets (:persistent-targets lowered)))
@@ -784,9 +821,11 @@
             previous (get-in s [:surfaces id :xr/frame-seq])]
         (if (and (xr-session-event? s id event) (integer? seq-no)
                  (or (nil? previous) (> seq-no previous)))
-          (update-in s [:surfaces id] merge
-                     (select-keys event [:xr/frame-seq :xr/predicted-display-time-us
-                                         :xr/should-render? :xr/head-pose :xr/eyes]))
+          (-> s
+              (update-in [:surfaces id] dissoc :xr/head-pose :xr/eyes)
+              (update-in [:surfaces id] merge
+                         (select-keys event [:xr/frame-seq :xr/predicted-display-time-us
+                                             :xr/should-render? :xr/head-pose :xr/eyes])))
           s))
       (= tag :xr/session-state)
       (if (and (= :lost (:state event)) (xr-session-event? s id event))
@@ -999,7 +1038,8 @@
         size (when (and (:width surface) (:height surface)) [(:width surface) (:height surface)])
         opts (cond-> (assoc (:config s) :persistent-targets (:persistent-targets s))
                size (assoc :viewport-size size)
-               xr? (merge (select-keys surface [:surface/kind :xr/environment-blend])))
+               xr? (merge (select-keys surface [:surface/kind :xr/environment-blend
+                                                :xr/capabilities :xr/head-pose])))
         validate (get-in s [:terminal :validate-frame!])
         present (fn [frame]
                   (require-surface s id)
@@ -1018,6 +1058,7 @@
                         lowered (lower/lower-frame frame opts)
                         pending-writes (pending-target-writes s)
                         _ (when (or (some pending-writes (keys (:target-registry lowered)))
+                                    (some (comp pending-writes :layer/source) (:xr/layers lowered))
                                     (some (comp pending-writes :target/id image-resource)
                                           (mapcat :draws (:passes lowered)))
                                     (some (comp pending-writes :target/id second)

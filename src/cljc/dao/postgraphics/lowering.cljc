@@ -9,7 +9,8 @@
      [approx-zero? build-camera camera-pos-from-view-matrix identity-mat4
       mat4-invert mat4-mul matrix-valid-numbers? matrix4-affine? matrix4->affine
       matrix4-translation-only? op->mat4 resolve-clip-rect
-      transform-point transformed-rect cart-rect->screen]]
+      transform-point transformed-rect cart-rect->screen
+      valid-pose? compose-poses pose-point]]
     [dao.gui.event.policy :as policy]
     [dao.gui.event.trace :as trace]
     [dao.postgraphics.validation :as v]
@@ -600,9 +601,54 @@
 ;;                              fn taking [source], returns truthy if valid.
 ;; ---------------------------------------------------------------------------
 
+(defn check-xr-layer-limit!
+  [layer-count limit]
+  (when (and (some? limit) (> layer-count limit))
+    (throw (ex-info "XR compositor layer limit exceeded"
+                    {:dao.postgraphics/reason :wgpu/unsupported
+                     :event :wgpu/unsupported :code -8}))))
+
+
+(defn- validate-layer-source!
+  [op target-stack produced-targets opts]
+  (let [source (:layer/source op)]
+    (cond
+      (external-source? source) (validate-external-source! source)
+      (and (keyword? source) (not (#{:default :image/placeholder} source)))
+      (let [entry (or (get produced-targets source) (get (:persistent-targets opts) source))]
+        (check-target-source! source target-stack produced-targets
+                              (cond-> (dissoc opts :resource-cache)
+                                (contains? op :target/expected-revision)
+                                (assoc :target/expected-revision (:target/expected-revision op))))
+        (when (= :depth (:format entry))
+          (v/reject! "XR layer source must be a color render target"))
+        (when (and (contains? op :target/expected-revision)
+                   (not (contains? (:persistent-targets opts) source)))
+          (v/reject! "XR layer expected revision requires a revisioned target")))
+      :else (v/reject! "Invalid XR layer source"))))
+
+
+(defn- validate-layer!
+  [op opts]
+  (let [size (:layer/size op)
+        positive-finite? #(and (v/finite-number? %) (pos? %))]
+    (when-not (and (keyword? (:layer/id op))
+                   (#{:world :head-locked} (:layer/space op))
+                   (valid-pose? (:layer/pose op))
+                   (vector? size) (= 2 (count size)) (every? positive-finite? size)
+                   (v/finite-number? (:layer/order op))
+                   (#{:opaque :premultiplied} (:layer/alpha-mode op))
+                   (or (not= :xr/layer-cylinder (:op/kind op))
+                       (positive-finite? (:layer/radius-m op))))
+      (v/reject! "Invalid XR compositor layer"))
+    (when (and (= :head-locked (:layer/space op))
+               (not (valid-pose? (:xr/head-pose opts))))
+      (v/reject! "Head-locked XR layers require a valid head pose"))))
+
+
 (defn- validate-eye-scopes!
   [frame opts]
-  (loop [ops (seq frame) eye nil seen #{} target-depth 0 transform-depth 0 clip-depth 0 saved-depths nil]
+  (loop [ops (seq frame) eye nil seen #{} target-depth 0 transform-depth 0 clip-depth 0 saved-depths nil layers #{}]
     (if-let [ops (seq ops)]
       (let [op (first ops)
             _ (when-not (map? op) (v/reject! "Op must be a map"))
@@ -611,6 +657,15 @@
                    (not= :xr-stereo (:surface/kind opts)))
           (v/reject! "Eye scopes require an xr-stereo surface"))
         (case kind
+          (:xr/layer-quad :xr/layer-cylinder)
+          (let [id (:layer/id op)]
+            (when (or (not= :xr-stereo (:surface/kind opts)) eye (pos? target-depth))
+              (v/reject! "XR layers require an xr-stereo surface outside eye and target scopes"))
+            (validate-layer! op opts)
+            (when (contains? layers id)
+              (v/reject! "Duplicate XR layer ID"))
+            (recur (next ops) eye seen target-depth transform-depth clip-depth saved-depths
+                   (conj layers id)))
           :xr/eye-begin
           (let [next-eye (:xr/eye op)]
             (when-not (#{:left :right} next-eye)
@@ -620,184 +675,54 @@
               (v/reject! "XR eye scope cannot open inside an offscreen target"))
             (when (contains? seen next-eye) (v/reject! "Duplicate XR eye"))
             (recur (next ops) next-eye (conj seen next-eye) target-depth transform-depth clip-depth
-                   [transform-depth clip-depth]))
+                   [transform-depth clip-depth] layers))
           :xr/eye-end
           (do (when-not eye (v/reject! "XR eye end without begin"))
               (when (pos? target-depth)
                 (v/reject! "XR eye scope cannot close inside an offscreen target"))
               (when (not= saved-depths [transform-depth clip-depth])
                 (v/reject! "XR eye scope has unbalanced transform or clip stack"))
-              (recur (next ops) nil seen target-depth transform-depth clip-depth nil))
-          :target/push (recur (next ops) eye seen (inc target-depth) transform-depth clip-depth saved-depths)
-          :target/pop (recur (next ops) eye seen (max 0 (dec target-depth)) transform-depth clip-depth saved-depths)
-          :transform/push (recur (next ops) eye seen target-depth (inc transform-depth) clip-depth saved-depths)
-          :transform/pop (recur (next ops) eye seen target-depth (max 0 (dec transform-depth)) clip-depth saved-depths)
-          :clip/push-rect (recur (next ops) eye seen target-depth transform-depth (inc clip-depth) saved-depths)
-          :clip/pop (recur (next ops) eye seen target-depth transform-depth (max 0 (dec clip-depth)) saved-depths)
-          (recur (next ops) eye seen target-depth transform-depth clip-depth saved-depths)))
-      (when eye (v/reject! "Unclosed XR eye scope")))))
+              (recur (next ops) nil seen target-depth transform-depth clip-depth nil layers))
+          :target/push (recur (next ops) eye seen (inc target-depth) transform-depth clip-depth saved-depths layers)
+          :target/pop (recur (next ops) eye seen (max 0 (dec target-depth)) transform-depth clip-depth saved-depths layers)
+          :transform/push (recur (next ops) eye seen target-depth (inc transform-depth) clip-depth saved-depths layers)
+          :transform/pop (recur (next ops) eye seen target-depth (max 0 (dec transform-depth)) clip-depth saved-depths layers)
+          :clip/push-rect (recur (next ops) eye seen target-depth transform-depth (inc clip-depth) saved-depths layers)
+          :clip/pop (recur (next ops) eye seen target-depth transform-depth (max 0 (dec clip-depth)) saved-depths layers)
+          (recur (next ops) eye seen target-depth transform-depth clip-depth saved-depths layers)))
+      (do (when eye (v/reject! "Unclosed XR eye scope"))
+          (count layers)))))
 
 
 (defn validate-frame!
   ([frame] (validate-frame! frame {}))
   ([frame opts]
    (when-not (vector? frame) (v/reject! "Frame must be a vector"))
-   (validate-eye-scopes! frame opts)
-   (loop [ops (seq frame)
-          model-stack (list (identity-mat4))
-          clip-depth 0
-          target-stack (list {:id :default})
-          produced-targets {}
-          has-camera? false
-          lighting-enabled? false
-          persistent-targets (or (:persistent-targets opts) {})]
-     (let [opts (assoc opts :persistent-targets persistent-targets)]
-       (if-not ops
-         (do (when (> (count model-stack) 1)
-               (v/reject! "Frame ended with non-empty transform stack"))
-             (when (pos? clip-depth)
-               (v/reject! "Frame ended with non-empty clip stack"))
-             (when (> (count target-stack) 1)
-               (v/reject! "Frame ended with non-empty render-target stack"))
-             frame)
-         (let [op (first ops)
-               kind (:op/kind op)]
-           (when-not (map? op) (v/reject! "Op must be a map"))
-           (when-not kind (v/reject! "Op missing :op/kind"))
-           (case kind
-             :frame/clear (do (v/check-color! op :color)
-                              (recur (next ops)
-                                     model-stack
-                                     clip-depth
-                                     target-stack
-                                     produced-targets
-                                     has-camera?
-                                     lighting-enabled?
-                                     persistent-targets))
-             :transform/push (let [next-m (mat4-mul (first model-stack)
-                                                    (op->mat4 op))]
-                               (recur (next ops)
-                                      (conj model-stack next-m)
-                                      clip-depth
-                                      target-stack
-                                      produced-targets
-                                      has-camera?
-                                      lighting-enabled?
-                                      persistent-targets))
-             :transform/pop (if (<= (count model-stack) 1)
-                              (v/reject! "Transform pop without push")
-                              (recur (next ops)
-                                     (rest model-stack)
-                                     clip-depth
-                                     target-stack
-                                     produced-targets
-                                     has-camera?
-                                     lighting-enabled?
-                                     persistent-targets))
-             :clip/push-rect
-             (do (when-not (v/positive-rect? (:rect op))
-                   (v/reject!
-                     "clip/push-rect :rect must be [x y w h] with w>0, h>0"))
-                 (when-not (if (<= 6 (or (:postgraphics/version opts) 4))
-                             (matrix4-affine? (first model-stack))
-                             (matrix4-translation-only? (first model-stack)))
-                   (v/reject!
-                     "clip/push-rect requires translate-only ancestry"))
-                 (recur (next ops)
-                        model-stack
-                        (inc clip-depth)
-                        target-stack
-                        produced-targets
-                        has-camera?
-                        lighting-enabled?
-                        persistent-targets))
-             :clip/pop (if (zero? clip-depth)
-                         (v/reject! "Clip pop without push")
-                         (recur (next ops)
-                                model-stack
-                                (dec clip-depth)
-                                target-stack
-                                produced-targets
-                                has-camera?
-                                lighting-enabled?
-                                persistent-targets))
-             :meta/region
-             (do (when (platform-view? op)
-                   (cond
-                     (> (count target-stack) 1)
-                     (reject-platform-view! op
-                                            "cannot be placed inside an offscreen target")
-                     (= :world-3d (:region/space op))
-                     (reject-platform-view! op
-                                            "cannot be placed in :region/space :world-3d")
-                     (not (axis-aligned-2d? (first model-stack)))
-                     (reject-platform-view! op
-                                            "requires an axis-aligned 2D transform ancestry")))
-                 (when-not (v/positive-rect? (:rect op))
-                   (v/reject!
-                     "meta/region :rect must be [x y w h] with w>0, h>0"))
-                 (when-not (contains? op :op/meta)
-                   (v/reject! "meta/region missing :op/meta"))
-                 (when-not (if (<= 6 (or (:postgraphics/version opts) 4))
-                             (matrix4-affine? (first model-stack))
-                             (matrix4-translation-only? (first model-stack)))
-                   (v/reject! "meta/region requires translate-only ancestry"))
-                 (recur (next ops)
-                        model-stack
-                        clip-depth
-                        target-stack
-                        produced-targets
-                        has-camera?
-                        lighting-enabled?
-                        persistent-targets))
-             (:xr/eye-begin :xr/eye-end)
-             (recur (next ops) model-stack clip-depth target-stack produced-targets
-                    has-camera? lighting-enabled? persistent-targets)
-             (:camera3d/set :camera3d/set-v5) (do (validate-camera! op)
-                                                  (recur (next ops)
-                                                         model-stack
-                                                         clip-depth
-                                                         target-stack
-                                                         produced-targets
-                                                         true
-                                                         lighting-enabled?
-                                                         persistent-targets))
-             :state/depth-test
-             (do (when-not (boolean? (:enabled op))
-                   (v/reject! "state/depth-test :enabled must be boolean"))
-                 (recur (next ops)
-                        model-stack
-                        clip-depth
-                        target-stack
-                        produced-targets
-                        has-camera?
-                        lighting-enabled?
-                        persistent-targets))
-             :state/depth-write
-             (do (when-not (boolean? (:enabled op))
-                   (v/reject! "state/depth-write :enabled must be boolean"))
-                 (recur (next ops)
-                        model-stack
-                        clip-depth
-                        target-stack
-                        produced-targets
-                        has-camera?
-                        lighting-enabled?
-                        persistent-targets))
-             :state/lighting-enable
-             (do (when-not (boolean? (:enabled op))
-                   (v/reject! "state/lighting-enable :enabled must be boolean"))
-                 (recur (next ops)
-                        model-stack
-                        clip-depth
-                        target-stack
-                        produced-targets
-                        has-camera?
-                        (:enabled op)
-                        persistent-targets))
-             :light/ambient (do (when-not (v/valid-light-color? (:color op))
-                                  (v/reject!
-                                    "light/ambient :color must be [r g b]"))
+   (let [layer-count (validate-eye-scopes! frame opts)]
+     (loop [ops (seq frame)
+            model-stack (list (identity-mat4))
+            clip-depth 0
+            target-stack (list {:id :default})
+            produced-targets {}
+            has-camera? false
+            lighting-enabled? false
+            persistent-targets (or (:persistent-targets opts) {})]
+       (let [opts (assoc opts :persistent-targets persistent-targets)]
+         (if-not ops
+           (do (when (> (count model-stack) 1)
+                 (v/reject! "Frame ended with non-empty transform stack"))
+               (when (pos? clip-depth)
+                 (v/reject! "Frame ended with non-empty clip stack"))
+               (when (> (count target-stack) 1)
+                 (v/reject! "Frame ended with non-empty render-target stack"))
+               (check-xr-layer-limit! layer-count (get-in opts [:xr/capabilities :max-quad-layers]))
+               frame)
+           (let [op (first ops)
+                 kind (:op/kind op)]
+             (when-not (map? op) (v/reject! "Op must be a map"))
+             (when-not kind (v/reject! "Op missing :op/kind"))
+             (case kind
+               :frame/clear (do (v/check-color! op :color)
                                 (recur (next ops)
                                        model-stack
                                        clip-depth
@@ -806,177 +731,74 @@
                                        has-camera?
                                        lighting-enabled?
                                        persistent-targets))
-             :light/directional
-             (do (when-not (v/valid-light-color? (:color op))
-                   (v/reject! "light/directional :color must be [r g b]"))
-                 (when-not (v/vec3? (:direction op))
-                   (v/reject! "light/directional :direction must be [x y z]"))
-                 (recur (next ops)
-                        model-stack
-                        clip-depth
-                        target-stack
-                        produced-targets
-                        has-camera?
-                        lighting-enabled?
-                        persistent-targets))
-             :light/point (do (when-not (v/valid-light-color? (:color op))
-                                (v/reject! "light/point :color must be [r g b]"))
-                              (when-not (v/vec3? (:position op))
-                                (v/reject!
-                                  "light/point :position must be [x y z]"))
-                              (recur (next ops)
-                                     model-stack
-                                     clip-depth
-                                     target-stack
-                                     produced-targets
-                                     has-camera?
-                                     lighting-enabled?
-                                     persistent-targets))
-             :light/clear (recur (next ops)
-                                 model-stack
-                                 clip-depth
-                                 target-stack
-                                 produced-targets
-                                 has-camera?
-                                 lighting-enabled?
-                                 persistent-targets)
-             :target/push
-             (if-not (:supports-render-targets? opts)
-               (v/reject! :unsupported-op
-                          "target/push not supported by this backend")
-               (do
-                 (when (and (contains? op :target/persistent?)
-                            (not (boolean? (:target/persistent? op))))
-                   (v/reject! "target/persistent? must be boolean"))
-                 (let [{:keys [target/id target/width target/height]} op]
-                   (when-not (keyword? id) (v/reject! "target/push requires keyword :target/id"))
-                   (when (contains? produced-targets id)
+               :transform/push (let [next-m (mat4-mul (first model-stack)
+                                                      (op->mat4 op))]
+                                 (recur (next ops)
+                                        (conj model-stack next-m)
+                                        clip-depth
+                                        target-stack
+                                        produced-targets
+                                        has-camera?
+                                        lighting-enabled?
+                                        persistent-targets))
+               :transform/pop (if (<= (count model-stack) 1)
+                                (v/reject! "Transform pop without push")
+                                (recur (next ops)
+                                       (rest model-stack)
+                                       clip-depth
+                                       target-stack
+                                       produced-targets
+                                       has-camera?
+                                       lighting-enabled?
+                                       persistent-targets))
+               :clip/push-rect
+               (do (when-not (v/positive-rect? (:rect op))
                      (v/reject!
-                       "target/push reused a target id in the same frame"))
-                   (when (and (not (:target/persistent? op))
-                              (contains? (:persistent-targets opts) id))
-                     (v/reject! "Frame-local target collides with a persistent target"))
-                   (when-not (true? (:target/persistent? op))
-                     (when-not (and (integer? width) (pos? width)
-                                    (integer? height) (pos? height))
-                       (v/reject! "target/push requires positive :target/width and :target/height"))))
-                 (when-let [format (:target/format op)]
-                   (when-not (#{:rgba8 :rgba16f :rgba32f :depth} format)
-                     (v/reject! "Invalid target format")))
-                 (when (and (contains? op :target/mipmap) (not (boolean? (:target/mipmap op))))
-                   (v/reject! "target/mipmap must be boolean"))
-                 (when (and (true? (:target/persistent? op))
-                            (some #(contains? op %) [:target/width :target/height
-                                                     :target/format :target/mipmap
-                                                     :target/sample-count]))
-                   (v/reject! "Persistent target descriptors belong to the lifecycle effect"))
-                 (when (true? (:target/persistent? op))
-                   (let [target (get persistent-targets (:target/id op))
-                         load-op (get op :target/load :clear)]
-                     (when-not target (v/reject! "Persistent target is not allocated in this device epoch"))
-                     (when-not (#{:clear :load} load-op) (v/reject! "Invalid persistent target load operation"))
-                     (when-not (or (integer? (:target/next-revision op))
-                                   (string? (:target/next-revision op)))
-                       (v/reject! "Persistent target requires integer or string next revision"))
-                     (when (and (= :load load-op)
-                                (not (and (:initialized? target)
-                                          (some? (:target/expected-revision op))
-                                          (= (:target/expected-revision op) (:revision target)))))
-                       (throw (ex-info "Persistent target revision mismatch"
-                                       {:dao.postgraphics/reason :target-revision-mismatch
-                                        :target/id (:target/id op)
-                                        :expected-revision (:target/expected-revision op)
-                                        :actual-revision (:revision target)})))))
-                 ;; v8-2 §3.1 explicit MSAA grammar: :target/sample-count (1 or 4)
-                 ;; plus a single-sample :target/resolve-to receiver of the
-                 ;; hardware resolve performed at :target/pop.
-                 (let [id (:target/id op)
-                       persistent? (true? (:target/persistent? op))
-                       entry (when persistent? (get persistent-targets id))
-                       sample-count (if persistent?
-                                      (get entry :sample-count 1)
-                                      (get op :target/sample-count 1))
-                       resolve-id (:target/resolve-to op)
-                       [width height format] (if persistent?
-                                               [(get entry :width) (get entry :height)
-                                                (get entry :format :rgba8)]
-                                               [(:target/width op) (:target/height op)
-                                                (get op :target/format :rgba8)])]
-                   (when-not (contains? #{1 4} sample-count)
-                     (v/reject! ":target/sample-count must be 1 or 4"))
-                   (when (contains? op :target/resolve-to)
-                     (when-not (and (keyword? resolve-id)
-                                    (not (#{:default :image/placeholder} resolve-id)))
-                       (v/reject! ":target/resolve-to must name a render target id")))
-                   (when (= 4 sample-count)
-                     (when (= :depth format)
-                       (v/reject! "Multisampled targets require a color format"))
-                     (when-not resolve-id
-                       (v/reject! ":target/sample-count 4 requires :target/resolve-to")))
-                   (when (and (contains? op :target/resolve-to) resolve-id)
-                     (when-not (= 4 sample-count)
-                       (v/reject! ":target/resolve-to requires :target/sample-count 4"))
-                     (when (= resolve-id id)
-                       (v/reject! "Multisampled target cannot resolve into itself"))
-                     (when (some #(= resolve-id (:id %)) target-stack)
-                       (v/reject! "Cannot resolve into an active render target"))
-                     (let [resolve-entry (or (when (contains? produced-targets resolve-id)
-                                               (get produced-targets resolve-id))
-                                             (get persistent-targets resolve-id))]
-                       (if-not resolve-entry
-                         (v/reject! ":target/resolve-to names an unknown target")
-                         (do
-                           (when (> (get resolve-entry :sample-count 1) 1)
-                             (v/reject! ":target/resolve-to must be a single-sample target"))
-                           (when-not (and (= width (:width resolve-entry))
-                                          (= height (:height resolve-entry))
-                                          (= format (get resolve-entry :format :rgba8)))
-                             (v/reject! ":target/resolve-to width, height and format must match the multisampled target"))))))
-                   (when (contains? op :target/clear) (v/check-color! op :target/clear))
+                       "clip/push-rect :rect must be [x y w h] with w>0, h>0"))
+                   (when-not (if (<= 6 (or (:postgraphics/version opts) 4))
+                               (matrix4-affine? (first model-stack))
+                               (matrix4-translation-only? (first model-stack)))
+                     (v/reject!
+                       "clip/push-rect requires translate-only ancestry"))
                    (recur (next ops)
                           model-stack
-                          clip-depth
-                          (conj target-stack {:id id
-                                              :sample-count sample-count
-                                              :resolve-to resolve-id})
-                          (assoc produced-targets id {:width width :height height
-                                                      :format format
-                                                      :sample-count sample-count})
+                          (inc clip-depth)
+                          target-stack
+                          produced-targets
                           has-camera?
                           lighting-enabled?
-                          (if persistent?
-                            (assoc-in persistent-targets [id]
-                                      (assoc (get persistent-targets id)
-                                             :initialized? true :revision (:target/next-revision op)))
-                            persistent-targets)))))
-             :target/pop (if-not (:supports-render-targets? opts)
-                           (v/reject! :unsupported-op
-                                      "target/pop not supported by this backend")
-                           (if (<= (count target-stack) 1)
-                             (v/reject! "target/pop without target/push")
-                             (let [resolve-id (:resolve-to (first target-stack))]
-                               ;; v8-2: popping a 4x target performs the hardware
-                               ;; resolve, so the resolve target becomes produced.
-                               (recur (next ops)
-                                      model-stack
-                                      clip-depth
-                                      (rest target-stack)
-                                      (if resolve-id
-                                        (update produced-targets resolve-id
-                                                (fn [entry]
-                                                  (-> (or entry
-                                                          (select-keys (get persistent-targets resolve-id)
-                                                                       [:width :height :format]))
-                                                      (assoc :sample-count 1))))
-                                        produced-targets)
-                                      has-camera?
-                                      lighting-enabled?
-                                      persistent-targets))))
-             :draw/post
-             (if-not (:supports-render-targets? opts)
-               (v/reject! :unsupported-op
-                          "draw/post not supported by this backend")
-               (do (validate-post! op target-stack produced-targets opts)
+                          persistent-targets))
+               :clip/pop (if (zero? clip-depth)
+                           (v/reject! "Clip pop without push")
+                           (recur (next ops)
+                                  model-stack
+                                  (dec clip-depth)
+                                  target-stack
+                                  produced-targets
+                                  has-camera?
+                                  lighting-enabled?
+                                  persistent-targets))
+               :meta/region
+               (do (when (platform-view? op)
+                     (cond
+                       (> (count target-stack) 1)
+                       (reject-platform-view! op
+                                              "cannot be placed inside an offscreen target")
+                       (= :world-3d (:region/space op))
+                       (reject-platform-view! op
+                                              "cannot be placed in :region/space :world-3d")
+                       (not (axis-aligned-2d? (first model-stack)))
+                       (reject-platform-view! op
+                                              "requires an axis-aligned 2D transform ancestry")))
+                   (when-not (v/positive-rect? (:rect op))
+                     (v/reject!
+                       "meta/region :rect must be [x y w h] with w>0, h>0"))
+                   (when-not (contains? op :op/meta)
+                     (v/reject! "meta/region missing :op/meta"))
+                   (when-not (if (<= 6 (or (:postgraphics/version opts) 4))
+                               (matrix4-affine? (first model-stack))
+                               (matrix4-translation-only? (first model-stack)))
+                     (v/reject! "meta/region requires translate-only ancestry"))
                    (recur (next ops)
                           model-stack
                           clip-depth
@@ -984,27 +806,251 @@
                           produced-targets
                           has-camera?
                           lighting-enabled?
-                          persistent-targets)))
-             (:draw/fill-rect :draw/stroke-rect :draw/fill-circle
-                              :draw/stroke-circle :draw/path
-                              :draw/text :draw/image)
-             (do
-               (validate-2d! op model-stack target-stack produced-targets opts)
-               (recur (next ops)
-                      model-stack
-                      clip-depth
-                      target-stack
-                      produced-targets
-                      has-camera?
-                      lighting-enabled?
-                      persistent-targets))
-             (:draw3d/lines :draw3d/triangles :draw3d/mesh)
-             (do (validate-3d! op
-                               has-camera?
-                               lighting-enabled?
-                               target-stack
-                               produced-targets
-                               opts)
+                          persistent-targets))
+               (:xr/layer-quad :xr/layer-cylinder)
+               (do (validate-layer-source! op target-stack produced-targets opts)
+                   (recur (next ops) model-stack clip-depth target-stack produced-targets
+                          has-camera? lighting-enabled? persistent-targets))
+               (:xr/eye-begin :xr/eye-end)
+               (recur (next ops) model-stack clip-depth target-stack produced-targets
+                      has-camera? lighting-enabled? persistent-targets)
+               (:camera3d/set :camera3d/set-v5) (do (validate-camera! op)
+                                                    (recur (next ops)
+                                                           model-stack
+                                                           clip-depth
+                                                           target-stack
+                                                           produced-targets
+                                                           true
+                                                           lighting-enabled?
+                                                           persistent-targets))
+               :state/depth-test
+               (do (when-not (boolean? (:enabled op))
+                     (v/reject! "state/depth-test :enabled must be boolean"))
+                   (recur (next ops)
+                          model-stack
+                          clip-depth
+                          target-stack
+                          produced-targets
+                          has-camera?
+                          lighting-enabled?
+                          persistent-targets))
+               :state/depth-write
+               (do (when-not (boolean? (:enabled op))
+                     (v/reject! "state/depth-write :enabled must be boolean"))
+                   (recur (next ops)
+                          model-stack
+                          clip-depth
+                          target-stack
+                          produced-targets
+                          has-camera?
+                          lighting-enabled?
+                          persistent-targets))
+               :state/lighting-enable
+               (do (when-not (boolean? (:enabled op))
+                     (v/reject! "state/lighting-enable :enabled must be boolean"))
+                   (recur (next ops)
+                          model-stack
+                          clip-depth
+                          target-stack
+                          produced-targets
+                          has-camera?
+                          (:enabled op)
+                          persistent-targets))
+               :light/ambient (do (when-not (v/valid-light-color? (:color op))
+                                    (v/reject!
+                                      "light/ambient :color must be [r g b]"))
+                                  (recur (next ops)
+                                         model-stack
+                                         clip-depth
+                                         target-stack
+                                         produced-targets
+                                         has-camera?
+                                         lighting-enabled?
+                                         persistent-targets))
+               :light/directional
+               (do (when-not (v/valid-light-color? (:color op))
+                     (v/reject! "light/directional :color must be [r g b]"))
+                   (when-not (v/vec3? (:direction op))
+                     (v/reject! "light/directional :direction must be [x y z]"))
+                   (recur (next ops)
+                          model-stack
+                          clip-depth
+                          target-stack
+                          produced-targets
+                          has-camera?
+                          lighting-enabled?
+                          persistent-targets))
+               :light/point (do (when-not (v/valid-light-color? (:color op))
+                                  (v/reject! "light/point :color must be [r g b]"))
+                                (when-not (v/vec3? (:position op))
+                                  (v/reject!
+                                    "light/point :position must be [x y z]"))
+                                (recur (next ops)
+                                       model-stack
+                                       clip-depth
+                                       target-stack
+                                       produced-targets
+                                       has-camera?
+                                       lighting-enabled?
+                                       persistent-targets))
+               :light/clear (recur (next ops)
+                                   model-stack
+                                   clip-depth
+                                   target-stack
+                                   produced-targets
+                                   has-camera?
+                                   lighting-enabled?
+                                   persistent-targets)
+               :target/push
+               (if-not (:supports-render-targets? opts)
+                 (v/reject! :unsupported-op
+                            "target/push not supported by this backend")
+                 (do
+                   (when (and (contains? op :target/persistent?)
+                              (not (boolean? (:target/persistent? op))))
+                     (v/reject! "target/persistent? must be boolean"))
+                   (let [{:keys [target/id target/width target/height]} op]
+                     (when-not (keyword? id) (v/reject! "target/push requires keyword :target/id"))
+                     (when (contains? produced-targets id)
+                       (v/reject!
+                         "target/push reused a target id in the same frame"))
+                     (when (and (not (:target/persistent? op))
+                                (contains? (:persistent-targets opts) id))
+                       (v/reject! "Frame-local target collides with a persistent target"))
+                     (when-not (true? (:target/persistent? op))
+                       (when-not (and (integer? width) (pos? width)
+                                      (integer? height) (pos? height))
+                         (v/reject! "target/push requires positive :target/width and :target/height"))))
+                   (when-let [format (:target/format op)]
+                     (when-not (#{:rgba8 :rgba16f :rgba32f :depth} format)
+                       (v/reject! "Invalid target format")))
+                   (when (and (contains? op :target/mipmap) (not (boolean? (:target/mipmap op))))
+                     (v/reject! "target/mipmap must be boolean"))
+                   (when (and (true? (:target/persistent? op))
+                              (some #(contains? op %) [:target/width :target/height
+                                                       :target/format :target/mipmap
+                                                       :target/sample-count]))
+                     (v/reject! "Persistent target descriptors belong to the lifecycle effect"))
+                   (when (true? (:target/persistent? op))
+                     (let [target (get persistent-targets (:target/id op))
+                           load-op (get op :target/load :clear)]
+                       (when-not target (v/reject! "Persistent target is not allocated in this device epoch"))
+                       (when-not (#{:clear :load} load-op) (v/reject! "Invalid persistent target load operation"))
+                       (when-not (or (integer? (:target/next-revision op))
+                                     (string? (:target/next-revision op)))
+                         (v/reject! "Persistent target requires integer or string next revision"))
+                       (when (and (= :load load-op)
+                                  (not (and (:initialized? target)
+                                            (some? (:target/expected-revision op))
+                                            (= (:target/expected-revision op) (:revision target)))))
+                         (throw (ex-info "Persistent target revision mismatch"
+                                         {:dao.postgraphics/reason :target-revision-mismatch
+                                          :target/id (:target/id op)
+                                          :expected-revision (:target/expected-revision op)
+                                          :actual-revision (:revision target)})))))
+                   ;; v8-2 §3.1 explicit MSAA grammar: :target/sample-count (1 or 4)
+                   ;; plus a single-sample :target/resolve-to receiver of the
+                   ;; hardware resolve performed at :target/pop.
+                   (let [id (:target/id op)
+                         persistent? (true? (:target/persistent? op))
+                         entry (when persistent? (get persistent-targets id))
+                         sample-count (if persistent?
+                                        (get entry :sample-count 1)
+                                        (get op :target/sample-count 1))
+                         resolve-id (:target/resolve-to op)
+                         [width height format] (if persistent?
+                                                 [(get entry :width) (get entry :height)
+                                                  (get entry :format :rgba8)]
+                                                 [(:target/width op) (:target/height op)
+                                                  (get op :target/format :rgba8)])]
+                     (when-not (contains? #{1 4} sample-count)
+                       (v/reject! ":target/sample-count must be 1 or 4"))
+                     (when (contains? op :target/resolve-to)
+                       (when-not (and (keyword? resolve-id)
+                                      (not (#{:default :image/placeholder} resolve-id)))
+                         (v/reject! ":target/resolve-to must name a render target id")))
+                     (when (= 4 sample-count)
+                       (when (= :depth format)
+                         (v/reject! "Multisampled targets require a color format"))
+                       (when-not resolve-id
+                         (v/reject! ":target/sample-count 4 requires :target/resolve-to")))
+                     (when (and (contains? op :target/resolve-to) resolve-id)
+                       (when-not (= 4 sample-count)
+                         (v/reject! ":target/resolve-to requires :target/sample-count 4"))
+                       (when (= resolve-id id)
+                         (v/reject! "Multisampled target cannot resolve into itself"))
+                       (when (some #(= resolve-id (:id %)) target-stack)
+                         (v/reject! "Cannot resolve into an active render target"))
+                       (let [resolve-entry (or (when (contains? produced-targets resolve-id)
+                                                 (get produced-targets resolve-id))
+                                               (get persistent-targets resolve-id))]
+                         (if-not resolve-entry
+                           (v/reject! ":target/resolve-to names an unknown target")
+                           (do
+                             (when (> (get resolve-entry :sample-count 1) 1)
+                               (v/reject! ":target/resolve-to must be a single-sample target"))
+                             (when-not (and (= width (:width resolve-entry))
+                                            (= height (:height resolve-entry))
+                                            (= format (get resolve-entry :format :rgba8)))
+                               (v/reject! ":target/resolve-to width, height and format must match the multisampled target"))))))
+                     (when (contains? op :target/clear) (v/check-color! op :target/clear))
+                     (recur (next ops)
+                            model-stack
+                            clip-depth
+                            (conj target-stack {:id id
+                                                :sample-count sample-count
+                                                :resolve-to resolve-id})
+                            (assoc produced-targets id {:width width :height height
+                                                        :format format
+                                                        :sample-count sample-count})
+                            has-camera?
+                            lighting-enabled?
+                            (if persistent?
+                              (assoc-in persistent-targets [id]
+                                        (assoc (get persistent-targets id)
+                                               :initialized? true :revision (:target/next-revision op)))
+                              persistent-targets)))))
+               :target/pop (if-not (:supports-render-targets? opts)
+                             (v/reject! :unsupported-op
+                                        "target/pop not supported by this backend")
+                             (if (<= (count target-stack) 1)
+                               (v/reject! "target/pop without target/push")
+                               (let [resolve-id (:resolve-to (first target-stack))]
+                                 ;; v8-2: popping a 4x target performs the hardware
+                                 ;; resolve, so the resolve target becomes produced.
+                                 (recur (next ops)
+                                        model-stack
+                                        clip-depth
+                                        (rest target-stack)
+                                        (if resolve-id
+                                          (update produced-targets resolve-id
+                                                  (fn [entry]
+                                                    (-> (or entry
+                                                            (select-keys (get persistent-targets resolve-id)
+                                                                         [:width :height :format]))
+                                                        (assoc :sample-count 1))))
+                                          produced-targets)
+                                        has-camera?
+                                        lighting-enabled?
+                                        persistent-targets))))
+               :draw/post
+               (if-not (:supports-render-targets? opts)
+                 (v/reject! :unsupported-op
+                            "draw/post not supported by this backend")
+                 (do (validate-post! op target-stack produced-targets opts)
+                     (recur (next ops)
+                            model-stack
+                            clip-depth
+                            target-stack
+                            produced-targets
+                            has-camera?
+                            lighting-enabled?
+                            persistent-targets)))
+               (:draw/fill-rect :draw/stroke-rect :draw/fill-circle
+                                :draw/stroke-circle :draw/path
+                                :draw/text :draw/image)
+               (do
+                 (validate-2d! op model-stack target-stack produced-targets opts)
                  (recur (next ops)
                         model-stack
                         clip-depth
@@ -1013,7 +1059,22 @@
                         has-camera?
                         lighting-enabled?
                         persistent-targets))
-             (v/reject! :unsupported-op (str "Unknown op kind: " kind)))))))))
+               (:draw3d/lines :draw3d/triangles :draw3d/mesh)
+               (do (validate-3d! op
+                                 has-camera?
+                                 lighting-enabled?
+                                 target-stack
+                                 produced-targets
+                                 opts)
+                   (recur (next ops)
+                          model-stack
+                          clip-depth
+                          target-stack
+                          produced-targets
+                          has-camera?
+                          lighting-enabled?
+                          persistent-targets))
+               (v/reject! :unsupported-op (str "Unknown op kind: " kind))))))))))
 
 
 ;; ---------------------------------------------------------------------------
@@ -1200,6 +1261,28 @@
                        (select-keys draw [:pipeline :viewport :scissor]))))))
 
 
+(defn- lower-xr-layer
+  [state op opts]
+  (let [layer (assoc op :layer/submission-index (count (:xr/layers state)))
+        [width height] (:layer/size op)
+        pose (:layer/pose op)
+        stage-pose (if (= :head-locked (:layer/space op))
+                     (compose-poses (:xr/head-pose opts) pose)
+                     pose)
+        region (assoc (select-keys layer [:layer/id :layer/order :layer/submission-index :layer/space])
+                      :xr/layer? true :region/space :world-3d :op/meta (:op/meta op))
+        region (if (= :xr/layer-cylinder (:op/kind op))
+                 (assoc region :xr/cylinder {:pose stage-pose :radius-m (:layer/radius-m op)
+                                             :width-m width :height-m height})
+                 (let [x (* 0.5 width) y (* 0.5 height)]
+                   (assoc region :quad3d
+                          (mapv #(pose-point stage-pose %)
+                                [[(- x) (- y) 0] [x (- y) 0] [x y 0] [(- x) y 0]]))))]
+    (-> state
+        (update :xr/layers conj layer)
+        (update :geometry-report conj region))))
+
+
 (defn lower-frame
   "Lower v4 bytecode into ordered :passes segments and a :target-registry.
    :resource-cache maps resource keys to already-realized resources; no
@@ -1235,6 +1318,7 @@
                    :lighting-enabled false,
                    :lights [],
                    :geometry-report [],
+                   :xr/layers [],
                    :platform-view/splits []}]
        (if-not ops
          {:viewport {:width width, :height height},
@@ -1244,6 +1328,7 @@
           :persistent-targets (:persistent-targets state),
           :persistent-targets-before (:persistent-targets opts),
           :geometry-report (vec (:geometry-report state)),
+          :xr/layers (:xr/layers state),
           :platform-view/splits (vec (:platform-view/splits state))}
          (let [[op-index op] (first ops)
                state (assoc state :op-index op-index)
@@ -1257,6 +1342,7 @@
            (recur
              (next ops)
              (case kind
+               (:xr/layer-quad :xr/layer-cylinder) (lower-xr-layer state op opts)
                :xr/eye-begin
                (let [state (-> state (assoc :xr/eye (:xr/eye op))
                                (start-segment :clear :clear) retain-segment)]
