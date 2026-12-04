@@ -11,18 +11,22 @@
   ([] (initial-state {}))
   ([options] (merge {:device-epoch 1 :surface-epoch 1 :surface-format 2
                      :width 64 :height 64 :surfaces {} :primary-surface-id :primary :resources {} :seen {} :records []
-                     :delayed [] :outbound-pending [] :fail {} :delay #{}}
+                     :delayed [] :outbound-pending [] :fail {} :delay #{}
+                     :compression/features #{:texture-compression-bc}}
                     options)))
 
 
 (defn ready
   [s]
-  {:event :wgpu/ready :req/id 0 :device-epoch (:device-epoch s)
-   :surface-epoch (:surface-epoch s) :surface-format (:surface-format s)
-   :capabilities {:surface/alpha-modes (:surface/alpha-modes s) :version 1 :enabled-features [0 0]
-                  :formats (into {} (for [i (range 1 6)] [i {:renderable? true :blendable? (not= 5 i) :filterable? (not= 5 i)}]))
-                  :min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
-                  :max_texture_dimension_2d 8192 :max_storage_buffer_binding_size 134217728 :max_bind_groups 4}})
+  (let [features (:compression/features s)
+        bits (b/features->compression-bits features)]
+    {:event :wgpu/ready :req/id 0 :device-epoch (:device-epoch s)
+     :surface-epoch (:surface-epoch s) :surface-format (:surface-format s)
+     :capabilities {:surface/alpha-modes (:surface/alpha-modes s) :version 1 :enabled-features [bits 0]
+                    :compression/features features
+                    :formats (into {} (for [i (range 1 6)] [i {:renderable? true :blendable? (not= 5 i) :filterable? (not= 5 i)}]))
+                    :min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
+                    :max_texture_dimension_2d 8192 :max_storage_buffer_binding_size 134217728 :max_bind_groups 4}}))
 
 
 (defn handle-event
@@ -141,6 +145,15 @@
       (:wgpu/create-texture :wgpu/create-texture-view :wgpu/create-sampler)
       (let [t (case kind :wgpu/create-texture :texture :wgpu/create-texture-view :view :sampler)
             desc (b/decode-descriptor t (:desc-bytes e))
+            _ (when (= t :texture)
+                (when-let [spec (get b/format-code->compressed (:format desc))]
+                  (when-not (contains? (set (:compression/features s)) (:feature spec))
+                    (throw (ex-info "Unsupported compressed texture format" {:code -8})))
+                  (when-not (and (zero? (mod (:width desc) (:block-w spec)))
+                                 (zero? (mod (:height desc) (:block-h spec))))
+                    (throw (ex-info "Compressed texture dimensions must be block-aligned" {:code -7}))))
+                (when (> (:mip-count desc) (b/expected-mip-count (:width desc) (:height desc)))
+                  (throw (ex-info "Texture mip-count exceeds full mip chain" {:code -7}))))
             r (cond-> {:kind t :desc desc} (= t :view) (assoc :texture-id (:texture-id e)))]
         (when (= t :view) (require-resource s (:texture-id e) :texture))
         [(assoc-in s [:resources id] r) desc])
@@ -149,7 +162,17 @@
       :wgpu/write-buffer (let [r (require-resource s id :buffer)]
                            (b/check! (and (odd? (:usage r)) (<= 0 (:offset e)) (<= (+ (:offset e) (bytes/length (:data-bytes e))) (:size r))) "Invalid write range/usage")
                            [s {:offset (:offset e)}])
-      :wgpu/write-texture (do (require-resource s id :texture) [s {:mip (:mip e)}])
+      :wgpu/write-texture (let [r (require-resource s id :texture)
+                                desc (:desc r)]
+                            (if (contains? b/format-code->compressed (:format desc))
+                              (do (when-not (and (integer? (:mip e)) (<= 0 (:mip e)) (< (:mip e) (:mip-count desc)))
+                                    (throw (ex-info "Compressed mip byte length mismatch" {:code -7})))
+                                  (when-not (= (bytes/length (:data-bytes e))
+                                               (b/compressed-mip-byte-length (:format desc) (:width desc)
+                                                                             (:height desc) (:mip e)))
+                                    (throw (ex-info "Compressed mip byte length mismatch" {:code -7})))
+                                  [s {:mip (:mip e)}])
+                              [s {:mip (:mip e)}]))
       :wgpu/destroy-resource
       (do (when-not (contains? (:resources s) id)
             (throw (ex-info "Unknown/destroyed resource" {:code -2})))
@@ -218,7 +241,9 @@
                              [ok])]
                 [s decoded events])
               (catch #?(:cljd Object :clj Exception :cljs :default) ex
-                [(if (contains? #{:wgpu/write-buffer :wgpu/write-texture} (:effect e))
+                [(if (and (contains? #{:wgpu/write-buffer :wgpu/write-texture} (:effect e))
+                          (= (:device-epoch s) (:device-epoch e))
+                          (contains? (:resources s) (:res/id e)))
                    (assoc-in s [:resources (:res/id e) :poisoned?] true) s)
                  nil [(let [code (get (ex-data ex) :code -7)]
                         (assoc base :event (if (= -8 code) :wgpu/unsupported :wgpu/error)

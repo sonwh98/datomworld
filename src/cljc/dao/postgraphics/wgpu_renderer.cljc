@@ -16,7 +16,8 @@
   [config]
   {:config (merge {:supports-image? true} config) :ready? false :primary-surface-id (:primary-surface-id config :primary) :surfaces {}
    :next-req 1 :next-res 1 :pipeline-ids {}
-   :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []})
+   :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []
+   :residency {:gpu-texture-bytes 0 :cpu-recovery-bytes 0} :texture-bytes {}})
 
 
 (defn- mint
@@ -281,20 +282,151 @@
             [(assoc s :sampler-id id) id fx])))
 
 
-(defn- texture
+(defn- texture-budget!
+  "v8 §2.2 explicit residency caps: reject an upload whose prospective GPU-
+   resident or CPU-recovery totals would exceed the configured budget, before
+   any texture effect is minted."
+  [s gpu-add cpu-add]
+  (let [{:keys [gpu-texture-bytes cpu-recovery-bytes]} (:residency s)
+        config (:config s)
+        gpu-cap (:gpu-texture-budget-bytes config)
+        cpu-cap (:cpu-recovery-budget-bytes config)]
+    (when (or (and gpu-cap (> (+ gpu-texture-bytes gpu-add) gpu-cap))
+              (and cpu-cap (> (+ cpu-recovery-bytes cpu-add) cpu-cap)))
+      (throw (ex-info "[wgpu/resource-budget-exceeded] Texture residency budget exceeded"
+                      {:dao.postgraphics/reason :wgpu/resource-budget-exceeded :code -7
+                       :gpu-texture-bytes (+ gpu-texture-bytes gpu-add)
+                       :cpu-recovery-bytes (+ cpu-recovery-bytes cpu-add)
+                       :gpu-texture-budget-bytes gpu-cap
+                       :cpu-recovery-budget-bytes cpu-cap})))))
+
+
+(defn- charge-texture-residency
+  "Account one uploaded static texture: GPU bytes always (ledger keyed by the
+   texture resource ID for destroy), CPU recovery bytes only while the frozen
+   content is newly retained in the static-textures cache."
+  [s texture-id total new-entry?]
+  (-> s
+      (update-in [:residency :gpu-texture-bytes] + total)
+      (cond-> new-entry? (update-in [:residency :cpu-recovery-bytes] + total))
+      (assoc-in [:texture-bytes texture-id] total)))
+
+
+(defn- upload-static-texture
+  "Shared static-texture upload: create-texture, one write-texture per mip
+   level, then a view. mips is a vector of [mip-index data-bytes] pairs."
+  [s width height fmt-code mips]
+  (let [[s id fx] (resource s :wgpu/create-texture
+                            {:desc-bytes (b/encode-descriptor :texture
+                                                              {:width width :height height :format fmt-code
+                                                               :usage 4 :mip-count (count mips)})})
+        [s writes] (reduce (fn [[s out] [mip data]]
+                             (let [[s e] (effect s :wgpu/write-texture {:res/id id :mip mip :data-bytes data})]
+                               [s (conj out e)]))
+                           [s []] mips)
+        [s view view-fx] (resource s :wgpu/create-texture-view
+                                   {:texture-id id :desc-bytes (b/encode-descriptor :view {:mip-count (count mips)})})
+        all-fx (into (into fx writes) view-fx)
+        s (reduce (fn [s e] (assoc-in s [:pending-texture-reqs (:req/id e)] id)) s all-fx)]
+    [s id view all-fx]))
+
+
+(defn- rgba-texture
   [s {:keys [width height rgba cache-key]}]
-  (let [key (or cache-key [width height (bytes/to-vector rgba)])]
+  (let [key (or cache-key [width height (bytes/to-vector rgba)])
+        total (bytes/length rgba)]
     (if-let [entry (get-in s [:static-textures key])]
-      (if (:view-id entry) [s (:view-id entry) []]
-          (texture (update s :static-textures dissoc key) (assoc entry :rgba (:bytes entry) :cache-key key)))
-      (let [[s id fx] (resource s :wgpu/create-texture
-                                {:desc-bytes (b/encode-descriptor :texture
-                                                                  {:width width :height height :format 1 :usage 4})})
-            [s write] (effect s :wgpu/write-texture {:res/id id :mip 0 :data-bytes rgba})
-            [s view fx2] (resource s :wgpu/create-texture-view
-                                   {:texture-id id :desc-bytes (b/encode-descriptor :view {})})]
-        [(assoc-in s [:static-textures key] {:texture-id id :view-id view :bytes rgba :width width :height height})
-         view (into (conj fx write) fx2)]))))
+      (if (:view-id entry)
+        [s (:view-id entry) []]
+        ;; Re-upload after device loss: frozen bytes stayed cached, so only
+        ;; GPU residency is charged again.
+        (do (texture-budget! s total 0)
+            (let [[s id view fx] (upload-static-texture s width height 1 [[0 rgba]])]
+              [(-> s (charge-texture-residency id total false)
+                   (assoc-in [:static-textures key] (assoc entry :texture-id id :view-id view)))
+               view fx])))
+      (do (texture-budget! s total total)
+          (let [[s id view fx] (upload-static-texture s width height 1 [[0 rgba]])]
+            [(-> s (charge-texture-residency id total true)
+                 (assoc-in [:static-textures key] {:texture-id id :view-id view :bytes rgba
+                                                   :width width :height height :residency-bytes total}))
+             view fx])))))
+
+
+(defn- compressed-texture
+  "Upload a v8-1 pre-encoded block-compressed texture. The required device
+   feature is gated explicitly against the active capabilities — never a
+   silent RGBA8 decode — and one :wgpu/write-texture is emitted per supplied
+   mip level."
+  [s {:keys [format width height mips cache-key] :as image}]
+  (let [spec (get b/compressed-texture-formats format)
+        mips (if (vector? mips) mips [(:bytes image)])
+        features (b/capabilities-compression-features (:capabilities s))]
+    (when-not (contains? features (:feature spec))
+      (throw (ex-info "[wgpu/unsupported] Compressed texture format requires an enabled device feature"
+                      {:dao.postgraphics/reason :wgpu/unsupported :event :wgpu/unsupported :code -8
+                       :format format :feature (:feature spec)})))
+    (let [key (or cache-key [:compressed format width height (mapv bytes/to-vector mips)])]
+      (if-let [entry (get-in s [:static-textures key])]
+        (if (:view-id entry)
+          [s (:view-id entry) []]
+          (let [mips (or (:mips entry) mips)
+                entry-spec (or (get b/compressed-texture-formats (:format entry)) spec)
+                ew (or (:width entry) width)
+                eh (or (:height entry) height)
+                total (reduce + 0 (map bytes/length mips))]
+            (texture-budget! s total 0)
+            (let [[s id view fx] (upload-static-texture s ew eh (:code entry-spec)
+                                                        (map-indexed vector mips))]
+              [(-> s (charge-texture-residency id total false)
+                   (assoc-in [:static-textures key] (assoc entry :texture-id id :view-id view)))
+               view fx])))
+        (let [total (reduce + 0 (map bytes/length mips))]
+          (texture-budget! s total total)
+          (let [[s id view fx] (upload-static-texture s width height (:code spec)
+                                                      (map-indexed vector mips))]
+            [(-> s (charge-texture-residency id total true)
+                 (assoc-in [:static-textures key] {:texture-id id :view-id view :mips mips :format format
+                                                   :width width :height height :residency-bytes total}))
+             view fx]))))))
+
+
+(defn- texture
+  [s image]
+  (if (contains? b/compressed-texture-formats (:format image))
+    (compressed-texture s image)
+    (rgba-texture s image)))
+
+
+(defn- compressed-image-resource
+  "Validate a v8-1 pre-encoded block-compressed image resource: positive
+   block-aligned base dimensions, realized mip bytevectors with exact
+   per-level byte lengths, and a complete chain under :texture/mipmap.
+   Returns the resource with :mips normalized to a vector."
+  [{:keys [format width height] mipmap? :texture/mipmap :as resource}]
+  (let [{:keys [block-w block-h]} (get b/compressed-texture-formats format)
+        mips (cond
+               (contains? resource :mips) (when (vector? (:mips resource)) (:mips resource))
+               (bytes/bytes? (:bytes resource)) [(:bytes resource)]
+               :else nil)]
+    (when-not (and (integer? width) (pos? width) (integer? height) (pos? height)
+                   (zero? (mod width block-w)) (zero? (mod height block-h)))
+      (v/reject! :validation-failure
+                 (str "Compressed texture " format " requires positive block-aligned dimensions "
+                      "(multiples of " block-w "x" block-h ")")))
+    (when-not (and mips (pos? (count mips))
+                   (<= (count mips) (b/expected-mip-count width height))
+                   (every? bytes/bytes? mips))
+      (v/reject! :validation-failure
+                 "Compressed texture requires realized pre-encoded mip bytevectors (at most the full chain)"))
+    (doseq [i (range (count mips))]
+      (when-not (= (bytes/length (nth mips i)) (b/compressed-mip-byte-length format width height i))
+        (v/reject! :validation-failure
+                   (str "Compressed texture " format " mip " i " byte length mismatch"))))
+    (when (and mipmap? (not= (count mips) (b/expected-mip-count width height)))
+      (v/reject! :validation-failure
+                 ":texture/mipmap requires the complete pre-encoded mip chain"))
+    (assoc resource :mips mips)))
 
 
 (defn- image-resource
@@ -304,6 +436,9 @@
       (or (nil? r) (= :placeholder (:resource/kind r)))
       {:width 1 :height 1 :rgba (b/frozen [255 255 255 255]) :cache-key :placeholder}
       (#{:target-texture :external-texture} (:resource/kind r)) r
+      (contains? b/compressed-texture-formats (:format r)) (compressed-image-resource r)
+      (and (some? (:format r)) (not= :rgba8 (:format r)))
+      (v/reject! :validation-failure (str "Unsupported image format: " (:format r)))
       :else
       (let [{:keys [width height rgba]} r]
         (when-not (and (integer? width) (pos? width) (integer? height) (pos? height)
@@ -452,7 +587,11 @@
         (reduce drop-surface-submission s
                 (cons (:primary-surface-id s) (remove #{(:primary-surface-id s)} (keys (:surfaces s)))))
         s)
-      (assoc :ready? false :surfaces {} :attaching-surfaces {} :pipeline-ids {} :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :outbound-pending [])
+      (assoc :ready? false :surfaces {} :attaching-surfaces {} :pipeline-ids {} :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :outbound-pending []
+             :texture-bytes {} :pending-texture-reqs {})
+      ;; GPU residency dies with the device; the retained CPU recovery bytes
+      ;; in :static-textures survive for re-upload (v8 §2.2).
+      (assoc-in [:residency :gpu-texture-bytes] 0)
       (update :static-buffers #(into {} (map (fn [[k entry]] [k (dissoc entry :id)]) %)))
       (dissoc :sampler-id)
       (update :geometry-cache #(into {} (map (fn [[k entry]] [k (dissoc entry :buffer-id)]) %)))
@@ -543,7 +682,9 @@
         p (:pending-submission t)
         previous (get-in previous-state [:terminal :pending-submission])
         s (if (and (= :wgpu/frame-presented (:event event)) previous (nil? p))
-            (update s :persistent-targets merge (:persistent-targets previous))
+            (-> s
+                (update :persistent-targets merge (:persistent-targets previous))
+                (assoc :pending-texture-reqs {}))
             s)]
     (cond
       (and (contains? #{:wgpu/ok :wgpu/error :wgpu/unsupported} (:event event))
@@ -558,10 +699,20 @@
       (and (contains? #{:wgpu/error :wgpu/unsupported} (:event event))
            (= (:device-epoch s) (:device-epoch event)) p
            (contains? (:request-ids p) (:req/id event)))
-      (cond-> (assoc s :terminal (terminal/drop-submission! t))
-        (not= (:req-id p) (:req/id event))
-        (assoc :pipeline-ids {} :target-pool {} :static-buffers {} :static-textures {}
-               :geometry-cache {} :sampler-id nil))
+      (let [failed-tex-id (get-in s [:pending-texture-reqs (:req/id event)])
+            failed-gpu-bytes (if failed-tex-id
+                               (get-in s [:texture-bytes failed-tex-id] 0)
+                               0)]
+        (cond-> (assoc s :terminal (terminal/drop-submission! t))
+          (not= (:req-id p) (:req/id event))
+          (-> (assoc :pipeline-ids {} :target-pool {} :static-buffers {} :static-textures {}
+                     :geometry-cache {} :sampler-id nil :pending-texture-reqs {})
+              ;; Wiping the static-texture cache releases its retained recovery bytes.
+              (update-in [:residency :cpu-recovery-bytes] -
+                         (reduce + 0 (keep :residency-bytes (vals (:static-textures s)))))
+              (cond-> failed-tex-id
+                (-> (update-in [:residency :gpu-texture-bytes] - failed-gpu-bytes)
+                    (update :texture-bytes dissoc failed-tex-id))))))
       (contains? #{:surface/resize :surface/scale-changed} (:event event))
       (let [id (surface-id s event)
             size (select-keys event [:width :height])]
@@ -728,11 +879,19 @@
 
 (defn destroy-resource
   [s id]
-  (let [[s e] (effect s :wgpu/destroy-resource {:res/id id})]
+  (let [[s e] (effect s :wgpu/destroy-resource {:res/id id})
+        gpu-drop (get-in s [:texture-bytes id] 0)
+        cpu-drop (reduce + 0 (keep (fn [[_ v]]
+                                     (when (contains? #{(:texture-id v) (:view-id v)} id)
+                                       (:residency-bytes v)))
+                                   (:static-textures s)))]
     (-> s (update :external-textures #(into {} (remove (fn [[_ entry]] (= id (:res/id entry))) %)))
         (update :static-buffers #(into {} (remove (fn [[_ v]] (= id (:id v))) %)))
         (update :geometry-cache #(into {} (map (fn [[k entry]] [k (cond-> entry (= id (:buffer-id entry)) (dissoc :buffer-id))]) %)))
         (update :pipeline-ids #(into {} (remove (fn [[_ v]] (= id v)) %)))
         (update :static-textures #(into {} (remove (fn [[_ v]] (contains? #{(:texture-id v) (:view-id v)} id)) %)))
+        (update :texture-bytes dissoc id)
+        (update-in [:residency :gpu-texture-bytes] - gpu-drop)
+        (update-in [:residency :cpu-recovery-bytes] - cpu-drop)
         (cond-> (= id (:sampler-id s)) (dissoc :sampler-id))
         (update :outbound-pending conj e))))

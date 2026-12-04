@@ -130,6 +130,88 @@
     {:version 1 :kind k :color-format c :depth-attachment a :depth-state d :texture-sample-kind t}))
 
 
+;; v8-1 §2.1 block-compressed texture formats: wire codes 10..19 alongside the
+;; uncompressed 1..5 rows. Mip chains arrive pre-encoded and frozen (KTX2/Basis
+;; transcoding upstream); V8 never compresses during frame lowering.
+(def compressed-texture-formats
+  {:bc7-rgba-unorm {:code 10 :block-w 4 :block-h 4 :bytes-per-block 16 :feature :texture-compression-bc}
+   :bc7-rgba-srgb {:code 11 :block-w 4 :block-h 4 :bytes-per-block 16 :feature :texture-compression-bc}
+   :bc5-rg-unorm {:code 12 :block-w 4 :block-h 4 :bytes-per-block 16 :feature :texture-compression-bc}
+   :bc4-r-unorm {:code 13 :block-w 4 :block-h 4 :bytes-per-block 8 :feature :texture-compression-bc}
+   :astc-4x4-unorm {:code 14 :block-w 4 :block-h 4 :bytes-per-block 16 :feature :texture-compression-astc}
+   :astc-4x4-srgb {:code 15 :block-w 4 :block-h 4 :bytes-per-block 16 :feature :texture-compression-astc}
+   :astc-6x6-unorm {:code 16 :block-w 6 :block-h 6 :bytes-per-block 16 :feature :texture-compression-astc}
+   :astc-6x6-srgb {:code 17 :block-w 6 :block-h 6 :bytes-per-block 16 :feature :texture-compression-astc}
+   :etc2-rgba8-unorm {:code 18 :block-w 4 :block-h 4 :bytes-per-block 16 :feature :texture-compression-etc2}
+   :etc2-rgba8-srgb {:code 19 :block-w 4 :block-h 4 :bytes-per-block 16 :feature :texture-compression-etc2}})
+
+
+(def format-code->compressed
+  (into {} (map (fn [[format spec]] [(:code spec) (assoc spec :format format)]))
+        compressed-texture-formats))
+
+
+(defn compressed-format
+  "Spec for a compressed texture format given as keyword or wire code, else nil."
+  [fmt]
+  (or (get compressed-texture-formats fmt) (get format-code->compressed fmt)))
+
+
+(def compression-feature-bits
+  "v8 §2.1 device feature bits carried in the enabled-features lo word."
+  {:texture-compression-bc 1 :texture-compression-astc 2 :texture-compression-etc2 4})
+
+
+(defn features->compression-bits
+  [features]
+  (reduce (fn [bits feature] (+ bits (get compression-feature-bits feature 0))) 0 (set features)))
+
+
+(defn compression-bits->features
+  [bits]
+  (into #{} (filter (fn [feature] (odd? (quot bits (get compression-feature-bits feature))))
+                    [:texture-compression-bc :texture-compression-astc :texture-compression-etc2])))
+
+
+(defn capabilities-compression-features
+  "Enabled compression feature set of a capabilities map: the explicit
+   :compression/features set, else the enabled-features lo-word bits (v8 §2.2)."
+  [caps]
+  (if-let [fs (:compression/features caps)]
+    (set fs)
+    (when-let [bits (first (:enabled-features caps))]
+      (compression-bits->features bits))))
+
+
+(defn expected-mip-count
+  "Pure integer 1 + floor(log2(max(width, height))): the full mip chain length
+   for base dimensions. No host floating log."
+  [width height]
+  (check! (and (integer? width) (pos? width) (integer? height) (pos? height))
+          "Texture dimensions must be positive integers")
+  (loop [n (max width height) levels 1]
+    (if (<= n 1) levels (recur (quot n 2) (inc levels)))))
+
+
+(defn compressed-mip-byte-length
+  "Byte length of one pre-encoded block-compressed mip level: ceiling block
+   counts over the mip dimensions times the format's block size."
+  [fmt width height mip]
+  (let [spec (compressed-format fmt)]
+    (check! spec "Unknown compressed texture format")
+    (check! (and (integer? width) (pos? width) (integer? height) (pos? height)
+                 (integer? mip) (<= 0 mip) (< mip (expected-mip-count width height)))
+            "Invalid compressed mip dimensions or level")
+    (let [[w h] (loop [i mip w width h height]
+                  (if (zero? i)
+                    [w h]
+                    (recur (dec i) (max 1 (quot w 2)) (max 1 (quot h 2)))))
+          block-w (:block-w spec) block-h (:block-h spec)]
+      (* (quot (+ w block-w -1) block-w)
+         (quot (+ h block-h -1) block-h)
+         (:bytes-per-block spec)))))
+
+
 (def descriptor-layouts
   {:context [[:version 4 1] [:flags 4 0] [:requested-features 8 [0 0]] [:reserved 8 [0 0]]]
    :texture [[:version 4 1] [:width 4 1] [:height 4 1] [:format 2 1] [:usage 2 6] [:mip-count 4 1] [:sample-count 4 1]]
@@ -153,7 +235,9 @@
                              [(assoc m k (if (= n 8) [(read-uint b o 4) (read-uint b (+ o 4) 4)] (read-uint b o n))) (+ o n)]) [{} 0] layout))]
       (check! (case kind
                 :context (and (zero? (:flags v)) (= [0 0] (:reserved v)))
-                :texture (and (pos? (:width v)) (pos? (:height v)) (<= 1 (:format v) 5) (<= 0 (:usage v) 15) (pos? (:mip-count v)) (= 1 (:sample-count v)))
+                :texture (and (pos? (:width v)) (pos? (:height v))
+                              (or (<= 1 (:format v) 5) (contains? format-code->compressed (:format v)))
+                              (<= 0 (:usage v) 15) (pos? (:mip-count v)) (= 1 (:sample-count v)))
                 :view (and (pos? (:mip-count v)) (<= (:aspect v) 1) (zero? (:dimension v)))
                 :sampler (and (every? #(<= 0 (% v) 1) [:mag-filter :min-filter :mip-filter]) (<= (:address v) 2) (zero? (:reserved v)))) "Invalid descriptor") v)))
 
@@ -162,6 +246,7 @@
   [b]
   (size! b 37) (version! b)
   (merge {:version 1 :enabled-features [(read-uint b 4 4) (read-uint b 8 4)]
+          :compression/features (compression-bits->features (read-uint b 4 4))
           :formats (into {} (for [i (range 1 6) :let [v (bytes/get b (+ 11 i))]]
                               (do (check! (<= v 7) "Unknown capability bits")
                                   [i {:renderable? (odd? v) :blendable? (odd? (quot v 2)) :filterable? (odd? (quot v 4))}])))}
