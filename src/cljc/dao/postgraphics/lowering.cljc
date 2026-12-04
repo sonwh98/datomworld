@@ -57,6 +57,23 @@
       (v/reject! "camera3d/view-matrix must be a 16-element numeric vector"))))
 
 
+(defn foreign-id?
+  [id]
+  (or (keyword? id) (and (string? id) (seq id))))
+
+
+(defn- external-source?
+  [source]
+  (and (vector? source) (= :external (first source))))
+
+
+(defn- validate-external-source!
+  [source]
+  (when (external-source? source)
+    (when-not (and (= 2 (count source)) (foreign-id? (second source)))
+      (v/reject! "External source requires a logical foreign ID"))))
+
+
 (defn- check-revision!
   [id expected {:keys [revision initialized?]}]
   (when-not (and initialized? (some? expected) (= expected revision))
@@ -155,6 +172,7 @@
         (when-not (contains? op :image/source)
           (v/reject! "draw/image missing :image/source"))
         (when-let [source (:image/source op)]
+          (validate-external-source! source)
           (check-target-source! source target-stack produced-targets (cond-> opts
                                                                        (contains? op :target/expected-revision)
                                                                        (assoc :target/expected-revision (:target/expected-revision op)))))
@@ -230,10 +248,11 @@
             (when-not (every? pred values)
               (v/reject! (str "draw3d/mesh " k " entries must be " label)))))
         (when-let [source (:texture/source op)]
+          (validate-external-source! source)
           (check-target-source! source target-stack produced-targets (cond-> opts
                                                                        (contains? op :target/expected-revision)
                                                                        (assoc :target/expected-revision (:target/expected-revision op))))
-          (when-not (or (nil? source) (texture-source-valid? source))
+          (when-not (or (external-source? source) (texture-source-valid? source))
             (v/reject! :unloadable-image
                        "Texture source is not valid for this backend"))
           (when-not (:uvs op)
@@ -570,6 +589,8 @@
 (defn- resolve-source!
   [source op state {:keys [resource-cache texture-source-valid?]}]
   (cond
+    (external-source? source)
+    {:resource/kind :external-texture :foreign/id (second source)}
     (= source :image/placeholder) {:resource/kind :placeholder}
     (contains? (:persistent-targets state) source)
     (let [{:keys [initialized? width height] :as target} (get-in state [:persistent-targets source])]

@@ -16,7 +16,7 @@
   [config]
   {:config (merge {:supports-image? true} config) :ready? false :primary-surface-id (:primary-surface-id config :primary) :surfaces {}
    :next-req 1 :next-res 1 :pipeline-ids {}
-   :target-pool {} :persistent-targets {} :pending-lifecycle {} :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []})
+   :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []})
 
 
 (defn- mint
@@ -50,11 +50,12 @@
 
 
 (defn- pipeline
-  [s kind color-format]
-  (let [key [kind color-format (get-in s [:surfaces (:encoding-surface s) :surface-format]) 1 0 0]]
+  [s kind color-format depth-attachment depth-state]
+  (let [key [kind color-format (get-in s [:surfaces (:encoding-surface s) :surface-format]) depth-attachment depth-state 0]]
     (if-let [id (get-in s [:pipeline-ids key])] [s id []]
             (let [[s id fx] (resource s :wgpu/create-pipeline
-                                      {:cfg-bytes (b/encode-cfg {:kind kind :color-format color-format})})]
+                                      {:cfg-bytes (b/encode-cfg {:kind kind :color-format color-format
+                                                                 :depth-attachment depth-attachment :depth-state depth-state})})]
               [(assoc-in s [:pipeline-ids key] id) id fx]))))
 
 
@@ -201,11 +202,73 @@
       (v/reject! :unsupported-op "Unsupported renderer lifecycle effect"))))
 
 
+(defn external-payload?
+  [payload]
+  (and (map? payload)
+       (condp = (set (keys payload))
+         #{:local/token} (lower/foreign-id? (:local/token payload))
+         #{:cbor/bytes} (bytes/bytes? (:cbor/bytes payload))
+         #{:hash/algorithm :hash/hex}
+         (and (= :blake3 (:hash/algorithm payload))
+              (string? (:hash/hex payload))
+              (re-matches #"^[0-9a-fA-F]{64}$" (:hash/hex payload)))
+         false)))
+
+
+(declare destroy-resource)
+
+
+(defn- external-effect
+  [s {:keys [device-epoch foreign/id attachment/gen width height frame/payload] kind :effect}]
+  (when-not (and (:ready? s) (= device-epoch (:device-epoch s))
+                 (lower/foreign-id? id) (integer? gen) (pos? gen))
+    (v/reject! "External texture request requires a logical ID, generation and active epoch"))
+  (let [current (get-in s [:external-textures id])]
+    (case kind
+      :foreign-surface/detach
+      (if (or (nil? current) (= gen (:attachment/gen current)))
+        (let [s (if current (destroy-resource s (:res/id current)) s)]
+          (-> s
+              (update-in [:detached-generations id] (fnil max 0) gen)
+              (update :external-textures dissoc id)))
+        s)
+      :wgpu/import-external-texture
+      (do
+        (when-not (and (integer? width) (pos? width) (integer? height) (pos? height)
+                       (external-payload? payload)
+                       (> gen (get-in s [:detached-generations id] 0))
+                       (<= (:attachment/gen current gen) gen))
+          (v/reject! "Invalid external texture descriptor or obsolete attachment generation"))
+        (when-let [writer (and (:local/token payload) (:effect-writer s))]
+          (when-not (and (satisfies? stream/IDaoStreamDescriptor writer)
+                         (#{:dao.stream/ringbuffer :dao.stream/memory-log}
+                          (get-in (stream/descriptor writer)
+                                  [:dao.stream/descriptor :dao.stream/type])))
+            (v/reject! "Local texture token requires a process-local transport")))
+        (let [s (if current (destroy-resource s (:res/id current)) s)
+              descriptor {:foreign/id id :attachment/gen gen :width width :height height}
+              [s res-id [e]] (resource s kind (assoc descriptor :frame/payload payload))]
+          (-> s
+              (assoc-in [:external-textures id]
+                        (assoc descriptor :res/id res-id :device-epoch device-epoch :req/id (:req/id e)))
+              (update :outbound-pending conj e)))))))
+
+
 (defn handle-effect
-  "Queue a surface or persistent target lifecycle request on the active device."
+  "Queue a lifecycle request on the active device."
   [s request]
-  (if (#{:wgpu/attach-surface :wgpu/detach-surface} (:effect request))
-    (surface-effect s request)
+  (case (or (:effect request) (:effect/kind request))
+    (:wgpu/attach-surface :wgpu/detach-surface) (surface-effect s request)
+    :wgpu/import-external-texture (external-effect s request)
+    :foreign-surface/detach
+    (external-effect s (merge {:device-epoch (:device-epoch s)} request
+                              {:effect :foreign-surface/detach}))
+    :wgpu/destroy-resource (do
+                             (when-not (and (:ready? s) (= (:device-epoch s) (:device-epoch request)))
+                               (v/reject! "Resource destruction requires the active epoch"))
+                             (when-not (b/id? (:res/id request))
+                               (v/reject! "Resource destruction requires a valid resource ID"))
+                             (destroy-resource s (:res/id request)))
     (target-effect s request)))
 
 
@@ -240,7 +303,7 @@
     (cond
       (or (nil? r) (= :placeholder (:resource/kind r)))
       {:width 1 :height 1 :rgba (b/frozen [255 255 255 255]) :cache-key :placeholder}
-      (= :target-texture (:resource/kind r)) r
+      (#{:target-texture :external-texture} (:resource/kind r)) r
       :else
       (let [{:keys [width height rgba]} r]
         (when-not (and (integer? width) (pos? width) (integer? height) (pos? height)
@@ -254,11 +317,18 @@
   (let [kind (:op/kind draw)
         key (if (= kind :draw/text)
               [kind (select-keys draw [:text :baseline-x :baseline-y :font-size :font-family :color])]
-              [kind (:op draw) (:model-m draw)])]
+              [kind (:op draw) (:model-m draw) (select-keys image [:width :height])])]
     (if-let [entry (get-in s [:geometry-cache key])] [s entry]
             (let [vertices (case kind
                              :draw/text (font/text-quad-vertices draw)
                              :draw/image (path/image-vertices draw image)
+                             :draw3d/mesh
+                             (let [{:keys [vertices indices uvs normals colors fill]} (:op draw)]
+                               (mapv (fn [i]
+                                       (into [] cat [(nth vertices i) (nth uvs i)
+                                                     (if normals (nth normals i) [0 0 1])
+                                                     (if colors (nth colors i) (or fill [1 1 1 1]))]))
+                                     (mapcat identity indices)))
                              (path/draw-vertices draw))
                   entry {:key key :bytes (b/floats (:config s) (mapcat identity vertices)) :count (count vertices)}]
               [(assoc-in s [:geometry-cache key] entry) entry]))))
@@ -272,9 +342,26 @@
 
 
 (defn- draw-records
-  [s draw format]
-  (let [kind (if (contains? #{:draw/text :draw/image} (:op/kind draw)) 1 0)
+  [s draw format depth-attachment]
+  (let [mesh? (= :draw3d/mesh (:op/kind draw))
+        _ (when mesh?
+            (when-not (= :external-texture (get-in draw [:texture :resource/kind]))
+              (v/reject! :unsupported-op "Mesh drawing requires an external texture"))
+            (when (:lighting-enabled draw)
+              (v/reject! :unsupported-op "External-textured meshes support unlit drawing only")))
         image (when (= :draw/image (:op/kind draw)) (image-resource draw))
+        source (or image (:texture draw))
+        external (when (= :external-texture (:resource/kind source))
+                   (let [entry (get-in s [:external-textures (:foreign/id source)])]
+                     (when-not (and (:imported? entry) (= (:device-epoch s) (:device-epoch entry)))
+                       (v/reject! "External texture is not imported in this device epoch"))
+                     entry))
+        depth-state (if (and mesh? (= 1 depth-attachment))
+                      (+ (if (:depth-test draw) 1 0) (if (:depth-write draw) 2 0))
+                      0)
+        kind (cond mesh? 3 (#{:draw/text :draw/image} (:op/kind draw)) 1 :else 0)
+        textured? (or mesh? (= 1 kind))
+        image (if (and image external) external image)
         allocation (when (:target/persistent? image)
                      (get-in s [:persistent-targets (:target/id image) :allocation]))
         _ (when (and (= :target-texture (:resource/kind image))
@@ -282,15 +369,17 @@
             (v/reject! :unsupported-op "Target texture sampling requires W4"))
         [s geo] (geometry s draw image)]
     (if (zero? (:count geo)) [s [] []]
-        (let [[s pipe fx] (pipeline s kind format)
+        (let [[s pipe fx] (pipeline s kind format depth-attachment depth-state)
               [s vertex fx2] (if-let [id (:buffer-id geo)] [s id []] (buffer s 3 (:bytes geo)))
               s (assoc-in s [:geometry-cache (:key geo) :buffer-id] vertex)
-              [s view fx3] (if (= 1 kind)
-                             (if allocation [s (:color-id allocation) []]
-                                 (texture s (if (= :draw/text (:op/kind draw))
-                                              {:width 256 :height 256 :rgba (font/atlas-rgba-bytes) :cache-key :font-atlas} image)))
-                             [s nil []])
-              [s samp fx4] (if (= 1 kind) (sampler s) [s nil []])
+              [s view fx3] (cond
+                             external [s (:res/id external) []]
+                             allocation [s (:color-id allocation) []]
+                             textured? (texture s (if (= :draw/text (:op/kind draw))
+                                                    {:width 256 :height 256 :rgba (font/atlas-rgba-bytes) :cache-key :font-atlas}
+                                                    image))
+                             :else [s nil []])
+              [s samp fx4] (if textured? (sampler s) [s nil []])
               {:keys [width height]} (:viewport draw)
               [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw))
                                          (int width) (int height))]
@@ -299,8 +388,10 @@
                     {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
                     {:op :scissor :x x :y y :w w :h h}
                     {:op :vertex :buffer-id vertex :offset 0}
-                    {:op :uniforms :floats (vec (uniforms draw))}]
-             (= 1 kind) (conj {:op :texture :slot 0 :view-id view :sampler-id samp})
+                    {:op :uniforms :floats (vec (if mesh?
+                                                  (concat (:mvp draw) (:model-m draw) (m/mat4-invert (:model-m draw)))
+                                                  (uniforms draw)))}]
+             textured? (conj {:op :texture :slot 0 :view-id view :sampler-id samp})
              true (conj {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count 1}))]))))
 
 
@@ -328,7 +419,7 @@
                                :depth-store (if (= :discard (get-in pass [:depth :store])) 1 0)
                                :clear-r r :clear-g g :clear-b blue :clear-a a :clear-depth 1}
                         [s fx commands] (reduce (fn [[s fx records] draw]
-                                                  (let [[s more commands] (draw-records s draw (:format t))]
+                                                  (let [[s more commands] (draw-records s draw (:format t) (if (= -1 (:depth-id t)) 0 1))]
                                                     [s (into fx more) (into records commands)]))
                                                 [s fx [begin]] (:draws pass))]
                     [s (into effects fx) (into records (conj commands {:op :end-pass}))]))
@@ -359,7 +450,7 @@
         (reduce drop-surface-submission s
                 (cons (:primary-surface-id s) (remove #{(:primary-surface-id s)} (keys (:surfaces s)))))
         s)
-      (assoc :ready? false :surfaces {} :attaching-surfaces {} :pipeline-ids {} :target-pool {} :persistent-targets {} :pending-lifecycle {} :outbound-pending [])
+      (assoc :ready? false :surfaces {} :attaching-surfaces {} :pipeline-ids {} :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :outbound-pending [])
       (update :static-buffers #(into {} (map (fn [[k entry]] [k (dissoc entry :id)]) %)))
       (dissoc :sampler-id)
       (update :geometry-cache #(into {} (map (fn [[k entry]] [k (dissoc entry :buffer-id)]) %)))
@@ -398,16 +489,24 @@
             (configure-surface event id))
         s)
       (#{:wgpu/device-lost :dao.terminal/reset} tag) (discard-resources s)
+      (and (#{:wgpu/error :wgpu/unsupported} tag)
+           (= (:req/id event) (get-in s [:attaching-surfaces id :req/id]))
+           (get-in s [:attaching-surfaces id]))
+      (update s :attaching-surfaces dissoc id)
+      (and (= epoch (:device-epoch s)) (#{:wgpu/ok :wgpu/error :wgpu/unsupported} tag))
+      (if-let [[foreign-id _] (some (fn [[_ entry :as pair]]
+                                      (when (= (:req/id event) (:req/id entry)) pair))
+                                    (:external-textures s))]
+        (if (= tag :wgpu/ok)
+          (assoc-in s [:external-textures foreign-id :imported?] true)
+          (update s :external-textures dissoc foreign-id))
+        s)
       (= tag :wgpu/surface-reconfigured)
       (if (or (get-in s [:surfaces id]) (get-in s [:attaching-surfaces id]))
         (configure-surface s event id) s)
       (= tag :surface/surface-destroyed) (detach-surface s id)
       (and (#{:surface/suspended :surface/resumed} tag) (get-in s [:surfaces id]))
       (assoc-in s [:surfaces id :suspended?] (= tag :surface/suspended))
-      (and (#{:wgpu/error :wgpu/unsupported} tag)
-           (= (:req/id event) (get-in s [:attaching-surfaces id :req/id]))
-           (get-in s [:attaching-surfaces id]))
-      (update s :attaching-surfaces dissoc id)
       :else s)))
 
 
@@ -628,7 +727,8 @@
 (defn destroy-resource
   [s id]
   (let [[s e] (effect s :wgpu/destroy-resource {:res/id id})]
-    (-> s (update :static-buffers #(into {} (remove (fn [[_ v]] (= id (:id v))) %)))
+    (-> s (update :external-textures #(into {} (remove (fn [[_ entry]] (= id (:res/id entry))) %)))
+        (update :static-buffers #(into {} (remove (fn [[_ v]] (= id (:id v))) %)))
         (update :geometry-cache #(into {} (map (fn [[k entry]] [k (cond-> entry (= id (:buffer-id entry)) (dissoc :buffer-id))]) %)))
         (update :pipeline-ids #(into {} (remove (fn [[_ v]] (= id v)) %)))
         (update :static-textures #(into {} (remove (fn [[_ v]] (contains? #{(:texture-id v) (:view-id v)} id)) %)))
