@@ -431,3 +431,33 @@
       (is (approx= 50.0 sy))
       (is (approx= 100.0 sw))
       (is (approx= 100.0 sh)))))
+
+
+(deftest camera-jitter-ndc-invariance
+  (testing "perspective and orthographic :camera3d/jitter shift NDC uniformly across depths"
+    (let [persp-base {:camera3d/projection :perspective :camera3d/fov 60.0
+                      :camera3d/near 0.1 :camera3d/far 100.0}
+          ortho-base {:camera3d/projection :orthographic
+                      :camera3d/left -5.0 :camera3d/right 5.0
+                      :camera3d/bottom -5.0 :camera3d/top 5.0
+                      :camera3d/near 0.1 :camera3d/far 100.0}
+          [jx jy] [0.025 -0.015]
+          m-persp-0 (math/build-camera persp-base 100 100)
+          m-persp-j (math/build-camera (assoc persp-base :camera3d/jitter [jx jy]) 100 100)
+          m-ortho-0 (math/build-camera ortho-base 100 100)
+          m-ortho-j (math/build-camera (assoc ortho-base :camera3d/jitter [jx jy]) 100 100)
+          ndc (fn [m p]
+                (let [[cx cy _ cw] (math/clip-coords m p)]
+                  [(/ cx cw) (/ cy cw)]))]
+      ;; Omitted :camera3d/jitter matches zero jitter projection values
+      (is (approx-vec= m-persp-0 (math/build-camera (assoc persp-base :camera3d/jitter [0.0 0.0]) 100 100)))
+      ;; Constant NDC offset across different view depths (z = -2 and z = -20)
+      (doseq [z [-2.0 -20.0]]
+        (let [[x0 y0] (ndc m-persp-0 [0.3 -0.2 z])
+              [xj yj] (ndc m-persp-j [0.3 -0.2 z])
+              [ox0 oy0] (ndc m-ortho-0 [0.3 -0.2 z])
+              [oxj oyj] (ndc m-ortho-j [0.3 -0.2 z])]
+          (is (approx= jx (- xj x0)))
+          (is (approx= jy (- yj y0)))
+          (is (approx= jx (- oxj ox0)))
+          (is (approx= jy (- oyj oy0))))))))

@@ -842,13 +842,15 @@
   16)
 
 
-(defn- radical-inverse-2
-  "Van der Corput radical inverse in base 2, pure integer arithmetic."
-  [n]
-  (loop [n (int n) weight 0.5 acc 0.0]
-    (if (zero? n)
-      acc
-      (recur (quot n 2) (* weight 0.5) (+ acc (* (mod n 2) weight))))))
+(defn- radical-inverse
+  "Van der Corput radical inverse of n in an integer base ≥ 2, pure integer
+   digit arithmetic so the sequence is byte-stable across hosts."
+  [n base]
+  (let [b (int base) scale (/ 1.0 b)]
+    (loop [n (int n) weight scale acc 0.0]
+      (if (zero? n)
+        acc
+        (recur (quot n b) (* weight scale) (+ acc (* (mod n b) weight)))))))
 
 
 (defn ssao-kernel-direction-r1
@@ -859,7 +861,7 @@
   [i]
   (let [z (/ (+ (double i) 0.5) ssao-kernel-size-r1)
         r (math/msqrt (- 1.0 (* z z)))
-        phi (* 2.0 math/PI (radical-inverse-2 (inc (int i))))]
+        phi (* 2.0 math/PI (radical-inverse (inc (int i)) 2))]
     [(* r (math/mcos phi)) (* r (math/msin phi)) z]))
 
 
@@ -1003,6 +1005,124 @@
            (recur (next offsets)
                   (+ weight-sum weight)
                   (+ acc (* weight (ao-at (+ (int px) dx) (+ (int py) dy)))))))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v8-4 reference evaluator: Halton sub-pixel jitter + :taa-resolve-r1
+;;
+;; Pure portable counterparts of the v8 §4.3 temporal kernel. As with the v8-3
+;; evaluators the buffers are injected accessor maps rather than host arrays,
+;; so the accumulation is byte-stable on every host and reads no GPU output.
+;; ---------------------------------------------------------------------------
+
+(defn halton-jitter-2d
+  "Deterministic base-2/base-3 Halton sub-pixel jitter for frame-index of a
+   temporal sequence (v8 §4.3), as the NDC offset pair that :camera3d/jitter
+   applies to the projection. Each Halton sample in [0,1) is centered onto the
+   texel grid — [-0.5, 0.5] texels, the range a TAA jitter needs — then scaled
+   by the two-unit NDC span over the target's width and height. frame-index
+   alone selects the phase: no host randomness, no hidden frame counter."
+  [frame-index width height]
+  (let [jx (- (radical-inverse (int frame-index) 2) 0.5)
+        jy (- (radical-inverse (int frame-index) 3) 0.5)]
+    [(* 2.0 (/ jx (double width)))
+     (* 2.0 (/ jy (double height)))]))
+
+
+(def taa-blend-factor-default-r1
+  "Weight of the current frame in :taa-resolve-r1's lerp(history, current,
+  :blend-factor) when the op omits :blend-factor."
+  0.1)
+
+
+(def ^:private taa-window-r1
+  "Fixed :taa-resolve-r1 neighborhood integer texel offsets (3x3)."
+  [-1 0 1])
+
+
+(defn- bilinear-color
+  "Clamped bilinear sample of a color buffer at continuous pixel coordinates,
+   texel centers on the integers. Integer coordinates return that texel
+   exactly, so an integer reprojection never invents a neighbor's color."
+  [{:keys [width height color-at]} x y]
+  (let [w (int width) h (int height)
+        x0 (int (math/mfloor x)) y0 (int (math/mfloor y))
+        fx (- (double x) (double x0)) fy (- (double y) (double y0))
+        clamp-x (fn [tx] (max 0 (min (dec w) tx)))
+        clamp-y (fn [ty] (max 0 (min (dec h) ty)))
+        c00 (color-at (clamp-x x0) (clamp-y y0))
+        c10 (color-at (clamp-x (inc x0)) (clamp-y y0))
+        c01 (color-at (clamp-x x0) (clamp-y (inc y0)))
+        c11 (color-at (clamp-x (inc x0)) (clamp-y (inc y0)))
+        w00 (* (- 1.0 fx) (- 1.0 fy)) w10 (* fx (- 1.0 fy))
+        w01 (* (- 1.0 fx) fy) w11 (* fx fy)]
+    (mapv (fn [i]
+            (+ (* w00 (double (nth c00 i))) (* w10 (double (nth c10 i)))
+               (* w01 (double (nth c01 i))) (* w11 (double (nth c11 i)))))
+          [0 1 2 3])))
+
+
+(defn- neighborhood-aabb
+  "Per-channel [min max] of the clamped 3x3 neighborhood of a color buffer
+   around (px,py). Reprojected history is clamped into this box, which is what
+   bounds a ghosting trail: a stale sample can never paint a color the current
+   frame does not already contain locally."
+  [{:keys [width height color-at]} px py]
+  (let [w (int width) h (int height)
+        clamp-x (fn [tx] (max 0 (min (dec w) tx)))
+        clamp-y (fn [ty] (max 0 (min (dec h) ty)))
+        colors (vec (for [dy taa-window-r1 dx taa-window-r1]
+                      (color-at (clamp-x (+ (int px) dx)) (clamp-y (+ (int py) dy)))))]
+    [(mapv (fn [i] (reduce min (map #(double (nth % i)) colors))) [0 1 2 3])
+     (mapv (fn [i] (reduce max (map #(double (nth % i)) colors))) [0 1 2 3])]))
+
+
+(defn taa-resolve-pixel-r1
+  "Deterministic :taa-resolve-r1 for one pixel (v8 §4.3). current-buf and
+   history-buf are {:width w :height h :color-at (fn [px py] -> [r g b a])};
+   velocity-buf supplies {:velocity-at (fn [px py] -> [vx vy])}, this frame's
+   screen-space motion in pixels, so the history sample lands at
+   (px - vx, py - vy) under clamped bilinear filtering. The reprojected color
+   is clamped into current-buf's 3x3 neighborhood AABB, then blended as
+   lerp(clamped-history, current, :blend-factor).
+
+   A nil history-buf — or :taa/history :none in params — is the producer's
+   init case (v8 §4.3: a dropped frame or device loss resets the chain): the
+   current color is returned without reading history or velocity."
+  [{:keys [color-at] :as current-buf} velocity-buf history-buf params px py]
+  (let [alpha (double (get params :blend-factor taa-blend-factor-default-r1))
+        current (mapv double (color-at px py))]
+    (if (or (nil? history-buf) (= :none (:taa/history params)))
+      current
+      (let [[vx vy] ((:velocity-at velocity-buf) px py)
+            history (bilinear-color history-buf
+                                    (- (double px) (double vx))
+                                    (- (double py) (double vy)))
+            [lo hi] (neighborhood-aabb current-buf px py)
+            clamped (mapv (fn [i]
+                            (min (double (nth hi i))
+                                 (max (double (nth lo i)) (double (nth history i)))))
+                          [0 1 2 3])]
+        (mapv (fn [i]
+                (+ (double (nth clamped i))
+                   (* alpha (- (double (nth current i)) (double (nth clamped i))))))
+              [0 1 2 3])))))
+
+
+(defn taa-resolve-r1
+  "Whole-target :taa-resolve-r1: taa-resolve-pixel-r1 over the destination
+   extent, returned as rows of [r g b a] vectors addressed [py px] so a fixture
+   can diff an accumulated frame against a reference without any host array
+   type. history-buf is the previous frame's resolved target, or nil to
+   initialize from the current frame alone."
+  [current-buf velocity-buf history-buf params]
+  (let [{:keys [width height]} current-buf]
+    (mapv (fn [py]
+            (mapv (fn [px]
+                    (taa-resolve-pixel-r1 current-buf velocity-buf history-buf
+                                          params px py))
+                  (range (int width))))
+          (range (int height)))))
 
 
 (defn render-2d!
