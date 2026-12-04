@@ -1613,3 +1613,54 @@
                                                     {:effect :wgpu/create-persistent-target
                                                      :target/id :d4 :target/width 32 :target/height 24
                                                      :target/format :depth :target/sample-count 4}))))))
+
+
+(deftest v8-3-csm-and-ssao-post-encode-and-cycle-rig
+  (let [mat16 [1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0]
+        frame [{:op/kind :target/push :target/id :c0 :target/width 32 :target/height 32 :target/format :depth}
+               {:op/kind :target/pop}
+               {:op/kind :target/push :target/id :c1 :target/width 32 :target/height 32 :target/format :depth}
+               {:op/kind :target/pop}
+               {:op/kind :target/push :target/id :ao :target/width 32 :target/height 32 :target/format :rgba8}
+               {:op/kind :draw/post :post/kernel :ssao-r1
+                :post/inputs {:depth :c0}
+                :post/params {:inv-projection mat16 :radius 0.5 :bias 0.02}}
+               {:op/kind :target/pop}
+               {:op/kind :camera3d/set :camera3d/projection :perspective
+                :camera3d/fov 45.0 :camera3d/near 0.1 :camera3d/far 50.0}
+               (assoc external-mesh
+                      :shadow/source {:cascades [{:target/id :c0 :world-to-shadow mat16 :split-depth 10.0 :bias 0.001}
+                                                 {:target/id :c1 :world-to-shadow mat16 :split-depth 40.0 :bias 0.002}]
+                                      :filter :pcf-2x2-r1})
+               {:op/kind :draw/post :post/kernel :ssao-bilateral-blur-r1
+                :post/inputs {:color :ao :depth :c0}
+                :post/params {:spatial-sigma 1.2 :depth-sigma 0.02}}]
+        imported (cycle-rig (update (rig {}) :r renderer/handle-effect (assoc external-import :native/handle 1234)))
+        _ (terminal/put-frame! (:frames imported) frame)
+        rendered (cycle-rig imported)
+        records (submit-records rendered)
+        tex-binds (filterv #(= :texture (:op %)) records)]
+    (is (some #(= :wgpu/frame-presented (:event %)) (values (:events rendered))))
+    (is (empty? (filter #(= :wgpu/error (:event %)) (values (:events rendered)))))
+    (is (some #(= :wgpu/submit-frame (:effect %)) (values (:effects rendered))))
+    ;; Mesh binds external slot 0 + cascade depth slots 1..2; post binds input slots 0..M
+    (is (some #(= [0 1 2] %) (partition 3 1 (mapv :slot tex-binds))))
+    ;; Wire cfg domains for kinds 7 & 8 and invalid kind 9 / texture-sample-kind 1
+    (is (= {:version 1 :kind 7 :color-format 2 :depth-attachment 1 :depth-state 1 :texture-sample-kind 0 :sample-count 1}
+           (b/decode-cfg (b/encode-cfg {:kind 7 :color-format 2 :depth-attachment 1 :depth-state 1 :texture-sample-kind 0}))))
+    (is (= {:version 1 :kind 8 :color-format 2 :depth-attachment 0 :depth-state 0 :texture-sample-kind 0 :sample-count 1}
+           (b/decode-cfg (b/encode-cfg {:kind 8 :color-format 2 :depth-attachment 0 :depth-state 0 :texture-sample-kind 0}))))
+    (is (= -7 (try (b/decode-cfg (b/encode-cfg {:kind 9})) nil
+                   (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+    (is (= -7 (try (b/decode-cfg (b/encode-cfg {:kind 7 :texture-sample-kind 1})) nil
+                   (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+    ;; Drawing the same :draw/post op to two differing viewport sizes re-generates vertex buffers
+    (let [post-op {:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :src}}
+          [s1 fx1] (encode (ready-state) [{:op/kind :target/push :target/id :src :target/width 32 :target/height 32 :target/format :rgba8}
+                                          {:op/kind :target/pop}
+                                          {:op/kind :target/push :target/id :half :target/width 16 :target/height 16 :target/format :rgba8}
+                                          post-op
+                                          {:op/kind :target/pop}
+                                          post-op])
+          creates1 (count (filter #(= :wgpu/create-buffer (:effect %)) fx1))]
+      (is (>= creates1 3)))))

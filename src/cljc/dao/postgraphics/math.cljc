@@ -68,6 +68,14 @@
      :cljd (math/log (double x))))
 
 
+(defn mexp
+  "Natural exponent."
+  [x]
+  #?(:cljd (math/exp (double x))
+     :clj (Math/exp (double x))
+     :cljs (js/Math.exp (double x))))
+
+
 (def PI
   #?(:clj Math/PI
      :cljs js/Math.PI

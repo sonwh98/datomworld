@@ -465,3 +465,168 @@
                           :target/load :clear :target/next-revision 1
                           :target/sample-count 4 :target/resolve-to :hdr}
                          {:op/kind :target/pop}] opts)))))
+
+
+(deftest csm-shadow-source-lowering-and-refusals
+  (let [mat16 [1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0]
+        cam {:op/kind :camera3d/set :camera3d/projection :perspective
+             :camera3d/fov 45.0 :camera3d/near 0.1 :camera3d/far 120.0}
+        c-pushes (fn [ids]
+                   (vec (mapcat (fn [id]
+                                  [{:op/kind :target/push :target/id id
+                                    :target/width 32 :target/height 32 :target/format :depth}
+                                   {:op/kind :target/pop}])
+                                ids)))
+        mesh (fn [shadow]
+               {:op/kind :draw3d/mesh
+                :vertices [[0 0 0] [1 0 0] [0 1 0]]
+                :indices [[0 1 2]]
+                :fill [1 1 1 1]
+                :shadow/source shadow})
+        four-cascades {:cascades [{:target/id :c0 :world-to-shadow mat16 :split-depth 10.0 :bias 0.001}
+                                  {:target/id :c1 :world-to-shadow mat16 :split-depth 25.0 :bias 0.002}
+                                  {:target/id :c2 :world-to-shadow mat16 :split-depth 60.0 :bias 0.004}
+                                  {:target/id :c3 :world-to-shadow mat16 :split-depth 120.0 :bias 0.008}]
+                       :filter :pcf-2x2-r1}
+        lowered (lower/lower-frame (into (c-pushes [:c0 :c1 :c2 :c3]) [cam (mesh four-cascades)]) msaa-opts)]
+    (is (= 4 (count (get-in (last (:passes lowered)) [:draws 0 :op :shadow/source :cascades]))))
+    ;; >4 cascades refuses
+    (is (= :validation-failure
+           (msaa-reason (into (c-pushes [:c0 :c1 :c2 :c3 :c4])
+                              [cam (mesh {:cascades (mapv (fn [id d] {:target/id id :world-to-shadow mat16 :split-depth d :bias 0.001})
+                                                          [:c0 :c1 :c2 :c3 :c4] [5.0 10.0 20.0 50.0 100.0])})]))))
+    ;; non-monotonic split-depth refuses
+    (is (= :validation-failure
+           (msaa-reason (into (c-pushes [:c0 :c1])
+                              [cam (mesh {:cascades [{:target/id :c0 :world-to-shadow mat16 :split-depth 20.0 :bias 0.001}
+                                                     {:target/id :c1 :world-to-shadow mat16 :split-depth 20.0 :bias 0.001}]})]))))
+    ;; negative bias refuses
+    (is (= :validation-failure
+           (msaa-reason (into (c-pushes [:c0])
+                              [cam (mesh {:cascades [{:target/id :c0 :world-to-shadow mat16 :split-depth 10.0 :bias -0.001}]})]))))
+    ;; non-depth target refuses
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :target/push :target/id :color0 :target/width 32 :target/height 32 :target/format :rgba8}
+                         {:op/kind :target/pop}
+                         cam
+                         (mesh {:cascades [{:target/id :color0 :world-to-shadow mat16 :split-depth 10.0 :bias 0.001}]})])))
+    ;; single-map v5 :shadow/source normalizes to 1 cascade
+    (let [single (lower/lower-frame
+                   (into (c-pushes [:c0])
+                         [cam (mesh {:target/id :c0 :world-to-shadow mat16 :bias 0.001 :filter :pcf-2x2-r1})])
+                   msaa-opts)]
+      (is (= 1 (count (get-in (last (:passes single)) [:draws 0 :op :shadow/source :cascades])))))
+    ;; decreasing split-depth, empty/non-vector cascades, bad matrix, bad filter (:false/:invalid), missing/active target
+    (is (= :validation-failure
+           (msaa-reason (into (c-pushes [:c0 :c1])
+                              [cam (mesh {:cascades [{:target/id :c0 :world-to-shadow mat16 :split-depth 30.0 :bias 0.001}
+                                                     {:target/id :c1 :world-to-shadow mat16 :split-depth 10.0 :bias 0.001}]})]))))
+    (is (= :validation-failure (msaa-reason [cam (mesh {:cascades []})])))
+    (is (= :validation-failure (msaa-reason [cam (mesh {:cascades :not-a-vec})])))
+    (is (= :validation-failure
+           (msaa-reason (into (c-pushes [:c0])
+                              [cam (mesh {:cascades [{:target/id :c0 :world-to-shadow [1 2 3] :split-depth 10.0 :bias 0.001}]})]))))
+    (doseq [bad-filter [:invalid false nil]]
+      (is (= :validation-failure
+             (msaa-reason (into (c-pushes [:c0])
+                                [cam (mesh {:target/id :c0 :world-to-shadow mat16 :bias 0.001 :filter bad-filter})])))))
+    (is (= :validation-failure
+           (msaa-reason [cam (mesh {:target/id :missing :world-to-shadow mat16 :bias 0.001})])))
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :target/push :target/id :c0 :target/width 32 :target/height 32 :target/format :depth}
+                         cam
+                         (mesh {:target/id :c0 :world-to-shadow mat16 :bias 0.001})
+                         {:op/kind :target/pop}])))))
+
+
+(deftest draw-post-ssao-and-bilateral-blur-lowering
+  (let [inv-proj [1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0]
+        cam {:op/kind :camera3d/set :camera3d/projection :perspective
+             :camera3d/fov 45.0 :camera3d/near 0.1 :camera3d/far 100.0}
+        mesh {:op/kind :draw3d/mesh :vertices [[0 0 0] [1 0 0] [0 1 0]] :indices [[0 1 2]] :fill [1 1 1 1]}
+        frame [{:op/kind :target/push :target/id :scene-depth :target/width 64 :target/height 48 :target/format :depth}
+               {:op/kind :target/pop}
+               {:op/kind :target/push :target/id :ao :target/width 64 :target/height 48 :target/format :rgba8}
+               {:op/kind :draw/post :post/kernel :ssao-r1
+                :post/inputs {:depth :scene-depth}
+                :post/params {:inv-projection inv-proj :radius 0.5 :bias 0.02}}
+               {:op/kind :target/pop}
+               {:op/kind :state/depth-test :enabled true}
+               {:op/kind :state/depth-write :enabled true}
+               {:op/kind :draw/post :post/kernel :ssao-bilateral-blur-r1
+                :post/inputs {:color :ao :depth :scene-depth}
+                :post/params {:spatial-sigma 1.2 :depth-sigma 0.02}}
+               cam
+               mesh]
+        lowered (lower/lower-frame frame msaa-opts)
+        ao-draw (get-in lowered [:passes 1 :draws 0])
+        blur-draw (get-in lowered [:passes 2 :draws 0])
+        mesh-draw (get-in lowered [:passes 3 :draws 0])]
+    (is (= :ssao-r1 (get-in ao-draw [:op :post/kernel])))
+    (is (= false (:depth-test blur-draw)))
+    (is (= false (:depth-write blur-draw)))
+    ;; :draw/post must NOT mutate subsequent authored depth-test / depth-write state
+    (is (= true (:depth-test mesh-draw)))
+    (is (= true (:depth-write mesh-draw)))
+    ;; refusals: unknown kernel, missing :depth, missing :inv-projection
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :target/push :target/id :scene-depth :target/width 64 :target/height 48 :target/format :depth}
+                         {:op/kind :target/pop}
+                         {:op/kind :draw/post :post/kernel :unknown-r1 :post/inputs {:depth :scene-depth}}])))
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :draw/post :post/kernel :ssao-r1 :post/inputs {} :post/params {:inv-projection inv-proj}}])))
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :target/push :target/id :scene-depth :target/width 64 :target/height 48 :target/format :depth}
+                         {:op/kind :target/pop}
+                         {:op/kind :draw/post :post/kernel :ssao-r1 :post/inputs {:depth :scene-depth} :post/params {}}])))
+    ;; v5 post kernels succeed with valid inputs and reject :tonemap-aces-r1
+    (let [v5-chain [{:op/kind :target/push :target/id :hdr :target/width 64 :target/height 48 :target/format :rgba16f}
+                    {:op/kind :target/pop}
+                    {:op/kind :target/push :target/id :bright :target/width 32 :target/height 24 :target/format :rgba16f}
+                    {:op/kind :draw/post :post/kernel :bloom-extract-r1 :post/inputs {:color :hdr} :post/params {:threshold 1.0}}
+                    {:op/kind :target/pop}
+                    {:op/kind :target/push :target/id :bx :target/width 32 :target/height 24 :target/format :rgba16f}
+                    {:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :bright}}
+                    {:op/kind :target/pop}
+                    {:op/kind :target/push :target/id :by :target/width 32 :target/height 24 :target/format :rgba16f}
+                    {:op/kind :draw/post :post/kernel :blur5-y-r1 :post/inputs {:color :bx}}
+                    {:op/kind :target/pop}
+                    {:op/kind :draw/post :post/kernel :tonemap-reinhard-r1 :post/inputs {:color :hdr} :post/params {:exposure 1.0}}
+                    {:op/kind :draw/post :post/kernel :tonemap-reinhard-bloom-r1 :post/inputs {:color :hdr :bloom :by}
+                     :post/params {:exposure 1.0 :bloom-strength 0.2}}]]
+      (is (nil? (msaa-reason v5-chain msaa-opts))))
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :target/push :target/id :hdr :target/width 32 :target/height 32 :target/format :rgba8}
+                         {:op/kind :target/pop}
+                         {:op/kind :draw/post :post/kernel :tonemap-aces-r1 :post/inputs {:color :hdr}}])))
+    ;; :image/placeholder, :depth output target, mismatched input format, :ssao slot, active/4x input, and no-targets
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :image/placeholder}}])))
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :target/push :target/id :hdr :target/width 32 :target/height 32 :target/format :rgba8}
+                         {:op/kind :target/pop}
+                         {:op/kind :target/push :target/id :d :target/width 32 :target/height 32 :target/format :depth}
+                         {:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :hdr}}
+                         {:op/kind :target/pop}])))
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :target/push :target/id :hdr :target/width 32 :target/height 32 :target/format :rgba8}
+                         {:op/kind :target/pop}
+                         {:op/kind :draw/post :post/kernel :ssao-r1 :post/inputs {:depth :hdr} :post/params {:inv-projection inv-proj}}])))
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :target/push :target/id :d :target/width 32 :target/height 32 :target/format :depth}
+                         {:op/kind :target/pop}
+                         {:op/kind :draw/post :post/kernel :ssao-bilateral-blur-r1 :post/inputs {:ssao :d :depth :d}}])))
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :target/push :target/id :d :target/width 32 :target/height 32 :target/format :depth}
+                         {:op/kind :target/pop}
+                         {:op/kind :target/push :target/id :ao :target/width 32 :target/height 32 :target/format :rgba8}
+                         {:op/kind :target/pop}
+                         {:op/kind :draw/post :post/kernel :ssao-bilateral-blur-r1 :post/inputs {:ssao :ao :depth :d}
+                          :post/params {:depth-sigma 0.0}}])))
+    (is (= :validation-failure
+           (msaa-reason [{:op/kind :target/push :target/id :hdr :target/width 32 :target/height 32 :target/format :rgba8}
+                         {:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :hdr}}
+                         {:op/kind :target/pop}])))
+    (is (= :unsupported-op
+           (msaa-reason [{:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :hdr}}]
+                        (assoc msaa-opts :supports-render-targets? false :persistent-targets {:hdr {:width 32 :height 32 :format :rgba8 :initialized? true}}))))))

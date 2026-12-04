@@ -129,11 +129,23 @@
   (size! b 16) (version! b)
   (let [k (read-uint b 4 4) c (bytes/get b 8) a (bytes/get b 9)
         d (bytes/get b 10) t (bytes/get b 11) sc (bytes/get b 12)]
-    (check! (and (<= 0 k 6) (contains? #{0 1 2 3 4 255} c) (<= a 1) (<= d 3) (<= t 1)
+    ;; v8-3 §4 / v5 §7.2: kinds 7 (shadow-casting mesh) and 8 (post) join the
+    ;; legacy 0-6 domain. Their texture_sample_kind stays 0 because each bound
+    ;; view carries its own color/depth sample type.
+    (check! (and (<= 0 k 8) (contains? #{0 1 2 3 4 255} c) (<= a 1) (<= d 3) (<= t 1)
+                 (or (<= k 6) (zero? t))
                  (or (= a 1) (zero? d)) (contains? #{0 4} sc)
                  (every? zero? (map #(bytes/get b %) (range 13 16)))) "Invalid cfg")
     {:version 1 :kind k :color-format c :depth-attachment a :depth-state d :texture-sample-kind t
      :sample-count (if (zero? sc) 1 sc)}))
+
+
+(defn mixed-binding-kind?
+  "True for cfg kinds whose texture bindings each declare their own
+   color/depth sample type instead of the pipeline-wide texture_sample_kind
+   (v5 §7.2: mixed PBR map/shadow bindings, and post input views)."
+  [kind]
+  (<= 7 kind))
 
 
 ;; v8-1 §2.1 block-compressed texture formats: wire codes 10..19 alongside the

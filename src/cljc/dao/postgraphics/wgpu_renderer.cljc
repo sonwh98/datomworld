@@ -460,16 +460,56 @@
         r))))
 
 
+;; v8-3 §4: cfg kinds 7 (shadow-casting mesh) and 8 (post) bind mixed color
+;; and depth maps, so their cfg texture_sample_kind stays 0 and each bound
+;; view carries its own sample type (v5 §7.2).
+(def ^:private shadow-mesh-pipeline-kind 7)
+(def ^:private post-pipeline-kind 8)
+
+
+(defn- post-triangle-vertices
+  "One oversized Packed12F triangle covering the whole active target: a post
+   draw ignores model/camera state and the resolved scissor clips it (v5 §5.4)."
+  [draw]
+  (let [{:keys [width height]} (:viewport draw)]
+    (mapv (fn [[x y]] [x y 0.0 0.0 0.0 0.0 0.0 1.0 1.0 1.0 1.0 1.0])
+          [[0.0 0.0] [(* 2.0 (double width)) 0.0] [0.0 (* 2.0 (double height))]])))
+
+
+(defn- target-view-id
+  "Bindable view of a sampled target: the depth-aspect view of a :depth
+   target, otherwise its color view."
+  [s id allocation registry]
+  (let [format (or (get-in registry [id :format])
+                   (get-in s [:persistent-targets id :format]))
+        view-id (if (= :depth format) (:depth-id allocation) (:color-id allocation))]
+    (when-not (and (integer? view-id) (pos? view-id))
+      (v/reject! :unsupported-op "Target texture sampling requires W4"))
+    view-id))
+
+
+(defn- bind-target-views
+  "Ensure every named target is allocated and return its bindable view ids in
+   the given order, so a draw can sample inactive target views."
+  [s ids registry]
+  (reduce (fn [[s views fx] id]
+            (let [[s allocation afx] (target s id registry)]
+              [s (conj views (target-view-id s id allocation registry)) (into fx afx)]))
+          [s [] []] ids))
+
+
 (defn- geometry
   [s draw image]
   (let [kind (:op/kind draw)
-        key (if (= kind :draw/text)
-              [kind (select-keys draw [:text :baseline-x :baseline-y :font-size :font-family :color])]
+        key (case kind
+              :draw/text [kind (select-keys draw [:text :baseline-x :baseline-y :font-size :font-family :color])]
+              :draw/post [kind (:op draw) (:viewport draw)]
               [kind (:op draw) (:model-m draw) (select-keys image [:width :height])])]
     (if-let [entry (get-in s [:geometry-cache key])] [s entry]
             (let [vertices (case kind
                              :draw/text (font/text-quad-vertices draw)
                              :draw/image (path/image-vertices draw image)
+                             :draw/post (post-triangle-vertices draw)
                              :draw3d/mesh
                              (let [{:keys [vertices indices uvs normals colors fill]} (:op draw)]
                                (mapv (fn [i]
@@ -490,25 +530,43 @@
 
 
 (defn- draw-records
-  [s draw format depth-attachment sample-count]
-  (let [mesh? (= :draw3d/mesh (:op/kind draw))
+  [s draw format depth-attachment sample-count registry]
+  (let [op-kind (:op/kind draw)
+        mesh? (= :draw3d/mesh op-kind)
+        post? (= :draw/post op-kind)
         _ (when mesh?
             (when-not (= :external-texture (get-in draw [:texture :resource/kind]))
               (v/reject! :unsupported-op "Mesh drawing requires an external texture"))
             (when (:lighting-enabled draw)
               (v/reject! :unsupported-op "External-textured meshes support unlit drawing only")))
-        image (when (= :draw/image (:op/kind draw)) (image-resource draw))
+        image (when (= :draw/image op-kind) (image-resource draw))
         source (or image (:texture draw))
         external (when (= :external-texture (:resource/kind source))
                    (let [entry (get-in s [:external-textures (:foreign/id source)])]
                      (when-not (and (:imported? entry) (= (:device-epoch s) (:device-epoch entry)))
                        (v/reject! "External texture is not imported in this device epoch"))
                      entry))
+        ;; v8-3 §4.1: every cascade's depth view binds alongside the mesh's
+        ;; color map, which needs a mixed-binding pipeline kind.
+        shadow (when mesh? (get-in draw [:op :shadow/source]))
+        [s shadow-views sfx] (if shadow
+                               (bind-target-views s (mapv :target/id (:cascades shadow)) registry)
+                               [s [] []])
+        ;; v5 §5.4: a post draw samples its inactive input target views in the
+        ;; lowered slot order.
+        [s post-views pfx] (if post?
+                             (bind-target-views s (mapv (comp :target/id second) (:inputs draw)) registry)
+                             [s [] []])
+        target-fx (into sfx pfx)
         depth-state (if (and mesh? (= 1 depth-attachment))
                       (+ (if (:depth-test draw) 1 0) (if (:depth-write draw) 2 0))
                       0)
-        kind (cond mesh? 3 (#{:draw/text :draw/image} (:op/kind draw)) 1 :else 0)
-        textured? (or mesh? (= 1 kind))
+        kind (cond post? post-pipeline-kind
+                   shadow shadow-mesh-pipeline-kind
+                   mesh? 3
+                   (#{:draw/text :draw/image} op-kind) 1
+                   :else 0)
+        textured? (or mesh? post? (= 1 kind))
         image (if (and image external) external image)
         allocation (when (:target/persistent? image)
                      (get-in s [:persistent-targets (:target/id image) :allocation]))
@@ -521,26 +579,38 @@
               [s vertex fx2] (if-let [id (:buffer-id geo)] [s id []] (buffer s 3 (:bytes geo)))
               s (assoc-in s [:geometry-cache (:key geo) :buffer-id] vertex)
               [s view fx3] (cond
+                             post? [s nil []]
                              external [s (:res/id external) []]
                              allocation [s (:color-id allocation) []]
-                             textured? (texture s (if (= :draw/text (:op/kind draw))
+                             textured? (texture s (if (= :draw/text op-kind)
                                                     {:width 256 :height 256 :rgba (font/atlas-rgba-bytes) :cache-key :font-atlas}
                                                     image))
                              :else [s nil []])
               [s samp fx4] (if textured? (sampler s) [s nil []])
               {:keys [width height]} (:viewport draw)
               [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw))
-                                         (int width) (int height))]
-          [s (vec (concat fx fx2 fx3 fx4))
-           (cond-> [{:op :pipeline :pipeline-id pipe}
-                    {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-                    {:op :scissor :x x :y y :w w :h h}
-                    {:op :vertex :buffer-id vertex :offset 0}
-                    {:op :uniforms :floats (vec (if mesh?
-                                                  (concat (:mvp draw) (:model-m draw) (m/mat4-invert (:model-m draw)))
-                                                  (uniforms draw)))}]
-             textured? (conj {:op :texture :slot 0 :view-id view :sampler-id samp})
-             true (conj {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count 1}))]))))
+                                         (int width) (int height))
+              bindings (cond
+                         post? (mapv (fn [slot view-id]
+                                       {:op :texture :slot slot :view-id view-id :sampler-id samp})
+                                     (range) post-views)
+                         shadow (into [{:op :texture :slot 0 :view-id view :sampler-id samp}]
+                                      (map-indexed (fn [i view-id]
+                                                     {:op :texture :slot (inc i) :view-id view-id
+                                                      :sampler-id samp})
+                                                   shadow-views))
+                         textured? [{:op :texture :slot 0 :view-id view :sampler-id samp}]
+                         :else [])]
+          [s (vec (concat target-fx fx fx2 fx3 fx4))
+           (-> [{:op :pipeline :pipeline-id pipe}
+                {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
+                {:op :scissor :x x :y y :w w :h h}
+                {:op :vertex :buffer-id vertex :offset 0}
+                {:op :uniforms :floats (vec (if mesh?
+                                              (concat (:mvp draw) (:model-m draw) (m/mat4-invert (:model-m draw)))
+                                              (uniforms draw)))}]
+               (into bindings)
+               (conj {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count 1}))]))))
 
 
 (defn encode-frame
@@ -577,7 +647,8 @@
                         [s fx commands] (reduce (fn [[s fx records] draw]
                                                   (let [[s more commands] (draw-records s draw (:format t)
                                                                                         (if (= -1 (:depth-id t)) 0 1)
-                                                                                        (get t :sample-count 1))]
+                                                                                        (get t :sample-count 1)
+                                                                                        (:target-registry lowered))]
                                                     [s (into fx more) (into records commands)]))
                                                 [s (into fx rfx) [begin]] (:draws pass))]
                     [s (into effects fx) (into records (conj commands {:op :end-pass}))]))
@@ -853,7 +924,13 @@
                         pending-writes (pending-target-writes s)
                         _ (when (or (some pending-writes (keys (:target-registry lowered)))
                                     (some (comp pending-writes :target/id image-resource)
-                                          (mapcat :draws (:passes lowered))))
+                                          (mapcat :draws (:passes lowered)))
+                                    (some (comp pending-writes :target/id second)
+                                          (mapcat :inputs (mapcat :draws (:passes lowered))))
+                                    (some pending-writes
+                                          (map :target/id
+                                               (mapcat (comp :cascades :shadow/source :op)
+                                                       (mapcat :draws (:passes lowered))))))
                             (v/reject! :not-ready "Persistent target has an outstanding write"))
                         [next-state effects] (encode-frame s lowered
                                                            {:surface/id id
