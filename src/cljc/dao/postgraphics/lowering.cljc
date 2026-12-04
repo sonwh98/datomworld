@@ -9,7 +9,8 @@
      [build-camera camera-pos-from-view-matrix identity-mat4 mat4-mul
       matrix-valid-numbers? matrix4-affine? matrix4->affine
       matrix4-translation-only? op->mat4 resolve-clip-rect
-      transform-point]]
+      transform-point transformed-rect cart-rect->screen]]
+    [dao.gui.event.policy :as policy]
     [dao.postgraphics.validation :as v]
     [dao.postgraphics.font :as font]))
 
@@ -598,6 +599,45 @@
      (max 0 (- (min (+ y h) (+ b d)) t))]))
 
 
+(defn- clip-screen-rect
+  [clip]
+  (if (map? clip) (:clip/bounds clip) clip))
+
+
+(defn- presented-region
+  [state op width height]
+  (let [metadata (:op/meta op)
+        path (:interaction/path metadata)
+        [x y w h :as rect] (:rect op)
+        affine (matrix4->affine (first (:model-stack state)))
+        transformed (transformed-rect affine rect)
+        [bx by bw bh :as screen-rect]
+        (reduce intersect-rect
+                (cart-rect->screen transformed height)
+                (cons [0 0 width height]
+                      (map clip-screen-rect (:clip-stack state))))
+        op-index (:op-index state)
+        paint-order (+ (* 4294967296 (get metadata :op/precedence 0)) op-index)
+        region (cond-> {:bounds {:x bx, :y by, :width bw, :height bh},
+                        :paint-order paint-order}
+                 (not (:translate-only? affine))
+                 (assoc :quad (mapv (fn [point]
+                                      (let [[sx sy] (transform-point affine point)]
+                                        [sx (- height sy)]))
+                                    [[x y] [(+ x w) y] [(+ x w) (+ y h)]
+                                     [x (+ y h)]]),
+                        :local-size {:width w, :height h}))]
+    (cond-> {:screen-rect screen-rect,
+             :op/meta metadata,
+             :op-index op-index,
+             :paint-order op-index,
+             :interaction/path path}
+      (some? (:node-id metadata))
+      (assoc :node-id (:node-id metadata)
+             :touch-action (policy/intersect (map :touch-action path))
+             :regions [region]))))
+
+
 (defn- segment
   [target color depth op-index]
   {:target target :color {:load color :store :store}
@@ -627,7 +667,7 @@
   (let [i (dec (count (:passes state)))
         vp (select-keys (first (:target-stack state)) [:width :height])
         [x y w h] (reduce intersect-rect [0 0 (:width vp) (:height vp)]
-                          (:clip-stack state))
+                          (map clip-screen-rect (:clip-stack state)))
         draw (assoc draw :op-index (:op-index state) :viewport vp
                     :scissor [(min (:width vp) (max 0 x))
                               (min (:height vp) (max 0 y)) w h])]
@@ -695,20 +735,8 @@
                :clip/push-rect (update state :clip-descriptions conj
                                        [(matrix4->affine (first (:model-stack state))) (:rect op)])
                :clip/pop (update state :clip-descriptions rest)
-               :meta/region (update state
-                                    :geometry-report
-                                    (fnil conj [])
-                                    {:screen-rect (reduce intersect-rect
-                                                          (resolve-clip-rect
-                                                            (matrix4->affine
-                                                              (first (:model-stack
-                                                                       state)))
-                                                            (:rect op)
-                                                            height)
-                                                          (cons [0 0 width height] (:clip-stack state))),
-                                     :op/meta (:op/meta op)
-                                     :op-index op-index :paint-order op-index
-                                     :interaction/path (get-in op [:op/meta :interaction/path])})
+               :meta/region (update state :geometry-report (fnil conj [])
+                                    (presented-region state op width height))
                :camera3d/set
                (-> state
                    (assoc :camera-matrix (build-camera op width height)
@@ -770,7 +798,7 @@
                                              :op op,
                                              :model-m (first (:model-stack
                                                                state)),
-                                             :clips (vec (:clip-stack state)),
+                                             :clips (mapv clip-screen-rect (:clip-stack state)),
                                              :op/meta (:op/meta op)})
                :draw/stroke-rect (append-draw state
                                               {:pipeline :draw-2d,
@@ -778,7 +806,7 @@
                                                :op op,
                                                :model-m (first (:model-stack
                                                                  state)),
-                                               :clips (vec (:clip-stack state)),
+                                               :clips (mapv clip-screen-rect (:clip-stack state)),
                                                :op/meta (:op/meta op)})
                :draw/fill-circle (append-draw state
                                               {:pipeline :draw-2d,
@@ -786,7 +814,7 @@
                                                :op op,
                                                :model-m (first (:model-stack
                                                                  state)),
-                                               :clips (vec (:clip-stack state)),
+                                               :clips (mapv clip-screen-rect (:clip-stack state)),
                                                :op/meta (:op/meta op)})
                :draw/stroke-circle (append-draw
                                      state
@@ -794,14 +822,14 @@
                                       :op/kind kind,
                                       :op op,
                                       :model-m (first (:model-stack state)),
-                                      :clips (vec (:clip-stack state)),
+                                      :clips (mapv clip-screen-rect (:clip-stack state)),
                                       :op/meta (:op/meta op)})
                :draw/path (append-draw state
                                        {:pipeline :draw-2d,
                                         :op/kind :draw/path,
                                         :op op,
                                         :model-m (first (:model-stack state)),
-                                        :clips (vec (:clip-stack state)),
+                                        :clips (mapv clip-screen-rect (:clip-stack state)),
                                         :op/meta (:op/meta op)})
                :draw/text (let [top (matrix4->affine (first (:model-stack
                                                               state)))
@@ -823,7 +851,7 @@
                                           :font-size font-size,
                                           :font-family (:font-family op),
                                           :color (:color op [1.0 1.0 1.0 1.0]),
-                                          :clips (vec (:clip-stack state)),
+                                          :clips (mapv clip-screen-rect (:clip-stack state)),
                                           :glyphs-transformed? false,
                                           :op/meta (:op/meta op)}))
                :draw/image
@@ -839,7 +867,7 @@
                                :op (cond-> op
                                      resource (assoc :resource resource)),
                                :model-m (first (:model-stack state)),
-                               :clips (vec (:clip-stack state)),
+                               :clips (mapv clip-screen-rect (:clip-stack state)),
                                :op/meta (:op/meta op)}))
                (:draw3d/lines :draw3d/triangles :draw3d/mesh)
                (let [resource (when-let [source (:texture/source op)]
@@ -868,7 +896,7 @@
                                :lights (:lights state),
                                :camera-pos (:camera-pos state),
                                :texture resource,
-                               :clips (vec (:clip-stack state)),
+                               :clips (mapv clip-screen-rect (:clip-stack state)),
                                :payload op',
                                :op/meta (:op/meta op)}))
                state))))))))
