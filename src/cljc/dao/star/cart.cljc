@@ -2,6 +2,7 @@
   "Mode 2 cart program compiled off dao.await onto linearized kernels
    (yin.vm.debruijn.register default, yin.vm.debruijn.stack, yin.vm.semantic)."
   (:require [clojure.walk :as walk]
+            [dao.jing :as jing]
             [dao.stream :as stream]
             [yang.clojure :as clj]
             [yin.vm :as vm]
@@ -47,17 +48,27 @@
     ast))
 
 
+(defn compile-cart-source
+  "Compile `cart-forms` into `{:vector v :source-index {A #{tree-addr}}}`."
+  []
+  (let [ast (lower-stream-ops (clj/compile cart-forms))
+        v (:vector (linearize/project ast))]
+    {:vector v
+     :source-index {(jing/segment-key v) #{(jing/segment-key [:yin/tree ast])}}}))
+
+
 (defn compile-cart-vector
   "Compile `cart-forms` into a canonical semantic program vector."
   []
-  (:vector (linearize/project (lower-stream-ops (clj/compile cart-forms)))))
+  (:vector (compile-cart-source)))
 
 
 (defn make-cart-vm
   "Create a parked Mode 2 cart VM on `:register` (default), `:stack`, or
    `:semantic`, wired with local `in` and `out` stream handles."
   [{:keys [kernel in out] :or {kernel :register}}]
-  (let [vm0 (assoc (semantic/create-vm {:primitives vm/primitives})
+  (let [{:keys [vector source-index]} (compile-cart-source)
+        vm0 (assoc (semantic/create-vm {:primitives vm/primitives})
                    :capability-secret (str (random-uuid)))
         in-ref (engine/issue-ref vm0 :stream-ref :cart/in)
         out-ref (engine/issue-ref vm0 :stream-ref :cart/out)
@@ -66,11 +77,9 @@
                 (assoc-in [:resources :cart/out] out)
                 (assoc :env {'in in-ref 'out out-ref}
                        :free-env {'in in-ref 'out out-ref}))
-        parked (vm/run (semantic/load-vector vm1
-                                             (compile-cart-vector)
-                                             code/contract))]
+        parked (vm/run (semantic/load-vector vm1 vector code/contract))]
     (case kernel
-      :semantic {:machine parked :kernel :semantic :semantic-template parked}
+      :semantic {:machine parked :kernel :semantic :semantic-template parked :source-index source-index}
       :register (let [r (register/create-vm {:bodies [] :instructions []}
                                             {:primitives vm/primitives})
                       [space] (layout/machine-space parked)]
@@ -78,6 +87,7 @@
                    :kernel :register
                    :kernel-space space
                    :semantic-template parked
+                   :source-index source-index
                    :receiver r})
       :stack (let [s (stack/create-vm [] {:primitives vm/primitives})
                    [space] (layout/machine-space parked)]
@@ -85,6 +95,7 @@
                 :kernel :stack
                 :kernel-space space
                 :semantic-template parked
+                :source-index source-index
                 :receiver s}))))
 
 

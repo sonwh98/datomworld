@@ -6,11 +6,11 @@
    - Semantic-only missing-module fetch loop over pinned :yin.k/modules
    - Browser/server Mode 2 handoff, carried-stream restriction, and lease coupling"
   (:require [dao.jing :as jing]
+            [dao.jing.cbor :as cbor]
             [dao.star.facts :as facts]
             [dao.stream :as stream]
             [dao.stream.journal :as journal]
             [yin.vm.ucf.holder.driver :as holder-driver]
-            [yin.vm.ucf.holder.export :as holder-export]
             [yin.vm.ucf.holder.kernel :as holder-kernel]
             [yin.vm.ucf.ledger :as ledger]))
 
@@ -58,7 +58,10 @@
   (let [by-e (group-by #(nth % 0) datoms)
         tx-ks (into #{}
                     (keep (fn [[_ a v]]
-                            (when (occurrence-attrs a) v)))
+                            (cond
+                              (occurrence-attrs a) v
+                              (and (= :yin.k/op-id a) (map? v)) (:yin.k/occurrence v)
+                              :else nil)))
                     datoms)
         explicit-k (when (= 1 (count tx-ks)) (first tx-ks))
         state' (reduce (fn [st [_ a v]]
@@ -78,6 +81,7 @@
                                             (case a
                                               :yin.k/target (get-in state' [:target->k v])
                                               :dao.lease/lease (get-in state' [:lease->k v])
+                                              :yin.k/incarnation (get-in state' [:lease->k v])
                                               nil))
                                           ds)))
                           by-e)]
@@ -172,19 +176,24 @@
                 recs' (conj recs (:dao.stream/value r))
                 more (:dao.stream/more r)]
             (if (some? more)
-              (let [more-vals (keep (fn [m]
-                                      (when (= :dao.stream/ok (:dao.stream/outcome m))
-                                        (:dao.stream/value m)))
-                                    more)
-                    last-more (last more)
-                    last-c (or (:dao.stream/cursor last-more) c')
-                    tail-blocked? (#{:dao.stream/blocked :dao.stream/end}
-                                   (:dao.stream/outcome last-more))]
-                {:handle handle
-                 :cursor last-c
-                 :records (into recs' more-vals)
-                 :gapped? false
-                 :confirmed? (boolean tail-blocked?)})
+              (if (some #(= :dao.stream/gap (:dao.stream/outcome %)) more)
+                (let [mint (stream/cursor handle stream/anchor-oldest)]
+                  {:handle handle
+                   :cursor (or (:dao.stream/cursor mint) c')
+                   :records []
+                   :gapped? true
+                   :confirmed? false})
+                (let [more-ok (filter #(= :dao.stream/ok (:dao.stream/outcome %)) more)
+                      more-vals (map :dao.stream/value more-ok)
+                      last-ok-c (or (:dao.stream/cursor (last more-ok)) c')
+                      last-more (last more)
+                      tail-blocked? (#{:dao.stream/blocked :dao.stream/end}
+                                     (:dao.stream/outcome last-more))]
+                  {:handle handle
+                   :cursor last-ok-c
+                   :records (into recs' more-vals)
+                   :gapped? false
+                   :confirmed? (boolean tail-blocked?)}))
               (recur c' recs' true false)))
 
           :dao.stream/blocked
@@ -281,30 +290,31 @@
                     {:dao.stream/outcome :dao.stream/refused
                      :yin.k/status :yin.k/unsatisfied
                      :yin.k/identity id})))]
-          (try
-            (let [lowered (holder-export/rehydrate-fenced
-                            receiver bytes
-                            {:address (or address {:dao.jing/blake3 (jing/digest-bytes :blake3 bytes)})
-                             :attach checked-attach!
-                             :budget {:steps max-steps}
-                             :yin.k/admitted-modules (or admitted-modules {})})]
-              (if (or (nil? lowered) (not= :ok (:status lowered)))
-                {:ok? false :error (or lowered {:dao.star/error :lower-failed})}
-                (let [m0 (:machine lowered)
-                      m (if max-steps
-                          (holder-kernel/run m0 max-steps)
-                          m0)]
-                  (if (and max-steps (holder-kernel/running? m))
-                    {:ok? false
-                     :error {:dao.star/error :budget-exceeded
-                             :dao.star/budget :steps
-                             :dao.star/limit max-steps}}
-                    {:ok? true :machine m :record (:record lowered)}))))
-            (catch #?(:cljd Object :clj Throwable :cljs :default) e
-              (let [d (ex-data e)]
-                {:ok? false
-                 :error (or d {:dao.star/error :invalid-return
-                               :message (ex-message e)})}))))))))
+          (if (and address (not (jing/segment-bytes-match? address bytes)))
+            {:ok? false :error {:yin.k/status :yin.k/hash-mismatch
+                                :dao.star/address address}}
+            (try
+              (let [wire (cbor/decode bytes)
+                    lowered (holder-kernel/lower-task
+                              receiver wire checked-attach!
+                              {:budget {:steps max-steps}
+                               :yin.k/admitted-modules (or admitted-modules {})})]
+                (if (or (nil? lowered) (= :yin.k/unsatisfied (:yin.k/status lowered)))
+                  {:ok? false :error (or lowered {:dao.star/error :lower-failed})}
+                  (let [m (if max-steps
+                            (holder-kernel/run lowered max-steps)
+                            lowered)]
+                    (if (and max-steps (holder-kernel/running? m))
+                      {:ok? false
+                       :error {:dao.star/error :budget-exceeded
+                               :dao.star/budget :steps
+                               :dao.star/limit max-steps}}
+                      {:ok? true :machine m}))))
+              (catch #?(:cljd Object :clj Throwable :cljs :default) e
+                (let [d (ex-data e)]
+                  {:ok? false
+                   :error (or d {:dao.star/error :invalid-return
+                                 :message (ex-message e)})})))))))))
 
 
 ;; -----------------------------------------------------------------------------
@@ -323,43 +333,46 @@
      :error {:yin.k/status :yin.k/unsupported
              :yin.k/kind :installs
              :dao.star/reason :native-kernel-refuses-modules}}
-    (let [allowed (set (filter (set policy-names) missing-names))]
-      (loop [names (seq allowed)
-             admitted {}
-             seen-addrs #{}]
-        (if-let [mname (first names)]
-          (if-let [manifest-addr (get pinned-modules mname)]
-            (let [attempt (fn []
-                            (let [res (fetch-fn manifest-addr)]
-                              (if (:ok? res)
-                                res
-                                (fetch-fn manifest-addr))))
-                  r1 (when-not (contains? seen-addrs manifest-addr) (attempt))]
-              (if-not (:ok? r1)
-                {:ok? false :error {:yin.k/status :yin.k/unsatisfied
-                                    :yin.module/name mname
-                                    :dao.star/address manifest-addr}}
-                (let [manifest (or (:value r1)
-                                   (jing/segment-value manifest-addr (:bytes r1)))
-                      code-addr (get-in manifest [:yin.module/derivations :yin.semantic/code])
-                      r2 (when (and code-addr (not (contains? seen-addrs code-addr)))
-                           (let [res (fetch-fn code-addr)]
-                             (if (:ok? res) res (fetch-fn code-addr))))]
-                  (if (and code-addr (not (:ok? r2)))
-                    {:ok? false :error {:yin.k/status :yin.k/unsatisfied
-                                        :yin.module/name mname
-                                        :dao.star/address code-addr}}
-                    (recur (rest names)
-                           (assoc admitted mname
-                                  (cond-> {:yin.module/manifest manifest
-                                           :yin.module/address manifest-addr}
-                                    code-addr (assoc :yin.semantic/code (:bytes r2)
-                                                     :yin.semantic/address code-addr)))
-                           (cond-> (conj seen-addrs manifest-addr)
-                             code-addr (conj code-addr)))))))
-            {:ok? false :error {:yin.k/status :yin.k/unsatisfied
-                                :yin.module/name mname}})
-          {:ok? true :admitted-modules admitted})))))
+    (if-let [bad (first (remove (set policy-names) missing-names))]
+      {:ok? false :error {:yin.k/status :yin.k/unsatisfied
+                          :yin.module/name bad}}
+      (let [allowed (set missing-names)]
+        (loop [names (seq allowed)
+               admitted {}
+               seen-addrs #{}]
+          (if-let [mname (first names)]
+            (if-let [manifest-addr (get pinned-modules mname)]
+              (let [attempt (fn []
+                              (let [res (fetch-fn manifest-addr)]
+                                (if (:ok? res)
+                                  res
+                                  (fetch-fn manifest-addr))))
+                    r1 (when-not (contains? seen-addrs manifest-addr) (attempt))]
+                (if-not (:ok? r1)
+                  {:ok? false :error {:yin.k/status :yin.k/unsatisfied
+                                      :yin.module/name mname
+                                      :dao.star/address manifest-addr}}
+                  (let [manifest (or (:value r1)
+                                     (jing/segment-value manifest-addr (:bytes r1)))
+                        code-addr (get-in manifest [:yin.module/derivations :yin.semantic/code])
+                        r2 (when (and code-addr (not (contains? seen-addrs code-addr)))
+                             (let [res (fetch-fn code-addr)]
+                               (if (:ok? res) res (fetch-fn code-addr))))]
+                    (if (and code-addr (not (:ok? r2)))
+                      {:ok? false :error {:yin.k/status :yin.k/unsatisfied
+                                          :yin.module/name mname
+                                          :dao.star/address code-addr}}
+                      (recur (rest names)
+                             (assoc admitted mname
+                                    (cond-> {:yin.module/manifest manifest
+                                             :yin.module/address manifest-addr}
+                                      code-addr (assoc :yin.semantic/code (:bytes r2)
+                                                       :yin.semantic/address code-addr)))
+                             (cond-> (conj seen-addrs manifest-addr)
+                               code-addr (conj code-addr)))))))
+              {:ok? false :error {:yin.k/status :yin.k/unsatisfied
+                                  :yin.module/name mname}})
+            {:ok? true :admitted-modules admitted}))))))
 
 
 ;; -----------------------------------------------------------------------------

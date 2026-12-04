@@ -24,7 +24,8 @@
             [dao.star.lease :as lease]
             [dao.star.signals :as signals]
             [dao.stream :as stream]
-            [dao.stream.ringbuffer :as ring]))
+            [dao.stream.ringbuffer :as ring]
+            [yin.vm.ucf.holder.kernel :as holder-kernel]))
 
 
 (defn- ok?
@@ -527,10 +528,10 @@
 
 (defn admit-successor!
   "Admit a returning Mode 2 successor for `s`: install fresh public token
-   `successor-token`, updated `model`, and optional `result`; publish the
-   projection; and deliver at most one held pending input matching the token
+   `successor-token`, updated `model`, and optional `result`/`machine`; publish
+   the projection; and deliver at most one held pending input matching the token
    whose exchange has not closed."
-  [driver s {:keys [successor-token model result]}]
+  [driver s {:keys [successor-token model result machine]}]
   (when-let [sess (get-in @driver [:sessions s])]
     (let [{:keys [config]} @driver
           pending (:pending-inputs sess)
@@ -541,10 +542,14 @@
                          (-> x
                              (dissoc :mode2-state :custody-occurrence :pending-inputs)
                              (assoc :latest {:occurrence successor-token :model model})
-                             (cond-> (some? result) (assoc :result result)))))
+                             (cond-> (some? result) (assoc :result result))
+                             (cond-> (some? machine) (assoc :machine machine)))))
       (when (lease/holding? (:agent sess))
         (observe-subscriptions! driver s)
         (patch! config (get-in @driver [:sessions s])))
       (when matching
-        (consume! driver s (assoc matching :token successor-token)))))
+        (if-let [m (or machine (:machine sess))]
+          (do (stream/append! (:vm-in sess) (:event matching))
+              (update-session! driver s assoc :machine (holder-kernel/run m nil)))
+          (consume! driver s (assoc matching :token successor-token))))))
   driver)

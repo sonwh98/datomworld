@@ -1,13 +1,17 @@
 (ns dao.star.custody-test
   (:require #?(:clj [clojure.test :refer [deftest is testing]]
                :cljs [cljs.test :refer-macros [deftest is testing]])
+            [dao.datom :as datom]
             [dao.jing :as jing]
+            [dao.jing.cbor :as cbor]
+            [dao.star.cart :as cart]
             [dao.star.custody :as custody]
             [dao.star.facts :as facts]
             [dao.star.lease :as star-lease]
             [dao.stream :as stream]
             [dao.stream.ringbuffer :as ring]
-            [dao.datom :as datom]
+            [yin.vm.debruijn.register :as register]
+            [yin.vm.ucf.holder.kernel :as holder-kernel]
             [yin.vm.ucf.ledger :as ledger]))
 
 
@@ -27,7 +31,7 @@
         k-own "0c000000-0000-4000-8000-000000000001"
         k-for "0c000000-0000-4000-8000-000000000002"
         t0-id (ledger/target-identity arb 2)
-        t1-id (ledger/target-identity arb 3)
+        t1-id (ledger/target-identity arb 4)
         history [{:lineage "s-own" :position 0
                   :value (facts/export "s-own" "occ-0" (jing/segment-key [:pack-own]) k-own {:yin.k/modules {}})}
                  {:lineage "s-other" :position 1
@@ -75,8 +79,9 @@
         r2 (tx-record 2 (+ datom/first-user-id 6)
                       [[[:yin.k/custody :yin.k/enrolled]
                         [:yin.k/target t0-id]
-                        [:yin.k/effect-kinds ledger/effect-kinds]]
-                       [[:yin.k/custody :yin.k/input]
+                        [:yin.k/effect-kinds ledger/effect-kinds]]])
+        r3 (tx-record 3 (+ datom/first-user-id 7)
+                      [[[:yin.k/custody :yin.k/input]
                         [:yin.k/occurrence k-own]
                         [:dao.lease/lease "L-own"]
                         [:yin.k/input-seq 0]
@@ -84,15 +89,20 @@
                         [:yin.k/observed {:secret "own-input"}]]
                        [[:yin.k/custody :yin.k/admitted]
                         [:yin.k/target t0-id]
-                        [:yin.k/op-id "op-own"]
+                        [:yin.k/op-id {:yin.k/occurrence k-own :yin.k/seq 0}]
                         [:yin.k/intent (ledger/intent t0-id {:qty 2})]
                         [:yin.k/value {:qty 2}]
-                        [:yin.k/result ledger/ok-result]]])
-        r3 (tx-record 3 (+ datom/first-user-id 9)
+                        [:yin.k/result ledger/ok-result]]
+                       [[:yin.k/custody :yin.k/fenced]
+                        [:yin.k/op-id {:yin.k/occurrence k-own :yin.k/seq 0}]
+                        [:yin.k/incarnation "L-own"]
+                        [:yin.k/epoch 0]]])
+        r4 (tx-record 4 (+ datom/first-user-id 10)
                       [[[:yin.k/custody :yin.k/enrolled]
                         [:yin.k/target t1-id]
-                        [:yin.k/effect-kinds ledger/effect-kinds]]
-                       [[:yin.k/custody :yin.k/input]
+                        [:yin.k/effect-kinds ledger/effect-kinds]]])
+        r5 (tx-record 5 (+ datom/first-user-id 11)
+                      [[[:yin.k/custody :yin.k/input]
                         [:yin.k/occurrence k-for]
                         [:dao.lease/lease "L-for"]
                         [:yin.k/input-seq 0]
@@ -100,11 +110,15 @@
                         [:yin.k/observed {:secret "foreign-input"}]]
                        [[:yin.k/custody :yin.k/admitted]
                         [:yin.k/target t1-id]
-                        [:yin.k/op-id "op-for"]
+                        [:yin.k/op-id {:yin.k/occurrence k-for :yin.k/seq 0}]
                         [:yin.k/intent (ledger/intent t1-id {:qty 99})]
                         [:yin.k/value {:qty 99}]
-                        [:yin.k/result ledger/ok-result]]])
-        redacted (custody/redact-ledger history "s-own" [r0 r1 r2 r3])]
+                        [:yin.k/result ledger/ok-result]]
+                       [[:yin.k/custody :yin.k/fenced]
+                        [:yin.k/op-id {:yin.k/occurrence k-for :yin.k/seq 0}]
+                        [:yin.k/incarnation "L-for"]
+                        [:yin.k/epoch 0]]])
+        redacted (custody/redact-ledger history "s-own" [r0 r1 r2 r3 r4 r5])]
     (testing "redacted view folds cleanly via unmodified ledger/fold-record"
       (is (vector? (:records redacted)))
       (let [proj (custody/fold-redacted-ledger arb (:records redacted))
@@ -113,7 +127,7 @@
             own-admitted (first (get-in proj [:targets t0-id :values]))
             for-admitted (first (get-in proj [:targets t1-id :values]))]
         (is (nil? (::ledger/defect proj)))
-        (is (= 4 (:next-t proj)))
+        (is (= 6 (:next-t proj)))
         (is (= {:secret "own-input"} (:yin.k/observed (first own-inputs))))
         (is (= {:qty 2} own-admitted))
         (is (= :dao.star/redacted (:yin.k/observed (first for-inputs))))
@@ -121,7 +135,7 @@
         (is (= :dao.star/redacted for-admitted))
         (is (= "redacted"
                (some (fn [[_ a v]] (when (= :yin.k/intent a) v))
-                     (get-in (nth (:records redacted) 3) [:dao.space/transaction :datoms]))))))
+                     (get-in (nth (:records redacted) 5) [:dao.space/transaction :datoms]))))))
     (testing "unresolved payload-bearing record fails closed"
       (let [ambig (tx-record 0 datom/first-user-id
                              [[[:yin.k/custody arb]
@@ -165,9 +179,29 @@
         r3 (custody/read-ledger-step! r2)]
     (is (false? (:confirmed? r1)) "lone remote blocked is pending, not confirmed")
     (is (true? (:confirmed? r2)) "ok with :more ending in blocked confirms remote boundary")
+    (is (= :c2 (:cursor r2)) "cursor advances past :more to last ok cursor")
     (is (= [{:t 0} {:t 1}] (:records r2)))
     (is (true? (:gapped? r3)) "gap resets dense prefix to 0")
-    (is (= [] (:records r3)))))
+    (is (= [] (:records r3)))
+    (let [more-gap (reify
+                     stream/IDaoStreamDescriptor
+                     (descriptor [_] {:dao.stream/remote? true :dao.stream/identity :ledger2})
+
+
+                     stream/IDaoStreamReader
+
+                     (cursor [_ _] {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor :c0})
+
+                     (next
+                       [_ _]
+                       {:dao.stream/outcome :dao.stream/ok
+                        :dao.stream/value {:t 0}
+                        :dao.stream/cursor :c1
+                        :dao.stream/more [{:dao.stream/outcome :dao.stream/gap
+                                           :dao.stream/cursor :c0}]}))
+          mg (custody/read-ledger-step! (custody/make-ledger-reader more-gap))]
+      (is (true? (:gapped? mg)) "gap inside :more resets dense prefix to 0")
+      (is (= [] (:records mg))))))
 
 
 (deftest allow-list-budgets-delegated-serve-and-semantic-module-fetch
@@ -184,6 +218,34 @@
            (get-in (custody/admit-return! {:snapshot snapshot :lineage "s1" :channel :ws-1
                                            :bytes small-bytes :max-bytes 1})
                    [:error :dao.star/budget])))
+    (let [in (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
+                                                ring/capacity-key 4}))
+          out (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
+                                                 ring/capacity-key 4}))
+          {:keys [machine kernel-space semantic-template source-index]} (cart/make-cart-vm {:kernel :register :in in :out out})
+          configured (holder-kernel/configure machine {:kernel :register
+                                                       :kernel-space kernel-space
+                                                       :semantic-template semantic-template})
+          serve! (custody/make-delegated-serve {in {:dao.stream/type :dao.stream/remote :dao.stream/identity :cart/in}
+                                                out {:dao.stream/type :dao.stream/remote :dao.stream/identity :cart/out}})
+          pack-bytes (cbor/encode (holder-kernel/lift-task configured serve! {:source-index source-index}))
+          receiver (holder-kernel/configure (register/create-vm {:bodies [] :instructions []})
+                                            {:kernel :register :semantic-template semantic-template})
+          admitted (custody/admit-return! {:snapshot snapshot
+                                           :lineage "s1"
+                                           :channel :ws-1
+                                           :bytes pack-bytes
+                                           :max-bytes 65536
+                                           :max-steps 256
+                                           :receiver receiver
+                                           :server-identities #{:cart/in :cart/out}
+                                           :attach! (fn [d]
+                                                      {:dao.stream/outcome :dao.stream/ok
+                                                       :dao.stream/handle (case (:dao.stream/identity d)
+                                                                            :cart/in in
+                                                                            :cart/out out)})})]
+      (is (true? (:ok? admitted)) (pr-str admitted))
+      (is (true? (get-in admitted [:machine :blocked?]))))
     (let [delegated-h (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
                                                          ring/capacity-key 4}))
           non-server-h (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
@@ -217,6 +279,13 @@
                                                 :pinned-modules {'cart.mod manifest-addr}
                                                 :fetch-fn fetch-fn})]
         (is (true? (:ok? res)))
+        (is (= :yin.k/unsatisfied
+               (get-in (custody/fetch-missing-modules {:kernel :semantic
+                                                       :missing-names ['cart.mod 'out.of.policy]
+                                                       :policy-names ['cart.mod]
+                                                       :pinned-modules {'cart.mod manifest-addr}
+                                                       :fetch-fn fetch-fn})
+                       [:error :yin.k/status])))
         (is (= manifest-addr (get-in res [:admitted-modules 'cart.mod :yin.module/address])))
         (is (= img-addr (get-in res [:admitted-modules 'cart.mod :yin.semantic/address])))))))
 

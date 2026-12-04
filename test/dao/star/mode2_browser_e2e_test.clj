@@ -4,8 +4,15 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dao.jing :as jing]
+            [dao.star.cart :as cart]
+            [dao.star.custody :as custody]
+            [dao.stream :as stream]
+            [dao.stream.ringbuffer :as ring]
             [dao.stream.transit :as transit]
-            [org.httpkit.server :as http])
+            [org.httpkit.server :as http]
+            [yin.vm :as vm]
+            [yin.vm.debruijn.register :as register]
+            [yin.vm.ucf.holder.kernel :as holder-kernel])
   (:import [java.io File]
            [java.net ServerSocket]
            [java.nio.file Files]
@@ -19,6 +26,12 @@
 
 (def ^:private release-js-path
   "target/mode2-cart/js/main.js")
+
+
+(defn- ring!
+  [cap]
+  (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type
+                                     ring/capacity-key cap})))
 
 
 (defn- valid-notice-json
@@ -120,9 +133,16 @@
 (deftest real-chrome-dom-and-sse-handback-round-trip
   (when (and (.exists (io/file chrome-bin))
              (.exists (io/file release-js-path)))
-    (testing "real headless Chrome executes Mode 2 bundle, morphs DOM, and hands back to JVM"
+    (testing "real headless Chrome executes linearized Mode 2 bundle, morphs DOM, and hands back UCF pack to JVM"
       (let [handback-promise (promise)
             notice-sent? (atom false)
+            srv-in (ring! 8)
+            srv-out (ring! 8)
+            {:keys [semantic-template]} (cart/make-cart-vm {:kernel :register :in srv-in :out srv-out})
+            receiver (holder-kernel/configure (register/create-vm {:bodies [] :instructions []}
+                                                                  {:primitives vm/primitives})
+                                              {:kernel :register :semantic-template semantic-template})
+            snapshot {:bindings {"s-e2e" {:channel :ws-e2e :generation 1 :digest "d"}}}
             handler (fn [req]
                       (case (:uri req)
                         "/" {:status 200
@@ -148,8 +168,41 @@
                                                                     :body (str "event: dao-star-handoff\n"
                                                                                "data: " (valid-notice-json) "\n\n")}
                                                                    false))})
-                        "/mode2/handback" (let [body (slurp (:body req))]
-                                            (deliver handback-promise (json/read-str body :key-fn keyword))
+                        "/mode2/handback" (let [body (json/read-str (slurp (:body req)) :key-fn keyword)
+                                                pack-bytes (jing/base64->bytes (:pack body))
+                                                _ (stream/append! srv-in {:act "add" :qty 1})
+                                                srv-in-c0 (:dao.stream/cursor (stream/cursor srv-in :dao.stream/oldest))
+                                                srv-in-proxy (reify
+                                                               stream/IDaoStreamDescriptor
+                                                               (descriptor [_] (stream/descriptor srv-in))
+
+
+                                                               stream/IDaoStreamReader
+
+                                                               (cursor [_ anchor] (stream/cursor srv-in anchor))
+
+                                                               (next
+                                                                 [_ c]
+                                                                 (let [c' (if (and (map? c) (contains? c :dao.stream.ringbuffer/position))
+                                                                            (assoc srv-in-c0 :dao.stream.ringbuffer/position
+                                                                                   (:dao.stream.ringbuffer/position c))
+                                                                            c)]
+                                                                   (stream/next srv-in c'))))
+                                                admitted (custody/admit-return!
+                                                           {:snapshot snapshot
+                                                            :lineage "s-e2e"
+                                                            :channel :ws-e2e
+                                                            :bytes pack-bytes
+                                                            :max-bytes 65536
+                                                            :max-steps 256
+                                                            :receiver receiver
+                                                            :server-identities #{:cart/in :cart/out}
+                                                            :attach! (fn [d]
+                                                                       {:dao.stream/outcome :dao.stream/ok
+                                                                        :dao.stream/handle (case (:dao.stream/identity d)
+                                                                                             :cart/in srv-in-proxy
+                                                                                             :cart/out srv-out)})})]
+                                            (deliver handback-promise admitted)
                                             {:status 200 :body "ok"})
                         {:status 404 :body "not found"}))
             srv (http/run-server handler {:port 0 :legacy-return-value? false})
@@ -170,14 +223,21 @@
             chrome-proc (.start chrome-pb)]
         (try
           (let [res (run-cdp-driver! cdp-port (str "http://127.0.0.1:" http-port "/"))
-                hb (deref handback-promise 5000 nil)]
+                admitted (deref handback-promise 5000 nil)]
             (is (zero? (:exit res)) (:out res))
             (when (zero? (:exit res))
               (let [dom (json/read-str (last (str/split-lines (:out res))) :key-fn keyword)]
                 (is (= "1" (:qty dom)))
                 (is (= "fat" (:mode dom)))))
             (is (true? @notice-sent?))
-            (is (= 1 (:qty hb))))
+            (is (true? (:ok? admitted)) (pr-str admitted))
+            (when (:ok? admitted)
+              (is (= :dao.stream/ok (:dao.stream/outcome (stream/append! srv-in {:act "add" :qty 2}))))
+              (let [resumed (holder-kernel/run (:machine admitted) nil)
+                    oc (stream/cursor srv-out :dao.stream/oldest)
+                    out1 (stream/next srv-out (:dao.stream/cursor oc))]
+                (is (true? (:blocked? resumed)))
+                (is (= {:qty 3} (:dao.stream/value out1))))))
           (finally
             (.destroyForcibly chrome-proc)
             (http/server-stop! srv)
