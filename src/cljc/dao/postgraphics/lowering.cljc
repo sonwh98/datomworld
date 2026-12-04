@@ -601,6 +601,32 @@
 ;;                              fn taking [source], returns truthy if valid.
 ;; ---------------------------------------------------------------------------
 
+(defn check-xr-multiview!
+  [surface]
+  (when-not (and (= :xr-stereo (:surface/kind surface))
+                 (true? (:xr/multiview? surface))
+                 (true? (get-in surface [:xr/capabilities :multiview?])))
+    (throw (ex-info "XR multiview requires an opted-in capable surface"
+                    {:dao.postgraphics/reason :wgpu/unsupported
+                     :event :wgpu/unsupported :code -8}))))
+
+
+(defn- validate-multiview-eyes!
+  [op]
+  (let [eyes (:xr/eyes op)]
+    (when-not (and (map? eyes) (= #{:left :right} (set (keys eyes)))
+                   (not-any? #(contains? op %) [:xr/eye :xr/view-index :target/id]))
+      (v/reject! "Multiview requires left and right views on the stereo target"))
+    (doseq [[index eye] (map-indexed vector [:left :right])]
+      (let [{:keys [view-matrix projection-matrix position] :as view} (get eyes eye)]
+        (when-not (and (map? view) (v/vec3? position)
+                       (= index (get view :view-index index)))
+          (v/reject! "Invalid multiview eye position or view index"))
+        (validate-camera! {:op/kind :camera3d/set-v5
+                           :camera3d/view-matrix view-matrix
+                           :camera3d/projection-matrix projection-matrix})))))
+
+
 (defn check-xr-layer-limit!
   [layer-count limit]
   (when (and (some? limit) (> layer-count limit))
@@ -653,7 +679,7 @@
       (let [op (first ops)
             _ (when-not (map? op) (v/reject! "Op must be a map"))
             kind (:op/kind op)]
-        (when (and (#{:xr/eye-begin :xr/eye-end} kind)
+        (when (and (#{:xr/eye-begin :xr/eye-end :xr/multiview-begin :xr/multiview-end} kind)
                    (not= :xr-stereo (:surface/kind opts)))
           (v/reject! "Eye scopes require an xr-stereo surface"))
         (case kind
@@ -666,24 +692,33 @@
               (v/reject! "Duplicate XR layer ID"))
             (recur (next ops) eye seen target-depth transform-depth clip-depth saved-depths
                    (conj layers id)))
-          :xr/eye-begin
-          (let [next-eye (:xr/eye op)]
-            (when-not (#{:left :right} next-eye)
+          (:xr/eye-begin :xr/multiview-begin)
+          (let [multi? (= :xr/multiview-begin kind)
+                next-eye (if multi? :multiview (:xr/eye op))]
+            (when-not (or multi? (#{:left :right} next-eye))
               (v/reject! "Invalid XR eye"))
             (when eye (v/reject! "Nested XR eye scope"))
             (when (pos? target-depth)
               (v/reject! "XR eye scope cannot open inside an offscreen target"))
-            (when (contains? seen next-eye) (v/reject! "Duplicate XR eye"))
+            (when (or (contains? seen next-eye) (contains? seen :multiview)
+                      (and multi? (seq seen)))
+              (v/reject! "Duplicate or mixed XR view scopes"))
+            (when multi? (validate-multiview-eyes! op))
             (recur (next ops) next-eye (conj seen next-eye) target-depth transform-depth clip-depth
                    [transform-depth clip-depth] layers))
-          :xr/eye-end
-          (do (when-not eye (v/reject! "XR eye end without begin"))
+          (:xr/eye-end :xr/multiview-end)
+          (do (when-not (and eye (= (= :multiview eye) (= :xr/multiview-end kind)))
+                (v/reject! "XR scope end does not match begin"))
               (when (pos? target-depth)
                 (v/reject! "XR eye scope cannot close inside an offscreen target"))
               (when (not= saved-depths [transform-depth clip-depth])
                 (v/reject! "XR eye scope has unbalanced transform or clip stack"))
               (recur (next ops) nil seen target-depth transform-depth clip-depth nil layers))
-          :target/push (recur (next ops) eye seen (inc target-depth) transform-depth clip-depth saved-depths layers)
+          (:target/push :camera3d/set :camera3d/set-v5)
+          (do (when (= :multiview eye)
+                (v/reject! "Multiview uses the stereo target and bracket cameras"))
+              (recur (next ops) eye seen (if (= :target/push kind) (inc target-depth) target-depth)
+                     transform-depth clip-depth saved-depths layers))
           :target/pop (recur (next ops) eye seen (max 0 (dec target-depth)) transform-depth clip-depth saved-depths layers)
           :transform/push (recur (next ops) eye seen target-depth (inc transform-depth) clip-depth saved-depths layers)
           :transform/pop (recur (next ops) eye seen target-depth (max 0 (dec transform-depth)) clip-depth saved-depths layers)
@@ -691,6 +726,7 @@
           :clip/pop (recur (next ops) eye seen target-depth transform-depth (max 0 (dec clip-depth)) saved-depths layers)
           (recur (next ops) eye seen target-depth transform-depth clip-depth saved-depths layers)))
       (do (when eye (v/reject! "Unclosed XR eye scope"))
+          (when (contains? seen :multiview) (check-xr-multiview! opts))
           (count layers)))))
 
 
@@ -825,9 +861,13 @@
                (do (validate-layer-source! op target-stack produced-targets opts)
                    (recur (next ops) model-stack clip-depth target-stack produced-targets
                           has-camera? lighting-enabled? persistent-targets))
-               (:xr/eye-begin :xr/eye-end)
+               (:xr/eye-begin :xr/eye-end :xr/multiview-begin :xr/multiview-end)
                (recur (next ops) model-stack clip-depth target-stack produced-targets
-                      has-camera? lighting-enabled? persistent-targets)
+                      (case kind
+                        :xr/multiview-begin (or has-camera? :multiview)
+                        :xr/multiview-end (= true has-camera?)
+                        has-camera?)
+                      lighting-enabled? persistent-targets)
                (:camera3d/set :camera3d/set-v5) (do (validate-camera! op)
                                                     (recur (next ops)
                                                            model-stack
@@ -1209,11 +1249,13 @@
         pass (cond-> (segment (:id active) color depth (:op-index state))
                true (assoc :sample-count (get active :sample-count 1))
                (:xr/eye state) (assoc :xr/eye (:xr/eye state))
+               (:xr/multiview-eyes state) (assoc :xr/multiview-eyes (:xr/multiview-eyes state))
                (:resolve-to active) (assoc :resolve-to (:resolve-to active)))
         i (dec (count (:passes state)))]
     (if (and (>= i 0) (empty? (get-in state [:passes i :draws]))
              (or (not (:explicit? (get-in state [:passes i])))
-                 (and (= (:xr/eye pass) (get-in state [:passes i :xr/eye]))
+                 (and (= (select-keys pass [:xr/eye :xr/multiview-eyes])
+                         (select-keys (get-in state [:passes i]) [:xr/eye :xr/multiview-eyes]))
                       (= (:target pass) (get-in state [:passes i :target]))
                       (= :clear color))))
       (assoc-in state [:passes i] pass)
@@ -1248,7 +1290,8 @@
             over-pass (-> (segment (:id active) :clear :clear (:op-index state))
                           (assoc :sample-count (get active :sample-count 1))
                           (cond-> (:resolve-to active) (assoc :resolve-to (:resolve-to active))
-                                  (:xr/eye state) (assoc :xr/eye (:xr/eye state)))
+                                  (:xr/eye state) (assoc :xr/eye (:xr/eye state))
+                                  (:xr/multiview-eyes state) (assoc :xr/multiview-eyes (:xr/multiview-eyes state)))
                           (assoc-in [:color :clear-value] [0 0 0 0])
                           (assoc :layer :over-layer
                                  :platform-view/split split
@@ -1363,15 +1406,24 @@
              (next ops)
              (case kind
                (:xr/layer-quad :xr/layer-cylinder) (lower-xr-layer state op opts)
-               :xr/eye-begin
-               (let [state (-> state (assoc :xr/eye (:xr/eye op))
+               (:xr/eye-begin :xr/multiview-begin)
+               (let [state (-> (if (= :xr/multiview-begin kind)
+                                 (-> state
+                                     (dissoc :camera-state :camera-pos :camera-matrix)
+                                     (assoc :xr/multiview-eyes (:xr/eyes op)
+                                            :xr/previous-camera
+                                            (select-keys state [:camera-state :camera-pos :camera-matrix])))
+                                 (assoc state :xr/eye (:xr/eye op)))
                                (start-segment :clear :clear) retain-segment)]
                  (if (= :alpha-blend (:xr/environment-blend opts))
                    (assoc-in state [:passes (dec (count (:passes state))) :color :clear-value]
                              [0 0 0 0])
                    state))
-               :xr/eye-end
-               (-> state (dissoc :xr/eye) (start-segment :load :load))
+               (:xr/eye-end :xr/multiview-end)
+               (-> state
+                   (merge (:xr/previous-camera state))
+                   (dissoc :xr/eye :xr/multiview-eyes :xr/previous-camera)
+                   (start-segment :load :load))
                :frame/clear (let [state (start-segment state :clear :clear)
                                   i (dec (count (:passes state)))]
                               (-> state
@@ -1587,7 +1639,9 @@
                (let [resource (when-let [source (:texture/source op)]
                                 (resolve-source! source op state opts))
                      model-m (first (:model-stack state))
-                     mvp (mat4-mul (:camera-matrix state) model-m)
+                     mvp (if (:xr/multiview-eyes state)
+                           model-m
+                           (mat4-mul (:camera-matrix state) model-m))
                      op' (cond-> (dissoc op :op/meta)
                            resource (assoc :texture/source resource)
                            (and (= :draw3d/mesh (:op/kind op))

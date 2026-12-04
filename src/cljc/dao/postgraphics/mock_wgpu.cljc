@@ -59,7 +59,7 @@
       (-> s
           (update :device-epoch inc)
           (update :surfaces #(reduce-kv (fn [m k surface]
-                                          (assoc m k (if (= :xr-stereo (:surface/kind surface)) nil surface)))
+                                          (if (= :xr-stereo (:surface/kind surface)) m (assoc m k surface)))
                                         {} %))
           (assoc :resources {} :seen {} :delayed [] :outbound-pending []))
       s)))
@@ -260,6 +260,8 @@
                      :width (:eye-width caps) :height (:eye-height caps)
                      :xr/session-epoch epoch :xr/environment-blend blend
                      :xr/capabilities caps
+                     :xr/multiview? (true? (:xr/multiview? e))
+                     :xr/foveation (:xr/foveation e :none)
                      :alpha-mode (if (= blend :alpha-blend) :premultiplied :opaque)}]
         (when-not (and (contains? (:modes caps) (:xr/mode e))
                        (contains? (:environment-blends caps) blend)
@@ -271,7 +273,7 @@
       (let [id (get e :surface/id (:primary-surface-id s))
             session (get-in s [:surfaces id :xr/session-epoch])]
         [(if (and session (= session (:xr/session-epoch e)))
-           (assoc-in s [:surfaces id] nil)
+           (update s :surfaces dissoc id)
            s) {}])
       :wgpu/submit-frame
       (let [id (get e :surface/id (:primary-surface-id s))
@@ -298,9 +300,21 @@
                           "XR layer source must be single-sample")
                 (b/check! (= 0 (get-in texture-view [:desc :aspect] 0))
                           "XR layer source must be a color view")))))
-        [s (merge (submit (merge s surface) e)
-                  (select-keys e [:xr/session-epoch :xr/frame-seq :xr/submitted-eyes
-                                  :xr/pass-eyes :alpha-mode :xr/layers]))])
+        (let [multiview (:xr/multiview-passes e)
+              _ (when (some some? multiview) (lower/check-xr-multiview! surface))
+              decoded (submit (merge s surface) e)]
+          (when multiview
+            (let [passes (filter #(#{:begin-pass :begin-pass-msaa} (:op %)) (:records decoded))]
+              (b/check! (= (count multiview) (count passes)) "Multiview pass count mismatch")
+              (doseq [[pass views] (map vector passes multiview) :when views]
+                (b/check! (and (= 3 (:view-mask views))
+                               (= 0 (:color-id pass) (:depth-id pass))
+                               (= (mapv #(get (:xr/submitted-eyes e) %) [:left :right])
+                                  (:eyes views)))
+                          "Invalid multiview target or view order"))))
+          [s (merge decoded
+                    (select-keys e [:xr/session-epoch :xr/frame-seq :xr/submitted-eyes
+                                    :xr/pass-eyes :xr/multiview-passes :alpha-mode :xr/layers]))]))
       :wgpu/resize
       (let [id (get e :surface/id (:primary-surface-id s))
             surface (get (:surfaces s) id

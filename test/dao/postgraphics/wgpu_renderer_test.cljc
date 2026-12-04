@@ -4,6 +4,7 @@
             [dao.host.bytes :as bytes]
             [dao.postgraphics.binary :as b]
             [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.math :as m]
             [dao.postgraphics.wgpu-renderer :as renderer]
             [dao.postgraphics.mock-wgpu :as mock]
             [dao.postgraphics.terminal :as terminal]
@@ -1656,7 +1657,7 @@
                    (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
     ;; Drawing the same :draw/post op to two differing viewport sizes re-generates vertex buffers
     (let [post-op {:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :src}}
-          [s1 fx1] (encode (ready-state) [{:op/kind :target/push :target/id :src :target/width 32 :target/height 32 :target/format :rgba8}
+          [_ fx1] (encode (ready-state) [{:op/kind :target/push :target/id :src :target/width 32 :target/height 32 :target/format :rgba8}
                                           {:op/kind :target/pop}
                                           {:op/kind :target/push :target/id :half :target/width 16 :target/height 16 :target/format :rgba8}
                                           post-op
@@ -1930,3 +1931,232 @@
           done-p (cycle-rig rig-p)]
       (is (= 2 (get-in done-p [:r :persistent-targets :p-panel :revision])))
       (is (= [:p-quad] (mapv :layer/id (:xr/layers (last (filter #(= :wgpu/submit-frame (:effect %)) (values effects))))))))))
+
+
+(def xr-view
+  {:view-matrix [1 0 0 0, 0 1 0 0, 0 0 1 0, 0 0 0 1]
+   :projection-matrix [1 0 0 0, 0 1 0 0, 0 0 1 0, 0 0 0 1]
+   :position [0 0 0]})
+
+
+(def xr-views
+  {:left xr-view
+   :right (assoc xr-view :projection-matrix (assoc (:projection-matrix xr-view) 8 0.125))})
+
+
+(def xr-multiview-ops
+  [{:op/kind :xr/multiview-begin :xr/eyes xr-views}
+   rect {:op/kind :xr/multiview-end}])
+
+
+(deftest xr-multiview-validation
+  (let [[begin _ end] xr-multiview-ops
+        xr {:surface/kind :xr-stereo :xr/multiview? true :xr/capabilities {:multiview? true}}
+        error (fn [ops opts]
+                (try (lower/validate-frame! ops opts) nil
+                     (catch #?(:cljd Object :cljs :default :clj Exception :jolt Exception) e
+                       (ex-data e))))]
+    (doseq [[ops opts] [[[begin end] {}]
+                        [[begin begin end end] xr]
+                        [[begin] xr]
+                        [[end] xr]
+                        [[begin {:op/kind :xr/eye-end}] xr]
+                        [[(update begin :xr/eyes dissoc :right) end] xr]
+                        [[(assoc-in begin [:xr/eyes :right :view-index] 0) end] xr]
+                        [[begin {:op/kind :target/push :target/id :panel} end] xr]]]
+      (is (= :validation-failure (:dao.postgraphics/reason (error ops opts)))))
+    (doseq [opts [(dissoc xr :xr/multiview?) (dissoc xr :xr/capabilities)]]
+      (is (= -8 (:code (error xr-multiview-ops opts)))))))
+
+
+(deftest xr-multiview-uses-the-same-clip-transforms-as-dual-pass
+  (let [opts (assoc config :surface/kind :xr-stereo :xr/multiview? true
+                    :xr/capabilities {:multiview? true})
+        [begin _ end] xr-multiview-ops
+        triangle {:op/kind :draw3d/triangles :vertices [[0 0 1] [1 0 1] [0 1 1]]
+                  :indices [[0 1 2]] :fill [1 0 0 1]}
+        push {:op/kind :transform/push :translate [2 3 4]}
+        draw-ops [push triangle {:op/kind :transform/pop}]
+        camera (fn [view]
+                 {:op/kind :camera3d/set-v5
+                  :camera3d/view-matrix (:view-matrix view)
+                  :camera3d/projection-matrix (:projection-matrix view)
+                  :camera3d/position (:position view)})
+        dual (into [] (mapcat (fn [eye]
+                                (concat [{:op/kind :xr/eye-begin :xr/eye eye}
+                                         (camera (get xr-views eye))]
+                                        draw-ops [{:op/kind :xr/eye-end}])))
+                   [:left :right])
+        single (lower/lower-frame (into [begin] (conj draw-ops end)) opts)
+        passes (:passes single)
+        model (get-in passes [0 :draws 0 :mvp])
+        views (get-in passes [0 :xr/multiview-eyes])
+        per-view (mapv (fn [eye]
+                         (m/mat4-mul (m/build-camera (camera (get views eye)) 64 64)
+                                     model))
+                       [:left :right])
+        dual-mvp (mapv :mvp (mapcat :draws (:passes (lower/lower-frame dual opts))))]
+    (is (= 1 (count passes)))
+    (is (= dual-mvp per-view))
+    (is (apply not= per-view))))
+
+
+(defn- xr-soak-retained
+  [{:keys [r h]}]
+  [(mapv #(count (get r %)) [:target-pool :persistent-targets :static-buffers
+                            :static-textures :geometry-cache :pipeline-ids :surfaces
+                            :attaching-surfaces :external-textures])
+   (frequencies (map :kind (vals (:resources h))))
+   (count (:surfaces h))])
+
+
+(deftest xr-10000-frame-lifecycle-soak
+  (let [caps (assoc (:xr/capabilities (mock/initial-state)) :multiview? true)
+        attach (assoc xr-attach :xr/multiview? true :xr/foveation :fixed-low)
+        initial (rig {:xr/capabilities caps})
+        pose {:position [0 0 -1] :orientation [0 0 0 1]}
+        quad {:op/kind :xr/layer-quad :layer/id :quad :layer/source :panel
+              :layer/pose pose :layer/size [2 1] :layer/space :head-locked
+              :layer/alpha-mode :premultiplied :layer/order 0}
+        panel [{:op/kind :target/push :target/id :panel :target/width 32 :target/height 16}
+               rect {:op/kind :target/pop} quad
+               (assoc quad :op/kind :xr/layer-cylinder :layer/id :cylinder :layer/radius-m 2)]
+        dual (into [] (mapcat (fn [eye] [{:op/kind :xr/eye-begin :xr/eye eye}
+                                        rect {:op/kind :xr/eye-end}])) [:left :right])]
+    (loop [setup initial epoch-index 0]
+      (let [{:keys [frames events signals] :as attached}
+            (cycle-rig (update setup :r renderer/handle-effect attach))
+            session (get-in attached [:h :surfaces :stereo :xr/session-epoch])
+            _ (is (= :fixed-low (get-in attached [:r :surfaces :stereo :xr/foveation])))
+            _ (is (= :fixed-low (get-in attached [:h :surfaces :stereo :xr/foveation])))
+            [rendered last-begin last-frame]
+            (loop [setup attached frame-no 1 baseline nil]
+              (let [begin (mock/xr-frame-begin (:h setup) :stereo
+                                               {:xr/frame-seq frame-no :xr/eyes xr-views
+                                                :xr/head-pose pose :xr/should-render? true
+                                                :xr/predicted-display-time-us (* 11111 frame-no)})
+                    multi? (even? frame-no)
+                    frame (assoc (select-keys begin [:surface/id :xr/session-epoch :xr/frame-seq])
+                                 :frame (into panel (if multi? xr-multiview-ops dual)))
+                    setup (if (= 2501 frame-no)
+                            (let [stale (update frame :xr/frame-seq dec)
+                                  state (assoc begin :event :xr/session-state)]
+                              (stream/append! events (assoc state :state :paused))
+                              (stream/append! events begin)
+                              (terminal/put-frame! frames stale)
+                              (let [paused (cycle-rig setup)]
+                                (is (= :stale-xr-frame (:reason (last (values signals)))))
+                                (stream/append! events (assoc state :state :resumed))
+                                (terminal/put-frame! frames stale)
+                                (let [resumed (cycle-rig paused)]
+                                  (is (= :stale-xr-frame (:reason (last (values signals)))))
+                                  resumed)))
+                            setup)
+                    _ (stream/append! events begin)
+                    _ (terminal/put-frame! frames frame)
+                    next (cycle-rig setup)
+                    decoded (:decoded (peek (get-in next [:h :records])))
+                    retained (xr-soak-retained next)]
+                (is (= [session frame-no xr-views]
+                       ((juxt :xr/session-epoch :xr/frame-seq :xr/submitted-eyes) decoded)))
+                (is (= [:quad :cylinder] (mapv :layer/id (:xr/layers decoded))))
+                (is (= (if multi? [{:view-mask 3 :eyes (mapv xr-views [:left :right])}] [])
+                       (filterv some? (:xr/multiview-passes decoded))))
+                (is (nil? (get-in next [:r :surfaces :stereo :terminal :pending-submission])))
+                (when baseline (is (= baseline retained)))
+                (if (= 5000 frame-no)
+                  [next begin frame]
+                  (recur next (inc frame-no) (or baseline (when (= 2 frame-no) retained))))))]
+        (if (zero? epoch-index)
+          (let [detached (cycle-rig
+                           (update rendered :r renderer/handle-effect
+                                   (surface-request :xr/detach-session :stereo
+                                                    {:xr/session-epoch session})))]
+            (is (empty? (get-in detached [:r :target-pool])))
+            (is (empty? (get-in detached [:h :surfaces])))
+            (is (empty? (filter #{:texture :view} (map :kind (vals (get-in detached [:h :resources]))))))
+            (is (= 1 (count (filter #(= :buffer (:kind %)) (vals (get-in detached [:h :resources]))))))
+            (recur detached 1))
+          (let [lost-event (assoc last-begin :event :xr/session-state :state :lost)
+                _ (stream/append! events lost-event)
+                lost (cycle-rig (update rendered :h mock/handle-event lost-event))
+                _ (stream/append! events (mock/ready (:h lost)))
+                recovered (cycle-rig lost)
+                reattached (cycle-rig
+                             (update recovered :r renderer/handle-effect
+                                     (assoc attach :device-epoch (get-in recovered [:h :device-epoch]))))]
+            (is (empty? (get-in lost [:r :target-pool])))
+            (is (empty? (get-in lost [:r :surfaces])))
+            (is (empty? (get-in lost [:h :resources])))
+            (is (empty? (get-in lost [:h :surfaces])))
+            (terminal/put-frame! frames last-frame)
+            (cycle-rig reattached)
+            (is (= :stale-xr-frame (:reason (last (values signals)))))))))))
+
+
+(deftest xr-multiview-refusal-does-not-submit
+  (let [caps (assoc (:xr/capabilities (mock/initial-state)) :multiview? true)
+        {:keys [h events frames signals effects] :as rig}
+        (cycle-rig (update (rig {:xr/capabilities caps}) :r renderer/handle-effect xr-attach))
+        begin (mock/xr-frame-begin h :stereo {:xr/frame-seq 1 :xr/eyes xr-views
+                                              :xr/should-render? true})
+        frame (assoc (select-keys begin [:surface/id :xr/session-epoch :xr/frame-seq])
+                     :frame xr-multiview-ops)]
+    (stream/append! events begin)
+    (terminal/put-frame! frames frame)
+    (cycle-rig rig)
+    (is (= {:reason :wgpu/unsupported :code -8}
+           (select-keys (last (values signals)) [:reason :code])))
+    (is (empty? (filter #(= :wgpu/submit-frame (:effect %)) (values effects))))))
+
+
+(deftest xr-multiview-mesh-submission
+  (let [caps (assoc (:xr/capabilities (mock/initial-state)) :multiview? true)
+        attach (assoc xr-attach :xr/multiview? true)
+        {:keys [h events frames] :as setup}
+        (cycle-rig (update (rig {:xr/capabilities caps}) :r renderer/handle-effect attach))
+        imported (cycle-rig (update setup :r renderer/handle-effect
+                                    (assoc external-import :native/handle 1234)))
+        begin (mock/xr-frame-begin h :stereo {:xr/frame-seq 1 :xr/eyes xr-views
+                                              :xr/should-render? true})
+        [multi-begin _ multi-end] xr-multiview-ops
+        ops [{:op/kind :target/push :target/id :panel :target/width 32 :target/height 16}
+             external-camera rect {:op/kind :target/pop}
+             multi-begin external-mesh multi-end]
+        opts (merge config (get-in imported [:r :surfaces :stereo]))
+        lowered (lower/lower-frame ops (assoc opts :viewport-size [64 64]))
+        mesh (first (filter #(= :draw3d/mesh (:op/kind %)) (mapcat :draws (:passes lowered))))
+        metadata (select-keys begin [:surface/id :xr/session-epoch :xr/frame-seq])
+        active (renderer/handle-event (:r imported) begin)
+        mismatched (update-in lowered [:passes]
+                              (fn [passes]
+                                (mapv (fn [pass]
+                                        (cond-> pass
+                                          (:xr/multiview-eyes pass)
+                                          (assoc-in [:xr/multiview-eyes :left :position] [1 0 0])))
+                                      passes)))]
+    (is (= :mesh-3d (:pipeline mesh)))
+    (is (every? nil? [(:camera mesh) (:camera-pos mesh)
+                      (get-in mesh [:lighting-state :camera-pos])]))
+    (is (thrown-with-msg? #?(:clj Exception :cljs js/Error :cljd Object :jolt Exception)
+                          #"Multiview cameras must match the active XR frame"
+                          (renderer/encode-frame active mismatched metadata)))
+    (stream/append! events begin)
+    (terminal/put-frame! frames (assoc metadata :frame ops))
+    (let [rendered (cycle-rig imported)
+          decoded (:decoded (peek (get-in rendered [:h :records])))]
+      (is (= [{:view-mask 3 :eyes (mapv xr-views [:left :right])}]
+             (filterv some? (:xr/multiview-passes decoded))))
+      (is (= 3 (:vertex-count (last (filter #(= :draw (:op %)) (:records decoded))))))
+      (is (= [(get-in imported [:r :external-textures :foreign/id :res/id])]
+             (mapv :view-id (filter #(= :texture (:op %)) (:records decoded))))))))
+
+
+(deftest mock-rejects-direct-multiview-submission-on-non-multiview-surface
+  (let [setup (rig {})
+        [_ effects] (encode (:r setup) clear-frame)
+        submit (assoc (last effects) :xr/multiview-passes
+                      [{:view-mask 3 :eyes (mapv xr-views [:left :right])}])
+        [_ events] (mock/handle-effect (:h setup) submit)]
+    (is (= [{:event :wgpu/unsupported :code -8}]
+           (mapv #(select-keys % [:event :code]) events)))))
