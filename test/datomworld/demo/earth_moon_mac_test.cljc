@@ -174,11 +174,14 @@
       (is (= (count (filter #{:begin-pass} ops)) (count (filter #{:end-pass} ops))) "passes close")
       (is (= 2 (count (filter #{:begin-pass} ops))) "clear pass plus camera load pass")
       (is (= (* 9 (count draws)) (count draw-ops)) "one full binding sequence per draw")
+      (is (every? #(= [0 0 800 600] (mapv % [:x :y :w :h]))
+                  (filter #(= :scissor (:op %)) (:records decoded)))
+          "scissors cover the pixel viewport")
       (is (every? #(= [:pipeline :viewport :scissor :vertex :index :uniforms
                        :lights :texture :draw-indexed] %)
                   (partition 9 draw-ops))
           "every draw is a full indexed binding sequence")
-      (is (= (mapv :index-count (vals resources))
+      (is (= (mapv #(get-in resources [(get-in % [:texture :key]) :index-count]) draws)
              (mapv :index-count (filter #(= :draw-indexed (:op %)) (:records decoded))))
           "indexed counts come from the realized resources"))))
 

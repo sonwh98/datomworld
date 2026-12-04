@@ -105,7 +105,8 @@
                         {:keys [uniform-offset light-offset]} (nth slices i)
                         {:keys [vertex-id index-id view-id sampler-id index-count]} (get resources (get-in draw [:texture :key]))
                         {:keys [width height]} (:viewport draw)
-                        [x y w h] (b/clamp-scissor (mapv int (:scissor draw)) width height)]
+                        [x y w h] (b/clamp-scissor (mapv int (:scissor draw))
+                                                   (int width) (int height))]
                     [{:op :pipeline :pipeline-id (get pipelines [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)])}
                      {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
                      {:op :scissor :x x :y y :w w :h h}
