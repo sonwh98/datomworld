@@ -1,14 +1,15 @@
-## §7. The Universal Continuation Format (Proposed)
+## §7. The Universal Continuation Format (Accepted)
 
-> [!WARNING]  
-> **Status: Proposed / Deferred.** The Semantic VM's linear CESK state is
-> theoretically sound as an architecture-agnostic continuation format, but
-> true heterogeneous network migration requires addressing several critical
-> defects identified in the 2026-09-14 architectural review. This revision
-> (r4) incorporates r2's answers to that review's findings 1-19, the owner
-> ruling on S7.3's canonical form (r3), and Rule R's "v3" contract (r4);
-> S7.11 lists the acceptance blockers that keep this warning standing until
-> an implementation phase closes each of them with tests.
+> [!IMPORTANT]  
+> **Status: Accepted (version 1), 2026-12-04, by owner ruling.** The
+> 2026-09-14 architectural review's defects are answered by §7.3–§7.9 and
+> closed with tests by the stage C/D/E implementation (`src/cljc/yin/vm/ucf/`,
+> `test/yin/vm/ucf/`, and the semantic track's conformance harness). The
+> per-blocker closure evidence and the ruling are recorded in
+> [`yin.vm.ucf-revisions.md`](./yin.vm.ucf-revisions.md) §10. The §7.11
+> items that are composition duties (the module fetch loop, enrolled
+> consumer policy) remain composition obligations; they are not format
+> acceptance blockers.
 
 The Semantic VM's linear CESK state (`{:segment id, :pc n, :env E, :stack S, :k K}`) is proposed as the canonical exchange format for network-transparent continuations. Because this lowered representation resolves execution-order ambiguity inherent in the Universal AST, it provides a simpler target for specialized execution engines (e.g., WebAssembly, LLVM, hardware FPGA) to participate in the `datom.world` ecosystem.
 
@@ -73,6 +74,13 @@ canonical vector and validator for `"v4"` and its stack-shaped
 specification historical; 7.6.1's fixed point roots include the task's
 free environment. Segment addresses are spelled under Jing's default
 digest, BLAKE3.
+Accepted 2026-12-04 (r9) by owner ruling — "yes formally accept" in
+response to the dao.star seat's acceptance question
+(`collab/dao-star/1796369019350-dao-star-orchestrator-ucf-status-followup.md`
+and the answer `1796369124244-ucf-re-acceptance-questions-q1-q2-q3.md`):
+the §7 warning lifts on the stage C/D/E closure evidence recorded in
+`yin.vm.ucf-revisions.md` §10. The format is accepted as version 1;
+the composition duties named in §7.11 remain composition work.
 Subordinate to [`datom.world.md`](./datom.world.md); builds on the Phase 0
 contract in [the v3 design history](./yin.vm.semantic.md#history) (the deleted v3
 design's §1–§4; the file name now belongs to the register-shaped design
@@ -83,10 +91,11 @@ contract in [`dao.jing.md`](./dao.jing.md), the stream contract in
 §7.3–§7.7, one section each, in dependency order: code identity first, because
 every other part names code.
 
-Every sentence in §7.2–§7.9 is a rule of the proposed protocol. §7.11 records
-what is deliberately left open, as acceptance blockers. Nothing below is
-implemented; the warning at the top stands until an implementation phase
-resolves each blocker with tests.
+Every sentence in §7.2–§7.9 is a rule of the accepted protocol. §7.11
+records the implementation-phase blockers and their closure; the format
+was accepted on 2026-12-04 (§10 of `yin.vm.ucf-revisions.md`), and the
+items that remain open there are composition duties, not format
+blockers.
 
 ## §7.1 Stance: a continuation is a value, not a session
 
@@ -2838,10 +2847,14 @@ state closure, custody enforcement, and effect admission had not earned.
 
 ## §7.11 Acceptance blockers for the implementation phase
 
-The warning at the top of this file is retained until each of these is
-closed with a test in the parity or conformance suite. The first four are
+The warning at the top of this file was retained until each of these was
+closed with a test in the parity or conformance suite. **The format was
+accepted on 2026-12-04 by owner ruling; the closure evidence per row is in
+`yin.vm.ucf-revisions.md` §10.** The first four are
 the review's named architectural obligations; they are blockers to
-*accepting the design*, not merely work items.
+*accepting the design*, not merely work items. The items below that name
+composition work (the fetch loop, enrolled-consumer policy) remain
+composition obligations for the compositions that ship custody.
 
 - **Authority grounding and wiring.** The arbitration `dao.space`, its
   transactor as grantor, the occurrence ledger with epochs, and the

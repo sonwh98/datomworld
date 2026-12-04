@@ -830,3 +830,32 @@ rows-test entries are task-row roots; ledger entries are pack-byte addresses):
 Ledger projection digest: `2b26e75e8969428761c4f7813d1ffc886d30d160f2f3e8f80076bbe24ef1f227` → `419e3aa652d79cab6921cf7a6c02972bcfe2d3b88ba472bc03ac8f1a935f27d2`.
 
 **I-9 — 2026-10-16, any-PC.** The current lift rejects active control and queued completed outcomes, while the holder runs unrestricted computation. Slices 6d-a, 6d-b and 6e extend the carrier to run states and complete scheduler products. 6d-a includes completed stream/FFI/link/install outcomes, cursor-update encoding, bounded bridge-aware fuel and closed-gate execution guards. 6d-b adds explicit state retention on tenure failure and holder migration from fuel boundaries. 6e extends backend layouts and transfer laws. Earlier static-safepoint-only lift prescriptions are historical. No compatibility promise is added.
+
+
+## 10. Acceptance (r9, 2026-12-04)
+
+**Owner ruling — "yes formally accept"** (2026-12-04, in conversation with
+the UCF-track orchestrator seat, answering the dao.star seat's acceptance
+question `collab/dao-star/1796369019350-dao-star-orchestrator-ucf-status-followup.md`).
+The Universal Continuation Format is accepted as version 1. The §7 warning
+("Proposed / Deferred") lifts. Per the ruling's context, the acceptance
+rests on the stage C/D/E implementation and its recorded gate reviews,
+architect sign-offs, and three-host runs; the §7.11.1 matrix rows close as
+follows. Items marked *composition* remain composition duties for any
+composition that ships custody; they are not format blockers.
+
+| 7.11.1 row | Closure evidence |
+|---|---|
+| Code identity (7.3) | canonical CBOR `3ddaa21b` (§5), v2 history `dbae125b`, phase-1 vector/stamp `f51077f2`; refusal matrix `test/yin/vm/ucf/handoff_v2_*.cljc`, `ucf/rows_test.cljc`; lower stamp-then-address selection verified in the D-slice gates |
+| Safepoint reconstruction (7.4) | `test/yin/vm/semantic/safepoint_harness_test.cljc`, `parity_test.cljc`, the corpus round; cross-engine canonical equality per the 2026-10-14 amendment (phase 7, merge `67b98907`; Stage E over row packs `8aa148be`), fragment-gated as the amendment specifies — completeness claim owned by the semantic track |
+| Recursive portable encoding (7.5) | frame bijection and path-precise `:yin.k/non-portable` / `:yin.k/undecodable` refusals in `ucf/rows_test.cljc`; standard primitive profiles and module pins landed (`0ef47bc6`, `d47f5ed7`, I-8) |
+| Ownership arbitration (7.7) | custody gate stages C/D (authority observe/apply split, epoch reclaim, D16-completion-recovery policy-lapse closure `4d46b798`); `test/yin/vm/ucf/{ledger,crash_cut,custody}_test.cljc`; exporting transition `holder/export_test.cljc`; 7.7.4 poll-hazard rows in `compose_rows_test.cljc`; jolt-lane custody legs per J4c (`f5397a15`) |
+| Dependency closure (7.6) | module pins I-8 and carried-install admission R4 (`0ef47bc6`, `62121c7e`, `53453cba`); `:yin.k/unsatisfied`/`:incomplete` modes in the rows suites. The fetch loop is *composition* work (S7.11's own framing) |
+| Fenced custody v1 (r5–r8 amendment block) | stages C/D/E end-to-end: the 23 `test/yin/vm/ucf/` namespaces, the Stage E cross-machine/SIGKILL matrix (`f0876339`, `14ed1115`), 6d-b holder custody/expiry (`c502e511`, agy/argon gate sign-off `fbb49cf7`), per-slice three-host green recorded at each landing gate |
+| Definition frames under Rule R (M4) | frame validator and rows frame round-trips in the semantic track and `ucf/rows`; the S7.11 "do not pass today" sentence is superseded by the phase-7/6d carrier work (I-9) |
+
+**Still open, as composition (not acceptance) items:** the module fetch
+loop before the grant proposal (14.2.3 step 2), and enrolled-consumer
+admission policy per `dao.space.transactor.md`. Any new custody-over-*
+work is a new scoped slice with its own architect round; it does not
+reopen this acceptance.
