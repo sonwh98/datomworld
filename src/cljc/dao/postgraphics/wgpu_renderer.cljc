@@ -93,7 +93,9 @@
     (if-let [allocation (get-in s [:persistent-targets id :allocation])]
       [s allocation []]
       (let [{:keys [width height format mipmap sample-count] :as descriptor} (get registry id)
-            key [id width height format mipmap sample-count]]
+            surface (:encoding-surface s)
+            key (cond-> [id width height format mipmap sample-count]
+                  (= :xr-stereo (get-in s [:surfaces surface :surface/kind])) (conj surface))]
         (if-let [allocation (get-in s [:target-pool key])]
           [s allocation []]
           (let [[s allocation effects] (allocate-target s descriptor)]
@@ -268,6 +270,22 @@
               (update :outbound-pending conj e)))))))
 
 
+(defn- detach-xr-surface
+  [s id]
+  (let [owned (filter (fn [[k _]] (and (= 7 (count k)) (= id (peek k))))
+                      (:target-pool s))
+        arena-id (get-in s [:surfaces id :xr/uniform-arena :id])
+        resource-ids (cond-> (into [] (mapcat (comp :resource-ids second)) owned)
+                       arena-id (conj arena-id))]
+    (reduce (fn [s res-id]
+              (let [[s destroy] (effect s :wgpu/destroy-resource {:res/id res-id})]
+                (update s :outbound-pending conj destroy)))
+            (-> s
+                (detach-surface id)
+                (update :target-pool #(apply dissoc % (map first owned))))
+            resource-ids)))
+
+
 (defn- xr-session-effect
   [s request kind]
   (when-not (and (:ready? s) (= (:device-epoch s) (get request :device-epoch (:device-epoch s))))
@@ -281,9 +299,9 @@
       (when-not (and session (= session (:xr/session-epoch request)))
         (v/reject! :not-ready "XR detach requires the active session epoch")))
     (let [[s e] (effect s kind (assoc (dissoc request :req/id :effect) :surface/id id))]
-      (cond-> (update s :outbound-pending conj e)
-        attach? (assoc-in [:attaching-surfaces id] e)
-        (not attach?) (detach-surface id)))))
+      (if attach?
+        (-> s (update :outbound-pending conj e) (assoc-in [:attaching-surfaces id] e))
+        (detach-xr-surface (update s :outbound-pending conj e) id)))))
 
 
 (defn handle-effect
@@ -666,6 +684,23 @@
                (conj {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count 1}))]))))
 
 
+(defn- xr-uniform-buffer
+  [s surface-id data]
+  (let [path [:surfaces surface-id :xr/uniform-arena]
+        old (get-in s path)
+        size (bytes/length data)
+        [s id effects] (if (and old (<= size (:size old)))
+                         [s (:id old) []]
+                         (let [[s id create] (resource s :wgpu/create-buffer {:size size :usage 9})
+                               [s destroy] (if old
+                                             (effect s :wgpu/destroy-resource {:res/id (:id old)})
+                                             [s nil])]
+                           [(assoc-in s path {:id id :size size}) id
+                            (cond-> create destroy (conj destroy))]))
+        [s write] (effect s :wgpu/write-buffer {:res/id id :offset 0 :data-bytes data})]
+    [s id (conj effects write)]))
+
+
 (defn encode-frame
   "Pure lowered-frame → [state effects]. Submission metadata comes from terminal.
    No byte array returned by this function is subsequently mutated."
@@ -680,6 +715,16 @@
         surface (require-surface s id)
         _ (lower/check-xr-layer-limit! (count (:xr/layers lowered))
                                        (get-in surface [:xr/capabilities :max-quad-layers] 0))
+        multiview (mapv :xr/multiview-eyes (:passes lowered))
+        eyes (some identity multiview)
+        _ (when eyes
+            (lower/check-xr-multiview! surface)
+            (when-let [active (:xr/eyes surface)]
+              (let [camera-fields [:view-matrix :projection-matrix :position]
+                    cameras (fn [views] (mapv #(select-keys (get views %) camera-fields)
+                                              [:left :right]))]
+                (when-not (= (cameras eyes) (cameras active))
+                  (v/reject! "Multiview cameras must match the active XR frame")))))
         s (assoc s :encoding-surface id)
         [s effects records]
         (reduce (fn [[s effects records] pass]
@@ -715,7 +760,10 @@
         data (when (seq slices)
                (b/frozen (mapcat #(concat (b/f32s (:config s) (:floats %))
                                           (repeat (- stride 192) 0)) slices)))
-        [s uniform uniform-effects] (if data (buffer s 9 data) [s nil []])
+        [s uniform uniform-effects] (cond
+                                      (nil? data) [s nil []]
+                                      (= :xr-stereo (:surface/kind surface)) (xr-uniform-buffer s id data)
+                                      :else (buffer s 9 data))
         records (first (reduce (fn [[out offset] r]
                                  (if (= :uniforms (:op r))
                                    [(conj out (-> r (dissoc :floats) (assoc :buffer-id uniform :arena-offset offset))) (+ offset stride)]
@@ -735,6 +783,17 @@
                                       (some? (:xr/eyes surface))
                                       (assoc :xr/submitted-eyes (:xr/eyes surface)))
                                     (select-keys metadata [:xr/session-epoch :xr/frame-seq :alpha-mode :xr/submitted-eyes]))
+                             ;; One descriptor per wire pass. A mask of 3 selects the
+                             ;; two swapchain array layers in left/right view-index order.
+                             eyes (assoc :xr/multiview-passes
+                                         (mapv (fn [views]
+                                                 (when views
+                                                   {:view-mask 3
+                                                    :eyes (mapv #(merge (get-in surface [:xr/eyes %])
+                                                                        (get views %))
+                                                                [:left :right])}))
+                                               multiview)
+                                         :xr/submitted-eyes (merge-with merge (:xr/eyes surface) eyes))
                              (seq layers) (assoc :xr/layers layers)
                              (seq (:platform-view/splits lowered))
                              (assoc :platform-view/splits (:platform-view/splits lowered))))]
@@ -802,9 +861,11 @@
       (= tag :xr/ready)
       (let [request (get-in s [:attaching-surfaces id])
             blend (get event :xr/environment-blend (:xr/environment-blend request :opaque))
+            foveation (get event :xr/foveation (:xr/foveation request :none))
             caps (:xr/capabilities event)]
         (if (and (= epoch (:device-epoch s))
                  (= :xr/attach-session (:effect request))
+                 (or (nil? caps) (contains? (:foveation-levels caps) foveation))
                  (or (nil? (:req/id event)) (= (:req/id event) (:req/id request))))
           (-> s
               (detach-surface id)
@@ -813,20 +874,34 @@
                          {:surface/kind :xr-stereo
                           :xr/session-epoch (:xr/session-epoch event)
                           :xr/capabilities caps
+                          :xr/multiview? (and (true? (:xr/multiview? request))
+                                              (true? (:multiview? caps)))
+                          :xr/foveation foveation
                           :xr/environment-blend blend
                           :alpha-mode (if (= blend :alpha-blend) :premultiplied :opaque)}))
           s))
       (= tag :xr/frame-begin)
       (let [seq-no (:xr/frame-seq event)
             previous (get-in s [:surfaces id :xr/frame-seq])]
-        (if (and (xr-session-event? s id event) (integer? seq-no)
+        (if (and (xr-session-event? s id event)
+                 (not (get-in s [:surfaces id :xr/paused?])) (integer? seq-no)
                  (or (nil? previous) (> seq-no previous)))
           (-> s
-              (update-in [:surfaces id] dissoc :xr/head-pose :xr/eyes)
+              (update-in [:surfaces id] dissoc :xr/head-pose :xr/eyes :xr/needs-frame?)
               (update-in [:surfaces id] merge
                          (select-keys event [:xr/frame-seq :xr/predicted-display-time-us
                                              :xr/should-render? :xr/head-pose :xr/eyes])))
           s))
+      (and (= tag :xr/session-state) (#{:paused :resumed} (:state event))
+           (xr-session-event? s id event))
+      (let [paused? (= :paused (:state event))]
+        (if (= paused? (get-in s [:surfaces id :xr/paused?] false))
+          s
+          (-> s
+              (drop-surface-submission id)
+              (update-in [:surfaces id] dissoc :xr/eyes :xr/head-pose
+                         :xr/predicted-display-time-us :xr/should-render?)
+              (update-in [:surfaces id] assoc :xr/paused? paused? :xr/needs-frame? true))))
       (= tag :xr/session-state)
       (if (and (= :lost (:state event)) (xr-session-event? s id event))
         (let [s (discard-resources s)]
@@ -857,7 +932,10 @@
       (= tag :wgpu/surface-reconfigured)
       (if (or (get-in s [:surfaces id]) (get-in s [:attaching-surfaces id]))
         (configure-surface s event id) s)
-      (= tag :surface/surface-destroyed) (detach-surface s id)
+      (= tag :surface/surface-destroyed)
+      (if (= :xr-stereo (get-in s [:surfaces id :surface/kind]))
+        (detach-xr-surface s id)
+        (detach-surface s id))
       (and (#{:surface/suspended :surface/resumed} tag) (get-in s [:surfaces id]))
       (assoc-in s [:surfaces id :suspended?] (= tag :surface/suspended))
       :else s)))
@@ -919,6 +997,7 @@
           (not= (:req-id p) (:req/id event))
           (-> (assoc :pipeline-ids {} :target-pool {} :static-buffers {} :static-textures {}
                      :geometry-cache {} :sampler-id nil :pending-texture-reqs {})
+              (update :surfaces update-vals #(dissoc % :xr/uniform-arena))
               ;; Wiping the static-texture cache releases its retained recovery bytes.
               (update-in [:residency :cpu-recovery-bytes] -
                          (reduce + 0 (keep :residency-bytes (vals (:static-textures s)))))
@@ -1039,12 +1118,14 @@
         opts (cond-> (assoc (:config s) :persistent-targets (:persistent-targets s))
                size (assoc :viewport-size size)
                xr? (merge (select-keys surface [:surface/kind :xr/environment-blend
-                                                :xr/capabilities :xr/head-pose])))
+                                                :xr/capabilities :xr/multiview? :xr/head-pose])))
         validate (get-in s [:terminal :validate-frame!])
         present (fn [frame]
                   (require-surface s id)
                   (when (and xr?
-                             (or (nil? (:xr/frame-seq surface))
+                             (or (:xr/needs-frame? surface)
+                                 (false? (:xr/should-render? surface))
+                                 (nil? (:xr/frame-seq surface))
                                  (not= (:xr/session-epoch surface) (:xr/session-epoch frame))
                                  (not= (:xr/frame-seq surface) (:xr/frame-seq frame))))
                     (throw (ex-info "Submission does not match the active XR frame"
