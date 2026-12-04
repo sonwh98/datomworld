@@ -187,6 +187,17 @@
    :local (hit/apply-local (:local-map region) x y)})
 
 
+(defn- pointer-inert?
+  [{:keys [node-id recognizers-by-node] :op/keys [meta]}]
+  (and (contains? meta :interactive-events)
+       (empty? (disj (:interactive-events meta) :focus))
+       (empty? (:recognizers meta))
+       (empty? (get recognizers-by-node node-id))
+       (nil? (:foreign/id meta))
+       (nil? (:gui/cursor meta))
+       (nil? (:scroll/can-scroll meta))))
+
+
 (defn- hit-region
   "Topmost region containing the point, with its exact local position, or
   nil, or ::ambiguous when two regions share the greatest effective paint
@@ -195,7 +206,8 @@
   [regions x y]
   (when (and (number? x) (number? y))
     (let [hits (vec (filter (fn [region]
-                              (hit/region-contains? region (double x) (double y)))
+                              (and (not (pointer-inert? region))
+                                   (hit/region-contains? region (double x) (double y))))
                             regions))]
       (cond (empty? hits) nil
             (= 1 (count hits)) (hit-info (first hits) x y)

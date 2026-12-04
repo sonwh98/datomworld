@@ -1,5 +1,6 @@
 (ns dao.gui.interaction-test
   (:require [clojure.test :refer [deftest is]]
+            [dao.gui.a11y :as a11y]
             [dao.gui.compiler :as gui]
             [dao.gui.event :as event]
             [dao.gui.event.util :as u]
@@ -799,3 +800,150 @@
     (is (= [:down :up] (mapv #(get-in % [:packet :phase]) forwarded)))
     (is (= [[::app 1] [::app 1]] (mapv (juxt :foreign/id :attachment/gen) forwarded)))
     (is (= [2 2] (mapv #(get-in % [:packet :pointer :id]) forwarded)))))
+
+
+(deftest derived-accessibility-and-focus
+  (let [attrs {:a11y/role :button :a11y/label "Save" :a11y/value false
+               :a11y/states #{:enabled} :a11y/actions #{:activate :focus}
+               :focus/order -9007199254740991 :focus/scope ::toolbar}
+        frame (compile-tree
+                [:transform {:node-id ::group :translate [10 20] :a11y/role :region}
+                 [:row
+                  [:rect (merge attrs {:node-id ::save :gui/focusable true :width 20 :height 10})]
+                  [:rect {:node-id ::outside :width 10 :height 10
+                          :focus/order 0 :focus/scope ::other :a11y/states #{:focusable}}]
+                  [:rect {:node-id ::next :width 10 :height 10
+                          :focus/order 9007199254740991 :focus/scope ::toolbar
+                          :a11y/states #{:focusable}}]]])
+        report (:geometry-report (lowering/lower-frame frame capabilities))
+        nodes (mapv (fn [{:keys [screen-rect paint-order] :as entry}]
+                      (let [[x y w h] screen-rect]
+                        (-> entry
+                            (dissoc :screen-rect)
+                            (assoc :node-id (get-in entry [:op/meta :node-id])
+                                   :regions [{:bounds {:x x :y (- 400 y h) :width w :height h}
+                                              :paint-order paint-order}]))))
+                    report)
+        geometry {:message/kind :dao.terminal/presented-geometry
+                  :generation-id u/generation :coordinate-space-id u/space-id
+                  :frame-id u/frame-id :nodes nodes}
+        [group] (a11y/accessibility-tree geometry)
+        [save] (:children group)
+        start (:state (event/replay
+                        (event/initial-state)
+                        [(u/rt 0 u/t0 :terminal (u/coordinate-space-change {:coordinate-space-id u/space-id}))
+                         (u/rt 1 u/t0 :geometry geometry)]))
+        tab (fn [state runtime-seq input-seq modifiers]
+              (event/step state
+                          (u/rt runtime-seq (+ u/t0 runtime-seq) :keyboard
+                                {:input/kind :keyboard :generation-id u/generation
+                                 :input-seq input-seq :time-us (+ u/t0 runtime-seq)
+                                 :focus-id (get-in state [:focus :id])
+                                 :key {:code :tab :location :standard} :phase :down
+                                 :modifiers modifiers :repeat? false})))
+        focus-request (fn [result]
+                        (first (keep #(when (= :dao.gui.event/focus-request (:effect/kind %))
+                                        (:node-id %))
+                                     (:outputs result))))
+        first-tab (tab start 2 0 #{})
+        released (:state
+                   (event/step (:state first-tab)
+                               (u/rt 3 (+ u/t0 3) :keyboard
+                                     {:input/kind :keyboard :generation-id u/generation
+                                      :input-seq 1 :time-us (+ u/t0 3) :focus-id ::save
+                                      :key {:code :tab :location :standard} :phase :up
+                                      :modifiers #{} :repeat? false})))
+        right (event/step (:state first-tab)
+                          (u/rt 3 (+ u/t0 3) :gamepad
+                                {:input/kind :gamepad :generation-id u/generation
+                                 :input-seq 0 :time-us (+ u/t0 3) :gamepad/id 0
+                                 :event/type :button :control :dpad-right
+                                 :value 1 :pressed? true}))]
+    (is (= (update attrs :a11y/states conj :focusable)
+           (select-keys (::save (metadata-by-node frame)) (keys attrs))))
+    (is (every? #(empty? (select-keys % (keys attrs))) frame))
+    (is (every? #(or (= :meta/region (:op/kind %))
+                     (empty? (select-keys (:op/meta %) (keys attrs))))
+                frame))
+    (is (= [::group :region [::save ::outside ::next]]
+           [(:node-id group) (:role group) (mapv :node-id (:children group))]))
+    (is (= {:node-id ::save :role :button :label "Save" :value false
+            :states #{:enabled :focusable} :actions #{:activate :focus}
+            :bounds {:x 10.0 :y 20.0 :width 20.0 :height 10.0} :children []}
+           save))
+    (is (= ::save (focus-request first-tab)))
+    (is (= ::outside (focus-request (tab released 4 2 #{}))))
+    (is (= ::next (focus-request (tab released 4 2 #{:shift}))))
+    (is (= ::next (focus-request right)))
+    (is (= ::next (get-in right [:state :focus :node-id])))))
+
+
+(deftest validates-authored-focus-order
+  (doseq [order [nil "1" 1.5 -9007199254740992 9007199254740992]]
+    (is (= :invalid-focus-order
+           (:reason (compile-error [:rect {:node-id ::save :width 10 :height 10
+                                           :focus/order order}]
+                                   capabilities))))))
+
+
+(deftest accessibility-uses-presented-quad
+  (let [geometry {:nodes [{:node-id ::quad :op/meta {:a11y/role :heading :a11y/label "Details"}
+                           :regions [{:quad [[3 1] [8 4] [6 7] [1 4]]}]}
+                          {:node-id ::interaction-only :bounds {:x 1 :y 1 :width 2 :height 2}}
+                          {:node-id ::invisible :op/meta {:a11y/label "Hidden"}}]}]
+    (is (= [{:node-id ::quad :role :heading :label "Details"
+             :value nil :states nil :actions nil
+             :bounds {:x 1 :y 1 :width 7 :height 6} :children []}]
+           (a11y/accessibility-tree geometry)))))
+
+
+(deftest validates-authored-accessibility-and-focus-id
+  (doseq [[attrs reason] [[{:a11y/states [:focusable]} :invalid-a11y-states]
+                          [{:a11y/actions :activate} :invalid-a11y-actions]
+                          [{:node-id 1 :gui/focusable true} :invalid-node-id]
+                          [{:node-id [] :a11y/states #{:focusable}} :invalid-node-id]]]
+    (is (= reason
+           (:reason (compile-error [:rect (merge {:node-id ::save :width 10 :height 10}
+                                                 attrs)]
+                                   capabilities))))))
+
+
+(deftest accessibility-overlays-leave-pointer-target-reachable
+  (let [geometry (u/presented-geometry {:node-id ::save})
+        overlay (fn [id events order]
+                  (-> (u/presented-geometry {:node-id id :recognizers [] :paint-order order})
+                      (get-in [:nodes 0])
+                      (assoc :op/meta {:a11y/label (name id) :interactive-events events
+                                       :recognizers []})))
+        geometry (update geometry :nodes conj
+                         (overlay ::label #{} 101)
+                         (overlay ::focus-only #{:focus} 102))
+        inputs [(u/rt 0 u/t0 :terminal (u/coordinate-space-change {:coordinate-space-id u/space-id}))
+                (u/rt 1 u/t0 :geometry geometry)
+                (u/rt 2 u/t0 :profile (u/input-profile {}))
+                (u/rt 3 u/t0 :subscription (u/sub-add "tap" ::save :tap))
+                (pointer 4 :down 1 30 20)
+                (pointer 5 :up 1 30 20)]
+        {:keys [state outputs]} (event/replay (event/initial-state) inputs)]
+    (is (= [::label ::focus-only] (mapv :node-id (a11y/accessibility-tree geometry))))
+    (is (= [::save ::label ::focus-only] (mapv :node-id (get-in state [:geometry :regions]))))
+    (is (not-any? :diagnostic/kind outputs))
+    (is (= ["tap"] (keep :subscription/id (filter :dispatch/kind outputs))))))
+
+
+(deftest accessibility-prefers-visible-multipart-regions
+  (let [quad [[2 3] [6 3] [6 7] [2 7]]
+        clipped {:bounds {:x 0 :y 0 :width 0 :height 7} :quad quad}
+        geometry {:nodes [{:node-id ::multipart :op/meta {:a11y/label "Parts"}
+                           :screen-rect [0 0 100 100]
+                           :regions [{:quad quad}
+                                     {:bounds {:x 10 :y 5 :width 2 :height 4}}
+                                     clipped]}
+                          {:node-id ::clipped :op/meta {:a11y/label "Clipped"}
+                           :screen-rect [0 0 100 100] :regions [clipped]}
+                          {:node-id ::flat :op/meta {:a11y/label "Flat"}
+                           :quad [[0 0] [1 0] [2 0]]}
+                          {:node-id ::invalid-rect :op/meta {:a11y/label "Invalid"}
+                           :screen-rect [0 0 nil 10]}]}]
+    (is (= [[::multipart {:x 2 :y 3 :width 10 :height 6}]]
+           (mapv (juxt :node-id :bounds) (a11y/accessibility-tree geometry))))))
