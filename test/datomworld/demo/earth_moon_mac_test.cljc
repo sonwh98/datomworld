@@ -188,7 +188,7 @@
     (let [draw {:lighting-enabled true :depth-test true :depth-write true}
           cfg (mac/pipeline-cfg 1 draw)]
       (is (= {:version 1 :kind 2 :color-format 1 :depth-attachment 1
-              :depth-state 3 :texture-sample-kind 0}
+              :depth-state 3 :texture-sample-kind 0 :sample-count 1}
              (b/decode-cfg cfg))))
     (is (= 3 (:kind (b/decode-cfg (mac/pipeline-cfg 1 {:lighting-enabled false
                                                        :depth-test false

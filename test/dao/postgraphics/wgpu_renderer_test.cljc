@@ -1373,3 +1373,243 @@
       (is (= 0 (get-in failed [:r :residency :gpu-texture-bytes])))
       (is (= 0 (get-in failed [:r :residency :cpu-recovery-bytes])))
       (is (empty? (get-in failed [:r :texture-bytes]))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v8-2 4x MSAA attachments + hardware resolve
+;; ---------------------------------------------------------------------------
+
+(def msaa-resolve-id :msaa/hdr)
+
+
+(def msaa-init-frame
+  "One persistent write to initialize the resolve target at revision 1."
+  [{:op/kind :target/push :target/id msaa-resolve-id :target/persistent? true
+    :target/load :clear :target/next-revision 1}
+   rect
+   {:op/kind :target/pop}])
+
+
+(def msaa-frame
+  "Frame-local 4x MSAA target resolving into the persistent single-sample
+   target on pop; the default-pass draw then samples the resolved content."
+  [{:op/kind :target/push :target/id :scene-msaa :target/width 32 :target/height 24
+    :target/format :rgba8 :target/sample-count 4 :target/resolve-to msaa-resolve-id}
+   rect
+   {:op/kind :target/pop}
+   {:op/kind :draw/image :image/source msaa-resolve-id :rect [0 0 32 24]
+    :target/expected-revision 1}])
+
+
+(defn msaa-local-frame
+  "MSAA frame with a frame-local resolve target (encode-level fixture)."
+  ([]
+   (msaa-local-frame :rgba8 :rgba8))
+  ([hdr-format msaa-format]
+   [{:op/kind :target/push :target/id :hdr :target/width 32 :target/height 24
+     :target/format hdr-format}
+    {:op/kind :target/pop}
+    {:op/kind :target/push :target/id :scene-msaa :target/width 32 :target/height 24
+     :target/format msaa-format :target/sample-count 4 :target/resolve-to :hdr}
+    rect
+    {:op/kind :target/pop}]))
+
+
+(defn msaa-create
+  [m id effect desc]
+  (first (mock/handle-effect m (assoc desc :effect effect :req/id id :device-epoch 1 :res/id id))))
+
+
+(deftest msaa-hardware-resolve-round-trip
+  (let [rig (update (rig {}) :r #(renderer/handle-effect %
+                                                         {:effect :wgpu/create-persistent-target
+                                                          :device-epoch (:device-epoch %)
+                                                          :target/id msaa-resolve-id
+                                                          :width 32 :height 24}))
+        setup (cycle-rig rig)
+        resolve-color-id (get-in setup [:r :persistent-targets msaa-resolve-id :allocation :color-id])
+        ;; the persistent resolve target allocates single-sample textures
+        setup-descs (mapv #(b/decode-descriptor :texture (:desc-bytes %))
+                          (filter #(= :wgpu/create-texture (:effect %)) (values (:effects setup))))
+        _ (terminal/put-frame! (:frames setup) msaa-init-frame)
+        written (cycle-rig setup)
+        _ (terminal/put-frame! (:frames written) msaa-frame)
+        rendered (cycle-rig written)
+        effects (values (:effects rendered))
+        records (submit-records rendered)
+        begins (filterv #(= :begin-pass-msaa (:op %)) records)
+        tex-descs (mapv #(b/decode-descriptor :texture (:desc-bytes %))
+                        (filter #(= :wgpu/create-texture (:effect %)) effects))
+        cfgs (mapv #(b/decode-cfg (:cfg-bytes %))
+                   (filter #(= :wgpu/create-pipeline (:effect %)) effects))]
+    (is (= {1 2} (frequencies (mapv :sample-count setup-descs))))
+    (is (some #(= :wgpu/frame-presented (:event %)) (values (:events rendered))))
+    (is (not-any? #(contains? #{:wgpu/error :wgpu/unsupported} (:event %)) (values (:events rendered))))
+    ;; 4x color + 4x depth attachments for the MSAA target; resolve stays 1x
+    (is (= {1 2, 4 2} (frequencies (mapv :sample-count tex-descs))))
+    (is (= [[4 1] [4 5]] (mapv (juxt :sample-count :format)
+                               (filter #(= 4 (:sample-count %)) tex-descs))))
+    ;; pipelines are cached per sample-count
+    (is (= {1 2, 4 1} (frequencies (mapv :sample-count cfgs))))
+    (is (= 1 (count begins)))
+    (is (= resolve-color-id (:resolve-id (first begins))))
+    (is (not= (:color-id (first begins)) (:resolve-id (first begins))))
+    ;; downstream sampling reads the resolve target
+    (is (= [resolve-color-id] (mapv :view-id (filter #(= :texture (:op %)) records))))
+    (is (= 1 (get-in rendered [:r :persistent-targets msaa-resolve-id :revision])))))
+
+
+(deftest msaa-pipeline-attachment-mismatch-rejects-with-minus-seven
+  ;; Renderer-encoded stream with the 4x pipeline cfg doctored down to 1x: the
+  ;; device refuses the mismatch with -7 and presents nothing.
+  (let [[_ effects] (encode (ready-state) (msaa-local-frame))
+        doctored (mapv (fn [e]
+                         (if (and (= :wgpu/create-pipeline (:effect e))
+                                  (= 4 (:sample-count (b/decode-cfg (:cfg-bytes e)))))
+                           (assoc e :cfg-bytes (b/encode-cfg
+                                                 (assoc (b/decode-cfg (:cfg-bytes e)) :sample-count 1)))
+                           e))
+                       effects)
+        [_ outcomes] (reduce (fn [[s out] e]
+                               (let [[s ev] (mock/handle-effect s e)]
+                                 [s (into out ev)]))
+                             [(mock/initial-state) []] doctored)]
+    (is (= [-7] (mapv :code (filter #(= :wgpu/error (:event %)) outcomes))))
+    (is (not-any? #(= :wgpu/frame-presented (:event %)) outcomes))))
+
+
+(deftest msaa-mock-validates-pipeline-and-resolve-attachments
+  (let [begin (fn [color resolve]
+                {:op :begin-pass-msaa :color-id color :depth-id -1 :resolve-id resolve
+                 :color-load 1 :depth-load 1 :color-store 0 :depth-store 0
+                 :clear-r 0.0 :clear-g 0.0 :clear-b 0.0 :clear-a 1.0 :clear-depth 1.0})
+        m0 (mock/initial-state)
+        m0 (msaa-create m0 1 :wgpu/create-texture
+                        {:desc-bytes (b/encode-descriptor :texture
+                                                          {:width 32 :height 24 :format 1 :usage 6 :sample-count 4})})
+        m0 (msaa-create m0 2 :wgpu/create-texture-view {:texture-id 1 :desc-bytes (b/encode-descriptor :view {})})
+        m0 (msaa-create m0 3 :wgpu/create-texture
+                        {:desc-bytes (b/encode-descriptor :texture
+                                                          {:width 32 :height 24 :format 1 :usage 6 :sample-count 1})})
+        m0 (msaa-create m0 4 :wgpu/create-texture-view {:texture-id 3 :desc-bytes (b/encode-descriptor :view {})})
+        m0 (msaa-create m0 5 :wgpu/create-texture
+                        {:desc-bytes (b/encode-descriptor :texture
+                                                          {:width 32 :height 24 :format 3 :usage 6 :sample-count 1})})
+        m0 (msaa-create m0 6 :wgpu/create-texture-view {:texture-id 5 :desc-bytes (b/encode-descriptor :view {})})
+        m0 (msaa-create m0 7 :wgpu/create-texture
+                        {:desc-bytes (b/encode-descriptor :texture
+                                                          {:width 32 :height 24 :format 1 :usage 6 :sample-count 4})})
+        m0 (msaa-create m0 8 :wgpu/create-texture-view {:texture-id 7 :desc-bytes (b/encode-descriptor :view {})})
+        m0 (msaa-create m0 9 :wgpu/create-pipeline
+                        {:cfg-bytes (b/encode-cfg {:kind 0 :color-format 1 :depth-attachment 0 :sample-count 4})})
+        m0 (msaa-create m0 10 :wgpu/create-pipeline
+                        {:cfg-bytes (b/encode-cfg {:kind 0 :color-format 1 :depth-attachment 0 :sample-count 1})})
+        submit (fn [records]
+                 (second (mock/handle-effect
+                           m0 {:effect :wgpu/submit-frame :req/id 90 :device-epoch 1
+                               :cmd-bytes (b/encode-commands config 90 records)})))]
+    ;; matching pipeline + single-sample matching resolve presents
+    (is (some #(= :wgpu/frame-presented (:event %))
+              (submit [(begin 2 4) {:op :pipeline :pipeline-id 9} {:op :end-pass}])))
+    (doseq [[records label] [[[(begin 2 4) {:op :pipeline :pipeline-id 10} {:op :end-pass}]
+                              "pipeline sample-count mismatch"]
+                             [[(begin 2 6) {:op :pipeline :pipeline-id 9} {:op :end-pass}]
+                              "resolve format mismatch"]
+                             [[(begin 2 8) {:op :pipeline :pipeline-id 9} {:op :end-pass}]
+                              "multisampled resolve target"]]]
+      (let [events (submit records)
+            errors (filter #(= :wgpu/error (:event %)) events)]
+        (is (= [-7] (mapv :code errors)) label)
+        (is (not-any? #(= :wgpu/frame-presented (:event %)) events) label)))))
+
+
+(deftest msaa-unsupported-format-rejects-with-minus-eight
+  ;; rgba32f (wire 4) is outside the default 4x-advertising format set
+  (let [data (rejection-data #(encode (ready-state) (msaa-local-frame :rgba32f :rgba32f)))]
+    (is (= {:dao.postgraphics/reason :wgpu/unsupported :code -8 :event :wgpu/unsupported}
+           (select-keys data [:dao.postgraphics/reason :code :event]))))
+  ;; a host advertising 4x only for rgba8 refuses rgba16f
+  (let [host (renderer/handle-event (renderer/initial-state config)
+                                    (mock/ready (mock/initial-state {:msaa-4x-formats #{1}})))]
+    (is (= -8 (:code (rejection-data #(encode host (msaa-local-frame :rgba16f :rgba16f)))))))
+  ;; the mock device itself refuses -8 without the format
+  (let [[_ events] (mock/handle-effect
+                     (mock/initial-state)
+                     {:effect :wgpu/create-texture :req/id 1 :device-epoch 1 :res/id 1
+                      :desc-bytes (b/encode-descriptor :texture
+                                                       {:width 32 :height 24 :format 4 :usage 6 :sample-count 4})})]
+    (is (= :wgpu/unsupported (:event (first events))))
+    (is (= -8 (:code (first events)))))
+  ;; end-to-end: the frame rejects with :wgpu/unsupported and zero submits
+  (let [rig (rig {})
+        _ (terminal/put-frame! (:frames rig) (msaa-local-frame :rgba32f :rgba32f))
+        rejected (cycle-rig rig)]
+    (is (= [:wgpu/unsupported]
+           (mapv :reason (filter #(= :dao.terminal/rejection (:message/kind %))
+                                 (values (:signals rejected))))))
+    (is (empty? (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects rejected)))))))
+
+
+(deftest msaa-wire-cfg-and-command-domains
+  ;; cfg byte 12 keeps the default sixteen-byte form byte-identical
+  (is (= "01000000000000000001000000000000" (hex (b/encode-cfg {}))))
+  (is (zero? (bytes/get (b/encode-cfg {}) 12)))
+  (is (= 4 (bytes/get (b/encode-cfg {:sample-count 4}) 12)))
+  (is (= 1 (:sample-count (b/decode-cfg (b/encode-cfg {})))))
+  (is (= 4 (:sample-count (b/decode-cfg (b/encode-cfg {:sample-count 4})))))
+  (let [cfg (b/encode-cfg {})]
+    (bytes/set! cfg 12 2)
+    (is (= -7 (try (b/decode-cfg cfg) nil
+                   (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e))))))
+  (is (= -7 (try (b/encode-cfg {:sample-count 3}) nil
+                 (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+  (is (= 4 (:sample-count (b/decode-descriptor :texture
+                                               (b/encode-descriptor :texture {:sample-count 4})))))
+  (is (= -7 (try (b/decode-descriptor :texture (b/encode-descriptor :texture {:sample-count 2})) nil
+                 (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+  ;; :begin-pass-msaa round-trips and requires a real resolve attachment
+  (let [begin {:op :begin-pass-msaa :color-id 1 :depth-id -1 :resolve-id 2
+               :color-load 1 :depth-load 1 :color-store 0 :depth-store 0
+               :clear-r 0.0 :clear-g 0.0 :clear-b 0.0 :clear-a 1.0 :clear-depth 1.0}
+        decoded (b/decode-commands (b/encode-commands config 9 [begin {:op :end-pass}]))]
+    (is (= [:begin-pass-msaa :end-pass] (mapv :op (:records decoded))))
+    (is (= 2 (:resolve-id (first (:records decoded))))))
+  (is (= -7 (try (b/decode-commands
+                   (b/encode-commands config 9
+                                      [{:op :begin-pass-msaa :color-id 1 :depth-id -1 :resolve-id -1
+                                        :color-load 1 :depth-load 1 :color-store 0 :depth-store 0
+                                        :clear-r 0.0 :clear-g 0.0 :clear-b 0.0 :clear-a 1.0
+                                        :clear-depth 1.0}
+                                       {:op :end-pass}])) nil
+                 (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+  ;; the opcode table grew additively; :begin-pass keeps its layout
+  (is (= :begin-pass (get-in b/command-layouts [1 0])))
+  (is (= :begin-pass-msaa (get-in b/command-layouts [13 0])))
+  ;; 4x MSAA descriptor rejects mip-count > 1, compressed formats, and non-render-attachment usage
+  (is (= -7 (try (b/decode-descriptor :texture (b/encode-descriptor :texture {:sample-count 4 :mip-count 2})) nil
+                 (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+  (is (= -7 (try (b/decode-descriptor :texture (b/encode-descriptor :texture {:sample-count 4 :usage 4})) nil
+                 (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+  ;; :begin-pass-msaa rejects non-positive :color-id and unsupported paired depth 4x MSAA
+  (is (= -7 (try (b/decode-commands
+                   (b/encode-commands config 9
+                                      [{:op :begin-pass-msaa :color-id 0 :depth-id -1 :resolve-id 2
+                                        :color-load 1 :depth-load 1 :color-store 0 :depth-store 0
+                                        :clear-r 0.0 :clear-g 0.0 :clear-b 0.0 :clear-a 1.0
+                                        :clear-depth 1.0}
+                                       {:op :end-pass}])) nil
+                 (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+  (let [no-depth-msaa (rig {:msaa-4x-formats #{1 2 3}})
+        _ (terminal/put-frame! (:frames no-depth-msaa) (msaa-local-frame :rgba8 :rgba8))
+        rejected (cycle-rig no-depth-msaa)]
+    (is (= [:wgpu/unsupported]
+           (mapv :reason (filter #(= :dao.terminal/rejection (:message/kind %))
+                                 (values (:signals rejected))))))
+    (is (empty? (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects rejected))))))
+  ;; persistent 4x :depth target creation rejects
+  (is (= :validation-failure
+         (:dao.postgraphics/reason
+           (rejection-data #(renderer/handle-effect (ready-state)
+                                                    {:effect :wgpu/create-persistent-target
+                                                     :target/id :d4 :target/width 32 :target/height 24
+                                                     :target/format :depth :target/sample-count 4}))))))

@@ -51,27 +51,37 @@
 
 
 (defn- pipeline
-  [s kind color-format depth-attachment depth-state]
-  (let [key [kind color-format (get-in s [:surfaces (:encoding-surface s) :surface-format]) depth-attachment depth-state 0]]
+  [s kind color-format depth-attachment depth-state sample-count]
+  (let [key [kind color-format (get-in s [:surfaces (:encoding-surface s) :surface-format]) depth-attachment depth-state 0 sample-count]]
     (if-let [id (get-in s [:pipeline-ids key])] [s id []]
             (let [[s id fx] (resource s :wgpu/create-pipeline
                                       {:cfg-bytes (b/encode-cfg {:kind kind :color-format color-format
-                                                                 :depth-attachment depth-attachment :depth-state depth-state})})]
+                                                                 :depth-attachment depth-attachment :depth-state depth-state
+                                                                 :sample-count sample-count})})]
               [(assoc-in s [:pipeline-ids key] id) id fx]))))
 
 
 (defn- allocate-target
-  [s {:keys [width height format mipmap]}]
+  [s {:keys [width height format mipmap sample-count]}]
   (when mipmap (v/reject! :unsupported-op "W1 target mip generation requires W4"))
-  (let [fmt (case format :rgba8 1 :rgba16f 3 :rgba32f 4 :depth 5
+  (let [sc (or sample-count 1)
+        fmt (case format :rgba8 1 :rgba16f 3 :rgba32f 4 :depth 5
                   (v/reject! :unsupported-op "Unsupported target format"))
-        [s tex fx] (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format fmt :usage 6})})
+        _ (when (and (= 4 sc)
+                     (or (not (contains? (get-in s [:capabilities :msaa-4x-formats]) fmt))
+                         (and (not= fmt 5)
+                              (not (contains? (get-in s [:capabilities :msaa-4x-formats]) 5)))))
+            (throw (ex-info "[wgpu/unsupported] Format does not support 4x MSAA"
+                            {:dao.postgraphics/reason :wgpu/unsupported :event :wgpu/unsupported :code -8
+                             :format format :sample-count sc})))
+        [s tex fx] (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format fmt :usage 6 :sample-count sc})})
         [s view fx2] (resource s :wgpu/create-texture-view {:texture-id tex :desc-bytes (b/encode-descriptor :view {:aspect (if (= fmt 5) 1 0)})})
         [s depth fx3] (if (= fmt 5) [s tex []]
-                          (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format 5 :usage 2})}))
+                          (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format 5 :usage 2 :sample-count sc})}))
         [s depth-view fx4] (if (= fmt 5) [s view []]
                                (resource s :wgpu/create-texture-view {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect 1})}))]
     [s {:color-id (if (= fmt 5) -1 view) :depth-id depth-view :format (if (= fmt 5) 255 fmt)
+        :sample-count sc
         :resource-ids (vec (distinct [view depth-view tex depth]))}
      (vec (concat fx fx2 fx3 fx4))]))
 
@@ -79,11 +89,11 @@
 (defn- target
   [s id registry]
   (if (= id :default)
-    [s {:color-id 0 :depth-id 0 :format 0} []]
+    [s {:color-id 0 :depth-id 0 :format 0 :sample-count 1} []]
     (if-let [allocation (get-in s [:persistent-targets id :allocation])]
       [s allocation []]
-      (let [{:keys [width height format mipmap] :as descriptor} (get registry id)
-            key [id width height format mipmap]]
+      (let [{:keys [width height format mipmap sample-count] :as descriptor} (get registry id)
+            key [id width height format mipmap sample-count]]
         (if-let [allocation (get-in s [:target-pool key])]
           [s allocation []]
           (let [[s allocation effects] (allocate-target s descriptor)]
@@ -166,8 +176,8 @@
 (defn- target-effect
   "Translate a producer lifecycle request into device-queue resource effects.
    Call on the same serialized renderer state as step-until-blocked."
-  [s {:keys [device-epoch target/id width height format mipmap?]
-      :or {format :rgba8 mipmap? false} :as request}]
+  [s {:keys [device-epoch target/id width height format mipmap? sample-count]
+      :or {format :rgba8 mipmap? false sample-count 1} :as request}]
   (when-not (and (:ready? s) (= device-epoch (:device-epoch s)))
     (v/reject! "Persistent target request requires the active device epoch"))
   (when (or (get-in s [:terminal :pending-submission])
@@ -180,12 +190,15 @@
       :wgpu/create-persistent-target
       (do
         (when (or entry (not (and (integer? width) (pos? width)
-                                  (integer? height) (pos? height) (boolean? mipmap?))))
+                                  (integer? height) (pos? height) (boolean? mipmap?)
+                                  (contains? #{1 4} sample-count)
+                                  (not (and (= 4 sample-count) (= :depth format))))))
           (v/reject! "Duplicate persistent target or invalid descriptor"))
         (let [limit (get-in s [:capabilities :max_texture_dimension_2d])
               _ (when (and (integer? limit) (or (> width limit) (> height limit)))
                   (v/reject! :unsupported-op "Persistent target exceeds device texture limits"))
-              descriptor {:id id :width width :height height :format format :mipmap mipmap?}
+              descriptor {:id id :width width :height height :format format :mipmap mipmap?
+                          :sample-count sample-count}
               [s allocation effects] (allocate-target s descriptor)
               pending {:target/id id :allocation allocation}]
           (-> s
@@ -477,7 +490,7 @@
 
 
 (defn- draw-records
-  [s draw format depth-attachment]
+  [s draw format depth-attachment sample-count]
   (let [mesh? (= :draw3d/mesh (:op/kind draw))
         _ (when mesh?
             (when-not (= :external-texture (get-in draw [:texture :resource/kind]))
@@ -504,7 +517,7 @@
             (v/reject! :unsupported-op "Target texture sampling requires W4"))
         [s geo] (geometry s draw image)]
     (if (zero? (:count geo)) [s [] []]
-        (let [[s pipe fx] (pipeline s kind format depth-attachment depth-state)
+        (let [[s pipe fx] (pipeline s kind format depth-attachment depth-state sample-count)
               [s vertex fx2] (if-let [id (:buffer-id geo)] [s id []] (buffer s 3 (:bytes geo)))
               s (assoc-in s [:geometry-cache (:key geo) :buffer-id] vertex)
               [s view fx3] (cond
@@ -546,17 +559,27 @@
         [s effects records]
         (reduce (fn [[s effects records] pass]
                   (let [[s t fx] (target s (:target pass) (:target-registry lowered))
+                        ;; v8-2 §3.1: a multisampled pass carries the hardware
+                        ;; resolve target recorded at :target/pop; the resolve
+                        ;; allocation is ensured before the pass references it.
+                        [s rt rfx] (if-let [rid (:resolve-to pass)]
+                                     (target s rid (:target-registry lowered))
+                                     [s nil []])
                         [r g blue a] (get-in pass [:color :clear-value] [0 0 0 1])
-                        begin {:op :begin-pass :color-id (:color-id t) :depth-id (:depth-id t)
-                               :color-load (if (= :clear (get-in pass [:color :load])) 1 0)
-                               :depth-load (if (= :clear (get-in pass [:depth :load])) 1 0)
-                               :color-store (if (= :discard (get-in pass [:color :store])) 1 0)
-                               :depth-store (if (= :discard (get-in pass [:depth :store])) 1 0)
-                               :clear-r r :clear-g g :clear-b blue :clear-a a :clear-depth 1}
+                        begin (cond-> {:op :begin-pass :color-id (:color-id t) :depth-id (:depth-id t)
+                                       :color-load (if (= :clear (get-in pass [:color :load])) 1 0)
+                                       :depth-load (if (= :clear (get-in pass [:depth :load])) 1 0)
+                                       :color-store (if (= :discard (get-in pass [:color :store])) 1 0)
+                                       :depth-store (if (= :discard (get-in pass [:depth :store])) 1 0)
+                                       :clear-r r :clear-g g :clear-b blue :clear-a a :clear-depth 1}
+                                (:resolve-to pass)
+                                (assoc :op :begin-pass-msaa :resolve-id (:color-id rt)))
                         [s fx commands] (reduce (fn [[s fx records] draw]
-                                                  (let [[s more commands] (draw-records s draw (:format t) (if (= -1 (:depth-id t)) 0 1))]
+                                                  (let [[s more commands] (draw-records s draw (:format t)
+                                                                                        (if (= -1 (:depth-id t)) 0 1)
+                                                                                        (get t :sample-count 1))]
                                                     [s (into fx more) (into records commands)]))
-                                                [s fx [begin]] (:draws pass))]
+                                                [s (into fx rfx) [begin]] (:draws pass))]
                     [s (into effects fx) (into records (conj commands {:op :end-pass}))]))
                 [s [] []] (:passes lowered))
         alignment (get-in s [:capabilities :min_uniform_buffer_offset_alignment] 256)
@@ -838,8 +861,11 @@
                                                             :submission-id (get-in s [:terminal :submission-id])})
                         submit (last effects)]
                     {:renderer-state (assoc next-state :persistent-targets (:persistent-targets s))
-                     :persistent-targets (into {} (remove (fn [[k v]] (= v (get-in s [:persistent-targets k]))))
-                                               (:persistent-targets next-state))
+                     :persistent-targets (merge (select-keys (:persistent-targets s)
+                                                             (keep (fn [[k v]] (when (:resolved-from v) k))
+                                                                   (:target-registry lowered)))
+                                                (into {} (remove (fn [[k v]] (= v (get-in s [:persistent-targets k]))))
+                                                      (:persistent-targets next-state)))
                      :effects effects :req-id (:req/id submit)
                      :surface-epoch (:surface-epoch submit)
                      :device-epoch (:device-epoch s) :geometry-report (:geometry-report lowered)

@@ -114,9 +114,13 @@
 
 
 (defn encode-cfg
-  [{:keys [kind color-format depth-attachment depth-state texture-sample-kind]
-    :or {kind 0 color-format 0 depth-attachment 1 depth-state 0 texture-sample-kind 0}}]
-  (let [b (frozen (concat (u32 1) (u32 kind) [color-format depth-attachment depth-state texture-sample-kind 0 0 0 0]))]
+  [{:keys [kind color-format depth-attachment depth-state texture-sample-kind sample-count]
+    :or {kind 0 color-format 0 depth-attachment 1 depth-state 0 texture-sample-kind 0 sample-count 1}}]
+  (check! (contains? #{1 4} sample-count) "sample_count must be 1 or 4")
+  ;; v8-2 §3.1: cfg byte 12 carries sample_count (0 encodes the default 1), so a
+  ;; default cfg stays byte-identical to the pre-v8-2 sixteen-byte form.
+  (let [b (frozen (concat (u32 1) (u32 kind) [color-format depth-attachment depth-state texture-sample-kind
+                                              (if (= 1 sample-count) 0 sample-count) 0 0 0]))]
     b))
 
 
@@ -124,10 +128,12 @@
   [b]
   (size! b 16) (version! b)
   (let [k (read-uint b 4 4) c (bytes/get b 8) a (bytes/get b 9)
-        d (bytes/get b 10) t (bytes/get b 11)]
+        d (bytes/get b 10) t (bytes/get b 11) sc (bytes/get b 12)]
     (check! (and (<= 0 k 6) (contains? #{0 1 2 3 4 255} c) (<= a 1) (<= d 3) (<= t 1)
-                 (or (= a 1) (zero? d)) (every? zero? (map #(bytes/get b %) (range 12 16)))) "Invalid cfg")
-    {:version 1 :kind k :color-format c :depth-attachment a :depth-state d :texture-sample-kind t}))
+                 (or (= a 1) (zero? d)) (contains? #{0 4} sc)
+                 (every? zero? (map #(bytes/get b %) (range 13 16)))) "Invalid cfg")
+    {:version 1 :kind k :color-format c :depth-attachment a :depth-state d :texture-sample-kind t
+     :sample-count (if (zero? sc) 1 sc)}))
 
 
 ;; v8-1 §2.1 block-compressed texture formats: wire codes 10..19 alongside the
@@ -237,7 +243,11 @@
                 :context (and (zero? (:flags v)) (= [0 0] (:reserved v)))
                 :texture (and (pos? (:width v)) (pos? (:height v))
                               (or (<= 1 (:format v) 5) (contains? format-code->compressed (:format v)))
-                              (<= 0 (:usage v) 15) (pos? (:mip-count v)) (= 1 (:sample-count v)))
+                              (<= 0 (:usage v) 15) (pos? (:mip-count v)) (contains? #{1 4} (:sample-count v))
+                              (or (= 1 (:sample-count v))
+                                  (and (= 1 (:mip-count v))
+                                       (<= 1 (:format v) 5)
+                                       (odd? (quot (:usage v) 2)))))
                 :view (and (pos? (:mip-count v)) (<= (:aspect v) 1) (zero? (:dimension v)))
                 :sampler (and (every? #(<= 0 (% v) 1) [:mag-filter :min-filter :mip-filter]) (<= (:address v) 2) (zero? (:reserved v)))) "Invalid descriptor") v)))
 
@@ -257,6 +267,9 @@
 ;; Field types are shared by encoder and structural decoder; no native struct casts.
 (def command-layouts
   {1 [:begin-pass [[:color-id :attachment] [:depth-id :attachment] [:color-load :u8] [:color-store :u8] [:depth-load :u8] [:depth-store :u8] [:clear-r :f32] [:clear-g :f32] [:clear-b :f32] [:clear-a :f32] [:clear-depth :f32]]]
+   ;; v8-2 §3.1: multisampled begin-pass carrying the hardware MSAA resolve
+   ;; attachment. :begin-pass keeps its exact pre-v8-2 byte layout.
+   13 [:begin-pass-msaa [[:color-id :attachment] [:depth-id :attachment] [:resolve-id :attachment] [:color-load :u8] [:color-store :u8] [:depth-load :u8] [:depth-store :u8] [:clear-r :f32] [:clear-g :f32] [:clear-b :f32] [:clear-a :f32] [:clear-depth :f32]]]
    2 [:end-pass []]
    3 [:viewport (mapv #(vector % :f32) [:x :y :w :h :min-depth :max-depth])]
    4 [:scissor (mapv #(vector % :i32) [:x :y :w :h])]
@@ -303,12 +316,16 @@
                                                   :attachment (read-id b p true) :id (read-id b p false)
                                                   :u64 (let [v (read-uint b p 8)] (check! (<= v max-id) "Offset out of domain") v)
                                                   (read-uint b p (widths t)))) (+ p (widths t))]) [{:op op} (+ o 2)] fields)]
-          (check! (case op :begin-pass (and (not in-pass?) (not= [-1 -1] [(:color-id r) (:depth-id r)])
-                                            (every? #(<= 0 (% r) 1) [:color-load :color-store :depth-load :depth-store]))
-                        :end-pass in-pass?
-                        :index (and in-pass? (<= (:fmt r) 1))
-                        in-pass?) "Invalid pass grammar/enum")
-          (recur end (case op :begin-pass true :end-pass false in-pass?) (conj out r)))))))
+          (check! (case op
+                    (:begin-pass :begin-pass-msaa)
+                    (and (not in-pass?) (not= [-1 -1] [(:color-id r) (:depth-id r)])
+                         (or (= :begin-pass (:op r))
+                             (and (pos? (:color-id r)) (pos? (:resolve-id r))))
+                         (every? #(<= 0 (% r) 1) [:color-load :color-store :depth-load :depth-store]))
+                    :end-pass in-pass?
+                    :index (and in-pass? (<= (:fmt r) 1))
+                    in-pass?) "Invalid pass grammar/enum")
+          (recur end (case op (:begin-pass :begin-pass-msaa) true :end-pass false in-pass?) (conj out r)))))))
 
 
 (defn clamp-scissor
