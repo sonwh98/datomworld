@@ -85,3 +85,21 @@ Disposable lane clones are checked with `git status --porcelain --untracked-file
 - Initial focused include shard: rc=1, `PhpLexer` absent before ANTLR generation. The post-generation rerun result is recorded below.
 - Post-generation focused shard `clojure -M:test -i :slow -n yang.php.antlr.include-test -v yang.php.antlr.include-test/linked-profile-matches-bundled-test`: rc=0, 1 test, 3 assertions, 0 failures/errors. No full slow tier was run.
 - First branch commit and push: rc=0; branch `fix/slow-weights-r2` published. Final findings update is a follow-up commit.
+
+## Follow-up: generated dirt and fan-out gate
+
+The previous cleanup paragraph describes the superseded implementation. Both primary and secondary clones now use the same NUL-delimited Git status check. Unstaged changes to the explicitly listed `.flutter-plugins-dependencies` and `test/yang/call/depth_probe.edn` are restored and logged as `regenerated dirt cleaned`. Other tracked changes (including staged changes) and untracked paths outside `build/`, `target*/`, `node_modules/`, `.clojuredart/`, and `lib/cljd-out/` refuse fan-out. Ignored paths are not enumerated by Git status. Known generated dirt is cleaned before primary checkout as well as before fan-out, so it cannot obstruct a pinned checkout; SHA and post-clean status are verified. Secondary clones are no longer blanket-reset or cleaned.
+
+The requested prerequisite audit ran `gen:antlr`, `build:yin-repl-node`, `bootstrap:jolt`, `build:jolt-native`, and `build:yin-repl-peer` in this checkout. `git status --short --untracked-files=all` after the commands showed `.flutter-plugins-dependencies` (plus this intentional `src/dev/nightly.clj` edit); no additional generated paths appeared. The depth probe is retained on the explicit list based on the reported test-pipeline evidence; that pipeline was not run as a tier here. This audit is one local run, not proof that other environments cannot generate additional files.
+
+`--list-slow` previously bypassed fan-out entirely; `--list-slow [clone] --now` now invokes the same primary hygiene check before discovery. A separate driver-level rehearsal used real Git/checkout/status and a mocked JVM lane to exercise the actual fan-out gate without running a tier.
+
+Verification return codes:
+
+- Temporary mixed-dirt test before implementation: rc=1 (missing new gate). After implementation: rc=0; source dirt refused and preserved, both allowed generated files cleaned, allowed build output accepted, external untracked files refused, staged generated changes and HEAD mismatch refused.
+- Driver-level rehearsal: mixed tracked source plus Flutter dirt: driver rc=1, generated file restored, source change preserved, lane not called; generated-only: driver rc=0 and mocked lane called. Rehearsal script rc=0.
+- Slow plan first attempt rc=1 because the fixture's untracked `build` symlink itself was outside the directory exemption. After excluding that fixture-only symlink, `NIGHTLY_SLOW_VAR_SHARDS=1 bb src/dev/nightly.clj --list-slow /tmp/weights-r2-followup-plan --now` rc=0, generated dirt logged and cleaned, 84 jobs printed, clean fixture status.
+- `bb -cp src/dev -m quick-sharded-test`: rc=0, 9 tests, 141 assertions, 0 failures/errors.
+- Prerequisites: `gen:antlr` rc=0, `bootstrap:jolt` rc=0, `build:jolt-native` rc=0; `build:yin-repl-node` first rc=1 (npm absent from ambient PATH), retry with mise shims rc=0. `build:yin-repl-peer` first rc=1 (dart absent from ambient PATH); retry result recorded below.
+- `build:yin-repl-peer` retry with mise shims: rc=0. Final audit status showed only `.flutter-plugins-dependencies` as generated tracked dirt; it was restored after the audit. The two intentional code/findings edits remained.
+- `git diff --check`: rc=0.

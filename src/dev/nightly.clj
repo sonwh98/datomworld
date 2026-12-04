@@ -25,7 +25,8 @@
    (clojure -P -M:test: ~/.m2 + ~/.gitlibs) runs in the primary before
    fan-out so the lanes never fetch into the shared caches concurrently.
    Per-lane summaries are appended serially after the futures join.
-     --list-slow [clone-dir]  discover and print slow commands without running them
+     --list-slow [clone-dir] [--now]  print slow commands; --now also checks
+                     clone hygiene before discovery (and cleans generated dirt)
      NIGHTLY_SLOW_VAR_SHARDS=1 opts in to the measured namespace set; a
                      comma-separated namespace list selects a custom set.
                      Unset or blank keeps whole-namespace scheduling.
@@ -371,12 +372,49 @@
   (spit summary (str msg "\n") :append true))
 
 
+(def ^:private generated-dirt-paths
+  #{".flutter-plugins-dependencies" "test/yang/call/depth_probe.edn"})
+
+(defn- check-clone-hygiene!
+  "Clean only known unstaged generated files; refuse every other tracked
+   change and untracked files outside known build-output directories."
+  [clone-dir sha log]
+  (let [status (fn []
+                 (let [result (psh {:dir clone-dir :out :string :err :string :continue true}
+                                   "git" "status" "--porcelain=v1" "-z" "--no-renames"
+                                   "--untracked-files=all")]
+                   (when-not (zero? (:exit result))
+                     (throw (ex-info "git status failed" {:clone clone-dir :rc (:exit result)})))
+                   (remove str/blank? (str/split (:out result) #"\u0000"))))
+        rows (status)
+        generated (->> rows
+                       (filter #(and (#{" M" " D"} (subs % 0 2))
+                                     (generated-dirt-paths (subs % 3))))
+                       (mapv #(subs % 3)))]
+    (when (seq generated)
+      (let [result (apply psh {:dir clone-dir :out :string :err :string :continue true}
+                          "git" "restore" "--worktree" "--" generated)]
+        (when-not (zero? (:exit result))
+          (throw (ex-info "generated dirt cleanup failed" {:clone clone-dir :rc (:exit result)})))
+        (log (str "regenerated dirt cleaned in " clone-dir ": " (str/join ", " generated)))))
+    (let [dangerous (remove #(and (str/starts-with? % "?? ")
+                                  (re-find #"^(?:build/|target[^/]*/|node_modules/|\.clojuredart/|lib/cljd-out/)"
+                                           (subs % 3)))
+                            (status))
+          head (psh {:dir clone-dir :out :string :err :string :continue true}
+                    "git" "rev-parse" "HEAD")]
+      (when (or (seq dangerous) (not (zero? (:exit head))) (not= sha (str/trim (:out head))))
+        (throw (ex-info "clone dirty, status failed, or HEAD mismatched"
+                        {:clone clone-dir :status (vec dangerous) :expected sha :head (:out head)}))))))
+
+
 (defn- ensure-lane-clone!
   "Guarantee clone-dir exists at exactly sha (per-clone lane fan-out).
    A missing clone is created from the primary's origin URL; an existing one
    fetches. The sha is always checked out detached — never trust a previous
    HEAD, and a failed checkout is a failure: a lane on stale HEAD must not
-   report ready. Returns 0 or the first failed git step's exit code."
+   report ready. Returns the mise-trust exit code; failed git or hygiene
+   steps throw before the lane can run."
   [primary clone-dir sha log]
   (when-not (fs/exists? (str clone-dir "/.git"))
     (let [url (git-out primary "remote" "get-url" "origin")
@@ -385,27 +423,15 @@
       (if (zero? rc)
         (log (str "lane clone created: " clone-dir))
         (throw (ex-info (str "lane clone failed: " clone-dir) {:rc rc})))))
-  ;; Lane clones are disposable: explicitly report and remove tracked and
-  ;; untracked dirt before checkout, then verify the result. Ignored build
-  ;; caches are retained. Never repair the primary user's checkout here.
-  (let [status (psh {:dir clone-dir :out :string :err :string :continue true}
-                    "git" "status" "--porcelain" "--untracked-files=all")]
-    (when-not (zero? (:exit status))
-      (throw (ex-info "lane clone status failed" {:rc (:exit status)})))
-    (when-not (str/blank? (:out status))
-      (log (str "dirty lane clone; resetting " clone-dir "\n" (:out status)))
-      (doseq [args [["reset" "--hard"] ["clean" "-fd"]]]
-        (let [rc (:exit (apply psh {:dir clone-dir :continue true} "git" args))]
-          (when-not (zero? rc) (throw (ex-info "lane cleanup failed" {:rc rc})))))))
+  ;; Do not discard source changes or untracked user files, even in a reused
+  ;; lane clone. Check its current HEAD before checkout and the pinned SHA after.
+  (check-clone-hygiene! clone-dir (git-out clone-dir "rev-parse" "HEAD") log)
   (doseq [args [["fetch" "origin"] ["checkout" "-q" "--detach" sha]]]
     (let [rc (:exit (apply psh {:dir clone-dir :continue true} "git" args))]
       (when-not (zero? rc) (throw (ex-info "lane git step failed" {:args args :rc rc})))))
-  (let [status (psh {:dir clone-dir :out :string :err :string :continue true}
-                    "git" "status" "--porcelain" "--untracked-files=all")
-        trc (if (fs/which "mise")
+  (check-clone-hygiene! clone-dir sha log)
+  (let [trc (if (fs/which "mise")
               (:exit (psh {:dir clone-dir :continue true} "mise" "trust")) 0)]
-    (when (or (not (zero? (:exit status))) (not (str/blank? (:out status))))
-      (throw (ex-info "lane clone remains dirty or status failed" {:rc (:exit status) :status (:out status)})))
     trc))
 
 
@@ -578,6 +604,14 @@
     ;; pin protocol
     (when-not (zero? (:exit (psh {:dir clone :continue true} "git" "fetch" "origin")))
       (log "FAIL: git fetch"))
+    ;; Generated files can otherwise prevent checkout when the pinned commit
+    ;; changes them. Refuse dangerous dirt before attempting any checkout.
+    (try
+      (check-clone-hygiene! clone (git-out clone "rev-parse" "HEAD") log)
+      (catch Exception e
+        (log (str "FAIL: primary clone hygiene: " (ex-message e) " " (pr-str (ex-data e))))
+        (log "FAIL: lane preparation failed; refusing fan-out")
+        (System/exit 1)))
     (let [sha (or pin-sha (git-out clone "rev-parse" "origin/master"))
           ;; the sha every lane (including the lane clones) must run at; the
           ;; pin-read branch below rebinds it to the validated pin's sha, so
@@ -653,13 +687,12 @@
                   (catch Exception e
                     (reset! rc 1)
                     (log (str "FAIL lane-clone " lane ": [" (some-> e class .getSimpleName)
-                              "] " (ex-message e))))))
-            _ (let [status (psh {:dir clone :out :string :err :string :continue true}
-                                "git" "status" "--porcelain" "--untracked-files=all")]
-                (when (or (not (zero? (:exit status))) (not (str/blank? (:out status)))
-                          (not= @run-sha (git-out clone "rev-parse" "HEAD")))
+                              "] " (ex-message e) " " (pr-str (ex-data e)))))))
+            _ (try
+                (check-clone-hygiene! clone @run-sha log)
+                (catch Exception e
                   (reset! rc 1)
-                  (log (str "FAIL: primary clone dirty, status failed, or HEAD mismatched: " (:out status)))))
+                  (log (str "FAIL: primary clone hygiene: " (ex-message e) " " (pr-str (ex-data e))))))
             _ (when-not (zero? @rc)
                 (log "FAIL: lane preparation failed; refusing fan-out")
                 (System/exit 1))
@@ -700,7 +733,11 @@
 
 (when (= *file* (System/getProperty "babashka.file"))
   (if (= "--list-slow" (first *command-line-args*))
-    (let [clone (or (second *command-line-args*) ".")
+    (let [args (rest *command-line-args*)
+          clone (or (first (remove #(str/starts-with? % "--") args)) ".")
+          _ (when (some #{"--now"} args)
+              (check-clone-hygiene! clone (git-out clone "rev-parse" "HEAD")
+                                    #(binding [*out* *err*] (println %))))
           out (str (fs/create-temp-dir {:prefix "nightly-slow-list-"}))
           manifest (slow-manifest clone out)]
       (doseq [item (slow-schedule clone out manifest)]
