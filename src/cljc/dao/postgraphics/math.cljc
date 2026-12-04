@@ -422,54 +422,56 @@
 
 (defn build-camera
   [op width height]
-  (let [projection (case (:camera3d/projection op)
-                     :perspective (let [fov (double (:camera3d/fov op))
-                                        near (double (:camera3d/near op))
-                                        far (double (:camera3d/far op))
-                                        aspect (double (get op
-                                                            :camera3d/aspect
-                                                            (/ width height)))
-                                        f (/ 1.0 (mtan (/ (* fov PI) 360.0)))
-                                        z-range (- near far)]
-                                    (mat4 (/ f aspect)
-                                          0.0
-                                          0.0
-                                          0.0
-                                          0.0
-                                          f
-                                          0.0
-                                          0.0
-                                          0.0
-                                          0.0
-                                          (/ far z-range)
-                                          -1.0
-                                          0.0
-                                          0.0
-                                          (/ (* near far) z-range)
-                                          0.0))
-                     :orthographic (let [left (double (:camera3d/left op))
-                                         right (double (:camera3d/right op))
-                                         bottom (double (:camera3d/bottom op))
-                                         top (double (:camera3d/top op))
-                                         near (double (:camera3d/near op))
-                                         far (double (:camera3d/far op))]
-                                     (mat4 (/ 2.0 (- right left))
-                                           0.0
-                                           0.0
-                                           0.0
-                                           0.0
-                                           (/ 2.0 (- top bottom))
-                                           0.0
-                                           0.0
-                                           0.0
-                                           0.0
-                                           (/ 1.0 (- near far))
-                                           0.0
-                                           (- (/ (+ right left) (- right left)))
-                                           (- (/ (+ top bottom) (- top bottom)))
-                                           (/ near (- near far))
-                                           1.0))
-                     nil)
+  (let [projection (if-let [matrix (:camera3d/projection-matrix op)]
+                     (mapv double matrix)
+                     (case (:camera3d/projection op)
+                       :perspective (let [fov (double (:camera3d/fov op))
+                                          near (double (:camera3d/near op))
+                                          far (double (:camera3d/far op))
+                                          aspect (double (get op
+                                                              :camera3d/aspect
+                                                              (/ width height)))
+                                          f (/ 1.0 (mtan (/ (* fov PI) 360.0)))
+                                          z-range (- near far)]
+                                      (mat4 (/ f aspect)
+                                            0.0
+                                            0.0
+                                            0.0
+                                            0.0
+                                            f
+                                            0.0
+                                            0.0
+                                            0.0
+                                            0.0
+                                            (/ far z-range)
+                                            -1.0
+                                            0.0
+                                            0.0
+                                            (/ (* near far) z-range)
+                                            0.0))
+                       :orthographic (let [left (double (:camera3d/left op))
+                                           right (double (:camera3d/right op))
+                                           bottom (double (:camera3d/bottom op))
+                                           top (double (:camera3d/top op))
+                                           near (double (:camera3d/near op))
+                                           far (double (:camera3d/far op))]
+                                       (mat4 (/ 2.0 (- right left))
+                                             0.0
+                                             0.0
+                                             0.0
+                                             0.0
+                                             (/ 2.0 (- top bottom))
+                                             0.0
+                                             0.0
+                                             0.0
+                                             0.0
+                                             (/ 1.0 (- near far))
+                                             0.0
+                                             (- (/ (+ right left) (- right left)))
+                                             (- (/ (+ top bottom) (- top bottom)))
+                                             (/ near (- near far))
+                                             1.0))
+                       nil))
         view (if-let [vmat (:camera3d/view-matrix op)]
                (mapv double vmat)
                (let [pos (get op :camera3d/position [0.0 0.0 0.0])

@@ -761,3 +761,76 @@
                                 :post/inputs {:color :color :velocity :vel}
                                 :post/params {:taa/history "hist-a"}}])
                         opts)))))
+
+
+(deftest xr-asymmetric-eye-projection
+  (let [eye-ops (fn [eye offset]
+                  [{:op/kind :xr/eye-begin :xr/eye eye}
+                   {:op/kind :camera3d/set-v5
+                    :camera3d/view-matrix (m/identity-mat4)
+                    :camera3d/projection-matrix [1 0 0 0, 0 1 0 0, offset 0 -1 -1, 0 0 -1 0]}
+                   {:op/kind :draw3d/lines :vertices [[0 0 -2] [0 1 -2]]
+                    :color [1 1 1 1]}
+                   {:op/kind :xr/eye-end}])
+        ops (into (eye-ops :left 0.2) (eye-ops :right -0.3))
+        opts {:surface/kind :xr-stereo :xr/environment-blend :alpha-blend
+              :viewport-size [100 80]}
+        passes (:passes (lower/lower-frame ops opts))
+        mvps (map #(get-in % [:draws 0 :mvp]) passes)
+        x-ndc (fn [mvp]
+                (let [[x _ _ w] (m/clip-coords mvp [0 0 -2])]
+                  (/ x w)))]
+    (is (= [:left :right] (mapv :xr/eye passes)))
+    (is (= [[0 0 0 0] [0 0 0 0]] (mapv #(get-in % [:color :clear-value]) passes)))
+    (is (approx-vec= [-0.2 0.3] (map x-ndc mvps)))
+    (is (approx-vec= [40 65] (map #(:screen-x (m/project % [0 0 -2] 100 80)) mvps)))
+    (let [clear {:op/kind :frame/clear :color [0 0 0 1]}
+          overridden (into [(first ops) clear] (rest ops))]
+      (is (= [0 0 0 1] (get-in (lower/lower-frame overridden opts)
+                               [:passes 0 :color :clear-value]))))))
+
+
+(deftest rejects-invalid-xr-eye-scopes
+  (let [left {:op/kind :xr/eye-begin :xr/eye :left}
+        right {:op/kind :xr/eye-begin :xr/eye :right}
+        end {:op/kind :xr/eye-end}
+        xr {:surface/kind :xr-stereo}]
+    (doseq [[ops opts] [[[left end] {}] [[end] {}]
+                        [[left left end end] xr] [[end] xr] [[left] xr]
+                        [[left end left end] xr]
+                        [[right end right end] xr]
+                        [[(assoc left :xr/eye :center) end] xr]
+                        [[{:op/kind :target/push :target/id :off :target/width 16 :target/height 16}
+                          left end {:op/kind :target/pop}]
+                         (assoc xr :supports-render-targets? true)]
+                        [[left {:op/kind :transform/push :translate [1 2]} end {:op/kind :transform/pop}] xr]]]
+      (is (= :validation-failure
+             (try (lower/lower-frame ops opts) nil
+                  (catch #?(:cljd Object :cljs :default :clj Exception) e
+                    (:dao.postgraphics/reason (ex-data e)))))))))
+
+
+(deftest rejects-invalid-explicit-projection
+  (doseq [projection [[1] (vec (repeat 16 0))]]
+    (is (= :validation-failure
+           (try (lower/validate-camera! {:op/kind :camera3d/set-v5
+                                         :camera3d/view-matrix (m/identity-mat4)
+                                         :camera3d/projection-matrix projection})
+                nil
+                (catch #?(:cljd Object :cljs :default :clj Exception) e
+                  (:dao.postgraphics/reason (ex-data e)))))))
+  ;; Large-scale orthographic projection matrix with |det| < 1e-6 must be admitted
+  (is (nil? (lower/validate-camera! {:op/kind :camera3d/set-v5
+                                     :camera3d/view-matrix (m/identity-mat4)
+                                     :camera3d/projection-matrix [0.01 0 0 0, 0 0.01 0 0, 0 0 -0.005 0, 0 0 0 1]})))
+  ;; Non-identity :camera3d/view-matrix derives :camera-pos and :xr/environment-blend :opaque defaults clear
+  (let [vmat [1 0 0 0, 0 1 0 0, 0 0 1 0, 0 0 -5 1]
+        lowered (lower/lower-frame [{:op/kind :xr/eye-begin :xr/eye :left}
+                                    {:op/kind :camera3d/set-v5
+                                     :camera3d/view-matrix vmat
+                                     :camera3d/projection-matrix [1 0 0 0, 0 1 0 0, 0 0 -1 -1, 0 0 -1 0]}
+                                    {:op/kind :draw3d/lines :vertices [[0 0 -2] [0 1 -2]] :color [1 1 1 1]}
+                                    {:op/kind :xr/eye-end}]
+                                   {:surface/kind :xr-stereo :xr/environment-blend :opaque})]
+    (is (approx-vec= [0.0 0.0 5.0] (get-in lowered [:passes 0 :draws 0 :camera-pos])))
+    (is (nil? (get-in lowered [:passes 0 :color :clear-value])))))
