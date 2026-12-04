@@ -356,18 +356,56 @@
     (parse-long tests)))
 
 
+(defn- run-slow-process!
+  [clone log cmd]
+  (let [timeout-ms (* 60000 (or (some-> (System/getenv "NIGHTLY_SLOW_IDLE_MINUTES") parse-long) 480))
+        process (p/process cmd {:dir clone :out (io/file log) :err :out
+                                :extra-env {"PATH" child-path}})
+        child (:proc process)]
+    (loop [size -1 changed (System/currentTimeMillis)]
+      (if (.waitFor child 5 java.util.concurrent.TimeUnit/SECONDS)
+        {:exit (:exit @process)}
+        (let [now (System/currentTimeMillis)
+              current (fs/size log)
+              changed (if (= size current) changed now)]
+          (if (> (- now changed) timeout-ms)
+            (do (doseq [descendant (iterator-seq (.iterator (.descendants (.toHandle child))))]
+                  (.destroyForcibly descendant))
+                (.destroyForcibly child)
+                (.waitFor child)
+                {:exit (:exit @process) :timeout? true})
+            (recur current changed)))))))
+
+(defn- test-failure? [text]
+  (boolean (re-find #"(?m)^(FAIL|ERROR) in \(|[1-9]\d* failures,|\d+ failures, [1-9]\d* errors\." text)))
+
 (defn run-slow-job!
   [clone out record-lock worker {:keys [ns shard vars] :as item}]
-  (let [log (str out "/slow-" ns (when shard (str "-shard-" shard)) ".log")
-        start (timing/now)
-        exit (run-cmd! clone log (slow-command item))
-        end (timing/now)]
-    (timing/append! record-lock (str out "/runs-ndjson.txt")
-                    (timing/record {:job-id (str ns (when shard (str "-shard-" shard)))
-                                    :namespaces [ns] :vars (or vars [])
-                                    :worker-id (str "jvm-" worker) :timing-scope "job"}
-                                   start end exit))
-    {:item item :exit exit :tests (slow-summary (slurp log))}))
+  (loop [attempt 1]
+    (let [base (str out "/slow-" ns (when shard (str "-shard-" shard)))
+          log (str base (when (> attempt 1) (str "-attempt-" attempt)) ".log")
+          start (timing/now)
+          result (try (run-slow-process! clone log (slow-command item))
+                      (catch Throwable e {:exit 1 :exception (str e)}))
+          end (timing/now)
+          text (if (fs/exists? log) (slurp log) "")
+          tests (slow-summary text)
+          infra? (and (nil? tests) (not (test-failure? text)))
+          status (cond infra? "INFRA-KILLED" (or (not (zero? (:exit result)))
+                                                   (test-failure? text)) "TEST-FAILED"
+                       :else "PASS")]
+      (timing/append! record-lock (str out "/runs-ndjson.txt")
+                      (timing/record {:job-id (str ns (when shard (str "-shard-" shard)))
+                                      :namespaces [ns] :vars (or vars [])
+                                      :worker-id (str "jvm-" worker) :timing-scope "job"
+                                      :attempt attempt :status status :log log
+                                      :timeout (boolean (:timeout? result))
+                                      :exception (:exception result)}
+                                     start end (:exit result)))
+      (if (and infra? (= attempt 1))
+        (recur 2)
+        {:item item :exit (if (and (zero? (:exit result)) (not= status "PASS")) 1 (:exit result))
+         :status status :tests tests}))))
 
 
 (defn- lane-jvm
@@ -421,7 +459,8 @@
             (log-lane summary (str "FAIL: jvm-slow test count reconciliation deficit="
                                    (:deficit reconciliation) " expected=" (:expected reconciliation)
                                    " executed=" (:actual reconciliation)
-                                   " missing summaries=" (pr-str (:missing reconciliation)))))]
+                                   " missing summaries=" (pr-str (:missing reconciliation))
+                                   " INFRA-KILLED=" (pr-str (mapv :item (filter #(= "INFRA-KILLED" (:status %)) (vals slow)))))))]
     (spit summary (str "jvm-quick rc=" quick
                        (when subset (str " (subset: " (str/join "," (sort subset)) ")"))
                        "\njvm-slow namespaces=" (count slow-nss)
@@ -577,7 +616,7 @@
                             (clones lane) par out (lane-summary lane))
                            {:lane lane :lane-rc 0
                             :secs (quot (- (System/currentTimeMillis) t0) 1000)}
-                           (catch Exception e
+                           (catch Throwable e
                              {:lane lane :lane-rc 1
                               :secs (quot (- (System/currentTimeMillis) t0) 1000)
                               :fail (str "[" (some-> e class .getSimpleName) "] "
