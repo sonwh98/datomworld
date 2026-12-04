@@ -993,3 +993,383 @@
            (reason neg-scale v6)))
     (is (= [{:foreign/id ::pv :rect [8.0 23.0 40.0 25.0]}]
            (:platform-view/splits submit-ef)))))
+
+
+;; ---------------------------------------------------------------------------
+;; v8-1 block-compressed textures & residency accounting
+;; ---------------------------------------------------------------------------
+
+(defn pow2
+  [e]
+  (loop [i e n 1]
+    (if (pos? i) (recur (dec i) (* 2 n)) n)))
+
+
+(defn chain-total
+  [fmt width height]
+  (reduce + (map #(b/compressed-mip-byte-length fmt width height %)
+                 (range (b/expected-mip-count width height)))))
+
+
+(defn rgba8-chain-total
+  [width height]
+  (reduce + (map (fn [i] (* 4 (max 1 (quot width (pow2 i))) (max 1 (quot height (pow2 i)))))
+                 (range (b/expected-mip-count width height)))))
+
+
+(defn mip-chain
+  "Frozen one-filled mip bytevectors of the exact v8-1 lengths for fmt at
+   width×height."
+  [fmt width height]
+  (mapv (fn [i] (b/frozen (vec (repeat (b/compressed-mip-byte-length fmt width height i) 1))))
+        (range (b/expected-mip-count width height))))
+
+
+(defn compressed-image
+  ([fmt width height] (compressed-image fmt width height {}))
+  ([fmt width height overrides]
+   (merge {:format fmt :width width :height height :mips (mip-chain fmt width height)} overrides)))
+
+
+(defn image-frame
+  [source]
+  [{:op/kind :draw/image :image/source source :rect [0 0 32 32]}])
+
+
+(defn wire-code
+  [e]
+  (:code (ex-data e)))
+
+
+(deftest compressed-format-table-and-descriptors
+  (let [table {10 [:bc7-rgba-unorm 4 4 16 :texture-compression-bc]
+               11 [:bc7-rgba-srgb 4 4 16 :texture-compression-bc]
+               12 [:bc5-rg-unorm 4 4 16 :texture-compression-bc]
+               13 [:bc4-r-unorm 4 4 8 :texture-compression-bc]
+               14 [:astc-4x4-unorm 4 4 16 :texture-compression-astc]
+               15 [:astc-4x4-srgb 4 4 16 :texture-compression-astc]
+               16 [:astc-6x6-unorm 6 6 16 :texture-compression-astc]
+               17 [:astc-6x6-srgb 6 6 16 :texture-compression-astc]
+               18 [:etc2-rgba8-unorm 4 4 16 :texture-compression-etc2]
+               19 [:etc2-rgba8-srgb 4 4 16 :texture-compression-etc2]}]
+    (doseq [[code [fmt block-w block-h bytes-per-block feature]] table]
+      (is (= {:code code :block-w block-w :block-h block-h
+              :bytes-per-block bytes-per-block :feature feature}
+             (get b/compressed-texture-formats fmt)))
+      (is (= fmt (:format (get b/format-code->compressed code))))
+      (is (= feature (:feature (b/compressed-format code))))
+      (is (= {:version 1 :width 64 :height 48 :format code :usage 4 :mip-count 3 :sample-count 1}
+             (b/decode-descriptor :texture
+                                  (b/encode-descriptor :texture
+                                                       {:width 64 :height 48 :format code :usage 4 :mip-count 3})))))
+    (doseq [code [0 6 9 20 65535]]
+      (is (= -7 (try (b/decode-descriptor :texture (b/encode-descriptor :texture {:format code})) nil
+                     (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e))))))))
+
+
+(deftest compressed-mip-byte-length-and-pbr-scene-math
+  (is (= 4096 (b/compressed-mip-byte-length :bc7-rgba-unorm 64 64 0)))
+  (is (= 1024 (b/compressed-mip-byte-length :bc7-rgba-unorm 64 64 1)))
+  (is (= 16 (b/compressed-mip-byte-length :bc7-rgba-unorm 64 64 6)))
+  (is (= 2048 (b/compressed-mip-byte-length :bc4-r-unorm 64 64 0)))
+  (is (= 1600 (b/compressed-mip-byte-length :astc-6x6-unorm 60 60 0)))
+  (is (= 400 (b/compressed-mip-byte-length :astc-6x6-unorm 60 60 1)))
+  ;; A 15×15 mip of a 6×6-block format still pads to whole blocks.
+  (is (= 144 (b/compressed-mip-byte-length :astc-6x6-unorm 60 60 2)))
+  (is (= 16 (b/compressed-mip-byte-length :bc7-rgba-unorm 2 2 0)))
+  ;; Wire codes resolve like keywords.
+  (is (= 1024 (b/compressed-mip-byte-length 18 32 32 0)))
+  (is (= [1 2 2 3 12 9] (mapv b/expected-mip-count [1 2 3 4 2048 256] [1 2 3 4 2048 8])))
+  (is (= -7 (try (b/compressed-mip-byte-length :rgba8 64 64 0) nil
+                 (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+  (is (= -7 (try (b/compressed-mip-byte-length :bc7-rgba-unorm 64 64 64) nil
+                 (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+  (is (= -7 (try (b/compressed-mip-byte-length :bc7-rgba-unorm 0 64 0) nil
+                 (catch #?(:cljd Object :clj Exception :cljs :default) e (wire-code e)))))
+  (is (= 1 (b/features->compression-bits [:texture-compression-bc :texture-compression-bc])))
+  (is (= #{:texture-compression-bc}
+         (b/capabilities-compression-features {:compression/features [:texture-compression-bc]})))
+  ;; v8-1 gate: ten 2048² five-map PBR materials on the desktop BC profile.
+  (let [maps [:bc7-rgba-unorm :bc7-rgba-srgb :bc5-rg-unorm :bc4-r-unorm :bc4-r-unorm]
+        per-material (reduce + (map #(chain-total % 2048 2048) maps))
+        material-rgba8 (* 5 (rgba8-chain-total 2048 2048))]
+    (is (= 5592432 (chain-total :bc7-rgba-unorm 2048 2048)))
+    (is (= 2796216 (chain-total :bc4-r-unorm 2048 2048)))
+    (is (= 223697280 (* 10 per-material)))
+    (is (<= (* 10 per-material) (* 260 1024 1024)))
+    (is (< (* 1024 1024 1024) (* 10 material-rgba8)))
+    (is (<= (* 4 (* 10 per-material)) (* 10 material-rgba8)))))
+
+
+(deftest compressed-capability-gating
+  (let [astc-host (renderer/handle-event
+                    (renderer/initial-state config)
+                    (mock/ready (mock/initial-state {:compression/features #{:texture-compression-astc}})))
+        bc-host (ready-state)]
+    (is (= #{:texture-compression-bc} (get-in bc-host [:capabilities :compression/features])))
+    (is (= [1 0] (get-in bc-host [:capabilities :enabled-features])))
+    (is (= #{:texture-compression-astc} (get-in astc-host [:capabilities :compression/features])))
+    (is (= [2 0] (get-in astc-host [:capabilities :enabled-features])))
+    ;; BC7 on an ASTC-only host and ASTC on a BC-only host refuse with -8 —
+    ;; never a silent RGBA8 decode.
+    (doseq [[host image] [[astc-host (compressed-image :bc7-rgba-unorm 64 64)]
+                          [bc-host (compressed-image :astc-4x4-unorm 64 64)]]]
+      (let [data (rejection-data #(encode host (image-frame image)))]
+        (is (some? data))
+        (is (= {:dao.postgraphics/reason :wgpu/unsupported :code -8 :event :wgpu/unsupported}
+               (select-keys data [:dao.postgraphics/reason :code :event])))))
+    ;; Matching format uploads the compressed code untouched.
+    (let [[_ fx] (encode astc-host (image-frame (compressed-image :astc-4x4-unorm 64 64)))]
+      (is (= 14 (:format (b/decode-descriptor :texture
+                                              (:desc-bytes (first (filter #(= :wgpu/create-texture (:effect %)) fx))))))
+          "ASTC image must stay ASTC on an ASTC host"))
+    ;; Capabilities carrying only enabled-features bits derive the feature set.
+    (let [bits-host (assoc (ready-state) :capabilities {:enabled-features [2 0]})]
+      (is (= #{:texture-compression-astc} (b/capabilities-compression-features (:capabilities bits-host))))
+      (is (= :wgpu/unsupported
+             (:dao.postgraphics/reason
+               (rejection-data #(encode bits-host (image-frame (compressed-image :bc7-rgba-unorm 64 64)))))))
+      (is (seq (filter #(= :wgpu/write-texture (:effect %))
+                       (second (encode bits-host (image-frame (compressed-image :astc-6x6-unorm 60 60))))))))
+    ;; The mock device itself refuses -8 without the feature.
+    (let [[_ events] (mock/handle-effect
+                       (mock/initial-state {:compression/features #{:texture-compression-astc}})
+                       {:effect :wgpu/create-texture :req/id 1 :device-epoch 1 :res/id 1
+                        :desc-bytes (b/encode-descriptor :texture
+                                                         {:width 64 :height 64 :format 10 :usage 4 :mip-count 1})})]
+      (is (= :wgpu/unsupported (:event (first events))))
+      (is (= -8 (:code (first events)))))))
+
+
+(deftest compressed-block-alignment-and-mip-poisoning
+  ;; Renderer: misaligned or non-positive base dimensions reject.
+  (doseq [image [{:format :bc7-rgba-unorm :width 10 :height 10 :mips (mip-chain :bc7-rgba-unorm 12 12)}
+                 {:format :astc-6x6-unorm :width 10 :height 10 :mips (mip-chain :astc-6x6-unorm 12 12)}
+                 {:format :bc4-r-unorm :width 0 :height 64 :mips []}
+                 {:format :bc5-rg-unorm :width 64.5 :height 64 :mips []}
+                 {:format :bc7-rgba-unorm :width 66 :height 64 :mips (mip-chain :bc7-rgba-unorm 64 64)}]]
+    (is (= :validation-failure
+           (:dao.postgraphics/reason (rejection-data #(encode (ready-state) (image-frame image)))))))
+  ;; Renderer: truncated mip bytes reject before any effect is minted.
+  (is (= :validation-failure
+         (:dao.postgraphics/reason
+           (rejection-data #(encode (ready-state)
+                                    (image-frame {:format :etc2-rgba8-unorm :width 32 :height 32
+                                                  :mips [(b/frozen (vec (repeat 1023 0)))]}))))))
+  ;; Mock: block-misaligned create rejects with -7.
+  (let [[_ events] (mock/handle-effect (mock/initial-state)
+                                       {:effect :wgpu/create-texture :req/id 1 :device-epoch 1 :res/id 1
+                                        :desc-bytes (b/encode-descriptor :texture
+                                                                         {:width 10 :height 10 :format 10 :usage 4 :mip-count 1})})]
+    (is (= :wgpu/error (:event (first events))))
+    (is (= -7 (:code (first events)))))
+  ;; Mock: truncated mip bytes and out-of-range mip indices reject with -7 and
+  ;; poison the texture resource.
+  (let [create {:effect :wgpu/create-texture :req/id 1 :device-epoch 1 :res/id 7
+                :desc-bytes (b/encode-descriptor :texture
+                                                 {:width 64 :height 64 :format 10 :usage 4 :mip-count 7})}
+        [created ok] (mock/handle-effect (mock/initial-state) create)
+        [created2 _] (mock/handle-effect created (assoc create :req/id 5 :res/id 8))
+        [_ ranged] (mock/handle-effect created2 {:effect :wgpu/write-texture :req/id 6 :device-epoch 1 :res/id 8
+                                                 :mip 7 :data-bytes (b/frozen (vec (repeat 16 0)))})
+        [poisoned failed] (mock/handle-effect created {:effect :wgpu/write-texture :req/id 2 :device-epoch 1 :res/id 7
+                                                       :mip 0 :data-bytes (b/frozen (vec (repeat 4095 0)))})
+        [_ rejected] (mock/handle-effect poisoned {:effect :wgpu/write-texture :req/id 3 :device-epoch 1 :res/id 7
+                                                   :mip 1 :data-bytes (b/frozen (vec (repeat 1024 0)))})]
+    (is (= :wgpu/ok (:event (first ok))))
+    (is (= -7 (:code (first ranged))))
+    (is (= -7 (:code (first failed))))
+    (is (true? (get-in poisoned [:resources 7 :poisoned?])))
+    (is (= -2 (:code (first rejected))))))
+
+
+(deftest compressed-mip-chain-upload-and-caching
+  (let [image (compressed-image :bc7-rgba-unorm 64 64 {:texture/mipmap true :cache-key :mat/base})
+        [s effects] (encode (ready-state) (image-frame image))
+        creates (filterv #(= :wgpu/create-texture (:effect %)) effects)
+        views (filterv #(= :wgpu/create-texture-view (:effect %)) effects)
+        writes (filterv #(= :wgpu/write-texture (:effect %)) effects)]
+    (is (= {:version 1 :width 64 :height 64 :format 10 :usage 4 :mip-count 7 :sample-count 1}
+           (b/decode-descriptor :texture (:desc-bytes (first creates)))))
+    (is (= {:version 1 :base-mip 0 :mip-count 7 :aspect 0 :dimension 0}
+           (b/decode-descriptor :view (:desc-bytes (first views)))))
+    (is (= (range 7) (mapv :mip writes)))
+    (is (= [4096 1024 256 64 16 16 16] (mapv #(bytes/length (:data-bytes %)) writes)))
+    (is (= {:gpu-texture-bytes 5488 :cpu-recovery-bytes 5488} (:residency s)))
+    (is (= 5488 (get-in s [:static-textures :mat/base :residency-bytes])))
+    ;; Cached re-encode: no texture effects, no double accounting.
+    (let [[s2 effects2] (encode s (image-frame image))]
+      (is (empty? (filterv #(#{:wgpu/create-texture :wgpu/write-texture} (:effect %)) effects2)))
+      (is (= (:residency s) (:residency s2))))
+    ;; Incomplete chain under :texture/mipmap rejects.
+    (is (= :validation-failure
+           (:dao.postgraphics/reason
+             (rejection-data #(encode (ready-state)
+                                      (image-frame {:format :bc7-rgba-unorm :width 64 :height 64 :texture/mipmap true
+                                                    :mips (subvec (mip-chain :bc7-rgba-unorm 64 64) 0 3)}))))))
+    (is (= :validation-failure
+           (:dao.postgraphics/reason
+             (rejection-data #(encode (ready-state)
+                                      (image-frame {:format :etc2-rgba8-unorm :width 32 :height 32 :texture/mipmap true
+                                                    :bytes (b/frozen (vec (repeat 1024 2)))}))))))
+    ;; Partial chain without the flag uploads exactly those levels.
+    (let [[_ fx] (encode (ready-state) (image-frame {:format :bc7-rgba-unorm :width 64 :height 64 :cache-key :mat/partial
+                                                     :mips (subvec (mip-chain :bc7-rgba-unorm 64 64) 0 3)}))
+          w (filterv #(= :wgpu/write-texture (:effect %)) fx)]
+      (is (= [0 1 2] (mapv :mip w)))
+      (is (= 3 (:mip-count (b/decode-descriptor :texture
+                                                (:desc-bytes (first (filterv #(= :wgpu/create-texture (:effect %)) fx))))))))
+    ;; Single-mip :bytes form on an ETC2-capable host.
+    (let [etc2-host (renderer/handle-event (renderer/initial-state config)
+                                           (mock/ready (mock/initial-state
+                                                         {:compression/features #{:texture-compression-etc2}})))
+          [s3 fx] (encode etc2-host (image-frame {:format :etc2-rgba8-unorm :width 32 :height 32 :cache-key :mat/single
+                                                  :bytes (b/frozen (vec (repeat 1024 2)))}))
+          w (filterv #(= :wgpu/write-texture (:effect %)) fx)]
+      (is (= [0] (mapv :mip w)))
+      (is (= 1024 (bytes/length (:data-bytes (first w)))))
+      (is (= {:gpu-texture-bytes 1024 :cpu-recovery-bytes 1024} (:residency s3))))))
+
+
+(deftest residency-accounting-budgets-and-lifecycle
+  (let [total 2744 ; bc4 64×64 full chain: 2048+512+128+32+8+8+8
+        image (compressed-image :bc4-r-unorm 64 64 {:cache-key :mat/rough})]
+    ;; Exact fit passes the caps; one byte under either cap rejects.
+    (let [[s fx] (encode (assoc-in (ready-state) [:config :gpu-texture-budget-bytes] total)
+                         (image-frame image))]
+      (is (= {:gpu-texture-bytes total :cpu-recovery-bytes total} (:residency s)))
+      (is (= 7 (count (filter #(= :wgpu/write-texture (:effect %)) fx)))))
+    (doseq [cap [:gpu-texture-budget-bytes :cpu-recovery-budget-bytes]]
+      (let [data (rejection-data #(encode (assoc-in (ready-state) [:config cap] (dec total))
+                                          (image-frame image)))]
+        (is (= :wgpu/resource-budget-exceeded (:dao.postgraphics/reason data)))
+        (is (= -7 (:code data)))))
+    ;; destroy-resource decrements both ledgers.
+    (let [[s fx] (encode (ready-state) (image-frame image))
+          tex-id (:res/id (first (filter #(= :wgpu/create-texture (:effect %)) fx)))
+          destroyed (renderer/destroy-resource s tex-id)]
+      (is (= {:gpu-texture-bytes 0 :cpu-recovery-bytes 0} (:residency destroyed)))
+      (is (= [:wgpu/destroy-resource] (mapv :effect (:outbound-pending destroyed)))))
+    ;; Destroying only the view releases the retained CPU copy; the GPU
+    ;; texture itself stays resident until its own destroy.
+    (let [[s fx] (encode (ready-state) (image-frame image))
+          view-id (:res/id (first (filter #(= :wgpu/create-texture-view (:effect %)) fx)))
+          view-destroyed (renderer/destroy-resource s view-id)]
+      (is (= {:gpu-texture-bytes total :cpu-recovery-bytes 0} (:residency view-destroyed))))
+    ;; Device loss zeroes GPU residency, keeps CPU recovery, and re-upload
+    ;; restores GPU without double-counting the retained CPU bytes.
+    (let [[s _] (encode (ready-state) (image-frame image))
+          lost (renderer/handle-event s {:event :wgpu/device-lost :device-epoch 1})
+          recovered (renderer/handle-event lost (mock/ready (mock/initial-state {:device-epoch 2})))
+          [s2 _] (encode recovered (image-frame image))]
+      (is (= {:gpu-texture-bytes 0 :cpu-recovery-bytes total} (:residency lost)))
+      (is (= {:gpu-texture-bytes total :cpu-recovery-bytes total} (:residency s2))))
+    ;; RGBA8 uploads count toward residency too (placeholder is 1×1×4).
+    (let [[s _] (encode (ready-state) [{:op/kind :draw/image :image/source :image/placeholder
+                                        :rect [0 0 8 8]}])]
+      (is (= {:gpu-texture-bytes 4 :cpu-recovery-bytes 4} (:residency s))))
+    ;; End-to-end through the mock device.
+    (let [rig (rig {})
+          _ (terminal/put-frame! (:frames rig) (image-frame image))
+          rendered (cycle-rig rig)]
+      (is (some #(= :wgpu/frame-presented (:event %)) (values (:events rendered))))
+      (is (= {:gpu-texture-bytes total :cpu-recovery-bytes total} (get-in rendered [:r :residency])))
+      (is (= 7 (count (filter #(= :wgpu/write-texture (:kind %)) (get-in rendered [:h :records]))))))
+    ;; Budget refusal at frame time emits no submit and no texture residency.
+    (let [rig (rig {})
+          _ (terminal/put-frame! (:frames rig) (image-frame image))
+          rejected (cycle-rig (assoc-in rig [:r :config :gpu-texture-budget-bytes] 100))]
+      (is (= [:wgpu/resource-budget-exceeded]
+             (mapv :reason (filter #(= :dao.terminal/rejection (:message/kind %))
+                                   (values (:signals rejected))))))
+      (is (empty? (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects rejected)))))
+      (is (= 0 (:gpu-texture-bytes (:residency (:r rejected))))))))
+
+
+(deftest ten-material-pbr-residency-accounting
+  ;; The v8-1 acceptance scene at toy scale: ten materials × five BC maps,
+  ;; accounted from real uploaded bytes, ≥4× under the RGBA8 equivalent.
+  (let [maps [:bc7-rgba-unorm :bc7-rgba-srgb :bc5-rg-unorm :bc4-r-unorm :bc4-r-unorm]
+        frame (vec (mapcat (fn [material]
+                             (map-indexed (fn [slot fmt]
+                                            {:op/kind :draw/image
+                                             :image/source (compressed-image fmt 64 64
+                                                                             {:cache-key [:material material :map slot]})
+                                             :rect [(* slot 4) (* material 2) 4 4]})
+                                          maps))
+                           (range 10)))
+        expected-compressed (* 10 (+ (* 2 (chain-total :bc7-rgba-unorm 64 64))
+                                     (chain-total :bc5-rg-unorm 64 64)
+                                     (* 2 (chain-total :bc4-r-unorm 64 64))))
+        expected-rgba8 (* 10 5 (rgba8-chain-total 64 64))
+        [s fx] (encode (ready-state) frame)]
+    (is (= 50 (count (filter #(= :wgpu/create-texture (:effect %)) fx))))
+    (is (= 219520 expected-compressed))
+    (is (= {:gpu-texture-bytes expected-compressed :cpu-recovery-bytes expected-compressed}
+           (:residency s)))
+    (is (< (* 4 expected-compressed) expected-rgba8))))
+
+
+(deftest compressed-texture-edge-cases-and-async-failure-cleanup
+  ;; Excessive mip-count on create-texture is rejected with -7 in mock_wgpu.
+  (let [m (mock/initial-state)
+        [_ over-mip-ev] (mock/handle-effect
+                          m {:effect :wgpu/create-texture :req/id 1 :device-epoch 1 :res/id 5
+                             :desc-bytes (b/encode-descriptor :texture
+                                                              {:width 64 :height 64 :format 10 :usage 4 :mip-count 99})})]
+    (is (= -7 (:code (first over-mip-ev)))))
+  ;; Creating a view on a poisoned compressed texture fails with -2.
+  (let [m (mock/initial-state)
+        [m _] (mock/handle-effect
+                m {:effect :wgpu/create-texture :req/id 1 :device-epoch 1 :res/id 7
+                   :desc-bytes (b/encode-descriptor :texture
+                                                    {:width 8 :height 8 :format 10 :usage 4 :mip-count 1})})
+        [m _] (mock/handle-effect
+                m {:effect :wgpu/write-texture :req/id 2 :device-epoch 1 :res/id 7 :mip 0
+                   :data-bytes (b/frozen [1 2 3])})
+        [_ view-ev] (mock/handle-effect
+                      m {:effect :wgpu/create-texture-view :req/id 3 :device-epoch 1 :res/id 8 :texture-id 7
+                         :desc-bytes (b/encode-descriptor :view {})})]
+    (is (= -2 (:code (first view-ev)))))
+  ;; ETC2 on BC/ASTC host and nil capabilities both reject with -8 / :wgpu/unsupported;
+  ;; invalid :mips alongside :bytes and unknown :format alongside :rgba reject cleanly.
+  (let [bc-astc (renderer/handle-event (renderer/initial-state config)
+                                       (mock/ready (mock/initial-state
+                                                     {:compression/features #{:texture-compression-bc :texture-compression-astc}})))
+        no-caps (assoc (ready-state) :capabilities nil)
+        etc2-img (compressed-image :etc2-rgba8-unorm 32 32 {:cache-key :mat/etc2})]
+    (is (= -8 (:code (rejection-data #(encode bc-astc (image-frame etc2-img))))))
+    (is (= -8 (:code (rejection-data #(encode no-caps (image-frame (compressed-image :bc7-rgba-unorm 32 32)))))))
+    (is (= :validation-failure
+           (:dao.postgraphics/reason
+             (rejection-data #(encode (ready-state)
+                                      (image-frame {:format :bc7-rgba-unorm :width 8 :height 8
+                                                    :mips :invalid :bytes (b/frozen (vec (repeat 64 1)))}))))))
+    (is (= :validation-failure
+           (:dao.postgraphics/reason
+             (rejection-data #(encode (ready-state)
+                                      (image-frame {:format :unknown-fmt :width 2 :height 2
+                                                    :rgba (b/frozen (vec (repeat 16 1)))})))))))
+  ;; Multi-texture frame budget refusal (Draw 1 fits, Draw 2 exceeds) emits no effects and zero residency change.
+  (let [img1 (compressed-image :bc4-r-unorm 64 64 {:cache-key :mat/b1})
+        img2 (compressed-image :bc4-r-unorm 64 64 {:cache-key :mat/b2})
+        one-size 2744
+        rig (rig {})
+        _ (terminal/put-frame! (:frames rig)
+                               [{:op/kind :draw/image :image/source img1 :rect [0 0 8 8]}
+                                {:op/kind :draw/image :image/source img2 :rect [8 0 8 8]}])
+        rejected (cycle-rig (assoc-in rig [:r :config :gpu-texture-budget-bytes] one-size))]
+    (is (= [:wgpu/resource-budget-exceeded]
+           (mapv :reason (filter #(= :dao.terminal/rejection (:message/kind %))
+                                 (values (:signals rejected))))))
+    (is (= 0 (get-in rejected [:r :residency :gpu-texture-bytes])))
+    (is (empty? (filter #(= :wgpu/create-texture (:effect %)) (values (:effects rejected))))))
+  ;; Async :wgpu/create-texture failure (-7 or -8) releases :gpu-texture-bytes back to 0.
+  (doseq [code [-7 -8]]
+    (let [img (compressed-image :bc4-r-unorm 64 64 {:cache-key (keyword (str "mat/fail-" code))})
+          rig (rig {:fail {:wgpu/create-texture code}})
+          _ (terminal/put-frame! (:frames rig) (image-frame img))
+          failed (cycle-rig rig)]
+      (is (= 0 (get-in failed [:r :residency :gpu-texture-bytes])))
+      (is (= 0 (get-in failed [:r :residency :cpu-recovery-bytes])))
+      (is (empty? (get-in failed [:r :texture-bytes]))))))
