@@ -105,7 +105,7 @@ Sizing: duration exceeds twice the renewal interval; the keep-alive interval sta
 
 ## Mode 2: The Fat Client (Mobile Continuations via UCF)
 
-Status: proposed. UCF version 1 was accepted on 2026-12-04 (`7bddccd3`). The [Mode 2 composition](./dao.star.mode2.md) uses fenced custody with a `dao.space` transactor as arbitration authority (`yin.vm.universal-continuation-format.md` §7.7, 7.7.8).
+Status: implemented (Slices 0–2 landed in 67ac2601). UCF version 1 was accepted on 2026-12-04 (`7bddccd3`). The [Mode 2 composition](./dao.star.mode2.md) uses fenced custody with a `dao.space` transactor as arbitration authority (`yin.vm.universal-continuation-format.md` §7.7, 7.7.8).
 
 While `dao.star` champions the dumb terminal, it is not locked into it. Because `yin.vm` continuations are pure data, they can cross the network boundary to act as SPA-style fat clients for browser-side execution after authority admission of each input.
 

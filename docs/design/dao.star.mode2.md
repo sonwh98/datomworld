@@ -1,6 +1,6 @@
 # dao.star Mode 2
 
-Status: Proposed. Subordinate to [datom.world](datom.world.md), [dao.star](dao.star.md), [accepted UCF v1](yin.vm.universal-continuation-format.md), [dao.jing](dao.jing.md), [remote streams](dao.stream.remote.md) and [dao.lease](dao.lease.md). Each slice has its own executable acceptance boundary. The owner confirmed notice-only SSE and WebSocket content retrieval on 2026-12-04.
+Status: Implemented (Slices 0–2 landed in 67ac2601). Subordinate to [datom.world](datom.world.md), [dao.star](dao.star.md), [accepted UCF v1](yin.vm.universal-continuation-format.md), [dao.jing](dao.jing.md), [remote streams](dao.stream.remote.md) and [dao.lease](dao.lease.md). Each slice has its own executable acceptance boundary. The owner confirmed notice-only SSE and WebSocket content retrieval on 2026-12-04.
 
 ## Slice 0 — project and park in one browser
 
