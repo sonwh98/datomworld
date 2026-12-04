@@ -283,9 +283,24 @@
                    (or (not= (:xr/session-epoch e) (:xr/session-epoch surface))
                        (not= (:alpha-mode e) (:alpha-mode surface))))
           (throw (ex-info "Submission does not match XR surface" {:code -7})))
+        (when (contains? e :xr/layers)
+          (b/check! (= :xr-stereo (:surface/kind surface)) "XR layers require an xr-stereo surface")
+          (lower/check-xr-layer-limit! (count (:xr/layers e))
+                                       (get-in surface [:xr/capabilities :max-quad-layers] 0))
+          (doseq [{:keys [view-id]} (:xr/layers e)]
+            (if (= :external-texture (get-in s [:resources view-id :kind]))
+              (let [external (require-resource s view-id :external-texture)]
+                (b/check! (= (:device-epoch s) (:device-epoch external))
+                          "Invalid XR layer external texture"))
+              (let [texture-view (require-resource s view-id :view)
+                    tex (require-resource s (:texture-id texture-view) :texture)]
+                (b/check! (= 1 (get-in tex [:desc :sample-count] 1))
+                          "XR layer source must be single-sample")
+                (b/check! (= 0 (get-in texture-view [:desc :aspect] 0))
+                          "XR layer source must be a color view")))))
         [s (merge (submit (merge s surface) e)
                   (select-keys e [:xr/session-epoch :xr/frame-seq :xr/submitted-eyes
-                                  :xr/pass-eyes :alpha-mode]))])
+                                  :xr/pass-eyes :alpha-mode :xr/layers]))])
       :wgpu/resize
       (let [id (get e :surface/id (:primary-surface-id s))
             surface (get (:surfaces s) id

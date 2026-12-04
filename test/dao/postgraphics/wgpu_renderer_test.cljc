@@ -1837,3 +1837,96 @@
              (select-keys (last (values events)) [:event :code])))
       (is (nil? (get-in r [:surfaces :stereo])))
       (is (nil? (get-in h [:surfaces :stereo]))))))
+
+
+(deftest xr-compositor-layer-submission
+  (let [{:keys [frames events effects h] :as attached}
+        (cycle-rig (update (rig {}) :r #(-> %
+                                            (renderer/handle-effect xr-attach)
+                                            (renderer/handle-effect external-import))))
+        pose {:position [1 2 -3] :orientation [0 0 0 1]}
+        begin (mock/xr-frame-begin h :stereo {:xr/frame-seq 1 :xr/should-render? true
+                                              :xr/head-pose pose})
+        layer {:op/kind :xr/layer-quad :layer/pose pose :layer/size [2 1]
+               :layer/space :world :layer/alpha-mode :premultiplied :layer/order 5}
+        ops [{:op/kind :target/push :target/id :panel :target/width 32 :target/height 16}
+             rect {:op/kind :target/pop}
+             (assoc layer :layer/id :target-quad :layer/source :panel)
+             (assoc layer :layer/id :external-quad :layer/source [:external :foreign/id])
+             (assoc layer :op/kind :xr/layer-cylinder :layer/id :external-cylinder
+                    :layer/source [:external :foreign/id] :layer/radius-m 2
+                    :layer/space :head-locked)]
+        _ (stream/append! events begin)
+        _ (terminal/put-frame! frames (assoc (select-keys begin [:surface/id :xr/session-epoch :xr/frame-seq])
+                                             :frame ops))
+        rendered (cycle-rig attached)
+        submit (last (filter #(= :wgpu/submit-frame (:effect %)) (values effects)))
+        layers (:xr/layers submit)
+        resources (get-in rendered [:h :resources])
+        decoded (:decoded (last (filter #(= :wgpu/submit-frame (:kind %)) (get-in rendered [:h :records]))))]
+    (is (= layers (:xr/layers decoded)))
+    (is (= [:target-quad :external-quad :external-cylinder] (mapv :layer/id layers)))
+    (is (= [0 1 2] (mapv :layer/submission-index layers)))
+    (is (= [:view :external-texture :external-texture]
+           (mapv #(get-in resources [(:view-id %) :kind]) layers)))
+    (is (= (mapv #(select-keys % [:layer/pose :layer/size :layer/order :layer/alpha-mode :layer/radius-m])
+                 (drop 3 ops))
+           (mapv #(select-keys % [:layer/pose :layer/size :layer/order :layer/alpha-mode :layer/radius-m])
+                 layers)))
+    (is (some #(= :wgpu/frame-presented (:event %)) (values events)))
+    (let [restricted (assoc-in (:h rendered) [:surfaces :stereo :xr/capabilities :max-quad-layers] 2)
+          [_ rejected] (mock/handle-effect restricted (update submit :req/id + 1000))
+          [_ missing] (mock/handle-effect (:h rendered)
+                                          (-> submit
+                                              (update :req/id + 1001)
+                                              (assoc-in [:xr/layers 0 :view-id] 999999)))]
+      (is (= {:event :wgpu/unsupported :code -8}
+             (select-keys (last rejected) [:event :code])))
+      (is (= -2 (:code (first missing)))))
+    ;; Verify :dao.terminal/presented-geometry carries :xr/layer? nodes with stage-resolved shapes
+    (let [geom (last (filter #(= :dao.terminal/presented-geometry (:message/kind %))
+                             (values (:signals rendered))))
+          xr-regions (filterv :xr/layer? (:nodes geom))]
+      (is (= [:target-quad :external-quad :external-cylinder] (mapv :layer/id xr-regions)))
+      (is (= [:quad3d :quad3d :xr/cylinder]
+             (mapv #(if (:quad3d %) :quad3d :xr/cylinder) xr-regions))))
+    ;; End-to-end renderer refusal when exceeding :max-quad-layers (-8 / :wgpu/unsupported, zero submits)
+    (let [over-limit (mapv #(assoc layer :layer/id (keyword (str "l" %)) :layer/source [:external :foreign/id]) (range 5))
+          begin2 (mock/xr-frame-begin (:h rendered) :stereo {:xr/frame-seq 2 :xr/should-render? true :xr/head-pose pose})
+          _ (stream/append! events begin2)
+          _ (terminal/put-frame! frames (assoc (select-keys begin2 [:surface/id :xr/session-epoch :xr/frame-seq])
+                                               :frame over-limit))
+          before-submits (count (filter #(= :wgpu/submit-frame (:effect %)) (values effects)))
+          rejected-e2e (cycle-rig rendered)
+          after-submits (count (filter #(= :wgpu/submit-frame (:effect %)) (values effects)))
+          last-sig (last (filter #(= :dao.terminal/rejection (:message/kind %)) (values (:signals rejected-e2e))))]
+      (is (= :wgpu/unsupported (:reason last-sig)))
+      (is (= -8 (:code last-sig)))
+      (is (= before-submits after-submits)))
+    ;; mock_wgpu rejects -7 on non-view resource ID (buffer) and non-XR primary surface
+    (let [buf-id (some (fn [[k v]] (when (= :buffer (:kind v)) k)) resources)
+          [_ bad-view] (mock/handle-effect (:h rendered)
+                                           (-> submit (update :req/id + 1002)
+                                               (assoc-in [:xr/layers 0 :view-id] buf-id)))
+          [_ non-xr] (mock/handle-effect (mock/initial-state {})
+                                         (-> submit (assoc :surface/id :primary :req/id 1003)))]
+      (is (= -7 (:code (first bad-view))))
+      (is (= -7 (:code (first non-xr)))))
+    ;; Same-frame persistent target init (:target/next-revision 2) -> :xr/layer-quad (:target/expected-revision 2)
+    (let [create-p {:effect :wgpu/create-persistent-target :device-epoch 1 :target/id :p-panel
+                    :width 32 :height 16 :format :rgba8}
+          rig-p (-> rendered
+                    (update :r renderer/handle-effect create-p)
+                    cycle-rig)
+          begin3 (mock/xr-frame-begin (:h rig-p) :stereo {:xr/frame-seq 3 :xr/should-render? true :xr/head-pose pose})
+          _ (stream/append! events begin3)
+          p-ops [{:op/kind :target/push :target/id :p-panel :target/persistent? true
+                  :target/load :clear :target/next-revision 2}
+                 rect
+                 {:op/kind :target/pop}
+                 (assoc layer :layer/id :p-quad :layer/source :p-panel :target/expected-revision 2)]
+          _ (terminal/put-frame! frames (assoc (select-keys begin3 [:surface/id :xr/session-epoch :xr/frame-seq])
+                                               :frame p-ops))
+          done-p (cycle-rig rig-p)]
+      (is (= 2 (get-in done-p [:r :persistent-targets :p-panel :revision])))
+      (is (= [:p-quad] (mapv :layer/id (:xr/layers (last (filter #(= :wgpu/submit-frame (:effect %)) (values effects))))))))))
