@@ -11,6 +11,7 @@
       matrix4-translation-only? op->mat4 resolve-clip-rect
       transform-point transformed-rect cart-rect->screen]]
     [dao.gui.event.policy :as policy]
+    [dao.gui.event.trace :as trace]
     [dao.postgraphics.validation :as v]
     [dao.postgraphics.font :as font]))
 
@@ -164,6 +165,206 @@
     (assoc target :revision revision :initialized? true)))
 
 
+;; ---------------------------------------------------------------------------
+;; v8-3 §4.1 cascaded directional shadows (CSM)
+;; ---------------------------------------------------------------------------
+
+(def max-shadow-cascades
+  "Upper bound on explicit :shadow/source cascades (v8 §4.1: 1..4, computed
+   purely upstream from the camera frustum; the terminal never fits them)."
+  4)
+
+
+(def ^:private shadow-filters #{:pcf-2x2-r1})
+
+
+(defn shadow-cascades
+  "Cascade vector of a :shadow/source: the v8 §4.1 cascaded form supplies
+   :cascades directly, the v5 §5.2 single-map form is one cascade."
+  [shadow]
+  (if (contains? shadow :cascades) (:cascades shadow) [shadow]))
+
+
+(defn normalize-shadow-source
+  "Canonical lowered :shadow/source: always an explicit :cascades vector plus
+   an explicit :bias per cascade and an explicit :filter, so encoders and the
+   reference evaluators never branch on the authored shape."
+  [shadow]
+  {:cascades (mapv (fn [cascade]
+                     (-> (select-keys cascade
+                                      [:target/id :world-to-shadow :bias :split-depth])
+                         (update :bias #(or % 0.0))))
+                   (shadow-cascades shadow))
+   :filter (get shadow :filter :pcf-2x2-r1)})
+
+
+(defn- validate-shadow-target!
+  "A cascade's :target/id must name an existing, inactive, single-sample
+   :depth render target (v5 §5.2 renders the map with ordinary depth
+   target push/draw/pop)."
+  [id target-stack produced-targets opts]
+  (when-not (keyword? id)
+    (v/reject! "Shadow :target/id must be a keyword render target id"))
+  (check-target-source! id target-stack produced-targets opts)
+  (let [entry (or (get produced-targets id) (get (:persistent-targets opts) id))]
+    (when-not entry
+      (v/reject! "Shadow target refers to a missing render target"))
+    (when-not (= :depth (:format entry))
+      (v/reject! "Shadow target must be a :depth render target"))))
+
+
+(defn- validate-shadow-source!
+  [op target-stack produced-targets opts]
+  (let [shadow (:shadow/source op)]
+    (when-not (map? shadow)
+      (v/reject! ":shadow/source must be a map"))
+    (when (contains? shadow :filter)
+      (let [f (:filter shadow)]
+        (when-not (contains? shadow-filters f)
+          (v/reject! (str "Unsupported :shadow/source :filter: " f)))))
+    (when (contains? shadow :cascades)
+      (when-not (vector? (:cascades shadow))
+        (v/reject! ":shadow/source :cascades must be a vector")))
+    (let [cascaded? (contains? shadow :cascades)
+          cascades (shadow-cascades shadow)]
+      (when (empty? cascades)
+        (v/reject! ":shadow/source requires at least one cascade"))
+      (when (> (count cascades) max-shadow-cascades)
+        (v/reject! (str ":shadow/source admits at most " max-shadow-cascades
+                        " cascades")))
+      (doseq [cascade cascades]
+        (when-not (map? cascade)
+          (v/reject! "Shadow cascade must be a map"))
+        (validate-shadow-target! (:target/id cascade) target-stack
+                                 produced-targets opts)
+        (when-not (matrix-valid-numbers? (:world-to-shadow cascade) 16)
+          (v/reject! "Shadow :world-to-shadow must be a 16-element vector of finite numbers"))
+        (let [bias (get cascade :bias 0.0)]
+          (when-not (and (v/finite-number? bias) (<= 0.0 (double bias)))
+            (v/reject! "Shadow :bias must be a non-negative finite number")))
+        (when (or cascaded? (contains? cascade :split-depth))
+          (when-not (v/finite-number? (:split-depth cascade))
+            (v/reject! "Shadow :split-depth must be a finite number"))))
+      ;; v8 §5: non-monotonic :split-depth rejects.
+      (when cascaded?
+        (doseq [[near far] (partition 2 1 (mapv :split-depth cascades))]
+          (when-not (< (double near) (double far))
+            (v/reject! "Shadow :split-depth values must strictly increase")))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v5 §5.4 / v8 §4.2 :draw/post
+;; ---------------------------------------------------------------------------
+
+(def ^:private post-kernels
+  #{:ssao-r1 :ssao-bilateral-blur-r1 :bloom-extract-r1 :blur5-x-r1 :blur5-y-r1
+    :tonemap-reinhard-r1 :tonemap-reinhard-bloom-r1})
+
+
+(defn- post-input-entry
+  [source produced-targets opts]
+  (or (get produced-targets source) (get (:persistent-targets opts) source)))
+
+
+(defn- validate-post-inputs!
+  [op target-stack produced-targets opts]
+  (let [inputs (:post/inputs op)]
+    (when-not (and (map? inputs) (seq inputs))
+      (v/reject! ":draw/post requires a non-empty :post/inputs map"))
+    (doseq [[slot source] (sort-by first trace/edn-compare inputs)]
+      (when-not (keyword? slot)
+        (v/reject! ":draw/post :post/inputs slots must be keywords"))
+      (when-not (keyword? source)
+        (v/reject! ":draw/post :post/inputs values must be render target ids"))
+      (check-target-source! source target-stack produced-targets
+                            (cond-> opts
+                              (contains? op :target/expected-revision)
+                              (assoc :target/expected-revision
+                                     (:target/expected-revision op))))
+      (when-not (post-input-entry source produced-targets opts)
+        (v/reject! "Post input must name a render target")))))
+
+
+(defn- check-positive-param!
+  [kernel params k]
+  (when (contains? params k)
+    (when-not (and (v/finite-number? (get params k))
+                   (> (double (get params k)) 0.0))
+      (v/reject! (str kernel " " k " must be a positive finite number")))))
+
+
+(defn- check-nonneg-param!
+  [kernel params k]
+  (when (contains? params k)
+    (when-not (and (v/finite-number? (get params k))
+                   (<= 0.0 (double (get params k))))
+      (v/reject! (str kernel " " k " must be a non-negative finite number")))))
+
+
+(defn- validate-post-kernel!
+  [op produced-targets opts]
+  (let [kernel (:post/kernel op)
+        inputs (:post/inputs op)
+        params (get op :post/params {})
+        require-format! (fn [slot pred msg]
+                          (let [entry (post-input-entry (get inputs slot) produced-targets opts)]
+                            (when-not (pred (:format entry))
+                              (v/reject! msg))))]
+    (when-not (map? params)
+      (v/reject! ":draw/post :post/params must be a map"))
+    (case kernel
+      :ssao-r1
+      (do (when-not (contains? inputs :depth)
+            (v/reject! ":ssao-r1 requires a :depth :post/inputs entry"))
+          (require-format! :depth #(= :depth %) ":ssao-r1 :depth input must be a :depth target")
+          (when-not (matrix-valid-numbers? (:inv-projection params) 16)
+            (v/reject! ":ssao-r1 :inv-projection must be a 16-element vector of finite numbers"))
+          (check-positive-param! :ssao-r1 params :radius)
+          (check-nonneg-param! :ssao-r1 params :bias))
+      :ssao-bilateral-blur-r1
+      (do (when-not (contains? inputs :depth)
+            (v/reject! ":ssao-bilateral-blur-r1 requires a :depth :post/inputs entry"))
+          (require-format! :depth #(= :depth %) ":ssao-bilateral-blur-r1 :depth input must be a :depth target")
+          (let [color-slot (cond (contains? inputs :color) :color
+                                 (contains? inputs :ssao) :ssao
+                                 :else nil)]
+            (when-not color-slot
+              (v/reject! ":ssao-bilateral-blur-r1 requires a :color or :ssao :post/inputs entry"))
+            (require-format! color-slot #(not= :depth %)
+                             ":ssao-bilateral-blur-r1 color/ssao input must be a color target"))
+          (check-positive-param! :ssao-bilateral-blur-r1 params :depth-sigma)
+          (check-positive-param! :ssao-bilateral-blur-r1 params :spatial-sigma))
+      :bloom-extract-r1
+      (do (when-not (contains? inputs :color)
+            (v/reject! ":bloom-extract-r1 requires a :color :post/inputs entry"))
+          (check-nonneg-param! :bloom-extract-r1 params :threshold))
+      (:blur5-x-r1 :blur5-y-r1)
+      (when-not (contains? inputs :color)
+        (v/reject! (str kernel " requires a :color :post/inputs entry")))
+      :tonemap-reinhard-r1
+      (do (when-not (contains? inputs :color)
+            (v/reject! ":tonemap-reinhard-r1 requires a :color :post/inputs entry"))
+          (check-positive-param! :tonemap-reinhard-r1 params :exposure))
+      :tonemap-reinhard-bloom-r1
+      (do (when-not (and (contains? inputs :color) (contains? inputs :bloom))
+            (v/reject! ":tonemap-reinhard-bloom-r1 requires :color and :bloom :post/inputs entries"))
+          (check-positive-param! :tonemap-reinhard-bloom-r1 params :exposure)
+          (check-nonneg-param! :tonemap-reinhard-bloom-r1 params :bloom-strength))
+      nil)))
+
+
+(defn- validate-post!
+  [op target-stack produced-targets opts]
+  (when-not (contains? post-kernels (:post/kernel op))
+    (v/reject! (str "Unknown :post/kernel: " (:post/kernel op))))
+  (let [top (:id (first target-stack))
+        top-entry (when (not= :default top) (post-input-entry top produced-targets opts))]
+    (when (= :depth (:format top-entry))
+      (v/reject! ":draw/post cannot render into a :depth target")))
+  (validate-post-inputs! op target-stack produced-targets opts)
+  (validate-post-kernel! op produced-targets opts))
+
+
 (defn- validate-2d!
   [op model-stack target-stack produced-targets {:keys [supports-image?] :as opts}]
   (when-not (matrix4-affine? (first model-stack))
@@ -313,7 +514,9 @@
         (when-let [shininess (:material/shininess op)]
           (when-not (and (v/finite-number? shininess) (> shininess 0.0))
             (v/reject!
-              "draw3d/mesh :material/shininess must be positive")))))))
+              "draw3d/mesh :material/shininess must be positive")))
+        (when (contains? op :shadow/source)
+          (validate-shadow-source! op target-stack produced-targets opts))))))
 
 
 ;; ---------------------------------------------------------------------------
@@ -656,6 +859,19 @@
                                       has-camera?
                                       lighting-enabled?
                                       persistent-targets))))
+             :draw/post
+             (if-not (:supports-render-targets? opts)
+               (v/reject! :unsupported-op
+                          "draw/post not supported by this backend")
+               (do (validate-post! op target-stack produced-targets opts)
+                   (recur (next ops)
+                          model-stack
+                          clip-depth
+                          target-stack
+                          produced-targets
+                          has-camera?
+                          lighting-enabled?
+                          persistent-targets)))
              (:draw/fill-rect :draw/stroke-rect :draw/fill-circle
                               :draw/stroke-circle :draw/path
                               :draw/text :draw/image)
@@ -730,6 +946,16 @@
     :else (v/reject! :unloadable-image "Image source is absent from realized resource cache")))
 
 
+(defn- post-inputs
+  "Resolve a :draw/post op's :post/inputs into [[slot resource] …] in the
+   total EDN slot order, so every host binds the same texture slots for the
+   same authored frame (v5 §5.4)."
+  [op state opts]
+  (mapv (fn [[slot source]]
+          [slot (resolve-source! source op state opts)])
+        (sort-by first trace/edn-compare (:post/inputs op))))
+
+
 (defn- intersect-rect
   [[x y w h] [a b c d]]
   (let [l (max x a) t (max y b)]
@@ -785,7 +1011,7 @@
 
 (def ^:private draw-kinds
   #{:draw/fill-rect :draw/stroke-rect :draw/fill-circle :draw/stroke-circle
-    :draw/path :draw/text :draw/image
+    :draw/path :draw/text :draw/image :draw/post
     :draw3d/lines :draw3d/triangles :draw3d/mesh})
 
 
@@ -1096,13 +1322,33 @@
                                :model-m (first (:model-stack state)),
                                :clips (mapv clip-screen-rect (:clip-stack state)),
                                :op/meta (:op/meta op)}))
+               :draw/post
+               ;; v5 §5.4: a post draw ignores model/camera/depth state, takes
+               ;; the full active-target viewport with the resolved scissor,
+               ;; and disables depth test/write for itself only — the authored
+               ;; :depth-test/:depth-write state below is left untouched.
+               (append-draw state
+                            {:pipeline :draw-post,
+                             :op/kind :draw/post,
+                             :op op,
+                             :kernel (:post/kernel op),
+                             :inputs (post-inputs op state opts),
+                             :params (get op :post/params {}),
+                             :depth-test false,
+                             :depth-write false,
+                             :clips (mapv clip-screen-rect (:clip-stack state)),
+                             :op/meta (:op/meta op)})
                (:draw3d/lines :draw3d/triangles :draw3d/mesh)
                (let [resource (when-let [source (:texture/source op)]
                                 (resolve-source! source op state opts))
                      model-m (first (:model-stack state))
                      mvp (mat4-mul (:camera-matrix state) model-m)
                      op' (cond-> (dissoc op :op/meta)
-                           resource (assoc :texture/source resource))]
+                           resource (assoc :texture/source resource)
+                           (and (= :draw3d/mesh (:op/kind op))
+                                (:shadow/source op))
+                           (assoc :shadow/source
+                                  (normalize-shadow-source (:shadow/source op))))]
                  (append-draw state
                               {:pipeline (case (:op/kind op)
                                            :draw3d/lines :line-3d

@@ -106,16 +106,29 @@
                       (b/check! (and (odd? (quot (:usage v) 8)) (zero? (mod o 256)) (<= (+ o 192) (:size v))) "Invalid uniform range/alignment")
                       (recur (next rs) pass pipe vertex v sampled (conj decoded r)))
           :texture (let [id (:view-id r)
-                         aspect (get pipe :texture-sample-kind 0)
-                         external (get-in s [:resources id])
+                         resource (get-in s [:resources id])
+                         ;; v8-3 §4 / v5 §7.2: kinds 7+ bind mixed color and
+                         ;; depth maps, so the aspect comes from the bound view
+                         ;; itself, not the pipeline-wide texture_sample_kind.
+                         mixed? (b/mixed-binding-kind? (get pipe :kind 0))
+                         aspect (if mixed?
+                                  (if (= :external-texture (:kind resource))
+                                    0 (get-in resource [:desc :aspect] 0))
+                                  (get pipe :texture-sample-kind 0))
+                         external resource
                          [v t] (if (= :external-texture (:kind external))
                                  (do (b/check! (and (zero? aspect)
                                                     (= (:device-epoch s) (:device-epoch external)))
                                                "Invalid external texture binding")
                                      [external nil])
                                  (view s id aspect))
-                         _ (when t (b/check! (= 1 (get-in t [:desc :sample-count] 1))
-                                             "Cannot bind multisampled texture"))
+                         _ (when t
+                             (b/check! (= 1 (get-in t [:desc :sample-count] 1))
+                                       "Cannot bind multisampled texture")
+                             (when mixed?
+                               (b/check! (= (if (= 5 (get-in t [:desc :format])) 1 0)
+                                            (get-in v [:desc :aspect]))
+                                         "Texture binding aspect mismatches its format")))
                          _ (require-resource s (:sampler-id r) :sampler)]
                      (doseq [id [(:color-id pass) (:depth-id pass) (:resolve-id pass)] :when (and id (pos? id))]
                        (let [a (require-resource s id :view) x (:desc a) y (:desc v)]
@@ -134,7 +147,7 @@
                      (recur (next rs) pass pipe vertex uniform sampled (conj decoded (assoc r :x x :y y :w sw :h sh))))
           (:draw :draw-indexed)
           (do (b/check! pipe "Missing pipeline")
-              (when (#{1 2 3} (:kind pipe))
+              (when (#{1 2 3 7 8} (:kind pipe))
                 (b/check! (seq sampled) "Missing texture binding for textured pipeline"))
               (when (= :draw-indexed (:op r))
                 (let [[buffer binding] (:index pass)

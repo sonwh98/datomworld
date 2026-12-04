@@ -759,6 +759,252 @@
     (mapv #(bytes/get data (+ offset %)) (range 4))))
 
 
+;; ---------------------------------------------------------------------------
+;; v8-3 reference evaluators: cascaded directional shadows + SSAO
+;;
+;; Pure portable counterparts of the GPU kernels (v8 §4). They take injected
+;; accessor closures (:depth-at and friends) instead of host arrays, so the
+;; same code runs on every host; nothing here reads GPU output.
+;; ---------------------------------------------------------------------------
+
+(defn select-cascade
+  "Deterministic CSM cascade selection (v8 §4.1). split-depths are the
+   strictly increasing view-depth far bounds of cascades 0..n-1; the first
+   cascade whose split-depth reaches view-depth wins, and fragments beyond the
+   last bound clamp to the final cascade. No automatic fitting — splits are
+   producer-authored upstream."
+  [split-depths view-depth]
+  (let [d (double view-depth)]
+    (or (first (keep-indexed (fn [i split]
+                               (when (<= d (double split)) i))
+                             split-depths))
+        (dec (count split-depths)))))
+
+
+(defn- shadow-uv
+  "Map a world position through a column-major world-to-shadow matrix to
+   normalized top-down shadow-map UVs (v=0 at ndc-y=+1, matching render-3d!
+   and WebGPU render targets) plus the projected light depth in v2 NDC z [0,1].
+   Returns nil outside the light frustum (outside is lit per v5 §5.2)."
+  [world-to-shadow world-pos]
+  (let [[x y z w] (math/clip-coords world-to-shadow world-pos)]
+    (when (> (double w) v/EPSILON)
+      (let [ndc-x (/ x w) ndc-y (/ y w) ndc-z (/ z w)]
+        (when (and (<= -1.0 ndc-x 1.0) (<= -1.0 ndc-y 1.0) (<= 0.0 ndc-z 1.0))
+          {:u (* 0.5 (+ 1.0 ndc-x)), :v (* 0.5 (- 1.0 ndc-y)), :depth ndc-z})))))
+
+
+(defn sample-csm-pcf-2x2
+  "Fixed 2×2 PCF shadow visibility for one fragment (v5 §5.2 / v8 §4.1).
+   shadow-map is {:width w :height h :depth-at (fn [tx ty] -> stored light
+   depth in [0,1])} sampled at texel centers. The projected depth minus the
+   explicit nonnegative bias is compared against the four clamped neighboring
+   depth texels around the projected coordinate; the four visibility bits
+   average. Returns 1.0 (lit) outside the light frustum."
+  [{:keys [width height depth-at]} world-to-shadow bias world-pos]
+  (let [w (int width) h (int height)]
+    (if-let [{:keys [u v depth]} (shadow-uv world-to-shadow world-pos)]
+      (let [cx (- (* u w) 0.5)
+            cy (- (* v h) 0.5)
+            x0 (int (math/mfloor cx))
+            y0 (int (math/mfloor cy))
+            clamp-x (fn [tx] (max 0 (min (dec w) tx)))
+            clamp-y (fn [ty] (max 0 (min (dec h) ty)))
+            ref (- depth (double bias))
+            lit (fn [tx ty]
+                  (if (<= ref (double (depth-at (clamp-x tx) (clamp-y ty)))) 1.0 0.0))]
+        (/ (+ (lit x0 y0) (lit (inc x0) y0) (lit x0 (inc y0)) (lit (inc x0) (inc y0)))
+           4.0))
+      1.0)))
+
+
+(defn cascade-texel-density
+  "Shadow texels per world unit for one cascade of a directional light: the
+   map width times the NDC-x gradient of the column-major world-to-shadow
+   matrix, halved because NDC spans two units. A directional light matrix is
+   affine, so the gradient is position independent; a degenerate or
+   perspective row yields 0.0. Cascades covering a wider frustum slice over
+   the same map size step this density down (v8 §6 v8-3 gate)."
+  [world-to-shadow map-width]
+  (let [w (double (nth world-to-shadow 15 0.0))
+        gradient (math/msqrt (+ (math/mpow (double (nth world-to-shadow 0)) 2.0)
+                                (math/mpow (double (nth world-to-shadow 4)) 2.0)
+                                (math/mpow (double (nth world-to-shadow 8)) 2.0)))]
+    (if (or (< (math/mabs w) v/EPSILON) (< gradient v/EPSILON))
+      0.0
+      (* (double map-width) 0.5 (/ gradient (math/mabs w))))))
+
+
+;; --- SSAO (v8 §4.2): fixed revisioned hemisphere kernel + bilateral blur ---
+
+(def ssao-kernel-size-r1
+  "Revisioned :ssao-r1 hemisphere kernel sample count."
+  16)
+
+
+(defn- radical-inverse-2
+  "Van der Corput radical inverse in base 2, pure integer arithmetic."
+  [n]
+  (loop [n (int n) weight 0.5 acc 0.0]
+    (if (zero? n)
+      acc
+      (recur (quot n 2) (* weight 0.5) (+ acc (* (mod n 2) weight))))))
+
+
+(defn ssao-kernel-direction-r1
+  "Fixed revisioned hemisphere-kernel direction i in [0, ssao-kernel-size-r1):
+   stratified hemisphere spiral — height z = (i+0.5)/N, azimuth from the
+   golden bit-reversed sequence. Unit length by construction; no host
+   randomness, so the kernel is byte-stable across hosts."
+  [i]
+  (let [z (/ (+ (double i) 0.5) ssao-kernel-size-r1)
+        r (math/msqrt (- 1.0 (* z z)))
+        phi (* 2.0 math/PI (radical-inverse-2 (inc (int i))))]
+    [(* r (math/mcos phi)) (* r (math/msin phi)) z]))
+
+
+(defn- unproject-ndc
+  "Inverse-project NDC [x y z] to view space (camera at the origin looking
+   down -z) through a column-major 16-vec inverse projection."
+  [inv-projection x y z]
+  (let [[cx cy cz cw] (math/clip-coords inv-projection [x y z])]
+    (when (> (double cw) v/EPSILON)
+      [(/ cx cw) (/ cy cw) (/ cz cw)])))
+
+
+(defn- cross3
+  [[ax ay az] [bx by bz]]
+  [(- (* ay bz) (* az by))
+   (- (* az bx) (* ax bz))
+   (- (* ax by) (* ay bx))])
+
+
+(defn- scale3
+  [[x y z] k]
+  [(* (double x) (double k)) (* (double y) (double k)) (* (double z) (double k))])
+
+
+(defn- orient-to-camera
+  "Flip a reconstructed view-space normal so it faces the camera, which the
+   supplied inverse projection places at the view-space origin."
+  [normal p]
+  (let [n (math/vec3-normalize normal)]
+    (if (> (math/dot3 n p) 0.0) (scale3 n -1.0) n)))
+
+
+(defn- tangent-frame
+  "Orthonormal [tangent bitangent] spanning the plane of a unit normal, built
+   from a fixed helper axis so the frame is a pure function of the normal."
+  [normal]
+  (let [helper (if (< (math/mabs (double (nth normal 0))) 0.9)
+                 [1.0 0.0 0.0]
+                 [0.0 1.0 0.0])
+        tangent (math/vec3-normalize (cross3 helper normal))]
+    [tangent (cross3 normal tangent)]))
+
+
+(defn ssao-r1-occlusion
+  "Deterministic :ssao-r1 hemisphere-kernel occlusion for one pixel of a depth
+   buffer (v8 §4.2). depth-buffer is {:width w :height h :depth-at (fn [px py]
+   -> NDC z in [0,1])}; inv-projection is the op's column-major 16-vec, whose
+   strict inverse reprojects kernel samples. The surface normal comes from
+   screen-space derivatives of the unprojected position, oriented toward the
+   camera; each of the ssao-kernel-size-r1 hemisphere directions is placed in
+   that tangent frame at radius, reprojected, and counts as occluded when the
+   stored surface at the landing pixel is nearer the camera than the sample by
+   more than bias, inside the radius range check. Returns occlusion in [0,1]
+   (1 = fully occluded), or 0.0 when the pixel does not unproject."
+  [{:keys [width height depth-at]} inv-projection radius bias px py]
+  (let [w (int width) h (int height)
+        radius (double radius) bias (double bias)
+        projection (math/mat4-invert (mapv double inv-projection))
+        clamp-x (fn [x] (max 0 (min (dec w) (int (math/mfloor (+ (double x) 0.5))))))
+        clamp-y (fn [y] (max 0 (min (dec h) (int (math/mfloor (+ (double y) 0.5))))))
+        ndc-x (fn [x] (- (* 2.0 (/ (+ (double x) 0.5) (double w))) 1.0))
+        ndc-y (fn [y] (- 1.0 (* 2.0 (/ (+ (double y) 0.5) (double h)))))
+        view-at (fn [x y]
+                  (unproject-ndc inv-projection (ndc-x x) (ndc-y y)
+                                 (double (depth-at (clamp-x x) (clamp-y y)))))
+        view-depth (fn [p] (- (double (nth p 2))))]
+    (if-let [p (view-at px py)]
+      (let [dx+ (view-at (inc (clamp-x px)) py)
+            dy+ (view-at px (inc (clamp-y py)))
+            normal (when (and dx+ dy+)
+                     (orient-to-camera (cross3 (math/vec3-sub dx+ p)
+                                               (math/vec3-sub dy+ p))
+                                       p))]
+        (if-not normal
+          0.0
+          (let [[tangent bitangent] (tangent-frame normal)
+                surface-depth (view-depth p)
+                sample-view (fn [i]
+                              (let [[kx ky kz] (ssao-kernel-direction-r1 i)]
+                                (math/vec3-add
+                                  p
+                                  (scale3 (math/vec3-add
+                                            (math/vec3-add (scale3 tangent kx)
+                                                           (scale3 bitangent ky))
+                                            (scale3 normal kz))
+                                          radius))))
+                occluded? (fn [i]
+                            (let [sp (sample-view i)
+                                  sample-depth (view-depth sp)
+                                  [cx cy cz cw] (math/clip-coords projection sp)]
+                              (and (> (math/mabs (double cw)) v/EPSILON)
+                                   (let [sx (- (* (+ 1.0 (/ cx cw)) 0.5 (double w)) 0.5)
+                                         sy (- (* (- 1.0 (/ cy cw)) 0.5 (double h)) 0.5)
+                                         sz (/ cz cw)]
+                                     (and (<= -0.5 (double sx) (- (double w) 0.5))
+                                          (<= -0.5 (double sy) (- (double h) 0.5))
+                                          (<= 0.0 (double sz) 1.0)
+                                          (when-let [hit (view-at sx sy)]
+                                            (let [hit-depth (view-depth hit)]
+                                              (and (< (math/mabs (- surface-depth hit-depth)) radius)
+                                                   (< (+ hit-depth bias)
+                                                      sample-depth)))))))))
+                occluded (reduce (fn [n i] (if (occluded? i) (inc n) n))
+                                 0 (range ssao-kernel-size-r1))]
+            (/ (double occluded) (double ssao-kernel-size-r1)))))
+      0.0)))
+
+
+(def ^:private bilateral-window-r1
+  "Fixed :ssao-bilateral-blur-r1 integer texel offsets (v5 §5.4 blur style)."
+  [-2 -1 0 1 2])
+
+
+(defn ssao-bilateral-blur-r1
+  "Deterministic depth-aware bilateral blur of an :ssao-r1 occlusion map
+   (v8 §4.2) over the fixed 5x5 integer-offset window. Spatial weights are a
+   Gaussian of the texel offset with spatial-sigma; range weights are a
+   Gaussian of the NDC depth difference with depth-sigma, so a crevice edge
+   keeps its contrast instead of bleeding across the discontinuity. Texels
+   outside the map clamp. Returns the blurred occlusion in [0,1]."
+  ([occlusion-at depth-buffer px py]
+   (ssao-bilateral-blur-r1 occlusion-at depth-buffer px py 1.2 0.02))
+  ([occlusion-at {:keys [width height depth-at]} px py spatial-sigma depth-sigma]
+   (let [w (int width) h (int height)
+         clamp-x (fn [x] (max 0 (min (dec w) (int x))))
+         clamp-y (fn [y] (max 0 (min (dec h) (int y))))
+         z-at (fn [x y] (double (depth-at (clamp-x x) (clamp-y y))))
+         ao-at (fn [x y] (double (occlusion-at (clamp-x x) (clamp-y y))))
+         zc (z-at px py)
+         s2 (* 2.0 (double spatial-sigma) (double spatial-sigma))
+         d2 (* 2.0 (double depth-sigma) (double depth-sigma))]
+     (loop [offsets (for [dy bilateral-window-r1 dx bilateral-window-r1] [dx dy])
+            weight-sum 0.0 acc 0.0]
+       (if-not (seq offsets)
+         (if (zero? weight-sum) (ao-at px py) (/ acc weight-sum))
+         (let [[dx dy] (first offsets)
+               spatial (math/mexp (/ (- (+ (* (double dx) (double dx))
+                                           (* (double dy) (double dy)))) s2))
+               dz (- (z-at (+ (int px) dx) (+ (int py) dy)) zc)
+               weight (* spatial (math/mexp (/ (- (* dz dz)) d2)))]
+           (recur (next offsets)
+                  (+ weight-sum weight)
+                  (+ acc (* weight (ao-at (+ (int px) dx) (+ (int py) dy)))))))))))
+
+
 (defn render-2d!
   "Rasterize screen-space Packed12F triangle vertices. sink supplies
    :viewport-w/:viewport-h and :put-pixel! (x, top-down-row, r, g, b, a).

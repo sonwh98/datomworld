@@ -1017,3 +1017,53 @@
       (is
         (every? (fn [[r g b _a]] (and (> r 0.9) (< g 0.1) (< b 0.1))) @pixels)
         "every line fragment is the op :color (red), not the white default"))))
+
+
+(deftest v8-3-csm-and-ssao-reference-gates
+  (testing "4-cascade selection, 2x2 PCF visibility, and texel-density step-down"
+    (let [splits [5.0 15.0 40.0 100.0]
+          ;; Column-major ortho shadow matrices covering wider world spans per cascade
+          ortho-x (fn [half-span]
+                    [(/ 1.0 half-span) 0.0 0.0 0.0
+                     0.0 (/ 1.0 half-span) 0.0 0.0
+                     0.0 0.0 0.01 0.0
+                     0.0 0.0 0.5 1.0])
+          densities (mapv #(raster/cascade-texel-density (ortho-x %) 1024) [5.0 15.0 40.0 100.0])
+          shadow-map {:width 8 :height 8 :depth-at (fn [_tx _ty] 0.4)}
+          m0 (ortho-x 5.0)]
+      (is (= [0 1 2 3 3] (mapv #(raster/select-cascade splits %) [1.0 10.0 30.0 80.0 150.0])))
+      (is (apply > densities))
+      ;; Fragment closer to light (z -> 0.35 < 0.4) is lit; deeper fragment (z -> 0.55 > 0.4) is shadowed
+      (is (= 1.0 (raster/sample-csm-pcf-2x2 {:width 8 :height 8 :depth-at (fn [_ _] 0.6)} m0 0.001 [0.0 0.0 0.0])))
+      (is (= 0.0 (raster/sample-csm-pcf-2x2 shadow-map m0 0.001 [0.0 0.0 5.0])))
+      ;; Partial 2x2 PCF (0.25, 0.5, 0.75), out-of-frustum (1.0), and bias equality boundary
+      (let [quad-map {:width 2 :height 2 :depth-at (fn [tx ty] (if (and (zero? tx) (zero? ty)) 0.6 0.2))}
+            half-map {:width 2 :height 2 :depth-at (fn [tx _ty] (if (zero? tx) 0.6 0.2))}
+            three-q {:width 2 :height 2 :depth-at (fn [tx ty] (if (and (= 1 tx) (= 1 ty)) 0.2 0.6))}]
+        (is (= 0.25 (raster/sample-csm-pcf-2x2 quad-map m0 0.0 [0.0 0.0 0.0])))
+        (is (= 0.5 (raster/sample-csm-pcf-2x2 half-map m0 0.0 [0.0 0.0 0.0])))
+        (is (= 0.75 (raster/sample-csm-pcf-2x2 three-q m0 0.0 [0.0 0.0 0.0])))
+        (is (= 1.0 (raster/sample-csm-pcf-2x2 shadow-map m0 0.0 [100.0 0.0 0.0])))
+        (is (= 1.0 (raster/sample-csm-pcf-2x2 {:width 2 :height 2 :depth-at (fn [_ _] 0.49)} m0 0.01 [0.0 0.0 0.0]))))))
+  (testing "ssao-r1 + bilateral blur darkens crevices while preserving depth edges"
+    (let [inv-proj [1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 -0.5 0.0 0.0 0.0 -0.5 1.0]
+          ;; 16x16 depth buffer: flat wall with a deeper/nearer corner step
+          depth-buf {:width 16 :height 16
+                     :depth-at (fn [px py]
+                                 (if (and (>= px 7) (<= px 8) (>= py 7) (<= py 8))
+                                   0.75
+                                   0.45))}
+          ;; Distant foreground occluder beyond radius must be rejected by range check (no dark halo)
+          far-wall-buf {:width 16 :height 16
+                        :depth-at (fn [px py]
+                                    (if (and (<= 6 px 9) (<= 6 py 9)) 0.45 0.99))}
+          flat-occ (raster/ssao-r1-occlusion depth-buf inv-proj 0.5 0.02 2 2)
+          crevice-occ (raster/ssao-r1-occlusion depth-buf inv-proj 0.5 0.02 7 7)
+          far-occ (raster/ssao-r1-occlusion far-wall-buf inv-proj 0.2 0.01 7 7)
+          occ-fn (fn [x y] (raster/ssao-r1-occlusion depth-buf inv-proj 0.5 0.02 x y))
+          blurred (raster/ssao-bilateral-blur-r1 occ-fn depth-buf 7 7 1.2 0.02)
+          unmasked (/ (reduce + 0.0 (for [dy (range -2 3) dx (range -2 3)] (occ-fn (+ 7 dx) (+ 7 dy)))) 25.0)]
+      (is (<= 0.0 flat-occ 1.0))
+      (is (> crevice-occ flat-occ))
+      (is (= 0.0 far-occ))
+      (is (> (m/mabs (- (occ-fn 7 7) unmasked)) (m/mabs (- (occ-fn 7 7) blurred)))))))
