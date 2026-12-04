@@ -1065,3 +1065,253 @@
                                           [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
                                                                  :mode :platform-view :scale nil
                                                                  :target/kind nil :config nil}]])))))))
+
+
+(defn- xr-quad
+  [z]
+  {:quad3d [[-1 -1 z] [1 -1 z] [1 1 z] [-1 1 z]]
+   :local-size {:width 200 :height 100}})
+
+
+(defn- xr-node
+  [id region & recognizers]
+  (-> (u/presented-geometry {:node-id id :recognizers (if (seq recognizers) (vec recognizers) [(u/tap-decl id)])})
+      (get-in [:nodes 0])
+      (assoc :regions [region])))
+
+
+(defn- xr-boot
+  [nodes & subscriptions]
+  (:state (event/replay
+            (event/initial-state)
+            (into [(u/rt 0 u/t0 :terminal (u/coordinate-space-change {:coordinate-space-id u/space-id}))
+                   (u/rt 1 u/t0 :geometry (assoc (u/presented-geometry {}) :nodes nodes))
+                   (u/rt 2 u/t0 :profile (u/input-profile {}))]
+                  (map-indexed #(u/rt (+ 3 %1) u/t0 :subscription %2) subscriptions)))))
+
+
+(defn- xr-input
+  [seq phase hand x & [overrides]]
+  (let [t (+ u/t0 (* 10000 seq))]
+    (u/rt seq t :xr
+          (merge {:input/kind :xr-hand-pinch :generation-id u/generation
+                  :xr/session-epoch 1 :xr/frame-seq seq :input-seq seq
+                  :time-us t :xr/source-id hand :xr/tracking-state :tracked
+                  :phase phase :ray {:origin [x 0 0] :direction [0 0 -1]}}
+                 overrides))))
+
+
+(deftest xr-priority-and-malformed-envelopes
+  (is (= 9 (event/source-priority :xr {})))
+  (is (apply < (map #(event/source-priority % {}) [:gamepad :xr :foreign-surface :timer])))
+  (let [state (xr-boot [(xr-node ::panel (xr-quad -2))])
+        packet (xr-input 10 :down :left-hand 0)
+        nan #?(:cljd (/ 0.0 0.0) :clj Double/NaN :cljs js/NaN :jolt (/ 0.0 0.0))]
+    (doseq [overrides [{:ray {:origin [0 0 0] :direction [0 0 -2]}}
+                       {:grip-pose {:position [0 nan 0] :orientation [0 0 0 1]}}
+                       {:xr/frame-seq nil} {:phase :start} {:xr/source-id nil}]]
+      (let [result (event/step state (update packet :runtime/value merge overrides))]
+        (is (= state (:state result)))
+        (is (= [:dao.gui.event/malformed-xr-event] (mapv :diagnostic/kind (:outputs result))))))))
+
+
+(deftest xr-tracked-pointer-and-pinch-require-ray
+  (let [state (xr-boot [(xr-node ::panel (xr-quad -2))])]
+    (doseq [kind [:xr-pointer :xr-hand-pinch]]
+      (let [packet (update (xr-input 10 :down :left-hand 0 {:input/kind kind})
+                           :runtime/value dissoc :ray)
+            result (event/step state packet)]
+        (is (= state (:state result)))
+        (is (= [:dao.gui.event/malformed-xr-event]
+               (mapv :diagnostic/kind (:outputs result))))))))
+
+
+(deftest xr-input-sequence-gap
+  (let [state (xr-boot [(xr-node ::panel (xr-quad -2))])
+        first-packet (event/step state (xr-input 10 :hover :gaze 0))
+        gap (event/step (:state first-packet) (xr-input 12 :hover :gaze 0))
+        resumed (event/step (:state gap) (xr-input 13 :hover :gaze 0))]
+    (is (= [12] (mapv :input-seq (filter #(= :dao.gui.event/input-sequence-gap
+                                             (:diagnostic/kind %))
+                                         (:outputs gap)))))
+    (is (not-any? :diagnostic/kind (:outputs resumed)))))
+
+
+(deftest xr-foreign-surface-tracking-loss-cancel
+  (let [panel (xr-node ::panel (assoc (xr-quad -2) :op/meta {:foreign/id ::app}))
+        {outputs :outputs}
+        (event/replay (xr-boot [panel])
+                      [(u/rt 3 u/t0 :foreign-surface
+                             {:input/kind :foreign-surface/attached
+                              :foreign/id ::app :attachment/gen 1})
+                       (xr-input 10 :down :left-hand 0)
+                       (update (xr-input 11 :move :left-hand 0 {:xr/tracking-state :lost})
+                               :runtime/value dissoc :ray)])
+        forwarded (filter #(= :foreign-surface/input (:effect/kind %)) outputs)]
+    (is (= [[:down ::app] [:cancel ::app]]
+           (mapv (fn [{:keys [packet foreign/id]}] [(:phase packet) id]) forwarded)))))
+
+
+(deftest xr-focus-without-screen-bounds
+  (let [panel (assoc (xr-node ::panel (xr-quad -2))
+                     :op/meta {:a11y/states #{:focusable} :focus/order 0})
+        state (xr-boot [panel])
+        press (fn [state runtime-seq input-seq code]
+                (event/step state
+                            (u/rt runtime-seq (+ u/t0 runtime-seq) :keyboard
+                                  {:input/kind :keyboard :generation-id u/generation
+                                   :input-seq input-seq :time-us (+ u/t0 runtime-seq)
+                                   :focus-id (get-in state [:focus :id])
+                                   :key {:code code :location :standard}
+                                   :phase :down :modifiers #{} :repeat? false})))
+        focused (:state (press state 3 0 :tab))]
+    (is (nil? (get-in state [:geometry :regions 0 :bounds])))
+    (is (= ::panel (get-in focused [:focus :node-id])))
+    (is (= ::panel (get-in (press focused 4 1 :arrow-right)
+                           [:state :focus :node-id])))))
+
+
+(deftest xr-input-order-and-orphan-packets
+  (let [state (xr-boot [(xr-node ::panel (xr-quad -2))])
+        packet (xr-input 10 :move :left-hand 0)
+        diagnostic (fn [packet]
+                     (get-in (event/step state packet) [:outputs 0 :diagnostic/kind]))]
+    (is (= :dao.gui.event/unrecognized-event-kind
+           (diagnostic (assoc-in packet [:runtime/value :input/kind] :pointer))))
+    (is (= :dao.gui.event/late-runtime-input
+           (diagnostic (-> packet
+                           (assoc :runtime/time-us (dec u/t0))
+                           (assoc-in [:runtime/value :input-seq] 0.5)))))
+    (doseq [phase [:move :up :cancel]]
+      (is (= :dao.gui.event/orphan-pointer-packet
+             (diagnostic (assoc-in packet [:runtime/value :phase] phase)))))
+    (is (empty? (:outputs (event/step state
+                                      (update packet :runtime/value
+                                              #(-> % (dissoc :ray)
+                                                   (assoc :xr/tracking-state :lost)))))))))
+
+
+(defn- xr-hover
+  [nodes & [overrides]]
+  (->> (event/step (xr-boot nodes) (xr-input 10 :hover :gaze 0 overrides))
+       :outputs
+       (some #(when (and (= :pointer (:event/kind %)) (= :hover (:phase %))) %))))
+
+
+(deftest xr-raycast-composition-and-distance
+  (let [eye (xr-node ::eye (xr-quad -1))
+        layer (fn [id z order index]
+                (xr-node id (assoc (xr-quad z) :xr/layer? true
+                                   :layer/order order :layer/submission-index index)))
+        quad (layer ::quad -3 2 0)
+        later (layer ::later -4 2 1)
+        cylinder {:xr/layer? true :layer/id ::cylinder :layer/order 3
+                  :layer/submission-index 2 :layer/space :head-locked
+                  :local-size {:width 200 :height 100}
+                  :xr/cylinder {:pose {:position [0 0 -1] :orientation [0 0 0 1]}
+                                :radius-m 2 :width-m 2 :height-m 2}}
+        reversed (update (xr-quad -2) :quad3d #(mapv % [1 0 3 2]))]
+    (is (= ::eye (:node-id (xr-hover [eye]))))
+    (is (= ::quad (:node-id (xr-hover [eye quad]))))
+    (is (= ::later (:node-id (xr-hover [later eye quad]))))
+    (is (= ::quad (:node-id (xr-hover [quad (layer ::lower -0.5 1 9)]))))
+    (let [hit (xr-hover [eye cylinder])]
+      (is (= ::cylinder (:node-id hit)))
+      (is (== 3 (:hit/distance-m hit)))
+      (is (== 100 (get-in hit [:local-position :x])))
+      (is (== 50 (get-in hit [:local-position :y]))))
+    (is (nil? (xr-hover [cylinder] {:ray {:origin [0 0 -4] :direction [0 0 1]}})))
+    (is (nil? (xr-hover [(xr-node ::back reversed)])))
+    (is (= ::back (:node-id (xr-hover [(xr-node ::back (assoc reversed :region/double-sided? true))]))))
+    (let [angled (assoc (xr-quad -2) :quad3d [[-1 -1 -1] [1 -1 -3] [1 1 -3] [-1 1 -1]])]
+      (is (== 2 (:hit/distance-m (xr-hover [(xr-node ::angled angled)])))))
+    (let [a (xr-node ::a (assoc (xr-quad -1.0000004) :op/precedence 2))
+          b (xr-node ::b (assoc (xr-quad -1) :op/precedence 1))
+          hit (xr-hover [b a])]
+      (is (= ::a (:node-id hit)))
+      (is (== 1 (:hit/distance-m hit))))
+    (is (= ::a (:node-id (xr-hover [(xr-node ::b (xr-quad -2))
+                                    (xr-node ::a (xr-quad -2))]))))))
+
+
+(deftest xr-pinch-and-two-hand-tracking-loss
+  (let [panel (xr-node ::panel (xr-quad -2))
+        state (xr-boot [panel] (u/sub-add "tap" ::panel :tap))
+        outputs (:outputs (event/replay state [(xr-input 10 :down :right-hand 0)
+                                               (xr-input 11 :up :right-hand 0)]))
+        tap (some #(when (= :tap (:gesture/kind %)) %) outputs)]
+    (is (= :recognized (:phase tap)))
+    (is (== 100 (get-in tap [:local-position :x])))
+    (is (== 50 (get-in tap [:local-position :y])))
+    (is (== 2 (:hit/distance-m tap)))
+    (is (some #(= "tap" (:subscription/id %)) outputs)))
+  (let [transform (assoc (u/transform-decl ::panel) :config {:contacts {:min 2 :max 2}})
+        panel (xr-node ::panel (xr-quad -2) transform)
+        state (xr-boot [panel] (u/sub-add "transform" ::panel :transform))
+        {active :state outputs :outputs}
+        (event/replay state [(xr-input 10 :hover :left-hand -0.25)
+                             (xr-input 11 :down :left-hand -0.25)
+                             (xr-input 12 :down :right-hand 0.25)
+                             (xr-input 13 :move :right-hand 0.75)])
+        {cancelled :state cancels :outputs}
+        (event/step active (xr-input 14 :up :left-hand 0 {:xr/tracking-state :lost}))]
+    (is (= 1 (count (:arenas active))))
+    (is (= 2 (count (:contacts (first (vals (:arenas active)))))))
+    (is (some #(and (= :transform (:gesture/kind %)) (= :start (:phase %))) outputs))
+    (is (empty? (:arenas cancelled)))
+    (is (empty? (:pointers cancelled)))
+    (is (empty? (:hovers cancelled)))
+    (is (not-any? #(= :up (:phase %)) cancels))
+    (is (some #(and (= :transform (:gesture/kind %)) (= :cancel (:phase %))
+                    (= :xr-tracking-lost (:reason %))) cancels))
+    (is (= 2 (count (filter #(and (= :pointer (:event/kind %)) (= :cancel (:phase %))
+                                  (= :xr-tracking-lost (:reason %))) cancels))))))
+
+
+(deftest xr-tracking-loss-cancels-pan
+  (let [panel (xr-node ::panel (xr-quad -2) (u/pan-decl ::panel))
+        {active :state outputs :outputs}
+        (event/replay (xr-boot [panel] (u/sub-add "pan" ::panel :pan))
+                      [(xr-input 10 :down :left-hand 0)
+                       (xr-input 11 :move :left-hand 0.5)])
+        {state :state cancelled :outputs}
+        (event/step active (update (xr-input 12 :move :left-hand 0.5 {:xr/tracking-state :lost})
+                                   :runtime/value dissoc :ray))]
+    (is (some #(and (= :pan (:gesture/kind %)) (= :start (:phase %))) outputs))
+    (is (some #(and (= :pan (:gesture/kind %)) (= :cancel (:phase %))
+                    (= :xr-tracking-lost (:reason %))) cancelled))
+    (is (= [:dao.gui.event/arena-decision :gesture :dao.gui.event/subscriber]
+           (into []
+                 (keep (fn [output]
+                         (cond (= :dao.gui.event/arena-decision (:event/kind output))
+                               (:event/kind output)
+                               (= :pan (:gesture/kind output)) :gesture
+                               (= "pan" (:subscription/id output)) (:dispatch/kind output))))
+                 cancelled)))
+    (is (empty? (:arenas state)))
+    (is (empty? (:pointers state)))
+    (is (not-any? #(contains? #{:up :end} (:phase %)) cancelled))))
+
+
+(deftest xr-lowered-head-locked-cylinder-wins-over-eye-pass
+  (let [world-region (merge (update (xr-quad 2.5) :quad3d #(mapv % [1 0 3 2]))
+                            {:op/kind :meta/region :region/space :world-3d
+                             :op/meta {:node-id ::eye}})
+        layer {:op/kind :xr/layer-cylinder :layer/id ::cylinder
+               :layer/source [:external :foreign/id]
+               :layer/space :head-locked
+               :layer/pose {:position [0 0 -1] :orientation [0 0 0 1]}
+               :layer/size [2 2] :layer/radius-m 2 :layer/order 0
+               :layer/alpha-mode :opaque :local-size {:width 200 :height 100}}
+        nodes (:geometry-report
+                (lowering/lower-frame
+                  [{:op/kind :xr/eye-begin :xr/eye :left} world-region
+                   {:op/kind :xr/eye-end} layer]
+                  {:surface/kind :xr-stereo
+                   :xr/head-pose {:position [0 0 0] :orientation [0 1 0 0]}}))
+        ray {:ray {:origin [0 0 2] :direction [0 0 1]}}
+        hit (xr-hover nodes ray)]
+    (is (= ::cylinder (:node-id hit)))
+    (is (== 1 (:hit/distance-m hit)))
+    (is (== 100 (get-in hit [:local-position :x])))
+    (is (== 50 (get-in hit [:local-position :y])))))

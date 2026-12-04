@@ -140,7 +140,7 @@
 (defn aabb-contains?
   "Half-open broad-phase containment [x, x+width) x [y, y+height)."
   [bounds x y]
-  (and (number? x) (number? y)
+  (and (some? bounds) (number? x) (number? y)
        (<= (:x bounds) (double x))
        (< (double x) (+ (:x bounds) (:width bounds)))
        (<= (:y bounds) (double y))
