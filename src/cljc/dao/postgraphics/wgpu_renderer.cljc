@@ -14,7 +14,8 @@
 
 (defn initial-state
   [config]
-  {:config (merge {:supports-image? true} config) :ready? false :next-req 1 :next-res 1 :pipeline-ids {}
+  {:config (merge {:supports-image? true} config) :ready? false :primary-surface-id (:primary-surface-id config :primary) :surfaces {}
+   :next-req 1 :next-res 1 :pipeline-ids {}
    :target-pool {} :persistent-targets {} :pending-lifecycle {} :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []})
 
 
@@ -50,7 +51,7 @@
 
 (defn- pipeline
   [s kind color-format]
-  (let [key [kind color-format (:surface-format s) 1 0 0]]
+  (let [key [kind color-format (get-in s [:surfaces (:encoding-surface s) :surface-format]) 1 0 0]]
     (if-let [id (get-in s [:pipeline-ids key])] [s id []]
             (let [[s id fx] (resource s :wgpu/create-pipeline
                                       {:cfg-bytes (b/encode-cfg {:kind kind :color-format color-format})})]
@@ -87,14 +88,88 @@
             [(assoc-in s [:target-pool key] allocation) allocation effects]))))))
 
 
-(defn handle-effect
+(def ^:private alpha-modes #{:opaque :premultiplied :postmultiplied})
+
+
+(defn- surface-id
+  [s message]
+  (get message :surface/id (:primary-surface-id s)))
+
+
+(defn- surface-error
+  [id code event message]
+  (ex-info message {:event event :code code :surface/id id}))
+
+
+(defn- require-surface
+  [s id]
+  (or (get-in s [:surfaces id])
+      (throw (surface-error id -11 :wgpu/error "Surface is not attached"))))
+
+
+(def ^:private surface-terminal-keys
+  [:pending-submission :lifecycle :ack-start-ms :ack-deadline-ms :append-accepted? :timestamp-ms])
+
+
+(defn- on-surface
+  "Use the surface's acknowledgement state with the shared ingress and signal lanes."
+  [s id f]
+  (if (= id (:primary-surface-id s))
+    (f s)
+    (let [primary (select-keys (:terminal s) surface-terminal-keys)
+          local (get-in s [:surfaces id :terminal])
+          s (f (update s :terminal #(merge (apply dissoc % surface-terminal-keys) local)))]
+      (cond-> (update s :terminal #(merge (apply dissoc % surface-terminal-keys) primary))
+        (get-in s [:surfaces id])
+        (assoc-in [:surfaces id :terminal] (select-keys (:terminal s) surface-terminal-keys))))))
+
+
+(defn- drop-surface-submission
+  [s id]
+  (on-surface s id #(update % :terminal terminal/drop-submission!)))
+
+
+(defn- detach-surface
+  [s id]
+  (let [s (if (and (:terminal s)
+                   (or (= id (:primary-surface-id s)) (get-in s [:surfaces id])))
+            (drop-surface-submission s id)
+            s)]
+    (-> s (update :surfaces dissoc id) (update :attaching-surfaces dissoc id))))
+
+
+(defn- surface-effect
+  [s request]
+  (when-not (and (:ready? s) (= (:device-epoch request) (:device-epoch s)))
+    (v/reject! :not-ready "Surface request requires the active device epoch"))
+  (let [id (surface-id s request)
+        kind (:effect request)
+        mode (:alpha-mode request :opaque)
+        supported (get-in s [:capabilities :surface/alpha-modes id])]
+    (when (and (= kind :wgpu/attach-surface)
+               (or (not (contains? alpha-modes mode))
+                   (and supported (not (some #{mode} supported)))))
+      (throw (surface-error id -8 :wgpu/unsupported "Unsupported surface alpha mode")))
+    (when (and (= kind :wgpu/attach-surface) (get-in s [:attaching-surfaces id]))
+      (v/reject! :not-ready "Surface attachment is already pending"))
+    (when (and (= kind :wgpu/detach-surface) (not (get-in s [:attaching-surfaces id])))
+      (require-surface s id))
+    (let [[s e] (effect s kind (cond-> (assoc (dissoc request :req/id) :surface/id id)
+                                 (= kind :wgpu/attach-surface) (assoc :alpha-mode mode)))]
+      (cond-> (update s :outbound-pending conj e)
+        (= kind :wgpu/attach-surface) (assoc-in [:attaching-surfaces id] e)
+        (= kind :wgpu/detach-surface) (detach-surface id)))))
+
+
+(defn- target-effect
   "Translate a producer lifecycle request into device-queue resource effects.
    Call on the same serialized renderer state as step-until-blocked."
   [s {:keys [device-epoch target/id width height format mipmap?]
       :or {format :rgba8 mipmap? false} :as request}]
   (when-not (and (:ready? s) (= device-epoch (:device-epoch s)))
     (v/reject! "Persistent target request requires the active device epoch"))
-  (when (get-in s [:terminal :pending-submission])
+  (when (or (get-in s [:terminal :pending-submission])
+            (some #(get-in % [:terminal :pending-submission]) (vals (:surfaces s))))
     (v/reject! :not-ready "Persistent target request requires the current submission to settle"))
   (when-not (and (keyword? id) (not (#{:default :image/placeholder} id)))
     (v/reject! "Invalid persistent target id"))
@@ -124,6 +199,14 @@
                 (update s :persistent-targets dissoc id)
                 (get-in entry [:allocation :resource-ids])))
       (v/reject! :unsupported-op "Unsupported renderer lifecycle effect"))))
+
+
+(defn handle-effect
+  "Queue a surface or persistent target lifecycle request on the active device."
+  [s request]
+  (if (#{:wgpu/attach-surface :wgpu/detach-surface} (:effect request))
+    (surface-effect s request)
+    (target-effect s request)))
 
 
 (defn- sampler
@@ -210,7 +293,7 @@
               [s samp fx4] (if (= 1 kind) (sampler s) [s nil []])
               {:keys [width height]} (:viewport draw)
               [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw))
-                                           (int width) (int height))]
+                                         (int width) (int height))]
           [s (vec (concat fx fx2 fx3 fx4))
            (cond-> [{:op :pipeline :pipeline-id pipe}
                     {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
@@ -231,7 +314,10 @@
             (and (nil? (:persistent-targets-before lowered))
                  (some #(contains? (:persistent-targets s) %) (keys (:target-registry lowered)))))
     (v/reject! "Persistent target state changed since frame lowering"))
-  (let [[s effects records]
+  (let [id (surface-id s metadata)
+        surface (require-surface s id)
+        s (assoc s :encoding-surface id)
+        [s effects records]
         (reduce (fn [[s effects records] pass]
                   (let [[s t fx] (target s (:target pass) (:target-registry lowered))
                         [r g blue a] (get-in pass [:color :clear-value] [0 0 0 1])
@@ -261,36 +347,68 @@
         effects (into effects uniform-effects)
         req (:next-req s)
         [s submit] (effect s :wgpu/submit-frame
-                           (merge metadata {:cmd-bytes (b/encode-commands (:config s) req records)}))]
-    [(cond-> s (:persistent-targets lowered) (assoc :persistent-targets (:persistent-targets lowered)))
+                           (merge metadata {:surface/id id :surface-epoch (:surface-epoch surface)
+                                            :cmd-bytes (b/encode-commands (:config s) req records)}))]
+    [(cond-> (dissoc s :encoding-surface) (:persistent-targets lowered) (assoc :persistent-targets (:persistent-targets lowered)))
      (conj effects submit)]))
 
 
 (defn- discard-resources
   [s]
-  (-> s (assoc :ready? false :pipeline-ids {} :target-pool {} :persistent-targets {} :pending-lifecycle {} :outbound-pending [])
+  (-> (if (:terminal s)
+        (reduce drop-surface-submission s
+                (cons (:primary-surface-id s) (remove #{(:primary-surface-id s)} (keys (:surfaces s)))))
+        s)
+      (assoc :ready? false :surfaces {} :attaching-surfaces {} :pipeline-ids {} :target-pool {} :persistent-targets {} :pending-lifecycle {} :outbound-pending [])
       (update :static-buffers #(into {} (map (fn [[k entry]] [k (dissoc entry :id)]) %)))
       (dissoc :sampler-id)
       (update :geometry-cache #(into {} (map (fn [[k entry]] [k (dissoc entry :buffer-id)]) %)))
       (update :static-textures #(into {} (map (fn [[k entry]] [k (dissoc entry :texture-id :view-id)]) %)))))
 
 
+(defn- configure-surface
+  [s event id]
+  (let [current (get-in s [:surfaces id])
+        attaching (get-in s [:attaching-surfaces id])
+        epoch (:surface-epoch event)]
+    (if (and epoch (:surface-epoch current) (< epoch (:surface-epoch current)))
+      s
+      (-> s
+          (assoc-in [:surfaces id]
+                    (merge {:alpha-mode :opaque :max-in-flight 1}
+                           current
+                           (select-keys attaching [:alpha-mode :width :height])
+                           (select-keys event [:alpha-mode :width :height :surface-epoch :surface-format])))
+          (update :attaching-surfaces dissoc id)))))
+
+
 (defn handle-event
   [s event]
-  (let [tag (or (:event event) (:message/kind event)) epoch (:device-epoch event)
+  (let [tag (or (:event event) (:message/kind event))
+        epoch (:device-epoch event)
+        id (surface-id s event)
         stale? (and epoch (:device-epoch s) (< epoch (:device-epoch s)))]
-    (if stale? s
-        (cond
-          (= tag :wgpu/ready)
-          (if (or (nil? (:device-epoch s)) (> epoch (:device-epoch s)))
-            (-> (discard-resources s) (assoc :ready? true :device-epoch epoch
-                                             :surface-format (:surface-format event) :capabilities (:capabilities event))) s)
-          (= tag :wgpu/device-lost) (discard-resources s)
-          (= tag :dao.terminal/reset) (discard-resources s)
-          (= tag :wgpu/surface-reconfigured) (assoc s :surface-format (:surface-format event) :pipeline-ids {} :target-pool {})
-          (contains? #{:surface/suspended :surface/surface-destroyed} tag) (assoc s :suspended? true)
-          (= tag :surface/resumed) (assoc s :suspended? false)
-          :else s))))
+    (cond
+      stale? s
+      (= tag :wgpu/ready)
+      (if (or (nil? (:device-epoch s)) (> epoch (:device-epoch s)))
+        (-> (discard-resources s)
+            (assoc :ready? true :device-epoch epoch :primary-surface-id id
+                   :capabilities (:capabilities event))
+            (configure-surface event id))
+        s)
+      (#{:wgpu/device-lost :dao.terminal/reset} tag) (discard-resources s)
+      (= tag :wgpu/surface-reconfigured)
+      (if (or (get-in s [:surfaces id]) (get-in s [:attaching-surfaces id]))
+        (configure-surface s event id) s)
+      (= tag :surface/surface-destroyed) (detach-surface s id)
+      (and (#{:surface/suspended :surface/resumed} tag) (get-in s [:surfaces id]))
+      (assoc-in s [:surfaces id :suspended?] (= tag :surface/suspended))
+      (and (#{:wgpu/error :wgpu/unsupported} tag)
+           (= (:req/id event) (get-in s [:attaching-surfaces id :req/id]))
+           (get-in s [:attaching-surfaces id]))
+      (update s :attaching-surfaces dissoc id)
+      :else s)))
 
 
 (defn bind
@@ -304,24 +422,27 @@
 
 (defn- lose
   [s]
-  (assoc (discard-resources s) :terminal (terminal/transport-lost! (:terminal s))))
+  (discard-resources (update s :terminal terminal/transport-lost!)))
 
 
-(defn- event-step
+(defn- pending-for
+  [s id]
+  (if (= id (:primary-surface-id s))
+    (get-in s [:terminal :pending-submission])
+    (get-in s [:surfaces id :terminal :pending-submission])))
+
+
+(defn- active-event-step
   [s event]
   (let [previous-state s
-        t (if (and (= :dao.terminal/reset (or (:event event) (:message/kind event)))
-                   (or (nil? (:device-epoch event)) (= (:device-epoch s) (:device-epoch event))))
-            (terminal/transport-lost! (:terminal s))
-            (terminal/handle-event! (:terminal s) event))
-        s (assoc (handle-event s event) :terminal t)
-        s (if (:transport-disconnected? t) (discard-resources s) s)
+        t (terminal/handle-event! (:terminal s) event)
+        s (handle-event (assoc s :terminal t) event)
         s (if (and (= :wgpu/ready (:event event)) (:ready? s))
             (assoc-in s [:terminal :device-epoch] (:device-epoch s)) s)
         p (:pending-submission t)
         previous (get-in previous-state [:terminal :pending-submission])
         s (if (and (= :wgpu/frame-presented (:event event)) previous (nil? p))
-            (assoc s :persistent-targets (:persistent-targets previous))
+            (update s :persistent-targets merge (:persistent-targets previous))
             s)]
     (cond
       (and (contains? #{:wgpu/ok :wgpu/error :wgpu/unsupported} (:event event))
@@ -336,16 +457,71 @@
       (and (contains? #{:wgpu/error :wgpu/unsupported} (:event event))
            (= (:device-epoch s) (:device-epoch event)) p
            (contains? (:request-ids p) (:req/id event)))
-      (assoc (discard-resources s)
-             :ready? true
-             :persistent-targets (:persistent-targets s)
-             :terminal (terminal/drop-submission! t))
+      (cond-> (assoc s :terminal (terminal/drop-submission! t))
+        (not= (:req-id p) (:req/id event))
+        (assoc :pipeline-ids {} :target-pool {} :static-buffers {} :static-textures {}
+               :geometry-cache {} :sampler-id nil))
       (contains? #{:surface/resize :surface/scale-changed} (:event event))
-      (if (:ready? s)
-        (let [[s e] (effect s :wgpu/resize (select-keys event [:width :height]))]
-          (-> s (assoc :target-pool {}) (assoc-in [:config :viewport-size] [(:width event) (:height event)])
-              (update :outbound-pending conj e))) s)
+      (let [id (surface-id s event)
+            size (select-keys event [:width :height])]
+        (if (and (:ready? s) (get-in s [:surfaces id]))
+          (let [[s e] (effect s :wgpu/resize (assoc size :surface/id id))]
+            (-> s (update-in [:surfaces id] merge size)
+                (update :outbound-pending conj e))) s))
       :else s)))
+
+
+(defn- tick-surface
+  [s id event]
+  (if (= id (:primary-surface-id s))
+    (active-event-step s event)
+    (if (get-in s [:surfaces id])
+      (let [timestamp (:timestamp-ms event)
+            s (on-surface s id
+                          #(update % :terminal
+                                   (fn [t]
+                                     (cond-> (assoc t :timestamp-ms timestamp)
+                                       (:append-accepted? t) terminal/submission-accepted!))))
+            deadline (get-in s [:surfaces id :terminal :ack-deadline-ms])]
+        (if (and deadline (>= timestamp deadline))
+          (surface-effect s {:effect :wgpu/detach-surface :surface/id id
+                             :device-epoch (:device-epoch s)})
+          s))
+      s)))
+
+
+(defn- event-step
+  [s event]
+  (let [tag (or (:event event) (:message/kind event))
+        primary (:primary-surface-id s)
+        id (surface-id s event)
+        ;; Resource failures can arrive without a surface ID.
+        owner (when-let [req (:req/id event)]
+                (some (fn [id]
+                        (when (contains? (:request-ids (pending-for s id)) req) id))
+                      (keys (:surfaces s))))
+        id (if (contains? event :surface/id) id (or owner id))
+        surface (get-in s [:surfaces id])]
+    (cond
+      (and (:device-epoch event) (:device-epoch s)
+           (< (:device-epoch event) (:device-epoch s))) s
+      (and (= :wgpu/frame-presented (:event event))
+           (or (nil? surface)
+               (and (:surface-epoch event)
+                    (not= (:surface-epoch event)
+                          (:surface-epoch (pending-for s id)))))) s
+      (#{:wgpu/device-lost :dao.terminal/reset} tag)
+      (if (or (nil? (:device-epoch event)) (= (:device-epoch s) (:device-epoch event)))
+        (lose s)
+        s)
+      (= :surface/tick tag)
+      (if (contains? event :surface/id)
+        (tick-surface s id event)
+        (reduce #(tick-surface %1 %2 event) s
+                (concat (remove #{primary} (keys (:surfaces s))) [primary])))
+      (= :surface/surface-destroyed tag) (handle-event s event)
+      (= :wgpu/ready tag) (active-event-step s event)
+      :else (on-surface s id #(active-event-step % event)))))
 
 
 (defn- drain-events
@@ -353,7 +529,11 @@
   (loop [s s n 0]
     (if (>= n 64) s
         (let [r (stream/next (:event-reader s) (:event-cursor s)) o (:dao.stream/outcome r)]
-          (cond (= o :dao.stream/ok) (recur (event-step (assoc s :event-cursor (:dao.stream/cursor r)) (:dao.stream/value r)) (inc n))
+          (cond (= o :dao.stream/ok)
+                (let [s (event-step (assoc s :event-cursor (:dao.stream/cursor r)) (:dao.stream/value r))]
+                  (recur (cond-> s (and (:ready? s) (get-in s [:terminal :transport-disconnected?]))
+                                 discard-resources)
+                         (inc n)))
                 (= o :dao.stream/blocked) s
                 (:dao.stream/retry? r) s
                 :else (cond-> (lose s) (:dao.stream/cursor r) (assoc :event-cursor (:dao.stream/cursor r))))))))
@@ -366,33 +546,78 @@
       (let [r (stream/append! (:effect-writer s) e) o (:dao.stream/outcome r)]
         (cond (= o :dao.stream/ok)
               (recur (cond-> (update s :outbound-pending #(vec (rest %)))
-                       (= :wgpu/submit-frame (:effect e)) (update :terminal terminal/submission-accepted!)))
+                       (= :wgpu/submit-frame (:effect e)) (on-surface (:surface/id e) #(update % :terminal terminal/submission-accepted!))))
               (or (= o :dao.stream/full) (:dao.stream/retry? r)) s
               :else (lose s))) s)))
 
 
-(defn step-until-blocked
+(defn- frame-surface
+  [s frame]
+  (surface-id s (if (map? frame) frame (meta frame))))
+
+
+(defn- pending-target-writes
   [s]
-  (let [s (-> s drain-events flush-effects)
-        s (update s :terminal terminal/flush-outbound!)]
-    (if (or (not (:ready? s)) (:suspended? s) (seq (:outbound-pending s))) s
-        (let [opts (assoc (:config s) :persistent-targets (:persistent-targets s))
-              present (fn [frame]
-                        (let [lowered (lower/lower-frame frame opts)
-                              [next-state effects] (encode-frame s lowered
-                                                                 {:generation-id (get-in s [:terminal :generation-id])
-                                                                  :submission-id (get-in s [:terminal :submission-id])})]
-                          {:renderer-state (assoc next-state :persistent-targets (:persistent-targets s))
-                           :persistent-targets (:persistent-targets next-state) :effects effects :req-id (:req/id (last effects))
-                           :device-epoch (:device-epoch s) :geometry-report (:geometry-report lowered)
-                           :request-ids (set (map :req/id effects))}))
-              result (terminal/step-until-blocked (assoc (:terminal s) :present-frame! present) 1)
-              t (dissoc (:binding result) :present-frame!)
-              attempt (:pending-submission t)]
-          (if-let [next-state (:renderer-state attempt)]
-            (flush-effects (assoc next-state :terminal (update t :pending-submission dissoc :renderer-state :effects)
-                                  :outbound-pending (:effects attempt)))
-            (assoc s :terminal t))))))
+  (into #{} (mapcat #(keys (:persistent-targets (pending-for s %)))) (keys (:surfaces s))))
+
+
+(defn- advance-frame
+  [s id busy? read]
+  (let [surface (get-in s [:surfaces id])
+        size (when (and (:width surface) (:height surface)) [(:width surface) (:height surface)])
+        opts (cond-> (assoc (:config s) :persistent-targets (:persistent-targets s))
+               size (assoc :viewport-size size))
+        validate (get-in s [:terminal :validate-frame!])
+        present (fn [frame]
+                  (require-surface s id)
+                  (when (or busy? (:suspended? surface))
+                    (v/reject! :not-ready "Surface cannot accept another frame"))
+                  (let [frame (if (map? frame) (:frame frame) frame)
+                        _ (validate frame)
+                        lowered (lower/lower-frame frame opts)
+                        pending-writes (pending-target-writes s)
+                        _ (when (or (some pending-writes (keys (:target-registry lowered)))
+                                    (some (comp pending-writes :target/id image-resource)
+                                          (mapcat :draws (:passes lowered))))
+                            (v/reject! :not-ready "Persistent target has an outstanding write"))
+                        [next-state effects] (encode-frame s lowered
+                                                           {:surface/id id
+                                                            :generation-id (get-in s [:terminal :generation-id])
+                                                            :submission-id (get-in s [:terminal :submission-id])})
+                        submit (last effects)]
+                    {:renderer-state (assoc next-state :persistent-targets (:persistent-targets s))
+                     :persistent-targets (into {} (remove (fn [[k v]] (= v (get-in s [:persistent-targets k]))))
+                                               (:persistent-targets next-state))
+                     :effects effects :req-id (:req/id submit)
+                     :surface-epoch (:surface-epoch submit)
+                     :device-epoch (:device-epoch s) :geometry-report (:geometry-report lowered)
+                     :request-ids (set (map :req/id effects))}))
+        t (:terminal s)
+        result (terminal/step (cond-> (assoc t :validate-frame! identity :present-frame! present)
+                                busy? (dissoc :pending-submission)) read)
+        next-terminal (assoc (dissoc (:binding result) :present-frame!) :validate-frame! validate)
+        attempt (:pending-submission next-terminal)]
+    (if-let [next-state (:renderer-state attempt)]
+      (assoc next-state :terminal (update next-terminal :pending-submission dissoc :renderer-state :effects)
+             :outbound-pending (:effects attempt))
+      (assoc s :terminal (cond-> next-terminal
+                           busy? (merge (select-keys t surface-terminal-keys)))))))
+
+
+(defn step-until-blocked
+  "Advance the shared frame lane. A vector targets the primary by default.
+   Use {:surface/id id :frame ops} to route a frame to a specific surface."
+  [s]
+  (let [s (-> s drain-events flush-effects (update :terminal terminal/flush-outbound!))
+        {:keys [frame-handle cursor]} (:terminal s)]
+    (if (or (not (:ready? s)) (seq (:outbound-pending s))
+            (get-in s [:terminal :closed?]) (seq (get-in s [:terminal :outbound-pending]))) s
+        (let [read (when cursor (stream/next frame-handle cursor))
+              id (frame-surface s (:dao.stream/value read))
+              busy? (some? (pending-for s id))]
+          (if (and (= 1 (count (:surfaces s)))
+                   (or busy? (get-in s [:surfaces id :suspended?]))) s
+              (flush-effects (on-surface s id #(advance-frame % id busy? read))))))))
 
 
 (defn poll

@@ -557,3 +557,171 @@
     (let [settled (renderer/step-until-blocked recreated)]
       (is (= (:persistent-targets recreated) (:persistent-targets settled)))
       (is (= (dissoc (:pending-lifecycle recreated) old-request) (:pending-lifecycle settled))))))
+
+
+(defn surface-request
+  [kind id options]
+  (merge {:effect kind :surface/id id :device-epoch 1} options))
+
+
+(deftest independent-surface-submissions
+  (let [{:keys [frames events effects] :as setup}
+        (rig {:surface/alpha-modes {:secondary #{:opaque :premultiplied}}})
+        attach (surface-request :wgpu/attach-surface :secondary
+                                {:width 120 :height 80 :alpha-mode :premultiplied})
+        attached (cycle-rig (update setup :r renderer/handle-effect attach))
+        _ (terminal/put-frame! frames {:surface/id :secondary :frame rect-frame})
+        stalled (cycle-rig (assoc-in attached [:h :delay] #{:wgpu/submit-frame}))
+        _ (terminal/put-frame! frames {:surface/id :secondary :frame rect-frame})
+        busy (cycle-rig stalled)
+        _ (terminal/put-frame! frames rect-frame)
+        primary (cycle-rig (assoc-in busy [:h :delay] #{}))
+        submits (filter #(= :wgpu/submit-frame (:effect %)) (values effects))
+        detached (cycle-rig (update primary :r renderer/handle-effect
+                                    (surface-request :wgpu/detach-surface :secondary {})))
+        [host delayed] (mock/release-delayed (:h detached))
+        _ (doseq [event delayed] (stream/append! events event))
+        _ (terminal/put-frame! frames {:surface/id :secondary :frame clear-frame})
+        rejected (cycle-rig (assoc detached :h host))
+        _ (terminal/put-frame! frames rect-frame)
+        final (cycle-rig rejected)]
+    (is (= :premultiplied (get-in attached [:r :surfaces :secondary :alpha-mode])))
+    (is (= [:secondary :primary] (mapv :surface/id submits)))
+    (is (= [2 1] (mapv :surface-epoch submits)))
+    (is (= [:wgpu/frame-presented] (mapv :event delayed)))
+    (is (= [[120 80] [64 64]]
+           (mapv (fn [effect]
+                   (let [records (:records (b/decode-commands (:cmd-bytes effect)))
+                         viewport (first (filter #(= :viewport (:op %)) records))]
+                     (mapv (comp int viewport) [:w :h])))
+                 submits)))
+    (is (= 1 (count (filter #(= :wgpu/create-pipeline (:effect %)) (values effects)))))
+    (is (some? (get-in primary [:r :surfaces :secondary :terminal :pending-submission])))
+    (is (= 0 (get-in primary [:r :terminal :presented-frame-id])))
+    (is (nil? (get-in detached [:r :surfaces :secondary])))
+    (is (= [{:message/kind :dao.terminal/frame-skipped :submission-id 1}]
+           (filterv #(= :dao.terminal/frame-skipped (:message/kind %)) (values (:signals detached)))))
+    (is (some #(= {:event :wgpu/error :code -11 :surface/id :secondary}
+                  (select-keys % [:event :code :surface/id]))
+              (values (:signals rejected))))
+    (is (= 1 (get-in final [:r :terminal :presented-frame-id])))))
+
+
+(deftest surface-alpha-mode-refusal
+  (let [request (surface-request :wgpu/attach-surface :secondary {:width 12 :height 8})
+        setup (rig {:surface/alpha-modes {:secondary #{:opaque}}})
+        refuse (fn [state mode]
+                 (try
+                   (renderer/handle-effect state (assoc request :alpha-mode mode))
+                   nil
+                   (catch #?(:clj Exception :cljs :default :cljd Object) e
+                     (ex-data e))))]
+    (doseq [mode [:premultiplied :postmultiplied :unknown]]
+      (is (= {:event :wgpu/unsupported :code -8 :surface/id :secondary}
+             (refuse (:r setup) mode))))
+    (let [attached (cycle-rig (update setup :r renderer/handle-effect request))]
+      (is (= :opaque (get-in attached [:r :surfaces :secondary :alpha-mode]))))
+    (let [setup (rig {})
+          refused (cycle-rig (update setup :r renderer/handle-effect
+                                     (assoc request :alpha-mode :premultiplied)))]
+      (is (nil? (get-in refused [:r :surfaces :secondary])))
+      (is (some #(and (= :wgpu/unsupported (:event %)) (= -8 (:code %)))
+                (values (:events refused)))))))
+
+
+(deftest detached-or-unattached-frame-rejected-while-primary-is-busy
+  (let [{:keys [frames signals] :as setup}
+        (rig {:delay #{:wgpu/submit-frame}})
+        attached (cycle-rig (update setup :r renderer/handle-effect
+                                    (surface-request :wgpu/attach-surface :secondary {})))
+        detached (cycle-rig (update attached :r renderer/handle-effect
+                                    (surface-request :wgpu/detach-surface :secondary {})))
+        _ (terminal/put-frame! frames clear-frame)
+        busy (cycle-rig detached)
+        pending (get-in busy [:r :terminal :pending-submission])
+        _ (doseq [id [:secondary :unattached]]
+            (terminal/put-frame! frames {:surface/id id :frame clear-frame}))
+        rejected (cycle-rig busy)]
+    (is (some? pending))
+    (is (= pending (get-in rejected [:r :terminal :pending-submission])))
+    (is (= [:secondary :unattached]
+           (mapv :surface/id (filter #(= -11 (:code %)) (values signals)))))))
+
+
+(deftest device-loss-and-reset-abort-all-submissions
+  (doseq [tag [:wgpu/device-lost :dao.terminal/reset]
+          primary-active? [false true]]
+    (let [{:keys [frames events signals] :as setup} (rig {:delay #{:wgpu/submit-frame}})
+          attached (cycle-rig (update setup :r renderer/handle-effect
+                                      (surface-request :wgpu/attach-surface :secondary {})))
+          _ (terminal/put-frame! frames {:surface/id :secondary :frame clear-frame})
+          _ (when primary-active? (terminal/put-frame! frames clear-frame))
+          waiting (cycle-rig attached)
+          _ (stream/append! events {(if (= tag :dao.terminal/reset) :message/kind :event) tag
+                                    :device-epoch 1 :surface/id :secondary})
+          lost (cycle-rig waiting)]
+      (is (some? (get-in waiting [:r :surfaces :secondary :terminal :pending-submission])))
+      (is (= primary-active? (some? (get-in waiting [:r :terminal :pending-submission]))))
+      (is (false? (get-in lost [:r :ready?])))
+      (is (empty? (get-in lost [:r :surfaces])))
+      (is (nil? (get-in lost [:r :terminal :pending-submission])))
+      (is (= (if primary-active? #{1 2} #{1})
+             (into #{} (keep #(when (= :dao.terminal/frame-skipped (:message/kind %))
+                                (:submission-id %))) (values signals))))
+      (stream/append! events (mock/ready (mock/initial-state {:device-epoch 2})))
+      (terminal/put-frame! frames clear-frame)
+      (let [recovered (cycle-rig (assoc lost :h (mock/bind (:effects setup) events {:device-epoch 2})))]
+        (is (= 0 (get-in recovered [:r :terminal :presented-frame-id])))))))
+
+
+(deftest surface-resize-preserves-each-attachment-epoch
+  (let [{:keys [events] :as setup}
+        (rig {:surface/alpha-modes {:secondary [:opaque :postmultiplied]}})
+        attached (cycle-rig (update setup :r renderer/handle-effect
+                                    (surface-request :wgpu/attach-surface :secondary
+                                                     {:alpha-mode :postmultiplied})))
+        _ (doseq [[id width] [[:primary 140] [:secondary 70]]]
+            (stream/append! events {:event :surface/resize :surface/id id :width width :height 80}))
+        resized (cycle-rig attached)]
+    (is (= :postmultiplied (get-in resized [:r :surfaces :secondary :alpha-mode])))
+    (doseq [[id width epoch] [[:primary 140 1] [:secondary 70 2]]]
+      (is (= [width 80 epoch]
+             (mapv (get-in resized [:r :surfaces id]) [:width :height :surface-epoch]))))
+    (is (= [2 1 2] (mapv :surface-epoch (filter #(= :wgpu/ok (:event %)) (values events)))))))
+
+
+(deftest global-ticks-expire-each-surface-on-its-own-deadline
+  (let [{:keys [frames events signals] :as setup} (rig {:delay #{:wgpu/submit-frame}})
+        attached (cycle-rig (update setup :r renderer/handle-effect
+                                    (surface-request :wgpu/attach-surface :secondary {})))
+        tick (fn [rig timestamp]
+               (stream/append! events {:event :surface/tick :timestamp-ms timestamp})
+               (cycle-rig rig))
+        _ (terminal/put-frame! frames {:surface/id :secondary :frame clear-frame})
+        secondary (tick (cycle-rig attached) 10)
+        _ (stream/append! events {:event :surface/tick :surface/id :primary :timestamp-ms 20})
+        _ (terminal/put-frame! frames clear-frame)
+        waiting (tick (cycle-rig secondary) 20)
+        expired (tick waiting 1010)
+        lost (tick expired 1020)]
+    (is (= 1010 (get-in waiting [:r :surfaces :secondary :terminal :ack-deadline-ms])))
+    (is (= 1020 (get-in waiting [:r :terminal :ack-deadline-ms])))
+    (is (get-in expired [:r :ready?]))
+    (is (nil? (get-in expired [:r :surfaces :secondary])))
+    (is (nil? (get-in expired [:h :surfaces :secondary])))
+    (is (some? (get-in expired [:r :terminal :pending-submission])))
+    (is (false? (get-in lost [:r :ready?])))
+    (is (= [1 2] (into [] (keep #(when (= :dao.terminal/frame-skipped (:message/kind %))
+                                   (:submission-id %))) (values signals))))))
+
+
+(deftest mock-surface-requests-default-to-primary
+  (let [initial (mock/initial-state {:primary-surface-id :main})
+        [attached attach-events] (mock/handle-effect initial {:effect :wgpu/attach-surface
+                                                              :req/id 1 :device-epoch 1})
+        [detached detach-events] (mock/handle-effect attached {:effect :wgpu/detach-surface
+                                                               :req/id 2 :device-epoch 1})]
+    (is (= 2 (get-in attached [:surfaces :main :surface-epoch])))
+    (is (= [2 2] (mapv :surface-epoch attach-events)))
+    (is (nil? (get-in detached [:surfaces :main])))
+    (is (= [2] (mapv :surface-epoch detach-events)))))

@@ -8,7 +8,7 @@
 (defn initial-state
   ([] (initial-state {}))
   ([options] (merge {:device-epoch 1 :surface-epoch 1 :surface-format 2
-                     :width 64 :height 64 :resources {} :seen {} :records []
+                     :width 64 :height 64 :surfaces {} :primary-surface-id :primary :resources {} :seen {} :records []
                      :delayed [] :outbound-pending [] :fail {} :delay #{}}
                     options)))
 
@@ -17,7 +17,7 @@
   [s]
   {:event :wgpu/ready :req/id 0 :device-epoch (:device-epoch s)
    :surface-epoch (:surface-epoch s) :surface-format (:surface-format s)
-   :capabilities {:version 1 :enabled-features [0 0]
+   :capabilities {:surface/alpha-modes (:surface/alpha-modes s) :version 1 :enabled-features [0 0]
                   :formats (into {} (for [i (range 1 6)] [i {:renderable? true :blendable? (not= 5 i) :filterable? (not= 5 i)}]))
                   :min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
                   :max_texture_dimension_2d 8192 :max_storage_buffer_binding_size 134217728 :max_bind_groups 4}})
@@ -124,8 +124,35 @@
       (do (when-not (contains? (:resources s) id)
             (throw (ex-info "Unknown/destroyed resource" {:code -2})))
           [(update s :resources dissoc id) {}])
-      :wgpu/submit-frame [s (submit s e)]
-      :wgpu/resize [(merge s (select-keys e [:width :height])) (select-keys e [:width :height])]
+      :wgpu/attach-surface
+      (let [id (get e :surface/id (:primary-surface-id s))
+            mode (:alpha-mode e :opaque)
+            supported (get-in s [:surface/alpha-modes id] #{:opaque})
+            epoch (inc (:last-surface-epoch s (:surface-epoch s)))
+            surface (merge {:surface-format (:surface-format s)}
+                           (select-keys e [:width :height])
+                           {:surface-epoch epoch :alpha-mode mode})]
+        (when-not (some #{mode} supported)
+          (throw (ex-info "Unsupported surface alpha mode" {:code -8})))
+        [(-> s (assoc :last-surface-epoch epoch) (assoc-in [:surfaces id] surface)) surface])
+      :wgpu/detach-surface
+      [(assoc-in s [:surfaces (get e :surface/id (:primary-surface-id s))] nil) {}]
+      :wgpu/submit-frame
+      (let [id (get e :surface/id (:primary-surface-id s))
+            surface (get (:surfaces s) id
+                         (when (= id (:primary-surface-id s)) s))]
+        (when-not surface
+          (throw (ex-info "Surface is not attached" {:code -11})))
+        [s (submit (merge s surface) e)])
+      :wgpu/resize
+      (let [id (get e :surface/id (:primary-surface-id s))
+            surface (get (:surfaces s) id
+                         (when (= id (:primary-surface-id s)) s))
+            data (merge (select-keys surface [:surface-format :alpha-mode :surface-epoch])
+                        (select-keys e [:width :height]))]
+        (when-not surface
+          (throw (ex-info "Surface is not attached" {:code -11})))
+        [(assoc-in s [:surfaces id] data) data])
       :wgpu/poll [s {:wait? (:wait? e)}]
       (b/malformed! "Unknown effect"))))
 
@@ -137,7 +164,10 @@
   (let [key [(:device-epoch e) (:req/id e)]]
     (if (contains? (:seen s) key)
       [(update s :records conj {:kind (:effect e) :req/id (:req/id e) :duplicate? true}) (get-in s [:seen key])]
-      (let [base (merge (select-keys e [:req/id :device-epoch :res/id]) {:surface-epoch (:surface-epoch s)})
+      (let [id (get e :surface/id (:primary-surface-id s))
+            base (assoc (select-keys e [:req/id :device-epoch :res/id :surface/id])
+                        :surface-epoch (or (get-in s [:surfaces id :surface-epoch])
+                                           (:surface-epoch e) (:surface-epoch s)))
             [s decoded events]
             (try
               (when-not (= (:device-epoch s) (:device-epoch e)) (throw (ex-info "Obsolete epoch" {:code -2})))
@@ -146,17 +176,25 @@
               (when (and (contains? #{:wgpu/create-buffer :wgpu/create-pipeline :wgpu/create-texture :wgpu/create-texture-view :wgpu/create-sampler} (:effect e))
                          (contains? (:resources s) (:res/id e))) (throw (ex-info "Reused resource ID" {:code -2})))
               (let [[s decoded] (interpret s e)
+                    base (if-let [epoch (get-in s [:surfaces id :surface-epoch])]
+                           (assoc base :surface-epoch epoch)
+                           base)
                     ok (assoc base :event :wgpu/ok)
-                    events (if (= :wgpu/submit-frame (:effect e))
+                    events (case (:effect e)
+                             :wgpu/submit-frame
                              [(merge base {:event :wgpu/frame-presented} (select-keys e [:generation-id :submission-id]))]
+                             (:wgpu/attach-surface :wgpu/resize)
+                             [ok (merge base decoded {:event :wgpu/surface-reconfigured})]
                              [ok])]
                 [s decoded events])
               (catch #?(:cljd Object :clj Exception :cljs :default) ex
                 [(if (contains? #{:wgpu/write-buffer :wgpu/write-texture} (:effect e))
                    (assoc-in s [:resources (:res/id e) :poisoned?] true) s)
-                 nil [(assoc base :event :wgpu/error :code (get (ex-data ex) :code -7) :message (str ex))]]))
+                 nil [(let [code (get (ex-data ex) :code -7)]
+                        (assoc base :event (if (= -8 code) :wgpu/unsupported :wgpu/error)
+                               :code code :message (str ex)))]]))
             delayed? (or (contains? (:delay s) (:req/id e)) (contains? (:delay s) (:effect e)))
-            record {:kind (:effect e) :req/id (:req/id e) :decoded decoded
+            record {:surface/id (:surface/id e) :kind (:effect e) :req/id (:req/id e) :decoded decoded
                     :byte-counts (into {} (for [k [:cfg-bytes :desc-bytes :data-bytes :cmd-bytes] :when (get e k)] [k (bytes/length (get e k))]))}
             s (-> s (update :records conj record) (assoc-in [:seen key] (if delayed? [] events)))]
         (if delayed? [(update s :delayed into events) []] [s events])))))
