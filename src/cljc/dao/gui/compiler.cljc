@@ -432,6 +432,11 @@
       canonical)))
 
 
+(def ^:private semantic-attrs
+  #{:a11y/role :a11y/label :a11y/value :a11y/states :a11y/actions
+    :focus/order :focus/scope})
+
+
 (defn- interaction
   [tag attrs]
   (let [scroll? (= :gui/scroll tag)
@@ -441,16 +446,30 @@
                                  (when (some? (get attrs attr)) kind)))
                      event-attrs)
         touch-action (:gui/touch-action attrs :auto)
-        focusable? (:gui/focusable attrs)
+        semantics (select-keys attrs semantic-attrs)
+        states (:a11y/states semantics)
+        actions (:a11y/actions semantics)
+        _ (when-not (or (nil? states) (set? states))
+            (interaction-error! :invalid-a11y-states {:node-id node-id :a11y/states states}))
+        _ (when-not (or (nil? actions) (set? actions))
+            (interaction-error! :invalid-a11y-actions {:node-id node-id :a11y/actions actions}))
+        order (:focus/order semantics)
+        focusable? (or (:gui/focusable attrs) (contains? states :focusable))
         axis (:axis attrs :y)]
     (when-not (vector? gestures)
       (interaction-error! :invalid-gestures {:node-id node-id}))
     (when-not (policy/valid-authored-policy? touch-action)
       (interaction-error! :invalid-touch-action {:node-id node-id}))
-    (when (or scroll? (seq gestures) (seq events) focusable?
+    (when (and (contains? semantics :focus/order)
+               (not (and (integer? order)
+                         (<= -9007199254740991 order 9007199254740991))))
+      (interaction-error! :invalid-focus-order {:node-id node-id :focus/order order}))
+    (when (or scroll? (seq gestures) (seq events) focusable? (seq semantics)
               (contains? attrs :gui/touch-action))
       (when (nil? node-id)
         (interaction-error! :missing-node-id {}))
+      (when (and focusable? (not (or (keyword? node-id) (string? node-id))))
+        (interaction-error! :invalid-node-id {:node-id node-id}))
       (let [arena {:mode :cooperative, :coexistence/group [node-id :scroll]}
             recognizers (mapv canonical-recognizer
                               (cond-> gestures
@@ -468,16 +487,16 @@
             ids (map :recognizer/id recognizers)]
         (when-not (= (count ids) (count (set ids)))
           (interaction-error! :duplicate-recognizer {:node-id node-id}))
-        (cond-> {:node-id node-id,
-                 :recognizers recognizers,
-                 :touch-action (if (and scroll? (not (contains? attrs :gui/touch-action)))
-                                 :none touch-action),
-                 :interactive-events (cond-> (into (cond-> events scroll? (conj :wheel))
-                                                   (map :gesture/kind) recognizers)
-                                       focusable? (conj :focus)
-                                       (contains? attrs :gui/touch-action)
-                                       (conj :touch-policy))}
-          focusable? (assoc :a11y/states #{:focusable})
+        (cond-> (assoc semantics :node-id node-id,
+                       :recognizers recognizers,
+                       :touch-action (if (and scroll? (not (contains? attrs :gui/touch-action)))
+                                       :none touch-action),
+                       :interactive-events (cond-> (into (cond-> events scroll? (conj :wheel))
+                                                         (map :gesture/kind) recognizers)
+                                             focusable? (conj :focus)
+                                             (contains? attrs :gui/touch-action)
+                                             (conj :touch-policy)))
+          focusable? (update :a11y/states (fnil conj #{}) :focusable)
           (and (not scroll?) (contains? events :wheel))
           (assoc :scroll/can-scroll #{:up :down :left :right}))))))
 
@@ -497,9 +516,10 @@
 (def ^:private layout-only-attrs
   "Keys consumed by the compiler for layout/constraint reasons; never emitted
    into the frame program, regardless of which primitive carries them."
-  #{:min-width :min-height :max-width :max-height :padding :aspect-ratio
-    :flex :alignment :z-index :gui/memo-key :gui/cache-layer? :node-id :gui/id :gui/gestures :gui/touch-action
-    :gui/style :gui/theme :gui/focusable :on-tap :on-wheel :on-hover :on-key :on-text})
+  (into semantic-attrs
+        #{:min-width :min-height :max-width :max-height :padding :aspect-ratio
+          :flex :alignment :z-index :gui/memo-key :gui/cache-layer? :node-id :gui/id :gui/gestures :gui/touch-action
+          :gui/style :gui/theme :gui/focusable :on-tap :on-wheel :on-hover :on-key :on-text}))
 
 
 (defn- op-attrs
