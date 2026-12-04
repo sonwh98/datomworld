@@ -269,7 +269,7 @@
                               (merge (rejection-signal (:submission-id binding) (rejection-reason e))
                                      (select-keys (ex-data e) [:target/id :target/uninitialized?
                                                                :expected-revision :actual-revision
-                                                               :surface/id :event :code])))
+                                                               :surface/id :foreign/id :event :code])))
        :status :rejected})))
 
 

@@ -845,3 +845,151 @@
            (:dao.postgraphics/reason
              (rejection-data #(lower/validate-frame!
                                 [external-camera (assoc draw source-key source)] config)))))))
+
+
+(def pv-meta {:foreign/id ::pv :foreign/surface {:mode :platform-view}})
+
+
+(def pv-region
+  {:op/kind :meta/region :rect [8 16 40 25] :op/meta pv-meta})
+
+
+(def pv-overlay
+  {:op/kind :draw/fill-rect :rect [4 6 12 10] :color [0 1 0 1]})
+
+
+(def pv-world-3d
+  {:op/kind :meta/region :region/space :world-3d
+   :local-size {:width 40 :height 25}
+   :quad3d [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]] :op/meta pv-meta})
+
+
+(deftest platform-view-over-layer-split
+  (let [frame [rect pv-region pv-overlay]
+        lowered (lower/lower-frame frame config)
+        [_ effects] (encode (ready-state) frame)
+        submit (last effects)
+        begins (filterv #(= :begin-pass (:op %))
+                        (:records (b/decode-commands (:cmd-bytes submit))))]
+    (is (= [:under-layer :over-layer] (mapv :layer (:passes lowered))))
+    (is (= [:clear :clear] (mapv #(get-in % [:color :load]) (:passes lowered))))
+    (is (= [nil [0 0 0 0]]
+           (mapv #(get-in % [:color :clear-value]) (:passes lowered))))
+    (is (= [[[0 0 16 8]] [[4 6 12 10]]]
+           (mapv (fn [pass] (mapv (comp :rect :op) (:draws pass))) (:passes lowered))))
+    (is (= [{:foreign/id ::pv :rect [8.0 23.0 40.0 25.0]}]
+           (:platform-view/splits lowered)))
+    (is (= {:foreign/id ::pv :rect [8.0 23.0 40.0 25.0]}
+           (get-in lowered [:passes 1 :platform-view/split])))
+    (is (= 2 (count begins)))
+    (is (= [1.0 0.0] (mapv :clear-a begins)))
+    (is (= (:platform-view/splits lowered) (:platform-view/splits submit)))))
+
+
+(deftest platform-view-without-later-draws-keeps-single-pass
+  (let [lowered (lower/lower-frame [rect pv-region] config)
+        [_ effects] (encode (ready-state) [rect pv-region])
+        submit (last effects)]
+    (is (= [] (:platform-view/splits lowered)))
+    (is (= [nil] (mapv :layer (:passes lowered))))
+    (is (= 1 (count (filter #(= :begin-pass (:op %))
+                            (:records (b/decode-commands (:cmd-bytes submit)))))))
+    (is (not (contains? submit :platform-view/splits)))))
+
+
+(deftest platform-view-split-rect-follows-transform-and-clips
+  (let [v6 (assoc config :postgraphics/version 6)
+        translated [{:op/kind :transform/push :translate [4 6]}
+                    pv-region {:op/kind :transform/pop} pv-overlay]
+        clipped [{:op/kind :clip/push-rect :rect [0 8 64 32]}
+                 pv-region {:op/kind :clip/pop} pv-overlay]
+        scaled [{:op/kind :transform/push :scale [2 1]}
+                pv-region {:op/kind :transform/pop} pv-overlay]]
+    (is (= [{:foreign/id ::pv :rect [12.0 17.0 40.0 25.0]}]
+           (:platform-view/splits (lower/lower-frame translated config))))
+    (is (= [{:foreign/id ::pv :rect [8.0 24.0 40.0 24.0]}]
+           (:platform-view/splits (lower/lower-frame clipped config))))
+    ;; Scaled placement stays axis-aligned; the split rect is the scaled,
+    ;; viewport-clipped screen bounds.
+    (is (= [{:foreign/id ::pv :rect [16.0 23.0 48.0 25.0]}]
+           (:platform-view/splits (lower/lower-frame scaled v6))))))
+
+
+(deftest platform-view-unsupported-placements-reject-explicitly
+  (let [v6 (assoc config :postgraphics/version 6)
+        rotated [{:op/kind :transform/push :rotate 0.5}
+                 pv-region {:op/kind :transform/pop} pv-overlay]
+        rotated-clip [{:op/kind :transform/push :rotate 0.5}
+                      {:op/kind :clip/push-rect :rect [0 0 64 64]}
+                      {:op/kind :transform/pop}
+                      pv-region pv-overlay {:op/kind :clip/pop}]
+        reason (fn [frame opts]
+                 (when-let [data (rejection-data #(lower/lower-frame frame opts))]
+                   (select-keys data [:dao.postgraphics/reason :foreign/id])))]
+    (is (= {:dao.postgraphics/reason :foreign-surface/unsupported :foreign/id ::pv}
+           (reason [pv-world-3d] config)))
+    (is (= {:dao.postgraphics/reason :foreign-surface/unsupported :foreign/id ::pv}
+           (reason rotated config)))
+    (is (= {:dao.postgraphics/reason :foreign-surface/unsupported :foreign/id ::pv}
+           (reason rotated-clip v6)))
+    ;; Axis-aligned scale stays realizable; only rotated/sheared ancestry refuses.
+    (is (nil? (reason [{:op/kind :transform/push :scale [2 1]}
+                       pv-region {:op/kind :transform/pop} pv-overlay] v6)))))
+
+
+(deftest platform-view-unsupported-is-explicit-in-signals
+  (let [rig (rig {})
+        _ (terminal/put-frame! (:frames rig) [pv-world-3d])
+        rejected (cycle-rig rig)]
+    (is (= {:message/kind :dao.terminal/rejection :reason :foreign-surface/unsupported
+            :foreign/id ::pv}
+           (select-keys (last (values (:signals rejected)))
+                        [:message/kind :reason :foreign/id])))
+    (is (empty? (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects rejected)))))))
+
+
+(deftest platform-view-preserves-clear-multiple-splits-and-offscreen-guards
+  (let [v6 (assoc config :postgraphics/version 6)
+        pv2 (assoc-in pv-region [:op/meta :foreign/id] ::pv-2)
+        cleared (lower/lower-frame
+                  [{:op/kind :frame/clear :color [0.2 0.3 0.4 1.0]}
+                   pv-region pv-overlay]
+                  config)
+        no-under (lower/lower-frame [pv-region pv-overlay] config)
+        multi (lower/lower-frame [rect pv-region pv-overlay pv2 pv-overlay] config)
+        offscreen-only (lower/lower-frame
+                         [rect pv-region
+                          {:op/kind :target/push :target/id :off :target/width 16 :target/height 16}
+                          rect
+                          {:op/kind :target/pop}]
+                         config)
+        in-offscreen [{:op/kind :target/push :target/id :off :target/width 16 :target/height 16}
+                      pv-region rect {:op/kind :target/pop}]
+        rot-180 [{:op/kind :transform/push :rotate 3.141592653589793}
+                 pv-region {:op/kind :transform/pop} pv-overlay]
+        neg-scale [{:op/kind :transform/push :scale [-1 1]}
+                   pv-region {:op/kind :transform/pop} pv-overlay]
+        reason (fn [frame opts]
+                 (when-let [data (rejection-data #(lower/lower-frame frame opts))]
+                   (select-keys data [:dao.postgraphics/reason :foreign/id])))
+        rig (rig {})
+        _ (terminal/put-frame! (:frames rig) [rect pv-region pv-overlay])
+        submitted (cycle-rig rig)
+        submit-ef (last (filter #(= :wgpu/submit-frame (:effect %))
+                                (values (:effects submitted))))]
+    (is (= [:under-layer :over-layer] (mapv :layer (:passes cleared))))
+    (is (= [[0.2 0.3 0.4 1.0] [0 0 0 0]]
+           (mapv #(get-in % [:color :clear-value]) (:passes cleared))))
+    (is (= [:under-layer :over-layer] (mapv :layer (:passes no-under))))
+    (is (= [:under-layer :over-layer] (mapv :layer (:passes multi))))
+    (is (= 2 (count (:platform-view/splits multi))))
+    (is (= 2 (count (get-in multi [:passes 1 :draws]))))
+    (is (= [] (:platform-view/splits offscreen-only)))
+    (is (= {:dao.postgraphics/reason :foreign-surface/unsupported :foreign/id ::pv}
+           (reason in-offscreen config)))
+    (is (= {:dao.postgraphics/reason :foreign-surface/unsupported :foreign/id ::pv}
+           (reason rot-180 v6)))
+    (is (= {:dao.postgraphics/reason :foreign-surface/unsupported :foreign/id ::pv}
+           (reason neg-scale v6)))
+    (is (= [{:foreign/id ::pv :rect [8.0 23.0 40.0 25.0]}]
+           (:platform-view/splits submit-ef)))))
