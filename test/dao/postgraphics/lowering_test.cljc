@@ -630,3 +630,134 @@
     (is (= :unsupported-op
            (msaa-reason [{:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :hdr}}]
                         (assoc msaa-opts :supports-render-targets? false :persistent-targets {:hdr {:width 32 :height 32 :format :rgba8 :initialized? true}}))))))
+
+
+(deftest taa-resolve-lowering-and-history-causality
+  (let [opts (assoc msaa-opts
+                    :persistent-targets
+                    {:taa/hist-a {:width 64 :height 48 :format :rgba8 :revision 1 :initialized? true}
+                     :taa/hist-b {:width 64 :height 48 :format :rgba8 :revision 1 :initialized? true}})
+        cam {:op/kind :camera3d/set :camera3d/projection :perspective
+             :camera3d/fov 45.0 :camera3d/near 0.1 :camera3d/far 100.0
+             :camera3d/jitter [0.005 -0.004]}
+        base-targets [{:op/kind :target/push :target/id :color :target/width 64 :target/height 48 :target/format :rgba8}
+                      {:op/kind :target/pop}
+                      {:op/kind :target/push :target/id :vel :target/width 64 :target/height 48 :target/format :rgba8}
+                      {:op/kind :target/pop}]
+        ;; Frame 1: init (:taa/history :none, no :history input) writes :taa/hist-a rev 2
+        init-frame (into base-targets
+                         [cam
+                          {:op/kind :target/push :target/id :taa/hist-a :target/persistent? true
+                           :target/load :clear :target/next-revision 2}
+                          {:op/kind :draw/post :post/kernel :taa-resolve-r1
+                           :post/inputs {:color :color :velocity :vel}
+                           :post/params {:taa/history :none}}
+                          {:op/kind :target/pop}])
+        lowered-init (lower/lower-frame init-frame opts)
+        ;; Frame 2: accumulate reads :taa/hist-a at expected rev 2 and writes :taa/hist-b rev 3
+        opts-after-init (assoc-in opts [:persistent-targets :taa/hist-a :revision] 2)
+        accum-frame (into base-targets
+                          [cam
+                           {:op/kind :target/push :target/id :taa/hist-b :target/persistent? true
+                            :target/load :clear :target/next-revision 3}
+                           {:op/kind :draw/post :post/kernel :taa-resolve-r1
+                            :post/inputs {:color :color :velocity :vel :history :taa/hist-a}
+                            :post/params {:taa/history :taa/hist-a :blend-factor 0.1}
+                            :target/expected-revision 2}
+                           {:op/kind :target/pop}])
+        lowered-accum (lower/lower-frame accum-frame opts-after-init)]
+    (is (= 2 (get-in lowered-init [:persistent-targets :taa/hist-a :revision])))
+    (is (= 3 (get-in lowered-accum [:persistent-targets :taa/hist-b :revision])))
+    ;; Reading :history without :target/expected-revision rejects; stale revision rejects
+    (is (= :validation-failure
+           (msaa-reason (into base-targets
+                              [{:op/kind :target/push :target/id :taa/hist-b :target/persistent? true
+                                :target/load :clear :target/next-revision 3}
+                               {:op/kind :draw/post :post/kernel :taa-resolve-r1
+                                :post/inputs {:color :color :velocity :vel :history :taa/hist-a}
+                                :post/params {:taa/history :taa/hist-a}}
+                               {:op/kind :target/pop}])
+                        opts-after-init)))
+    (is (= :target-revision-mismatch
+           (msaa-reason accum-frame opts)))
+    ;; :taa/history :none with :history input rejects; invalid jitter rejects
+    (is (= :validation-failure
+           (msaa-reason (into base-targets
+                              [{:op/kind :draw/post :post/kernel :taa-resolve-r1
+                                :post/inputs {:color :color :velocity :vel :history :taa/hist-a}
+                                :post/params {:taa/history :none}
+                                :target/expected-revision 1}])
+                        opts)))
+    (doseq [bad-jitter [nil [1.0] [1.0 2.0 3.0] :bad [1.0 ##NaN]]]
+      (is (= :validation-failure
+             (msaa-reason [(assoc cam :camera3d/jitter bad-jitter)]))))
+    ;; :blend-factor boundaries: 1.0 valid, 0.0 / -0.1 / 1.01 / ##NaN reject
+    (is (nil? (msaa-reason (into base-targets
+                                 [{:op/kind :target/push :target/id :taa/hist-b :target/persistent? true
+                                   :target/load :clear :target/next-revision 3}
+                                  {:op/kind :draw/post :post/kernel :taa-resolve-r1
+                                   :post/inputs {:color :color :velocity :vel :history :taa/hist-a}
+                                   :post/params {:taa/history :taa/hist-a :blend-factor 1.0}
+                                   :target/expected-revision 2}
+                                  {:op/kind :target/pop}])
+                           opts-after-init)))
+    (doseq [bad-alpha [0.0 -0.1 1.01 ##NaN]]
+      (is (= :validation-failure
+             (msaa-reason (into base-targets
+                                [{:op/kind :draw/post :post/kernel :taa-resolve-r1
+                                  :post/inputs {:color :color :velocity :vel}
+                                  :post/params {:taa/history :none :blend-factor bad-alpha}}])
+                          opts))))
+    ;; missing :color/:velocity, :depth inputs, non-persistent/mismatched/non-keyword :taa/history
+    (is (= :validation-failure
+           (msaa-reason (into base-targets
+                              [{:op/kind :draw/post :post/kernel :taa-resolve-r1
+                                :post/inputs {:velocity :vel} :post/params {:taa/history :none}}]))))
+    (is (= :validation-failure
+           (msaa-reason (into base-targets
+                              [{:op/kind :draw/post :post/kernel :taa-resolve-r1
+                                :post/inputs {:color :color} :post/params {:taa/history :none}}]))))
+    (let [depth-opts (assoc-in opts [:persistent-targets :taa/depth-hist]
+                               {:width 64 :height 48 :format :depth :revision 1 :initialized? true})]
+      (is (= :validation-failure
+             (msaa-reason [{:op/kind :target/push :target/id :d :target/width 64 :target/height 48 :target/format :depth}
+                           {:op/kind :target/pop}
+                           {:op/kind :target/push :target/id :v :target/width 64 :target/height 48 :target/format :rgba8}
+                           {:op/kind :target/pop}
+                           {:op/kind :draw/post :post/kernel :taa-resolve-r1
+                            :post/inputs {:color :d :velocity :v} :post/params {:taa/history :none}}])))
+      (is (= :validation-failure
+             (msaa-reason [{:op/kind :target/push :target/id :c :target/width 64 :target/height 48 :target/format :rgba8}
+                           {:op/kind :target/pop}
+                           {:op/kind :target/push :target/id :d :target/width 64 :target/height 48 :target/format :depth}
+                           {:op/kind :target/pop}
+                           {:op/kind :draw/post :post/kernel :taa-resolve-r1
+                            :post/inputs {:color :c :velocity :d} :post/params {:taa/history :none}}])))
+      (is (= :validation-failure
+             (msaa-reason (into base-targets
+                                [{:op/kind :draw/post :post/kernel :taa-resolve-r1
+                                  :post/inputs {:color :color :velocity :vel :history :taa/depth-hist}
+                                  :post/params {:taa/history :taa/depth-hist}
+                                  :target/expected-revision 1}])
+                          depth-opts))))
+    (is (= :validation-failure
+           (msaa-reason (into base-targets
+                              [{:op/kind :target/push :target/id :local-h :target/width 64 :target/height 48 :target/format :rgba8}
+                               {:op/kind :target/pop}
+                               {:op/kind :draw/post :post/kernel :taa-resolve-r1
+                                :post/inputs {:color :color :velocity :vel :history :local-h}
+                                :post/params {:taa/history :local-h}
+                                :target/expected-revision 1}]))))
+    (is (= :validation-failure
+           (msaa-reason (into base-targets
+                              [{:op/kind :draw/post :post/kernel :taa-resolve-r1
+                                :post/inputs {:color :color :velocity :vel :history :taa/hist-a}
+                                :post/params {:taa/history :taa/hist-b}
+                                :target/expected-revision 1}])
+                        opts)))
+    (is (= :validation-failure
+           (msaa-reason (into base-targets
+                              [{:op/kind :draw/post :post/kernel :taa-resolve-r1
+                                :post/inputs {:color :color :velocity :vel}
+                                :post/params {:taa/history "hist-a"}}])
+                        opts)))))

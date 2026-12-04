@@ -53,6 +53,12 @@
     (when-not (v/vec3? pos) (v/reject! "camera3d/position must be vec3")))
   (when-let [rot (:camera3d/rotation op)]
     (when-not (v/vec3? rot) (v/reject! "camera3d/rotation must be vec3")))
+  ;; v8-4 §4.3: the per-frame TAA sub-pixel jitter is an NDC offset
+  ;; pre-multiplied onto the projection matrix, so any finite 2-vector is
+  ;; admissible and an omitted key leaves the projection byte-identical to pre-v8-4.
+  (when (contains? op :camera3d/jitter)
+    (when-not (v/vec2? (:camera3d/jitter op))
+      (v/reject! "camera3d/jitter must be a 2-element vector of finite numbers")))
   (when-let [vmat (:camera3d/view-matrix op)]
     (when-not (matrix-valid-numbers? vmat 16)
       (v/reject! "camera3d/view-matrix must be a 16-element numeric vector"))))
@@ -253,12 +259,12 @@
 
 
 ;; ---------------------------------------------------------------------------
-;; v5 §5.4 / v8 §4.2 :draw/post
+;; v5 §5.4 / v8 §4.2–4.3 :draw/post
 ;; ---------------------------------------------------------------------------
 
 (def ^:private post-kernels
   #{:ssao-r1 :ssao-bilateral-blur-r1 :bloom-extract-r1 :blur5-x-r1 :blur5-y-r1
-    :tonemap-reinhard-r1 :tonemap-reinhard-bloom-r1})
+    :tonemap-reinhard-r1 :tonemap-reinhard-bloom-r1 :taa-resolve-r1})
 
 
 (defn- post-input-entry
@@ -299,6 +305,44 @@
     (when-not (and (v/finite-number? (get params k))
                    (<= 0.0 (double (get params k))))
       (v/reject! (str kernel " " k " must be a non-negative finite number")))))
+
+
+(defn- check-unit-positive-param!
+  [kernel params k]
+  (when (contains? params k)
+    (when-not (and (v/finite-number? (get params k))
+                   (< 0.0 (double (get params k)))
+                   (<= (double (get params k)) 1.0))
+      (v/reject! (str kernel " " k " must be a finite number in (0, 1]")))))
+
+
+(defn- validate-taa-history!
+  "v8 §4.3: init versus temporal accumulation is producer-selected op data, so
+   :taa/history :none (or an absent :history input) writes the destination
+   without reading history, while a history read pins a persistent target and
+   makes :target/expected-revision mandatory. A stale revision is refused by
+   check-target-source!, which validate-post-inputs! already ran over this
+   op's inputs with the same :target/expected-revision."
+  [op inputs opts]
+  (let [params (get op :post/params {})
+        history-input (get inputs :history)
+        declared? (contains? params :taa/history)
+        history (if declared? (get params :taa/history) (or history-input :none))]
+    (when (and declared? (not (keyword? history)))
+      (v/reject! ":taa-resolve-r1 :taa/history must be :none or a render target id"))
+    (if (= :none history)
+      (when history-input
+        (v/reject! ":taa-resolve-r1 :taa/history :none must not read a :history input"))
+      (do
+        (when-not history-input
+          (v/reject! (str ":taa-resolve-r1 :taa/history " history
+                          " requires a :history :post/inputs entry")))
+        (when-not (= history history-input)
+          (v/reject! ":taa-resolve-r1 :taa/history must name its :history :post/inputs target"))
+        (when-not (contains? (:persistent-targets opts) history-input)
+          (v/reject! ":taa-resolve-r1 :history must name a persistent render target"))
+        (when-not (contains? op :target/expected-revision)
+          (v/reject! ":taa-resolve-r1 reading :history requires :target/expected-revision"))))))
 
 
 (defn- validate-post-kernel!
@@ -350,6 +394,20 @@
             (v/reject! ":tonemap-reinhard-bloom-r1 requires :color and :bloom :post/inputs entries"))
           (check-positive-param! :tonemap-reinhard-bloom-r1 params :exposure)
           (check-nonneg-param! :tonemap-reinhard-bloom-r1 params :bloom-strength))
+      :taa-resolve-r1
+      (do (when-not (contains? inputs :color)
+            (v/reject! ":taa-resolve-r1 requires a :color :post/inputs entry"))
+          (require-format! :color #(not= :depth %)
+                           ":taa-resolve-r1 :color input must be a color target")
+          (when-not (contains? inputs :velocity)
+            (v/reject! ":taa-resolve-r1 requires a :velocity :post/inputs entry"))
+          (require-format! :velocity #(not= :depth %)
+                           ":taa-resolve-r1 :velocity input must be a color target")
+          (when (contains? inputs :history)
+            (require-format! :history #(not= :depth %)
+                             ":taa-resolve-r1 :history input must be a color target"))
+          (validate-taa-history! op inputs opts)
+          (check-unit-positive-param! :taa-resolve-r1 params :blend-factor))
       nil)))
 
 

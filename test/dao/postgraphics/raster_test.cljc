@@ -1067,3 +1067,195 @@
       (is (> crevice-occ flat-occ))
       (is (= 0.0 far-occ))
       (is (> (m/mabs (- (occ-fn 7 7) unmasked)) (m/mabs (- (occ-fn 7 7) blurred)))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v8-4 acceptance gate: Halton sub-pixel jitter + :taa-resolve-r1
+;;
+;; One 32x8 fixture carries both halves of the v8 §6 v8-4 gate: rows 0..3 are
+;; a static fractional vertical edge (the anti-aliasing convergence case) and
+;; rows 4..7 are a red box crossing a black background at 2 px/frame (the
+;; moving-object trail case). The motion-vector attachment is deliberately
+;; zero everywhere, so reprojection lands on the same pixel and only the 3x3
+;; neighborhood clamp stands between the box and a ghosting trail.
+;; ---------------------------------------------------------------------------
+
+(def ^:private taa-frame-count 8)
+(def ^:private taa-fixture-w 32)
+(def ^:private taa-fixture-h 8)
+(def ^:private taa-black [0.0 0.0 0.0 1.0])
+(def ^:private taa-white [1.0 1.0 1.0 1.0])
+(def ^:private taa-red [1.0 0.0 0.0 1.0])
+
+
+;; Static edge: 3.4375 puts pixel 3's covered fraction at 9/16, and the
+;; base-2 Halton phases of frames 0..7 cover it on exactly 3 of 8 frames.
+(def ^:private taa-edge-x 3.4375)
+(def ^:private taa-edge-px 3)
+(def ^:private taa-edge-analytic 0.4375)
+
+(def ^:private taa-box-y0 4)
+(def ^:private taa-box-x0 8)
+(def ^:private taa-box-w 3)
+(def ^:private taa-box-velocity 2)
+
+
+(defn- taa-jitter-texels
+  "The frame's Halton jitter converted back from the published NDC offsets to
+   texels, which is the space the fixture displaces its geometry in."
+  [frame-index]
+  (let [[nx ny] (raster/halton-jitter-2d frame-index taa-fixture-w taa-fixture-h)]
+    [(* 0.5 nx (double taa-fixture-w)) (* 0.5 ny (double taa-fixture-h))]))
+
+
+(defn- taa-scene
+  "Fixture frame f as rows of [r g b a], sampled with that frame's jitter."
+  [f]
+  (let [[jx _jy] (taa-jitter-texels f)
+        edge (+ taa-edge-x jx)
+        box-left (+ taa-box-x0 (* taa-box-velocity f))]
+    (mapv (fn [py]
+            (mapv (fn [px]
+                    (cond
+                      (< py taa-box-y0)
+                      (if (> edge (+ (double px) 0.5)) taa-white taa-black)
+                      (<= box-left px (+ box-left (dec taa-box-w))) taa-red
+                      :else taa-black))
+                  (range taa-fixture-w)))
+          (range taa-fixture-h))))
+
+
+(defn- taa-color-buf
+  [image]
+  {:width taa-fixture-w :height taa-fixture-h
+   :color-at (fn [px py] (get-in image [py px]))})
+
+
+(def ^:private taa-zero-velocity
+  "The fixture's motion-vector attachment: a static camera whose producer
+   wrote no vectors for the moving box."
+  {:velocity-at (fn [_px _py] [0.0 0.0])})
+
+
+(defn- taa-accumulate
+  "The v8-4 ping-pong over taa-frame-count frames: frame 0 initializes with
+   :taa/history :none, every later frame reads the previous resolved target."
+  [params]
+  (loop [f 0 history nil frames []]
+    (if (= f taa-frame-count)
+      frames
+      (let [scene (taa-scene f)
+            resolved (raster/taa-resolve-r1
+                       (taa-color-buf scene) taa-zero-velocity
+                       (when history (taa-color-buf history))
+                       (if history params (assoc params :taa/history :none)))]
+        (recur (inc f) resolved (conj frames {:scene scene :resolved resolved}))))))
+
+
+(defn- max-channel-diff
+  [a b]
+  (reduce max (mapv (fn [i] (m/mabs (- (double (nth a i)) (double (nth b i)))))
+                    [0 1 2 3])))
+
+
+(deftest v8-4-halton-jitter-and-taa-resolve-gates
+  (testing "halton-jitter-2d is a centered, deterministic sub-texel sequence"
+    (is (= [-0.03125 -0.125] (raster/halton-jitter-2d 0 taa-fixture-w taa-fixture-h)))
+    ;; base-2 and base-3 radical inverses of 0..7, centered on the texel grid
+    (is (= [-0.5 0.0 -0.25 0.25 -0.375 0.125 -0.125 0.375]
+           (mapv (comp first taa-jitter-texels) (range taa-frame-count))))
+    (is (approx-vec= (mapv (fn [h] (- (double h) 0.5))
+                           [0.0 (/ 1.0 3) (/ 2.0 3) (/ 1.0 9)
+                            (/ 4.0 9) (/ 7.0 9) (/ 2.0 9) (/ 5.0 9)])
+                     (mapv (comp second taa-jitter-texels) (range taa-frame-count))))
+    ;; every phase stays inside the [-0.5, 0.5] texel band a TAA jitter needs
+    (is (every? (fn [[jx jy]] (and (<= -0.5 jx 0.5) (<= -0.5 jy 0.5)))
+                (map taa-jitter-texels (range taa-frame-count))))
+    (is (= 8 (count (distinct (map taa-jitter-texels (range taa-frame-count)))))))
+  (testing "8-frame accumulation resolves a static edge to sub-pixel coverage"
+    (let [frames (taa-accumulate {:blend-factor 0.25})
+          raw (mapv #(get-in % [:scene 0 taa-edge-px 0]) frames)
+          resolved (mapv #(get-in % [:resolved 0 taa-edge-px 0]) frames)
+          final (nth resolved (dec taa-frame-count))
+          residual (m/mabs (- final taa-edge-analytic))
+          best-single (reduce min (map #(m/mabs (- (double %) taa-edge-analytic)) raw))]
+      ;; every jittered frame on its own aliases the edge hard to 0 or 1
+      (is (every? #(or (= 0.0 %) (= 1.0 %)) raw))
+      ;; the accumulation reconstructs a fractional coverage none of them had
+      (is (< 0.0 final 1.0))
+      (is (<= residual (/ 1.0 16)))
+      (is (<= (* 4.0 residual) best-single))
+      ;; pixels either side of the edge are bit-stable across all 8 frames
+      (is (= 1 (count (distinct (map #(get-in % [:resolved 0 (dec taa-edge-px)]) frames)))))
+      (is (= taa-white (get-in (last frames) [:resolved 0 (dec taa-edge-px)])))
+      (is (= 1 (count (distinct (map #(get-in % [:resolved 0 (inc taa-edge-px)]) frames)))))
+      (is (= taa-black (get-in (last frames) [:resolved 0 (inc taa-edge-px)])))))
+  (testing "3x3 neighborhood clamping bounds the moving box's trail"
+    (let [frames (taa-accumulate {:blend-factor 0.25})
+          trail-y (inc taa-box-y0)
+          vacated taa-box-x0
+          blend-px (inc taa-box-x0)
+          history (get-in (first frames) [:resolved trail-y vacated])
+          current (get-in (second frames) [:scene trail-y vacated])
+          resolved (get-in (second frames) [:resolved trail-y vacated])
+          unclamped (mapv (fn [i]
+                            (+ (double (nth history i))
+                               (* 0.25 (- (double (nth current i)) (double (nth history i))))))
+                          [0 1 2 3])
+          box-left (+ taa-box-x0 (* taa-box-velocity (dec taa-frame-count)))
+          settled (last frames)]
+      ;; the pixel the box has just left holds a red history sample over a
+      ;; pure-background neighborhood, and resolves to that background exactly
+      (is (= taa-red history))
+      (is (= taa-black current))
+      (is (approx-vec4= taa-black resolved))
+      ;; the same blend without the clamp would leave a 191/255 red ghost, so
+      ;; the neighborhood AABB is what bounds the trail to the v8 §6 gate
+      (is (> (max-channel-diff unclamped current) (/ 4.0 255.0)))
+      (is (<= (max-channel-diff resolved current) (/ 4.0 255.0)))
+      ;; a pixel whose history is inside its local AABB still blends normally
+      (is (< (nth current 0)
+             (get-in (second frames) [:resolved trail-y blend-px 0])
+             (nth history 0)))
+      ;; and nothing behind the box keeps a trail once it has passed
+      (is (every? #(<= % (/ 4.0 255.0))
+                  (for [py (range taa-box-y0 taa-fixture-h)
+                        px (range 0 (dec box-left))]
+                    (max-channel-diff (get-in settled [:resolved py px])
+                                      (get-in settled [:scene py px]))))))
+    ;; Explicit PSNR >= 38 dB check on static-edge convergence vs 8x supersampled reference
+    (let [frames (taa-accumulate {:blend-factor 0.25})
+          final-row (get-in (last frames) [:resolved 0])
+          ref-row (mapv (fn [px]
+                          (cond (< px taa-edge-px) taa-white
+                                (= px taa-edge-px) [taa-edge-analytic taa-edge-analytic taa-edge-analytic 1.0]
+                                :else taa-black))
+                        (range taa-fixture-w))
+          mse (/ (reduce + 0.0
+                         (for [px (range taa-fixture-w) c [0 1 2]]
+                           (let [d (- (double (nth (nth final-row px) c))
+                                      (double (nth (nth ref-row px) c)))]
+                             (* d d))))
+                 (* taa-fixture-w 3.0))]
+      ;; PSNR >= 38 dB <=> MSE <= 10^(-3.8) = 1.58489319e-4
+      (is (<= mse 1.58489319e-4)))
+    ;; Non-zero velocity reprojection + bilinear fractional weighting + :taa/history :none ignore + default blend-factor
+    (let [hist {:width 4 :height 4
+                :color-at (fn [x y] [(double x) (double y) 0.0 1.0])}
+          curr {:width 4 :height 4
+                :color-at (fn [_ _] [4.0 4.0 0.0 1.0])}
+          vel {:velocity-at (fn [_ _] [1.5 0.5])}
+          ;; Reprojects (2, 2) -> (0.5, 1.5), inside 3x3 AABB [4, 4] vs clamped/blended; test with matching AABB
+          curr-wide {:width 4 :height 4
+                     :color-at (fn [x y] (if (and (= x 2) (= y 2)) [2.0 2.0 0.0 1.0] [0.0 0.0 0.0 1.0]))}
+          reproj (raster/taa-resolve-pixel-r1 curr-wide vel hist {:blend-factor 0.5} 2 2)
+          init-ignore (raster/taa-resolve-pixel-r1 curr vel hist {:taa/history :none} 2 2)
+          default-blend (raster/taa-resolve-pixel-r1 curr-wide vel hist {} 2 2)
+          ;; Out-of-bounds velocity clamps to edge (0, 0) -> hist [0 0 0 1]
+          oob (raster/taa-resolve-pixel-r1 curr-wide {:velocity-at (fn [_ _] [10.0 10.0])} hist {:blend-factor 0.5} 2 2)]
+      ;; hist(0.5, 1.5) = [0.5 1.5 0.0 1.0]; blend 0.5 with [2.0 2.0 0.0 1.0] = [1.25 1.75 0.0 1.0]
+      (is (approx-vec4= [1.25 1.75 0.0 1.0] reproj))
+      (is (approx-vec4= [4.0 4.0 0.0 1.0] init-ignore))
+      ;; Default blend-factor 0.1: 0.9 * [0.5 1.5 0 1] + 0.1 * [2.0 2.0 0 1] = [0.65 1.55 0 1]
+      (is (approx-vec4= [0.65 1.55 0.0 1.0] default-blend))
+      (is (approx-vec4= [1.0 1.0 0.0 1.0] oob)))))

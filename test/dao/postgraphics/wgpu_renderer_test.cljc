@@ -1664,3 +1664,64 @@
                                           post-op])
           creates1 (count (filter #(= :wgpu/create-buffer (:effect %)) fx1))]
       (is (>= creates1 3)))))
+
+
+(deftest v8-4-taa-persistent-ping-pong-and-recovery
+  (let [rig (rig {})
+        create-a {:effect :wgpu/create-persistent-target :device-epoch 1 :target/id :taa/hist-a
+                  :width 32 :height 32 :format :rgba8}
+        create-b {:effect :wgpu/create-persistent-target :device-epoch 1 :target/id :taa/hist-b
+                  :width 32 :height 32 :format :rgba8}
+        rig (-> rig
+                (update :r renderer/handle-effect create-a)
+                (update :r renderer/handle-effect create-b)
+                cycle-rig)
+        base [{:op/kind :target/push :target/id :color :target/width 32 :target/height 32 :target/format :rgba8}
+              {:op/kind :target/pop}
+              {:op/kind :target/push :target/id :vel :target/width 32 :target/height 32 :target/format :rgba8}
+              {:op/kind :target/pop}]
+        frame-1 (into base
+                      [{:op/kind :camera3d/set :camera3d/projection :perspective
+                        :camera3d/fov 45.0 :camera3d/near 0.1 :camera3d/far 50.0
+                        :camera3d/jitter [0.004 -0.003]}
+                       {:op/kind :target/push :target/id :taa/hist-a :target/persistent? true
+                        :target/load :clear :target/next-revision 1}
+                       {:op/kind :draw/post :post/kernel :taa-resolve-r1
+                        :post/inputs {:color :color :velocity :vel}
+                        :post/params {:taa/history :none}}
+                       {:op/kind :target/pop}])
+        _ (terminal/put-frame! (:frames rig) frame-1)
+        after-1 (cycle-rig rig)
+        frame-2 (into base
+                      [{:op/kind :target/push :target/id :taa/hist-b :target/persistent? true
+                        :target/load :clear :target/next-revision 1}
+                       {:op/kind :draw/post :post/kernel :taa-resolve-r1
+                        :post/inputs {:color :color :velocity :vel :history :taa/hist-a}
+                        :post/params {:taa/history :taa/hist-a :blend-factor 0.1}
+                        :target/expected-revision 1}
+                       {:op/kind :target/pop}])
+        _ (terminal/put-frame! (:frames after-1) frame-2)
+        after-2 (cycle-rig after-1)
+        records-2 (submit-records after-2)
+        tex-slots-2 (mapv :slot (filter #(= :texture (:op %)) records-2))
+        _ (is (= 1 (get-in after-1 [:r :persistent-targets :taa/hist-a :revision])))
+        _ (is (= 1 (get-in after-2 [:r :persistent-targets :taa/hist-b :revision])))
+        _ (is (empty? (filter #(= :wgpu/error (:event %)) (values (:events after-2)))))
+        _ (is (= [0 1 2] tex-slots-2))
+        ;; Device loss wipes persistent history; uninitialized/stale history rejects cleanly until re-init
+        lost (update after-2 :r renderer/handle-event {:event :wgpu/device-lost :device-epoch 1})
+        recovered (-> lost
+                      (assoc :h (assoc (:h lost) :device-epoch 2 :resources {}))
+                      (update :r renderer/handle-event (mock/ready (mock/initial-state {:device-epoch 2})))
+                      (update :r renderer/handle-effect (assoc create-a :device-epoch 2))
+                      (update :r renderer/handle-effect (assoc create-b :device-epoch 2))
+                      cycle-rig)
+        _ (terminal/put-frame! (:frames recovered) frame-2)
+        stale-after-loss (cycle-rig recovered)
+        _ (terminal/put-frame! (:frames stale-after-loss) frame-1)
+        reinit-after-loss (cycle-rig stale-after-loss)]
+    (is (nil? (get-in recovered [:r :persistent-targets :taa/hist-a :revision])))
+    (is (= [:validation-failure]
+           (mapv :reason (filter #(= :dao.terminal/rejection (:message/kind %))
+                                 (values (:signals stale-after-loss))))))
+    (is (= 1 (get-in reinit-after-loss [:r :persistent-targets :taa/hist-a :revision])))))

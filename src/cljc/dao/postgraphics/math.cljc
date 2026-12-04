@@ -407,6 +407,19 @@
 ;; Camera / projection
 ;; ---------------------------------------------------------------------------
 
+(defn- jitter-projection
+  "v8-4 §4.3: apply the op's optional :camera3d/jitter sub-pixel NDC offset by
+   pre-multiplying the projection matrix by T(jx, jy, 0), which shifts projected
+   NDC by [jx jy] uniformly across all view depths for both :perspective and
+   :orthographic cameras. An op without :camera3d/jitter returns projection
+   untouched, so pre-v8-4 camera matrices stay byte-identical."
+  [projection op]
+  (if-let [[jx jy] (:camera3d/jitter op)]
+    (when projection
+      (mat4-mul (mat4-translation [(double jx) (double jy) 0.0]) projection))
+    projection))
+
+
 (defn build-camera
   [op width height]
   (let [projection (case (:camera3d/projection op)
@@ -467,7 +480,7 @@
                                       (mat4-mul (mat4-rotation-y ry))
                                       (mat4-mul (mat4-rotation-x rx)))]
                  (mat4-invert camera-world)))]
-    (mat4-mul projection view)))
+    (mat4-mul (jitter-projection projection op) view)))
 
 
 (defn camera-pos-from-view-matrix
