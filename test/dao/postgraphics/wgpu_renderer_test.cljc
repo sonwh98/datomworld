@@ -725,3 +725,123 @@
     (is (= [2 2] (mapv :surface-epoch attach-events)))
     (is (nil? (get-in detached [:surfaces :main])))
     (is (= [2] (mapv :surface-epoch detach-events)))))
+
+
+(def external-import
+  {:effect :wgpu/import-external-texture :device-epoch 1
+   :foreign/id :foreign/id :attachment/gen 1 :width 32 :height 16
+   :frame/payload {:local/token :frame/first}})
+
+
+(def external-image
+  {:op/kind :draw/image :image/source [:external :foreign/id] :rect [0 0 32 16]})
+
+
+(def external-mesh
+  {:op/kind :draw3d/mesh :texture/source [:external :foreign/id]
+   :vertices [[0 0 0] [1 0 0] [0 1 0]] :indices [[0 1 2]]
+   :uvs [[0 0] [1 0] [0 1]] :fill [1 1 1 1]})
+
+
+(def external-camera
+  {:op/kind :camera3d/set :camera3d/projection :perspective
+   :camera3d/fov 45.0 :camera3d/near 0.1 :camera3d/far 10.0
+   :camera3d/position [0 0 2]})
+
+
+(deftest external-texture-import-and-sampling
+  (let [rig (rig {})
+        pending (update rig :r renderer/handle-effect (assoc external-import :native/handle 1234))
+        imported (cycle-rig pending)
+        effect (first (values (:effects imported)))
+        id (:res/id effect)]
+    (is (= (assoc external-import :req/id 1 :res/id id) effect))
+    (is (= :external-texture (get-in imported [:h :resources id :kind])))
+    (doseq [draw [external-image external-mesh]]
+      (is (= :validation-failure
+             (:dao.postgraphics/reason (rejection-data #(encode (:r pending) [external-camera draw])))))
+      (is (= :validation-failure
+             (:dao.postgraphics/reason (rejection-data #(encode (:r rig) [external-camera draw]))))))
+    (stream/append! (:frames imported) [external-image external-camera external-mesh])
+    (let [rendered (cycle-rig imported)
+          records (submit-records rendered)]
+      (is (= [id id] (mapv :view-id (filter #(= :texture (:op %)) records))))
+      (is (= 3 (:vertex-count (last (filter #(= :draw (:op %)) records)))))
+      (is (some #(= :wgpu/frame-presented (:event %)) (values (:events rendered))))
+      (is (not-any? #(= :wgpu/write-texture (:effect %)) (values (:effects rendered)))))))
+
+
+(deftest external-texture-validation-and-lifetime
+  (doseq [payload [{:native/pointer 1234} {:local/token 1234}
+                   {:local/token :frame/first :native/pointer 1234}]]
+    (is (= :validation-failure
+           (:dao.postgraphics/reason
+             (rejection-data #(renderer/handle-effect (ready-state)
+                                                      (assoc external-import :frame/payload payload)))))))
+  (doseq [payload [{:cbor/bytes (b/frozen [0])}
+                   {:hash/algorithm :blake3 :hash/hex (apply str (repeat 64 "0"))}]]
+    (let [s (renderer/handle-effect (ready-state) (assoc external-import :frame/payload payload))
+          [_ events] (mock/handle-effect (mock/initial-state) (first (:outbound-pending s)))]
+      (is (= :wgpu/ok (:event (first events))))))
+  (let [imported (cycle-rig (update (rig {}) :r renderer/handle-effect external-import))
+        id (get-in imported [:r :external-textures :foreign/id :res/id])
+        detach (assoc (select-keys external-import [:foreign/id :attachment/gen])
+                      :effect/kind :foreign-surface/detach)
+        stale (cycle-rig (update imported :r renderer/handle-effect (assoc detach :attachment/gen 2)))]
+    (is (contains? (get-in stale [:h :resources]) id))
+    (doseq [request [detach {:effect :wgpu/destroy-resource :device-epoch 1 :res/id id}]]
+      (let [imported (cycle-rig (update (rig {}) :r renderer/handle-effect external-import))
+            released (cycle-rig (update imported :r renderer/handle-effect request))]
+        (is (not (contains? (get-in released [:h :resources]) id)))
+        (is (= :validation-failure
+               (:dao.postgraphics/reason (rejection-data #(encode (:r released) [external-image])))))))
+    (doseq [tag [:wgpu/device-lost :dao.terminal/reset]]
+      (let [event {:event tag :device-epoch 1}
+            lost (renderer/handle-event (:r imported) event)
+            h (mock/handle-event (:h imported) event)
+            recovered (renderer/handle-event lost (mock/ready h))]
+        (is (empty? (:external-textures lost)))
+        (is (empty? (:resources h)))
+        (is (= 2 (:device-epoch recovered)))
+        (is (= :validation-failure
+               (:dao.postgraphics/reason (rejection-data #(encode recovered [external-camera external-mesh]))))))))
+  (let [failed (cycle-rig (update (rig {:fail {:wgpu/import-external-texture -7}})
+                                  :r renderer/handle-effect external-import))]
+    (is (= :validation-failure
+           (:dao.postgraphics/reason (rejection-data #(encode (:r failed) [external-image])))))))
+
+
+(deftest local-token-requires-local-transport
+  (doseq [transport [:dao.stream/ws :dao.stream/remote]]
+    (let [writer (reify stream/IDaoStreamDescriptor
+                   (descriptor
+                     [_]
+                     {:dao.stream/outcome :dao.stream/ok
+                      :dao.stream/descriptor {:dao.stream/type transport}}))]
+      (is (= :validation-failure
+             (:dao.postgraphics/reason
+               (rejection-data #(renderer/handle-effect
+                                  (assoc (ready-state) :effect-writer writer)
+                                  external-import))))))))
+
+
+(deftest unsupported-wgpu-meshes-are-rejected
+  (is (= :unsupported-op
+         (:dao.postgraphics/reason
+           (rejection-data #(encode (ready-state)
+                                    [external-camera (dissoc external-mesh :texture/source)])))))
+  (is (= :unsupported-op
+         (:dao.postgraphics/reason
+           (rejection-data #(encode (ready-state)
+                                    [external-camera
+                                     {:op/kind :state/lighting-enable :enabled true}
+                                     (assoc external-mesh :normals (vec (repeat 3 [0 0 1])))]))))))
+
+
+(deftest validate-frame-rejects-malformed-external-sources
+  (doseq [source [[:external] [:external 123] [:external ""] [:external :id :extra]]
+          [draw source-key] [[external-image :image/source] [external-mesh :texture/source]]]
+    (is (= :validation-failure
+           (:dao.postgraphics/reason
+             (rejection-data #(lower/validate-frame!
+                                [external-camera (assoc draw source-key source)] config)))))))

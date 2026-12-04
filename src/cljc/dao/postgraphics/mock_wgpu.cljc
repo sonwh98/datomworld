@@ -2,6 +2,8 @@
   "GPU-free FIFO effect interpreter. Records decoded wire fields, enforces
    resource prerequisites, and supports explicit delayed/failed outcomes."
   (:require [dao.postgraphics.binary :as b] [dao.host.bytes :as bytes]
+            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.wgpu-renderer :as renderer]
             [dao.stream :as stream]))
 
 
@@ -21,6 +23,17 @@
                   :formats (into {} (for [i (range 1 6)] [i {:renderable? true :blendable? (not= 5 i) :filterable? (not= 5 i)}]))
                   :min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
                   :max_texture_dimension_2d 8192 :max_storage_buffer_binding_size 134217728 :max_bind_groups 4}})
+
+
+(defn handle-event
+  "Invalidate mock device resources on loss or reset."
+  [s event]
+  (if (and (#{:wgpu/device-lost :dao.terminal/reset} (or (:event event) (:message/kind event)))
+           (= (:device-epoch s) (get event :device-epoch (:device-epoch s))))
+    (-> s
+        (update :device-epoch inc)
+        (assoc :resources {} :seen {} :delayed [] :outbound-pending []))
+    s))
 
 
 (defn- require-resource
@@ -68,7 +81,15 @@
           :uniforms (let [v (require-resource s (:buffer-id r) :buffer) o (:arena-offset r)]
                       (b/check! (and (odd? (quot (:usage v) 8)) (zero? (mod o 256)) (<= (+ o 192) (:size v))) "Invalid uniform range/alignment")
                       (recur (next rs) pass pipe vertex v sampled (conj decoded r)))
-          :texture (let [[v _] (view s (:view-id r) (get pipe :texture-sample-kind 0))
+          :texture (let [id (:view-id r)
+                         aspect (get pipe :texture-sample-kind 0)
+                         external (get-in s [:resources id])
+                         v (if (= :external-texture (:kind external))
+                             (do (b/check! (and (zero? aspect)
+                                                (= (:device-epoch s) (:device-epoch external)))
+                                           "Invalid external texture binding")
+                                 external)
+                             (first (view s id aspect)))
                          _ (require-resource s (:sampler-id r) :sampler)]
                      (doseq [id [(:color-id pass) (:depth-id pass)] :when (pos? id)]
                        (let [a (require-resource s id :view) x (:desc a) y (:desc v)]
@@ -87,8 +108,8 @@
                      (recur (next rs) pass pipe vertex uniform sampled (conj decoded (assoc r :x x :y y :w sw :h sh))))
           (:draw :draw-indexed)
           (do (b/check! pipe "Missing pipeline")
-              (when (= 1 (:kind pipe))
-                (b/check! (seq sampled) "Missing texture binding for IMAGE_2D/TEXT_2D"))
+              (when (#{1 2 3} (:kind pipe))
+                (b/check! (seq sampled) "Missing texture binding for textured pipeline"))
               (when (= :draw-indexed (:op r))
                 (let [[buffer binding] (:index pass)
                       size (if (= 0 (:fmt binding)) 2 4)]
@@ -106,6 +127,15 @@
   [s e]
   (let [id (:res/id e) kind (:effect e)]
     (case kind
+      :wgpu/import-external-texture
+      (let [{:keys [foreign/id attachment/gen width height frame/payload]} e
+            descriptor (select-keys e [:foreign/id :attachment/gen :device-epoch :width :height])]
+        (b/check! (and (b/id? (:res/id e)) (lower/foreign-id? id) (integer? gen) (pos? gen)
+                       (integer? width) (pos? width) (integer? height) (pos? height)
+                       (renderer/external-payload? payload))
+                  "Invalid external texture descriptor")
+        [(assoc-in s [:resources (:res/id e)] (assoc descriptor :kind :external-texture))
+         descriptor])
       :wgpu/create-pipeline (let [cfg (b/decode-cfg (:cfg-bytes e))]
                               [(assoc-in s [:resources id] {:kind :pipeline :cfg cfg}) cfg])
       (:wgpu/create-texture :wgpu/create-texture-view :wgpu/create-sampler)
@@ -173,7 +203,7 @@
               (when-not (= (:device-epoch s) (:device-epoch e)) (throw (ex-info "Obsolete epoch" {:code -2})))
               (when-let [code (or (get-in s [:fail (:req/id e)]) (get-in s [:fail (:effect e)]))]
                 (throw (ex-info "Injected failure" {:code code})))
-              (when (and (contains? #{:wgpu/create-buffer :wgpu/create-pipeline :wgpu/create-texture :wgpu/create-texture-view :wgpu/create-sampler} (:effect e))
+              (when (and (contains? #{:wgpu/import-external-texture :wgpu/create-buffer :wgpu/create-pipeline :wgpu/create-texture :wgpu/create-texture-view :wgpu/create-sampler} (:effect e))
                          (contains? (:resources s) (:res/id e))) (throw (ex-info "Reused resource ID" {:code -2})))
               (let [[s decoded] (interpret s e)
                     base (if-let [epoch (get-in s [:surfaces id :surface-epoch])]
