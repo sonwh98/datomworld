@@ -764,15 +764,15 @@
                                   {:message/kind :dao.terminal/presented-geometry})))
   (is (= 1 (event/source-priority :foreign-surface
                                   {:input/kind :foreign-surface/attached})))
-  (is (= 9 (event/source-priority :foreign-surface
-                                  {:input/kind :foreign-surface/gesture-yield})))
+  (is (= 10 (event/source-priority :foreign-surface
+                                   {:input/kind :foreign-surface/gesture-yield})))
   (is (= 2 (event/source-priority :subscription {:subscription/op :add})))
   (is (= 3 (event/source-priority :keyboard {:input/kind :keyboard})))
   (is (= 4 (event/source-priority :text {:input/kind :text-commit})))
   (is (= 5 (event/source-priority :pointer {:input/kind :pointer})))
   (is (= 6 (event/source-priority :wheel {:input/kind :wheel})))
   (is (= 7 (event/source-priority :gamepad {:input/kind :gamepad})))
-  (is (= 10 (event/source-priority :timer
+  (is (= 11 (event/source-priority :timer
                                    {:input/kind :dao.gui.event/timer-fired}))))
 
 

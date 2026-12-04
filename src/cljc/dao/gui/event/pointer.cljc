@@ -16,7 +16,8 @@
             [dao.gui.event.geom :as geom]
             [dao.gui.event.hit :as hit]
             [dao.gui.event.recognizer :as recognizer]
-            [dao.gui.event.trace :as trace]))
+            [dao.gui.event.trace :as trace]
+            [dao.gui.event.xr :as xr]))
 
 
 (declare revive-deferred
@@ -481,21 +482,24 @@
 
 (defn- gesture-event
   [arena candidate phase payload position time-us packet _pointer-ids]
-  {:event/kind :gesture,
-   :gesture/id [(:arena-id arena) (:recognizer-id candidate)],
-   :gesture/kind (:gesture/kind candidate),
-   :phase phase,
-   :node-id (:node-id candidate),
-   :recognizer/id (:recognizer-id candidate),
-   :arena-id (:arena-id arena),
-   :generation-id (:generation-id arena),
-   :origin-frame-id (:frame-id arena),
-   :observed-frame-id (:frame-id packet),
-   :coordinate-space-id (:coordinate-space-id arena),
-   :time-us time-us,
-   :pointer-ids (set (:participant-ids arena)),
-   :position position,
-   :payload (recognizer/project-payload (:gesture/kind candidate) payload)})
+  (merge {:event/kind :gesture,
+          :gesture/id [(:arena-id arena) (:recognizer-id candidate)],
+          :gesture/kind (:gesture/kind candidate),
+          :phase phase,
+          :node-id (:node-id candidate),
+          :recognizer/id (:recognizer-id candidate),
+          :arena-id (:arena-id arena),
+          :generation-id (:generation-id arena),
+          :origin-frame-id (:frame-id arena),
+          :observed-frame-id (:frame-id packet),
+          :coordinate-space-id (:coordinate-space-id arena),
+          :time-us time-us,
+          :pointer-ids (set (:participant-ids arena)),
+          :position position,
+          :payload (recognizer/project-payload (:gesture/kind candidate) payload)}
+         (when (or (= :xr (get-in packet [:pointer :type]))
+                   (= :xr-tracking-lost (:reason packet)))
+           (select-keys packet [:local-position :hit/distance-m :reason]))))
 
 
 (defn- decision-trace
@@ -951,9 +955,8 @@
 ;; Arena cancellation
 ;; ---------------------------------------------------------------------------
 
-(defn cancel-arenas
-  "Cancel the named arenas and every pointer record captured to them.
-  Returns [state outputs]."
+(defn- cancel-arenas*
+  "Cancel the named arenas and their captured pointers into output buckets."
   [state reason arena-ids packet]
   (let [time-us (or (:runtime/time-us packet) (:last-runtime-time-us state) 0)
         cancel-one
@@ -965,7 +968,7 @@
                                    (or (:accepted? c)
                                        (contains? #{:possible :held}
                                                   (:decision c))))
-                                 (vals (:candidates arena)))
+                                 (map (:candidates arena) (:candidate-order arena)))
                     after-cancels (reduce (fn [acc candidate]
                                             (cancel-loser
                                               acc
@@ -988,8 +991,14 @@
                                                         (not= arena-id
                                                               (:arena-id
                                                                 pointer))))
-                                              pointers))))))))))
-        acc (reduce cancel-one (acc-new state) (vec (sort arena-ids)))]
+                                              pointers))))))))))]
+    (reduce cancel-one (acc-new state) (trace/edn-sort arena-ids))))
+
+
+(defn cancel-arenas
+  "Cancel the named arenas and their captured pointers. Returns [state outputs]."
+  [state reason arena-ids packet]
+  (let [acc (cancel-arenas* state reason arena-ids packet)]
     [(:state acc) (acc-outputs acc)]))
 
 
@@ -1009,23 +1018,24 @@
 
 (defn- pointer-record
   [state arena packet region profile-id]
-  {:pointer/id (get-in packet [:pointer :id]),
-   :generation-id (:generation-id packet),
-   :frame-id (:frame-id packet),
-   :coordinate-space-id (:coordinate-space-id packet),
-   :profile-id profile-id,
-   :hit-node-id (:node-id region),
-   :foreign-region
-   (when-some [gen (get-in state [:foreign-attachments
-                                  (get-in region [:op/meta :foreign/id])])]
-     (assoc region :attachment/gen gen)),
-   :path (:interaction/path region),
-   :arena-id (:arena-id arena),
-   :position (get-in (final-sample packet) [:position]),
-   ;; capture-consistent local mapping: moves keep reporting local
-   ;; positions in the captured geometry even after the frame changes
-   :local-map (:local-map region),
-   :v6? (:v6? region)})
+  (cond-> {:pointer/id (get-in packet [:pointer :id]),
+           :generation-id (:generation-id packet),
+           :frame-id (:frame-id packet),
+           :coordinate-space-id (:coordinate-space-id packet),
+           :profile-id profile-id,
+           :hit-node-id (:node-id region),
+           :foreign-region
+           (when-some [gen (get-in state [:foreign-attachments
+                                          (get-in region [:op/meta :foreign/id])])]
+             (assoc region :attachment/gen gen)),
+           :path (:interaction/path region),
+           :arena-id (:arena-id arena),
+           :position (get-in (final-sample packet) [:position]),
+           ;; capture-consistent local mapping: moves keep reporting local
+           ;; positions in the captured geometry even after the frame changes
+           :local-map (:local-map region),
+           :v6? (:v6? region)}
+    (:ray packet) (assoc :xr/region region)))
 
 
 (defn- raw-pointer-event
@@ -1048,8 +1058,12 @@
               :arena/status (:status arena),
               :origin-frame-id (:frame-id pointer),
               :target-path (vec (map :node-id (:path pointer)))}]
-    (if-not (:v6? pointer)
-      base
+    (cond
+      (= :xr (get-in packet [:pointer :type]))
+      (merge base (select-keys packet [:local-position :hit/distance-m :reason])
+             {:position (:position (final-sample packet))})
+      (not (:v6? pointer)) base
+      :else
       (let [position (get-in (final-sample packet) [:position])
             enriched (assoc base :position position)
             local (hit/apply-local (:local-map pointer)
@@ -1064,7 +1078,9 @@
     (let [local-map (:local-map region)
           samples (mapv (fn [sample]
                           (let [{:keys [x y]} (:position sample)]
-                            (assoc sample :position (hit/apply-local local-map x y))))
+                            (assoc sample :position (if (or (:ray packet) (= :xr (get-in packet [:pointer :type])))
+                                                      (:position sample)
+                                                      (hit/apply-local local-map x y)))))
                         (:samples packet))]
       (if-let [effect (and (every? :position samples)
                            (foreign/effect (:state acc) id (:origin/seq acc)
@@ -1178,9 +1194,17 @@
         identities (set (candidate-declaration-order path #{}))
         live-arenas (sort (keys (:arenas state)))
         intersecting (fn [arena]
-                       (some (fn [candidate]
-                               (contains? identities (:candidate-id candidate)))
-                             (vals (:candidates arena))))
+                       (and (every? (fn [id]
+                                      (let [contact (get-in state [:pointers id])]
+                                        (if (:ray packet)
+                                          (and (:xr/region contact)
+                                               (= (:node-id region) (:hit-node-id contact))
+                                               (= (second id) (:xr/session-epoch packet)))
+                                          (nil? (:xr/region contact)))))
+                                    (keys (:contacts arena)))
+                            (some (fn [candidate]
+                                    (contains? identities (:candidate-id candidate)))
+                                  (vals (:candidates arena)))))
         accepted-arenas (filter (fn [id]
                                   (let [arena (get-in state [:arenas id])]
                                     (and (= :accepted (:status arena))
@@ -1209,7 +1233,10 @@
                   (let [arena (get-in state [:arenas id])]
                     (boolean (some (fn [winner]
                                      (when-let [d (decl-on-path winner)]
-                                       (and (decl/join-after-accept d)
+                                       (and (or (decl/join-after-accept d)
+                                                (and (contains? #{:left-hand :right-hand}
+                                                                (:xr/source-id packet))
+                                                     (= :dao.gui.event/transform (:machine winner))))
                                             (recognizer/admits-join?
                                               (:machine winner)
                                               (:machine-state winner)
@@ -1633,9 +1660,11 @@
                                         :frame-id (:frame-id packet)))
               :else
               (let [sample (final-sample packet)
-                    hit (hit-region (get-in (:state acc) [:geometry :regions])
-                                    (get-in sample [:position :x])
-                                    (get-in sample [:position :y]))]
+                    hit (if (:ray packet)
+                          (:xr/hit packet)
+                          (hit-region (get-in (:state acc) [:geometry :regions])
+                                      (get-in sample [:position :x])
+                                      (get-in sample [:position :y])))]
                 (cond (= ::ambiguous hit)
                       (update acc
                               :diagnostics
@@ -1989,13 +2018,14 @@
                        :position pos,
                        :local-map (:local-map region),
                        :v6? (boolean (:v6? region)),
-                       :src src})
+                       :src src
+                       :xr/local (when (:ray src) (:local h))})
         acc (reduce (fn [acc node-id]
                       (acc-event acc
                                  (subs (:state acc))
                                  (hover-transition-event
                                    src :leave node-id old-path pos
-                                   (local-at old-map))))
+                                   (or (:xr/local old-record) (local-at old-map)))))
                     acc
                     leaves)
         acc (reduce (fn [acc node-id]
@@ -2003,7 +2033,7 @@
                                  (subs (:state acc))
                                  (hover-transition-event
                                    src :enter node-id new-path pos
-                                   (local-at (:local-map region)))))
+                                   (or (:local h) (local-at (:local-map region))))))
                     acc
                     enters)
         acc (if (and emit-hover-event? (some? region))
@@ -2021,8 +2051,11 @@
                           :arena/status nil,
                           :origin-frame-id nil,
                           :target-path new-path}
-                    event (if-not (:v6? region)
-                            base
+                    event (cond
+                            (:ray src) (merge base {:position pos :local-position (:local h)}
+                                              (select-keys h [:hit/distance-m]))
+                            (not (:v6? region)) base
+                            :else
                             (let [local (local-at (:local-map region))]
                               (if (some? local)
                                 (assoc base :position pos :local-position local)
@@ -2045,28 +2078,29 @@
                                     :dao.gui.event/duplicate-pointer-down
                                     :error :hover-for-active-contact
                                     :pointer-id pointer-id))
-          :else (let [h (hit-region (get-in (:state acc) [:geometry :regions])
-                                    (:x pos)
-                                    (:y pos))]
-                  (let [acc (if (= ::ambiguous h)
-                              (update acc :diagnostics conj
-                                      (fault/diagnostic
-                                        :dao.gui.event/unsupported-region
-                                        :error :ambiguous-precedence))
-                              acc)
-                        old-record (get-in (:state acc) [:hovers pointer-id])
-                        src {:generation-id (:generation-id packet),
-                             :frame-id (:frame-id packet),
-                             :coordinate-space-id (:coordinate-space-id
-                                                    packet),
-                             :profile-id (:profile-id packet),
-                             :input-seq (:input-seq packet),
-                             :pointer (:pointer packet),
-                             :samples (:samples packet)}]
-                    (transition-hover (forward-pointer acc (:region h) packet)
-                                      pointer-id old-record
-                                      (when-not (= ::ambiguous h) h) pos src
-                                      true))))))
+          :else (let [h (if (:ray packet) (:xr/hit packet)
+                            (hit-region (get-in (:state acc) [:geometry :regions])
+                                        (:x pos) (:y pos)))
+                      acc (if (= ::ambiguous h)
+                            (update acc :diagnostics conj
+                                    (fault/diagnostic
+                                      :dao.gui.event/unsupported-region
+                                      :error :ambiguous-precedence))
+                            acc)
+                      old-record (get-in (:state acc) [:hovers pointer-id])
+                      src (merge (select-keys packet [:ray])
+                                 {:generation-id (:generation-id packet),
+                                  :frame-id (:frame-id packet),
+                                  :coordinate-space-id (:coordinate-space-id
+                                                         packet),
+                                  :profile-id (:profile-id packet),
+                                  :input-seq (:input-seq packet),
+                                  :pointer (:pointer packet),
+                                  :samples (:samples packet)})]
+                  (transition-hover (forward-pointer acc (:region h) packet)
+                                    pointer-id old-record
+                                    (when-not (= ::ambiguous h) h) pos src
+                                    true)))))
 
 
 (defn refresh-hovers
@@ -2080,19 +2114,21 @@
   (let [acc (reduce (fn [acc pid]
                       (let [record (get-in acc [:state :hovers pid])
                             pos (:position record)
-                            h (hit-region (get-in acc [:state :geometry :regions])
-                                          (:x pos)
-                                          (:y pos))
-                            src (assoc (:src record) :frame-id frame-id)]
-                        (let [acc (if (= ::ambiguous h)
-                                    (update acc :diagnostics conj
-                                            (fault/diagnostic
-                                              :dao.gui.event/unsupported-region
-                                              :error :ambiguous-precedence))
-                                    acc)]
-                          (transition-hover acc pid record
-                                            (when-not (= ::ambiguous h) h)
-                                            pos src false))))
+                            src (assoc (:src record) :frame-id frame-id)
+                            regions (get-in acc [:state :geometry :regions])
+                            h (if-let [ray (:ray src)]
+                                (xr/raycast (remove pointer-inert? regions) ray)
+                                (hit-region regions (:x pos) (:y pos)))
+                            pos (if (:ray src) (or (:local h) pos) pos)
+                            acc (if (= ::ambiguous h)
+                                  (update acc :diagnostics conj
+                                          (fault/diagnostic
+                                            :dao.gui.event/unsupported-region
+                                            :error :ambiguous-precedence))
+                                  acc)]
+                        (transition-hover acc pid record
+                                          (when-not (= ::ambiguous h) h)
+                                          pos src false)))
                     (acc-new state)
                     (trace/edn-sort (keys (:hovers state))))]
     {:state (:state acc), :outputs (acc-outputs acc)}))
@@ -2109,9 +2145,8 @@
                             pos (:position record)
                             path (vec (get record :path []))
                             src (:src record)
-                            local (hit/apply-local (:local-map record)
-                                                   (:x pos)
-                                                   (:y pos))]
+                            local (or (:xr/local record)
+                                      (hit/apply-local (:local-map record) (:x pos) (:y pos)))]
                         (reduce (fn [acc node-id]
                                   (acc-event acc
                                              (live-subscriptions (:state acc))
@@ -2349,6 +2384,91 @@
         {:state (:state acc), :outputs (acc-outputs acc)}))))
 
 
+(defn- cancel-xr-contact
+  [acc pid packet time-us]
+  (let [state (:state acc)
+        contact (get-in state [:pointers pid])
+        arena-id (:arena-id contact)
+        arena (get-in state [:arenas arena-id])
+        hover (get-in state [:hovers pid])
+        reason :xr-tracking-lost
+        packet (assoc packet :phase :cancel :reason reason
+                      :local-position (:position contact)
+                      :hit/distance-m (:hit/distance-m contact))
+        contacts (if arena (trace/edn-sort (keys (:contacts arena))) [pid])
+        acc (reduce (fn [acc id]
+                      (let [contact (get-in state [:pointers id])]
+                        (if (:hit-node-id contact)
+                          (let [position (:position contact)]
+                            (fan-raw acc contact arena
+                                     (-> packet
+                                         (assoc-in [:pointer :id] id)
+                                         (assoc :local-position position
+                                                :hit/distance-m (:hit/distance-m contact)
+                                                :samples [{:position position :time-us time-us
+                                                           :sample/kind :actual}]))
+                                     (:subscriptions arena)))
+                          acc)))
+                    acc contacts)
+        cancelled (cancel-arenas* (:state acc) reason
+                                  (if arena [arena-id] [])
+                                  (assoc packet :runtime/time-us time-us))
+        acc (assoc (merge-with into (dissoc acc :state) (dissoc cancelled :state))
+                   :state (update (:state cancelled) :pointers dissoc pid))]
+    (if hover
+      (-> (transition-hover acc pid hover nil (:position hover) (:src hover) false)
+          (update-in [:state :hovers] dissoc pid))
+      acc)))
+
+
+(defn step-xr
+  [state {:runtime/keys [value seq]}]
+  (let [generation (:generation-id value)
+        {adopted :state, stale :fault} (fault/adopt-or-stale-generation state generation)]
+    (if stale
+      {:state state :outputs [stale]}
+      (let [{:keys [ray phase time-us input-seq xr/source-id xr/session-epoch xr/tracking-state]} value
+            expected (:last-xr-seq adopted)
+            gap? (and (some? expected) (not= input-seq (inc expected)))
+            ray (when ray
+                  {:origin (mapv double (:origin ray))
+                   :direction (mapv double (:direction ray))})
+            pid [:xr session-epoch source-id]
+            contact (get-in adopted [:pointers pid])
+            h (cond
+                (or (= :lost tracking-state) (nil? ray)) nil
+                (contains? #{:down :hover} phase)
+                (xr/raycast (remove pointer-inert? (get-in adopted [:geometry :regions])) ray)
+                (:xr/region contact)
+                (xr/intersect (:xr/region contact) ray true))
+            position (or (:local h) (:position contact)
+                         (get-in adopted [:hovers pid :position]))
+            distance (or (:hit/distance-m h) (:hit/distance-m contact))
+            packet (assoc value :generation-id generation :ray ray
+                          :frame-id (get-in adopted [:geometry :active :frame-id])
+                          :coordinate-space-id (:active-coordinate-space-id adopted)
+                          :profile-id (get value :profile-id (:latest-profile-id adopted))
+                          :pointer {:id pid :type :xr :primary? true :buttons 0 :modifiers #{}}
+                          :samples [{:position position :time-us time-us :sample/kind :actual}]
+                          :xr/hit h :local-position position :hit/distance-m distance)
+            acc (assoc (acc-new (assoc adopted :last-xr-seq input-seq)) :origin/seq seq)
+            acc (cond
+                  (= :lost tracking-state) (cancel-xr-contact acc pid packet time-us)
+                  (= :down phase) (if ray (process-down acc packet time-us) acc)
+                  (= :hover phase) (if ray (process-hover acc packet time-us) acc)
+                  (= :move phase) (process-move acc packet time-us)
+                  (= :up phase) (process-up acc packet time-us)
+                  :else (process-cancel acc packet time-us))
+            state (:state acc)]
+        {:state (if (get-in state [:pointers pid :xr/region])
+                  (assoc-in state [:pointers pid :hit/distance-m] distance)
+                  state)
+         :outputs (cond-> (acc-outputs acc)
+                    gap? (conj (fault/diagnostic :dao.gui.event/input-sequence-gap
+                                                 :error :missing-input-seq
+                                                 :input-seq input-seq)))}))))
+
+
 (defn step-timer
   [state runtime-input]
   (let [value (:runtime/value runtime-input)
@@ -2375,12 +2495,19 @@
           :else (let [acc (acc-new
                             (assoc-in state [:timers tkey :status] :fired))
                       arena-id (:arena-id value)
+                      pid (first (trace/edn-sort (keys (get-in state [:arenas arena-id :contacts]))))
+                      contact (get-in state [:pointers pid])
+                      packet (cond-> value
+                               (:xr/region contact)
+                               (assoc :pointer {:type :xr}
+                                      :local-position (:position contact)
+                                      :hit/distance-m (:hit/distance-m contact)))
                       acc (step-arena-candidates acc
                                                  arena-id
                                                  {:machine/input :timer/fired,
                                                   :timer/id (:timer-id value),
                                                   :timer-seq (:timer-seq value)}
-                                                 value
+                                                 packet
                                                  time-us)
                       acc (update acc
                                   :state
@@ -2401,5 +2528,5 @@
                                                             (:timer-id value))]
                                                    [id candidate])))
                                           candidates)))
-                      acc (resolve-arena acc arena-id time-us value)]
+                      acc (resolve-arena acc arena-id time-us packet)]
                   {:state (:state acc), :outputs (acc-outputs acc)}))))

@@ -698,7 +698,9 @@
   ([frame] (validate-frame! frame {}))
   ([frame opts]
    (when-not (vector? frame) (v/reject! "Frame must be a vector"))
-   (let [layer-count (validate-eye-scopes! frame opts)]
+   (let [layer-count (validate-eye-scopes! frame opts)
+         version (or (:postgraphics/version opts)
+                     (if (= :xr-stereo (:surface/kind opts)) 9 4))]
      (loop [ops (seq frame)
             model-stack (list (identity-mat4))
             clip-depth 0
@@ -790,12 +792,24 @@
                        (not (axis-aligned-2d? (first model-stack)))
                        (reject-platform-view! op
                                               "requires an axis-aligned 2D transform ancestry")))
-                   (when-not (v/positive-rect? (:rect op))
-                     (v/reject!
-                       "meta/region :rect must be [x y w h] with w>0, h>0"))
+                   (if (= :world-3d (:region/space op))
+                     (do (when-not (<= 6 version)
+                           (v/reject! "world-3d meta/region requires Postgraphics v6"))
+                         (when-not (or has-camera? (= :xr-stereo (:surface/kind opts)))
+                           (v/reject! "world-3d meta/region requires a camera"))
+                         (when-not (and (vector? (:quad3d op))
+                                        (= 4 (count (:quad3d op)))
+                                        (every? (fn [p]
+                                                  (and (vector? p) (= 3 (count p))
+                                                       (every? v/finite-number? p)))
+                                                (:quad3d op)))
+                           (v/reject! "world-3d meta/region requires four finite 3D corners")))
+                     (when-not (v/positive-rect? (:rect op))
+                       (v/reject!
+                         "meta/region :rect must be [x y w h] with w>0, h>0")))
                    (when-not (contains? op :op/meta)
                      (v/reject! "meta/region missing :op/meta"))
-                   (when-not (if (<= 6 (or (:postgraphics/version opts) 4))
+                   (when-not (if (<= 6 version)
                                (matrix4-affine? (first model-stack))
                                (matrix4-translation-only? (first model-stack)))
                      (v/reject! "meta/region requires translate-only ancestry"))
@@ -1269,8 +1283,14 @@
         stage-pose (if (= :head-locked (:layer/space op))
                      (compose-poses (:xr/head-pose opts) pose)
                      pose)
-        region (assoc (select-keys layer [:layer/id :layer/order :layer/submission-index :layer/space])
-                      :xr/layer? true :region/space :world-3d :op/meta (:op/meta op))
+        metadata (:op/meta op)
+        region (merge (select-keys layer [:layer/id :layer/order :layer/submission-index :layer/space
+                                          :effective-z :op/precedence])
+                      (select-keys metadata [:effective-z :op/precedence])
+                      {:xr/layer? true :region/space :world-3d :op/meta metadata})
+        region (if-let [size (or (:local-size op) (get-in op [:op/meta :local-size]))]
+                 (assoc region :local-size size)
+                 region)
         region (if (= :xr/layer-cylinder (:op/kind op))
                  (assoc region :xr/cylinder {:pose stage-pose :radius-m (:layer/radius-m op)
                                              :width-m width :height-m height})
@@ -1372,7 +1392,21 @@
                                            (:clip-descriptions state)))
                               (reject-platform-view! op "requires axis-aligned clip ancestry")
                               (let [state (update state :geometry-report (fnil conj [])
-                                                  (presented-region state op width height))]
+                                                  (if (= :world-3d (:region/space op))
+                                                    (let [metadata (:op/meta op)
+                                                          id (:node-id metadata)
+                                                          path (or (seq (:interaction/path metadata))
+                                                                   [(assoc (select-keys metadata [:recognizers :touch-action])
+                                                                           :node-id id)])]
+                                                      {:node-id id
+                                                       :op/meta metadata
+                                                       :interaction/path (vec path)
+                                                       :touch-action (policy/intersect (map :touch-action path))
+                                                       :regions [(assoc (select-keys op [:quad3d :local-size
+                                                                                         :region/double-sided?])
+                                                                        :effective-z (or (:effective-z metadata) (:effective-z op))
+                                                                        :op/precedence (or (:op/precedence metadata) (:op/precedence op)))]})
+                                                    (presented-region state op width height)))]
                                 (if (and (platform-view? op) (< op-index last-draw))
                                   (split-platform-view state op width height)
                                   state)))

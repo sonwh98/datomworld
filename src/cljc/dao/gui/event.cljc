@@ -20,6 +20,7 @@
             [dao.gui.event.pointer :as pointer]
             [dao.gui.event.text :as text]
             [dao.gui.event.trace :as trace]
+            [dao.gui.event.xr :as xr]
             [dao.stream :as ds]))
 
 
@@ -30,7 +31,7 @@
   "The only legal :runtime/source values. V2 extends the closed v1 set
   with :wheel, :text, :gamepad, and :foreign-surface."
   #{:geometry :profile :pointer :keyboard :timer :subscription :terminal
-    :control :wheel :text :gamepad :foreign-surface})
+    :control :wheel :text :gamepad :xr :foreign-surface})
 
 
 (def standard-gesture-kinds
@@ -61,6 +62,7 @@
    :wheel #{:wheel},
    :text #{:text-commit :ime-preedit},
    :gamepad #{:gamepad},
+   :xr xr/input-kinds,
    :foreign-surface #{:foreign-surface/attached :foreign-surface/detached
                       :foreign-surface/gesture-yield
                       :foreign-surface/cursor}})
@@ -77,9 +79,9 @@
    :pointer 5,
    :wheel 6,
    :gamepad 7,
-   ;; priority 8 is reserved for :xr (dao.postgraphics.v9.md section 4.1)
-   :foreign-surface 9,
-   :timer 10})
+   :xr 9,
+   :foreign-surface 10,
+   :timer 11})
 
 
 (defn source-priority
@@ -87,7 +89,7 @@
   control values first, then terminal reset / coordinate-space /
   input-loss / profile / geometry / foreign-surface lifecycle values,
   then subscription and focus commands, keyboard, text, pointer, wheel,
-  gamepad, reserved :xr, inbound foreign-surface events, and finally
+  gamepad, :xr, inbound foreign-surface events, and finally
   timer results. The multiplexer emits values already in this order —
   dao.gui.event retains no hidden sorting buffer — so the reducer treats
   a strictly regressing priority at one equal timestamp as a protocol
@@ -98,7 +100,7 @@
     (if (contains? #{:foreign-surface/attached :foreign-surface/detached}
                    (:input/kind value))
       1
-      9)
+      (:foreign-surface source-priorities))
     (get source-priorities source)))
 
 
@@ -428,8 +430,8 @@
                                           (vec (:recognizers entry))])
                                        path))]
     (reduce (fn [{:keys [regions diagnostics]} region]
-              (if (valid-region? region)
-                (let [local-map (hit/resolve-local-map region)]
+              (if (or (valid-region? region) (xr/spatial-region? region))
+                (let [local-map (when (valid-region? region) (hit/resolve-local-map region))]
                   (if (= ::hit/degenerate local-map)
                     {:regions regions,
                      :diagnostics
@@ -439,23 +441,26 @@
                              :warning :unresolvable-geometry
                              :node-id node-id))}
                     {:regions (conj regions
-                                    {:node-id node-id,
-                                     :interaction/path path,
-                                     :recognizers-by-node recognizers-by-node,
-                                     :touch-action (:touch-action node),
-                                     :bounds (:bounds region),
-                                     :op/meta (merge focus-meta (:op/meta region)),
-                                     :paint-order (:paint-order region),
-                                     :quad (when (:quad region)
-                                             (mapv (fn [p]
-                                                     [(double (nth p 0))
-                                                      (double (nth p 1))])
-                                                   (:quad region))),
-                                     :local-map local-map,
-                                     :v6? (boolean (or (:quad region)
-                                                       (:inv-affine region)
-                                                       (:inv-homography
-                                                         region)))}),
+                                    (merge (select-keys region [:quad3d :xr/cylinder :xr/layer? :layer/order
+                                                                :layer/submission-index :local-size
+                                                                :region/double-sided? :effective-z :op/precedence])
+                                           {:node-id node-id,
+                                            :interaction/path path,
+                                            :recognizers-by-node recognizers-by-node,
+                                            :touch-action (:touch-action node),
+                                            :bounds (when local-map (:bounds region)),
+                                            :op/meta (merge focus-meta (:op/meta region)),
+                                            :paint-order (:paint-order region),
+                                            :quad (when (and local-map (:quad region))
+                                                    (mapv (fn [p]
+                                                            [(double (nth p 0))
+                                                             (double (nth p 1))])
+                                                          (:quad region))),
+                                            :local-map local-map,
+                                            :v6? (boolean (or (:quad region)
+                                                              (:inv-affine region)
+                                                              (:inv-homography
+                                                                region)))})),
                      :diagnostics diagnostics}))
                 {:regions regions,
                  :diagnostics (conj diagnostics
@@ -550,7 +555,20 @@
            :outputs [(fault/diagnostic :dao.gui.event/stale-frame-input
                                        :error :stale-frame
                                        :frame-id frame-id)]}
-          :else (let [validated
+          :else (let [nodes (mapv (fn [node]
+                                    (if (and (:xr/layer? node) (nil? (:regions node)))
+                                      (let [metadata (:op/meta node)
+                                            id (or (:node-id node) (:node-id metadata) (:layer/id node))]
+                                        (assoc node :node-id id
+                                               :touch-action (get node :touch-action (:touch-action metadata))
+                                               :interaction/path (or (:interaction/path node)
+                                                                     (:interaction/path metadata)
+                                                                     [(assoc (select-keys metadata [:recognizers :touch-action])
+                                                                             :node-id id)])
+                                               :regions [node]))
+                                      node))
+                                  (:nodes value))
+                      validated
                       (reduce (fn [acc node]
                                 (let [path-result (validate-path-declarations
                                                     (:interaction/path node)
@@ -568,13 +586,12 @@
                                        (into (:diagnostics node-result))),
                                    :seen (:seen path-result)}))
                               {:regions [], :diagnostics [], :seen #{}}
-                              (vec (:nodes value)))
+                              nodes)
                       installed (assoc adopted
                                        :geometry
                                        {:active value,
                                         :regions (:regions validated),
-                                        :node-metas (node-meta-index
-                                                      (:nodes value))})
+                                        :node-metas (node-meta-index nodes)})
                       ;; presentation changes re-resolve tracked hover
                       ;; positions: enter/leave fire without pointer movement
                       {hover-state :state, hover-outputs :outputs}
@@ -650,7 +667,7 @@
         ;; transitions are observable before the generation state clears
         [h-st h-outs] (pointer/clear-hovers st)
         {gen-st :state, gen-outs :outputs}
-        (clear-generation-state (dissoc h-st :gamepad-held :last-gamepad-seq) (:generation-id value))
+        (clear-generation-state (dissoc h-st :gamepad-held :last-gamepad-seq :last-xr-seq) (:generation-id value))
         {next-state :state, lock-outs :outputs} (lock/release gen-st :reset (:runtime/seq runtime-input))]
     {:state next-state, :outputs (into (into (into outs h-outs) gen-outs) lock-outs)}))
 
@@ -696,7 +713,8 @@
                                  :viewport {:width (:width viewport),
                                             :height (:height viewport)}})
                         (assoc :geometry {:active nil})
-                        (assoc :timers timers)))]
+                        (assoc :timers timers)
+                        (dissoc :last-xr-seq)))]
               {:state space-state,
                ;; the arena cancellations are observable output, not an
                ;; implementation detail: cancellation effects before
@@ -805,6 +823,7 @@
    :wheel pointer/step-wheel,
    :text text/step-text,
    :gamepad navigation/step-gamepad,
+   :xr pointer/step-xr,
    :foreign-surface step-foreign-surface})
 
 
@@ -830,10 +849,11 @@
     (if-not (valid-envelope? runtime-input)
       {:state state,
        :outputs (tag-outputs (:runtime/seq runtime-input)
-                             [(fault/diagnostic
-                                :dao.gui.event/unrecognized-event-kind
-                                :error
-                                :malformed-runtime-input)])}
+                             [(if (= :xr (:runtime/source runtime-input))
+                                (fault/diagnostic :dao.gui.event/malformed-xr-event
+                                                  :error :malformed-xr-event)
+                                (fault/diagnostic :dao.gui.event/unrecognized-event-kind
+                                                  :error :malformed-runtime-input))])}
       (let [rt-seq (:runtime/seq runtime-input)
             time-us (:runtime/time-us runtime-input)
             source (:runtime/source runtime-input)
@@ -841,10 +861,8 @@
         (if-not (kind-agrees-with-source? source value)
           {:state state,
            :outputs (tag-outputs rt-seq
-                                 [(fault/diagnostic
-                                    :dao.gui.event/unrecognized-event-kind
-                                    :error
-                                    :unrecognized-event-kind)])}
+                                 [(fault/diagnostic :dao.gui.event/unrecognized-event-kind
+                                                    :error :unrecognized-event-kind)])}
           (if (and (some? (:last-runtime-time-us state))
                    (< time-us (:last-runtime-time-us state)))
             {:state state,
@@ -869,25 +887,30 @@
                                :error
                                :source-priority-order
                                :runtime/source source)])}
-                (let [handler (get source-handlers source)
-                      ;; All handlers except geometry and profile consume
-                      ;; the full envelope; those two handlers need only
-                      ;; the value.
-                      handler-args (if (contains? #{:pointer :keyboard :text :timer
-                                                    :subscription :terminal
-                                                    :control :wheel :gamepad}
-                                                  source)
-                                     [state runtime-input]
-                                     [state value])
-                      {handler-state :state, outputs :outputs}
-                      (apply handler handler-args)]
-                  {:state (assoc handler-state
-                                 :last-runtime-time-us time-us
-                                 :last-runtime-seq rt-seq
-                                 :last-source-priority priority),
+                (if (and (= source :xr) (not (xr/valid-input? value)))
+                  {:state state,
                    :outputs (tag-outputs rt-seq
-                                         (foreign/focused-effects state handler-state
-                                                                  rt-seq outputs))})))))))))
+                                         [(fault/diagnostic :dao.gui.event/malformed-xr-event
+                                                            :error :malformed-xr-event)])}
+                  (let [handler (get source-handlers source)
+                        ;; All handlers except geometry and profile consume
+                        ;; the full envelope; those two handlers need only
+                        ;; the value.
+                        handler-args (if (contains? #{:pointer :keyboard :text :timer
+                                                      :subscription :terminal
+                                                      :control :wheel :gamepad :xr}
+                                                    source)
+                                       [state runtime-input]
+                                       [state value])
+                        {handler-state :state, outputs :outputs}
+                        (apply handler handler-args)]
+                    {:state (assoc handler-state
+                                   :last-runtime-time-us time-us
+                                   :last-runtime-seq rt-seq
+                                   :last-source-priority priority),
+                     :outputs (tag-outputs rt-seq
+                                           (foreign/focused-effects state handler-state
+                                                                    rt-seq outputs))}))))))))))
 
 
 (defn replay

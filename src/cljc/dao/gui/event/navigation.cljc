@@ -24,7 +24,8 @@
                         (<= -9007199254740991 order 9007199254740991))))
       (let [{:keys [x y width height]} bounds]
         {:node-id node-id, :order order, :scope (:focus/scope meta),
-         :center [(+ x (* 0.5 width)) (+ y (* 0.5 height))]}))))
+         :center (when (map? bounds)
+                   [(+ x (* 0.5 width)) (+ y (* 0.5 height))])}))))
 
 
 (defn- floor
@@ -58,10 +59,11 @@
         current-id (get-in state [:focus :node-id])
         current (first (filter #(= current-id (:node-id %)) nodes))
         target (if-let [axis (directions direction)]
-                 (when current
+                 (when (:center current)
                    (->> nodes
                         (keep (fn [candidate]
-                                (when (and (= (:scope current) (:scope candidate))
+                                (when (and (:center candidate)
+                                           (= (:scope current) (:scope candidate))
                                            (not= current-id (:node-id candidate)))
                                   (when-some [score (directional-score
                                                       (:center current) axis candidate)]
