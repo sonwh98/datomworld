@@ -3,6 +3,7 @@
             [dao.gui.compiler :as gui]
             [dao.gui.event :as event]
             [dao.gui.event.util :as u]
+            [dao.gui.foreign-surface :as foreign]
             [dao.gui.text :as text]
             [dao.postgraphics.lowering :as lowering]))
 
@@ -605,3 +606,196 @@
     (is (= [0 0 0 1] (:color (first frame)) (:fill (second frame))))
     (is (not (contains? (second frame) :stroke)))
     (is (not-any? #(or (contains? % :gui/style) (contains? % :gui/theme)) frame))))
+
+
+(def viewport-camera
+  {:op/kind :camera3d/set :camera3d/projection :perspective,
+   :camera3d/fov 90 :camera3d/near 1 :camera3d/far 10})
+
+
+(deftest viewport-reserves-layout-and-scopes-3d-ops
+  (let [lines {:op/kind :draw3d/lines :vertices [[0 0 -2] [1 0 -2]]}
+        frame (compile-tree
+                [:row [:rect {:width 30 :height 20}]
+                 [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera lines]
+                                    :node-id ::orbit :on-tap true}]
+                 [:rect {:width 10 :height 20}]])
+        start (first (keep-indexed #(when (= :viewport/push (:op/kind %2)) %1) frame))]
+    (is (= {:op/kind :viewport/push :rect [0 0 100 50]} (nth frame start)))
+    (is (= [{:op/kind :transform/push :translate [-30 0]}
+            viewport-camera lines {:op/kind :transform/pop} {:op/kind :viewport/pop}]
+           (subvec frame (inc start) (+ start 6))))
+    (is (= [30 0] (:translate (nth frame (- start 2)))))
+    (is (= [130 0] (:translate (nth frame (- (count frame) 3)))))
+    (is (= #{:tap} (get-in (metadata-by-node frame) [::orbit :interactive-events])))
+    (is (empty? (compile-tree [:gui/viewport-3d {:width 0 :height 50}])))))
+
+
+(deftest world-anchor-projects-through-scoped-camera
+  (let [root (fn [point]
+               [:row [:rect {:width 10 :height 10}]
+                [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+                 [:gui/world-anchor {:point point}
+                  [:rect {:width 5 :height 5 :node-id ::anchor :on-tap true}]]]
+                [:rect {:width 20 :height 20}]])
+        frame (compile-tree (root [0 0 -2]))
+        ops (mapv :op/kind frame)]
+    (is (= [:transform/push :transform/push :meta/region :draw/fill-rect
+            :transform/pop :transform/pop]
+           (subvec ops (- (count ops) 6))))
+    (is (= [10 0] (:translate (nth frame (- (count frame) 6)))))
+    (is (every? true? (map == [50 25] (:translate (nth frame (- (count frame) 5))))))
+    (is (true? (:absolute? (nth frame (- (count frame) 5)))))
+    (doseq [point [[0 0 2] [0 0 -0.5] [50 0 -2] [0 0 -11]]]
+      (is (nil? (::anchor (metadata-by-node (compile-tree (root point)))))))))
+
+
+(deftest diegetic-target-remaps-child-regions-into-world-space
+  (let [quad [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]
+        frame (compile-tree
+                [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+                 [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen :quad3d quad}
+                  [:row [:rect {:width 50 :height 25}]
+                   [:gui/button {:width 50 :height 25 :node-id ::surface-button :on-tap true}
+                    [:rect {:width 50 :height 25}]]]]])
+        kinds (mapv :op/kind frame)
+        region (first (filter #(= :meta/region (:op/kind %)) frame))]
+    (is (= {:op/kind :target/push :target/id ::screen :target/width 100 :target/height 50}
+           (first frame)))
+    (is (= [:target/pop :viewport/push :camera3d/set :meta/region :viewport/pop]
+           (subvec kinds (- (count kinds) 5))))
+    (is (= :world-3d (:region/space region)))
+    (is (= {:width 50 :height 25} (:local-size region)))
+    (is (= [[1.0 0.0 -2.0] [2.0 0.0 -2.0] [2.0 0.5 -2.0] [1.0 0.5 -2.0]]
+           (:quad3d region)))
+    (is (= [::surface-button] (mapv :node-id (get-in region [:op/meta :interaction/path]))))))
+
+
+(defn- foreign-tree
+  [attrs]
+  [:gui/foreign-surface (merge {:foreign/id ::app :width 100 :height 100
+                                :target/kind :cef-osr} attrs)
+   [(fn []
+      (gui/overlay [:gui/button {:width 40 :height 30 :node-id ::dropdown
+                                 :on-tap true}]))]])
+
+
+(deftest spatial-surface-children-use-loose-constraints
+  (doseq [[tag attrs surface-op] [[:gui/viewport-3d {:ops [viewport-camera]} :viewport/push]
+                                  [:gui/foreign-surface {:foreign/id ::app} :draw/image]]]
+    (let [frame (compile-tree
+                  [:gui/row {:width 120 :height 50 :padding [3 5 7 11]}
+                   [:rect {:width 10 :height 10}]
+                   [tag (assoc attrs :width 20 :height 30 :flex {:grow 1})
+                    [:rect {:width 6 :height 8 :node-id ::child :on-tap true}]]])
+          surface (first (filter #(= surface-op (:op/kind %)) frame))
+          child (first (filter #(= ::child (get-in % [:op/meta :node-id])) frame))]
+      (is (every? true? (map == [0 0 94 30] (:rect surface))))
+      (is (= [0 0 6 8] (:rect child)))
+      (is (= [[21 3] [6 8]] (last (draw-translations frame)))))))
+
+
+(deftest foreign-surface-in-diegetic-target
+  (let [frame (compile-tree
+                [:row [:rect {:width 30 :height 20}]
+                 [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+                  [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen
+                                     :quad3d [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]}
+                   [:gui/stack
+                    [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
+                                           :scale nil :mode nil :target/kind nil :config nil}]]]]])
+        index (first (keep-indexed #(when (= :world-3d (:region/space %2)) %1) frame))
+        region (nth frame index)
+        result (foreign/step nil frame)]
+    (is (= {:op/kind :transform/push :translate [-30 0]} (nth frame (dec index))))
+    (is (= :transform/pop (:op/kind (nth frame (inc index)))))
+    (is (nil? (:rect region)))
+    (is (= {:width 40 :height 25} (:local-size region)))
+    (is (= [{:effect/kind :foreign-surface/attach :foreign/id ::app :attachment/gen 1
+             :width 40 :height 25 :scale 1 :mode :external-texture :target/kind :remote :config {}}]
+           (:effects result)))))
+
+
+(deftest diegetic-regions-follow-texture-clips
+  (let [frame (compile-tree
+                [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen
+                                   :quad3d [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]}
+                 [:clip {:width 50 :height 25}
+                  [:row
+                   [:rect {:width 25 :height 25}]
+                   [:rect {:width 30 :height 25 :node-id ::partial :on-tap true}]
+                   [:rect {:width 20 :height 10 :node-id ::hidden :on-tap true}]]]
+                 [:rect {:width 10 :height 10 :node-id ::outside-clip :on-tap true}]])
+        regions (into {} (keep (fn [op]
+                                 (when-let [quad (:quad3d op)]
+                                   [(get-in op [:op/meta :node-id]) quad]))) frame)]
+    (is (= [[0.5 0.0 -2.0] [1.0 0.0 -2.0] [1.0 0.5 -2.0] [0.5 0.5 -2.0]]
+           (::partial regions)))
+    (is (not (contains? regions ::hidden)))
+    (is (contains? regions ::outside-clip))))
+
+
+(deftest foreign-surface-lifecycle
+  (let [frame (compile-tree (foreign-tree {}))
+        attached (foreign/step nil frame)
+        unchanged (foreign/step (:state attached) frame)
+        resized (foreign/step (:state attached) (compile-tree (foreign-tree {:width 120 :scale 2})))
+        detached (foreign/step (:state resized) [])
+        reattached (foreign/step (:state detached) frame)
+        replaced (foreign/step (:state attached) (compile-tree (foreign-tree {:config {:url "about:blank"}})))
+        native (compile-tree (foreign-tree {:mode :platform-view}))]
+    (is (= {:op/kind :draw/image :rect [0 0 100 100] :image/source [:external ::app]}
+           (second frame)))
+    (is (= [0 0 100 100] (:rect (first native))))
+    (is (= :platform-view (get-in (first native) [:op/meta :foreign/surface :mode])))
+    (is (not-any? #(= :draw/image (:op/kind %)) native))
+    (is (not-any? #{:attachment/gen} (tree-seq coll? seq frame)))
+    (is (= [:foreign-surface/attach] (mapv :effect/kind (:effects attached))))
+    (is (= [{:input/kind :foreign-surface/attached :foreign/id ::app :attachment/gen 1}]
+           (:runtime-input attached)))
+    (is (= {:state (:state attached) :effects [] :runtime-input []} unchanged))
+    (is (= [{:effect/kind :foreign-surface/resize :foreign/id ::app :attachment/gen 1
+             :width 120 :height 100 :scale 2}]
+           (:effects resized)))
+    (is (empty? (:runtime-input resized)))
+    (is (= [{:effect/kind :foreign-surface/detach :foreign/id ::app :attachment/gen 1}]
+           (:effects detached)))
+    (is (= [{:input/kind :foreign-surface/detached :foreign/id ::app :attachment/gen 1}]
+           (:runtime-input detached)))
+    (is (empty? (get-in detached [:state :attachments])))
+    (is (= 2 (get-in reattached [:state :attachments ::app :attachment/gen])))
+    (is (= [:foreign-surface/detach :foreign-surface/attach] (mapv :effect/kind (:effects replaced))))))
+
+
+(deftest dropdown-intercepts-foreign-surface-pointer-replay
+  (let [frame (compile-tree (foreign-tree {}))
+        report (:geometry-report
+                 (lowering/lower-frame frame
+                                       (assoc capabilities :supports-image? true
+                                              :resource-cache {[:external ::app] {:resource/kind :placeholder}})))
+        ;; The lowerer's report uses y-down screen rectangles. Replay consumes
+        ;; presented nodes with y-up logical bounds.
+        nodes (mapv (fn [{:keys [screen-rect paint-order] :as entry}]
+                      (let [[x y w h] screen-rect]
+                        (assoc entry :node-id (get-in entry [:op/meta :node-id])
+                               :regions [{:bounds {:x x :y (- 400 y h) :width w :height h}
+                                          :paint-order paint-order}])))
+                    report)
+        geometry {:message/kind :dao.terminal/presented-geometry
+                  :generation-id u/generation :coordinate-space-id u/space-id
+                  :frame-id u/frame-id :nodes nodes}
+        attached (first (:runtime-input (foreign/step nil frame)))
+        inputs [(u/rt 0 u/t0 :terminal (u/coordinate-space-change {:coordinate-space-id u/space-id}))
+                (u/rt 1 u/t0 :geometry geometry)
+                (u/rt 2 u/t0 :profile (u/input-profile {}))
+                (u/rt 3 u/t0 :foreign-surface attached)
+                (u/rt 4 u/t0 :subscription (u/sub-add "dropdown" ::dropdown :tap))
+                (pointer 5 :down 1 20 20) (pointer 6 :up 1 20 20)
+                (pointer 7 :down 2 80 50) (pointer 8 :up 2 80 50)]
+        outputs (:outputs (event/replay (event/initial-state) inputs))
+        forwarded (filter #(= :foreign-surface/input (:effect/kind %)) outputs)]
+    (is (not-any? :diagnostic/kind outputs))
+    (is (= ["dropdown"] (keep :subscription/id (filter :dispatch/kind outputs))))
+    (is (= [:down :up] (mapv #(get-in % [:packet :phase]) forwarded)))
+    (is (= [[::app 1] [::app 1]] (mapv (juxt :foreign/id :attachment/gen) forwarded)))
+    (is (= [2 2] (mapv #(get-in % [:packet :pointer :id]) forwarded)))))
