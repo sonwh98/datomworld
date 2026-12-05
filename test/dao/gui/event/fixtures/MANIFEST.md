@@ -54,6 +54,16 @@ namespace. Boundary tests live in `test/dao/gui/event/`.
 | atomic overlay publication, stable-root capture, accessibility exclusion, precedence mapping, policy-mismatch fallback | deferred: terminal boundary under Implementation Scope |
 | bounded input and dispatch streams without silent lifecycle loss | boundary: bind_test.cljc (real DaoStreams) |
 | cross-runtime trace replay with exact structural equality | the corpus suite itself: fixture_test embedded-corpus-replays-on-every-runtime |
+| 6-DoF raycast against planar :quad3d, angled panels, and compositor :xr/layer-quad | xr_raycast-quad-and-angled |
+| 6-DoF raycast against concave :xr/layer-cylinder and head-locked stage-resolved cylinder over eye-pass region | xr_raycast-cylinder-and-head-locked |
+| composition-order-first XR strata, equal-:layer/order overlapping layers, and head-locked quad refresh | xr_raycast-composition-order |
+| XR back-face rejection, double-sided override, nearest-first hit within stratum, and effective-z / :op/precedence / node-id tie-breaks | xr_raycast-backface-and-ties |
+| XR pinch tap and controller pan with :local-position and :hit/distance-m | xr_pinch-tap-pan |
+| XR two-hand :transform arena join, update, and completion | xr_two-hand-transform |
+| XR :xr/tracking-state :lost cancel without :up across pan, two-hand :transform, and :foreign-surface | xr_tracking-loss-pan-cancel, xr_two-hand-transform-tracking-loss, xr_foreign-surface-tracking-loss |
+| XR equal-timestamp source priority (priority 9 between gamepad 7 and foreign-surface 10 / timer 11) | xr_source-priority-ordering |
+| malformed XR event envelopes and poses | diagnostic_xr-malformed-event |
+| XR input-sequence gaps and orphan packets | diagnostic_xr-input-sequence-gap, diagnostic_xr-orphan-packet |
 
 ## Diagnostic kinds
 
@@ -70,12 +80,13 @@ namespace. Boundary tests live in `test/dao/gui/event/`.
 | :dao.gui.event/stale-generation-input | diagnostic_stale-generation |
 | :dao.gui.event/coordinate-space-mismatch | diagnostic_coordinate-space-mismatch |
 | :dao.gui.event/profile-mismatch | diagnostic_profile-mismatch; terminal_test monotonic-id tests |
-| :dao.gui.event/input-sequence-gap | diagnostic_input-sequence-gap |
+| :dao.gui.event/input-sequence-gap | diagnostic_input-sequence-gap; diagnostic_xr-input-sequence-gap |
 | :dao.gui.event/duplicate-pointer-down | diagnostic_duplicate-pointer-down |
-| :dao.gui.event/orphan-pointer-packet | diagnostic_orphan-pointer-packet |
+| :dao.gui.event/orphan-pointer-packet | diagnostic_orphan-pointer-packet; diagnostic_xr-orphan-packet |
+| :dao.gui.event/malformed-xr-event | diagnostic_xr-malformed-event |
 | :dao.gui.event/capture-lost | deferred: terminal boundary under Implementation Scope |
 | :dao.gui.event/late-timer | timer_stale-sequence; timer_deadline-tie |
-| :dao.gui.event/late-runtime-input | diagnostic_late-runtime-input |
+| :dao.gui.event/late-runtime-input | diagnostic_late-runtime-input; xr_source-priority-ordering |
 | :dao.gui.event/browser-policy-conflict | deferred: terminal boundary under Implementation Scope |
 | :dao.gui.event/browser-policy-mismatch | deferred: terminal boundary under Implementation Scope |
 | :dao.gui.event/dispatch-backpressure | boundary: bind_test.cljc (stream transport, not reducer replay) |

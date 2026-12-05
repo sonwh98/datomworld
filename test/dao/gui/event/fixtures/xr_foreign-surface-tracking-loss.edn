@@ -1,0 +1,303 @@
+{:fixture/id :xr/foreign-surface-tracking-loss,
+ :initial-state nil,
+ :inputs
+ [#:runtime{:seq 0,
+            :time-us 812000000,
+            :source :terminal,
+            :value
+            {:message/kind :dao.terminal/coordinate-space-change,
+             :generation-id "c18496e9-1a16-4b1d-9028-e35ba0dc7af8",
+             :old-coordinate-space-id nil,
+             :coordinate-space-id 7,
+             :viewport {:width 390.0, :height 844.0},
+             :reason :orientation-change}}
+  #:runtime{:seq 1,
+            :time-us 812000000,
+            :source :geometry,
+            :value
+            {:message/kind :dao.terminal/presented-geometry,
+             :generation-id "c18496e9-1a16-4b1d-9028-e35ba0dc7af8",
+             :frame-id 42,
+             :coordinate-space-id 7,
+             :nodes
+             [{:node-id :dao.gui.event.fixtures-gen/panel,
+               :interaction/path
+               [{:node-id :dao.gui.event.fixtures-gen/panel,
+                 :recognizers
+                 [{:recognizer/id
+                   [:dao.gui.event.fixtures-gen/panel :tap],
+                   :gesture/kind :tap,
+                   :machine :dao.gui.event/tap,
+                   :config
+                   {:count 1,
+                    :contacts {:min 1, :max 1},
+                    :join-after-accept false,
+                    :contact-loss :end},
+                   :arena
+                   {:priority 0,
+                    :mode :exclusive,
+                    :coexistence/group nil}}],
+                 :touch-action :none}],
+               :touch-action :none,
+               :regions
+               [{:quad3d
+                 [[-1.0 -1.0 -2.0]
+                  [1.0 -1.0 -2.0]
+                  [1.0 1.0 -2.0]
+                  [-1.0 1.0 -2.0]],
+                 :local-size {:width 200, :height 100},
+                 :op/meta
+                 #:foreign{:id :dao.gui.event.fixtures-gen/app}}]}]}}
+  #:runtime{:seq 2,
+            :time-us 812000000,
+            :source :profile,
+            :value
+            {:message/kind :dao.terminal/input-profile,
+             :generation-id "c18496e9-1a16-4b1d-9028-e35ba0dc7af8",
+             :profile-id 3,
+             :capabilities #{},
+             :thresholds
+             {:fling/max-velocity 8000.0,
+              :swipe/min-distance 48.0,
+              :edge/width 20.0,
+              :multi-tap/slop 100.0,
+              :multi-tap/max-delay-us 300000,
+              :long-press/delay-us 500000,
+              :motion/slop 18.0,
+              :fling/min-velocity 50.0,
+              :pressure/start-threshold 0.5,
+              :swipe/min-velocity 500.0,
+              :tap/max-duration-us 300000,
+              :swipe/max-duration-us 500000,
+              :velocity/window-us 100000,
+              :pressure/release-threshold 0.5}}}
+  #:runtime{:seq 3,
+            :time-us 812000000,
+            :source :foreign-surface,
+            :value
+            {:input/kind :foreign-surface/attached,
+             :foreign/id :dao.gui.event.fixtures-gen/app,
+             :attachment/gen 1}}
+  #:runtime{:seq 10,
+            :time-us 812001000,
+            :source :xr,
+            :value
+            {:xr/frame-seq 10,
+             :input-seq 10,
+             :ray {:origin [0.0 0.0 0.0], :direction [0.0 0.0 -1.0]},
+             :xr/tracking-state :tracked,
+             :generation-id "c18496e9-1a16-4b1d-9028-e35ba0dc7af8",
+             :phase :down,
+             :xr/session-epoch 1,
+             :time-us 812001000,
+             :input/kind :xr-hand-pinch,
+             :xr/source-id :left-hand}}
+  #:runtime{:seq 11,
+            :time-us 812010000,
+            :source :xr,
+            :value
+            {:xr/frame-seq 11,
+             :input-seq 11,
+             :xr/tracking-state :lost,
+             :generation-id "c18496e9-1a16-4b1d-9028-e35ba0dc7af8",
+             :phase :move,
+             :xr/session-epoch 1,
+             :time-us 812010000,
+             :input/kind :xr-hand-pinch,
+             :xr/source-id :left-hand}}],
+ :expect
+ {:outputs
+  [{:packet
+    {:xr/frame-seq 10,
+     :samples
+     [{:position {:x 100.0, :y 50.0},
+       :time-us 812001000,
+       :sample/kind :actual}],
+     :coordinate-space-id 7,
+     :input-seq 10,
+     :local-position {:x 100.0, :y 50.0},
+     :ray {:origin [0.0 0.0 0.0], :direction [0.0 0.0 -1.0]},
+     :xr/tracking-state :tracked,
+     :hit/distance-m 2.0,
+     :generation-id "c18496e9-1a16-4b1d-9028-e35ba0dc7af8",
+     :phase :down,
+     :xr/session-epoch 1,
+     :xr/hit
+     {:region
+      {:op/meta #:foreign{:id :dao.gui.event.fixtures-gen/app},
+       :local-size {:width 200, :height 100},
+       :quad3d
+       [[-1.0 -1.0 -2.0]
+        [1.0 -1.0 -2.0]
+        [1.0 1.0 -2.0]
+        [-1.0 1.0 -2.0]],
+       :interaction/path
+       [{:node-id :dao.gui.event.fixtures-gen/panel,
+         :recognizers
+         [{:recognizer/id [:dao.gui.event.fixtures-gen/panel :tap],
+           :gesture/kind :tap,
+           :machine :dao.gui.event/tap,
+           :config
+           {:count 1,
+            :contacts {:min 1, :max 1},
+            :join-after-accept false,
+            :contact-loss :end},
+           :arena
+           {:priority 0, :mode :exclusive, :coexistence/group nil}}],
+         :touch-action :none,
+         :op/meta {}}],
+       :v6? false,
+       :bounds nil,
+       :node-id :dao.gui.event.fixtures-gen/panel,
+       :quad nil,
+       :touch-action :none,
+       :recognizers-by-node
+       #:dao.gui.event.fixtures-gen{:panel
+                                    [{:recognizer/id
+                                      [:dao.gui.event.fixtures-gen/panel
+                                       :tap],
+                                      :gesture/kind :tap,
+                                      :machine :dao.gui.event/tap,
+                                      :config
+                                      {:count 1,
+                                       :contacts {:min 1, :max 1},
+                                       :join-after-accept false,
+                                       :contact-loss :end},
+                                      :arena
+                                      {:priority 0,
+                                       :mode :exclusive,
+                                       :coexistence/group nil}}]},
+       :local-map nil,
+       :paint-order nil},
+      :local {:x 100.0, :y 50.0},
+      :hit/distance-m 2.0},
+     :time-us 812001000,
+     :pointer
+     {:id [:xr 1 :left-hand],
+      :type :xr,
+      :primary? true,
+      :buttons 0,
+      :modifiers #{}},
+     :profile-id 3,
+     :frame-id 42,
+     :input/kind :xr-hand-pinch,
+     :xr/source-id :left-hand},
+    :effect/kind :foreign-surface/input,
+    :foreign/id :dao.gui.event.fixtures-gen/app,
+    :origin/seq 10,
+    :attachment/gen 1,
+    :output/seq 0,
+    :runtime/seq 10}
+   {:samples
+    [{:position {:x 100.0, :y 50.0},
+      :time-us 812001000,
+      :sample/kind :actual}],
+    :coordinate-space-id 7,
+    :input-seq 10,
+    :local-position {:x 100.0, :y 50.0},
+    :origin-frame-id 42,
+    :hit/distance-m 2.0,
+    :event/kind :pointer,
+    :generation-id "c18496e9-1a16-4b1d-9028-e35ba0dc7af8",
+    :arena/status :open,
+    :phase :down,
+    :target-path [:dao.gui.event.fixtures-gen/panel],
+    :runtime/seq 10,
+    :pointer
+    {:id [:xr 1 :left-hand],
+     :type :xr,
+     :primary? true,
+     :buttons 0,
+     :modifiers #{}},
+    :node-id :dao.gui.event.fixtures-gen/panel,
+    :profile-id 3,
+    :position {:x 100.0, :y 50.0},
+    :frame-id 42,
+    :output/seq 1,
+    :arena-id 0}
+   {:packet
+    {:xr/frame-seq 11,
+     :samples
+     [{:position {:x 100.0, :y 50.0},
+       :time-us 812010000,
+       :sample/kind :actual}],
+     :coordinate-space-id 7,
+     :input-seq 11,
+     :local-position {:x 100.0, :y 50.0},
+     :ray nil,
+     :xr/tracking-state :lost,
+     :hit/distance-m 2.0,
+     :generation-id "c18496e9-1a16-4b1d-9028-e35ba0dc7af8",
+     :phase :cancel,
+     :xr/session-epoch 1,
+     :xr/hit nil,
+     :reason :xr-tracking-lost,
+     :time-us 812010000,
+     :pointer
+     {:id [:xr 1 :left-hand],
+      :type :xr,
+      :primary? true,
+      :buttons 0,
+      :modifiers #{}},
+     :profile-id 3,
+     :frame-id 42,
+     :input/kind :xr-hand-pinch,
+     :xr/source-id :left-hand},
+    :effect/kind :foreign-surface/input,
+    :foreign/id :dao.gui.event.fixtures-gen/app,
+    :origin/seq 11,
+    :attachment/gen 1,
+    :output/seq 0,
+    :runtime/seq 11}
+   {:event/kind :dao.gui.event/arena-decision,
+    :arena-id 0,
+    :candidate-id
+    [:dao.gui.event.fixtures-gen/panel
+     [:dao.gui.event.fixtures-gen/panel :tap]],
+    :decision :cancelled,
+    :cause :xr-tracking-lost,
+    :output/seq 1,
+    :runtime/seq 11}
+   {:samples
+    [{:position {:x 100.0, :y 50.0},
+      :time-us 812010000,
+      :sample/kind :actual}],
+    :coordinate-space-id 7,
+    :input-seq 11,
+    :local-position {:x 100.0, :y 50.0},
+    :origin-frame-id 42,
+    :hit/distance-m 2.0,
+    :event/kind :pointer,
+    :generation-id "c18496e9-1a16-4b1d-9028-e35ba0dc7af8",
+    :arena/status :open,
+    :phase :cancel,
+    :target-path [:dao.gui.event.fixtures-gen/panel],
+    :runtime/seq 11,
+    :reason :xr-tracking-lost,
+    :pointer
+    {:id [:xr 1 :left-hand],
+     :type :xr,
+     :primary? true,
+     :buttons 0,
+     :modifiers #{}},
+    :node-id :dao.gui.event.fixtures-gen/panel,
+    :profile-id 3,
+    :position {:x 100.0, :y 50.0},
+    :frame-id 42,
+    :output/seq 2,
+    :arena-id 0}],
+  :state
+  {:last-keyboard-seq nil,
+   :coordinate-space-id 7,
+   :generation-id "c18496e9-1a16-4b1d-9028-e35ba0dc7af8",
+   :last-runtime-seq 11,
+   :profile-ids [3],
+   :active-pointer-ids [],
+   :last-runtime-time-us 812010000,
+   :subscription-ids [],
+   :next-arena-id 1,
+   :focus {:id nil, :node-id nil, :generation-id nil},
+   :keys-down [],
+   :active-arena-ids [],
+   :active-frame-id 42,
+   :scheduled-timer-keys []}}}
