@@ -275,6 +275,21 @@
        (approx-one? (nth m 15))))
 
 
+(defn axis-aligned-2d?
+  "True when a column-major mat4 keeps axis-aligned rects axis-aligned in 2D:
+   an affine 2D transform with a positive diagonal XY linear part, identity Z
+   basis, and zero Z translation. Rotation, 3D tilt/translation, reflection,
+   shear, and perspective do not."
+  [mat]
+  (and (matrix4-affine? mat)
+       (approx-zero? (nth mat 1))
+       (approx-zero? (nth mat 4))
+       (approx-zero? (nth mat 8))
+       (approx-zero? (nth mat 9))
+       (> (double (nth mat 0)) EPSILON)
+       (> (double (nth mat 5)) EPSILON)))
+
+
 (defn matrix4->affine
   [m]
   (when-not (matrix4-affine? m)

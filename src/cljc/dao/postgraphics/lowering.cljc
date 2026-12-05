@@ -6,7 +6,7 @@
    with passes + target-registry."
   (:require
     [dao.postgraphics.math :refer
-     [approx-zero? build-camera camera-pos-from-view-matrix identity-mat4
+     [approx-zero? axis-aligned-2d? build-camera camera-pos-from-view-matrix identity-mat4
       mat4-invert mat4-mul matrix-valid-numbers? matrix4-affine? matrix4->affine
       matrix4-translation-only? op->mat4 resolve-clip-rect
       transform-point transformed-rect cart-rect->screen
@@ -88,18 +88,6 @@
    host-composited :platform-view mode (v7 §4.3.2)."
   [op]
   (= :platform-view (get-in op [:op/meta :foreign/surface :mode])))
-
-
-(defn axis-aligned-2d?
-  "True when a column-major mat4 keeps axis-aligned rects axis-aligned:
-   a 2D affine transform with a positive diagonal linear part (translation plus
-   positive per-axis scale). Rotation, reflection, shear, and perspective do not."
-  [mat]
-  (and (matrix4-affine? mat)
-       (approx-zero? (nth mat 1))
-       (approx-zero? (nth mat 4))
-       (> (double (nth mat 0)) v/EPSILON)
-       (> (double (nth mat 5)) v/EPSILON)))
 
 
 (defn- affine-diagonal?
@@ -492,7 +480,10 @@
           (validate-external-source! source)
           (check-target-source! source target-stack produced-targets (cond-> opts
                                                                        (contains? op :target/expected-revision)
-                                                                       (assoc :target/expected-revision (:target/expected-revision op)))))
+                                                                       (assoc :target/expected-revision (:target/expected-revision op))))
+          (when (= :depth (or (get-in produced-targets [source :format])
+                              (get-in (:persistent-targets opts) [source :format])))
+            (v/reject! "draw/image cannot sample a :depth render target")))
         (when-let [opacity (:opacity op)]
           (when-not (v/in-unit-interval? opacity)
             (v/reject! "draw/image :opacity must be in [0, 1]")))
@@ -1250,7 +1241,9 @@
                true (assoc :sample-count (get active :sample-count 1))
                (:xr/eye state) (assoc :xr/eye (:xr/eye state))
                (:xr/multiview-eyes state) (assoc :xr/multiview-eyes (:xr/multiview-eyes state))
-               (:resolve-to active) (assoc :resolve-to (:resolve-to active)))
+               (:resolve-to active) (assoc :resolve-to (:resolve-to active))
+               (and (= :default (:id active)) (:platform-view/over? state))
+               (assoc :layer :over-layer))
         i (dec (count (:passes state)))]
     (if (and (>= i 0) (empty? (get-in state [:passes i :draws]))
              (or (not (:explicit? (get-in state [:passes i])))
@@ -1274,7 +1267,7 @@
    land in the over-layer and composite above the native child view.
    If the active pass is already an :over-layer, only record the split so
    earlier over-layer draws and :layer are preserved."
-  [state op width height]
+  [state op width height overlay?]
   (let [affine (matrix4->affine (first (:model-stack state)))
         split {:foreign/id (get-in op [:op/meta :foreign/id])
                :rect (reduce intersect-rect
@@ -1283,8 +1276,9 @@
                              (cons [0 0 width height]
                                    (map clip-screen-rect (:clip-stack state))))}
         i (dec (count (:passes state)))
-        state (update state :platform-view/splits (fnil conj []) split)]
-    (if (= :over-layer (get-in state [:passes i :layer]))
+        state (update state :platform-view/bounds (fnil conj []) split)
+        state (cond-> state overlay? (update :platform-view/splits conj split))]
+    (if (or (not overlay?) (:platform-view/over? state))
       state
       (let [active (first (:target-stack state))
             over-pass (-> (segment (:id active) :clear :clear (:op-index state))
@@ -1297,6 +1291,7 @@
                                  :platform-view/split split
                                  :explicit? true))]
         (-> state
+            (assoc :platform-view/over? true)
             (assoc-in [:passes i :layer] :under-layer)
             (assoc-in [:passes i :explicit?] true)
             (update :passes conj over-pass))))))
@@ -1392,6 +1387,7 @@
           :persistent-targets-before (:persistent-targets opts),
           :geometry-report (vec (:geometry-report state)),
           :xr/layers (:xr/layers state),
+          :platform-view/bounds (vec (:platform-view/bounds state))
           :platform-view/splits (vec (:platform-view/splits state))}
          (let [[op-index op] (first ops)
                state (assoc state :op-index op-index)
@@ -1459,8 +1455,8 @@
                                                                         :effective-z (or (:effective-z metadata) (:effective-z op))
                                                                         :op/precedence (or (:op/precedence metadata) (:op/precedence op)))]})
                                                     (presented-region state op width height)))]
-                                (if (and (platform-view? op) (< op-index last-draw))
-                                  (split-platform-view state op width height)
+                                (if (platform-view? op)
+                                  (split-platform-view state op width height (< op-index last-draw))
                                   state)))
                (:camera3d/set :camera3d/set-v5)
                (let [pass (peek (:passes state))]

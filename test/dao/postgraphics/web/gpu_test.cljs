@@ -2,8 +2,13 @@
   (:require
     [cljs.test :refer-macros [deftest is testing]]
     [dao.postgraphics.lowering :as lower]
+    [dao.postgraphics.math :as math]
     [dao.postgraphics.terminal :as terminal]
-    [dao.postgraphics.web.gpu :as webgpu]))
+    [dao.postgraphics.web.gpu :as webgpu]
+    [dao.postgraphics.web.gpu.device :as device]
+    [dao.postgraphics.web.gpu.lifecycle :as lifecycle]
+    [dao.postgraphics.web.pipeline :as pipeline]
+    [dao.postgraphics.web.wgsl :as wgsl]))
 
 
 (defn- approx=
@@ -23,6 +28,161 @@
     :viewport-height h,
     :supports-render-targets? true,
     :supports-image? true}))
+
+
+(defn- rejection-data
+  [f]
+  (try
+    (f)
+    nil
+    (catch js/Error e
+      (or (ex-data e) {:message (.-message e)}))))
+
+
+(defn- recording-rig
+  "Creates a canvas + recording WebGPU device installed via device/install-device!."
+  ([] (recording-rig {}))
+  ([{:keys [width height features msaa-4x-formats format max-texture-dimension-2d]
+     :or {width 200, height 100, format "bgra8unorm"}}]
+   (let [log (atom {:shaders []
+                    :pipelines []
+                    :textures []
+                    :writes []
+                    :external-copies []
+                    :buffers []
+                    :passes []
+                    :submits 0
+                    :configures []
+                    :samplers []
+                    :bind-group-layouts []
+                    :pipeline-layouts []
+                    :bind-groups []
+                    :destroyed-textures []
+                    :lost-epochs []})
+         id-seq (atom 0)
+         next-id! (fn [] (swap! id-seq inc))
+         make-texture (fn [desc]
+                        (let [tid (next-id!)
+                              d (js->clj desc :keywordize-keys true)
+                              tex #js {:id tid
+                                       :label (:format d)
+                                       :width (first (:size d))
+                                       :height (second (:size d))
+                                       :createView (fn [& _]
+                                                     #js {:textureId tid :format (:format d)})
+                                       :destroy (fn []
+                                                  (swap! log update :destroyed-textures conj tid))}]
+                          (swap! log update :textures conj (assoc d :id tid))
+                          tex))
+         queue #js {:writeTexture
+                    (fn [dst data layout size]
+                      (let [d (js->clj dst :keywordize-keys true)
+                            l (js->clj layout :keywordize-keys true)
+                            s (js->clj size :keywordize-keys true)]
+                        (swap! log update :writes conj
+                               (merge l s
+                                      {:textureId (.-id (:texture d))
+                                       :mipLevel (:mipLevel d 0)
+                                       :byteLength (.-byteLength data)}))))
+                    :copyExternalImageToTexture
+                    (fn [src dst size]
+                      (let [s (js->clj src :keywordize-keys true)
+                            d (js->clj dst :keywordize-keys true)
+                            sz (js->clj size :keywordize-keys true)]
+                        (swap! log update :external-copies conj
+                               (assoc sz
+                                      :source (:source s)
+                                      :textureId (.-id (:texture d))))))
+                    :submit
+                    (fn [_cmds]
+                      (swap! log update :submits inc))}
+         make-pass (fn [descriptor]
+                     (let [commands (atom [])
+                           desc (js->clj descriptor :keywordize-keys true)
+                           idx (count (:passes @log))]
+                       (swap! log update :passes conj {:descriptor desc :commands []})
+                       #js {:setViewport (fn [& args]
+                                           (swap! commands conj [:viewport (vec args)]))
+                            :setScissorRect (fn [& args]
+                                              (swap! commands conj [:scissor (vec args)]))
+                            :setPipeline (fn [p]
+                                           (swap! commands conj [:pipeline (.-id p)]))
+                            :setBindGroup (fn [slot bg]
+                                            (swap! commands conj [:bind-group slot bg]))
+                            :setVertexBuffer (fn [slot buf]
+                                               (swap! commands conj [:vertex-buffer slot (.-id buf)]))
+                            :setIndexBuffer (fn [buf fmt]
+                                              (swap! commands conj [:index-buffer (.-id buf) fmt]))
+                            :draw (fn [& args]
+                                    (swap! commands conj [:draw (vec args)]))
+                            :drawIndexed (fn [& args]
+                                           (swap! commands conj [:draw-indexed (vec args)]))
+                            :end (fn []
+                                   (swap! commands conj [:end])
+                                   (swap! log assoc-in [:passes idx :commands] @commands))}))
+         encoder #js {:beginRenderPass make-pass
+                      :finish (fn [] :commands)}
+         device #js {:queue queue
+                     :lost (js/Promise. (fn [_]))
+                     :createTexture make-texture
+                     :createBuffer (fn [desc]
+                                     (let [bid (next-id!)
+                                           d (js->clj desc :keywordize-keys true)
+                                           arr (js/ArrayBuffer. (:size d))]
+                                       (swap! log update :buffers conj (assoc d :id bid))
+                                       #js {:id bid
+                                            :getMappedRange (fn [] arr)
+                                            :unmap (fn [] nil)
+                                            :destroy (fn [] nil)}))
+                     :createShaderModule (fn [desc]
+                                           (let [sid (next-id!)
+                                                 code (.-code desc)]
+                                             (swap! log update :shaders conj {:id sid :code code})
+                                             #js {:id sid :code code}))
+                     :createBindGroupLayout (fn [desc]
+                                              (let [d (js->clj desc :keywordize-keys true)]
+                                                (swap! log update :bind-group-layouts conj d)
+                                                #js {:desc d}))
+                     :createPipelineLayout (fn [desc]
+                                             (swap! log update :pipeline-layouts conj desc)
+                                             #js {:desc desc})
+                     :createRenderPipeline (fn [desc]
+                                             (let [pid (next-id!)
+                                                   d (js->clj desc :keywordize-keys true)]
+                                               (swap! log update :pipelines conj (assoc d :id pid))
+                                               #js {:id pid
+                                                    :descriptor d
+                                                    :getBindGroupLayout
+                                                    (fn [slot]
+                                                      (when (and (nil? (:fragment d)) (pos? slot))
+                                                        (throw (js/Error.
+                                                                 (str "Depth-only auto pipeline has no bind group " slot))))
+                                                      #js {:group slot})}))
+                     :createSampler (fn [desc]
+                                      (let [d (js->clj desc :keywordize-keys true)]
+                                        (swap! log update :samplers conj d)
+                                        #js {:sampler d}))
+                     :createBindGroup (fn [desc]
+                                        (let [d (js->clj desc :keywordize-keys true)]
+                                          (swap! log update :bind-groups conj d)
+                                          #js {:bindGroup d}))
+                     :createCommandEncoder (fn [] encoder)}
+         swap-tex (make-texture #js {:size #js [width height 1] :format format :usage 16})
+         context #js {:configure (fn [cfg]
+                                   (swap! log update :configures conj
+                                          (js->clj cfg :keywordize-keys true)))
+                      :getCurrentTexture (fn [] swap-tex)}
+         canvas #js {:width width :height height
+                     :getBoundingClientRect (fn [] #js {:width width :height height})
+                     :getContext (fn [_] context)}
+         caps (pipeline/capabilities
+                {:features features
+                 :msaa-4x-formats msaa-4x-formats
+                 :max-texture-dimension-2d max-texture-dimension-2d})
+         state (device/canvas-state canvas)]
+     (swap! state assoc :on-device-lost (fn [epoch] (swap! log update :lost-epochs conj epoch)))
+     (device/install-device! state canvas device caps format)
+     {:canvas canvas :device device :context context :state state :log log :caps caps})))
 
 
 (deftest rects-are-lowered-into-browser-screen-space
@@ -182,7 +342,10 @@
   (is (= :rgba
          (webgpu/texture-upload-mode
            {:rgba (js/Uint8Array. #js [1 2 3 4]), :width 1, :height 1})))
-  (is (= :image (webgpu/texture-upload-mode {:image {}, :width 8, :height 4}))))
+  (is (= :image (webgpu/texture-upload-mode {:image {}, :width 8, :height 4})))
+  (is (= :compressed
+         (webgpu/texture-upload-mode {:format :bc7-rgba-unorm :width 4 :height 4
+                                      :mips [(js/Uint8Array. 16)]}))))
 
 
 (deftest interleave-packs-shared-vertex-attrs
@@ -195,15 +358,11 @@
                                                :colors [[0.9 0.8 0.7 0.6]]})]
       (is (= 12 (.-length data))
           "one vertex => 12 floats (pos uv normal color)")
-      ;; position
       (is
         (and (= 1.0 (aget data 0)) (= 2.0 (aget data 1)) (= 3.0 (aget data 2))))
-      ;; uv
       (is (and (approx= 0.5 (aget data 3)) (approx= 0.25 (aget data 4))))
-      ;; normal
       (is
         (and (= 0.0 (aget data 5)) (= 0.0 (aget data 6)) (= 1.0 (aget data 7))))
-      ;; colour resolved by vertex-attrs: per-vertex :colors win over :fill
       (is (approx= 0.9 (aget data 8)))
       (is (approx= 0.8 (aget data 9)))
       (is (approx= 0.7 (aget data 10)))
@@ -211,46 +370,542 @@
   (testing
     "missing normals default to the vertex position (matches web+flutter)"
     (let [data (webgpu/interleave-vertex-data {:vertices [[4 5 6]]})]
-      ;; default normal = vertex position
       (is
         (and (= 4.0 (aget data 5)) (= 5.0 (aget data 6)) (= 6.0 (aget data 7))))
-      ;; default colour = white
       (is (and (= 1.0 (aget data 8)) (= 1.0 (aget data 11)))))))
 
 
 (deftest submit-opens-ordered-segments-with-independent-attachments
-  (let [descriptors (atom [])
-        commands (atom [])
-        pass #js {:setViewport (fn [& args] (swap! commands conj [:viewport args]))
-                  :setScissorRect (fn [& args] (swap! commands conj [:scissor args]))
-                  :end (fn [] (swap! commands conj [:end]))}
-        encoder #js {:beginRenderPass (fn [descriptor]
-                                        (swap! descriptors conj (js->clj descriptor :keywordize-keys true)) pass)
-                     :finish (fn [] :commands)}
-        texture #js {:createView (fn [] :view)}
-        device #js {:createCommandEncoder (fn [] encoder)
-                    :queue #js {:submit (fn [_] (swap! commands conj [:submit]))}}
-        canvas #js {:width 200 :height 100
-                    :getBoundingClientRect (fn [] #js {:width 200 :height 100})}
-        state (atom {:state :ready :device device
-                     :context #js {:getCurrentTexture (fn [] texture)}
-                     :depth-texture texture :depth-size [200 100]})
+  (let [{:keys [canvas log]} (recording-rig {:width 200 :height 100})
         old-window (.-window js/globalThis)
         rect {:op/kind :draw/fill-rect :rect [0 0 5 5] :color [1 0 0 1]}
         camera {:op/kind :camera3d/set :camera3d/projection :perspective
                 :camera3d/fov 45 :camera3d/near 0.1 :camera3d/far 10}
         lowered (lower/lower-frame [rect {:op/kind :frame/clear :color [0 1 0 1]}
                                     rect camera rect] (lower-opts))]
-    (set! (.-_daoPgWebgpuState canvas) state)
     (set! (.-window js/globalThis) #js {:devicePixelRatio 1})
     (try
       (webgpu/submit-webgpu! canvas lowered)
-      (is (= ["clear" "clear" "load"]
-             (mapv #(get-in % [:colorAttachments 0 :loadOp]) @descriptors)))
-      (is (= ["clear" "clear" "clear"]
-             (mapv #(get-in % [:depthStencilAttachment :depthLoadOp]) @descriptors)))
-      (is (= ["store" "store" "store"]
-             (mapv #(get-in % [:depthStencilAttachment :depthStoreOp]) @descriptors)))
-      (is (= [:viewport :scissor :end :viewport :scissor :end
-              :viewport :scissor :end :submit] (mapv first @commands)))
+      (let [passes (:passes @log)]
+        (is (= ["clear" "clear" "load"]
+               (mapv #(get-in % [:descriptor :colorAttachments 0 :loadOp]) passes)))
+        (is (= ["clear" "clear" "clear"]
+               (mapv #(get-in % [:descriptor :depthStencilAttachment :depthLoadOp]) passes)))
+        (is (= ["store" "store" "store"]
+               (mapv #(get-in % [:descriptor :depthStencilAttachment :depthStoreOp]) passes)))
+        (is (= [[:viewport :scissor :pipeline :bind-group :vertex-buffer :draw :end]
+                [:viewport :scissor :pipeline :bind-group :vertex-buffer :draw :end]
+                [:viewport :scissor :pipeline :bind-group :vertex-buffer :draw :end]]
+               (mapv #(mapv first (:commands %)) passes)))
+        (is (= 1 (:submits @log))))
       (finally (set! (.-window js/globalThis) old-window)))))
+
+
+;; ---------------------------------------------------------------------------
+;; v7/v8 WebGPU dispatch: 2D, text, 3D triangles, native [0, w] clip-z
+;; ---------------------------------------------------------------------------
+
+(deftest webgpu-dispatch-2d-text-triangles-and-clip-z-remap
+  (let [{:keys [canvas log]} (recording-rig {:width 200 :height 100})
+        frame [{:op/kind :draw/fill-rect :rect [4 4 20 12] :color [1 0 0 1]}
+               {:op/kind :draw/text :text "ok" :position [10 20]
+                :font-size 16 :color [1 1 1 1]}
+               {:op/kind :camera3d/set :camera3d/projection :perspective
+                :camera3d/fov 45 :camera3d/near 0.1 :camera3d/far 10}
+               {:op/kind :draw3d/triangles
+                :vertices [[0 0 -2] [1 0 -2] [0 1 -2]]
+                :indices [[0 1 2]]
+                :fill [0 1 0 1]}]
+        lowered (lower/lower-frame frame (lower-opts))]
+    (webgpu/submit-webgpu! canvas lowered)
+    (let [pipelines (:pipelines @log)
+          shader-codes (map :code (:shaders @log))
+          pass-cmds (mapcat :commands (:passes @log))]
+      (is (= 3 (count pipelines)) "2D fill, text image, and 3D triangle pipelines")
+      (is (= "vs_main" (get-in pipelines [0 :vertex :entryPoint])))
+      (is (= "src-alpha" (get-in pipelines [0 :fragment :targets 0 :blend :color :srcFactor])))
+      (is (= "one" (get-in pipelines [0 :fragment :targets 0 :blend :alpha :srcFactor])))
+      (is (= "depth24plus" (get-in pipelines [0 :depthStencil :format])))
+      (is (= "triangle-list" (get-in pipelines [2 :primitive :topology])))
+      ;; 2D fill uses wgsl/fill-2d (1 bind group), text uses wgsl/image-2d (2 bind groups)
+      (is (some #(= wgsl/fill-2d %) shader-codes))
+      (is (some #(= wgsl/image-2d %) shader-codes))
+      ;; math/build-camera already emits WebGPU [0, w] clip-z; vs_main must not remap [-w, w]
+      (is (not-any? #(>= (.indexOf ^string % "clip.z = (clip.z + clip.w) * 0.5;") 0) shader-codes))
+      ;; depth-image-2d uses integer mip 0 for texture_depth_2d
+      (is (>= (.indexOf ^string wgsl/depth-image-2d "textureSampleLevel(tex, samp, input.uv, 0)") 0))
+      ;; Font atlas (256x256) was uploaded once and triangles drew indexed
+      (is (some #(and (= 256 (:width %)) (= 256 (:height %))) (:writes @log)))
+      (is (some #(= :draw-indexed (first %)) pass-cmds))
+      (is (= 1 (:submits @log))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v7-1 Persistent targets: lifecycle, cross-frame sampling, device loss
+;; ---------------------------------------------------------------------------
+
+(deftest persistent-targets-lifecycle-cross-frame-sampling-and-device-loss
+  (let [{:keys [canvas state log]} (recording-rig {:width 128 :height 128})
+        desc (lifecycle/create-persistent-target!
+               canvas {:device-epoch 1 :target/id :cache/layer
+                       :width 64 :height 32 :format :rgba8})
+        persistent-v1 {:cache/layer (assoc desc :initialized? true :revision 1)}]
+    (is (= {:id :cache/layer :width 64 :height 32 :format :rgba8
+            :mipmap false :sample-count 1 :persistent? true}
+           desc))
+    ;; Duplicate ID or 4x depth refuses
+    (is (= :validation-failure
+           (:dao.postgraphics/reason
+             (rejection-data
+               #(lifecycle/create-persistent-target!
+                  canvas {:device-epoch 1 :target/id :cache/layer
+                          :width 64 :height 32 :format :rgba8})))))
+    (is (= :validation-failure
+           (:dao.postgraphics/reason
+             (rejection-data
+               #(lifecycle/create-persistent-target!
+                  canvas {:device-epoch 1 :target/id :bad-msaa-depth
+                          :width 32 :height 32 :format :depth :sample-count 4})))))
+    ;; Frame 1 writes persistent target
+    (let [f1 (lower/lower-frame
+               [{:op/kind :target/push :target/id :cache/layer :target/persistent? true
+                 :target/load :clear :target/next-revision 1}
+                {:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
+                {:op/kind :target/pop}]
+               (assoc (lower-opts 128 128) :persistent-targets {:cache/layer desc}))]
+      (webgpu/submit-webgpu! canvas f1 {:persistent-targets {:cache/layer desc}})
+      (is (some? (get-in @state [:targets [:persistent :cache/layer]]))))
+    ;; Frame 2 samples persistent target WITHOUT pushing it
+    (let [destroyed-before (count (:destroyed-textures @log))
+          f2 (lower/lower-frame
+               [{:op/kind :draw/image :image/source :cache/layer :rect [0 0 64 32]
+                 :target/expected-revision 1}]
+               (assoc (lower-opts 128 128) :persistent-targets persistent-v1))]
+      (is (empty? (:target-registry f2)))
+      (webgpu/submit-webgpu! canvas f2 {:persistent-targets persistent-v1})
+      (is (= destroyed-before (count (:destroyed-textures @log)))
+          "persistent target survives frame release")
+      (is (= 2 (:submits @log))))
+    ;; Destroy target and verify stale epoch refusal after device loss
+    (lifecycle/destroy-persistent-target! canvas {:device-epoch 1 :target/id :cache/layer})
+    (is (nil? (get-in @state [:targets [:persistent :cache/layer]])))
+    (let [d2 (lifecycle/create-persistent-target!
+               canvas {:device-epoch 1 :target/id :cache/epoch-bound
+                       :width 16 :height 16 :format :rgba8})]
+      (is (some? d2))
+      (device/lose-device! state {:reason "destroyed"})
+      (is (= [1] (:lost-epochs @log)))
+      (is (= 2 (:device-epoch @state)))
+      (is (empty? (:targets @state)))
+      (is (= :not-ready
+             (:dao.postgraphics/reason
+               (rejection-data
+                 #(lifecycle/destroy-persistent-target!
+                    canvas {:device-epoch 1 :target/id :cache/epoch-bound}))))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v8-1 Block-compressed textures: capability gating & mip upload
+;; ---------------------------------------------------------------------------
+
+(deftest compressed-textures-capability-gating-and-mip-upload
+  (is (= ["texture-compression-bc" "texture-compression-etc2"]
+         (pipeline/compression-required-features
+           ["depth-clip-control" "texture-compression-bc" "texture-compression-etc2"])))
+  (let [bc7-mip0 (js/Uint8Array. (* 4 16))
+        bc7-mip1 (js/Uint8Array. 16)
+        bc7-mip2 (js/Uint8Array. 16)
+        bc7-mip3 (js/Uint8Array. 16)
+        bc7-tex {:format :bc7-rgba-srgb :width 8 :height 8 :source-id :mat/albedo
+                 :texture/mipmap true :mips [bc7-mip0 bc7-mip1 bc7-mip2 bc7-mip3]}
+        etc2-tex {:format :etc2-rgba8-unorm :width 4 :height 4 :source-id :mat/etc2
+                  :mips [(js/Uint8Array. 16)]}
+        astc-tex {:format :astc-6x6-srgb :width 6 :height 6 :source-id :mat/astc
+                  :mips [(js/Uint8Array. 16)]}
+        mesh-frame [{:op/kind :camera3d/set :camera3d/projection :perspective
+                     :camera3d/fov 45 :camera3d/near 0.1 :camera3d/far 10}
+                    {:op/kind :draw3d/mesh
+                     :vertices [[0 0 -2] [1 0 -2] [0 1 -2]]
+                     :indices [[0 1 2]]
+                     :uvs [[0 0] [1 0] [0 1]]
+                     :fill [1 1 1 1]
+                     :texture/source :tex}]]
+    ;; Without BC/ASTC/ETC2 features, each refuses explicitly with -8
+    (let [{:keys [canvas log]} (recording-rig {:features []})
+          before-writes (count (:writes @log))]
+      (doseq [tex [bc7-tex etc2-tex astc-tex]]
+        (let [lowered (lower/lower-frame mesh-frame
+                                         (assoc (lower-opts) :resource-cache {:tex tex}))
+              err (rejection-data #(webgpu/submit-webgpu! canvas lowered))]
+          (is (= -8 (:code err)))
+          (is (= :wgpu/unsupported (:dao.postgraphics/reason err)))))
+      (is (= before-writes (count (:writes @log))) "rejected compressed textures upload zero bytes"))
+    ;; With all three features, WebGPU formats and block-aligned tail mips upload cleanly
+    (let [{:keys [canvas log]} (recording-rig {:features ["texture-compression-bc"
+                                                          "texture-compression-astc"
+                                                          "texture-compression-etc2"]})]
+      (doseq [tex [bc7-tex etc2-tex astc-tex]]
+        (let [lowered (lower/lower-frame mesh-frame
+                                         (assoc (lower-opts) :resource-cache {:tex tex}))]
+          (webgpu/submit-webgpu! canvas lowered)))
+      (let [tex-formats (set (map :format (:textures @log)))
+            bc7-writes (filter #(= 4 (:rowsPerImage %)) (:writes @log))]
+        (is (contains? tex-formats "bc7-rgba-unorm-srgb"))
+        (is (contains? tex-formats "etc2-rgba8unorm"))
+        (is (contains? tex-formats "astc-6x6-unorm-srgb"))
+        ;; Check BC7 mip level 2 (2x2) and level 3 (1x1) padded copySize to 4x4
+        (let [all-writes (:writes @log)
+              tail-writes (filter #(and (= 16 (:byteLength %)) (= 16 (:bytesPerRow %))) all-writes)]
+          (is (some #(and (= 2 (:mipLevel %)) (= 4 (:width %)) (= 4 (:height %))) tail-writes))
+          (is (some #(and (= 3 (:mipLevel %)) (= 4 (:width %)) (= 4 (:height %))) tail-writes)))
+        (is (empty? bc7-writes)))
+      ;; Malformed compressed mips reject with :validation-failure
+      (doseq [bad [(assoc bc7-tex :width 6)
+                   (assoc bc7-tex :mips [(js/Uint8Array. 8) bc7-mip1 bc7-mip2 bc7-mip3])
+                   (assoc bc7-tex :mips [bc7-mip0])]]
+        (let [lowered (lower/lower-frame mesh-frame
+                                         (assoc (lower-opts) :resource-cache {:tex bad}))
+              err (rejection-data #(webgpu/submit-webgpu! canvas lowered))]
+          (is (= :validation-failure (:dao.postgraphics/reason err))))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v8-2 4x MSAA target & resolve + capability gating
+;; ---------------------------------------------------------------------------
+
+(deftest msaa-4x-target-resolve-and-capability-gating
+  (let [frame [{:op/kind :target/push :target/id :hdr :target/width 64 :target/height 48
+                :target/format :rgba16f}
+               {:op/kind :target/pop}
+               {:op/kind :target/push :target/id :msaa :target/width 64 :target/height 48
+                :target/format :rgba16f :target/sample-count 4 :target/resolve-to :hdr}
+               {:op/kind :draw/fill-rect :rect [0 0 16 16] :color [1 0 0 1]}
+               {:op/kind :target/pop}
+               {:op/kind :draw/image :image/source :hdr :rect [0 0 32 24]}]
+        lowered (lower/lower-frame frame (lower-opts 128 128))]
+    (let [{:keys [canvas log]} (recording-rig {:msaa-4x-formats #{1 2 3 5}})]
+      (webgpu/submit-webgpu! canvas lowered)
+      (let [msaa-pass (second (:passes @log))
+            msaa-texs (filter #(= 4 (:sampleCount %)) (:textures @log))
+            msaa-pipe (some #(when (= "rgba16float" (get-in % [:fragment :targets 0 :format])) %)
+                            (:pipelines @log))]
+        (is (= 2 (count msaa-texs)) "4x color + 4x depth attachments allocated")
+        (is (= ["rgba16float" "depth24plus"] (mapv :format msaa-texs)))
+        (is (some? (get-in msaa-pass [:descriptor :colorAttachments 0 :resolveTarget])))
+        (is (= 4 (get-in msaa-pipe [:multisample :count])))
+        (is (= 1 (:submits @log)))))
+    ;; Device lacking rgba16f (code 3) in :msaa-4x-formats refuses explicitly with -8
+    (let [{:keys [canvas log]} (recording-rig {:msaa-4x-formats #{1 2 5}})
+          err (rejection-data #(webgpu/submit-webgpu! canvas lowered))]
+      (is (= -8 (:code err)))
+      (is (= :wgpu/unsupported (:dao.postgraphics/reason err)))
+      (is (zero? (:submits @log))))))
+
+
+;; ---------------------------------------------------------------------------
+;; Float32 blendable / filterable capability gating
+;; ---------------------------------------------------------------------------
+
+(deftest float32-blendable-and-filterable-capability-gating
+  (let [f32-blend [{:op/kind :target/push :target/id :f32 :target/width 32 :target/height 32
+                    :target/format :rgba32f}
+                   {:op/kind :draw/fill-rect :rect [0 0 8 8] :color [1 0 0 1]}
+                   {:op/kind :target/pop}]
+        f32-sample [{:op/kind :target/push :target/id :f32 :target/width 32 :target/height 32
+                     :target/format :rgba32f}
+                    {:op/kind :target/pop}
+                    {:op/kind :draw/image :image/source :f32 :rect [0 0 8 8]}]
+        f32-post [{:op/kind :target/push :target/id :f32 :target/width 32 :target/height 32
+                   :target/format :rgba32f}
+                  {:op/kind :target/pop}
+                  {:op/kind :draw/post :post/kernel :tonemap-reinhard-r1
+                   :post/inputs {:color :f32} :post/params {:exposure 1.0}}]]
+    (let [{:keys [canvas]} (recording-rig {:features []})]
+      ;; 2D blend into rgba32f without float32-blendable refuses -8
+      (let [err (rejection-data #(webgpu/submit-webgpu! canvas (lower/lower-frame f32-blend (lower-opts))))]
+        (is (= -8 (:code err)))
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason err))))
+      ;; Filtering sampler on rgba32f without float32-filterable refuses -8
+      (let [err (rejection-data #(webgpu/submit-webgpu! canvas (lower/lower-frame f32-sample (lower-opts))))]
+        (is (= -8 (:code err)))
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason err))))
+      ;; Post kernel reads rgba32f via textureLoad ("unfilterable-float") WITHOUT float32-filterable
+      (webgpu/submit-webgpu! canvas (lower/lower-frame f32-post (lower-opts))))
+    ;; With both features enabled, blending & filtering succeed
+    (let [{:keys [canvas log]} (recording-rig {:features ["float32-blendable" "float32-filterable"]})]
+      (webgpu/submit-webgpu! canvas (lower/lower-frame f32-blend (lower-opts)))
+      (webgpu/submit-webgpu! canvas (lower/lower-frame f32-sample (lower-opts)))
+      (is (= 2 (:submits @log))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v8-3 / v8-4 CSM, SSAO, and TAA dispatch
+;; ---------------------------------------------------------------------------
+
+(deftest csm-cascaded-shadows-dispatch-and-uniforms
+  (let [{:keys [canvas log]} (recording-rig {:width 128 :height 128})
+        id-mat (math/identity-mat4)
+        p-c0 (lifecycle/create-persistent-target!
+               canvas {:device-epoch 1 :target/id :c0 :width 64 :height 64 :format :depth})
+        persistent {:c0 (assoc p-c0 :initialized? true :revision 1)}
+        frame [{:op/kind :target/push :target/id :c1 :target/width 32 :target/height 32
+                :target/format :depth}
+               {:op/kind :camera3d/set :camera3d/projection :orthographic
+                :camera3d/left -5 :camera3d/right 5 :camera3d/bottom -5 :camera3d/top 5
+                :camera3d/near 0.1 :camera3d/far 20}
+               {:op/kind :draw3d/mesh
+                :vertices [[0 0 -2] [1 0 -2] [0 1 -2]] :indices [[0 1 2]] :fill [1 1 1 1]}
+               {:op/kind :target/pop}
+               {:op/kind :camera3d/set :camera3d/projection :perspective
+                :camera3d/fov 45 :camera3d/near 0.1 :camera3d/far 100}
+               {:op/kind :state/lighting-enable :enabled true}
+               {:op/kind :light/directional :color [1 1 1] :direction [0 1 0]}
+               {:op/kind :draw3d/mesh
+                :vertices [[0 0 -5] [2 0 -5] [0 2 -5]]
+                :indices [[0 1 2]]
+                :normals [[0 0 1] [0 0 1] [0 0 1]]
+                :fill [0.8 0.8 0.8 1]
+                :shadow/source {:cascades [{:target/id :c0 :world-to-shadow id-mat
+                                            :split-depth 10.0 :bias 0.001}
+                                           {:target/id :c1 :world-to-shadow id-mat
+                                            :split-depth 40.0 :bias 0.003}]}}]
+        lowered (lower/lower-frame frame (assoc (lower-opts 128 128) :persistent-targets persistent))]
+    (webgpu/submit-webgpu! canvas lowered {:persistent-targets persistent})
+    (let [pipelines (:pipelines @log)
+          shadow-pipe (second pipelines)
+          depth-pass (first (:passes @log))
+          main-pass (last (:passes @log))
+          bind-groups (filter #(= :bind-group (first %)) (:commands main-pass))]
+      ;; Depth-only shadow pass has 0 color attachments and no fragment stage
+      (is (empty? (get-in depth-pass [:descriptor :colorAttachments])))
+      (is (nil? (:fragment (first pipelines))))
+      ;; Shadow-receiving mesh binds groups 0..3 and compiles shadow WGSL
+      (is (some? (:fragment shadow-pipe)))
+      (is (= #{0 1 2 3} (set (map second bind-groups))))
+      ;; Group 2 has 4 cascade depth texture views (2 active + 2 dummy depth)
+      (let [group2 (some #(when (= 2 (second %)) (nth % 2)) bind-groups)]
+        (is (= 4 (count (get-in (js->clj (.-bindGroup group2) :keywordize-keys true) [:entries])))))
+      (is (= 1 (:submits @log))))))
+
+
+(deftest post-kernels-ssao-and-taa-dispatch-and-wgsl-validity
+  (let [{:keys [canvas log]} (recording-rig {:width 64 :height 64})
+        inv-proj (math/identity-mat4)
+        h-a (lifecycle/create-persistent-target!
+              canvas {:device-epoch 1 :target/id :taa/hist-a :width 64 :height 64 :format :rgba8})
+        persistent-a {:taa/hist-a (assoc h-a :initialized? true :revision 1)}]
+    ;; Bloom extract WGSL must not subtract vec4 from vec3
+    (is (< (.indexOf ^string wgsl/post "vec4<f32>(params.p0.x)") 0))
+    (is (>= (.indexOf ^string wgsl/post "vec3<f32>(params.p0.x)") 0))
+    ;; SSAO + bilateral blur bind depth at binding 3 (matching wgsl/post depth0)
+    (let [ssao-frame [{:op/kind :target/push :target/id :d :target/width 64 :target/height 64
+                       :target/format :depth}
+                      {:op/kind :target/pop}
+                      {:op/kind :target/push :target/id :ao :target/width 64 :target/height 64
+                       :target/format :rgba8}
+                      {:op/kind :draw/post :post/kernel :ssao-r1
+                       :post/inputs {:depth :d}
+                       :post/params {:inv-projection inv-proj :radius 0.5 :bias 0.02}}
+                      {:op/kind :target/pop}
+                      {:op/kind :draw/post :post/kernel :ssao-bilateral-blur-r1
+                       :post/inputs {:color :ao :depth :d}
+                       :post/params {:spatial-sigma 1.2 :depth-sigma 0.02}}]
+          lowered (lower/lower-frame ssao-frame (lower-opts 64 64))]
+      (webgpu/submit-webgpu! canvas lowered)
+      (let [group1-layouts (filter #(= "depth" (get-in % [:entries 0 :texture :sampleType]))
+                                   (:bind-group-layouts @log))
+            blur-layout (some #(when (and (= 2 (count (:entries %)))
+                                          (some :texture (:entries %)))
+                                 %)
+                              (:bind-group-layouts @log))]
+        (is (= 3 (get-in (first group1-layouts) [:entries 0 :binding])))
+        (is (= [0 3] (mapv :binding (:entries blur-layout))))))
+    ;; TAA init (:none -> history? 0.0) and accumulation (history? 1.0)
+    (let [init-params (pipeline/post-params :taa-resolve-r1 {:taa/history :none} false 64 64)
+          accum-params (pipeline/post-params :taa-resolve-r1 {:taa/history :taa/hist-a :blend-factor 0.2}
+                                             true 64 64)
+          taa-frame [{:op/kind :target/push :target/id :c :target/width 64 :target/height 64 :target/format :rgba8}
+                     {:op/kind :target/pop}
+                     {:op/kind :target/push :target/id :v :target/width 64 :target/height 64 :target/format :rgba8}
+                     {:op/kind :target/pop}
+                     {:op/kind :draw/post :post/kernel :taa-resolve-r1
+                      :post/inputs {:color :c :velocity :v :history :taa/hist-a}
+                      :post/params {:taa/history :taa/hist-a :blend-factor 0.2}
+                      :target/expected-revision 1}]
+          lowered (lower/lower-frame taa-frame (assoc (lower-opts 64 64) :persistent-targets persistent-a))]
+      (is (= 0.0 (nth init-params 1)))
+      (is (= 1.0 (nth accum-params 1)))
+      (is (= 0.2 (nth accum-params 0)))
+      (webgpu/submit-webgpu! canvas lowered {:persistent-targets persistent-a})
+      (is (= 2 (:submits @log))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v7-4 External texture import + animated refresh
+;; ---------------------------------------------------------------------------
+
+(deftest external-texture-import-and-animated-refresh
+  (let [{:keys [canvas log]} (recording-rig {:width 64 :height 64})
+        source-a #js {:id :video-frame-1}
+        source-b #js {:id :video-frame-2}]
+    (lifecycle/import-external-texture!
+      canvas {:device-epoch 1 :foreign/id :video/feed :attachment/gen 1
+              :width 32 :height 24 :source source-a :animated? true})
+    (is (= 1 (count (:external-copies @log))))
+    (let [lowered (lower/lower-frame
+                    [{:op/kind :draw/image :image/source [:external :video/feed]
+                      :rect [0 0 32 24]}]
+                    (lower-opts 64 64))]
+      (webgpu/submit-webgpu! canvas lowered)
+      (is (= 2 (count (:external-copies @log)))
+          "animated external texture refreshes via copyExternalImageToTexture"))
+    ;; Newer generation replaces and obsolete generation refuses
+    (lifecycle/import-external-texture!
+      canvas {:device-epoch 1 :foreign/id :video/feed :attachment/gen 2
+              :width 32 :height 24 :source source-b :animated? false})
+    (is (= :validation-failure
+           (:dao.postgraphics/reason
+             (rejection-data
+               #(lifecycle/import-external-texture!
+                  canvas {:device-epoch 1 :foreign/id :video/feed :attachment/gen 1
+                          :width 32 :height 24 :source source-a :animated? false})))))))
+
+
+;; ---------------------------------------------------------------------------
+;; Explicit refusal of unlowered v6 primitives in lowering.cljc
+;; ---------------------------------------------------------------------------
+
+(deftest unlowered-v6-primitives-are-refused-explicitly
+  (let [opts (lower-opts 128 128)]
+    (testing "unlowered v6 op kinds refuse with :unsupported-op"
+      (doseq [op [{:op/kind :draw/glyph-run
+                   :glyph/atlas ::atlas :glyph/mode :msdf :glyph/px-range 4.0
+                   :glyph/quads [{:dst [0 0 10 10] :uv [0 0 1 1]}]}
+                  {:op/kind :draw/rrect
+                   :rect [0 0 100 40] :radii [8 8 8 8] :fill [1 1 1 1]}
+                  {:op/kind :draw/box-shadow
+                   :rect [0 0 100 40] :radii [8 8 8 8] :offset [0 -2]
+                   :blur-radius 8.0 :color [0 0 0 0.5]}
+                  {:op/kind :clip/push-rrect
+                   :rect [0 0 50 50] :radii [8 8 8 8]}
+                  {:op/kind :clip/push-path
+                   :segments [[:move-to 0 0] [:line-to 10 0] [:line-to 10 10] [:close]]}
+                  {:op/kind :state/blend-2d :mode :multiply}
+                  {:op/kind :backdrop/blur :rect [0 0 50 50] :radius 8.0}
+                  {:op/kind :viewport/push :rect [0 0 50 50]}
+                  {:op/kind :viewport/pop}]]
+        (is (= :unsupported-op
+               (:dao.postgraphics/reason (rejection-data #(lower/validate-frame! [op] opts)))
+               (:dao.postgraphics/reason (rejection-data #(lower/lower-frame [op] opts))))
+            (str "expected :unsupported-op for " (:op/kind op)))))
+    (testing "v6 gradient paint maps, nine-slice/tile image fit, and unprofiled v6 regions refuse"
+      (doseq [frame [[{:op/kind :draw/fill-rect :rect [0 0 20 20]
+                       :color {:paint/kind :linear-gradient :start [0 0] :end [20 0]
+                               :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}}]
+                     [{:op/kind :draw/image :image/source :image/placeholder
+                       :rect [0 0 20 20] :image/fit :nine-slice :image/insets [2 2 2 2]}]
+                     [{:op/kind :draw/image :image/source :image/placeholder
+                       :rect [0 0 20 20] :image/fit :tile}]
+                     [{:op/kind :meta/region :quad [[0 0] [10 0] [10 10] [0 10]]
+                       :op/meta {:node-id :q}}]
+                     [{:op/kind :camera3d/set :camera3d/projection :perspective
+                       :camera3d/fov 45 :camera3d/near 0.1 :camera3d/far 10}
+                      {:op/kind :meta/region :region/space :world-3d
+                       :quad3d [[-1 -1 -2] [1 -1 -2] [1 1 -2] [-1 1 -2]]
+                       :op/meta {:node-id :panel}}]]]
+        (is (= :validation-failure
+               (:dao.postgraphics/reason (rejection-data #(lower/validate-frame! frame opts))))
+            (str "expected :validation-failure for " (pr-str frame)))))))
+
+
+(deftest depth-only-passes-bind-only-group-zero
+  (let [{:keys [canvas log]} (recording-rig {:width 128 :height 128})
+        tex {:rgba (js/Uint8Array. #js [255 0 0 255]) :width 1 :height 1 :source-id :mat/albedo}
+        frame [{:op/kind :target/push :target/id :d :target/width 32 :target/height 32
+                :target/format :depth}
+               {:op/kind :camera3d/set :camera3d/projection :orthographic
+                :camera3d/left -1 :camera3d/right 1 :camera3d/bottom -1 :camera3d/top 1
+                :camera3d/near 0.1 :camera3d/far 10}
+               {:op/kind :draw3d/mesh
+                :vertices [[0 0 -2] [1 0 -2] [0 1 -2]] :indices [[0 1 2]]
+                :uvs [[0 0] [1 0] [0 1]] :fill [1 1 1 1] :texture/source :tex}
+               {:op/kind :draw3d/lines
+                :vertices [[0 0 -2] [1 0 -2]] :edges [[0 1]] :color [1 1 1 1]}
+               {:op/kind :target/pop}]
+        lowered (lower/lower-frame frame (assoc (lower-opts 128 128) :resource-cache {:tex tex}))]
+    (webgpu/submit-webgpu! canvas lowered)
+    (let [draw-pass (second (:passes @log))
+          bind-slots (mapv second (filter #(= :bind-group (first %)) (:commands draw-pass)))]
+      (is (= [0 0] bind-slots) "depth-only mesh & lines passes bind group 0 only")
+      (is (every? nil? (map :fragment (:pipelines @log))))
+      (is (= 1 (:submits @log))))))
+
+
+(deftest draw-image-refuses-depth-target-while-mesh-samples-depth
+  (let [{:keys [canvas log]} (recording-rig {:width 128 :height 128})
+        bad-2d [{:op/kind :target/push :target/id :d :target/width 32 :target/height 32
+                 :target/format :depth}
+                {:op/kind :target/pop}
+                {:op/kind :draw/image :image/source :d :rect [0 0 16 16]}]
+        good-3d [{:op/kind :target/push :target/id :d :target/width 32 :target/height 32
+                  :target/format :depth}
+                 {:op/kind :target/pop}
+                 {:op/kind :camera3d/set :camera3d/projection :perspective
+                  :camera3d/fov 45 :camera3d/near 0.1 :camera3d/far 10}
+                 {:op/kind :draw3d/mesh
+                  :vertices [[0 0 -2] [1 0 -2] [0 1 -2]] :indices [[0 1 2]]
+                  :uvs [[0 0] [1 0] [0 1]] :fill [1 1 1 1] :texture/source :d}]]
+    (is (= :validation-failure
+           (:dao.postgraphics/reason (rejection-data #(lower/lower-frame bad-2d (lower-opts 128 128))))))
+    (webgpu/submit-webgpu! canvas (lower/lower-frame good-3d (lower-opts 128 128)))
+    (is (some #(>= (.indexOf ^string (:code %) "var tex : texture_depth_2d;") 0) (:shaders @log)))
+    (is (some #(= "nearest" (:minFilter %)) (:samplers @log)))
+    (is (= 1 (:submits @log)))))
+
+
+(deftest format-spec-and-initializing-rejection-and-budget-gate
+  (testing "canvas-formats include float XR/renderable formats"
+    (is (= {:code 3 :gpu "rgba16float" :encode :linear :blendable? true}
+           (select-keys (pipeline/format-spec "rgba16float") [:code :gpu :encode :blendable?])))
+    (is (= {:code 4 :gpu "rgba32float" :encode :linear :blendable? false}
+           (select-keys (pipeline/format-spec "rgba32float") [:code :gpu :encode :blendable?]))))
+  (testing "submit-webgpu! rejects with :not-ready while device is :initializing"
+    (let [canvas #js {:width 64 :height 64}
+          state (device/canvas-state canvas)
+          lowered (lower/lower-frame [{:op/kind :draw/fill-rect :rect [0 0 8 8] :color [1 0 0 1]}]
+                                     (lower-opts 64 64))]
+      (swap! state assoc :state :initializing)
+      (is (= :not-ready (:dao.postgraphics/reason (rejection-data #(webgpu/submit-webgpu! canvas lowered)))))
+      (swap! state assoc :state :unsupported)
+      (is (= -8 (:code (rejection-data #(webgpu/submit-webgpu! canvas lowered)))))))
+  (testing "unkeyed rgba uploads release per frame while residency budget evicts LRU & rejects -7"
+    (let [{:keys [canvas state log]} (recording-rig {:width 64 :height 64})
+          unkeyed {:rgba (js/Uint8Array. (vec (repeat 16 255))) :width 2 :height 2}
+          k1 {:rgba (js/Uint8Array. (vec (repeat 16 10))) :width 2 :height 2 :cache-key :k1}
+          k2 {:rgba (js/Uint8Array. (vec (repeat 16 20))) :width 2 :height 2 :cache-key :k2}
+          draw-img (fn [src]
+                     (lower/lower-frame [{:op/kind :draw/image :image/source src :rect [0 0 4 4]}]
+                                        (lower-opts 64 64)))]
+      (webgpu/submit-webgpu! canvas (draw-img unkeyed) {:gpu-texture-budget-bytes 32})
+      (webgpu/submit-webgpu! canvas (draw-img unkeyed) {:gpu-texture-budget-bytes 32})
+      (is (empty? (:texture-cache @state)) "unkeyed rgba arrays must not enter :texture-cache")
+      (is (>= (count (:destroyed-textures @log)) 2) "unkeyed textures destroy at frame end")
+      ;; Eviction across frames: budget=20 fits one 16-byte texture, evicts :k1 when :k2 arrives next frame
+      (webgpu/submit-webgpu! canvas (draw-img k1) {:gpu-texture-budget-bytes 20})
+      (is (= #{:k1} (set (keys (:texture-cache @state)))))
+      (webgpu/submit-webgpu! canvas (draw-img k2) {:gpu-texture-budget-bytes 20})
+      (is (= #{:k2} (set (keys (:texture-cache @state)))))
+      ;; Oversized within one frame rejects -7 :wgpu/resource-budget-exceeded before GPU allocation
+      (let [before-tex (count (:textures @log))
+            both (lower/lower-frame [{:op/kind :draw/image :image/source k2 :rect [0 0 4 4]}
+                                     {:op/kind :draw/image :image/source k1 :rect [4 0 4 4]}]
+                                    (lower-opts 64 64))
+            err (rejection-data #(webgpu/submit-webgpu! canvas both {:gpu-texture-budget-bytes 20}))
+            huge {:rgba (js/Uint8Array. (vec (repeat 64 255))) :width 4 :height 4 :cache-key :huge}
+            huge-err (rejection-data #(webgpu/submit-webgpu! canvas (draw-img huge)
+                                                             {:gpu-texture-budget-bytes 20}))]
+        (is (= -7 (:code err)))
+        (is (= :wgpu/resource-budget-exceeded (:dao.postgraphics/reason err)))
+        (is (= -7 (:code huge-err)))
+        (is (= :wgpu/resource-budget-exceeded (:dao.postgraphics/reason huge-err)))
+        (is (zero? (- (count (:textures @log)) before-tex)))))))
