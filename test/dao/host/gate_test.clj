@@ -1027,12 +1027,12 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest closure-totals-are-the-design-totals
-  (testing "§3.1 after the P4 re-record (183 / 171 / 163 files, 159 shared)"
+  (testing "§3.1 after the r5 re-record (185 / 173 / 167 files, 161 shared)"
     (let [files (into {} (map (fn [l] [l (set (map :file (:files (committed-closure l))))]) lanes))]
-      (is (= 183 (count (files :clj))))
-      (is (= 171 (count (files :cljs))))
-      (is (= 165 (count (files :cljd))))
-      (is (= 159 (count (apply set/intersection (vals files)))))
+      (is (= 185 (count (files :clj))))
+      (is (= 173 (count (files :cljs))))
+      (is (= 167 (count (files :cljd))))
+      (is (= 161 (count (apply set/intersection (vals files)))))
       (doseq [l lanes]
         (is (= (count (files l)) (:total (committed-closure l))))
         (is (every? #(seq (:classes %)) (:files (committed-closure l))))))))
@@ -1049,8 +1049,8 @@
 
 (deftest gate-passes-on-the-current-tree
   (let [r @current]
-    (is (= 193 (count (closure-files))) "the union of the three lanes")
-    (is (= 193 (count (gate-files))) "no profile addition outside the closure after H3")
+    (is (= 195 (count (closure-files))) "the union of the three lanes")
+    (is (= 195 (count (gate-files))) "no profile addition outside the closure after H3")
     (is (= (count (gate-files)) (:scanned r)))
     (is (= [] (:errors r)))
     (is (= [] (:arm-violations r)))
