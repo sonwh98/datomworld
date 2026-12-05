@@ -290,3 +290,93 @@ runtime globals = 22. Probe output has 23 JSON lines for 16 distinct checks:
 15 passing checks and one explicit W2-demo-gated real-window e2e check. No actual
 NSView, retained-object lifecycle or drawable presentation was tested by these
 headless gates. `git diff --check` passed. No bb.edn, CLJC or Jolt source changed.
+
+## Native layout 2
+
+The layout query returns 1 by default and 2 when built with Cargo feature
+`layout-2`. Handler registration can compare this value exactly. The first u32 of the
+24-byte context descriptor selects the profile. Layout 1 retains the r4
+records, capabilities and events. Layout 2 also accepts legacy descriptors
+and frames. Existing Jolt lowering continues to select a layout-1 context.
+
+All fields are little-endian and packed. IDs keep r4's safe-integer domain.
+
+| Descriptor | Layout-2 fields |
+|---|---|
+| Context | R4 with a u64 texture residency cap at offset 16. Zero disables the cap. Native retains no CPU recovery copies. |
+| Texture | R4 shape. Formats 6–8 are depth24-plus-stencil8, R8 UNORM and RG16 float. Formats 10–19 follow v8. Usage bit 4 selects revision-guarded persistence for a single-mip, single-sample attachment. Offset 20 accepts sample count 1 or 4. Four-sample textures require render-attachment usage (2 or 6 with texture binding) and one mip. |
+| Pipeline | 48-byte v2 prefix with legacy color/depth flags at bytes 8–11. Depth attachment 2 selects depth+stencil. Offset 12 is u32 sample count. Offsets 16 and 17 are blend and stencil mode. Offset 24 is u32 UTF-8 source length. Bytes 18–23 and 28–47 are zero. Legacy kinds 0–6 use r4 bindings and entry names. Builtin kinds 12–23 take an empty source. |
+| Window handle | 40 bytes. The u64 display stays at offset 16. The u32 alpha mode is at offset 24 (0 opaque, 1 premultiplied, 2 postmultiplied), the u32 surface slot at offset 28, and bytes 32–39 are reserved zero. |
+| Slot handle | Two u32s, version 2 and slot. Attach kind 2 creates a headless surface, kind 3 resizes, and kind 4 detaches. Slot 0 is the primary surface. |
+
+Blend modes 0–9 are straight-alpha source-over, copy, additive, multiply,
+screen, destination-in, destination-out, source-in, source-atop and
+premultiplied source-over. Builtin UI output is premultiplied for modes 2–9.
+Stencil modes 0–3 are disabled, equality test, equality test with increment,
+and equality test with decrement. Stencil follows the depth load/store
+operations. Clear initializes stencil to zero.
+
+Layout-2 context requests and capabilities use compression bits 1 for BC, 2
+for ASTC, and 4 for ETC2. The host translates them to and from wgpu device
+features. Layout-1 contexts retain the WebGPU feature word.
+
+Layout-2 capabilities begin with the r4 fields with version 2, then 19 one-byte
+rows indexed by format code minus one, then the u64 residency cap and u64
+accounted texture bytes. Row bits 0–2 mean enabled format, 4× MSAA and resolve.
+Residency counts physical mip blocks and samples. Compressed uploads supply
+a full mip in block rows, including any final partial logical block. Surviving views retain their texture residency and validation metadata
+until the final view is destroyed. Layout-2 configured events append a
+u32 surface slot. Presented events append u32 surface slot and surface epoch.
+
+Frames retain the 12-byte r4 header and legacy render commands.
+
+| Opcode | Payload following the u16 opcode | Placement |
+|---|---|---|
+| 0x15 | Source and destination IDs, then u32 x, y, width, height. Texture IDs select mip 0, single-mip view IDs select that mip, and source 0 selects the current surface. Copies into destination origin. | Outside passes |
+| 0x16 | Single-sample resolve view ID | Before draw/bind commands in an MSAA color pass |
+| 0x17 | u64 expected revision and u64 next revision | Before draw/bind commands in a persistent pass |
+| 0x18 | u8 stencil reference | Inside render pass |
+| 0x19 | Same six f32s as SET_VIEWPORT | Push inside render pass |
+| 0x1a | Empty | Pop inside render pass |
+| 0x1b | u32 surface slot | Immediately after frame header, optional |
+| 0x1c | Five u64s in order. Current color view, depth view, history view, velocity view, expected history revision. Unused fields are zero. | After binding a post pipeline |
+| 0x1d | u32 cascade count, then four 80-byte entries consisting of u64 depth view, f32 split depth, f32 bias, and column-major f32×16 world-to-shadow matrix. Unused entries are zero. | After binding the shadow pipeline |
+| 0x1e | u64 persistent texture ID and u64 expected revision | Inside render pass |
+
+A persistent clear uses expected revision zero. A load must match the current
+revision. Both require a greater next revision and STORE. Partial repaint
+uses the existing scissor command. A resolve into a persistent target uses
+expected revision zero and advances the target revision even when the MSAA
+attachment is discarded. Each pass can write at most one persistent target.
+Revisions commit after successful queue
+submission. Invalid combinations and stale revisions return -7. Unsupported
+enabled-device features return -8.
+
+| Builtin kind | Shader |
+|---|---|
+| 12 | Coverage, MSDF or RGBA glyphs. Packed12F local position, UV and tint, plus BIND_TEXTURE for the atlas. |
+| 13, 14 | Rounded rectangle with solid or gradient fill and stroke. |
+| 15 | Analytic rounded box shadow. |
+| 16 | Color-write-disabled stencil geometry. |
+| 17 | One separable Gaussian pass. Use explicit capture, horizontal blur, vertical blur and final masked composition passes. |
+| 18, 19 | SSAO and depth-aware bilateral blur. Use a three-vertex fullscreen draw. |
+| 20, 21 | TAA initialization and accumulation. Both write a revisioned target. Accumulation requires initialized history at the expected revision. |
+| 22 | Cascaded directional shadow receiver. Matrix binding is MVP, model and world-to-view. PCF uses four taps. |
+| 23 | Gradient paint over producer-supplied triangulated geometry. |
+
+UI uniforms and gradient packing are defined in src/ui.wgsl. Gradient group 2
+binds through BIND_LIGHTS with count 23, which covers two 560-byte paint
+records plus padding. The producer supplies affine geometry, clip
+tessellation and stencil references. Glyph effects.x selects atlas mode
+(0–2) and effects.y is MSDF pixel range. Rectangle effects.x is stroke width
+in pixels. Effects.z enables the local analytic clip. Effects.w selects inset
+shadow. Blur uses shadow.xy for one texel step along the pass axis, effects.y
+for blur radius, and fill for tint.
+
+Projection parameters are defined in src/post.wgsl. SSAO options are
+view-space radius, depth bias and strength. Bilateral options start with
+depth falloff. TAA options are history weight and two-component UV jitter
+correction. Velocity is current UV minus previous UV.
+
+This is a fixed native binding profile. General v5 binding-table and compute
+records and EDN-to-layout-2 lowering remain separate work.
