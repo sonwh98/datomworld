@@ -1564,6 +1564,389 @@
          (u/rt 13 (+ t 3000) :control {:input/kind :dao.gui.event/teardown})]))
 
 
+;; ---------------------------------------------------------------------------
+;; XR (v9-3) spatial raycast, gestures, and diagnostic scenarios
+;; ---------------------------------------------------------------------------
+
+(defn- xr-quad
+  ([z] (xr-quad 0.0 z))
+  ([cx z]
+   {:quad3d [[(- cx 1.0) -1.0 z]
+             [(+ cx 1.0) -1.0 z]
+             [(+ cx 1.0) 1.0 z]
+             [(- cx 1.0) 1.0 z]],
+    :local-size {:width 200, :height 100}}))
+
+
+(defn- xr-node
+  [id region & recognizers]
+  {:node-id id,
+   :interaction/path [{:node-id id,
+                       :recognizers (if (seq recognizers)
+                                      (vec recognizers)
+                                      [(tap-decl id [id :tap])]),
+                       :touch-action :none}],
+   :touch-action :none,
+   :regions [region]})
+
+
+(defn- xr-geom
+  [frame-id nodes]
+  {:message/kind :dao.terminal/presented-geometry,
+   :generation-id u/generation,
+   :frame-id frame-id,
+   :coordinate-space-id u/space-id,
+   :nodes nodes})
+
+
+(defn- xr-pkt
+  [n t phase source-id ox direction & [overrides]]
+  (u/rt n
+        t
+        :xr
+        (merge {:input/kind :xr-hand-pinch,
+                :generation-id u/generation,
+                :xr/session-epoch 1,
+                :xr/frame-seq n,
+                :input-seq n,
+                :time-us t,
+                :xr/source-id source-id,
+                :xr/tracking-state :tracked,
+                :phase phase,
+                :ray {:origin [ox 0.0 0.0], :direction direction}}
+               overrides)))
+
+
+(defn- scenario-xr-raycast-quad-and-angled
+  []
+  (let [flat (xr-node ::flat (xr-quad 0.0 -2.0))
+        angled (xr-node ::angled
+                        {:quad3d [[3.0 -1.0 -1.0]
+                                  [5.0 -1.0 -3.0]
+                                  [5.0 1.0 -3.0]
+                                  [3.0 1.0 -1.0]],
+                         :local-size {:width 200, :height 100}})
+        layer-quad (xr-node ::layer-quad
+                            (assoc (xr-quad -4.0 -2.0)
+                                   :xr/layer? true
+                                   :layer/order 1
+                                   :layer/submission-index 0
+                                   :layer/space :world))
+        subs [(assoc (sub "ptr-flat" ::flat :pointer) :raw? true)
+              (assoc (sub "ptr-angled" ::angled :pointer) :raw? true)
+              (assoc (sub "ptr-layer" ::layer-quad :pointer) :raw? true)]]
+    (into (boot :geometry (xr-geom 42 [flat angled layer-quad]) :subs subs)
+          [(xr-pkt 10 (+ t 1000) :hover :gaze 0.0 [0.36 0.48 -0.8]
+                   {:ray {:origin [0.0 -0.5 0.0], :direction [0.36 0.48 -0.8]}})
+           (xr-pkt 11 (+ t 2000) :hover :gaze 4.0 [-0.36 0.48 -0.8])
+           (xr-pkt 12 (+ t 3000) :hover :gaze -4.5 [0.0 0.0 -1.0]
+                   {:ray {:origin [-4.5 -0.25 0.0], :direction [0.0 0.0 -1.0]}})
+           (xr-pkt 13 (+ t 4000) :hover :gaze 10.0 [0.0 0.0 -1.0])])))
+
+
+(defn- scenario-xr-raycast-cylinder-and-head-locked
+  []
+  (let [eye-front (xr-node ::eye-front
+                           {:quad3d [[1.0 -1.0 2.5]
+                                     [-1.0 -1.0 2.5]
+                                     [-1.0 1.0 2.5]
+                                     [1.0 1.0 2.5]],
+                            :local-size {:width 200, :height 100}})
+        ;; Stage-resolved :head-locked cylinder (head pose [0 0 0], orientation [0 1 0 0];
+        ;; local layer pose [0 0 -1], orientation [0 0 0 1]), emitted in lowered
+        ;; :xr/layer? node form directly without :regions.
+        head-cylinder {:xr/layer? true,
+                       :layer/id ::head-cylinder,
+                       :layer/order 0,
+                       :layer/submission-index 0,
+                       :layer/space :head-locked,
+                       :region/space :world-3d,
+                       :local-size {:width 200, :height 100},
+                       :xr/cylinder {:pose {:position [0.0 0.0 1.0],
+                                            :orientation [0.0 1.0 0.0 0.0]},
+                                     :radius-m 2.0,
+                                     :width-m 2.0,
+                                     :height-m 2.0},
+                       :op/meta {:node-id ::head-cylinder,
+                                 :recognizers [(tap-decl ::head-cylinder
+                                                         [::head-cylinder :tap])],
+                                 :touch-action :none}}
+        world-cylinder (xr-node ::world-cylinder
+                                {:xr/layer? true,
+                                 :layer/id ::world-cylinder,
+                                 :layer/order 2,
+                                 :layer/submission-index 1,
+                                 :layer/space :world,
+                                 :local-size {:width 200, :height 100},
+                                 :xr/cylinder {:pose {:position [10.0 0.0 -1.0],
+                                                      :orientation [0.0 0.0 0.0 1.0]},
+                                               :radius-m 2.0,
+                                               :width-m 4.0,
+                                               :height-m 4.0}})]
+    (into (boot :geometry (xr-geom 42 [eye-front head-cylinder world-cylinder]))
+          [(xr-pkt 10 (+ t 1000) :hover :gaze 0.0 [0.0 0.0 1.0]
+                   {:ray {:origin [0.0 0.0 2.0], :direction [0.0 0.0 1.0]}})
+           (xr-pkt 11 (+ t 2000) :hover :gaze 10.0 [0.48 0.6 -0.64]
+                   {:ray {:origin [10.0 0.0 -1.0], :direction [0.48 0.6 -0.64]}})
+           (xr-pkt 12 (+ t 3000) :hover :gaze 0.0 [0.0 0.0 -1.0]
+                   {:ray {:origin [0.0 0.0 4.0], :direction [0.0 0.0 -1.0]}})])))
+
+
+(defn- scenario-xr-raycast-composition-order
+  []
+  (let [wide-quad (fn [z]
+                    {:quad3d [[-2.0 -1.0 z] [2.0 -1.0 z] [2.0 1.0 z] [-2.0 1.0 z]],
+                     :local-size {:width 400, :height 200}})
+        layer (fn [id region order index & [space]]
+                (xr-node id (assoc region
+                                   :xr/layer? true
+                                   :layer/order order
+                                   :layer/submission-index index
+                                   :layer/space (or space :world))))
+        eye (xr-node ::eye (wide-quad -1.0))
+        lower-order (layer ::lower-order (xr-quad 0.0 -0.5) 1 9)
+        quad (layer ::quad (wide-quad -3.0) 2 0)
+        later (layer ::later (xr-quad 0.0 -4.0) 2 1)
+        ;; Head pose {:position [0.0 -1.0 -2.0] :orientation [0.0 0.0 0.0 1.0]}
+        ;; composed with local pose {:position [0.0 1.0 -3.0] :orientation [0.0 0.0 0.0 1.0]}
+        ;; resolves to stage center [0.0 0.0 -5.0] facing +Z.
+        head-locked (layer ::head-locked (xr-quad 0.0 -5.0) 5 2 :head-locked)]
+    (into (boot :geometry (xr-geom 42 [eye lower-order quad later]))
+          [;; At x = -1.5, nearer eye-pass panel (z = -1) loses to compositor quad (z = -3)
+           (xr-pkt 10 (+ t 1000) :hover :gaze -1.5 [0.0 0.0 -1.0])
+           ;; At x = 0.0, equal :layer/order 2 breaks by higher :layer/submission-index (1 > 0),
+           ;; beating lower-order closer layer (z = -0.5) and nearest eye-pass (z = -1).
+           (xr-pkt 11 (+ t 2000) :hover :gaze 0.0 [0.0 0.0 -1.0])
+           ;; Frame 43 adds stage-resolved :head-locked compositor quad; stationary hover updates.
+           (rt 12 (+ t 3000) :geometry (xr-geom 43 [eye lower-order quad later head-locked]))
+           (xr-pkt 13 (+ t 4000) :hover :gaze 0.2 [0.0 0.0 -1.0]
+                   {:xr/frame-seq 12, :input-seq 12})])))
+
+
+(defn- scenario-xr-raycast-backface-and-ties
+  []
+  (let [reversed (fn [cx z]
+                   {:quad3d [[(+ cx 1.0) -1.0 z]
+                             [(- cx 1.0) -1.0 z]
+                             [(- cx 1.0) 1.0 z]
+                             [(+ cx 1.0) 1.0 z]],
+                    :local-size {:width 200, :height 100}})
+        backface-front (xr-node ::backface-front (reversed 0.0 -1.0))
+        front-behind (xr-node ::front-behind (xr-quad 0.0 -2.0))
+        double-sided (xr-node ::double-sided (assoc (reversed 4.0 -1.5) :region/double-sided? true))
+        ez-lo (xr-node ::ez-lo (assoc (xr-quad 8.0 -1.0) :effective-z 2 :op/precedence 99))
+        ez-hi (xr-node ::ez-hi (assoc (xr-quad 8.0 -1.0000004) :effective-z 10 :op/precedence 1))
+        prec-lo (xr-node ::prec-lo (assoc (xr-quad 12.0 -1.0) :op/precedence 1))
+        prec-hi (xr-node ::prec-hi (assoc (xr-quad 12.0 -1.0000004) :op/precedence 2))
+        tie-b (xr-node ::tie-b (xr-quad 16.0 -2.0))
+        tie-a (xr-node ::tie-a (xr-quad 16.0 -2.0))
+        far-high-prec (xr-node ::far-high-prec
+                               (assoc (xr-quad 20.0 -3.0) :effective-z 99 :op/precedence 99))
+        near-low-prec (xr-node ::near-low-prec
+                               (assoc (xr-quad 20.0 -1.25) :effective-z 1 :op/precedence 1))]
+    (into (boot :geometry (xr-geom 42 [backface-front front-behind double-sided
+                                       ez-lo ez-hi prec-lo prec-hi tie-b tie-a
+                                       far-high-prec near-low-prec]))
+          [(xr-pkt 10 (+ t 1000) :hover :gaze 0.0 [0.0 0.0 -1.0])
+           (xr-pkt 11 (+ t 2000) :hover :gaze 4.0 [0.0 0.0 -1.0])
+           (xr-pkt 12 (+ t 3000) :hover :gaze 8.0 [0.0 0.0 -1.0])
+           (xr-pkt 13 (+ t 4000) :hover :gaze 12.0 [0.0 0.0 -1.0])
+           (xr-pkt 14 (+ t 5000) :hover :gaze 16.0 [0.0 0.0 -1.0])
+           (xr-pkt 15 (+ t 6000) :hover :gaze 20.0 [0.0 0.0 -1.0])])))
+
+
+(defn- scenario-xr-pinch-tap-pan
+  []
+  (let [panel-node {:node-id ::button,
+                    :interaction/path [{:node-id ::scroll,
+                                        :recognizers [(pan-decl ::scroll [::scroll :pan] {:axis :free})],
+                                        :touch-action :none}
+                                       {:node-id ::button,
+                                        :recognizers [(tap-decl ::button [::button :tap])],
+                                        :touch-action :none}],
+                    :touch-action :none,
+                    :regions [(xr-quad 0.0 -2.0)]}]
+    (into (boot :geometry (xr-geom 42 [panel-node])
+                :subs [(sub "tap" ::button :tap)
+                       (sub "scroll" ::scroll :pan)])
+          [;; Pinch tap within slop wins child ::button
+           (xr-pkt 10 (+ t 1000) :down :right-hand 0.0 [0.0 0.0 -1.0])
+           (xr-pkt 11 (+ t 20000) :up :right-hand 0.0 [0.0 0.0 -1.0])
+           ;; Controller pointer pan past slop rejects child ::button and accepts ancestor ::scroll
+           (xr-pkt 12 (+ t 40000) :down :controller-0 0.0 [0.0 0.0 -1.0]
+                   {:input/kind :xr-pointer})
+           (xr-pkt 13 (+ t 50000) :move :controller-0 0.3 [0.0 0.0 -1.0]
+                   {:input/kind :xr-pointer})
+           (xr-pkt 14 (+ t 60000) :move :controller-0 0.6 [0.0 0.0 -1.0]
+                   {:input/kind :xr-pointer})
+           (xr-pkt 15 (+ t 70000) :up :controller-0 0.6 [0.0 0.0 -1.0]
+                   {:input/kind :xr-pointer})])))
+
+
+(defn- scenario-xr-two-hand-transform
+  []
+  (let [decl (assoc (transform-decl ::panel [::panel :transform])
+                    :config {:contacts {:min 2, :max 2}, :contact-loss :degrade})
+        panel (xr-node ::panel (xr-quad 0.0 -2.0) decl)]
+    (into (boot :geometry (xr-geom 42 [panel])
+                :subs [(sub "transform" ::panel :transform)])
+          [(xr-pkt 10 (+ t 1000) :down :left-hand -0.25 [0.0 0.0 -1.0])
+           (xr-pkt 11 (+ t 10000) :down :right-hand 0.25 [0.0 0.0 -1.0])
+           (xr-pkt 12 (+ t 20000) :move :right-hand 0.75 [0.0 0.0 -1.0])
+           (xr-pkt 13 (+ t 30000) :move :right-hand 0.75 [0.0 0.0 -1.0]
+                   {:ray {:origin [0.75 0.4 0.0], :direction [0.0 0.0 -1.0]}})
+           (xr-pkt 14 (+ t 40000) :up :left-hand -0.25 [0.0 0.0 -1.0])
+           (xr-pkt 15 (+ t 50000) :up :right-hand 0.75 [0.0 0.0 -1.0]
+                   {:ray {:origin [0.75 0.4 0.0], :direction [0.0 0.0 -1.0]}})])))
+
+
+(defn- scenario-xr-two-hand-transform-tracking-loss
+  []
+  (let [decl (assoc (transform-decl ::panel [::panel :transform])
+                    :config {:contacts {:min 2, :max 2}, :contact-loss :degrade})
+        panel (xr-node ::panel (xr-quad 0.0 -2.0) decl)]
+    (into (boot :geometry (xr-geom 42 [panel])
+                :subs [(sub "transform" ::panel :transform)])
+          [(xr-pkt 10 (+ t 1000) :hover :left-hand -0.25 [0.0 0.0 -1.0])
+           (xr-pkt 11 (+ t 10000) :down :left-hand -0.25 [0.0 0.0 -1.0])
+           (xr-pkt 12 (+ t 20000) :down :right-hand 0.25 [0.0 0.0 -1.0])
+           (xr-pkt 13 (+ t 30000) :move :right-hand 0.75 [0.0 0.0 -1.0])
+           ;; Even with phase :up on the packet, :xr/tracking-state :lost cancels
+           ;; both hands and the active transform arena without emitting :up.
+           (xr-pkt 14 (+ t 40000) :up :left-hand 0.0 [0.0 0.0 -1.0]
+                   {:xr/tracking-state :lost})])))
+
+
+(defn- scenario-xr-tracking-loss-pan-cancel
+  []
+  (let [panel (xr-node ::panel (xr-quad 0.0 -2.0) (pan-decl ::panel [::panel :pan]))]
+    (into (boot :geometry (xr-geom 42 [panel])
+                :subs [(sub "pan" ::panel :pan)])
+          [(xr-pkt 10 (+ t 1000) :down :left-hand 0.0 [0.0 0.0 -1.0])
+           (xr-pkt 11 (+ t 10000) :move :left-hand 0.5 [0.0 0.0 -1.0])
+           (update (xr-pkt 12 (+ t 20000) :move :left-hand 0.5 [0.0 0.0 -1.0]
+                           {:xr/tracking-state :lost})
+                   :runtime/value dissoc :ray)])))
+
+
+(defn- scenario-xr-foreign-surface-tracking-loss
+  []
+  (let [panel (xr-node ::panel (assoc (xr-quad 0.0 -2.0) :op/meta {:foreign/id ::app}))]
+    (into (boot :geometry (xr-geom 42 [panel]))
+          [(u/rt 3 t :foreign-surface
+                 {:input/kind :foreign-surface/attached,
+                  :foreign/id ::app,
+                  :attachment/gen 1})
+           (xr-pkt 10 (+ t 1000) :down :left-hand 0.0 [0.0 0.0 -1.0])
+           (update (xr-pkt 11 (+ t 10000) :move :left-hand 0.0 [0.0 0.0 -1.0]
+                           {:xr/tracking-state :lost})
+                   :runtime/value dissoc :ray)])))
+
+
+(defn- scenario-xr-source-priority-ordering
+  []
+  (let [panel (xr-node ::panel (xr-quad 0.0 -2.0) (long-press-decl [::panel :lp]))
+        prefix (into (boot :geometry (xr-geom 42 [panel])
+                           :subs [(sub "lp" ::panel :long-press)])
+                     [(xr-pkt 10 t :down :right-hand 0.0 [0.0 0.0 -1.0])])
+        request (first (effect-requests (outputs-of prefix) :start))]
+    (into prefix
+          [(u/rt 11 (+ t 1000) :gamepad
+                 {:input/kind :gamepad,
+                  :generation-id u/generation,
+                  :input-seq 0,
+                  :time-us (+ t 1000),
+                  :gamepad/id 0,
+                  :event/type :button,
+                  :control :a,
+                  :value 1.0,
+                  :pressed? true})
+           (xr-pkt 12 (+ t 1000) :hover :gaze 0.0 [0.0 0.0 -1.0]
+                   {:xr/frame-seq 11, :input-seq 11})
+           (u/rt 13 (+ t 1000) :foreign-surface
+                 {:input/kind :foreign-surface/cursor,
+                  :foreign/id ::app,
+                  :attachment/gen 1,
+                  :cursor/kind :pointer})
+           ;; Regressing priority at the same timestamp (gamepad 7 < foreign-surface 10)
+           (u/rt 14 (+ t 1000) :gamepad
+                 {:input/kind :gamepad,
+                  :generation-id u/generation,
+                  :input-seq 1,
+                  :time-us (+ t 1000),
+                  :gamepad/id 0,
+                  :event/type :button,
+                  :control :a,
+                  :value 0.0,
+                  :pressed? false})
+           ;; Next timestamp: XR (9) then regressing gamepad (7 < 9)
+           (xr-pkt 15 (+ t 2000) :hover :gaze 0.1 [0.0 0.0 -1.0]
+                   {:xr/frame-seq 12, :input-seq 12})
+           (u/rt 16 (+ t 2000) :gamepad
+                 {:input/kind :gamepad,
+                  :generation-id u/generation,
+                  :input-seq 1,
+                  :time-us (+ t 2000),
+                  :gamepad/id 0,
+                  :event/type :button,
+                  :control :a,
+                  :value 0.0,
+                  :pressed? false})
+           ;; At timer deadline (+ t 500000): valid XR (9), then valid timer (11),
+           ;; then regressing XR (9 < 11) emits :source-priority-order.
+           (xr-pkt 17 (+ t 500000) :hover :gaze 0.2 [0.0 0.0 -1.0]
+                   {:xr/frame-seq 13, :input-seq 13})
+           (timer-fires 18 (+ t 500000) request)
+           (xr-pkt 19 (+ t 500000) :hover :gaze 0.3 [0.0 0.0 -1.0]
+                   {:xr/frame-seq 14, :input-seq 14})
+           (xr-pkt 20 (+ t 510000) :up :right-hand 0.0 [0.0 0.0 -1.0]
+                   {:xr/frame-seq 14, :input-seq 14})])))
+
+
+(defn- scenario-diagnostic-xr-malformed-event
+  []
+  (let [panel (xr-node ::panel (xr-quad 0.0 -2.0))
+        base (boot :geometry (xr-geom 42 [panel]))]
+    (into base
+          [(xr-pkt 10 (+ t 1000) :down :left-hand 0.0 [0.0 0.0 -2.0])
+           (xr-pkt 11 (+ t 2000) :down :left-hand 0.0 [0.0 0.0 -1.0]
+                   {:grip-pose {:position [0.0 ##Inf 0.0], :orientation [0.0 0.0 0.0 1.0]}})
+           (xr-pkt 12 (+ t 3000) :down :left-hand 0.0 [0.0 0.0 -1.0]
+                   {:grip-pose {:position [0.0 0.0 0.0], :orientation [0.0 0.0 0.0 2.0]}})
+           (update (xr-pkt 13 (+ t 4000) :down :left-hand 0.0 [0.0 0.0 -1.0]
+                           {:input/kind :xr-pointer})
+                   :runtime/value dissoc :ray)
+           (update (xr-pkt 14 (+ t 5000) :down :left-hand 0.0 [0.0 0.0 -1.0]
+                           {:input/kind :xr-hand-pinch})
+                   :runtime/value dissoc :ray)
+           (xr-pkt 15 (+ t 6000) :down :left-hand 0.0 [0.0 0.0 -1.0]
+                   {:xr/frame-seq nil})
+           (xr-pkt 16 (+ t 7000) :start :left-hand 0.0 [0.0 0.0 -1.0])
+           (xr-pkt 17 (+ t 8000) :down nil 0.0 [0.0 0.0 -1.0])
+           (u/rt 18 (+ t 9000) :xr :not-a-map)])))
+
+
+(defn- scenario-diagnostic-xr-input-sequence-gap
+  []
+  (let [panel (xr-node ::panel (xr-quad 0.0 -2.0))]
+    (into (boot :geometry (xr-geom 42 [panel]))
+          [(xr-pkt 10 (+ t 1000) :hover :gaze 0.0 [0.0 0.0 -1.0])
+           (xr-pkt 11 (+ t 2000) :hover :gaze 0.1 [0.0 0.0 -1.0] {:input-seq 12, :xr/frame-seq 12})
+           (xr-pkt 12 (+ t 3000) :hover :gaze 0.2 [0.0 0.0 -1.0] {:input-seq 13, :xr/frame-seq 13})])))
+
+
+(defn- scenario-diagnostic-xr-orphan-packet
+  []
+  (let [panel (xr-node ::panel (xr-quad 0.0 -2.0))]
+    (into (boot :geometry (xr-geom 42 [panel]))
+          [(xr-pkt 10 (+ t 1000) :move :left-hand 0.0 [0.0 0.0 -1.0])
+           (xr-pkt 11 (+ t 2000) :up :left-hand 0.0 [0.0 0.0 -1.0])
+           (xr-pkt 12 (+ t 3000) :cancel :left-hand 0.0 [0.0 0.0 -1.0])
+           (update (xr-pkt 13 (+ t 4000) :move :left-hand 0.0 [0.0 0.0 -1.0]
+                           {:xr/tracking-state :lost})
+                   :runtime/value dissoc :ray)])))
+
+
 (def ^:private scenarios
   (into
     {}
@@ -1659,7 +2042,24 @@
         scenario-diagnostic-subscription-cross-kind-gesture]
        [:keyboard/gap-independence scenario-keyboard-gap-independence]
        [:keyboard/phase-filter scenario-keyboard-phase-filter]
-       [:keyboard/teardown-held scenario-keyboard-teardown-held]]
+       [:keyboard/teardown-held scenario-keyboard-teardown-held]
+       [:xr/raycast-quad-and-angled scenario-xr-raycast-quad-and-angled]
+       [:xr/raycast-cylinder-and-head-locked
+        scenario-xr-raycast-cylinder-and-head-locked]
+       [:xr/raycast-composition-order scenario-xr-raycast-composition-order]
+       [:xr/raycast-backface-and-ties scenario-xr-raycast-backface-and-ties]
+       [:xr/pinch-tap-pan scenario-xr-pinch-tap-pan]
+       [:xr/two-hand-transform scenario-xr-two-hand-transform]
+       [:xr/two-hand-transform-tracking-loss
+        scenario-xr-two-hand-transform-tracking-loss]
+       [:xr/tracking-loss-pan-cancel scenario-xr-tracking-loss-pan-cancel]
+       [:xr/foreign-surface-tracking-loss
+        scenario-xr-foreign-surface-tracking-loss]
+       [:xr/source-priority-ordering scenario-xr-source-priority-ordering]
+       [:diagnostic/xr-malformed-event scenario-diagnostic-xr-malformed-event]
+       [:diagnostic/xr-input-sequence-gap
+        scenario-diagnostic-xr-input-sequence-gap]
+       [:diagnostic/xr-orphan-packet scenario-diagnostic-xr-orphan-packet]]
       (map (fn [[rule mutate]]
              [(keyword "machine" (str "invalid-" (name rule)))
               (invalid-machine-fixture rule mutate)])
