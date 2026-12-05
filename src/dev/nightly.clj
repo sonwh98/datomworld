@@ -194,6 +194,7 @@
    "yin.vm.ucf.stage-e-process-test" 774
    "yin.vm.ucf.stage-e-rows-test" 57})
 
+
 (def ^:private slow-var-weights
   {"yang.php.antlr.e2e-test/fixtures-on-every-vm-test" 4206.572
    "yang.php.antlr.e2e-test/phpt-bug40809-stress-test" 4206.572
@@ -274,12 +275,14 @@
    "yin.vm.semantic.safepoint-harness-test/cross-engine-lowering" 42.733
    "yin.vm.semantic.safepoint-harness-test/every-returned-boundary" 3524.815})
 
+
 (defn- slow-weight
   [manifest {:keys [ns vars]}]
   (let [whole (get slow-weights ns 500)]
     (if (seq vars)
       (reduce + (map #(get slow-var-weights % (/ whole (get manifest (symbol ns)))) vars))
       whole)))
+
 
 (defn- slow-schedule
   [clone out manifest]
@@ -373,7 +376,9 @@
 
 
 (def ^:private generated-dirt-paths
-  #{".flutter-plugins-dependencies" "test/yang/call/depth_probe.edn"})
+  #{".flutter-plugins-dependencies" "test/yang/call/depth_probe.edn"
+    "mem/content.jing" "mem/lock"})
+
 
 (defn- check-clone-hygiene!
   "Clean only known unstaged generated files; refuse every other tracked
@@ -489,8 +494,11 @@
                 {:exit (:exit @process) :timeout? true})
             (recur current changed)))))))
 
-(defn- test-failure? [text]
+
+(defn- test-failure?
+  [text]
   (boolean (re-find #"(?m)^(FAIL|ERROR) in \(|[1-9]\d* failures,|\d+ failures, [1-9]\d* errors\." text)))
+
 
 (defn run-slow-job!
   [clone out record-lock worker {:keys [ns shard vars] :as item}]
@@ -505,7 +513,7 @@
           tests (slow-summary text)
           infra? (and (nil? tests) (not (test-failure? text)))
           status (cond infra? "INFRA-KILLED" (or (not (zero? (:exit result)))
-                                                   (test-failure? text)) "TEST-FAILED"
+                                                 (test-failure? text)) "TEST-FAILED"
                        :else "PASS")]
       (timing/append! record-lock (str out "/runs-ndjson.txt")
                       (timing/record {:job-id (str ns (when shard (str "-shard-" shard)))
