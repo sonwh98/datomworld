@@ -2,6 +2,7 @@
   "JVM-only lowering tests (CLJS lowering tests live in web/gpu_test.cljs)."
   (:require
     [clojure.test :refer [deftest is]]
+    [dao.gui.foreign-surface :as foreign]
     [dao.postgraphics.lowering :as lower]
     [dao.postgraphics.math :as m]))
 
@@ -219,7 +220,7 @@
                                     :camera3d/near 0.1,
                                     :camera3d/far 10.0}]
                                   {:viewport-width 100, :viewport-height 50})
-        draws (get-in result [:passes 0 :draws])]
+        _ (is (empty? (get-in result [:passes 0 :draws])))]
     (is (= :clear (get-in result [:passes 0 :depth :load])))))
 
 
@@ -938,3 +939,39 @@
       (is (= :target-revision-mismatch
              (:dao.postgraphics/reason
                (refusal [(assoc xr-quad :layer/source :panel :target/expected-revision 1)] p-opts)))))))
+
+
+(deftest shared-axis-aligned-2d-refuses-3d-transforms
+  (let [pv-meta {:node-id ::pv :foreign/id ::pv :foreign/surface {:mode :platform-view}}
+        pv-op {:op/kind :meta/region :rect [10 10 40 20] :op/meta pv-meta}
+        reason (fn [frame]
+                 (try
+                   (lower/validate-frame! frame {:viewport-width 100
+                                                 :viewport-height 100
+                                                 :postgraphics/version 6})
+                   nil
+                   (catch #?(:cljd Object :clj Exception :cljs js/Error) e
+                     (:dao.postgraphics/reason (ex-data e)))))]
+    (is (m/axis-aligned-2d? (m/identity-mat4)))
+    (is (m/axis-aligned-2d? (m/mat4-mul (m/mat4-translation [5 10]) (m/mat4-scale [2 3]))))
+    (doseq [op [{:op/kind :transform/push :translate [0 0 -2]}
+                {:op/kind :transform/push :rotate [0.5 0 0]}
+                {:op/kind :transform/push :rotate [0 0.5 0]}
+                {:op/kind :transform/push :rotate 0.25}
+                {:op/kind :transform/push :scale [1 1 2]}]]
+      (is (not (m/axis-aligned-2d? (m/op->mat4 op)))
+          (str "expected false for " (pr-str op)))
+      (is (= :foreign-surface/unsupported
+             (reason [op pv-op {:op/kind :transform/pop}]))))
+    (is (nil? (reason [{:op/kind :transform/push :translate [5 10]}
+                       {:op/kind :transform/push :scale [2 1]}
+                       pv-op
+                       {:op/kind :transform/pop}
+                       {:op/kind :transform/pop}])))
+    ;; Shared with dao.gui.foreign-surface
+    (is (= :non-axis-aligned-transform
+           (get-in (foreign/step nil
+                                 [{:op/kind :transform/push :translate [0 0 -2]}
+                                  pv-op
+                                  {:op/kind :transform/pop}])
+                   [:effects 0 :reason])))))

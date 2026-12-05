@@ -1,10 +1,19 @@
 (ns dao.postgraphics.web-test
-  (:require [cljs.test :refer-macros [deftest is testing]]
+  (:require [cljs.test :refer-macros [async deftest is testing]]
+            [dao.gui.event :as event]
+            [dao.gui.event.util :as eu]
+            [dao.gui.foreign-surface :as foreign]
+            [dao.postgraphics.math :as math]
             [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.web :as web]
             [dao.postgraphics.web.gpu :as gpu]
+            [dao.postgraphics.web.gpu.device :as device]
+            [dao.postgraphics.web.pipeline :as pipeline]
+            [dao.postgraphics.web.platform-view :as platform]
+            [dao.postgraphics.web.xr :as xr]
             [dao.stream :as stream]
-            [dao.stream.ringbuffer :as rb]))
+            [dao.stream.ringbuffer :as rb]
+            [reagent.impl.template :as rtmpl]))
 
 
 (defn- make-stream
@@ -44,8 +53,185 @@
                  :rect (fn [x y w h] (record! :rect x y w h)),
                  :clip (fn [] (record! :clip)),
                  :fillRect (fn [x y w h] (record! :fillRect x y w h))}
-        canvas #js {:width w, :height h, :getContext (fn [_kind] ctx)}]
+        canvas #js {:width w, :height h,
+                    :getBoundingClientRect (fn [] #js {:width w :height h}),
+                    :getContext (fn [_kind] ctx)}]
     {:canvas canvas, :calls calls}))
+
+
+(defn- mock-gpu-canvas
+  "Creates a canvas + installed recording WebGPU device."
+  ([w h] (mock-gpu-canvas w h {}))
+  ([w h {:keys [css-width css-height] :or {css-width w, css-height h}}]
+   (let [submits (atom [])
+         passes (atom [])
+         configures (atom [])
+         id-seq (atom 0)
+         next-id! (fn [] (swap! id-seq inc))
+         make-tex (fn [desc]
+                    (let [tid (next-id!)
+                          d (js->clj desc :keywordize-keys true)]
+                      #js {:id tid
+                           :width (first (:size d))
+                           :height (second (:size d))
+                           :createView (fn [& _] #js {:textureId tid})
+                           :destroy (fn [] nil)}))
+         encoder #js {:beginRenderPass
+                      (fn [descriptor]
+                        (let [desc (js->clj descriptor :keywordize-keys true)
+                              idx (count @passes)
+                              cmds (atom [])]
+                          (swap! passes conj {:descriptor desc :commands []})
+                          #js {:setViewport (fn [& args] (swap! cmds conj [:viewport (vec args)]))
+                               :setScissorRect (fn [& args] (swap! cmds conj [:scissor (vec args)]))
+                               :setPipeline (fn [p] (swap! cmds conj [:pipeline (.-id p)]))
+                               :setBindGroup (fn [slot _] (swap! cmds conj [:bind-group slot]))
+                               :setVertexBuffer (fn [slot _] (swap! cmds conj [:vertex-buffer slot]))
+                               :setIndexBuffer (fn [_ _] (swap! cmds conj [:index-buffer]))
+                               :draw (fn [& args] (swap! cmds conj [:draw (vec args)]))
+                               :drawIndexed (fn [& args] (swap! cmds conj [:draw-indexed (vec args)]))
+                               :end (fn [] (swap! passes assoc-in [idx :commands] @cmds))}))
+                      :finish (fn [] :cmd-buf)}
+         device #js {:queue #js {:writeTexture (fn [& _] nil)
+                                 :copyExternalImageToTexture (fn [& _] nil)
+                                 :submit (fn [cmds] (swap! submits conj (vec cmds)))}
+                     :lost (js/Promise. (fn [_]))
+                     :createTexture make-tex
+                     :createBuffer (fn [desc]
+                                     (let [arr (js/ArrayBuffer. (.-size desc))]
+                                       #js {:getMappedRange (fn [] arr)
+                                            :unmap (fn [] nil)
+                                            :destroy (fn [] nil)}))
+                     :createShaderModule (fn [desc] #js {:code (.-code desc)})
+                     :createBindGroupLayout (fn [_] #js {})
+                     :createPipelineLayout (fn [_] #js {})
+                     :createRenderPipeline (fn [_]
+                                             #js {:id (next-id!)
+                                                  :getBindGroupLayout (fn [_] #js {})})
+                     :createSampler (fn [_] #js {})
+                     :createBindGroup (fn [_] #js {})
+                     :createCommandEncoder (fn [] encoder)}
+         make-canvas (fn [cw ch]
+                       (let [swap-tex (make-tex #js {:size #js [cw ch 1] :format "bgra8unorm" :usage 16})
+                             context #js {:configure (fn [cfg]
+                                                       (swap! configures conj
+                                                              (js->clj cfg :keywordize-keys true)))
+                                          :getCurrentTexture (fn [] swap-tex)}]
+                         #js {:width cw :height ch
+                              :getBoundingClientRect (fn [] #js {:width css-width :height css-height})
+                              :getContext (fn [_] context)}))
+         canvas (make-canvas w h)
+         over-canvas (make-canvas w h)
+         state (device/canvas-state canvas)]
+     (device/install-device! state canvas device (pipeline/capabilities {}) "bgra8unorm")
+     {:canvas canvas :over-canvas over-canvas :device device :state state
+      :passes passes :submits submits :configures configures})))
+
+
+(defn- mock-dom-container
+  "Creates a minimal DOM container + ownerDocument for iframe platform-view tests."
+  []
+  (let [children (atom [])
+        create-element
+        (fn [tag]
+          (let [el (atom {:tag tag :src nil :title nil :removed? false :focused? false})
+                style #js {}]
+            (js/Object.defineProperties
+              #js {:style style
+                   :focus (fn [] (swap! el assoc :focused? true))
+                   :blur (fn [] (swap! el assoc :focused? false))
+                   :remove (fn []
+                             (swap! el assoc :removed? true)
+                             (swap! children #(vec (remove (fn [c] (= el (.-_meta c))) %))))
+                   :_meta el}
+              #js {:src #js {:get (fn [] (:src @el))
+                             :set (fn [v] (swap! el assoc :src v))}
+                   :title #js {:get (fn [] (:title @el))
+                               :set (fn [v] (swap! el assoc :title v))}})))
+        doc #js {:createElement create-element}
+        container #js {:ownerDocument doc
+                       :appendChild (fn [node]
+                                      (swap! children conj node)
+                                      node)}]
+    {:container container :children children}))
+
+
+(defn- mock-xr-rig
+  "Creates a mock navigator.xr + XRSession + XRFrame harness."
+  [{:keys [environment-blend visibility-state input-sources]
+    :or {environment-blend "opaque" visibility-state "visible" input-sources []}}]
+  (let [listeners (atom {})
+        raf-callbacks (atom {})
+        raf-seq (atom 0)
+        ended? (atom false)
+        render-state (atom nil)
+        buttons (atom {:select #{} :squeeze #{}})
+        sources (atom (vec input-sources))
+        session #js {:environmentBlendMode environment-blend
+                     :visibilityState visibility-state
+                     :updateRenderState (fn [s] (reset! render-state s))
+                     :requestReferenceSpace (fn [space-type]
+                                              (js/Promise.resolve #js {:spaceType space-type}))
+                     :addEventListener (fn [kind f]
+                                         (swap! listeners update kind (fnil conj []) f))
+                     :removeEventListener (fn [kind f]
+                                            (swap! listeners update kind
+                                                   (fn [fs] (vec (remove #(= f %) fs)))))
+                     :requestAnimationFrame (fn [cb]
+                                              (let [id (swap! raf-seq inc)]
+                                                (swap! raf-callbacks assoc id cb)
+                                                id))
+                     :cancelAnimationFrame (fn [id]
+                                             (swap! raf-callbacks dissoc id))
+                     :end (fn []
+                            (reset! ended? true)
+                            (js/Promise.resolve nil))}
+        _ (js/Object.defineProperty session "inputSources"
+                                    #js {:get (fn [] (into-array @sources))})
+        xr-system #js {:requestSession (fn [_mode _init]
+                                         (js/Promise.resolve session))}
+        emit-session! (fn [kind event]
+                        (doseq [f (get @listeners kind)]
+                          (f event)))
+        make-transform (fn [[px py pz] [qx qy qz qw] mat]
+                         #js {:position #js {:x px :y py :z pz}
+                              :orientation #js {:x qx :y qy :z qz :w qw}
+                              :matrix (js/Float32Array. (into-array (or mat (math/identity-mat4))))})
+        step-raf! (fn [time-ms {:keys [head-pose left-view right-view source-poses]}]
+                    (let [[id cb] (first (sort-by key @raf-callbacks))]
+                      (when cb
+                        (swap! raf-callbacks dissoc id)
+                        (let [views #js [(clj->js {:eye "left"
+                                                   :transform (make-transform
+                                                                (or (:position left-view) [-0.03 0 0])
+                                                                (or (:orientation left-view) [0 0 0 1])
+                                                                (:matrix left-view))
+                                                   :projectionMatrix (js/Float32Array.
+                                                                       (into-array (or (:projection-matrix left-view)
+                                                                                       [1 0 0 0, 0 1 0 0, 0.2 0 -1 -1, 0 0 -1 0])))})
+                                         (clj->js {:eye "right"
+                                                   :transform (make-transform
+                                                                (or (:position right-view) [0.03 0 0])
+                                                                (or (:orientation right-view) [0 0 0 1])
+                                                                (:matrix right-view))
+                                                   :projectionMatrix (js/Float32Array.
+                                                                       (into-array (or (:projection-matrix right-view)
+                                                                                       [1 0 0 0, 0 1 0 0, -0.3 0 -1 -1, 0 0 -1 0])))})]
+                              pose (when head-pose
+                                     #js {:transform (make-transform (:position head-pose)
+                                                                     (:orientation head-pose)
+                                                                     nil)
+                                          :views views})
+                              frame #js {:getViewerPose (fn [_space] pose)
+                                         :getPose (fn [target-space _ref-space]
+                                                    (when-let [p (get source-poses target-space)]
+                                                      #js {:transform (make-transform (:position p)
+                                                                                      (:orientation p)
+                                                                                      nil)}))}]
+                          (cb time-ms frame)))))]
+    {:xr-system xr-system :session session :listeners listeners
+     :ended? ended? :sources sources :buttons buttons
+     :emit-session! emit-session! :step-raf! step-raf!}))
 
 
 ;; ---------------------------------------------------------------------------
@@ -66,11 +252,11 @@
       (is (fn? submit!)))))
 
 
-(deftest gpu-backend-does-not-advertise-unimplemented-target-attachments
+(deftest gpu-backend-advertises-render-targets-and-image-support
   (with-redefs [gpu/gpu-available? (constantly true)]
     (let [{:keys [supports-render-targets? supports-image? submit!]}
           (#'web/choose-backend)]
-      (is (false? supports-render-targets?))
+      (is (true? supports-render-targets?))
       (is (true? supports-image?))
       (is (= gpu/submit-webgpu! submit!)))))
 
@@ -197,3 +383,663 @@
       (is (= 1 (count @submissions)))
       (is (= [:dao.terminal/reset :dao.terminal/frame-skipped]
              (map :message/kind (values signals)))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v7-1 Persistent target host lifecycle & revision tracking through web/effect!
+;; ---------------------------------------------------------------------------
+
+(deftest host-persistent-target-effects-track-revisions-and-device-loss
+  (with-redefs [gpu/gpu-available? (constantly true)]
+    (let [{:keys [canvas state submits]} (mock-gpu-canvas 128 128)
+          frames (make-stream)
+          signals (make-stream)
+          host (#'web/bind-frame-stream!
+                canvas frames {:signal-stream signals :generation-id "p-host"})]
+      (web/effect! host {:effect :wgpu/create-persistent-target
+                         :req/id 1 :device-epoch 1
+                         :target/id :cache/panel :width 64 :height 32 :format :rgba8}
+                   {})
+      (is (contains? @(:persistent-targets host) :cache/panel))
+      ;; Frame 1 writes revision 1; host atom updates on successful submit
+      (terminal/put-frame! frames [{:op/kind :target/push :target/id :cache/panel
+                                    :target/persistent? true :target/load :clear
+                                    :target/next-revision 1}
+                                   {:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
+                                   {:op/kind :target/pop}])
+      (#'web/tick! host)
+      (is (= 1 (get-in @(:persistent-targets host) [:cache/panel :revision])))
+      (is (true? (get-in @(:persistent-targets host) [:cache/panel :initialized?])))
+      ;; Frame 2 samples unchanged across frame boundary
+      (terminal/put-frame! frames [{:op/kind :draw/image :image/source :cache/panel
+                                    :rect [0 0 64 32] :target/expected-revision 1}])
+      (#'web/tick! host)
+      ;; Frame 3 dirty-updates from rev 1 -> 2, then stale rev 1 rejects cleanly
+      (terminal/put-frame! frames [{:op/kind :target/push :target/id :cache/panel
+                                    :target/persistent? true :target/load :load
+                                    :target/expected-revision 1 :target/next-revision 2}
+                                   {:op/kind :target/pop}])
+      (terminal/put-frame! frames [{:op/kind :target/push :target/id :cache/panel
+                                    :target/persistent? true :target/load :load
+                                    :target/expected-revision 1 :target/next-revision 3}
+                                   {:op/kind :target/pop}])
+      (#'web/tick! host)
+      (is (= 3 (count @submits)))
+      (is (= 2 (get-in @(:persistent-targets host) [:cache/panel :revision])))
+      (is (= :target-revision-mismatch (:reason (last (values signals)))))
+      ;; Device loss invalidates host persistent targets
+      (device/lose-device! state {:reason "lost"})
+      (is (empty? @(:persistent-targets host))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v7-5 :foreign-surface :platform-view iframe lifecycle, layout, split, 3D refusal
+;; ---------------------------------------------------------------------------
+
+(deftest platform-view-iframe-lifecycle-bounds-split-and-3d-refusal
+  (let [{:keys [container children]} (mock-dom-container)
+        {:keys [canvas over-canvas submits passes configures]}
+        (mock-gpu-canvas 200 100 {:css-width 100 :css-height 50})
+        phost (platform/host canvas container over-canvas)
+        frames (make-stream)
+        signals (make-stream)
+        events (make-stream)
+        host (with-redefs [gpu/gpu-available? (constantly true)]
+               (#'web/bind-frame-stream!
+                canvas frames {:platform-host phost :signal-stream signals
+                               :generation-id "pv-host"}))]
+    ;; Disallowed src schemes (e.g. javascript:) refuse explicitly with :reason :config
+    (doseq [bad-src ["javascript:alert(1)" "data:text/html,<script>1</script>" "file:///etc/passwd" ""]]
+      (let [refused (platform/effect! phost {:effect :foreign-surface/attach
+                                             :foreign/id :web/bad :attachment/gen 1
+                                             :target/kind :platform-view
+                                             :config {:src bad-src}})]
+        (is (= :foreign-surface/unsupported (:event refused)))
+        (is (= :config (:reason refused)))
+        (is (empty? @children))))
+    ;; Supports both :effect and :effect/kind (e.g. from dao.gui.foreign-surface/step)
+    (let [fs-frame [{:op/kind :meta/region :rect [20 20 80 40]
+                     :op/meta {:node-id :web :foreign/id :web/embed
+                               :foreign/surface {:mode :platform-view :target/kind :platform-view
+                                                 :config {:src "https://example.test/embed"
+                                                          :sandbox "allow-scripts"
+                                                          :allow "fullscreen"}}}}]
+          stepped (foreign/step nil fs-frame)
+          attach-eff (assoc (first (:effects stepped)) :req/id 10)]
+      (web/effect! host attach-eff {:event-stream events})
+      (is (= 1 (count @children)))
+      (is (= :foreign-surface/capabilities (:event (last (values events)))))
+      (is (= :platform-view (:mode (last (values events)))))
+      (is (= "https://example.test/embed" (.-src ^js (first @children))))
+      (is (= "allow-scripts" (.-sandbox ^js (first @children))))
+      (is (= "fullscreen" (.-allow ^js (first @children))))
+      ;; Input & IME effects return nil cleanly rather than :unsupported
+      (is (nil? (web/effect! host {:effect/kind :foreign-surface/input :foreign/id :web/embed
+                                   :attachment/gen 1 :packet {:phase :down}} {:event-stream events})))
+      (is (nil? (web/effect! host {:effect/kind :foreign-surface/ime :foreign/id :web/embed
+                                   :attachment/gen 1 :phase :commit :text "a"} {:event-stream events})))
+      (is (= :foreign-surface/unsupported
+             (:event (web/effect! host {:effect :foreign-surface/bogus :foreign/id :web/embed
+                                        :attachment/gen 1} {:event-stream events}))))
+      (is (nil? (web/effect! host {:effect :other/ignored} {:event-stream events})))
+      ;; Stale generation refuses
+      (let [stale (platform/effect! phost {:effect :foreign-surface/attach
+                                           :foreign/id :web/embed :attachment/gen 1
+                                           :target/kind :platform-view
+                                           :config {:src "https://other.test"}})]
+        (is (= :foreign-surface/unsupported (:event stale))))
+      ;; Frame with overlay after platform-view splits into under/over passes and positions iframe
+      (terminal/put-frame!
+        frames
+        [{:op/kind :draw/fill-rect :rect [0 0 200 100] :color [0.2 0.2 0.2 1]}
+         (first fs-frame)
+         {:op/kind :draw/fill-rect :rect [30 30 40 20] :color [1 0 0 1]}])
+      (#'web/tick! host)
+      (let [node ^js (first @children)
+            style (.-style node)]
+        ;; Cartesian y=20, h=40 in 200x100 -> screen y = 100 - (20 + 40) = 40;
+        ;; CSS box 100x50 scales x/y/w/h by 0.5 -> left=10px, top=20px, width=40px, height=20px.
+        (is (= "10px" (.-left style)))
+        (is (= "20px" (.-top style)))
+        (is (= "40px" (.-width style)))
+        (is (= "20px" (.-height style)))
+        (is (= "block" (.-display style))))
+      (is (= 2 (count @passes)) "under-layer pass + over-layer pass")
+      (is (= ["opaque" "premultiplied"] (mapv :alphaMode @configures)))
+      (is (= [0 0 0 0]
+             (let [{:keys [r g b a]} (get-in @passes [1 :descriptor :colorAttachments 0 :clearValue])]
+               [r g b a])))
+      (is (some #(= :dao.terminal/presented-geometry (:message/kind %)) (values signals)))
+      ;; Focus & blur
+      (web/effect! host {:effect :foreign-surface/focus :foreign/id :web/embed
+                         :attachment/gen 1 :focused? true} {})
+      (is (true? (:focused? @(.-_meta ^js (first @children)))))
+      (web/effect! host {:effect :foreign-surface/focus :foreign/id :web/embed
+                         :attachment/gen 1 :focused? false} {})
+      (is (false? (:focused? @(.-_meta ^js (first @children)))))
+      ;; Frame without the platform-view hides the iframe, clears over-canvas, AND publishes geometry-report
+      (let [geom-before (count (filter #(= :dao.terminal/presented-geometry (:message/kind %)) (values signals)))]
+        (terminal/put-frame! frames [{:op/kind :draw/fill-rect :rect [0 0 20 20] :color [0 1 0 1]}])
+        (#'web/tick! host)
+        (is (= "none" (.-display (.-style ^js (first @children)))))
+        (is (= 4 (count @passes)) "normal pass + transparent clear pass on over-canvas")
+        (is (> (count (filter #(= :dao.terminal/presented-geometry (:message/kind %)) (values signals)))
+               geom-before)))
+      ;; 3D transforms, world-3d, and non-axis-aligned transforms refuse with :foreign-surface/unsupported
+      (let [before-submits (count @submits)]
+        (doseq [bad-frame [[{:op/kind :transform/push :rotate [0.5 0 0]}
+                            (first fs-frame)
+                            {:op/kind :transform/pop}]
+                           [{:op/kind :transform/push :translate [0 0 -2]}
+                            (first fs-frame)
+                            {:op/kind :transform/pop}]
+                           [{:op/kind :transform/push :rotate 0.25}
+                            (first fs-frame)
+                            {:op/kind :transform/pop}]
+                           [{:op/kind :camera3d/set :camera3d/projection :perspective
+                             :camera3d/fov 45 :camera3d/near 0.1 :camera3d/far 10}
+                            {:op/kind :meta/region :region/space :world-3d
+                             :quad3d [[-1 -1 -2] [1 -1 -2] [1 1 -2] [-1 1 -2]]
+                             :op/meta (:op/meta (first fs-frame))}]]]
+          (terminal/put-frame! frames bad-frame)
+          (#'web/tick! host)
+          (let [sig (last (values signals))]
+            (is (= :dao.terminal/rejection (:message/kind sig)))
+            (is (= :foreign-surface/unsupported (:reason sig)))
+            (is (= :web/embed (:foreign/id sig)))))
+        (is (= before-submits (count @submits))))
+      ;; Detach removes the iframe node from DOM and emits :foreign-surface/closed
+      (web/effect! host {:effect :foreign-surface/detach :foreign/id :web/embed :attachment/gen 1}
+                   {:event-stream events})
+      (is (empty? @children))
+      (is (= :foreign-surface/closed (:event (last (values events)))))
+      ;; Default sandbox attribute applied when omitted from :config
+      (platform/effect! phost {:effect :foreign-surface/attach
+                               :foreign/id :web/def :attachment/gen 1
+                               :target/kind :platform-view
+                               :config {:src "http://example.test/default"}})
+      (is (= "allow-scripts allow-forms" (.-sandbox ^js (first @children))))
+      (platform/close! phost)
+      (is (empty? @children))
+      ;; Unmounted platform-host refuses :foreign-surface lifecycle ops explicitly
+      (let [{no-pv-canvas :canvas} (mock-gpu-canvas 64 64)
+            no-pv-host (with-redefs [gpu/gpu-available? (constantly true)]
+                         (#'web/bind-frame-stream! no-pv-canvas (make-stream) {}))
+            no-pv-events (make-stream)]
+        (doseq [eff [{:effect :foreign-surface/attach :foreign/id :x :attachment/gen 1
+                      :target/kind :platform-view :config {:src "https://example.test"}}
+                     {:effect :foreign-surface/resize :foreign/id :x :attachment/gen 1
+                      :width 10 :height 10}
+                     {:effect :foreign-surface/detach :foreign/id :x :attachment/gen 1}]]
+          (let [res (web/effect! no-pv-host eff {:event-stream no-pv-events})]
+            (is (= :foreign-surface/unsupported (:event res)))))
+        (is (nil? (web/effect! no-pv-host {:effect :foreign-surface/input :foreign/id :x
+                                           :attachment/gen 1 :packet {}}
+                               {:event-stream no-pv-events}))))
+      ;; Software backend under/over split also routes upper passes to over-canvas
+      (let [{sw-base :canvas sw-base-calls :calls} (fake-canvas 100 100)
+            {sw-over :canvas sw-over-calls :calls} (fake-canvas 100 100)
+            sw-phost (platform/host sw-base container sw-over)
+            sw-frames (make-stream)
+            sw-host (with-redefs [gpu/gpu-available? (constantly false)]
+                      (#'web/bind-frame-stream! sw-base sw-frames {:platform-host sw-phost}))]
+        (platform/effect! sw-phost {:effect :foreign-surface/attach :foreign/id :web/sw
+                                    :attachment/gen 1 :target/kind :platform-view
+                                    :config {:src "https://example.test/sw"}})
+        (terminal/put-frame! sw-frames
+                             [{:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 1 1 1]}
+                              {:op/kind :meta/region :rect [10 10 30 20]
+                               :op/meta {:node-id :sw :foreign/id :web/sw
+                                         :foreign/surface {:mode :platform-view}}}
+                              {:op/kind :draw/fill-rect :rect [15 15 10 10] :color [1 0 0 1]}])
+        (#'web/tick! sw-host)
+        (is (= 1 (count (filter #(= :fillRect (first %)) @sw-base-calls))))
+        (is (= 1 (count (filter #(= :fillRect (first %)) @sw-over-calls))))
+        (platform/close! sw-phost)
+        (is (empty? @children))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v9 WebXR: presenter -8 refusal, capability gating, session lifecycle, 6-DoF XR input
+;; ---------------------------------------------------------------------------
+
+(deftest xr-refuses-with-minus-8-when-no-webgpu-webxr-binding-exists
+  (async done
+         (let [{:keys [canvas]} (mock-gpu-canvas 128 128)
+               {:keys [xr-system]} (mock-xr-rig {})
+               old-nav (.-navigator js/globalThis)
+               frames (make-stream)
+               events (make-stream)
+               host (with-redefs [gpu/gpu-available? (constantly true)]
+                      (#'web/bind-frame-stream! canvas frames {}))]
+           (set! (.-navigator js/globalThis) #js {:xr xr-system})
+           (is (nil? (xr/native-presenter (:device @(:gpu-state host)))))
+           (-> (web/effect! host {:effect :xr/attach-session :req/id 9 :surface/id :xr
+                                  :xr/mode :immersive-vr :xr/environment-blend :opaque
+                                  :xr/foveation :none}
+                            {:event-stream events})
+               (.then (fn [session]
+                        (is (nil? session))
+                        (is (nil? @(:xr-session* host)))
+                        (is (= [{:req/id 9 :surface/id :xr :event :wgpu/unsupported
+                                 :code -8 :reason :presenter}]
+                               (values events)))))
+               (.catch (fn [e] (is false (str e))))
+               (.then (fn [_]
+                        (set! (.-navigator js/globalThis) old-nav)
+                        (done)))))))
+
+
+(deftest xr-capability-gating-refuses-unsupported-modes-with-minus-8
+  (async done
+         (let [{:keys [xr-system ended?]} (mock-xr-rig {:environment-blend "opaque"})
+               presenter (fn [_session]
+                           {:capabilities {:foveation-levels [:none] :multiview? false
+                                           :max-quad-layers 4 :eye-width 64 :eye-height 64}
+                            :eye-target (fn [_view] {:view :v :depth-view :d :width 64 :height 64})})
+               run-case (fn [req]
+                          (let [events (atom [])]
+                            (-> (xr/attach! req {:xr-system xr-system :presenter presenter
+                                                 :emit! #(swap! events conj %)})
+                                (.then (fn [s] [s @events])))))]
+           (-> (js/Promise.all
+                 #js [(run-case {:req/id 1 :xr/mode :inline})
+                      (run-case {:req/id 2 :xr/mode :immersive-vr :xr/environment-blend :alpha-blend})
+                      (run-case {:req/id 3 :xr/mode :immersive-vr :xr/foveation :fixed-high})
+                      (run-case {:req/id 4 :xr/mode :immersive-vr :xr/multiview? true})])
+               (.then (fn [results]
+                        (doseq [[idx [session evs]] (map-indexed vector results)]
+                          (is (nil? session) (str "case " idx " must fail closed"))
+                          (is (= -8 (:code (last evs))))
+                          (is (= :wgpu/unsupported (:event (last evs)))))
+                        (is (true? @ended?))))
+               (.catch (fn [e] (is false (str e))))
+               (.then (fn [_] (done)))))))
+
+
+(deftest xr-session-lifecycle-stereo-multiview-layers-and-stale-rejection
+  (async done
+         (let [{:keys [canvas passes submits]} (mock-gpu-canvas 128 128)
+               {:keys [xr-system emit-session! step-raf!]}
+               (mock-xr-rig {:environment-blend "alpha-blend"})
+               layer-submissions (atom [])
+               make-eye-view (fn [x w]
+                               {:view #js {} :depth-view #js {}
+                                :width 128 :height 64 :viewport [x 0 w 64]})
+               presenter-with-layers
+               (fn [_session]
+                 {:capabilities {:foveation-levels [:none :fixed-low]
+                                 :multiview? true :max-quad-layers 2
+                                 :eye-width 64 :eye-height 64}
+                  :eye-target (fn [^js view]
+                                (if (= "left" (.-eye view))
+                                  (make-eye-view 0 64)
+                                  (make-eye-view 64 64)))
+                  :submit-layers! (fn [layers] (swap! layer-submissions conj layers))})
+               frames (make-stream)
+               signals (make-stream)
+               events (make-stream)
+               inputs (make-stream)
+               host (with-redefs [gpu/gpu-available? (constantly true)]
+                      (#'web/bind-frame-stream!
+                       canvas frames {:signal-stream signals :generation-id "xr-gen"
+                                      :coordinate-space-id 1}))]
+           (-> (web/effect! host {:effect :xr/attach-session :req/id 1 :surface/id :xr
+                                  :xr/mode :immersive-ar :xr/environment-blend :alpha-blend
+                                  :xr/foveation :fixed-low :xr/multiview? true}
+                            {:xr-system xr-system :presenter presenter-with-layers
+                             :event-stream events :input-stream inputs})
+               (.then (fn [session]
+                        (is (some? session))
+                        (is (= :xr/ready (:event (first (values events)))))
+                        (is (= :focused (:state (second (values events)))))
+                        ;; Concurrent attach refuses with -8 :active-session
+                        (-> (web/effect! host {:effect :xr/attach-session :req/id 2 :xr/mode :immersive-vr}
+                                         {:event-stream events})
+                            (.then (fn [concurrent]
+                                     (is (= -8 (:code concurrent)))
+                                     (is (= :active-session (:reason concurrent)))
+                                     ;; Submit stereo frame (dual eye passes + quad layer) matched to frame-seq 1
+                                     (let [eye-pass (fn [eye]
+                                                      [{:op/kind :xr/eye-begin :xr/eye eye}
+                                                       {:op/kind :camera3d/set-v5
+                                                        :camera3d/view-matrix (math/identity-mat4)
+                                                        :camera3d/projection-matrix [1 0 0 0, 0 1 0 0, 0 0 -1 -1, 0 0 -1 0]}
+                                                       {:op/kind :draw3d/triangles
+                                                        :vertices [[0 0 -2] [1 0 -2] [0 1 -2]]
+                                                        :indices [[0 1 2]] :fill [1 0 0 1]}
+                                                       {:op/kind :xr/eye-end}])
+                                           frame (into [{:op/kind :target/push :target/id :ui
+                                                         :target/width 32 :target/height 16}
+                                                        {:op/kind :draw/fill-rect :rect [0 0 32 16] :color [0 1 0 1]}
+                                                        {:op/kind :target/pop}
+                                                        {:op/kind :xr/layer-quad :layer/id :hud :layer/source :ui
+                                                         :layer/space :world
+                                                         :layer/pose {:position [0 0 -2] :orientation [0 0 0 1]}
+                                                         :layer/size [1 0.5] :layer/order 5 :layer/alpha-mode :premultiplied}]
+                                                       (concat (eye-pass :left) (eye-pass :right)))]
+                                       (terminal/put-frame! frames {:xr/session-epoch 1 :xr/frame-seq 1 :frame frame})
+                                       ;; Stale frame-seq 99 in queue too
+                                       (terminal/put-frame! frames {:xr/session-epoch 1 :xr/frame-seq 99 :frame frame})
+                                       (step-raf! 10.0 {:head-pose {:position [0 1.6 0] :orientation [0 0 0 1]}}))
+                                     (is (= 1 (count @submits)))
+                                     (is (= 1 (count @layer-submissions)))
+                                     (is (= :hud (:layer/id (first (first @layer-submissions)))))
+                                     (is (some? (get-in (first (first @layer-submissions)) [:texture :view])))
+                                     ;; Side-by-side stereo viewports [0 0 64 64] and [64 0 64 64] honored
+                                     (let [viewports (keep #(when (= :viewport (first %)) (second %))
+                                                           (mapcat :commands @passes))]
+                                       (is (some #(= [0 0 64 64 0 1] %) viewports))
+                                       (is (some #(= [64 0 64 64 0 1] %) viewports)))
+                                     ;; Stale frame rejected with :stale-xr-frame
+                                     (is (= :stale-xr-frame (:reason (last (values signals)))))
+                                     ;; Frame 2: multiview single pass lowers and draws both eyes
+                                     (let [mv-frame [{:op/kind :xr/multiview-begin
+                                                      :xr/eyes {:left {:view-matrix (math/identity-mat4)
+                                                                       :projection-matrix [1 0 0 0, 0 1 0 0, 0 0 -1 -1, 0 0 -1 0]
+                                                                       :position [-0.03 0 0]}
+                                                                :right {:view-matrix (math/identity-mat4)
+                                                                        :projection-matrix [1 0 0 0, 0 1 0 0, 0 0 -1 -1, 0 0 -1 0]
+                                                                        :position [0.03 0 0]}}}
+                                                     {:op/kind :draw3d/triangles
+                                                      :vertices [[0 0 -2] [1 0 -2] [0 1 -2]]
+                                                      :indices [[0 1 2]] :fill [0 0 1 1]}
+                                                     {:op/kind :xr/multiview-end}]]
+                                       (terminal/put-frame! frames {:xr/session-epoch 1 :xr/frame-seq 2 :frame mv-frame})
+                                       (step-raf! 20.0 {:head-pose {:position [0 1.6 0] :orientation [0 0 0 1]}})
+                                       (is (= 2 (count @submits))))
+                                     ;; Exceeding :max-quad-layers (2) refuses with -8
+                                     (let [too-many (mapv (fn [i]
+                                                            {:op/kind :xr/layer-quad
+                                                             :layer/id (keyword (str "l" i))
+                                                             :layer/source [:external :app]
+                                                             :layer/space :world
+                                                             :layer/pose {:position [0 0 -2] :orientation [0 0 0 1]}
+                                                             :layer/size [1 1] :layer/order i
+                                                             :layer/alpha-mode :opaque})
+                                                          [1 2 3])]
+                                       (terminal/put-frame! frames {:xr/session-epoch 1 :xr/frame-seq 3 :frame too-many})
+                                       (step-raf! 30.0 {:head-pose {:position [0 1.6 0] :orientation [0 0 0 1]}})
+                                       (let [sig (last (values signals))]
+                                         (is (= :wgpu/unsupported (:reason sig)))
+                                         (is (= -8 (:code sig)))))
+                                     ;; Visibility change & external "end" session loss
+                                     (emit-session! "end" #js {})
+                                     (is (nil? @(:xr-session* host)))
+                                     (is (= :lost (:state (last (values events))))))))))
+               (.catch (fn [e] (is false (str e))))
+               (.then (fn [_] (done)))))))
+
+
+(deftest xr-6dof-input-normalization
+  (testing "pure xr/input-packets handles hover/down/move/up and tracking-loss cancel"
+    (let [ray-hit {:origin [0 0 0] :direction [0 0 -1]}
+          base {:input/kind :xr-pointer :generation-id "g1"
+                :xr/session-epoch 1 :xr/frame-seq 1 :time-us 1000}
+          [s1 p1] (xr/input-packets {} base [{:xr/source-id :right-hand :ray ray-hit
+                                              :grip-pose nil :select-value 0.0 :squeeze-value 0.0}])
+          [s2 p2] (xr/input-packets s1 (assoc base :xr/frame-seq 2 :time-us 2000)
+                                    [{:xr/source-id :right-hand :ray ray-hit
+                                      :select-value 1.0 :squeeze-value 0.0}])
+          [s3 p3] (xr/input-packets s2 (assoc base :xr/frame-seq 3 :time-us 3000)
+                                    [{:xr/source-id :right-hand :ray ray-hit
+                                      :select-value 1.0 :squeeze-value 0.5}])
+          [_s4 p4] (xr/input-packets s3 (assoc base :xr/frame-seq 4 :time-us 4000) [])]
+      (is (= [:hover :down :move :cancel] (mapv (comp :phase first) [p1 p2 p3 p4])))
+      (is (= [1 2 3 4] (mapv (comp :input-seq first) [p1 p2 p3 p4])))
+      (is (not (contains? (first p1) :grip-pose)) "nil grip-pose omitted for valid-input?")
+      (is (= :lost (:xr/tracking-state (first p4))))
+      (is (not (contains? (first p4) :ray)) "lost source omits :ray and emits :cancel, never :up"))))
+
+
+(deftest xr-6dof-input-drives-dao-gui-event
+  (async done
+         (let [{:keys [canvas]} (mock-gpu-canvas 128 128)
+               ray-space #js {:kind :right-ray}
+               grip-space #js {:kind :right-grip}
+               src #js {:handedness "right" :targetRayMode "tracked-pointer"
+                        :targetRaySpace ray-space :gripSpace grip-space}
+               {:keys [xr-system emit-session! step-raf!]}
+               (mock-xr-rig {:input-sources [src]})
+               presenter (fn [_session]
+                           {:capabilities {:foveation-levels [:none] :max-quad-layers 2
+                                           :eye-width 64 :eye-height 64}
+                            :eye-target (fn [_] {:view #js {} :depth-view #js {} :width 64 :height 64})
+                            :submit-layers! (fn [_] nil)})
+               frames (make-stream)
+               signals (make-stream)
+               inputs (make-stream)
+               host (with-redefs [gpu/gpu-available? (constantly true)]
+                      (#'web/bind-frame-stream!
+                       canvas frames {:signal-stream signals :generation-id "xr-ev"
+                                      :coordinate-space-id 1}))]
+           (web/effect! host {:effect :wgpu/import-external-texture :device-epoch 1
+                              :foreign/id :app :attachment/gen 1
+                              :width 32 :height 32 :source #js {:id :app}}
+                        {})
+           (-> (web/effect! host {:effect :xr/attach-session :req/id 1 :xr/mode :immersive-vr}
+                            {:xr-system xr-system :presenter presenter :input-stream inputs})
+               (.then (fn [_session]
+                        (let [quad-frame [{:op/kind :xr/layer-quad :layer/id ::panel
+                                           :layer/source [:external :app] :layer/space :world
+                                           :layer/pose {:position [0 0 -2] :orientation [0 0 0 1]}
+                                           :layer/size [2 2] :layer/order 1 :layer/alpha-mode :opaque
+                                           :local-size {:width 200 :height 200}
+                                           :op/meta {:node-id ::panel
+                                                     :touch-action :manipulation
+                                                     :recognizers [(eu/tap-decl ::panel)]}}]]
+                          ;; Frame 1: select down
+                          (terminal/put-frame! frames {:xr/session-epoch 1 :xr/frame-seq 1 :frame quad-frame})
+                          (emit-session! "selectstart" #js {:inputSource src})
+                          (step-raf! 100.0 {:head-pose {:position [0 0 0] :orientation [0 0 0 1]}
+                                            :source-poses {ray-space {:position [0 0 0] :orientation [0 0 0 1]}
+                                                           grip-space {:position [0.2 1.0 -0.3] :orientation [0 0 0 1]}}})
+                          ;; Frame 2: select up -> completes tap
+                          (terminal/put-frame! frames {:xr/session-epoch 1 :xr/frame-seq 2 :frame quad-frame})
+                          (emit-session! "selectend" #js {:inputSource src})
+                          (step-raf! 120.0 {:head-pose {:position [0 0 0] :orientation [0 0 0 1]}
+                                            :source-poses {ray-space {:position [0 0 0] :orientation [0 0 0 1]}}})
+                          ;; Frame 3: tracking lost (ray absent)
+                          (terminal/put-frame! frames {:xr/session-epoch 1 :xr/frame-seq 3 :frame quad-frame})
+                          (step-raf! 140.0 {:head-pose {:position [0 0 0] :orientation [0 0 0 1]}
+                                            :source-poses {}})
+                          ;; Feed presented geometry + normalized :xr runtime-input stream into dao.gui.event
+                          (let [geom (some #(when (= :dao.terminal/presented-geometry (:message/kind %)) %)
+                                           (values signals))
+                                xr-packets (values inputs)
+                                boot [(eu/rt 0 0 :terminal (eu/coordinate-space-change
+                                                             {:generation-id "xr-ev" :coordinate-space-id 1
+                                                              :width 128.0 :height 128.0}))
+                                      (eu/rt 1 0 :geometry geom)
+                                      (eu/rt 2 0 :profile (eu/input-profile {:generation-id "xr-ev"}))
+                                      (eu/rt 3 0 :subscription (eu/sub-add ::sub ::panel :tap))]
+                                xr-envelopes (map-indexed (fn [i env] (assoc env :runtime/seq (+ 4 i)))
+                                                          xr-packets)
+                                {:keys [outputs]} (event/replay (event/initial-state)
+                                                                (into boot xr-envelopes))]
+                            (is (= [:down :up :cancel] (mapv #(get-in % [:runtime/value :phase]) xr-packets)))
+                            (is (= [:right-hand :right-hand :right-hand]
+                                   (mapv #(get-in % [:runtime/value :xr/source-id]) xr-packets)))
+                            (is (not-any? :diagnostic/kind outputs)
+                                (str "unexpected diagnostics: " (pr-str (filter :diagnostic/kind outputs))))
+                            (is (some #(= :tap (:gesture/kind %)) outputs)
+                                "normalized :runtime/source :xr tap triggers dao.gui.event :tap")
+                            (is (some #(and (= :dao.gui.event/subscriber (:dispatch/kind %))
+                                            (= :tap (:event-kind %)))
+                                      outputs)
+                                "tap dispatches to subscribed node")))))
+               (.catch (fn [e] (is false (str e))))
+               (.then (fn [_] (done)))))))
+
+
+(deftest overlay-canvas-styles-apply-through-reagent
+  (let [render-fn (web/postgraphics-widget (make-stream) :platform-view? true)
+        hiccup (render-fn)
+        over-props (get-in hiccup [3 1])
+        converted (js->clj (rtmpl/convert-prop-value over-props) :keywordize-keys true)]
+    (is (= :div (first hiccup)))
+    (is (= :canvas (first (nth hiccup 3))))
+    (is (= 2 (get-in converted [:style :zIndex])))
+    (is (= "none" (get-in converted [:style :pointerEvents])))))
+
+
+(deftest xr-projection-matrix-converts-gl-ndc-to-webgpu-zero-to-one
+  (let [near 0.5
+        far 10.0
+        gl-proj [1.0 0.0 0.0 0.0,
+                 0.0 1.0 0.0 0.0,
+                 0.2 -0.1 (/ (+ far near) (- near far)) -1.0,
+                 0.0 0.0 (/ (* 2.0 far near) (- near far)) 0.0]
+        tilted [1.0 0.0 0.2 0.06,
+                0.0 1.0 -0.1 0.04,
+                0.0 0.0 -1.1 -1.0,
+                0.0 0.0 -1.0 0.0]
+        p (:projection-matrix (xr/eye {:matrix (math/identity-mat4)
+                                       :projection-matrix gl-proj
+                                       :position [-0.03 0.0 0.0]}
+                                      [0 0 64 64]))
+        tp (xr/gl-proj->wgpu tilted)
+        near-clip (math/clip-coords p [0.0 0.0 (- near)])
+        far-clip (math/clip-coords p [0.0 0.0 (- far)])]
+    ;; Indices [2 6 10 14] become 0.5 * (orig[i] + orig[i+1])
+    (is (< (js/Math.abs (- (* 0.5 (+ 0.2 0.06)) (nth tp 2))) 1.0e-6))
+    (is (< (js/Math.abs (- (* 0.5 (+ -0.1 0.04)) (nth tp 6))) 1.0e-6))
+    (is (< (js/Math.abs (- (* 0.5 (+ -1.1 -1.0)) (nth tp 10))) 1.0e-6))
+    (is (< (js/Math.abs (- (* 0.5 (+ -1.0 0.0)) (nth tp 14))) 1.0e-6))
+    ;; Asymmetric WebXR frustum maps -near -> NDC z 0.0 and -far -> NDC z 1.0
+    (is (< (js/Math.abs (/ (nth near-clip 2) (nth near-clip 3))) 1.0e-6))
+    (is (< (js/Math.abs (- 1.0 (/ (nth far-clip 2) (nth far-clip 3)))) 1.0e-6))))
+
+
+(deftest host-event-stream-initializing-and-device-loss-recovery
+  (let [{:keys [canvas device state]} (mock-gpu-canvas 64 64)
+        frames (make-stream)
+        signals (make-stream)
+        events (make-stream)
+        init-calls (atom [])
+        _ (swap! state assoc :state :initializing)
+        host (with-redefs [gpu/gpu-available? (constantly true)
+                           device/start-init! (fn [_ _] nil)]
+               (#'web/bind-frame-stream!
+                canvas frames {:signal-stream signals :event-stream events
+                               :generation-id "init-g"}))]
+    (terminal/put-frame! frames [{:op/kind :draw/fill-rect :rect [0 0 8 8] :color [1 0 0 1]}])
+    (#'web/tick! host)
+    (is (= :not-ready (:reason (last (values signals)))))
+    (device/install-device! state canvas device (pipeline/capabilities {}) "bgra8unorm")
+    (let [ready (last (values events))
+          caps (:capabilities ready)]
+      (is (= :wgpu/ready (:event ready)))
+      (is (= 0 (:req/id ready)))
+      (is (= 2 (:device-epoch ready)))
+      (is (= 1 (:surface-epoch ready)))
+      (is (= 2 (:surface-format ready)))
+      (is (= 1 (:version caps)))
+      (is (vector? (:enabled-features caps)))
+      (is (= 256 (:min_uniform_buffer_offset_alignment caps)))
+      (is (= 256 (:min_storage_buffer_offset_alignment caps)))
+      (is (= 8192 (:max_texture_dimension_2d caps)))
+      (is (= 134217728 (:max_storage_buffer_binding_size caps)))
+      (is (= 4 (:max_bind_groups caps))))
+    (terminal/put-frame! frames [{:op/kind :draw/fill-rect :rect [0 0 8 8] :color [0 1 0 1]}])
+    (#'web/tick! host)
+    ;; Device loss emits r4 §3.3 :wgpu/device-lost AND automatically triggers recovery start-init!
+    (with-redefs [device/start-init! (fn [s c]
+                                       (swap! init-calls conj [(= s state) (= c canvas)])
+                                       (swap! s assoc :state :initializing))]
+      (device/lose-device! state {:reason "driver-reset" :message "GPU process restarted"}))
+    (let [lost (last (values events))]
+      (is (= :wgpu/device-lost (:event lost)))
+      (is (= 0 (:req/id lost)))
+      (is (integer? (:reason lost)))
+      (is (= "GPU process restarted" (:message lost)))
+      (is (= [[true true]] @init-calls) "on-device-lost kicks off recovery start-init! automatically"))
+    (is (true? (:transport-disconnected? @(:binding* host))))
+    ;; Recovery failure (fail!) emits :wgpu/error event
+    (#'device/fail! state "recovery failed" (js/Error. "adapter unavailable"))
+    (let [err (last (values events))]
+      (is (= :wgpu/error (:event err)))
+      (is (= -5 (:code err)))
+      (is (= 1 (:surface-epoch err)))
+      (is (= "adapter unavailable" (:message err))))
+    ;; Reinstall device -> :wgpu/ready triggers :dao.terminal/reset with fresh generation
+    (let [resets-before (count (filter #(= :dao.terminal/reset (:message/kind %)) (values signals)))]
+      (device/install-device! state canvas device (pipeline/capabilities {}) "bgra8unorm")
+      (is (= (inc resets-before)
+             (count (filter #(= :dao.terminal/reset (:message/kind %)) (values signals))))))))
+
+
+(deftest device-lost-detaches-xr-and-attach-failure-clears-pending
+  (async done
+         (let [{:keys [canvas device state]} (mock-gpu-canvas 64 64)
+               {:keys [xr-system ended?]} (mock-xr-rig {})
+               presenter (fn [_]
+                           {:capabilities {:eye-width 32 :eye-height 32}
+                            :eye-target (fn [_] {:view #js {} :depth-view #js {} :width 32 :height 32})})
+               frames (make-stream)
+               events (make-stream)
+               host (with-redefs [gpu/gpu-available? (constantly true)]
+                      (#'web/bind-frame-stream! canvas frames {:event-stream events}))]
+           (-> (web/effect! host {:effect :xr/attach-session :req/id 1 :xr/mode :immersive-vr}
+                            {:xr-system xr-system :presenter presenter})
+               (.then (fn [_]
+                        (is (some? @(:xr-session* host)))
+                        (device/lose-device! state {:reason "gpu-lost"})
+                        (is (nil? @(:xr-session* host)))
+                        (is (true? @ended?))
+                        ;; Synchronous xr/attach! failure clears pending session & emits :wgpu/unsupported
+                        (device/install-device! state canvas device (pipeline/capabilities {}) "bgra8unorm")
+                        (with-redefs [xr/attach! (fn [& _] (throw (js/Error. "boom")))]
+                          (web/effect! host {:effect :xr/attach-session :req/id 2 :xr/mode :immersive-vr} {}))
+                        (is (nil? @(:xr-session* host)))
+                        (is (= :wgpu/unsupported (:event (last (values events)))))))
+               (.catch (fn [e] (is false (str e))))
+               (.then (fn [_] (done)))))))
+
+
+(deftest widget-interval-runs-while-xr-pending-and-pauses-when-active
+  (let [{:keys [canvas state]} (mock-gpu-canvas 64 64)
+        frames (make-stream)
+        events (make-stream)
+        tick-fn* (atom nil)
+        host* (atom nil)
+        cleared* (atom false)
+        old-set (.-setInterval js/globalThis)
+        old-clear (.-clearInterval js/globalThis)]
+    (set! (.-setInterval js/globalThis) (fn [f _ms] (reset! tick-fn* f) 77))
+    (set! (.-clearInterval js/globalThis) (fn [id] (when (= 77 id) (reset! cleared* true))))
+    (try
+      (let [render-fn (with-redefs [gpu/gpu-available? (constantly true)]
+                        (web/postgraphics-widget frames :event-stream events
+                                                 :host-ref #(reset! host* %)))
+            hiccup (render-fn)
+            ref-fn (get-in hiccup [1 :ref])]
+        (ref-fn canvas)
+        (is (some? @host*))
+        (is (fn? @tick-fn*))
+        ;; Pending XR attach does NOT pause regular widget interval ticks
+        (reset! (:xr-session* @host*) {:pending? true :xr/session-epoch 1})
+        (terminal/put-frame! frames [{:op/kind :draw/fill-rect :rect [0 0 8 8] :color [1 0 0 1]}])
+        (@tick-fn*)
+        (is (= :dao.stream/blocked
+               (:dao.stream/outcome (stream/next frames (get-in @(:binding* @host*) [:cursor]))))
+            "frame consumed while XR session is :pending?")
+        ;; Real active XR session DOES pause regular widget interval ticks
+        (reset! (:xr-session* @host*) {:xr/session-epoch 1 :detach! (fn [] nil)})
+        (terminal/put-frame! frames [{:op/kind :draw/fill-rect :rect [0 0 8 8] :color [0 1 0 1]}])
+        (@tick-fn*)
+        (is (= :dao.stream/ok
+               (:dao.stream/outcome (stream/next frames (get-in @(:binding* @host*) [:cursor]))))
+            "interval leaves frame unconsumed for XR RAF while session is active")
+        (ref-fn nil)
+        (is (true? @cleared*))
+        ;; Unmount clears device callbacks so post-unmount device events do not fire
+        (is (nil? (:on-device-lost @state)))
+        (is (nil? (:on-device-ready @state)))
+        (is (nil? (:on-device-error @state)))
+        (let [count-before (count (values events))]
+          (device/lose-device! state {:reason "post-unmount"})
+          (is (= count-before (count (values events))))))
+      (finally
+        (set! (.-setInterval js/globalThis) old-set)
+        (set! (.-clearInterval js/globalThis) old-clear)))))

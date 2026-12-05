@@ -1,29 +1,15 @@
 (ns dao.gui.foreign-surface
-  (:require [dao.postgraphics.math :as m]
-            [dao.postgraphics.validation :as v]))
+  (:require [dao.postgraphics.math :as m]))
 
 
 (def ^:private non-axis-aligned ::non-axis-aligned)
-
-
-(defn- axis-aligned?
-  "True when a column-major mat4 is a 2D affine transform whose linear part
-   is positive diagonal (translation plus positive per-axis scale): every
-   axis-aligned rect it places stays axis-aligned. Rotation, reflection, shear,
-   and perspective do not."
-  [mat]
-  (and (m/matrix4-affine? mat)
-       (m/approx-zero? (nth mat 1))
-       (m/approx-zero? (nth mat 4))
-       (> (double (nth mat 0)) v/EPSILON)
-       (> (double (nth mat 5)) v/EPSILON)))
 
 
 (defn- clip-kind
   "Return :axis-aligned when the clip's transform is positive diagonal 2D
    affine, or the non-axis-aligned marker when rotated/sheared/reflected."
   [mat]
-  (if (axis-aligned? mat)
+  (if (m/axis-aligned-2d? mat)
     :axis-aligned
     non-axis-aligned))
 
@@ -38,7 +24,7 @@
   (let [model (peek models)]
     (cond
       (= :world-3d (:region/space op)) {:unsupported :world-3d-space}
-      (not (axis-aligned? model)) {:unsupported :non-axis-aligned-transform}
+      (not (m/axis-aligned-2d? model)) {:unsupported :non-axis-aligned-transform}
       (some #{non-axis-aligned} clips) {:unsupported :non-axis-aligned-clip}
       (nil? rect) {:unsupported :non-axis-aligned-transform}
       :else {:rect (m/transformed-rect (m/matrix4->affine model) rect)})))
