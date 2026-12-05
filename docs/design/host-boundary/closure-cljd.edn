@@ -3,8 +3,8 @@
 {:lane :cljd,
  :root yin.repl.main,
  :features #{:cljd :clj},
- :total 165,
- :shared 159,
+ :total 167,
+ :shared 161,
  :lane-specific 6,
  :class-legend
  {:codec-track "codec track, untouched (§8.3)",
@@ -569,6 +569,10 @@
    :ns yin.vm.semantic.frame,
    :shared true,
    :classes #{:none}}
+  {:file "src/cljc/yin/vm/semantic/layout.cljc",
+   :ns yin.vm.semantic.layout,
+   :shared true,
+   :classes #{:none}}
   {:file "src/cljc/yin/vm/semantic/linearize.cljc",
    :ns yin.vm.semantic.linearize,
    :shared true,
@@ -631,6 +635,10 @@
    :classes #{:none}}
   {:file "src/cljc/yin/vm/ucf/holder/inbox.cljc",
    :ns yin.vm.ucf.holder.inbox,
+   :shared true,
+   :classes #{:none}}
+  {:file "src/cljc/yin/vm/ucf/holder/kernel.cljc",
+   :ns yin.vm.ucf.holder.kernel,
    :shared true,
    :classes #{:none}}
   {:file "src/cljc/yin/vm/ucf/holder/reader.cljc",
