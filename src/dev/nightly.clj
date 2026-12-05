@@ -25,7 +25,8 @@
    (clojure -P -M:test: ~/.m2 + ~/.gitlibs) runs in the primary before
    fan-out so the lanes never fetch into the shared caches concurrently.
    Per-lane summaries are appended serially after the futures join.
-     --list-slow [clone-dir]  discover and print slow commands without running them
+     --list-slow [clone-dir] [--now]  print slow commands; --now also checks
+                     clone hygiene before discovery (and cleans generated dirt)
      NIGHTLY_SLOW_VAR_SHARDS=1 opts in to the measured namespace set; a
                      comma-separated namespace list selects a custom set.
                      Unset or blank keeps whole-namespace scheduling.
@@ -124,82 +125,160 @@
       :else (set (map (comp symbol str/trim) (str/split setting #","))))))
 
 
-;; JVM namespace wall seconds from Jupiter 20261123-0018-slow-runs.txt.
-;; PHP e2e uses the 29,887s observed lower bound at audit time (audit
-;; 1795470000000), rather than the later terminal row. Red rows are estimates:
-;; failures may have shortened the work. Unknown/new namespaces use 500s.
-;; Refresh from NDJSON once 10fccf2e nightly timing data exists; per-var
-;; durations and repeated JVM setup costs are not measured by this table.
+;; Jupiter run-id 20261203-03, runs-ndjson.txt: job wall seconds.
+;; Sharded namespace totals sum job times (including repeated JVM startup).
+;; Per-var durations were not recorded: allocate each observed shard equally
+;; among its vars as an estimate, not an individual measurement. Red job
+;; timings may be shortened; unobserved namespaces/vars retain the 500s fallback.
 (def ^:private slow-weights
-  {"dao.test-slow" 8
-   "dao.star.driver-test" 15
-   "yang.clojure.stream-eval-test" 33
-   "dao.space.dht-test" 48
-   "yang.python.antlr.dht-import-test" 134
-   "yang.python.antlr.float-address-test" 40
-   "yang.python.antlr.float-text-test" 8
-   "yang.php.antlr.generators-test" 358
-   "yang.python.antlr.int-contract-test" 36
-   ;; Newly discovered metadata-style slow vars were absent from the receipt.
-   "yang.call.exception-contract-test" 500
-   "yang.python.antlr.exception-call-test" 500
-   "yang.call.exception-source-test" 746
-   "yang.python.antlr.e2e-c1-test" 768
-   "yang.python.antlr.int-heap-test" 60
-   "yang.python.antlr.int-literal-test" 27
-   "yang.call.python-exception-test" 931
-   "yang.python.antlr.c3-gate-test" 995
-   "yang.python.antlr.c3-gate-parser-test" 1005
-   "yang.python.antlr.prelude-parity-test" 136
-   "yang.python.antlr.linked-prelude-test" 316
-   "yang.python.antlr.int-conv-test" 908
-   "yang.python.antlr.publication-test" 176
-   "yang.python.antlr.import-test" 1187
-   "yang.python.antlr.linked-safepoint-test" 412
-   "yang.typescript.antlr.class-prelude-test" 112
-   "yang.python.antlr.int-ops-test" 703
-   "yang.python.antlr.int-ops-parser-test" 717
-   "yang.python.antlr.siteset-test" 349
-   "yang.typescript.antlr.linked-prelude-test" 298
-   "yang.typescript.antlr.prelude-parity-test" 85
-   "yang.typescript.antlr.prelude-test" 52
-   "yang.typescript.antlr.safepoint-test" 270
-   "yang.python.antlr.e2e-c2-test" 1995
-   "yang.typescript.antlr.string-forms-test" 49
-   "yin.repl.ast-query-e2e-test" 38
-   "yang.typescript.antlr.lower-test" 575
-   "yin.repl.dht-head-test" 56
-   "yang.python.antlr.safepoint-test" 904
-   "yin.repl.dht-test" 101
-   "yin.repl.main-test" 104
-   "yin.repl.query-test" 84
-   "yin.vm.linker.cross-host-transfer-test" 69
-   "yin.vm.linker.dht-end-to-end-test" 30
-   "yin.vm.linker-test" 83
-   "yang.call.php-exception-test" 2501
-   "yang.typescript.antlr.source-call-test" 761
-   "yin.vm.ucf.compose-rows-test" 13
-   "yin.vm.ucf.holder.driver-test" 20
-   "yin.vm.ucf.rows-test" 91
-   "yin.vm.semantic.derive-test" 362
-   "yin.vm.semantic.scan-test" 183
-   "yin.vm.ucf.stage-e-rows-test" 51
-   "yin.repl.dht-process-test" 738
-   "yang.python.antlr.e2e-test" 3109
-   "yin.vm.ucf.stage-e-process-test" 698
-   "yin.repl.python-antlr-test" 1457
-   "yang.typescript.antlr.object-e2e-test" 2271
-   "yang.typescript.antlr.e2e-test" 2754
-   "yin.vm.semantic.safepoint-harness-test" 5078
-   "yang.php.antlr.include-test" 9130
-   "yang.typescript.antlr.corpus-test" 8959
-   "yang.php.antlr.e2e-test" 29887})
+  {"dao.test-slow" 8 ; absent from this receipt; retain the previous estimate
+   "dao.space.dht-test" 51
+   "dao.star.driver-test" 12
+   "yang.call.exception-contract-test" 990
+   "yang.call.exception-source-test" 865
+   "yang.call.php-exception-test" 2839
+   "yang.call.python-exception-test" 977
+   "yang.clojure.stream-eval-test" 34
+   "yang.php.antlr.e2e-test" 60672
+   "yang.php.antlr.generators-test" 424
+   "yang.php.antlr.include-test" 10829
+   "yang.python.antlr.c3-gate-parser-test" 1070
+   "yang.python.antlr.c3-gate-test" 1072
+   "yang.python.antlr.dht-import-test" 551
+   "yang.python.antlr.e2e-c1-test" 837
+   "yang.python.antlr.e2e-c2-test" 1941
+   "yang.python.antlr.e2e-test" 3553
+   "yang.python.antlr.exception-call-test" 1015
+   "yang.python.antlr.float-address-test" 50
+   "yang.python.antlr.float-text-test" 9
+   "yang.python.antlr.import-test" 1266
+   "yang.python.antlr.int-contract-test" 46
+   "yang.python.antlr.int-conv-test" 919
+   "yang.python.antlr.int-heap-test" 68
+   "yang.python.antlr.int-literal-test" 29
+   "yang.python.antlr.int-ops-parser-test" 813
+   "yang.python.antlr.int-ops-test" 804
+   "yang.python.antlr.linked-prelude-test" 361
+   "yang.python.antlr.linked-safepoint-test" 489
+   "yang.python.antlr.prelude-parity-test" 153
+   "yang.python.antlr.publication-test" 200
+   "yang.python.antlr.safepoint-test" 903
+   "yang.python.antlr.siteset-test" 384
+   "yang.typescript.antlr.class-prelude-test" 129
+   "yang.typescript.antlr.corpus-test" 11114
+   "yang.typescript.antlr.e2e-test" 2864
+   "yang.typescript.antlr.linked-prelude-test" 302
+   "yang.typescript.antlr.lower-test" 661
+   "yang.typescript.antlr.object-e2e-test" 2254
+   "yang.typescript.antlr.prelude-parity-test" 89
+   "yang.typescript.antlr.prelude-test" 57
+   "yang.typescript.antlr.safepoint-test" 293
+   "yang.typescript.antlr.source-call-test" 804
+   "yang.typescript.antlr.string-forms-test" 52
+   "yin.repl.ast-query-e2e-test" 42
+   "yin.repl.dht-head-test" 64
+   "yin.repl.dht-process-test" 759
+   "yin.repl.dht-test" 105
+   "yin.repl.main-test" 122
+   "yin.repl.python-antlr-test" 1576
+   "yin.repl.query-test" 96
+   "yin.vm.linker-test" 90
+   "yin.vm.linker.cross-host-transfer-test" 79
+   "yin.vm.linker.dht-end-to-end-test" 34
+   "yin.vm.semantic.derive-test" 404
+   "yin.vm.semantic.safepoint-harness-test" 6193
+   "yin.vm.semantic.scan-test" 194
+   "yin.vm.ucf.compose-rows-test" 15
+   "yin.vm.ucf.holder.driver-test" 23
+   "yin.vm.ucf.rows-test" 105
+   "yin.vm.ucf.stage-e-process-test" 774
+   "yin.vm.ucf.stage-e-rows-test" 57})
+
+(def ^:private slow-var-weights
+  {"yang.php.antlr.e2e-test/fixtures-on-every-vm-test" 4206.572
+   "yang.php.antlr.e2e-test/phpt-bug40809-stress-test" 4206.572
+   "yang.php.antlr.e2e-test/phpt-gc-012-stress-test" 4206.572
+   "yang.php.antlr.e2e-test/permutation-corpus-full-test" 7328.669
+   "yang.php.antlr.e2e-test/phpt-bug44069-stress-test" 7328.669
+   "yang.php.antlr.e2e-test/phpt-gc-013-stress-test" 7328.669
+   "yang.php.antlr.e2e-test/phpt-bug39438-stress-test" 980.979
+   "yang.php.antlr.e2e-test/phpt-bug63055-stress-test" 980.979
+   "yang.php.antlr.e2e-test/phpt-gc-023-stress-test" 980.979
+   "yang.php.antlr.e2e-test/phpt-bug40261-stress-test" 7707.710
+   "yang.php.antlr.e2e-test/phpt-bug64660-stress-test" 7707.710
+   "yang.php.antlr.e2e-test/stage0-enabled-fixtures-on-every-vm-test" 7707.710
+   "yang.php.antlr.include-test/constant-admission-linked-test" 652.897
+   "yang.php.antlr.include-test/missing-stage-refusals-are-data-test" 652.897
+   "yang.php.antlr.include-test/cyclic-init-with-registered-tick-handler-test" 453.808
+   "yang.php.antlr.include-test/mutual-include-ticks-on-every-vm-test" 453.808
+   "yang.php.antlr.include-test/cyclic-module-initialization-does-not-run-bodies-test" 4102.058
+   "yang.php.antlr.include-test/p6-fixtures-linked-on-every-vm-test" 4102.058
+   "yang.php.antlr.include-test/linked-profile-matches-bundled-test" 411.937
+   "yang.python.antlr.e2e-test/annotated-assignment-test" 63.695
+   "yang.python.antlr.e2e-test/builtin-fallback-before-module-binding-test" 63.695
+   "yang.python.antlr.e2e-test/classes-test" 63.695
+   "yang.python.antlr.e2e-test/escape-restores-handlers-test" 63.695
+   "yang.python.antlr.e2e-test/floats-are-tagged-test" 63.695
+   "yang.python.antlr.e2e-test/fstring-test" 63.695
+   "yang.python.antlr.e2e-test/integer-limits-are-guest-exceptions-test" 63.695
+   "yang.python.antlr.e2e-test/lists-alias-and-index-test" 63.695
+   "yang.python.antlr.e2e-test/numeric-hash-test" 63.695
+   "yang.python.antlr.e2e-test/shadow-then-delete-builtin-test" 63.695
+   "yang.python.antlr.e2e-test/try-else-and-reraise-test" 63.695
+   "yang.python.antlr.e2e-test/undefined-global-is-name-error-test" 63.695
+   "yang.python.antlr.e2e-test/arithmetic-and-print-test" 82.601
+   "yang.python.antlr.e2e-test/builtin-lookup-order-test" 82.601
+   "yang.python.antlr.e2e-test/closures-and-nonlocal-test" 82.601
+   "yang.python.antlr.e2e-test/exact-numeric-keys-test" 82.601
+   "yang.python.antlr.e2e-test/for-range-list-else-test" 82.601
+   "yang.python.antlr.e2e-test/function-objects-test" 82.601
+   "yang.python.antlr.e2e-test/keyboard-interrupt-is-a-builtin-test" 82.601
+   "yang.python.antlr.e2e-test/long-loops-test" 82.601
+   "yang.python.antlr.e2e-test/recursion-error-is-a-builtin-test" 82.601
+   "yang.python.antlr.e2e-test/strings-test" 82.601
+   "yang.python.antlr.e2e-test/try-except-raise-test" 82.601
+   "yang.python.antlr.e2e-test/unhashable-test" 82.601
+   "yang.python.antlr.e2e-test/assert-statement-test" 85.586
+   "yang.python.antlr.e2e-test/class-attributes-and-identity-test" 85.586
+   "yang.python.antlr.e2e-test/decorator-test" 85.586
+   "yang.python.antlr.e2e-test/filtered-range-comprehension-repl-test" 85.586
+   "yang.python.antlr.e2e-test/forward-capture-test" 85.586
+   "yang.python.antlr.e2e-test/global-declaration-test" 85.586
+   "yang.python.antlr.e2e-test/keyboard-interrupt-test" 85.586
+   "yang.python.antlr.e2e-test/module-namespace-is-a-dict-test" 85.586
+   "yang.python.antlr.e2e-test/recursion-test" 85.586
+   "yang.python.antlr.e2e-test/sys-is-refused-test" 85.586
+   "yang.python.antlr.e2e-test/unbound-local-test" 85.586
+   "yang.python.antlr.e2e-test/while-break-continue-test" 85.586
+   "yang.python.antlr.e2e-test/boolean-operators-test" 64.200
+   "yang.python.antlr.e2e-test/class-body-reads-class-namespace-then-globals-test" 64.200
+   "yang.python.antlr.e2e-test/dict-order-and-key-normalization-test" 64.200
+   "yang.python.antlr.e2e-test/filtered-range-comprehension-test" 64.200
+   "yang.python.antlr.e2e-test/fstring-spec-test" 64.200
+   "yang.python.antlr.e2e-test/integer-is-test" 64.200
+   "yang.python.antlr.e2e-test/lambda-test" 64.200
+   "yang.python.antlr.e2e-test/named-unicode-escape-test" 64.200
+   "yang.python.antlr.e2e-test/recursion-under-real-hooks-test" 64.200
+   "yang.python.antlr.e2e-test/too-many-arguments-test" 64.200
+   "yang.python.antlr.e2e-test/uncaught-exception-test" 64.200
+   "yang.python.antlr.e2e-test/zero-division-test" 64.200
+   "yang.typescript.antlr.corpus-test/t1-bundled-matches-node-test" 1113.368
+   "yang.typescript.antlr.corpus-test/t3-bundled-matches-node-test" 1113.368
+   "yang.typescript.antlr.corpus-test/t1-linked-matches-node-test" 2587.499
+   "yang.typescript.antlr.corpus-test/t3-linked-matches-node-test" 2587.499
+   "yang.typescript.antlr.corpus-test/t2-bundled-matches-node-test" 1130.495
+   "yang.typescript.antlr.corpus-test/t2-linked-matches-node-test" 2581.881
+   "yin.vm.semantic.safepoint-harness-test/aligned-boundaries-canonical-equality" 1296.817
+   "yin.vm.semantic.safepoint-harness-test/every-row-every-segment-matches-the-reference" 1296.817
+   "yin.vm.semantic.safepoint-harness-test/cross-engine-canonical-equality" 32.040
+   "yin.vm.semantic.safepoint-harness-test/cross-engine-lowering" 42.733
+   "yin.vm.semantic.safepoint-harness-test/every-returned-boundary" 3524.815})
 
 (defn- slow-weight
   [manifest {:keys [ns vars]}]
   (let [whole (get slow-weights ns 500)]
     (if (seq vars)
-      (* whole (/ (count vars) (get manifest (symbol ns))))
+      (reduce + (map #(get slow-var-weights % (/ whole (get manifest (symbol ns)))) vars))
       whole)))
 
 (defn- slow-schedule
@@ -229,7 +308,7 @@
     (->> manifest
          (mapcat (fn [[n _]]
                    (if-let [vs (seq (get vars n))]
-                     (let [k (min 4 (count vs))]
+                     (let [k (min (if (= n 'yang.php.antlr.e2e-test) 12 4) (count vs))]
                        (mapv (fn [i]
                                {:ns (str n) :shard (inc i)
                                 :vars (mapv str (take-nth k (drop i vs)))})
@@ -293,12 +372,49 @@
   (spit summary (str msg "\n") :append true))
 
 
+(def ^:private generated-dirt-paths
+  #{".flutter-plugins-dependencies" "test/yang/call/depth_probe.edn"})
+
+(defn- check-clone-hygiene!
+  "Clean only known unstaged generated files; refuse every other tracked
+   change and untracked files outside known build-output directories."
+  [clone-dir sha log]
+  (let [status (fn []
+                 (let [result (psh {:dir clone-dir :out :string :err :string :continue true}
+                                   "git" "status" "--porcelain=v1" "-z" "--no-renames"
+                                   "--untracked-files=all")]
+                   (when-not (zero? (:exit result))
+                     (throw (ex-info "git status failed" {:clone clone-dir :rc (:exit result)})))
+                   (remove str/blank? (str/split (:out result) #"\u0000"))))
+        rows (status)
+        generated (->> rows
+                       (filter #(and (#{" M" " D"} (subs % 0 2))
+                                     (generated-dirt-paths (subs % 3))))
+                       (mapv #(subs % 3)))]
+    (when (seq generated)
+      (let [result (apply psh {:dir clone-dir :out :string :err :string :continue true}
+                          "git" "restore" "--worktree" "--" generated)]
+        (when-not (zero? (:exit result))
+          (throw (ex-info "generated dirt cleanup failed" {:clone clone-dir :rc (:exit result)})))
+        (log (str "regenerated dirt cleaned in " clone-dir ": " (str/join ", " generated)))))
+    (let [dangerous (remove #(and (str/starts-with? % "?? ")
+                                  (re-find #"^(?:build/|target[^/]*/|node_modules/|\.clojuredart/|lib/cljd-out/)"
+                                           (subs % 3)))
+                            (status))
+          head (psh {:dir clone-dir :out :string :err :string :continue true}
+                    "git" "rev-parse" "HEAD")]
+      (when (or (seq dangerous) (not (zero? (:exit head))) (not= sha (str/trim (:out head))))
+        (throw (ex-info "clone dirty, status failed, or HEAD mismatched"
+                        {:clone clone-dir :status (vec dangerous) :expected sha :head (:out head)}))))))
+
+
 (defn- ensure-lane-clone!
   "Guarantee clone-dir exists at exactly sha (per-clone lane fan-out).
    A missing clone is created from the primary's origin URL; an existing one
    fetches. The sha is always checked out detached — never trust a previous
    HEAD, and a failed checkout is a failure: a lane on stale HEAD must not
-   report ready. Returns 0 or the first failed git step's exit code."
+   report ready. Returns the mise-trust exit code; failed git or hygiene
+   steps throw before the lane can run."
   [primary clone-dir sha log]
   (when-not (fs/exists? (str clone-dir "/.git"))
     (let [url (git-out primary "remote" "get-url" "origin")
@@ -307,19 +423,16 @@
       (if (zero? rc)
         (log (str "lane clone created: " clone-dir))
         (throw (ex-info (str "lane clone failed: " clone-dir) {:rc rc})))))
-  (let [frc (:exit (psh {:dir clone-dir :continue true} "git" "fetch" "origin"))
-        crc (:exit (psh {:dir clone-dir :continue true}
-                        "git" "checkout" "-q" "--detach" sha))
-        ;; a fresh lane clone is untrusted; the first bb shim call inside it
-        ;; refuses until trusted (measured on shiva 2026-11-05: both lanes
-        ;; died in 0s on exactly this)
-        trc (if (fs/which "mise")
-              (:exit (psh {:dir clone-dir :continue true} "mise" "trust"))
-              0)]
-    (when-not (zero? frc) (log (str "FAIL: fetch in " clone-dir)))
-    (when-not (zero? crc) (log (str "FAIL: checkout " sha " in " clone-dir)))
-    (when-not (zero? trc) (log (str "FAIL: mise trust in " clone-dir)))
-    (if (zero? frc) (max crc trc) frc)))
+  ;; Do not discard source changes or untracked user files, even in a reused
+  ;; lane clone. Check its current HEAD before checkout and the pinned SHA after.
+  (check-clone-hygiene! clone-dir (git-out clone-dir "rev-parse" "HEAD") log)
+  (doseq [args [["fetch" "origin"] ["checkout" "-q" "--detach" sha]]]
+    (let [rc (:exit (apply psh {:dir clone-dir :continue true} "git" args))]
+      (when-not (zero? rc) (throw (ex-info "lane git step failed" {:args args :rc rc})))))
+  (check-clone-hygiene! clone-dir sha log)
+  (let [trc (if (fs/which "mise")
+              (:exit (psh {:dir clone-dir :continue true} "mise" "trust")) 0)]
+    trc))
 
 
 (defn- lane-clones
@@ -491,6 +604,14 @@
     ;; pin protocol
     (when-not (zero? (:exit (psh {:dir clone :continue true} "git" "fetch" "origin")))
       (log "FAIL: git fetch"))
+    ;; Generated files can otherwise prevent checkout when the pinned commit
+    ;; changes them. Refuse dangerous dirt before attempting any checkout.
+    (try
+      (check-clone-hygiene! clone (git-out clone "rev-parse" "HEAD") log)
+      (catch Exception e
+        (log (str "FAIL: primary clone hygiene: " (ex-message e) " " (pr-str (ex-data e))))
+        (log "FAIL: lane preparation failed; refusing fan-out")
+        (System/exit 1)))
     (let [sha (or pin-sha (git-out clone "rev-parse" "origin/master"))
           ;; the sha every lane (including the lane clones) must run at; the
           ;; pin-read branch below rebinds it to the validated pin's sha, so
@@ -566,7 +687,15 @@
                   (catch Exception e
                     (reset! rc 1)
                     (log (str "FAIL lane-clone " lane ": [" (some-> e class .getSimpleName)
-                              "] " (ex-message e))))))
+                              "] " (ex-message e) " " (pr-str (ex-data e)))))))
+            _ (try
+                (check-clone-hygiene! clone @run-sha log)
+                (catch Exception e
+                  (reset! rc 1)
+                  (log (str "FAIL: primary clone hygiene: " (ex-message e) " " (pr-str (ex-data e))))))
+            _ (when-not (zero? @rc)
+                (log "FAIL: lane preparation failed; refusing fan-out")
+                (System/exit 1))
             run-lane (fn [lane]
                        (let [t0 (System/currentTimeMillis)]
                          (try
@@ -604,7 +733,11 @@
 
 (when (= *file* (System/getProperty "babashka.file"))
   (if (= "--list-slow" (first *command-line-args*))
-    (let [clone (or (second *command-line-args*) ".")
+    (let [args (rest *command-line-args*)
+          clone (or (first (remove #(str/starts-with? % "--") args)) ".")
+          _ (when (some #{"--now"} args)
+              (check-clone-hygiene! clone (git-out clone "rev-parse" "HEAD")
+                                    #(binding [*out* *err*] (println %))))
           out (str (fs/create-temp-dir {:prefix "nightly-slow-list-"}))
           manifest (slow-manifest clone out)]
       (doseq [item (slow-schedule clone out manifest)]
