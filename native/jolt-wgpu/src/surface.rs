@@ -8,6 +8,10 @@
 //! - bytes `8..16`:  `u64 object`   (nonzero native pointer bits)
 //! - bytes `16..24`: `u64 display`  (must be `0` for AppKit and Android)
 //! - bytes `24..32`: `u64 reserved` (must be `0`)
+//!
+//! Layout 2 retains the platform, window and display fields. It instead
+//! carries alpha mode at `24..28`, surface slot at `28..32`, and reserved
+//! zero bytes at `32..40`.
 use super::*;
 
 pub(super) struct WindowSurface {
@@ -51,15 +55,19 @@ pub(super) fn android_pointer(b: &[u8]) -> Result<usize> {
 pub(super) fn uikit_pointer(b: &[u8]) -> Result<usize> {
     descriptor(b, 32)?;
     if u32at(b, 4) != 2 || u64at(b, 8) == 0 || u64at(b, 16) != 0 || u64at(b, 24) != 0 {
-        return fail(-7, "expected UIKit UIView handle with zero display/reserved slots");
+        return fail(
+            -7,
+            "expected UIKit UIView handle with zero display/reserved slots",
+        );
     }
     usize::try_from(u64at(b, 8)).map_err(|_| (-7, "UIView pointer overflow".into()))
 }
 
-pub(super) fn configuration(
+fn configuration(
     caps: &wgpu::SurfaceCapabilities,
     w: u32,
     h: u32,
+    requested_alpha: Option<wgpu::CompositeAlphaMode>,
 ) -> Result<wgpu::SurfaceConfiguration> {
     let format = [
         wgpu::TextureFormat::Bgra8Unorm,
@@ -68,10 +76,17 @@ pub(super) fn configuration(
     .into_iter()
     .find(|f| caps.formats.contains(f))
     .ok_or_else(|| (-8, "surface has no non-sRGB UNORM format".into()))?;
-    let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+    let alpha_mode = if let Some(requested) = requested_alpha {
+        if !caps.alpha_modes.contains(&requested) {
+            return fail(-8, "requested surface alpha mode unavailable");
+        }
+        requested
+    } else if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
         wgpu::CompositeAlphaMode::Opaque
     } else if cfg!(target_os = "android")
-        && caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Inherit)
+        && caps
+            .alpha_modes
+            .contains(&wgpu::CompositeAlphaMode::Inherit)
     {
         // Android Vulkan surfaces (VK_KHR_android_surface / SurfaceFlinger) commonly
         // advertise INHERIT rather than OPAQUE; opacity is controlled by the native window.
@@ -162,7 +177,9 @@ pub(super) fn main_thread() -> Result<()> {
 }
 #[cfg(target_os = "ios")]
 pub(super) fn main_thread() -> Result<()> {
-    if unsafe { pthread_main_np() } != 0 { Ok(()) } else {
+    if unsafe { pthread_main_np() } != 0 {
+        Ok(())
+    } else {
         fail(-1, "UIKit surface operations require the iOS main thread")
     }
 }
@@ -190,7 +207,11 @@ impl Drop for AndroidWindow {
 struct UIKitView(usize);
 #[cfg(target_os = "ios")]
 impl Drop for UIKitView {
-    fn drop(&mut self) { unsafe { objc_release(self.0 as *mut std::ffi::c_void); } }
+    fn drop(&mut self) {
+        unsafe {
+            objc_release(self.0 as *mut std::ffi::c_void);
+        }
+    }
 }
 impl WindowSurface {
     pub fn new(
@@ -200,6 +221,20 @@ impl WindowSurface {
         h: u32,
         b: &[u8],
     ) -> Result<Self> {
+        let mut legacy = [0; 32];
+        let (b, alpha) = if b.len() == 40 && u32at(b, 0) == 2 {
+            let alpha = match u32at(b, 24) {
+                0 => wgpu::CompositeAlphaMode::Opaque,
+                1 => wgpu::CompositeAlphaMode::PreMultiplied,
+                2 => wgpu::CompositeAlphaMode::PostMultiplied,
+                _ => return fail(-7, "invalid surface alpha mode"),
+            };
+            legacy[..24].copy_from_slice(&b[..24]);
+            legacy[..4].copy_from_slice(&1u32.to_le_bytes());
+            (legacy.as_slice(), Some(alpha))
+        } else {
+            (b, None)
+        };
         #[cfg(target_os = "macos")]
         {
             let pointer = appkit_pointer(b)?;
@@ -221,7 +256,7 @@ impl WindowSurface {
             };
             let surface = unsafe { instance.create_surface_unsafe(target) }
                 .map_err(|e| (-5, e.to_string()))?;
-            let config = configuration(&surface.get_capabilities(adapter), w, h)?;
+            let config = configuration(&surface.get_capabilities(adapter), w, h, alpha)?;
             Ok(Self {
                 surface,
                 config,
@@ -249,7 +284,7 @@ impl WindowSurface {
             };
             let surface = unsafe { instance.create_surface_unsafe(target) }
                 .map_err(|e| (-5, e.to_string()))?;
-            let config = configuration(&surface.get_capabilities(adapter), w, h)?;
+            let config = configuration(&surface.get_capabilities(adapter), w, h, alpha)?;
             Ok(Self {
                 surface,
                 config,
@@ -275,12 +310,17 @@ impl WindowSurface {
             };
             let surface = unsafe { instance.create_surface_unsafe(target) }
                 .map_err(|e| (-5, e.to_string()))?;
-            let config = configuration(&surface.get_capabilities(adapter), w, h)?;
-            Ok(Self { surface, config, lost: false, _view: view })
+            let config = configuration(&surface.get_capabilities(adapter), w, h, alpha)?;
+            Ok(Self {
+                surface,
+                config,
+                lost: false,
+                _view: view,
+            })
         }
         #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
         {
-            let _ = (instance, adapter, w, h, b);
+            let _ = (instance, adapter, w, h, b, alpha);
             fail(
                 -8,
                 "SURF_WINDOW is implemented only for macOS AppKit and Android ANativeWindow",
@@ -321,7 +361,7 @@ impl AcquiredFrame<'_> {
             texture.present();
             Context::check(scope, -7)?;
         }
-        self.context.record(1, req);
+        self.context.record_presented(req);
         if self.suboptimal {
             // Presentation already succeeded: never return a retryable failure or
             // acknowledge it twice if the following reconfigure fails.
@@ -395,16 +435,16 @@ mod tests {
             alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
             usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
         };
-        let c = configuration(&caps, 320, 200).unwrap();
+        let c = configuration(&caps, 320, 200, None).unwrap();
         assert_eq!(c.format, wgpu::TextureFormat::Bgra8Unorm);
         assert_eq!(c.width, 320);
         assert_eq!(c.height, 200);
         assert_eq!(c.alpha_mode, wgpu::CompositeAlphaMode::Opaque);
         caps.formats = vec![wgpu::TextureFormat::Bgra8UnormSrgb];
-        assert_eq!(configuration(&caps, 1, 1).unwrap_err().0, -8);
+        assert_eq!(configuration(&caps, 1, 1, None).unwrap_err().0, -8);
         caps.formats = vec![wgpu::TextureFormat::Rgba8Unorm];
         caps.alpha_modes.clear();
-        assert_eq!(configuration(&caps, 1, 1).unwrap_err().0, -8);
+        assert_eq!(configuration(&caps, 1, 1, None).unwrap_err().0, -8);
         println!(
             "{}",
             r#"W0A_CHECK {"check":"window_configuration_policy","status":"pass","cases":3,"display_attached":false}"#

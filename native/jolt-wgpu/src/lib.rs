@@ -112,7 +112,11 @@ macro_rules! abi {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_wgpu_layout_version() -> u32 {
-    boundary(|| Ok(1)) as u32
+    if cfg!(feature = "layout-2") {
+        2
+    } else {
+        1
+    }
 }
 abi!(jolt_wgpu_last_error(buf:*mut u8,cap:usize) {
     let e = lock(&ERROR);
@@ -122,19 +126,35 @@ abi!(jolt_wgpu_last_error(buf:*mut u8,cap:usize) {
     } Ok(e.len() as i64)
 });
 abi!(jolt_wgpu_create_context(cfg:*const u8,cfg_len:usize) {
-    let b = unsafe { bytes(cfg,cfg_len)? }; descriptor(b,24)?;
+    let b = unsafe { bytes(cfg,cfg_len)? }; if b.len()!=24 || !matches!(u32at(b,0),1|2) { return fail(-7,"invalid context descriptor"); }
+    let layout=u32at(b,0);
     #[cfg(feature="test-panic")]
     if u32at(b,4)==0x50414e49 { panic!("injected ABI panic"); }
-    if u32at(b,4)!=0 || u64at(b,16)!=0 { return fail(-7,"nonzero context reserved fields"); }
+    if u32at(b,4)!=0 || (layout==1 && u64at(b,16)!=0) { return fail(-7,"nonzero context reserved fields"); }
     let mut s=state();
     let (next,epoch)=s.next_handles()?;
-    let ctx=Context::new(u64at(b,8), epoch)?;
+    let ctx=Context::new(u64at(b,8), epoch, layout, u64at(b,16))?;
     s.next=next; s.device_epoch=epoch; s.contexts.insert(next,ctx); Ok(next)
 });
 abi!(jolt_wgpu_destroy_context(ctx:i64) { with_ctx(ctx,|c| {c.ensure_window_thread()?;Ok(0)})?; if state().contexts.remove(&ctx).is_none() { return fail(-1,"invalid context"); } Ok(0) });
 abi!(jolt_wgpu_attach_surface(ctx:i64,kind:u32,width:u32,height:u32,handle:*const u8,handle_len:usize) {
     let b=unsafe { bytes(handle,handle_len)? };
-    with_ctx(ctx,|c| c.attach(kind,width,height,b))
+    with_ctx(ctx,|c| {
+        if kind == 1 && b.len() >= 4 && u32at(b,0)==2 {
+            if c.layout != 2 || b.len()!=40 || u64at(b,32)!=0 { return fail(-7,"invalid layout-2 window descriptor"); }
+            return c.with_surface(u32at(b,28),true,|c| c.attach(kind,width,height,b));
+        }
+        if c.layout == 2 && matches!(kind,2..=4) && b.len()==8 {
+            if u32at(b,0)!=2 { return fail(-7,"invalid surface slot descriptor"); }
+            return c.with_surface(u32at(b,4),kind==2,|c| match kind {
+                2 => c.attach(2,width,height,&[]),
+                3 if c.attached() => c.resize(width,height),
+                4 if c.attached() => c.detach(),
+                _ => fail(-11,"no surface attached"),
+            });
+        }
+        c.attach(kind,width,height,b)
+    })
 });
 abi!(jolt_wgpu_detach_surface(ctx:i64) { with_ctx(ctx,|c| c.detach()) });
 abi!(jolt_wgpu_resize(ctx:i64,width:u32,height:u32) { with_ctx(ctx,|c| { if !c.attached() { return fail(-11,"no surface attached"); } c.resize(width,height) }) });
@@ -151,17 +171,53 @@ abi!(jolt_wgpu_create_buffer(ctx:i64,res_id:u64,usage:u32,size:u64) {
     })
 });
 abi!(jolt_wgpu_create_texture(ctx:i64,res_id:u64,desc:*const u8,desc_len:usize) {
-    let b=unsafe {bytes(desc,desc_len)?}; descriptor(b,24)?;
+    let b=unsafe {bytes(desc,desc_len)?};
     with_ctx(ctx,|c| {
+        if b.len()!=24 || !matches!(u32at(b,0),1|2) || u32at(b,0)>c.layout {
+            return fail(-7,"invalid texture descriptor size/version");
+        }
         c.admit(res_id)?;
         let (w,h,mips)=(u32at(b,4),u32at(b,8),u32at(b,16));
-        let format=format(u16at(b,12))?; let bits=u16at(b,14);
-        if w==0 || h==0 || mips==0 || bits & !15!=0 || u32at(b,20)!=1 {return fail(-7,"invalid texture descriptor");}
-        let mut usage=wgpu::TextureUsages::COPY_DST;
+        let samples=u32at(b,20);
+        let code=u16at(b,12);
+        let v2=u32at(b,0)==2;
+        let format=format(code)?;
+        let raw_usage=u16at(b,14);
+        let persistent=v2 && raw_usage & 16!=0;
+        let bits=if persistent {raw_usage & !16} else {raw_usage};
+        let limit=c.device.limits().max_texture_dimension_2d;
+        if w==0 || h==0 || mips==0 || mips>32-w.max(h).leading_zeros()
+           || bits & !15!=0 || !(samples==1 || (samples==4 && v2 && mips==1 && matches!(bits,2|6)))
+           || (!v2 && code>5) || (persistent && (samples!=1 || mips!=1 || bits & 2==0)) {
+            return fail(-7,"invalid texture descriptor");
+        }
+        if w>limit || h>limit { return fail(-8,"texture dimensions exceed max_texture_dimension_2d"); }
+        if !c.device.features().contains(format.required_features()) {
+            return fail(-8,"texture format requires a feature absent from the enabled device");
+        }
+        c.check_samples(format,samples)?;
+        let (bw,bh)=format.block_dimensions();
+        if w%bw!=0 || h%bh!=0 {
+            return fail(-7,"compressed texture base extent is not block aligned");
+        }
+        let block_bytes = format.block_copy_size(None).unwrap_or(4) as u64;
+        let resident=(0..mips).map(|mip| {
+            u64::from((w>>mip).max(1).div_ceil(bw)) * u64::from((h>>mip).max(1).div_ceil(bh)) * block_bytes * u64::from(samples)
+        }).sum::<u64>();
+        let used=c.texture_residency.values().sum::<u64>();
+        if c.texture_budget!=0 && used.saturating_add(resident)>c.texture_budget {
+            return fail(-8,"resource-budget-exceeded: texture residency");
+        }
+        let mut usage=if samples==1 {wgpu::TextureUsages::COPY_DST} else {wgpu::TextureUsages::empty()};
         for (bit,v) in [(1,wgpu::TextureUsages::COPY_SRC),(2,wgpu::TextureUsages::RENDER_ATTACHMENT),(4,wgpu::TextureUsages::TEXTURE_BINDING),(8,wgpu::TextureUsages::STORAGE_BINDING)] {if bits&bit!=0 {usage|=v;}}
         let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let t=c.device.create_texture(&wgpu::TextureDescriptor {label:None,size:wgpu::Extent3d{width:w,height:h,depth_or_array_layers:1},mip_level_count:mips,sample_count:1,dimension:wgpu::TextureDimension::D2,format,usage,view_formats:&[]});
-        Context::check(scope,-8)?; c.resources.insert(res_id,Resource::Texture(t)); Ok(0)
+        let t=c.device.create_texture(&wgpu::TextureDescriptor {label:None,size:wgpu::Extent3d{width:w,height:h,depth_or_array_layers:1},mip_level_count:mips,sample_count:samples,dimension:wgpu::TextureDimension::D2,format,usage,view_formats:&[]});
+        Context::check(scope,-8)?;
+        c.resources.insert(res_id,Resource::Texture(t));
+        c.texture_residency.insert(res_id,resident);
+        if format.is_compressed() { c.compressed_mips.insert(res_id, 0); }
+        if persistent { c.persistent_targets.insert(res_id); }
+        Ok(0)
     })
 });
 abi!(jolt_wgpu_create_texture_view(ctx:i64,view_id:u64,texture_id:u64,desc:*const u8,desc_len:usize) {
@@ -191,11 +247,37 @@ abi!(jolt_wgpu_create_sampler(ctx:i64,res_id:u64,desc:*const u8,desc_len:usize) 
 });
 abi!(jolt_wgpu_create_pipeline(ctx:i64,res_id:u64,cfg:*const u8,cfg_len:usize) {
     let b=unsafe {bytes(cfg,cfg_len)?};
-    if b.len()<16 {return fail(-7,"short pipeline config");} descriptor(&b[..16],16)?;
-    if u32at(b,4)>6 || !matches!(b[8],0..=5|255) || b[9]>1 || b[10]>3 || b[11]>1 || b[12..16]!=[0;4] || (b[9]==0 && b[10]!=0) {return fail(-7,"invalid pipeline config");}
-    let wgsl=std::str::from_utf8(&b[16..]).map_err(|e|(-6,e.to_string()))?;
-    if wgsl.is_empty() && !matches!(u32at(b,4),2|3) {return fail(-6,"pipeline cfg must be followed by UTF-8 WGSL (W0a convention)");}
-    with_ctx(ctx,|c|c.pipeline(res_id,b,wgsl))
+    if b.len()<16 {return fail(-7,"short pipeline config");}
+    let v2=u32at(b,0)==2;
+    let source=if v2 {
+        if b.len()<48 || !matches!(u32at(b,12),1|4) || b[16]>9 || b[17]>3 || (b[17]!=0 && b[9]!=2) ||
+            b[18..24]!=[0;6] || b[28..48]!=[0;20] ||
+            b.len()-48!=u32at(b,24) as usize {
+            return fail(-7,"invalid layout-2 pipeline header");
+        }
+        &b[48..]
+    } else {
+        descriptor(&b[..16],16)?;
+        &b[16..]
+    };
+    let kind=u32at(b,4);
+    let builtin=v2 && matches!(kind,12..=23);
+    let color=b[8];
+    let depth=b[9];
+    let color_valid=matches!(color,0..=5|255) || (v2 && matches!(color,7|8));
+    let builtin_valid=!builtin || (source.is_empty() && color!=255 && b[11]==0
+        && (kind!=16 || matches!(b[17],2|3))
+        && (!matches!(kind,18..=21) || (depth==0 && u32at(b,12)==1)));
+    if v2 && b[16]!=0 && (color==255 || matches!(kind,6|16|18..=21)) {
+        return fail(-7,"blend mode on non-blending pipeline");
+    }
+    if (kind>6 && !builtin) || !builtin_valid || !color_valid || depth>if v2 {2} else {1}
+        || b[10]>3 || b[11]>1 || (!v2 && b[12..16]!=[0;4]) || (depth==0 && b[10]!=0) {
+        return fail(-7,"invalid pipeline config");
+    }
+    let wgsl=std::str::from_utf8(source).map_err(|e|(-6,e.to_string()))?;
+    if wgsl.is_empty() && !builtin && !matches!(kind,2|3) {return fail(-6,"pipeline cfg must be followed by UTF-8 WGSL (W0a convention)");}
+    with_ctx(ctx,|c| { if v2 && c.layout!=2 { return fail(-7,"layout-2 pipeline on layout-1 context"); } c.pipeline(res_id,b,wgsl) })
 });
 abi!(jolt_wgpu_write_buffer(ctx:i64,res_id:u64,offset:u64,data:*const u8,len:usize) {
     let b=unsafe {bytes(data,len)?}; with_ctx(ctx,|c| {
@@ -208,19 +290,41 @@ abi!(jolt_wgpu_write_buffer(ctx:i64,res_id:u64,offset:u64,data:*const u8,len:usi
 abi!(jolt_wgpu_write_texture(ctx:i64,res_id:u64,mip:u32,data:*const u8,len:usize) {
     let b=unsafe {bytes(data,len)?}; with_ctx(ctx,|c| {
         let t=c.texture(res_id)?;
+        if c.persistent_targets.contains(&res_id) { c.poisoned.insert(res_id); return fail(-7,"persistent targets require a revisioned render pass"); }
         if mip>=t.mip_level_count() {c.poisoned.insert(res_id);return fail(-7,"invalid mip");}
         let (w,h)=((t.width()>>mip).max(1),(t.height()>>mip).max(1));
-        let pixel=match t.format() {wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Bgra8Unorm=>4,wgpu::TextureFormat::Rgba16Float=>8,wgpu::TextureFormat::Rgba32Float=>16,_=>{c.poisoned.insert(res_id);return fail(-8,"depth upload unsupported");}};
-        if (w as u64)*(h as u64)*pixel as u64!=len as u64 {c.poisoned.insert(res_id);return fail(-7,"texture upload length mismatch");}
+        let Some(block_bytes)=t.format().block_copy_size(None).filter(|_| !t.format().is_depth_stencil_format() && t.sample_count()==1) else {
+            c.poisoned.insert(res_id);
+            return fail(-8,"depth or multisample upload unsupported");
+        };
+        let (bw,bh)=t.format().block_dimensions();
+        let (cols,rows)=(w.div_ceil(bw),h.div_ceil(bh));
+        let row_bytes=cols*block_bytes;
+        if u64::from(row_bytes)*u64::from(rows)!=len as u64 {c.poisoned.insert(res_id);return fail(-7,"texture upload length mismatch");}
         let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        c.queue.write_texture(wgpu::TexelCopyTextureInfo {texture:t,mip_level:mip,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},b,wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(w*pixel),rows_per_image:Some(h)},wgpu::Extent3d{width:w,height:h,depth_or_array_layers:1});
-        if let Err(e)=Context::check(scope,-8) {c.poisoned.insert(res_id);return Err(e);} Ok(0)
+        c.queue.write_texture(wgpu::TexelCopyTextureInfo {texture:t,mip_level:mip,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},b,wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(row_bytes),rows_per_image:Some(rows)},wgpu::Extent3d{width:cols*bw,height:rows*bh,depth_or_array_layers:1});
+        if let Err(e)=Context::check(scope,-8) {c.poisoned.insert(res_id);return Err(e);}
+        if let Some(uploaded)=c.compressed_mips.get_mut(&res_id) { *uploaded |= 1 << mip; }
+        Ok(0)
     })
 });
-abi!(jolt_wgpu_destroy_resource(ctx:i64,res_id:u64) {with_ctx(ctx,|c| {if c.resources.remove(&res_id).is_none(){return fail(-2,"unknown resource");} Ok(0)})});
+abi!(jolt_wgpu_destroy_resource(ctx:i64,res_id:u64) {with_ctx(ctx,|c| {
+    let resource=c.resources.remove(&res_id).ok_or_else(|| (-2,"unknown resource".into()))?;
+    let texture_id=match resource { Resource::View{parent,..} => parent, _ => res_id };
+    if !c.resources.contains_key(&texture_id)
+        && !c.resources.values().any(|r| matches!(r,Resource::View{parent,..} if *parent==texture_id)) {
+        c.compressed_mips.remove(&texture_id);
+        c.persistent_targets.remove(&texture_id);
+        c.target_revisions.remove(&texture_id);
+        c.texture_residency.remove(&texture_id);
+        c.poisoned.remove(&texture_id);
+    }
+    if res_id != texture_id { c.poisoned.remove(&res_id); }
+    Ok(0)
+})});
 abi!(jolt_wgpu_submit_frame(ctx:i64,cmd:*const u8,cmd_len:usize) {
     let b=unsafe {bytes(cmd,cmd_len)?}; let frame=replay::decode(b)?;
-    with_ctx(ctx,|c|replay::submit(c,&frame))
+    with_ctx(ctx,|c|c.with_surface(frame.surface_slot,false,|c|replay::submit(c,&frame)))
 });
 abi!(jolt_wgpu_poll(ctx:i64,wait:u32,buf:*mut u8,cap:usize) {
     if wait>1 {return fail(-1,"invalid wait flag");}
@@ -237,8 +341,10 @@ abi!(jolt_wgpu_poll(ctx:i64,wait:u32,buf:*mut u8,cap:usize) {
         if cap>=n {c.events.clear();facts.ordinary.clear();facts.device_lost=None;} Ok(result)
     })
 });
-#[cfg(feature="simulator-gates")]
-unsafe extern "C" { fn chez_test_poll_hold(); }
+#[cfg(feature = "simulator-gates")]
+unsafe extern "C" {
+    fn chez_test_poll_hold();
+}
 #[cfg(any(test, feature = "test-readback"))]
 abi!(jolt_wgpu_test_readback(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,buf:*mut u8,cap:usize) {
     with_ctx(ctx,|c|c.readback(res_id,mip,x,y,w,h,buf,cap))

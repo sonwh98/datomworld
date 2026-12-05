@@ -48,7 +48,10 @@ const SHADER: &str = r#"
 #[test]
 fn abi_and_headless_readback() {
     unsafe {
-        assert_eq!(jolt_wgpu_layout_version(), 1);
+        assert_eq!(
+            jolt_wgpu_layout_version(),
+            if cfg!(feature = "layout-2") { 2 } else { 1 }
+        );
         let cfg = context_cfg();
         assert_eq!(jolt_wgpu_create_context(cfg.as_ptr(), 3), -7);
         assert!(error().contains("descriptor"));
@@ -360,6 +363,9 @@ fn abi_and_headless_readback() {
         ok(jolt_wgpu_detach_surface(ctx));
         check("resources_and_resize", 1);
     }
+    unsafe {
+        layout_two_readback();
+    }
 }
 
 // Uses only the public ABI: Packed12F, u32 indices, dynamic uniform offset,
@@ -538,4 +544,593 @@ unsafe fn gpu_drain(ctx: i64) {
         jolt_wgpu_poll(ctx, 1, events.as_mut_ptr(), events.len()),
         27
     );
+}
+
+unsafe fn layout_two_readback() {
+    let mut cfg = context_cfg();
+    cfg[..4].copy_from_slice(&2u32.to_le_bytes());
+    let ctx = jolt_wgpu_create_context(cfg.as_ptr(), cfg.len());
+    assert!(ctx > 0, "{}", error());
+    struct Guard(i64);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            unsafe {
+                jolt_wgpu_destroy_context(self.0);
+            }
+        }
+    }
+    let _guard = Guard(ctx);
+    ok(jolt_wgpu_attach_surface(
+        ctx,
+        2,
+        16,
+        16,
+        std::ptr::null(),
+        0,
+    ));
+
+    let texture = |id, format: u16, usage: u16, samples: u32| {
+        let mut desc = 2u32.to_le_bytes().to_vec();
+        desc.extend(16u32.to_le_bytes());
+        desc.extend(16u32.to_le_bytes());
+        desc.extend(format.to_le_bytes());
+        desc.extend(usage.to_le_bytes());
+        desc.extend(1u32.to_le_bytes());
+        desc.extend(samples.to_le_bytes());
+        jolt_wgpu_create_texture(ctx, id, desc.as_ptr(), desc.len())
+    };
+    let view = |id, parent| {
+        let mut desc = [0; 16];
+        desc[0] = 1;
+        desc[8] = 1;
+        ok(jolt_wgpu_create_texture_view(
+            ctx,
+            id,
+            parent,
+            desc.as_ptr(),
+            desc.len(),
+        ));
+    };
+    let frame = |id, color| {
+        let mut cmd = header(90);
+        cmd[0] = 2;
+        pass(&mut cmd, color);
+        cmd[14..22].copy_from_slice(&u64::to_le_bytes(id));
+        cmd
+    };
+    let pipeline = |id, samples: u32| {
+        let mut desc = vec![0; 48];
+        desc[0] = 2;
+        desc[8] = 1;
+        desc[12..16].copy_from_slice(&samples.to_le_bytes());
+        desc[24..28].copy_from_slice(&(SHADER.len() as u32).to_le_bytes());
+        desc.extend(SHADER.as_bytes());
+        ok(jolt_wgpu_create_pipeline(
+            ctx,
+            id,
+            desc.as_ptr(),
+            desc.len(),
+        ));
+    };
+    let finish = |mut cmd: Vec<u8>| {
+        cmd.extend(2u16.to_le_bytes());
+        jolt_wgpu_submit_frame(ctx, cmd.as_ptr(), cmd.len())
+    };
+    let pixel = |id, x, y| {
+        let mut rgba = [0; 4];
+        assert_eq!(
+            jolt_wgpu_test_readback(ctx, id, 0, x, y, 1, 1, rgba.as_mut_ptr(), 4),
+            4,
+            "{}",
+            error()
+        );
+        rgba
+    };
+
+    assert_eq!(texture(1, 10, 4, 1), -8);
+    assert_eq!(texture(2, 4, 2, 4), -8);
+    ok(texture(3, 1, 6, 4));
+    ok(texture(4, 1, 7, 1));
+    view(5, 3);
+    view(6, 4);
+    pipeline(7, 1);
+    pipeline(8, 4);
+    let mut msaa = frame(5, [0.0, 0.0, 0.0, 1.0]);
+    msaa.extend(0x16u16.to_le_bytes());
+    msaa.extend(6u64.to_le_bytes());
+    msaa.extend(5u16.to_le_bytes());
+    let mut wrong = msaa.clone();
+    wrong.extend(7u64.to_le_bytes());
+    let before = test_submission_count(ctx);
+    assert_eq!(finish(wrong), -7);
+    assert_eq!(test_submission_count(ctx), before);
+    msaa.extend(8u64.to_le_bytes());
+    msaa.extend(11u16.to_le_bytes());
+    for n in [3u32, 0, 1] {
+        msaa.extend(n.to_le_bytes());
+    }
+    ok(finish(msaa));
+    assert_eq!(pixel(4, 8, 8), [204, 102, 51, 255]);
+    assert_eq!(pixel(4, 0, 0), [0, 0, 0, 255]);
+
+    ok(texture(70, 1, 19, 1));
+    ok(texture(71, 1, 1, 1));
+    view(72, 70);
+    let mut resolve = frame(5, [0.0, 0.5, 1.0, 1.0]);
+    resolve[31] = 1; // Discard the transient MSAA attachment.
+    resolve.extend(0x16u16.to_le_bytes());
+    resolve.extend(72u64.to_le_bytes());
+    resolve.extend(0x17u16.to_le_bytes());
+    resolve.extend(0u64.to_le_bytes());
+    resolve.extend(1u64.to_le_bytes());
+    resolve.extend(2u16.to_le_bytes());
+    resolve.extend(0x15u16.to_le_bytes());
+    resolve.extend(70u64.to_le_bytes());
+    resolve.extend(71u64.to_le_bytes());
+    for value in [0u32, 0, 16, 16] {
+        resolve.extend(value.to_le_bytes());
+    }
+    let copy_start = resolve.len() - 34;
+    let mut early_copy = resolve[..12].to_vec();
+    early_copy.extend(&resolve[copy_start..]);
+    early_copy.extend(&resolve[12..copy_start]);
+    assert_eq!(
+        jolt_wgpu_submit_frame(ctx, early_copy.as_ptr(), early_copy.len()),
+        -7
+    );
+    ok(jolt_wgpu_submit_frame(ctx, resolve.as_ptr(), resolve.len()));
+    assert_eq!(pixel(71, 8, 8), [0, 128, 255, 255]);
+    ok(jolt_wgpu_destroy_resource(ctx, 70));
+    assert_eq!(finish(frame(72, [0.0; 4])), -7);
+    ok(jolt_wgpu_destroy_resource(ctx, 72));
+
+    ok(texture(9, 1, 23, 1));
+    view(10, 9);
+    let revision = |expected: u64, next: u64, load: bool| {
+        let mut cmd = frame(10, [0.0, 0.0, 1.0, 1.0]);
+        cmd[30] = u8::from(!load);
+        cmd.extend(0x17u16.to_le_bytes());
+        cmd.extend(expected.to_le_bytes());
+        cmd.extend(next.to_le_bytes());
+        cmd
+    };
+    ok(finish(revision(0, 1, false)));
+    let mut update = revision(1, 2, true);
+    update.extend(4u16.to_le_bytes());
+    for n in [7u32, 7, 2, 2] {
+        update.extend(n.to_le_bytes());
+    }
+    update.extend(5u16.to_le_bytes());
+    update.extend(7u64.to_le_bytes());
+    update.extend(11u16.to_le_bytes());
+    for n in [3u32, 0, 1] {
+        update.extend(n.to_le_bytes());
+    }
+    ok(finish(update));
+    let before = test_submission_count(ctx);
+    assert_eq!(finish(revision(1, 3, true)), -7);
+    assert_eq!(test_submission_count(ctx), before);
+    assert_eq!(pixel(9, 8, 8), [204, 102, 51, 255]);
+    assert_eq!(pixel(9, 8, 6), [0, 0, 255, 255]);
+    for kind in 12u32..=23 {
+        let mut desc = [0; 48];
+        desc[0] = 2;
+        desc[4..8].copy_from_slice(&kind.to_le_bytes());
+        desc[8] = 1;
+        desc[12] = 1;
+        if kind == 16 {
+            desc[9] = 2;
+            desc[17] = 2;
+        }
+        ok(jolt_wgpu_create_pipeline(
+            ctx,
+            u64::from(kind) + 20,
+            desc.as_ptr(),
+            desc.len(),
+        ));
+    }
+    let mut vertices = Vec::new();
+    for [x, y] in [
+        [-1.0f32, -1.0],
+        [1.0, -1.0],
+        [1.0, 1.0],
+        [-1.0, -1.0],
+        [1.0, 1.0],
+        [-1.0, 1.0],
+    ] {
+        for n in [x, y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0] {
+            vertices.extend(n.to_le_bytes());
+        }
+    }
+    let mut uniform = [0u8; 192];
+    for (word, value) in [
+        (0, 1.0f32),
+        (5, 1.0),
+        (10, 1.0),
+        (15, 1.0),
+        (16, -0.75),
+        (17, -0.75),
+        (18, 1.5),
+        (19, 1.5),
+        (20, 0.4),
+        (21, 0.4),
+        (22, 0.4),
+        (23, 0.4),
+        (25, 1.0),
+        (27, 1.0),
+    ] {
+        uniform[word * 4..word * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    ok(jolt_wgpu_create_buffer(ctx, 50, 3, vertices.len() as u64));
+    ok(jolt_wgpu_write_buffer(
+        ctx,
+        50,
+        0,
+        vertices.as_ptr(),
+        vertices.len(),
+    ));
+    ok(jolt_wgpu_create_buffer(ctx, 51, 9, uniform.len() as u64));
+    ok(jolt_wgpu_write_buffer(
+        ctx,
+        51,
+        0,
+        uniform.as_ptr(),
+        uniform.len(),
+    ));
+    let mut rrect = frame(0, [0.0, 0.0, 0.0, 1.0]);
+    for (op, id) in [(5u16, 33u64), (6, 50), (8, 51)] {
+        rrect.extend(op.to_le_bytes());
+        rrect.extend(id.to_le_bytes());
+        if op == 6 {
+            rrect.extend(0u64.to_le_bytes());
+        }
+        if op == 8 {
+            rrect.extend(0u32.to_le_bytes());
+        }
+    }
+    rrect.extend(11u16.to_le_bytes());
+    for n in [6u32, 0, 1] {
+        rrect.extend(n.to_le_bytes());
+    }
+    let mut viewport = rrect[..rrect.len() - 14].to_vec();
+    viewport.extend(0x19u16.to_le_bytes());
+    for value in [0.0f32, 0.0, 4.0, 4.0, 0.0, 1.0] {
+        viewport.extend(value.to_le_bytes());
+    }
+    viewport.extend(&rrect[rrect.len() - 14..]);
+    viewport.extend(0x1au16.to_le_bytes());
+    viewport.extend(&rrect[rrect.len() - 14..]);
+    ok(finish(viewport));
+    assert_eq!(pixel(0, 2, 2), [0, 255, 0, 255]);
+    assert_eq!(pixel(0, 8, 8), [0, 255, 0, 255]);
+    ok(finish(rrect.clone()));
+    assert_eq!(pixel(0, 8, 8), [0, 255, 0, 255]);
+    assert_eq!(pixel(0, 1, 1), [0, 0, 0, 255]);
+
+    let mut sampler = [0; 14];
+    sampler[0] = 1;
+    ok(jolt_wgpu_create_sampler(
+        ctx,
+        73,
+        sampler.as_ptr(),
+        sampler.len(),
+    ));
+    let mut paints = [0u8; 1152];
+    paints[28..32].copy_from_slice(&2u32.to_le_bytes());
+    paints[..4].copy_from_slice(&(-1.0f32).to_le_bytes());
+    for word in [2, 12, 15, 22, 23, 24] {
+        paints[word * 4..word * 4 + 4].copy_from_slice(&1.0f32.to_le_bytes());
+    }
+    ok(jolt_wgpu_create_buffer(ctx, 74, 17, paints.len() as u64));
+    ok(jolt_wgpu_write_buffer(
+        ctx,
+        74,
+        0,
+        paints.as_ptr(),
+        paints.len(),
+    ));
+    ok(texture(75, 6, 2, 1));
+    view(76, 75);
+    for (kind, expected) in [
+        (12u64, [255, 255, 255, 255]),
+        (14, [120, 0, 135, 255]),
+        (15, [0, 255, 0, 255]),
+        (16, [0, 0, 255, 255]),
+        (17, [0, 255, 0, 255]),
+        (23, [120, 0, 135, 255]),
+    ] {
+        let mut cmd = rrect.clone();
+        cmd[56..64].copy_from_slice(&(kind + 20).to_le_bytes());
+        let draw = cmd.split_off(cmd.len() - 14);
+        if matches!(kind, 12 | 17) {
+            cmd.extend(9u16.to_le_bytes());
+            cmd.push(0);
+            cmd.extend(6u64.to_le_bytes());
+            cmd.extend(73u64.to_le_bytes());
+        }
+        if matches!(kind, 14 | 23) {
+            cmd.extend(10u16.to_le_bytes());
+            cmd.extend(74u64.to_le_bytes());
+            cmd.extend(0u32.to_le_bytes());
+            cmd.extend(23u32.to_le_bytes());
+        }
+        if kind == 16 {
+            cmd[22..30].copy_from_slice(&76u64.to_le_bytes());
+            cmd[42..46].copy_from_slice(&1.0f32.to_le_bytes());
+            cmd.extend([0x18, 0, 0]);
+        }
+        cmd.extend(draw);
+        ok(finish(cmd));
+        for (actual, expected) in pixel(0, 8, 8).into_iter().zip(expected) {
+            assert!(
+                actual.abs_diff(expected) <= 1,
+                "shader kind {kind}: {actual} vs {expected}"
+            );
+        }
+    }
+
+    let mut taa = revision(2, 3, true);
+    taa.extend(5u16.to_le_bytes());
+    taa.extend(40u64.to_le_bytes());
+    taa.extend(0x1cu16.to_le_bytes());
+    for value in [6u64, 0, 0, 0, 0] {
+        taa.extend(value.to_le_bytes());
+    }
+    taa.extend(11u16.to_le_bytes());
+    for n in [3u32, 0, 1] {
+        taa.extend(n.to_le_bytes());
+    }
+    ok(finish(taa));
+    assert_eq!(pixel(9, 8, 8), [204, 102, 51, 255]);
+    assert_eq!(pixel(9, 0, 0), [0, 0, 0, 255]);
+
+    uniform.fill(0);
+    for word in [0, 5, 10, 15, 16, 21, 26, 31, 32] {
+        uniform[word * 4..word * 4 + 4].copy_from_slice(&1.0f32.to_le_bytes());
+    }
+    ok(jolt_wgpu_write_buffer(
+        ctx,
+        51,
+        0,
+        uniform.as_ptr(),
+        uniform.len(),
+    ));
+    ok(texture(52, 1, 7, 1));
+    view(53, 52);
+    ok(finish(frame(53, [1.0 / 16.0, 0.0, 0.0, 1.0])));
+    ok(texture(77, 1, 4, 1));
+    view(78, 77);
+    let mut current = [0u8; 16 * 16 * 4];
+    for (i, rgba) in current.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        rgba.copy_from_slice(if i % 16 == 7 {
+            &[204, 102, 51, 255]
+        } else {
+            &[0, 0, 0, 255]
+        });
+    }
+    ok(jolt_wgpu_write_texture(
+        ctx,
+        77,
+        0,
+        current.as_ptr(),
+        current.len(),
+    ));
+    let mut stripe = revision(0, 4, false);
+    stripe[34..46].fill(0);
+    stripe.extend(4u16.to_le_bytes());
+    for n in [7u32, 7, 1, 3] {
+        stripe.extend(n.to_le_bytes());
+    }
+    stripe.extend(5u16.to_le_bytes());
+    stripe.extend(7u64.to_le_bytes());
+    stripe.extend(11u16.to_le_bytes());
+    for n in [3u32, 0, 1] {
+        stripe.extend(n.to_le_bytes());
+    }
+    ok(finish(stripe));
+    uniform[128..132].copy_from_slice(&0.25f32.to_le_bytes());
+    ok(jolt_wgpu_write_buffer(
+        ctx,
+        51,
+        0,
+        uniform.as_ptr(),
+        uniform.len(),
+    ));
+    ok(texture(54, 1, 23, 1));
+    view(55, 54);
+    let mut temporal = frame(55, [0.0; 4]);
+    temporal.extend(0x17u16.to_le_bytes());
+    temporal.extend(0u64.to_le_bytes());
+    temporal.extend(1u64.to_le_bytes());
+    temporal.extend(5u16.to_le_bytes());
+    temporal.extend(41u64.to_le_bytes());
+    temporal.extend(8u16.to_le_bytes());
+    temporal.extend(51u64.to_le_bytes());
+    temporal.extend(0u32.to_le_bytes());
+    temporal.extend(0x1cu16.to_le_bytes());
+    let expected_offset = temporal.len() + 32;
+    for value in [78u64, 0, 10, 53, 3] {
+        temporal.extend(value.to_le_bytes());
+    }
+    temporal.extend(11u16.to_le_bytes());
+    for n in [3u32, 0, 1] {
+        temporal.extend(n.to_le_bytes());
+    }
+    let before = test_submission_count(ctx);
+    assert_eq!(finish(temporal.clone()), -7);
+    assert_eq!(test_submission_count(ctx), before);
+    temporal[expected_offset..expected_offset + 8].copy_from_slice(&4u64.to_le_bytes());
+    ok(finish(temporal));
+    for (actual, expected) in pixel(54, 8, 8).into_iter().zip([153u8, 76, 38, 255]) {
+        assert!(actual.abs_diff(expected) <= 1);
+    }
+
+    ok(texture(56, 5, 6, 1));
+    view(57, 56);
+    let mut depth_pass = frame(u64::MAX, [0.0; 4]);
+    depth_pass[22..30].copy_from_slice(&57u64.to_le_bytes());
+    ok(finish(depth_pass));
+    let mut ao = frame(0, [0.0; 4]);
+    ao.extend(5u16.to_le_bytes());
+    ao.extend(38u64.to_le_bytes());
+    ao.extend(8u16.to_le_bytes());
+    ao.extend(51u64.to_le_bytes());
+    ao.extend(0u32.to_le_bytes());
+    ao.extend(0x1cu16.to_le_bytes());
+    for value in [0u64, 57, 0, 0, 0] {
+        ao.extend(value.to_le_bytes());
+    }
+    ao.extend(11u16.to_le_bytes());
+    for n in [3u32, 0, 1] {
+        ao.extend(n.to_le_bytes());
+    }
+    let mut bilateral = ao.clone();
+    bilateral[56..64].copy_from_slice(&39u64.to_le_bytes());
+    bilateral[80..88].copy_from_slice(&78u64.to_le_bytes());
+    ok(finish(bilateral));
+    let [r, g, b, a] = pixel(0, 8, 8);
+    assert!((40..=50).contains(&r) && r == g && g == b && a == 255);
+    ok(finish(ao));
+    assert_eq!(pixel(0, 8, 8), [255; 4]);
+
+    uniform.fill(0);
+    for word in [0, 5, 10, 15, 16, 21, 26, 31, 32, 37, 42, 47] {
+        uniform[word * 4..word * 4 + 4].copy_from_slice(&1.0f32.to_le_bytes());
+    }
+    uniform[46 * 4..47 * 4].copy_from_slice(&(-0.5f32).to_le_bytes());
+    ok(jolt_wgpu_write_buffer(
+        ctx,
+        51,
+        0,
+        uniform.as_ptr(),
+        uniform.len(),
+    ));
+    let mut shadowed = frame(0, [0.0; 4]);
+    for (op, id) in [(5u16, 42u64), (6, 50), (8, 51)] {
+        shadowed.extend(op.to_le_bytes());
+        shadowed.extend(id.to_le_bytes());
+        if op == 6 {
+            shadowed.extend(0u64.to_le_bytes());
+        }
+        if op == 8 {
+            shadowed.extend(0u32.to_le_bytes());
+        }
+    }
+    shadowed.extend(0x1du16.to_le_bytes());
+    shadowed.extend(1u32.to_le_bytes());
+    shadowed.extend(57u64.to_le_bytes());
+    shadowed.extend(1.0f32.to_le_bytes());
+    shadowed.extend(0.0f32.to_le_bytes());
+    let mut matrix = [0.0f32; 16];
+    for word in [0, 5, 10, 15] {
+        matrix[word] = 1.0;
+    }
+    matrix[14] = 0.5;
+    for value in matrix {
+        shadowed.extend(value.to_le_bytes());
+    }
+    shadowed.extend([0; 240]);
+    shadowed.extend(11u16.to_le_bytes());
+    for n in [6u32, 0, 1] {
+        shadowed.extend(n.to_le_bytes());
+    }
+    ok(finish(shadowed.clone()));
+    assert_eq!(pixel(0, 8, 8), [255; 4]);
+    let mut occluder = frame(u64::MAX, [0.0; 4]);
+    occluder[22..30].copy_from_slice(&57u64.to_le_bytes());
+    occluder[50..54].copy_from_slice(&0.0f32.to_le_bytes());
+    ok(finish(occluder));
+    ok(finish(shadowed));
+    assert_eq!(pixel(0, 8, 8), [0, 0, 0, 255]);
+
+    let secondary = [2, 0, 0, 0, 1, 0, 0, 0];
+    ok(jolt_wgpu_attach_surface(
+        ctx,
+        2,
+        8,
+        8,
+        secondary.as_ptr(),
+        secondary.len(),
+    ));
+    let mut clear_secondary = frame(0, [1.0, 0.0, 0.0, 1.0]);
+    clear_secondary.splice(12..12, [0x1b, 0, 1, 0, 0, 0]);
+    ok(finish(clear_secondary.clone()));
+    ok(jolt_wgpu_attach_surface(
+        ctx,
+        4,
+        0,
+        0,
+        secondary.as_ptr(),
+        secondary.len(),
+    ));
+    assert_eq!(finish(clear_secondary), -11);
+    ok(finish(frame(0, [1.0, 0.0, 1.0, 1.0])));
+    assert_eq!(pixel(0, 15, 15), [255, 0, 255, 255]);
+
+    let mut copy = header(91);
+    copy[0] = 2;
+    ok(texture(60, 1, 1, 1));
+    copy.extend(0x15u16.to_le_bytes());
+    copy.extend(4u64.to_le_bytes());
+    copy.extend(60u64.to_le_bytes());
+    for value in [7u32, 7, 2, 2] {
+        copy.extend(value.to_le_bytes());
+    }
+    ok(jolt_wgpu_submit_frame(ctx, copy.as_ptr(), copy.len()));
+    assert_eq!(pixel(60, 1, 1), [204, 102, 51, 255]);
+
+    let mut secondary_copy = copy.clone();
+    secondary_copy.splice(12..12, [0x1b, 0, 1, 0, 0, 0]);
+    assert_eq!(
+        jolt_wgpu_submit_frame(ctx, secondary_copy.as_ptr(), secondary_copy.len()),
+        -11
+    );
+    let mut secondary_offscreen = frame(6, [0.0; 4]);
+    secondary_offscreen.splice(12..12, [0x1b, 0, 1, 0, 0, 0]);
+    assert_eq!(finish(secondary_offscreen), -11);
+    ok(jolt_wgpu_detach_surface(ctx));
+    assert_eq!(finish(frame(6, [0.0; 4])), -11);
+    assert_eq!(jolt_wgpu_submit_frame(ctx, copy.as_ptr(), copy.len()), -11);
+
+    cfg[8..16].copy_from_slice(&1u64.to_le_bytes()); // TEXTURE_COMPRESSION_BC
+    cfg[16..24].copy_from_slice(&48u64.to_le_bytes());
+    let bc = jolt_wgpu_create_context(cfg.as_ptr(), cfg.len());
+    if bc == -4 {
+        assert!(error().contains("requested features unavailable"));
+    } else {
+        assert!(bc > 0, "{}", error());
+        let _bc_guard = Guard(bc);
+        let mut desc = [0u8; 24];
+        desc[0] = 2;
+        desc[4] = 8;
+        desc[8] = 8;
+        desc[12] = 13; // BC4, 8 bytes per 4x4 block
+        desc[14] = 4; // sampled
+        desc[16] = 3;
+        desc[20] = 1;
+        ok(jolt_wgpu_create_texture(bc, 1, desc.as_ptr(), desc.len()));
+        assert_eq!(
+            jolt_wgpu_create_texture(bc, 2, desc.as_ptr(), desc.len()),
+            -8
+        );
+        let data = [0u8; 32];
+        for (mip, size) in [(0, 32), (1, 8), (2, 8)] {
+            ok(jolt_wgpu_write_texture(bc, 1, mip, data.as_ptr(), size));
+        }
+        let mut capability = [0u8; 72];
+        assert_eq!(
+            jolt_wgpu_query_capabilities(bc, capability.as_mut_ptr(), capability.len()),
+            72
+        );
+        assert_eq!(u64::from_le_bytes(capability[4..12].try_into().unwrap()), 1);
+        assert_eq!(
+            u64::from_le_bytes(capability[64..72].try_into().unwrap()),
+            48
+        );
+        assert_eq!(jolt_wgpu_write_texture(bc, 1, 2, data.as_ptr(), 7), -7);
+        assert_eq!(jolt_wgpu_write_texture(bc, 1, 2, data.as_ptr(), 8), -2);
+        ok(jolt_wgpu_destroy_resource(bc, 1));
+        ok(jolt_wgpu_create_texture(bc, 3, desc.as_ptr(), desc.len()));
+    }
+    check("layout_two_metal_readback", 30);
 }
