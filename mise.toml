@@ -39,6 +39,7 @@ gambit = "4.9.8"
 # of it (real pipe2; Debian packages in jolt-toolchain.edn :os-packages).
 guile = "3.0.11"
 cmake = "4.4.4"
+rust = "1.100.1"
 android-sdk = "latest"
 flutter = { version = "3.47.8", platforms = """
 [linux-x64]

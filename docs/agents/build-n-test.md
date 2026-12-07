@@ -462,18 +462,20 @@ xargs -P "$PAR" -I{} bash -c "run_ns {}" < "$HOME/ci/pertest-ns.txt"
 echo "done $(date +%H:%M:%S)" >> "$OUT/summary.txt"
 ```
 
-## Remote test servers: shiva and jupiter
+## Remote test servers: shiva, jupiter, and kraken
 
-Two Linux x86_64 servers run the full suite faster than a laptop. Both are
-reached over SSH as `sto` with key authentication, and both have `mise`, `tmux`
-and `git`.
+Two Linux x86_64 servers (`shiva` and `jupiter`) run the full suite faster than a
+laptop, and a Windows server (`kraken`) is available for Windows testing. All are
+reached over SSH as `sto`. Both Linux hosts use key authentication and have
+`mise`, `tmux`, and `git`.
 
-| Host | Cores / RAM | Toolchain state (server snapshot checked 2026-10-11; repo selection comes from `mise.toml`) |
+| Host | OS / Spec | Toolchain state (Linux snapshots checked 2026-10-11 / 2026-10-29; repo selection comes from `mise.toml`) |
 |---|---|---|
-| `shiva.stigmergy.systems` | 24 / 62 GB | Server snapshot: java 21, clojure 1.12.4.1602, node 25.6.1, babashka, cljstyle, zprint, flutter 3.47.1. The repo's `mise.toml` selects Flutter `latest` on beta, not a fixed version. Activate the repo toolchain before running any lane. |
-| `jupiter.stigmergy.systems` | 48 / 62 GB | Server snapshot (rechecked 2026-10-29): java 21, clojure 1.12.4.1602, node 25.6.1, babashka, cljstyle, zprint, flutter 3.47.8 (the stale hand-symlinked 3.41.9 was replaced via `mise install flutter@3.47.8` after it failed to compile `dart:ui`-using cljd namespaces; if the Dart lane dies in the cljd compile, check `mise ls flutter` first). mise was moved off the apt package to the official user-local install (`~/.local/bin/mise`, 2026.11.2, owner action 2026-11-07) so both hosts share shiva's layout; toolchains in `~/.local/share/mise/installs/` were untouched. Tri-host quick tier verified green on 2026-10-29 (see Measured times). |
+| `shiva.stigmergy.systems` | Linux x86_64, 24 cores / 62 GB | Server snapshot: java 21, clojure 1.12.4.1602, node 25.6.1, babashka, cljstyle, zprint, flutter 3.47.1. The repo's `mise.toml` selects Flutter `latest` on beta, not a fixed version. Activate the repo toolchain before running any lane. |
+| `jupiter.stigmergy.systems` | Linux x86_64, 48 cores / 62 GB | Server snapshot (rechecked 2026-10-29): java 21, clojure 1.12.4.1602, node 25.6.1, babashka, cljstyle, zprint, flutter 3.47.8 (the stale hand-symlinked 3.41.9 was replaced via `mise install flutter@3.47.8` after it failed to compile `dart:ui`-using cljd namespaces; if the Dart lane dies in the cljd compile, check `mise ls flutter` first). mise was moved off the apt package to the official user-local install (`~/.local/bin/mise`, 2026.11.2, owner action 2026-11-07) so both hosts share shiva's layout; toolchains in `~/.local/share/mise/installs/` were untouched. Tri-host quick tier verified green on 2026-10-29 (see Measured times). |
+| `kraken.datom.world` | Windows (OpenSSH) | Available for Windows testing via `ssh sto@kraken.datom.world` (added 2026-12-07). Dedicated to Windows build/test verification (not part of the Linux `shiva`/`jupiter` peer-dispatch pool or nightly cron pair); probe installed toolchains and shell environment over SSH before running lanes. |
 
-### Peer dispatch: check the loads, route to the lower-loaded host
+### Peer dispatch (Linux): check the loads, route to the lower-loaded host
 
 shiva and jupiter are **peers**, not a primary and a spare (owner ruling
 2026-11-15, superseding the earlier "leave jupiter out, use shiva" routing).
