@@ -4,9 +4,10 @@
 //! `docs/design/dao.postgraphics.wgpu.md` §5.4):
 //! - bytes `0..4`:   `u32 version`  (must be `1`)
 //! - bytes `4..8`:   `u32 platform` (`1` = macOS AppKit `NSView*`, `2` = iOS UIKit `UIView*`,
-//!                                   `3` = Android `ANativeWindow*`, `4` = Xlib, `5` = Wayland)
-//! - bytes `8..16`:  `u64 object`   (nonzero native pointer bits)
-//! - bytes `16..24`: `u64 display`  (must be `0` for AppKit and Android)
+//!                                   `3` = Android `ANativeWindow*`, `4` = Xlib, `5` = Wayland,
+//!                                   `6` = Windows Win32 `HWND` + optional `HINSTANCE`)
+//! - bytes `8..16`:  `u64 object`   (nonzero native pointer/handle bits)
+//! - bytes `16..24`: `u64 display`  (must be `0` for AppKit/UIKit/Android; optional `HINSTANCE` for Win32)
 //! - bytes `24..32`: `u64 reserved` (must be `0`)
 //!
 //! Layout 2 retains the platform, window and display fields. It instead
@@ -61,6 +62,29 @@ pub(super) fn uikit_pointer(b: &[u8]) -> Result<usize> {
         );
     }
     usize::try_from(u64at(b, 8)).map_err(|_| (-7, "UIView pointer overflow".into()))
+}
+
+#[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
+pub(super) fn win32_handles(b: &[u8]) -> Result<(isize, Option<isize>)> {
+    descriptor(b, 32)?;
+    let hwnd = u64at(b, 8);
+    let hinstance = u64at(b, 16);
+    if u32at(b, 4) != 6 || hwnd == 0 || u64at(b, 24) != 0 {
+        return fail(
+            -7,
+            "expected Win32 HWND handle (platform=6) with zero reserved slot",
+        );
+    }
+    let hwnd_isize = hwnd as isize;
+    if hwnd_isize == 0 {
+        return fail(-7, "invalid zero Win32 HWND");
+    }
+    let hinst_opt = if hinstance == 0 {
+        None
+    } else {
+        Some(hinstance as isize)
+    };
+    Ok((hwnd_isize, hinst_opt))
 }
 
 fn configuration(
@@ -318,12 +342,39 @@ impl WindowSurface {
                 _view: view,
             })
         }
-        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+        #[cfg(target_os = "windows")]
+        {
+            let (hwnd, hinstance) = win32_handles(b)?;
+            let hwnd = std::num::NonZeroIsize::new(hwnd)
+                .ok_or_else(|| (-7, "null Win32 HWND".into()))?;
+            let mut win_handle = raw_window_handle::Win32WindowHandle::new(hwnd);
+            win_handle.hinstance = hinstance.and_then(std::num::NonZeroIsize::new);
+            let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(raw_window_handle::RawDisplayHandle::Windows(
+                    raw_window_handle::WindowsDisplayHandle::new(),
+                )),
+                raw_window_handle: raw_window_handle::RawWindowHandle::Win32(win_handle),
+            };
+            let surface = unsafe { instance.create_surface_unsafe(target) }
+                .map_err(|e| (-5, e.to_string()))?;
+            let config = configuration(&surface.get_capabilities(adapter), w, h, alpha)?;
+            Ok(Self {
+                surface,
+                config,
+                lost: false,
+            })
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android",
+            target_os = "windows"
+        )))]
         {
             let _ = (instance, adapter, w, h, b, alpha);
             fail(
                 -8,
-                "SURF_WINDOW is implemented only for macOS AppKit and Android ANativeWindow",
+                "SURF_WINDOW is implemented only for macOS AppKit, iOS UIKit, Android ANativeWindow, and Windows Win32",
             )
         }
     }
@@ -423,6 +474,27 @@ mod tests {
             assert_eq!(android_pointer(&invalid).unwrap_err().0, -7);
         }
         assert_eq!(android_pointer(&b[..31]).unwrap_err().0, -7);
+    }
+    #[test]
+    fn win32_handle_validation_without_display() {
+        let mut b = 1u32.to_le_bytes().to_vec();
+        b.extend(6u32.to_le_bytes());
+        b.extend(0x0001_0203u64.to_le_bytes());
+        b.extend(0x0040_0000u64.to_le_bytes());
+        b.resize(32, 0);
+        assert_eq!(win32_handles(&b).unwrap(), (0x0001_0203, Some(0x0040_0000)));
+        let mut zero_hinst = b.clone();
+        zero_hinst[16..24].fill(0);
+        assert_eq!(win32_handles(&zero_hinst).unwrap(), (0x0001_0203, None));
+        for offset in [0, 4, 8, 24] {
+            let mut invalid = b.clone();
+            invalid[offset] = if offset == 24 { 1 } else { 0 };
+            if offset == 8 {
+                invalid[8..16].fill(0);
+            }
+            assert_eq!(win32_handles(&invalid).unwrap_err().0, -7);
+        }
+        assert_eq!(win32_handles(&b[..31]).unwrap_err().0, -7);
     }
     #[test]
     fn opaque_unorm_configuration_without_display() {
