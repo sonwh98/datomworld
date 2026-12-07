@@ -562,6 +562,11 @@
           :else (throw (ex-info (str "unknown option: " a) {})))))
 
 
+(defn- slash-path
+  [p]
+  (str/replace (str p) "\\" "/"))
+
+
 (defn normalize-path
   "`path` relative to the absolute `root`, or nil when it lies outside.
    Accepts root-relative, ./-prefixed and absolute paths."
@@ -571,7 +576,7 @@
                              (fs/path path)
                              (fs/path root path)))]
     (when (and (.startsWith full root) (not= full root))
-      (str (fs/relativize root full)))))
+      (slash-path (fs/relativize root full)))))
 
 
 (defn input-errors
@@ -602,7 +607,7 @@
   []
   (->> (concat (fs/glob "src" "**.{clj,cljc,cljs,cljd}")
                (fs/glob "test" "**.{clj,cljc,cljs,cljd}"))
-       (map str)
+       (map slash-path)
        (remove #(str/includes? % "cljd-out"))
        sort))
 
