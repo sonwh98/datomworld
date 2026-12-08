@@ -46,11 +46,21 @@ plain EDN documents. Specifying `#dao/stream` independently in
   enclosing consumers (such as `dao.stream.flow`) attach extension keys
   strictly under their own qualified namespaces.
 - **Explicit per-host reading.** Surface EDN documents are read across CLJ, CLJS,
-  and Jolt by passing `dao.stream.literal/readers` explicitly to
-  `clojure.edn/read-string` or `cljs.reader/read-string`.
+  CLJD, and Jolt by passing `dao.stream.literal/readers` explicitly to
+  `clojure.edn/read-string`, `cljs.reader/read-string`, or a scoped
+  `*data-readers*` binding on CLJD (detailed below).
 - **Round-trip fidelity.** Every valid `#dao/stream` literal satisfies
   `(= lit (-> lit pr-literal (edn/read-string {:readers literal/readers})))`
-  using the corresponding per-host read operation. Inert payload values must round-trip through the canonical dao.jing CBOR codec and EDN. Characters, instants and UUIDs are outside this domain.
+  using the corresponding per-host read operation, subject to the reader caveats
+  below. Inert payload values must round-trip through canonical dao.jing CBOR
+  and EDN. Characters, instants and UUIDs are outside this domain.
+- **Numeric domain.** Portable numbers are EDN integers within the host-safe
+  range and finite IEEE-754 doubles that retain their representation through
+  the reader and codec. Host-specific EDN numbers such as BigInt (`N`),
+  BigDecimal (`M`), and Ratio (`a/b`) are supported where the host EDN reader
+  and `dao.jing.cbor` preserve them. Non-finite IEEE floats (`##NaN`,
+  `##Inf`, and `##-Inf`) are outside the inert domain and rejected with
+  `:non-inert` on every host.
 
 ## Syntax and Payload Forms
 
@@ -173,6 +183,21 @@ Any rejected payload throws `ex-info` deterministically with data:
   - `(clojure.edn/read-string {:readers dao.stream.literal/readers} text)` on CLJ and Jolt,
   - `(cljs.reader/read-string {:readers dao.stream.literal/readers} text)` on CLJS,
   - `(binding [*data-readers* (merge *data-readers* literal/readers)] (clojure.edn/read-string text))` on CLJD (one-argument reader, binding scoped to this synchronous read).
+  The pinned `sonwh98/clojuredart` fork (`7d00ee2a`) throws EOF in
+  `cljd.reader/do-read-ctor` when a tagged bare token ends the input.
+  `"#dao/stream :app/events"` therefore requires a surrounding form
+  (`"[#dao/stream :app/events]"`) or trailing whitespace
+  (`"#dao/stream :app/events "`) until upstream EOF handling is fixed.
+  A delimited map payload such as `"#dao/stream {}"` reads directly.
+  The formatter emits the keyword shorthand without trailing whitespace.
+  Additionally, pinned CLJD's `#inst` reader throws `FormatException` on
+  timestamps without fractional seconds (use e.g. `2020-01-01T00:00:00.000Z`).
+
+  Pinned Jolt (`jolt-toolchain.edn`, commit `45fe5194`, nearest release `v0.8.23`) attaches `{:line … :column …}` metadata to non-empty EDN
+  lists read by `clojure.edn/read-string`. Strict metadata validation rejects
+  these lists. Use vectors in portable `#dao/stream` EDN documents.
+  Metadata-free programmatic lists can still be constructed and formatted.
+
   When embedding documents directly inside `.cljc` source, quote forms or call
   `dao.stream.literal/stream-literal` so surrounding S-expressions (e.g.,
   `(-> ...)`) are preserved as inert EDN data rather than macroexpanded.
@@ -202,17 +227,18 @@ conditionals follow `:cljd` → `:jolt` → `:clj`/`:default` order per
 
 | Concern | CLJ | CLJS | CLJD | Jolt | Notes |
 | --- | --- | --- | --- | --- | --- |
-| EDN reading via `:readers` | Yes | Yes | Scoped binding | Yes | Pass `literal/readers` to `clojure.edn/read-string` (`cljs.reader` on CLJS); no global mutation required |
+| EDN reading via `:readers` | Yes | Yes | Scoped binding and delimited shorthand | Yes | Pass `literal/readers` to `clojure.edn/read-string` (`cljs.reader` on CLJS); no global mutation required |
 | Optional `data_readers.cljc` | Optional | Optional | Optional | Optional | Convenience for REPL experiments only; never required by runtime specs |
 | `classify` & `partition-keys` | Yes | Yes | Yes | Yes | Pure persistent map inspection |
-| `pr-literal` round-trip | Yes | Yes | Yes | Yes | Canonical string emission + `read-string` equality |
+| `pr-literal` round-trip | Yes | Yes | Wrap keyword shorthand in a vector and take its first element | Pinned Jolt rejects non-empty EDN lists | Canonical string emission and host reader equality with the caveats above |
 
 ## Runtime Conformance Tests (Implementation Checklist)
 
 1. **Reader & Constructor Validation**:
    - `#dao/stream :app/foo` and qualified maps read via the host-specific reader
      into `{:dao.stream.literal/value ...}`
-     identically across CLJ, CLJS, CLJD, and Jolt.
+     identically across CLJ, CLJS, CLJD, and Jolt. On pinned CLJD, read
+     keyword shorthand within a vector and take its first element.
    - `read-literal` and `stream-literal` reject `nil`, primitives, collections,
      maps with unqualified keys (top-level or nested), unqualified keyword references, collections with non-nil metadata, and non-inert objects
      with `{:dao.stream.literal/error :invalid-payload}`.
@@ -231,3 +257,6 @@ conditionals follow `:cljd` → `:jolt` → `:clj`/`:default` order per
 4. **Formatting Round-Trip (`pr-literal`)**:
    - Every valid keyword, creation spec, descriptor, and extension map satisfies
      `(= lit (host-specific-read (literal/pr-literal lit)))` using the CLJ/Jolt readers map, CLJS readers map, or scoped CLJD `*data-readers*` binding above.
+   - On pinned CLJD, surround formatted keyword shorthand with a vector and
+     compare its first element. On pinned Jolt, verify that a programmatic
+     non-empty list formats as EDN and that reading it fails with `:metadata`.
