@@ -32,6 +32,12 @@ any number of pipelines. Each occurrence as an input has an independent cursor.
       #dao/stream :app/html)]}
 ```
 
+Pinned Jolt (`jolt-toolchain.edn`, commit `45fe5194`, nearest release `v0.8.23`)
+attaches `{:line ... :column ...}` metadata to non-empty EDN lists read via
+`clojure.edn/read-string`. Strict metadata validation therefore rejects EDN-read
+`(-> ...)` pipelines on pinned Jolt. Construct pipeline lists programmatically
+with `(list '-> ...)` until upstream Jolt omits source metadata on EDN lists.
+
 A bare qualified symbol abbreviates `{:fn symbol}`. Stage options are ordinary
 map entries. An optional inert vector `:args` selects a factory invoked once
 at boot with those arguments, including when the vector is empty.
@@ -359,7 +365,9 @@ in reverse order. Reserve a complete lifecycle stream distinct from data
 streams. Disable producers until initial cursors exist.
 
 CLJ, CLJS, CLJD and Jolt use the same literal reader contract, inert options,
-port order and outcome data. Hosts supply transport and callable bindings.
+port order and outcome data. Pinned Jolt requires programmatic pipeline lists
+because its EDN reader adds source metadata, as described under
+[Declaring a pipeline](#declaring-a-pipeline). Hosts supply transport and callable bindings.
 No namespace loading, reflection, JVM metadata support or macro evaluation
 is required to read or validate a portable document.
 
