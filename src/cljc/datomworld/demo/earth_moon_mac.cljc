@@ -139,6 +139,13 @@
 (def shadow-shade -0.15)
 
 
+(defn- transform-pos3
+  [mat [x y z]]
+  [(+ (* (nth mat 0) x) (* (nth mat 4) y) (* (nth mat 8) z) (nth mat 12))
+   (+ (* (nth mat 1) x) (* (nth mat 5) y) (* (nth mat 9) z) (nth mat 13))
+   (+ (* (nth mat 2) x) (* (nth mat 6) y) (* (nth mat 10) z) (nth mat 14))])
+
+
 (defn hemisphere-samples
   "Visible earth vertex samples classified by the scene's positive direction-to-light
    convention (packing and the shader each negate it): {:side :lit/:shadow, :x, :y, :shade} with integer screen
@@ -148,11 +155,15 @@
   [lowered width height]
   (let [earth (first (filter #(= :earth (get-in % [:texture :key])) (mapcat :draws (:passes lowered))))
         op (:op earth) camera (:camera-pos earth)
+        model-m (or (:model-m earth) (m/identity-mat4))
+        inv-model (m/normal-matrix model-m)
         light (first (filter #(= :directional (:kind %)) (:lights earth)))
         direction (m/vec3-normalize (:direction light))]
     (keep (fn [[position normal]]
-            (let [view (m/vec3-normalize (m/vec3-sub camera position))
-                  facing (m/dot3 normal view) shade (m/dot3 normal direction)
+            (let [world-pos (transform-pos3 model-m position)
+                  world-normal (m/vec3-normalize (m/apply-normal-matrix inv-model normal))
+                  view (m/vec3-normalize (m/vec3-sub camera world-pos))
+                  facing (m/dot3 world-normal view) shade (m/dot3 world-normal direction)
                   projected (m/project (:mvp earth) position width height)
                   x (int (:screen-x projected)) y (int (:screen-y projected))]
               (when (and (> facing visible-facing) (<= 0 x (dec width)) (<= 0 y (dec height))

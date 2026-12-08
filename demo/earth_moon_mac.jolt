@@ -1,15 +1,50 @@
 (ns demo.earth-moon-mac
-  "Main-thread SDL/Metal interpreter for the shared Earth/Moon frame stream."
+  "Main-thread SDL/Metal/Win32 interpreter for the shared Earth/Moon frame stream."
   (:require [clojure.string :as str]
             [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
             [dao.postgraphics.binary :as binary] [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.raster :as raster]
-            [dao.posix.file :as file]
             [dao.postgraphics.terminal :as terminal] [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb] [dao.host.bytes :as bytes]
             [datomworld.demo.earth-moon-runner :as runner]
             [datomworld.demo.earth-moon-mac :as mac]
-            [datomworld.demo.window-resize :as resize]))
+            [datomworld.demo.window-resize :as resize]
+            [jolt.ffi :as ffi]
+            [jolt.scheme :as scheme]))
+
+(def ^:private windows?
+  (str/includes? (str/lower-case (or (System/getProperty "os.name") "")) "win"))
+
+(when-not windows?
+  (require '[dao.posix.file :as file]))
+
+(def ^:private scheme-read-bv
+  (when windows?
+    (scheme/eval-string
+      "(lambda (path) (if (file-exists? path) (call-with-port (open-file-input-port path) get-bytevector-all) #f))")))
+
+(def ^:private scheme-bv-len
+  (when windows?
+    (scheme/eval-string "(lambda (bv) (bytevector-length bv))")))
+
+(def ^:private scheme-bv-to-ptr!
+  (when windows?
+    (scheme/eval-string
+      "(lambda (bv ptr) (let ([n (bytevector-length bv)]) (do ([i 0 (fx+ i 1)]) ((fx= i n)) (foreign-set! 'unsigned-8 ptr i (bytevector-u8-ref bv i)))))")))
+
+(defn- read-asset-bytes [path]
+  (if windows?
+    (if-let [bv (scheme-read-bv path)]
+      (let [n (scheme-bv-len bv)]
+        (gpu/with-native n
+          (fn [p]
+            (scheme-bv-to-ptr! bv p)
+            (ffi/read-array p n))))
+      :absent)
+    ((ns-resolve 'dao.posix.file 'read-all) path)))
+
+(def ^:private tmp-dir
+  (if windows? (or (System/getenv "TEMP") ".") "/tmp"))
 
 (def config {:f32-bits gpu/f32-bits})
 
@@ -44,8 +79,8 @@
 
 (defn asset-textures []
   (let [assets (mapv (fn [[kind name width height]]
-                       (let [data (file/read-all (str (System/getProperty "user.dir")
-                                                       "/build/assets/" name))]
+                       (let [data (read-asset-bytes (str (System/getProperty "user.dir")
+                                                         "/build/assets/" name))]
                          (when-not (= :absent data)
                            (binary/check! (and (not= :not-regular data)
                                                (= (* width height 4) (bytes/length data)))
@@ -127,14 +162,21 @@
           draws (vec (mapcat :draws (:passes lowered)))
           _ (doseq [draw draws]
               (let [kind (get-in draw [:texture :key])
+                    op (:op draw)
                     previous (get-in @state [:mesh-cache kind])
-                    mesh (mac/mesh-resource config draw (:index-bytes previous))
-                    vertex (buffer! ctx state [kind :vertex] 3 (:vertex-bytes mesh))
-                    index (or (get-in @state [:resources kind :index-id])
-                              (buffer! ctx state [kind :index] 5 (:index-bytes mesh)))]
-                (swap! state assoc-in [:mesh-cache kind] mesh)
-                (swap! state update-in [:resources kind] merge
-                       {:vertex-id vertex :index-id index :index-count (:index-count mesh)})))
+                    same-mesh? (and previous
+                                    (identical? (:vertices op) (:vertices previous))
+                                    (identical? (:normals op) (:normals previous))
+                                    (= (:fill op) (:fill previous)))]
+                (when-not same-mesh?
+                  (let [mesh (mac/mesh-resource config draw (:index-bytes previous))
+                        vertex (buffer! ctx state [kind :vertex] 3 (:vertex-bytes mesh))
+                        index (or (get-in @state [:resources kind :index-id])
+                                  (buffer! ctx state [kind :index] 5 (:index-bytes mesh)))]
+                    (swap! state assoc-in [:mesh-cache kind]
+                           (assoc mesh :vertices (:vertices op) :normals (:normals op) :fill (:fill op)))
+                    (swap! state update-in [:resources kind] merge
+                           {:vertex-id vertex :index-id index :index-count (:index-count mesh)})))))
           arenas (mac/arenas config draws caps)
           uniform (buffer! ctx state :uniform 9 (:uniform-bytes arenas))
           lights (buffer! ctx state :lights 17 (:light-bytes arenas))
@@ -206,7 +248,7 @@
                                                  (range (bytes/length (:data-bytes tex))))))))
                         draws)))
         sink))
-    (dump-frame! "/tmp/earth-moon-cpu-tick0.ppm" pixels width height)))
+    (dump-frame! (str tmp-dir "/earth-moon-cpu-tick0.ppm") pixels width height)))
 
 (defn drive!
   ([ctx frames auto-close?] (drive! ctx frames auto-close? nil nil))
@@ -249,7 +291,8 @@
                               (swap! state assoc :metrics metrics)
                               (when configured (swap! state assoc :format (:surface-format configured))))
                             (println "RESIZE physical=" [(:pixel-width metrics) (:pixel-height metrics)]))
-                        _ (when (pos? n) (runner/tick! (* n 16)))
+                        _ (when (pos? n)
+                            (runner/tick! (if auto-close? (* n 16) (- (sdl/ticks) start))))
                         binding (step! binding)
                         remaining (- 16 (- (sdl/ticks) tick))]
                     (if (= :exit (:last-outcome binding))
@@ -267,9 +310,11 @@
             (throw (ex-info "Offscreen oracle frame did not present" {})))
           (let [{:keys [pixel-width pixel-height]} (:metrics @state)
                 pixels (gpu/readback! ctx 0 pixel-width pixel-height)
-                _ (dump-frame! "/tmp/earth-moon-gpu-tick0.ppm" pixels pixel-width pixel-height)
+                gpu-ppm (str tmp-dir "/earth-moon-gpu-tick0.ppm")
+                cpu-ppm (str tmp-dir "/earth-moon-cpu-tick0.ppm")
+                _ (dump-frame! gpu-ppm pixels pixel-width pixel-height)
                 _ (dump-oracle! (:last-lowered @state) pixel-width pixel-height)
-                _ (println "EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm")
+                _ (println (str "EARTH_MOON_DUMPS gpu=" gpu-ppm " cpu=" cpu-ppm))
                 result (mac/pixel-oracle (:last-lowered @state) pixels pixel-width pixel-height)
                 occluded (get @state :occluded 0)
                 skipped (get @state :skipped-frames 0)

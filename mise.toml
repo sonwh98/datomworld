@@ -57,8 +57,8 @@ url = "https://storage.googleapis.com/flutter_infra_release/releases/beta/window
 
 [env._]
 path = [
-  "{{env.HOME}}/.local/share/mise/installs/android-sdk/1.0/platform-tools",
-  "{{env.HOME}}/.local/share/mise/installs/android-sdk/1.0/emulator",
+  '{{get_env(name="HOME", default=get_env(name="USERPROFILE", default=""))}}/.local/share/mise/installs/android-sdk/1.0/platform-tools',
+  '{{get_env(name="HOME", default=get_env(name="USERPROFILE", default=""))}}/.local/share/mise/installs/android-sdk/1.0/emulator',
 ]
 
 [env]

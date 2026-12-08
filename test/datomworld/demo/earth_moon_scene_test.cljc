@@ -17,7 +17,9 @@
           rings (filterv #(not= 2556 (count (:vertices %))) meshes)]
       (is (= [:frame/clear :camera3d/set :state/depth-test :state/depth-write
               :state/lighting-enable :light/ambient :light/directional
-              :draw3d/mesh :draw3d/mesh :draw3d/mesh]
+              :transform/push :draw3d/mesh :transform/pop
+              :transform/push :draw3d/mesh :transform/pop
+              :transform/push :draw3d/mesh :transform/pop]
              (mapv :op/kind frame)))
       (is (= 3 (count meshes)))
       (is (= 2 (count spheres)))

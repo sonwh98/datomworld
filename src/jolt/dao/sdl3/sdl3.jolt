@@ -1,26 +1,45 @@
 (ns dao.sdl3.sdl3
-  "Minimal macOS SDL3 shell; all calls stay on the process main thread."
+  "Minimal desktop SDL3 shell (macOS AppKit + Windows Win32); all calls stay on the process main thread."
   (:require
+    [clojure.string :as str]
     [dao.postgraphics.binary :as binary]
     [dao.postgraphics.wgpu :as gpu]
     [dao.sdl3.events :as events]
     [jolt.ffi :as ffi]))
 
 
-(ffi/load-library "/opt/homebrew/lib/libSDL3.dylib")
-(ffi/load-library (str (System/getProperty "user.dir") "/build/native/macos/jolt-sdl3/libjolt_sdl3.dylib"))
+(def ^:private windows?
+  (str/includes? (str/lower-case (or (System/getProperty "os.name") "")) "win"))
+
+
+(if windows?
+  (ffi/load-library (or (System/getenv "JOLT_SDL3_LIBRARY")
+                        (str (System/getProperty "user.dir") "\\build\\native\\windows\\jolt-win32\\jolt_win32.dll")))
+  (do
+    (ffi/load-library (or (System/getenv "JOLT_SDL3_LIBRARY") "/opt/homebrew/lib/libSDL3.dylib"))
+    (ffi/load-library (str (System/getProperty "user.dir") "/build/native/macos/jolt-sdl3/libjolt_sdl3.dylib"))))
 (ffi/defcfn init "SDL_Init" [:uint32] :uint8)
 (ffi/defcfn create-window "SDL_CreateWindow" [:string :int32 :int32 :uint64] :pointer)
 (ffi/defcfn set-window-size "SDL_SetWindowSize" [:pointer :int32 :int32] :uint8)
 (ffi/defcfn poll-event "SDL_PollEvent" [:pointer] :uint8)
 (ffi/defcfn destroy-window "SDL_DestroyWindow" [:pointer] :void)
 (ffi/defcfn window-properties "SDL_GetWindowProperties" [:pointer] :uint32)
-(ffi/defcfn nsview "dao_sdl3_nsview" [:pointer] :uint64)
-(ffi/defcfn show-window "dao_sdl3_show" [:pointer] :void)
+(ffi/defcfn get-pointer-property "SDL_GetPointerProperty" [:uint32 :string :uint64] :uint64)
+(ffi/defcfn sdl-show-window "SDL_ShowWindow" [:pointer] :uint8)
+(when-not windows?
+  (ffi/defcfn nsview "dao_sdl3_nsview" [:pointer] :uint64)
+  (ffi/defcfn show-window-mac "dao_sdl3_show" [:pointer] :void))
 (ffi/defcfn quit "SDL_Quit" [] :void)
 (ffi/defcfn get-error "SDL_GetError" [] :string)
 (ffi/defcfn delay-ms "SDL_Delay" [:uint32] :void)
 (ffi/defcfn ticks "SDL_GetTicks" [] :uint64)
+
+
+(defn show-window
+  [window]
+  (if windows?
+    (sdl-show-window window)
+    (show-window-mac window)))
 
 
 (defn open!
@@ -35,9 +54,15 @@
 
 (defn handle-blob
   [window]
-  (let [view (nsview window)]
-    (when (zero? view) (throw (ex-info "SDL NSView unavailable" {})))
-    (binary/frozen (concat (binary/u32 1) (binary/u32 1) (binary/uint 8 view) (repeat 16 0)))))
+  (if windows?
+    (let [props (window-properties window)
+          hwnd (get-pointer-property props "SDL.window.win32.hwnd" 0)
+          hinst (get-pointer-property props "SDL.window.win32.hinstance" 0)]
+      (when (zero? hwnd) (throw (ex-info "SDL Win32 HWND unavailable" {})))
+      (binary/frozen (concat (binary/u32 1) (binary/u32 6) (binary/uint 8 hwnd) (binary/uint 8 hinst) (repeat 8 0))))
+    (let [view (nsview window)]
+      (when (zero? view) (throw (ex-info "SDL NSView unavailable" {})))
+      (binary/frozen (concat (binary/u32 1) (binary/u32 1) (binary/uint 8 view) (repeat 16 0))))))
 
 
 (defn exit-requested?

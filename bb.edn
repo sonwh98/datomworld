@@ -37,6 +37,18 @@
                         "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/earth_moon_mac.jolt \"$@\""
                         "demo:earth-moon-mac" *command-line-args*)))}
 
+  demo:earth-moon-win
+  {:doc "Shared Earth/Moon scene through Jolt + Win32/D3D12 on Windows; --frames N (600), --auto-close. Pure Babashka (no bash); requires jolt_wgpu.dll, jolt_win32.dll, threaded Chez Scheme, and build/tools/jolt."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bb" "src/dev/jolt_win_demo.clj"
+                        "demo/earth_moon_mac.jolt" *command-line-args*)))}
+
+  demo:postgraphics-input-win
+  {:doc "Win32/D3D12 keyboard/pointer via shared dao.gui.event on Windows; --frames N, --auto-close, or --headless --frames N. Pure Babashka (no bash); requires jolt_wgpu.dll, jolt_win32.dll (windowed), threaded Chez Scheme, and build/tools/jolt."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bb" "src/dev/jolt_win_demo.clj"
+                        "demo/postgraphics_input.jolt" *command-line-args*)))}
+
   demo:postgraphics-mac
   {:doc "Live macOS SDL3/wgpu demo; needs build:jolt-wgpu and bootstrap:jolt (or JOLT_HOME). --frames N --auto-close; --layout-mismatch demonstrates refusal."
    :task (System/exit

@@ -111,44 +111,30 @@
 (def ^:private earth-rings (ring-mesh 2.6 3.8 96))
 
 
-(defn- transform-sphere
-  [{:keys [radius translate rotate]} mesh]
-  (let [[rx ry rz] (or rotate [0 0 0])
-        xf-point (fn [p]
-                   (-> (v* radius p)
-                       (rotate-x rx)
-                       (rotate-y ry)
-                       (rotate-z rz)
-                       (v+ translate)))
-        xf-normal (fn [p]
-                    (-> p
-                        (rotate-x rx)
-                        (rotate-y ry)
-                        (rotate-z rz)))]
-    (-> mesh
-        (update :vertices #(mapv xf-point %))
-        (update :normals #(mapv xf-normal %)))))
+(defn- transformed-mesh
+  [{:keys [radius translate rotate]} op]
+  [{:op/kind :transform/push
+    :translate (or translate [0.0 0.0 0.0])
+    :rotate (or rotate [0.0 0.0 0.0])
+    :scale [radius radius radius]}
+   op
+   {:op/kind :transform/pop}])
 
 
 (defn frame-from-seconds
   "Builds the platform-independent postgraphics program for the Earth/Moon
-   demo. The optional textures map passes opaque per-host texture handles
-   (e.g. Flutter GPU textures) through to the mesh ops as :texture/source.
-   When called without textures, the meshes render with their :fill color."
+   demo. Static unit-sphere and ring meshes are wrapped in :transform/push
+   and :transform/pop so every backend transforms them on the GPU rather than
+   re-packing vertices on the CPU each frame. The optional textures map passes
+   opaque per-host texture handles (e.g. Flutter GPU textures) through to the
+   mesh ops as :texture/source. When called without textures, the meshes render
+   with their :fill color."
   ([seconds] (frame-from-seconds seconds nil))
   ([seconds {:keys [earth-tex moon-tex ring-tex]}]
-   (let [earth (transform-sphere {:radius 2.0,
-                                  :translate [0.0 0.0 0.0],
-                                  :rotate [-0.41 seconds 0.0]}
-                                 unit-sphere)
-         orbit-a (* seconds 0.82)
+   (let [orbit-a (* seconds 0.82)
          moon-pos [(* 4.7 (cos orbit-a)) (* 0.42 (sin orbit-a))
                    (* 2.0 (sin orbit-a))]
          moon-behind-earth? (neg? (nth moon-pos 2))
-         moon (transform-sphere {:radius 0.54,
-                                 :translate moon-pos,
-                                 :rotate [0 (* seconds 1.3) 0]}
-                                unit-sphere)
          base-frame [{:op/kind :frame/clear, :color [0.015 0.018 0.04 1.0]}
                      {:op/kind :camera3d/set,
                       :camera3d/projection :perspective,
@@ -165,36 +151,45 @@
                       :direction [-0.4 0.7 0.9],
                       :color [1.0 0.96 0.86],
                       :intensity 1.55}]
-         earth-op (cond-> (assoc earth
-                                 :op/kind :draw3d/mesh
-                                 :fill [0.34 0.68 1.0 1.0]
-                                 :material/specular [0.2 0.26 0.32]
-                                 :material/shininess 20.0)
-                    earth-tex (assoc :texture/source earth-tex))
-         moon-op (cond-> (assoc moon
-                                :op/kind :draw3d/mesh
-                                :fill [0.72 0.72 0.68 1.0]
-                                :material/specular [0.08 0.08 0.08]
-                                :material/shininess 8.0)
-                   moon-tex (assoc :texture/source moon-tex))
+         earth-ops (transformed-mesh
+                     {:radius 2.0,
+                      :translate [0.0 0.0 0.0],
+                      :rotate [-0.41 seconds 0.0]}
+                     (cond-> (assoc unit-sphere
+                                    :op/kind :draw3d/mesh
+                                    :fill [0.34 0.68 1.0 1.0]
+                                    :material/specular [0.2 0.26 0.32]
+                                    :material/shininess 20.0)
+                       earth-tex (assoc :texture/source earth-tex)))
+         moon-ops (transformed-mesh
+                    {:radius 0.54,
+                     :translate moon-pos,
+                     :rotate [0.0 (* seconds 1.3) 0.0]}
+                    (cond-> (assoc unit-sphere
+                                   :op/kind :draw3d/mesh
+                                   :fill [0.72 0.72 0.68 1.0]
+                                   :material/specular [0.08 0.08 0.08]
+                                   :material/shininess 8.0)
+                      moon-tex (assoc :texture/source moon-tex)))
          ;; Rings sit in the XZ plane by construction; tilt around Z by
          ;; ~80° to bring them upright (the ring axis is then nearly
          ;; horizontal, so the loop appears as a vertical ellipse around
          ;; earth).
-         rings (transform-sphere
-                 {:radius 1.0, :translate [0.0 0.0 0.0], :rotate [0.0 0.0 1.4]}
-                 earth-rings)
-         rings-op (cond-> (assoc rings
-                                 :op/kind :draw3d/mesh
-                                 :fill [0.85 0.78 0.62 1.0]
-                                 :material/specular [0.06 0.06 0.04]
-                                 :material/shininess 4.0)
-                    ;; When a procedural ring texture is supplied the band
-                    ;; structure comes from the texture; set :fill to white
-                    ;; so the texture's tan body shows through unscaled.
-                    ring-tex (assoc :texture/source
-                                    ring-tex :fill
-                                    [1.0 1.0 1.0 1.0]))]
-     (into base-frame
-           (conj (if moon-behind-earth? [moon-op earth-op] [earth-op moon-op])
-                 rings-op)))))
+         rings-ops (transformed-mesh
+                     {:radius 1.0, :translate [0.0 0.0 0.0], :rotate [0.0 0.0 1.4]}
+                     (cond-> (assoc earth-rings
+                                    :op/kind :draw3d/mesh
+                                    :fill [0.85 0.78 0.62 1.0]
+                                    :material/specular [0.06 0.06 0.04]
+                                    :material/shininess 4.0)
+                       ;; When a procedural ring texture is supplied the band
+                       ;; structure comes from the texture; set :fill to white
+                       ;; so the texture's tan body shows through unscaled.
+                       ring-tex (assoc :texture/source
+                                       ring-tex :fill
+                                       [1.0 1.0 1.0 1.0])))]
+     (vec (concat base-frame
+                  (if moon-behind-earth?
+                    (concat moon-ops earth-ops)
+                    (concat earth-ops moon-ops))
+                  rings-ops)))))
