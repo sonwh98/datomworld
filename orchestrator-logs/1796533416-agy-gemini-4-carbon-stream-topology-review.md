@@ -645,3 +645,11 @@ Reconcile all 4 P1, 19 P2, and 17 P3 findings from `1796634857347-reviewer-dao-s
   - **Jolt pin follow-up**: materialized `build/tools/jolt` ran at `25c3a8b7`, behind `jolt-toolchain.edn` `:sha 45fe5194`; recommends `bb bootstrap:jolt` in main checkout and re-running the Jolt lane before pushing (or as first follow-up).
   - **Deferred P3s** (before `dao.stream.flow.durable` lands): formalize backend factory return shape in `dao.stream.flow.md` to decouple `acquire!` from `dao.stream.journal.file` keys; split `flow.cljc` (`1255` lines) into IR and runtime namespaces when durable extensions arrive; document linear single-use runtime semantics in `dao.stream.flow.md:358-359`; accept/defer `glm-5.4` P3s (`P3-2`, `P3-7`, `P3-8`, multi-stream close failure, idle settlement past `control-scan + budget`).
 - **Git State**: Uncommitted in `/Users/sto/workspace/datomworld-dao-stream-flow` (`feat/dao-stream-flow`), awaiting user confirmation to rebase onto `master` (`5598a507`), merge, push, and clean up worktree.
+
+## Entry 48 — Landed `feat/dao-stream-flow` onto `master` (`5fa4e2b3`) & Updated Implementation Routing
+
+- **Timestamp (UTC)**: `2026-12-08 19:04:19 GMT` (`2026-12-09 02:04:19 +07`)
+- **Commit**: `5fa4e2b33604c91034a5ca0c320e06ec7d8b9e2a` (`feat(dao.stream): implement dao.stream.flow v1 and cross-host conformance suite`), rebased onto `7ce3f13b`, fast-forward merged to `master`, pushed (`7ce3f13b..5fa4e2b3 -> origin/master`).
+- **Post-Rebase Verification**: CLJ `27 tests, 211 assertions, 0 fail/error`; `bb test:jolt-j2-manifest` `1 test, 16 assertions`; `bb check:node-discovery` `336` files; Jolt `26 tests, 208 assertions, 208 pass, 0 fail/error`.
+- **Cleanup**: Verified worktree clean (`WT_STATUS_LEN=0`), removed `/Users/sto/workspace/datomworld-dao-stream-flow`, deleted branch `feat/dao-stream-flow`.
+- **Owner Routing Update (`docs/agents/routing-status.md`)**: Owner directed at `2026-12-09 02:04 +07` that `codex` quota resets tomorrow (`2026-12-10`), so use `codex` for all implementation tasks going forward (retaining cross-family `glm` / `agy` for independent review and Architect sign-off).
