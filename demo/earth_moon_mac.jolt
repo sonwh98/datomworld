@@ -6,8 +6,10 @@
             [dao.postgraphics.raster :as raster]
             [dao.postgraphics.terminal :as terminal] [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb] [dao.host.bytes :as bytes]
+            [datomworld.demo.earth-moon-input :as em-input]
             [datomworld.demo.earth-moon-runner :as runner]
             [datomworld.demo.earth-moon-mac :as mac]
+            [datomworld.demo.earth-moon-scene :as scene]
             [datomworld.demo.window-resize :as resize]
             [jolt.ffi :as ffi]
             [jolt.scheme :as scheme]))
@@ -256,13 +258,27 @@
     (let [events (gpu/poll! ctx true)
           format (:surface-format (last (filter #(= :wgpu/surface-reconfigured (:event %)) events)))
           _ (binary/check! (contains? #{1 2 3 4} format) "Missing attached surface color format")
-          state (atom {:metrics (if shell ((:metrics shell)) {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
+          initial-metrics (if shell ((:metrics shell)) {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
+          state (atom {:metrics initial-metrics
                        :next-res 1 :next-req 1 :format format :resources {} :buffers {} :pipelines {} :mesh-cache {}})
+          gui (atom (-> (em-input/initial initial-metrics) em-input/open-runtime! em-input/pump!))
+          button-masks (atom {})
           _ (when shell
               (swap! state assoc :poll-window!
-                     (fn [] (let [drained ((:drain-window! shell))]
-                              (swap! state assoc :observed-metrics (:metrics drained))
-                              (:exit? drained)))))
+                     (fn []
+                       (let [drained ((:drain-input! shell) @button-masks)
+                             metrics ((:metrics shell))
+                             raw-events (:events drained)]
+                         (reset! button-masks (:button-masks drained))
+                         (swap! state assoc :observed-metrics metrics)
+                         (doseq [raw raw-events]
+                           (when (contains? #{:input/pointer :input/keyboard :input/focus-gained :input/focus-lost}
+                                            (:input/kind raw))
+                             (swap! gui #(-> % (em-input/admit (em-input/native-packet raw)) em-input/pump!))))
+                         (boolean (some #(or (= :input/quit (:input/kind %))
+                                             (and (= :input/keyboard (:input/kind %))
+                                                  (:down? %) (= 41 (:scancode %))))
+                                        raw-events))))))
           caps (gpu/capabilities ctx) cache (textures! ctx state)
           signals (:dao.stream/handle (rb/create! {:dao.stream/type rb/transport-type rb/capacity-key 8}))]
       (runner/set-earth-texture! :earth) (runner/set-moon-texture! :moon) (runner/set-ring-texture! :ring)
@@ -273,9 +289,9 @@
               start (sdl/ticks)
               _ (runner/reset-scene! 0)
               [binding rendered]
-              (loop [binding binding n 0]
+              (loop [binding binding n 0 prev-tick start]
                 (cond
-                  (= n frames) [binding n]
+                  (and frames (= n frames)) [binding n]
                   (if-let [poll (:poll-window! @state)] (poll) (sdl/exit-requested?)) [(assoc binding :last-outcome :exit) n]
                   :else
                   (let [tick (sdl/ticks)
@@ -290,15 +306,23 @@
                                   configured (last (filter #(= :wgpu/surface-reconfigured (:event %)) facts))]
                               (swap! state assoc :metrics metrics)
                               (when configured (swap! state assoc :format (:surface-format configured))))
+                            (swap! gui #(-> % (em-input/presented metrics) em-input/pump!))
                             (println "RESIZE physical=" [(:pixel-width metrics) (:pixel-height metrics)]))
                         _ (when (pos? n)
-                            (runner/tick! (if auto-close? (* n 16) (- (sdl/ticks) start))))
+                            (if auto-close?
+                              (runner/tick! (* n 16))
+                              (let [dt-ms (- tick prev-tick)]
+                                (swap! gui update :playback em-input/advance-playback dt-ms)
+                                (terminal/put-frame!
+                                  runner/frame-stream
+                                  (scene/frame-from-seconds (get-in @gui [:playback :seconds])
+                                                            (runner/current-textures))))))
                         binding (step! binding)
                         remaining (- 16 (- (sdl/ticks) tick))]
                     (if (= :exit (:last-outcome binding))
                       [binding n]
                       (do (when (pos? remaining) (sdl/delay-ms remaining))
-                          (recur binding (inc n)))))))
+                          (recur binding (inc n) tick))))))
               elapsed (- (sdl/ticks) start)]
           ;; Known tick zero, identical full scene and encoder, fresh offscreen surface.
           (gpu/checked (gpu/c-detach ctx))
@@ -329,9 +353,11 @@
                           (if (pos? presented) (double (/ elapsed presented)) "n/a")
                           " pixel=PASS readback=offscreen-identical-scene hemisphere=PASS"
                           " texture-tint=PASS textures=" (:texture-mode @state))))
-          (when-not (or auto-close? (= :exit (:last-outcome binding)))
+          (when-not (or auto-close? (nil? frames) (= :exit (:last-outcome binding)))
             (loop [] (when-not (sdl/exit-requested?) (sdl/delay-ms 16) (recur)))))
         (finally
+          (try (em-input/teardown! @gui) (catch Exception _ nil))
+          (em-input/close-runtime! @gui)
           (stream/close! signals)
           (runner/set-earth-texture! nil) (runner/set-moon-texture! nil) (runner/set-ring-texture! nil))))))
 
@@ -341,9 +367,13 @@
          (catch Exception e
            (if (= 2 (:expected (ex-data e)))
              (println "LAYOUT mismatch REFUSED expected=2 actual=1") (throw e))))
-    (let [frames (if-let [value (second (drop-while #(not= "--frames" %) args))] (Long/parseLong value) 600)
+    (let [frames-arg (second (drop-while #(not= "--frames" %) args))
+          auto-close? (boolean (some #{"--auto-close"} args))
+          frames (cond frames-arg (Long/parseLong frames-arg)
+                       auto-close? 600
+                       :else nil)
           resize-at (resize/resize-at args)]
-      (when-not (pos? frames) (throw (ex-info "--frames must be positive" {})))
+      (when (and frames (not (pos? frames))) (throw (ex-info "--frames must be positive" {})))
       (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
       (let [window (sdl/open!)]
         (try
@@ -351,8 +381,8 @@
             (try
               (let [{:keys [pixel-width pixel-height]} (sdl/metrics window)]
                 (gpu/attach! ctx 1 pixel-width pixel-height (sdl/handle-blob window)))
-              (drive! ctx frames (boolean (some #{"--auto-close"} args))
-                      {:metrics #(sdl/metrics window) :drain-window! #(sdl/drain-window! window)
+              (drive! ctx frames auto-close?
+                      {:metrics #(sdl/metrics window) :drain-input! #(sdl/drain-input! window %)
                        :resize-window! #(sdl/resize-window! window %1 %2)
                        :resize-surface! #(gpu/checked (gpu/c-resize ctx (:pixel-width %) (:pixel-height %)))} resize-at)
               (finally (gpu/checked (gpu/c-destroy-context ctx)))))
