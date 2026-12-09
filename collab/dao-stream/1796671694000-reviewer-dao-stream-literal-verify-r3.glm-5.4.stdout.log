@@ -1,0 +1,70 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+## Summary & Verdict: **READY**
+
+The CLJD lane is green now. All four host lanes, both gates and both linters pass on the current tree, and nothing in the four files needs a fix before merge.
+
+- **The fix works as intended.** With `#inst "2020-01-01T00:00:00.000Z"` (`test/dao/stream/literal_test.cljc:101`) the pinned CLJD reader parses the timestamp, and `dao.stream.literal` itself rejects it with `:non-inert` at `[:app/data]`. In r2 the reader threw before `read-literal` ran.
+- **Counts on CLJD:** all 5 deftests pass, 90 of 90 assertions. The Dart reporter prints no count, so I ran a throwaway copy of the test with a recording `is` (90 pass, 0 fail, 0 throw).
+- **Spec edits are accurate.** The four-host invariant is at `docs/design/dao.stream.literal.md:48-51`, the `#inst` caveat at `:193-194`, and commit `45fe5194` in the Jolt note at `:196`. The prompt's `:192-193` and `:195` are each off by one.
+- **Nothing else moved.** `literal.cljc` and `jolt_j2_lane.clj` are untouched since r2. JVM, CLJS and Jolt counts are the same as r2, and every test line number r2 cited still matches.
+
+## Verification Table
+
+All runs were made between 02:31 and 02:49 (+07), after the last source edit (02:27:58).
+
+| Lane | Observed | Exit |
+| --- | --- | --- |
+| CLJ `clojure -M:test -n dao.stream.literal-test` | Ran 6 tests containing 95 assertions. 0 failures, 0 errors. | 0 |
+| CLJS build (scoped shadow compile) | Build completed (68 files, 2 compiled, 0 warnings); autorun: Ran 5 tests containing 90 assertions, 0 failures, 0 errors | 0 |
+| CLJS run `NODE_PATH=… node target/node-tests.js` | Ran 5 tests containing 90 assertions. 0 failures, 0 errors. | 0 |
+| CLJD compile `dao.stream.literal` | Compilation succeeded | 0 |
+| CLJD compile `dao.stream.literal-test` | Compilation succeeded | 0 |
+| CLJD `bb src/dev/cljd_agg.clj --only dao.stream.literal-test` | 1 test file in 1 shard; 5 of 5 deftests pass, `+5: All tests passed!` | 0 |
+| CLJD assertion count (probe copy) | 90 assertions: 90 pass, 0 fail, 0 throw | 0 |
+| Jolt `-Srepro -M:jolt:jolt-test src/dev/jolt_test_runner.clj dao.stream.literal-test` | SUMMARY `{:namespaces 1, :load-failures 0, :tests 5, :assertions 92, :pass 92, :fail 0, :error 0}` | 0 |
+| `bb test:jolt-j2-manifest` | Ran 1 tests containing 16 assertions. 0 failures, 0 errors. | 0 |
+| `bb check:node-discovery` | Node discovery OK: 334 source files outside test/ | 0 |
+| `clj-kondo` 2026.08.04, both files (also `--no-cache`) | errors: 0, warnings: 0 | 0 |
+| `cljstyle` 0.17.642, both files | 2 correct: All 2 files formatted correctly | 0 |
+
+- **Per-deftest counts:** CLJD (38, 33, 6, 5, 8) match Jolt except for the two character rows that CLJD skips along with CLJS.
+- **Fresh CLJS compile:** shadow had reused an analyzer cache entry written by an earlier session, so I moved it aside and rebuilt. The CLJS numbers are from this session's compile.
+- **CLJD shim:** the lane ran through the r2 offline pub shim under `target/` with proxies unset. `pubspec.yaml` and `pubspec.lock` are byte-identical.
+
+Checks beyond the prompt's list:
+- `clj-kondo` and `cljstyle` on the edited `src/dev/jolt_j2_lane.clj` are clean.
+- The three whole-tree JVM gates that `affected` ties to any new `src/` namespace pass: `yin.vm.store-write-audit-test`, `dao.jing.hash-registry-contract-test` and `dao.jing.cbor-conformance-test` ran 32 tests containing 7188 assertions, 0 failures, 0 errors.
+
+## Remaining Minor / Non-Blocking Items
+
+1. **Jolt ran one pin behind the declared one.** `jolt-env.sh` points at the materialized `build/tools/jolt`, which is `25c3a8b7` (`jolt dev-g25c3a8b7`). `jolt-toolchain.edn` and the new spec note pin `45fe5194`, a commit that clone does not have. The instructed command uses the materialized tool, so this change's Jolt evidence is at `25c3a8b7`. The toolchain comment calls the Chez lane unchanged at `45fe5194`. Routine follow-up, not caused by this change: `bb bootstrap:jolt` in the main checkout, then re-run the Jolt lane.
+2. **The full suite is not part of r1–r3.** Editing `src/dev/jolt_j2_lane.clj` is a wide change under the project's own rule: `bb test:changed:list` exits 2 and says run `bb test`. This pass covered the namespace-scoped lanes in the prompt. The three whole-tree gates above are the part of that wider run most likely to notice a new namespace.
+3. **J2 driver modes stay refused at base.** `bb src/dev/jolt_j2_lane.clj list` exits 1 on the same 12 pre-existing UNLISTED namespaces r2 recorded (`dao.stream.http.*`, `yin.repl.*`, `yin.vm.*`). `dao.stream.literal` and its test are listed, so the lane-list edit is covered by the manifest self-test and the direct Jolt runner.
+4. **`bb -cp src/dev -m affected-test` is red at base.** It has 34 failures: 25 orphan test namespaces (`dao.star.*`, `yang.call.*`, …), a stale `odd.checks` fixture, and a pinned UCF count of 40 that is now 29. The failing set is identical on a pristine `0567b97f` extraction, and the new test namespace adds one passing assertion. Out of scope.
+5. **Carried from r1/r2, unchanged:**
+   - the identifiers superset (`a/b/c` fails only on `cljs.reader`);
+   - set-member error paths following host hash order;
+   - the duplicated comparator;
+   - the equality-collapse and control-character tests;
+   - `N`/`M`/ratio legs existing only on JVM.
+
+## Cleanliness Proof
+
+```
+$ git status --short
+ M docs/design/dao.stream.literal.md
+ M src/dev/jolt_j2_lane.clj
+?? src/cljc/dao/stream/literal.cljc
+?? test/dao/stream/literal_test.cljc
+```
+
+- **Unchanged:** HEAD is `0567b97f`, and nothing was committed or stashed. The four files and `pubspec.yaml`/`pubspec.lock` have the same mtime, size and SHA-256 before and after. The worktree has the same 12,434 files as at the start with no size changes, and `git status --short --ignored` is the same 482 lines.
+- **Removed:**
+  - `target/verify-r3/` (shim and probe copy);
+  - `lib/`, `test/cljd-out/`, `build/`;
+  - `.clojuredart/cache/dev/cljd_helper` (`dev/` is an empty dir again);
+  - one `.cpcache` quartet (`3056396218.*`) from the probe's inline alias;
+  - my `/tmp` scratch;
+  - an empty `$TMPDIR/cbor-scan-selftest` left by the conformance self-test.
+- **Residue in caches that already existed:** `target/node-tests.js` and 136 files under `.shadow-cljs/` from the instructed CLJS rebuild. The Flutter tool touched the mtimes of `ios/` and `macos/Flutter/ephemeral/.swift_pm.lock` (same size).
+- **Outside the worktree:** Flutter rewrote its own SDK cache stamps (`bin/cache/engine.realm`, `engine.stamp`, `lockfile`), and Maven refreshed two `resolver-status.properties`. One slip of mine: an early `mise exec` probe tried to auto-install the pinned rust 1.100.1, failed, and left an empty `~/.local/share/mise/downloads/rust`, which I removed.

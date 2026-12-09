@@ -1,0 +1,43 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through open.bigmodel.cn, which isn't compatible with this update. Auto mode works for now, and its classifier requests are billed as before. These classifier requests will end. After that, in sessions like this one, you'll be asked to approve each action that needs a check, or it will be denied. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"auto_mode"}
+The verification pass is only half done: I finished the read-only checks, but none of the test lanes have been run in this session because plan mode blocks them. No verdict yet — ClojureDart is the open question.
+
+Neither `ExitPlanMode` nor `AskUserQuestion` exists in this session, so I can't request approval through a tool. The plan is written to the plan file; approving it (or leaving plan mode) lets me run Part B.
+
+## Why the lanes matter
+
+The reconciler's own log shows its ClojureDart compile exited 1 before reaching the suite. Nobody has executed the reconciled test on CLJD, and both round-1 P1s were CLJD findings.
+
+## What reading the code shows
+
+| Prior item | Status |
+| --- | --- |
+| P1 #1 CLJD compile (`array-map`) | Fixed on reading: `array-map` now sits only in `:default` arms (`literal_test.cljc:158,161`). CLJD compile still owed. |
+| P1 #2 CLJD shorthand EOF caveat | Resolved. The spec text (`dao.stream.literal.md:185-191`) matches the pinned reader (`reader.cljd:741-743`). `pr-literal` is unchanged and adds no padding. The test reads the shorthand through `[#dao/stream …]` on CLJD. |
+| P2 #3 Jolt list metadata | Resolved, with one defect below. Strict rejection is kept, and the `:metadata [:app/list]` expectation is pinned on `:jolt` (`literal_test.cljc:172-173`). |
+| P2 #4 / #5 non-finite floats and numeric domain | Resolved on reading (`literal.cljc:48-49`). `finite?` is only reached for float64 values, so integers, BigInt, BigDecimal and Ratio are unaffected on all four hosts. |
+| P3 items | Resolved: exception narrowing, `partition-keys` non-map and nil options, error message, private docstrings, and the new tests. clj-kondo and cljstyle still need a rerun. |
+
+Expected counts derived from the test source are JVM 6 tests / 95 assertions, Jolt 5 / 92, CLJS 5 / 90 and CLJD 5 / 90. The reconciler's reported JVM, Jolt and CLJS numbers match these, but I have not reproduced them.
+
+## New finding
+
+**The spec names the wrong Jolt version.** `dao.stream.literal.md:193`, `:230` and `:258` say "Jolt 0.8.3". The pinned Jolt is fork commit `25c3a8b7` (`dev-g25c3a8b7`, nearest release v0.8.23) per `jolt-toolchain.edn:27-30`. 0.8.3 is an older release from 2026-09-06. The label came from the reconcile prompt and was copied in unverified. It is a three-line text fix with no code impact.
+
+Round-1 P3s outside the reconciliation's required list are still open and non-blocking, such as `a/b/c` identifiers failing on CLJS only and `\b`/`\f` escapes going beyond the EDN spec.
+
+## What runs once approved
+
+All scratch goes under `target/` and is removed afterwards; no tracked file is edited and nothing is committed.
+
+1. **JVM:** `clojure -M:test -n dao.stream.literal-test`, plus a short numeric probe.
+2. **Jolt:** the direct `jolt_test_runner.clj` command.
+3. **CLJS:** `node target/node-tests.js`. A scoped shadow build from 01:31:40 already exists and is newer than the reconciled sources; I'll also rebuild it from the tree.
+4. **CLJD:** the round-1 offline method — a temporary `flutter` shim under `target/` routes `pub` calls to the Dart SDK and pub cache, then compile and run through `cljd_agg.clj`. This is the decisive step.
+5. **Gates:** manifest, `bb check:node-discovery`, clj-kondo, cljstyle.
+6. **Cleanup:** prove `git status` is identical to the four-line baseline.
+
+If CLJD fails, the verdict is **NOT READY**. If every lane matches, it is **READY WITH MINOR FIXES**, the fix being the Jolt label.
+
+The full ledger and exact commands are in `/Users/sto/.claude-glm/plans/read-users-sto-workspace-datomworld-coll-memoized-brook.md`.

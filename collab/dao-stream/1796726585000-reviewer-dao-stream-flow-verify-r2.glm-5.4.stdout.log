@@ -1,0 +1,75 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+## Summary & Verdict: `NOT READY`
+
+All four targeted items from verify-r1 (**P2-1a**, **P2-1b**, **P2-1c**, and the **P3 `probe` `::drain-exhausted` activity tag**) are cleanly resolved in `src/cljc/dao/stream/flow.cljc` and covered by the three new regression tests in `test/dao/stream/flow_test.cljc`. Every host lane (CLJ, CLJS/Node, CLJD/Dart with assertion-count probe, Jolt), manifest gate, discovery gate, whole-tree JVM audit gate, `clj-kondo`, and `cljstyle` is green.
+
+However, adversarial r2 probing under control-pass budgeting uncovered **one remaining P2 runtime correctness bug** in `step!` (`src/cljc/dao/stream/flow.cljc:1140-1147`) — plus a related P3 diagnostics omission for faults raised inside `settle-component` (`src/cljc/dao/stream/flow.cljc:1130-1148`):
+
+- **New Blocking — P2 (`step!` returns `:busy? false` while ready-to-settle streams wait behind `:max-control-events-per-tick`, stalling `until-idle` drivers and causing `close!` to mis-settle clean/faulted flows as `:partial :interrupted`):**
+  - Reproduces at **default budgets** (`:max-control-events-per-tick 16`) on a completely clean, fault-free 47-stream linear pipeline (`:app/z-i -> s1 -> :app/z-m -> s2 -> :app/z-o`) once earlier streams have already settled: when `s1` ends on step 3, `:app/z-m` (index 45) is immediately ready to settle while `control-scan` is at `20`; on step 4 `control-pass` scans indices `20..35` (all already settled, so `(:streams controlled) = (:streams rt)`), and `step!` returns **`:busy? false`** even though the control budget cut the pass short with `:app/z-m` ready to settle (`docs/design/dao.stream.flow.md:210-211`).
+  - Driving `step!` until `(not (:busy? res))` permanently stalls at step 4 with `s1 :ended`, `s2 :active`, `:app/z-m nil`, `:app/z-o nil`.
+  - Calling `flow/close!` exits its 64-step drain loop on step 4 (`drained? = true`), sees `evidence? = true`, interrupts `s2` with `:reason :interrupted` (`src/cljc/dao/stream/flow.cljc:1196-1212`), settles `:app/z-o` as **`{::flow/disposition :partial ::flow/reason :interrupted}`** instead of `:complete`, and returns **`::flow/ok`** on the first call (`docs/design/dao.stream.flow.md:422`).
+  - The same defect also reproduces on the 5-stream faulting cycle under `:max-control-events-per-tick 1` when `:app/z-ab` sorts at index 4 (`[:app/a-i :app/b-ba :app/c-o1 :app/d-o2 :app/z-ab]`): `until-idle` stalls at step 2 with `B :active` and `:app/z-ab nil`, and `close!` interrupts `B`, permanently recording `:app/d-o2` and `:app/b-ba` as `:partial :interrupted` instead of `:partial :producer-fault`.
+
+---
+
+## P2-1a/b/c & P3 Status Table
+
+| ID | Item | Status | Evidence (`file:line`) & Probe Results |
+| --- | --- | --- | --- |
+| **P2-1a** | Intra-SCC edge whose producers are all terminal under control-pass lag | **RESOLVED** | `settle-components` (`src/cljc/dao/stream/flow.cljc:1089-1097`) now requires `(some #(and (contains? component (:id %)) (not (terminal? %))) (producers rt (:stream port)))` to use the quiescent `:blocked` arm; edges with no live component producer fall through to `(= :ended (:status port))` + `(some? disposition)`. Regression test `terminal-cycle-producer-under-control-budget` (`test/dao/stream/flow_test.cljc:473-494`). JVM probes: **5 streams / budget `1`** (`B` `:faulted` `::partial-upstream`, `:app/o2` `:partial :producer-fault`) and **35 streams / default budget `16`** (`z-ab-idx=30`, `B` `:faulted` `::partial-upstream`, `:app/z-ab` & `:app/z-o2` `:partial :producer-fault`) both pass. *(See new P2 below when `step!` `:busy?` or `close!` drives a flow whose ready stream lies more than one control-budget slice ahead of `control-scan`.)* |
+| **P2-1b** | Faulted external producer & `:boundary :ingress` fault signal on shared cycle stream | **RESOLVED** | `settle-components` (`src/cljc/dao/stream/flow.cljc:1080-1085`) checks external producers terminal and settlement `:signal` present on all `internal` streams; `settle-component` (`src/cljc/dao/stream/flow.cljc:1035-1069`) computes `partial-reason` per internal stream and applies `finish-port` to live readers. Regression test `shared-cycle-stream-propagates-producer-fault` (`test/dao/stream/flow_test.cljc:497-521`). JVM probes: both external throwing producer (`ingress? false`) and `:boundary :ingress` `{::flow/fault {:code :host-boom}}` (`ingress? true`) fault `C` (`:status :faulted`, `::outcome ::partial-upstream`, `::reason :producer-fault`, `:app/o` `:partial :producer-fault`) under default policy, and end `C` cleanly with `:reason :upstream-warning` (`:app/o` `:partial :upstream-warning`, `:app/loop` `:partial :producer-fault`) under `:on-partial-upstream :end-with-warning`. |
+| **P2-1c** | `:upstream-warning` propagation across live cycle members | **RESOLVED** | `settle-component` (`src/cljc/dao/stream/flow.cljc:1035-1069`) iterates `partial-reason` + `finish-port` to fixpoint over `live` cycle members (monotonically advancing port status `:blocked -> :ended -> :faulted` and stage `:reason`/`terminal?`, guaranteed termination). Regression test `quiescent-cycle-preserves-upstream-warning` (`test/dao/stream/flow_test.cljc:524-550`). JVM probes: (1) default policy settles `A` & `B` `:ended :upstream-warning` and `:app/ab`, `:app/ba`, `:app/o2` `:partial :upstream-warning`; (2) `:on-partial-upstream :fault-downstream` on `B`'s `:app/ab` faults `B` (`::outcome ::partial-upstream`, `::reason :upstream-warning`) and settles `:app/o2` `:partial :producer-fault` (and propagates `:producer-fault` back to `A` unless `A` sets `:on-partial-upstream :end-with-warning` on `:app/ba`, in which case `A` stays `:ended :upstream-warning`); (3) 3-stage cycle `A -> B -> C -> A` propagates `:upstream-warning` through all hops to `:app/oc`; (4) internal evicting ringbuffer gap (`:evicted? true`) in `A <-> B` settles `:app/ab` `:partial :evicted` and `A`/`B`/`:app/o2` `:upstream-warning`. |
+| **P3 (probe)** | `probe` `::drain-exhausted` activity tag | **RESOLVED** | `src/cljc/dao/stream/flow.cljc:832-834` now returns `[(fault-port stage i ::drain-exhausted) :progress nil]` instead of `:blocked`. JVM probe on an always-blocked attached stream with signaled `::tail-cursor :unreachable`: on tick 66 (`drain-polls = 64`), `step!` returns `:busy? true`, emits `::drain-exhausted` in `:diagnostics`, marks stage and port `:faulted`, and settles `:app/o` `:partial :producer-fault` on the same tick. |
+
+---
+
+## Lanes Reproduced
+
+| Lane | Command | Result |
+| --- | --- | --- |
+| **CLJ (JVM)** | `clojure -M:test -n dao.stream.flow-test` | **PASS** — 25 tests, 197 assertions, 0 failures, 0 errors |
+| **CLJS (Node)** | `rm -rf .shadow-cljs target/node-tests.js && clj -M:cljs -m shadow.cljs.devtools.cli compile test --config-merge '{:ns-regexp "^dao\\.stream\\.flow-test$"}' && NODE_PATH=/Users/sto/workspace/datomworld/node_modules node target/node-tests.js` | **PASS** — fresh compile: 74 files, 73 compiled, 0 warnings; 24 tests, 193 assertions, 0 failures, 0 errors |
+| **CLJD (Dart/Flutter)** | Offline pub shim under `target/r2-cljd-shim`: `clojure -M:clojuredart:cljd compile dao.stream.flow`, `clojure -M:clojuredart:cljd compile dao.stream.flow-test`, `bb src/dev/cljd_agg.clj --only dao.stream.flow-test`, plus assertion-count probe copy | **PASS** — both namespaces compile cleanly; `+24: All tests passed!`; probe: `PASS_COUNT=193`, `FAIL_COUNT=0`, `THROW_COUNT=0` (exact match with CLJS 193 assertions) |
+| **Jolt** | `. /Users/sto/workspace/datomworld/build/tools/jolt-env.sh && "$JOLT_HOME/bin/jolt" -Srepro -M:jolt:jolt-test src/dev/jolt_test_runner.clj dao.stream.flow-test` | **PASS** — 24 tests, 194 assertions, 194 pass, 0 fail, 0 error |
+| **J2 Manifest** | `bb test:jolt-j2-manifest` | **PASS** — 1 test, 16 assertions, 0 failures, 0 errors |
+| **Node Discovery** | `bb check:node-discovery` | **PASS** — `Node discovery OK: 335 source files outside test/; ns-regexp "-test$"` |
+| **clj-kondo** | `/Users/sto/.local/share/mise/installs/clj-kondo/2026.08.04/clj-kondo --lint src/cljc/dao/stream/flow.cljc test/dao/stream/flow_test.cljc src/dev/jolt_j2_lane.clj` | **PASS** — `errors: 0, warnings: 0` |
+| **cljstyle** | `/Users/sto/.local/share/mise/installs/cljstyle/0.17.642/cljstyle check src/cljc/dao/stream/flow.cljc test/dao/stream/flow_test.cljc src/dev/jolt_j2_lane.clj` | **PASS** — exit 0 |
+| **Whole-tree JVM gates** | `clojure -M:test -n yin.vm.store-write-audit-test -n dao.host.gate-test -n yin.vm.linker.layering-test -n dao.jing.hash-registry-contract-test -n dao.jing.cbor-conformance-test` | **PASS** — 50 tests, 7476 assertions, 0 failures, 0 errors |
+
+---
+
+## Remaining Blocking & Minor / Non-Blocking Items
+
+### Blocking — P2
+
+1. **`step!` returns `:busy? false` while ready-to-settle streams remain queued behind `:max-control-events-per-tick` (`src/cljc/dao/stream/flow.cljc:1140-1147`, impacting `close!` at `:1186-1214`).**
+   - **Root cause:** `control-progress?` (`src/cljc/dao/stream/flow.cljc:1140-1145`) checks only `(not= (:streams controlled) (:streams rt))` and pending `:candidate-disposition` retries. When `(< (:max-control-events-per-tick budgets) (count control-order))` cuts `control-pass` short on a slice whose visited streams are all already settled or unready, `(:streams controlled)` equals `(:streams rt)` even if an unvisited stream `sid` in `control-order` already has all producers `terminal?` and all required `:signal` evidence (or an accepted closable `:disposition` still awaiting `:owner-closed?`).
+   - **Observed failures:**
+     - Clean 47-stream linear pipeline at default budget `16` (`:app/z-i -> s1 -> :app/z-m -> s2 -> :app/z-o`, earlier 44 streams already settled): step 4 returns `:busy? false` with `s1 :ended`, `s2 :active`, `:app/z-m nil`, `:app/z-o nil`; `flow/close!` exits drain early, interrupts `s2`, writes `{::flow/stream :app/z-o ::flow/disposition :partial ::flow/reason :interrupted}`, and returns `::flow/ok`.
+     - 5-stream faulting cycle (`:max-control-events-per-tick 1`, `:app/z-ab` at index 4): step 2 returns `:busy? false` with `B :active` and `:app/z-ab nil`; `flow/close!` interrupts `B` and settles `:app/d-o2` & `:app/b-ba` as `:partial :interrupted` instead of `:partial :producer-fault`.
+   - **Recommended fix:** When `(< (:max-control-events-per-tick budgets) (count control-order))`, check the remaining unvisited stream IDs in `control-order` (in `settled`) for ready local control work — `(and (nil? (:disposition entry)) (nil? (:settlement-fault entry)) (every? terminal? (producers settled sid)) (or (nil? (:settlement-stream entry)) (:signal entry)))` or `(and (:disposition entry) (= :create (:mode entry)) (::closable? (:disposition entry)) (not (:owner-closed? entry)))` — and include that in `control-progress?` / `:busy?`. Checking only unvisited IDs guarantees no infinite `:busy? true` spin if a visited stream fails `settle-stream` without changing state. Add regression tests covering both `until-idle` (`:busy?`) and `close!` under control-budget lag.
+
+### Minor / Non-Blocking — P3
+
+1. **New — `settle-component` stage faults are omitted from `step!` `:diagnostics` (`src/cljc/dao/stream/flow.cljc:1130-1148`).**
+   - When `settle-component` faults a stage via `finish-port` (e.g., P2-1b `:boundary :ingress` fault on shared cycle stream, or P2-1c `:on-partial-upstream :fault-downstream` override), the fault is recorded on `(:interpreters settled)` and downstream `:lifecycle` `::faults`, but not appended to `:diagnostics` returned by `step!` (unlike `run-stage` at `:925`, and `docs/design/dao.stream.flow.md:358`). Easily fixed in `step!` by collecting newly populated `(:fault stage)` maps from `settled` relative to `controlled`.
+2. **Prior open P3s (unchanged):**
+   - `P3-2`: `validate-stage!` (`src/cljc/dao/stream/flow.cljc:327-328`) and `validate-ir` (`:373-375`) still allow arbitrary non-generated names under `dao.stream.flow` / `dao.stream.flow.local` in direct IR.
+   - `P3-7`: `docs/design/dao.stream.flow.md:141` still mentions live-symbol metadata resolution through a supplied binding table while `normalize-live` (`src/cljc/dao/stream/flow.cljc:445-448`) and the API table (`:355`) are 1-arity.
+   - `P3-8`: `acquire!` (`src/cljc/dao/stream/flow.cljc:602-609`) passes a non-ok backend factory result directly to `operation`, surfacing as generic `::acquisition-failed`.
+   - Local Jolt checkout note: materialized `build/tools/jolt` remains `25c3a8b7`, behind `jolt-toolchain.edn` `:sha 45fe5194`.
+
+---
+
+## Cleanliness Proof
+
+All temporary probes, offline pub shims, `.cpcache` entries, `.dart_tool/`, `lib/`, `test/cljd-out/`, `build/`, and regenerated Flutter platform files were removed (`git status --short --ignored` diffed identical to baseline):
+
+```
+ M docs/design/dao.stream.flow.md
+ M src/dev/jolt_j2_lane.clj
+?? src/cljc/dao/stream/flow.cljc
+?? test/dao/stream/flow_test.cljc
+```
