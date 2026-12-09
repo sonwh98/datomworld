@@ -2,9 +2,12 @@
   (:require ["dart:async" :as async]
             ["dart:core" :as core]
             ["dart:typed_data" :as type]
+            ["package:flutter/gestures.dart" :as gestures]
             ["package:flutter/material.dart" :as m]
+            ["package:flutter/services.dart" :as services]
             [dao.postgraphics.flutter :as pg]
             [dao.postgraphics.flutter.gpu :as pg-gpu]
+            [datomworld.demo.earth-moon-input :as em-input]
             [datomworld.demo.earth-moon-runner :as runner]
             [datomworld.demo.earth-moon-scene :as scene]))
 
@@ -16,6 +19,7 @@
 
 
 (defonce ^:private timer* (atom nil))
+(defonce ^:private last-tick-ms* (atom nil))
 
 
 (defn- now-ms
@@ -61,45 +65,121 @@
                      (core/print (str "Ring texture creation failed: " e))))))
 
 
+;; --- keyboard & pointer -> shared dao.gui.event ---
+
+(def ^:private key->code
+  {services/PhysicalKeyboardKey.space :space,
+   services/PhysicalKeyboardKey.arrowLeft :arrow-left,
+   services/PhysicalKeyboardKey.arrowRight :arrow-right,
+   services/PhysicalKeyboardKey.arrowUp :arrow-up,
+   services/PhysicalKeyboardKey.arrowDown :arrow-down,
+   services/PhysicalKeyboardKey.keyR :key-r})
+
+
+(defn- handle-key-event
+  ^m/KeyEventResult [_node ^services/KeyEvent event]
+  (if-some [code (get key->code (.-physicalKey event))]
+    (do (runner/key-input!
+          {:phase (if (instance? services/KeyUpEvent event) :up :down),
+           :code code,
+           :logical (em-input/logical-key (.-character event)),
+           :repeat? (instance? services/KeyRepeatEvent event),
+           :time-us (.-inMicroseconds (.-timeStamp event))})
+        m/KeyEventResult.handled)
+    m/KeyEventResult.ignored))
+
+
+(defn- pointer-type
+  [^gestures/PointerEvent e]
+  (let [kind (.-kind e)]
+    (cond (= kind gestures/PointerDeviceKind.touch) :touch
+          (or (= kind gestures/PointerDeviceKind.stylus)
+              (= kind gestures/PointerDeviceKind.invertedStylus))
+          :stylus
+          :else :mouse)))
+
+
+(defn- handle-pointer
+  [phase ^gestures/PointerEvent e]
+  (let [position (.-localPosition e)]
+    (runner/pointer-input!
+      {:phase phase,
+       :id (.-pointer e),
+       :type (pointer-type e),
+       :buttons (.-buttons e),
+       :position {:x (.-dx position), :y (.-dy position)},
+       :pressure (.-pressure e),
+       :time-us (.-inMicroseconds (.-timeStamp e))})))
+
+
+;; --- tick loop ---
+
+(defn- tick!
+  []
+  (let [now (now-ms)
+        last @last-tick-ms*
+        dt-ms (if last (- now last) scene/frame-interval-ms)]
+    (reset! last-tick-ms* now)
+    (runner/tick-playback! dt-ms)))
+
+
 (defn stop!
   []
   (when-let [^async/Timer timer @timer*]
     (.cancel timer)
     (reset! timer* nil))
+  (runner/stop-input!)
   :stopped)
 
 
 (defn start!
   []
   (stop!)
+  (runner/start-input!)
   (runner/reset-scene! (now-ms))
+  (reset! last-tick-ms* (now-ms))
   (ensure-asset-texture! runner/set-earth-texture! earth-asset)
   (ensure-asset-texture! runner/set-moon-texture! moon-asset)
   (ensure-ring-texture!)
   (reset! timer* (async/Timer.periodic (core/Duration .milliseconds
                                                       scene/frame-interval-ms)
-                                       (fn [_] (runner/tick! (now-ms)))))
+                                       (fn [_] (tick!))))
   :started)
 
 
 (defn view
   []
-  (m/Scaffold .appBar
-              (m/AppBar .title (m/Text "Earth and Moon"))
-              .backgroundColor
-              (m/Color.fromARGB 255 6 5 16)
-              .body
-              (m/LayoutBuilder .builder
-                               (fn [_context ^m/BoxConstraints constraints]
-                                 (let [max-w (.-maxWidth constraints)
-                                       max-h (.-maxHeight constraints)
-                                       side (if (< max-w max-h) max-w max-h)]
-                                   (m/Center .child
-                                             (m/SizedBox
-                                               .width
-                                               side
-                                               .height
-                                               side
-                                               .child
-                                               (pg/postgraphics-widget
-                                                 runner/frame-stream))))))))
+  (let [focus-node (m/FocusNode)]
+    (m/Scaffold
+      .appBar
+      (m/AppBar .title (m/Text "Earth and Moon"))
+      .backgroundColor
+      (m/Color.fromARGB 255 6 5 16)
+      .body
+      (m/LayoutBuilder
+        .builder
+        (fn [_context ^m/BoxConstraints constraints]
+          (let [max-w (.-maxWidth constraints)
+                max-h (.-maxHeight constraints)
+                side (if (< max-w max-h) max-w max-h)]
+            (runner/resize-input! side side)
+            (m/Center
+              .child
+              (m/Focus
+                .focusNode focus-node
+                .autofocus true
+                .onKeyEvent handle-key-event
+                .onFocusChange runner/focus-input!
+                .child
+                (m/Listener
+                  .behavior m/HitTestBehavior.opaque
+                  .onPointerDown (fn [e] (handle-pointer :down e))
+                  .onPointerMove (fn [e] (handle-pointer :move e))
+                  .onPointerUp (fn [e] (handle-pointer :up e))
+                  .onPointerCancel (fn [e] (handle-pointer :cancel e))
+                  .child
+                  (m/SizedBox
+                    .width side
+                    .height side
+                    .child
+                    (pg/postgraphics-widget runner/frame-stream)))))))))))

@@ -1,6 +1,7 @@
 (ns datomworld.demo.earth-moon-input-test
   (:require [clojure.test :refer [deftest is testing]]
-            [datomworld.demo.earth-moon-input :as em-input]))
+            [datomworld.demo.earth-moon-input :as em-input]
+            [datomworld.demo.earth-moon-runner :as runner]))
 
 
 (defn- pump-events
@@ -38,6 +39,29 @@
               (is (< (get-in st2 [:playback :seconds]) before))
               (is (false? (get-in st2 [:playback :scrubbing?])))))))
       (finally (em-input/close-runtime! st)))))
+
+
+(deftest touch-drag-with-zero-buttons-scrubs-through-runner
+  (try
+    (runner/start-input! {:pixel-width 600 :pixel-height 600 :dpi-scale 1.0})
+    (runner/resize-input! 600 600)
+    (runner/pointer-input! {:phase :down :id 10 :type :touch :buttons 0
+                            :position {:x 150.0 :y 300.0} :pressure 1.0 :time-us 1000})
+    (runner/pointer-input! {:phase :move :id 10 :type :touch :buttons 0
+                            :position {:x 210.0 :y 300.0} :pressure 1.0 :time-us 20000})
+    (runner/pointer-input! {:phase :move :id 10 :type :touch :buttons 0
+                            :position {:x 330.0 :y 300.0} :pressure 1.0 :time-us 40000})
+    (is (true? (:scrubbing? @runner/scene-state)))
+    (is (> (:seconds @runner/scene-state) 2.0))
+    (runner/pointer-input! {:phase :up :id 10 :type :touch :buttons 0
+                            :position {:x 330.0 :y 300.0} :pressure 0.0 :time-us 60000})
+    (is (false? (:scrubbing? @runner/scene-state)))
+    (runner/key-input! {:phase :down :code :arrow-left :logical nil :repeat? false :time-us 80000})
+    (let [before (:seconds @runner/scene-state)]
+      (runner/tick-playback! 1000)
+      (is (< (:seconds @runner/scene-state) before) "tick-playback! animates backwards when rate < 0"))
+    (finally
+      (runner/stop-input!))))
 
 
 (deftest tap-and-keyboard-control-playback-direction-and-speed

@@ -5,7 +5,8 @@
    - Tap/click (:dao.gui.event/tap) or Space toggles play/pause
    - Left/Right arrows play backwards/forwards; Up/Down adjust speed (0.25x..4x)
    - R resets to t=0, 1.0x forward, playing"
-  (:require [dao.gui.event :as event]
+  (:require [clojure.string :as string]
+            [dao.gui.event :as event]
             [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb]
             [datomworld.demo.earth-moon-scene :as scene]))
@@ -61,6 +62,25 @@
    229 :shift-right})
 
 
+(def handled-codes
+  #{:space :arrow-left :arrow-right :arrow-up :arrow-down :key-r})
+
+
+(defn browser-code
+  "KeyboardEvent.code (\"ArrowLeft\", \"KeyR\") -> portable keyword (:arrow-left, :key-r)."
+  [code]
+  (-> (str code)
+      (string/replace #"([a-z0-9])([A-Z])" "$1-$2")
+      string/lower-case
+      keyword))
+
+
+(defn logical-key
+  "Carry a logical key only when it is a single printable character."
+  [k]
+  (when (and (string? k) (= 1 (count k))) k))
+
+
 (defn- abs-d
   [x]
   (let [d (double x)]
@@ -113,7 +133,8 @@
     {:input/kind :input/keyboard
      :phase (if down? :down :up)
      :code (get scancode->code scancode (keyword (str "scancode-" scancode)))
-     :logical (when (and keycode (<= 32 keycode 126)) (str (char keycode)))
+     :logical #?(:cljd nil
+                 :default (when (and keycode (<= 32 keycode 126)) (str (char keycode))))
      :location (case scancode 225 :left 229 :right :standard)
      :modifiers (modifiers keymods)
      :repeat? (boolean repeat?)
@@ -184,7 +205,7 @@
     :runtime/value {:message/kind :dao.terminal/input-profile
                     :generation-id generation-id
                     :profile-id profile-id
-                    :capabilities #{:touch :mouse :keyboard}
+                    :capabilities #{:touch :mouse :stylus :keyboard}
                     :thresholds profile-thresholds}}
    {:runtime/source :subscription
     :runtime/value {:subscription/op :add
@@ -290,7 +311,9 @@
           active? (contains? (:contacts st) id)
           phase (cond
                   (and active? (= :cancel phase)) :cancel
-                  active? (if (zero? (or buttons 0)) :up :move)
+                  (and active? (= :up phase)) :up
+                  (and active? (= :mouse type) (zero? (or buttons 0))) :up
+                  active? :move
                   (and (= :down phase)
                        (or (not= :mouse type) (pos? (bit-and (or buttons 0) 1)))) :down
                   :else nil)
