@@ -2160,3 +2160,207 @@
         [_ events] (mock/handle-effect (:h setup) submit)]
     (is (= [{:event :wgpu/unsupported :code -8}]
            (mapv #(select-keys % [:event :code]) events)))))
+
+
+;; ---------------------------------------------------------------------------
+;; v10 Phase 1 — Layout-2 lifecycle, irrevocable submit acceptance, retirement,
+;; persistent-target revision linearization, and whole-frame capability gating
+;; ---------------------------------------------------------------------------
+
+(defn- layout2-rig
+  ([] (layout2-rig {}))
+  ([options]
+   (rig (merge {:layout 2} options))))
+
+
+(deftest v10-phase1-layout-2-ready-zero-surfaces-and-detach
+  (let [setup (layout2-rig)]
+    ;; v10 §2.1: :wgpu/ready under layout-2 creates zero surfaces.
+    (is (true? (get-in setup [:r :ready?])))
+    (is (empty? (get-in setup [:r :surfaces])))
+    ;; Frame submission before attach fails with -11 (surface not attached).
+    (terminal/put-frame! (:frames setup) clear-frame)
+    (let [unattached (cycle-rig setup)]
+      (is (some #(= {:event :wgpu/error :code -11 :surface/id :primary}
+                    (select-keys % [:event :code :surface/id]))
+                (values (:signals unattached))))
+      ;; Attach primary surface -> now ready to present.
+      (let [attached (cycle-rig (update unattached :r renderer/handle-effect
+                                        (surface-request :wgpu/attach-surface :primary {:width 64 :height 64})))]
+        (is (contains? (get-in attached [:r :surfaces]) :primary))
+        (terminal/put-frame! (:frames attached) clear-frame)
+        (let [presented (cycle-rig attached)]
+          (is (= 0 (get-in presented [:r :terminal :presented-frame-id])))
+          ;; Detach under layout-2 emits :wgpu/surface-detached and removes surface.
+          (let [detached (cycle-rig (update presented :r renderer/handle-effect
+                                            (surface-request :wgpu/detach-surface :primary {})))]
+            (is (not (contains? (get-in detached [:r :surfaces]) :primary)))
+            (is (some #(= :wgpu/surface-detached (:event %)) (values (:events detached))))))))))
+
+
+(deftest v10-phase1-layout-2-pass-translation
+  (let [setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r create-persistent)
+                  cycle-rig)
+        _ (terminal/put-frame! (:frames setup) (persistent-frame :clear 1 {} [rect]))
+        written (cycle-rig setup)
+        submit-1 (last (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects written))))
+        recs-1 (:records (b/decode-commands (:cmd-bytes submit-1) :layout-2))]
+    ;; Layout-2 persistent write emits 0x17 :revision record after :begin-pass.
+    (is (= 1 (get-in written [:r :persistent-targets persistent-id :revision])))
+    (is (some #(and (= :revision (:op %)) (= 1 (:next %))) recs-1))
+    ;; Sampling with :target/expected-revision emits 0x1e :check-revision.
+    (terminal/put-frame! (:frames written)
+                         [(assoc (first persistent-sample) :target/expected-revision 1)])
+    (let [sampled (cycle-rig written)
+          submit-2 (last (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects sampled))))
+          recs-2 (:records (b/decode-commands (:cmd-bytes submit-2) :layout-2))]
+      (is (some #(and (= :check-revision (:op %)) (= 1 (:expected %))) recs-2)))
+    ;; 4x MSAA pass under layout-2 translates to :begin-pass + 0x16 :resolve (not :begin-pass-msaa).
+    (terminal/put-frame! (:frames written) (msaa-local-frame))
+    (let [msaa (cycle-rig written)
+          submit-3 (last (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects msaa))))
+          recs-3 (:records (b/decode-commands (:cmd-bytes submit-3) :layout-2))]
+      (is (some #(= :resolve (:op %)) recs-3))
+      (is (not-any? #(= :begin-pass-msaa (:op %)) recs-3)))))
+
+
+(deftest v10-phase1-irrevocable-submit-acceptance
+  ;; Revised profile: :wgpu/frame-submitted commits persistent revision and pins
+  ;; resources even when presentation subsequently fails (:fail-present).
+  (let [setup (-> (layout2-rig {:fail-present {:wgpu/submit-frame -12}})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r create-persistent)
+                  cycle-rig)
+        _ (terminal/put-frame! (:frames setup) (persistent-frame :clear 1 {} [rect]))
+        after (cycle-rig setup)]
+    ;; Persistent revision committed irrevocably on :wgpu/frame-submitted despite present error.
+    (is (= 1 (get-in after [:r :persistent-targets persistent-id :revision])))
+    (is (not (get-in after [:r :persistent-targets persistent-id :revision-unknown?])))
+    ;; Pending submission cleared, but GPU resources remain pinned in :in-flight-fenced.
+    (is (nil? (get-in after [:r :terminal :pending-submission])))
+    (is (= 1 (count (get-in after [:r :in-flight-fenced]))))
+    (is (some #(= :wgpu/frame-submitted (:event %)) (values (:events after))))
+    (is (some #(and (= :wgpu/error (:event %)) (= -12 (:code %))) (values (:events after))))))
+
+
+(deftest v10-phase1-legacy-acceptance-unknown-and-drain
+  ;; Legacy profile (:irrevocable-submit-acceptance false): negative submit return
+  ;; carries :disposition :acceptance-unknown -> pins stay in :in-flight-unfenced
+  ;; until drain, and written persistent target becomes :revision-unknown? (remaining
+  ;; unreadable and unwritable even after a successful drain).
+  (let [setup (-> (layout2-rig {:irrevocable-submit-acceptance false
+                                :gpu-completion-events false
+                                :emit-submitted? false
+                                :fail-present {:wgpu/submit-frame -12}})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r create-persistent)
+                  cycle-rig)
+        _ (terminal/put-frame! (:frames setup) (persistent-frame :clear 1 {} [rect]))
+        failed (cycle-rig setup)]
+    (is (true? (get-in failed [:r :persistent-targets persistent-id :revision-unknown?])))
+    (is (nil? (get-in failed [:r :persistent-targets persistent-id :revision])))
+    (is (= 1 (count (get-in failed [:r :in-flight-unfenced]))))
+    ;; Drain succeeds and retires unfenced pins...
+    (let [drained (cycle-rig (update failed :r renderer/request-drain))]
+      (is (empty? (get-in drained [:r :in-flight-unfenced])))
+      (is (nil? (get-in drained [:r :awaiting-drain])))
+      ;; ...yet the persistent target remains :revision-unknown? and rejects reads/writes.
+      (is (true? (get-in drained [:r :persistent-targets persistent-id :revision-unknown?])))
+      (terminal/put-frame! (:frames drained) persistent-sample)
+      (let [read-rejected (cycle-rig drained)]
+        (is (= :target-revision-unknown (:reason (last (values (:signals read-rejected)))))))
+      (terminal/put-frame! (:frames drained) (persistent-frame :clear 2 {} [rect]))
+      (let [write-rejected (cycle-rig drained)]
+        (is (= :target-revision-unknown (:reason (last (values (:signals write-rejected))))))))))
+
+
+(deftest v10-phase1-fenced-watermark-retirement
+  (let [setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        ;; Submit two frames -> submission-seq 1 and 2 pinned in :in-flight-fenced.
+        _ (terminal/put-frame! (:frames setup) clear-frame)
+        f1 (cycle-rig setup)
+        _ (terminal/put-frame! (:frames f1) rect-frame)
+        f2 (cycle-rig f1)]
+    (is (= #{1 2} (set (keys (get-in f2 [:r :in-flight-fenced])))))
+    (is (= 0 (get-in f2 [:r :completed-watermark])))
+    ;; Retire watermark 2 -> retires monotonic prefix {1, 2}.
+    (let [[_ ev2] (mock/retire-submission (:h f2) 2)
+          _ (stream/append! (:events f2) ev2)
+          r2 (cycle-rig f2)]
+      (is (= 2 (get-in r2 [:r :completed-watermark])))
+      (is (empty? (get-in r2 [:r :in-flight-fenced])))
+      ;; Stale/duplicate/reordered watermark (1, 2) is a no-op.
+      (let [[_ ev1] (mock/retire-submission (:h r2) 1)
+            _ (stream/append! (:events r2) ev1)
+            _ (stream/append! (:events r2) ev2)
+            r3 (cycle-rig r2)]
+        (is (= 2 (get-in r3 [:r :completed-watermark])))
+        ;; Device loss clears pins and resets watermark to 0 (does not advance it).
+        (stream/append! (:events r3) {:event :wgpu/device-lost :device-epoch 1})
+        (let [lost (cycle-rig r3)]
+          (is (= 0 (get-in lost [:r :completed-watermark])))
+          (is (empty? (get-in lost [:r :in-flight-fenced]))))))))
+
+
+(deftest v10-phase1-unfenced-blocking-drain
+  (let [setup (-> (layout2-rig {:gpu-completion-events false :blocking-drain true})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        _ (terminal/put-frame! (:frames setup) clear-frame)
+        f1 (cycle-rig setup)]
+    (is (= 1 (count (get-in f1 [:r :in-flight-unfenced]))))
+    ;; Failed drain (e.g. timeout) keeps work pinned.
+    (let [failed-drain (cycle-rig (assoc-in (update f1 :r renderer/request-drain)
+                                            [:h :fail :wgpu/poll] -13))]
+      (is (= 1 (count (get-in failed-drain [:r :in-flight-unfenced]))))
+      (is (nil? (get-in failed-drain [:r :awaiting-drain])))
+      ;; Successful drain retires the snapshotted barrier requests.
+      (let [ok-drain (cycle-rig (assoc-in (update failed-drain :r renderer/request-drain)
+                                          [:h :fail] {}))]
+        (is (empty? (get-in ok-drain [:r :in-flight-unfenced])))
+        (is (nil? (get-in ok-drain [:r :awaiting-drain])))))))
+
+
+(deftest v10-phase1-whole-frame-capability-gate
+  (let [flutter-caps {:gpu-completion-events false :blocking-drain false
+                      :mixed-2d-3d-order false :offscreen-target-transitions false
+                      :stencil-clip false :instanced-2d false :msdf-glyph false
+                      :write-texture-region false :lru-eviction false}
+        mixed-frame [rect external-camera
+                     {:op/kind :draw3d/triangles :vertices [[0 0 1] [1 0 1] [0 1 1]]
+                      :indices [[0 1 2]] :fill [1 0 0 1]}]
+        offscreen-frame [{:op/kind :target/push :target/id :off :target/width 16 :target/height 16}
+                         rect {:op/kind :target/pop}]
+        lowered-mixed (lower/lower-frame mixed-frame config)
+        lowered-offscreen (lower/lower-frame offscreen-frame config)]
+    ;; Direct predicate checks.
+    (is (= {:supported? false :capability :mixed-2d-3d-order}
+           (select-keys (renderer/frame-supported? flutter-caps lowered-mixed)
+                        [:supported? :capability])))
+    (is (= {:supported? false :capability :offscreen-target-transitions}
+           (select-keys (renderer/frame-supported? flutter-caps lowered-offscreen)
+                        [:supported? :capability])))
+    (is (= {:supported? true}
+           (renderer/frame-supported? flutter-caps (lower/lower-frame clear-frame config))))
+    ;; End-to-end renderer gate rejects atomically with :wgpu/unsupported and zero effects.
+    (let [setup (assoc-in (rig {}) [:r :capabilities] (merge (get-in (rig {}) [:r :capabilities]) flutter-caps))
+          before-fx (count (values (:effects setup)))
+          _ (terminal/put-frame! (:frames setup) offscreen-frame)
+          rejected (cycle-rig setup)
+          sig (last (filter #(= :dao.terminal/rejection (:message/kind %)) (values (:signals rejected))))]
+      (is (= :wgpu/unsupported (:reason sig)))
+      (is (= -8 (:code sig)))
+      (is (= before-fx (count (values (:effects rejected))))))))
+

@@ -9,32 +9,78 @@
 
 (defn initial-state
   ([] (initial-state {}))
-  ([options] (merge {:device-epoch 1 :surface-epoch 1 :surface-format 2
-                     :width 64 :height 64 :surfaces {} :primary-surface-id :primary :resources {} :seen {} :records []
-                     :delayed [] :outbound-pending [] :fail {} :delay #{}
-                     :xr/capabilities {:modes #{:immersive-vr :immersive-ar}
-                                       :environment-blends #{:opaque :alpha-blend}
-                                       :foveation-levels #{:none :fixed-low}
-                                       :multiview? false :max-quad-layers 4
-                                       :eye-width 1280 :eye-height 1440}
-                     :compression/features #{:texture-compression-bc}
-                     ;; v8-2 §3.1: wire codes admitting 4x MSAA textures. The
-                     ;; 32-bit float color format (4) is excluded by default.
-                     :msaa-4x-formats #{1 2 3 5}}
-                    options)))
+  ([options]
+   (let [layout (get options :layout 1)
+         l2? (= 2 layout)]
+     (merge {:layout layout
+             :device-epoch 1 :surface-epoch 1 :surface-format 2
+             :width 64 :height 64 :surfaces {} :primary-surface-id :primary :resources {} :seen {} :records []
+             :delayed [] :outbound-pending [] :fail {} :fail-present {} :delay #{}
+             :emit-submitted? l2?
+             :gpu-completion-events l2?
+             :blocking-drain true
+             :irrevocable-submit-acceptance true
+             :next-submission-seq 0
+             :target-revisions {}
+             :xr/capabilities {:modes #{:immersive-vr :immersive-ar}
+                               :environment-blends #{:opaque :alpha-blend}
+                               :foveation-levels #{:none :fixed-low}
+                               :multiview? false :max-quad-layers 4
+                               :eye-width 1280 :eye-height 1440}
+             :compression/features #{:texture-compression-bc}
+             ;; v8-2 §3.1: wire codes admitting 4x MSAA textures. The
+             ;; 32-bit float color format (4) is excluded by default.
+             :msaa-4x-formats #{1 2 3 5}}
+            options))))
+
+
+(defn- mock-profile
+  [s]
+  (if (= 2 (:layout s)) :layout-2 :legacy-mock))
 
 
 (defn ready
   [s]
   (let [features (:compression/features s)
-        bits (b/features->compression-bits features)]
-    {:event :wgpu/ready :req/id 0 :device-epoch (:device-epoch s)
-     :surface-epoch (:surface-epoch s) :surface-format (:surface-format s)
-     :capabilities {:surface/alpha-modes (:surface/alpha-modes s) :version 1 :enabled-features [bits 0]
-                    :compression/features features :msaa-4x-formats (:msaa-4x-formats s)
-                    :formats (into {} (for [i (range 1 6)] [i {:renderable? true :blendable? (not= 5 i) :filterable? (not= 5 i)}]))
-                    :min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
-                    :max_texture_dimension_2d 8192 :max_storage_buffer_binding_size 134217728 :max_bind_groups 4}}))
+        bits (b/features->compression-bits features)
+        l2? (= 2 (:layout s))
+        base-caps {:surface/alpha-modes (:surface/alpha-modes s)
+                   :version (if l2? 2 1)
+                   :enabled-features [bits 0]
+                   :compression/features features :msaa-4x-formats (:msaa-4x-formats s)
+                   :formats (into {} (for [i (range 1 (if l2? 20 6))]
+                                       [i {:renderable? true :blendable? (not= 5 i) :filterable? (not= 5 i)}]))
+                   :min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
+                   :max_texture_dimension_2d 8192 :max_storage_buffer_binding_size 134217728 :max_bind_groups 4}
+        caps (if l2?
+               (merge base-caps
+                      {:gpu-completion-events (boolean (:gpu-completion-events s))
+                       :blocking-drain (boolean (:blocking-drain s))
+                       :irrevocable-submit-acceptance (boolean (:irrevocable-submit-acceptance s))
+                       :mixed-2d-3d-order true
+                       :offscreen-target-transitions true
+                       :stencil-clip true
+                       :instanced-2d true
+                       :msdf-glyph true
+                       :write-texture-region true
+                       :mesh-3d-lit true
+                       :mesh-3d-shadowed true
+                       :layout-2-post true
+                       :lru-eviction (boolean (or (:gpu-completion-events s) (:blocking-drain s)))})
+               base-caps)]
+    (cond-> {:event :wgpu/ready :req/id 0 :device-epoch (:device-epoch s)
+             :capabilities caps}
+      (not l2?)
+      (assoc :surface-epoch (:surface-epoch s) :surface-format (:surface-format s)))))
+
+
+(defn retire-submission
+  "Explicit GPU retirement helper for Phase 1/2 tests: emits a
+   :wgpu/submission-completed watermark event for the active device epoch."
+  [s submission-seq]
+  [s {:event :wgpu/submission-completed :req/id 0
+      :device-epoch (:device-epoch s)
+      :submission-seq submission-seq :status 0}])
 
 
 (defn xr-frame-begin
@@ -82,7 +128,7 @@
 
 (defn- submit
   [s e]
-  (let [cmd (b/decode-commands (:cmd-bytes e))]
+  (let [cmd (b/decode-commands (:cmd-bytes e) (mock-profile s))]
     (b/check! (= (:req/id e) (:req/id cmd)) "Header request mismatch")
     (loop [rs (:records cmd) pass nil pipe nil vertex nil uniform nil sampled [] decoded []]
       (if-let [r (first rs)]
@@ -180,13 +226,23 @@
                 (when (= :draw (:op r))
                   (b/check! (<= (+ (second vertex) (* 48 (+ (:first-vertex r) (:vertex-count r)))) (:size (first vertex))) "Vertex range")))
               (recur (next rs) pass pipe vertex uniform sampled (conj decoded r)))
+          :surface-slot (recur (next rs) pass pipe vertex uniform sampled (conj decoded r))
+          :resolve (let [[_ rt] (view s (:view-id r) 0)]
+                     (b/check! (= 1 (get-in rt [:desc :sample-count] 1)) "Resolve target must be single-sample")
+                     (recur (next rs) (assoc pass :resolve-id (:view-id r)) pipe vertex uniform sampled (conj decoded r)))
+          :revision (recur (next rs) pass pipe vertex uniform sampled (conj decoded r))
+          :check-revision (do (view s (:target-id r) 0)
+                              (recur (next rs) pass pipe vertex uniform sampled (conj decoded r)))
+          (:copy-texture :stencil-ref :push-viewport :pop-viewport :post-inputs :cascades)
+          (recur (next rs) pass pipe vertex uniform sampled (conj decoded r))
           :end-pass (recur (next rs) nil nil nil nil [] (conj decoded r)))
         (assoc cmd :records decoded)))))
 
 
 (defn- interpret
   [s e]
-  (let [id (:res/id e) kind (:effect e)]
+  (let [id (:res/id e) kind (:effect e)
+        profile (mock-profile s)]
     (case kind
       :wgpu/import-external-texture
       (let [{:keys [foreign/id attachment/gen width height frame/payload]} e
@@ -197,11 +253,11 @@
                   "Invalid external texture descriptor")
         [(assoc-in s [:resources (:res/id e)] (assoc descriptor :kind :external-texture))
          descriptor])
-      :wgpu/create-pipeline (let [cfg (b/decode-cfg (:cfg-bytes e))]
+      :wgpu/create-pipeline (let [cfg (b/decode-cfg (:cfg-bytes e) profile)]
                               [(assoc-in s [:resources id] {:kind :pipeline :cfg cfg}) cfg])
       (:wgpu/create-texture :wgpu/create-texture-view :wgpu/create-sampler)
       (let [t (case kind :wgpu/create-texture :texture :wgpu/create-texture-view :view :sampler)
-            desc (b/decode-descriptor t (:desc-bytes e))
+            desc (b/decode-descriptor t (:desc-bytes e) profile)
             _ (when (= t :texture)
                 (when-let [spec (get b/format-code->compressed (:format desc))]
                   (when-not (contains? (set (:compression/features s)) (:feature spec))
@@ -330,7 +386,8 @@
 
 (defn handle-effect
   "Pure [mock-state effect] → [mock-state events]. :fail maps req ID or effect
-   kind to negative error code; :delay is a set of req IDs or effect kinds."
+   kind to negative error code; :fail-present injects post-submit present
+   failures; :delay is a set of req IDs or effect kinds."
   [s e]
   (let [key [(:device-epoch e) (:req/id e)]]
     (if (contains? (:seen s) key)
@@ -343,7 +400,7 @@
             (try
               (when-not (= (:device-epoch s) (:device-epoch e)) (throw (ex-info "Obsolete epoch" {:code -2})))
               (when-let [code (or (get-in s [:fail (:req/id e)]) (get-in s [:fail (:effect e)]))]
-                (throw (ex-info "Injected failure" {:code code})))
+                (throw (ex-info "Injected failure" {:code code :disposition :rejected})))
               (when (and (contains? #{:wgpu/import-external-texture :wgpu/create-buffer :wgpu/create-pipeline :wgpu/create-texture :wgpu/create-texture-view :wgpu/create-sampler} (:effect e))
                          (contains? (:resources s) (:res/id e))) (throw (ex-info "Reused resource ID" {:code -2})))
               (let [[s decoded] (interpret s e)
@@ -351,22 +408,57 @@
                            (assoc base :surface-epoch epoch)
                            base)
                     ok (assoc base :event :wgpu/ok)
-                    events (case (:effect e)
-                             :xr/attach-session [(merge base decoded {:event :xr/ready})]
-                             :wgpu/submit-frame
-                             [(merge base {:event :wgpu/frame-presented} (select-keys e [:generation-id :submission-id]))]
-                             (:wgpu/attach-surface :wgpu/resize)
-                             [ok (merge base decoded {:event :wgpu/surface-reconfigured})]
-                             [ok])]
+                    l2? (= 2 (:layout s))
+                    [s events]
+                    (case (:effect e)
+                      :xr/attach-session [s [(merge base decoded {:event :xr/ready})]]
+                      :wgpu/detach-surface
+                      [s [(if l2? (assoc base :event :wgpu/surface-detached) ok)]]
+                      :wgpu/submit-frame
+                      (let [present-fail (or (get-in s [:fail-present (:req/id e)])
+                                             (get-in s [:fail-present :wgpu/submit-frame]))
+                            fenced? (boolean (:gpu-completion-events s))
+                            next-seq (when fenced? (inc (:next-submission-seq s 0)))
+                            s (if next-seq (assoc s :next-submission-seq next-seq) s)
+                            submitted (cond-> (merge base {:event :wgpu/frame-submitted}
+                                                     (select-keys e [:generation-id :submission-id]))
+                                        next-seq (assoc :submission-seq next-seq))
+                            presented (merge base {:event :wgpu/frame-presented}
+                                             (select-keys e [:generation-id :submission-id]))]
+                        (cond
+                          (and present-fail (not (:irrevocable-submit-acceptance s true)))
+                          [s [(assoc base :event :wgpu/error :code present-fail
+                                     :disposition :acceptance-unknown
+                                     :message "Legacy post-submit presentation failed")]]
+                          present-fail
+                          [s (cond-> []
+                               (:emit-submitted? s) (conj submitted)
+                               true (conj (assoc base :event :wgpu/error :code present-fail
+                                                 :disposition :rejected
+                                                 :message "Post-submit presentation failed")))]
+                          (:emit-submitted? s)
+                          [s [submitted presented]]
+                          :else
+                          [s [presented]]))
+                      (:wgpu/attach-surface :wgpu/resize)
+                      [s [ok (merge base decoded {:event :wgpu/surface-reconfigured})]]
+                      [s [ok]])]
                 [s decoded events])
               (catch #?(:cljd Object :clj Exception :cljs :default) ex
                 [(if (and (contains? #{:wgpu/write-buffer :wgpu/write-texture} (:effect e))
                           (= (:device-epoch s) (:device-epoch e))
                           (contains? (:resources s) (:res/id e)))
                    (assoc-in s [:resources (:res/id e) :poisoned?] true) s)
-                 nil [(let [code (get (ex-data ex) :code -7)]
-                        (assoc base :event (if (= -8 code) :wgpu/unsupported :wgpu/error)
-                               :code code :message (str ex)))]]))
+                 nil [(let [code (get (ex-data ex) :code -7)
+                            disp (get (ex-data ex) :disposition
+                                      (if (and (= :wgpu/submit-frame (:effect e))
+                                               (not (:irrevocable-submit-acceptance s true)))
+                                        :acceptance-unknown
+                                        :rejected))]
+                        (cond-> (assoc base :event (if (= -8 code) :wgpu/unsupported :wgpu/error)
+                                       :code code :message (str ex))
+                          (= :wgpu/error (if (= -8 code) :wgpu/unsupported :wgpu/error))
+                          (assoc :disposition disp)))]]))
             delayed? (or (contains? (:delay s) (:req/id e)) (contains? (:delay s) (:effect e)))
             record {:surface/id (:surface/id e) :kind (:effect e) :req/id (:req/id e) :decoded decoded
                     :byte-counts (into {} (for [k [:cfg-bytes :desc-bytes :data-bytes :cmd-bytes] :when (get e k)] [k (bytes/length (get e k))]))}

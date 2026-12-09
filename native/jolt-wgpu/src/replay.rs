@@ -577,7 +577,29 @@ pub(super) fn submit(c: &mut Context, f: &Frame<'_>) -> Result<i64> {
     Context::check(scope, -7)?;
     c.target_revisions.extend(revisions);
     c.submissions += 1;
-    acquired.present(f.req)
+    let seq = c.submissions;
+    let completion_enabled = c.enabled_extensions & EXT_GPU_COMPLETION_EVENTS != 0;
+    let irrevocable_enabled = c.enabled_extensions & EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE != 0;
+    if completion_enabled {
+        let facts = c.async_facts.clone();
+        let req_id = f.req;
+        let epoch = c.epoch;
+        c.queue.on_submitted_work_done(move || {
+            lock(&facts).completed(req_id, seq, epoch);
+        });
+    }
+    let async_facts = c.async_facts.clone();
+    let epoch = c.epoch;
+    let present_res = acquired.present(f.req);
+    if irrevocable_enabled {
+        if let Err((code, msg)) = present_res {
+            lock(&async_facts).error(epoch, code as i32, &msg);
+        }
+        Ok(if completion_enabled { seq as i64 } else { 0 })
+    } else {
+        present_res?;
+        Ok(if completion_enabled { seq as i64 } else { 0 })
+    }
 }
 fn copy_subresource(c: &Context, id: u64) -> Result<(&wgpu::Texture, u64, u32)> {
     if id == 0 {

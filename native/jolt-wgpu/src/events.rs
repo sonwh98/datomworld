@@ -8,12 +8,22 @@ pub(super) fn error_code(error: &wgpu::Error) -> i32 {
 #[derive(Default)]
 pub(super) struct AsyncFacts {
     pub ordinary: Vec<u8>,
+    pub completed_watermark: Option<(u64, u64, u32)>,
     pub device_lost: Option<Vec<u8>>,
 }
 fn header(kind: u16, epoch: u32) -> Vec<u8> {
     let mut b = kind.to_le_bytes().to_vec();
     b.extend(0u64.to_le_bytes());
     b.extend(epoch.to_le_bytes());
+    b
+}
+pub(super) fn encode_completed(req_id: u64, submission_seq: u64, epoch: u32) -> [u8; 23] {
+    let mut b = [0u8; 23];
+    b[0..2].copy_from_slice(&5u16.to_le_bytes());
+    b[2..10].copy_from_slice(&req_id.to_le_bytes());
+    b[10..14].copy_from_slice(&epoch.to_le_bytes());
+    b[14..22].copy_from_slice(&submission_seq.to_le_bytes());
+    b[22] = 0;
     b
 }
 impl AsyncFacts {
@@ -28,6 +38,17 @@ impl AsyncFacts {
         b.extend(&message.as_bytes()[..end]);
         if self.ordinary.len() + b.len() <= 64 * 1024 {
             self.ordinary.extend(b);
+        }
+    }
+    pub fn completed(&mut self, req_id: u64, submission_seq: u64, epoch: u32) {
+        if self.device_lost.is_some() {
+            return;
+        }
+        match self.completed_watermark {
+            Some((_, prev_seq, _)) if submission_seq <= prev_seq => {}
+            _ => {
+                self.completed_watermark = Some((req_id, submission_seq, epoch));
+            }
         }
     }
     pub fn lost(&mut self, epoch: u32, reason: u32) {
@@ -60,6 +81,31 @@ mod tests {
             "{}",
             r#"W0A_CHECK {"check":"device_loss_slot","status":"pass","cases":1}"#
         );
+    }
+
+    #[test]
+    fn completion_watermark_coalesces_and_survives_saturation() {
+        let mut facts = AsyncFacts::default();
+        for _ in 0..100 {
+            facts.error(7, -5, &"diagnostic".repeat(1000));
+        }
+        assert!(facts.ordinary.len() <= 64 * 1024);
+        facts.completed(10, 5, 7);
+        facts.completed(9, 3, 7); // stale/reordered: ignored
+        facts.completed(10, 5, 7); // duplicate: ignored
+        facts.completed(12, 8, 7); // advances watermark
+        assert_eq!(facts.completed_watermark, Some((12, 8, 7)));
+        let rec = encode_completed(12, 8, 7);
+        assert_eq!(rec.len(), 23);
+        assert_eq!(&rec[0..2], &5u16.to_le_bytes());
+        assert_eq!(&rec[2..10], &12u64.to_le_bytes());
+        assert_eq!(&rec[10..14], &7u32.to_le_bytes());
+        assert_eq!(&rec[14..22], &8u64.to_le_bytes());
+        assert_eq!(rec[22], 0);
+        // Device loss prevents further watermark advancement.
+        facts.lost(7, 1);
+        facts.completed(15, 20, 7);
+        assert_eq!(facts.completed_watermark, Some((12, 8, 7)));
     }
 }
 

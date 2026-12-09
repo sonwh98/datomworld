@@ -87,6 +87,61 @@ pub(super) fn win32_handles(b: &[u8]) -> Result<(isize, Option<isize>)> {
     Ok((hwnd_isize, hinst_opt))
 }
 
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+pub(super) fn xlib_handles(b: &[u8]) -> Result<(std::ffi::c_ulong, usize)> {
+    descriptor(b, 32)?;
+    let window = u64at(b, 8);
+    let display = u64at(b, 16);
+    if u32at(b, 4) != 4 || window == 0 || display == 0 || u64at(b, 24) != 0 {
+        return fail(
+            -7,
+            "expected Xlib Window+Display handle (platform=4) with nonzero handles and zero reserved slot",
+        );
+    }
+    let window = std::ffi::c_ulong::try_from(window)
+        .map_err(|_| (-7, "Xlib Window XID overflow".into()))?;
+    let display =
+        usize::try_from(display).map_err(|_| (-7, "Xlib Display pointer overflow".into()))?;
+    Ok((window, display))
+}
+
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+pub(super) fn wayland_handles(b: &[u8]) -> Result<(usize, usize)> {
+    descriptor(b, 32)?;
+    let surface = u64at(b, 8);
+    let display = u64at(b, 16);
+    if u32at(b, 4) != 5 || surface == 0 || display == 0 || u64at(b, 24) != 0 {
+        return fail(
+            -7,
+            "expected Wayland surface+display handle (platform=5) with nonzero handles and zero reserved slot",
+        );
+    }
+    let surface =
+        usize::try_from(surface).map_err(|_| (-7, "Wayland surface pointer overflow".into()))?;
+    let display =
+        usize::try_from(display).map_err(|_| (-7, "Wayland display pointer overflow".into()))?;
+    Ok((surface, display))
+}
+
+pub(super) fn normalize_window_descriptor<'a>(
+    b: &'a [u8],
+    legacy: &'a mut [u8; 32],
+) -> Result<(&'a [u8], Option<wgpu::CompositeAlphaMode>)> {
+    if b.len() == 40 && u32at(b, 0) == 2 {
+        let alpha = match u32at(b, 24) {
+            0 => wgpu::CompositeAlphaMode::Opaque,
+            1 => wgpu::CompositeAlphaMode::PreMultiplied,
+            2 => wgpu::CompositeAlphaMode::PostMultiplied,
+            _ => return fail(-7, "invalid surface alpha mode"),
+        };
+        legacy[..24].copy_from_slice(&b[..24]);
+        legacy[..4].copy_from_slice(&1u32.to_le_bytes());
+        Ok((legacy.as_slice(), Some(alpha)))
+    } else {
+        Ok((b, None))
+    }
+}
+
 fn configuration(
     caps: &wgpu::SurfaceCapabilities,
     w: u32,
@@ -246,19 +301,7 @@ impl WindowSurface {
         b: &[u8],
     ) -> Result<Self> {
         let mut legacy = [0; 32];
-        let (b, alpha) = if b.len() == 40 && u32at(b, 0) == 2 {
-            let alpha = match u32at(b, 24) {
-                0 => wgpu::CompositeAlphaMode::Opaque,
-                1 => wgpu::CompositeAlphaMode::PreMultiplied,
-                2 => wgpu::CompositeAlphaMode::PostMultiplied,
-                _ => return fail(-7, "invalid surface alpha mode"),
-            };
-            legacy[..24].copy_from_slice(&b[..24]);
-            legacy[..4].copy_from_slice(&1u32.to_le_bytes());
-            (legacy.as_slice(), Some(alpha))
-        } else {
-            (b, None)
-        };
+        let (b, alpha) = normalize_window_descriptor(b, &mut legacy)?;
         #[cfg(target_os = "macos")]
         {
             let pointer = appkit_pointer(b)?;
@@ -364,17 +407,62 @@ impl WindowSurface {
                 lost: false,
             })
         }
+        #[cfg(target_os = "linux")]
+        {
+            let platform = if b.len() >= 8 { u32at(b, 4) } else { 0 };
+            let target = match platform {
+                4 => {
+                    let (window, display) = xlib_handles(b)?;
+                    let display = std::ptr::NonNull::new(display as *mut std::ffi::c_void);
+                    wgpu::SurfaceTargetUnsafe::RawHandle {
+                        raw_display_handle: Some(raw_window_handle::RawDisplayHandle::Xlib(
+                            raw_window_handle::XlibDisplayHandle::new(display, 0),
+                        )),
+                        raw_window_handle: raw_window_handle::RawWindowHandle::Xlib(
+                            raw_window_handle::XlibWindowHandle::new(window),
+                        ),
+                    }
+                }
+                5 => {
+                    let (surface_ptr, display_ptr) = wayland_handles(b)?;
+                    let surface_nn =
+                        std::ptr::NonNull::new(surface_ptr as *mut std::ffi::c_void)
+                            .ok_or_else(|| (-7, "null Wayland surface".into()))?;
+                    let display_nn =
+                        std::ptr::NonNull::new(display_ptr as *mut std::ffi::c_void)
+                            .ok_or_else(|| (-7, "null Wayland display".into()))?;
+                    wgpu::SurfaceTargetUnsafe::RawHandle {
+                        raw_display_handle: Some(raw_window_handle::RawDisplayHandle::Wayland(
+                            raw_window_handle::WaylandDisplayHandle::new(display_nn),
+                        )),
+                        raw_window_handle: raw_window_handle::RawWindowHandle::Wayland(
+                            raw_window_handle::WaylandWindowHandle::new(surface_nn),
+                        ),
+                    }
+                }
+                _ => return fail(-7, "expected Linux Xlib (4) or Wayland (5) platform"),
+            };
+            let surface = unsafe { instance.create_surface_unsafe(target) }
+                .map_err(|e| (-5, e.to_string()))?;
+            let config = configuration(&surface.get_capabilities(adapter), w, h, alpha)?;
+            Ok(Self {
+                surface,
+                config,
+                lost: false,
+            })
+        }
         #[cfg(not(any(
             target_os = "macos",
             target_os = "ios",
             target_os = "android",
-            target_os = "windows"
+            target_os = "windows",
+            target_os = "linux"
         )))]
         {
             let _ = (instance, adapter, w, h, b, alpha);
             fail(
                 -8,
-                "SURF_WINDOW is implemented only for macOS AppKit, iOS UIKit, Android ANativeWindow, and Windows Win32",
+                "SURF_WINDOW is implemented only for macOS AppKit, iOS UIKit, Android ANativeWindow, Windows Win32, and Linux Xlib/Wayland",
             )
         }
     }
@@ -537,6 +625,62 @@ mod tests {
         println!(
             "{}",
             r#"W0A_CHECK {"check":"window_acquisition_policy","status":"pass","cases":5,"real_window_e2e":"W2-demo-gated"}"#
+        );
+    }
+    #[test]
+    fn linux_xlib_and_wayland_handles_32b_and_40b() {
+        let mut x32 = 1u32.to_le_bytes().to_vec();
+        x32.extend(4u32.to_le_bytes());
+        x32.extend(0x0040_0001u64.to_le_bytes());
+        x32.extend(0x7f00_1234u64.to_le_bytes());
+        x32.resize(32, 0);
+        assert_eq!(xlib_handles(&x32).unwrap(), (0x0040_0001, 0x7f00_1234));
+        assert_eq!(wayland_handles(&x32).unwrap_err().0, -7);
+        let mut bad_disp = x32.clone();
+        bad_disp[16..24].fill(0);
+        assert_eq!(xlib_handles(&bad_disp).unwrap_err().0, -7);
+        let mut x40 = 2u32.to_le_bytes().to_vec();
+        x40.extend(4u32.to_le_bytes());
+        x40.extend(0x0040_0002u64.to_le_bytes());
+        x40.extend(0x7f00_5678u64.to_le_bytes());
+        x40.extend(1u32.to_le_bytes());
+        x40.extend(2u32.to_le_bytes());
+        x40.extend(0u64.to_le_bytes());
+        let mut legacy = [0u8; 32];
+        let (norm, alpha) = normalize_window_descriptor(&x40, &mut legacy).unwrap();
+        assert_eq!(alpha, Some(wgpu::CompositeAlphaMode::PreMultiplied));
+        assert_eq!(xlib_handles(norm).unwrap(), (0x0040_0002, 0x7f00_5678));
+        let mut w32 = 1u32.to_le_bytes().to_vec();
+        w32.extend(5u32.to_le_bytes());
+        w32.extend(0x1000_2000u64.to_le_bytes());
+        w32.extend(0x3000_4000u64.to_le_bytes());
+        w32.resize(32, 0);
+        assert_eq!(wayland_handles(&w32).unwrap(), (0x1000_2000, 0x3000_4000));
+        assert_eq!(xlib_handles(&w32).unwrap_err().0, -7);
+        let mut w40 = 2u32.to_le_bytes().to_vec();
+        w40.extend(5u32.to_le_bytes());
+        w40.extend(0x1000_2001u64.to_le_bytes());
+        w40.extend(0x3000_4001u64.to_le_bytes());
+        w40.extend(0u32.to_le_bytes());
+        w40.extend(1u32.to_le_bytes());
+        w40.extend(0u64.to_le_bytes());
+        let (norm_w, alpha_w) = normalize_window_descriptor(&w40, &mut legacy).unwrap();
+        assert_eq!(alpha_w, Some(wgpu::CompositeAlphaMode::Opaque));
+        assert_eq!(wayland_handles(norm_w).unwrap(), (0x1000_2001, 0x3000_4001));
+    }
+    #[test]
+    fn layout2_inherit_only_alpha_returns_minus_8() {
+        let caps = wgpu::SurfaceCapabilities {
+            formats: vec![wgpu::TextureFormat::Rgba8Unorm],
+            present_modes: vec![wgpu::PresentMode::Fifo],
+            alpha_modes: vec![wgpu::CompositeAlphaMode::Inherit],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        assert_eq!(
+            configuration(&caps, 320, 200, Some(wgpu::CompositeAlphaMode::Opaque))
+                .unwrap_err()
+                .0,
+            -8
         );
     }
 }

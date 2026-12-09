@@ -17,7 +17,90 @@
   {:config (merge {:supports-image? true} config) :ready? false :primary-surface-id (:primary-surface-id config :primary) :surfaces {}
    :next-req 1 :next-res 1 :pipeline-ids {}
    :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []
-   :residency {:gpu-texture-bytes 0 :cpu-recovery-bytes 0} :texture-bytes {}})
+   :residency {:gpu-texture-bytes 0 :cpu-recovery-bytes 0} :texture-bytes {}
+   :in-flight-fenced {} :in-flight-unfenced {} :completed-watermark 0 :awaiting-drain nil})
+
+
+(defn- wire-profile
+  [s]
+  (or (get-in s [:config :wire-profile])
+      (when (= 2 (get-in s [:capabilities :version])) :layout-2)
+      :legacy-mock))
+
+
+(def ^:private draw-2d-kinds
+  #{:draw/fill-rect :draw/stroke-rect :draw/fill-circle :draw/stroke-circle
+    :draw/path :draw/image :draw/text :draw/mesh-2d})
+
+
+(def ^:private draw-3d-kinds
+  #{:draw3d/mesh :draw3d/triangles :draw3d/lines})
+
+
+(defn frame-supported?
+  "Whole-frame capability predicate (v10 §2.5). Evaluated before minting any
+   resource effects or executing any pass so unsupported frames fail atomically
+   with :wgpu/unsupported and zero side effects."
+  [caps lowered]
+  (if (nil? caps)
+    {:supported? true}
+    (let [cap? (fn [k] (not (false? (get caps k true))))
+          passes (:passes lowered)
+          draws (into [] (mapcat :draws) passes)
+          has-offscreen? (boolean (some #(not= :default (:target %)) passes))
+          has-2d-before-3d? (loop [seen-2d? false ds draws]
+                              (if-let [d (first ds)]
+                                (let [k (:op/kind d)]
+                                  (cond
+                                    (and seen-2d? (contains? draw-3d-kinds k)) true
+                                    (contains? draw-2d-kinds k) (recur true (next ds))
+                                    :else (recur seen-2d? (next ds))))
+                                false))
+          has-stencil? (boolean (some #(or (:stencil-clip %) (seq (:stencil-clips %))) draws))
+          has-instanced? (boolean (some #(seq (get-in % [:op :instances])) draws))
+          has-msdf? (boolean (some #(and (= :draw/text (:op/kind %))
+                                         (or (= :msdf (get-in % [:op :font/atlas :atlas/kind]))
+                                             (pos? (get-in % [:op :halo-width] 0))))
+                                   draws))
+          has-lit-3d? (boolean (some #(and (= :draw3d/mesh (:op/kind %)) (:lighting-enabled %)) draws))
+          has-shadowed-3d? (boolean (some #(and (= :draw3d/mesh (:op/kind %))
+                                                (some? (get-in % [:op :shadow/source])))
+                                          draws))
+          has-post? (boolean (some #(= :draw/post (:op/kind %)) draws))
+          has-region-write? (boolean (or (:write-texture-region? lowered) (seq (:atlas-updates lowered))))
+          has-lru? (boolean (:lru-eviction? lowered))]
+      (cond
+        (and has-offscreen? (not (cap? :offscreen-target-transitions)))
+        {:supported? false :capability :offscreen-target-transitions
+         :reason "Backend does not support offscreen target transitions"}
+        (and has-2d-before-3d? (not (cap? :mixed-2d-3d-order)))
+        {:supported? false :capability :mixed-2d-3d-order
+         :reason "Backend does not support mixed 2D/3D draw ordering"}
+        (and has-stencil? (not (cap? :stencil-clip)))
+        {:supported? false :capability :stencil-clip
+         :reason "Backend does not support stencil clipping"}
+        (and has-instanced? (not (cap? :instanced-2d)))
+        {:supported? false :capability :instanced-2d
+         :reason "Backend does not support instanced 2D rendering"}
+        (and has-msdf? (not (cap? :msdf-glyph)))
+        {:supported? false :capability :msdf-glyph
+         :reason "Backend does not support MSDF glyph rendering"}
+        (and has-lit-3d? (not (cap? :mesh-3d-lit)))
+        {:supported? false :capability :mesh-3d-lit
+         :reason "Backend does not support lit 3D meshes"}
+        (and has-shadowed-3d? (not (cap? :mesh-3d-shadowed)))
+        {:supported? false :capability :mesh-3d-shadowed
+         :reason "Backend does not support shadowed 3D meshes"}
+        (and has-post? (not (cap? :layout-2-post)))
+        {:supported? false :capability :layout-2-post
+         :reason "Backend does not support layout-2 post-processing"}
+        (and has-region-write? (not (cap? :write-texture-region)))
+        {:supported? false :capability :write-texture-region
+         :reason "Backend does not support partial texture region writes"}
+        (and has-lru? (not (cap? :lru-eviction)))
+        {:supported? false :capability :lru-eviction
+         :reason "Backend does not support LRU texture eviction"}
+        :else {:supported? true}))))
 
 
 (defn- mint
@@ -52,19 +135,22 @@
 
 (defn- pipeline
   [s kind color-format depth-attachment depth-state sample-count]
-  (let [key [kind color-format (get-in s [:surfaces (:encoding-surface s) :surface-format]) depth-attachment depth-state 0 sample-count]]
+  (let [profile (wire-profile s)
+        key [kind color-format (get-in s [:surfaces (:encoding-surface s) :surface-format]) depth-attachment depth-state 0 sample-count]]
     (if-let [id (get-in s [:pipeline-ids key])] [s id []]
             (let [[s id fx] (resource s :wgpu/create-pipeline
                                       {:cfg-bytes (b/encode-cfg {:kind kind :color-format color-format
                                                                  :depth-attachment depth-attachment :depth-state depth-state
-                                                                 :sample-count sample-count})})]
+                                                                 :sample-count sample-count}
+                                                                profile)})]
               [(assoc-in s [:pipeline-ids key] id) id fx]))))
 
 
 (defn- allocate-target
-  [s {:keys [width height format mipmap sample-count]}]
+  [s {:keys [width height format mipmap sample-count persistent?]}]
   (when mipmap (v/reject! :unsupported-op "W1 target mip generation requires W4"))
-  (let [sc (or sample-count 1)
+  (let [profile (wire-profile s)
+        sc (or sample-count 1)
         fmt (case format :rgba8 1 :rgba16f 3 :rgba32f 4 :depth 5
                   (v/reject! :unsupported-op "Unsupported target format"))
         _ (when (and (= 4 sc)
@@ -74,12 +160,13 @@
             (throw (ex-info "[wgpu/unsupported] Format does not support 4x MSAA"
                             {:dao.postgraphics/reason :wgpu/unsupported :event :wgpu/unsupported :code -8
                              :format format :sample-count sc})))
-        [s tex fx] (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format fmt :usage 6 :sample-count sc})})
-        [s view fx2] (resource s :wgpu/create-texture-view {:texture-id tex :desc-bytes (b/encode-descriptor :view {:aspect (if (= fmt 5) 1 0)})})
+        usage (if (and persistent? (= :layout-2 profile)) 22 6)
+        [s tex fx] (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format fmt :usage usage :sample-count sc} profile)})
+        [s view fx2] (resource s :wgpu/create-texture-view {:texture-id tex :desc-bytes (b/encode-descriptor :view {:aspect (if (= fmt 5) 1 0)} profile)})
         [s depth fx3] (if (= fmt 5) [s tex []]
-                          (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format 5 :usage 2 :sample-count sc})}))
+                          (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format 5 :usage 2 :sample-count sc} profile)}))
         [s depth-view fx4] (if (= fmt 5) [s view []]
-                               (resource s :wgpu/create-texture-view {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect 1})}))]
+                               (resource s :wgpu/create-texture-view {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect 1} profile)}))]
     [s {:color-id (if (= fmt 5) -1 view) :depth-id depth-view :format (if (= fmt 5) 255 fmt)
         :sample-count sc
         :resource-ids (vec (distinct [view depth-view tex depth]))}
@@ -200,7 +287,7 @@
               _ (when (and (integer? limit) (or (> width limit) (> height limit)))
                   (v/reject! :unsupported-op "Persistent target exceeds device texture limits"))
               descriptor {:id id :width width :height height :format format :mipmap mipmap?
-                          :sample-count sample-count}
+                          :sample-count sample-count :persistent? true}
               [s allocation effects] (allocate-target s descriptor)
               pending {:target/id id :allocation allocation}]
           (-> s
@@ -367,16 +454,18 @@
   "Shared static-texture upload: create-texture, one write-texture per mip
    level, then a view. mips is a vector of [mip-index data-bytes] pairs."
   [s width height fmt-code mips]
-  (let [[s id fx] (resource s :wgpu/create-texture
+  (let [profile (wire-profile s)
+        [s id fx] (resource s :wgpu/create-texture
                             {:desc-bytes (b/encode-descriptor :texture
                                                               {:width width :height height :format fmt-code
-                                                               :usage 4 :mip-count (count mips)})})
+                                                               :usage 4 :mip-count (count mips)}
+                                                              profile)})
         [s writes] (reduce (fn [[s out] [mip data]]
                              (let [[s e] (effect s :wgpu/write-texture {:res/id id :mip mip :data-bytes data})]
                                [s (conj out e)]))
                            [s []] mips)
         [s view view-fx] (resource s :wgpu/create-texture-view
-                                   {:texture-id id :desc-bytes (b/encode-descriptor :view {:mip-count (count mips)})})
+                                   {:texture-id id :desc-bytes (b/encode-descriptor :view {:mip-count (count mips)} profile)})
         all-fx (into (into fx writes) view-fx)
         s (reduce (fn [s e] (assoc-in s [:pending-texture-reqs (:req/id e)] id)) s all-fx)]
     [s id view all-fx]))
@@ -701,11 +790,45 @@
     [s id (conj effects write)]))
 
 
+(defn- check-frame-supported!
+  [s lowered]
+  (let [res (frame-supported? (:capabilities s) lowered)]
+    (when-not (:supported? res)
+      (throw (ex-info (str "[wgpu/unsupported] " (:reason res))
+                      {:dao.postgraphics/reason :wgpu/unsupported
+                       :event :wgpu/unsupported :code -8
+                       :capability (:capability res) :reason (:reason res)})))))
+
+
+(defn- unknown-revision-targets
+  [s]
+  (into #{} (keep (fn [[k v]] (when (:revision-unknown? v) k))) (:persistent-targets s)))
+
+
+(defn- check-revision-known!
+  [s lowered]
+  (let [unknown (unknown-revision-targets s)]
+    (when (seq unknown)
+      (let [draws (mapcat :draws (:passes lowered))
+            hit (or (some unknown (map :target (:passes lowered)))
+                    (some unknown (keys (:target-registry lowered)))
+                    (some (comp unknown :layer/source) (:xr/layers lowered))
+                    (some (comp unknown :target/id :resource :op) draws)
+                    (some (comp unknown :target/id second) (mapcat :inputs draws))
+                    (some unknown (map :target/id (mapcat (comp :cascades :shadow/source :op) draws))))]
+        (when hit
+          (throw (ex-info "Persistent target revision is unknown; recreate target or reset context"
+                          {:dao.postgraphics/reason :target-revision-unknown
+                           :target/id hit})))))))
+
+
 (defn encode-frame
   "Pure lowered-frame → [state effects]. Submission metadata comes from terminal.
    No byte array returned by this function is subsequently mutated."
   [s lowered metadata]
   (when-not (:ready? s) (v/reject! :not-ready "Awaiting wgpu ready"))
+  (check-frame-supported! s lowered)
+  (check-revision-known! s lowered)
   (when (or (and (:persistent-targets-before lowered)
                  (not= (:persistent-targets-before lowered) (:persistent-targets s)))
             (and (nil? (:persistent-targets-before lowered))
@@ -713,6 +836,8 @@
     (v/reject! "Persistent target state changed since frame lowering"))
   (let [id (surface-id s metadata)
         surface (require-surface s id)
+        profile (wire-profile s)
+        layout-2? (= :layout-2 profile)
         _ (lower/check-xr-layer-limit! (count (:xr/layers lowered))
                                        (get-in surface [:xr/capabilities :max-quad-layers] 0))
         multiview (mapv :xr/multiview-eyes (:passes lowered))
@@ -742,15 +867,39 @@
                                        :color-store (if (= :discard (get-in pass [:color :store])) 1 0)
                                        :depth-store (if (= :discard (get-in pass [:depth :store])) 1 0)
                                        :clear-r r :clear-g g :clear-b blue :clear-a a :clear-depth 1}
-                                (:resolve-to pass)
+                                (and (:resolve-to pass) (not layout-2?))
                                 (assoc :op :begin-pass-msaa :resolve-id (:color-id rt)))
+                        ;; Layout-2 pass prefix: 0x16 :resolve, 0x17 :revision on persistent write
+                        prev-rev (when (and layout-2? (contains? (:persistent-targets lowered) (:target pass)))
+                                   (get-in s [:persistent-targets (:target pass) :revision]))
+                        next-rev (when (and layout-2? (contains? (:persistent-targets lowered) (:target pass)))
+                                   (get-in lowered [:persistent-targets (:target pass) :revision]))
+                        prefix (cond-> [begin]
+                                 (and layout-2? (:resolve-to pass) (pos? (:color-id rt -1)))
+                                 (conj {:op :resolve :view-id (:color-id rt)})
+                                 (and layout-2? (integer? next-rev) (pos? next-rev) (pos? (:color-id t -1)))
+                                 (conj {:op :revision :expected (if (and (integer? prev-rev) (pos? prev-rev)) prev-rev 0) :next next-rev}))
                         [s fx commands] (reduce (fn [[s fx records] draw]
                                                   (let [[s more commands] (draw-records s draw (:format t)
                                                                                         (if (= -1 (:depth-id t)) 0 1)
                                                                                         (get t :sample-count 1)
-                                                                                        (:target-registry lowered))]
+                                                                                        (:target-registry lowered))
+                                                        raw-expected-rev (or (:target/expected-revision draw)
+                                                                             (get-in draw [:op :target/expected-revision]))
+                                                        expected-rev (when (and layout-2? (integer? raw-expected-rev))
+                                                                       raw-expected-rev)
+                                                        sampled-tid (when expected-rev
+                                                                      (or (get-in draw [:op :resource :target/id])
+                                                                          (some (fn [[_ v]] (when (:target/persistent? v) (:target/id v)))
+                                                                                (:inputs draw))))
+                                                        sampled-vid (when sampled-tid
+                                                                      (get-in s [:persistent-targets sampled-tid :allocation :color-id]))
+                                                        commands (if (and expected-rev (pos? (or sampled-vid -1)))
+                                                                   (into [{:op :check-revision :target-id sampled-vid :expected expected-rev}]
+                                                                         commands)
+                                                                   commands)]
                                                     [s (into fx more) (into records commands)]))
-                                                [s (into fx rfx) [begin]] (:draws pass))]
+                                                [s (into fx rfx) prefix] (:draws pass))]
                     [s (into effects fx) (into records (conj commands {:op :end-pass}))]))
                 [s [] []] (:passes lowered))
         [s effects layers] (encode-xr-layers s effects lowered)
@@ -772,7 +921,7 @@
         req (:next-req s)
         [s submit] (effect s :wgpu/submit-frame
                            (cond-> (merge metadata {:surface/id id :surface-epoch (:surface-epoch surface)
-                                                    :cmd-bytes (b/encode-commands (:config s) req records)})
+                                                    :cmd-bytes (b/encode-commands (:config s) req records profile)})
                              (= :xr-stereo (:surface/kind surface))
                              (merge (cond-> {:xr/pass-eyes (mapv :xr/eye (:passes lowered))
                                              :alpha-mode (:alpha-mode surface :opaque)}
@@ -808,7 +957,8 @@
                 (cons (:primary-surface-id s) (remove #{(:primary-surface-id s)} (keys (:surfaces s)))))
         s)
       (assoc :ready? false :surfaces {} :attaching-surfaces {} :pipeline-ids {} :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :outbound-pending []
-             :texture-bytes {} :pending-texture-reqs {})
+             :texture-bytes {} :pending-texture-reqs {}
+             :in-flight-fenced {} :in-flight-unfenced {} :completed-watermark 0 :awaiting-drain nil)
       ;; GPU residency dies with the device; the retained CPU recovery bytes
       ;; in :static-textures survive for re-upload (v8 §2.2).
       (assoc-in [:residency :gpu-texture-bytes] 0)
@@ -853,11 +1003,50 @@
       stale? s
       (= tag :wgpu/ready)
       (if (or (nil? (:device-epoch s)) (> epoch (:device-epoch s)))
-        (-> (discard-resources s)
-            (assoc :ready? true :device-epoch epoch :primary-surface-id id
-                   :capabilities (:capabilities event))
-            (configure-surface event id))
+        (let [s (-> (discard-resources s)
+                    (assoc :ready? true :device-epoch epoch :primary-surface-id id
+                           :capabilities (:capabilities event)))
+              layout-2? (= :layout-2 (wire-profile s))
+              legacy-surface? (and (not layout-2?)
+                                   (or (some? (:surface-epoch event))
+                                       (and (:width event) (:height event))))]
+          (if legacy-surface?
+            (configure-surface s event id)
+            s))
         s)
+      (= tag :wgpu/submission-completed)
+      (let [seq-no (:submission-seq event)
+            status (get event :status 0)]
+        (if (and (= epoch (:device-epoch s))
+                 (zero? status)
+                 (integer? seq-no) (pos? seq-no))
+          (let [w (max (:completed-watermark s 0) seq-no)]
+            (-> s
+                (assoc :completed-watermark w)
+                (update :in-flight-fenced
+                        #(into {} (remove (fn [[k _]] (<= k w))) %))))
+          s))
+      (= tag :wgpu/surface-detached)
+      (if (or (nil? epoch) (= epoch (:device-epoch s)))
+        (let [current (get-in s [:surfaces id])
+              ev-se (:surface-epoch event)]
+          (cond-> s
+            (or (nil? ev-se) (nil? current) (= ev-se (:surface-epoch current)))
+            (detach-surface id)
+            (= (:req/id event) (get-in s [:attaching-surfaces id :req/id]))
+            (update :attaching-surfaces dissoc id)))
+        s)
+      (and (:awaiting-drain s)
+           (contains? #{:wgpu/ok :wgpu/error} tag)
+           (= (:req/id event) (get-in s [:awaiting-drain :req/id]))
+           (or (nil? epoch) (= epoch (:device-epoch s))))
+      (let [barrier-reqs (get-in s [:awaiting-drain :barrier-reqs])]
+        (if (= tag :wgpu/ok)
+          (-> s
+              (update :in-flight-unfenced #(apply dissoc % barrier-reqs))
+              (assoc :awaiting-drain nil))
+          (-> s
+              (assoc :awaiting-drain nil :last-drain-error event))))
       (= tag :xr/ready)
       (let [request (get-in s [:attaching-surfaces id])
             blend (get event :xr/environment-blend (:xr/environment-blend request :opaque))
@@ -962,6 +1151,26 @@
     (get-in s [:surfaces id :terminal :pending-submission])))
 
 
+(defn- pin-submission
+  [s surface-id req-id sub-seq res-ids]
+  (let [res-ids (or res-ids #{})]
+    (if (and (integer? sub-seq) (pos? sub-seq))
+      (if (> sub-seq (:completed-watermark s 0))
+        (assoc-in s [:in-flight-fenced sub-seq] {:req/id req-id :surface/id surface-id :res-ids res-ids})
+        s)
+      (assoc-in s [:in-flight-unfenced req-id] {:surface/id surface-id :res-ids res-ids}))))
+
+
+(defn- mark-targets-revision-unknown
+  [s written-targets]
+  (reduce (fn [s tid]
+            (if (contains? (:persistent-targets s) tid)
+              (update-in s [:persistent-targets tid]
+                         #(-> % (dissoc :revision :initialized?) (assoc :revision-unknown? true)))
+              s))
+          s (keys written-targets)))
+
+
 (defn- active-event-step
   [s event]
   (let [previous-state s
@@ -971,12 +1180,24 @@
             (assoc-in s [:terminal :device-epoch] (:device-epoch s)) s)
         p (:pending-submission t)
         previous (get-in previous-state [:terminal :pending-submission])
-        s (if (and (= :wgpu/frame-presented (:event event)) previous (nil? p))
+        s (if (and (= :wgpu/frame-presented (:event event)) previous (nil? p)
+                   (not (:submitted? previous)))
             (-> s
                 (update :persistent-targets merge (:persistent-targets previous))
                 (assoc :pending-texture-reqs {}))
             s)]
     (cond
+      ;; v10 §2.2–§2.3: :wgpu/frame-submitted is the sole linearization event
+      ;; that commits persistent-target revisions and pins GPU resources.
+      (and (= :wgpu/frame-submitted (:event event))
+           (= (:device-epoch s) (:device-epoch event))
+           p (= (:req-id p) (:req/id event)))
+      (let [sid (surface-id s event)]
+        (-> s
+            (assoc-in [:terminal :pending-submission :submitted?] true)
+            (update :persistent-targets merge (:persistent-targets p))
+            (assoc :pending-texture-reqs {})
+            (pin-submission sid (:req-id p) (:submission-seq event) (:res-ids p))))
       (and (contains? #{:wgpu/ok :wgpu/error :wgpu/unsupported} (:event event))
            (= (:device-epoch s) (:device-epoch event))
            (get-in s [:pending-lifecycle (:req/id event)]))
@@ -989,21 +1210,41 @@
       (and (contains? #{:wgpu/error :wgpu/unsupported} (:event event))
            (= (:device-epoch s) (:device-epoch event)) p
            (contains? (:request-ids p) (:req/id event)))
-      (let [failed-tex-id (get-in s [:pending-texture-reqs (:req/id event)])
-            failed-gpu-bytes (if failed-tex-id
-                               (get-in s [:texture-bytes failed-tex-id] 0)
-                               0)]
-        (cond-> (assoc s :terminal (terminal/drop-submission! t))
-          (not= (:req-id p) (:req/id event))
-          (-> (assoc :pipeline-ids {} :target-pool {} :static-buffers {} :static-textures {}
-                     :geometry-cache {} :sampler-id nil :pending-texture-reqs {})
-              (update :surfaces update-vals #(dissoc % :xr/uniform-arena))
-              ;; Wiping the static-texture cache releases its retained recovery bytes.
-              (update-in [:residency :cpu-recovery-bytes] -
-                         (reduce + 0 (keep :residency-bytes (vals (:static-textures s)))))
-              (cond-> failed-tex-id
-                (-> (update-in [:residency :gpu-texture-bytes] - failed-gpu-bytes)
-                    (update :texture-bytes dissoc failed-tex-id))))))
+      (let [sid (surface-id s event)
+            disp (:disposition event)]
+        (cond
+          ;; Legacy library negative submit return: acceptance is unknown.
+          ;; Keep pins in :in-flight-unfenced until drain/loss and mark written
+          ;; persistent targets :revision-unknown? (never roll back).
+          (and (= :wgpu/error (:event event))
+               (= :acceptance-unknown disp)
+               (= (:req-id p) (:req/id event)))
+          (-> s
+              (assoc :terminal (terminal/drop-submission! t))
+              (pin-submission sid (:req-id p) nil (:res-ids p))
+              (mark-targets-revision-unknown (:persistent-targets p)))
+          ;; Post-submit presentation error on revised library: acceptance was
+          ;; irrevocable; keep committed revisions and pins intact.
+          (:submitted? p)
+          (assoc s :terminal (terminal/drop-submission! t))
+          ;; Definite pre-submit rejection (:wgpu/unsupported or :disposition :rejected
+          ;; or pre-submit prerequisite failure): roll back.
+          :else
+          (let [failed-tex-id (get-in s [:pending-texture-reqs (:req/id event)])
+                failed-gpu-bytes (if failed-tex-id
+                                   (get-in s [:texture-bytes failed-tex-id] 0)
+                                   0)]
+            (cond-> (assoc s :terminal (terminal/drop-submission! t))
+              (not= (:req-id p) (:req/id event))
+              (-> (assoc :pipeline-ids {} :target-pool {} :static-buffers {} :static-textures {}
+                         :geometry-cache {} :sampler-id nil :pending-texture-reqs {})
+                  (update :surfaces update-vals #(dissoc % :xr/uniform-arena))
+                  ;; Wiping the static-texture cache releases its retained recovery bytes.
+                  (update-in [:residency :cpu-recovery-bytes] -
+                             (reduce + 0 (keep :residency-bytes (vals (:static-textures s)))))
+                  (cond-> failed-tex-id
+                    (-> (update-in [:residency :gpu-texture-bytes] - failed-gpu-bytes)
+                        (update :texture-bytes dissoc failed-tex-id))))))))
       (contains? #{:surface/resize :surface/scale-changed} (:event event))
       (let [id (surface-id s event)
             size (select-keys event [:width :height])]
@@ -1067,7 +1308,12 @@
         (tick-surface s id event)
         (reduce #(tick-surface %1 %2 event) s
                 (concat (remove #{primary} (keys (:surfaces s))) [primary])))
-      (#{:surface/surface-destroyed :xr/ready :xr/frame-begin :xr/session-state} tag)
+      (#{:surface/surface-destroyed :wgpu/surface-detached :wgpu/submission-completed
+         :xr/ready :xr/frame-begin :xr/session-state} tag)
+      (handle-event s event)
+      (and (:awaiting-drain s)
+           (contains? #{:wgpu/ok :wgpu/error} tag)
+           (= (:req/id event) (get-in s [:awaiting-drain :req/id])))
       (handle-event s event)
       (= :wgpu/ready tag) (active-event-step s event)
       :else (on-surface s id #(active-event-step % event)))))
@@ -1136,6 +1382,20 @@
                     (v/reject! :not-ready "Surface cannot accept another frame"))
                   (let [frame (if (map? frame) (:frame frame) frame)
                         _ (validate frame)
+                        unknown (unknown-revision-targets s)
+                        _ (when (and (seq unknown) (sequential? frame))
+                            (when-let [hit (some (fn [op]
+                                                   (when (map? op)
+                                                     (or (unknown (:target/id op))
+                                                         (unknown (:image/source op))
+                                                         (unknown (:layer/source op))
+                                                         (unknown (:target/resolve-to op))
+                                                         (some unknown (vals (:post/inputs op)))
+                                                         (some (comp unknown :target/id) (get-in op [:shadow/source :cascades])))))
+                                                 frame)]
+                              (throw (ex-info "Persistent target revision is unknown; recreate target or reset context"
+                                              {:dao.postgraphics/reason :target-revision-unknown
+                                               :target/id hit}))))
                         lowered (lower/lower-frame frame opts)
                         pending-writes (pending-target-writes s)
                         _ (when (or (some pending-writes (keys (:target-registry lowered)))
@@ -1155,13 +1415,18 @@
                                    xr? (merge (select-keys surface [:xr/session-epoch :xr/frame-seq :alpha-mode])
                                               {:xr/submitted-eyes (:xr/eyes surface)}))
                         [next-state effects] (encode-frame s lowered metadata)
-                        submit (last effects)]
+                        submit (last effects)
+                        written-targets (merge (select-keys (:persistent-targets s)
+                                                            (keep (fn [[k v]] (when (:resolved-from v) k))
+                                                                  (:target-registry lowered)))
+                                               (into {} (remove (fn [[k v]] (= v (get-in s [:persistent-targets k]))))
+                                                     (:persistent-targets next-state)))
+                        res-ids (into (set (keep :res/id effects))
+                                      (mapcat #(get-in % [:allocation :resource-ids]))
+                                      (vals written-targets))]
                     {:renderer-state (assoc next-state :persistent-targets (:persistent-targets s))
-                     :persistent-targets (merge (select-keys (:persistent-targets s)
-                                                             (keep (fn [[k v]] (when (:resolved-from v) k))
-                                                                   (:target-registry lowered)))
-                                                (into {} (remove (fn [[k v]] (= v (get-in s [:persistent-targets k]))))
-                                                      (:persistent-targets next-state)))
+                     :persistent-targets written-targets
+                     :res-ids res-ids
                      :effects effects :req-id (:req/id submit)
                      :surface-epoch (:surface-epoch submit)
                      :device-epoch (:device-epoch s) :geometry-report (:geometry-report lowered)
@@ -1197,6 +1462,27 @@
 (defn poll
   [s wait?]
   (if (:ready? s) (let [[s e] (effect s :wgpu/poll {:wait? wait?})] (update s :outbound-pending conj e)) s))
+
+
+(defn request-drain
+  "Unfenced blocking-drain fallback (v10 §2.2): snapshots current
+   :in-flight-unfenced request IDs into :awaiting-drain and emits
+   {:effect :wgpu/poll :wait? true}. On correlated :wgpu/ok, those
+   barrier requests retire; on :wgpu/error or :wgpu/device-lost, live
+   work stays pinned."
+  [s]
+  (when-not (and (:ready? s) (not (false? (get-in s [:capabilities :blocking-drain] true))))
+    (throw (ex-info "[wgpu/unsupported] Blocking drain is not supported"
+                    {:dao.postgraphics/reason :wgpu/unsupported
+                     :event :wgpu/unsupported :code -8
+                     :capability :blocking-drain})))
+  (if (or (:awaiting-drain s) (empty? (:in-flight-unfenced s)))
+    s
+    (let [barrier-reqs (set (keys (:in-flight-unfenced s)))
+          [s e] (effect s :wgpu/poll {:wait? true})]
+      (-> s
+          (assoc :awaiting-drain {:req/id (:req/id e) :barrier-reqs barrier-reqs})
+          (update :outbound-pending conj e)))))
 
 
 (defn destroy-resource
