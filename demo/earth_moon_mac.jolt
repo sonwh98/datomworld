@@ -288,6 +288,9 @@
                                      :present-frame! #(present-frame! ctx state cache caps %)})
               start (sdl/ticks)
               _ (runner/reset-scene! 0)
+              _ (when-not auto-close?
+                  (println "EARTH_MOON_READY drag=scrub click/Space=pause Left/Right=reverse/forward Up/Down=speed R=reset Esc=quit")
+                  (flush))
               [binding rendered]
               (loop [binding binding n 0 prev-tick start]
                 (cond

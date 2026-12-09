@@ -309,7 +309,9 @@ EXPORT void *SDL_CreateWindow(const char *title, int32_t w, int32_t h, uint64_t 
 EXPORT uint8_t SDL_ShowWindow(void *win) {
     Win32Window *w = (Win32Window *)win;
     if (!w || !w->hwnd) return 0;
-    ShowWindow(w->hwnd, SW_SHOW);
+    ShowWindow(w->hwnd, SW_SHOWNORMAL);
+    BringWindowToTop(w->hwnd);
+    SetForegroundWindow(w->hwnd);
     UpdateWindow(w->hwnd);
     return 1;
 }
