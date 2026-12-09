@@ -8,8 +8,10 @@
             [dao.postgraphics.wgpu-renderer :as renderer]
             [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb]
+            [datomworld.demo.earth-moon-input]
             [datomworld.demo.earth-moon-mac :as mac]
-            [datomworld.demo.earth-moon-runner :as runner]))
+            [datomworld.demo.earth-moon-runner :as runner]
+            [datomworld.demo.earth-moon-scene]))
 
 
 (defn submit!
@@ -77,9 +79,12 @@
                               'binary 'dao.postgraphics.binary
                               'stream 'dao.stream
                               'rb 'dao.stream.ringbuffer
-                              'runner 'datomworld.demo.earth-moon-runner}]
+                              'runner 'datomworld.demo.earth-moon-runner
+                              'em-input 'datomworld.demo.earth-moon-input
+                              'scene 'datomworld.demo.earth-moon-scene}]
         (clojure.core/alias alias target))
       (intern sandbox 'config {})
+      (intern sandbox 'tmp-dir "/tmp")
       (intern sandbox 'buffer! (fn [& _] 1))
       (intern sandbox 'pipeline! (fn [& _] 1))
       (intern sandbox 'textures! (fn [& _] {}))

@@ -58,7 +58,7 @@
   (let [forms (read-string (str "[" (slurp path) "]"))
         sandbox (create-ns (gensym "resize-driver-"))
         native (create-ns (gensym "resize-native-"))
-        native-aliases '#{gpu sdl ffi file}
+        native-aliases '#{gpu sdl ffi file scheme}
         requires (rest (first (filter #(and (seq? %) (= :require (first %))) (first forms))))]
     (doseq [sym (filter #(and (symbol? %) (contains? native-aliases (some-> % namespace symbol)))
                         (tree-seq coll? seq forms))]
@@ -70,9 +70,12 @@
           (clojure.core/alias alias (ns-name native))
           (do (require target) (clojure.core/alias alias target))))
       (clojure.core/alias 'input 'demo.postgraphics-input)
-      (doseq [form forms :when (and (seq? form) (= 'ffi/defcfn (first form)))]
+      ;; FFI declarations can be nested in platform guards; stub them all
+      ;; without evaluating the guards or loading native libraries on the JVM.
+      (doseq [form (tree-seq coll? seq forms)
+              :when (and (seq? form) (= 'ffi/defcfn (first form)))]
         (intern sandbox (second form) (fn [& _] nil)))
-      (doseq [form forms :when (and (seq? form) (contains? '#{def defn} (first form)))]
+      (doseq [form forms :when (and (seq? form) (contains? '#{def defn defn-} (first form)))]
         (eval form)))
     {:ns sandbox :native native}))
 
