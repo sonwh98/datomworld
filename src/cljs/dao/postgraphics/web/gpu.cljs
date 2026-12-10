@@ -14,13 +14,35 @@
    fallback: block-compressed formats need their adapter feature (v8 §2.2),
    4x MSAA needs a multisample-capable format (v8 §3.1), rgba32f
    blending/filtering needs the float32 optional features."
-  (:require [dao.postgraphics.terminal :as terminal]
+  (:require [dao.postgraphics.packing :as pack]
+            [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.validation :as v]
             [dao.postgraphics.web.gpu.device :as device]
             [dao.postgraphics.web.gpu.draw :as draw]
             [dao.postgraphics.web.gpu.resources :as res]
             [dao.postgraphics.web.pipeline :as pipeline]
             [dao.postgraphics.wgpu-renderer :as renderer]))
+
+
+(def capabilities
+  "v10 §2.5 capability map for the browser WebGPU backend."
+  {:gpu-completion-events true
+   :blocking-drain false
+   :irrevocable-submit-acceptance true
+   :mixed-2d-3d-order true
+   :offscreen-target-transitions true
+   :stencil-clip true
+   :instanced-2d true
+   :mesh-2d true
+   :msdf-glyph true
+   :custom-font-atlas true
+   :gpu-font-atlas false
+   :write-texture-region true
+   :mesh-3d-lit true
+   :mesh-3d-light-limit pack/max-packed-lights
+   :mesh-3d-shadowed false
+   :layout-2-post true
+   :lru-eviction true})
 
 
 (def put-frame! terminal/put-frame!)
@@ -316,9 +338,9 @@
   ([canvas lowered]
    (submit-webgpu! canvas lowered nil))
   ([canvas lowered opts]
-   (let [support (renderer/frame-supported? {:gpu-font-atlas false :version 2} lowered)
+   (let [support (renderer/frame-supported? capabilities lowered)
          _ (when-not (:supported? support)
-             (pipeline/unsupported! (:reason support) {:capability (:capability support)}))
+             (pipeline/unsupported! (:reason support) (select-keys support [:capability :reason])))
          state-atom (device/canvas-state canvas)]
      (case (:state @state-atom)
        (:idle :lost) (do (device/start-init! state-atom canvas)

@@ -20,9 +20,8 @@
 ;; WGSL packs both into one struct; Impeller binds them as two stage buffers.
 
 (def max-packed-lights
-  "GPU shaders carry a fixed-size light array; scenes with more lights than this
-   are truncated on the GPU paths (a documented limitation — the software path
-   has no cap).  Eight covers every bundled demo."
+  "Fixed shader light-array capacity for WebGPU and Flutter. Host submission
+   refuses lit meshes above this limit. Native layout 2 uses a device limit."
   8)
 
 
@@ -47,55 +46,58 @@
 
 
 (defn packed-lighting-block
-  "108 doubles for the fragment stage, encoding a draw's lighting state so the
-   shader can reproduce blinn-phong + sRGB.  Layout:
+  "Encode fragment lighting for the fixed uniform array or a storage slice.
+   The storage caller supplies the logical limit and physical slot count.
+   Layout:
      [cx cy cz lightCount   KsR KsG KsB shininess   KeR KeG KeB lightingEnabled
-      <max-packed-lights × 12>]
+      <physical-count × 12>]
    each light slot: [cR cG cB intensity  vX vY vZ range  kind 0 0 0]
    (v = direction for directional, position for point).  Emissive (Ke) and the
    per-vertex colour stay sRGB-encoded; the shader linearises them, just as
    raster/shade-mesh-fragment does on the CPU."
-  [draw]
-  (let [op (:op draw)
-        [cx cy cz] (or (:camera-pos draw) [0.0 0.0 0.0])
-        lights (vec (:lights draw))
-        n (min (count lights) max-packed-lights)
-        [ksr ksg ksb] (get op :material/specular [0.0 0.0 0.0])
-        shininess (double (get op :material/shininess 32.0))
-        [ker keg keb] (get op :material/emissive [0.0 0.0 0.0])
-        lit (if (:lighting-enabled draw) 1.0 0.0)
-        head [(double cx) (double cy) (double cz) (double n) (double ksr)
-              (double ksg) (double ksb) shininess (double ker) (double keg)
-              (double keb) lit]]
-    (reduce (fn [acc i]
-              (if (< i n)
-                (let [l (nth lights i)
-                      [lr lg lb] (:color l)
-                      intensity (double (get l :intensity 1.0))
-                      kind (:kind l)
-                      [vx vy vz range]
-                      (case kind
-                        :directional (let [[dx dy dz] (:direction l)]
-                                       [dx dy dz 0.0])
-                        :point (let [[px py pz] (:position l)]
-                                 [px py pz (double (get l :range 100.0))])
-                        [0.0 0.0 0.0 0.0])]
-                  (conj acc
-                        (double lr)
-                        (double lg)
-                        (double lb)
-                        intensity
-                        (double vx)
-                        (double vy)
-                        (double vz)
-                        (double range)
-                        (light-kind-code kind)
-                        0.0
-                        0.0
-                        0.0))
-                (conj acc 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0)))
-            head
-            (range max-packed-lights))))
+  ([draw]
+   (packed-lighting-block draw max-packed-lights max-packed-lights))
+  ([draw logical-limit physical-count]
+   (let [op (:op draw)
+         [cx cy cz] (or (:camera-pos draw) [0.0 0.0 0.0])
+         lights (vec (:lights draw))
+         n (min (count lights) logical-limit)
+         [ksr ksg ksb] (get op :material/specular [0.0 0.0 0.0])
+         shininess (double (get op :material/shininess 32.0))
+         [ker keg keb] (get op :material/emissive [0.0 0.0 0.0])
+         lit (if (:lighting-enabled draw) 1.0 0.0)
+         head [(double cx) (double cy) (double cz) (double n) (double ksr)
+               (double ksg) (double ksb) shininess (double ker) (double keg)
+               (double keb) lit]]
+     (reduce (fn [acc i]
+               (if (< i n)
+                 (let [l (nth lights i)
+                       [lr lg lb] (:color l)
+                       intensity (double (get l :intensity 1.0))
+                       kind (:kind l)
+                       [vx vy vz range]
+                       (case kind
+                         :directional (let [[dx dy dz] (:direction l)]
+                                        [dx dy dz 0.0])
+                         :point (let [[px py pz] (:position l)]
+                                  [px py pz (double (get l :range 100.0))])
+                         [0.0 0.0 0.0 0.0])]
+                   (conj acc
+                         (double lr)
+                         (double lg)
+                         (double lb)
+                         intensity
+                         (double vx)
+                         (double vy)
+                         (double vz)
+                         (double range)
+                         (light-kind-code kind)
+                         0.0
+                         0.0
+                         0.0))
+                 (conj acc 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0)))
+             head
+             (range physical-count)))))
 
 
 ;; ---------------------------------------------------------------------------

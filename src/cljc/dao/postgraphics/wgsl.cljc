@@ -158,6 +158,7 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
   (cond
     (= kind 0) FILL_2D
     (= kind 1) IMAGE_2D
+    (#{2 3} kind) ""
     (= kind 4) INSTANCED_2D
     (<= 12 kind 23) ""
     :else (v/reject! :unsupported-op "No W3 shader for pipeline kind")))

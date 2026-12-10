@@ -418,3 +418,28 @@
         (is (some #(= [:rotate 0.5] %) @calls))
         (is (some #(= [:transform 2.0 0.0 0.0 2.0 0.0 0.0] %) @calls))
         (is (= 3 (count (filter #(= :fillText (first %)) @calls))))))))
+
+
+(deftest phase5-canvas-refuses-shadowed-mesh-before-paint
+  (let [{:keys [canvas calls]} (fake-canvas 64 64)
+        lowered {:passes [{:target :default
+                           :draws [{:op/kind :draw3d/mesh
+                                    :op {:shadow/source {:cascades [{}]}}}
+                                   {:op/kind :draw/fill-rect}]}]}
+        err (try (canvas/submit-software! canvas lowered) nil
+                 (catch js/Error e (ex-data e)))]
+    (is (= [:wgpu/unsupported :mesh-3d-shadowed -8]
+           ((juxt :event :capability :code) err)))
+    (is (empty? @calls))))
+
+
+(deftest canvas-refuses-custom-font-atlas-before-paint
+  (let [{:keys [canvas calls]} (fake-canvas 64 64)
+        lowered {:passes [{:target :default
+                           :draws [{:op/kind :draw/text
+                                    :font/atlas {:atlas/kind :alpha}}]}]}
+        err (try (canvas/submit-software! canvas lowered) nil
+                 (catch js/Error e (ex-data e)))]
+    (is (= [:wgpu/unsupported :custom-font-atlas -8]
+           ((juxt :event :capability :code) err)))
+    (is (empty? @calls))))

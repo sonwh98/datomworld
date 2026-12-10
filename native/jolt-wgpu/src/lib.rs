@@ -463,6 +463,11 @@ abi!(jolt_wgpu_test_readback(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,
     with_ctx(ctx,|c|c.readback(res_id,mip,x,y,w,h,buf,cap))
 });
 #[cfg(test)]
+pub fn test_adapter_info(ctx: i64) -> wgpu::AdapterInfo {
+    state().contexts[&ctx].test_adapter_info()
+}
+
+#[cfg(test)]
 pub fn test_submission_count(ctx: i64) -> u64 {
     state().contexts[&ctx].submissions
 }

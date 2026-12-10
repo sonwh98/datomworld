@@ -43,8 +43,7 @@
                  (mapcat (fn [light]
                            (concat (:color light) [(get light :intensity 1)]
                                    (case (:kind light)
-                                     ;; v4 normatively negates direction (from light); the web demo's source vector points to light (positive convention).
-                                     :directional (concat (map - (:direction light)) [0])
+                                     :directional (concat (:direction light) [0])
                                      :point (concat (:position light) [(get light :range 100)])
                                      [0 0 0 0])
                                    [(case (:kind light) :directional 1 :point 2 0) 0 0 0])) lights)))))
@@ -107,15 +106,17 @@
                         {:keys [width height]} (:viewport draw)
                         [x y w h] (b/clamp-scissor (mapv int (:scissor draw))
                                                    (int width) (int height))]
-                    [{:op :pipeline :pipeline-id (get pipelines [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)])}
-                     {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-                     {:op :scissor :x x :y y :w w :h h}
-                     {:op :vertex :buffer-id vertex-id :offset 0}
-                     {:op :index :buffer-id index-id :fmt 1 :offset 0}
-                     {:op :uniforms :buffer-id uniform-id :arena-offset uniform-offset}
-                     {:op :lights :buffer-id light-id :offset light-offset :count (count (:lights draw))}
-                     {:op :texture :slot 0 :view-id view-id :sampler-id sampler-id}
-                     {:op :draw-indexed :index-count index-count :first-index 0 :vertex-offset 0 :instance-count 1}]))
+                    (cond-> [{:op :pipeline :pipeline-id (get pipelines [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)])}
+                             {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
+                             {:op :scissor :x x :y y :w w :h h}
+                             {:op :vertex :buffer-id vertex-id :offset 0}
+                             {:op :index :buffer-id index-id :fmt 1 :offset 0}
+                             {:op :uniforms :buffer-id uniform-id :arena-offset uniform-offset}]
+                      (:lighting-enabled draw)
+                      (conj {:op :lights :buffer-id light-id :offset light-offset :count (count (:lights draw))})
+                      true
+                      (conj {:op :texture :slot 0 :view-id view-id :sampler-id sampler-id}
+                            {:op :draw-indexed :index-count index-count :first-index 0 :vertex-offset 0 :instance-count 1}))))
                 (:draws pass))
               [{:op :end-pass}]))) (:passes lowered)))))
 

@@ -12,6 +12,7 @@
             [dao.postgraphics.font :as font]
             [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.math :as pmath]
+            [dao.postgraphics.packing :as pack]
             [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.wgpu-renderer :as renderer]))
 
@@ -64,6 +65,7 @@
    :custom-font-atlas false
    :write-texture-region false
    :mesh-3d-lit true
+   :mesh-3d-light-limit pack/max-packed-lights
    :mesh-3d-shadowed false
    :layout-2-post false
    :lru-eviction false})

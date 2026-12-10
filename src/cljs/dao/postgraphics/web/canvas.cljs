@@ -9,7 +9,8 @@
     [dao.postgraphics.font :as font]
     [dao.postgraphics.math :as math]
     [dao.postgraphics.packing :as pack]
-    [dao.postgraphics.raster :as raster]))
+    [dao.postgraphics.raster :as raster]
+    [dao.postgraphics.wgpu-renderer :as renderer]))
 
 
 ;; ---------------------------------------------------------------------------
@@ -24,6 +25,26 @@
     (aset rgba (+ o 1) (* 255.0 g))
     (aset rgba (+ o 2) (* 255.0 b))
     (aset rgba (+ o 3) (* 255.0 a))))
+
+
+(def capabilities
+  "v10 §2.5 capability map for the browser Canvas2D software fallback."
+  {:gpu-completion-events false
+   :blocking-drain false
+   :irrevocable-submit-acceptance false
+   :mixed-2d-3d-order false
+   :offscreen-target-transitions false
+   :stencil-clip true
+   :instanced-2d false
+   :mesh-2d false
+   :msdf-glyph false
+   :custom-font-atlas false
+   :gpu-font-atlas false
+   :write-texture-region false
+   :mesh-3d-lit true
+   :mesh-3d-shadowed false
+   :layout-2-post false
+   :lru-eviction false})
 
 
 (defn- depth-get
@@ -390,10 +411,6 @@
   [^js canvas lowered]
   (doseq [pass (:passes lowered)
           draw (:draws pass)]
-    (when (seq (get-in draw [:op :instances]))
-      (unsupported! :instanced-2d "Canvas2D backend does not support instanced 2D rendering"))
-    (when (= :draw/mesh-2d (:op/kind draw))
-      (unsupported! :mesh-2d "Canvas2D backend does not support 2D mesh rendering"))
     (when (and (#{:draw3d/mesh :draw3d/triangles :draw3d/lines} (:op/kind draw))
                (seq (:stencil-clips draw)))
       (unsupported! :stencil-clip "Canvas2D backend does not support stencil clipping on 3D draws"))
@@ -403,11 +420,10 @@
                    (pos? (or (:halo-width draw)
                              (get-in draw [:op :halo-width])
                              0))))
-      (unsupported! :msdf-glyph "Canvas2D backend does not support MSDF or halo text"))
-    ;; Canvas2D paints with system fonts and cannot sample the supplied glyphs.
-    (when (and (= :draw/text (:op/kind draw))
-               (not (font/embedded-atlas? (or (:font/atlas draw) (get-in draw [:op :font/atlas])))))
-      (unsupported! :custom-font-atlas "Canvas2D backend supports only default font text")))
+      (unsupported! :msdf-glyph "Canvas2D backend does not support MSDF or halo text")))
+  (let [support (renderer/frame-supported? capabilities lowered)]
+    (when-not (:supported? support)
+      (unsupported! (:capability support) (:reason support))))
   (let [^js ctx (.getContext canvas "2d")
         w (int (.-width canvas))
         h (int (.-height canvas))]

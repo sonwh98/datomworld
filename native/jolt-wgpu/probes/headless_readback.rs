@@ -437,7 +437,7 @@ unsafe fn mesh_sphere_probe(ctx: i64) {
     let mut lights = vec![0u8; 256];
     lights.extend(floats(&[
         0., 0., 3., 2., 0.2, 0.2, 0.2, 32., 0., 0., 0., 1., 1., 1., 1., 0.08, 0., 0., 0., 0., 0.,
-        0., 0., 0., 1., 1., 1., 0.9, -1., 0., -0.25, 0., 1., 0., 0., 0.,
+        0., 0., 0., 1., 1., 1., 0.9, 1., 0., 0.25, 0., 1., 0., 0., 0.,
     ]));
     upload(23, 17, &lights);
     let mut desc = 1u32.to_le_bytes().to_vec();
@@ -1648,7 +1648,6 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
             [1.0, 1.0, 1.0, 1.0],
         ),
     );
-    upload_buf(31, 17, &[0u8; 96]);
 
     let mut seq_cmd = header(104);
     seq_cmd[0] = 2;
@@ -1666,10 +1665,6 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     seq_cmd.push(0);
     seq_cmd.extend(3u64.to_le_bytes());
     seq_cmd.extend(4u64.to_le_bytes());
-    seq_cmd.extend(10u16.to_le_bytes());
-    seq_cmd.extend(31u64.to_le_bytes());
-    seq_cmd.extend(0u32.to_le_bytes());
-    seq_cmd.extend(1u32.to_le_bytes());
     seq_cmd.extend(11u16.to_le_bytes());
     for n in [6u32, 0, 1] {
         seq_cmd.extend(n.to_le_bytes());
@@ -1730,10 +1725,6 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     seq_cmd.push(0);
     seq_cmd.extend(3u64.to_le_bytes());
     seq_cmd.extend(4u64.to_le_bytes());
-    seq_cmd.extend(10u16.to_le_bytes());
-    seq_cmd.extend(31u64.to_le_bytes());
-    seq_cmd.extend(0u32.to_le_bytes());
-    seq_cmd.extend(1u32.to_le_bytes());
     seq_cmd.extend(11u16.to_le_bytes());
     for n in [6u32, 0, 1] {
         seq_cmd.extend(n.to_le_bytes());
@@ -1774,6 +1765,332 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
         }
     }
     check("layout_two_phase3_metal_readback", 16);
+
+    // Phase 5. Use the same attachments and geometry for the 3D/2D ordering checks.
+    let adapter = shim::test_adapter_info(ctx);
+    let compare = |case, samples, actual: [u8; 4], expected: [u8; 4]| {
+        println!(
+            "PHASE5_READBACK [{:?} Rgba8Unorm {samples} {}] {case} actual={actual:?} expected={expected:?} tolerance=2/255",
+            adapter.backend, adapter.name
+        );
+        assert!(
+            actual
+                .into_iter()
+                .zip(expected)
+                .all(|(a, e)| a.abs_diff(e) <= 2),
+            "{case}"
+        );
+    };
+    let bind_draw = |cmd: &mut Vec<u8>, pipeline: u64, vertex: u64, uniform: u64| {
+        for (op, id) in [(5u16, pipeline), (6, vertex), (8, uniform)] {
+            cmd.extend(op.to_le_bytes());
+            cmd.extend(id.to_le_bytes());
+            if op == 6 {
+                cmd.extend(0u64.to_le_bytes());
+            }
+            if op == 8 {
+                cmd.extend(0u32.to_le_bytes());
+            }
+        }
+    };
+    let bind_albedo = |cmd: &mut Vec<u8>, view: u64| {
+        cmd.extend([9, 0, 0]);
+        cmd.extend(view.to_le_bytes());
+        cmd.extend(4u64.to_le_bytes());
+    };
+    let draw_quad = |cmd: &mut Vec<u8>| {
+        cmd.extend(11u16.to_le_bytes());
+        for n in [6u32, 0, 1] {
+            cmd.extend(n.to_le_bytes());
+        }
+    };
+    let submit = |cmd: &mut Vec<u8>| {
+        cmd.extend(2u16.to_le_bytes());
+        ok(jolt_wgpu_submit_frame(ctx, cmd.as_ptr(), cmd.len()));
+    };
+    let frame = |req| {
+        let mut cmd = header(req);
+        cmd[0] = 2;
+        cmd
+    };
+    make_pipeline(40, 3, 0, 0, 0, "");
+    ok(jolt_wgpu_create_texture(
+        ctx,
+        41,
+        tdesc.as_ptr(),
+        tdesc.len(),
+    ));
+    let tint = [80u8, 120, 200, 255];
+    ok(jolt_wgpu_write_texture(
+        ctx,
+        41,
+        0,
+        tint.as_ptr(),
+        tint.len(),
+    ));
+    ok(jolt_wgpu_create_texture_view(
+        ctx,
+        42,
+        41,
+        vdesc.as_ptr(),
+        vdesc.len(),
+    ));
+    for (req, view, case, expected) in [
+        (106, 3, "standalone-unlit-white-albedo", [255; 4]),
+        (107, 42, "unlit-textured", tint),
+    ] {
+        let mut cmd = frame(req);
+        begin_pass(&mut cmd, 0, -1, 1, 0);
+        bind_draw(&mut cmd, 40, 30, 1);
+        bind_albedo(&mut cmd, view);
+        draw_quad(&mut cmd);
+        submit(&mut cmd);
+        compare(case, 1, pixel(8, 8), expected);
+    }
+
+    make_pipeline(43, 2, 2, 0, 0, "");
+    let mut storage = vec![0; min_storage_align];
+    let mut zero = [0f32; 24];
+    zero[9] = 1.0; // Green emissive with a zero logical count and one dummy slot.
+    zero[11] = 1.0;
+    storage.extend(floats(&zero));
+    let multi_offset = storage.len().next_multiple_of(min_storage_align);
+    storage.resize(multi_offset, 0);
+    let mut two = [0f32; 36];
+    two[3] = 2.0;
+    two[11] = 1.0;
+    two[12] = 1.0; // Red ambient.
+    two[15] = 1.0;
+    two[25] = 1.0; // Green ambient.
+    two[27] = 1.0;
+    storage.extend(floats(&two));
+    let directional_offset = storage.len().next_multiple_of(min_storage_align);
+    storage.resize(directional_offset, 0);
+    let mut directional = [0f32; 24];
+    directional[2] = 10.0; // Camera above the quad.
+    directional[3] = 1.0;
+    directional[7] = 1.0; // Specular exponent.
+    directional[11] = 1.0;
+    directional[12..16].fill(1.0);
+    directional[18] = 1.0; // Direction +Z, matching the packed vertex normals.
+    directional[20] = 1.0; // Directional light.
+    storage.extend(floats(&directional));
+    let gray_offset = storage.len().next_multiple_of(min_storage_align);
+    storage.resize(gray_offset, 0);
+    directional[4] = 0.5; // Linear red specular color.
+    directional[12..15].fill(0.5); // sRGB mid-gray light.
+    storage.extend(floats(&directional));
+    upload_buf(44, 17, &storage);
+    let bind_lights = |cmd: &mut Vec<u8>, offset: usize, count: u32| {
+        cmd.extend(10u16.to_le_bytes());
+        cmd.extend(44u64.to_le_bytes());
+        cmd.extend((offset as u32).to_le_bytes());
+        cmd.extend(count.to_le_bytes());
+    };
+    for (req, offset, count, case, expected) in [
+        (
+            108,
+            min_storage_align,
+            1,
+            "lit-zero-light",
+            [0, 255, 0, 255],
+        ),
+        (109, multi_offset, 2, "lit-two-lights", [80, 120, 0, 255]),
+    ] {
+        let mut cmd = frame(req);
+        begin_pass(&mut cmd, 0, 6, 1, 1);
+        // Exercise both directions of each group-layout transition in one pass.
+        for (pipeline, vertex) in [(43, 30), (20, 25), (21, 27), (43, 30)] {
+            bind_draw(&mut cmd, pipeline, vertex, 1);
+            if pipeline != 21 {
+                bind_albedo(&mut cmd, if pipeline == 20 { 3 } else { 42 });
+            }
+            if pipeline == 43 {
+                bind_lights(&mut cmd, offset, count);
+            }
+            draw_quad(&mut cmd);
+        }
+        submit(&mut cmd);
+        compare(case, 1, pixel(8, 8), expected);
+    }
+
+    let quad_at = |z, color| pack_verts(
+        &[
+            [-1.0, -1.0, z], [1.0, -1.0, z], [1.0, 1.0, z],
+            [-1.0, -1.0, z], [1.0, 1.0, z], [-1.0, 1.0, z],
+        ],
+        color,
+    );
+    upload_buf(58, 3, &quad_at(0.5, [0.0, 1.0, 0.0, 1.0]));
+    for (req, offset, vertex, case, expected) in [
+        (113, directional_offset, 30, "lit-directional-positive-z", [255; 4]),
+        // Green diffuse round-trips 0.5 sRGB. Red encodes 0.5 * linear(0.5).
+        (114, gray_offset, 58, "lit-mid-gray-with-linear-specular", [92, 128, 0, 255]),
+    ] {
+        let mut cmd = frame(req);
+        begin_pass(&mut cmd, 0, 6, 1, 1);
+        bind_draw(&mut cmd, 43, vertex, 1);
+        bind_albedo(&mut cmd, 3);
+        bind_lights(&mut cmd, offset, 1);
+        draw_quad(&mut cmd);
+        submit(&mut cmd);
+        compare(case, 1, pixel(8, 8), expected);
+    }
+
+    make_pipeline(45, 22, 0, 0, 0, "");
+    let mut depth_desc = ds_desc;
+    depth_desc[12] = 5;
+    depth_desc[14] = 6;
+    let mut depth_view = ds_view;
+    depth_view[12] = 1;
+    for (texture, view) in [(46, 47), (48, 49)] {
+        ok(jolt_wgpu_create_texture(
+            ctx,
+            texture,
+            depth_desc.as_ptr(),
+            depth_desc.len(),
+        ));
+        ok(jolt_wgpu_create_texture_view(
+            ctx,
+            view,
+            texture,
+            depth_view.as_ptr(),
+            depth_view.len(),
+        ));
+    }
+    for (uniform, camera_z) in [(50, -1.0), (51, -3.0)] {
+        let mut matrices = ident_uniform;
+        matrices[46] = camera_z;
+        upload_buf(uniform, 9, &floats(&matrices));
+    }
+    let bind_cascades = |cmd: &mut Vec<u8>, cascades: &[(u64, f32)]| {
+        cmd.extend(0x1du16.to_le_bytes());
+        cmd.extend((cascades.len() as u32).to_le_bytes());
+        for &(view, split) in cascades {
+            cmd.extend(view.to_le_bytes());
+            cmd.extend(split.to_le_bytes());
+            cmd.extend(0f32.to_le_bytes());
+            cmd.extend(floats(&ident_uniform[..16]));
+        }
+        cmd.extend(vec![0; (4 - cascades.len()) * 80]);
+    };
+    for (req, uniform, case, expected) in [
+        (110, 50, "shadowed-first-cascade", [0, 0, 0, 255]),
+        (111, 51, "shadowed-after-camera-crosses-split", [255, 255, 0, 255]),
+    ] {
+        let mut cmd = frame(req);
+        for (view, depth) in [(47, 0.25f32), (49, 1.0)] {
+            begin_pass(&mut cmd, -1, view, 0, 1);
+            let depth_offset = cmd.len() - 4;
+            cmd[depth_offset..].copy_from_slice(&depth.to_le_bytes());
+            cmd.extend(2u16.to_le_bytes());
+        }
+        begin_pass(&mut cmd, 0, -1, 1, 0);
+        bind_draw(&mut cmd, 45, 26, uniform);
+        bind_cascades(&mut cmd, &[(47, 2.0), (49, 4.0)]);
+        draw_quad(&mut cmd);
+        submit(&mut cmd);
+        compare(case, 1, pixel(8, 8), expected);
+    }
+
+    let mut caster_pipeline = [0u8; 48];
+    caster_pipeline[0] = 2;
+    caster_pipeline[4] = 3;
+    caster_pipeline[8] = 255; // Depth-only.
+    caster_pipeline[9] = 1;
+    caster_pipeline[10] = 3;
+    caster_pipeline[12] = 1;
+    ok(jolt_wgpu_create_pipeline(ctx, 59, caster_pipeline.as_ptr(), caster_pipeline.len()));
+    let mut cmd = frame(115);
+    begin_pass(&mut cmd, -1, 47, 0, 1);
+    bind_draw(&mut cmd, 59, 26, 1); // Identity transforms, caster z=+0.5.
+    bind_albedo(&mut cmd, 3);
+    draw_quad(&mut cmd);
+    cmd.extend(2u16.to_le_bytes());
+    begin_pass(&mut cmd, -1, 49, 0, 1); // Clear first cascade to fully visible.
+    submit(&mut cmd);
+
+    upload_buf(60, 3, &quad_at(0.6, [1.0, 1.0, 0.0, 1.0]));
+    let mut past_last = ident_uniform;
+    past_last[46] = -6.0;
+    upload_buf(61, 9, &floats(&past_last));
+    for (req, uniform, vertex, case, expected) in [
+        (116, 50, 26, "real-caster-equal-depth-lit", [255, 255, 0, 255]),
+        (117, 50, 60, "real-caster-behind-shadowed", [0, 0, 0, 255]),
+        (118, 61, 60, "past-last-split-uses-final-cascade", [0, 0, 0, 255]),
+    ] {
+        let mut cmd = frame(req);
+        begin_pass(&mut cmd, 0, -1, 1, 0);
+        bind_draw(&mut cmd, 45, vertex, uniform);
+        bind_cascades(&mut cmd, &[(49, 0.25), (47, 4.0)]);
+        draw_quad(&mut cmd);
+        submit(&mut cmd);
+        compare(case, 1, pixel(8, 8), expected);
+    }
+
+    let mut msaa = ds_desc;
+    msaa[12] = 1;
+    msaa[20] = 4;
+    ok(jolt_wgpu_create_texture(ctx, 52, msaa.as_ptr(), msaa.len()));
+    ok(jolt_wgpu_create_texture_view(
+        ctx,
+        53,
+        52,
+        ds_view.as_ptr(),
+        ds_view.len(),
+    ));
+    let mut msaa_pipe = [0u8; 48];
+    msaa_pipe[0] = 2;
+    msaa_pipe[4] = 3;
+    msaa_pipe[8] = 1;
+    msaa_pipe[12] = 4;
+    ok(jolt_wgpu_create_pipeline(
+        ctx,
+        54,
+        msaa_pipe.as_ptr(),
+        msaa_pipe.len(),
+    ));
+    make_pipeline(55, 0, 0, 0, 0, fill_2d_wgsl);
+    make_pipeline(56, 12, 0, 0, 0, "");
+    let mut cmd = frame(112);
+    begin_pass(&mut cmd, 53, -1, 1, 0);
+    cmd.extend(0x16u16.to_le_bytes());
+    cmd.extend(8u64.to_le_bytes());
+    bind_draw(&mut cmd, 54, 26, 1);
+    bind_albedo(&mut cmd, 3);
+    draw_quad(&mut cmd);
+    cmd.extend(2u16.to_le_bytes());
+    begin_pass(&mut cmd, 8, -1, 0, 0);
+    let overlay = [
+        [-1.0, -1.0, 0.0],
+        [0.2, -1.0, 0.0],
+        [0.2, 1.0, 0.0],
+        [-1.0, -1.0, 0.0],
+        [0.2, 1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+    ];
+    upload_buf(57, 3, &pack_verts(&overlay, [0.0, 1.0, 0.0, 1.0]));
+    bind_draw(&mut cmd, 55, 57, 1);
+    draw_quad(&mut cmd);
+    bind_draw(&mut cmd, 56, 28, 1);
+    bind_albedo(&mut cmd, 3);
+    draw_quad(&mut cmd);
+    submit(&mut cmd);
+    for (x, y, case, expected) in [
+        (14, 12, "msaa-resolved-mesh", [255, 255, 0, 255]),
+        (2, 12, "2d-overlay-after-resolve", [0, 255, 0, 255]),
+        (6, 6, "glyph-overlay-after-2d", [255; 4]),
+    ] {
+        let mut actual = [0; 4];
+        assert_eq!(
+            jolt_wgpu_test_readback(ctx, 7, 0, x, y, 1, 1, actual.as_mut_ptr(), 4),
+            4,
+            "{}",
+            error()
+        );
+        compare(case, 4, actual, expected);
+    }
+    check("layout_two_phase5_metal_readback", 14);
 }
 
 

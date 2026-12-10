@@ -1,6 +1,6 @@
 # Design: `dao.postgraphics` v10 — Cross-Platform Layout-2 Parity, GPU Retirement, 2D/3D Core & Typography
 
-**Status:** Approved (Revision 6 — Lead System Architect Sign-Off)
+**Status:** Approved (Revision 7 — Lead System Architect Sign-Off; Phase 5 lighting convention ratified 2026-12-11)
 **Scope:** Portable core (`src/cljc/dao/postgraphics/`), host-boundary algebraic-effect handlers (`src/jolt/dao/postgraphics/`, `src/cljs/dao/postgraphics/`, `src/cljd/dao/postgraphics/`), and native GPU interpreter (`native/jolt-wgpu/`)
 **Targets:** All runtimes (CLJ, CLJS/Web, CLJD/Flutter, Jolt) and platforms (macOS, iOS, Android, Windows, Linux, Web)
 
@@ -107,7 +107,7 @@ Negotiate one explicit profile before encoding:
 ### 2.5 Host Effect Handler Parity & Whole-Frame Execution Predicate (`wgpu.jolt`, `web.cljs`, `flutter.cljd`, `mock_wgpu.cljc`)
 
 1. **Whole-frame capability predicate (`frame-supported? [caps lowered]`):**
-   - Evaluated **before** minting resource effects or executing any pass. Checks per-op flags (`:stencil-clip`, `:instanced-2d`, `:msdf-glyph`, `:write-texture-region`, `:mesh-3d-lit`, `:mesh-3d-shadowed`, `:layout-2-post`, `:lru-eviction`) and **whole-frame ordering flags** (`:mixed-2d-3d-order`, `:offscreen-target-transitions`).
+   - Evaluated **before** minting resource effects or executing any pass. Checks per-op flags (`:stencil-clip`, `:instanced-2d`, `:msdf-glyph`, `:custom-font-atlas`, `:gpu-font-atlas`, `:write-texture-region`, `:mesh-3d-lit`, `:mesh-3d-shadowed`, `:layout-2-post`, `:lru-eviction`) and **whole-frame ordering flags** (`:mixed-2d-3d-order`, `:offscreen-target-transitions`).
    - If any required flag is `false`, the adapter executes **nothing** and emits one correlated `{:event :wgpu/unsupported :req/id ... :device-epoch ... :capability <cap> :reason <msg>}` with zero side effects.
 
    | Capability / Retirement Model | `wgpu.jolt` (`native/jolt-wgpu`) | `mock_wgpu.cljc` | `web.cljs` (WebGPU) | `web.cljs` (Canvas2D fallback) | `flutter.cljd` (current split) |
@@ -209,6 +209,7 @@ Negotiate one explicit profile before encoding:
 
 - Single immutable atlas snapshot (`:atlas/id`, `:atlas/generation`, `:atlas/kind` `:msdf`/`:alpha`, `:atlas/px-range`, `:atlas/em-size`, `:atlas/pad-px`, `:atlas/texture`, `:atlas/fallback`, `:atlas/glyphs`) passed through validation, `font/measure-text`, lowering, and tessellation. (Complex OpenType shaping and BiDi are explicitly deferred.)
 - `:draw/text` optional keys: `:font/atlas`, `:halo-color`, `:halo-width` (`>= 0.0`, **requires `:atlas/kind :msdf`** when `> 0`), `:rotation`, `:glyphs-transform?`, `:path` (`>= 2` points; skips zero-length segments, falls back to horizontal if total length `== 0`, clips glyphs outside `[0, total-len]`), `:path-align`, `:path-offset`.
+- `:custom-font-atlas false` limits text to the embedded default atlas. `:gpu-font-atlas false` refuses atlas textures backed by GPU resources. Browser WebGPU accepts custom atlases with static texture maps. Canvas2D uses system fonts and advertises both flags as false.
 - **Geometry cache key:** Unconditionally includes **all** baked placement, color, and per-glyph halo-expansion inputs in both screen-anchor and `:glyphs-transform? true` modes: `[atlas-id atlas-generation text font-size align color baseline-x baseline-y rotation path path-align path-offset glyphs-transform? per-glyph-halo-expansions]`, where `per-glyph-halo-expansions` is the ordered vector of `[halo-tx-g halo-ty-g quantized-effective-halo-px-g]` across emitted glyphs.
 
 ### 5.2 Per-Glyph Composed Affine MSDF Halo Math, Empty Glyphs & Separate Alpha Branch (`ui.wgsl`)
@@ -218,7 +219,7 @@ Negotiate one explicit profile before encoding:
   - Perpendicular screen-pixel edge scales: `sx_g = |det(A_g)| / hypot(a01, a11)`, `sy_g = |det(A_g)| / hypot(a00, a10)`.
   - `tx_per_local = (du * atlas_w) / qw`, `ty_per_local = (dv * atlas_h) / qh`.
   - `max_halo_texels = min(px_range * 0.5, pad_px)`.
-  - **Single floored per-glyph halo width (used for both geometry and shader):** Compute `max_halo_px_g = max_halo_texels * min(sx_g / tx_per_local, sy_g / ty_per_local)`, then floor to `0.01 px` so the quantized width never exceeds the representable padding limit: `q_g = floor(min(halo_w_px, max_halo_px_g) * 100.0) / 100.0`.
+  - **Single floored per-glyph halo width (used for both geometry and shader):** Compute `max_halo_px_g = max_halo_texels * min(sx_g / tx_per_local, sy_g / ty_per_local)`, then choose the largest multiple of `0.01 px` at or below `min(halo_w_px, max_halo_px_g)`. Compare the nearest cent with the limit in pixel units and step down one cent if it exceeds the limit. This preserves exact cent boundaries without expanding past the padding.
   - Derive both axis texel expansions directly from `q_g`: `halo_tx_g = clamp(q_g / max(sx_g / tx_per_local, 1e-6), 0, max_halo_texels)`, `halo_ty_g = clamp(q_g / max(sy_g / ty_per_local, 1e-6), 0, max_halo_texels)`.
   - Expand glyph `g`'s local quad by `(halo_tx_g / tx_per_local, halo_ty_g / ty_per_local)` and normalized UVs by `(halo_tx_g / atlas_w, halo_ty_g / atlas_h)`, clamped strictly to the glyph's padded atlas cell.
   - **Per-glyph shader `effective_halo_px` delivery:** Partition emitted glyphs into contiguous runs (preserving glyph order) by equal `q_g`, issuing one draw per run with `Parameters.effects.w = q_g` so geometry padding and fragment SDF halo width match identically per glyph even on curved labels under nonuniform scale (uniform/unclamped labels stay a single draw).
@@ -236,7 +237,13 @@ Negotiate one explicit profile before encoding:
   - **Lit (`kind 2`):** `mesh.wgsl` (`MESH_LIT=true`), `inverse_model`, `@group(1)` albedo view/sampler (or `:placeholder`), `@group(2)` `Lighting` via opcode `10` aligned to negotiated `min_storage_buffer_offset_alignment`, `max_lights = floor((max_storage_buffer_binding_size - 48) / 48)`. For `logical_count == 0`, bind 1 zeroed dummy `Light` (`physical_count = max(1, logical_count)`, `header.camera_count.w = 0.0`).
   - **Shadowed (`kind 22`):** `cascades.wgsl` (`fs_shadowed`), untextured vertex-colored (`:texture nil`, `:lighting-enabled false`), `world_to_view` in matrix slot 2, `@group(1)` + `@group(2)` via opcode `0x1d`.
   - **Textured or lit + shadowed:** Rejected before submission with `:wgpu/unsupported` (`:reason :shadowed-mesh-requires-untextured-unlit`).
+- `:mesh-3d-light-limit` gives the host's maximum logical lights per lit mesh. WebGPU and Flutter report the fixed shader capacity of 8. Native layout 2 derives its capacity from the storage binding size. An over-limit draw is refused with `:mesh-light-limit-exceeded`.
+- Mesh albedo may sample a color render target. A depth-only source is refused with `:mesh-albedo-requires-color-texture`.
+- Shadowed meshes are native-only. Browser WebGPU advertises `:mesh-3d-shadowed false`, with its earlier shadow pipeline pending an owner decision.
+- Native shadow visibility compares receiver depths in the caster's remapped depth space, `(z + 1) / 2`, and uses the final cascade beyond its split.
 - Update `mock_wgpu.cljc:161` to validate storage offset alignment and binding size against negotiated limits.
+- **Lighting convention (ratified 2026-12-11, Phase 5 Architect round 2 — supersedes v4 "Lighting" where they conflict):** a directional light's `:direction` is the **surface-to-light** vector, used as authored (no negation); `:material/specular` is used **as authored** (the specular scalar is not sRGB-linearized; light `:color` and `:fill` are linearized as before). All four implementations (CPU `raster.cljc`, native `mesh.wgsl`, WebGPU `wgsl.cljs`, Flutter) follow this convention. Superseded as historical: v4's `L = -normalize(light.direction)` and its sRGB treatment of `:material/*`; the `dao.postgraphics.wgpu.md` §2.1.4 items listing the positive direction and raw specular as deviations to fix; the `dao.postgraphics.flutter.md` shader sample negating the light direction.
+- Canvas2D advertises `:mesh-3d-lit true` (software Blinn-Phong through the shared raster, matching Flutter's capability map).
 
 ---
 

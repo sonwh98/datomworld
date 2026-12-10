@@ -1164,3 +1164,18 @@
       (is (nil? (:model-m draw-scr)))
       (is (approx-vec= [24.0 35.0] [(:baseline-x draw-scr) (:baseline-y draw-scr)]))
       (is (approx-vec= [21.0 32.0] (first (:path draw-scr)))))))
+
+
+(deftest phase5-msaa-mesh-resolves-before-ordered-overlay
+  (let [camera {:op/kind :camera3d/set :camera3d/projection :perspective
+                :camera3d/fov 45 :camera3d/near 0.1 :camera3d/far 10}
+        mesh {:op/kind :draw3d/mesh
+              :vertices [[0 0 -2] [1 0 -2] [0 1 -2]] :indices [[0 1 2]] :fill [1 1 1 1]}
+        base (msaa-frame)
+        ops (into (conj (subvec base 0 3) camera mesh (nth base 4) (nth base 5))
+                  [{:op/kind :draw/text :text "A" :position [0 16] :color [1 1 1 1]}])
+        passes (:passes (lower/lower-frame ops msaa-opts))]
+    (is (= [[:hdr 1 nil] [:scene-msaa 4 :hdr] [:scene-msaa 4 :hdr] [:default 1 nil]]
+           (mapv (juxt :target :sample-count :resolve-to) passes)))
+    (is (= [[] [] [:draw3d/mesh] [:draw/image :draw/text]]
+           (mapv #(mapv :op/kind (:draws %)) passes)))))

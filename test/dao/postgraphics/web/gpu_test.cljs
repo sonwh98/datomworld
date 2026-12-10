@@ -648,7 +648,7 @@
 ;; v8-3 / v8-4 CSM, SSAO, and TAA dispatch
 ;; ---------------------------------------------------------------------------
 
-(deftest csm-cascaded-shadows-dispatch-and-uniforms
+(deftest phase5-shadow-materials-refuse-before-webgpu-submit
   (let [{:keys [canvas log]} (recording-rig {:width 128 :height 128})
         id-mat (math/identity-mat4)
         p-c0 (lifecycle/create-persistent-target!
@@ -675,23 +675,26 @@
                                             :split-depth 10.0 :bias 0.001}
                                            {:target/id :c1 :world-to-shadow id-mat
                                             :split-depth 40.0 :bias 0.003}]}}]
-        lowered (lower/lower-frame frame (assoc (lower-opts 128 128) :persistent-targets persistent))]
-    (webgpu/submit-webgpu! canvas lowered {:persistent-targets persistent})
-    (let [pipelines (:pipelines @log)
-          shadow-pipe (second pipelines)
-          depth-pass (first (:passes @log))
-          main-pass (last (:passes @log))
-          bind-groups (filter #(= :bind-group (first %)) (:commands main-pass))]
-      ;; Depth-only shadow pass has 0 color attachments and no fragment stage
-      (is (empty? (get-in depth-pass [:descriptor :colorAttachments])))
-      (is (nil? (:fragment (first pipelines))))
-      ;; Shadow-receiving mesh binds groups 0..3 and compiles shadow WGSL
-      (is (some? (:fragment shadow-pipe)))
-      (is (= #{0 1 2 3} (set (map second bind-groups))))
-      ;; Group 2 has 4 cascade depth texture views (2 active + 2 dummy depth)
-      (let [group2 (some #(when (= 2 (second %)) (nth % 2)) bind-groups)]
-        (is (= 4 (count (get-in (js->clj (.-bindGroup group2) :keywordize-keys true) [:entries])))))
-      (is (= 1 (:submits @log))))))
+        lowered (lower/lower-frame frame (assoc (lower-opts 128 128) :persistent-targets persistent))
+        submit #(webgpu/submit-webgpu! canvas % {:persistent-targets persistent})
+        unlit (update lowered :passes
+                      (fn [passes]
+                        (mapv (fn [pass]
+                                (update pass :draws
+                                        (fn [draws] (mapv #(assoc % :lighting-enabled false) draws))))
+                              passes)))
+        oversized {:passes [{:target :default
+                             :draws [{:op/kind :draw3d/mesh :lighting-enabled true
+                                      :lights (repeat 9 {:kind :ambient :color [1 1 1]})}]}]}
+        lit-error (rejection-data #(submit lowered))
+        unlit-error (rejection-data #(submit unlit))
+        size-error (rejection-data #(submit oversized))]
+    (is (= :shadowed-mesh-requires-untextured-unlit (:reason lit-error)))
+    (is (= :mesh-3d-shadowed (:capability unlit-error)))
+    (is (= :mesh-light-limit-exceeded (:reason size-error)))
+    (is (every? #(= :wgpu/unsupported (:event %)) [lit-error unlit-error size-error]))
+    (is (empty? (:passes @log)))
+    (is (zero? (:submits @log)))))
 
 
 (deftest post-kernels-ssao-and-taa-dispatch-and-wgsl-validity

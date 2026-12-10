@@ -269,7 +269,9 @@ V = normalize(C - P)               ; view direction
 ambient_term = sum over ambient lights of (light.color × light.intensity) × K_d
 
 per-directional-light contribution:
-  L = -normalize(light.direction)
+  L = -normalize(light.direction)   ; SUPERSEDED 2026-12-11 by dao.postgraphics.v10.md §6:
+                                    ; :direction is the surface-to-light vector, used as authored.
+                                    ; :material/specular is likewise used as authored (not sRGB-linearized).
   H = normalize(L + V)
   diffuse  = max(0, dot(N, L)) × light.color × light.intensity × K_d
   specular = pow(max(0, dot(N, H)), s) × light.color × light.intensity × K_s

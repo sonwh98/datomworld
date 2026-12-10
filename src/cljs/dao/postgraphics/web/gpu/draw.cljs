@@ -337,6 +337,7 @@
               (math/mat4-mul (math/mat4-rotation-x rx)))))))
 
 
+;; Pending owner decision. Browser submission refuses shadowed meshes.
 (defn- shadow-uniforms
   "The 400-byte cascade block: view matrix, cascade count, then four
    cascade records of world-to-shadow and (split-depth, bias, map width,

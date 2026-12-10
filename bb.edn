@@ -4,7 +4,7 @@
    :task (shell "bash" "tools/convert-earth-moon-assets.sh")}
 
   build:jolt-wgpu
-  {:doc "Build native wgpu production/demo images: macOS window/headless, Linux headless (production eighteen-symbol ABI)"
+  {:doc "Build native wgpu production/demo images: macOS window/headless, Linux headless (production 22-symbol ABI)"
    :task (shell "bash" "tools/jolt-wgpu-build.sh" "build")}
 
   probe:jolt-wgpu

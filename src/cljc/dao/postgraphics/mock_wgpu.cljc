@@ -71,11 +71,8 @@
                        :mesh-3d-shadowed true
                        :layout-2-post true
                        :lru-eviction (boolean (or (:gpu-completion-events s) (:blocking-drain s)))})
-               ;; Legacy mock retains v8 shadowed-3D and post-process flags while leaving
-               ;; v10 layout-2 / Phase 3 capabilities false unless explicitly enabled.
-               (merge base-caps
-                      {:mesh-3d-shadowed true
-                       :layout-2-post true}))]
+               ;; Layout-1 mock keeps its legacy post-process encoder.
+               (assoc base-caps :layout-2-post true))]
     (cond-> {:event :wgpu/ready :req/id 0 :device-epoch (:device-epoch s)
              :capabilities caps}
       (not l2?)
@@ -177,7 +174,7 @@
                       (b/check! (= (:depth-attachment p) expected-da) "Pipeline depth mismatch")
                       (b/check! (or (zero? (get p :stencil-mode 0)) (= 2 expected-da)) "Stencil mode requires depth attachment 2")
                       (b/check! (= (get p :sample-count 1) (get pass :sample-count 1)) "Pipeline/attachment sample_count mismatch")
-                      (recur (next rs) pass p vertex uniform sampled [] nil (conj decoded r)))
+                      (recur (next rs) (dissoc pass :cascade-bound?) p vertex uniform sampled [] nil (conj decoded r)))
           :vertex (let [v (require-resource s (:buffer-id r) :buffer)]
                     (b/check! (odd? (quot (:usage v) 2)) "Not vertex usage")
                     (b/check! (<= (:offset r) (:size v)) "Vertex offset")
@@ -223,6 +220,9 @@
                         align (get s :min_storage_buffer_offset_alignment 256)
                         max-bind (get s :max_storage_buffer_binding_size 134217728)
                         size (+ 48 (* 48 (:count r)))]
+                    (when (zero? (:wgsl-len pipe 0))
+                      ;; Model the missing bind-group layout error from native wgpu.
+                      (b/check! (not (#{3 22} (:kind pipe))) "Pipeline forbids opcode 10"))
                     (b/check! (and (odd? (quot (:usage v) 16))
                                    (zero? (mod (:offset r) align))
                                    (<= size max-bind)
@@ -235,8 +235,15 @@
                      (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded (assoc r :x x :y y :w sw :h sh))))
           (:draw :draw-indexed)
           (do (b/check! pipe "Missing pipeline")
-              (when (#{1 2 3 4 7 8 12} (:kind pipe))
+              (when (#{1 4 7 8 12} (:kind pipe))
                 (b/check! (seq sampled) "Missing texture binding for textured pipeline"))
+              (when (and (#{2 3} (:kind pipe)) (zero? (:wgsl-len pipe 0)))
+                (b/check! (seq pipe-sampled) "Missing albedo binding for mesh"))
+              (when (and (= 2 (:kind pipe)) (zero? (:wgsl-len pipe 0)))
+                (b/check! pipe-lights "Missing lighting binding for lit mesh"))
+              (when (= 22 (:kind pipe))
+                (b/check! (and (:cascade-bound? pass) (empty? pipe-sampled))
+                          "Shadowed mesh requires cascade bindings"))
               (when (= 4 (:kind pipe))
                 (b/check! pipe-lights "Missing storage binding for instanced 2D pipeline")
                 (b/check! (= (:instance-count r) (:count pipe-lights))
@@ -263,7 +270,19 @@
           :revision (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r))
           :check-revision (do (view s (:target-id r) 0)
                               (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r)))
-          (:copy-texture :stencil-ref :push-viewport :pop-viewport :post-inputs :cascades)
+          :cascades
+          (do (b/check! (= 22 (:kind pipe)) "Cascade bind requires a shadow pipeline")
+              (doseq [{:keys [view-id]} (:entries r)]
+                (let [[v t] (view s view-id 1)]
+                  (b/check! (and (= 5 (get-in t [:desc :format]))
+                                 (= 1 (get-in t [:desc :sample-count] 1))
+                                 (odd? (quot (get-in t [:desc :usage]) 4))
+                                 (not-any? #(= (:texture-id v) (get-in s [:resources % :texture-id]))
+                                           [(:color-id pass) (:depth-id pass) (:resolve-id pass)]))
+                            "Invalid or writable cascade depth input")))
+              (recur (next rs) (assoc pass :cascade-bound? true) pipe vertex uniform sampled
+                     pipe-sampled pipe-lights (conj decoded r)))
+          (:copy-texture :stencil-ref :push-viewport :pop-viewport :post-inputs)
           (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r))
           :end-pass (recur (next rs) nil nil nil nil [] [] nil (conj decoded r)))
         (assoc cmd :records decoded)))))

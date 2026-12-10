@@ -3,6 +3,7 @@
             [dao.postgraphics.wgpu :as gpu]
             [dao.postgraphics.binary :as b]
             [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.math :as m]
             [dao.postgraphics.wgpu-renderer :as renderer]))
 
 
@@ -78,7 +79,25 @@
                                           :height 16
                                           :window-bytes (b/frozen [])}))
               lowered (lower/lower-frame
-                        [{:op/kind :clip/push-oriented-rect :rect [2 2 10 10]}
+                        [{:op/kind :target/push :target/id :shadow :target/format :depth
+                          :target/width 4 :target/height 4}
+                         {:op/kind :target/pop}
+                         {:op/kind :camera3d/set
+                          :camera3d/projection :perspective :camera3d/fov 45.0
+                          :camera3d/near 0.1 :camera3d/far 10.0 :camera3d/position [0 0 2]}
+                         {:op/kind :draw3d/mesh
+                          :vertices [[0 0 0] [1 0 0] [0 1 0]]
+                          :indices [[0 1 2]] :fill [0 0 1 1]}
+                         {:op/kind :draw3d/mesh
+                          :vertices [[0 0 0] [1 0 0] [0 1 0]]
+                          :indices [[0 1 2]] :fill [0 0 1 1]
+                          :shadow/source {:target/id :shadow :world-to-shadow (m/identity-mat4)}}
+                         {:op/kind :state/lighting-enable :enabled true}
+                         {:op/kind :draw3d/mesh
+                          :vertices [[0 0 0] [1 0 0] [0 1 0]]
+                          :indices [[0 1 2]] :normals [[0 0 1] [0 0 1] [0 0 1]]
+                          :material/emissive [0 1 0] :fill [1 1 1 1]}
+                         {:op/kind :clip/push-oriented-rect :rect [2 2 10 10]}
                          {:op/kind :draw/mesh-2d
                           :vertices [[0 0] [12 0] [12 12] [0 12]]
                           :indices [[0 1 2] [0 2 3]]
@@ -94,8 +113,10 @@
               [_ enc-evs] (dispatch-all ctx (assoc s-enc :outbound-pending enc-fx))
               poll-evs (gpu/dispatch-effect! ctx {:effect :wgpu/poll :req/id 99 :wait? true})
               all-evs (into enc-evs poll-evs)]
+          (assert (not-any? #(#{:wgpu/error :wgpu/unsupported} (:event %)) all-evs)
+                  (str "Native dispatch rejected a mesh or overlay effect: " all-evs))
           (assert (some #(= :wgpu/frame-presented (:event %)) all-evs)
-                  "Expected portable stencil+instanced frame to present cleanly"))))
+                  "Expected portable mesh, stencil and instanced overlay to present cleanly"))))
     (finally (gpu/destroy-context! ctx))))
 
 

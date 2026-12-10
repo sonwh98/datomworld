@@ -759,7 +759,7 @@ fn cpu_shade_lights(
     world: [f32; 3],
     normal: [f32; 3],
     camera: [f32; 3],
-    ks_srgb: [f32; 3],
+    ks: [f32; 3],
     shininess: f32,
     lights: &[CpuLight],
 ) -> [u8; 4] {
@@ -769,7 +769,6 @@ fn cpu_shade_lights(
         camera[1] - world[1],
         camera[2] - world[2],
     ]);
-    let ks = srgb_to_linear(ks_srgb);
     let mut diffuse = [0.0f32; 3];
     let mut specular = [0.0f32; 3];
     for l in lights {
@@ -785,8 +784,7 @@ fn cpu_shade_lights(
             }
         } else {
             let (dir, atten) = if l.kind == 1 {
-                let d = normalize3(l.vector);
-                ([-d[0], -d[1], -d[2]], 1.0f32)
+                (normalize3(l.vector), 1.0f32)
             } else {
                 let delta = [
                     l.vector[0] - world[0],
@@ -880,7 +878,7 @@ fn w0a_storage_buffer_lights_gt8() {
         // Lights 0..7 are dim ambient + weak red directionals (almost zero G/B).
         // Lights 8..11 (past the legacy 8-light ceiling) drive strong green/blue/cyan shading.
         let camera = [0.0f32, 0.0, 3.0];
-        let ks_srgb = [0.3f32, 0.3, 0.3];
+        let ks = [0.3f32, 0.3, 0.3];
         let shininess = 16.0f32;
         let mut lights = vec![CpuLight {
             color: [0.2, 0.2, 0.2],
@@ -893,7 +891,7 @@ fn w0a_storage_buffer_lights_gt8() {
             lights.push(CpuLight {
                 color: [1.0, 0.0, 0.0],
                 intensity: 0.03,
-                vector: [0.0, 0.0, -1.0],
+                vector: [0.0, 0.0, 1.0],
                 range: 0.0,
                 kind: 1,
             });
@@ -902,7 +900,7 @@ fn w0a_storage_buffer_lights_gt8() {
         lights.push(CpuLight {
             color: [0.0, 1.0, 0.0],
             intensity: 0.35,
-            vector: [-0.3, -0.2, -1.0],
+            vector: [0.3, 0.2, 1.0],
             range: 0.0,
             kind: 1,
         });
@@ -923,7 +921,7 @@ fn w0a_storage_buffer_lights_gt8() {
         lights.push(CpuLight {
             color: [0.9, 0.6, 0.1],
             intensity: 0.25,
-            vector: [0.2, 0.4, -1.0],
+            vector: [-0.2, -0.4, 1.0],
             range: 0.0,
             kind: 1,
         });
@@ -936,9 +934,9 @@ fn w0a_storage_buffer_lights_gt8() {
             camera[1],
             camera[2],
             lights.len() as f32,
-            ks_srgb[0],
-            ks_srgb[1],
-            ks_srgb[2],
+            ks[0],
+            ks[1],
+            ks[2],
             shininess,
             0.0,
             0.0,
@@ -1014,12 +1012,12 @@ fn w0a_storage_buffer_lights_gt8() {
                 0.0,
             ];
             let expected_12 =
-                cpu_shade_lights(world, [0.0, 0.0, 1.0], camera, ks_srgb, shininess, &lights);
+                cpu_shade_lights(world, [0.0, 0.0, 1.0], camera, ks, shininess, &lights);
             let truncated_8 = cpu_shade_lights(
                 world,
                 [0.0, 0.0, 1.0],
                 camera,
-                ks_srgb,
+                ks,
                 shininess,
                 &lights[..8],
             );

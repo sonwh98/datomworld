@@ -102,6 +102,8 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
 }")
 
 
+;; The browser uses fixed-size inline lighting uniforms. Its submit boundary
+;; rejects light counts beyond that array and native kind-22 materials.
 ;; --- mesh, lines and flat triangles -----------------------------------------
 ;;
 ;; The uniform layout is packing/packed-vertex-uniforms ++
@@ -185,6 +187,7 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
    }")
 
 
+;; Pending owner decision. Shadowed meshes currently submit through native only.
 (def ^:private shadow-declarations
   "struct Cascade {
      worldToShadow : mat4x4<f32>,
@@ -298,7 +301,7 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
      let count = i32(u.cameraPos.w);
      for (var i = 0; i < count; i = i + 1) {
        let L = u.lights[i];
-       let lc = L.color.rgb;
+       let lc = srgbToLinear(L.color.rgb);
        let intensity = L.color.w;
        let kind = L.kind.x;
        if (kind < 0.5) {

@@ -14,7 +14,5 @@
   (is (str/includes? wgsl/FILL_2D "u.mvp * vec4<f32>(input.position, 1.0)"))
   (is (str/includes? wgsl/INSTANCED_2D "InstanceHeader"))
   (is (str/includes? wgsl/INSTANCED_2D "unpack4x8unorm(item.color_rgba8)"))
-  (is (= :unsupported-op
-         (try (wgsl/shader-for-cfg {:kind 2}) nil
-              (catch #?(:cljd Object :clj Exception :cljs :default) e
-                (:dao.postgraphics/reason (ex-data e)))))))
+  (doseq [kind [2 3 22]]
+    (is (= "" (wgsl/shader-for-cfg {:kind kind})))))

@@ -148,3 +148,15 @@
                                          {:op/kind :transform/pop}]
                                         opts)]
         (is (= alpha-tr (flutter/check-frame-supported! alpha-tr)))))))
+
+
+(deftest phase5-flutter-refuses-unsupported-mesh-capabilities
+  (doseq [[capability draws]
+          [[:mesh-3d-shadowed [{:op/kind :draw3d/mesh :op {:shadow/source {:cascades [{}]}}}]]
+           [:mesh-3d-lit [{:op/kind :draw3d/mesh :lighting-enabled true
+                           :lights (vec (repeat 9 {:kind :ambient :color [1 1 1]}))}]]
+           [:mixed-2d-3d-order [{:op/kind :draw/fill-rect} {:op/kind :draw3d/mesh}
+                                {:op/kind :draw/text}]]]]
+    (let [err (try (flutter/check-frame-supported! {:passes [{:target :default :draws draws}]}) nil
+                   (catch Object e (ex-data e)))]
+      (is (= [:wgpu/unsupported capability -8] ((juxt :event :capability :code) err))))))

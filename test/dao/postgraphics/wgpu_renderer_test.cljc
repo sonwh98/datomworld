@@ -826,20 +826,10 @@
                                   external-import))))))))
 
 
-(deftest unsupported-wgpu-meshes-are-rejected
-  (is (= :unsupported-op
-         (:dao.postgraphics/reason
-           (rejection-data #(encode (ready-state)
-                                    [external-camera (dissoc external-mesh :texture/source)])))))
+(deftest legacy-profile-refuses-lit-meshes
   (is (= :wgpu/unsupported
          (:dao.postgraphics/reason
            (rejection-data #(encode (ready-state)
-                                    [external-camera
-                                     {:op/kind :state/lighting-enable :enabled true}
-                                     (assoc external-mesh :normals (vec (repeat 3 [0 0 1])))])))))
-  (is (= :unsupported-op
-         (:dao.postgraphics/reason
-           (rejection-data #(encode (assoc-in (ready-state) [:capabilities :mesh-3d-lit] true)
                                     [external-camera
                                      {:op/kind :state/lighting-enable :enabled true}
                                      (assoc external-mesh :normals (vec (repeat 3 [0 0 1])))]))))))
@@ -1622,36 +1612,25 @@
                                                      :target/format :depth :target/sample-count 4}))))))
 
 
-(deftest v8-3-csm-and-ssao-post-encode-and-cycle-rig
-  (let [mat16 [1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0]
+(deftest v8-3-legacy-ssao-post-encode-and-cycle-rig
+  (let [mat16 (m/identity-mat4)
         frame [{:op/kind :target/push :target/id :c0 :target/width 32 :target/height 32 :target/format :depth}
-               {:op/kind :target/pop}
-               {:op/kind :target/push :target/id :c1 :target/width 32 :target/height 32 :target/format :depth}
                {:op/kind :target/pop}
                {:op/kind :target/push :target/id :ao :target/width 32 :target/height 32 :target/format :rgba8}
                {:op/kind :draw/post :post/kernel :ssao-r1
                 :post/inputs {:depth :c0}
                 :post/params {:inv-projection mat16 :radius 0.5 :bias 0.02}}
                {:op/kind :target/pop}
-               {:op/kind :camera3d/set :camera3d/projection :perspective
-                :camera3d/fov 45.0 :camera3d/near 0.1 :camera3d/far 50.0}
-               (assoc external-mesh
-                      :shadow/source {:cascades [{:target/id :c0 :world-to-shadow mat16 :split-depth 10.0 :bias 0.001}
-                                                 {:target/id :c1 :world-to-shadow mat16 :split-depth 40.0 :bias 0.002}]
-                                      :filter :pcf-2x2-r1})
                {:op/kind :draw/post :post/kernel :ssao-bilateral-blur-r1
                 :post/inputs {:color :ao :depth :c0}
                 :post/params {:spatial-sigma 1.2 :depth-sigma 0.02}}]
-        imported (cycle-rig (update (rig {}) :r renderer/handle-effect (assoc external-import :native/handle 1234)))
-        _ (terminal/put-frame! (:frames imported) frame)
-        rendered (cycle-rig imported)
-        records (submit-records rendered)
-        tex-binds (filterv #(= :texture (:op %)) records)]
+        setup (rig {})
+        _ (terminal/put-frame! (:frames setup) frame)
+        rendered (cycle-rig setup)
+        records (submit-records rendered)]
     (is (some #(= :wgpu/frame-presented (:event %)) (values (:events rendered))))
     (is (empty? (filter #(= :wgpu/error (:event %)) (values (:events rendered)))))
-    (is (some #(= :wgpu/submit-frame (:effect %)) (values (:effects rendered))))
-    ;; Mesh binds external slot 0 + cascade depth slots 1..2; post binds input slots 0..M
-    (is (some #(= [0 1 2] %) (partition 3 1 (mapv :slot tex-binds))))
+    (is (= [0 0 1] (mapv :slot (filter #(= :texture (:op %)) records))))
     ;; Wire cfg domains for kinds 7 & 8 and invalid kind 9 / texture-sample-kind 1
     (is (= {:version 1 :kind 7 :color-format 2 :depth-attachment 1 :depth-state 1 :texture-sample-kind 0 :sample-count 1}
            (b/decode-cfg (b/encode-cfg {:kind 7 :color-format 2 :depth-attachment 1 :depth-state 1 :texture-sample-kind 0}))))
@@ -3731,3 +3710,103 @@
       (is (= :dao.terminal/rejection (:message/kind sig)))
       (is (= :wgpu/unsupported (:reason sig)))
       (is (= before-fx (count (values (:effects rejected))))))))
+
+
+(defn- phase5-rig
+  [limits]
+  (-> (layout2-rig limits)
+      (update :r renderer/handle-effect
+              (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+      cycle-rig))
+
+
+(deftest phase5-general-mesh-materials-and-storage-limits
+  (let [setup (phase5-rig {:min_storage_buffer_offset_alignment 128
+                           :max_storage_buffer_binding_size 144})
+        mesh (-> external-mesh
+                 (dissoc :texture/source :uvs)
+                 (assoc :normals [[0 0 1] [0 0 1] [0 0 1]]))
+        tex {:width 1 :height 1 :rgba (b/frozen [128 64 32 255])}
+        textured (assoc mesh :texture/source tex :uvs [[0 0] [1 0] [0 1]])
+        enable {:op/kind :state/lighting-enable :enabled true}
+        ambient {:op/kind :light/ambient :color [1 1 1]}
+        frame [external-camera mesh textured enable mesh ambient ambient textured rect]
+        [_ effects] (encode (:r setup) frame)
+        submit (last effects)
+        records (:records (b/decode-commands (:cmd-bytes submit) :layout-2))
+        lights (filterv #(= :lights (:op %)) records)
+        data (:data-bytes (some #(when (and (= :wgpu/write-buffer (:effect %))
+                                            (= (:buffer-id (first lights)) (:res/id %))) %) effects))
+        primed (reduce (fn [host effect] (first (mock/handle-effect host effect)))
+                       (:h setup) (butlast effects))]
+    (is (= [3 2 0] (into [] (comp (filter #(= :wgpu/create-pipeline (:effect %)))
+                                  (map #(-> % :cfg-bytes b/decode-cfg :kind))) effects)))
+    (is (= [[255 255 255 255] [128 64 32 255]]
+           (mapv (comp bytes/to-vector :data-bytes)
+                 (filter #(= :wgpu/write-texture (:effect %)) effects))))
+    (is (= [[0 1] [128 2]] (mapv (juxt :offset :count) lights)))
+    (is (zero? (b/read-f32 data 12)))
+    (is (every? zero? (map #(bytes/get data %) (range 48 96))))
+    (is (= 2.0 (b/read-f32 data 140)))
+    (is (some #(= :wgpu/frame-submitted (:event %)) (second (mock/handle-effect primed submit))))
+    (let [misaligned (mapv #(if (= % (second lights)) (assoc % :offset 64) %) records)
+          bad-submit (assoc submit :cmd-bytes (b/encode-commands config (:req/id submit) misaligned :layout-2))]
+      (is (= [[:wgpu/error -7]]
+             (mapv (juxt :event :code) (second (mock/handle-effect primed bad-submit)))))
+      (is (= [[:wgpu/error -7]]
+             (mapv (juxt :event :code)
+                   (second (mock/handle-effect (assoc primed :max_storage_buffer_binding_size 143)
+                                               submit))))))
+    (is (= :mesh-light-limit-exceeded
+           (:reason (rejection-data #(encode (:r setup)
+                                             [external-camera enable ambient ambient ambient mesh])))))))
+
+
+(deftest phase5-shadowed-mesh-cascade-bindings-and-refusal
+  (let [setup (phase5-rig {})
+        mat (m/identity-mat4)
+        shadow {:cascades [{:target/id :c0 :world-to-shadow mat :split-depth 2.0 :bias 0.125}
+                           {:target/id :c1 :world-to-shadow mat :split-depth 8.0 :bias 0.25}]}
+        mesh (-> external-mesh
+                 (dissoc :texture/source :uvs)
+                 (assoc :shadow/source shadow :normals [[0 0 1] [0 0 1] [0 0 1]]))
+        camera (assoc external-camera :camera3d/position [0 0 3])
+        base [{:op/kind :target/push :target/id :c0 :target/width 8 :target/height 8 :target/format :depth}
+              {:op/kind :target/pop}
+              {:op/kind :target/push :target/id :c1 :target/width 8 :target/height 8 :target/format :depth}
+              {:op/kind :target/pop}
+              camera]
+        _ (terminal/put-frame! (:frames setup) (conj base mesh))
+        rendered (cycle-rig setup)
+        effects (values (:effects rendered))
+        records (submit-records rendered)
+        entries (:entries (first (filter #(= :cascades (:op %)) records)))]
+    (is (some #(= :wgpu/frame-presented (:event %)) (values (:events rendered))))
+    (is (= [22] (mapv #(-> % :cfg-bytes b/decode-cfg :kind)
+                      (filter #(= :wgpu/create-pipeline (:effect %)) effects))))
+    (is (= [[2.0 0.125 mat] [8.0 0.25 mat]] (mapv (juxt :split :bias :matrix) entries)))
+    (is (= (m/mat4-translation [0 0 -3])
+           (subvec (first (uniform-floats-for-records rendered records)) 32)))
+    (is (not-any? #{:texture :lights} (map :op records)))
+    (doseq [draws [[(assoc external-mesh :shadow/source shadow)]
+                   [{:op/kind :state/lighting-enable :enabled true} mesh]]]
+      (is (= {:event :wgpu/unsupported :reason :shadowed-mesh-requires-untextured-unlit}
+             (select-keys (rejection-data #(encode (:r setup) (into base draws))) [:event :reason]))))))
+
+
+(deftest phase5-render-target-mesh-albedo
+  (let [setup (phase5-rig {})
+        frame (fn [format]
+                [{:op/kind :target/push :target/id :albedo :target/width 8 :target/height 8
+                  :target/format format}
+                 {:op/kind :target/pop}
+                 external-camera
+                 (assoc external-mesh :texture/source :albedo)])
+        _ (terminal/put-frame! (:frames setup) (frame :rgba8))
+        rendered (cycle-rig setup)
+        records (submit-records rendered)]
+    (is (some #(= :wgpu/frame-presented (:event %)) (values (:events rendered))))
+    (is (= (:color-id (first records))
+           (:view-id (first (filter #(= :texture (:op %)) records)))))
+    (is (= {:event :wgpu/unsupported :reason :mesh-albedo-requires-color-texture}
+           (select-keys (rejection-data #(encode (:r setup) (frame :depth))) [:event :reason])))))
