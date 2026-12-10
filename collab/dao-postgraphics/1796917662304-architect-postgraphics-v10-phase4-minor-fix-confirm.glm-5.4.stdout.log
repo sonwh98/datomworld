@@ -1,0 +1,38 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through open.bigmodel.cn, which isn't compatible with this update. Auto mode works for now, and its classifier requests are billed as before. These classifier requests will end. After that, in sessions like this one, you'll be asked to approve each action that needs a check, or it will be denied. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"auto_mode"}
+Completed-GMT: 2026-12-10 15:56:14 GMT
+Completed-Local: 2026-12-10 22:56:14 Asia/Ho_Chi_Minh (+07)
+
+## 1. Per-finding confirmation
+
+I checked each fix in the code and with read-only probes on the working tree. I did not re-run the suites; I took your counts as given, and re-ran only `git diff --check` and `cljstyle check` (both exit 0).
+
+| # | Finding | Status | Evidence |
+| --- | --- | --- | --- |
+| 1 | Atlas validated per text op | Resolved | Validation runs once per `[:atlas/id :atlas/generation]` per pass. Lowering cost fell to 5 ms (was 86 ms) at 1,000 glyphs × 50 ops, 12 ms (was 271 ms) at 5,000 × 100, 36 ms (was 1.57 s) at 20,000 × 200. |
+| 2 | Layout-1 renders custom alpha atlases through the image shader | Resolved | A custom `:alpha` atlas on version-1 caps is refused with `:custom-font-atlas`; the default atlas still passes. |
+| 3 | WebGPU refuses GPU-atlas text mid-encode | Resolved | `webgpu-capabilities` sets `:gpu-font-atlas false`, and `submit-webgpu!` guards before creating an encoder. The test asserts the log is unchanged. |
+| 4 | Canvas2D and Flutter silently ignore custom atlas glyphs | Resolved | Both capability maps set `:custom-font-atlas false`, and Canvas2D keeps a submit-time backstop. |
+| 5 | `layout-text-runs` stops at a nil glyph | Resolved | Unresolved glyphs are dropped before the loop. An unresolved `!` gives the same vertex and placement counts as `path-glyph-placements`. |
+| 6 | Floor maps 0.29 px to 0.28 | Resolved | `q_g` is now the largest cent not exceeding the limit: 0.29→0.29, 0.57→0.57, 0.2899999999999999→0.28, 0.015→0.01, and still clamped at the padding limit. |
+| 7 | `:font-atlas` cache key given to any map under the default identity | Resolved | The key is assigned only to the embedded bytes; a non-embedded map claiming it loses the key, on both the renderer and WebGPU. |
+| 8 | Portable-encoded halo frame in the Jolt dispatch check | Skip accepted | Non-blocking. The rationale is overstated: a present-only halo frame reuses the Phase 3 block. Pixel assertions would need a readback-enabled image, which the build script already produces. |
+
+Two things to know about the fixes:
+
+- **The memo is identity-based.** A malformed atlas that reuses an already validated id and generation is not re-validated in that pass. This is consistent with the immutability contract; a different id or generation is still validated and rejected.
+- **Quantization now differs from the spec's literal formula.** It only differs in the direction the spec intends, and `q_g` never exceeds the limit.
+
+I found no regression against §5.1, §5.2, or the Phase 2/3 invariants. The new refusals apply only to custom atlases on layout-1, Canvas2D and Flutter.
+
+## 2. Verdict
+
+**FIXES CONFIRMED.** Commit of the remediation on `feat/postgraphics-v10-phase4` is cleared. Leave `.jolt/cpcache/k1392141558.edn` and `.jolt/cpcache/k1885010713.edn` unstaged.
+
+Non-blocking notes:
+
+- **Re-run the Dart lane on this commit.** C1 was cleared at `1ae78403`, and `flutter.cljd`, `font.cljc` and `lowering.cljc` have changed since. Run it on jupiter before Phase 5 starts.
+- **Add a Canvas2D or Flutter host test** for the `:custom-font-atlas` refusal. Only the renderer-level layout-1 test covers the new clause.
+- **Update the spec.** Record the quantization rule and the two new capabilities, `:custom-font-atlas` and `:gpu-font-atlas`.
+- **Still carried from finding 8:** `font-test` on Jolt, a real-browser WebGPU run, and buffer growth for dynamic content.
