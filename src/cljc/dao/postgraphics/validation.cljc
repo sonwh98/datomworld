@@ -82,6 +82,30 @@
                     ")")))))
 
 
+(def MIN_DASH_INTERVAL 1.0e-6)
+(def MIN_DASH_PERIOD 0.05)
+
+
+(defn check-dash-pattern!
+  "Validates a :stroke-dash pattern vector: non-empty sequence of finite
+   non-negative numbers with at least one positive value, every positive
+   entry >= MIN_DASH_INTERVAL (1e-6), and doubled total period >= MIN_DASH_PERIOD (0.05)."
+  [dash]
+  (when-not (and (sequential? dash)
+                 (seq dash)
+                 (every? #(and (finite-number? %) (>= (double %) 0.0)) dash)
+                 (some #(pos? (double %)) dash))
+    (reject! ":stroke-dash must be a non-empty sequence of finite non-negative numbers with at least one positive value"))
+  (when (some #(let [d (double %)] (and (pos? d) (< d MIN_DASH_INTERVAL))) dash)
+    (reject! (str ":stroke-dash positive intervals must be >= " MIN_DASH_INTERVAL)))
+  (let [pat (mapv double dash)
+        s (reduce + 0.0 pat)
+        period (if (odd? (count pat)) (* 2.0 s) s)]
+    (when (< period MIN_DASH_PERIOD)
+      (reject! (str ":stroke-dash total period must be >= " MIN_DASH_PERIOD))))
+  dash)
+
+
 (defn check-path-segments!
   "Validate the canonical path grammar before no-op elision (W3 r5 §2.1).
    Every contour begins with move-to; close ends the active contour."

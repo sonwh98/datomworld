@@ -23,6 +23,41 @@
   canonical/IMAGE_2D)
 
 
+(def instanced-2d
+  "Canonical W3 instanced 2D pipeline (cfg kind 4): local-space instancing
+   reading an aligned storage InstanceBuffer at @group(2)."
+  canonical/INSTANCED_2D)
+
+
+(def stencil-2d
+  "Canonical W3 stencil-only geometry pipeline (cfg kind 16) with no color
+   writes (writeMask 0) using Packed12F local/screen coordinates."
+  "struct Uniforms {
+  mvp      : mat4x4<f32>,
+  model    : mat4x4<f32>,
+  modelInv : mat4x4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u : Uniforms;
+
+struct VSIn {
+  @location(0) position : vec3<f32>,
+  @location(1) uv       : vec2<f32>,
+  @location(2) normal   : vec3<f32>,
+  @location(3) color    : vec4<f32>,
+};
+
+@vertex
+fn vs_main(input : VSIn) -> @builtin(position) vec4<f32> {
+  return u.mvp * vec4<f32>(input.position, 1.0);
+}
+
+@fragment
+fn fs_stencil() -> @location(0) vec4<f32> {
+  return vec4<f32>(0.0);
+}")
+
+
 (def depth-image-2d
   "A :depth render target sampled as a v4 depth source (r4 §5.1
    texture_sample_kind 1): texture_depth_2d with a non-filtering sampler,
@@ -661,6 +696,8 @@ fn sampleOccluded(p : vec3<f32>, tangent : vec3<f32>, bitangent : vec3<f32>,
       :fill-2d fill-2d
       :image-2d image-2d
       :image-depth-2d depth-image-2d
+      :instanced-2d instanced-2d
+      :stencil-2d stencil-2d
       :post post
       (throw (ex-info "Unknown shader module" {:module module})))
 

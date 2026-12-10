@@ -1,5 +1,5 @@
 (ns dao.postgraphics.path-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.test :refer [deftest is]]
             [dao.postgraphics.path :as p]
             [dao.postgraphics.math :as m]
             [dao.postgraphics.validation :as v]))
@@ -313,3 +313,175 @@
       (is (every? true? (map near? uv [u0 v0 u1 v1])))
       (is (= 0.5 (apply max (map #(nth % 11) vertices))))
       (is (every? #(= [1 1 1] (subvec % 8 11)) vertices)))))
+
+
+(deftest phase3-stroke-joins-caps-and-miter-limit
+  (let [cs [{:points [[10 32] [40 32]] :closed? false}]
+        butt (p/expand-stroke cs {:width 8 :cap :butt :color white})
+        square (p/expand-stroke cs {:width 8 :cap :square :color white})
+        round (p/expand-stroke cs {:width 8 :cap :round :color white})]
+    (is (near? 0 (coverage butt [8.5 32.5])))
+    (is (near? 1 (coverage square [7.5 32.5])))
+    (is (near? 0 (coverage square [5.0 32.5])))
+    (is (near? 1 (coverage round [7.5 32.5])))
+    (is (near? 0 (coverage round [6.2 28.2]))))
+  ;; Right-angle miter ratio = sqrt(2) ~= 1.414: miter at limit 2.0 extends past bevel;
+  ;; miter at limit 1.0 falls back to bevel.
+  (let [corner [{:points [[10 20] [30 20] [30 40]] :closed? false}]
+        bevel (p/expand-stroke corner {:width 10 :join :bevel :color white})
+        miter-ok (p/expand-stroke corner {:width 10 :join :miter :miter-limit 2.0 :color white})
+        miter-clipped (p/expand-stroke corner {:width 10 :join :miter :miter-limit 1.0 :color white})
+        round-j (p/expand-stroke corner {:width 10 :join :round :color white})]
+    (is (= bevel miter-clipped))
+    (is (near? 0 (coverage bevel [34.2 15.8])))
+    (is (near? 1 (coverage miter-ok [34.2 15.8])))
+    (is (near? 1 (coverage round-j [32.5 17.5])))))
+
+
+(deftest phase3-stroke-dashing-and-offsets
+  ;; Odd-length pattern [8] doubles cleanly to [8 8].
+  (let [line [{:points [[10 20] [50 20]] :closed? false}]
+        odd-dash (p/expand-stroke line {:width 4 :stroke-dash [8] :color white})
+        even-dash (p/expand-stroke line {:width 4 :stroke-dash [8 8] :color white})]
+    (is (= odd-dash even-dash))
+    (is (near? 1 (coverage odd-dash [14 20])))
+    (is (near? 0 (coverage odd-dash [22 20])))
+    (is (near? 1 (coverage odd-dash [30 20])))
+    ;; Negative dash-offset normalizes modulo total pattern length.
+    (let [neg-off (p/expand-stroke line {:width 4 :stroke-dash [6 4] :stroke-dash-offset -3 :color white})
+          pos-off (p/expand-stroke line {:width 4 :stroke-dash [6 4] :stroke-dash-offset 7 :color white})]
+      (is (= neg-off pos-off)))
+    ;; Zero-length ON/OFF dash entries skip deterministically without infinite loops or degenerate caps.
+    (is (= [] (p/expand-stroke line {:width 6 :cap :round :stroke-dash [0 10] :color white})))
+    (let [merged-dash (p/expand-stroke line {:width 4 :cap :round :stroke-dash [4 0 4 12] :color white})
+          solid-dash (p/expand-stroke line {:width 4 :cap :round :stroke-dash [8 12] :color white})]
+      (is (= merged-dash solid-dash)))
+    ;; Closed-seam join with > 1 piece: dash straddling corner [10 10] produces a miter corner
+    ;; while separate dash pieces leave clear OFF gaps around the rest of the perimeter.
+    (let [closed-box [(rect 10 10 30 30)]
+          seamed (p/expand-stroke closed-box {:width 8 :join :miter :cap :butt
+                                              :stroke-dash [20 20] :stroke-dash-offset 10
+                                              :color white})]
+      (is (near? 1 (coverage seamed [6.8 6.8])))
+      (is (near? 1 (coverage seamed [40 20])))
+      (is (near? 1 (coverage seamed [20 40])))
+      (is (near? 0 (coverage seamed [30 10])))
+      (is (near? 0 (coverage seamed [40 35])))
+      (is (near? 0 (coverage seamed [10 30]))))
+    ;; Sub-minimum dash periods/intervals and excessive dash piece counts reject explicitly.
+    (let [err-reason (fn [f]
+                       (try (f) nil
+                            (catch #?(:cljd Object :clj Exception :cljs :default) e
+                              (:dao.postgraphics/reason (ex-data e)))))]
+      (doseq [bad-dash [[1.0e-13 1.0e-13]
+                        [1.0e-15 1.0]
+                        [1.0e-6 1.0e-6]
+                        [0.002 0.002]
+                        [0.02 0.02]
+                        [0.01]]]
+        (is (= :validation-failure
+               (err-reason #(p/expand-stroke line {:width 4 :stroke-dash bad-dash :color white})))
+            (pr-str bad-dash)))
+      (doseq [long-len [25000.0 1.0e6]]
+        (is (= :dash-piece-limit-exceeded
+               (err-reason #(p/expand-stroke [{:points [[0 10] [long-len 10]] :closed? false}]
+                                             {:width 2 :stroke-dash [1.0 1.0] :color white})))
+            (pr-str long-len))))
+    ;; Long dashed strokes and dense multi-edge polylines emit full dashes without silent truncation.
+    (let [one-8 (p/expand-stroke [{:points [[0 20] [8 20]] :closed? false}]
+                                 {:width 4 :color white})
+          one-1 (p/expand-stroke [{:points [[0 20] [1 20]] :closed? false}]
+                                 {:width 4 :color white})
+          one-100 (p/expand-stroke [{:points [[0 20] [100 20]] :closed? false}]
+                                   {:width 4 :color white})
+          dash-8-2096 (p/expand-stroke [{:points [[0 20] [2096 20]] :closed? false}]
+                                       {:width 4 :stroke-dash [8 8] :color white})
+          dash-8-2100 (p/expand-stroke [{:points [[0 20] [2100 20]] :closed? false}]
+                                       {:width 4 :stroke-dash [8 8] :color white})
+          dash-4-2100 (p/expand-stroke [{:points [[0 20] [2100 20]] :closed? false}]
+                                       {:width 4 :stroke-dash [4 4] :color white})
+          dash-1-600 (p/expand-stroke [{:points [[0 20] [600 20]] :closed? false}]
+                                      {:width 4 :stroke-dash [1 1] :color white})
+          poly-5k [{:points (mapv (fn [i] [(* i 0.19996) 20.0]) (range 5001)) :closed? false}]
+          dash-poly-5k (p/expand-stroke poly-5k {:width 4 :stroke-dash [100 100] :color white})]
+      (is (= (* 131 (count one-8)) (count dash-8-2096)))
+      (is (= 2088.5 (reduce max (map first dash-8-2096))))
+      (is (near? 1 (coverage dash-8-2096 [2084 20])))
+      (is (near? 0 (coverage dash-8-2096 [2092 20])))
+      (is (= 2100.5 (reduce max (map first dash-8-2100))))
+      (is (near? 1 (coverage dash-8-2100 [2084 20])))
+      (is (near? 0 (coverage dash-8-2100 [2092 20])))
+      (is (near? 1 (coverage dash-8-2100 [2098 20])))
+      (is (= 2100.5 (reduce max (map first dash-4-2100))))
+      (is (near? 1 (coverage dash-4-2100 [2098 20])))
+      (is (near? 0 (coverage dash-4-2100 [2094 20])))
+      (is (= (* 300 (count one-1)) (count dash-1-600)))
+      (is (= 599.5 (reduce max (map first dash-1-600))))
+      (is (near? 1 (coverage dash-1-600 [598.5 20])))
+      (is (near? 0 (coverage dash-1-600 [599.5 20])))
+      (is (= (* 5 (count one-100)) (count dash-poly-5k)))
+      (is (near? 900.5 (reduce max (map first dash-poly-5k))))
+      (is (near? 1 (coverage dash-poly-5k [850 20])))
+      (is (near? 1 (coverage dash-poly-5k [899.5 20])))
+      (is (near? 0 (coverage dash-poly-5k [950 20]))))
+    ;; Multi-subpath reset: both horizontal lines align identically in X.
+    (let [two-lines [{:points [[10 15] [40 15]] :closed? false}
+                     {:points [[10 35] [40 35]] :closed? false}]
+          split-vs (p/expand-stroke two-lines {:width 4 :stroke-dash [6 6] :color white})]
+      (is (near? 1 (coverage split-vs [13 15])))
+      (is (near? 1 (coverage split-vs [13 35])))
+      (is (near? 0 (coverage split-vs [19 15])))
+      (is (near? 0 (coverage split-vs [19 35]))))))
+
+
+(deftest phase3-evenodd-fill-rule-and-stroke-union
+  ;; Nested same-direction (CCW) squares: nonzero fills center, evenodd cuts holes and fills 3rd island.
+  (let [outer (rect 0 0 60 60)
+        mid (rect 10 10 40 40)
+        inner (rect 20 20 20 20)
+        nz (p/triangulate-fill [outer mid] {:color white :fill-rule :nonzero})
+        eo2 (p/triangulate-fill [outer mid] {:color white :fill-rule :evenodd})
+        eo3 (p/triangulate-fill [outer mid inner] {:color white :fill-rule :evenodd})]
+    (is (near? 1 (coverage nz [30.5 30.5])))
+    (is (near? 1 (coverage eo2 [5.5 5.5])))
+    (is (near? 0 (coverage eo2 [30.5 30.5])))
+    (is (near? 1 (coverage eo3 [5.5 5.5])))
+    (is (near? 0 (coverage eo3 [15.5 15.5])))
+    (is (near? 1 (coverage eo3 [30.5 30.5]))))
+  ;; Self-intersecting bowtie under evenodd fills top & bottom triangles cleanly.
+  (let [cross-poly [{:points [[10 10] [50 10] [10 50] [50 50]] :closed? true}]
+        eo (p/triangulate-fill cross-poly {:color white :fill-rule :evenodd})]
+    (is (near? 1 (coverage eo [30.0 15.5])))
+    (is (near? 1 (coverage eo [30.0 44.5])))
+    (is (near? 0 (coverage eo [15.5 30.0]))))
+  ;; Compact island (< 1x1) concentric CCW annulus under evenodd.
+  (let [island-outer (rect 32.1 32.1 0.8 0.8)
+        island-inner (rect 32.3 32.3 0.4 0.4)
+        vs (p/triangulate-fill [island-outer island-inner] {:color white :fill-rule :evenodd})]
+    (is (< (m/mabs (- 0.48 (coverage vs [32.5 32.5]))) (/ 1 255))))
+  ;; Thin-feature evenodd recovery across subpixel horizontal phases against analytical area:
+  ;; the overlapping left half cancels to 0 while the single thin strip [30..54] recovers h.
+  (doseq [h [0.4 0.8] y0 [32.0 32.2 32.5]]
+    (let [full-strip (rect 10 (- y0 (/ h 2)) 44 h)
+          cancel-left (rect 10 (- y0 (/ h 2)) 20 h)
+          vs (p/triangulate-fill [full-strip cancel-left] {:color white :fill-rule :evenodd})]
+      (is (near? 0.0 (reduce + (map #(coverage vs [20.5 (+ % 0.5)]) (range 30 35)))))
+      (is (< (m/mabs (- h (reduce + (map #(coverage vs [40.5 (+ % 0.5)]) (range 30 35)))))
+             (/ 2 255)))))
+  ;; Translucent dashed stroke crossing itself preserves nonzero union (no double-blend / hole).
+  (let [cross-stroke [{:points [[10 30] [50 30] [30 10] [30 50]] :closed? false}]
+        vs (p/expand-stroke cross-stroke {:width 6 :color [1 0 0 0.5] :stroke-dash [100 10]})]
+    (is (near? 0.5 (strict-coverage-sum vs [30.123 30.234])))))
+
+
+(deftest phase3-stencil-interior-triangulation
+  (let [rect-vs (p/oriented-rect-vertices [10 10 20 20] (m/mat4-rotation-z 0.3))
+        path-vs (p/clip-path-vertices [[:move-to 0 0] [:line-to 40 0] [:line-to 40 40] [:line-to 0 40] [:close]
+                                       [:move-to 10 10] [:line-to 30 10] [:line-to 30 30] [:line-to 10 30] [:close]]
+                                      (m/identity-mat4) :evenodd)]
+    (is (seq rect-vs))
+    (is (seq path-vs))
+    (is (every? #(= 1.0 (nth % 11)) rect-vs))
+    (is (every? #(= 1.0 (nth % 11)) path-vs))
+    (is (near? 1.0 (strict-coverage-sum path-vs [5.5 5.5])))
+    (is (near? 0.0 (strict-coverage-sum path-vs [20.5 20.5])))))

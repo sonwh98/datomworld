@@ -1,12 +1,29 @@
 (ns dao.postgraphics.wgpu-dispatch-check
-  (:require [dao.postgraphics.wgpu :as gpu]
+  (:require [jolt.scheme :as scheme]
+            [dao.postgraphics.wgpu :as gpu]
             [dao.postgraphics.binary :as b]
+            [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.wgpu-renderer :as renderer]))
+
+
+(def ^:private f32-bits
+  (scheme/eval-string "(lambda (x) (let ([v (inexact x)]) (if (flnan? v) #x7fc00000 (let ([b (make-bytevector 4)]) (bytevector-ieee-single-set! b 0 v (endianness little)) (bytevector-u32-ref b 0 (endianness little))))))"))
 
 
 (defn facts
   [events]
   (mapv (juxt :event :req/id :surface/id :surface-epoch) events))
+
+
+(defn- dispatch-all
+  [ctx s]
+  (let [fx (:outbound-pending s)]
+    (reduce (fn [[st evs] effect]
+              (let [out (gpu/dispatch-effect! ctx effect)]
+                [(reduce renderer/handle-event st out)
+                 (into evs out)]))
+            [(assoc s :outbound-pending []) []]
+            fx)))
 
 
 (let [ctx (gpu/create-context!)]
@@ -36,20 +53,49 @@
                   [:wgpu/surface-reconfigured 9 :c 2]]
                  (facts (run :wgpu/resize 9 :c {:width 4 :height 4}))))
       (let [epoch (gpu/device-epoch ctx)
-            s (renderer/handle-event (renderer/initial-state {})
+            s (renderer/handle-event (renderer/initial-state {:f32-bits f32-bits})
                                      {:event :wgpu/ready :device-epoch epoch
                                       :capabilities (gpu/capabilities ctx)})
             s (renderer/handle-effect s {:effect :wgpu/create-atlas :device-epoch epoch
                                          :atlas/id :a :atlas/generation 1
                                          :width 4 :height 4 :format :rgba8 :mip-count 1})
-            s (reduce (fn [s e] (reduce renderer/handle-event s (gpu/dispatch-effect! ctx e)))
-                      (assoc s :outbound-pending []) (:outbound-pending s))
+            [s _] (dispatch-all ctx s)
             s (renderer/handle-effect s {:effect :wgpu/update-atlas-region :device-epoch epoch
                                          :atlas/id :a :atlas/generation 1 :atlas/expected-revision 0
                                          :x 1 :y 1 :w 2 :h 1 :data-bytes (b/frozen (repeat 8 17))})
             [patch] (:outbound-pending s)]
         (assert (= [2 1] ((juxt :w :h) patch)))
-        (assert (= [:wgpu/ok] (mapv :event (gpu/dispatch-effect! ctx patch))))))
+        (assert (= [:wgpu/ok] (mapv :event (gpu/dispatch-effect! ctx patch))))
+        ;; Dispatch a portable-encoded stencil + instanced 2D frame through native/jolt-wgpu.
+        (let [[s-surf _] (dispatch-all ctx
+                                       (renderer/handle-effect
+                                         (assoc s :outbound-pending [])
+                                         {:effect :wgpu/attach-surface
+                                          :device-epoch epoch
+                                          :surface/id :primary
+                                          :kind 2
+                                          :width 16
+                                          :height 16
+                                          :window-bytes (b/frozen [])}))
+              lowered (lower/lower-frame
+                        [{:op/kind :clip/push-oriented-rect :rect [2 2 10 10]}
+                         {:op/kind :draw/mesh-2d
+                          :vertices [[0 0] [12 0] [12 12] [0 12]]
+                          :indices [[0 1 2] [0 2 3]]
+                          :uvs [[0 0] [1 0] [1 1] [0 1]]
+                          :color [1 0 0 1]
+                          :instances [{:pos-scale [0 0 1 1] :color [1 1 1 1]}
+                                      {:pos-scale [2 2 1 1] :color [0 1 0 1]}]}
+                         {:op/kind :clip/pop}]
+                        {:viewport-width 16 :viewport-height 16
+                         :supports-render-targets? true :supports-image? true})
+              [s-enc enc-fx] (renderer/encode-frame s-surf lowered
+                                                    {:surface/id :primary :submission-id 1 :req/id 20})
+              [_ enc-evs] (dispatch-all ctx (assoc s-enc :outbound-pending enc-fx))
+              poll-evs (gpu/dispatch-effect! ctx {:effect :wgpu/poll :req/id 99 :wait? true})
+              all-evs (into enc-evs poll-evs)]
+          (assert (some #(= :wgpu/frame-presented (:event %)) all-evs)
+                  "Expected portable stencil+instanced frame to present cleanly"))))
     (finally (gpu/destroy-context! ctx))))
 
 

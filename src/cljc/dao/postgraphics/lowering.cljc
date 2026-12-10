@@ -8,7 +8,7 @@
     [dao.postgraphics.math :refer
      [approx-zero? axis-aligned-2d? build-camera camera-pos-from-view-matrix identity-mat4
       mat4-invert mat4-mul matrix-valid-numbers? matrix4-affine? matrix4->affine
-      matrix4-translation-only? op->mat4 resolve-clip-rect
+      matrix4-translation-only? mfloor op->mat4 resolve-clip-rect
       transform-point transformed-rect cart-rect->screen
       valid-pose? compose-poses pose-point]]
     [dao.gui.event.policy :as policy]
@@ -435,6 +435,91 @@
   (validate-post-kernel! op produced-targets opts))
 
 
+(defn- check-fill-rule!
+  [op]
+  (when (contains? op :fill-rule)
+    (when-not (contains? #{:nonzero :evenodd} (:fill-rule op))
+      (v/reject! (str ":fill-rule must be :nonzero or :evenodd (op " (:op/kind op) ")")))))
+
+
+(defn- check-stroke-style!
+  [op]
+  (when (contains? op :stroke-width)
+    (when-not (and (v/finite-number? (:stroke-width op)) (>= (double (:stroke-width op)) 0.0))
+      (v/reject! ":stroke-width must be a non-negative finite number")))
+  (when (contains? op :stroke-join)
+    (when-not (contains? #{:bevel :miter :round} (:stroke-join op))
+      (v/reject! ":stroke-join must be :bevel, :miter, or :round")))
+  (when (contains? op :stroke-cap)
+    (when-not (contains? #{:butt :square :round} (:stroke-cap op))
+      (v/reject! ":stroke-cap must be :butt, :square, or :round")))
+  (when (contains? op :miter-limit)
+    (when-not (and (v/finite-number? (:miter-limit op)) (>= (double (:miter-limit op)) 1.0))
+      (v/reject! ":miter-limit must be a finite number >= 1.0")))
+  (when (contains? op :stroke-dash)
+    (v/check-dash-pattern! (:stroke-dash op)))
+  (when (contains? op :stroke-dash-offset)
+    (when-not (v/finite-number? (:stroke-dash-offset op))
+      (v/reject! ":stroke-dash-offset must be a finite number"))))
+
+
+(defn- check-sampler-attrs!
+  [op label]
+  (when (contains? op :texture/wrap)
+    (when-not (#{:clamp :repeat :mirror} (:texture/wrap op))
+      (v/reject! (str label " :texture/wrap invalid"))))
+  (when (contains? op :texture/filter)
+    (when-not (#{:linear :nearest} (:texture/filter op))
+      (v/reject! (str label " :texture/filter invalid"))))
+  (when (contains? op :texture/mipmap)
+    (when-not (boolean? (:texture/mipmap op))
+      (v/reject! (str label " :texture/mipmap must be boolean")))))
+
+
+(defn- check-instances!
+  [op]
+  (when (contains? op :instances)
+    (let [instances (:instances op)]
+      (when-not (vector? instances)
+        (v/reject! (str (:op/kind op) " :instances must be a vector")))
+      (doseq [inst instances]
+        (when-not (map? inst)
+          (v/reject! (str (:op/kind op) " each instance must be a map")))
+        (when (contains? inst :pos-scale)
+          (when-not (v/vec4? (:pos-scale inst))
+            (v/reject! "instance :pos-scale must be finite [dx dy sx sy]")))
+        (when (contains? inst :pos)
+          (when-not (v/vec2? (:pos inst))
+            (v/reject! "instance :pos must be finite [dx dy]")))
+        (when (contains? inst :position)
+          (when-not (v/vec2? (:position inst))
+            (v/reject! "instance :position must be finite [dx dy]")))
+        (when (contains? inst :scale)
+          (when-not (or (v/vec2? (:scale inst)) (v/finite-number? (:scale inst)))
+            (v/reject! "instance :scale must be finite [sx sy] or number")))
+        (when (contains? inst :uv-rect)
+          (when-not (v/vec4? (:uv-rect inst))
+            (v/reject! "instance :uv-rect must be finite [u v w h]")))
+        (when (contains? inst :rotation)
+          (when-not (v/finite-number? (:rotation inst))
+            (v/reject! "instance :rotation must be finite")))
+        (when (contains? inst :color)
+          (when-not (v/valid-color? (:color inst))
+            (v/reject! "instance :color must be [r g b a] with each component in [0, 1]")))))))
+
+
+(defn- validate-2d-texture-source!
+  [source op target-stack produced-targets opts label]
+  (validate-external-source! source)
+  (check-target-source! source target-stack produced-targets
+                        (cond-> opts
+                          (contains? op :target/expected-revision)
+                          (assoc :target/expected-revision (:target/expected-revision op))))
+  (when (= :depth (or (get-in produced-targets [source :format])
+                      (get-in (:persistent-targets opts) [source :format])))
+    (v/reject! (str label " cannot sample a :depth render target"))))
+
+
 (defn- validate-2d!
   [op model-stack target-stack produced-targets {:keys [supports-image?] :as opts}]
   (when-not (matrix4-affine? (first model-stack))
@@ -445,22 +530,19 @@
           (v/reject! (str (:op/kind op)
                           " :rect must be [x y w h] with w>0, h>0")))
         (v/check-color! op :color)
-        (when (contains? op :stroke-width)
-          (when-not (and (v/finite-number? (:stroke-width op)) (>= (:stroke-width op) 0.0))
-            (v/reject! ":stroke-width must be a non-negative number"))))
+        (check-fill-rule! op)
+        (check-stroke-style! op))
     (:draw/fill-circle :draw/stroke-circle)
     (do (when-not (v/vec2? (:center op))
           (v/reject! (str (:op/kind op) " :center must be [x y]")))
         (when-not (and (v/finite-number? (:radius op)) (> (:radius op) 0.0))
           (v/reject! (str (:op/kind op) " :radius must be > 0")))
         (v/check-color! op :color)
-        (when (contains? op :stroke-width)
-          (when-not (and (v/finite-number? (:stroke-width op)) (>= (:stroke-width op) 0))
-            (v/reject! ":stroke-width must be non-negative"))))
+        (check-fill-rule! op)
+        (check-stroke-style! op))
     :draw/path (do (v/check-path-segments! (:segments op))
-                   (when (contains? op :stroke-width)
-                     (when-not (and (v/finite-number? (:stroke-width op)) (>= (:stroke-width op) 0))
-                       (v/reject! ":stroke-width must be non-negative")))
+                   (check-fill-rule! op)
+                   (check-stroke-style! op)
                    (v/check-color! op :fill)
                    (v/check-color! op :stroke))
     :draw/text (do (when-not (string? (:text op))
@@ -478,6 +560,42 @@
                      (when-not (#{:start :center :end} (:align op))
                        (v/reject!
                          "draw/text :align must be :start, :center, or :end"))))
+    :draw/mesh-2d
+    (let [verts (:vertices op)
+          indices (:indices op)
+          vcount (count verts)]
+      (when-not (and (vector? verts) (every? v/vec2? verts))
+        (v/reject! "draw/mesh-2d :vertices must be a vector of vec2"))
+      (when-not (and (vector? indices)
+                     (every? (fn [tri]
+                               (and (vector? tri)
+                                    (= 3 (count tri))
+                                    (every? #(and (integer? %) (<= 0 %) (< % vcount)) tri)))
+                             indices))
+        (v/reject! "draw/mesh-2d :indices invalid"))
+      (v/check-color! op :color)
+      (when (contains? op :colors)
+        (let [colors (:colors op)]
+          (when-not (and (vector? colors) (= vcount (count colors)) (every? v/valid-color? colors))
+            (v/reject! "draw/mesh-2d :colors must be a vector matching vertices of RGBA colors"))))
+      (when (contains? op :uvs)
+        (let [uvs (:uvs op)]
+          (when-not (and (vector? uvs) (= vcount (count uvs)) (every? v/vec2? uvs))
+            (v/reject! "draw/mesh-2d :uvs must be a vector matching vertices of vec2"))))
+      (when (contains? op :resource/id)
+        (when (nil? (:resource/id op))
+          (v/reject! "draw/mesh-2d :resource/id cannot be nil")))
+      (when (and (contains? op :image/source) (contains? op :texture/source)
+                 (not= (:image/source op) (:texture/source op)))
+        (v/reject! "draw/mesh-2d :image/source and :texture/source conflict"))
+      (let [has-src? (or (contains? op :image/source) (contains? op :texture/source))
+            source (if (contains? op :image/source) (:image/source op) (:texture/source op))]
+        (when has-src?
+          (when-not source
+            (v/reject! "draw/mesh-2d texture source cannot be nil"))
+          (validate-2d-texture-source! source op target-stack produced-targets opts "draw/mesh-2d")))
+      (check-sampler-attrs! op "draw/mesh-2d")
+      (check-instances! op))
     :draw/image
     (if-not supports-image?
       (v/reject! :unsupported-op "draw/image is not supported")
@@ -487,13 +605,7 @@
         (when-not (contains? op :image/source)
           (v/reject! "draw/image missing :image/source"))
         (when-let [source (:image/source op)]
-          (validate-external-source! source)
-          (check-target-source! source target-stack produced-targets (cond-> opts
-                                                                       (contains? op :target/expected-revision)
-                                                                       (assoc :target/expected-revision (:target/expected-revision op))))
-          (when (= :depth (or (get-in produced-targets [source :format])
-                              (get-in (:persistent-targets opts) [source :format])))
-            (v/reject! "draw/image cannot sample a :depth render target")))
+          (validate-2d-texture-source! source op target-stack produced-targets opts "draw/image"))
         (when-let [opacity (:opacity op)]
           (when-not (v/in-unit-interval? opacity)
             (v/reject! "draw/image :opacity must be in [0, 1]")))
@@ -503,7 +615,9 @@
         (when-let [fit (:image/fit op)]
           (when-not (#{:contain :cover :fill :none} fit)
             (v/reject!
-              "draw/image :image/fit must be :contain, :cover, :fill, or :none")))))))
+              "draw/image :image/fit must be :contain, :cover, :fill, or :none")))
+        (check-sampler-attrs! op "draw/image")
+        (check-instances! op)))))
 
 
 (defn- validate-3d!
@@ -723,7 +837,8 @@
           :target/pop (recur (next ops) eye seen (max 0 (dec target-depth)) transform-depth clip-depth saved-depths layers)
           :transform/push (recur (next ops) eye seen target-depth (inc transform-depth) clip-depth saved-depths layers)
           :transform/pop (recur (next ops) eye seen target-depth (max 0 (dec transform-depth)) clip-depth saved-depths layers)
-          :clip/push-rect (recur (next ops) eye seen target-depth transform-depth (inc clip-depth) saved-depths layers)
+          (:clip/push-rect :clip/push-oriented-rect :clip/push-path)
+          (recur (next ops) eye seen target-depth transform-depth (inc clip-depth) saved-depths layers)
           :clip/pop (recur (next ops) eye seen target-depth transform-depth (max 0 (dec clip-depth)) saved-depths layers)
           (recur (next ops) eye seen target-depth transform-depth clip-depth saved-depths layers)))
       (do (when eye (v/reject! "Unclosed XR eye scope"))
@@ -740,17 +855,18 @@
                      (if (= :xr-stereo (:surface/kind opts)) 9 4))]
      (loop [ops (seq frame)
             model-stack (list (identity-mat4))
-            clip-depth 0
+            clip-stack ()
             target-stack (list {:id :default})
             produced-targets {}
             has-camera? false
             lighting-enabled? false
             persistent-targets (or (:persistent-targets opts) {})]
-       (let [opts (assoc opts :persistent-targets persistent-targets)]
+       (let [opts (assoc opts :persistent-targets persistent-targets)
+             stencil-depth (count (filter #{:stencil} clip-stack))]
          (if-not ops
            (do (when (> (count model-stack) 1)
                  (v/reject! "Frame ended with non-empty transform stack"))
-               (when (pos? clip-depth)
+               (when (seq clip-stack)
                  (v/reject! "Frame ended with non-empty clip stack"))
                (when (> (count target-stack) 1)
                  (v/reject! "Frame ended with non-empty render-target stack"))
@@ -764,7 +880,7 @@
                :frame/clear (do (v/check-color! op :color)
                                 (recur (next ops)
                                        model-stack
-                                       clip-depth
+                                       clip-stack
                                        target-stack
                                        produced-targets
                                        has-camera?
@@ -774,7 +890,7 @@
                                                       (op->mat4 op))]
                                  (recur (next ops)
                                         (conj model-stack next-m)
-                                        clip-depth
+                                        clip-stack
                                         target-stack
                                         produced-targets
                                         has-camera?
@@ -784,7 +900,7 @@
                                 (v/reject! "Transform pop without push")
                                 (recur (next ops)
                                        (rest model-stack)
-                                       clip-depth
+                                       clip-stack
                                        target-stack
                                        produced-targets
                                        has-camera?
@@ -801,17 +917,47 @@
                        "clip/push-rect requires translate-only ancestry"))
                    (recur (next ops)
                           model-stack
-                          (inc clip-depth)
+                          (conj clip-stack :rect)
                           target-stack
                           produced-targets
                           has-camera?
                           lighting-enabled?
                           persistent-targets))
-               :clip/pop (if (zero? clip-depth)
+               :clip/push-oriented-rect
+               (do (when-not (v/positive-rect? (:rect op))
+                     (v/reject! "clip/push-oriented-rect :rect must be [x y w h] with w>0, h>0"))
+                   (when-not (matrix4-affine? (first model-stack))
+                     (v/reject! "clip/push-oriented-rect requires valid 2D affine matrix"))
+                   (when (>= stencil-depth 255)
+                     (v/reject! "Stencil clip nesting depth exceeds 255"))
+                   (recur (next ops)
+                          model-stack
+                          (conj clip-stack :stencil)
+                          target-stack
+                          produced-targets
+                          has-camera?
+                          lighting-enabled?
+                          persistent-targets))
+               :clip/push-path
+               (do (v/check-path-segments! (:segments op))
+                   (check-fill-rule! op)
+                   (when-not (matrix4-affine? (first model-stack))
+                     (v/reject! "clip/push-path requires valid 2D affine matrix"))
+                   (when (>= stencil-depth 255)
+                     (v/reject! "Stencil clip nesting depth exceeds 255"))
+                   (recur (next ops)
+                          model-stack
+                          (conj clip-stack :stencil)
+                          target-stack
+                          produced-targets
+                          has-camera?
+                          lighting-enabled?
+                          persistent-targets))
+               :clip/pop (if (empty? clip-stack)
                            (v/reject! "Clip pop without push")
                            (recur (next ops)
                                   model-stack
-                                  (dec clip-depth)
+                                  (rest clip-stack)
                                   target-stack
                                   produced-targets
                                   has-camera?
@@ -852,7 +998,7 @@
                      (v/reject! "meta/region requires translate-only ancestry"))
                    (recur (next ops)
                           model-stack
-                          clip-depth
+                          clip-stack
                           target-stack
                           produced-targets
                           has-camera?
@@ -860,10 +1006,10 @@
                           persistent-targets))
                (:xr/layer-quad :xr/layer-cylinder)
                (do (validate-layer-source! op target-stack produced-targets opts)
-                   (recur (next ops) model-stack clip-depth target-stack produced-targets
+                   (recur (next ops) model-stack clip-stack target-stack produced-targets
                           has-camera? lighting-enabled? persistent-targets))
                (:xr/eye-begin :xr/eye-end :xr/multiview-begin :xr/multiview-end)
-               (recur (next ops) model-stack clip-depth target-stack produced-targets
+               (recur (next ops) model-stack clip-stack target-stack produced-targets
                       (case kind
                         :xr/multiview-begin (or has-camera? :multiview)
                         :xr/multiview-end (= true has-camera?)
@@ -872,7 +1018,7 @@
                (:camera3d/set :camera3d/set-v5) (do (validate-camera! op)
                                                     (recur (next ops)
                                                            model-stack
-                                                           clip-depth
+                                                           clip-stack
                                                            target-stack
                                                            produced-targets
                                                            true
@@ -883,7 +1029,7 @@
                      (v/reject! "state/depth-test :enabled must be boolean"))
                    (recur (next ops)
                           model-stack
-                          clip-depth
+                          clip-stack
                           target-stack
                           produced-targets
                           has-camera?
@@ -894,7 +1040,7 @@
                      (v/reject! "state/depth-write :enabled must be boolean"))
                    (recur (next ops)
                           model-stack
-                          clip-depth
+                          clip-stack
                           target-stack
                           produced-targets
                           has-camera?
@@ -905,7 +1051,7 @@
                      (v/reject! "state/lighting-enable :enabled must be boolean"))
                    (recur (next ops)
                           model-stack
-                          clip-depth
+                          clip-stack
                           target-stack
                           produced-targets
                           has-camera?
@@ -916,7 +1062,7 @@
                                       "light/ambient :color must be [r g b]"))
                                   (recur (next ops)
                                          model-stack
-                                         clip-depth
+                                         clip-stack
                                          target-stack
                                          produced-targets
                                          has-camera?
@@ -929,7 +1075,7 @@
                      (v/reject! "light/directional :direction must be [x y z]"))
                    (recur (next ops)
                           model-stack
-                          clip-depth
+                          clip-stack
                           target-stack
                           produced-targets
                           has-camera?
@@ -942,7 +1088,7 @@
                                     "light/point :position must be [x y z]"))
                                 (recur (next ops)
                                        model-stack
-                                       clip-depth
+                                       clip-stack
                                        target-stack
                                        produced-targets
                                        has-camera?
@@ -950,7 +1096,7 @@
                                        persistent-targets))
                :light/clear (recur (next ops)
                                    model-stack
-                                   clip-depth
+                                   clip-stack
                                    target-stack
                                    produced-targets
                                    has-camera?
@@ -1051,8 +1197,9 @@
                      (when (contains? op :target/clear) (v/check-color! op :target/clear))
                      (recur (next ops)
                             model-stack
-                            clip-depth
+                            clip-stack
                             (conj target-stack {:id id
+                                                :format format
                                                 :sample-count sample-count
                                                 :resolve-to resolve-id})
                             (assoc produced-targets id {:width width :height height
@@ -1075,7 +1222,7 @@
                                  ;; resolve, so the resolve target becomes produced.
                                  (recur (next ops)
                                         model-stack
-                                        clip-depth
+                                        clip-stack
                                         (rest target-stack)
                                         (if resolve-id
                                           (update produced-targets resolve-id
@@ -1092,10 +1239,12 @@
                (if-not (:supports-render-targets? opts)
                  (v/reject! :unsupported-op
                             "draw/post not supported by this backend")
-                 (do (validate-post! op target-stack produced-targets opts)
+                 (do (when (pos? stencil-depth)
+                       (v/reject! "draw/post does not support stencil clipping"))
+                     (validate-post! op target-stack produced-targets opts)
                      (recur (next ops)
                             model-stack
-                            clip-depth
+                            clip-stack
                             target-stack
                             produced-targets
                             has-camera?
@@ -1103,19 +1252,23 @@
                             persistent-targets)))
                (:draw/fill-rect :draw/stroke-rect :draw/fill-circle
                                 :draw/stroke-circle :draw/path
-                                :draw/text :draw/image)
+                                :draw/text :draw/image :draw/mesh-2d)
                (do
+                 (when (and (pos? stencil-depth) (= :depth (:format (first target-stack))))
+                   (v/reject! "Stencil clipping cannot draw into a :depth render target"))
                  (validate-2d! op model-stack target-stack produced-targets opts)
                  (recur (next ops)
                         model-stack
-                        clip-depth
+                        clip-stack
                         target-stack
                         produced-targets
                         has-camera?
                         lighting-enabled?
                         persistent-targets))
                (:draw3d/lines :draw3d/triangles :draw3d/mesh)
-               (do (validate-3d! op
+               (do (when (and (pos? stencil-depth) (= :depth (:format (first target-stack))))
+                     (v/reject! "Stencil clipping cannot draw into a :depth render target"))
+                   (validate-3d! op
                                  has-camera?
                                  lighting-enabled?
                                  target-stack
@@ -1123,7 +1276,7 @@
                                  opts)
                    (recur (next ops)
                           model-stack
-                          clip-depth
+                          clip-stack
                           target-stack
                           produced-targets
                           has-camera?
@@ -1242,7 +1395,7 @@
 
 (def ^:private draw-kinds
   #{:draw/fill-rect :draw/stroke-rect :draw/fill-circle :draw/stroke-circle
-    :draw/path :draw/text :draw/image :draw/post
+    :draw/path :draw/text :draw/image :draw/mesh-2d :draw/post
     :draw3d/lines :draw3d/triangles :draw3d/mesh})
 
 
@@ -1309,15 +1462,111 @@
             (update :passes conj over-pass))))))
 
 
+(defn- path-control-bounds
+  [affine segments]
+  (let [pts (mapcat (fn [[kind & args]]
+                      (case kind
+                        (:move-to :line-to) [(transform-point affine args)]
+                        :quad-to (map #(transform-point affine %) (partition 2 args))
+                        :cubic-to (map #(transform-point affine %) (partition 2 args))
+                        []))
+                    segments)]
+    (if (seq pts)
+      (let [xs (map first pts)
+            ys (map second pts)
+            x0 (apply min xs)
+            y0 (apply min ys)
+            x1 (apply max xs)
+            y1 (apply max ys)]
+        [x0 y0 (max 0.0 (- x1 x0)) (max 0.0 (- y1 y0))])
+      [0.0 0.0 0.0 0.0])))
+
+
+(defn- enclose-screen-rect
+  [[x y w h]]
+  (let [fx (mfloor x)
+        fy (mfloor y)
+        cx (- (mfloor (- (+ x w))))
+        cy (- (mfloor (- (+ y h))))]
+    [fx fy (max 0.0 (- cx fx)) (max 0.0 (- cy fy))]))
+
+
+(defn- resolve-clip-desc
+  [{:keys [clip/kind affine rect op]} height]
+  (case kind
+    :rect (resolve-clip-rect affine rect height)
+    :oriented-rect
+    (let [r (cart-rect->screen (transformed-rect affine (:rect op)) height)]
+      {:clip/quad (mapv (fn [pt]
+                          (let [[sx sy] (transform-point affine pt)]
+                            [sx (- height sy)]))
+                        (let [[rx ry rw rh] (:rect op)]
+                          [[rx ry] [(+ rx rw) ry] [(+ rx rw) (+ ry rh)] [rx (+ ry rh)]]))
+       :clip/bounds r
+       :clip/scissor (enclose-screen-rect r)})
+    :path
+    (let [r (cart-rect->screen (path-control-bounds affine (:segments op)) height)]
+      {:clip/bounds r
+       :clip/scissor (enclose-screen-rect r)})))
+
+
+(defn- clip-scissor-rect
+  [clip]
+  (if (map? clip) (or (:clip/scissor clip) (:clip/bounds clip)) clip))
+
+
+(defn- active-stencil-clips
+  [state width height]
+  (let [descs (reverse (:clip-descriptions state))]
+    (second
+      (reduce (fn [[cur-scissor out] c]
+                (let [resolved (resolve-clip-desc c height)
+                      nxt (intersect-rect cur-scissor (clip-scissor-rect resolved))
+                      clipped-box [(min width (max 0 (first cur-scissor)))
+                                   (min height (max 0 (second cur-scissor)))
+                                   (nth cur-scissor 2)
+                                   (nth cur-scissor 3)]
+                      out (if (#{:oriented-rect :path} (:clip/kind c))
+                            (conj out {:clip/id (:clip/id c)
+                                       :clip/kind (:clip/kind c)
+                                       :op (:op c)
+                                       :model-m (:model-m c)
+                                       :scissor clipped-box})
+                            out)]
+                  [nxt out]))
+              [[0 0 width height] []]
+              descs))))
+
+
+(defn- normalize-instance
+  [{:keys [pos-scale pos position scale uv-rect rotation color]}]
+  (let [ps (cond
+             pos-scale (mapv double pos-scale)
+             (or pos position scale)
+             (let [[px py] (mapv double (or pos position [0.0 0.0]))
+                   [sx sy] (cond
+                             (vector? scale) (mapv double scale)
+                             (number? scale) [(double scale) (double scale)]
+                             :else [1.0 1.0])]
+               [px py sx sy])
+             :else [0.0 0.0 1.0 1.0])]
+    {:pos-scale ps
+     :uv-rect (if uv-rect (mapv double uv-rect) [0.0 0.0 1.0 1.0])
+     :rotation (double (or rotation 0.0))
+     :color (if color (mapv double color) [1.0 1.0 1.0 1.0])}))
+
+
 (defn- append-draw
   [state draw]
   (let [i (dec (count (:passes state)))
         vp (select-keys (first (:target-stack state)) [:width :height])
         [x y w h] (reduce intersect-rect [0 0 (:width vp) (:height vp)]
-                          (map clip-screen-rect (:clip-stack state)))
-        draw (assoc draw :op-index (:op-index state) :viewport vp
-                    :scissor [(min (:width vp) (max 0 x))
-                              (min (:height vp) (max 0 y)) w h])]
+                          (map clip-scissor-rect (:clip-stack state)))
+        stencil-clips (active-stencil-clips state (:width vp) (:height vp))
+        draw (cond-> (assoc draw :op-index (:op-index state) :viewport vp
+                            :scissor [(min (:width vp) (max 0 x))
+                                      (min (:height vp) (max 0 y)) w h])
+               (seq stencil-clips) (assoc :stencil-clips stencil-clips))]
     (cond-> (update-in state [:passes i :draws] conj draw)
       (empty? (get-in state [:passes i :draws]))
       (assoc-in [:passes i :rebind]
@@ -1376,7 +1625,7 @@
                              (map-indexed vector frame)))]
      (loop [ops (seq (map-indexed vector frame))
             state {:model-stack (list (identity-mat4)),
-                   :clip-stack (), :clip-descriptions (),
+                   :clip-stack (), :clip-descriptions (), :next-clip-id 1,
                    :target-stack (list {:id :default :width width :height height}),
                    :target-registry {},
                    :persistent-targets (:persistent-targets opts),
@@ -1405,7 +1654,7 @@
                state (assoc state :op-index op-index)
                {:keys [width height]} (first (:target-stack state))
                state (assoc state :clip-stack
-                            (mapv (fn [[m r]] (resolve-clip-rect m r height))
+                            (mapv #(resolve-clip-desc % height)
                                   (:clip-descriptions state)))
                state (if-let [camera (:camera-state state)]
                        (assoc state :camera-matrix (build-camera camera width height)) state)
@@ -1445,10 +1694,37 @@
                                                  (op->mat4 op)))
                :transform/pop (update state :model-stack rest)
                :clip/push-rect (update state :clip-descriptions conj
-                                       [(matrix4->affine (first (:model-stack state))) (:rect op)])
+                                       {:clip/kind :rect
+                                        :affine (matrix4->affine (first (:model-stack state)))
+                                        :rect (:rect op)})
+               :clip/push-oriented-rect
+               (let [model-m (first (:model-stack state))
+                     cid (:next-clip-id state)]
+                 (-> state
+                     (update :next-clip-id inc)
+                     (update :clip-descriptions conj
+                             {:clip/kind :oriented-rect
+                              :clip/id cid
+                              :affine (matrix4->affine model-m)
+                              :model-m model-m
+                              :op (select-keys op [:rect])})))
+               :clip/push-path
+               (let [model-m (first (:model-stack state))
+                     cid (:next-clip-id state)]
+                 (-> state
+                     (update :next-clip-id inc)
+                     (update :clip-descriptions conj
+                             {:clip/kind :path
+                              :clip/id cid
+                              :affine (matrix4->affine model-m)
+                              :model-m model-m
+                              :op (cond-> {:segments (:segments op)}
+                                    (contains? op :fill-rule) (assoc :fill-rule (:fill-rule op)))})))
                :clip/pop (update state :clip-descriptions rest)
                :meta/region (if (and (platform-view? op)
-                                     (some (fn [[affine _]] (not (affine-diagonal? affine)))
+                                     (some (fn [c]
+                                             (not (and (= :rect (:clip/kind c))
+                                                       (affine-diagonal? (:affine c)))))
                                            (:clip-descriptions state)))
                               (reject-platform-view! op "requires axis-aligned clip ancestry")
                               (let [state (update state :geometry-report (fnil conj [])
@@ -1615,15 +1891,36 @@
                :draw/image
                (let [source (:image/source op)
                      resource (when source
-                                (resolve-source! source op state opts))]
+                                (resolve-source! source op state opts))
+                     op' (cond-> op
+                           resource (assoc :resource resource)
+                           (contains? op :instances)
+                           (assoc :instances (mapv normalize-instance (:instances op))))]
                  (when (and resource (not (map? resource)))
                    (v/reject! :unloadable-image
                               "Image source is not synchronously realizable"))
                  (append-draw state
                               {:pipeline :draw-2d,
                                :op/kind :draw/image,
-                               :op (cond-> op
-                                     resource (assoc :resource resource)),
+                               :op op',
+                               :model-m (first (:model-stack state)),
+                               :clips (mapv clip-screen-rect (:clip-stack state)),
+                               :op/meta (:op/meta op)}))
+               :draw/mesh-2d
+               (let [source (or (:image/source op) (:texture/source op))
+                     resource (when source
+                                (resolve-source! source op state opts))
+                     op' (cond-> (dissoc op :op/meta)
+                           resource (assoc :resource resource)
+                           (contains? op :instances)
+                           (assoc :instances (mapv normalize-instance (:instances op))))]
+                 (when (and resource (not (map? resource)))
+                   (v/reject! :unloadable-image
+                              "Image source is not synchronously realizable"))
+                 (append-draw state
+                              {:pipeline :draw-2d,
+                               :op/kind :draw/mesh-2d,
+                               :op op',
                                :model-m (first (:model-stack state)),
                                :clips (mapv clip-screen-rect (:clip-stack state)),
                                :op/meta (:op/meta op)}))

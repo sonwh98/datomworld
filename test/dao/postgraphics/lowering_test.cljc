@@ -975,3 +975,130 @@
                                   pv-op
                                   {:op/kind :transform/pop}])
                    [:effects 0 :reason])))))
+
+
+(deftest phase3-path-styling-validation
+  (let [opts {:viewport-width 100 :viewport-height 100 :supports-image? true :supports-render-targets? true}
+        reason (fn [ops]
+                 (try (lower/lower-frame ops opts) nil
+                      (catch #?(:cljd Object :cljs :default :clj Exception) e
+                        (:dao.postgraphics/reason (ex-data e)))))
+        valid-path {:op/kind :draw/path
+                    :segments [[:move-to 0 0] [:line-to 20 0] [:line-to 20 20] [:close]]
+                    :fill [1 0 0 1]
+                    :fill-rule :evenodd
+                    :stroke [0 1 0 1]
+                    :stroke-width 2.0
+                    :stroke-join :miter
+                    :stroke-cap :round
+                    :miter-limit 2.5
+                    :stroke-dash [4 0 2]
+                    :stroke-dash-offset -1.5}]
+    (is (some? (lower/lower-frame [valid-path] opts)))
+    (doseq [bad [(assoc valid-path :stroke-join :sharp)
+                 (assoc valid-path :stroke-cap :diamond)
+                 (assoc valid-path :fill-rule :winding)
+                 (assoc valid-path :miter-limit 0.5)
+                 (assoc valid-path :miter-limit ##NaN)
+                 (assoc valid-path :stroke-dash [])
+                 (assoc valid-path :stroke-dash [0 0])
+                 (assoc valid-path :stroke-dash [4 -1])
+                 (assoc valid-path :stroke-dash [1.0e-13 1.0e-13])
+                 (assoc valid-path :stroke-dash [1.0e-15 1.0])
+                 (assoc valid-path :stroke-dash [0.02 0.02])
+                 (assoc valid-path :stroke-dash [0.01])
+                 (assoc valid-path :stroke-dash-offset ##Inf)]]
+      (is (= :validation-failure (reason [bad])) (pr-str bad)))))
+
+
+(deftest phase3-mesh-2d-and-instances-lowering
+  (let [opts {:viewport-width 100 :viewport-height 100 :supports-image? true :supports-render-targets? true}
+        reason (fn [ops]
+                 (try (lower/lower-frame ops opts) nil
+                      (catch #?(:cljd Object :cljs :default :clj Exception) e
+                        (:dao.postgraphics/reason (ex-data e)))))
+        mesh {:op/kind :draw/mesh-2d
+              :vertices [[0 0] [10 0] [0 10]]
+              :indices [[0 1 2]]
+              :colors [[1 0 0 1] [0 1 0 1] [0 0 1 1]]
+              :uvs [[0 0] [1 0] [0 1]]
+              :resource/id :tri-2d
+              :instances [{:pos-scale [5 6 2 3] :uv-rect [0 0 0.5 0.5] :rotation 0.25 :color [0.5 0.5 0.5 1.0]}]}]
+    (let [lowered (lower/lower-frame [mesh] opts)
+          d (get-in lowered [:passes 0 :draws 0])]
+      (is (= :draw/mesh-2d (:op/kind d)))
+      (is (= [{:pos-scale [5.0 6.0 2.0 3.0] :uv-rect [0.0 0.0 0.5 0.5] :rotation 0.25 :color [0.5 0.5 0.5 1.0]}]
+             (get-in d [:op :instances]))))
+    (is (some? (lower/lower-frame [{:op/kind :draw/mesh-2d :vertices [] :indices []}] opts)))
+    (doseq [bad [(assoc mesh :vertices [[0 0 0]])
+                 (assoc mesh :indices [[0 1 3]])
+                 (assoc mesh :colors [[1 0 0 1]])
+                 (assoc mesh :uvs [[0 0]])
+                 (assoc mesh :resource/id nil)
+                 (assoc mesh :instances :not-a-vec)
+                 (assoc mesh :instances [{:color [-0.1 0 0 1]}])
+                 (assoc mesh :instances [{:color [1.1 0 0 1]}])
+                 (assoc mesh :instances [{:rotation ##NaN}])
+                 {:op/kind :draw/image :rect [0 0 8 8] :image/source :image/placeholder
+                  :instances [{:color [0 0 2 1]}]}]]
+      (is (= :validation-failure (reason [bad])) (pr-str bad)))))
+
+
+(deftest phase3-stencil-clips-validation-and-lowering
+  (let [opts {:viewport-width 100 :viewport-height 100 :supports-image? true :supports-render-targets? true}
+        reason (fn [ops]
+                 (try (lower/lower-frame ops opts) nil
+                      (catch #?(:cljd Object :cljs :default :clj Exception) e
+                        (:dao.postgraphics/reason (ex-data e)))))
+        ops [{:op/kind :clip/push-rect :rect [5 5 80 80]}
+             {:op/kind :transform/push :rotate 0.4}
+             {:op/kind :clip/push-oriented-rect :rect [10 10 40 20]}
+             {:op/kind :transform/push :translate [3 4]}
+             {:op/kind :clip/push-path :segments [[:move-to 0 0] [:line-to 20 0] [:line-to 20 20] [:close]]
+              :fill-rule :evenodd}
+             {:op/kind :transform/push :scale [2 2]}
+             {:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
+             {:op/kind :transform/pop}
+             {:op/kind :clip/pop}
+             {:op/kind :transform/pop}
+             {:op/kind :clip/pop}
+             {:op/kind :transform/pop}
+             {:op/kind :clip/pop}]
+        lowered (lower/lower-frame ops opts)
+        draw (get-in lowered [:passes 0 :draws 0])
+        [c1 c2] (:stencil-clips draw)]
+    (is (= 2 (count (:stencil-clips draw))))
+    (is (= :oriented-rect (:clip/kind c1)))
+    (is (= :path (:clip/kind c2)))
+    (is (= :evenodd (get-in c2 [:op :fill-rule])))
+    (is (not= (:model-m c1) (:model-m c2)))
+    ;; Parent :clip/push-rect [5 5 80 80] in y-up cart (h=100) maps to screen y=15.
+    (is (= [5.0 15.0 80.0 80.0] (:scissor c1)))
+    ;; Depth 255 accepted; 256 rejected.
+    (let [pushes-255 (vec (concat (repeat 255 {:op/kind :clip/push-oriented-rect :rect [0 0 10 10]})
+                                  (repeat 255 {:op/kind :clip/pop})))
+          pushes-256 (vec (concat (repeat 256 {:op/kind :clip/push-oriented-rect :rect [0 0 10 10]})
+                                  (repeat 256 {:op/kind :clip/pop})))]
+      (is (some? (lower/lower-frame pushes-255 opts)))
+      (is (= :validation-failure (reason pushes-256))))
+    ;; Unbalanced clip inside frame or XR eye scope, or platform-view inside stencil clip rejected.
+    (is (= :validation-failure (reason [{:op/kind :clip/push-oriented-rect :rect [0 0 10 10]}])))
+    (is (= :validation-failure (reason [{:op/kind :clip/push-oriented-rect :rect [0 0 0 10]} {:op/kind :clip/pop}])))
+    (is (= :validation-failure (reason [{:op/kind :clip/push-path :segments [[:line-to 1 1]]} {:op/kind :clip/pop}])))
+    (is (= :validation-failure (reason [{:op/kind :clip/push-path :segments [[:move-to 0 0] [:line-to 10 0]]
+                                         :fill-rule :bad}
+                                        {:op/kind :clip/pop}])))
+    (is (= :validation-failure
+           (try (lower/lower-frame [{:op/kind :xr/eye-begin :xr/eye :left}
+                                    {:op/kind :clip/push-oriented-rect :rect [0 0 10 10]}
+                                    {:op/kind :xr/eye-end}
+                                    {:op/kind :clip/pop}]
+                                   (assoc opts :surface/kind :xr-stereo))
+                nil
+                (catch #?(:cljd Object :cljs :default :clj Exception) e
+                  (:dao.postgraphics/reason (ex-data e))))))
+    (is (= :foreign-surface/unsupported
+           (reason [{:op/kind :clip/push-oriented-rect :rect [0 0 10 10]}
+                    {:op/kind :meta/region :rect [0 0 5 5]
+                     :op/meta {:node-id :pv :foreign/id :pv :foreign/surface {:mode :platform-view}}}
+                    {:op/kind :clip/pop}])))))

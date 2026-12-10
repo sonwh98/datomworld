@@ -56,8 +56,13 @@
 
 
 (def depth-format
-  "The one depth/stencil format the browser submitter allocates."
+  "The default depth-only format the browser submitter allocates."
   "depth24plus")
+
+
+(def stencil-format
+  "Combined depth/stencil attachment format for stencil-clipped chains."
+  "depth24plus-stencil8")
 
 
 ;; ---------------------------------------------------------------------------
@@ -323,6 +328,33 @@
    3 {:format depth-format, :depthCompare "less", :depthWriteEnabled true}})
 
 
+(defn- stencil-face-state
+  [mode]
+  {:compare "equal",
+   :failOp "keep",
+   :depthFailOp "keep",
+   :passOp (case mode
+             2 "increment-clamp"
+             3 "decrement-clamp"
+             "keep")})
+
+
+(defn depth-stencil-state
+  "WebGPU depthStencil descriptor state for `depth-state`, optional
+   `stencil-mode` (0 off, 1 equal/keep, 2 push inc, 3 pop dec), and `format`."
+  [depth-state stencil-mode format]
+  (let [fmt (or format depth-format)
+        base (assoc (get depth-states (or depth-state 0)) :format fmt)]
+    (if (and (= fmt stencil-format) (pos? (or stencil-mode 0)))
+      (let [face (stencil-face-state stencil-mode)]
+        (assoc base
+               :stencilFront face
+               :stencilBack face
+               :stencilReadMask 255
+               :stencilWriteMask (if (> stencil-mode 1) 255 0)))
+      base)))
+
+
 (def post-kernels
   "The revisioned post kernels dao.postgraphics.lowering admits, each with
    a browser entry point."
@@ -416,32 +448,50 @@
 
 (defn dispatch
   "Lowered draw -> pipeline plan.  :family selects the shader and vertex
-   path, :depth-state the fixed depth state, and :shadow? / :kernel the
-   shader variant."
+   path, :depth-state the fixed depth state, and :shadow? / :kernel /
+   :stencil-mode the shader and stencil-state variant."
   [draw]
-  (let [op-kind (:op/kind draw)]
-    (case (:pipeline draw)
-      :draw-2d {:family (if (= :draw/image op-kind) :image-2d :fill-2d),
-                :depth-state 0, :op-kind op-kind}
-      :text {:family :image-2d, :depth-state 0, :op-kind op-kind}
-      :draw-post {:family :post, :depth-state 0, :kernel (:kernel draw), :op-kind op-kind}
-      (:mesh-3d :mesh-textured-3d :draw-3d)
-      {:family :mesh, :depth-state (depth-state draw),
-       :shadow? (boolean (get-in draw [:op :shadow/source])), :op-kind op-kind}
-      :line-3d {:family :line-3d, :depth-state (depth-state draw), :op-kind op-kind}
-      (v/reject! :unsupported-op (str "Unsupported lowered pipeline: " (:pipeline draw))))))
+  (let [op-kind (:op/kind draw)
+        stencil? (boolean (seq (:stencil-clips draw)))
+        plan (case (:pipeline draw)
+               :draw-2d
+               (let [instanced? (boolean (seq (get-in draw [:op :instances])))
+                     textured? (or (= :draw/image op-kind)
+                                   (and (= :draw/mesh-2d op-kind)
+                                        (some? (get-in draw [:op :resource]))))]
+                 {:family (cond
+                            instanced? :instanced-2d
+                            textured? :image-2d
+                            :else :fill-2d),
+                  :depth-state 0,
+                  :op-kind op-kind})
+               :text {:family :image-2d, :depth-state 0, :op-kind op-kind}
+               :draw-post {:family :post, :depth-state 0, :kernel (:kernel draw), :op-kind op-kind}
+               (:mesh-3d :mesh-textured-3d :draw-3d)
+               {:family :mesh, :depth-state (depth-state draw),
+                :shadow? (boolean (get-in draw [:op :shadow/source])), :op-kind op-kind}
+               :line-3d {:family :line-3d, :depth-state (depth-state draw), :op-kind op-kind}
+               (v/reject! :unsupported-op (str "Unsupported lowered pipeline: " (:pipeline draw))))]
+    (cond-> plan
+      stencil? (assoc :stencil-mode 1))))
 
 
 (defn- blending-family?
   [family]
-  (contains? #{:fill-2d :image-2d} family))
+  (contains? #{:fill-2d :image-2d :instanced-2d} family))
 
 
 (defn- color-targets
   [family format capabilities]
-  (if (blending-family? family)
+  (cond
+    (= :stencil-2d family)
+    [{:format (:gpu (format-spec format)), :writeMask 0}]
+
+    (blending-family? family)
     (do (check-blendable! capabilities format)
         [{:format (:gpu (format-spec format)), :blend source-over}])
+
+    :else
     [{:format (:gpu (format-spec format))}]))
 
 
@@ -451,6 +501,7 @@
      color-format          lowered :target/format keyword, or the canvas
                            format string; nil for a depth-only pass
      depth-attachment?     the pass has a depth attachment
+     depth-format          pass depth texture format (defaults to depth24plus)
      sample-count          pass sample count (1 or 4)
      capabilities          device capabilities (blendability of rgba32f)
 
@@ -458,8 +509,12 @@
    :layout is \"auto\" or the :post marker (post kernels bind through the
    explicit layout post-uniform-bindings / post-inputs describe).  A
    depth-only pass has no :fragment.  The returned map is the cache key."
-  [plan {:keys [color-format depth-attachment? sample-count capabilities]}]
-  (let [{:keys [family kernel]} plan
+  [plan {:keys [color-format depth-attachment? depth-format sample-count capabilities]}]
+  (let [{:keys [family kernel stencil-mode]} plan
+        stencil-mode (or stencil-mode 0)
+        resolved-depth-fmt (or depth-format
+                               (when (pos? stencil-mode) stencil-format)
+                               dao.postgraphics.web.pipeline/depth-format)
         sample-count (or sample-count 1)
         encode (if color-format (:encode (format-spec color-format)) :linear)
         post? (= :post family)
@@ -475,6 +530,14 @@
                    {:module (if (:depth-source? plan) :image-depth-2d :image-2d),
                     :entryPoint "fs_main",
                     :targets (color-targets family color-format capabilities)}
+                   (= :instanced-2d family)
+                   {:module :instanced-2d,
+                    :entryPoint "fs_main",
+                    :targets (color-targets family color-format capabilities)}
+                   (= :stencil-2d family)
+                   {:module :stencil-2d,
+                    :entryPoint "fs_stencil",
+                    :targets (color-targets family color-format capabilities)}
                    :else {:module [:mesh encode (boolean (:shadow? plan))
                                    (boolean (:depth-source? plan))],
                           :entryPoint "fs_main",
@@ -488,5 +551,7 @@
              :primitive {:topology (if (= :line-3d family) "line-list" "triangle-list"),
                          :cullMode "none"}}
       color-format (assoc :fragment fragment)
-      depth-attachment? (assoc :depthStencil (depth-states (:depth-state plan)))
+      depth-attachment? (assoc :depthStencil (depth-stencil-state (:depth-state plan)
+                                                                  stencil-mode
+                                                                  resolved-depth-fmt))
       (> sample-count 1) (assoc :multisample {:count sample-count}))))

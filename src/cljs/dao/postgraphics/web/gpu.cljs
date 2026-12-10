@@ -62,21 +62,24 @@
 
 
 (defn- canvas-depth!
-  "The default depth attachment of a canvas, recreated when it resizes."
-  [ctx ^js canvas width height]
+  "The default depth attachment of a canvas, recreated when it resizes or
+   transitions between depth24plus and depth24plus-stencil8."
+  [ctx ^js canvas width height depth-format]
   (let [entry (get-in (device/st ctx) [:canvases canvas])]
-    (if (and entry (= [width height] (:depth-size entry)))
+    (if (and entry
+             (= [width height] (:depth-size entry))
+             (= depth-format (:depth-format entry)))
       (:depth-view entry)
       (do
         (when (and (:depth-texture entry) (.-destroy ^js (:depth-texture entry)))
           (.destroy ^js (:depth-texture entry)))
-        (let [^js depth (res/create-texture! ctx width height pipeline/depth-format 1
+        (let [^js depth (res/create-texture! ctx width height depth-format 1
                                              (device/usage pipeline/texture-usage
                                                            [:render-attachment]))
               view (.createView depth)]
           (swap! (:state-atom ctx) update-in [:canvases canvas] merge
                  {:depth-texture depth, :depth-view view,
-                  :depth-size [width height]})
+                  :depth-size [width height], :depth-format depth-format})
           view)))))
 
 
@@ -84,50 +87,61 @@
   "The current swapchain texture and default depth of the canvas a pass
    presents to.  The over-layer of a platform view is configured
    premultiplied so the host-composited child view shows through."
-  [ctx pass]
-  (let [over? (= :over-layer (:layer pass))
-        canvas (if (and over? (get-in ctx [:opts :over-canvas]))
-                 (get-in ctx [:opts :over-canvas])
-                 (:canvas ctx))
-        mode (if over? "premultiplied" "opaque")
-        format (:format (device/st ctx))
-        [width height] (backing-size! canvas)
-        entry (get-in (device/st ctx) [:canvases canvas])
-        entry (if (and entry (= mode (:alpha-mode entry)))
-                entry
-                (let [^js context (or (:context entry) (.getContext canvas "webgpu"))]
-                  (.configure context #js {:device (:device ctx),
-                                           :format format,
-                                           :alphaMode mode})
-                  (let [entry (merge entry {:context context, :format format,
-                                            :alpha-mode mode})]
-                    (swap! (:state-atom ctx) assoc-in [:canvases canvas] entry)
-                    entry)))
-        depth-view (canvas-depth! ctx canvas width height)
-        ^js texture (.getCurrentTexture ^js (:context entry))]
-    {:view (.createView texture), :depth-view depth-view,
-     :width width, :height height, :sample-count 1,
-     :format format, :color-format format, :canvas canvas}))
+  ([ctx pass]
+   (canvas-attachments! ctx pass false))
+  ([ctx pass stencil?]
+   (let [over? (= :over-layer (:layer pass))
+         canvas (if (and over? (get-in ctx [:opts :over-canvas]))
+                  (get-in ctx [:opts :over-canvas])
+                  (:canvas ctx))
+         mode (if over? "premultiplied" "opaque")
+         format (:format (device/st ctx))
+         [width height] (backing-size! canvas)
+         entry (get-in (device/st ctx) [:canvases canvas])
+         entry (if (and entry (= mode (:alpha-mode entry)))
+                 entry
+                 (let [^js context (or (:context entry) (.getContext canvas "webgpu"))]
+                   (.configure context #js {:device (:device ctx),
+                                            :format format,
+                                            :alphaMode mode})
+                   (let [entry (merge entry {:context context, :format format,
+                                             :alpha-mode mode})]
+                     (swap! (:state-atom ctx) assoc-in [:canvases canvas] entry)
+                     entry)))
+         depth-format (if stencil? pipeline/stencil-format pipeline/depth-format)
+         depth-view (canvas-depth! ctx canvas width height depth-format)
+         ^js texture (.getCurrentTexture ^js (:context entry))]
+     {:view (.createView texture), :depth-view depth-view,
+      :depth-format depth-format,
+      :width width, :height height, :sample-count 1,
+      :format format, :color-format format, :canvas canvas})))
 
 
 (defn- eye-target!
   "The attachments of one XR eye, answered by the frame's eye-target
    provider (opts :eye-targets, a fn of the eye keyword)."
-  [ctx eye]
+  [ctx eye stencil?]
   (when-not (ifn? (get-in ctx [:opts :eye-targets]))
     (pipeline/unsupported! "XR eye pass without an eye-target provider" {}))
   (let [target ((get-in ctx [:opts :eye-targets]) eye)]
     (when-not target (pipeline/unsupported! "XR eye attachment missing" {:xr/eye eye}))
-    (merge {:sample-count 1, :color-format (:format (device/st ctx)), :eye eye}
-           target)))
+    (let [depth-fmt (or (:depth-format target)
+                        (when stencil? pipeline/stencil-format)
+                        pipeline/depth-format)]
+      (when (and stencil? (not= pipeline/stencil-format depth-fmt))
+        (pipeline/unsupported! "XR eye depth attachment lacks stencil aspect"
+                               {:capability :stencil-clip, :xr/eye eye}))
+      (merge {:sample-count 1, :color-format (:format (device/st ctx)),
+              :depth-format depth-fmt, :eye eye}
+             target))))
 
 
 (defn- target-attachments
-  [ctx id]
-  (let [{:keys [color-view depth-view width height sample-count format]}
-        (res/ensure-target! ctx id)]
-    {:view color-view, :depth-view depth-view, :width width, :height height,
-     :sample-count sample-count, :format format,
+  [ctx id stencil?]
+  (let [{:keys [color-view depth-view depth-format width height sample-count format]}
+        (res/ensure-target! ctx id stencil?)]
+    {:view color-view, :depth-view depth-view, :depth-format depth-format,
+     :width width, :height height, :sample-count sample-count, :format format,
      :color-format (when-not (= :depth format) format)}))
 
 
@@ -137,38 +151,101 @@
    matrices, and a monoscopic :default pass into each eye — a WebGPU
    emulation of the two-layer stereo pass with the identical clip math, so
    its output matches the dual-pass eye output."
-  [ctx pass]
-  (cond
-    (not= :default (:target pass))
-    [(target-attachments ctx (:target pass))]
+  [ctx pass stencil?]
+  (let [target-id (:target pass)
+        target-stencil? (boolean (or stencil? (contains? (:stencil-targets ctx) target-id)))]
+    (cond
+      (not= :default target-id)
+      [(target-attachments ctx target-id target-stencil?)]
 
-    (some? (:xr/eye pass))
-    (->> (:xr/eye pass) (eye-target! ctx) vector (remove nil?))
+      (some? (:xr/eye pass))
+      (when-let [t (eye-target! ctx (:xr/eye pass) target-stencil?)]
+        [t])
 
-    (some? (:xr/multiview-eyes pass))
-    (for [eye [:left :right]
-          :let [target (eye-target! ctx eye)]
-          :when target]
-      (assoc target :multiview (get (:xr/multiview-eyes pass) eye)))
+      (some? (:xr/multiview-eyes pass))
+      (for [eye [:left :right]
+            :let [target (eye-target! ctx eye target-stencil?)]
+            :when target]
+        (assoc target :multiview (get (:xr/multiview-eyes pass) eye)))
 
-    (ifn? (get-in ctx [:opts :eye-targets]))
-    (for [eye [:left :right]
-          :let [target (eye-target! ctx eye)]
-          :when target]
-      target)
+      (ifn? (get-in ctx [:opts :eye-targets]))
+      (for [eye [:left :right]
+            :let [target (eye-target! ctx eye target-stencil?)]
+            :when target]
+        target)
 
-    :else
-    [(canvas-attachments! ctx pass)]))
+      :else
+      [(canvas-attachments! ctx pass target-stencil?)])))
+
+
+(defn- sync-stencil-stack!
+  [ctx ^js rp attachments active-clips target-clips]
+  (if (and (empty? active-clips) (empty? target-clips))
+    active-clips
+    (let [prefix-len (loop [i 0]
+                       (if (and (< i (count active-clips))
+                                (< i (count target-clips))
+                                (= (:clip/id (nth active-clips i))
+                                   (:clip/id (nth target-clips i))))
+                         (recur (inc i))
+                         i))
+          after-pops (loop [cur active-clips]
+                       (if (<= (count cur) prefix-len)
+                         cur
+                         (let [d (count cur)
+                               top (peek cur)]
+                           (draw/replay-stencil-pop! ctx rp attachments d top)
+                           (recur (pop cur)))))]
+      (loop [cur after-pops i prefix-len]
+        (if (= i (count target-clips))
+          cur
+          (let [d (count cur)
+                clip (nth target-clips i)
+                entry (draw/encode-stencil-clip! ctx rp attachments 2 d clip)]
+            (recur (conj cur entry) (inc i))))))))
+
+
+(defn- stencil-chain-plan
+  "Mirror v10 §4.3 sequence-planned attachment promotion: any pass chain on a
+   target/eye whose depth load preserves prior depth requires
+   depth24plus-stencil8 across the entire chain whenever any pass in that
+   chain emits :stencil-clips."
+  [passes]
+  (let [chains (loop [i 0 by-target {} out []]
+                 (if (= i (count passes))
+                   out
+                   (let [p (nth passes i)
+                         tkey [(:target p) (:xr/eye p)]
+                         cid (if (or (= :clear (get-in p [:depth :load]))
+                                     (not (contains? by-target tkey)))
+                               i
+                               (get by-target tkey))]
+                     (recur (inc i) (assoc by-target tkey cid) (conj out cid)))))
+        stencil-cids (reduce-kv (fn [s i cid]
+                                  (if (some #(and (draw/active-draw? %)
+                                                  (seq (:stencil-clips %)))
+                                            (:draws (nth passes i)))
+                                    (conj s cid)
+                                    s))
+                                #{} chains)
+        pass-flags (mapv #(contains? stencil-cids %) chains)
+        target-set (into #{}
+                         (keep-indexed (fn [i flag]
+                                         (when flag (:target (nth passes i)))))
+                         pass-flags)]
+    {:pass-stencil? pass-flags
+     :stencil-targets target-set}))
 
 
 (defn- encode-pass!
   "Open the pass on its attachments — clearing, loading or storing colour
-   and depth exactly as the ordered segment says — encode its draws, and
-   close it.  A :depth format target has no colour attachment; a 4x MSAA
-   pass resolves into its single-sample :resolve-to target."
+   and depth (plus stencil when depth24plus-stencil8) exactly as the
+   ordered segment says — encode its draws with sequence-planned stencil
+   stack management, and close it."
   [ctx ^js encoder pass attachments resolve-view]
-  (let [{:keys [view depth-view]} attachments
+  (let [{:keys [view depth-view depth-format]} attachments
         {:keys [color depth]} pass
+        stencil? (= depth-format pipeline/stencil-format)
         [r g b a] (get color :clear-value (if (= :over-layer (:layer pass))
                                             [0 0 0 0] [0 0 0 1]))
         attachment (cond-> {:view view,
@@ -176,17 +253,29 @@
                             :loadOp (name (:load color :clear)),
                             :storeOp (name (:store color :store))}
                      resolve-view (assoc :resolveTarget resolve-view))
+        ds-att (cond-> {:view depth-view, :depthClearValue 1.0,
+                        :depthLoadOp (name (:load depth :clear)),
+                        :depthStoreOp (name (:store depth :store))}
+                 stencil?
+                 (assoc :stencilClearValue 0
+                        :stencilLoadOp (if (= :load (:load depth)) "load" "clear")
+                        :stencilStoreOp (name (:store depth :store))))
         ^js rp (.beginRenderPass
                  encoder
                  #js {:colorAttachments (if view
                                           #js [(clj->js attachment)]
                                           #js []),
-                      :depthStencilAttachment
-                      #js {:view depth-view, :depthClearValue 1.0,
-                           :depthLoadOp (name (:load depth :clear)),
-                           :depthStoreOp (name (:store depth :store))}})]
-    (doseq [draw (:draws pass)]
-      (draw/encode-draw! ctx rp draw attachments))
+                      :depthStencilAttachment (clj->js ds-att)})
+        active-clips (reduce (fn [clips draw]
+                               (if-not (draw/active-draw? draw)
+                                 clips
+                                 (let [next-clips (sync-stencil-stack! ctx rp attachments clips
+                                                                       (or (:stencil-clips draw) []))]
+                                   (draw/encode-draw! ctx rp draw attachments)
+                                   next-clips)))
+                             [] (:draws pass))]
+    (when (seq active-clips)
+      (sync-stencil-stack! ctx rp attachments active-clips []))
     (.end rp)))
 
 
@@ -237,27 +326,33 @@
        (:unsupported :failed) (pipeline/unsupported! "WebGPU device unavailable"
                                                      {:state (:state @state-atom)})
        :ready
-       (let [ctx (assoc (device/context state-atom
+       (let [passes (:passes lowered)
+             {:keys [pass-stencil? stencil-targets]} (stencil-chain-plan passes)
+             ctx (assoc (device/context state-atom
                                         (:target-registry lowered)
                                         (:persistent-targets opts))
-                        :canvas canvas, :opts opts)
+                        :canvas canvas, :opts opts,
+                        :stencil-targets stencil-targets)
              ^js encoder (.createCommandEncoder (:device ctx))
              over-drawn? (volatile! false)]
          (try
-           (doseq [pass (:passes lowered)
-                   :let [over? (= :over-layer (:layer pass))]
-                   attachments (pass-targets ctx pass)]
+           (doseq [pass-idx (range (count passes))
+                   :let [pass (nth passes pass-idx)
+                         stencil? (nth pass-stencil? pass-idx)
+                         over? (= :over-layer (:layer pass))]
+                   attachments (pass-targets ctx pass stencil?)]
              (when over? (vreset! over-drawn? true))
              (encode-pass! ctx encoder pass attachments
                            (when-let [id (:resolve-to pass)]
-                             (:color-view (res/ensure-target! ctx id)))))
+                             (:color-view (res/ensure-target! ctx id
+                                                              (contains? stencil-targets id))))))
            (when (and (get-in ctx [:opts :over-canvas]) (not @over-drawn?))
              ;; nothing was drawn above the child views this frame: the over
              ;; canvas must be transparent, not last frame's overlays
              (encode-pass! ctx encoder
                            {:color {:load :clear}, :depth {:load :clear}, :draws []
                             :layer :over-layer}
-                           (canvas-attachments! ctx {:layer :over-layer}) nil))
+                           (canvas-attachments! ctx {:layer :over-layer} false) nil))
            (let [[submit-layers! resolved-layers] (resolve-xr-layers! ctx (:xr/layers lowered))]
              (let [^js queue (:queue ctx)]
                (.submit queue #js [(.finish encoder)])

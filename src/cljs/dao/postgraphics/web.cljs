@@ -68,6 +68,7 @@
    :offscreen-target-transitions true
    :stencil-clip true
    :instanced-2d true
+   :mesh-2d true
    :msdf-glyph true
    :write-texture-region true
    :mesh-3d-lit true
@@ -85,6 +86,7 @@
    :offscreen-target-transitions false
    :stencil-clip true
    :instanced-2d false
+   :mesh-2d false
    :msdf-glyph false
    :write-texture-region false
    :mesh-3d-lit false
@@ -205,6 +207,18 @@
                                                 :event :wgpu/unsupported :code -8
                                                 :capability (:capability support)
                                                 :reason (:reason support)})))
+                             (when (and (not gpu?)
+                                        (some (fn [p]
+                                                (some #(and (#{:draw3d/mesh :draw3d/triangles :draw3d/lines}
+                                                             (:op/kind %))
+                                                            (seq (:stencil-clips %)))
+                                                      (:draws p)))
+                                              (:passes lowered)))
+                               (throw (ex-info "[wgpu/unsupported] Canvas2D backend does not support stencil clipping on 3D draws"
+                                               {:dao.postgraphics/reason :wgpu/unsupported
+                                                :event :wgpu/unsupported :code -8
+                                                :capability :stencil-clip
+                                                :reason "Canvas2D backend does not support stencil clipping on 3D draws"})))
                              (when (and active (seq (:platform-view/bounds lowered)))
                                (xr/unsupported! :platform-view))
                              (cond

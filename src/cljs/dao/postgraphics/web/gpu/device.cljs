@@ -17,6 +17,7 @@
 (def uniform-usage (usage pipeline/buffer-usage [:uniform]))
 (def vertex-usage (usage pipeline/buffer-usage [:vertex]))
 (def index-usage (usage pipeline/buffer-usage [:index]))
+(def storage-usage (usage pipeline/buffer-usage [:storage]))
 
 
 (defn canvas-state

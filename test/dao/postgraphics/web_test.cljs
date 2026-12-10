@@ -51,8 +51,18 @@
                  :transform (fn [a b c d e f] (record! :transform a b c d e f)),
                  :beginPath (fn [] (record! :beginPath)),
                  :rect (fn [x y w h] (record! :rect x y w h)),
-                 :clip (fn [] (record! :clip)),
-                 :fillRect (fn [x y w h] (record! :fillRect x y w h))}
+                 :clip (fn [& args] (swap! calls conj (into [:clip] args))),
+                 :moveTo (fn [x y] (record! :moveTo x y)),
+                 :lineTo (fn [x y] (record! :lineTo x y)),
+                 :quadraticCurveTo (fn [a b c d] (record! :quadraticCurveTo a b c d)),
+                 :bezierCurveTo (fn [a b c d e f] (record! :bezierCurveTo a b c d e f)),
+                 :closePath (fn [] (record! :closePath)),
+                 :arc (fn [x y r s e] (record! :arc x y r s e)),
+                 :fill (fn [& args] (swap! calls conj (into [:fill] args))),
+                 :stroke (fn [] (record! :stroke)),
+                 :setLineDash (fn [arr] (record! :setLineDash (vec arr))),
+                 :fillRect (fn [x y w h] (record! :fillRect x y w h)),
+                 :strokeRect (fn [x y w h] (record! :strokeRect x y w h))}
         canvas #js {:width w, :height h,
                     :getBoundingClientRect (fn [] #js {:width w :height h}),
                     :getContext (fn [_kind] ctx)}]
@@ -85,6 +95,7 @@
                           #js {:setViewport (fn [& args] (swap! cmds conj [:viewport (vec args)]))
                                :setScissorRect (fn [& args] (swap! cmds conj [:scissor (vec args)]))
                                :setPipeline (fn [p] (swap! cmds conj [:pipeline (.-id p)]))
+                               :setStencilReference (fn [r] (swap! cmds conj [:stencil-ref r]))
                                :setBindGroup (fn [slot _] (swap! cmds conj [:bind-group slot]))
                                :setVertexBuffer (fn [slot _] (swap! cmds conj [:vertex-buffer slot]))
                                :setIndexBuffer (fn [_ _] (swap! cmds conj [:index-buffer]))
@@ -1133,3 +1144,81 @@
                                      (mapv #(select-keys % [:req/id :surface-epoch :submission-seq :device-epoch]) completed))))))
                    (.catch (fn [e] (is false (str e))))
                    (.finally done)))))))
+
+
+(deftest canvas2d-refuses-mesh-2d-and-instances-atomically-and-paints-phase3-styles
+  (testing "canvas2d-capabilities advertises :mesh-2d false and :instanced-2d false and host refuses with :wgpu/unsupported (-8)"
+    (is (false? (:mesh-2d web/canvas2d-capabilities)))
+    (is (false? (:instanced-2d web/canvas2d-capabilities)))
+    (is (true? (:mesh-2d web/webgpu-capabilities)))
+    (is (true? (:instanced-2d web/webgpu-capabilities)))
+    (is (true? (:stencil-clip web/webgpu-capabilities)))
+    (let [{:keys [canvas calls]} (fake-canvas 100 100)
+          frames (make-stream)
+          signals (make-stream)
+          host (with-redefs [gpu/gpu-available? (constantly false)]
+                 (#'web/bind-frame-stream! canvas frames {:signal-stream signals
+                                                          :generation-id "c2d-refuse"}))]
+      (terminal/put-frame! frames [{:op/kind :draw/mesh-2d
+                                    :vertices [[0 0] [10 0] [10 10]]
+                                    :indices [[0 1 2]]
+                                    :color [1 0 0 1]}])
+      (#'web/tick! host)
+      (terminal/put-frame! frames [{:op/kind :draw/mesh-2d
+                                    :vertices [[0 0] [10 0] [10 10]]
+                                    :indices [[0 1 2]]
+                                    :color [1 0 0 1]
+                                    :instances [{:pos-scale [0 0 1 1] :color [1 0 0 1]}]}])
+      (#'web/tick! host)
+      (terminal/put-frame! frames [{:op/kind :draw/path
+                                    :segments [[:move-to 0 0] [:line-to 10 0] [:line-to 10 10] [:close]]
+                                    :fill [0 1 0 1]}
+                                   {:op/kind :camera3d/set
+                                    :camera3d/projection :perspective
+                                    :camera3d/fov 45.0
+                                    :camera3d/near 0.1
+                                    :camera3d/far 10.0
+                                    :camera3d/position [0.0 0.0 5.0]
+                                    :camera3d/rotation [0.0 0.0 0.0]}
+                                   {:op/kind :clip/push-path
+                                    :segments [[:move-to 0 0] [:line-to 80 0] [:line-to 80 80] [:close]]
+                                    :fill-rule :nonzero}
+                                   {:op/kind :draw3d/mesh
+                                    :vertices [[0.0 0.0 0.0] [1.0 0.0 0.0] [0.0 1.0 0.0]]
+                                    :indices [[0 1 2]]
+                                    :normals [[0.0 0.0 1.0] [0.0 0.0 1.0] [0.0 0.0 1.0]]
+                                    :fill [1.0 0.0 0.0 1.0]}
+                                   {:op/kind :clip/pop}])
+      (#'web/tick! host)
+      (let [rejects (filterv #(= :dao.terminal/rejection (:message/kind %)) (values signals))]
+        (is (= 3 (count rejects)))
+        (is (every? #(= :wgpu/unsupported (:reason %)) rejects))
+        (is (empty? @calls) "Atomic whole-frame refusal paints nothing onto Canvas2D"))))
+  (testing "Canvas2D host presents polygon/path clips, stroke styles, dash, and evenodd fill cleanly"
+    (let [{:keys [canvas calls]} (fake-canvas 120 120)
+          frames (make-stream)
+          signals (make-stream)
+          host (with-redefs [gpu/gpu-available? (constantly false)]
+                 (#'web/bind-frame-stream! canvas frames {:signal-stream signals
+                                                          :generation-id "c2d-style"}))
+          frame [{:op/kind :clip/push-path
+                  :segments [[:move-to 0 0] [:line-to 40 0] [:line-to 20 40] [:close]]
+                  :fill-rule :evenodd}
+                 {:op/kind :draw/path
+                  :segments [[:move-to 5 5] [:line-to 35 5] [:line-to 35 35] [:close]]
+                  :fill [1 0 0 1]
+                  :fill-rule :evenodd
+                  :stroke [0 1 0 1]
+                  :stroke-width 2
+                  :stroke-join :miter
+                  :stroke-cap :round
+                  :miter-limit 5.0
+                  :stroke-dash [4 2]
+                  :stroke-dash-offset 1}
+                 {:op/kind :clip/pop}]]
+      (terminal/put-frame! frames frame)
+      (#'web/tick! host)
+      (is (empty? (filter #(= :dao.terminal/rejection (:message/kind %)) (values signals))))
+      (is (some #(= [:clip "evenodd"] %) @calls))
+      (is (some #(= [:fill "evenodd"] %) @calls))
+      (is (some #(= [:setLineDash [4 2]] %) @calls)))))

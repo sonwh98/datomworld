@@ -46,7 +46,7 @@
                                   #js {:size (.-byteLength bytes),
                                        :usage usage-bits,
                                        :mappedAtCreation true})]
-    (.set (js/Uint8Array. (.getMappedRange buffer)) 0 bytes)
+    (.set (js/Uint8Array. (.getMappedRange buffer)) bytes)
     (.unmap buffer)
     (track! ctx :buffers buffer)
     buffer))
@@ -285,9 +285,10 @@
 (defn allocate-target!
   "Create the color and depth attachments of one render target.  A :depth
    format target is one depth24plus texture that serves as both the depth
-   attachment and the sampled depth source.  Gates the extent and 4x MSAA
-   format (-8) before any texture exists."
-  [ctx {:keys [width height format mipmap sample-count],
+   attachment and the sampled depth source.  When :stencil? is set, allocates
+   a combined depth24plus-stencil8 depth attachment.  Gates the extent and
+   4x MSAA format (-8) before any texture exists."
+  [ctx {:keys [width height format mipmap sample-count depth-format stencil?],
         :or {format :rgba8, sample-count 1}}]
   (when mipmap
     (v/reject! :unsupported-op "Target mip generation is not supported by the WebGPU submitter"))
@@ -299,14 +300,18 @@
         depth-usage (device/usage pipeline/texture-usage
                                   [:render-attachment :texture-binding :copy-src])
         depth-only? (= :depth format)
+        depth-fmt (or depth-format
+                      (when stencil? pipeline/stencil-format)
+                      pipeline/depth-format)
         color (when-not depth-only?
                 (create-texture! ctx width height (:gpu (pipeline/format-spec format))
                                  sample-count color-usage))
         depth (if depth-only?
                 color
-                (create-texture! ctx width height pipeline/depth-format sample-count depth-usage))]
+                (create-texture! ctx width height depth-fmt sample-count depth-usage))]
     {:color color, :color-view (when color (.createView color)),
      :depth depth, :depth-view (when depth (.createView depth)),
+     :depth-format (if depth-only? pipeline/depth-format depth-fmt),
      :format format, :width width, :height height, :sample-count sample-count}))
 
 
@@ -320,18 +325,27 @@
 (defn ensure-target!
   "The GPU target of a lowered :target/id.  Persistent targets live across
    frames under [:persistent id]; frame-local ones are released after the
-   submit."
-  [ctx id]
-  (let [key [(target-slot ctx id) id]]
-    (or (get-in (device/st ctx) [:targets key])
-        (let [descriptor (get (:registry ctx) id)]
-          (when-not descriptor
-            (v/reject! :unsupported-op (str "Render target is not allocated: " id)))
-          (let [target (allocate-target! ctx descriptor)]
-            (swap! (:state-atom ctx) assoc-in [:targets key] target)
-            (when (= :frame (first key))
-              (swap! (:frame ctx) update :targets conj key))
-            target)))))
+   submit.  When `stencil?` is true, newly allocated targets use
+   depth24plus-stencil8 and existing targets lacking a stencil aspect fail
+   with :wgpu/unsupported."
+  ([ctx id]
+   (ensure-target! ctx id false))
+  ([ctx id stencil?]
+   (let [key [(target-slot ctx id) id]
+         existing (get-in (device/st ctx) [:targets key])]
+     (if existing
+       (do (when (and stencil? (not= pipeline/stencil-format (:depth-format existing)))
+             (pipeline/unsupported! "Target depth attachment lacks stencil aspect"
+                                    {:capability :stencil-clip, :target/id id}))
+           existing)
+       (let [descriptor (get (:registry ctx) id)]
+         (when-not descriptor
+           (v/reject! :unsupported-op (str "Render target is not allocated: " id)))
+         (let [target (allocate-target! ctx (assoc descriptor :stencil? stencil?))]
+           (swap! (:state-atom ctx) assoc-in [:targets key] target)
+           (when (= :frame (first key))
+             (swap! (:frame ctx) update :targets conj key))
+           target))))))
 
 
 (defn- target-source!
@@ -446,6 +460,7 @@
                      plan
                      {:color-format (:color-format attachments),
                       :depth-attachment? (some? (:depth-view attachments)),
+                      :depth-format (:depth-format attachments),
                       :sample-count (or (:sample-count attachments) 1),
                       :capabilities (:capabilities ctx)})
         module (module! ctx (get-in descriptor [:vertex :module]))
@@ -482,6 +497,17 @@
                     #js {:layout (.getBindGroupLayout pipeline-object binding),
                          :entries #js [#js {:binding 0, :resource view},
                                        #js {:binding 1, :resource sampler}]}))
+
+
+(defn storage-bind-group!
+  "A read-only storage buffer slice bind group at `binding`."
+  [ctx ^js pipeline-object binding buffer offset size]
+  (.createBindGroup (:device ctx)
+                    #js {:layout (.getBindGroupLayout pipeline-object binding),
+                         :entries #js [#js {:binding 0,
+                                            :resource #js {:buffer buffer,
+                                                           :offset offset,
+                                                           :size size}}]}))
 
 
 (defn release-frame!

@@ -129,11 +129,77 @@
 
 
 (defn- apply-clips!
-  [^js ctx clips]
+  [^js ctx clips stencil-clips height]
   (doseq [[x y w h] clips]
     (.beginPath ctx)
     (.rect ctx x y w h)
-    (.clip ctx)))
+    (.clip ctx))
+  (doseq [{:keys [clip/kind op model-m]} stencil-clips
+          :let [aff (math/matrix4->affine model-m)
+                pt (fn [x y]
+                     (let [[px py] (math/transform-point aff [x y])]
+                       [px (- height py)]))]]
+    (.beginPath ctx)
+    (case kind
+      :oriented-rect
+      (let [[rx ry rw rh] (:rect op)
+            [p0 p1 p2 p3] (mapv (fn [[x y]] (pt x y))
+                                [[rx ry] [(+ rx rw) ry] [(+ rx rw) (+ ry rh)] [rx (+ ry rh)]])]
+        (.moveTo ctx (first p0) (second p0))
+        (.lineTo ctx (first p1) (second p1))
+        (.lineTo ctx (first p2) (second p2))
+        (.lineTo ctx (first p3) (second p3))
+        (.closePath ctx)
+        (.clip ctx))
+
+      :path
+      (do
+        (doseq [seg (:segments op)]
+          (case (first seg)
+            :move-to (let [[x y] (pt (nth seg 1) (nth seg 2))]
+                       (.moveTo ctx x y))
+            :line-to (let [[x y] (pt (nth seg 1) (nth seg 2))]
+                       (.lineTo ctx x y))
+            :quad-to (let [[cx cy] (pt (nth seg 1) (nth seg 2))
+                           [x y] (pt (nth seg 3) (nth seg 4))]
+                       (.quadraticCurveTo ctx cx cy x y))
+            :cubic-to (let [[c1x c1y] (pt (nth seg 1) (nth seg 2))
+                            [c2x c2y] (pt (nth seg 3) (nth seg 4))
+                            [x y] (pt (nth seg 5) (nth seg 6))]
+                        (.bezierCurveTo ctx c1x c1y c2x c2y x y))
+            :close (.closePath ctx)
+            nil))
+        (if (= :evenodd (:fill-rule op))
+          (.clip ctx "evenodd")
+          (.clip ctx)))
+
+      nil)))
+
+
+(defn- unsupported!
+  [capability message]
+  (throw (ex-info (str "[wgpu/unsupported] " message)
+                  {:dao.postgraphics/reason :wgpu/unsupported
+                   :event :wgpu/unsupported :code -8
+                   :capability capability :reason message})))
+
+
+(defn- apply-stroke-style!
+  [^js ctx op sx]
+  (let [scale (if (pos? sx) sx 1.0)
+        w (/ (double (get op :stroke-width 1.0)) scale)]
+    (set! (.-lineWidth ctx) w)
+    (set! (.-lineJoin ctx) (name (get op :stroke-join :bevel)))
+    (set! (.-lineCap ctx) (name (get op :stroke-cap :butt)))
+    (set! (.-miterLimit ctx) (double (get op :miter-limit 4.0)))
+    (when (fn? (.-setLineDash ctx))
+      (if-let [dash (seq (:stroke-dash op))]
+        (do
+          (.setLineDash ctx (into-array (map #(/ (double %) scale) dash)))
+          (set! (.-lineDashOffset ctx) (/ (double (get op :stroke-dash-offset 0.0)) scale)))
+        (do
+          (.setLineDash ctx #js [])
+          (set! (.-lineDashOffset ctx) 0.0))))))
 
 
 (defn- trace-path!
@@ -171,12 +237,13 @@
         ;; The op is drawn under the model matrix, so a scale transform
         ;; would otherwise scale the stroke too.  Divide stroke widths by
         ;; the screen-space x-scale to keep them constant in screen pixels.
-        sx (math/affine-scale-x m)
-        stroke-width (fn []
-                       (let [w (double (get op :stroke-width 1.0))]
-                         (if (pos? sx) (/ w sx) w)))]
+        sx (math/affine-scale-x m)]
+    (when (seq (:instances op))
+      (unsupported! :instanced-2d "Canvas2D backend does not support instanced 2D rendering"))
+    (when (= :draw/mesh-2d kind)
+      (unsupported! :mesh-2d "Canvas2D backend does not support 2D mesh rendering"))
     (.save ctx)
-    (apply-clips! ctx (:clips draw))
+    (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
     (.translate ctx 0 height)
     (.scale ctx 1 -1)
     ;; column-major 4x4 -> Canvas2D transform(a b c d e f)
@@ -193,7 +260,7 @@
                         (.fillRect ctx x y w h))
       :draw/stroke-rect (let [[x y w h] (:rect op)]
                           (set! (.-strokeStyle ctx) (->css-color (:color op)))
-                          (set! (.-lineWidth ctx) (stroke-width))
+                          (apply-stroke-style! ctx op sx)
                           (.strokeRect ctx x y w h))
       :draw/fill-circle (let [[cx cy] (:center op)]
                           (set! (.-fillStyle ctx) (->css-color (:color op)))
@@ -202,17 +269,19 @@
                           (.fill ctx))
       :draw/stroke-circle (let [[cx cy] (:center op)]
                             (set! (.-strokeStyle ctx) (->css-color (:color op)))
-                            (set! (.-lineWidth ctx) (stroke-width))
+                            (apply-stroke-style! ctx op sx)
                             (.beginPath ctx)
                             (.arc ctx cx cy (:radius op) 0 (* 2 js/Math.PI))
                             (.stroke ctx))
       :draw/path (do (trace-path! ctx (:segments op))
                      (when-let [fill (:fill op)]
                        (set! (.-fillStyle ctx) (->css-color fill))
-                       (.fill ctx))
+                       (if (= :evenodd (:fill-rule op))
+                         (.fill ctx "evenodd")
+                         (.fill ctx)))
                      (when-let [stroke (:stroke op)]
                        (set! (.-strokeStyle ctx) (->css-color stroke))
-                       (set! (.-lineWidth ctx) (stroke-width))
+                       (apply-stroke-style! ctx op sx)
                        (.stroke ctx)))
       :draw/image (let [[x y w h] (:rect op)
                         opacity (double (get op :opacity 1.0))
@@ -249,9 +318,9 @@
 (defn- paint-text!
   "Renders one :text op.  screen-x/screen-y are already in y-down screen
    space; Canvas2D's alphabetic baseline rests at screen-y directly."
-  [^js ctx draw]
+  [^js ctx draw height]
   (.save ctx)
-  (apply-clips! ctx (:clips draw))
+  (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
   (set! (.-fillStyle ctx) (->css-color (or (:color draw) [0.0 0.0 0.0 1.0])))
   (set! (.-font ctx)
         (str (double (get draw :font-size 14.0))
@@ -272,6 +341,15 @@
    frame's 3D draws into an ImageData via the shared software core, blits once,
    then overlays :draw-2d / :text with native Canvas2D."
   [^js canvas lowered]
+  (doseq [pass (:passes lowered)
+          draw (:draws pass)]
+    (when (seq (get-in draw [:op :instances]))
+      (unsupported! :instanced-2d "Canvas2D backend does not support instanced 2D rendering"))
+    (when (= :draw/mesh-2d (:op/kind draw))
+      (unsupported! :mesh-2d "Canvas2D backend does not support 2D mesh rendering"))
+    (when (and (#{:draw3d/mesh :draw3d/triangles :draw3d/lines} (:op/kind draw))
+               (seq (:stencil-clips draw)))
+      (unsupported! :stencil-clip "Canvas2D backend does not support stencil clipping on 3D draws")))
   (let [^js ctx (.getContext canvas "2d")
         w (int (.-width canvas))
         h (int (.-height canvas))]
@@ -294,6 +372,6 @@
                 draw (:draws pass)]
           (case (:pipeline draw)
             :draw-2d (paint-2d-draw! ctx draw h)
-            :text (paint-text! ctx draw)
+            :text (paint-text! ctx draw h)
             nil))
         nil))))

@@ -32,9 +32,10 @@
                  :transform (fn [a b c d e f] (record! :transform a b c d e f)),
                  :beginPath (fn [] (record! :beginPath)),
                  :rect (fn [x y w h] (record! :rect x y w h)),
-                 :clip (fn [] (record! :clip)),
+                 :clip (fn [& args] (swap! calls conj (into [:clip] args))),
                  :arc (fn [x y r s e] (record! :arc x y r s e)),
-                 :fill (fn [] (record! :fill)),
+                 :fill (fn [& args] (swap! calls conj (into [:fill] args))),
+                 :setLineDash (fn [arr] (record! :setLineDash (vec arr))),
                  :stroke (fn [] (record! :stroke)),
                  :fillRect (fn [x y w h] (record! :fillRect x y w h)),
                  :strokeRect (fn [x y w h] (record! :strokeRect x y w h)),
@@ -265,3 +266,104 @@
           "white mesh × green texture should leave green fragments")
       (is (not (any-pixel-channel? @image 0))
           "no red: the texture (green) modulated the white fill"))))
+
+
+(deftest submit-software-applies-stencil-clips-stroke-styles-and-evenodd
+  (testing "Canvas2D applies polygon/oriented-rect :stencil-clips, stroke styling, dash arrays, and :fill-rule :evenodd"
+    (let [{:keys [canvas ctx calls]} (fake-canvas 200 100)
+          lowered (lower/lower-frame
+                    [{:op/kind :clip/push-path
+                      :segments [[:move-to 0 0] [:line-to 80 0] [:line-to 40 80] [:close]]
+                      :fill-rule :evenodd}
+                     {:op/kind :transform/push :rotate 0.5}
+                     {:op/kind :clip/push-oriented-rect :rect [10 10 20 20]}
+                     {:op/kind :draw/path
+                      :segments [[:move-to 0 0] [:line-to 50 0] [:line-to 50 50] [:close]]
+                      :fill [1 0 0 1]
+                      :fill-rule :evenodd
+                      :stroke [0 1 0 1]
+                      :stroke-width 4
+                      :stroke-join :round
+                      :stroke-cap :square
+                      :miter-limit 6.5
+                      :stroke-dash [8 4]
+                      :stroke-dash-offset 3}
+                     {:op/kind :clip/pop}
+                     {:op/kind :transform/pop}
+                     {:op/kind :clip/pop}]
+                    {:viewport-width 200
+                     :viewport-height 100
+                     :supports-render-targets? false
+                     :supports-image? false})]
+      (canvas/submit-software! canvas lowered)
+      (is (some #(= [:clip "evenodd"] %) @calls) "evenodd polygon clip passes fill rule")
+      (is (some #(= [:clip] %) @calls) "oriented-rect polygon clip emits path + clip")
+      (is (some #(= [:fill "evenodd"] %) @calls) "draw/path :fill-rule :evenodd calls .fill('evenodd')")
+      (is (= "round" (.-lineJoin ctx)))
+      (is (= "square" (.-lineCap ctx)))
+      (is (= 6.5 (.-miterLimit ctx)))
+      (is (some #(= [:setLineDash [8 4]] %) @calls))
+      (is (= 3.0 (.-lineDashOffset ctx))))))
+
+
+(deftest submit-software-refuses-mesh-2d-and-instances-with-wgpu-unsupported
+  (testing "Canvas2D submit-software! throws :wgpu/unsupported (-8) on :draw/mesh-2d and :instances"
+    (let [{:keys [canvas]} (fake-canvas 100 100)
+          tex {:rgba (js/Uint8Array. [255 0 0 255]) :width 1 :height 1 :cache-key :c2d-inst}
+          mesh-lowered (lower/lower-frame
+                         [{:op/kind :draw/mesh-2d
+                           :vertices [[0 0] [10 0] [10 10]]
+                           :indices [[0 1 2]]
+                           :color [1 0 0 1]}]
+                         {:viewport-width 100 :viewport-height 100
+                          :supports-render-targets? false :supports-image? false})
+          inst-lowered (lower/lower-frame
+                         [{:op/kind :draw/image
+                           :image/source tex
+                           :rect [0 0 10 10]
+                           :instances [{:pos-scale [0 0 1 1] :color [1 0 0 1]}]}]
+                         {:viewport-width 100 :viewport-height 100
+                          :supports-render-targets? false :supports-image? true})
+          mesh-err (try (canvas/submit-software! canvas mesh-lowered) nil
+                        (catch js/Error e (ex-data e)))
+          inst-err (try (canvas/submit-software! canvas inst-lowered) nil
+                        (catch js/Error e (ex-data e)))]
+      (is (= :wgpu/unsupported (:dao.postgraphics/reason mesh-err)))
+      (is (= :mesh-2d (:capability mesh-err)))
+      (is (= -8 (:code mesh-err)))
+      (is (= :wgpu/unsupported (:dao.postgraphics/reason inst-err)))
+      (is (= :instanced-2d (:capability inst-err)))
+      (is (= -8 (:code inst-err))))))
+
+
+(deftest submit-software-refuses-3d-under-stencil-atomically
+  (testing "Canvas2D submit-software! refuses 3D draws under :stencil-clips atomically with :wgpu/unsupported (-8)"
+    (let [{:keys [canvas calls]} (fake-canvas 100 100)
+          lowered (lower/lower-frame
+                    [{:op/kind :draw/path
+                      :segments [[:move-to 0 0] [:line-to 10 0] [:line-to 10 10] [:close]]
+                      :fill [0 1 0 1]}
+                     {:op/kind :camera3d/set
+                      :camera3d/projection :perspective
+                      :camera3d/fov 45.0
+                      :camera3d/near 0.1
+                      :camera3d/far 10.0
+                      :camera3d/position [0.0 0.0 5.0]
+                      :camera3d/rotation [0.0 0.0 0.0]}
+                     {:op/kind :clip/push-path
+                      :segments [[:move-to 0 0] [:line-to 80 0] [:line-to 80 80] [:close]]
+                      :fill-rule :nonzero}
+                     {:op/kind :draw3d/mesh
+                      :vertices [[0.0 0.0 0.0] [1.0 0.0 0.0] [0.0 1.0 0.0]]
+                      :indices [[0 1 2]]
+                      :normals [[0.0 0.0 1.0] [0.0 0.0 1.0] [0.0 0.0 1.0]]
+                      :fill [1.0 0.0 0.0 1.0]}
+                     {:op/kind :clip/pop}]
+                    {:viewport-width 100 :viewport-height 100
+                     :supports-render-targets? false :supports-image? false})
+          err (try (canvas/submit-software! canvas lowered) nil
+                   (catch js/Error e (ex-data e)))]
+      (is (= :wgpu/unsupported (:dao.postgraphics/reason err)))
+      (is (= :stencil-clip (:capability err)))
+      (is (= -8 (:code err)))
+      (is (empty? @calls) "Atomic refusal paints no prior 2D ops onto Canvas2D"))))

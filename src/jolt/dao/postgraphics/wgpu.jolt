@@ -346,6 +346,7 @@
                   :offscreen-target-transitions true
                   :stencil-clip true
                   :instanced-2d true
+                  :mesh-2d true
                   :msdf-glyph true
                   :mesh-3d-lit true
                   :mesh-3d-shadowed true

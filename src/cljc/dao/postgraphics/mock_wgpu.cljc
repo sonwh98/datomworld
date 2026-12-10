@@ -28,9 +28,9 @@
                                :multiview? false :max-quad-layers 4
                                :eye-width 1280 :eye-height 1440}
              :compression/features #{:texture-compression-bc}
-             ;; v8-2 §3.1: wire codes admitting 4x MSAA textures. The
-             ;; 32-bit float color format (4) is excluded by default.
-             :msaa-4x-formats #{1 2 3 5}}
+             ;; v8-2 §3.1 / v10 §4.3: wire codes admitting 4x MSAA textures.
+             ;; Layout-2 includes 6 (Depth24PlusStencil8).
+             :msaa-4x-formats (if l2? #{1 2 3 5 6} #{1 2 3 5})}
             options))))
 
 
@@ -49,9 +49,12 @@
                    :enabled-features [bits 0]
                    :compression/features features :msaa-4x-formats (:msaa-4x-formats s)
                    :formats (into {} (for [i (range 1 (if l2? 20 6))]
-                                       [i {:renderable? true :blendable? (not= 5 i) :filterable? (not= 5 i)}]))
-                   :min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
-                   :max_texture_dimension_2d 8192 :max_storage_buffer_binding_size 134217728 :max_bind_groups 4}
+                                       [i {:renderable? true :blendable? (not (#{5 6} i)) :filterable? (not (#{5 6} i))}]))
+                   :min_uniform_buffer_offset_alignment 256
+                   :min_storage_buffer_offset_alignment (get s :min_storage_buffer_offset_alignment 256)
+                   :max_texture_dimension_2d 8192
+                   :max_storage_buffer_binding_size (get s :max_storage_buffer_binding_size 134217728)
+                   :max_bind_groups 4}
         caps (if l2?
                (merge base-caps
                       {:gpu-completion-events (boolean (:gpu-completion-events s))
@@ -61,13 +64,18 @@
                        :offscreen-target-transitions true
                        :stencil-clip true
                        :instanced-2d true
+                       :mesh-2d true
                        :msdf-glyph true
                        :write-texture-region true
                        :mesh-3d-lit true
                        :mesh-3d-shadowed true
                        :layout-2-post true
                        :lru-eviction (boolean (or (:gpu-completion-events s) (:blocking-drain s)))})
-               base-caps)]
+               ;; Legacy mock retains v8 shadowed-3D and post-process flags while leaving
+               ;; v10 layout-2 / Phase 3 capabilities false unless explicitly enabled.
+               (merge base-caps
+                      {:mesh-3d-shadowed true
+                       :layout-2-post true}))]
     (cond-> {:event :wgpu/ready :req/id 0 :device-epoch (:device-epoch s)
              :capabilities caps}
       (not l2?)
@@ -130,18 +138,22 @@
   [s e]
   (let [cmd (b/decode-commands (:cmd-bytes e) (mock-profile s))]
     (b/check! (= (:req/id e) (:req/id cmd)) "Header request mismatch")
-    (loop [rs (:records cmd) pass nil pipe nil vertex nil uniform nil sampled [] decoded []]
+    (loop [rs (:records cmd) pass nil pipe nil vertex nil uniform nil sampled [] pipe-sampled [] pipe-lights nil decoded []]
       (if-let [r (first rs)]
         (case (:op r)
           (:begin-pass :begin-pass-msaa)
           (let [c (:color-id r) d (:depth-id r)
                 [_ ct] (when (pos? c) (view s c 0))
-                [_ dt] (when (pos? d) (view s d 1))
+                [_ dt] (when (pos? d)
+                         (let [v (require-resource s d :view)
+                               t (require-resource s (:texture-id v) :texture)]
+                           (view s d (if (= 6 (get-in t [:desc :format])) 0 1))))
                 [_ rt] (when (and (= :begin-pass-msaa (:op r)) (:resolve-id r))
                          (view s (:resolve-id r) 0))
                 extent (if ct [(get-in ct [:desc :width]) (get-in ct [:desc :height])]
                            (if dt [(get-in dt [:desc :width]) (get-in dt [:desc :height])] [(:width s) (:height s)]))
                 fmt (if (= c -1) 255 (if ct (get-in ct [:desc :format]) (:surface-format s)))
+                depth-fmt (cond (= -1 d) 0 dt (get-in dt [:desc :format]) :else 5)
                 sc (if ct (get-in ct [:desc :sample-count] 1)
                        (if dt (get-in dt [:desc :sample-count] 1) 1))]
             (when (and ct dt) (b/check! (= (select-keys (:desc ct) [:width :height :sample-count]) (select-keys (:desc dt) [:width :height :sample-count])) "Attachment extents differ"))
@@ -157,22 +169,25 @@
               (when ct (b/check! (= (select-keys (:desc ct) [:width :height :format])
                                     (select-keys (:desc rt) [:width :height :format]))
                                  "Resolve target extent/format mismatch")))
-            (recur (next rs) (assoc r :extent extent :format fmt :sample-count sc) nil nil nil [] (conj decoded r)))
-          :pipeline (let [p (:cfg (require-resource s (:pipeline-id r) :pipeline))]
+            (recur (next rs) (assoc r :extent extent :format fmt :depth-format depth-fmt :sample-count sc) nil nil nil [] [] nil (conj decoded r)))
+          :pipeline (let [p (:cfg (require-resource s (:pipeline-id r) :pipeline))
+                          expected-da (let [df (:depth-format pass)]
+                                        (cond (zero? df) 0 (= 6 df) 2 :else 1))]
                       (b/check! (= (if (zero? (:color-format p)) (:surface-format s) (:color-format p)) (:format pass)) "Pipeline format mismatch")
-                      (b/check! (= (:depth-attachment p) (if (= -1 (:depth-id pass)) 0 1)) "Pipeline depth mismatch")
+                      (b/check! (= (:depth-attachment p) expected-da) "Pipeline depth mismatch")
+                      (b/check! (or (zero? (get p :stencil-mode 0)) (= 2 expected-da)) "Stencil mode requires depth attachment 2")
                       (b/check! (= (get p :sample-count 1) (get pass :sample-count 1)) "Pipeline/attachment sample_count mismatch")
-                      (recur (next rs) pass p vertex uniform sampled (conj decoded r)))
+                      (recur (next rs) pass p vertex uniform sampled [] nil (conj decoded r)))
           :vertex (let [v (require-resource s (:buffer-id r) :buffer)]
                     (b/check! (odd? (quot (:usage v) 2)) "Not vertex usage")
                     (b/check! (<= (:offset r) (:size v)) "Vertex offset")
-                    (recur (next rs) pass pipe [v (:offset r)] uniform sampled (conj decoded r)))
+                    (recur (next rs) pass pipe [v (:offset r)] uniform sampled pipe-sampled pipe-lights (conj decoded r)))
           :index (let [v (require-resource s (:buffer-id r) :buffer)]
                    (b/check! (and (odd? (quot (:usage v) 4)) (<= (:offset r) (:size v))) "Invalid index binding")
-                   (recur (next rs) (assoc pass :index [v r]) pipe vertex uniform sampled (conj decoded r)))
+                   (recur (next rs) (assoc pass :index [v r]) pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r)))
           :uniforms (let [v (require-resource s (:buffer-id r) :buffer) o (:arena-offset r)]
                       (b/check! (and (odd? (quot (:usage v) 8)) (zero? (mod o 256)) (<= (+ o 192) (:size v))) "Invalid uniform range/alignment")
-                      (recur (next rs) pass pipe vertex v sampled (conj decoded r)))
+                      (recur (next rs) pass pipe vertex v sampled pipe-sampled pipe-lights (conj decoded r)))
           :texture (let [id (:view-id r)
                          resource (get-in s [:resources id])
                          ;; v8-3 §4 / v5 §7.2: kinds 7+ bind mixed color and
@@ -203,20 +218,35 @@
                          (b/check! (not (and (= (:texture-id a) (:texture-id v)) (= (:aspect x) (:aspect y))
                                              (< (:base-mip x) (+ (:base-mip y) (:mip-count y)))
                                              (< (:base-mip y) (+ (:base-mip x) (:mip-count x))))) "Overlapping sampled attachment")))
-                     (recur (next rs) pass pipe vertex uniform (conj sampled v) (conj decoded r)))
-          :lights (let [v (require-resource s (:buffer-id r) :buffer)]
-                    (b/check! (and (odd? (quot (:usage v) 16)) (zero? (mod (:offset r) 256))
-                                   (<= (+ (:offset r) 48 (* 48 (:count r))) (:size v))) "Invalid lights range")
-                    (recur (next rs) pass pipe vertex uniform sampled (conj decoded r)))
+                     (recur (next rs) pass pipe vertex uniform (conj sampled v) (conj pipe-sampled v) pipe-lights (conj decoded r)))
+          :lights (let [v (require-resource s (:buffer-id r) :buffer)
+                        align (get s :min_storage_buffer_offset_alignment 256)
+                        max-bind (get s :max_storage_buffer_binding_size 134217728)
+                        size (+ 48 (* 48 (:count r)))]
+                    (b/check! (and (odd? (quot (:usage v) 16))
+                                   (zero? (mod (:offset r) align))
+                                   (<= size max-bind)
+                                   (<= (+ (:offset r) size) (:size v))) "Invalid lights range")
+                    (recur (next rs) pass pipe vertex uniform sampled pipe-sampled r (conj decoded r)))
           :viewport (do (b/check! (and (every? #(let [x (% r)] (and (number? x) (<= 0 x 1.0e30))) [:x :y :w :h :min-depth :max-depth])
                                        (<= (:min-depth r) (:max-depth r) 1)) "Invalid viewport")
-                        (recur (next rs) pass pipe vertex uniform sampled (conj decoded r)))
+                        (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r)))
           :scissor (let [[w h] (:extent pass) [x y sw sh] (b/clamp-scissor (mapv r [:x :y :w :h]) w h)]
-                     (recur (next rs) pass pipe vertex uniform sampled (conj decoded (assoc r :x x :y y :w sw :h sh))))
+                     (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded (assoc r :x x :y y :w sw :h sh))))
           (:draw :draw-indexed)
           (do (b/check! pipe "Missing pipeline")
-              (when (#{1 2 3 7 8} (:kind pipe))
+              (when (#{1 2 3 4 7 8} (:kind pipe))
                 (b/check! (seq sampled) "Missing texture binding for textured pipeline"))
+              (when (= 4 (:kind pipe))
+                (b/check! pipe-lights "Missing storage binding for instanced 2D pipeline")
+                (b/check! (= (:instance-count r) (:count pipe-lights))
+                          "Instanced draw instance-count must match bound storage header count"))
+              (when (not= 4 (:kind pipe))
+                (b/check! (= 1 (:instance-count r))
+                          "Non-instanced draws require instance-count 1"))
+              (when (= 16 (:kind pipe))
+                (b/check! (and (empty? pipe-sampled) (nil? pipe-lights))
+                          "kind 16 stencil pipeline forbids op 9 and op 10"))
               (when (= :draw-indexed (:op r))
                 (let [[buffer binding] (:index pass)
                       size (if (= 0 (:fmt binding)) 2 4)]
@@ -225,17 +255,17 @@
                 (b/check! (and vertex uniform) "Missing draw bindings")
                 (when (= :draw (:op r))
                   (b/check! (<= (+ (second vertex) (* 48 (+ (:first-vertex r) (:vertex-count r)))) (:size (first vertex))) "Vertex range")))
-              (recur (next rs) pass pipe vertex uniform sampled (conj decoded r)))
-          :surface-slot (recur (next rs) pass pipe vertex uniform sampled (conj decoded r))
+              (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r)))
+          :surface-slot (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r))
           :resolve (let [[_ rt] (view s (:view-id r) 0)]
                      (b/check! (= 1 (get-in rt [:desc :sample-count] 1)) "Resolve target must be single-sample")
-                     (recur (next rs) (assoc pass :resolve-id (:view-id r)) pipe vertex uniform sampled (conj decoded r)))
-          :revision (recur (next rs) pass pipe vertex uniform sampled (conj decoded r))
+                     (recur (next rs) (assoc pass :resolve-id (:view-id r)) pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r)))
+          :revision (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r))
           :check-revision (do (view s (:target-id r) 0)
-                              (recur (next rs) pass pipe vertex uniform sampled (conj decoded r)))
+                              (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r)))
           (:copy-texture :stencil-ref :push-viewport :pop-viewport :post-inputs :cascades)
-          (recur (next rs) pass pipe vertex uniform sampled (conj decoded r))
-          :end-pass (recur (next rs) nil nil nil nil [] (conj decoded r)))
+          (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded r))
+          :end-pass (recur (next rs) nil nil nil nil [] [] nil (conj decoded r)))
         (assoc cmd :records decoded)))))
 
 
@@ -301,7 +331,7 @@
               (throw (ex-info "Persistent targets require a revisioned render pass" {:code -7})))
             (when-not (and (integer? mip) (<= 0 mip) (< mip (:mip-count desc)))
               (throw (ex-info "Invalid mip" {:code -7})))
-            (when (or (= 5 fmt) (> sc 1))
+            (when (or (#{5 6} fmt) (> sc 1))
               (throw (ex-info "Depth or multisample upload unsupported" {:code -8})))
             (let [mw (max 1 (bit-shift-right (:width desc) mip))
                   mh (max 1 (bit-shift-right (:height desc) mip))]
