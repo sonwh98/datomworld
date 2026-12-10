@@ -111,7 +111,7 @@
    `:duration`.  Answers a map of every part."
   ([] (world {}))
   ([{:keys [program ingress-capacity session-capacity retire? duration-ms subscription-max-ms
-            driver-tick-capacity step-budget]
+            driver-tick-capacity step-budget heartbeat-interval]
      :or {program counter-program ingress-capacity 64 session-capacity 64
           retire? true duration-ms 100 subscription-max-ms 1000000
           driver-tick-capacity 64}}]
@@ -130,14 +130,15 @@
          open (atom #{})
          clock (atom 0)
          drv (driver/make-driver
-               {:facts facts-medium :egress egress :begin begin
-                :tick (:driver ticks) :lineage-lease lineage-lease
-                :exchange-lease exchange-lease :program program :step-budget step-budget
-                :project-fn project :begin-fn begin-page :units units
-                :lineage-renewal-interval interval
-                :exchange-renewal-interval interval
-                :session-capacity session-capacity :lease-capacity 256
-                :facts-declaration (lease/facts-declaration)})
+               (cond-> {:facts facts-medium :egress egress :begin begin
+                        :tick (:driver ticks) :lineage-lease lineage-lease
+                        :exchange-lease exchange-lease :program program :step-budget step-budget
+                        :project-fn project :begin-fn begin-page :units units
+                        :lineage-renewal-interval interval
+                        :exchange-renewal-interval interval
+                        :session-capacity session-capacity :lease-capacity 256
+                        :facts-declaration (lease/facts-declaration)}
+                 (some? heartbeat-interval) (assoc :heartbeat-interval heartbeat-interval)))
          close-exchange (fn [id]
                           (when (contains? @open id)
                             (swap! open disj id)
@@ -596,3 +597,41 @@
       (dotimes [_ 3] (advance! w 10))
       (is (not (contains? (ledger) lease-id)))
       (is (= 1 (lapsed))))))
+
+
+;; -----------------------------------------------------------------------------
+;; Subscription SSE keep-alive heartbeats
+;; -----------------------------------------------------------------------------
+
+(deftest subscription-heartbeat-emits-sse-comment-when-idle-and-resets-on-patch
+  (let [[w s sub] (subscribed-world {:duration-ms 1000 :heartbeat-interval {:ms 50}})
+        heartbeats #(count (filter (fn [fx]
+                                     (and (= :http/chunk (:http/effect fx))
+                                          (= ":\n\n" (:http/body fx))))
+                                   (effects w sub)))]
+    (is (zero? (heartbeats)) "no heartbeat immediately after initial flush")
+    (dotimes [_ 4] (advance! w 10))
+    (is (zero? (heartbeats)) "no heartbeat before interval elapses")
+    (advance! w 10)
+    (is (= 1 (heartbeats)) "heartbeat emitted once idle for :heartbeat-interval")
+    (testing "real patch resets the idle heartbeat timer"
+      (dotimes [_ 3] (advance! w 10))
+      (input! w s "{\"inc\":1}")
+      (dotimes [_ 3] (advance! w 10))
+      (is (= 1 (heartbeats)) "only 30ms since patch; no heartbeat yet")
+      (dotimes [_ 2] (advance! w 10))
+      (is (= 2 (heartbeats)) "heartbeat emitted 50ms after patch"))
+    (testing "no heartbeats after peer closes subscription"
+      ((:close-exchange w) sub)
+      (pump! w)
+      (dotimes [_ 10] (advance! w 10))
+      (is (= 2 (heartbeats))))))
+
+
+(deftest invalid-heartbeat-interval-is-refused-at-assembly
+  (let [ex (try
+             (world {:heartbeat-interval {:s 5}})
+             nil
+             (catch clojure.lang.ExceptionInfo e e))]
+    (is (some? ex))
+    (is (= :heartbeat-interval (:refused (ex-data ex))))))

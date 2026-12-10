@@ -20,6 +20,7 @@
    open, stops at its bound (an input arriving then is handled as begin), and
    releases on halt."
   (:require [dao.await :as await]
+            [dao.lease :as dl]
             [dao.star.facts :as facts]
             [dao.star.lease :as lease]
             [dao.star.signals :as signals]
@@ -51,18 +52,25 @@
      :program                  a `dao.await` process reading `in`, writing `out`
      :project-fn :begin-fn     the composition's projections
      :units :lineage-renewal-interval :exchange-renewal-interval
+     :heartbeat-interval       optional duration for SSE comment keep-alives
+                               (`:\n\n`) on idle subscriptions
      :step-budget              optional positive CESK transition budget per resume
      :session-capacity         declared capacity of each session medium
      :facts-declaration        the session-facts medium's declaration; refused
                                (`:refused :session-facts`) unless
                                `:retention :complete`
      :lease-capacity           declared capacity of the lease media"
-  [{:keys [program project-fn begin-fn step-budget] :as config}]
+  [{:keys [program project-fn begin-fn step-budget heartbeat-interval units] :as config}]
   (when-not (and (map? program) (fn? project-fn) (fn? begin-fn))
     (throw (ex-info "the driver needs :program, :project-fn and :begin-fn"
                     {:refused :config})))
   (when (and (some? step-budget) (not (and (integer? step-budget) (pos? step-budget))))
     (throw (ex-info "step-budget must be a positive integer" {:step-budget step-budget})))
+  (when (some? heartbeat-interval)
+    (when-not (and (dl/duration? heartbeat-interval)
+                   (contains? units (first (keys heartbeat-interval))))
+      (throw (ex-info "heartbeat-interval must be a duration in :units"
+                      {:refused :heartbeat-interval :heartbeat-interval heartbeat-interval :units units}))))
   (lease/check-facts-declaration! (:facts-declaration config))
   (atom {:config config
          :begin-cursor (lease/oldest-cursor (:begin config))
@@ -139,15 +147,30 @@
                  (end x)]))
 
 
+(defn- update-session!
+  [driver s f & args]
+  (swap! driver (fn [d]
+                  (if (contains? (:sessions d) s)
+                    (apply update-in d [:sessions s] f args)
+                    d))))
+
+
+(def ^:private sse-heartbeat ":\n\n")
+
+
 (defn- patch!
   "Patch every open subscription whose exchange holder is holding.  The caller
    has observed the holders' state for this pass and checked the lineage's."
-  [config s]
-  (let [{:keys [occurrence model]} (:latest s)]
-    (doseq [[x a] (:subs s)
-            :when (and (not (contains? (:sub-staged s) x))
+  [driver s]
+  (let [{:keys [config]} @driver
+        sess (get-in @driver [:sessions s])
+        {:keys [occurrence model]} (:latest sess)]
+    (doseq [[x a] (:subs sess)
+            :when (and (not (contains? (:sub-staged sess) x))
                        (lease/holding? a))]
-      (emit! config [(chunk-fx x ((:project-fn config) occurrence model))]))))
+      (emit! config [(chunk-fx x ((:project-fn config) occurrence model))])
+      (when-let [reading (:reading @a)]
+        (update-session! driver s assoc-in [:sub-last-write x] reading)))))
 
 
 ;; -----------------------------------------------------------------------------
@@ -193,14 +216,6 @@
      :gap? (:gap? r)}))
 
 
-(defn- update-session!
-  [driver s f & args]
-  (swap! driver (fn [d]
-                  (if (contains? (:sessions d) s)
-                    (apply update-in d [:sessions s] f args)
-                    d))))
-
-
 (defn- forget!
   "A gap on a medium the session reads: forget every subscription and renew
    nothing from then on.  The lineage's holder is marked gapped, so it renews
@@ -208,7 +223,7 @@
   [driver s]
   (when-let [sess (get-in @driver [:sessions s])]
     (swap! (:agent sess) assoc :gapped? true)
-    (update-session! driver s assoc :subs {} :sub-staged #{})))
+    (update-session! driver s assoc :subs {} :sub-staged #{} :sub-last-write {})))
 
 
 (defn- begin!
@@ -229,7 +244,7 @@
       (swap! driver assoc-in [:sessions s]
              {:lineage s :medium medium :cursor (lease/oldest-cursor medium)
               :vm-in in :vm-out out :out-cursor cursor :result result
-              :latest {:occurrence s :model model} :subs {} :sub-staged #{}
+              :latest {:occurrence s :model model} :subs {} :sub-staged #{} :sub-last-write {}
               :begin-pending x
               :agent (lease/make-agent (lineage-agent-config config s))}))))
 
@@ -281,7 +296,7 @@
     (cond
       (lease/gapped? a) (forget! driver s)
       (or (:lapsed? @a) (lease/past-bound? a))
-      (update-session! driver s (fn [y] (-> y (update :subs dissoc x) (update :sub-staged disj x)))))))
+      (update-session! driver s (fn [y] (-> y (update :subs dissoc x) (update :sub-staged disj x) (update :sub-last-write dissoc x)))))))
 
 
 (defn- publish!
@@ -318,7 +333,7 @@
               (answer! config exchange occ model)
               (when-not halted?
                 (observe-subscriptions! driver s)
-                (patch! config (get-in @driver [:sessions s])))
+                (patch! driver s))
               (if halted?
                 (lease/release! agent)
                 (lease/renew! agent)))))))))
@@ -374,10 +389,40 @@
     (doseq [x (:sub-staged (get-in @driver [:sessions s]))
             :let [a (get-in @driver [:sessions s :subs x])]
             :when (and a (lease/holding? a) (lease/holding? lineage))]
-      (let [{:keys [occurrence model]} (get-in @driver [:sessions s :latest])]
-        (update-session! driver s update :sub-staged disj x)
+      (let [{:keys [occurrence model]} (get-in @driver [:sessions s :latest])
+            reading (:reading @a)]
+        (update-session! driver s
+                         (fn [sess]
+                           (cond-> (update sess :sub-staged disj x)
+                             (some? reading) (assoc-in [:sub-last-write x] reading))))
         (emit! config [(head x "text/event-stream")
                        (chunk-fx x ((:project-fn config) occurrence model))])))))
+
+
+(defn- heartbeat-subscriptions!
+  "Emit an SSE comment keep-alive on each open, flushed subscription that has
+   been idle for at least `:heartbeat-interval`."
+  [driver s]
+  (let [{:keys [config]} @driver
+        hb (:heartbeat-interval config)
+        units (:units config)]
+    (when hb
+      (let [sess (get-in @driver [:sessions s])
+            lineage (:agent sess)]
+        (when (and sess (lease/holding? lineage))
+          (doseq [[x a] (:subs sess)
+                  :when (and (not (contains? (:sub-staged sess) x))
+                             (lease/holding? a))
+                  :let [reading (:reading @a)
+                        last-write (get-in sess [:sub-last-write x])]
+                  :when (and (some? reading)
+                             (some? last-write)
+                             (not (neg? (dl/compare-durations
+                                          units
+                                          (dl/interval units reading last-write)
+                                          hb))))]
+            (emit! config [(chunk-fx x sse-heartbeat)])
+            (update-session! driver s assoc-in [:sub-last-write x] reading)))))))
 
 
 (defn- handle!
@@ -395,6 +440,7 @@
                                       (-> x
                                           (update :subs dissoc (:exchange m))
                                           (update :sub-staged disj (:exchange m))
+                                          (update :sub-last-write dissoc (:exchange m))
                                           (update :pending-inputs
                                                   (fn [pis]
                                                     (vec (remove #(= (:exchange m) (:exchange %))
@@ -451,14 +497,17 @@
 
 (defn- tick-subscriptions!
   "On the tick: each subscription's holder observes its grant and any lapse,
-   and renews when due; a lapsed or gapped exchange is dropped."
+   and renews when due; a lapsed or gapped exchange is dropped.  Idle
+   subscriptions receive SSE comment keep-alives when `:heartbeat-interval` is
+   configured."
   [driver s]
   (let [sess (get-in @driver [:sessions s])]
     (observe-subscriptions! driver s)
     (doseq [[_ a] (get-in @driver [:sessions s :subs])]
       (lease/renew-if-due! a))
     (when-not (:running-exchange (get-in @driver [:sessions s]))
-      (flush-subscriptions! driver s))
+      (flush-subscriptions! driver s)
+      (heartbeat-subscriptions! driver s))
     (when (seq (:subs (get-in @driver [:sessions s])))
       (lease/renew-if-due! (:agent sess)))))
 
@@ -546,7 +595,7 @@
                              (cond-> (some? machine) (assoc :machine machine)))))
       (when (lease/holding? (:agent sess))
         (observe-subscriptions! driver s)
-        (patch! config (get-in @driver [:sessions s])))
+        (patch! driver s))
       (when matching
         (if-let [m (or machine (:machine sess))]
           (do (stream/append! (:vm-in sess) (:event matching))
