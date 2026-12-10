@@ -1,0 +1,20 @@
+2026-12-10T05:27:44.135976Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+2026-12-10T05:27:44.160912Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+{"type":"thread.started","thread_id":"01a25e6b-e58c-7e00-aaf0-2e23c3793666"}
+2026-12-10T05:27:47.327202Z  WARN codex_mcp_startup: MCP server unavailable server_name="codex_apps" reason="HTTP request failed"
+2026-12-10T05:27:49.400784Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+2026-12-10T05:27:49.409150Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 2/5 (workspace routing discovery failed)"}
+2026-12-10T05:27:54.411428Z ERROR codex_models_manager::manager: failed to initialize model catalog: request timed out
+{"type":"error","message":"Reconnecting... 3/5 (workspace routing discovery failed)"}
+{"type":"error","message":"Reconnecting... 4/5 (workspace routing discovery failed)"}
+{"type":"error","message":"Reconnecting... 5/5 (workspace routing discovery failed)"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Falling back from WebSockets to HTTPS transport. workspace routing discovery failed"}}
+{"type":"error","message":"Reconnecting... 1/5 (workspace routing discovery failed)"}
+{"type":"error","message":"Reconnecting... 2/5 (workspace routing discovery failed)"}
+{"type":"error","message":"Reconnecting... 3/5 (workspace routing discovery failed)"}
+{"type":"error","message":"Reconnecting... 4/5 (workspace routing discovery failed)"}
+{"type":"error","message":"Reconnecting... 5/5 (workspace routing discovery failed)"}
+{"type":"error","message":"workspace routing discovery failed"}
+{"type":"turn.failed","error":{"message":"workspace routing discovery failed"}}
