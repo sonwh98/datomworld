@@ -113,11 +113,21 @@
   (and (vector? source) (= :external (first source))))
 
 
+(defn- atlas-source?
+  [source]
+  (and (vector? source) (= :atlas (first source))))
+
+
 (defn- validate-external-source!
   [source]
   (when (external-source? source)
     (when-not (and (= 2 (count source)) (foreign-id? (second source)))
-      (v/reject! "External source requires a logical foreign ID"))))
+      (v/reject! "External source requires a logical foreign ID")))
+  (when (atlas-source? source)
+    (when-not (and (= 3 (count source))
+                   (foreign-id? (nth source 1))
+                   (integer? (nth source 2)) (pos? (nth source 2)))
+      (v/reject! "Atlas source requires [:atlas id generation]"))))
 
 
 (defn- check-revision!
@@ -560,7 +570,7 @@
           (check-target-source! source target-stack produced-targets (cond-> opts
                                                                        (contains? op :target/expected-revision)
                                                                        (assoc :target/expected-revision (:target/expected-revision op))))
-          (when-not (or (external-source? source) (texture-source-valid? source))
+          (when-not (or (external-source? source) (atlas-source? source) (texture-source-valid? source))
             (v/reject! :unloadable-image
                        "Texture source is not valid for this backend"))
           (when-not (:uvs op)
@@ -1141,6 +1151,8 @@
   (cond
     (external-source? source)
     {:resource/kind :external-texture :foreign/id (second source)}
+    (atlas-source? source)
+    {:resource/kind :atlas :atlas/id (nth source 1) :atlas/generation (nth source 2)}
     (= source :image/placeholder) {:resource/kind :placeholder}
     (contains? (:persistent-targets state) source)
     (let [{:keys [initialized? width height] :as target} (get-in state [:persistent-targets source])]

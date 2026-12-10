@@ -11,7 +11,8 @@
             [dao.postgraphics.flutter.texture :as tex]
             [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.math :as pmath]
-            [dao.postgraphics.terminal :as terminal]))
+            [dao.postgraphics.terminal :as terminal]
+            [dao.postgraphics.wgpu-renderer :as renderer]))
 
 
 (defn- ->f64-list
@@ -43,6 +44,38 @@
    :supported-pipelines #{:clear :camera-reset :mesh-3d :draw-3d :line-3d
                           :draw-2d :text},
    :supported-3d-ops #{:draw3d/mesh :draw3d/triangles :draw3d/lines}})
+
+
+(def FLUTTER_CAPABILITIES
+  "v10 §2.5 capability map for the Flutter CustomPainter / Flutter GPU backend.
+   Rejects interleaved 2D->3D->2D draw ordering and offscreen target transitions
+   atomically with :wgpu/unsupported before executing any pass."
+  {:gpu-completion-events false
+   :blocking-drain false
+   :irrevocable-submit-acceptance false
+   :mixed-2d-3d-order false
+   :offscreen-target-transitions false
+   :stencil-clip false
+   :instanced-2d false
+   :msdf-glyph false
+   :write-texture-region false
+   :mesh-3d-lit true
+   :mesh-3d-shadowed false
+   :layout-2-post false
+   :lru-eviction false})
+
+
+(defn check-frame-supported!
+  "Enforces whole-frame capability gating (v10 §2.5) before any pass executes."
+  [lowered]
+  (let [res (renderer/frame-supported? FLUTTER_CAPABILITIES lowered)]
+    (when-not (:supported? res)
+      (throw (ex-info (str "[wgpu/unsupported] " (:reason res))
+                      {:dao.postgraphics/reason :wgpu/unsupported
+                       :event :wgpu/unsupported :code -8
+                       :capability (:capability res)
+                       :reason (:reason res)})))
+    lowered))
 
 
 (defn resolve-font-family
@@ -271,16 +304,17 @@
           ^double height (.-height size)]
       (when (seq frame)
         (try
-          (let [lowered (lower/lower-frame frame
-                                           {:viewport-width width,
-                                            :viewport-height height,
-                                            :supports-render-targets? false,
-                                            :supports-image? false,
-                                            :texture-source-valid?
-                                            (fn [s]
-                                              (or (instance? gpu/Texture s)
-                                                  (instance? tex/PgTexture
-                                                             s)))})
+          (let [lowered (check-frame-supported!
+                          (lower/lower-frame frame
+                                             {:viewport-width width,
+                                              :viewport-height height,
+                                              :supports-render-targets? false,
+                                              :supports-image? false,
+                                              :texture-source-valid?
+                                              (fn [s]
+                                                (or (instance? gpu/Texture s)
+                                                    (instance? tex/PgTexture
+                                                               s)))}))
                 image (case backend-mode
                         :gpu (submit! lowered width height)
                         :software (do (canvas-render/paint-3d!
@@ -384,14 +418,16 @@
                    {:validate-frame!
                     (fn [frame]
                       (try
-                        (lower/validate-frame!
-                          frame
-                          {:supports-render-targets? false,
-                           :supports-image? false,
-                           :texture-source-valid?
-                           (fn [s]
-                             (or (instance? gpu/Texture s)
-                                 (instance? tex/PgTexture s)))})
+                        (let [opts {:supports-render-targets? false,
+                                    :supports-image? false,
+                                    :viewport-width 1.0,
+                                    :viewport-height 1.0,
+                                    :texture-source-valid?
+                                    (fn [s]
+                                      (or (instance? gpu/Texture s)
+                                          (instance? tex/PgTexture s)))}]
+                          (lower/validate-frame! frame opts)
+                          (check-frame-supported! (lower/lower-frame frame opts)))
                         (catch Object e
                           (when-not signal-stream
                             (dart/print

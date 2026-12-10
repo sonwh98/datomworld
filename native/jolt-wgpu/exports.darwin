@@ -8,6 +8,9 @@ _jolt_wgpu_create_texture_view
 _jolt_wgpu_destroy_context
 _jolt_wgpu_destroy_resource
 _jolt_wgpu_detach_surface
+_jolt_wgpu_device_epoch
+_jolt_wgpu_enable_extensions
+_jolt_wgpu_extension_bits
 _jolt_wgpu_last_error
 _jolt_wgpu_layout_version
 _jolt_wgpu_poll
@@ -16,3 +19,4 @@ _jolt_wgpu_resize
 _jolt_wgpu_submit_frame
 _jolt_wgpu_write_buffer
 _jolt_wgpu_write_texture
+_jolt_wgpu_write_texture_region

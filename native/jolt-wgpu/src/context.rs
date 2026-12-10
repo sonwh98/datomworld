@@ -50,6 +50,7 @@ pub(super) struct Context {
     pub surface_epoch: u32,
     pub events: Vec<u8>,
     pub submissions: u64,
+    pub enabled_extensions: u64,
     pub async_facts: Arc<Mutex<events::AsyncFacts>>,
 }
 pub(super) fn format(code: u16) -> Result<wgpu::TextureFormat> {
@@ -252,6 +253,7 @@ impl Context {
             surface_epoch: 0,
             events: vec![],
             submissions: 0,
+            enabled_extensions: 0,
         })
     }
     pub fn check(scope: wgpu::ErrorScopeGuard, code: i64) -> Result<()> {

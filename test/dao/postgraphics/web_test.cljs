@@ -94,7 +94,8 @@
                       :finish (fn [] :cmd-buf)}
          device #js {:queue #js {:writeTexture (fn [& _] nil)
                                  :copyExternalImageToTexture (fn [& _] nil)
-                                 :submit (fn [cmds] (swap! submits conj (vec cmds)))}
+                                 :submit (fn [cmds] (swap! submits conj (vec cmds)))
+                                 :onSubmittedWorkDone (fn [] (js/Promise.resolve))}
                      :lost (js/Promise. (fn [_]))
                      :createTexture make-tex
                      :createBuffer (fn [desc]
@@ -1043,3 +1044,92 @@
       (finally
         (set! (.-setInterval js/globalThis) old-set)
         (set! (.-clearInterval js/globalThis) old-clear)))))
+
+
+(deftest webgpu-completion-follows-presentation-and-ignores-device-loss
+  (async done
+         (let [{:keys [canvas device state]} (mock-gpu-canvas 64 64)
+               frames (make-stream)
+               signals (make-stream)
+               events (make-stream)
+               resolvers (atom [])
+               _ (set! (.-onSubmittedWorkDone (.-queue device))
+                       (fn [] (js/Promise. (fn [resolve] (swap! resolvers conj resolve)))))
+               host (with-redefs [gpu/gpu-available? (constantly true)]
+                      (#'web/bind-frame-stream! canvas frames {:signal-stream signals
+                                                               :event-stream events
+                                                               :generation-id "completion"}))
+               submit! (fn []
+                         (terminal/put-frame! frames [{:op/kind :draw/fill-rect
+                                                       :rect [0 0 8 8] :color [1 0 0 1]}])
+                         (#'web/tick! host))
+               completions #(filter (fn [e] (= :wgpu/submission-completed (:event e))) (values events))]
+           (submit!)
+           (is (= 0 (:presented-frame-id @(:binding* host))))
+           (is (= 1 (:submission-id @(:binding* host))))
+           (is (empty? (completions)))
+           ((first @resolvers))
+           (-> (js/Promise.resolve)
+               (.then (fn []
+                        (let [accepted (last (filter #(= :wgpu/frame-submitted (:event %)) (values events)))]
+                          (is (= 1 (:req/id accepted)))
+                          (is (= 1 (:surface-epoch accepted)))
+                          (is (= [(select-keys accepted [:req/id :submission-seq :device-epoch :surface-epoch])]
+                                 (mapv #(select-keys % [:req/id :submission-seq :device-epoch :surface-epoch]) (completions)))))
+                        (submit!)
+                        (with-redefs [device/start-init! (fn [& _] nil)]
+                          (device/lose-device! state {:reason "unknown"}))
+                        ((second @resolvers))))
+               (.then (fn []
+                        (is (= 1 (count (completions))))
+                        (is (some #(= :wgpu/device-lost (:event %)) (values events)))))
+               (.catch (fn [e] (is false (str e))))
+               (.finally done)))))
+
+
+(deftest webgpu-two-frame-tick-correlates-positive-req-ids-and-surface-epoch
+  (async done
+         (let [{:keys [canvas device]} (mock-gpu-canvas 64 64)
+               frames (make-stream)
+               signals (make-stream)
+               events (make-stream)
+               resolvers (atom [])
+               _ (set! (.-onSubmittedWorkDone (.-queue device))
+                       (fn [] (js/Promise. (fn [resolve] (swap! resolvers conj resolve)))))
+               host (with-redefs [gpu/gpu-available? (constantly true)]
+                      (#'web/bind-frame-stream! canvas frames {:signal-stream signals
+                                                               :event-stream events
+                                                               :generation-id "two-frame"}))
+               frame [{:op/kind :draw/fill-rect :rect [0 0 8 8] :color [1 0 0 1]}]]
+           ;; Frame 1 and Frame 2 in sequential ticks, followed by Frames 3 and 4 in
+           ;; a single multi-frame tick!.
+           (terminal/put-frame! frames frame)
+           (is (= :blocked (#'web/tick! host)))
+           (let [id-1 (:submission-id @(:binding* host))]
+             (is (= 1 id-1))
+             (is (= 0 (:presented-frame-id @(:binding* host))))
+             (terminal/put-frame! frames frame)
+             (is (= :blocked (#'web/tick! host)))
+             (let [id-2 (:submission-id @(:binding* host))]
+               (is (= 2 id-2))
+               (is (= 1 (:presented-frame-id @(:binding* host))))
+               (terminal/put-frame! frames frame)
+               (terminal/put-frame! frames frame)
+               (is (= :blocked (#'web/tick! host)))
+               (is (= 4 (:submission-id @(:binding* host))))
+               (is (= 5 (:next-submission-id @(:binding* host))))
+               (is (= 3 (:presented-frame-id @(:binding* host))))
+               (is (= 4 (count @resolvers)))
+               (doseq [resolve! @resolvers] (resolve!))
+               (-> (js/Promise.resolve)
+                   (.then (fn []
+                            (let [accepted (filterv #(= :wgpu/frame-submitted (:event %)) (values events))
+                                  completed (filterv #(= :wgpu/submission-completed (:event %)) (values events))]
+                              (is (= 4 (count accepted)))
+                              (is (= [id-1 id-2 3 4] (mapv :req/id accepted)))
+                              (is (= [1 1 1 1] (mapv :surface-epoch accepted)))
+                              (is (= [1 2 3 4] (mapv :submission-seq accepted)))
+                              (is (= (mapv #(select-keys % [:req/id :surface-epoch :submission-seq :device-epoch]) accepted)
+                                     (mapv #(select-keys % [:req/id :surface-epoch :submission-seq :device-epoch]) completed))))))
+                   (.catch (fn [e] (is false (str e))))
+                   (.finally done)))))))

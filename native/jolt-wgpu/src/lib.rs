@@ -110,6 +110,15 @@ macro_rules! abi {
         pub unsafe extern "C" fn $name($($arg:$ty),*) -> i64 { boundary(|| $body) }
     };
 }
+pub(crate) const EXT_WRITE_TEXTURE_REGION: u64 = 1 << 0;
+pub(crate) const EXT_GPU_COMPLETION_EVENTS: u64 = 1 << 1;
+pub(crate) const EXT_DEVICE_EPOCH_QUERY: u64 = 1 << 2;
+pub(crate) const EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE: u64 = 1 << 3;
+pub(crate) const SUPPORTED_EXTENSIONS: u64 = EXT_WRITE_TEXTURE_REGION
+    | EXT_GPU_COMPLETION_EVENTS
+    | EXT_DEVICE_EPOCH_QUERY
+    | EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE;
+
 #[unsafe(no_mangle)]
 pub extern "C" fn jolt_wgpu_layout_version() -> u32 {
     if cfg!(feature = "layout-2") {
@@ -117,6 +126,30 @@ pub extern "C" fn jolt_wgpu_layout_version() -> u32 {
     } else {
         1
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_wgpu_extension_bits() -> u64 {
+    SUPPORTED_EXTENSIONS
+}
+
+abi!(jolt_wgpu_enable_extensions(ctx:i64,mask:u64) {
+    if mask & !SUPPORTED_EXTENSIONS != 0 {
+        return fail(-4, "unsupported extension bits");
+    }
+    with_ctx(ctx, |c| {
+        if c.submissions > 0 {
+            return fail(-7, "extensions cannot be enabled after first submission");
+        }
+        c.enabled_extensions = mask;
+        Ok(0)
+    })
+});
+
+#[unsafe(no_mangle)]
+pub extern "C" fn jolt_wgpu_device_epoch(ctx: i64) -> u32 {
+    let s = state();
+    s.contexts.get(&ctx).map_or(0, |c| c.epoch)
 }
 abi!(jolt_wgpu_last_error(buf:*mut u8,cap:usize) {
     let e = lock(&ERROR);
@@ -308,6 +341,83 @@ abi!(jolt_wgpu_write_texture(ctx:i64,res_id:u64,mip:u32,data:*const u8,len:usize
         Ok(0)
     })
 });
+fn validate_write_texture_region(
+    persistent: bool,
+    mip: u32,
+    mip_count: u32,
+    format: wgpu::TextureFormat,
+    sample_count: u32,
+    tex_w: u32,
+    tex_h: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    data_len: usize,
+) -> Result<(u32, u32, u32, u32, u32)> {
+    if persistent {
+        return fail(-7, "persistent targets require a revisioned render pass");
+    }
+    if mip >= mip_count {
+        return fail(-7, "invalid mip");
+    }
+    let Some(block_bytes) = format
+        .block_copy_size(None)
+        .filter(|_| !format.is_depth_stencil_format() && sample_count == 1)
+    else {
+        return fail(-8, "depth or multisample upload unsupported");
+    };
+    let (mw, mh) = ((tex_w >> mip).max(1), (tex_h >> mip).max(1));
+    if w == 0
+        || h == 0
+        || x.checked_add(w).is_none_or(|end| end > mw)
+        || y.checked_add(h).is_none_or(|end| end > mh)
+    {
+        return fail(-7, "texture region out of bounds");
+    }
+    let (bw, bh) = format.block_dimensions();
+    if x % bw != 0 || y % bh != 0 || (x + w < mw && w % bw != 0) || (y + h < mh && h % bh != 0) {
+        return fail(-7, "compressed texture region is not block aligned");
+    }
+    let (cols, rows) = (w.div_ceil(bw), h.div_ceil(bh));
+    let row_bytes = cols * block_bytes;
+    if u64::from(row_bytes) * u64::from(rows) != data_len as u64 {
+        return fail(-7, "texture region upload length mismatch");
+    }
+    Ok((row_bytes, rows, cols * bw, rows * bh, block_bytes))
+}
+
+abi!(jolt_wgpu_write_texture_region(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,data:*const u8,len:usize) {
+    let b=unsafe {bytes(data,len)?}; with_ctx(ctx,|c| {
+        if c.enabled_extensions & EXT_WRITE_TEXTURE_REGION == 0 {
+            return fail(-8,"write-texture-region extension not enabled on context");
+        }
+        let t=c.texture(res_id)?;
+        let (row_bytes,rows,copy_w,copy_h,_)=match validate_write_texture_region(
+            c.persistent_targets.contains(&res_id),
+            mip,
+            t.mip_level_count(),
+            t.format(),
+            t.sample_count(),
+            t.width(),
+            t.height(),
+            x,y,w,h,len,
+        ) {
+            Ok(v)=>v,
+            Err(e)=>{ c.poisoned.insert(res_id); return Err(e); }
+        };
+        let scope=c.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        c.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {texture:t,mip_level:mip,origin:wgpu::Origin3d{x,y,z:0},aspect:wgpu::TextureAspect::All},
+            b,
+            wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(row_bytes),rows_per_image:Some(rows)},
+            wgpu::Extent3d{width:copy_w,height:copy_h,depth_or_array_layers:1},
+        );
+        if let Err(e)=Context::check(scope,-8) { c.poisoned.insert(res_id); return Err(e); }
+        // Partial region writes do not mark compressed full-mip readiness bits.
+        Ok(0)
+    })
+});
 abi!(jolt_wgpu_destroy_resource(ctx:i64,res_id:u64) {with_ctx(ctx,|c| {
     let resource=c.resources.remove(&res_id).ok_or_else(|| (-2,"unknown resource".into()))?;
     let texture_id=match resource { Resource::View{parent,..} => parent, _ => res_id };
@@ -336,9 +446,12 @@ abi!(jolt_wgpu_poll(ctx:i64,wait:u32,buf:*mut u8,cap:usize) {
         unsafe { chez_test_poll_hold(); }
         let mut facts=lock(&c.async_facts);
         let mut snapshot=c.events.clone();snapshot.extend(&facts.ordinary);
+        if let Some((req_id,seq,epoch))=facts.completed_watermark {
+            snapshot.extend(events::encode_completed(req_id,seq,epoch));
+        }
         if let Some(lost)=&facts.device_lost {snapshot.extend(lost);}
         let n=snapshot.len(); let result=unsafe {output(buf,cap,&snapshot)?};
-        if cap>=n {c.events.clear();facts.ordinary.clear();facts.device_lost=None;} Ok(result)
+        if cap>=n {c.events.clear();facts.ordinary.clear();facts.completed_watermark=None;facts.device_lost=None;} Ok(result)
     })
 });
 #[cfg(feature = "simulator-gates")]
@@ -371,6 +484,38 @@ mod state_tests {
             "{}",
             r#"W0A_CHECK {"check":"independent_epoch_and_exhaustion","status":"pass","cases":2}"#
         );
+    }
+
+    #[test]
+    fn write_texture_region_validation_rules() {
+        use wgpu::TextureFormat as F;
+        // Valid RGBA8 sub-rect
+        let ok = validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 4, 8, 16, 12, 16 * 12 * 4);
+        assert_eq!(ok.unwrap(), (64, 12, 16, 12, 4));
+        // Persistent target -> -7
+        assert_eq!(validate_write_texture_region(true, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 4, 64).unwrap_err().0, -7);
+        // Bad mip -> -7
+        assert_eq!(validate_write_texture_region(false, 1, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 4, 64).unwrap_err().0, -7);
+        // Depth formats -> -8
+        assert_eq!(validate_write_texture_region(false, 0, 1, F::Depth32Float, 1, 64, 64, 0, 0, 4, 4, 64).unwrap_err().0, -8);
+        assert_eq!(validate_write_texture_region(false, 0, 1, F::Depth24PlusStencil8, 1, 64, 64, 0, 0, 4, 4, 64).unwrap_err().0, -8);
+        // Multisample -> -8
+        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 4, 64, 64, 0, 0, 4, 4, 64).unwrap_err().0, -8);
+        // Zero extent -> -7
+        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 0, 4, 0).unwrap_err().0, -7);
+        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 0, 0).unwrap_err().0, -7);
+        // OOB and u32 overflow -> -7
+        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 60, 0, 8, 4, 128).unwrap_err().0, -7);
+        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, u32::MAX, 0, 4, 4, 64).unwrap_err().0, -7);
+        // Length mismatch -> -7
+        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 4, 60).unwrap_err().0, -7);
+        // Compressed BC7: unaligned origin or interior extent -> -7
+        assert_eq!(validate_write_texture_region(false, 0, 2, F::Bc7RgbaUnorm, 1, 16, 16, 2, 0, 4, 4, 16).unwrap_err().0, -7);
+        assert_eq!(validate_write_texture_region(false, 0, 2, F::Bc7RgbaUnorm, 1, 16, 16, 0, 0, 6, 4, 32).unwrap_err().0, -7);
+        // Compressed BC7: aligned valid region -> Ok
+        assert_eq!(validate_write_texture_region(false, 0, 2, F::Bc7RgbaUnorm, 1, 16, 16, 4, 4, 8, 8, 4 * 16).unwrap(), (32, 2, 8, 8, 16));
+        // Compressed BC7: edge-clamped sub-block mip (2x2 at mip 3 of 16x16) -> Ok
+        assert_eq!(validate_write_texture_region(false, 3, 4, F::Bc7RgbaUnorm, 1, 16, 16, 0, 0, 2, 2, 16).unwrap(), (16, 1, 4, 4, 16));
     }
 }
 #[cfg(test)]

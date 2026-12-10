@@ -1,0 +1,56 @@
+(ns dao.postgraphics.wgpu-dispatch-check
+  (:require [dao.postgraphics.wgpu :as gpu]
+            [dao.postgraphics.binary :as b]
+            [dao.postgraphics.wgpu-renderer :as renderer]))
+
+
+(defn facts
+  [events]
+  (mapv (juxt :event :req/id :surface/id :surface-epoch) events))
+
+
+(let [ctx (gpu/create-context!)]
+  (try
+    (assert (= 2 (gpu/layout-version)))
+    (let [run (fn [effect req sid params]
+                (gpu/dispatch-effect! ctx (merge {:effect effect :req/id req :surface/id sid} params)))
+          attach {:kind 2 :width 8 :height 8 :window-bytes (b/frozen [])}]
+      (assert (= [[:wgpu/ok 1 nil nil]] (facts (run :wgpu/poll 1 nil {:wait? true}))))
+      (assert (= [[:wgpu/surface-reconfigured 2 :a 1]]
+                 (facts (run :wgpu/attach-surface 2 :a attach))))
+      (assert (= [[:wgpu/surface-reconfigured 3 :b 1]]
+                 (facts (run :wgpu/attach-surface 3 :b attach))))
+      (assert (= [[:wgpu/surface-reconfigured 4 :b 1]
+                  [:wgpu/surface-detached 5 :b 1]
+                  [:wgpu/surface-reconfigured 6 :c 2]
+                  [:wgpu/surface-reconfigured 7 :a 1]]
+                 (facts (concat (run :wgpu/resize 4 :b {:width 4 :height 8})
+                                (run :wgpu/detach-surface 5 :b {})
+                                (run :wgpu/attach-surface 6 :c attach)
+                                (run :wgpu/resize 7 :a {:width 8 :height 4})))))
+      (gpu/attach! ctx :a 2 8 8 (b/frozen []))
+      (assert (= [[:wgpu/surface-reconfigured nil :a 2] [:wgpu/ok 8 nil nil]]
+                 (facts (run :wgpu/poll 8 nil {:wait? true}))))
+      (gpu/attach! ctx :a 2 8 8 (b/frozen []))
+      (assert (= [[:wgpu/surface-reconfigured nil :a 3]
+                  [:wgpu/surface-reconfigured 9 :c 2]]
+                 (facts (run :wgpu/resize 9 :c {:width 4 :height 4}))))
+      (let [epoch (gpu/device-epoch ctx)
+            s (renderer/handle-event (renderer/initial-state {})
+                                     {:event :wgpu/ready :device-epoch epoch
+                                      :capabilities (gpu/capabilities ctx)})
+            s (renderer/handle-effect s {:effect :wgpu/create-atlas :device-epoch epoch
+                                         :atlas/id :a :atlas/generation 1
+                                         :width 4 :height 4 :format :rgba8 :mip-count 1})
+            s (reduce (fn [s e] (reduce renderer/handle-event s (gpu/dispatch-effect! ctx e)))
+                      (assoc s :outbound-pending []) (:outbound-pending s))
+            s (renderer/handle-effect s {:effect :wgpu/update-atlas-region :device-epoch epoch
+                                         :atlas/id :a :atlas/generation 1 :atlas/expected-revision 0
+                                         :x 1 :y 1 :w 2 :h 1 :data-bytes (b/frozen (repeat 8 17))})
+            [patch] (:outbound-pending s)]
+        (assert (= [2 1] ((juxt :w :h) patch)))
+        (assert (= [:wgpu/ok] (mapv :event (gpu/dispatch-effect! ctx patch))))))
+    (finally (gpu/destroy-context! ctx))))
+
+
+(println "Jolt dispatcher checks passed")

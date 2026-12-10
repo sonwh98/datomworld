@@ -1658,11 +1658,11 @@
     ;; Drawing the same :draw/post op to two differing viewport sizes re-generates vertex buffers
     (let [post-op {:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :src}}
           [_ fx1] (encode (ready-state) [{:op/kind :target/push :target/id :src :target/width 32 :target/height 32 :target/format :rgba8}
-                                          {:op/kind :target/pop}
-                                          {:op/kind :target/push :target/id :half :target/width 16 :target/height 16 :target/format :rgba8}
-                                          post-op
-                                          {:op/kind :target/pop}
-                                          post-op])
+                                         {:op/kind :target/pop}
+                                         {:op/kind :target/push :target/id :half :target/width 16 :target/height 16 :target/format :rgba8}
+                                         post-op
+                                         {:op/kind :target/pop}
+                                         post-op])
           creates1 (count (filter #(= :wgpu/create-buffer (:effect %)) fx1))]
       (is (>= creates1 3)))))
 
@@ -2004,8 +2004,8 @@
 (defn- xr-soak-retained
   [{:keys [r h]}]
   [(mapv #(count (get r %)) [:target-pool :persistent-targets :static-buffers
-                            :static-textures :geometry-cache :pipeline-ids :surfaces
-                            :attaching-surfaces :external-textures])
+                             :static-textures :geometry-cache :pipeline-ids :surfaces
+                             :attaching-surfaces :external-textures])
    (frequencies (map :kind (vals (:resources h))))
    (count (:surfaces h))])
 
@@ -2021,8 +2021,9 @@
         panel [{:op/kind :target/push :target/id :panel :target/width 32 :target/height 16}
                rect {:op/kind :target/pop} quad
                (assoc quad :op/kind :xr/layer-cylinder :layer/id :cylinder :layer/radius-m 2)]
-        dual (into [] (mapcat (fn [eye] [{:op/kind :xr/eye-begin :xr/eye eye}
-                                        rect {:op/kind :xr/eye-end}])) [:left :right])]
+        dual (into [] (mapcat (fn [eye]
+                                [{:op/kind :xr/eye-begin :xr/eye eye}
+                                 rect {:op/kind :xr/eye-end}])) [:left :right])]
     (loop [setup initial epoch-index 0]
       (let [{:keys [frames events signals] :as attached}
             (cycle-rig (update setup :r renderer/handle-effect attach))
@@ -2140,7 +2141,7 @@
                       (get-in mesh [:lighting-state :camera-pos])]))
     (is (thrown-with-msg? #?(:clj Exception :cljs js/Error :cljd Object :jolt Exception)
                           #"Multiview cameras must match the active XR frame"
-                          (renderer/encode-frame active mismatched metadata)))
+          (renderer/encode-frame active mismatched metadata)))
     (stream/append! events begin)
     (terminal/put-frame! frames (assoc metadata :frame ops))
     (let [rendered (cycle-rig imported)
@@ -2160,3 +2161,978 @@
         [_ events] (mock/handle-effect (:h setup) submit)]
     (is (= [{:event :wgpu/unsupported :code -8}]
            (mapv #(select-keys % [:event :code]) events)))))
+
+
+;; ---------------------------------------------------------------------------
+;; v10 Phase 1 — Layout-2 lifecycle, irrevocable submit acceptance, retirement,
+;; persistent-target revision linearization, and whole-frame capability gating
+;; ---------------------------------------------------------------------------
+
+(defn- layout2-rig
+  ([] (layout2-rig {}))
+  ([options]
+   (rig (merge {:layout 2} options))))
+
+
+(deftest v10-phase1-layout-2-ready-zero-surfaces-and-detach
+  (let [setup (layout2-rig)]
+    ;; v10 §2.1: :wgpu/ready under layout-2 creates zero surfaces.
+    (is (true? (get-in setup [:r :ready?])))
+    (is (empty? (get-in setup [:r :surfaces])))
+    ;; Frame submission before attach fails with -11 (surface not attached).
+    (terminal/put-frame! (:frames setup) clear-frame)
+    (let [unattached (cycle-rig setup)]
+      (is (some #(= {:event :wgpu/error :code -11 :surface/id :primary}
+                    (select-keys % [:event :code :surface/id]))
+                (values (:signals unattached))))
+      ;; Attach primary surface -> now ready to present.
+      (let [attached (cycle-rig (update unattached :r renderer/handle-effect
+                                        (surface-request :wgpu/attach-surface :primary {:width 64 :height 64})))]
+        (is (contains? (get-in attached [:r :surfaces]) :primary))
+        (terminal/put-frame! (:frames attached) clear-frame)
+        (let [presented (cycle-rig attached)]
+          (is (= 0 (get-in presented [:r :terminal :presented-frame-id])))
+          ;; Detach under layout-2 emits :wgpu/surface-detached and removes surface.
+          (let [detached (cycle-rig (update presented :r renderer/handle-effect
+                                            (surface-request :wgpu/detach-surface :primary {})))]
+            (is (not (contains? (get-in detached [:r :surfaces]) :primary)))
+            (is (some #(= :wgpu/surface-detached (:event %)) (values (:events detached))))))))))
+
+
+(deftest v10-phase1-layout-2-pass-translation
+  (let [setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r create-persistent)
+                  cycle-rig)
+        _ (terminal/put-frame! (:frames setup) (persistent-frame :clear 1 {} [rect]))
+        written (cycle-rig setup)
+        submit-1 (last (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects written))))
+        recs-1 (:records (b/decode-commands (:cmd-bytes submit-1) :layout-2))]
+    ;; Layout-2 persistent write emits 0x17 :revision record after :begin-pass.
+    (is (= 1 (get-in written [:r :persistent-targets persistent-id :revision])))
+    (is (some #(and (= :revision (:op %)) (= 1 (:next %))) recs-1))
+    ;; Sampling with :target/expected-revision emits 0x1e :check-revision.
+    (terminal/put-frame! (:frames written)
+                         [(assoc (first persistent-sample) :target/expected-revision 1)])
+    (let [sampled (cycle-rig written)
+          submit-2 (last (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects sampled))))
+          recs-2 (:records (b/decode-commands (:cmd-bytes submit-2) :layout-2))]
+      (is (some #(and (= :check-revision (:op %)) (= 1 (:expected %))) recs-2)))
+    ;; 4x MSAA pass under layout-2 translates to :begin-pass + 0x16 :resolve (not :begin-pass-msaa).
+    (terminal/put-frame! (:frames written) (msaa-local-frame))
+    (let [msaa (cycle-rig written)
+          submit-3 (last (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects msaa))))
+          recs-3 (:records (b/decode-commands (:cmd-bytes submit-3) :layout-2))]
+      (is (some #(= :resolve (:op %)) recs-3))
+      (is (not-any? #(= :begin-pass-msaa (:op %)) recs-3)))))
+
+
+(deftest v10-phase1-irrevocable-submit-acceptance
+  ;; Revised profile: :wgpu/frame-submitted commits persistent revision and pins
+  ;; resources even when presentation subsequently fails (:fail-present).
+  (let [setup (-> (layout2-rig {:fail-present {:wgpu/submit-frame -12}})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r create-persistent)
+                  cycle-rig)
+        _ (terminal/put-frame! (:frames setup) (persistent-frame :clear 1 {} [rect]))
+        after (cycle-rig setup)]
+    ;; Persistent revision committed irrevocably on :wgpu/frame-submitted despite present error.
+    (is (= 1 (get-in after [:r :persistent-targets persistent-id :revision])))
+    (is (not (get-in after [:r :persistent-targets persistent-id :revision-unknown?])))
+    ;; Pending submission cleared, but GPU resources remain pinned in :in-flight-fenced.
+    (is (nil? (get-in after [:r :terminal :pending-submission])))
+    (is (= 1 (count (get-in after [:r :in-flight-fenced]))))
+    (is (some #(= :wgpu/frame-submitted (:event %)) (values (:events after))))
+    (is (some #(and (= :wgpu/error (:event %)) (= -12 (:code %))) (values (:events after))))))
+
+
+(deftest v10-phase1-legacy-acceptance-unknown-and-drain
+  ;; Legacy profile (:irrevocable-submit-acceptance false): negative submit return
+  ;; carries :disposition :acceptance-unknown -> pins stay in :in-flight-unfenced
+  ;; until drain, and written persistent target becomes :revision-unknown? (remaining
+  ;; unreadable and unwritable even after a successful drain).
+  (let [setup (-> (layout2-rig {:irrevocable-submit-acceptance false
+                                :gpu-completion-events false
+                                :emit-submitted? false
+                                :fail-present {:wgpu/submit-frame -12}})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r create-persistent)
+                  cycle-rig)
+        _ (terminal/put-frame! (:frames setup) (persistent-frame :clear 1 {} [rect]))
+        failed (cycle-rig setup)]
+    (is (true? (get-in failed [:r :persistent-targets persistent-id :revision-unknown?])))
+    (is (nil? (get-in failed [:r :persistent-targets persistent-id :revision])))
+    (is (= 1 (count (get-in failed [:r :in-flight-unfenced]))))
+    ;; Drain succeeds and retires unfenced pins...
+    (let [drained (cycle-rig (update failed :r renderer/request-drain))]
+      (is (empty? (get-in drained [:r :in-flight-unfenced])))
+      (is (nil? (get-in drained [:r :awaiting-drain])))
+      ;; ...yet the persistent target remains :revision-unknown? and rejects reads/writes.
+      (is (true? (get-in drained [:r :persistent-targets persistent-id :revision-unknown?])))
+      (terminal/put-frame! (:frames drained) persistent-sample)
+      (let [read-rejected (cycle-rig drained)]
+        (is (= :target-revision-unknown (:reason (last (values (:signals read-rejected)))))))
+      (terminal/put-frame! (:frames drained) (persistent-frame :clear 2 {} [rect]))
+      (let [write-rejected (cycle-rig drained)]
+        (is (= :target-revision-unknown (:reason (last (values (:signals write-rejected))))))))))
+
+
+(deftest v10-phase1-fenced-watermark-retirement
+  (let [setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        ;; Submit two frames -> submission-seq 1 and 2 pinned in :in-flight-fenced.
+        _ (terminal/put-frame! (:frames setup) clear-frame)
+        f1 (cycle-rig setup)
+        _ (terminal/put-frame! (:frames f1) rect-frame)
+        f2 (cycle-rig f1)]
+    (is (= #{1 2} (set (keys (get-in f2 [:r :in-flight-fenced])))))
+    (is (= 0 (get-in f2 [:r :completed-watermark])))
+    ;; Retire watermark 2 -> retires monotonic prefix {1, 2}.
+    (let [[_ ev2] (mock/retire-submission (:h f2) 2)
+          _ (stream/append! (:events f2) ev2)
+          r2 (cycle-rig f2)]
+      (is (= 2 (get-in r2 [:r :completed-watermark])))
+      (is (empty? (get-in r2 [:r :in-flight-fenced])))
+      ;; Stale/duplicate/reordered watermark (1, 2) is a no-op.
+      (let [[_ ev1] (mock/retire-submission (:h r2) 1)
+            _ (stream/append! (:events r2) ev1)
+            _ (stream/append! (:events r2) ev2)
+            r3 (cycle-rig r2)]
+        (is (= 2 (get-in r3 [:r :completed-watermark])))
+        ;; Device loss clears pins and resets watermark to 0 (does not advance it).
+        (stream/append! (:events r3) {:event :wgpu/device-lost :device-epoch 1})
+        (let [lost (cycle-rig r3)]
+          (is (= 0 (get-in lost [:r :completed-watermark])))
+          (is (empty? (get-in lost [:r :in-flight-fenced]))))))))
+
+
+(deftest v10-phase1-unfenced-blocking-drain
+  (let [setup (-> (layout2-rig {:gpu-completion-events false :blocking-drain true})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        _ (terminal/put-frame! (:frames setup) clear-frame)
+        f1 (cycle-rig setup)]
+    (is (= 1 (count (get-in f1 [:r :in-flight-unfenced]))))
+    ;; Failed drain (e.g. timeout) keeps work pinned.
+    (let [failed-drain (cycle-rig (assoc-in (update f1 :r renderer/request-drain)
+                                            [:h :fail :wgpu/poll] -13))]
+      (is (= 1 (count (get-in failed-drain [:r :in-flight-unfenced]))))
+      (is (nil? (get-in failed-drain [:r :awaiting-drain])))
+      ;; Successful drain retires the snapshotted barrier requests.
+      (let [ok-drain (cycle-rig (assoc-in (update failed-drain :r renderer/request-drain)
+                                          [:h :fail] {}))]
+        (is (empty? (get-in ok-drain [:r :in-flight-unfenced])))
+        (is (nil? (get-in ok-drain [:r :awaiting-drain])))))))
+
+
+(deftest v10-phase1-whole-frame-capability-gate
+  (let [flutter-caps {:gpu-completion-events false :blocking-drain false
+                      :mixed-2d-3d-order false :offscreen-target-transitions false
+                      :stencil-clip false :instanced-2d false :msdf-glyph false
+                      :write-texture-region false :lru-eviction false}
+        mixed-frame [rect external-camera
+                     {:op/kind :draw3d/triangles :vertices [[0 0 1] [1 0 1] [0 1 1]]
+                      :indices [[0 1 2]] :fill [1 0 0 1]}]
+        offscreen-frame [{:op/kind :target/push :target/id :off :target/width 16 :target/height 16}
+                         rect {:op/kind :target/pop}]
+        lowered-mixed (lower/lower-frame mixed-frame config)
+        lowered-offscreen (lower/lower-frame offscreen-frame config)]
+    ;; Direct predicate checks.
+    (is (= {:supported? false :capability :mixed-2d-3d-order}
+           (select-keys (renderer/frame-supported? flutter-caps lowered-mixed)
+                        [:supported? :capability])))
+    (is (= {:supported? false :capability :offscreen-target-transitions}
+           (select-keys (renderer/frame-supported? flutter-caps lowered-offscreen)
+                        [:supported? :capability])))
+    (is (= {:supported? true}
+           (renderer/frame-supported? flutter-caps (lower/lower-frame clear-frame config))))
+    ;; End-to-end renderer gate rejects atomically with :wgpu/unsupported and zero effects.
+    (let [setup (assoc-in (rig {}) [:r :capabilities] (merge (get-in (rig {}) [:r :capabilities]) flutter-caps))
+          before-fx (count (values (:effects setup)))
+          _ (terminal/put-frame! (:frames setup) offscreen-frame)
+          rejected (cycle-rig setup)
+          sig (last (filter #(= :dao.terminal/rejection (:message/kind %)) (values (:signals rejected))))]
+      (is (= :wgpu/unsupported (:reason sig)))
+      (is (= -8 (:code sig)))
+      (is (= before-fx (count (values (:effects rejected))))))))
+
+
+;; =============================================================================
+;; v10 Phase 2 Verification Matrix
+;; =============================================================================
+
+(defn- make-rgba-image
+  [w h byte-val & {:as extra}]
+  (merge {:width w :height h :rgba (b/frozen (repeat (* w h 4) byte-val))} extra))
+
+
+(defn- layout2-rig-cfg
+  [host-opts renderer-opts]
+  (-> (layout2-rig host-opts)
+      (update-in [:r :config] merge renderer-opts)))
+
+
+(defn- settle-rig
+  [rg]
+  (nth (iterate cycle-rig rg) 5))
+
+
+(deftest v10-phase2-transform-decoupled-image-and-singular-noop
+  (let [img (make-rgba-image 4 4 200 :cache-key :sprite-1)
+        frame-at (fn [tx ty sx sy]
+                   [{:op/kind :transform/push :translate [tx ty]}
+                    {:op/kind :transform/push :scale [sx sy]}
+                    {:op/kind :draw/image :rect [0 0 10 10] :image/source img}
+                    {:op/kind :transform/pop}
+                    {:op/kind :transform/pop}])
+        setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        _ (terminal/put-frame! (:frames setup) (frame-at 5 7 1 1))
+        s1 (cycle-rig setup)
+        vbufs-1 (filter #(and (= :wgpu/create-buffer (:effect %)) (= 3 (:usage %))) (values (:effects s1)))
+        _ (terminal/put-frame! (:frames s1) (frame-at 20 30 2 3))
+        s2 (cycle-rig s1)
+        vbufs-2 (filter #(and (= :wgpu/create-buffer (:effect %)) (= 3 (:usage %))) (values (:effects s2)))
+        ;; Singular 2D transform (scale x=0) emits 0 draws.
+        _ (terminal/put-frame! (:frames s2) (frame-at 10 10 0 1))
+        s3 (cycle-rig s2)
+        last-submit (last (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects s3))))
+        decoded (b/decode-commands (:cmd-bytes last-submit) :layout-2)]
+    (is (= 1 (count vbufs-1)))
+    (is (= 1 (count vbufs-2)) "Varying transforms reuse the single local vertex buffer")
+    (is (empty? (filter #(= :draw (:op %)) (:records decoded)))
+        "Singular 2D transform is a clean no-op with zero draw commands")))
+
+
+(deftest v10-phase2-logical-identity-and-zero-cpu-retention
+  (let [setup (-> (layout2-rig-cfg {} {:resource/retain-cpu? false})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        img-v1 (make-rgba-image 2 2 10 :resource/id :hero :resource/revision 1)
+        img-v1-mismatch (make-rgba-image 4 4 10 :resource/id :hero :resource/revision 1)
+        img-v2 (make-rgba-image 2 2 99 :resource/id :hero :resource/revision 2)
+        _ (terminal/put-frame! (:frames setup) [{:op/kind :draw/image :rect [0 0 8 8] :image/source img-v1}])
+        s1 (cycle-rig setup)
+        tex1 (get-in s1 [:r :static-textures [:id :hero 1] :texture-id])]
+    (is (pos? tex1))
+    (is (= 0 (get-in s1 [:r :residency :cpu-recovery-bytes]))
+        "Zero-CPU-retention mode charges 0 CPU recovery bytes")
+    (is (nil? (get-in s1 [:r :static-textures [:id :hero 1] :bytes]))
+        "Zero-CPU-retention mode does not retain texture bytes")
+    (is (every? #(nil? (:bytes %)) (vals (get-in s1 [:r :static-buffers])))
+        "Zero-CPU-retention mode drops buffer :bytes after :wgpu/write-buffer :wgpu/ok")
+    ;; Mismatched descriptor under the same [:id :hero 1] rejects cleanly.
+    (terminal/put-frame! (:frames s1) [{:op/kind :draw/image :rect [0 0 8 8] :image/source img-v1-mismatch}])
+    (let [s-bad (cycle-rig s1)
+          sig (last (filter #(= :dao.terminal/rejection (:message/kind %)) (values (:signals s-bad))))]
+      (is (= :validation-failure (:reason sig)))
+      ;; Revision 2 retires revision 1's texture into :retired-textures.
+      (terminal/put-frame! (:frames s-bad) [{:op/kind :draw/image :rect [0 0 8 8] :image/source img-v2}])
+      (let [s2 (cycle-rig s-bad)]
+        (is (contains? (get-in s2 [:r :retired-textures]) tex1))
+        (is (= 2 (get-in s2 [:r :logical-resources :hero :revision])))))))
+
+
+(deftest v10-phase2-disjoint-buckets-and-child-view-first-quarantine
+  ;; 2x2 RGBA8 = 16 bytes. Budget = 32 bytes.
+  ;; Upload T1 (16B) and T2 (16B), retire submission 1 & 2, then frame 3 requests T3 (16B).
+  ;; Verify: child views of T1 are destroyed BEFORE T1 parent texture, and
+  ;; :quarantined-destroy-bytes is held until parent :wgpu/ok.
+  (let [setup (-> (layout2-rig-cfg {} {:gpu-texture-budget-bytes 32 :resource/retain-cpu? false})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        t1 (make-rgba-image 2 2 1 :resource/id :t1 :resource/revision 1)
+        t2 (make-rgba-image 2 2 2 :resource/id :t2 :resource/revision 1)
+        t3 (make-rgba-image 2 2 3 :resource/id :t3 :resource/revision 1)
+        _ (terminal/put-frame! (:frames setup) [{:op/kind :draw/image :rect [0 0 4 4] :image/source t1}])
+        s1 (cycle-rig setup)
+        _ (terminal/put-frame! (:frames s1) [{:op/kind :draw/image :rect [0 0 4 4] :image/source t2}])
+        s2 (cycle-rig s1)
+        t1-id (get-in s2 [:r :static-textures [:id :t1 1] :texture-id])
+        t1-view (get-in s2 [:r :static-textures [:id :t1 1] :view-id])]
+    (is (= {:live-bytes 32 :pending-create-bytes 0 :quarantined-destroy-bytes 0 :reserved-bytes 0}
+           (get-in s2 [:r :residency-buckets])))
+    ;; Retire submissions 1 & 2 so T1 is unpinned.
+    (let [[_ ev] (mock/retire-submission (:h s2) 2)
+          _ (stream/append! (:events s2) ev)
+          s2 (cycle-rig s2)
+          _ (terminal/put-frame! (:frames s2) [{:op/kind :draw/image :rect [0 0 4 4] :image/source t3}])
+          ;; Step renderer once (without stepping mock yet): should suspend in :awaiting-eviction
+          ;; and emit ONLY child-view destroy for t1-view (NOT t1-id parent yet!).
+          r-susp (renderer/step-until-blocked (:r s2))
+          fx-after-susp (values (:effects s2))
+          destroys-1 (filter #(= :wgpu/destroy-resource (:effect %)) fx-after-susp)]
+      (is (some? (:awaiting-eviction r-susp)))
+      (is (= 16 (get-in r-susp [:residency-buckets :quarantined-destroy-bytes])))
+      (is (= 16 (get-in r-susp [:residency-buckets :reserved-bytes])))
+      (is (= [t1-view] (mapv :res/id destroys-1))
+          "Child view destroy is emitted strictly before parent texture destroy")
+      ;; Now let mock process view destroy -> renderer emits parent destroy -> mock acks -> frame 3 submits!
+      (let [s3 (settle-rig (assoc s2 :r r-susp))
+            destroys-2 (filter #(= :wgpu/destroy-resource (:effect %)) (values (:effects s3)))]
+        (is (= [t1-view t1-id] (mapv :res/id destroys-2))
+            "Parent texture destroy follows child view destroy")
+        (is (nil? (get-in s3 [:r :awaiting-eviction])))
+        (is (= {:live-bytes 32 :pending-create-bytes 0 :quarantined-destroy-bytes 0 :reserved-bytes 0}
+               (get-in s3 [:r :residency-buckets])))
+        (is (nil? (get-in s3 [:r :static-textures [:id :t1 1]])))
+        (is (some? (get-in s3 [:r :static-textures [:id :t3 1]])))))))
+
+
+(deftest v10-phase2-pinned-lru-eviction-waits-for-retirement
+  ;; Same 32B budget, but submission 1 (reading T1) is STILL IN FLIGHT when Frame 3 arrives.
+  ;; Renderer must suspend without destroying T1 until :wgpu/submission-completed arrives.
+  (let [setup (-> (layout2-rig-cfg {} {:gpu-texture-budget-bytes 32 :resource/retain-cpu? false})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        t1 (make-rgba-image 2 2 11 :resource/id :p1 :resource/revision 1)
+        t2 (make-rgba-image 2 2 22 :resource/id :p2 :resource/revision 1)
+        t3 (make-rgba-image 2 2 33 :resource/id :p3 :resource/revision 1)
+        _ (terminal/put-frame! (:frames setup) [{:op/kind :draw/image :rect [0 0 4 4] :image/source t1}])
+        s1 (cycle-rig setup)
+        _ (terminal/put-frame! (:frames s1) [{:op/kind :draw/image :rect [0 0 4 4] :image/source t2}])
+        s2 (cycle-rig s1)
+        ;; Do NOT retire submission 1 or 2 yet!
+        _ (terminal/put-frame! (:frames s2) [{:op/kind :draw/image :rect [0 0 4 4] :image/source t3}])
+        s-wait (cycle-rig s2)
+        destroys-while-pinned (filter #(= :wgpu/destroy-resource (:effect %)) (values (:effects s-wait)))]
+    (is (some? (get-in s-wait [:r :awaiting-eviction])))
+    (is (empty? destroys-while-pinned) "Pinned textures must not be destroyed before GPU retirement")
+    (is (nil? (get-in s-wait [:r :static-textures [:id :p3 1]])))
+    ;; Now retire submission 1 -> T1 unpins -> settle-rig evicts T1 and submits Frame 3!
+    (let [[_ ev] (mock/retire-submission (:h s-wait) 1)
+          _ (stream/append! (:events s-wait) ev)
+          s3 (settle-rig s-wait)]
+      (is (nil? (get-in s3 [:r :awaiting-eviction])))
+      (is (some? (get-in s3 [:r :static-textures [:id :p3 1]])))
+      (is (nil? (get-in s3 [:r :static-textures [:id :p1 1]]))))))
+
+
+(deftest v10-phase2-per-draw-samplers-and-one-mip-view-clamping
+  (let [bc7-mips [(b/frozen (repeat 16 0)) (b/frozen (repeat 16 0)) (b/frozen (repeat 16 0))]
+        bc7-img {:format :bc7-rgba-unorm :width 4 :height 4 :mips bc7-mips :resource/id :bc7-tex :resource/revision 1}
+        setup (-> (layout2-rig {:compression-features #{:texture-compression-bc}})
+                  (assoc-in [:r :capabilities :compression/features] #{:texture-compression-bc})
+                  (assoc-in [:h :capabilities :compression/features] #{:texture-compression-bc})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        frame [{:op/kind :draw/image :rect [0 0 16 16] :image/source bc7-img
+                :texture/filter :nearest :texture/wrap :repeat :texture/mipmap false}
+               {:op/kind :draw/image :rect [16 0 16 16] :image/source bc7-img
+                :texture/filter :linear :texture/wrap :clamp :texture/mipmap true}]
+        _ (terminal/put-frame! (:frames setup) frame)
+        s1 (cycle-rig setup)
+        tex-id (get-in s1 [:r :static-textures [:id :bc7-tex 1] :texture-id])
+        full-view (get-in s1 [:r :texture-views [tex-id 0 3]])
+        clamped-view (get-in s1 [:r :texture-views [tex-id 0 1]])
+        samplers (get-in s1 [:r :sampler-ids])
+        child-views (get-in s1 [:r :texture-ledger tex-id :child-views])]
+    (is (pos? full-view))
+    (is (pos? clamped-view))
+    (is (not= full-view clamped-view) ":texture/mipmap false creates a distinct 1-mip clamped view")
+    (is (contains? child-views full-view))
+    (is (contains? child-views clamped-view))
+    (is (= 2 (count samplers)) "Distinct filter/wrap/mipmap draws create distinct samplers")
+    (is (contains? samplers [0 0 0 1]))
+    (is (contains? samplers [1 1 1 0]))))
+
+
+(deftest v10-phase2-atlas-lifecycle-and-write-texture-region
+  ;; 1. Direct mock validation of :wgpu/write-texture-region
+  (let [h0 (mock/initial-state {:write-texture-region false})
+        [h1 evs1] (mock/handle-effect h0 {:effect :wgpu/write-texture-region :req/id 1 :device-epoch 1
+                                          :res/id 1 :mip 0 :x 0 :y 0 :w 2 :h 2 :data-bytes (b/frozen (repeat 16 0))})
+        ev1 (first evs1)]
+    (is (= :wgpu/unsupported (:event ev1)))
+    (is (= -8 (:code ev1)))
+    (is (not (:poisoned? h1)) "Unsupported write-texture-region does not poison the device"))
+
+  ;; 2. Full logical atlas lifecycle with arrival-time reader/writer ordering & FIFO patches
+  (let [setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r renderer/handle-effect
+                          {:effect :wgpu/create-atlas :device-epoch 1
+                           :atlas/id :glyphs :atlas/generation 1
+                           :width 8 :height 8 :format :rgba8 :mip-count 1})
+                  cycle-rig)
+        atlas-frame [{:op/kind :draw/image :rect [0 0 8 8] :image/source [:atlas :glyphs 1]}]]
+    (is (= :ready (get-in setup [:r :atlases [:glyphs 1] :status])))
+    (is (= :live (get-in setup [:r :texture-ledger (get-in setup [:r :atlases [:glyphs 1] :texture-id]) :bucket])))
+    ;; Frame 1 reads [:atlas :glyphs 1] -> pins fenced reader seq 1.
+    (terminal/put-frame! (:frames setup) atlas-frame)
+    (let [s1 (cycle-rig setup)
+          ;; Queue two region patches while reader seq 1 is still in flight.
+          patch1 {:effect :wgpu/update-atlas-region :device-epoch 1
+                  :atlas/id :glyphs :atlas/generation 1
+                  :mip 0 :x 0 :y 0 :w 2 :h 2 :data-bytes (b/frozen (repeat 16 1))
+                  :atlas/expected-revision 0}
+          patch2 {:effect :wgpu/update-atlas-region :device-epoch 1
+                  :atlas/id :glyphs :atlas/generation 1
+                  :mip 0 :x 2 :y 0 :w 2 :h 2 :data-bytes (b/frozen (repeat 16 2))
+                  :atlas/expected-revision 1}
+          s2 (-> s1
+                 (update :r renderer/handle-effect patch1)
+                 (update :r renderer/handle-effect patch2)
+                 cycle-rig)]
+      (is (= :waiting-for-readers (get-in s2 [:r :atlases [:glyphs 1] :write-state]))
+          "Patch 1 waits while fenced reader is in flight")
+      (is (= 1 (count (get-in s2 [:r :atlases [:glyphs 1] :queued-patches])))
+          "Patch 2 queues FIFO behind patch 1")
+      (is (= :target-revision-mismatch
+             (try (renderer/handle-effect (:r s2) patch1)
+                  (catch #?(:cljd Object :clj Exception :cljs :default) ex
+                    (:dao.postgraphics/reason (ex-data ex))))))
+      (let [writing (renderer/handle-event (:r s2)
+                                           {:event :wgpu/submission-completed
+                                            :device-epoch 1 :submission-seq 1})]
+        (is (= :write-in-flight (get-in writing [:atlases [:glyphs 1] :write-state])))
+        (is (= :target-revision-mismatch
+               (try (renderer/handle-effect writing patch2)
+                    (catch #?(:cljd Object :clj Exception :cljs :default) ex
+                      (:dao.postgraphics/reason (ex-data ex)))))))
+      ;; Frame 2 arrives while writer holds claim -> suspends in :awaiting-atlas-write!
+      (terminal/put-frame! (:frames s2) atlas-frame)
+      (let [s-wait (cycle-rig s2)]
+        (is (some? (get-in s-wait [:r :awaiting-atlas-write])))
+        (is (empty? (filter #(= :wgpu/write-texture-region (:effect %)) (values (:effects s-wait)))))
+        ;; Retire fenced reader seq 1 -> patch 1 writes -> patch 2 writes -> Frame 2 resumes & presents!
+        (let [[_ ev] (mock/retire-submission (:h s-wait) 1)
+              _ (stream/append! (:events s-wait) ev)
+              s3 (settle-rig s-wait)
+              writes (filter #(= :wgpu/write-texture-region (:effect %)) (values (:effects s3)))]
+          (is (= 2 (count writes)) "Both FIFO patches execute in order after reader retires")
+          (is (= [0 2] (mapv :x writes)))
+          (is (= 2 (get-in s3 [:r :atlases [:glyphs 1] :committed-rev])))
+          (is (= :idle (get-in s3 [:r :atlases [:glyphs 1] :write-state])))
+          (is (nil? (get-in s3 [:r :awaiting-atlas-write])))
+          ;; Device loss emits :wgpu/atlas-lost for active atlases.
+          (stream/append! (:events s3) {:event :wgpu/device-lost :device-epoch 1})
+          (let [lost (cycle-rig s3)]
+            (is (some #(and (= :wgpu/atlas-lost (:event %))
+                            (= :glyphs (:atlas/id %))
+                            (= 1 (:atlas/generation %)))
+                      (get-in lost [:r :atlas-events]))))))
+      ;; Bad atlas patch params and out-of-range generation fail cleanly without losing atlas.
+      (doseq [bad-req [(assoc patch1 :atlas/generation (inc b/max-id))
+                       (assoc patch1 :mip 1)
+                       (assoc patch1 :x 8 :w 2)
+                       (assoc patch1 :w 0)
+                       (assoc patch1 :data-bytes (b/frozen [1 2 3]))]]
+        (is (= :validation-failure
+               (:dao.postgraphics/reason (rejection-data #(renderer/handle-effect (:r s1) bad-req))))))
+      (is (= :ready (get-in s1 [:r :atlases [:glyphs 1] :status])))
+      (is (= 0 (get-in s1 [:r :atlases [:glyphs 1] :committed-rev]))))))
+
+
+(deftest v10-transform-workload-reuses-sixteen-image-geometries
+  (let [images (mapv (fn [i] (make-rgba-image 2 2 i :cache-key [:pan-zoom i])) (range 16))
+        draws (mapv (fn [i image]
+                      {:op/kind :draw/image :rect [i i (+ 8 i) 8]
+                       :image/source image}) (range) images)
+        frame (fn [i]
+                (into [{:op/kind :transform/push :translate [(mod i 11) (mod i 17)]
+                        :scale [(+ 1 (/ (mod i 13) 16)) (+ 1 (/ (mod i 19) 16))]}]
+                      (conj draws {:op/kind :transform/pop})))
+        initial (-> (layout2-rig)
+                    (update :r renderer/handle-effect
+                            (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                    cycle-rig)
+        encode (fn [s i]
+                 (renderer/encode-frame s (lower/lower-frame (frame i) config)
+                                        {:surface/id :primary}))
+        vertex-count (fn [effects]
+                       (count (filter #(and (= :wgpu/create-buffer (:effect %)) (= 3 (:usage %))) effects)))
+        [warm warm-effects] (encode (:r initial) 0)
+        added (second (reduce (fn [[s n] i]
+                                (let [[s effects] (encode s i)]
+                                  [s (+ n (vertex-count effects))]))
+                              [warm 0] (range 1 1001)))]
+    (is (= 16 (vertex-count warm-effects)))
+    (is (zero? added))))
+
+
+(deftest v10-atlas-view-failure-keeps-parent-charged-until-destroy-ack
+  (let [s (renderer/handle-effect (:r (layout2-rig))
+                                  {:effect :wgpu/create-atlas :device-epoch 1
+                                   :atlas/id :glyphs :atlas/generation 1
+                                   :width 2 :height 2 :format :rgba8})
+        [parent view] (:outbound-pending s)
+        ack (fn [s e tag] (renderer/handle-event s {:event tag :device-epoch 1 :req/id (:req/id e)}))
+        s (ack (assoc s :outbound-pending []) parent :wgpu/ok)
+        failed (ack s view :wgpu/error)
+        [destroy] (:outbound-pending failed)]
+    (is (= 16 (get-in s [:residency-buckets :pending-create-bytes])))
+    (is (= :lost (get-in failed [:atlases [:glyphs 1] :status])))
+    (is (= [:wgpu/destroy-resource (:res/id parent)] ((juxt :effect :res/id) destroy)))
+    (is (= 16 (get-in failed [:residency-buckets :quarantined-destroy-bytes])))
+    (is (= 0 (get-in (ack failed destroy :wgpu/ok) [:residency-buckets :quarantined-destroy-bytes])))))
+
+
+(deftest v10-eviction-suspended-frame-keeps-atlas-revision
+  (let [setup (-> (layout2-rig-cfg {} {:gpu-texture-budget-bytes 32})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r renderer/handle-effect
+                          {:effect :wgpu/create-atlas :device-epoch 1 :atlas/id :glyphs
+                           :atlas/generation 1 :width 2 :height 2 :format :rgba8})
+                  cycle-rig)
+        draw (fn [source] {:op/kind :draw/image :rect [0 0 8 8] :image/source source})
+        _ (terminal/put-frame! (:frames setup) [(draw (make-rgba-image 2 2 1))])
+        first-frame (cycle-rig setup)
+        [_ retired] (mock/retire-submission (:h first-frame) 1)
+        _ (stream/append! (:events first-frame) retired)
+        _ (terminal/put-frame! (:frames first-frame)
+                               [(draw (make-rgba-image 2 2 2)) (draw [:atlas :glyphs 1])])
+        suspended (renderer/step-until-blocked (:r first-frame))
+        waiting (renderer/handle-effect suspended
+                                        {:effect :wgpu/update-atlas-region :device-epoch 1
+                                         :atlas/id :glyphs :atlas/generation 1
+                                         :atlas/expected-revision 0 :x 0 :y 0 :w 2 :h 1
+                                         :data-bytes (b/frozen (repeat 8 27))})
+        resumed (settle-rig (assoc first-frame :r waiting))]
+    (is (some? (:awaiting-eviction suspended)))
+    (is (= :waiting-for-readers (get-in waiting [:atlases [:glyphs 1] :write-state])))
+    (is (= 1 (get-in resumed [:r :terminal :presented-frame-id])))
+    (is (= :waiting-for-readers (get-in resumed [:r :atlases [:glyphs 1] :write-state])))
+    (let [[_ retired] (mock/retire-submission (:h resumed) 2)
+          _ (stream/append! (:events resumed) retired)
+          completed (settle-rig resumed)]
+      (is (= 1 (get-in completed [:r :atlases [:glyphs 1] :committed-rev]))))))
+
+
+(deftest v10-anonymous-texture-cache-keys-retain-only-digests
+  (let [setup (-> (layout2-rig-cfg {} {:resource/retain-cpu? false})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        rgba (make-rgba-image 8 8 219)
+        bc (compressed-image :bc7-rgba-unorm 16 16)
+        _ (terminal/put-frame! (:frames setup)
+                               (into (image-frame rgba) (image-frame bc)))
+        state (:r (cycle-rig setup))
+        entries (:static-textures state)
+        cache-keys (set (keys entries))]
+    (is (= 2 (count cache-keys)))
+    (is (= cache-keys (into #{} (keep :cache-key) (vals (:texture-ledger state)))))
+    (doseq [[k entry] entries]
+      (is (every? #(= 32 (count %)) (if (= :compressed (first k)) (peek k) [(peek k)])))
+      (is (empty? (select-keys entry [:bytes :mips]))))
+    (is (zero? (get-in state [:residency :cpu-recovery-bytes])))))
+
+
+(deftest v10-texture-acknowledgments-follow-their-own-surface
+  (let [setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :other {:width 64 :height 64}))
+                  cycle-rig)
+        events (:events setup)
+        ack (fn [s effect tag]
+              (stream/append! events (merge (select-keys effect [:req/id :surface/id])
+                                            {:event tag :device-epoch 1
+                                             :submission-seq 1 :disposition :rejected}))
+              (renderer/step-until-blocked s))
+        _ (terminal/put-frame! (:frames setup)
+                               (image-frame (make-rgba-image 2 2 1 :cache-key :a)))
+        _ (terminal/put-frame! (:frames setup)
+                               {:surface/id :other
+                                :frame (image-frame (make-rgba-image 2 2 2 :cache-key :b))})
+        pending (nth (iterate renderer/step-until-blocked (:r setup)) 2)
+        fx (values (:effects setup))
+        [a b] (filter #(= :wgpu/create-texture (:effect %)) fx)
+        [submit-a] (filter #(= :wgpu/submit-frame (:effect %)) fx)
+        upload-effects (fn [e]
+                         (filter #(and (#{:wgpu/create-texture :wgpu/write-texture :wgpu/create-texture-view}
+                                        (:effect %))
+                                       (= (:res/id e) (or (:texture-id %) (:res/id %)))) fx))
+        bucket (fn [s e] (get-in s [:texture-ledger (:res/id e) :bucket]))
+        a-created (ack pending a :wgpu/ok)
+        submitted (ack a-created submit-a :wgpu/frame-submitted)
+        a-final (reduce #(ack %1 %2 :wgpu/ok) submitted (rest (upload-effects a)))
+        b-final (reduce #(ack %1 %2 :wgpu/error) a-final (upload-effects b))]
+    (is (= [:pending-create :pending-create] (mapv #(bucket pending %) [a b])))
+    (is (= [:pending-create :pending-create] (mapv #(bucket a-created %) [a b])))
+    (is (= [:pending-create :pending-create] (mapv #(bucket submitted %) [a b])))
+    (is (= [:live :pending-create] (mapv #(bucket a-final %) [a b])))
+    (is (= [:live nil] (mapv #(bucket b-final %) [a b])))
+    (is (empty? (:pending-texture-reqs b-final)))))
+
+
+(deftest v10-pre-submit-rollback-order-independent-recovery
+  ;; Texture-write failure followed by sampler failure in the same frame must
+  ;; still wipe non-texture caches so the next frame presents cleanly.
+  (let [setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        img (make-rgba-image 2 2 55 :resource/id :rb-img :resource/revision 1)
+        frame [{:op/kind :draw/image :rect [0 0 8 8] :image/source img
+                :texture/filter :nearest :texture/wrap :repeat}]
+        _ (terminal/put-frame! (:frames setup) frame)
+        r-pending (renderer/step-until-blocked (:r setup))
+        fx (values (:effects setup))
+        write-req (:req/id (first (filter #(= :wgpu/write-texture (:effect %)) fx)))
+        samp-req (:req/id (first (filter #(= :wgpu/create-sampler (:effect %)) fx)))
+        failed (settle-rig (assoc setup :r r-pending :h (assoc (:h setup) :fail {write-req -7 samp-req -7})))]
+    (is (nil? (get-in failed [:r :terminal :presented-frame-id])))
+    (is (= 1 (count (filter #(= :dao.terminal/frame-skipped (:message/kind %)) (values (:signals failed))))))
+    (is (empty? (get-in failed [:r :sampler-ids])))
+    (is (empty? (get-in failed [:r :pipeline-ids])))
+    (is (empty? (get-in failed [:r :static-buffers])))
+    (is (empty? (get-in failed [:r :geometry-cache])))
+    (is (empty? (get-in failed [:r :texture-views])))
+    (is (empty? (get-in failed [:r :failed-frames])))
+    (is (= {:live-bytes 0 :pending-create-bytes 0 :quarantined-destroy-bytes 0 :reserved-bytes 0}
+           (get-in failed [:r :residency-buckets])))
+    (terminal/put-frame! (:frames failed) frame)
+    (let [recovered (cycle-rig (assoc-in failed [:h :fail] {}))]
+      (is (= 0 (get-in recovered [:r :terminal :presented-frame-id])))
+      (is (some #(= :wgpu/frame-presented (:event %)) (values (:events recovered)))))))
+
+
+(deftest v10-clamp-view-failure-and-recovery
+  ;; 1-mip clamp view creation failure must not pollute :texture-views or
+  ;; ledger :child-views, and the next frame requesting the clamp view presents cleanly.
+  (let [bc7-mips [(b/frozen (repeat 16 0)) (b/frozen (repeat 16 0)) (b/frozen (repeat 16 0))]
+        bc7-img {:format :bc7-rgba-unorm :width 4 :height 4 :mips bc7-mips
+                 :resource/id :clamp-bc7 :resource/revision 1}
+        setup (-> (layout2-rig {:compression-features #{:texture-compression-bc}})
+                  (assoc-in [:r :capabilities :compression/features] #{:texture-compression-bc})
+                  (assoc-in [:h :capabilities :compression/features] #{:texture-compression-bc})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        full-frame [{:op/kind :draw/image :rect [0 0 16 16] :image/source bc7-img
+                     :texture/mipmap true}]
+        clamped-frame [{:op/kind :draw/image :rect [0 0 16 16] :image/source bc7-img
+                        :texture/mipmap false}]
+        _ (terminal/put-frame! (:frames setup) full-frame)
+        warm (cycle-rig setup)
+        tex-id (get-in warm [:r :static-textures [:id :clamp-bc7 1] :texture-id])
+        full-view (get-in warm [:r :static-textures [:id :clamp-bc7 1] :view-id])]
+    (is (= 0 (get-in warm [:r :terminal :presented-frame-id])))
+    (is (= #{full-view} (get-in warm [:r :texture-ledger tex-id :child-views])))
+    (terminal/put-frame! (:frames warm) clamped-frame)
+    (let [failed (cycle-rig (assoc-in warm [:h :fail] {:wgpu/create-texture-view -7}))]
+      (is (= 0 (get-in failed [:r :terminal :presented-frame-id])))
+      (is (nil? (get-in failed [:r :texture-views [tex-id 0 1]])))
+      (is (= #{full-view} (get-in failed [:r :texture-ledger tex-id :child-views])))
+      (is (empty? (get-in failed [:r :pending-view-creates])))
+      (is (empty? (get-in failed [:r :failed-frames])))
+      (terminal/put-frame! (:frames failed) clamped-frame)
+      (let [recovered (cycle-rig (assoc-in failed [:h :fail] {}))
+            clamped-view (get-in recovered [:r :texture-views [tex-id 0 1]])]
+        (is (= 1 (get-in recovered [:r :terminal :presented-frame-id])))
+        (is (pos? clamped-view))
+        (is (not= full-view clamped-view))
+        (is (= #{full-view clamped-view}
+               (get-in recovered [:r :texture-ledger tex-id :child-views])))))))
+
+
+(deftest v10-target-class-ledger-debits-and-budget-recovery
+  ;; Persistent target create -> destroy -> budget ledger assertion, plus
+  ;; lifecycle create failure, :target-pool rollback, and XR detach debits.
+  (let [setup (-> (layout2-rig-cfg {} {:gpu-texture-budget-bytes 48 :resource/retain-cpu? false})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        pt-req {:effect :wgpu/create-persistent-target :device-epoch 1
+                :target/id :cache/rt :width 2 :height 2 :format :rgba8}
+        pt-destroy {:effect :wgpu/destroy-persistent-target :device-epoch 1 :target/id :cache/rt}
+        created (cycle-rig (update setup :r renderer/handle-effect pt-req))
+        t1 (make-rgba-image 2 2 1 :resource/id :pt-t1 :resource/revision 1)
+        t2 (make-rgba-image 4 2 2 :resource/id :pt-t2 :resource/revision 1)]
+    ;; 2x2 RGBA8 persistent target = 16B color + 16B depth = 32B :live-bytes.
+    (is (= 32 (get-in created [:r :residency-buckets :live-bytes])))
+    (terminal/put-frame! (:frames created) (image-frame t1))
+    (let [with-t1 (cycle-rig created)
+          destroying (update with-t1 :r renderer/handle-effect pt-destroy)
+          destroyed (cycle-rig destroying)]
+      (is (= 48 (get-in with-t1 [:r :residency-buckets :live-bytes])))
+      (is (= 16 (get-in destroying [:r :residency-buckets :live-bytes])))
+      (is (= 32 (get-in destroying [:r :residency-buckets :quarantined-destroy-bytes])))
+      (is (= {:live-bytes 16 :pending-create-bytes 0 :quarantined-destroy-bytes 0 :reserved-bytes 0}
+             (get-in destroyed [:r :residency-buckets])))
+      ;; Freed 32B allows uploading 32B T2 within the 48B budget.
+      (terminal/put-frame! (:frames destroyed) (image-frame t2))
+      (let [after-t2 (cycle-rig destroyed)]
+        (is (= 1 (get-in after-t2 [:r :terminal :presented-frame-id])))
+        (is (= 48 (get-in after-t2 [:r :residency-buckets :live-bytes])))
+        ;; Lifecycle create failure debits target-class bytes completely.
+        (let [bad-pt (cycle-rig (assoc-in (update after-t2 :r renderer/handle-effect
+                                                  (assoc pt-req :target/id :cache/bad))
+                                          [:h :fail] {:wgpu/create-texture -7}))]
+          (is (nil? (get-in bad-pt [:r :persistent-targets :cache/bad])))
+          (is (empty? (get-in bad-pt [:r :pending-target-creates])))
+          (is (= 48 (get-in bad-pt [:r :residency-buckets :live-bytes])))))))
+
+  ;; :target-pool entries dropped by pre-submit rollback debit ledger and destroy GPU resources.
+  (let [setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        off-empty [{:op/kind :target/push :target/id :off :target/width 2 :target/height 2}
+                   {:op/kind :target/pop}]
+        off-rect [{:op/kind :target/push :target/id :off :target/width 2 :target/height 2}
+                  rect {:op/kind :target/pop}]
+        _ (terminal/put-frame! (:frames setup) off-empty)
+        warm (cycle-rig setup)
+        _ (is (= 32 (get-in warm [:r :residency-buckets :live-bytes])))
+        _ (terminal/put-frame! (:frames warm) off-rect)
+        failed (settle-rig (assoc-in warm [:h :fail] {:wgpu/create-pipeline -7}))]
+    (is (empty? (get-in failed [:r :target-pool])))
+    (is (= 0 (get-in failed [:r :residency-buckets :live-bytes])))
+    (is (= 0 (get-in failed [:r :residency-buckets :quarantined-destroy-bytes])))
+    (is (empty? (filter #{:texture :view} (map :kind (vals (get-in failed [:h :resources])))))))
+
+  ;; detach-xr-surface debits XR-owned :target-pool textures.
+  (let [attached (cycle-rig (update (layout2-rig) :r renderer/handle-effect xr-attach))
+        session (get-in attached [:h :surfaces :stereo :xr/session-epoch])
+        begin (mock/xr-frame-begin (:h attached) :stereo
+                                   {:xr/frame-seq 1 :xr/eyes xr-views :xr/should-render? true})
+        _ (stream/append! (:events attached) begin)
+        _ (terminal/put-frame! (:frames attached)
+                               {:surface/id :stereo :xr/session-epoch session :xr/frame-seq 1
+                                :frame [{:op/kind :target/push :target/id :xr-panel
+                                         :target/width 2 :target/height 2}
+                                        rect {:op/kind :target/pop}
+                                        {:op/kind :xr/eye-begin :xr/eye :left} rect {:op/kind :xr/eye-end}
+                                        {:op/kind :xr/eye-begin :xr/eye :right} rect {:op/kind :xr/eye-end}]})
+        rendered (cycle-rig attached)
+        _ (is (= 32 (get-in rendered [:r :residency-buckets :live-bytes])))
+        detached (cycle-rig (update rendered :r renderer/handle-effect
+                                    (surface-request :xr/detach-session :stereo
+                                                     {:xr/session-epoch session})))]
+    (is (empty? (get-in detached [:r :target-pool])))
+    (is (= {:live-bytes 0 :pending-create-bytes 0 :quarantined-destroy-bytes 0 :reserved-bytes 0}
+           (get-in detached [:r :residency-buckets])))
+    (is (empty? (filter #{:texture :view} (map :kind (vals (get-in detached [:h :resources]))))))))
+
+
+(deftest v10-phase2-writer-initiated-unfenced-drain
+  (let [setup (-> (layout2-rig {:gpu-completion-events false :blocking-drain true})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r renderer/handle-effect
+                          {:effect :wgpu/create-atlas :device-epoch 1
+                           :atlas/id :glyphs :atlas/generation 1
+                           :width 8 :height 8 :format :rgba8 :mip-count 1})
+                  cycle-rig)
+        atlas-frame [{:op/kind :draw/image :rect [0 0 8 8] :image/source [:atlas :glyphs 1]}]
+        patch1 {:effect :wgpu/update-atlas-region :device-epoch 1
+                :atlas/id :glyphs :atlas/generation 1
+                :mip 0 :x 0 :y 0 :w 2 :h 2 :data-bytes (b/frozen (repeat 16 1))
+                :atlas/expected-revision 0}
+        patch2 {:effect :wgpu/update-atlas-region :device-epoch 1
+                :atlas/id :glyphs :atlas/generation 1
+                :mip 0 :x 2 :y 0 :w 2 :h 2 :data-bytes (b/frozen (repeat 16 2))
+                :atlas/expected-revision 1}]
+    ;; 1. Unfenced frame reads atlas -> patch arrives -> dispatch-atlas-write-if-ready initiates drain.
+    (terminal/put-frame! (:frames setup) atlas-frame)
+    (let [s1 (cycle-rig setup)
+          _ (is (= 1 (count (get-in s1 [:r :in-flight-unfenced]))))
+          _ (is (seq (get-in s1 [:r :atlas-readers [:glyphs 1 :unfenced]])))
+          r-draining (renderer/handle-effect (:r s1) patch1)]
+      (is (some? (:awaiting-drain r-draining)))
+      (is (= :waiting-for-readers (get-in r-draining [:atlases [:glyphs 1] :write-state])))
+      (is (some #(= :wgpu/poll (:effect %)) (:outbound-pending r-draining)))
+      (is (not-any? #(= :wgpu/write-texture-region (:effect %)) (:outbound-pending r-draining)))
+      (let [s2 (settle-rig (assoc s1 :r r-draining))]
+        (is (nil? (get-in s2 [:r :awaiting-drain])))
+        (is (empty? (get-in s2 [:r :in-flight-unfenced])))
+        (is (= 1 (get-in s2 [:r :atlases [:glyphs 1] :committed-rev])))
+        (is (= :idle (get-in s2 [:r :atlases [:glyphs 1] :write-state])))
+        ;; 2. Pending reader + patch -> :wgpu/frame-submitted promotes to :unfenced -> drain -> write.
+        (terminal/put-frame! (:frames s2) atlas-frame)
+        (let [r-pending (renderer/step-until-blocked (:r s2))
+              r-patched (renderer/handle-effect r-pending patch2)
+              _ (is (nil? (:awaiting-drain r-patched)))
+              h-submitted (mock/step-until-blocked (:h s2))
+              r-draining-2 (renderer/step-until-blocked r-patched)]
+          (is (some? (:awaiting-drain r-draining-2)))
+          (is (= :waiting-for-readers (get-in r-draining-2 [:atlases [:glyphs 1] :write-state])))
+          (let [s3 (settle-rig (assoc s2 :r r-draining-2 :h h-submitted))]
+            (is (= 2 (get-in s3 [:r :atlases [:glyphs 1] :committed-rev])))
+            (is (= :idle (get-in s3 [:r :atlases [:glyphs 1] :write-state])))))))))
+
+
+(deftest v10-phase2-destroy-failure-orders-and-buckets
+  (let [prepare (fn []
+                  (let [setup (-> (layout2-rig-cfg {} {:gpu-texture-budget-bytes 32 :resource/retain-cpu? false})
+                                  (update :r renderer/handle-effect
+                                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                                  cycle-rig)
+                        t1 (make-rgba-image 2 2 1 :resource/id :df-1 :resource/revision 1)
+                        t2 (make-rgba-image 2 2 2 :resource/id :df-2 :resource/revision 1)
+                        t3 (make-rgba-image 2 2 3 :resource/id :df-3 :resource/revision 1)]
+                    (terminal/put-frame! (:frames setup) (image-frame t1))
+                    (let [r-p1 (renderer/step-until-blocked (:r setup))]
+                      ;; Pending create bucket check before mock ack.
+                      (is (= {:live-bytes 0 :pending-create-bytes 16 :quarantined-destroy-bytes 0 :reserved-bytes 0}
+                             (:residency-buckets r-p1)))
+                      (let [s1 (cycle-rig (assoc setup :r r-p1))
+                            _ (terminal/put-frame! (:frames s1) (image-frame t2))
+                            s2 (cycle-rig s1)
+                            [_ ev] (mock/retire-submission (:h s2) 2)
+                            _ (stream/append! (:events s2) ev)
+                            s2 (cycle-rig s2)]
+                        (is (= {:live-bytes 32 :pending-create-bytes 0 :quarantined-destroy-bytes 0 :reserved-bytes 0}
+                               (get-in s2 [:r :residency-buckets])))
+                        (terminal/put-frame! (:frames s2) (image-frame t3))
+                        (let [r-susp (renderer/step-until-blocked (:r s2))
+                              view-destroy (last (filter #(= :wgpu/destroy-resource (:effect %))
+                                                         (values (:effects s2))))]
+                          {:rig s2 :r-susp r-susp :view-destroy view-destroy})))))
+        ;; Order 1: child-view-fail
+        {:keys [rig r-susp view-destroy]} (prepare)
+        _ (is (= {:live-bytes 16 :pending-create-bytes 0 :quarantined-destroy-bytes 16 :reserved-bytes 16}
+                 (:residency-buckets r-susp)))
+        r-view-err (renderer/handle-event r-susp {:event :wgpu/error :device-epoch 1
+                                                  :req/id (:req/id view-destroy) :code -7})
+        _ (is (true? (get-in r-view-err [:awaiting-eviction :failed?])))
+        s-child-fail (cycle-rig (assoc rig :r r-view-err))]
+    (is (nil? (get-in s-child-fail [:r :awaiting-eviction])))
+    (is (= {:live-bytes 16 :pending-create-bytes 0 :quarantined-destroy-bytes 16 :reserved-bytes 0}
+           (get-in s-child-fail [:r :residency-buckets])))
+    (is (= :wgpu/error (:reason (last (values (:signals s-child-fail))))))
+    ;; Order 2: parent-destroy-fail
+    (let [{:keys [rig r-susp]} (prepare)
+          h-view-ok (mock/step-until-blocked (:h rig))
+          r-parent-pending (renderer/step-until-blocked r-susp)
+          parent-destroy (last (filter #(= :wgpu/destroy-resource (:effect %))
+                                       (values (:effects rig))))
+          r-parent-err (renderer/handle-event r-parent-pending
+                                              {:event :wgpu/error :device-epoch 1
+                                               :req/id (:req/id parent-destroy) :code -7})]
+      (is (= {:live-bytes 16 :pending-create-bytes 0 :quarantined-destroy-bytes 16 :reserved-bytes 16}
+             (:residency-buckets r-parent-pending)))
+      (is (true? (get-in r-parent-err [:awaiting-eviction :failed?])))
+      (let [s-parent-fail (cycle-rig (assoc rig :r r-parent-err :h h-view-ok))]
+        (is (nil? (get-in s-parent-fail [:r :awaiting-eviction])))
+        (is (= {:live-bytes 16 :pending-create-bytes 0 :quarantined-destroy-bytes 16 :reserved-bytes 0}
+               (get-in s-parent-fail [:r :residency-buckets])))
+        (is (= :wgpu/error (:reason (last (values (:signals s-parent-fail))))))))))
+
+
+(deftest v10-phase2-detach-during-eviction-and-duplicate-atlas-patch
+  ;; 1. Surface detach during :awaiting-eviction releases reservation & admission reader.
+  (let [setup (-> (layout2-rig-cfg {} {:gpu-texture-budget-bytes 48 :resource/retain-cpu? false})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :secondary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r renderer/handle-effect
+                          {:effect :wgpu/create-atlas :device-epoch 1 :atlas/id :glyphs
+                           :atlas/generation 1 :width 2 :height 2 :format :rgba8})
+                  cycle-rig)
+        t1 (make-rgba-image 2 2 1 :resource/id :det-1 :resource/revision 1)
+        t2 (make-rgba-image 2 2 2 :resource/id :det-2 :resource/revision 1)
+        t3 (make-rgba-image 2 2 3 :resource/id :det-3 :resource/revision 1)]
+    (terminal/put-frame! (:frames setup) (image-frame t1))
+    (let [s1 (cycle-rig setup)
+          _ (terminal/put-frame! (:frames s1) (image-frame t2))
+          s2 (cycle-rig s1)
+          [_ ev] (mock/retire-submission (:h s2) 2)
+          _ (stream/append! (:events s2) ev)
+          s2 (cycle-rig s2)]
+      (terminal/put-frame! (:frames s2)
+                           {:surface/id :secondary
+                            :frame (into (image-frame t3) (image-frame [:atlas :glyphs 1]))})
+      (let [r-susp (renderer/step-until-blocked (:r s2))
+            _ (is (some? (:awaiting-eviction r-susp)))
+            _ (is (= 16 (get-in r-susp [:residency-buckets :reserved-bytes])))
+            _ (is (contains? (get-in r-susp [:atlas-readers [:glyphs 1 :admission]]) :eviction))
+            r-detached (renderer/handle-effect r-susp (surface-request :wgpu/detach-surface :secondary {}))]
+        (is (nil? (:awaiting-eviction r-detached)))
+        (is (= 0 (get-in r-detached [:residency-buckets :reserved-bytes])))
+        (is (empty? (get-in r-detached [:atlas-readers [:glyphs 1 :admission]]))))))
+
+  ;; 2. Already-committed duplicate atlas patch is a no-op.
+  (let [setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r renderer/handle-effect
+                          {:effect :wgpu/create-atlas :device-epoch 1 :atlas/id :dup
+                           :atlas/generation 1 :width 4 :height 4 :format :rgba8})
+                  cycle-rig)
+        patch {:effect :wgpu/update-atlas-region :device-epoch 1
+               :atlas/id :dup :atlas/generation 1 :mip 0 :x 0 :y 0 :w 2 :h 2
+               :data-bytes (b/frozen (repeat 16 7)) :atlas/expected-revision 0}
+        committed (settle-rig (update setup :r renderer/handle-effect patch))
+        after-dup (renderer/handle-effect (:r committed) patch)]
+    (is (= 1 (get-in committed [:r :atlases [:dup 1] :committed-rev])))
+    (is (= (:r committed) after-dup))))
+
+
+(deftest v10-phase2-two-surface-pinning-competition-and-non-evictable-target
+  (let [setup (-> (layout2-rig-cfg {} {:gpu-texture-budget-bytes 64 :resource/retain-cpu? false})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :secondary {:width 64 :height 64}))
+                  cycle-rig
+                  (update :r renderer/handle-effect
+                          {:effect :wgpu/create-persistent-target :device-epoch 1
+                           :target/id :cache/rt :width 2 :height 2 :format :rgba8})
+                  cycle-rig)
+        t1 (make-rgba-image 2 2 1 :resource/id :ts-1 :resource/revision 1)
+        t2 (make-rgba-image 2 2 2 :resource/id :ts-2 :resource/revision 1)
+        t3 (make-rgba-image 2 2 3 :resource/id :ts-3 :resource/revision 1)
+        t4 (make-rgba-image 2 2 4 :resource/id :ts-4 :resource/revision 1)
+        t5 (make-rgba-image 4 3 5 :resource/id :ts-5 :resource/revision 1)]
+    ;; 32B non-evictable target + 16B T1 (pinned by :primary seq 1) + 16B T2 (pinned by :secondary seq 2) = 64B.
+    (terminal/put-frame! (:frames setup) (image-frame t1))
+    (let [s1 (cycle-rig setup)
+          _ (terminal/put-frame! (:frames s1) {:surface/id :secondary :frame (image-frame t2)})
+          s2 (cycle-rig s1)]
+      (is (= 64 (get-in s2 [:r :residency-buckets :live-bytes])))
+      ;; Both :primary (T3) and :secondary (T4) queue behind eviction while T1 and T2 are pinned.
+      (terminal/put-frame! (:frames s2) (image-frame t3))
+      (terminal/put-frame! (:frames s2) {:surface/id :secondary :frame (image-frame t4)})
+      (let [waiting (cycle-rig s2)]
+        (is (= :primary (get-in waiting [:r :awaiting-eviction :surface/id])))
+        (is (empty? (filter #(= :wgpu/destroy-resource (:effect %)) (values (:effects waiting)))))
+        ;; Retire seq 1 (:primary): T1 unpins while T2 remains pinned by :secondary.
+        ;; :primary's reservation guarantees T3 wins T1's freed 16B ahead of :secondary's T4.
+        (let [[_ ev1] (mock/retire-submission (:h waiting) 1)
+              _ (stream/append! (:events waiting) ev1)
+              s3 (settle-rig waiting)]
+          (is (some? (get-in s3 [:r :static-textures [:id :ts-3 1]])))
+          (is (nil? (get-in s3 [:r :static-textures [:id :ts-1 1]])))
+          (is (some? (get-in s3 [:r :static-textures [:id :ts-2 1]])))
+          (is (= :secondary (get-in s3 [:r :awaiting-eviction :surface/id])))
+          ;; Retire seq 2 (:secondary): T2 unpins & evicts, T4 admits; :cache/rt stays untouched.
+          (let [[_ ev2] (mock/retire-submission (:h s3) 2)
+                _ (stream/append! (:events s3) ev2)
+                s4 (settle-rig s3)]
+            (is (nil? (get-in s4 [:r :awaiting-eviction])))
+            (is (some? (get-in s4 [:r :static-textures [:id :ts-4 1]])))
+            (is (contains? (get-in s4 [:r :persistent-targets]) :cache/rt))
+            ;; Frame needing 48B refuses with :wgpu/resource-budget-exceeded because 32B target is non-evictable.
+            (terminal/put-frame! (:frames s4) (image-frame t5))
+            (let [rejected (cycle-rig s4)
+                  sig (last (filter #(= :dao.terminal/rejection (:message/kind %)) (values (:signals rejected))))]
+              (is (= :wgpu/resource-budget-exceeded (:reason sig)))
+              (is (contains? (get-in rejected [:r :persistent-targets]) :cache/rt)))))))))

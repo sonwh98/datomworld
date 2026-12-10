@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.terminal :as terminal]
+            [dao.postgraphics.wgpu-renderer :as renderer]
             [dao.postgraphics.web.gpu.device :as device]
             [dao.postgraphics.web.gpu.lifecycle :as lifecycle]
             [dao.postgraphics.web.pipeline :as pipeline]
@@ -40,23 +41,71 @@
         (set! (.-height canvas) h)))))
 
 
+(defn- observe-queue-completion!
+  [^js queue gpu-state closed? event-stream fact]
+  (-> (.onSubmittedWorkDone queue)
+      (.then (fn []
+               (when (and event-stream
+                          (not @closed?)
+                          (= :ready (:state @gpu-state))
+                          (= (:device-epoch fact) (:device-epoch @gpu-state)))
+                 (stream/append! event-stream (assoc fact :event :wgpu/submission-completed))))
+             (fn [_] nil))))
+
+
 (defn- present-software!
   [^js canvas lowered]
   (resize-canvas! canvas)
   (sw/submit-software! canvas lowered))
 
 
+(def webgpu-capabilities
+  "v10 §2.5 capability map for the browser WebGPU backend."
+  {:gpu-completion-events true
+   :blocking-drain false
+   :irrevocable-submit-acceptance true
+   :mixed-2d-3d-order true
+   :offscreen-target-transitions true
+   :stencil-clip true
+   :instanced-2d true
+   :msdf-glyph true
+   :write-texture-region true
+   :mesh-3d-lit true
+   :mesh-3d-shadowed true
+   :layout-2-post true
+   :lru-eviction true})
+
+
+(def canvas2d-capabilities
+  "v10 §2.5 capability map for the browser Canvas2D software fallback."
+  {:gpu-completion-events false
+   :blocking-drain false
+   :irrevocable-submit-acceptance false
+   :mixed-2d-3d-order false
+   :offscreen-target-transitions false
+   :stencil-clip true
+   :instanced-2d false
+   :msdf-glyph false
+   :write-texture-region false
+   :mesh-3d-lit false
+   :mesh-3d-shadowed false
+   :layout-2-post false
+   :lru-eviction false})
+
+
 (defn- choose-backend
-  "Returns {:submit! :supports-render-targets? :supports-image?} for the
-   active renderer, chosen synchronously from WebGPU availability."
+  "Returns {:submit! :supports-render-targets? :supports-image? :capabilities}
+   for the active renderer, chosen synchronously from WebGPU availability."
   []
   (if (gpu/gpu-available?)
     {:submit! gpu/submit-webgpu!,
      :supports-render-targets? true,
-     :supports-image? true}
+     :supports-image? true,
+     :capabilities webgpu-capabilities}
     {:submit! present-software!,
      :supports-render-targets? false,
-     :supports-image? false}))
+     :supports-image? false,
+     :capabilities canvas2d-capabilities}))
 
 
 ;; ---------------------------------------------------------------------------
@@ -74,9 +123,10 @@
    binding starts no timer."
   [canvas frame-stream
    {:keys [viewport-size resource-cache backend signal-stream event-stream], :as opts}]
-  (let [{:keys [submit! supports-render-targets? supports-image?]}
+  (let [{:keys [submit! supports-render-targets? supports-image? capabilities]}
         (or backend (choose-backend))
         gpu? (= submit! gpu/submit-webgpu!)
+        backend-caps (or capabilities (if gpu? webgpu-capabilities canvas2d-capabilities))
         platform-host (:platform-host opts)
         xr-frame* (atom nil)
         xr-session* (atom nil)
@@ -85,6 +135,7 @@
         gpu-state (when gpu? (device/canvas-state canvas))
         persistent-targets (atom {})
         binding* (atom nil)
+        submission-seq (atom 0)
         host {:canvas canvas :device-options (:device-options opts)
               :platform-host platform-host :xr-frame* xr-frame* :gpu-state gpu-state
               :persistent-targets persistent-targets :event-stream event-stream
@@ -143,9 +194,17 @@
                            (let [active @xr-frame*
                                  config (lower-opts)
                                  lowered (lower/lower-frame (frame-ops frame) config)
+                                 caps (merge backend-caps (when gpu-state (:capabilities @gpu-state)))
+                                 support (renderer/frame-supported? caps lowered)
                                  over (:over-canvas platform-host)
                                  split? (seq (:platform-view/splits lowered))
                                  {:keys [width height]} (:viewport lowered)]
+                             (when-not (:supported? support)
+                               (throw (ex-info (str "[wgpu/unsupported] " (:reason support))
+                                               {:dao.postgraphics/reason :wgpu/unsupported
+                                                :event :wgpu/unsupported :code -8
+                                                :capability (:capability support)
+                                                :reason (:reason support)})))
                              (when (and active (seq (:platform-view/bounds lowered)))
                                (xr/unsupported! :platform-view))
                              (cond
@@ -154,7 +213,20 @@
                                                    {:over-canvas over
                                                     :eye-targets (:eye-targets active)
                                                     :persistent-targets @persistent-targets
-                                                    :submit-layers! (:submit-layers! active)})
+                                                    :submit-layers! (:submit-layers! active)
+                                                    :on-accepted!
+                                                    (let [req-id (:next-submission-id @binding*)
+                                                          surface-epoch (or (:surface-epoch @gpu-state) 1)]
+                                                      (fn [queue]
+                                                        (let [fact {:device-epoch (:device-epoch @gpu-state)
+                                                                    :surface-epoch surface-epoch
+                                                                    :req/id req-id
+                                                                    :submission-seq (swap! submission-seq inc)}]
+                                                          (observe-queue-completion!
+                                                            queue gpu-state closed? event-stream fact)
+                                                          (when event-stream
+                                                            (stream/append! event-stream
+                                                                            (assoc fact :event :wgpu/frame-submitted))))))})
                                (and over (= submit! present-software!))
                                (let [{upper true lower false} (group-by
                                                                 (fn [pass] (= :over-layer (:layer pass)))
@@ -225,7 +297,7 @@
                                :device-epoch ready-epoch,
                                :surface-epoch 1,
                                :surface-format (or (pipeline/format-code (:format @gpu-state)) 2),
-                               :capabilities (:capabilities @gpu-state)})))
+                               :capabilities (merge webgpu-capabilities (:capabilities @gpu-state))})))
         on-device-error (fn [epoch message]
                           (when-not @closed?
                             (let [msg (str (or message "WebGPU device init failed"))
@@ -249,14 +321,22 @@
     (assoc host :generation-id (:generation-id @binding*))))
 
 
+(def ^:private progress-statuses #{:presented :rejected :gap})
+
+
 (defn- tick!
-  "Steps the host's binding until it is blocked (or the step bound is hit)
-   and returns the last step status. The widget's interval is the only
-   caller outside tests."
-  [{:keys [binding*]}]
-  (let [{:keys [binding status]} (terminal/step-until-blocked @binding*)]
-    (reset! binding* binding)
-    status))
+  "Steps the host's binding one frame per iteration until blocked (or max-steps
+   is reached) and returns the last step status. Keeping :binding* updated on
+   every step ensures multi-frame ticks correlate each presentation with its
+   allocated submission ID. The widget's interval is the only caller outside tests."
+  ([host] (tick! host 64))
+  ([{:keys [binding*]} max-steps]
+   (loop [n 0]
+     (let [{:keys [binding status]} (terminal/step @binding*)]
+       (reset! binding* binding)
+       (if (and (contains? progress-statuses status) (< (inc n) max-steps))
+         (recur (inc n))
+         status)))))
 
 
 (defn effect!
