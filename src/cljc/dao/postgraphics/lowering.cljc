@@ -521,7 +521,7 @@
 
 
 (defn- validate-2d!
-  [op model-stack target-stack produced-targets {:keys [supports-image?] :as opts}]
+  [op model-stack target-stack produced-targets {:keys [supports-image?] :as opts} validated-atlases]
   (when-not (matrix4-affine? (first model-stack))
     (v/reject! (str "Invalid 2D affine matrix for " (:op/kind op))))
   (case (:op/kind op)
@@ -561,8 +561,12 @@
                      (when-not (#{:start :center :end} (:align op))
                        (v/reject!
                          "draw/text :align must be :start, :center, or :end")))
-                   (when (and (contains? op :font/atlas) (some? (:font/atlas op)))
-                     (v/check-font-atlas! (:font/atlas op)))
+                   (when-some [atlas (:font/atlas op)]
+                     ;; Atlas identity names an immutable snapshot within this pass.
+                     (let [key [(:atlas/id atlas) (:atlas/generation atlas 0)]]
+                       (when-not (contains? @validated-atlases key)
+                         (v/check-font-atlas! atlas)
+                         (vswap! validated-atlases conj key))))
                    (when (contains? op :halo-width)
                      (let [hw (:halo-width op)
                            atlas-kind (or (get-in op [:font/atlas :atlas/kind]) :alpha)]
@@ -876,7 +880,8 @@
   ([frame] (validate-frame! frame {}))
   ([frame opts]
    (when-not (vector? frame) (v/reject! "Frame must be a vector"))
-   (let [layer-count (validate-eye-scopes! frame opts)
+   (let [validated-atlases (volatile! #{})
+         layer-count (validate-eye-scopes! frame opts)
          version (or (:postgraphics/version opts)
                      (if (= :xr-stereo (:surface/kind opts)) 9 4))]
      (loop [ops (seq frame)
@@ -1282,7 +1287,7 @@
                (do
                  (when (and (pos? stencil-depth) (= :depth (:format (first target-stack))))
                    (v/reject! "Stencil clipping cannot draw into a :depth render target"))
-                 (validate-2d! op model-stack target-stack produced-targets opts)
+                 (validate-2d! op model-stack target-stack produced-targets opts validated-atlases)
                  (recur (next ops)
                         model-stack
                         clip-stack

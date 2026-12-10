@@ -412,17 +412,15 @@
   ([ctx atlas-snap]
    (let [tex (:atlas/texture atlas-snap)]
      (cond
-       (or (nil? tex)
-           (= :font-atlas (:cache-key tex))
-           (and (= :default/ascii-alpha (:atlas/id atlas-snap))
-                (zero? (:atlas/generation atlas-snap 0))))
+       (or (nil? tex) (font/embedded-atlas-texture? tex))
        (font-atlas! ctx)
 
        (map? tex)
-       (texture-entry! ctx (if (or (:cache-key tex) (:source-id tex))
-                             tex
-                             (assoc tex :cache-key [:font-atlas (:atlas/id atlas-snap)
-                                                    (:atlas/generation atlas-snap 0)])))
+       (let [tex (cond-> tex (= :font-atlas (:cache-key tex)) (dissoc :cache-key))]
+         (texture-entry! ctx (if (or (:cache-key tex) (:source-id tex))
+                               tex
+                               (assoc tex :cache-key [:font-atlas (:atlas/id atlas-snap)
+                                                      (:atlas/generation atlas-snap 0)]))))
 
        :else
        (v/reject! :unsupported-op "WebGPU browser backend requires static map :atlas/texture on :font/atlas")))))

@@ -403,7 +403,11 @@
                    (pos? (or (:halo-width draw)
                              (get-in draw [:op :halo-width])
                              0))))
-      (unsupported! :msdf-glyph "Canvas2D backend does not support MSDF or halo text")))
+      (unsupported! :msdf-glyph "Canvas2D backend does not support MSDF or halo text"))
+    ;; Canvas2D paints with system fonts and cannot sample the supplied glyphs.
+    (when (and (= :draw/text (:op/kind draw))
+               (not (font/embedded-atlas? (or (:font/atlas draw) (get-in draw [:op :font/atlas])))))
+      (unsupported! :custom-font-atlas "Canvas2D backend supports only default font text")))
   (let [^js ctx (.getContext canvas "2d")
         w (int (.-width canvas))
         h (int (.-height canvas))]

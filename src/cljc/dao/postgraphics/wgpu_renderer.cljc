@@ -50,6 +50,11 @@
     :layout-2-post :lru-eviction})
 
 
+(defn- draw-font-atlas
+  [draw]
+  (or (:font/atlas draw) (get-in draw [:op :font/atlas])))
+
+
 (defn frame-supported?
   "Whole-frame capability predicate (v10 §2.5). Evaluated before minting any
    resource effects or executing any pass so unsupported frames fail atomically
@@ -109,6 +114,20 @@
         (and has-msdf? (not (cap? :msdf-glyph)))
         {:supported? false :capability :msdf-glyph
          :reason "Backend does not support MSDF glyph rendering"}
+        (and (false? (:custom-font-atlas caps (not= 1 (:version caps))))
+             (some #(and (= :draw/text (:op/kind %))
+                         (not (font/embedded-atlas? (draw-font-atlas %))))
+                   draws))
+        {:supported? false :capability :custom-font-atlas
+         :reason "Backend supports only default font text"}
+
+        (and (false? (:gpu-font-atlas caps))
+             (some #(and (= :draw/text (:op/kind %))
+                         (vector? (:atlas/texture (draw-font-atlas %))))
+                   draws))
+        {:supported? false :capability :gpu-font-atlas
+         :reason "Browser WebGPU requires a static map for :font/atlas :atlas/texture"}
+
         (and has-lit-3d? (not (cap? :mesh-3d-lit)))
         {:supported? false :capability :mesh-3d-lit
          :reason "Backend does not support lit 3D meshes"}
@@ -1487,13 +1506,13 @@
   [atlas-snap]
   (let [tex (:atlas/texture atlas-snap)]
     (when (map? tex)
-      (if (or (contains? tex :cache-key)
-              (contains? tex :resource/id))
-        tex
-        (if (and (= :default/ascii-alpha (:atlas/id atlas-snap))
-                 (zero? (:atlas/generation atlas-snap 0)))
-          (assoc tex :cache-key :font-atlas)
-          tex)))))
+      (cond
+        (= :font-atlas (:cache-key tex)) (if (font/embedded-atlas-texture? tex)
+                                           tex
+                                           (dissoc tex :cache-key))
+        (or (contains? tex :cache-key) (contains? tex :resource/id)) tex
+        (font/embedded-atlas-texture? tex) (assoc tex :cache-key :font-atlas)
+        :else tex))))
 
 
 (defn- draw-records
@@ -1520,7 +1539,7 @@
                 (when (:lighting-enabled draw)
                   (v/reject! :unsupported-op "External-textured meshes support unlit drawing only")))
             text-atlas (when text?
-                         (font/normalize-atlas (or (:font/atlas draw) (get-in draw [:op :font/atlas]))))
+                         (font/normalize-atlas (draw-font-atlas draw)))
             text-static-tex (when text-atlas (text-static-texture-resource text-atlas))
             image (when (or (= :draw/image op-kind)
                             instanced?
@@ -1661,7 +1680,11 @@
 
 (defn- check-frame-supported!
   [s lowered]
-  (let [res (frame-supported? (:capabilities s) lowered)]
+  (let [caps (:capabilities s)
+        caps (if (= :layout-2 (wire-profile s))
+               caps
+               (assoc (or caps {:version 2}) :custom-font-atlas false))
+        res (frame-supported? caps lowered)]
     (when-not (:supported? res)
       (throw (ex-info (str "[wgpu/unsupported] " (:reason res))
                       {:dao.postgraphics/reason :wgpu/unsupported

@@ -19,7 +19,8 @@
             [dao.postgraphics.web.gpu.device :as device]
             [dao.postgraphics.web.gpu.draw :as draw]
             [dao.postgraphics.web.gpu.resources :as res]
-            [dao.postgraphics.web.pipeline :as pipeline]))
+            [dao.postgraphics.web.pipeline :as pipeline]
+            [dao.postgraphics.wgpu-renderer :as renderer]))
 
 
 (def put-frame! terminal/put-frame!)
@@ -315,7 +316,10 @@
   ([canvas lowered]
    (submit-webgpu! canvas lowered nil))
   ([canvas lowered opts]
-   (let [state-atom (device/canvas-state canvas)]
+   (let [support (renderer/frame-supported? {:gpu-font-atlas false :version 2} lowered)
+         _ (when-not (:supported? support)
+             (pipeline/unsupported! (:reason support) {:capability (:capability support)}))
+         state-atom (device/canvas-state canvas)]
      (case (:state @state-atom)
        (:idle :lost) (do (device/start-init! state-atom canvas)
                          (if (= :initializing (:state @state-atom))

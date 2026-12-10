@@ -113,6 +113,17 @@
       (is (= 12 (count vs)) "Space glyph skipped while 'A' and 'B' emit 6 vertices each")
       (is (= 2 (count (:per-glyph-halo-expansions layout))))
       (is (> (ffirst (drop 6 vs)) 20.0) "'B' starts after both 'A' and 12-unit space")))
+  (testing "Unresolved glyphs do not stop the run or advance the pen"
+    (let [opts {:text "AB" :position [0 0] :font-size 20.0
+                :font/atlas (update (dissoc (make-test-msdf-atlas {}) :atlas/fallback) :atlas/glyphs dissoc 0xFFFD 0x3F)}]
+      (is (= (:vertices (font/layout-text-runs opts))
+             (:vertices (font/layout-text-runs (assoc opts :text "A!B")))))))
+  (testing "Decimal cent boundaries survive binary rounding without rounding up"
+    (let [opts {:text "A" :position [0 0] :font-size 20.0
+                :font/atlas (make-test-msdf-atlas {})}]
+      (doseq [[requested expected] [[0.29 0.29] [0.2899999999999999 0.28]]]
+        (let [layout (font/layout-text-runs (assoc opts :halo-width requested))]
+          (is (= [expected] (mapv :effective-halo-px (:runs layout))))))))
   (testing "0.006 px halo-width floors to q_g = 0.00 px with zero quad or UV expansion"
     (let [msdf (make-test-msdf-atlas {})
           baseline (font/layout-text-runs {:text "A" :position [10 20] :font-size 20.0

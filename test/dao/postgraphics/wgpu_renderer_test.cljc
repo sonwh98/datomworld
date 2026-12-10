@@ -1,5 +1,5 @@
 (ns dao.postgraphics.wgpu-renderer-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             #?(:jolt [jolt.scheme :as scheme])
             [dao.host.bytes :as bytes]
             [dao.postgraphics.binary :as b]
@@ -3685,7 +3685,23 @@
       (is (some #(and (= :texture (:op %)) (= vid (:view-id %))) recs-g))
       (is (contains? (get-in s-gpu [:r :atlas-readers]) [:glyph-atlas 1 :fenced])))
 
-    ;; 6. Legacy (:legacy-mock and raw :native-layout-1) accepts :alpha and refuses :msdf/:halo atomically.
+    ;; 6. Legacy accepts embedded alpha and refuses custom fonts atomically.
+    (testing "Layout-1 refuses a custom alpha atlas with dark RGB"
+      (let [alpha (assoc msdf :atlas/kind :alpha
+                         :atlas/id :default/ascii-alpha :atlas/generation 0
+                         :atlas/texture {:width 64 :height 64
+                                         :rgba (b/frozen (mapcat identity (repeat (* 64 64) [0 0 0 255])))})
+            frame [{:op/kind :draw/text :text "A" :position [10 20] :font/atlas alpha}]
+            legacy (rig {})
+            before-fx (count (values (:effects legacy)))
+            _ (terminal/put-frame! (:frames legacy) frame)
+            rejected (cycle-rig legacy)
+            sig (last (values (:signals rejected)))]
+        (is (= :custom-font-atlas
+               (:capability (renderer/frame-supported? {:version 1} (lower/lower-frame frame config)))))
+        (is (= :dao.terminal/rejection (:message/kind sig)))
+        (is (= :wgpu/unsupported (:reason sig)))
+        (is (= before-fx (count (values (:effects rejected)))))))
     (let [raw-l1-caps {:version 1
                        :enabled-features [0 0]
                        :compression/features #{}

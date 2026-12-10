@@ -420,6 +420,20 @@
   @default-atlas-snapshot)
 
 
+(defn embedded-atlas-texture?
+  "True for the embedded atlas RGBA bytes at their native dimensions."
+  [{:keys [width height rgba]}]
+  (and (= 256 width height) (identical? rgba (atlas-rgba-bytes))))
+
+
+(defn embedded-atlas?
+  "True when text uses the default atlas snapshot."
+  [snapshot]
+  (or (nil? snapshot)
+      (and (embedded-atlas-texture? (:atlas/texture snapshot))
+           (= snapshot (default-atlas)))))
+
+
 (defn normalize-atlas
   "Normalize an optional :font/atlas snapshot, returning (default-atlas) for
    nil and filling derived scalar defaults on custom snapshots."
@@ -589,8 +603,8 @@
         max-halo-texels (min (* px-range 0.5) pad-px)
         segs (when (seq raw-path) (polyline-segments raw-path))
         cps (vec (text/code-points text-str))
-        glyphs (mapv #(lookup-glyph atlas-snap %) cps)
-        total-advance (reduce + 0.0 (map (fn [g] (if g (* (double (:advance g 0.0)) scale) 0.0)) glyphs))
+        glyphs (into [] (keep #(lookup-glyph atlas-snap %)) cps)
+        total-advance (reduce + 0.0 (map #(* (double (:advance % 0.0)) scale) glyphs))
         [pivot start-pen]
         (if segs
           (let [total-len (:end-s (peek segs))
@@ -661,7 +675,12 @@
                           [q-g halo-tx-g halo-ty-g]
                           (if (and msdf? (> halo-w 0.0) (> max-halo-texels 0.0))
                             (let [max-halo-px-g (* max-halo-texels (min px-per-tx-x px-per-tx-y))
-                                  q (/ (double (m/mfloor (* (min halo-w max-halo-px-g) 100.0))) 100.0)
+                                  limit (min halo-w max-halo-px-g)
+                                  ;; Compare in pixels so binary rounding at a cent boundary
+                                  ;; cannot discard an exact cent or exceed the padding limit.
+                                  cents (double (m/mfloor (+ (* limit 100.0) 0.5)))
+                                  nearest (/ cents 100.0)
+                                  q (if (<= nearest limit) nearest (/ (- cents 1.0) 100.0))
                                   htx (clamp-num (/ q (max px-per-tx-x 1.0e-6)) 0.0 max-halo-texels)
                                   hty (clamp-num (/ q (max px-per-tx-y 1.0e-6)) 0.0 max-halo-texels)]
                               [q htx hty])

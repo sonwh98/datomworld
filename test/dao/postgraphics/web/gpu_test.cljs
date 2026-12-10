@@ -170,7 +170,9 @@
                                         (let [d (js->clj desc :keywordize-keys true)]
                                           (swap! log update :bind-groups conj d)
                                           #js {:bindGroup d}))
-                     :createCommandEncoder (fn [] encoder)}
+                     :createCommandEncoder (fn []
+                                             (swap! log update :encoders (fnil inc 0))
+                                             encoder)}
          swap-tex (make-texture #js {:size #js [width height 1] :format format :usage 16})
          context #js {:configure (fn [cfg]
                                    (swap! log update :configures conj
@@ -1068,6 +1070,14 @@
                   :path [[0 0] [24 0] [24 48]] :glyphs-transform? true}
                  {:op/kind :transform/pop}]
           lowered (lower/lower-frame frame (lower-opts 128 128))]
+      (testing "GPU-backed glyph atlases reject the entire frame before encoding"
+        (let [gpu-atlas (assoc aniso-msdf :atlas/texture [:atlas :web/msdf 1])
+              gpu-frame (assoc-in frame [1 :font/atlas] gpu-atlas)
+              before @log
+              err (rejection-data #(webgpu/submit-webgpu! canvas (lower/lower-frame gpu-frame (lower-opts 128 128))))]
+          (is (= :wgpu/unsupported (:dao.postgraphics/reason err)))
+          (is (= :gpu-font-atlas (:capability err)))
+          (is (= before @log))))
       (webgpu/submit-webgpu! canvas lowered)
       (let [shader-codes (map :code (:shaders @log))
             pass-cmds (mapcat :commands (:passes @log))

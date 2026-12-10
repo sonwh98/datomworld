@@ -70,6 +70,7 @@
    :instanced-2d true
    :mesh-2d true
    :msdf-glyph true
+   :gpu-font-atlas false
    :write-texture-region true
    :mesh-3d-lit true
    :mesh-3d-shadowed true
@@ -88,6 +89,7 @@
    :instanced-2d false
    :mesh-2d false
    :msdf-glyph false
+   :custom-font-atlas false
    :write-texture-region false
    :mesh-3d-lit false
    :mesh-3d-shadowed false

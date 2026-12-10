@@ -60,6 +60,8 @@
    :instanced-2d false
    :mesh-2d false
    :msdf-glyph false
+   ;; Paragraph painting uses system fonts and cannot sample the supplied glyphs.
+   :custom-font-atlas false
    :write-texture-region false
    :mesh-3d-lit true
    :mesh-3d-shadowed false
