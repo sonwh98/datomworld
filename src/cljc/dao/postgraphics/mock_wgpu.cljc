@@ -235,7 +235,7 @@
                      (recur (next rs) pass pipe vertex uniform sampled pipe-sampled pipe-lights (conj decoded (assoc r :x x :y y :w sw :h sh))))
           (:draw :draw-indexed)
           (do (b/check! pipe "Missing pipeline")
-              (when (#{1 2 3 4 7 8} (:kind pipe))
+              (when (#{1 2 3 4 7 8 12} (:kind pipe))
                 (b/check! (seq sampled) "Missing texture binding for textured pipeline"))
               (when (= 4 (:kind pipe))
                 (b/check! pipe-lights "Missing storage binding for instanced 2D pipeline")

@@ -3518,3 +3518,200 @@
         (is (= :wgpu/unsupported (:reason sig)))
         (is (= before-fx (count (values (:effects s1))))
             "Refusal emits zero GPU resource effects")))))
+
+
+(defn- msdf-bytes-rgba
+  [w h]
+  (bytes/from-vector
+    (vec (mapcat (fn [[_ _]] [200 180 160 255])
+                 (for [y (range h) x (range w)] [x y])))))
+
+
+(defn- make-phase4-msdf-atlas
+  [{:keys [atlas-id generation width height pad-px px-range texture]
+    :or {atlas-id :p4/msdf generation 1 width 64 height 64 pad-px 4.0 px-range 8.0}}]
+  {:atlas/id atlas-id
+   :atlas/generation generation
+   :atlas/kind :msdf
+   :atlas/width width
+   :atlas/height height
+   :atlas/px-range px-range
+   :atlas/em-size 20.0
+   :atlas/line-height 24.0
+   :atlas/pad-px pad-px
+   :atlas/texture (or texture {:width width :height height :rgba (msdf-bytes-rgba width height)})
+   :atlas/fallback 0xFFFD
+   :atlas/glyphs {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                        :u0 (/ 8.0 width) :v0 (/ 8.0 height)
+                        :u1 (/ 20.0 width) :v1 (/ 28.0 height)}
+                  0x42 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                        :u0 (/ 28.0 width) :v0 (/ 8.0 height)
+                        :u1 (/ 40.0 width) :v1 (/ 28.0 height)}
+                  0x03A9 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                          :u0 (/ 8.0 width) :v0 (/ 34.0 height)
+                          :u1 (/ 20.0 width) :v1 (/ 54.0 height)}
+                  0xFFFD {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                          :u0 (/ 28.0 width) :v0 (/ 34.0 height)
+                          :u1 (/ 40.0 width) :v1 (/ 54.0 height)}}})
+
+
+(defn- uniform-floats-for-records
+  [rig recs]
+  (let [fx (values (:effects rig))
+        writes (into {} (keep (fn [e]
+                                (when (= :wgpu/write-buffer (:effect e))
+                                  [(:res/id e) (:data-bytes e)]))
+                              fx))]
+    (mapv (fn [u]
+            (let [buf (get writes (:buffer-id u))
+                  off (:arena-offset u)]
+              (mapv #(b/read-f32 buf (+ off (* 4 %))) (range 48))))
+          (filter #(= :uniforms (:op %)) recs))))
+
+
+(deftest v10-phase4-layout2-msdf-routing-cache-keys-and-legacy-refusal
+  (let [msdf (make-phase4-msdf-atlas {})
+        new-l2-setup (fn []
+                       (-> (layout2-rig)
+                           (update :r renderer/handle-effect
+                                   (surface-request :wgpu/attach-surface :primary {:width 128 :height 128}))
+                           cycle-rig))
+        submit-l2 (fn [r-st frame]
+                    (terminal/put-frame! (:frames r-st) frame)
+                    (let [nxt (cycle-rig r-st)
+                          sub (last (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects nxt))))
+                          recs (:records (b/decode-commands (:cmd-bytes sub) :layout-2))]
+                      [nxt recs (values (:effects nxt))]))]
+    ;; 1. Layout-2 routes :draw/text (including alpha & MSDF) through builtin kind 12 (fs_glyph).
+    (let [[s1 recs1 fx1] (submit-l2 (new-l2-setup)
+                                    [{:op/kind :draw/text :text "AB" :position [10 20] :font-size 20.0}])
+          pipe-cfgs (keep (fn [e]
+                            (when (= :wgpu/create-pipeline (:effect e))
+                              (b/decode-cfg (:cfg-bytes e) :layout-2)))
+                          fx1)
+          ufloats1 (uniform-floats-for-records s1 recs1)]
+      (is (some #(= 12 (:kind %)) pipe-cfgs) "layout-2 :draw/text compiles builtin kind 12 fs_glyph")
+      (is (= 0.0 (nth (first ufloats1) 32)) "Embedded :alpha atlas emits effects.x = 0.0")
+      (is (= 0.0 (nth (first ufloats1) 35)) "No halo emits effects.w = 0.0"))
+
+    ;; 2. 0.006 px -> 0.00 px boundary verification in shader Parameters.effects.w vs 0.015 px -> 0.01 px.
+    (let [[s-below recs-b _] (submit-l2 (new-l2-setup)
+                                        [{:op/kind :draw/text :text "A" :position [10 20] :font-size 20.0
+                                          :font/atlas msdf :halo-width 0.006 :halo-color [1 0 0 1]}])
+          [s-above recs-a _] (submit-l2 s-below [{:op/kind :draw/text :text "A" :position [10 20] :font-size 20.0
+                                                  :font/atlas msdf :halo-width 0.015 :halo-color [1 0 0 1]}])
+          ub (first (uniform-floats-for-records s-below recs-b))
+          ua (first (uniform-floats-for-records s-above recs-a))]
+      (is (= 1.0 (nth ub 32)))
+      (is (= 8.0 (nth ub 33)))
+      (is (= 0.0 (nth ub 35)) "0.006 px floors to 0.00 px in Parameters.effects.w")
+      (is (< (m/mabs (- (nth ua 35) 0.01)) 1.0e-5) "0.015 px floors to 0.01 px in Parameters.effects.w")
+      (is (= [1.0 0.0 0.0 1.0] (subvec ua 28 32)) "Parameters.stroke encodes halo color"))
+
+    ;; 3. Curved multi-glyph :path under nonuniform scale emits distinct contiguous equal-q_g draws.
+    (let [aniso-msdf (assoc (make-phase4-msdf-atlas {:pad-px 2.0 :px-range 4.0})
+                            :atlas/glyphs
+                            {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                   :u0 (/ 4.0 64.0) :v0 (/ 2.0 64.0) :u1 (/ 28.0 64.0) :v1 (/ 62.0 64.0)}
+                             0x42 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                   :u0 (/ 32.0 64.0) :v0 (/ 2.0 64.0) :u1 (/ 56.0 64.0) :v1 (/ 62.0 64.0)}
+                             0xFFFD {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                     :u0 (/ 4.0 64.0) :v0 (/ 2.0 64.0) :u1 (/ 28.0 64.0) :v1 (/ 62.0 64.0)}})
+          frame [{:op/kind :transform/push :scale [1.0 4.0]}
+                 {:op/kind :draw/text :text "AABB" :position [0 0] :font-size 20.0
+                  :font/atlas aniso-msdf :halo-width 0.8 :halo-color [1 0 0 1]
+                  :path [[0 0] [24 0] [24 48]] :glyphs-transform? true}
+                 {:op/kind :transform/pop}]
+          [s-curved recs-c _] (submit-l2 (new-l2-setup) frame)
+          draws (filterv #(= :draw (:op %)) recs-c)
+          ufloats-c (uniform-floats-for-records s-curved recs-c)]
+      (is (= 2 (count draws)) "Contiguous equal-q_g runs partition AA and BB into 2 draws")
+      (is (= [12 12] (mapv :vertex-count draws)))
+      (is (= [0 12] (mapv :first-vertex draws)))
+      (is (< (m/mabs (- (nth (first ufloats-c) 35) 0.8)) 1.0e-5))
+      (is (< (m/mabs (- (nth (second ufloats-c) 35) 0.66)) 1.0e-5)))
+
+    ;; 4. Cache-key distinctness: distinct anchors, colors, scales in both screen & transformed modes.
+    (let [[s1 _ _] (submit-l2 (new-l2-setup)
+                              [{:op/kind :draw/text :text "A" :position [10 10] :font-size 20.0
+                                :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :color [1 1 1 1]}])
+          vbuf-count (fn [st] (count (filter #(= :vertex (first %)) (keys (get-in st [:r :static-buffers])))))
+          c1 (vbuf-count s1)
+          ;; Distinct anchor -> new buffer
+          [s2 _ _] (submit-l2 s1 [{:op/kind :draw/text :text "A" :position [20 10] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :color [1 1 1 1]}])
+          c2 (vbuf-count s2)
+          ;; Distinct color -> new buffer
+          [s3 _ _] (submit-l2 s2 [{:op/kind :draw/text :text "A" :position [20 10] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :color [0 1 0 1]}])
+          c3 (vbuf-count s3)
+          ;; :glyphs-transform? true at scale 1 vs scale 2 -> distinct buffers because per-glyph-halo-expansions differ!
+          [s4 _ _] (submit-l2 s3 [{:op/kind :transform/push :scale [1 1]}
+                                  {:op/kind :draw/text :text "A" :position [5 5] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :glyphs-transform? true}
+                                  {:op/kind :transform/pop}])
+          c4 (vbuf-count s4)
+          ;; Pan (translate only, identical scale [1 1]) -> reuses cached buffer!
+          [s5 _ _] (submit-l2 s4 [{:op/kind :transform/push :translate [30 40]}
+                                  {:op/kind :draw/text :text "A" :position [5 5] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :glyphs-transform? true}
+                                  {:op/kind :transform/pop}])
+          c5 (vbuf-count s5)
+          ;; Scale [2 2] -> different local halo expansion -> new buffer!
+          [s6 _ _] (submit-l2 s5 [{:op/kind :transform/push :scale [2 2]}
+                                  {:op/kind :draw/text :text "A" :position [5 5] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :glyphs-transform? true}
+                                  {:op/kind :transform/pop}])
+          c6 (vbuf-count s6)]
+      (is (> c2 c1))
+      (is (> c3 c2))
+      (is (> c4 c3))
+      (is (= c5 c4) "Translation-only change in :glyphs-transform? reuses vertex buffer")
+      (is (> c6 c5) "Scale change altering per-glyph halo expansion creates distinct buffer"))
+
+    ;; 5. Non-ASCII Unicode MSDF + GPU [:atlas id gen] reader tracking parity.
+    (let [gpu-msdf (make-phase4-msdf-atlas {:texture [:atlas :glyph-atlas 1]})
+          setup-atlas (-> (new-l2-setup)
+                          (update :r renderer/handle-effect
+                                  {:effect :wgpu/create-atlas :device-epoch 1
+                                   :atlas/id :glyph-atlas :atlas/generation 1
+                                   :width 64 :height 64 :format :rgba8})
+                          cycle-rig)
+          omega-str (apply str (map char [0x03A9]))
+          [s-gpu recs-g _] (submit-l2 setup-atlas
+                                      [{:op/kind :draw/text :text omega-str :position [10 20] :font-size 20.0
+                                        :font/atlas gpu-msdf :halo-width 1.0 :halo-color [1 1 0 1]}])
+          vid (get-in s-gpu [:r :atlases [:glyph-atlas 1] :view-id])]
+      (is (some #(and (= :texture (:op %)) (= vid (:view-id %))) recs-g))
+      (is (contains? (get-in s-gpu [:r :atlas-readers]) [:glyph-atlas 1 :fenced])))
+
+    ;; 6. Legacy (:legacy-mock and raw :native-layout-1) accepts :alpha and refuses :msdf/:halo atomically.
+    (let [raw-l1-caps {:version 1
+                       :enabled-features [0 0]
+                       :compression/features #{}
+                       :formats {1 {:renderable? true :blendable? true :filterable? true}}
+                       :min_uniform_buffer_offset_alignment 256
+                       :min_storage_buffer_offset_alignment 256
+                       :max_texture_dimension_2d 8192
+                       :max_storage_buffer_binding_size 134217728
+                       :max_bind_groups 4}
+          l1-alpha-res (renderer/frame-supported? raw-l1-caps
+                                                  (lower/lower-frame [{:op/kind :draw/text :text "A" :position [10 20]}]
+                                                                     config))
+          l1-msdf-res (renderer/frame-supported? raw-l1-caps
+                                                 (lower/lower-frame [{:op/kind :draw/text :text "A" :position [10 20]
+                                                                      :font/atlas msdf}]
+                                                                    config))
+          l1-rig (rig {})
+          before-fx (count (values (:effects l1-rig)))
+          _ (terminal/put-frame! (:frames l1-rig)
+                                 [{:op/kind :draw/text :text "A" :position [10 20] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1]}])
+          rejected (cycle-rig l1-rig)
+          sig (last (values (:signals rejected)))]
+      (is (true? (:supported? l1-alpha-res)))
+      (is (false? (:supported? l1-msdf-res)))
+      (is (= :msdf-glyph (:capability l1-msdf-res)))
+      (is (= :dao.terminal/rejection (:message/kind sig)))
+      (is (= :wgpu/unsupported (:reason sig)))
+      (is (= before-fx (count (values (:effects rejected))))))))

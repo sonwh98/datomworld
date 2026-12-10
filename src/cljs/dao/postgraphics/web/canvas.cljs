@@ -6,6 +6,7 @@
    the same code the Flutter software backend drives — only the pixel sink and
    the 2D overlay calls are platform-specific."
   (:require
+    [dao.postgraphics.font :as font]
     [dao.postgraphics.math :as math]
     [dao.postgraphics.packing :as pack]
     [dao.postgraphics.raster :as raster]))
@@ -316,8 +317,10 @@
 
 
 (defn- paint-text!
-  "Renders one :text op.  screen-x/screen-y are already in y-down screen
-   space; Canvas2D's alphabetic baseline rests at screen-y directly."
+  "Renders one :text op. Unrotated screen-space text paints directly at
+   (screen-x, screen-y); rotated, :glyphs-transformed?, or :path non-halo
+   :alpha text transforms into Cartesian coordinates and aligns/rotates glyphs
+   natively."
   [^js ctx draw height]
   (.save ctx)
   (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
@@ -327,7 +330,51 @@
              "px "
              (or (:font-family draw) "monospace")))
   (set! (.-textBaseline ctx) "alphabetic")
-  (.fillText ctx (str (:text draw)) (:screen-x draw) (:screen-y draw))
+  (let [op (:op draw)
+        gt? (boolean (:glyphs-transformed? draw))
+        rot (double (or (:rotation draw) (:rotation op) 0.0))
+        path (if (contains? draw :path) (:path draw) (:path op))
+        simple? (and (not gt?) (zero? rot) (empty? path))]
+    (if simple?
+      (.fillText ctx (str (:text draw)) (:screen-x draw) (:screen-y draw))
+      (let [m (:model-m draw)]
+        (.translate ctx 0 height)
+        (.scale ctx 1 -1)
+        (when (and gt? m)
+          (.transform ctx
+                      (nth m 0)
+                      (nth m 1)
+                      (nth m 4)
+                      (nth m 5)
+                      (nth m 12)
+                      (nth m 13)))
+        (let [{:keys [fallback-horizontal? placements]}
+              (if (seq path)
+                (font/path-glyph-placements draw)
+                {:fallback-horizontal? true :placements nil})]
+          (if-not fallback-horizontal?
+            (doseq [{:keys [text x y angle advance]} placements]
+              (.save ctx)
+              (.translate ctx x y)
+              (when-not (zero? angle)
+                (.rotate ctx angle))
+              (.scale ctx 1 -1)
+              (.fillText ctx text (- (* 0.5 advance)) 0)
+              (.restore ctx))
+            (let [fs (double (get draw :font-size 14.0))
+                  tw (font/measure-text-advance (str (:text draw)) fs (:font-family draw)
+                                                (or (:font/atlas draw) (:font/atlas op)))
+                  align (or (:align draw) (:align op) :start)
+                  x-off (if (some? (:anchor-x draw))
+                          (case align :center (- (/ tw 2.0)) :end (- tw) 0.0)
+                          0.0)
+                  ax (double (or (:anchor-x draw) (:baseline-x draw) (:screen-x draw)))
+                  ay (double (or (:anchor-y draw) (:baseline-y draw) (- (double height) (double (:screen-y draw)))))]
+              (.translate ctx ax ay)
+              (when-not (zero? rot)
+                (.rotate ctx rot))
+              (.scale ctx 1 -1)
+              (.fillText ctx (str (:text draw)) x-off 0)))))))
   (.restore ctx))
 
 
@@ -349,7 +396,14 @@
       (unsupported! :mesh-2d "Canvas2D backend does not support 2D mesh rendering"))
     (when (and (#{:draw3d/mesh :draw3d/triangles :draw3d/lines} (:op/kind draw))
                (seq (:stencil-clips draw)))
-      (unsupported! :stencil-clip "Canvas2D backend does not support stencil clipping on 3D draws")))
+      (unsupported! :stencil-clip "Canvas2D backend does not support stencil clipping on 3D draws"))
+    (when (and (= :draw/text (:op/kind draw))
+               (or (= :msdf (or (get-in draw [:font/atlas :atlas/kind])
+                                (get-in draw [:op :font/atlas :atlas/kind])))
+                   (pos? (or (:halo-width draw)
+                             (get-in draw [:op :halo-width])
+                             0))))
+      (unsupported! :msdf-glyph "Canvas2D backend does not support MSDF or halo text")))
   (let [^js ctx (.getContext canvas "2d")
         w (int (.-width canvas))
         h (int (.-height canvas))]

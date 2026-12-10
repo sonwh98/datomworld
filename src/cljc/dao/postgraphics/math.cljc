@@ -76,6 +76,27 @@
      :cljs (js/Math.exp (double x))))
 
 
+(defn matan2
+  "Two-argument arctangent."
+  [y x]
+  #?(:cljd (math/atan2 (double y) (double x))
+     :clj (Math/atan2 (double y) (double x))
+     :cljs (js/Math.atan2 (double y) (double x))))
+
+
+(defn mhypot
+  "Euclidean norm sqrt(x^2 + y^2) without intermediate overflow."
+  [x y]
+  (let [ax (mabs x)
+        ay (mabs y)
+        hi (max ax ay)
+        lo (min ax ay)]
+    (if (zero? hi)
+      0.0
+      (let [r (/ lo hi)]
+        (* hi (msqrt (+ 1.0 (* r r))))))))
+
+
 (def PI
   #?(:clj Math/PI
      :cljs js/Math.PI

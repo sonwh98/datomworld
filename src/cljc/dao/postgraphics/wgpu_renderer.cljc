@@ -77,8 +77,11 @@
           has-instanced? (boolean (some #(seq (get-in % [:op :instances])) draws))
           has-mesh-2d? (boolean (some #(= :draw/mesh-2d (:op/kind %)) draws))
           has-msdf? (boolean (some #(and (= :draw/text (:op/kind %))
-                                         (or (= :msdf (get-in % [:op :font/atlas :atlas/kind]))
-                                             (pos? (get-in % [:op :halo-width] 0))))
+                                         (or (= :msdf (or (get-in % [:font/atlas :atlas/kind])
+                                                          (get-in % [:op :font/atlas :atlas/kind])))
+                                             (pos? (or (:halo-width %)
+                                                       (get-in % [:op :halo-width])
+                                                       0))))
                                    draws))
           has-lit-3d? (boolean (some #(and (= :draw3d/mesh (:op/kind %)) (:lighting-enabled %)) draws))
           has-shadowed-3d? (boolean (some #(and (= :draw3d/mesh (:op/kind %))
@@ -1175,49 +1178,79 @@
      :index-format idx-fmt}))
 
 
+(defn- text-geometry-cache-key
+  [draw op atlas-snap per-glyph-halo-expansions]
+  [(:atlas/id atlas-snap)
+   (:atlas/generation atlas-snap 0)
+   (or (:text draw) (:text op) "")
+   (double (or (:font-size draw) (:font-size op) 14.0))
+   (or (:align draw) (:align op) :start)
+   (or (:color draw) (:color op) [1.0 1.0 1.0 1.0])
+   (:baseline-x draw)
+   (:baseline-y draw)
+   (double (or (:rotation draw) (:rotation op) 0.0))
+   (if (contains? draw :path) (:path draw) (:path op))
+   (or (:path-align draw) (:path-align op) :start)
+   (double (or (:path-offset draw) (:path-offset op) 0.0))
+   (boolean (or (:glyphs-transformed? draw) (:glyphs-transform? op)))
+   per-glyph-halo-expansions])
+
+
 (defn- geometry
   [s draw image]
   (let [kind (:op/kind draw)
         op (:op draw)
-        local? (local-2d-draw? draw)
-        key (case kind
-              :draw/text [kind (select-keys draw [:text :baseline-x :baseline-y :font-size :font-family :color])]
-              :draw/post [kind op (:viewport draw)]
-              :draw/image (if local?
-                            [:draw/image :local (:rect op) (:image/src-rect op) (:image/fit op)
-                             (:opacity op) (:width image) (:height image)]
-                            [kind op (:model-m draw) (select-keys image [:width :height])])
-              :draw/mesh-2d (if-let [rid (:resource/id op)]
-                              [:draw/mesh-2d :id rid (:resource/revision op 0)
-                               (:color op) (boolean (:colors op))
-                               (count (:vertices op)) (count (:indices op))]
-                              [:draw/mesh-2d (select-keys op [:vertices :indices :uvs :colors :color]) :local])
-              (if local?
-                [kind op :local]
-                [kind op (:model-m draw) (select-keys image [:width :height])]))]
-    (if-let [entry (get-in s [:geometry-cache key])]
-      [s entry]
-      (if (= :draw/mesh-2d kind)
-        (let [entry (if (or (empty? (:vertices op)) (empty? (:indices op)))
-                      {:key key :count 0 :index-count 0}
-                      (assoc (mesh-2d-geometry-data (:config s) op) :key key))]
-          [(assoc-in s [:geometry-cache key] entry) entry])
-        (let [vertices (case kind
-                         :draw/text (font/text-quad-vertices draw)
-                         :draw/image (if local?
-                                       (path/image-quad-local draw image)
-                                       (path/image-vertices draw image))
-                         :draw/post (post-triangle-vertices draw)
-                         :draw3d/mesh
-                         (let [{:keys [vertices indices uvs normals colors fill]} op]
-                           (mapv (fn [i]
-                                   (into [] cat [(nth vertices i) (nth uvs i)
-                                                 (if normals (nth normals i) [0 0 1])
-                                                 (if colors (nth colors i) (or fill [1 1 1 1]))]))
-                                 (mapcat identity indices)))
-                         (path/draw-vertices draw))
-              entry {:key key :bytes (b/floats (:config s) (mapcat identity vertices)) :count (count vertices)}]
-          [(assoc-in s [:geometry-cache key] entry) entry])))))
+        local? (local-2d-draw? draw)]
+    (if (= :draw/text kind)
+      (let [layout (font/layout-text-runs draw)
+            key (text-geometry-cache-key draw op (:atlas layout) (:per-glyph-halo-expansions layout))]
+        (if-let [entry (get-in s [:geometry-cache key])]
+          [s entry]
+          (let [verts (:vertices layout)
+                entry (if (empty? verts)
+                        {:key key :count 0 :runs [] :per-glyph-halo-expansions []}
+                        {:key key
+                         :bytes (b/floats (:config s) (mapcat identity verts))
+                         :count (count verts)
+                         :runs (:runs layout)
+                         :per-glyph-halo-expansions (:per-glyph-halo-expansions layout)})]
+            [(assoc-in s [:geometry-cache key] entry) entry])))
+      (let [key (case kind
+                  :draw/post [kind op (:viewport draw)]
+                  :draw/image (if local?
+                                [:draw/image :local (:rect op) (:image/src-rect op) (:image/fit op)
+                                 (:opacity op) (:width image) (:height image)]
+                                [kind op (:model-m draw) (select-keys image [:width :height])])
+                  :draw/mesh-2d (if-let [rid (:resource/id op)]
+                                  [:draw/mesh-2d :id rid (:resource/revision op 0)
+                                   (:color op) (boolean (:colors op))
+                                   (count (:vertices op)) (count (:indices op))]
+                                  [:draw/mesh-2d (select-keys op [:vertices :indices :uvs :colors :color]) :local])
+                  (if local?
+                    [kind op :local]
+                    [kind op (:model-m draw) (select-keys image [:width :height])]))]
+        (if-let [entry (get-in s [:geometry-cache key])]
+          [s entry]
+          (if (= :draw/mesh-2d kind)
+            (let [entry (if (or (empty? (:vertices op)) (empty? (:indices op)))
+                          {:key key :count 0 :index-count 0}
+                          (assoc (mesh-2d-geometry-data (:config s) op) :key key))]
+              [(assoc-in s [:geometry-cache key] entry) entry])
+            (let [vertices (case kind
+                             :draw/image (if local?
+                                           (path/image-quad-local draw image)
+                                           (path/image-vertices draw image))
+                             :draw/post (post-triangle-vertices draw)
+                             :draw3d/mesh
+                             (let [{:keys [vertices indices uvs normals colors fill]} op]
+                               (mapv (fn [i]
+                                       (into [] cat [(nth vertices i) (nth uvs i)
+                                                     (if normals (nth normals i) [0 0 1])
+                                                     (if colors (nth colors i) (or fill [1 1 1 1]))]))
+                                     (mapcat identity indices)))
+                             (path/draw-vertices draw))
+                  entry {:key key :bytes (b/floats (:config s) (mapcat identity vertices)) :count (count vertices)}]
+              [(assoc-in s [:geometry-cache key] entry) entry])))))))
 
 
 (defn- uniforms
@@ -1228,6 +1261,29 @@
          model (if use-model? (:model-m draw) (m/identity-mat4))
          mvp (if use-model? (m/mat4-mul projection model) projection)]
      (concat mvp model (m/identity-mat4)))))
+
+
+(defn- glyph-parameters-uniforms
+  "Pack the 48-float (192B) Parameters uniform for builtin ui.wgsl fs_glyph (kind 12)."
+  [draw atlas effective-halo-px]
+  (let [{:keys [width height]} (:viewport draw)
+        projection [(/ 2.0 width) 0 0 0 0 (/ 2.0 height) 0 0 0 0 1 0 -1 -1 0 1]
+        use-model? (and (local-2d-draw? draw) (some? (:model-m draw)))
+        mvp (if use-model? (m/mat4-mul projection (:model-m draw)) projection)
+        op (:op draw)
+        [fr fg fb fa] (mapv double (or (:color draw) (:color op) [1.0 1.0 1.0 1.0]))
+        [hr hg hb ha] (mapv double (or (:halo-color draw) (:halo-color op) [0.0 0.0 0.0 0.0]))
+        mode (if (= :msdf (:atlas/kind atlas)) 1.0 0.0)
+        px-range (double (or (:atlas/px-range atlas) 0.0))]
+    (concat mvp
+            [0.0 0.0 0.0 0.0]
+            [0.0 0.0 0.0 0.0]
+            [fr fg fb fa]
+            [hr hg hb ha]
+            [mode px-range 0.0 (double effective-halo-px)]
+            [0.0 0.0 0.0 0.0]
+            [0.0 0.0 0.0 0.0]
+            [0.0 0.0 0.0 0.0])))
 
 
 (defn- quantize-unorm8
@@ -1427,12 +1483,28 @@
     atlas))
 
 
+(defn- text-static-texture-resource
+  [atlas-snap]
+  (let [tex (:atlas/texture atlas-snap)]
+    (when (map? tex)
+      (if (or (contains? tex :cache-key)
+              (contains? tex :resource/id))
+        tex
+        (if (and (= :default/ascii-alpha (:atlas/id atlas-snap))
+                 (zero? (:atlas/generation atlas-snap 0)))
+          (assoc tex :cache-key :font-atlas)
+          tex)))))
+
+
 (defn- draw-records
   [s draw format depth-attachment sample-count registry]
   (let [op-kind (:op/kind draw)
         mesh? (= :draw3d/mesh op-kind)
         mesh2d? (= :draw/mesh-2d op-kind)
         post? (= :draw/post op-kind)
+        text? (= :draw/text op-kind)
+        layout-2? (= :layout-2 (wire-profile s))
+        glyph-builtin? (and text? layout-2?)
         instances (get-in draw [:op :instances])
         has-instances-key? (contains? (:op draw) :instances)
         instanced? (boolean (seq instances))
@@ -1447,11 +1519,15 @@
                   (v/reject! :unsupported-op "Mesh drawing requires an external texture"))
                 (when (:lighting-enabled draw)
                   (v/reject! :unsupported-op "External-textured meshes support unlit drawing only")))
+            text-atlas (when text?
+                         (font/normalize-atlas (or (:font/atlas draw) (get-in draw [:op :font/atlas]))))
+            text-static-tex (when text-atlas (text-static-texture-resource text-atlas))
             image (when (or (= :draw/image op-kind)
                             instanced?
-                            (and mesh2d? (some? (get-in draw [:op :resource]))))
-                    (image-resource draw))
-            source (or image (:texture draw))
+                            (and mesh2d? (some? (get-in draw [:op :resource])))
+                            text-static-tex)
+                    (or text-static-tex (image-resource draw)))
+            source (or image (:texture draw) (get-in draw [:op :resource]))
             external (when (= :external-texture (:resource/kind source))
                        (imported-external s (:foreign/id source)))
             atlas (when (= :atlas (:resource/kind source))
@@ -1472,10 +1548,11 @@
                        shadow shadow-mesh-pipeline-kind
                        mesh? 3
                        instanced? 4
+                       glyph-builtin? 12
                        (#{:draw/text :draw/image} op-kind) 1
                        (and mesh2d? (some? (get-in draw [:op :resource]))) 1
                        :else 0)
-            textured? (or mesh? post? (#{1 4} kind))
+            textured? (or mesh? post? (#{1 4 12} kind))
             image (cond
                     (and image external) external
                     (and image atlas) atlas
@@ -1497,10 +1574,7 @@
                                atlas (texture-view-for s (:texture-id atlas) (:view-id atlas)
                                                        (:mip-count atlas) clamp-one-mip?)
                                allocation [s (:color-id allocation) []]
-                               textured? (texture s (if (= :draw/text op-kind)
-                                                      {:width 256 :height 256 :rgba (font/atlas-rgba-bytes) :cache-key :font-atlas}
-                                                      image)
-                                                  clamp-one-mip?)
+                               textured? (texture s image clamp-one-mip?)
                                :else [s nil []])
                 [s samp fx4] (if textured? (sampler s (sampler-key draw)) [s nil []])
                 [s ibuf-inst inst-chunks fx5]
@@ -1536,7 +1610,7 @@
                                    {:op :vertex :buffer-id vertex :offset 0}])
                             ibuf
                             (conj {:op :index :buffer-id ibuf :fmt (:index-format geo) :offset 0})
-                            true
+                            (not glyph-builtin?)
                             (into [{:op :uniforms :floats (vec (if mesh?
                                                                  (concat (:mvp draw) (:model-m draw) (m/mat4-invert (:model-m draw)))
                                                                  (uniforms draw)))}])
@@ -1547,12 +1621,23 @@
                               {:op :draw-indexed :index-count (:index-count geo)
                                :first-index 0 :vertex-offset 0 :instance-count icount}
                               {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count icount}))
-                cmds (if instanced?
+                cmds (cond
+                       glyph-builtin?
+                       (let [runs (or (seq (:runs geo))
+                                      [{:first-vertex 0 :vertex-count (:count geo) :effective-halo-px 0.0}])]
+                         (reduce (fn [out {:keys [first-vertex vertex-count effective-halo-px]}]
+                                   (-> out
+                                       (conj {:op :uniforms
+                                              :floats (vec (glyph-parameters-uniforms draw text-atlas effective-halo-px))})
+                                       (conj {:op :draw :vertex-count vertex-count :first-vertex first-vertex :instance-count 1})))
+                                 base-cmds runs))
+                       instanced?
                        (reduce (fn [out {:keys [offset count]}]
                                  (-> out
                                      (conj {:op :lights :buffer-id ibuf-inst :offset offset :count count})
                                      (conj (draw-emit count))))
                                base-cmds inst-chunks)
+                       :else
                        (conj base-cmds (draw-emit 1)))]
             [s (vec (concat target-fx fx fx2 fx3 fx4 fx5)) cmds]))))))
 
@@ -2613,7 +2698,9 @@
   (into #{}
         (keep (fn [op]
                 (when (map? op)
-                  (let [src (or (:image/source op) (:texture/source op))]
+                  (let [src (or (:image/source op)
+                                (:texture/source op)
+                                (get-in op [:font/atlas :atlas/texture]))]
                     (when (and (vector? src) (= :atlas (first src)) (= 3 (count src)))
                       [(nth src 1) (nth src 2)])))))
         ops))
@@ -2639,9 +2726,12 @@
 
 (defn- image-cache-key-and-bytes
   "Compute the prospective static-texture cache key and GPU byte size for a
-   raw frame op's image resource (nil if not a static texture)."
+   raw frame op's image or custom font-atlas resource (nil if not a static texture)."
   [op]
-  (let [src (or (:image/source op) (:texture/source op))
+  (let [src (or (:image/source op)
+                (:texture/source op)
+                (when (= :draw/text (:op/kind op))
+                  (get-in op [:font/atlas :atlas/texture])))
         r (when (map? src) src)]
     (when (and r (not (#{:target-texture :external-texture :atlas :placeholder} (:resource/kind r))))
       (let [rid (or (:resource/id r)

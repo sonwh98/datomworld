@@ -496,6 +496,65 @@
     (.draw rp 3 1 0 0)))
 
 
+(defn- glyph-parameters-uniforms
+  [vw vh model-m draw atlas effective-halo-px]
+  (let [projection [(/ 2.0 (double vw)) 0.0 0.0 0.0,
+                    0.0 (/ 2.0 (double vh)) 0.0 0.0,
+                    0.0 0.0 1.0 0.0,
+                    -1.0 -1.0 0.0 1.0]
+        mvp (if model-m (math/mat4-mul projection model-m) projection)
+        op (:op draw)
+        [fr fg fb fa] (mapv double (or (:color draw) (:color op) [1.0 1.0 1.0 1.0]))
+        [hr hg hb ha] (mapv double (or (:halo-color draw) (:halo-color op) [0.0 0.0 0.0 0.0]))
+        mode (if (= :msdf (:atlas/kind atlas)) 1.0 0.0)
+        px-range (double (or (:atlas/px-range atlas) 0.0))]
+    (concat mvp
+            [0.0 0.0 0.0 0.0]
+            [0.0 0.0 0.0 0.0]
+            [fr fg fb fa]
+            [hr hg hb ha]
+            [mode px-range 0.0 (double effective-halo-px)]
+            [0.0 0.0 0.0 0.0]
+            [0.0 0.0 0.0 0.0]
+            [0.0 0.0 0.0 0.0])))
+
+
+(defn- encode-glyph-2d!
+  [ctx ^js rp attachments plan draw]
+  (let [layout (font/layout-text-runs draw)
+        vertices (:vertices layout)]
+    (when (seq vertices)
+      (let [[_ _ vw vh] (attachment-viewport attachments)
+            atlas-snap (:atlas layout)
+            entry (res/font-atlas! ctx atlas-snap)
+            pipe-plan (select-keys plan [:family :depth-state :stencil-mode])
+            ^js pipeline-object (res/pipeline-for! ctx pipe-plan attachments)
+            v-buffer (res/create-buffer! ctx device/vertex-usage
+                                         (screen-vertices vertices))
+            op (:op draw)
+            wrap (get op :texture/wrap :clamp)
+            filt (get op :texture/filter :linear)
+            use-model? (and (or (true? (:glyphs-transformed? draw))
+                                (= :local (get op :transform-mode)))
+                            (some? (:model-m draw)))
+            model-m (when use-model? (:model-m draw))
+            runs (or (seq (:runs layout))
+                     [{:first-vertex 0 :vertex-count (count vertices) :effective-halo-px 0.0}])]
+        (when (pos? (or (:stencil-mode plan) 0))
+          (.setStencilReference rp (count (:stencil-clips draw))))
+        (.setPipeline rp pipeline-object)
+        (.setBindGroup rp 1 (res/texture-bind-group!
+                              ctx pipeline-object 1 (:view entry)
+                              (res/sampler! ctx wrap filt)))
+        (.setVertexBuffer rp 0 v-buffer)
+        (doseq [{:keys [first-vertex vertex-count effective-halo-px]} runs]
+          (let [u-buffer (res/create-buffer! ctx device/uniform-usage
+                                             (res/f32 (glyph-parameters-uniforms
+                                                        vw vh model-m draw atlas-snap effective-halo-px)))]
+            (.setBindGroup rp 0 (res/uniform-bind-group! ctx pipeline-object 0 u-buffer))
+            (.draw rp vertex-count 1 first-vertex 0)))))))
+
+
 (defn encode-draw!
   "Encode one lowered draw into the open render pass `rp`.  A depth-only
    pass (a shadow-map target) has no color attachment, so only the pipelines
@@ -505,25 +564,24 @@
     (let [plan (pipeline/dispatch draw)
           family (:family plan)
           op-kind (:op/kind draw)
-          text? (= :text (:pipeline draw))
           mesh2d? (= :draw/mesh-2d op-kind)
           instanced? (= :instanced-2d family)
           [vx vy _ _] (attachment-viewport attachments)]
       (when (or (some? (:view attachments)) (contains? #{:mesh :line-3d} family))
-        (when (#{:fill-2d :image-2d :instanced-2d} family)
+        (when (#{:fill-2d :image-2d :instanced-2d :glyph-2d} family)
           (set-viewport-scissor! rp draw vx vy (nth (attachment-viewport attachments) 2)
                                  (nth (attachment-viewport attachments) 3)))
         (case family
+          :glyph-2d
+          (encode-glyph-2d! ctx rp attachments plan draw)
           (:fill-2d :image-2d :instanced-2d)
           (let [op (:op draw)
                 res-spec (:resource op)
                 entry (cond
-                        text? (res/font-atlas! ctx)
                         res-spec (res/texture-entry! ctx res-spec)
                         instanced? (:white-texture (device/st ctx))
                         :else nil)
                 vertices (cond
-                           text? (font/text-quad-vertices draw)
                            mesh2d? (mesh-2d-vertices op)
                            (and (= :draw/image op-kind) instanced?)
                            (path/image-quad-local draw entry)

@@ -465,7 +465,7 @@
                             :else :fill-2d),
                   :depth-state 0,
                   :op-kind op-kind})
-               :text {:family :image-2d, :depth-state 0, :op-kind op-kind}
+               :text {:family :glyph-2d, :depth-state 0, :op-kind op-kind}
                :draw-post {:family :post, :depth-state 0, :kernel (:kernel draw), :op-kind op-kind}
                (:mesh-3d :mesh-textured-3d :draw-3d)
                {:family :mesh, :depth-state (depth-state draw),
@@ -478,7 +478,7 @@
 
 (defn- blending-family?
   [family]
-  (contains? #{:fill-2d :image-2d :instanced-2d} family))
+  (contains? #{:fill-2d :image-2d :instanced-2d :glyph-2d} family))
 
 
 (defn- color-targets
@@ -529,6 +529,10 @@
                    (= :image-2d family)
                    {:module (if (:depth-source? plan) :image-depth-2d :image-2d),
                     :entryPoint "fs_main",
+                    :targets (color-targets family color-format capabilities)}
+                   (= :glyph-2d family)
+                   {:module :glyph-2d,
+                    :entryPoint "fs_glyph",
                     :targets (color-targets family color-format capabilities)}
                    (= :instanced-2d family)
                    {:module :instanced-2d,

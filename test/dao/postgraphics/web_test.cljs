@@ -3,6 +3,7 @@
             [dao.gui.event :as event]
             [dao.gui.event.util :as eu]
             [dao.gui.foreign-surface :as foreign]
+            [dao.host.bytes :as bytes]
             [dao.postgraphics.math :as math]
             [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.web :as web]
@@ -1221,4 +1222,24 @@
       (is (empty? (filter #(= :dao.terminal/rejection (:message/kind %)) (values signals))))
       (is (some #(= [:clip "evenodd"] %) @calls))
       (is (some #(= [:fill "evenodd"] %) @calls))
-      (is (some #(= [:setLineDash [4 2]] %) @calls)))))
+      (is (some #(= [:setLineDash [4 2]] %) @calls))))
+  (testing "Canvas2D bind-frame-stream! refuses MSDF text atomically with zero draw calls"
+    (let [{:keys [canvas calls]} (fake-canvas 120 120)
+          frames (make-stream)
+          signals (make-stream)
+          host (with-redefs [gpu/gpu-available? (constantly false)]
+                 (#'web/bind-frame-stream! canvas frames {:signal-stream signals
+                                                          :generation-id "c2d-msdf"}))
+          msdf {:atlas/id :w/msdf :atlas/generation 1 :atlas/kind :msdf
+                :atlas/em-size 20.0 :atlas/px-range 4.0 :atlas/pad-px 2.0
+                :atlas/texture {:width 4 :height 4 :rgba (bytes/from-vector (vec (repeat 64 255)))}
+                :atlas/fallback 0x41
+                :atlas/glyphs {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                     :u0 0.25 :v0 0.25 :u1 0.75 :v1 0.75}}}]
+      (terminal/put-frame! frames [{:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
+                                   {:op/kind :draw/text :text "A" :position [10 20] :font/atlas msdf}])
+      (#'web/tick! host)
+      (let [rejects (filterv #(= :dao.terminal/rejection (:message/kind %)) (values signals))]
+        (is (= 1 (count rejects)))
+        (is (= :wgpu/unsupported (:reason (first rejects))))
+        (is (empty? @calls))))))

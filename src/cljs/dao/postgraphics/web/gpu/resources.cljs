@@ -260,16 +260,6 @@
            entry)))))
 
 
-(defn font-atlas!
-  "The embedded 96-glyph coverage atlas (dao.postgraphics.font) as a
-   texture, uploaded once per device."
-  [ctx]
-  (or (:font-atlas (device/st ctx))
-      (let [entry (upload-rgba! ctx 256 256 (font/atlas-rgba-bytes))]
-        (swap! (:state-atom ctx) assoc :font-atlas entry)
-        entry)))
-
-
 (defn dummy-depth!
   "A 1x1 depth texture standing in for shadow cascade slots and post inputs
    a draw does not supply."
@@ -409,6 +399,33 @@
                                             (image-source->rgba (:image source)
                                                                 (:width source)
                                                                 (:height source)))))))))
+
+
+(defn font-atlas!
+  "Resolve the GPU texture entry for embedded :alpha or custom static
+   :font/atlas snapshots, caching uploads per device."
+  ([ctx]
+   (or (:font-atlas (device/st ctx))
+       (let [entry (upload-rgba! ctx 256 256 (font/atlas-rgba-bytes))]
+         (swap! (:state-atom ctx) assoc :font-atlas entry)
+         entry)))
+  ([ctx atlas-snap]
+   (let [tex (:atlas/texture atlas-snap)]
+     (cond
+       (or (nil? tex)
+           (= :font-atlas (:cache-key tex))
+           (and (= :default/ascii-alpha (:atlas/id atlas-snap))
+                (zero? (:atlas/generation atlas-snap 0))))
+       (font-atlas! ctx)
+
+       (map? tex)
+       (texture-entry! ctx (if (or (:cache-key tex) (:source-id tex))
+                             tex
+                             (assoc tex :cache-key [:font-atlas (:atlas/id atlas-snap)
+                                                    (:atlas/generation atlas-snap 0)])))
+
+       :else
+       (v/reject! :unsupported-op "WebGPU browser backend requires static map :atlas/texture on :font/atlas")))))
 
 
 (defn module!

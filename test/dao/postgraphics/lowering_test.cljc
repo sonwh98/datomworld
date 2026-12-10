@@ -3,6 +3,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [dao.gui.foreign-surface :as foreign]
+    [dao.host.bytes :as bytes]
     [dao.postgraphics.lowering :as lower]
     [dao.postgraphics.math :as m]))
 
@@ -1102,3 +1103,64 @@
                     {:op/kind :meta/region :rect [0 0 5 5]
                      :op/meta {:node-id :pv :foreign/id :pv :foreign/surface {:mode :platform-view}}}
                     {:op/kind :clip/pop}])))))
+
+
+(deftest phase4-text-atlas-halo-path-and-transform-validation
+  (let [reason (fn [frame]
+                 (try (lower/lower-frame frame {:viewport-width 128 :viewport-height 128})
+                      nil
+                      (catch #?(:cljd Object :cljs :default :clj Exception) e
+                        (:dao.postgraphics/reason (ex-data e)))))
+        rgba-bytes (bytes/from-vector (vec (repeat (* 4 8 8) 255)))
+        alpha-atlas {:atlas/id :custom/alpha :atlas/generation 1 :atlas/kind :alpha
+                     :atlas/em-size 20.0 :atlas/pad-px 2.0
+                     :atlas/texture {:width 8 :height 8 :rgba rgba-bytes}
+                     :atlas/fallback 0x41
+                     :atlas/glyphs {0x41 {:advance 10.0 :bearing-x 0.0 :bearing-y 16.0 :qw 8.0 :qh 18.0
+                                          :u0 0.25 :v0 0.25 :u1 0.75 :v1 0.75}}}
+        msdf-atlas {:atlas/id :custom/msdf :atlas/generation 2 :atlas/kind :msdf
+                    :atlas/em-size 16.0 :atlas/px-range 4.0 :atlas/pad-px 2.0
+                    :atlas/width 8 :atlas/height 8
+                    :atlas/texture [:atlas :msdf-tex 1]
+                    :atlas/fallback 0x41
+                    :atlas/glyphs {0x41 {:advance 8.0 :bearing-x 0.0 :bearing-y 12.0 :qw 8.0 :qh 14.0
+                                         :u0 0.25 :v0 0.25 :u1 0.75 :v1 0.75}}}]
+    ;; Embedded and custom :alpha atlases reject :halo-width > 0 while accepting 0.0.
+    (is (= :validation-failure (reason [{:op/kind :draw/text :text "A" :position [10 10] :halo-width 1.0}])))
+    (is (= :validation-failure (reason [{:op/kind :draw/text :text "A" :position [10 10]
+                                         :font/atlas alpha-atlas :halo-width 0.5}])))
+    (is (some? (lower/lower-frame [{:op/kind :draw/text :text "A" :position [10 10] :halo-width 0.0}]
+                                  {:viewport-width 128 :viewport-height 128})))
+    ;; Malformed atlases and text fields are rejected.
+    (is (= :validation-failure (reason [{:op/kind :draw/text :text "A" :position [10 10]
+                                         :font/atlas (dissoc msdf-atlas :atlas/px-range)}])))
+    (is (= :validation-failure (reason [{:op/kind :draw/text :text "A" :position [10 10] :halo-width -1.0
+                                         :font/atlas msdf-atlas}])))
+    (is (= :validation-failure (reason [{:op/kind :draw/text :text "A" :position [10 10] :path [[0 0]]}])))
+    (is (= :validation-failure (reason [{:op/kind :draw/text :text "A" :position [10 10] :path-align :middle}])))
+    (is (= :validation-failure (reason [{:op/kind :draw/text :text "A" :position [10 10] :glyphs-transform? 1}])))
+    ;; :glyphs-transform? true retains local anchor, path, and :model-m while :atlas GPU ref lowers to :texture.
+    (let [l-gpu (lower/lower-frame [{:op/kind :transform/push :translate [20 30] :scale [2 3]}
+                                    {:op/kind :draw/text :text "AA" :position [4 5] :font-size 16.0
+                                     :font/atlas msdf-atlas :halo-width 1.5 :halo-color [1 0 0 1]
+                                     :rotation 0.25 :glyphs-transform? true
+                                     :path [[0 0] [40 0]] :path-align :center :path-offset 2.0}
+                                    {:op/kind :transform/pop}]
+                                   {:viewport-width 128 :viewport-height 128})
+          draw-gpu (first (get-in l-gpu [:passes 0 :draws]))]
+      (is (true? (:glyphs-transformed? draw-gpu)))
+      (is (some? (:model-m draw-gpu)))
+      (is (= [[0.0 0.0] [40.0 0.0]] (:path draw-gpu)))
+      (is (= {:resource/kind :atlas :atlas/id :msdf-tex :atlas/generation 1} (:texture draw-gpu)))
+      (is (= 4.0 (:anchor-x draw-gpu)))
+      (is (= 5.0 (:anchor-y draw-gpu))))
+    ;; Screen-anchor mode transforms position & path points cleanly.
+    (let [l-scr (lower/lower-frame [{:op/kind :transform/push :translate [20 30]}
+                                    {:op/kind :draw/text :text "A" :position [4 5] :path [[1 2] [11 2]]}
+                                    {:op/kind :transform/pop}]
+                                   {:viewport-width 128 :viewport-height 128})
+          draw-scr (first (get-in l-scr [:passes 0 :draws]))]
+      (is (false? (:glyphs-transformed? draw-scr)))
+      (is (nil? (:model-m draw-scr)))
+      (is (approx-vec= [24.0 35.0] [(:baseline-x draw-scr) (:baseline-y draw-scr)]))
+      (is (approx-vec= [21.0 32.0] (first (:path draw-scr)))))))

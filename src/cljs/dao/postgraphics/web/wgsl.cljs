@@ -687,6 +687,71 @@ fn sampleOccluded(p : vec3<f32>, tangent : vec3<f32>, bitangent : vec3<f32>,
 }")
 
 
+(def glyph-2d
+  "Phase 4 MSDF / alpha glyph pipeline (cfg kind 12 equivalent) matching
+   native ui.wgsl Parameters + fs_glyph semantics over straight-alpha source-over."
+  "struct Parameters {
+  transform  : mat4x4<f32>,
+  rect       : vec4<f32>,
+  radii      : vec4<f32>,
+  fill       : vec4<f32>,
+  stroke     : vec4<f32>,
+  effects    : vec4<f32>,
+  shadow     : vec4<f32>,
+  clip_rect  : vec4<f32>,
+  clip_radii : vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> p : Parameters;
+@group(1) @binding(0) var atlas : texture_2d<f32>;
+@group(1) @binding(1) var atlas_sampler : sampler;
+
+struct VSIn {
+  @location(0) position : vec3<f32>,
+  @location(1) uv       : vec2<f32>,
+  @location(2) normal   : vec3<f32>,
+  @location(3) color    : vec4<f32>,
+};
+
+struct Fragment {
+  @builtin(position) position : vec4<f32>,
+  @location(0) uv    : vec2<f32>,
+  @location(1) local : vec2<f32>,
+  @location(2) color : vec4<f32>,
+};
+
+@vertex
+fn vs_main(v : VSIn) -> Fragment {
+  return Fragment(p.transform * vec4<f32>(v.position, 1.0), v.uv, v.position.xy, v.color);
+}
+
+@fragment
+fn fs_glyph(f : Fragment) -> @location(0) vec4<f32> {
+  let texel = textureSample(atlas, atlas_sampler, f.uv);
+  let median = max(min(texel.r, texel.g), min(max(texel.r, texel.g), texel.b));
+  let unit_range = p.effects.y / vec2<f32>(textureDimensions(atlas));
+  let pixel_range = max(0.5 * dot(unit_range, 1.0 / max(fwidth(f.uv), vec2<f32>(0.000001))), 1.0);
+  let sd = (median - 0.5) * pixel_range;
+  let fill_a = clamp(sd + 0.5, 0.0, 1.0);
+  if (p.effects.x >= 1.5) {
+    return texel * f.color;
+  }
+  if (p.effects.x < 0.5) {
+    return vec4<f32>(f.color.rgb, f.color.a * texel.a);
+  }
+  if (p.effects.w <= 0.0 || p.stroke.a <= 0.0) {
+    return vec4<f32>(f.color.rgb, f.color.a * fill_a);
+  }
+  let halo_cov = clamp(sd + p.effects.w + 0.5, 0.0, 1.0);
+  let eff_fill_a = f.color.a * fill_a;
+  let eff_halo_a = p.stroke.a * halo_cov;
+  let out_pm = f.color.rgb * eff_fill_a + p.stroke.rgb * eff_halo_a * (1.0 - eff_fill_a);
+  let out_a = eff_fill_a + eff_halo_a * (1.0 - eff_fill_a);
+  let out_rgb = select(vec3<f32>(0.0), out_pm / out_a, out_a > 0.000001);
+  return vec4<f32>(out_rgb, out_a);
+}")
+
+
 (defn source
   "WGSL text for a pipeline descriptor's :module key."
   [module]
@@ -695,6 +760,7 @@ fn sampleOccluded(p : vec3<f32>, tangent : vec3<f32>, bitangent : vec3<f32>,
     (case module
       :fill-2d fill-2d
       :image-2d image-2d
+      :glyph-2d glyph-2d
       :image-depth-2d depth-image-2d
       :instanced-2d instanced-2d
       :stencil-2d stencil-2d

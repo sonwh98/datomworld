@@ -550,6 +550,7 @@
                    (when-not (v/vec2? (:position op))
                      (v/reject! "draw/text :position must be [x y]"))
                    (v/check-color! op :color)
+                   (v/check-color! op :halo-color)
                    (when-let [fs (:font-size op)]
                      (when-not (and (v/finite-number? fs) (> fs 0.0))
                        (v/reject! "draw/text :font-size must be > 0")))
@@ -559,7 +560,32 @@
                    (when (contains? op :align)
                      (when-not (#{:start :center :end} (:align op))
                        (v/reject!
-                         "draw/text :align must be :start, :center, or :end"))))
+                         "draw/text :align must be :start, :center, or :end")))
+                   (when (and (contains? op :font/atlas) (some? (:font/atlas op)))
+                     (v/check-font-atlas! (:font/atlas op)))
+                   (when (contains? op :halo-width)
+                     (let [hw (:halo-width op)
+                           atlas-kind (or (get-in op [:font/atlas :atlas/kind]) :alpha)]
+                       (when-not (and (v/finite-number? hw) (>= (double hw) 0.0))
+                         (v/reject! "draw/text :halo-width must be >= 0"))
+                       (when (and (> (double hw) 0.0) (not= :msdf atlas-kind))
+                         (v/reject! "draw/text :halo-width > 0 requires :font/atlas with :atlas/kind :msdf"))))
+                   (when (contains? op :rotation)
+                     (when-not (v/finite-number? (:rotation op))
+                       (v/reject! "draw/text :rotation must be a finite number")))
+                   (when (contains? op :glyphs-transform?)
+                     (when-not (boolean? (:glyphs-transform? op))
+                       (v/reject! "draw/text :glyphs-transform? must be a boolean")))
+                   (when (contains? op :path)
+                     (let [p (:path op)]
+                       (when-not (and (sequential? p) (>= (count p) 2) (every? v/vec2? p))
+                         (v/reject! "draw/text :path must have >= 2 [x y] points"))))
+                   (when (contains? op :path-align)
+                     (when-not (#{:start :center :end} (:path-align op))
+                       (v/reject! "draw/text :path-align must be :start, :center, or :end")))
+                   (when (contains? op :path-offset)
+                     (when-not (v/finite-number? (:path-offset op))
+                       (v/reject! "draw/text :path-offset must be a finite number"))))
     :draw/mesh-2d
     (let [verts (:vertices op)
           indices (:indices op)
@@ -1865,29 +1891,59 @@
                                         :model-m (first (:model-stack state)),
                                         :clips (mapv clip-screen-rect (:clip-stack state)),
                                         :op/meta (:op/meta op)})
-               :draw/text (let [top (matrix4->affine (first (:model-stack
-                                                              state)))
-                                [x y] (transform-point top (:position op))
+               :draw/text (let [model-m (first (:model-stack state))
+                                top (matrix4->affine model-m)
+                                gt? (boolean (:glyphs-transform? op))
+                                atlas-snap (font/normalize-atlas (:font/atlas op))
+                                raw-tex (:atlas/texture atlas-snap)
+                                tex-res (when (atlas-source? raw-tex)
+                                          (resolve-source! raw-tex op state opts))
+                                op' (cond-> (assoc op :font/atlas atlas-snap)
+                                      tex-res (assoc :resource tex-res))
+                                pos (:position op)
+                                [sx sy] (transform-point top pos)
+                                [ax ay] (if gt?
+                                          [(double (first pos)) (double (second pos))]
+                                          [sx sy])
                                 font-size (double (get op :font-size 14.0))
-                                tw (font/measure-text-advance (:text op) font-size (:font-family op))
-                                x-off (case (get op :align :start)
+                                tw (font/measure-text-advance (:text op) font-size (:font-family op) atlas-snap)
+                                align (get op :align :start)
+                                x-off (case align
                                         :center (- (/ tw 2.0))
                                         :end (- tw)
-                                        :start 0.0)]
+                                        :start 0.0)
+                                raw-path (:path op)
+                                path' (when (seq raw-path)
+                                        (if gt?
+                                          (mapv (fn [[px py]] [(double px) (double py)]) raw-path)
+                                          (mapv #(transform-point top %) raw-path)))]
                             (append-draw state
-                                         {:pipeline :text,
-                                          :op/kind :draw/text,
-                                          :text (:text op),
-                                          :baseline-x (+ x x-off),
-                                          :baseline-y y,
-                                          :screen-x (+ x x-off),
-                                          :screen-y (- height y),
-                                          :font-size font-size,
-                                          :font-family (:font-family op),
-                                          :color (:color op [1.0 1.0 1.0 1.0]),
-                                          :clips (mapv clip-screen-rect (:clip-stack state)),
-                                          :glyphs-transformed? false,
-                                          :op/meta (:op/meta op)}))
+                                         (cond-> {:pipeline :text,
+                                                  :op/kind :draw/text,
+                                                  :op op',
+                                                  :text (:text op),
+                                                  :baseline-x (+ ax x-off),
+                                                  :baseline-y ay,
+                                                  :anchor-x ax,
+                                                  :anchor-y ay,
+                                                  :align align,
+                                                  :screen-x (+ sx x-off),
+                                                  :screen-y (- height sy),
+                                                  :font-size font-size,
+                                                  :font-family (:font-family op),
+                                                  :color (:color op [1.0 1.0 1.0 1.0]),
+                                                  :font/atlas atlas-snap,
+                                                  :halo-color (:halo-color op [0.0 0.0 0.0 0.0]),
+                                                  :halo-width (double (or (:halo-width op) 0.0)),
+                                                  :rotation (double (or (:rotation op) 0.0)),
+                                                  :path path',
+                                                  :path-align (get op :path-align :start),
+                                                  :path-offset (double (or (:path-offset op) 0.0)),
+                                                  :clips (mapv clip-screen-rect (:clip-stack state)),
+                                                  :glyphs-transformed? gt?,
+                                                  :model-m (when gt? model-m),
+                                                  :op/meta (:op/meta op)}
+                                           tex-res (assoc :texture tex-res))))
                :draw/image
                (let [source (:image/source op)
                      resource (when source

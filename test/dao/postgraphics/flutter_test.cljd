@@ -1,5 +1,6 @@
 (ns dao.postgraphics.flutter-test
   (:require [clojure.test :refer [deftest is testing]]
+            [dao.host.bytes :as bytes]
             [dao.postgraphics.flutter :as flutter]
             [dao.postgraphics.lowering :as lower]))
 
@@ -114,4 +115,36 @@
                           :stroke-cap :square
                           :miter-limit 6.0}]
                         opts)]
-        (is (= supported (flutter/check-frame-supported! supported)))))))
+        (is (= supported (flutter/check-frame-supported! supported))))))
+  (testing "Phase 4 Flutter capabilities reject MSDF/halo atomically while accepting rotated/path alpha text"
+    (let [opts {:viewport-width 128.0 :viewport-height 128.0 :supports-render-targets? false :supports-image? false}
+          refuse-data (fn [lowered]
+                        (try (flutter/check-frame-supported! lowered)
+                             nil
+                             (catch Object e (ex-data e))))
+          msdf-atlas {:atlas/id :f/msdf :atlas/generation 1 :atlas/kind :msdf
+                      :atlas/em-size 20.0 :atlas/px-range 4.0 :atlas/pad-px 2.0
+                      :atlas/width 4 :atlas/height 4
+                      :atlas/texture {:width 4 :height 4 :rgba (bytes/from-vector (vec (repeat 64 255)))}
+                      :atlas/fallback 0x41
+                      :atlas/glyphs {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                           :u0 0.25 :v0 0.25 :u1 0.75 :v1 0.75}}}]
+      (let [d1 (refuse-data (lower/lower-frame [{:op/kind :draw/text :text "A" :position [10 20] :font/atlas msdf-atlas}] opts))
+            d2 (refuse-data {:passes [{:target :default
+                                       :draws [{:pipeline :text
+                                                :op/kind :draw/text
+                                                :text "A"
+                                                :font/atlas {:atlas/kind :alpha}
+                                                :halo-width 1.0}]}]})]
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason d1)))
+        (is (= :msdf-glyph (:capability d1)))
+        (is (= -8 (:code d1)))
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason d2)))
+        (is (= :msdf-glyph (:capability d2))))
+      (let [alpha-tr (lower/lower-frame [{:op/kind :transform/push :rotate 0.25}
+                                         {:op/kind :draw/text :text "AB" :position [10 20]
+                                          :font-size 16.0 :rotation 0.5 :glyphs-transform? true
+                                          :path [[0 0] [40 0]]}
+                                         {:op/kind :transform/pop}]
+                                        opts)]
+        (is (= alpha-tr (flutter/check-frame-supported! alpha-tr)))))))

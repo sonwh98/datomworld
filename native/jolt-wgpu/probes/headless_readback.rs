@@ -366,6 +366,7 @@ fn abi_and_headless_readback() {
     unsafe {
         layout_two_readback();
         layout_two_phase3_readback();
+        layout_two_phase4_readback();
     }
 }
 
@@ -1773,4 +1774,252 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
         }
     }
     check("layout_two_phase3_metal_readback", 16);
+}
+
+
+unsafe fn layout_two_phase4_readback() {
+    let mut cfg = context_cfg();
+    cfg[..4].copy_from_slice(&2u32.to_le_bytes());
+    let ctx = jolt_wgpu_create_context(cfg.as_ptr(), cfg.len());
+    assert!(ctx > 0, "{}", error());
+    struct Guard(i64);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            unsafe {
+                jolt_wgpu_destroy_context(self.0);
+            }
+        }
+    }
+    let _guard = Guard(ctx);
+    ok(jolt_wgpu_attach_surface(
+        ctx,
+        2,
+        64,
+        64,
+        std::ptr::null(),
+        0,
+    ));
+
+    let upload_buf = |id, usage, data: &[u8]| {
+        ok(jolt_wgpu_create_buffer(ctx, id, usage, data.len() as u64));
+        ok(jolt_wgpu_write_buffer(ctx, id, 0, data.as_ptr(), data.len()));
+    };
+    let floats = |vals: &[f32]| -> Vec<u8> { vals.iter().flat_map(|v| v.to_le_bytes()).collect() };
+    let pack_glyph_quad = |x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32, c: [f32; 4]| -> Vec<u8> {
+        let mut out = Vec::with_capacity(6 * 48);
+        let pts = [
+            (x0, y0, u0, v1),
+            (x1, y0, u1, v1),
+            (x0, y1, u0, v0),
+            (x0, y1, u0, v0),
+            (x1, y0, u1, v1),
+            (x1, y1, u1, v0),
+        ];
+        for (px, py, u, v) in pts {
+            out.extend(floats(&[px, py, 0.0, u, v, 0.0, 0.0, 1.0, c[0], c[1], c[2], c[3]]));
+        }
+        out
+    };
+    let make_glyph_params = |stroke: [f32; 4], mode: f32, px_range: f32, q_g: f32| -> Vec<u8> {
+        let mut p = [0f32; 48];
+        // Ortho [0..64] x [0..64] -> NDC [-1..1] x [-1..1]
+        p[0] = 2.0 / 64.0;
+        p[5] = 2.0 / 64.0;
+        p[10] = 1.0;
+        p[12] = -1.0;
+        p[13] = -1.0;
+        p[15] = 1.0;
+        p[28..32].copy_from_slice(&stroke);
+        p[32] = mode;
+        p[33] = px_range;
+        p[34] = 0.0;
+        p[35] = q_g;
+        floats(&p)
+    };
+    let make_glyph_pipeline = |id: u64, blend_mode: u8| {
+        let mut desc = vec![0u8; 48];
+        desc[0] = 2;
+        desc[4..8].copy_from_slice(&12u32.to_le_bytes()); // kind 12: builtin ui.wgsl fs_glyph
+        desc[8] = 1; // Rgba8Unorm
+        desc[9] = 0; // no depth attachment
+        desc[10] = 0; // depth_state 0
+        desc[12..16].copy_from_slice(&1u32.to_le_bytes()); // sample_count 1
+        desc[16] = blend_mode;
+        desc[17] = 0;
+        ok(jolt_wgpu_create_pipeline(ctx, id, desc.as_ptr(), desc.len()));
+    };
+    make_glyph_pipeline(10, 0); // straight-alpha blend, UI_PREMULTIPLY = false
+    make_glyph_pipeline(11, 9); // premultiplied blend, UI_PREMULTIPLY = true
+
+    // Linear clamp sampler (id = 4)
+    let mut sdesc = [0u8; 14];
+    sdesc[0] = 1;
+    sdesc[4..6].copy_from_slice(&1u16.to_le_bytes()); // mag = linear
+    sdesc[6..8].copy_from_slice(&1u16.to_le_bytes()); // min = linear
+    ok(jolt_wgpu_create_sampler(ctx, 4, sdesc.as_ptr(), sdesc.len()));
+
+    // Atlas A (id = 2, view = 3): 4x4 :alpha atlas with magenta RGB + 0 alpha left half, black RGB + 255 alpha right half.
+    let mut tdesc_a = [0u8; 24];
+    tdesc_a[0] = 2;
+    tdesc_a[4..8].copy_from_slice(&4u32.to_le_bytes());
+    tdesc_a[8..12].copy_from_slice(&4u32.to_le_bytes());
+    tdesc_a[12..14].copy_from_slice(&1u16.to_le_bytes()); // Rgba8Unorm
+    tdesc_a[14..16].copy_from_slice(&4u16.to_le_bytes());
+    tdesc_a[16..20].copy_from_slice(&1u32.to_le_bytes());
+    tdesc_a[20..24].copy_from_slice(&1u32.to_le_bytes());
+    ok(jolt_wgpu_create_texture(ctx, 2, tdesc_a.as_ptr(), tdesc_a.len()));
+    let mut alpha_rgba = vec![0u8; 4 * 4 * 4];
+    for ay in 0..4 {
+        for ax in 0..4 {
+            let idx = (ay * 4 + ax) * 4;
+            if ax < 2 {
+                alpha_rgba[idx..idx + 4].copy_from_slice(&[255, 0, 255, 0]);
+            } else {
+                alpha_rgba[idx..idx + 4].copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+    }
+    ok(jolt_wgpu_write_texture(ctx, 2, 0, alpha_rgba.as_ptr(), alpha_rgba.len()));
+    let mut vdesc = [0u8; 16];
+    vdesc[0] = 1;
+    vdesc[8] = 1;
+    ok(jolt_wgpu_create_texture_view(ctx, 3, 2, vdesc.as_ptr(), vdesc.len()));
+
+    // Atlas B (id = 5, view = 6): 32x32 synthetic analytical MSDF square [10..22) x [10..22), px_range = 8.0, alpha = 255 everywhere trap.
+    let mut tdesc_b = tdesc_a;
+    tdesc_b[4..8].copy_from_slice(&32u32.to_le_bytes());
+    tdesc_b[8..12].copy_from_slice(&32u32.to_le_bytes());
+    ok(jolt_wgpu_create_texture(ctx, 5, tdesc_b.as_ptr(), tdesc_b.len()));
+    let mut msdf_rgba = vec![0u8; 32 * 32 * 4];
+    for ay in 0..32 {
+        for ax in 0..32 {
+            let px = ax as f32 + 0.5;
+            let py = ay as f32 + 0.5;
+            let dx = (10.0 - px).max(px - 22.0);
+            let dy = (10.0 - py).max(py - 22.0);
+            let sd = if dx > 0.0 || dy > 0.0 {
+                -(dx.max(0.0).hypot(dy.max(0.0)))
+            } else {
+                -(dx.max(dy))
+            };
+            let val = ((0.5 + sd / 8.0).clamp(0.0, 1.0) * 255.0).round() as u8;
+            let idx = (ay * 32 + ax) * 4;
+            msdf_rgba[idx..idx + 4].copy_from_slice(&[val, val, val, 255]);
+        }
+    }
+    ok(jolt_wgpu_write_texture(ctx, 5, 0, msdf_rgba.as_ptr(), msdf_rgba.len()));
+    ok(jolt_wgpu_create_texture_view(ctx, 6, 5, vdesc.as_ptr(), vdesc.len()));
+
+    let pixel = |x, y| {
+        let mut rgba = [0u8; 4];
+        assert_eq!(
+            jolt_wgpu_test_readback(ctx, 0, 0, x, y, 1, 1, rgba.as_mut_ptr(), 4),
+            4,
+            "{}",
+            error()
+        );
+        rgba
+    };
+    let assert_near = |actual: [u8; 4], expected: [u8; 4], tol: u8, label: &str| {
+        for c in 0..4 {
+            let diff = (actual[c] as i32 - expected[c] as i32).abs();
+            assert!(
+                diff <= tol as i32,
+                "{label} channel {c}: actual {:?} expected {:?} (tol {tol})",
+                actual,
+                expected
+            );
+        }
+    };
+    let draw_single = |req_id: u64, pipe_id: u64, vbuf_id: u64, ubuf_id: u64, view_id: u64, clear_c: [f32; 4]| {
+        let mut cmd = header(req_id);
+        cmd[0] = 2;
+        cmd.extend(1u16.to_le_bytes());
+        cmd.extend(0i64.to_le_bytes());
+        cmd.extend((-1i64).to_le_bytes());
+        cmd.extend([1u8, 0, 1, 0]);
+        for c in clear_c {
+            cmd.extend(c.to_le_bytes());
+        }
+        cmd.extend(1.0f32.to_le_bytes());
+        cmd.extend(5u16.to_le_bytes());
+        cmd.extend(pipe_id.to_le_bytes());
+        cmd.extend(6u16.to_le_bytes());
+        cmd.extend(vbuf_id.to_le_bytes());
+        cmd.extend(0u64.to_le_bytes());
+        cmd.extend(8u16.to_le_bytes());
+        cmd.extend(ubuf_id.to_le_bytes());
+        cmd.extend(0u32.to_le_bytes());
+        cmd.extend(9u16.to_le_bytes());
+        cmd.push(0);
+        cmd.extend(view_id.to_le_bytes());
+        cmd.extend(4u64.to_le_bytes());
+        cmd.extend(11u16.to_le_bytes());
+        for n in [6u32, 0, 1] {
+            cmd.extend(n.to_le_bytes());
+        }
+        cmd.extend(2u16.to_le_bytes());
+        ok(jolt_wgpu_submit_frame(ctx, cmd.as_ptr(), cmd.len()));
+    };
+
+    // 1. :alpha mode preserves transparent interior (ignoring magenta RGB trap & nonzero halo params) and fills opaque alpha green.
+    let mut alpha_verts = pack_glyph_quad(0.0, 0.0, 32.0, 64.0, 0.125, 0.125, 0.375, 0.875, [0.0, 1.0, 0.0, 1.0]);
+    alpha_verts.extend(pack_glyph_quad(32.0, 0.0, 64.0, 64.0, 0.625, 0.125, 0.875, 0.875, [0.0, 1.0, 0.0, 1.0]));
+    upload_buf(20, 3, &alpha_verts);
+    upload_buf(21, 9, &make_glyph_params([1.0, 0.0, 0.0, 1.0], 0.0, 8.0, 4.0));
+    let mut cmd_alpha = header(201);
+    cmd_alpha[0] = 2;
+    cmd_alpha.extend(1u16.to_le_bytes());
+    cmd_alpha.extend(0i64.to_le_bytes());
+    cmd_alpha.extend((-1i64).to_le_bytes());
+    cmd_alpha.extend([1u8, 0, 1, 0]);
+    for c in [0.1f32, 0.2, 0.3, 1.0] {
+        cmd_alpha.extend(c.to_le_bytes());
+    }
+    cmd_alpha.extend(1.0f32.to_le_bytes());
+    cmd_alpha.extend(5u16.to_le_bytes());
+    cmd_alpha.extend(10u64.to_le_bytes());
+    cmd_alpha.extend(6u16.to_le_bytes());
+    cmd_alpha.extend(20u64.to_le_bytes());
+    cmd_alpha.extend(0u64.to_le_bytes());
+    cmd_alpha.extend(8u16.to_le_bytes());
+    cmd_alpha.extend(21u64.to_le_bytes());
+    cmd_alpha.extend(0u32.to_le_bytes());
+    cmd_alpha.extend(9u16.to_le_bytes());
+    cmd_alpha.push(0);
+    cmd_alpha.extend(3u64.to_le_bytes());
+    cmd_alpha.extend(4u64.to_le_bytes());
+    cmd_alpha.extend(11u16.to_le_bytes());
+    for n in [12u32, 0, 1] {
+        cmd_alpha.extend(n.to_le_bytes());
+    }
+    cmd_alpha.extend(2u16.to_le_bytes());
+    ok(jolt_wgpu_submit_frame(ctx, cmd_alpha.as_ptr(), cmd_alpha.len()));
+    assert_near(pixel(8, 32), [26, 51, 77, 255], 2, ":alpha transparent texel stays clear color");
+    assert_near(pixel(48, 32), [0, 255, 0, 255], 2, ":alpha opaque texel renders solid fill ignoring black RGB");
+
+    // 2. :msdf no-halo (q_g = 0.0) renders crisp white fill over black background despite alpha=255 everywhere in atlas.
+    upload_buf(22, 3, &pack_glyph_quad(0.0, 0.0, 64.0, 64.0, 0.0, 0.0, 1.0, 1.0, [1.0, 1.0, 1.0, 1.0]));
+    upload_buf(23, 9, &make_glyph_params([1.0, 0.0, 0.0, 1.0], 1.0, 8.0, 0.0));
+    draw_single(202, 10, 22, 23, 6, [0.0, 0.0, 0.0, 1.0]);
+    assert_near(pixel(32, 32), [255, 255, 255, 255], 2, ":msdf interior white");
+    assert_near(pixel(15, 32), [0, 0, 0, 255], 2, ":msdf outside glyph stays black despite alpha=255");
+
+    // 3. :msdf with red halo (q_g = 6.0): pure white interior, pure red halo ring, black exterior.
+    upload_buf(24, 9, &make_glyph_params([1.0, 0.0, 0.0, 1.0], 1.0, 8.0, 6.0));
+    draw_single(203, 10, 22, 24, 6, [0.0, 0.0, 0.0, 1.0]);
+    assert_near(pixel(32, 32), [255, 255, 255, 255], 2, ":msdf halo interior white");
+    assert_near(pixel(16, 32), [255, 0, 0, 255], 2, ":msdf halo ring pure red");
+    assert_near(pixel(4, 32), [0, 0, 0, 255], 2, ":msdf outside halo stays black");
+
+    // 4. Semi-transparent green fill [0, 1, 0, 0.5] over opaque blue halo [0, 0, 1, 1] on both straight (10) and premul (11) pipelines.
+    upload_buf(25, 3, &pack_glyph_quad(0.0, 0.0, 64.0, 64.0, 0.0, 0.0, 1.0, 1.0, [0.0, 1.0, 0.0, 0.5]));
+    upload_buf(26, 9, &make_glyph_params([0.0, 0.0, 1.0, 1.0], 1.0, 8.0, 6.0));
+    for (req, pid) in [(204u64, 10u64), (205u64, 11u64)] {
+        draw_single(req, pid, 25, 26, 6, [0.0, 0.0, 0.0, 1.0]);
+        assert_near(pixel(32, 32), [0, 128, 128, 255], 2, ":msdf semitransparent fill over opaque halo center");
+        assert_near(pixel(16, 32), [0, 0, 255, 255], 2, ":msdf halo ring over blue");
+    }
+    println!("PHASE4_READBACK [Metal Rgba8Unorm 1x] pass tolerance<=2/255");
+    check("layout_two_phase4_metal_readback", 11);
 }

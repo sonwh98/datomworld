@@ -1,6 +1,7 @@
 (ns dao.postgraphics.web.canvas-test
   (:require
     [cljs.test :refer-macros [deftest is testing]]
+    [dao.host.bytes :as bytes]
     [dao.postgraphics.lowering :as lower]
     [dao.postgraphics.raster :as raster]
     [dao.postgraphics.web.canvas :as canvas]))
@@ -29,6 +30,7 @@
                  :restore (fn [] (record! :restore)),
                  :translate (fn [x y] (record! :translate x y)),
                  :scale (fn [x y] (record! :scale x y)),
+                 :rotate (fn [a] (record! :rotate a)),
                  :transform (fn [a b c d e f] (record! :transform a b c d e f)),
                  :beginPath (fn [] (record! :beginPath)),
                  :rect (fn [x y w h] (record! :rect x y w h)),
@@ -367,3 +369,52 @@
       (is (= :stencil-clip (:capability err)))
       (is (= -8 (:code err)))
       (is (empty? @calls) "Atomic refusal paints no prior 2D ops onto Canvas2D"))))
+
+
+(deftest submit-software-refuses-msdf-and-halo-and-renders-rotated-path-alpha-text
+  (let [msdf {:atlas/id :c2d/msdf :atlas/generation 1 :atlas/kind :msdf
+              :atlas/em-size 20.0 :atlas/px-range 4.0 :atlas/pad-px 2.0
+              :atlas/texture {:width 4 :height 4 :rgba (bytes/from-vector (vec (repeat 64 255)))}
+              :atlas/fallback 0x41
+              :atlas/glyphs {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                   :u0 0.25 :v0 0.25 :u1 0.75 :v1 0.75}}}
+        alpha-halo {:passes [{:draws [{:pipeline :text
+                                       :op/kind :draw/text
+                                       :text "A"
+                                       :color [1 1 1 1]
+                                       :font-size 14.0
+                                       :screen-x 10.0
+                                       :screen-y 20.0
+                                       :font/atlas {:atlas/kind :alpha}
+                                       :halo-width 1.0
+                                       :clips []}]}]}]
+    (testing "Canvas2D submit-software! refuses MSDF or halo text atomically (-8)"
+      (let [{:keys [canvas calls]} (fake-canvas 100 100)
+            msdf-lowered (lower/lower-frame
+                           [{:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
+                            {:op/kind :draw/text :text "A" :position [10 20] :font/atlas msdf}]
+                           {:viewport-width 100 :viewport-height 100
+                            :supports-render-targets? false :supports-image? false})
+            e1 (try (canvas/submit-software! canvas msdf-lowered) nil (catch js/Error e (ex-data e)))
+            e2 (try (canvas/submit-software! canvas alpha-halo) nil (catch js/Error e (ex-data e)))]
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason e1)))
+        (is (= :msdf-glyph (:capability e1)))
+        (is (= -8 (:code e1)))
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason e2)))
+        (is (= :msdf-glyph (:capability e2)))
+        (is (empty? @calls))))
+    (testing "Canvas2D renders non-halo :alpha text with :rotation, :glyphs-transform?, and :path"
+      (let [{:keys [canvas calls]} (fake-canvas 100 100)
+            lowered (lower/lower-frame
+                      [{:op/kind :transform/push :scale [2 2]}
+                       {:op/kind :draw/text :text "AB" :position [10 20]
+                        :font-size 20.0 :rotation 0.5 :glyphs-transform? true}
+                       {:op/kind :draw/text :text "AB" :position [0 0]
+                        :font-size 20.0 :path [[0 0] [40 0]]}
+                       {:op/kind :transform/pop}]
+                      {:viewport-width 100 :viewport-height 100
+                       :supports-render-targets? false :supports-image? false})]
+        (canvas/submit-software! canvas lowered)
+        (is (some #(= [:rotate 0.5] %) @calls))
+        (is (some #(= [:transform 2.0 0.0 0.0 2.0 0.0 0.0] %) @calls))
+        (is (= 3 (count (filter #(= :fillText (first %)) @calls))))))))

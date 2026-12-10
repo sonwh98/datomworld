@@ -1,6 +1,7 @@
 (ns dao.postgraphics.web.gpu-test
   (:require
     [cljs.test :refer-macros [deftest is testing]]
+    [dao.host.bytes :as bytes]
     [dao.postgraphics.lowering :as lower]
     [dao.postgraphics.math :as math]
     [dao.postgraphics.terminal :as terminal]
@@ -430,9 +431,9 @@
       (is (= "one" (get-in pipelines [0 :fragment :targets 0 :blend :alpha :srcFactor])))
       (is (= "depth24plus" (get-in pipelines [0 :depthStencil :format])))
       (is (= "triangle-list" (get-in pipelines [2 :primitive :topology])))
-      ;; 2D fill uses wgsl/fill-2d (1 bind group), text uses wgsl/image-2d (2 bind groups)
+      ;; 2D fill uses wgsl/fill-2d (1 bind group), text uses wgsl/glyph-2d (2 bind groups)
       (is (some #(= wgsl/fill-2d %) shader-codes))
-      (is (some #(= wgsl/image-2d %) shader-codes))
+      (is (some #(= wgsl/glyph-2d %) shader-codes))
       ;; math/build-camera already emits WebGPU [0, w] clip-z; vs_main must not remap [-w, w]
       (is (not-any? #(>= (.indexOf ^string % "clip.z = (clip.z + clip.w) * 0.5;") 0) shader-codes))
       ;; depth-image-2d uses integer mip 0 for texture_depth_2d
@@ -1046,3 +1047,32 @@
         ;; Push clip 0 (ref 0) -> Push clip 1 (ref 1) -> Draw 1 (ref 2)
         ;; -> Pop clip 1 (ref 2) -> Draw 2 (ref 1) -> Pop clip 0 (ref 1).
         (is (= [0 1 2 2 1 1] refs))))))
+
+
+(deftest phase4-webgpu-glyph-2d-msdf-halo-and-multi-run
+  (testing "WebGPU dispatches MSDF halo text via wgsl/glyph-2d and emits Parameters + per-q_g runs"
+    (let [{:keys [canvas log]} (recording-rig {:width 128 :height 128})
+          rgba (bytes/from-vector (vec (repeat (* 4 64 64) 220)))
+          aniso-msdf {:atlas/id :web/msdf :atlas/generation 1 :atlas/kind :msdf
+                      :atlas/width 64 :atlas/height 64 :atlas/px-range 4.0 :atlas/em-size 20.0
+                      :atlas/line-height 24.0 :atlas/pad-px 2.0
+                      :atlas/texture {:width 64 :height 64 :rgba rgba}
+                      :atlas/fallback 0x41
+                      :atlas/glyphs {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                           :u0 (/ 4.0 64.0) :v0 (/ 2.0 64.0) :u1 (/ 28.0 64.0) :v1 (/ 62.0 64.0)}
+                                     0x42 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                           :u0 (/ 32.0 64.0) :v0 (/ 2.0 64.0) :u1 (/ 56.0 64.0) :v1 (/ 62.0 64.0)}}}
+          frame [{:op/kind :transform/push :scale [1.0 4.0]}
+                 {:op/kind :draw/text :text "AABB" :position [0 0] :font-size 20.0
+                  :font/atlas aniso-msdf :halo-width 0.8 :halo-color [1 0 0 1]
+                  :path [[0 0] [24 0] [24 48]] :glyphs-transform? true}
+                 {:op/kind :transform/pop}]
+          lowered (lower/lower-frame frame (lower-opts 128 128))]
+      (webgpu/submit-webgpu! canvas lowered)
+      (let [shader-codes (map :code (:shaders @log))
+            pass-cmds (mapcat :commands (:passes @log))
+            draws (filterv #(= :draw (first %)) pass-cmds)]
+        (is (some #(= wgsl/glyph-2d %) shader-codes))
+        (is (= [[12 1 0 0] [12 1 12 0]] (mapv second draws))
+            "Contiguous equal-q_g runs issue two slice draws over shared vertex buffer")
+        (is (some #(and (= 64 (:width %)) (= 64 (:height %))) (:writes @log)))))))
