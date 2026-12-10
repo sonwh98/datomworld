@@ -41,6 +41,18 @@
         (set! (.-height canvas) h)))))
 
 
+(defn- observe-queue-completion!
+  [^js queue gpu-state closed? event-stream fact]
+  (-> (.onSubmittedWorkDone queue)
+      (.then (fn []
+               (when (and event-stream
+                          (not @closed?)
+                          (= :ready (:state @gpu-state))
+                          (= (:device-epoch fact) (:device-epoch @gpu-state)))
+                 (stream/append! event-stream (assoc fact :event :wgpu/submission-completed))))
+             (fn [_] nil))))
+
+
 (defn- present-software!
   [^js canvas lowered]
   (resize-canvas! canvas)
@@ -123,6 +135,7 @@
         gpu-state (when gpu? (device/canvas-state canvas))
         persistent-targets (atom {})
         binding* (atom nil)
+        submission-seq (atom 0)
         host {:canvas canvas :device-options (:device-options opts)
               :platform-host platform-host :xr-frame* xr-frame* :gpu-state gpu-state
               :persistent-targets persistent-targets :event-stream event-stream
@@ -200,7 +213,20 @@
                                                    {:over-canvas over
                                                     :eye-targets (:eye-targets active)
                                                     :persistent-targets @persistent-targets
-                                                    :submit-layers! (:submit-layers! active)})
+                                                    :submit-layers! (:submit-layers! active)
+                                                    :on-accepted!
+                                                    (let [req-id (:next-submission-id @binding*)
+                                                          surface-epoch (or (:surface-epoch @gpu-state) 1)]
+                                                      (fn [queue]
+                                                        (let [fact {:device-epoch (:device-epoch @gpu-state)
+                                                                    :surface-epoch surface-epoch
+                                                                    :req/id req-id
+                                                                    :submission-seq (swap! submission-seq inc)}]
+                                                          (observe-queue-completion!
+                                                            queue gpu-state closed? event-stream fact)
+                                                          (when event-stream
+                                                            (stream/append! event-stream
+                                                                            (assoc fact :event :wgpu/frame-submitted))))))})
                                (and over (= submit! present-software!))
                                (let [{upper true lower false} (group-by
                                                                 (fn [pass] (= :over-layer (:layer pass)))
@@ -295,14 +321,22 @@
     (assoc host :generation-id (:generation-id @binding*))))
 
 
+(def ^:private progress-statuses #{:presented :rejected :gap})
+
+
 (defn- tick!
-  "Steps the host's binding until it is blocked (or the step bound is hit)
-   and returns the last step status. The widget's interval is the only
-   caller outside tests."
-  [{:keys [binding*]}]
-  (let [{:keys [binding status]} (terminal/step-until-blocked @binding*)]
-    (reset! binding* binding)
-    status))
+  "Steps the host's binding one frame per iteration until blocked (or max-steps
+   is reached) and returns the last step status. Keeping :binding* updated on
+   every step ensures multi-frame ticks correlate each presentation with its
+   allocated submission ID. The widget's interval is the only caller outside tests."
+  ([host] (tick! host 64))
+  ([{:keys [binding*]} max-steps]
+   (loop [n 0]
+     (let [{:keys [binding status]} (terminal/step @binding*)]
+       (reset! binding* binding)
+       (if (and (contains? progress-statuses status) (< (inc n) max-steps))
+         (recur (inc n))
+         status)))))
 
 
 (defn effect!

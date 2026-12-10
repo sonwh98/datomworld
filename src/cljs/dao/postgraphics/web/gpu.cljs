@@ -259,7 +259,10 @@
                             :layer :over-layer}
                            (canvas-attachments! ctx {:layer :over-layer}) nil))
            (let [[submit-layers! resolved-layers] (resolve-xr-layers! ctx (:xr/layers lowered))]
-             (.submit (:queue ctx) #js [(.finish encoder)])
+             (let [^js queue (:queue ctx)]
+               (.submit queue #js [(.finish encoder)])
+               (when-let [accepted! (:on-accepted! opts)]
+                 (accepted! queue)))
              (when submit-layers!
                (submit-layers! resolved-layers)))
            (finally (res/release-frame! ctx)))

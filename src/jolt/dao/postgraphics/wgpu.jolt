@@ -72,7 +72,7 @@
 
 (def ^:private c-write-texture-region
   (try (ffi/defcfn write-tex-region "jolt_wgpu_write_texture_region"
-         [:int64 :uint64 :uint32 :uint32 :uint32 :uint32 :uint32 :pointer :size_t] :int64)
+                   [:int64 :uint64 :uint32 :uint32 :uint32 :uint32 :uint32 :pointer :size_t] :int64)
        write-tex-region
        (catch Exception _ nil)))
 
@@ -82,6 +82,8 @@
 (def EXT_GPU_COMPLETION_EVENTS 2)
 (def EXT_BLOCKING_DRAIN 4)
 (def EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE 8)
+
+
 (def DEFAULT_REQUESTED_EXTENSIONS
   (+ EXT_WRITE_TEXTURE_REGION EXT_GPU_COMPLETION_EVENTS EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE))
 
@@ -182,8 +184,8 @@
               :device-epoch (atom 1)
               :surfaces (atom {})
               :slot->surface (atom {})
-              :next-slot (atom 0)
-              :next-gen (atom 0)}
+              :next-gen (atom 0)
+              :dispatch-lock (Object.)}
          req-ext (get opts :extensions (if (= 2 loaded-layout) DEFAULT_REQUESTED_EXTENSIONS 0))]
      (when (pos? req-ext)
        (enable-extensions! ctx req-ext))
@@ -198,33 +200,55 @@
 
 (defn attach!
   ([ctx kind width height blob]
-   (copy-in blob #(checked (c-attach (ctx-id ctx) kind width height %1 %2))))
+   (locking (or (:dispatch-lock ctx) ctx)
+     (copy-in blob #(checked (c-attach (ctx-id ctx) kind width height %1 %2)))))
   ([ctx surface-id kind width height blob]
-   (let [slot (if (and (map? ctx) (:surfaces ctx))
-                (or (get-in @(:surfaces ctx) [surface-id :slot])
-                    (let [s @(:next-slot ctx)]
-                      (swap! (:next-slot ctx) inc)
-                      s))
-                0)
-         gen (if (and (map? ctx) (:next-gen ctx))
-               (swap! (:next-gen ctx) inc)
-               1)
-         rc (copy-in blob #(checked (c-attach (ctx-id ctx) kind width height %1 %2)))]
-     (when (and (map? ctx) (:surfaces ctx))
-       (swap! (:surfaces ctx) assoc surface-id {:slot slot :generation gen :width width :height height})
-       (swap! (:slot->surface ctx) assoc slot surface-id))
-     rc)))
+   (locking (or (:dispatch-lock ctx) ctx)
+     (let [slot (if (and (map? ctx) (:surfaces ctx))
+                  (or (get-in @(:surfaces ctx) [surface-id :slot])
+                      (when (= 2 (ctx-layout ctx))
+                        (first (remove #(contains? @(:slot->surface ctx) %) (range)))))
+                  0)
+           slot (or slot 0)
+           gen (if (and (map? ctx) (:next-gen ctx))
+                 (swap! (:next-gen ctx) inc)
+                 1)
+           blob (if (= 2 (ctx-layout ctx))
+                  (case kind
+                    1 (let [v (bytes/to-vector blob)]
+                        (binary/frozen (concat (binary/u32 2) (subvec v 4 28)
+                                               (binary/u32 slot) (repeat 8 0))))
+                    2 (binary/frozen (concat (binary/u32 2) (binary/u32 slot)))
+                    blob)
+                  blob)
+           rc (attach! ctx kind width height blob)]
+       (when (and (map? ctx) (:surfaces ctx))
+         (swap! (:surfaces ctx) assoc surface-id {:slot slot :generation gen :width width :height height})
+         (swap! (:slot->surface ctx) assoc slot surface-id))
+       rc))))
+
+
+(defn- slot-control!
+  [ctx kind surface-id width height]
+  (if-let [slot (get-in @(:surfaces ctx) [surface-id :slot])]
+    (attach! ctx kind width height
+             (binary/frozen (concat (binary/u32 2) (binary/u32 slot))))
+    (throw (ex-info "Surface is not attached" {:code -11}))))
 
 
 (defn detach!
-  ([ctx] (checked (c-detach (ctx-id ctx))))
+  ([ctx] (locking (or (:dispatch-lock ctx) ctx)
+           (checked (c-detach (ctx-id ctx)))))
   ([ctx surface-id]
-   (let [rc (checked (c-detach (ctx-id ctx)))]
-     (when (and (map? ctx) (:surfaces ctx))
-       (when-let [slot (get-in @(:surfaces ctx) [surface-id :slot])]
-         (swap! (:slot->surface ctx) dissoc slot))
-       (swap! (:surfaces ctx) dissoc surface-id))
-     rc)))
+   (locking (or (:dispatch-lock ctx) ctx)
+     (let [rc (if (= 2 (ctx-layout ctx))
+                (slot-control! ctx 4 surface-id 0 0)
+                (detach! ctx))]
+       (when (and (map? ctx) (:surfaces ctx))
+         (when-let [slot (get-in @(:surfaces ctx) [surface-id :slot])]
+           (swap! (:slot->surface ctx) dissoc slot))
+         (swap! (:surfaces ctx) dissoc surface-id))
+       rc))))
 
 
 (defn pipeline!
@@ -270,32 +294,34 @@
 (defn submit!
   ([ctx commands] (submit! ctx commands 0))
   ([ctx commands slot]
-   (let [payload (if (= 2 (ctx-layout ctx)) (inject-surface-slot commands slot) commands)]
-     (copy-in payload #(checked (c-submit (ctx-id ctx) %1 %2))))))
+   (locking (or (:dispatch-lock ctx) ctx)
+     (let [payload (if (= 2 (ctx-layout ctx)) (inject-surface-slot commands slot) commands)]
+       (copy-in payload #(checked (c-submit (ctx-id ctx) %1 %2)))))))
 
 
 (defn poll!
   "Poll native events. On retry after buffer growth, wait_flag is always 0
    (v10 §2.5) and bytes are decoded using the context's negotiated layout."
   [ctx wait?]
-  (let [layout (ctx-layout ctx)
-        slot-map (when (and (map? ctx) (:slot->surface ctx)) @(:slot->surface ctx))]
-    (loop [capacity 4096 w? (boolean wait?)]
-      (let [snapshot (with-native capacity
-                       (fn [p]
-                         (let [n (checked (c-poll (ctx-id ctx) (if w? 1 0) p capacity))]
-                           (if (> n capacity) n (ffi/read-array p n)))))]
-        (if (number? snapshot)
-          (recur snapshot false)
-          (let [events (binary/decode-poll snapshot layout)]
-            (if (seq slot-map)
-              (mapv (fn [ev]
-                      (if-let [sid (and (contains? ev :surface-slot)
-                                        (get slot-map (:surface-slot ev)))]
-                        (assoc ev :surface/id sid)
-                        ev))
-                    events)
-              events)))))))
+  (locking (or (:dispatch-lock ctx) ctx)
+    (let [layout (ctx-layout ctx)
+          slot-map (when (and (map? ctx) (:slot->surface ctx)) @(:slot->surface ctx))]
+      (loop [capacity 4096 w? (boolean wait?)]
+        (let [snapshot (with-native capacity
+                         (fn [p]
+                           (let [n (checked (c-poll (ctx-id ctx) (if w? 1 0) p capacity))]
+                             (if (> n capacity) n (ffi/read-array p n)))))]
+          (if (number? snapshot)
+            (recur snapshot false)
+            (let [events (binary/decode-poll snapshot layout)]
+              (if (seq slot-map)
+                (mapv (fn [ev]
+                        (if-let [sid (and (contains? ev :surface-slot)
+                                          (get slot-map (:surface-slot ev)))]
+                          (assoc ev :surface/id sid)
+                          ev))
+                      events)
+                events))))))))
 
 
 (defn capabilities
@@ -353,87 +379,110 @@
 (defn execute-effect!
   "Interpret renderer effects at the native boundary. Under layout-1, cfg
    remains 16 bytes on the stream and this handler appends canonical WGSL.
-   Under layout-2, returns serialized [pre-drain -> control -> post-drain]
-   event vectors when :return-events? is requested, or the native return value."
+   Returns the native result. Use dispatch-effect! for ordered renderer events."
   [ctx {:keys [effect] :as e}]
-  (let [layout (ctx-layout ctx)
-        profile (ctx-profile ctx)
-        ext (if (and (map? ctx) (:enabled-extensions ctx)) @(:enabled-extensions ctx) 0)
-        irrevocable? (bit-set? ext EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE)
-        slot (if (and (map? ctx) (:surfaces ctx) (:surface/id e))
-               (get-in @(:surfaces ctx) [(:surface/id e) :slot] 0)
-               0)]
-    (case effect
-      :wgpu/create-pipeline (pipeline! ctx (:res/id e) (:cfg-bytes e)
-                                       (wgsl/shader-for-cfg (binary/decode-cfg (:cfg-bytes e) profile)))
-      :wgpu/create-buffer (checked (c-buffer (ctx-id ctx) (:res/id e) (:usage e) (:size e)))
-      :wgpu/write-buffer (copy-in (:data-bytes e) #(checked (c-write-buffer (ctx-id ctx) (:res/id e) (:offset e) %1 %2)))
-      :wgpu/create-texture (texture! ctx (:res/id e) (:desc-bytes e))
-      :wgpu/write-texture (copy-in (:data-bytes e) #(checked (c-write-texture (ctx-id ctx) (:res/id e) (:mip e) %1 %2)))
-      :wgpu/write-texture-region (write-texture-region! ctx (:res/id e) (:mip e)
-                                                        (:x e) (:y e) (:width e) (:height e)
-                                                        (:data-bytes e))
-      :wgpu/create-texture-view (view! ctx (:res/id e) (:texture-id e) (:desc-bytes e))
-      :wgpu/create-sampler (copy-in (:desc-bytes e) #(checked (c-sampler (ctx-id ctx) (:res/id e) %1 %2)))
-      :wgpu/destroy-resource (checked (c-destroy-resource (ctx-id ctx) (:res/id e)))
-      :wgpu/attach-surface (attach! ctx (:surface/id e) (get e :kind 1) (:width e) (:height e) (:window-bytes e))
-      :wgpu/detach-surface (detach! ctx (:surface/id e))
-      :wgpu/resize (checked (c-resize (ctx-id ctx) (:width e) (:height e)))
-      :wgpu/submit-frame
-      (let [payload (if (= 2 layout) (inject-surface-slot (:cmd-bytes e) slot) (:cmd-bytes e))
-            rc (copy-in payload #(c-submit (ctx-id ctx) %1 %2))]
-        (if (neg? rc)
-          (throw (ex-info (last-error)
-                          {:event (if (= -8 rc) :wgpu/unsupported :wgpu/error)
-                           :code rc
-                           :req/id (:req/id e)
-                           :device-epoch (device-epoch ctx)
-                           :surface/id (:surface/id e)
-                           :disposition (if irrevocable? :rejected :acceptance-unknown)
-                           :message (last-error)}))
-          rc))
-      :wgpu/poll (poll! ctx (boolean (:wait? e)))
-      (throw (ex-info "Unknown wgpu effect" {:effect effect})))))
+  (locking (or (:dispatch-lock ctx) ctx)
+    (let [layout (ctx-layout ctx)
+          profile (ctx-profile ctx)
+          ext (if (and (map? ctx) (:enabled-extensions ctx)) @(:enabled-extensions ctx) 0)
+          irrevocable? (bit-set? ext EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE)
+          slot (if (and (map? ctx) (:surfaces ctx) (:surface/id e))
+                 (get-in @(:surfaces ctx) [(:surface/id e) :slot] 0)
+                 0)]
+      (case effect
+        :wgpu/create-pipeline (pipeline! ctx (:res/id e) (:cfg-bytes e)
+                                         (wgsl/shader-for-cfg (binary/decode-cfg (:cfg-bytes e) profile)))
+        :wgpu/create-buffer (checked (c-buffer (ctx-id ctx) (:res/id e) (:usage e) (:size e)))
+        :wgpu/write-buffer (copy-in (:data-bytes e) #(checked (c-write-buffer (ctx-id ctx) (:res/id e) (:offset e) %1 %2)))
+        :wgpu/create-texture (texture! ctx (:res/id e) (:desc-bytes e))
+        :wgpu/write-texture (copy-in (:data-bytes e) #(checked (c-write-texture (ctx-id ctx) (:res/id e) (:mip e) %1 %2)))
+        :wgpu/write-texture-region (write-texture-region! ctx (:res/id e) (:mip e)
+                                                          (:x e) (:y e) (:w e) (:h e)
+                                                          (:data-bytes e))
+        :wgpu/create-texture-view (view! ctx (:res/id e) (:texture-id e) (:desc-bytes e))
+        :wgpu/create-sampler (copy-in (:desc-bytes e) #(checked (c-sampler (ctx-id ctx) (:res/id e) %1 %2)))
+        :wgpu/destroy-resource (checked (c-destroy-resource (ctx-id ctx) (:res/id e)))
+        :wgpu/attach-surface (attach! ctx (:surface/id e) (get e :kind 1) (:width e) (:height e) (:window-bytes e))
+        :wgpu/detach-surface (detach! ctx (:surface/id e))
+        :wgpu/resize (if (= 2 layout)
+                       (slot-control! ctx 3 (:surface/id e) (:width e) (:height e))
+                       (checked (c-resize (ctx-id ctx) (:width e) (:height e))))
+        :wgpu/submit-frame
+        (let [payload (if (= 2 layout) (inject-surface-slot (:cmd-bytes e) slot) (:cmd-bytes e))
+              rc (copy-in payload #(c-submit (ctx-id ctx) %1 %2))]
+          (if (neg? rc)
+            (throw (ex-info (last-error)
+                            {:event (if (= -8 rc) :wgpu/unsupported :wgpu/error)
+                             :code rc
+                             :req/id (:req/id e)
+                             :device-epoch (device-epoch ctx)
+                             :surface/id (:surface/id e)
+                             :disposition (if irrevocable? :rejected :acceptance-unknown)
+                             :message (last-error)}))
+            rc))
+        :wgpu/poll (poll! ctx (boolean (:wait? e)))
+        (throw (ex-info "Unknown wgpu effect" {:effect effect}))))))
+
+
+(defn- correlate-reconfigure!
+  [ctx events control]
+  (first
+    (reduce (fn [[out matched?] event]
+              (if (= :wgpu/surface-reconfigured (:event event))
+                (let [sid (or (:surface/id event) (:surface/id control))
+                      match? (and control (not matched?) (= sid (:surface/id control)))]
+                  (when (and sid (map? ctx) (contains? @(:surfaces ctx) sid))
+                    (swap! (:surfaces ctx) assoc-in [sid :surface-epoch] (:surface-epoch event)))
+                  [(conj out (cond-> (assoc event :req/id (when match? (:req/id control)))
+                               sid (assoc :surface/id sid)))
+                   (or matched? match?)])
+                [(conj out event) matched?]))
+            [[] false] events)))
 
 
 (defn dispatch-effect!
   "Serialized dispatcher (v10 §2.5): pre-drain -> control/submit -> post-drain.
    Returns the ordered vector of events for the renderer stream."
   [ctx {:keys [effect] :as e}]
-  (let [pre (poll! ctx false)
-        ext (if (and (map? ctx) (:enabled-extensions ctx)) @(:enabled-extensions ctx) 0)
-        irrevocable? (bit-set? ext EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE)
-        ep (device-epoch ctx)
-        base (select-keys e [:req/id :surface/id :generation-id :submission-id])]
-    (try
-      (let [res (execute-effect! ctx e)
-            mid (case effect
-                  :wgpu/submit-frame
-                  (if irrevocable?
+  (locking (or (:dispatch-lock ctx) ctx)
+    (let [control? (contains? #{:wgpu/attach-surface :wgpu/resize :wgpu/detach-surface} effect)
+          pre (when control? (correlate-reconfigure! ctx (poll! ctx false) nil))
+          detached-epoch (when (and (= effect :wgpu/detach-surface) (map? ctx))
+                           (get-in @(:surfaces ctx) [(:surface/id e) :surface-epoch]))
+          ext (if (and (map? ctx) (:enabled-extensions ctx)) @(:enabled-extensions ctx) 0)
+          irrevocable? (bit-set? ext EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE)
+          ep (device-epoch ctx)
+          base (select-keys e [:req/id :surface/id :generation-id :submission-id])]
+      (try
+        (let [res (execute-effect! ctx e)
+              mid (case effect
+                    (:wgpu/attach-surface :wgpu/resize) []
+                    :wgpu/submit-frame
                     [(cond-> (assoc base :event :wgpu/frame-submitted :device-epoch ep)
                        (and (integer? res) (pos? res)) (assoc :submission-seq res))]
-                    [])
-                  :wgpu/detach-surface
-                  [(assoc base :event (if (= 2 (ctx-layout ctx)) :wgpu/surface-detached :wgpu/ok)
-                          :device-epoch ep)]
-                  :wgpu/poll (if (vector? res) res [])
-                  [(assoc base :event :wgpu/ok :device-epoch ep)])
-            post (if (= effect :wgpu/poll) [] (poll! ctx false))]
-        (vec (concat pre mid post)))
-      (catch Exception ex
-        (let [d (ex-data ex)
-              post (poll! ctx false)
-              err (merge base
-                         {:event (get d :event :wgpu/error)
-                          :code (get d :code -7)
-                          :device-epoch ep
-                          :message (or (:message d) (.getMessage ex))}
-                         (when (= :wgpu/error (get d :event :wgpu/error))
-                           {:disposition (get d :disposition
-                                              (if (and (= effect :wgpu/submit-frame) (not irrevocable?))
-                                                :acceptance-unknown
-                                                :rejected))}))]
-          (vec (concat pre [err] post)))))))
+                    :wgpu/detach-surface
+                    [(assoc base :event (if (= 2 (ctx-layout ctx)) :wgpu/surface-detached :wgpu/ok)
+                            :device-epoch ep :surface-epoch detached-epoch)]
+                    :wgpu/poll (cond-> (correlate-reconfigure! ctx res nil)
+                                 (:wait? e) (conj (assoc base :event :wgpu/ok :device-epoch ep)))
+                    [(assoc base :event :wgpu/ok :device-epoch ep)])
+              post (if (= effect :wgpu/poll) [] (poll! ctx false))]
+          (vec (concat pre mid (correlate-reconfigure! ctx post (when (contains? #{:wgpu/attach-surface :wgpu/resize} effect) e)))))
+        (catch Exception ex
+          (let [d (ex-data ex)
+                post (when (not= effect :wgpu/poll)
+                       (correlate-reconfigure! ctx (poll! ctx false) nil))
+                err (merge base
+                           {:event (get d :event :wgpu/error)
+                            :code (get d :code -7)
+                            :device-epoch ep
+                            :message (or (:message d) (.getMessage ex))}
+                           (when (= :wgpu/error (get d :event :wgpu/error))
+                             {:disposition (get d :disposition
+                                                (if (and (= effect :wgpu/submit-frame) (not irrevocable?))
+                                                  :acceptance-unknown
+                                                  :rejected))}))]
+            (vec (concat pre [err] post))))))))
 
 
 (defn run-effects!

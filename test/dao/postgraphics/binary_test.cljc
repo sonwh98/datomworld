@@ -2,16 +2,29 @@
   (:require [clojure.test :refer [deftest is testing]]
             [dao.host.bytes :as bytes]
             [dao.host.text :as text]
-            [dao.postgraphics.binary :as bin]))
+            [dao.postgraphics.binary :as bin]
+            #?(:jolt [jolt.scheme :as scheme]))
+  #?(:cljd (:import ["dart:typed_data" ByteData])))
 
 
 (defn- f32-bits
   [x]
-  #?(:clj (Integer/toUnsignedLong (Float/floatToRawIntBits (float x)))
-     :cljs (let [buf (js/ArrayBuffer. 4)
-                 dv (js/DataView. buf)]
-             (.setFloat32 dv 0 x true)
-             (.getUint32 dv 0 true))))
+  #?(:cljd (let [v (double x)]
+             (if (.-isNaN v)
+               0x7fc00000
+               (let [bd (ByteData. 4)]
+                 (.setFloat32 bd 0 v)
+                 (.getUint32 bd 0))))
+     :jolt ((scheme/eval-string "(lambda (x) (let ([v (inexact x)]) (if (flnan? v) #x7fc00000 (let ([b (make-bytevector 4)]) (bytevector-ieee-single-set! b 0 v (endianness little)) (bytevector-u32-ref b 0 (endianness little))))))") x)
+     :clj (if (Double/isNaN (double x))
+            0x7fc00000
+            (Integer/toUnsignedLong (Float/floatToRawIntBits (float x))))
+     :cljs (if (js/isNaN x)
+             0x7fc00000
+             (let [buf (js/ArrayBuffer. 4)
+                   dv (js/DataView. buf)]
+               (.setFloat32 dv 0 x true)
+               (.getUint32 dv 0 true)))))
 
 
 (def ^:private cfg {:f32-bits f32-bits})
@@ -35,8 +48,8 @@
       (is (= {:version 2 :flags 0 :requested-features [5 0] :texture-budget [1048576 0] :texture-budget-safe 1048576}
              (bin/decode-descriptor :context b2 :layout-2)))
       ;; Unknown layout-2 feature bit (> 7) rejected
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid descriptor"
-                            (bin/decode-descriptor :context (bin/encode-descriptor :context {:requested-features [8 0]} :layout-2) :layout-2)))))
+      (is (thrown-with-msg? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo) #"Invalid descriptor"
+            (bin/decode-descriptor :context (bin/encode-descriptor :context {:requested-features [8 0]} :layout-2) :layout-2)))))
 
   (testing "layout-2 texture descriptor predicates (24B)"
     (let [msaa (bin/encode-descriptor :texture {:width 64 :height 64 :format 1 :usage 6 :mip-count 1 :sample-count 4} :layout-2)
@@ -45,15 +58,15 @@
       (is (= 4 (:sample-count (bin/decode-descriptor :texture msaa :layout-2))))
       (is (= 22 (:usage (bin/decode-descriptor :texture pers :layout-2))))
       ;; Persistent + sample-count 4 rejected
-      (is (thrown? clojure.lang.ExceptionInfo
-                   (bin/decode-descriptor :texture
-                                          (bin/encode-descriptor :texture {:width 64 :height 64 :format 1 :usage 18 :mip-count 1 :sample-count 4} :layout-2)
-                                          :layout-2)))
+      (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo)
+            (bin/decode-descriptor :texture
+                                   (bin/encode-descriptor :texture {:width 64 :height 64 :format 1 :usage 18 :mip-count 1 :sample-count 4} :layout-2)
+                                   :layout-2)))
       ;; Native layout-1 rejects sample-count 4 and format > 5
-      (is (thrown? clojure.lang.ExceptionInfo
-                   (bin/decode-descriptor :texture
-                                          (bin/encode-descriptor :texture {:width 64 :height 64 :format 1 :usage 6 :mip-count 1 :sample-count 4} :native-layout-1)
-                                          :native-layout-1)))))
+      (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo)
+            (bin/decode-descriptor :texture
+                                   (bin/encode-descriptor :texture {:width 64 :height 64 :format 1 :usage 6 :mip-count 1 :sample-count 4} :native-layout-1)
+                                   :native-layout-1)))))
 
   (testing "layout-2 surface window (40B) and slot control (8B) descriptors"
     (let [win (bin/encode-descriptor :surface-window-v2 {:platform 4 :object 12345 :display 67890 :alpha-mode 1 :surface-slot 3} :layout-2)
@@ -73,7 +86,7 @@
       (is (= 4 (bytes/get b 12)))
       (is (= 4 (:sample-count (bin/decode-cfg b :legacy-mock))))
       ;; native-layout-1 rejects byte-12 nonzero and kind 8
-      (is (thrown? clojure.lang.ExceptionInfo (bin/decode-cfg b :native-layout-1)))))
+      (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo) (bin/decode-cfg b :native-layout-1)))))
 
   (testing "layout-2 48B header + WGSL and builtin validation"
     (let [wgsl "@vertex fn vs_main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }"
@@ -90,17 +103,17 @@
       (is (= 2 (:stencil-mode (bin/decode-cfg b-stencil :layout-2))))
       (is (= 20 (:kind (bin/decode-cfg b-post :layout-2))))
       ;; Depth format 5 rejected as color_format
-      (is (thrown? clojure.lang.ExceptionInfo
-                   (bin/encode-cfg {:kind 0 :color-format 5 :depth-attachment 0} :layout-2)))
+      (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo)
+            (bin/encode-cfg {:kind 0 :color-format 5 :depth-attachment 0} :layout-2)))
       ;; Non-blending builtin kind 16 rejects nonzero blend-mode
-      (is (thrown? clojure.lang.ExceptionInfo
-                   (bin/encode-cfg {:kind 16 :color-format 1 :depth-attachment 2 :stencil-mode 2 :blend-mode 1} :layout-2)))
+      (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo)
+            (bin/encode-cfg {:kind 16 :color-format 1 :depth-attachment 2 :stencil-mode 2 :blend-mode 1} :layout-2)))
       ;; Stencil mode requires depth_attachment 2
-      (is (thrown? clojure.lang.ExceptionInfo
-                   (bin/encode-cfg {:kind 0 :color-format 1 :depth-attachment 1 :stencil-mode 1} :layout-2)))
+      (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo)
+            (bin/encode-cfg {:kind 0 :color-format 1 :depth-attachment 1 :stencil-mode 1} :layout-2)))
       ;; Post pipeline rejects sample-count 4
-      (is (thrown? clojure.lang.ExceptionInfo
-                   (bin/encode-cfg {:kind 18 :color-format 3 :depth-attachment 0 :sample-count 4} :layout-2))))))
+      (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo)
+            (bin/encode-cfg {:kind 18 :color-format 3 :depth-attachment 0 :sample-count 4} :layout-2))))))
 
 
 (deftest capabilities-layout-1-and-2-test
@@ -146,23 +159,23 @@
     (is (= 2 (:surface-slot decoded)))
     (is (= (rest recs) (:records decoded)))
     ;; Unbalanced push-viewport rejected
-    (is (thrown? clojure.lang.ExceptionInfo
-                 (bin/decode-commands
-                   (bin/encode-commands cfg 43
-                                        [{:op :begin-pass :color-id 0 :depth-id -1 :color-load 1 :color-store 0
-                                          :depth-load 0 :depth-store 1 :clear-r 0.0 :clear-g 0.0 :clear-b 0.0 :clear-a 1.0 :clear-depth 1.0}
-                                         {:op :push-viewport :x 0.0 :y 0.0 :w 10.0 :h 10.0 :min-depth 0.0 :max-depth 1.0}
-                                         {:op :end-pass}]
-                                        :layout-2)
-                   :layout-2)))
+    (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo)
+          (bin/decode-commands
+            (bin/encode-commands cfg 43
+                                 [{:op :begin-pass :color-id 0 :depth-id -1 :color-load 1 :color-store 0
+                                   :depth-load 0 :depth-store 1 :clear-r 0.0 :clear-g 0.0 :clear-b 0.0 :clear-a 1.0 :clear-depth 1.0}
+                                  {:op :push-viewport :x 0.0 :y 0.0 :w 10.0 :h 10.0 :min-depth 0.0 :max-depth 1.0}
+                                  {:op :end-pass}]
+                                 :layout-2)
+            :layout-2)))
     ;; native-layout-1 rejects opcode 13 (:begin-pass-msaa)
-    (is (thrown? clojure.lang.ExceptionInfo
-                 (bin/encode-commands cfg 44
-                                      [{:op :begin-pass-msaa :color-id 1 :depth-id -1 :resolve-id 2
-                                        :color-load 1 :color-store 0 :depth-load 0 :depth-store 1
-                                        :clear-r 0.0 :clear-g 0.0 :clear-b 0.0 :clear-a 1.0 :clear-depth 1.0}
-                                       {:op :end-pass}]
-                                      :native-layout-1)))))
+    (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo)
+          (bin/encode-commands cfg 44
+                               [{:op :begin-pass-msaa :color-id 1 :depth-id -1 :resolve-id 2
+                                 :color-load 1 :color-store 0 :depth-load 0 :depth-store 1
+                                 :clear-r 0.0 :clear-g 0.0 :clear-b 0.0 :clear-a 1.0 :clear-depth 1.0}
+                                {:op :end-pass}]
+                               :native-layout-1)))))
 
 
 (deftest decode-poll-mixed-batch-and-truncation-test
@@ -195,7 +208,7 @@
       (doseq [n (range (bytes/length batch))
               :when (not (contains? valid-boundaries n))]
         (let [prefix (bin/frozen (subvec (bytes->vec batch) 0 n))]
-          (is (thrown? clojure.lang.ExceptionInfo (bin/decode-poll prefix 2))
+          (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs cljs.core/ExceptionInfo) (bin/decode-poll prefix 2))
               (str "Expected truncation failure at length " n)))))
     ;; 1-arg decode-poll preserves layout-1 behavior
     (let [pres-v1 (bin/frozen (concat (bin/u16 1) (bin/uint 8 5) (bin/u32 1)))]

@@ -258,7 +258,8 @@
                                (if (:async? binding) attempt
                                    (merge (when (map? attempt)
                                             (select-keys attempt [:geometry-report :coordinate-space-id]))
-                                          {:req-id (:submission-id binding)
+                                          {:req-id (or (when (map? attempt) (or (:req-id attempt) (:req/id attempt)))
+                                                       (:next-submission-id binding))
                                            :device-epoch (or (when (map? attempt) (:device-epoch attempt))
                                                              (:device-epoch binding)
                                                              0)})))]

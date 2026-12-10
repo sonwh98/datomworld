@@ -311,7 +311,8 @@
                 (throw (ex-info "Texture region out of bounds" {:code -7})))
               (let [spec (get b/format-code->compressed fmt)
                     [bw bh block-bytes] (if spec
-                                          [(:block-w spec) (:block-h spec) (:block-bytes spec)]
+                                          [(:block-w spec) (:block-h spec)
+                                           (or (:bytes-per-block spec) (:block-bytes spec))]
                                           [1 1 (case fmt 1 4 2 4 3 8 4 16 7 1 8 2 4)])]
                 (when (or (not (zero? (mod x bw))) (not (zero? (mod y bh)))
                           (and (< (+ x w) mw) (not (zero? (mod w bw))))
@@ -475,7 +476,8 @@
                           :else
                           [s [presented]]))
                       (:wgpu/attach-surface :wgpu/resize)
-                      [s [ok (merge base decoded {:event :wgpu/surface-reconfigured})]]
+                      (let [reconf (merge base decoded {:event :wgpu/surface-reconfigured})]
+                        [s (if l2? [reconf] [ok reconf])])
                       [s [ok]])]
                 [s decoded events])
               (catch #?(:cljd Object :clj Exception :cljs :default) ex

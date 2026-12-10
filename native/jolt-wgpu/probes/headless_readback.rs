@@ -815,6 +815,88 @@ unsafe fn layout_two_readback() {
         sampler.as_ptr(),
         sampler.len(),
     ));
+    // Explicit LOD 1 resolves to the highest visible mip. Use primary
+    // colors so the comparison is exact on both linear and sRGB surfaces.
+    let mut mip_desc = [0u8; 24];
+    mip_desc[0] = 2;
+    mip_desc[4] = 2;
+    mip_desc[8] = 2;
+    mip_desc[12] = 1;
+    mip_desc[14] = 4;
+    mip_desc[16] = 2;
+    mip_desc[20] = 1;
+    ok(jolt_wgpu_create_texture(
+        ctx,
+        200,
+        mip_desc.as_ptr(),
+        mip_desc.len(),
+    ));
+    let red = [255, 0, 0, 255].repeat(4);
+    let blue = [0, 0, 255, 255];
+    ok(jolt_wgpu_write_texture(
+        ctx,
+        200,
+        0,
+        red.as_ptr(),
+        red.len(),
+    ));
+    ok(jolt_wgpu_write_texture(
+        ctx,
+        200,
+        1,
+        blue.as_ptr(),
+        blue.len(),
+    ));
+    view(201, 200);
+    let mut full_view = [0u8; 16];
+    full_view[0] = 1;
+    full_view[8] = 2;
+    ok(jolt_wgpu_create_texture_view(
+        ctx,
+        202,
+        200,
+        full_view.as_ptr(),
+        full_view.len(),
+    ));
+    let mip_shader = SHADER.replace(
+        "@fragment fn fs_main()->@location(0) vec4<f32> {return vec4(0.8,0.4,0.2,1.0);}",
+        r#"
+@group(1) @binding(0) var image: texture_2d<f32>;
+@group(1) @binding(1) var image_sampler: sampler;
+@fragment fn fs_main()->@location(0) vec4<f32> {
+    return textureSampleLevel(image, image_sampler, vec2(0.5, 0.5), 1.0);
+}
+"#,
+    );
+    let mut mip_pipeline = vec![0u8; 48];
+    mip_pipeline[0] = 2;
+    mip_pipeline[4] = 1;
+    mip_pipeline[12] = 1;
+    mip_pipeline[24..28].copy_from_slice(&(mip_shader.len() as u32).to_le_bytes());
+    mip_pipeline.extend(mip_shader.as_bytes());
+    ok(jolt_wgpu_create_pipeline(
+        ctx,
+        203,
+        mip_pipeline.as_ptr(),
+        mip_pipeline.len(),
+    ));
+    for (texture_view, expected) in [(201u64, [255, 0, 0, 255]), (202, blue)] {
+        let mut cmd = frame(0, [0.0, 0.0, 0.0, 1.0]);
+        cmd.extend(5u16.to_le_bytes());
+        cmd.extend(203u64.to_le_bytes());
+        cmd.extend(9u16.to_le_bytes());
+        cmd.push(0);
+        cmd.extend(texture_view.to_le_bytes());
+        cmd.extend(73u64.to_le_bytes());
+        cmd.extend(11u16.to_le_bytes());
+        for n in [3u32, 0, 1] {
+            cmd.extend(n.to_le_bytes());
+        }
+        ok(finish(cmd));
+        assert_eq!(pixel(0, 8, 8), expected);
+    }
+    check("distinct_mip_view_readback", 2);
+
     let mut paints = [0u8; 1152];
     paints[28..32].copy_from_slice(&2u32.to_le_bytes());
     paints[..4].copy_from_slice(&(-1.0f32).to_le_bytes());
