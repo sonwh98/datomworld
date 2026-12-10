@@ -653,6 +653,33 @@
                                  [[x y] [(+ x w) y] [(+ x w) (+ y h)] [x (+ y h)]])}))
 
 
+(defn image-quad-local
+  "Local-space 2-triangle CCW Packed12F quad for :draw/image with exact V-flip
+   UVs. The 2D affine model transform is applied on the GPU via uniforms."
+  [{:keys [op]} {:keys [width height]}]
+  (let [[x y w h] (:rect op)
+        [sx sy sw sh] (get op :image/src-rect [0 0 width height])
+        [dx dy dw dh ex ey ew eh] (m/image-fit-rect (get op :image/fit :fill)
+                                                    [x y w h] [sx sy sw sh])
+        opacity (double (get op :opacity 1.0))]
+    (if (or (<= dw 0.0) (<= dh 0.0))
+      []
+      (let [u0 (/ (double ex) (double width))
+            u1 (/ (double (+ ex ew)) (double width))
+            v0 (/ (double (+ ey eh)) (double height))
+            v1 (/ (double ey) (double height))
+            x0 (double dx)
+            y0 (double dy)
+            x1 (double (+ dx dw))
+            y1 (double (+ dy dh))
+            v (fn [px py u tv] [px py 0.0 u tv 0.0 0.0 1.0 1.0 1.0 1.0 opacity])
+            a (v x0 y0 u0 v0)
+            b (v x1 y0 u1 v0)
+            c (v x1 y1 u1 v1)
+            d (v x0 y1 u0 v1)]
+        [a b c a c d]))))
+
+
 (defn image-vertices
   "Image fit in local units, followed by screen-space coverage and clamped UVs.
    texture supplies realized dimensions (the placeholder is 1×1)."
@@ -674,20 +701,23 @@
 
 
 (defn draw-vertices
-  "All solid v1 2D kinds as screen-space Packed12F, in fill-before-stroke order."
+  "All solid v1 2D kinds as Packed12F, in fill-before-stroke order.
+   When :transform-mode is :local, tessellates in local coordinates using
+   identity so the 2D affine model matrix can be applied on the GPU."
   [{:keys [op model-m op/kind]}]
   (let [color (get op :color [1.0 1.0 1.0 1.0])
-        width (get op :stroke-width 1.0)]
+        width (get op :stroke-width 1.0)
+        m (if (= :local (:transform-mode op)) (m/identity-mat4) model-m)]
     (case kind
       :draw/path
-      (let [subpaths (flatten-path (:segments op) model-m)]
+      (let [subpaths (flatten-path (:segments op) m)]
         (into (if-let [fill (:fill op)] (triangulate-nonzero subpaths {:color fill}) [])
               (if-let [stroke (:stroke op)]
                 (expand-stroke subpaths {:width width :color stroke :join :bevel :cap :butt}) [])))
       (:draw/fill-rect :draw/stroke-rect :draw/fill-circle :draw/stroke-circle)
       (let [subpath (if (contains? #{:draw/fill-rect :draw/stroke-rect} kind)
-                      (rect-subpath (:rect op) model-m)
-                      (circle-subpath (:center op) (:radius op) model-m))]
+                      (rect-subpath (:rect op) m)
+                      (circle-subpath (:center op) (:radius op) m))]
         (if (contains? #{:draw/fill-rect :draw/fill-circle} kind)
           (triangulate-nonzero [subpath] {:color color})
           (expand-stroke [subpath] {:width width :color color :join :bevel :cap :butt})))

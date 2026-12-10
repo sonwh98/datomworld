@@ -289,6 +289,40 @@
                                     (throw (ex-info "Compressed mip byte length mismatch" {:code -7})))
                                   [s {:mip (:mip e)}])
                               [s {:mip (:mip e)}]))
+      :wgpu/write-texture-region
+      (do (when-not (get s :write-texture-region (= 2 (:layout s)))
+            (throw (ex-info "write-texture-region extension not enabled" {:code -8 :no-poison? true})))
+          (let [r (require-resource s id :texture)
+                desc (:desc r)
+                {:keys [mip x y w h data-bytes]} e
+                fmt (:format desc)
+                sc (get desc :sample-count 1)]
+            (when (pos? (bit-and (get desc :usage 0) 16))
+              (throw (ex-info "Persistent targets require a revisioned render pass" {:code -7})))
+            (when-not (and (integer? mip) (<= 0 mip) (< mip (:mip-count desc)))
+              (throw (ex-info "Invalid mip" {:code -7})))
+            (when (or (= 5 fmt) (> sc 1))
+              (throw (ex-info "Depth or multisample upload unsupported" {:code -8})))
+            (let [mw (max 1 (bit-shift-right (:width desc) mip))
+                  mh (max 1 (bit-shift-right (:height desc) mip))]
+              (when-not (and (integer? x) (integer? y) (integer? w) (integer? h)
+                             (>= x 0) (>= y 0) (pos? w) (pos? h)
+                             (<= (+ x w) mw) (<= (+ y h) mh))
+                (throw (ex-info "Texture region out of bounds" {:code -7})))
+              (let [spec (get b/format-code->compressed fmt)
+                    [bw bh block-bytes] (if spec
+                                          [(:block-w spec) (:block-h spec) (:block-bytes spec)]
+                                          [1 1 (case fmt 1 4 2 4 3 8 4 16 7 1 8 2 4)])]
+                (when (or (not (zero? (mod x bw))) (not (zero? (mod y bh)))
+                          (and (< (+ x w) mw) (not (zero? (mod w bw))))
+                          (and (< (+ y h) mh) (not (zero? (mod h bh)))))
+                  (throw (ex-info "Compressed texture region is not block aligned" {:code -7})))
+                (let [cols (quot (+ w (dec bw)) bw)
+                      rows (quot (+ h (dec bh)) bh)
+                      expected (* cols rows block-bytes)]
+                  (when-not (= (bytes/length data-bytes) expected)
+                    (throw (ex-info "Texture region upload length mismatch" {:code -7})))
+                  [s {:mip mip :x x :y y :w w :h h}])))))
       :wgpu/destroy-resource
       (do (when-not (contains? (:resources s) id)
             (throw (ex-info "Unknown/destroyed resource" {:code -2})))
@@ -445,7 +479,8 @@
                       [s [ok]])]
                 [s decoded events])
               (catch #?(:cljd Object :clj Exception :cljs :default) ex
-                [(if (and (contains? #{:wgpu/write-buffer :wgpu/write-texture} (:effect e))
+                [(if (and (contains? #{:wgpu/write-buffer :wgpu/write-texture :wgpu/write-texture-region} (:effect e))
+                          (not (:no-poison? (ex-data ex)))
                           (= (:device-epoch s) (:device-epoch e))
                           (contains? (:resources s) (:res/id e)))
                    (assoc-in s [:resources (:res/id e) :poisoned?] true) s)

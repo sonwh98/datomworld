@@ -16,9 +16,14 @@
   [config]
   {:config (merge {:supports-image? true} config) :ready? false :primary-surface-id (:primary-surface-id config :primary) :surfaces {}
    :next-req 1 :next-res 1 :pipeline-ids {}
-   :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []
+   :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {}
+   :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []
+   :sampler-ids {} :texture-views {} :pending-buffer-writes {} :logical-resources {} :retired-textures #{}
    :residency {:gpu-texture-bytes 0 :cpu-recovery-bytes 0} :texture-bytes {}
-   :in-flight-fenced {} :in-flight-unfenced {} :completed-watermark 0 :awaiting-drain nil})
+   :residency-buckets {:live-bytes 0 :pending-create-bytes 0 :quarantined-destroy-bytes 0 :reserved-bytes 0}
+   :texture-ledger {} :evicting-resources {} :frame-seq 0 :alloc-seq 0
+   :in-flight-fenced {} :in-flight-unfenced {} :completed-watermark 0 :awaiting-drain nil :awaiting-eviction nil
+   :atlases {} :atlas-readers {} :awaiting-atlas-write nil :atlas-events []})
 
 
 (defn- wire-profile
@@ -121,16 +126,33 @@
     [s id [e]]))
 
 
+(defn- retain-cpu?
+  [s resource]
+  (let [r-opt (:resource/retain-cpu? resource)
+        c-opt (get-in s [:config :resource/retain-cpu?])]
+    (cond
+      (some? r-opt) (boolean r-opt)
+      (some? c-opt) (boolean c-opt)
+      :else true)))
+
+
 (defn- buffer
-  [s usage data]
-  ;; Content + usage, never object identity; cache survives loss with IDs removed.
-  (let [key [usage (bytes/to-vector data)]]
-    (if-let [id (get-in s [:static-buffers key :id])]
-      [s id []]
-      (let [data (or (get-in s [:static-buffers key :bytes]) data)
-            [s id effects] (resource s :wgpu/create-buffer {:usage usage :size (bytes/length data)})
-            [s write] (effect s :wgpu/write-buffer {:res/id id :offset 0 :data-bytes data})]
-        [(assoc-in s [:static-buffers key] {:id id :bytes data}) id (conj effects write)]))))
+  ;; v10 §3.2.1: typed physical buffer key [role usage repr logical-key].
+  ;; In zero-CPU-retention mode (:resource/retain-cpu? false), packed :bytes
+  ;; are dropped on :wgpu/ok ack of the :wgpu/write-buffer request.
+  ([s usage data] (buffer s :generic usage :raw (bytes/to-vector data) data nil))
+  ([s role usage repr logical-key data geom-key]
+   (let [retain? (retain-cpu? s nil)
+         key [role usage repr logical-key]]
+     (if-let [id (get-in s [:static-buffers key :id])]
+       [s id []]
+       (let [data (or (get-in s [:static-buffers key :bytes]) data)
+             [s id effects] (resource s :wgpu/create-buffer {:usage usage :size (bytes/length data)})
+             [s write] (effect s :wgpu/write-buffer {:res/id id :offset 0 :data-bytes data})
+             s (cond-> (assoc-in s [:static-buffers key] {:id id :bytes data :retain-cpu? retain?})
+                 (not retain?) (assoc-in [:pending-buffer-writes (:req/id write)]
+                                         {:buffer-key key :geom-key geom-key}))]
+         [s id (conj effects write)])))))
 
 
 (defn- pipeline
@@ -144,6 +166,96 @@
                                                                  :sample-count sample-count}
                                                                 profile)})]
               [(assoc-in s [:pipeline-ids key] id) id fx]))))
+
+
+(defn- bucket-key
+  [bucket]
+  (case bucket
+    :live :live-bytes
+    :pending-create :pending-create-bytes
+    :quarantined :quarantined-destroy-bytes))
+
+
+(defn- texture-format-bytes-per-pixel
+  [format]
+  (case format
+    (:rgba8 1 :bgra8 2 :depth 5) 4
+    (:rgba16f 3) 8
+    (:rgba32f 4) 16
+    (:r8 7) 1
+    (:rg8 8) 2
+    4))
+
+
+(defn- texture-gpu-bytes
+  [width height format mip-count sample-count]
+  (let [sc (or sample-count 1)
+        mc (or mip-count 1)]
+    (if (or (contains? b/compressed-texture-formats format)
+            (contains? b/format-code->compressed format))
+      (* sc (reduce + 0 (map #(b/compressed-mip-byte-length format width height %) (range mc))))
+      (let [bpp (texture-format-bytes-per-pixel format)]
+        (* sc (reduce + 0 (map (fn [mip]
+                                 (* (max 1 (bit-shift-right width mip))
+                                    (max 1 (bit-shift-right height mip))
+                                    bpp))
+                               (range mc))))))))
+
+
+(defn- ledger-add
+  [s tex-id {:keys [bytes bucket evictable? cache-key child-views logical-id revision]}]
+  (let [seq-no (inc (:alloc-seq s 0))
+        b (or bucket :live)
+        entry {:bytes bytes :bucket b :evictable? (boolean evictable?)
+               :cache-key cache-key :child-views (set child-views)
+               :last-used-frame (:frame-seq s 0) :alloc-seq seq-no
+               :logical-id logical-id :revision revision}]
+    (-> s
+        (assoc :alloc-seq seq-no)
+        (assoc-in [:texture-ledger tex-id] entry)
+        (update-in [:residency-buckets (bucket-key b)] (fnil + 0) bytes))))
+
+
+(defn- ledger-move
+  [s tex-id new-bucket]
+  (if-let [{:keys [bytes bucket]} (get-in s [:texture-ledger tex-id])]
+    (if (= bucket new-bucket)
+      s
+      (-> s
+          (assoc-in [:texture-ledger tex-id :bucket] new-bucket)
+          (update-in [:residency-buckets (bucket-key bucket)] (fnil - 0) bytes)
+          (update-in [:residency-buckets (bucket-key new-bucket)] (fnil + 0) bytes)))
+    s))
+
+
+(defn- ledger-remove
+  [s tex-id]
+  (if-let [{:keys [bytes bucket]} (get-in s [:texture-ledger tex-id])]
+    (-> s
+        (update :texture-ledger dissoc tex-id)
+        (update-in [:residency-buckets (bucket-key bucket)] (fnil - 0) bytes))
+    s))
+
+
+(defn- ledger-add-child-view
+  [s tex-id view-id]
+  (if (contains? (:texture-ledger s) tex-id)
+    (update-in s [:texture-ledger tex-id :child-views] (fnil conj #{}) view-id)
+    s))
+
+
+(defn- ledger-touch
+  [s tex-id]
+  (if (contains? (:texture-ledger s) tex-id)
+    (assoc-in s [:texture-ledger tex-id :last-used-frame] (:frame-seq s 0))
+    s))
+
+
+(defn- total-accounted-gpu-bytes
+  [s]
+  (let [{:keys [live-bytes pending-create-bytes quarantined-destroy-bytes reserved-bytes]} (:residency-buckets s)]
+    (+ (or live-bytes 0) (or pending-create-bytes 0)
+       (or quarantined-destroy-bytes 0) (or reserved-bytes 0))))
 
 
 (defn- allocate-target
@@ -166,9 +278,16 @@
         [s depth fx3] (if (= fmt 5) [s tex []]
                           (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format 5 :usage 2 :sample-count sc} profile)}))
         [s depth-view fx4] (if (= fmt 5) [s view []]
-                               (resource s :wgpu/create-texture-view {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect 1} profile)}))]
+                               (resource s :wgpu/create-texture-view {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect 1} profile)}))
+        tex-bytes (texture-gpu-bytes width height fmt 1 sc)
+        depth-bytes (when (not= fmt 5) (texture-gpu-bytes width height 5 1 sc))
+        s (ledger-add s tex {:bytes tex-bytes :bucket :live :evictable? false :child-views #{view}})
+        s (if depth-bytes
+            (ledger-add s depth {:bytes depth-bytes :bucket :live :evictable? false :child-views #{depth-view}})
+            s)]
     [s {:color-id (if (= fmt 5) -1 view) :depth-id depth-view :format (if (= fmt 5) 255 fmt)
         :sample-count sc
+        :texture-ids (vec (distinct [tex depth]))
         :resource-ids (vec (distinct [view depth-view tex depth]))}
      (vec (concat fx fx2 fx3 fx4))]))
 
@@ -391,6 +510,139 @@
         (detach-xr-surface (update s :outbound-pending conj e) id)))))
 
 
+(declare request-drain)
+
+
+(defn- texture-budget!
+  "v10 §3.2.2 full-budget disjoint byte bucket check: reject an allocation
+   whose prospective GPU-resident total (live + pending-create + quarantined +
+   reserved + gpu-add) or CPU-recovery total exceeds the configured budget,
+   before any texture effect is minted."
+  [s gpu-add cpu-add]
+  (let [{:keys [cpu-recovery-bytes]} (:residency s)
+        gpu-total (total-accounted-gpu-bytes s)
+        config (:config s)
+        gpu-cap (:gpu-texture-budget-bytes config)
+        cpu-cap (:cpu-recovery-budget-bytes config)]
+    (when (or (and gpu-cap (> (+ gpu-total gpu-add) gpu-cap))
+              (and cpu-cap (> (+ cpu-recovery-bytes cpu-add) cpu-cap)))
+      (throw (ex-info "[wgpu/resource-budget-exceeded] Texture residency budget exceeded"
+                      {:dao.postgraphics/reason :wgpu/resource-budget-exceeded :code -7
+                       :gpu-texture-bytes (+ gpu-total gpu-add)
+                       :cpu-recovery-bytes (+ cpu-recovery-bytes cpu-add)
+                       :gpu-texture-budget-bytes gpu-cap
+                       :cpu-recovery-budget-bytes cpu-cap})))))
+
+
+(defn- atlas-has-readers?
+  [s atlas-key]
+  (boolean (some (fn [[[aid agen _] readers]]
+                   (and (= [aid agen] atlas-key) (seq readers)))
+                 (:atlas-readers s))))
+
+
+(defn- dispatch-atlas-write-if-ready
+  [s atlas-key]
+  (let [atlas (get-in s [:atlases atlas-key])]
+    (if (and atlas
+             (= :ready (:status atlas))
+             (= :waiting-for-readers (:write-state atlas))
+             (:active-patch atlas)
+             (not (atlas-has-readers? s atlas-key)))
+      (let [{:keys [mip x y w h data-bytes] :as patch} (:active-patch atlas)
+            [s e] (effect s :wgpu/write-texture-region
+                          {:res/id (:texture-id atlas)
+                           :mip mip :x x :y y :w w :h h
+                           :data-bytes data-bytes})]
+        (-> s
+            (assoc-in [:atlases atlas-key :write-state] :write-in-flight)
+            (assoc-in [:atlases atlas-key :active-patch] (assoc patch :req/id (:req/id e)))
+            (update :outbound-pending conj e)))
+      s)))
+
+
+(defn- atlas-effect
+  [s request]
+  (when-not (and (:ready? s) (= (:device-epoch s) (:device-epoch request)))
+    (v/reject! :not-ready "Atlas request requires the active device epoch"))
+  (let [kind (:effect request)
+        id (:atlas/id request)
+        gen (:atlas/generation request)
+        atlas-key [id gen]]
+    (when-not (and (lower/foreign-id? id) (integer? gen) (pos? gen))
+      (v/reject! "Atlas request requires logical :atlas/id and positive integer :atlas/generation"))
+    (case kind
+      :wgpu/create-atlas
+      (let [{:keys [width height format mip-count] :or {format :rgba8 mip-count 1}} request
+            fmt-code (cond
+                       (contains? b/compressed-texture-formats format)
+                       (:code (get b/compressed-texture-formats format))
+                       (= :rgba8 format) 1
+                       (= :rgba16f format) 3
+                       (= :rgba32f format) 4
+                       (= :r8 format) 7
+                       (= :rg8 format) 8
+                       :else (v/reject! :validation-failure (str "Unsupported atlas format: " format)))]
+        (when (get-in s [:atlases atlas-key])
+          (v/reject! "Atlas [id generation] already exists"))
+        (when-not (and (integer? width) (pos? width) (integer? height) (pos? height)
+                       (integer? mip-count) (pos? mip-count)
+                       (<= mip-count (b/expected-mip-count width height)))
+          (v/reject! "Invalid atlas dimensions or mip-count"))
+        (let [total (texture-gpu-bytes width height format mip-count 1)
+              _ (texture-budget! s total 0)
+              profile (wire-profile s)
+              [s tex fx1] (resource s :wgpu/create-texture
+                                    {:desc-bytes (b/encode-descriptor :texture
+                                                                      {:width width :height height :format fmt-code
+                                                                       :usage 4 :mip-count mip-count}
+                                                                      profile)})
+              [s view fx2] (resource s :wgpu/create-texture-view
+                                     {:texture-id tex
+                                      :desc-bytes (b/encode-descriptor :view {:mip-count mip-count} profile)})
+              all-fx (into fx1 fx2)
+              create-reqs (set (map :req/id all-fx))
+              entry {:atlas/id id :atlas/generation gen :texture-id tex :view-id view
+                     :width width :height height :format format :mip-count mip-count
+                     :bytes total :committed-rev 0 :write-state :idle
+                     :active-patch nil :queued-patches [] :status :creating
+                     :create-reqs create-reqs}]
+          (-> s
+              (ledger-add tex {:bytes total :bucket :pending-create :evictable? false
+                               :child-views #{view}})
+              (assoc-in [:atlases atlas-key] entry)
+              (update :outbound-pending into all-fx))))
+      :wgpu/update-atlas-region
+      (do
+        (when (false? (get-in s [:capabilities :write-texture-region] true))
+          (throw (ex-info "[wgpu/unsupported] Backend does not support partial texture region writes"
+                          {:dao.postgraphics/reason :wgpu/unsupported
+                           :event :wgpu/unsupported :code -8
+                           :capability :write-texture-region})))
+        (let [atlas (get-in s [:atlases atlas-key])]
+          (when-not atlas
+            (v/reject! "Unknown atlas [id generation]"))
+          (when (= :lost (:status atlas))
+            (throw (ex-info "Atlas is lost; recreate with a new generation"
+                            {:dao.postgraphics/reason :wgpu/atlas-lost
+                             :atlas/id id :atlas/generation gen})))
+          (let [{:keys [mip x y w h data-bytes] :or {mip 0}} request
+                next-rev (or (:atlas/next-revision request) (inc (:committed-rev atlas 0)))
+                patch {:mip mip :x x :y y :w w :h h :data-bytes data-bytes :next-revision next-rev}]
+            (if (= :idle (:write-state atlas))
+              (let [s (-> s
+                          (assoc-in [:atlases atlas-key :write-state] :waiting-for-readers)
+                          (assoc-in [:atlases atlas-key :active-patch] patch))
+                    s (dispatch-atlas-write-if-ready s atlas-key)]
+                (if (and (= :waiting-for-readers (get-in s [:atlases atlas-key :write-state]))
+                         (seq (:in-flight-unfenced s))
+                         (not (:awaiting-drain s))
+                         (not (false? (get-in s [:capabilities :blocking-drain] true))))
+                  (request-drain s)
+                  s))
+              (update-in s [:atlases atlas-key :queued-patches] conj patch))))))))
+
+
 (defn handle-effect
   "Queue a lifecycle request on the active device."
   [s request]
@@ -398,6 +650,7 @@
     :xr/attach-session (xr-session-effect s request :xr/attach-session)
     :xr/detach-session (xr-session-effect s request :xr/detach-session)
     (:wgpu/attach-surface :wgpu/detach-surface) (surface-effect s request)
+    (:wgpu/create-atlas :wgpu/update-atlas-region) (atlas-effect s request)
     :wgpu/import-external-texture (external-effect s request)
     :foreign-surface/detach
     (external-effect s (merge {:device-epoch (:device-epoch s)} request
@@ -411,43 +664,41 @@
     (target-effect s request)))
 
 
+(defn- sampler-key
+  [draw]
+  (let [op (:op draw)
+        f (if (= :nearest (:texture/filter op)) 0 1)
+        addr (case (:texture/wrap op) :repeat 1 :mirror 2 0)
+        mip (if (true? (:texture/mipmap op)) 1 0)]
+    [f f mip addr]))
+
+
 (defn- sampler
-  [s]
-  (if-let [id (:sampler-id s)] [s id []]
-          (let [[s id fx] (resource s :wgpu/create-sampler
-                                    {:desc-bytes (b/encode-descriptor :sampler
-                                                                      {:mag-filter 1 :min-filter 1 :mip-filter 0 :address 0})})]
-            [(assoc s :sampler-id id) id fx])))
-
-
-(defn- texture-budget!
-  "v8 §2.2 explicit residency caps: reject an upload whose prospective GPU-
-   resident or CPU-recovery totals would exceed the configured budget, before
-   any texture effect is minted."
-  [s gpu-add cpu-add]
-  (let [{:keys [gpu-texture-bytes cpu-recovery-bytes]} (:residency s)
-        config (:config s)
-        gpu-cap (:gpu-texture-budget-bytes config)
-        cpu-cap (:cpu-recovery-budget-bytes config)]
-    (when (or (and gpu-cap (> (+ gpu-texture-bytes gpu-add) gpu-cap))
-              (and cpu-cap (> (+ cpu-recovery-bytes cpu-add) cpu-cap)))
-      (throw (ex-info "[wgpu/resource-budget-exceeded] Texture residency budget exceeded"
-                      {:dao.postgraphics/reason :wgpu/resource-budget-exceeded :code -7
-                       :gpu-texture-bytes (+ gpu-texture-bytes gpu-add)
-                       :cpu-recovery-bytes (+ cpu-recovery-bytes cpu-add)
-                       :gpu-texture-budget-bytes gpu-cap
-                       :cpu-recovery-budget-bytes cpu-cap})))))
+  ([s] (sampler s [1 1 0 0]))
+  ([s [mag min mip addr :as key]]
+   (if-let [id (or (get-in s [:sampler-ids key])
+                   (when (= key [1 1 0 0]) (:sampler-id s)))]
+     [s id []]
+     (let [[s id fx] (resource s :wgpu/create-sampler
+                               {:desc-bytes (b/encode-descriptor :sampler
+                                                                 {:mag-filter mag :min-filter min
+                                                                  :mip-filter mip :address addr})})]
+       [(cond-> (assoc-in s [:sampler-ids key] id)
+          (= key [1 1 0 0]) (assoc :sampler-id id))
+        id fx]))))
 
 
 (defn- charge-texture-residency
-  "Account one uploaded static texture: GPU bytes always (ledger keyed by the
-   texture resource ID for destroy), CPU recovery bytes only while the frozen
-   content is newly retained in the static-textures cache."
-  [s texture-id total new-entry?]
+  "Account one uploaded static texture in both legacy :residency and Phase 2
+   :residency-buckets / :texture-ledger."
+  [s texture-id view-id total new-entry? cache-key logical-id revision]
   (-> s
       (update-in [:residency :gpu-texture-bytes] + total)
       (cond-> new-entry? (update-in [:residency :cpu-recovery-bytes] + total))
-      (assoc-in [:texture-bytes texture-id] total)))
+      (assoc-in [:texture-bytes texture-id] total)
+      (ledger-add texture-id {:bytes total :bucket :pending-create :evictable? true
+                              :cache-key cache-key :child-views #{view-id}
+                              :logical-id logical-id :revision revision})))
 
 
 (defn- upload-static-texture
@@ -467,30 +718,67 @@
         [s view view-fx] (resource s :wgpu/create-texture-view
                                    {:texture-id id :desc-bytes (b/encode-descriptor :view {:mip-count (count mips)} profile)})
         all-fx (into (into fx writes) view-fx)
-        s (reduce (fn [s e] (assoc-in s [:pending-texture-reqs (:req/id e)] id)) s all-fx)]
+        s (reduce (fn [s e] (assoc-in s [:pending-texture-reqs (:req/id e)] id)) s all-fx)
+        s (assoc-in s [:texture-views [id 0 (count mips)]] view)]
     [s id view all-fx]))
 
 
+(defn- resolve-logical-identity
+  "Validate [:id resource-id revision] descriptor immutability and track
+   superseded revisions for retirement (v10 §3.2.1)."
+  [s image fmt mip-count fallback-key]
+  (let [rid (or (:resource/id image)
+                (when (and (vector? (:cache-key image)) (= :id (first (:cache-key image))))
+                  (nth (:cache-key image) 1)))
+        rev (or (:resource/revision image)
+                (when (and (vector? (:cache-key image)) (= :id (first (:cache-key image))))
+                  (nth (:cache-key image) 2))
+                0)]
+    (if (nil? rid)
+      [s fallback-key nil nil]
+      (let [desc [(:width image) (:height image) fmt mip-count]
+            existing (get-in s [:logical-resources rid])
+            key [:id rid rev]]
+        (cond
+          (and existing (= rev (:revision existing)) (not= desc (:descriptor existing)))
+          (v/reject! :validation-failure
+                     "Logical resource [:id resource-id revision] descriptor mismatch")
+          (and existing (not= rev (:revision existing)))
+          (let [old-key (:cache-key existing)
+                old-tex (get-in s [:static-textures old-key :texture-id])
+                s (cond-> (assoc-in s [:logical-resources rid] {:revision rev :descriptor desc :cache-key key})
+                    old-tex (update :retired-textures (fnil conj #{}) old-tex))]
+            [s key rid rev])
+          :else
+          [(assoc-in s [:logical-resources rid] {:revision rev :descriptor desc :cache-key key})
+           key rid rev])))))
+
+
 (defn- rgba-texture
-  [s {:keys [width height rgba cache-key]}]
-  (let [key (or cache-key [width height (bytes/to-vector rgba)])
-        total (bytes/length rgba)]
+  [s {:keys [width height rgba cache-key] :as image}]
+  (let [[s key rid rev] (resolve-logical-identity s image :rgba8 1
+                                                  (or cache-key [width height (bytes/to-vector rgba)]))
+        total (bytes/length rgba)
+        retain? (retain-cpu? s image)]
     (if-let [entry (get-in s [:static-textures key])]
       (if (:view-id entry)
-        [s (:view-id entry) []]
+        [(ledger-touch s (:texture-id entry)) (:texture-id entry) (:view-id entry) 1 []]
         ;; Re-upload after device loss: frozen bytes stayed cached, so only
         ;; GPU residency is charged again.
         (do (texture-budget! s total 0)
-            (let [[s id view fx] (upload-static-texture s width height 1 [[0 rgba]])]
-              [(-> s (charge-texture-residency id total false)
-                   (assoc-in [:static-textures key] (assoc entry :texture-id id :view-id view)))
-               view fx])))
-      (do (texture-budget! s total total)
-          (let [[s id view fx] (upload-static-texture s width height 1 [[0 rgba]])]
-            [(-> s (charge-texture-residency id total true)
-                 (assoc-in [:static-textures key] {:texture-id id :view-id view :bytes rgba
-                                                   :width width :height height :residency-bytes total}))
-             view fx])))))
+            (let [[s id view fx] (upload-static-texture s width height 1 [[0 (or (:bytes entry) rgba)]])]
+              [(-> s (charge-texture-residency id view total false key rid rev)
+                   (assoc-in [:static-textures key] (assoc entry :texture-id id :view-id view :mip-count 1)))
+               id view 1 fx])))
+      (let [cpu-add (if retain? total 0)]
+        (texture-budget! s total cpu-add)
+        (let [[s id view fx] (upload-static-texture s width height 1 [[0 rgba]])
+              entry (cond-> {:texture-id id :view-id view :width width :height height
+                             :mip-count 1 :residency-bytes total :retain-cpu? retain?}
+                      retain? (assoc :bytes rgba))]
+          [(-> s (charge-texture-residency id view total retain? key rid rev)
+               (assoc-in [:static-textures key] entry))
+           id view 1 fx])))))
 
 
 (defn- compressed-texture
@@ -501,15 +789,18 @@
   [s {:keys [format width height mips cache-key] :as image}]
   (let [spec (get b/compressed-texture-formats format)
         mips (if (vector? mips) mips [(:bytes image)])
-        features (b/capabilities-compression-features (:capabilities s))]
+        mc (count mips)
+        features (b/capabilities-compression-features (:capabilities s))
+        retain? (retain-cpu? s image)]
     (when-not (contains? features (:feature spec))
       (throw (ex-info "[wgpu/unsupported] Compressed texture format requires an enabled device feature"
                       {:dao.postgraphics/reason :wgpu/unsupported :event :wgpu/unsupported :code -8
                        :format format :feature (:feature spec)})))
-    (let [key (or cache-key [:compressed format width height (mapv bytes/to-vector mips)])]
+    (let [[s key rid rev] (resolve-logical-identity s image format mc
+                                                    (or cache-key [:compressed format width height (mapv bytes/to-vector mips)]))]
       (if-let [entry (get-in s [:static-textures key])]
         (if (:view-id entry)
-          [s (:view-id entry) []]
+          [(ledger-touch s (:texture-id entry)) (:texture-id entry) (:view-id entry) (:mip-count entry mc) []]
           (let [mips (or (:mips entry) mips)
                 entry-spec (or (get b/compressed-texture-formats (:format entry)) spec)
                 ew (or (:width entry) width)
@@ -518,24 +809,51 @@
             (texture-budget! s total 0)
             (let [[s id view fx] (upload-static-texture s ew eh (:code entry-spec)
                                                         (map-indexed vector mips))]
-              [(-> s (charge-texture-residency id total false)
-                   (assoc-in [:static-textures key] (assoc entry :texture-id id :view-id view)))
-               view fx])))
-        (let [total (reduce + 0 (map bytes/length mips))]
-          (texture-budget! s total total)
+              [(-> s (charge-texture-residency id view total false key rid rev)
+                   (assoc-in [:static-textures key] (assoc entry :texture-id id :view-id view :mip-count (count mips))))
+               id view (count mips) fx])))
+        (let [total (reduce + 0 (map bytes/length mips))
+              cpu-add (if retain? total 0)]
+          (texture-budget! s total cpu-add)
           (let [[s id view fx] (upload-static-texture s width height (:code spec)
-                                                      (map-indexed vector mips))]
-            [(-> s (charge-texture-residency id total true)
-                 (assoc-in [:static-textures key] {:texture-id id :view-id view :mips mips :format format
-                                                   :width width :height height :residency-bytes total}))
-             view fx]))))))
+                                                      (map-indexed vector mips))
+                entry (cond-> {:texture-id id :view-id view :format format
+                               :width width :height height :mip-count mc
+                               :residency-bytes total :retain-cpu? retain?}
+                        retain? (assoc :mips mips))]
+            [(-> s (charge-texture-residency id view total retain? key rid rev)
+                 (assoc-in [:static-textures key] entry))
+             id view mc fx]))))))
+
+
+(defn- texture-view-for
+  "Return the bindable view ID for a texture, creating and caching a 1-mip
+   clamped view [tex-id 0 1] when :texture/mipmap is explicitly false on a
+   multi-mip texture (v10 §3.3.1)."
+  [s tex-id default-view-id mip-count clamp-one-mip?]
+  (if (and clamp-one-mip? (> (or mip-count 1) 1))
+    (let [vk [tex-id 0 1]]
+      (if-let [vid (get-in s [:texture-views vk])]
+        [s vid []]
+        (let [profile (wire-profile s)
+              [s vid fx] (resource s :wgpu/create-texture-view
+                                   {:texture-id tex-id
+                                    :desc-bytes (b/encode-descriptor :view {:base-mip 0 :mip-count 1} profile)})
+              s (-> s
+                    (assoc-in [:texture-views vk] vid)
+                    (ledger-add-child-view tex-id vid))]
+          [s vid fx])))
+    [s default-view-id []]))
 
 
 (defn- texture
-  [s image]
-  (if (contains? b/compressed-texture-formats (:format image))
-    (compressed-texture s image)
-    (rgba-texture s image)))
+  ([s image] (texture s image false))
+  ([s image clamp-one-mip?]
+   (let [[s tid vid mc fx] (if (contains? b/compressed-texture-formats (:format image))
+                             (compressed-texture s image)
+                             (rgba-texture s image))
+         [s final-vid vfx] (texture-view-for s tid vid mc clamp-one-mip?)]
+     [s final-vid (into fx vfx)])))
 
 
 (defn- compressed-image-resource
@@ -575,7 +893,7 @@
     (cond
       (or (nil? r) (= :placeholder (:resource/kind r)))
       {:width 1 :height 1 :rgba (b/frozen [255 255 255 255]) :cache-key :placeholder}
-      (#{:target-texture :external-texture} (:resource/kind r)) r
+      (#{:target-texture :external-texture :atlas} (:resource/kind r)) r
       (contains? b/compressed-texture-formats (:format r)) (compressed-image-resource r)
       (and (some? (:format r)) (not= :rgba8 (:format r)))
       (v/reject! :validation-failure (str "Unsupported image format: " (:format r)))
@@ -661,116 +979,178 @@
           [s [] []] ids))
 
 
+(defn- local-2d-draw?
+  "True when a 2D draw caches local-space vertices and applies :model-m via
+   the draw's GPU uniform slice (v10 §3.1)."
+  [draw]
+  (let [k (:op/kind draw)
+        tm (get-in draw [:op :transform-mode])]
+    (case k
+      :draw/image (not= :screen-aa tm)
+      :draw/mesh-2d true
+      :draw/text (or (true? (:glyphs-transformed? draw)) (= :local tm))
+      (:draw/path :draw/fill-rect :draw/stroke-rect :draw/fill-circle :draw/stroke-circle)
+      (= :local tm)
+      false)))
+
+
+(defn- singular-2d-transform?
+  [model-m]
+  (let [{:keys [m00 m01 m10 m11]} (m/matrix4->affine model-m)]
+    (<= (m/mabs (- (* m00 m11) (* m01 m10))) 1.0e-12)))
+
+
 (defn- geometry
   [s draw image]
   (let [kind (:op/kind draw)
+        op (:op draw)
+        local? (local-2d-draw? draw)
         key (case kind
               :draw/text [kind (select-keys draw [:text :baseline-x :baseline-y :font-size :font-family :color])]
-              :draw/post [kind (:op draw) (:viewport draw)]
-              [kind (:op draw) (:model-m draw) (select-keys image [:width :height])])]
-    (if-let [entry (get-in s [:geometry-cache key])] [s entry]
-            (let [vertices (case kind
-                             :draw/text (font/text-quad-vertices draw)
-                             :draw/image (path/image-vertices draw image)
-                             :draw/post (post-triangle-vertices draw)
-                             :draw3d/mesh
-                             (let [{:keys [vertices indices uvs normals colors fill]} (:op draw)]
-                               (mapv (fn [i]
-                                       (into [] cat [(nth vertices i) (nth uvs i)
-                                                     (if normals (nth normals i) [0 0 1])
-                                                     (if colors (nth colors i) (or fill [1 1 1 1]))]))
-                                     (mapcat identity indices)))
-                             (path/draw-vertices draw))
-                  entry {:key key :bytes (b/floats (:config s) (mapcat identity vertices)) :count (count vertices)}]
-              [(assoc-in s [:geometry-cache key] entry) entry]))))
+              :draw/post [kind op (:viewport draw)]
+              :draw/image (if local?
+                            [:draw/image :local (:rect op) (:image/src-rect op) (:image/fit op)
+                             (:opacity op) (:width image) (:height image)]
+                            [kind op (:model-m draw) (select-keys image [:width :height])])
+              (if local?
+                [kind op :local]
+                [kind op (:model-m draw) (select-keys image [:width :height])]))]
+    (if-let [entry (get-in s [:geometry-cache key])]
+      [s entry]
+      (let [vertices (case kind
+                       :draw/text (font/text-quad-vertices draw)
+                       :draw/image (if local?
+                                     (path/image-quad-local draw image)
+                                     (path/image-vertices draw image))
+                       :draw/post (post-triangle-vertices draw)
+                       :draw3d/mesh
+                       (let [{:keys [vertices indices uvs normals colors fill]} op]
+                         (mapv (fn [i]
+                                 (into [] cat [(nth vertices i) (nth uvs i)
+                                               (if normals (nth normals i) [0 0 1])
+                                               (if colors (nth colors i) (or fill [1 1 1 1]))]))
+                               (mapcat identity indices)))
+                       (path/draw-vertices draw))
+            entry {:key key :bytes (b/floats (:config s) (mapcat identity vertices)) :count (count vertices)}]
+        [(assoc-in s [:geometry-cache key] entry) entry]))))
 
 
 (defn- uniforms
   [draw]
   (let [{:keys [width height]} (:viewport draw)
-        projection [(/ 2.0 width) 0 0 0 0 (/ 2.0 height) 0 0 0 0 1 0 -1 -1 0 1]]
-    (concat projection (m/identity-mat4) (m/identity-mat4))))
+        projection [(/ 2.0 width) 0 0 0 0 (/ 2.0 height) 0 0 0 0 1 0 -1 -1 0 1]
+        use-model? (and (local-2d-draw? draw) (some? (:model-m draw)))
+        model (if use-model? (:model-m draw) (m/identity-mat4))
+        mvp (if use-model? (m/mat4-mul projection model) projection)]
+    (concat mvp model (m/identity-mat4))))
+
+
+(defn- ready-atlas
+  [s {:keys [atlas/id atlas/generation]}]
+  (let [atlas (get-in s [:atlases [id generation]])]
+    (when-not atlas
+      (v/reject! :validation-failure "Atlas [id generation] is not allocated"))
+    (when (= :lost (:status atlas))
+      (throw (ex-info "Atlas is lost; recreate with a new generation"
+                      {:dao.postgraphics/reason :wgpu/atlas-lost
+                       :atlas/id id :atlas/generation generation})))
+    (when (or (not= :ready (:status atlas)) (not= :idle (:write-state atlas)))
+      (v/reject! :not-ready "Atlas has a pending create or write"))
+    atlas))
 
 
 (defn- draw-records
   [s draw format depth-attachment sample-count registry]
   (let [op-kind (:op/kind draw)
         mesh? (= :draw3d/mesh op-kind)
-        post? (= :draw/post op-kind)
-        _ (when mesh?
-            (when-not (= :external-texture (get-in draw [:texture :resource/kind]))
-              (v/reject! :unsupported-op "Mesh drawing requires an external texture"))
-            (when (:lighting-enabled draw)
-              (v/reject! :unsupported-op "External-textured meshes support unlit drawing only")))
-        image (when (= :draw/image op-kind) (image-resource draw))
-        source (or image (:texture draw))
-        external (when (= :external-texture (:resource/kind source))
-                   (imported-external s (:foreign/id source)))
-        ;; v8-3 §4.1: every cascade's depth view binds alongside the mesh's
-        ;; color map, which needs a mixed-binding pipeline kind.
-        shadow (when mesh? (get-in draw [:op :shadow/source]))
-        [s shadow-views sfx] (if shadow
-                               (bind-target-views s (mapv :target/id (:cascades shadow)) registry)
-                               [s [] []])
-        ;; v5 §5.4: a post draw samples its inactive input target views in the
-        ;; lowered slot order.
-        [s post-views pfx] (if post?
-                             (bind-target-views s (mapv (comp :target/id second) (:inputs draw)) registry)
-                             [s [] []])
-        target-fx (into sfx pfx)
-        depth-state (if (and mesh? (= 1 depth-attachment))
-                      (+ (if (:depth-test draw) 1 0) (if (:depth-write draw) 2 0))
-                      0)
-        kind (cond post? post-pipeline-kind
-                   shadow shadow-mesh-pipeline-kind
-                   mesh? 3
-                   (#{:draw/text :draw/image} op-kind) 1
-                   :else 0)
-        textured? (or mesh? post? (= 1 kind))
-        image (if (and image external) external image)
-        allocation (when (:target/persistent? image)
-                     (get-in s [:persistent-targets (:target/id image) :allocation]))
-        _ (when (and (= :target-texture (:resource/kind image))
-                     (not (pos? (:color-id allocation -1))))
-            (v/reject! :unsupported-op "Target texture sampling requires W4"))
-        [s geo] (geometry s draw image)]
-    (if (zero? (:count geo)) [s [] []]
-        (let [[s pipe fx] (pipeline s kind format depth-attachment depth-state sample-count)
-              [s vertex fx2] (if-let [id (:buffer-id geo)] [s id []] (buffer s 3 (:bytes geo)))
-              s (assoc-in s [:geometry-cache (:key geo) :buffer-id] vertex)
-              [s view fx3] (cond
-                             post? [s nil []]
-                             external [s (:res/id external) []]
-                             allocation [s (:color-id allocation) []]
-                             textured? (texture s (if (= :draw/text op-kind)
-                                                    {:width 256 :height 256 :rgba (font/atlas-rgba-bytes) :cache-key :font-atlas}
-                                                    image))
-                             :else [s nil []])
-              [s samp fx4] (if textured? (sampler s) [s nil []])
-              {:keys [width height]} (:viewport draw)
-              [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw))
-                                         (int width) (int height))
-              bindings (cond
-                         post? (mapv (fn [slot view-id]
-                                       {:op :texture :slot slot :view-id view-id :sampler-id samp})
-                                     (range) post-views)
-                         shadow (into [{:op :texture :slot 0 :view-id view :sampler-id samp}]
-                                      (map-indexed (fn [i view-id]
-                                                     {:op :texture :slot (inc i) :view-id view-id
-                                                      :sampler-id samp})
-                                                   shadow-views))
-                         textured? [{:op :texture :slot 0 :view-id view :sampler-id samp}]
-                         :else [])]
-          [s (vec (concat target-fx fx fx2 fx3 fx4))
-           (-> [{:op :pipeline :pipeline-id pipe}
-                {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-                {:op :scissor :x x :y y :w w :h h}
-                {:op :vertex :buffer-id vertex :offset 0}
-                {:op :uniforms :floats (vec (if mesh?
-                                              (concat (:mvp draw) (:model-m draw) (m/mat4-invert (:model-m draw)))
-                                              (uniforms draw)))}]
-               (into bindings)
-               (conj {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count 1}))]))))
+        post? (= :draw/post op-kind)]
+    (if (and (not mesh?) (not post?) (:model-m draw) (singular-2d-transform? (:model-m draw)))
+      [s [] []]
+      (let [_ (when mesh?
+                (when-not (= :external-texture (get-in draw [:texture :resource/kind]))
+                  (v/reject! :unsupported-op "Mesh drawing requires an external texture"))
+                (when (:lighting-enabled draw)
+                  (v/reject! :unsupported-op "External-textured meshes support unlit drawing only")))
+            image (when (= :draw/image op-kind) (image-resource draw))
+            source (or image (:texture draw))
+            external (when (= :external-texture (:resource/kind source))
+                       (imported-external s (:foreign/id source)))
+            atlas (when (= :atlas (:resource/kind source))
+                    (ready-atlas s source))
+            ;; v8-3 §4.1: every cascade's depth view binds alongside the mesh's
+            ;; color map, which needs a mixed-binding pipeline kind.
+            shadow (when mesh? (get-in draw [:op :shadow/source]))
+            [s shadow-views sfx] (if shadow
+                                   (bind-target-views s (mapv :target/id (:cascades shadow)) registry)
+                                   [s [] []])
+            ;; v5 §5.4: a post draw samples its inactive input target views in the
+            ;; lowered slot order.
+            [s post-views pfx] (if post?
+                                 (bind-target-views s (mapv (comp :target/id second) (:inputs draw)) registry)
+                                 [s [] []])
+            target-fx (into sfx pfx)
+            depth-state (if (and mesh? (= 1 depth-attachment))
+                          (+ (if (:depth-test draw) 1 0) (if (:depth-write draw) 2 0))
+                          0)
+            kind (cond post? post-pipeline-kind
+                       shadow shadow-mesh-pipeline-kind
+                       mesh? 3
+                       (#{:draw/text :draw/image} op-kind) 1
+                       :else 0)
+            textured? (or mesh? post? (= 1 kind))
+            image (cond
+                    (and image external) external
+                    (and image atlas) atlas
+                    :else image)
+            allocation (when (:target/persistent? image)
+                         (get-in s [:persistent-targets (:target/id image) :allocation]))
+            _ (when (and (= :target-texture (:resource/kind image))
+                         (not (pos? (:color-id allocation -1))))
+                (v/reject! :unsupported-op "Target texture sampling requires W4"))
+            clamp-one-mip? (false? (get-in draw [:op :texture/mipmap]))
+            [s geo] (geometry s draw image)]
+        (if (zero? (:count geo)) [s [] []]
+            (let [[s pipe fx] (pipeline s kind format depth-attachment depth-state sample-count)
+                  [s vertex fx2] (if-let [id (:buffer-id geo)]
+                                   [s id []]
+                                   (buffer s :vertex 3 :packed12f (:key geo) (:bytes geo) (:key geo)))
+                  s (assoc-in s [:geometry-cache (:key geo) :buffer-id] vertex)
+                  [s view fx3] (cond
+                                 post? [s nil []]
+                                 external [s (:res/id external) []]
+                                 atlas (texture-view-for s (:texture-id atlas) (:view-id atlas)
+                                                         (:mip-count atlas) clamp-one-mip?)
+                                 allocation [s (:color-id allocation) []]
+                                 textured? (texture s (if (= :draw/text op-kind)
+                                                        {:width 256 :height 256 :rgba (font/atlas-rgba-bytes) :cache-key :font-atlas}
+                                                        image)
+                                                    clamp-one-mip?)
+                                 :else [s nil []])
+                  [s samp fx4] (if textured? (sampler s (sampler-key draw)) [s nil []])
+                  {:keys [width height]} (:viewport draw)
+                  [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw))
+                                             (int width) (int height))
+                  bindings (cond
+                             post? (mapv (fn [slot view-id]
+                                           {:op :texture :slot slot :view-id view-id :sampler-id samp})
+                                         (range) post-views)
+                             shadow (into [{:op :texture :slot 0 :view-id view :sampler-id samp}]
+                                          (map-indexed (fn [i view-id]
+                                                         {:op :texture :slot (inc i) :view-id view-id
+                                                          :sampler-id samp})
+                                                       shadow-views))
+                             textured? [{:op :texture :slot 0 :view-id view :sampler-id samp}]
+                             :else [])]
+              [s (vec (concat target-fx fx fx2 fx3 fx4))
+               (-> [{:op :pipeline :pipeline-id pipe}
+                    {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
+                    {:op :scissor :x x :y y :w w :h h}
+                    {:op :vertex :buffer-id vertex :offset 0}
+                    {:op :uniforms :floats (vec (if mesh?
+                                                  (concat (:mvp draw) (:model-m draw) (m/mat4-invert (:model-m draw)))
+                                                  (uniforms draw)))}]
+                   (into bindings)
+                   (conj {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count 1}))]))))))
 
 
 (defn- xr-uniform-buffer
@@ -850,7 +1230,9 @@
                                               [:left :right]))]
                 (when-not (= (cameras eyes) (cameras active))
                   (v/reject! "Multiview cameras must match the active XR frame")))))
-        s (assoc s :encoding-surface id)
+        s (-> s
+              (assoc :encoding-surface id)
+              (update :frame-seq (fnil inc 0)))
         [s effects records]
         (reduce (fn [[s effects records] pass]
                   (let [[s t fx] (target s (:target pass) (:target-registry lowered))
@@ -912,7 +1294,7 @@
         [s uniform uniform-effects] (cond
                                       (nil? data) [s nil []]
                                       (= :xr-stereo (:surface/kind surface)) (xr-uniform-buffer s id data)
-                                      :else (buffer s 9 data))
+                                      :else (buffer s :uniform 9 :arena (bytes/to-vector data) data nil))
         records (first (reduce (fn [[out offset] r]
                                  (if (= :uniforms (:op r))
                                    [(conj out (-> r (dissoc :floats) (assoc :buffer-id uniform :arena-offset offset))) (+ offset stride)]
@@ -950,22 +1332,218 @@
      (conj effects submit)]))
 
 
+(defn- emit-atlas-lost
+  [s atlas-key reason]
+  (-> s
+      (assoc-in [:atlases atlas-key :status] :lost)
+      (assoc-in [:atlases atlas-key :write-state] :idle)
+      (assoc-in [:atlases atlas-key :active-patch] nil)
+      (assoc-in [:atlases atlas-key :queued-patches] [])
+      (update :atlas-events (fnil conj [])
+              {:event :wgpu/atlas-lost
+               :atlas/id (first atlas-key)
+               :atlas/generation (second atlas-key)
+               :reason reason
+               :device-epoch (:device-epoch s)})))
+
+
+(defn- add-atlas-readers
+  [s atlas-keys kind token]
+  (reduce (fn [s [aid agen]]
+            (update-in s [:atlas-readers [aid agen kind]] (fnil conj #{}) token))
+          s atlas-keys))
+
+
+(defn- remove-atlas-readers
+  [s kind pred]
+  (let [affected (volatile! #{})
+        next-readers (reduce-kv
+                      (fn [acc [aid agen k :as rk] readers]
+                        (if (= k kind)
+                          (let [kept (into #{} (remove pred) readers)]
+                            (when (not= (count kept) (count readers))
+                              (vswap! affected conj [aid agen]))
+                            (if (seq kept) (assoc acc rk kept) acc))
+                          (assoc acc rk readers)))
+                      {} (:atlas-readers s))
+        s (assoc s :atlas-readers next-readers)]
+    (reduce dispatch-atlas-write-if-ready s @affected)))
+
+
+(defn- promote-atlas-readers
+  [s from-kind from-token to-kind to-token]
+  (let [affected (volatile! #{})
+        next-readers (reduce-kv
+                      (fn [acc [aid agen k :as rk] readers]
+                        (if (and (= k from-kind) (contains? readers from-token))
+                          (let [kept (disj readers from-token)]
+                            (vswap! affected conj [aid agen])
+                            (if (seq kept) (assoc acc rk kept) acc))
+                          (assoc acc rk readers)))
+                      {} (:atlas-readers s))
+        s (assoc s :atlas-readers next-readers)]
+    (if (and (= to-kind :fenced) (<= to-token (:completed-watermark s 0)))
+      (reduce dispatch-atlas-write-if-ready s @affected)
+      (add-atlas-readers s @affected to-kind to-token))))
+
+
+(defn- begin-quarantine-destroy
+  "v10 §3.2.2 child-view-first quarantine destroy: move texture to :quarantined
+   bucket, evict from :static-textures, destroy child views first, and only
+   emit parent :wgpu/destroy-resource after all child-view destroys ack :wgpu/ok."
+  [s tex-id]
+  (let [entry (get-in s [:texture-ledger tex-id])]
+    (if (or (nil? entry) (= :quarantined (:bucket entry)))
+      s
+      (let [cache-key (:cache-key entry)
+            st-entry (when cache-key (get-in s [:static-textures cache-key]))
+            cpu-drop (if (and st-entry (not (false? (:retain-cpu? st-entry))))
+                       (:residency-bytes st-entry 0)
+                       0)
+            s (-> s
+                  (ledger-move tex-id :quarantined)
+                  (cond-> cache-key (update :static-textures dissoc cache-key))
+                  (update-in [:residency :cpu-recovery-bytes] - cpu-drop)
+                  (update :texture-views #(into {} (remove (fn [[[tid _ _] _]] (= tid tex-id))) %)))
+            child-views (vec (:child-views entry))]
+        (if (seq child-views)
+          (let [[s view-fx] (reduce (fn [[s fx] vid]
+                                      (let [[s e] (effect s :wgpu/destroy-resource {:res/id vid})]
+                                        [s (conj fx e)]))
+                                    [s []] child-views)]
+            (-> s
+                (assoc-in [:evicting-resources tex-id]
+                          {:tex-id tex-id :phase :destroying-views
+                           :pending-view-reqs (set (map :req/id view-fx))
+                           :parent-req nil :bytes (:bytes entry)})
+                (update :outbound-pending into view-fx)))
+          (let [[s parent-e] (effect s :wgpu/destroy-resource {:res/id tex-id})]
+            (-> s
+                (assoc-in [:evicting-resources tex-id]
+                          {:tex-id tex-id :phase :destroying-parent
+                           :pending-view-reqs #{}
+                           :parent-req (:req/id parent-e) :bytes (:bytes entry)})
+                (update :outbound-pending conj parent-e))))))))
+
+
+(defn- handle-quarantine-event
+  [s req-id tag]
+  (when-let [[tex-id ev] (some (fn [[_ ev :as pair]]
+                                 (when (or (contains? (:pending-view-reqs ev) req-id)
+                                           (= (:parent-req ev) req-id))
+                                   pair))
+                               (:evicting-resources s))]
+    (case (:phase ev)
+      :destroying-views
+      (if (= tag :wgpu/ok)
+        (let [remaining (disj (:pending-view-reqs ev) req-id)]
+          (if (empty? remaining)
+            (let [[s parent-e] (effect s :wgpu/destroy-resource {:res/id tex-id})]
+              (-> s
+                  (assoc-in [:evicting-resources tex-id]
+                            (assoc ev :phase :destroying-parent :pending-view-reqs #{}
+                                   :parent-req (:req/id parent-e)))
+                  (update :outbound-pending conj parent-e)))
+            (assoc-in s [:evicting-resources tex-id :pending-view-reqs] remaining)))
+        ;; Child view destroy failed: keep texture in :quarantined bucket (conservative).
+        (update s :evicting-resources dissoc tex-id))
+      :destroying-parent
+      (if (= tag :wgpu/ok)
+        (let [gpu-drop (get-in s [:texture-bytes tex-id] 0)]
+          (-> s
+              (ledger-remove tex-id)
+              (update :texture-bytes dissoc tex-id)
+              (update-in [:residency :gpu-texture-bytes] - gpu-drop)
+              (update :evicting-resources dissoc tex-id)
+              (update :retired-textures (fnil disj #{}) tex-id)))
+        ;; Parent destroy failed: keep :quarantined-destroy-bytes accounted!
+        (update s :evicting-resources dissoc tex-id))
+      s)))
+
+
+(defn- handle-atlas-event
+  [s req-id tag]
+  (when-let [[atlas-key atlas] (some (fn [[_ a :as pair]]
+                                       (when (or (and (= :creating (:status a))
+                                                      (contains? (:create-reqs a) req-id))
+                                                 (and (= :write-in-flight (:write-state a))
+                                                      (= req-id (get-in a [:active-patch :req/id]))))
+                                         pair))
+                                     (:atlases s))]
+    (if (= :creating (:status atlas))
+      (if (= tag :wgpu/ok)
+        (let [remaining (disj (:create-reqs atlas) req-id)]
+          (if (empty? remaining)
+            (-> s
+                (assoc-in [:atlases atlas-key :status] :ready)
+                (assoc-in [:atlases atlas-key :create-reqs] #{})
+                (ledger-move (:texture-id atlas) :live)
+                (dispatch-atlas-write-if-ready atlas-key))
+            (assoc-in s [:atlases atlas-key :create-reqs] remaining)))
+        (-> s
+            (ledger-remove (:texture-id atlas))
+            (emit-atlas-lost atlas-key :create-failed)))
+      ;; :write-in-flight completion
+      (if (= tag :wgpu/ok)
+        (let [next-rev (get-in atlas [:active-patch :next-revision])
+              queued (:queued-patches atlas)
+              s (assoc-in s [:atlases atlas-key :committed-rev] next-rev)]
+          (if (seq queued)
+            (let [s (-> s
+                        (assoc-in [:atlases atlas-key :active-patch] (first queued))
+                        (assoc-in [:atlases atlas-key :queued-patches] (vec (rest queued)))
+                        (assoc-in [:atlases atlas-key :write-state] :waiting-for-readers)
+                        (dispatch-atlas-write-if-ready atlas-key))]
+              (if (and (= :waiting-for-readers (get-in s [:atlases atlas-key :write-state]))
+                       (seq (:in-flight-unfenced s))
+                       (not (:awaiting-drain s))
+                       (not (false? (get-in s [:capabilities :blocking-drain] true))))
+                (request-drain s)
+                s))
+            (-> s
+                (assoc-in [:atlases atlas-key :write-state] :idle)
+                (assoc-in [:atlases atlas-key :active-patch] nil))))
+        (emit-atlas-lost s atlas-key :write-failed)))))
+
+
+(defn- promote-pending-textures-to-live
+  [s]
+  (let [tex-ids (set (vals (:pending-texture-reqs s)))]
+    (-> (reduce #(ledger-move %1 %2 :live) s tex-ids)
+        (assoc :pending-texture-reqs {}))))
+
+
 (defn- discard-resources
   [s]
-  (-> (if (:terminal s)
-        (reduce drop-surface-submission s
-                (cons (:primary-surface-id s) (remove #{(:primary-surface-id s)} (keys (:surfaces s)))))
-        s)
-      (assoc :ready? false :surfaces {} :attaching-surfaces {} :pipeline-ids {} :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :outbound-pending []
-             :texture-bytes {} :pending-texture-reqs {}
-             :in-flight-fenced {} :in-flight-unfenced {} :completed-watermark 0 :awaiting-drain nil)
-      ;; GPU residency dies with the device; the retained CPU recovery bytes
-      ;; in :static-textures survive for re-upload (v8 §2.2).
-      (assoc-in [:residency :gpu-texture-bytes] 0)
-      (update :static-buffers #(into {} (map (fn [[k entry]] [k (dissoc entry :id)]) %)))
-      (dissoc :sampler-id)
-      (update :geometry-cache #(into {} (map (fn [[k entry]] [k (dissoc entry :buffer-id)]) %)))
-      (update :static-textures #(into {} (map (fn [[k entry]] [k (dissoc entry :texture-id :view-id)]) %)))))
+  (let [s (reduce (fn [s [atlas-key atlas]]
+                    (if (= :lost (:status atlas))
+                      s
+                      (emit-atlas-lost s atlas-key :device-lost)))
+                  s (:atlases s))]
+    (-> (if (:terminal s)
+          (reduce drop-surface-submission s
+                  (cons (:primary-surface-id s) (remove #{(:primary-surface-id s)} (keys (:surfaces s)))))
+          s)
+        (assoc :ready? false :surfaces {} :attaching-surfaces {} :pipeline-ids {} :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {} :outbound-pending []
+               :sampler-ids {} :texture-views {} :pending-buffer-writes {} :logical-resources {} :retired-textures #{}
+               :texture-bytes {} :pending-texture-reqs {}
+               :residency-buckets {:live-bytes 0 :pending-create-bytes 0 :quarantined-destroy-bytes 0 :reserved-bytes 0}
+               :texture-ledger {} :evicting-resources {} :awaiting-eviction nil
+               :atlases {} :atlas-readers {} :awaiting-atlas-write nil
+               :in-flight-fenced {} :in-flight-unfenced {} :completed-watermark 0 :awaiting-drain nil)
+        ;; GPU residency dies with the device; retained CPU recovery bytes
+        ;; survive for re-upload (v8 §2.2), while zero-CPU-retention entries are dropped.
+        (assoc-in [:residency :gpu-texture-bytes] 0)
+        (update :static-buffers #(into {} (keep (fn [[k entry]]
+                                                  (when (not (false? (:retain-cpu? entry)))
+                                                    [k (dissoc entry :id)]))) %))
+        (dissoc :sampler-id)
+        (update :geometry-cache #(into {} (keep (fn [[k entry]]
+                                                  (when (some? (:bytes entry))
+                                                    [k (dissoc entry :buffer-id)]))) %))
+        (update :static-textures #(into {} (keep (fn [[k entry]]
+                                                   (when (not (false? (:retain-cpu? entry)))
+                                                     [k (dissoc entry :texture-id :view-id)]))) %)))))
 
 
 (defn- configure-surface
@@ -1024,7 +1602,8 @@
             (-> s
                 (assoc :completed-watermark w)
                 (update :in-flight-fenced
-                        #(into {} (remove (fn [[k _]] (<= k w))) %))))
+                        #(into {} (remove (fn [[k _]] (<= k w))) %))
+                (remove-atlas-readers :fenced #(<= % w))))
           s))
       (= tag :wgpu/surface-detached)
       (if (or (nil? epoch) (= epoch (:device-epoch s)))
@@ -1044,7 +1623,8 @@
         (if (= tag :wgpu/ok)
           (-> s
               (update :in-flight-unfenced #(apply dissoc % barrier-reqs))
-              (assoc :awaiting-drain nil))
+              (assoc :awaiting-drain nil)
+              (remove-atlas-readers :unfenced barrier-reqs))
           (-> s
               (assoc :awaiting-drain nil :last-drain-error event))))
       (= tag :xr/ready)
@@ -1110,14 +1690,38 @@
            (= (:req/id event) (get-in s [:attaching-surfaces id :req/id]))
            (get-in s [:attaching-surfaces id]))
       (update s :attaching-surfaces dissoc id)
-      (and (= epoch (:device-epoch s)) (#{:wgpu/ok :wgpu/error :wgpu/unsupported} tag))
-      (if-let [[foreign-id _] (some (fn [[_ entry :as pair]]
-                                      (when (= (:req/id event) (:req/id entry)) pair))
-                                    (:external-textures s))]
-        (if (= tag :wgpu/ok)
-          (assoc-in s [:external-textures foreign-id :imported?] true)
-          (update s :external-textures dissoc foreign-id))
-        s)
+      (and (or (nil? epoch) (= epoch (:device-epoch s)))
+           (#{:wgpu/ok :wgpu/error :wgpu/unsupported} tag))
+      (let [req-id (:req/id event)]
+        (cond
+          (some? (handle-quarantine-event s req-id tag))
+          (handle-quarantine-event s req-id tag)
+
+          (some? (handle-atlas-event s req-id tag))
+          (handle-atlas-event s req-id tag)
+
+          (contains? (:pending-buffer-writes s) req-id)
+          (let [{:keys [buffer-key geom-key]} (get-in s [:pending-buffer-writes req-id])
+                s (update s :pending-buffer-writes dissoc req-id)]
+            (if (= tag :wgpu/ok)
+              (cond-> (update-in s [:static-buffers buffer-key] dissoc :bytes)
+                geom-key (update-in [:geometry-cache geom-key] dissoc :bytes))
+              s))
+
+          (and (= tag :wgpu/ok) (contains? (:pending-texture-reqs s) req-id))
+          (let [tex-id (get-in s [:pending-texture-reqs req-id])
+                s (update s :pending-texture-reqs dissoc req-id)
+                still-pending? (boolean (some #(= tex-id %) (vals (:pending-texture-reqs s))))]
+            (if still-pending? s (ledger-move s tex-id :live)))
+
+          :else
+          (if-let [[foreign-id _] (some (fn [[_ entry :as pair]]
+                                          (when (= req-id (:req/id entry)) pair))
+                                        (:external-textures s))]
+            (if (= tag :wgpu/ok)
+              (assoc-in s [:external-textures foreign-id :imported?] true)
+              (update s :external-textures dissoc foreign-id))
+            s)))
       (= tag :wgpu/surface-reconfigured)
       (if (or (get-in s [:surfaces id]) (get-in s [:attaching-surfaces id]))
         (configure-surface s event id) s)
@@ -1182,9 +1786,11 @@
         previous (get-in previous-state [:terminal :pending-submission])
         s (if (and (= :wgpu/frame-presented (:event event)) previous (nil? p)
                    (not (:submitted? previous)))
-            (-> s
-                (update :persistent-targets merge (:persistent-targets previous))
-                (assoc :pending-texture-reqs {}))
+            (let [sid (surface-id s event)]
+              (-> s
+                  (update :persistent-targets merge (:persistent-targets previous))
+                  promote-pending-textures-to-live
+                  (remove-atlas-readers :pending #{[sid (:req-id previous)]})))
             s)]
     (cond
       ;; v10 §2.2–§2.3: :wgpu/frame-submitted is the sole linearization event
@@ -1192,12 +1798,17 @@
       (and (= :wgpu/frame-submitted (:event event))
            (= (:device-epoch s) (:device-epoch event))
            p (= (:req-id p) (:req/id event)))
-      (let [sid (surface-id s event)]
+      (let [sid (surface-id s event)
+            sub-seq (:submission-seq event)
+            fenced? (and (integer? sub-seq) (pos? sub-seq))]
         (-> s
             (assoc-in [:terminal :pending-submission :submitted?] true)
             (update :persistent-targets merge (:persistent-targets p))
-            (assoc :pending-texture-reqs {})
-            (pin-submission sid (:req-id p) (:submission-seq event) (:res-ids p))))
+            promote-pending-textures-to-live
+            (pin-submission sid (:req-id p) sub-seq (:res-ids p))
+            (promote-atlas-readers :pending [sid (:req-id p)]
+                                   (if fenced? :fenced :unfenced)
+                                   (if fenced? sub-seq (:req-id p)))))
       (and (contains? #{:wgpu/ok :wgpu/error :wgpu/unsupported} (:event event))
            (= (:device-epoch s) (:device-epoch event))
            (get-in s [:pending-lifecycle (:req/id event)]))
@@ -1222,6 +1833,7 @@
           (-> s
               (assoc :terminal (terminal/drop-submission! t))
               (pin-submission sid (:req-id p) nil (:res-ids p))
+              (promote-atlas-readers :pending [sid (:req-id p)] :unfenced (:req-id p))
               (mark-targets-revision-unknown (:persistent-targets p)))
           ;; Post-submit presentation error on revised library: acceptance was
           ;; irrevocable; keep committed revisions and pins intact.
@@ -1234,16 +1846,21 @@
                 failed-gpu-bytes (if failed-tex-id
                                    (get-in s [:texture-bytes failed-tex-id] 0)
                                    0)]
-            (cond-> (assoc s :terminal (terminal/drop-submission! t))
+            (cond-> (-> s
+                        (assoc :terminal (terminal/drop-submission! t))
+                        (remove-atlas-readers :pending #{[sid (:req-id p)]}))
               (not= (:req-id p) (:req/id event))
               (-> (assoc :pipeline-ids {} :target-pool {} :static-buffers {} :static-textures {}
-                         :geometry-cache {} :sampler-id nil :pending-texture-reqs {})
+                         :geometry-cache {} :sampler-id nil :sampler-ids {} :texture-views {}
+                         :pending-texture-reqs {} :pending-buffer-writes {})
                   (update :surfaces update-vals #(dissoc % :xr/uniform-arena))
                   ;; Wiping the static-texture cache releases its retained recovery bytes.
                   (update-in [:residency :cpu-recovery-bytes] -
-                             (reduce + 0 (keep :residency-bytes (vals (:static-textures s)))))
+                             (reduce + 0 (keep (fn [v] (when (not (false? (:retain-cpu? v))) (:residency-bytes v)))
+                                               (vals (:static-textures s)))))
                   (cond-> failed-tex-id
-                    (-> (update-in [:residency :gpu-texture-bytes] - failed-gpu-bytes)
+                    (-> (ledger-remove failed-tex-id)
+                        (update-in [:residency :gpu-texture-bytes] - failed-gpu-bytes)
                         (update :texture-bytes dissoc failed-tex-id))))))))
       (contains? #{:surface/resize :surface/scale-changed} (:event event))
       (let [id (surface-id s event)
@@ -1356,6 +1973,178 @@
   (into #{} (mapcat #(keys (:persistent-targets (pending-for s %)))) (keys (:surfaces s))))
 
 
+(defn- frame-ops
+  [raw-frame]
+  (let [f (if (map? raw-frame) (:frame raw-frame) raw-frame)]
+    (when (sequential? f) f)))
+
+
+(defn- frame-atlas-keys
+  [ops]
+  (into #{}
+        (keep (fn [op]
+                (when (map? op)
+                  (let [src (or (:image/source op) (:texture/source op))]
+                    (when (and (vector? src) (= :atlas (first src)) (= 3 (count src)))
+                      [(nth src 1) (nth src 2)])))))
+        ops))
+
+
+(defn- lowered-atlas-keys
+  [lowered]
+  (into #{}
+        (keep (fn [draw]
+                (let [r (or (get-in draw [:op :resource]) (:texture draw))]
+                  (when (= :atlas (:resource/kind r))
+                    [(:atlas/id r) (:atlas/generation r)]))))
+        (mapcat :draws (:passes lowered))))
+
+
+(defn- pinned-resource-ids
+  [s]
+  (let [fenced (mapcat :res-ids (vals (:in-flight-fenced s)))
+        unfenced (mapcat :res-ids (vals (:in-flight-unfenced s)))
+        pending (mapcat #(get-in (pending-for s %) [:res-ids]) (keys (:surfaces s)))]
+    (into #{} (concat fenced unfenced pending))))
+
+
+(defn- image-cache-key-and-bytes
+  "Compute the prospective static-texture cache key and GPU byte size for a
+   raw frame op's image resource (nil if not a static texture)."
+  [s op]
+  (let [src (:image/source op)
+        r (when (map? src) src)]
+    (when (and r (not (#{:target-texture :external-texture :atlas :placeholder} (:resource/kind r))))
+      (let [rid (or (:resource/id r)
+                    (when (and (vector? (:cache-key r)) (= :id (first (:cache-key r))))
+                      (nth (:cache-key r) 1)))
+            rev (or (:resource/revision r)
+                    (when (and (vector? (:cache-key r)) (= :id (first (:cache-key r))))
+                      (nth (:cache-key r) 2))
+                    0)]
+        (cond
+          (contains? b/compressed-texture-formats (:format r))
+          (let [mips (cond
+                       (vector? (:mips r)) (:mips r)
+                       (bytes/bytes? (:bytes r)) [(:bytes r)]
+                       :else nil)]
+            (when (and (seq mips) (every? bytes/bytes? mips))
+              (let [k (if rid [:id rid rev]
+                          (or (:cache-key r) [:compressed (:format r) (:width r) (:height r) (mapv bytes/to-vector mips)]))]
+                [k (reduce + 0 (map bytes/length mips))])))
+
+          (and (integer? (:width r)) (pos? (:width r))
+               (integer? (:height r)) (pos? (:height r))
+               (bytes/bytes? (:rgba r)))
+          (let [k (if rid [:id rid rev]
+                      (or (:cache-key r) [(:width r) (:height r) (bytes/to-vector (:rgba r))]))]
+            [k (bytes/length (:rgba r))])
+
+          :else nil)))))
+
+
+(defn- frame-texture-demand
+  [s ops]
+  (let [pairs (keep #(image-cache-key-and-bytes s %) ops)
+        needed-keys (into #{} (map first) pairs)
+        missing (reduce (fn [acc [k nbytes]]
+                          (if (or (get-in s [:static-textures k :view-id]) (contains? acc k))
+                            acc
+                            (assoc acc k nbytes)))
+                        {} pairs)]
+    {:needed-keys needed-keys
+     :needed-bytes (reduce + 0 (vals missing))}))
+
+
+(defn- start-lru-evictions
+  "Start child-view-first quarantine destroy on unpinned evictable LRU textures
+   (retired revisions first, then ascending [:last-used-frame :alloc-seq]) until
+   deficit bytes are covered. Returns [state started-bytes pinned-bytes]."
+  [s deficit needed-keys]
+  (let [pinned (pinned-resource-ids s)
+        retired (:retired-textures s #{})
+        candidates (->> (:texture-ledger s)
+                        (filter (fn [[_ entry]]
+                                  (and (:evictable? entry)
+                                       (= :live (:bucket entry))
+                                       (not (contains? needed-keys (:cache-key entry))))))
+                        (sort-by (fn [[tid entry]]
+                                   [(if (contains? retired tid) 0 1)
+                                    (:last-used-frame entry 0)
+                                    (:alloc-seq entry 0)])))
+        [unpinned pinned-cands] ((juxt filter remove) #(not (contains? pinned (first %))) candidates)
+        [s started] (reduce (fn [[s acc] [tid entry]]
+                              (if (>= acc deficit)
+                                (reduced [s acc])
+                                [(begin-quarantine-destroy s tid) (+ acc (:bytes entry))]))
+                            [s 0] unpinned)
+        pinned-bytes (reduce + 0 (map (comp :bytes second) pinned-cands))]
+    [s started pinned-bytes]))
+
+
+(defn- release-eviction-reservation
+  [s]
+  (if-let [{:keys [reserved-bytes]} (:awaiting-eviction s)]
+    (-> s
+        (update-in [:residency-buckets :reserved-bytes] - reserved-bytes)
+        (assoc :awaiting-eviction nil))
+    s))
+
+
+(defn- check-frame-suspensions
+  "Check whether the next frame must suspend in :awaiting-atlas-write or
+   :awaiting-eviction without advancing the frame stream cursor.
+   Returns [state suspended?]."
+  [s read]
+  (if (not= :dao.stream/ok (:dao.stream/outcome read))
+    [s false]
+    (let [ops (frame-ops (:dao.stream/value read))]
+      (if (empty? ops)
+        [s false]
+        (let [akeys (frame-atlas-keys ops)
+              busy-atlases (into #{}
+                                 (filter (fn [ak]
+                                           (when-let [a (get-in s [:atlases ak])]
+                                             (and (not= :lost (:status a))
+                                                  (or (= :creating (:status a))
+                                                      (not= :idle (:write-state a)))))))
+                                 akeys)]
+          (if (seq busy-atlases)
+            [(assoc s :awaiting-atlas-write {:atlas-keys busy-atlases}) true]
+            (let [gpu-cap (get-in s [:config :gpu-texture-budget-bytes])
+                  lru-enabled? (not (false? (get-in s [:capabilities :lru-eviction] true)))]
+              (if (and gpu-cap lru-enabled?)
+                (let [{:keys [needed-keys needed-bytes]} (frame-texture-demand s ops)
+                      deficit (- (+ (total-accounted-gpu-bytes s) needed-bytes) gpu-cap)]
+                  (if (pos? deficit)
+                    (let [evictable-total (reduce + 0
+                                                  (keep (fn [[_ e]]
+                                                          (when (and (:evictable? e)
+                                                                     (= :live (:bucket e))
+                                                                     (not (contains? needed-keys (:cache-key e))))
+                                                            (:bytes e)))
+                                                        (:texture-ledger s)))]
+                      (if (< evictable-total deficit)
+                        ;; Cannot possibly satisfy budget even after full eviction;
+                        ;; let advance-frame fail cleanly with :wgpu/resource-budget-exceeded.
+                        [s false]
+                        (let [[s started _] (start-lru-evictions s deficit needed-keys)
+                              s (if (and (< started deficit)
+                                         (seq (:in-flight-unfenced s))
+                                         (not (:awaiting-drain s))
+                                         (not (false? (get-in s [:capabilities :blocking-drain] true))))
+                                  (request-drain s)
+                                  s)
+                              s (-> s
+                                    (update-in [:residency-buckets :reserved-bytes] (fnil + 0) needed-bytes)
+                                    (assoc :awaiting-eviction {:needed-bytes needed-bytes
+                                                               :reserved-bytes needed-bytes
+                                                               :needed-keys needed-keys}))]
+                          [s true])))
+                    [s false]))
+                [s false]))))))))
+
+
 (defn- advance-frame
   [s id busy? read]
   (let [surface (get-in s [:surfaces id])
@@ -1416,17 +2205,28 @@
                                               {:xr/submitted-eyes (:xr/eyes surface)}))
                         [next-state effects] (encode-frame s lowered metadata)
                         submit (last effects)
+                        atlas-reads (lowered-atlas-keys lowered)
+                        next-state (if (seq atlas-reads)
+                                     (add-atlas-readers next-state atlas-reads :pending [id (:req/id submit)])
+                                     next-state)
                         written-targets (merge (select-keys (:persistent-targets s)
                                                             (keep (fn [[k v]] (when (:resolved-from v) k))
                                                                   (:target-registry lowered)))
                                                (into {} (remove (fn [[k v]] (= v (get-in s [:persistent-targets k]))))
                                                      (:persistent-targets next-state)))
-                        res-ids (into (set (keep :res/id effects))
-                                      (mapcat #(get-in % [:allocation :resource-ids]))
-                                      (vals written-targets))]
+                        used-tex-ids (into #{}
+                                           (keep (fn [[tid entry]]
+                                                   (when (= (:frame-seq next-state) (:last-used-frame entry))
+                                                     tid)))
+                                           (:texture-ledger next-state))
+                        res-ids (-> used-tex-ids
+                                    (into (keep :res/id effects))
+                                    (into (mapcat #(get-in % [:allocation :resource-ids]))
+                                          (vals written-targets)))]
                     {:renderer-state (assoc next-state :persistent-targets (:persistent-targets s))
                      :persistent-targets written-targets
                      :res-ids res-ids
+                     :atlas-reads atlas-reads
                      :effects effects :req-id (:req/id submit)
                      :surface-epoch (:surface-epoch submit)
                      :device-epoch (:device-epoch s) :geometry-report (:geometry-report lowered)
@@ -1449,14 +2249,63 @@
   [s]
   (let [s (-> s drain-events flush-effects (update :terminal terminal/flush-outbound!))
         {:keys [frame-handle cursor]} (:terminal s)]
-    (if (or (not (:ready? s)) (seq (:outbound-pending s))
-            (get-in s [:terminal :closed?]) (seq (get-in s [:terminal :outbound-pending]))) s
-        (let [read (when cursor (stream/next frame-handle cursor))
-              id (frame-surface s (:dao.stream/value read))
-              busy? (some? (pending-for s id))]
-          (if (and (= 1 (count (:surfaces s)))
-                   (or busy? (get-in s [:surfaces id :suspended?]))) s
-              (flush-effects (on-surface s id #(advance-frame % id busy? read))))))))
+    (cond
+      (or (not (:ready? s)) (seq (:outbound-pending s))
+          (get-in s [:terminal :closed?]) (seq (get-in s [:terminal :outbound-pending])))
+      s
+
+      ;; Resume check for :awaiting-atlas-write
+      (:awaiting-atlas-write s)
+      (let [akeys (get-in s [:awaiting-atlas-write :atlas-keys])
+            still-busy? (some (fn [ak]
+                                (when-let [a (get-in s [:atlases ak])]
+                                  (and (not= :lost (:status a))
+                                       (or (= :creating (:status a))
+                                           (not= :idle (:write-state a))))))
+                              akeys)]
+        (if still-busy?
+          s
+          (step-until-blocked (assoc s :awaiting-atlas-write nil))))
+
+      ;; Resume check for :awaiting-eviction
+      (:awaiting-eviction s)
+      (let [{:keys [needed-keys]} (:awaiting-eviction s)
+            gpu-cap (get-in s [:config :gpu-texture-budget-bytes])
+            over (- (total-accounted-gpu-bytes s) gpu-cap)
+            evicting-bytes (reduce + 0 (map :bytes (vals (:evicting-resources s))))
+            still-needed (- over evicting-bytes)]
+        (cond
+          (and (<= over 0) (empty? (:evicting-resources s)))
+          (step-until-blocked (release-eviction-reservation s))
+
+          (pos? still-needed)
+          (let [[s started pinned-bytes] (start-lru-evictions s still-needed needed-keys)
+                s (if (and (< started still-needed) (pos? pinned-bytes)
+                           (seq (:in-flight-unfenced s))
+                           (not (:awaiting-drain s))
+                           (not (false? (get-in s [:capabilities :blocking-drain] true))))
+                    (request-drain s)
+                    s)]
+            (if (and (zero? started) (zero? pinned-bytes) (empty? (:evicting-resources s)))
+              ;; Eviction cannot free enough (e.g. a destroy failed and stayed quarantined);
+              ;; release reservation and let advance-frame fail with budget exceeded.
+              (step-until-blocked (release-eviction-reservation s))
+              (flush-effects s)))
+
+          :else
+          s))
+
+      :else
+      (let [read (when cursor (stream/next frame-handle cursor))
+            id (frame-surface s (:dao.stream/value read))
+            busy? (some? (pending-for s id))]
+        (if (and (= 1 (count (:surfaces s)))
+                 (or busy? (get-in s [:surfaces id :suspended?])))
+          s
+          (let [[s suspended?] (if busy? [s false] (check-frame-suspensions s read))]
+            (if suspended?
+              (flush-effects s)
+              (flush-effects (on-surface s id #(advance-frame % id busy? read))))))))))
 
 
 (defn poll
@@ -1490,7 +2339,8 @@
   (let [[s e] (effect s :wgpu/destroy-resource {:res/id id})
         gpu-drop (get-in s [:texture-bytes id] 0)
         cpu-drop (reduce + 0 (keep (fn [[_ v]]
-                                     (when (contains? #{(:texture-id v) (:view-id v)} id)
+                                     (when (and (contains? #{(:texture-id v) (:view-id v)} id)
+                                                (not (false? (:retain-cpu? v))))
                                        (:residency-bytes v)))
                                    (:static-textures s)))]
     (-> s (update :external-textures #(into {} (remove (fn [[_ entry]] (= id (:res/id entry))) %)))
@@ -1498,6 +2348,9 @@
         (update :geometry-cache #(into {} (map (fn [[k entry]] [k (cond-> entry (= id (:buffer-id entry)) (dissoc :buffer-id))]) %)))
         (update :pipeline-ids #(into {} (remove (fn [[_ v]] (= id v)) %)))
         (update :static-textures #(into {} (remove (fn [[_ v]] (contains? #{(:texture-id v) (:view-id v)} id)) %)))
+        (update :texture-views #(into {} (remove (fn [[[tid _ _] vid]] (or (= id tid) (= id vid)))) %))
+        (update :sampler-ids #(into {} (remove (fn [[_ v]] (= id v))) %))
+        (ledger-remove id)
         (update :texture-bytes dissoc id)
         (update-in [:residency :gpu-texture-bytes] - gpu-drop)
         (update-in [:residency :cpu-recovery-bytes] - cpu-drop)
