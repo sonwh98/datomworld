@@ -176,7 +176,7 @@
 
 (defn encode!
   []
-  (let [ctx (gpu/create-context!)
+  (let [ctx (gpu/create-context! {:raw? true})
         caps (try (gpu/capabilities ctx) (finally (gpu/checked (gpu/c-destroy-context ctx))))
         frame (frame-model caps)
         manifest (manifest-of frame)]
@@ -194,7 +194,7 @@
   []
   (let [manifest (read-string (slurp (str out-dir "frame-manifest.edn")))
         commands (unhex (slurp (str out-dir "frame-commands.hex")))
-        ctx (gpu/create-context!)]
+        ctx (gpu/create-context! {:raw? true})]
     (try
       (gpu/attach! ctx 2 width height (b/frozen []))
       (let [facts (gpu/poll! ctx false)

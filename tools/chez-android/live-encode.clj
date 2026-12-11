@@ -250,7 +250,7 @@
                " records-chk=" (chk wire) " draws=" (count (:draws frame))
                " kinds=" (pr-str (:kinds frame)))
       (when render?
-        (let [ctx (gpu/create-context!)]
+        (let [ctx (gpu/create-context! {:raw? true})]
           (try
             (gpu/attach! ctx 2 width height (b/frozen []))
             (gpu/poll! ctx false)
