@@ -41,13 +41,6 @@
   (res/f32 (apply concat vertices)))
 
 
-(defn- singular-2d-transform?
-  [model-m]
-  (when model-m
-    (let [{:keys [m00 m01 m10 m11]} (math/matrix4->affine model-m)]
-      (<= (math/mabs (- (* m00 m11) (* m01 m10))) 1.0e-12))))
-
-
 (defn active-draw?
   "True when a lowered draw emits GPU work rather than eliding as a no-op
    (empty :instances, empty :draw/mesh-2d, or singular 2D transform)."
@@ -59,7 +52,7 @@
         raw3d? (contains? #{:draw3d/triangles :draw3d/lines} kind)]
     (not (or (and (contains? op :instances) (empty? (:instances op)))
              (and (not mesh?) (not post?) (not raw3d?)
-                  (:model-m draw) (singular-2d-transform? (:model-m draw)))
+                  (:model-m draw) (math/singular-2d-transform? (:model-m draw)))
              (and (= :draw/mesh-2d kind)
                   (or (empty? (:vertices op)) (empty? (:indices op))))))))
 
@@ -208,7 +201,7 @@
         model-m (:model-m clip)
         [_ _ vw vh] (attachment-viewport attachments)
         scissor (or (:scissor clip) [0 0 vw vh])
-        [verts tx] (if (singular-2d-transform? model-m)
+        [verts tx] (if (math/singular-2d-transform? model-m)
                      [[] (math/identity-mat4)]
                      (case ckind
                        :oriented-rect

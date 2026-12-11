@@ -9,23 +9,34 @@
             [dao.postgraphics.packing :as packing]))
 
 
+(defn- repo-file
+  [path]
+  (let [file (dart-io/File. path)]
+    (when-not (.existsSync file)
+      (let [cwd (.-path dart-io/Directory.current)]
+        (throw (ex-info (str "Cannot find " path " from working directory " cwd ".")
+                        {:path path :cwd cwd}))))
+    file))
+
+
 (deftest flutter-mesh-linearizes-packed-light-color
   (let [draw {:lights [{:kind :ambient :color [0.5 0.25 0.75] :intensity 0.8}]}
         packed (packing/packed-lighting-block draw)
-        shader (.readAsStringSync (dart-io/File. "src/shaders/simple_mesh.frag"))]
+        shader (.readAsStringSync (repo-file "src/shaders/simple_mesh.frag"))]
     (is (= [0.5 0.25 0.75 0.8] (subvec packed 12 16)))
     (is (str/includes? shader "vec3 lc = srgbToLinear(colorIntensity.rgb);"))))
 
 
 (deftest flutter-mesh-bundle-source-stamp-is-current
-  (let [sources ["src/shaders/simple_mesh.vert" "src/shaders/simple_mesh.frag"]
-        stamp (.readAsStringSync (dart-io/File. "assets/shaders/simple_mesh.shaderbundle.sha256"))
+  (let [inputs ["src/shaders/simple_mesh.vert" "src/shaders/simple_mesh.frag"
+                "src/shaders/simple_mesh.shaderbundle.json" "assets/shaders/simple_mesh.shaderbundle"]
+        stamp (.readAsStringSync (repo-file "assets/shaders/simple_mesh.shaderbundle.sha256"))
         current (str/join "\n"
-                          (for [source sources]
-                            (str (.convert crypto/sha256 (.readAsBytesSync (dart-io/File. source)))
+                          (for [source inputs]
+                            (str (.convert crypto/sha256 (.readAsBytesSync (repo-file source)))
                                  "  " source)))]
-    (is (= (str/trim stamp) current)
-        "Rebuild with bin/compile-shaders.sh and refresh the source SHA-256 stamp.")))
+    (is (= (str/trim (str/replace stamp "\r\n" "\n")) current)
+        "Rebuild the bundle and its SHA-256 stamp with bin/compile-shaders.sh.")))
 
 
 (deftest backend-selection-is-explicit

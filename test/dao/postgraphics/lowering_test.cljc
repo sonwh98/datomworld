@@ -1014,6 +1014,17 @@
       (is (= :validation-failure (reason [bad])) (pr-str bad)))))
 
 
+(deftest dash-period-overflow-is-rejected-at-frame-validation
+  (doseq [dash [[1.0e308 1.0e308] [1.0e308]]]
+    (let [error (try
+                  (lower/validate-frame! [{:op/kind :draw/stroke-rect :rect [0 0 10 10]
+                                           :color [1 0 0 1] :stroke-dash dash}])
+                  nil
+                  (catch #?(:cljd Object :cljs js/Error :default Exception) e e))]
+      (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+      (is (re-find #":stroke-dash total period must be finite" (or (ex-message error) ""))))))
+
+
 (deftest phase3-mesh-2d-and-instances-lowering
   (let [opts {:viewport-width 100 :viewport-height 100 :supports-image? true :supports-render-targets? true}
         reason (fn [ops]

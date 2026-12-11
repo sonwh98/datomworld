@@ -1151,6 +1151,40 @@
                (.finally done)))))
 
 
+(deftest xr-eye-preflight-waits-for-webgpu-readiness
+  (let [canvas #js {}
+        state (device/canvas-state canvas)
+        frame (second (first (clipped-draw-frames)))
+        provider-calls (atom [])
+        opts {:eye-targets (fn [eye] (swap! provider-calls conj eye) nil)}]
+    (with-redefs [device/start-init! (fn [state-atom _] (swap! state-atom assoc :state :initializing))]
+      (doseq [initial-state [:idle :initializing]]
+        (swap! state assoc :state initial-state)
+        (let [err (rejection-data #(webgpu/submit-webgpu! canvas frame opts))]
+          (is (= :not-ready (:dao.postgraphics/reason err)))
+          (is (= :initializing (:state @state)))
+          (is (empty? @provider-calls)))))))
+
+
+(deftest unclipped-xr-eye-defaults-to-depth24plus
+  (let [{:keys [canvas log]} (recording-rig {:width 64 :height 64})
+        target {:view #js {} :depth-view #js {} :width 64 :height 64}
+        frame (lower/lower-frame [{:op/kind :draw/fill-rect :rect [0 0 8 8]
+                                   :color [1 0 0 1]}]
+                                 (lower-opts 64 64))]
+    (doseq [attachment [:depth-view :view]]
+      (let [before @log
+            err (rejection-data
+                  #(webgpu/submit-webgpu! canvas frame
+                                          {:eye-targets {:left target :right (dissoc target attachment)}}))]
+        (is (= [-8 :right] ((juxt :code :xr/eye) err)))
+        (is (= before @log))))
+    (webgpu/submit-webgpu! canvas frame {:eye-targets (constantly target)})
+    (is (= 2 (count (:passes @log))))
+    (is (= 1 (:submits @log)))
+    (is (= ["depth24plus"] (mapv #(get-in % [:depthStencil :format]) (:pipelines @log))))))
+
+
 (deftest native-xr-eye-depth-stencil-contract
   (let [{:keys [canvas device log]} (recording-rig {:width 64 :height 64})
         layer #js {:textureWidth 64 :textureHeight 64}
@@ -1158,12 +1192,13 @@
         view #js {}
         binding #js {:getPreferredColorFormat (constantly "bgra8unorm")
                      :createProjectionLayer (fn [opts] (reset! projection-opts opts) layer)
-                     :getViewSubImage (fn [_ _]
+                     :getViewSubImage (fn [_ ^js eye]
                                         #js {:getViewDescriptor (constantly #js {})
                                              :colorTexture #js {:width 64 :height 64
                                                                 :createView (constantly view)}
-                                             :depthStencilTexture #js {:format (.-depthStencilFormat @projection-opts)
-                                                                       :createView (constantly view)}
+                                             :depthStencilTexture (when-not (.-noDepth eye)
+                                                                    #js {:format (.-depthStencilFormat @projection-opts)
+                                                                         :createView (constantly view)})
                                              :viewport #js {:x 0 :y 0 :width 64 :height 64}})}
         old-binding (aget js/globalThis "XRGPUBinding")]
     (try
@@ -1171,14 +1206,18 @@
       (let [session #js {:updateRenderState (fn [_])}
             presenter ((xr/native-presenter device) session)
             target ((:eye-target presenter) #js {})
+            no-depth ((:eye-target presenter) #js {:noDepth true})
             frame (second (first (clipped-draw-frames)))
             baseline @log]
         (is (= "depth24plus-stencil8" (.-depthStencilFormat @projection-opts)))
         (is (= "depth24plus-stencil8" (:depth-format target)))
         (is (identical? view (:depth-view target)))
+        (is (nil? (:depth-view no-depth)))
+        (is (nil? (:depth-format no-depth)))
         (doseq [bad-target [(dissoc target :depth-format)
                             (assoc target :depth-format "depth24plus")
-                            (dissoc target :depth-view)]]
+                            (dissoc target :depth-view)
+                            no-depth]]
           (let [err (rejection-data
                       #(webgpu/submit-webgpu! canvas frame
                                               {:eye-targets {:left target :right bad-target}}))]

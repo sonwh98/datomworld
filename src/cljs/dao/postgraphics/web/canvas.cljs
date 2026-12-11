@@ -9,7 +9,9 @@
     [dao.postgraphics.font :as font]
     [dao.postgraphics.math :as math]
     [dao.postgraphics.packing :as pack]
+    [dao.postgraphics.path :as path]
     [dao.postgraphics.raster :as raster]
+    [dao.postgraphics.validation :as v]
     [dao.postgraphics.wgpu-renderer :as renderer]))
 
 
@@ -162,7 +164,9 @@
                      (let [[px py] (math/transform-point aff [x y])]
                        [px (- height py)]))]]
     (.beginPath ctx)
-    (case kind
+    (case (if (math/singular-2d-transform? model-m) :empty kind)
+      :empty (.clip ctx)
+
       :oriented-rect
       (let [[rx ry rw rh] (:rect op)
             [p0 p1 p2 p3] (mapv (fn [[x y]] (pt x y))
@@ -218,10 +222,13 @@
   (set! (.-lineCap ctx) (name (get op :stroke-cap :butt)))
   (set! (.-miterLimit ctx) (double (get op :miter-limit 4.0)))
   (when (fn? (.-setLineDash ctx))
-    (.setLineDash ctx (into-array (:stroke-dash op)))
-    (set! (.-lineDashOffset ctx) (if (seq (:stroke-dash op))
-                                   (double (get op :stroke-dash-offset 0.0))
-                                   0.0)))
+    (let [dash (:stroke-dash op)]
+      (.setLineDash ctx (into-array dash))
+      (set! (.-lineDashOffset ctx)
+            (if (seq dash)
+              (let [pattern (if (odd? (count dash)) (concat dash dash) dash)]
+                (path/dash-phase (get op :stroke-dash-offset 0.0) (reduce + 0.0 pattern)))
+              0.0))))
   (.stroke ctx))
 
 
@@ -257,78 +264,76 @@
   (let [op (:op draw)
         kind (:op/kind op)
         m (:model-m draw)]
-    (when (seq (:instances op))
-      (unsupported! :instanced-2d "Canvas2D backend does not support instanced 2D rendering"))
-    (when (= :draw/mesh-2d kind)
-      (unsupported! :mesh-2d "Canvas2D backend does not support 2D mesh rendering"))
-    (.save ctx)
-    (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
-    (.translate ctx 0 height)
-    (.scale ctx 1 -1)
-    ;; column-major 4x4 -> Canvas2D transform(a b c d e f)
-    (.transform ctx
-                (nth m 0)
-                (nth m 1)
-                (nth m 4)
-                (nth m 5)
-                (nth m 12)
-                (nth m 13))
-    (case kind
-      :draw/fill-rect (let [[x y w h] (:rect op)]
-                        (set! (.-fillStyle ctx) (->css-color (:color op)))
-                        (.fillRect ctx x y w h))
-      :draw/stroke-rect (let [[x y w h] (:rect op)]
-                          (.beginPath ctx)
-                          (.rect ctx x y w h)
-                          (stroke-current-path! ctx op (:color op)))
-      :draw/fill-circle (let [[cx cy] (:center op)]
+    (when-not (or (and (contains? op :instances) (empty? (:instances op)))
+                  (math/singular-2d-transform? m))
+      (.save ctx)
+      (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
+      (.translate ctx 0 height)
+      (.scale ctx 1 -1)
+      ;; column-major 4x4 -> Canvas2D transform(a b c d e f)
+      (.transform ctx
+                  (nth m 0)
+                  (nth m 1)
+                  (nth m 4)
+                  (nth m 5)
+                  (nth m 12)
+                  (nth m 13))
+      (case kind
+        :draw/fill-rect (let [[x y w h] (:rect op)]
                           (set! (.-fillStyle ctx) (->css-color (:color op)))
-                          (.beginPath ctx)
-                          (.arc ctx cx cy (:radius op) 0 (* 2 js/Math.PI))
-                          (.fill ctx))
-      :draw/stroke-circle (let [[cx cy] (:center op)]
+                          (.fillRect ctx x y w h))
+        :draw/stroke-rect (let [[x y w h] (:rect op)]
+                            (.beginPath ctx)
+                            (.rect ctx x y w h)
+                            (stroke-current-path! ctx op (:color op)))
+        :draw/fill-circle (let [[cx cy] (:center op)]
+                            (set! (.-fillStyle ctx) (->css-color (:color op)))
                             (.beginPath ctx)
                             (.arc ctx cx cy (:radius op) 0 (* 2 js/Math.PI))
-                            (.closePath ctx)
-                            (stroke-current-path! ctx op (:color op)))
-      :draw/path (do (trace-path! ctx (:segments op))
-                     (when-let [fill (:fill op)]
-                       (set! (.-fillStyle ctx) (->css-color fill))
-                       (if (= :evenodd (:fill-rule op))
-                         (.fill ctx "evenodd")
-                         (.fill ctx)))
-                     (when-let [stroke (:stroke op)]
-                       (stroke-current-path! ctx op stroke)))
-      :draw/image (let [[x y w h] (:rect op)
-                        opacity (double (get op :opacity 1.0))
-                        resource (:resource op)
-                        image (:image resource)]
-                    (set! (.-globalAlpha ctx) opacity)
-                    (cond
-                      ;; Placeholder: flat white fill honouring :opacity.
-                      (= :placeholder (:resource/kind resource))
-                      (do (set! (.-fillStyle ctx)
-                                (->css-color [1.0 1.0 1.0 1.0]))
-                          (.fillRect ctx x y w h))
-                      ;; Real image: map the source sub-rect into the dst
-                      ;; rect under :image/fit, then blit with drawImage.
-                      ;; The context is y-flipped into the IR's cartesian
-                      ;; convention, so counter-flip locally to keep the
-                      ;; bitmap upright.
-                      image (let [iw (:width resource)
-                                  ih (:height resource)
-                                  fit (get op :image/fit :fill)
-                                  src (get op :image/src-rect [0 0 iw ih])
-                                  [dx dy dw dh sx sy sw sh]
-                                  (math/image-fit-rect fit [x y w h] src)]
-                              (.save ctx)
-                              (.translate ctx dx (+ dy dh))
-                              (.scale ctx 1 -1)
-                              (.drawImage ctx image sx sy sw sh 0 0 dw dh)
-                              (.restore ctx)))
-                    (set! (.-globalAlpha ctx) 1.0))
-      nil)
-    (.restore ctx)))
+                            (.fill ctx))
+        :draw/stroke-circle (let [[cx cy] (:center op)]
+                              (.beginPath ctx)
+                              (.arc ctx cx cy (:radius op) 0 (* 2 js/Math.PI))
+                              (.closePath ctx)
+                              (stroke-current-path! ctx op (:color op)))
+        :draw/path (do (trace-path! ctx (:segments op))
+                       (when-let [fill (:fill op)]
+                         (set! (.-fillStyle ctx) (->css-color fill))
+                         (if (= :evenodd (:fill-rule op))
+                           (.fill ctx "evenodd")
+                           (.fill ctx)))
+                       (when-let [stroke (:stroke op)]
+                         (stroke-current-path! ctx op stroke)))
+        :draw/image (let [[x y w h] (:rect op)
+                          opacity (double (get op :opacity 1.0))
+                          resource (:resource op)
+                          image (:image resource)]
+                      (set! (.-globalAlpha ctx) opacity)
+                      (cond
+                        ;; Placeholder: flat white fill honouring :opacity.
+                        (= :placeholder (:resource/kind resource))
+                        (do (set! (.-fillStyle ctx)
+                                  (->css-color [1.0 1.0 1.0 1.0]))
+                            (.fillRect ctx x y w h))
+                        ;; Real image: map the source sub-rect into the dst
+                        ;; rect under :image/fit, then blit with drawImage.
+                        ;; The context is y-flipped into the IR's cartesian
+                        ;; convention, so counter-flip locally to keep the
+                        ;; bitmap upright.
+                        image (let [iw (:width resource)
+                                    ih (:height resource)
+                                    fit (get op :image/fit :fill)
+                                    src (get op :image/src-rect [0 0 iw ih])
+                                    [dx dy dw dh sx sy sw sh]
+                                    (math/image-fit-rect fit [x y w h] src)]
+                                (.save ctx)
+                                (.translate ctx dx (+ dy dh))
+                                (.scale ctx 1 -1)
+                                (.drawImage ctx image sx sy sw sh 0 0 dw dh)
+                                (.restore ctx)))
+                      (set! (.-globalAlpha ctx) 1.0))
+        nil)
+      (.restore ctx))))
 
 
 (defn- paint-text!
@@ -337,60 +342,61 @@
    :alpha text transforms into Cartesian coordinates and aligns/rotates glyphs
    natively."
   [^js ctx draw height]
-  (.save ctx)
-  (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
-  (set! (.-fillStyle ctx) (->css-color (or (:color draw) [0.0 0.0 0.0 1.0])))
-  (set! (.-font ctx)
-        (str (double (get draw :font-size 14.0))
-             "px "
-             (or (:font-family draw) "monospace")))
-  (set! (.-textBaseline ctx) "alphabetic")
-  (let [op (:op draw)
-        gt? (boolean (:glyphs-transformed? draw))
-        rot (double (or (:rotation draw) (:rotation op) 0.0))
-        path (if (contains? draw :path) (:path draw) (:path op))
-        simple? (and (not gt?) (zero? rot) (empty? path))]
-    (if simple?
-      (.fillText ctx (str (:text draw)) (:screen-x draw) (:screen-y draw))
-      (let [m (:model-m draw)]
-        (.translate ctx 0 height)
-        (.scale ctx 1 -1)
-        (when (and gt? m)
-          (.transform ctx
-                      (nth m 0)
-                      (nth m 1)
-                      (nth m 4)
-                      (nth m 5)
-                      (nth m 12)
-                      (nth m 13)))
-        (let [{:keys [fallback-horizontal? placements]}
-              (if (seq path)
-                (font/path-glyph-placements draw)
-                {:fallback-horizontal? true :placements nil})]
-          (if-not fallback-horizontal?
-            (doseq [{:keys [text x y angle advance]} placements]
-              (.save ctx)
-              (.translate ctx x y)
-              (when-not (zero? angle)
-                (.rotate ctx angle))
-              (.scale ctx 1 -1)
-              (.fillText ctx text (- (* 0.5 advance)) 0)
-              (.restore ctx))
-            (let [fs (double (get draw :font-size 14.0))
-                  tw (font/measure-text-advance (str (:text draw)) fs (:font-family draw)
-                                                (or (:font/atlas draw) (:font/atlas op)))
-                  align (or (:align draw) (:align op) :start)
-                  x-off (if (some? (:anchor-x draw))
-                          (case align :center (- (/ tw 2.0)) :end (- tw) 0.0)
-                          0.0)
-                  ax (double (or (:anchor-x draw) (:baseline-x draw) (:screen-x draw)))
-                  ay (double (or (:anchor-y draw) (:baseline-y draw) (- (double height) (double (:screen-y draw)))))]
-              (.translate ctx ax ay)
-              (when-not (zero? rot)
-                (.rotate ctx rot))
-              (.scale ctx 1 -1)
-              (.fillText ctx (str (:text draw)) x-off 0)))))))
-  (.restore ctx))
+  (when-not (math/singular-2d-transform? (:model-m draw))
+    (.save ctx)
+    (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
+    (set! (.-fillStyle ctx) (->css-color (or (:color draw) [0.0 0.0 0.0 1.0])))
+    (set! (.-font ctx)
+          (str (double (get draw :font-size 14.0))
+               "px "
+               (or (:font-family draw) "monospace")))
+    (set! (.-textBaseline ctx) "alphabetic")
+    (let [op (:op draw)
+          gt? (boolean (:glyphs-transformed? draw))
+          rot (double (or (:rotation draw) (:rotation op) 0.0))
+          path (if (contains? draw :path) (:path draw) (:path op))
+          simple? (and (not gt?) (zero? rot) (empty? path))]
+      (if simple?
+        (.fillText ctx (str (:text draw)) (:screen-x draw) (:screen-y draw))
+        (let [m (:model-m draw)]
+          (.translate ctx 0 height)
+          (.scale ctx 1 -1)
+          (when (and gt? m)
+            (.transform ctx
+                        (nth m 0)
+                        (nth m 1)
+                        (nth m 4)
+                        (nth m 5)
+                        (nth m 12)
+                        (nth m 13)))
+          (let [{:keys [fallback-horizontal? placements]}
+                (if (seq path)
+                  (font/path-glyph-placements draw)
+                  {:fallback-horizontal? true :placements nil})]
+            (if-not fallback-horizontal?
+              (doseq [{:keys [text x y angle advance]} placements]
+                (.save ctx)
+                (.translate ctx x y)
+                (when-not (zero? angle)
+                  (.rotate ctx angle))
+                (.scale ctx 1 -1)
+                (.fillText ctx text (- (* 0.5 advance)) 0)
+                (.restore ctx))
+              (let [fs (double (get draw :font-size 14.0))
+                    tw (font/measure-text-advance (str (:text draw)) fs (:font-family draw)
+                                                  (or (:font/atlas draw) (:font/atlas op)))
+                    align (or (:align draw) (:align op) :start)
+                    x-off (if (some? (:anchor-x draw))
+                            (case align :center (- (/ tw 2.0)) :end (- tw) 0.0)
+                            0.0)
+                    ax (double (or (:anchor-x draw) (:baseline-x draw) (:screen-x draw)))
+                    ay (double (or (:anchor-y draw) (:baseline-y draw) (- (double height) (double (:screen-y draw)))))]
+                (.translate ctx ax ay)
+                (when-not (zero? rot)
+                  (.rotate ctx rot))
+                (.scale ctx 1 -1)
+                (.fillText ctx (str (:text draw)) x-off 0)))))))
+    (.restore ctx)))
 
 
 ;; ---------------------------------------------------------------------------
@@ -404,7 +410,34 @@
    then overlays :draw-2d / :text with native Canvas2D."
   [^js canvas lowered]
   (doseq [pass (:passes lowered)
-          draw (:draws pass)]
+          {:keys [pipeline op model-m stencil-clips] :as draw} (:draws pass)
+          :let [kind (:op/kind op)]]
+    (when (and (#{:draw-2d :text} pipeline)
+               (not (and (= :draw-2d pipeline) (contains? op :instances) (empty? (:instances op))))
+               (not (math/singular-2d-transform? model-m)))
+      (doseq [clip stencil-clips]
+        (math/matrix4->affine (:model-m clip))
+        ;; Direct submissions can carry a malformed path clip; apply-clips!
+        ;; indexes :segments after the blit, so validate them here too.
+        (when (= :path (:clip/kind clip))
+          (v/check-path-segments! (get-in clip [:op :segments]))))
+      (when (= :draw-2d pipeline)
+        ;; Direct submissions can have the mesh kind only on the op.
+        (when (and (= :draw/mesh-2d kind) (not= :draw/mesh-2d (:op/kind draw)))
+          (unsupported! :mesh-2d "Canvas2D backend does not support 2D mesh rendering"))
+        (when (and (#{:draw/fill-circle :draw/stroke-circle} kind)
+                   (not (and (v/finite-number? (:radius op)) (> (:radius op) 0.0))))
+          (v/reject! (str kind " :radius must be > 0")))
+        ;; Direct submissions can carry malformed segments; trace-path!
+        ;; indexes them after the blit, so validate before touching the
+        ;; canvas (lowering already validates them for lowered frames).
+        (when (= :draw/path kind)
+          (v/check-path-segments! (:segments op)))))
+    (when (and (= :draw-2d pipeline) (#{:draw/stroke-rect :draw/stroke-circle :draw/path} kind))
+      (when-some [dash (:stroke-dash op)]
+        (v/check-dash-pattern! dash)
+        (when-not (v/finite-number? (get op :stroke-dash-offset 0.0))
+          (v/reject! ":stroke-dash-offset must be finite"))))
     (when (and (#{:draw3d/mesh :draw3d/triangles :draw3d/lines} (:op/kind draw))
                (seq (:stencil-clips draw)))
       (unsupported! :stencil-clip "Canvas2D backend does not support stencil clipping on 3D draws"))

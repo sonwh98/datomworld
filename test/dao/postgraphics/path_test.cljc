@@ -349,6 +349,31 @@
         (is (near? 0 (coverage stroke [(+ start 1.75) 20])))))))
 
 
+(deftest dash-phase-validates-period-and-uses-floating-point
+  (doseq [total [0 -3 ##Inf ##-Inf ##NaN]]
+    (let [error (try
+                  (p/dash-phase 1 total)
+                  nil
+                  (catch #?(:cljd Object :cljs js/Error :default Exception) e e))]
+      (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+      (is (re-find #"Dash pattern length" (or (ex-message error) "")))))
+  ;; 2^63 - 1 rounds to 2^63 as a double on every host.
+  (is (= 2.0 (p/dash-phase 9223372036854775807 3)))
+  (is (= 2.0 (p/dash-phase -1 3))))
+
+
+(deftest direct-stroke-expansion-refuses-infinite-dash-offsets
+  (let [line [{:points [[10 20] [20 20]] :closed? false}]]
+    (doseq [offset [##Inf ##-Inf]]
+      (let [error (try
+                    (p/expand-stroke line {:width 4 :stroke-dash [1 2]
+                                           :stroke-dash-offset offset :color white})
+                    nil
+                    (catch #?(:cljd Object :cljs js/Error :default Exception) e e))]
+        (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+        (is (re-find #":stroke-dash-offset" (or (ex-message error) "")))))))
+
+
 (deftest phase3-stroke-dashing-and-offsets
   ;; Odd-length pattern [8] doubles cleanly to [8 8].
   (let [line [{:points [[10 20] [50 20]] :closed? false}]

@@ -91,7 +91,8 @@
 (defn check-dash-pattern!
   "Validates a :stroke-dash pattern vector: non-empty sequence of finite
    non-negative numbers with at least one positive value, every positive
-   entry >= MIN_DASH_INTERVAL (1e-6), and doubled total period >= MIN_DASH_PERIOD (0.05)."
+   entry >= MIN_DASH_INTERVAL (1e-6), and a finite total period (doubling
+   odd patterns) >= MIN_DASH_PERIOD (0.05)."
   [dash]
   (when-not (and (sequential? dash)
                  (seq dash)
@@ -101,8 +102,9 @@
   (when (some #(let [d (double %)] (and (pos? d) (< d MIN_DASH_INTERVAL))) dash)
     (reject! (str ":stroke-dash positive intervals must be >= " MIN_DASH_INTERVAL)))
   (let [pat (mapv double dash)
-        s (reduce + 0.0 pat)
-        period (if (odd? (count pat)) (* 2.0 s) s)]
+        period (reduce + 0.0 (if (odd? (count pat)) (into pat pat) pat))]
+    (when-not (finite-number? period)
+      (reject! ":stroke-dash total period must be finite"))
     (when (< period MIN_DASH_PERIOD)
       (reject! (str ":stroke-dash total period must be >= " MIN_DASH_PERIOD))))
   dash)

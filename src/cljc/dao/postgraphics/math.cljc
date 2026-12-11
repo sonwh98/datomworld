@@ -318,6 +318,14 @@
   (affine (nth m 0) (nth m 4) (nth m 1) (nth m 5) (nth m 12) (nth m 13)))
 
 
+(defn singular-2d-transform?
+  "True when the 2D affine model transform collapses area."
+  [model-m]
+  (when model-m
+    (let [{:keys [m00 m01 m10 m11]} (matrix4->affine model-m)]
+      (<= (mabs (- (* m00 m11) (* m01 m10))) 1.0e-12))))
+
+
 (defn transform-point
   [{:keys [m00 m01 m10 m11 tx ty]} [x y]]
   [(+ (* m00 x) (* m01 y) tx) (+ (* m10 x) (* m11 y) ty)])

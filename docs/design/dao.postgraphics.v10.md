@@ -107,7 +107,7 @@ Negotiate one explicit profile before encoding:
 ### 2.5 Host Effect Handler Parity & Whole-Frame Execution Predicate (`wgpu.jolt`, `web.cljs`, `flutter.cljd`, `mock_wgpu.cljc`)
 
 1. **Whole-frame capability predicate (`frame-supported? [caps lowered]`):**
-   - Evaluated **before** minting resource effects or executing any pass. Checks per-op flags (`:stencil-clip`, `:instanced-2d`, `:msdf-glyph`, `:custom-font-atlas`, `:gpu-font-atlas`, `:write-texture-region`, `:mesh-3d-lit`, `:mesh-3d-shadowed`, `:layout-2-post`, `:lru-eviction`) and **whole-frame ordering flags** (`:mixed-2d-3d-order`, `:offscreen-target-transitions`).
+   - Evaluated **before** minting resource effects or executing any pass. Checks per-op flags (`:stencil-clip`, `:instanced-2d`, `:msdf-glyph`, `:custom-font-atlas`, `:gpu-font-atlas`, `:write-texture-region`, `:mesh-3d-lit`, `:mesh-3d-shadowed`, `:layout-2-post`, `:stencil-clip-post`, `:lru-eviction`) and **whole-frame ordering flags** (`:mixed-2d-3d-order`, `:offscreen-target-transitions`).
    - If any required flag is `false`, the adapter executes **nothing** and emits one correlated `{:event :wgpu/unsupported :req/id ... :device-epoch ... :capability <cap> :reason <msg>}` with zero side effects.
 
    | Capability / Retirement Model | `wgpu.jolt` (`native/jolt-wgpu`) | `mock_wgpu.cljc` | `web.cljs` (WebGPU) | `web.cljs` (Canvas2D fallback) | `flutter.cljd` (current split) |
@@ -194,7 +194,7 @@ Negotiate one explicit profile before encoding:
 
 - `:clip/push-oriented-rect` and `:clip/push-path`, balanced with `:clip/pop` (max depth `<= 255`).
 - **Whole-sequence attachment planning:** If any pass in a depth-preserving chain (primary surface, secondary surfaces, or 4× MSAA targets) uses stencil clipping, allocate that chain's shared depth-stencil attachment as `Depth24PlusStencil8` (`format = 6`, `depth_attachment = 2`) from the **first** pass in the chain.
-- Stencil clipping applies to meshes, lines, and fullscreen post draws.
+- Meshes and lines take stencil clipping where the backend supports both the draw and stencil clipping. Fullscreen post draws take it only on browser WebGPU, which explicitly advertises `:stencil-clip-post`. Native layout-2 post kinds 18–21 require `depth_attachment = 0`, while a stencil mode requires `depth_attachment = 2`.
 - Browser WebXR requests a stencil-capable projection layer. Preflight requires a declared stencil-capable depth attachment for each eye in a stencil-clipped pass.
 - **Balanced stencil-zero invariant:** The first pass in any depth-preserving chain clears depth+stencil (`1.0`, `0`); every stencil-clipped pass balances pushes and pops, guaranteeing stencil is `0` at every pass exit.
 - **Push / draw / pop protocol:**
@@ -243,11 +243,12 @@ Negotiate one explicit profile before encoding:
 - `:mesh-3d-light-limit` gives the host's maximum logical lights per lit mesh. WebGPU and Flutter report the fixed shader capacity of 8. Native layout 2 derives its capacity from the storage binding size. An over-limit draw is refused with `:mesh-light-limit-exceeded`.
 - Mesh albedo may sample a color render target. A depth-only source is refused with `:mesh-albedo-requires-color-texture`.
 - Shadowed meshes are native-only. Browser WebGPU advertises `:mesh-3d-shadowed false`, with its earlier shadow pipeline pending an owner decision.
-- Native `mesh_unlit.wgsl:14`, `mesh.wgsl:18`, and `cascades.wgsl:36` apply `z = (z + w) * 0.5` to projections already in `[0, w]` (`math.cljc:486–501`), while WebGPU (`web/wgsl.cljs:115–116`) and the CPU raster use the projected depth directly. This admits geometry between the eye and near plane and uses only half the depth range for in-frustum geometry (`native/jolt-wgpu/probes/headless_readback.rs:1555` measures depth 0.25 for a quad at raw clip z = −0.5), and removal is planned in the "native depth contract" slice.
+- Native `mesh_unlit.wgsl:14`, `mesh.wgsl:18`, and `cascades.wgsl:36` apply `z = (z + w) * 0.5` to projections already in `[0, w]` (`math.cljc:486–501`), while WebGPU (`web/wgsl.cljs:176–178`) and the CPU raster use the projected depth directly. This admits geometry between the eye and near plane and uses only half the depth range for in-frustum geometry (`native/jolt-wgpu/probes/headless_readback.rs:1736–1740` confirms by pixel colour that the quad at raw clip z = −0.5 draws and occludes the later mesh), and removal is planned in the "native depth contract" slice.
 - Native shadow visibility compares receiver depths in the caster's remapped depth space, `(z + 1) / 2`, and uses the final cascade beyond its split.
 - Update `mock_wgpu.cljc:161` to validate storage offset alignment and binding size against negotiated limits.
 - **Lighting convention (ratified 2026-12-11, Phase 5 Architect round 2 — supersedes v4 "Lighting" where they conflict):** a directional light's `:direction` is the **surface-to-light** vector, used as authored (no negation); `:material/specular` is used **as authored** (the specular colour is not sRGB-linearized; `:material/emissive`, light `:color` and `:fill` are linearized as before). The CPU raster (`raster.cljc`), native `mesh.wgsl`, and WebGPU `wgsl.cljs` follow this convention. Flutter software (`flutter/canvas.cljd`) linearizes light `:color` through the shared raster, and Flutter GPU linearizes the packed sRGB light colour in `src/shaders/simple_mesh.frag` through the committed `simple_mesh.shaderbundle`. Superseded as historical: v4's `L = -normalize(light.direction)` and its sRGB treatment of `:material/specular`; the `dao.postgraphics.wgpu.md` §2.1.4 items listing the positive direction and raw specular as deviations to fix; the `dao.postgraphics.flutter.md` shader sample negating the light direction.
 - Canvas2D advertises `:mesh-3d-lit true` (software Blinn-Phong through the shared raster, matching Flutter's capability map).
+- The repository enables Flutter GPU only for Android (`android/app/src/main/AndroidManifest.xml`), and nothing enables it on the other platforms: a macOS app reaches the Flutter GPU path only when handed `--enable-flutter-gpu`, and without it the default `:auto` backend selects `:gpu` and paints nothing (`docs/agents/known-gaps.md`).
 
 ---
 

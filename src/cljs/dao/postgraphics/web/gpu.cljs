@@ -42,6 +42,7 @@
    :mesh-3d-light-limit pack/max-packed-lights
    :mesh-3d-shadowed false
    :layout-2-post true
+   :stencil-clip-post true
    :lru-eviction true})
 
 
@@ -156,6 +157,10 @@
                                       (not= pipeline/stencil-format depth-fmt)))
                 (pipeline/unsupported! "XR eye depth attachment lacks stencil aspect"
                                        {:capability :stencil-clip, :xr/eye eye}))
+              (when-not (:depth-view target)
+                (pipeline/unsupported! "XR eye depth attachment missing" {:xr/eye eye}))
+              (when-not (:view target)
+                (pipeline/unsupported! "XR eye color attachment missing" {:xr/eye eye}))
               (cond-> (assoc target :eye eye, :depth-format (or depth-fmt pipeline/depth-format))
                 (:xr/multiview-eyes pass)
                 (assoc :multiview (get (:xr/multiview-eyes pass) eye)))))
@@ -321,7 +326,9 @@
      :over-canvas        the transparent canvas :over-layer passes present
                          to (see dao.postgraphics.web.platform-view)
      :eye-targets        fn of :left | :right answering one XR eye's
-                         attachments {:view :depth-view :depth-format :width :height}
+                         attachments {:view :depth-view :depth-format :width :height}.
+                         Omitting :depth-format declares depth24plus, which
+                         is valid only for passes without stencil clipping.
      :submit-layers!     fn called with resolved XR compositor layers when present
      :persistent-targets the host's persistent-target state {id descriptor};
                          ids named here live across frames, every other
@@ -332,9 +339,6 @@
    (let [support (renderer/frame-supported? capabilities lowered)
          _ (when-not (:supported? support)
              (pipeline/unsupported! (:reason support) (select-keys support [:capability :reason])))
-         passes (:passes lowered)
-         {:keys [pass-stencil? stencil-targets]} (stencil-chain-plan passes)
-         eye-attachments (mapv #(eye-attachments! %1 %2 (:eye-targets opts)) passes pass-stencil?)
          state-atom (device/canvas-state canvas)]
      (case (:state @state-atom)
        (:idle :lost) (do (device/start-init! state-atom canvas)
@@ -346,7 +350,10 @@
        (:unsupported :failed) (pipeline/unsupported! "WebGPU device unavailable"
                                                      {:state (:state @state-atom)})
        :ready
-       (let [ctx (assoc (device/context state-atom
+       (let [passes (:passes lowered)
+             {:keys [pass-stencil? stencil-targets]} (stencil-chain-plan passes)
+             eye-attachments (mapv #(eye-attachments! %1 %2 (:eye-targets opts)) passes pass-stencil?)
+             ctx (assoc (device/context state-atom
                                         (:target-registry lowered)
                                         (:persistent-targets opts))
                         :canvas canvas, :opts opts,

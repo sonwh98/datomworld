@@ -264,8 +264,8 @@
                  ^js depth (.-depthStencilTexture image)
                  ^js vp (.-viewport image)]
              {:view (.createView color descriptor)
-              :depth-view (.createView depth descriptor)
-              :depth-format (.-format depth)
+              :depth-view (when depth (.createView depth descriptor))
+              :depth-format (when depth (.-format depth))
               :color-format format
               :width (.-width color) :height (.-height color)
               :viewport [(.-x vp) (.-y vp) (.-width vp) (.-height vp)]}))}))))

@@ -649,6 +649,20 @@
     (if (neg? offset) (- r) r)))
 
 
+(defn dash-phase
+  "Normalize a dash offset into one period, in the same units as total."
+  [offset total]
+  (let [offset (when (number? offset) (double offset))
+        total (when (number? total) (double total))]
+    (when-not (v/finite-number? offset)
+      (v/reject! ":stroke-dash-offset must be finite"))
+    (when-not (and (v/finite-number? total) (pos? total))
+      (v/reject! "Dash pattern length must be finite and positive"))
+    (let [r (dash-remainder offset total)
+          phase (if (neg? r) (+ r total) r)]
+      (if (>= phase total) 0.0 phase))))
+
+
 (defn- compile-dash-pattern
   [dash dash-offset]
   (when (some? dash)
@@ -670,10 +684,7 @@
         (not-any? #(nth % 3) intervals) :empty
         (every? #(nth % 3) intervals) :solid
         :else
-        (let [off (double (or dash-offset 0.0))
-              r (dash-remainder off actual-total)
-              phase (if (neg? r) (+ r actual-total) r)
-              start-pos (if (>= phase actual-total) 0.0 phase)
+        (let [start-pos (dash-phase (double (or dash-offset 0.0)) actual-total)
               n (count intervals)
               idx0 (loop [i 0]
                      (let [[_ t1 _ _] (nth intervals i)]
