@@ -1,0 +1,481 @@
+diff --git a/bin/compile-shaders.sh b/bin/compile-shaders.sh
+index 31de192f..6531a642 100755
+--- a/bin/compile-shaders.sh
++++ b/bin/compile-shaders.sh
+@@ -28,7 +28,9 @@ if [ ! -x "$IMPELLERC" ]; then
+   exit 1
+ fi
+ 
+-mkdir -p "$(dirname "$OUTPUT")"
++if [[ "${CHECK_BUNDLE:-0}" != 1 ]]; then
++  mkdir -p "$(dirname "$OUTPUT")"
++fi
+ 
+ cd "$ROOT"
+ work="$(mktemp -d "$(dirname "$OUTPUT")/.simple-mesh.XXXXXX")"
+@@ -58,6 +60,18 @@ if command -v sha256sum >/dev/null; then
+ else
+   shasum -a 256 "${sources[@]}" > "$work/sources.sha256"
+ fi
+-mv "$work/sources.sha256" "$OUTPUT.sha256"
++if [[ "${CHECK_BUNDLE:-0}" == 1 ]]; then
++  if ! cmp -s "$work/sources.sha256" "$OUTPUT.sha256"; then
++    echo "Shader bundle stamp differs from $OUTPUT.sha256" >&2
++    previous="$OUTPUT.sha256"
++    if [[ ! -f "$previous" ]]; then
++      previous=/dev/null
++    fi
++    diff -u "$previous" "$work/sources.sha256" >&2 || true
++    exit 1
++  fi
++else
++  mv "$work/sources.sha256" "$OUTPUT.sha256"
++fi
+ 
+ echo "Compiled shader bundle: $OUTPUT"
+diff --git a/src/cljc/dao/postgraphics/path.cljc b/src/cljc/dao/postgraphics/path.cljc
+index b7c372ee..8a6dbb3b 100644
+--- a/src/cljc/dao/postgraphics/path.cljc
++++ b/src/cljc/dao/postgraphics/path.cljc
+@@ -652,11 +652,15 @@
+ (defn dash-phase
+   "Normalize a dash offset into one period, in the same units as total."
+   [offset total]
+-  (when-not (v/finite-number? offset)
+-    (v/reject! ":stroke-dash-offset must be finite"))
+-  (let [r (dash-remainder offset total)
+-        phase (if (neg? r) (+ r total) r)]
+-    (if (>= phase total) 0.0 phase)))
++  (let [offset (when (number? offset) (double offset))
++        total (when (number? total) (double total))]
++    (when-not (v/finite-number? offset)
++      (v/reject! ":stroke-dash-offset must be finite"))
++    (when-not (and (v/finite-number? total) (pos? total))
++      (v/reject! "Dash pattern length must be finite and positive"))
++    (let [r (dash-remainder offset total)
++          phase (if (neg? r) (+ r total) r)]
++      (if (>= phase total) 0.0 phase))))
+ 
+ 
+ (defn- compile-dash-pattern
+diff --git a/src/cljc/dao/postgraphics/wgpu_renderer.cljc b/src/cljc/dao/postgraphics/wgpu_renderer.cljc
+index aa2ff9c5..9881ddb5 100644
+--- a/src/cljc/dao/postgraphics/wgpu_renderer.cljc
++++ b/src/cljc/dao/postgraphics/wgpu_renderer.cljc
+@@ -1186,12 +1186,6 @@
+       false)))
+ 
+ 
+-(defn- singular-2d-transform?
+-  [model-m]
+-  (let [{:keys [m00 m01 m10 m11]} (m/matrix4->affine model-m)]
+-    (<= (m/mabs (- (* m00 m11) (* m01 m10))) 1.0e-12)))
+-
+-
+ (defn- mesh-2d-geometry-data
+   [cfg {:keys [vertices indices uvs color colors]}]
+   (let [vcount (count vertices)
+@@ -1415,7 +1409,7 @@
+              false
+              #(path/clip-path-vertices (:segments op) model-m fill-rule)]))
+         tx (if use-model? model-m (m/identity-mat4))]
+-    (if (singular-2d-transform? model-m)
++    (if (m/singular-2d-transform? model-m)
+       [s {:key geom-key :count 0 :tx tx}]
+       (if-let [entry (get-in s [:geometry-cache geom-key])]
+         [s (assoc entry :tx tx)]
+@@ -1551,7 +1545,7 @@
+         instanced? (boolean (seq instances))
+         stencil-depth (count (:stencil-clips draw))]
+     (if (or (and has-instances-key? (not instanced?))
+-            (and (not mesh?) (not post?) (:model-m draw) (singular-2d-transform? (:model-m draw)))
++            (and (not mesh?) (not post?) (:model-m draw) (m/singular-2d-transform? (:model-m draw)))
+             (and mesh2d? (or (empty? (get-in draw [:op :vertices]))
+                              (empty? (get-in draw [:op :indices])))))
+       [s [] []]
+diff --git a/src/cljs/dao/postgraphics/web/canvas.cljs b/src/cljs/dao/postgraphics/web/canvas.cljs
+index de8da1c5..56cd3b80 100644
+--- a/src/cljs/dao/postgraphics/web/canvas.cljs
++++ b/src/cljs/dao/postgraphics/web/canvas.cljs
+@@ -208,26 +208,25 @@
+ 
+ 
+ (defn- stroke-current-path!
+-  [^js ctx op color model-m]
+-  (when-not (math/singular-2d-transform? model-m)
+-    ;; Canvas retains the transform applied when building the current path.
+-    ;; Stroke that path in pixel coordinates so the pen and dashes stay uniform.
+-    (when-not (= :local (:transform-mode op))
+-      (.setTransform ctx 1 0 0 1 0 0))
+-    (set! (.-strokeStyle ctx) (->css-color color))
+-    (set! (.-lineWidth ctx) (double (get op :stroke-width 1.0)))
+-    (set! (.-lineJoin ctx) (name (get op :stroke-join :bevel)))
+-    (set! (.-lineCap ctx) (name (get op :stroke-cap :butt)))
+-    (set! (.-miterLimit ctx) (double (get op :miter-limit 4.0)))
+-    (when (fn? (.-setLineDash ctx))
+-      (let [dash (:stroke-dash op)]
+-        (.setLineDash ctx (into-array dash))
+-        (set! (.-lineDashOffset ctx)
+-              (if (seq dash)
+-                (let [pattern (if (odd? (count dash)) (concat dash dash) dash)]
+-                  (path/dash-phase (get op :stroke-dash-offset 0.0) (reduce + 0.0 pattern)))
+-                0.0))))
+-    (.stroke ctx)))
++  [^js ctx op color]
++  ;; Canvas retains the transform applied when building the current path.
++  ;; Stroke that path in pixel coordinates so the pen and dashes stay uniform.
++  (when-not (= :local (:transform-mode op))
++    (.setTransform ctx 1 0 0 1 0 0))
++  (set! (.-strokeStyle ctx) (->css-color color))
++  (set! (.-lineWidth ctx) (double (get op :stroke-width 1.0)))
++  (set! (.-lineJoin ctx) (name (get op :stroke-join :bevel)))
++  (set! (.-lineCap ctx) (name (get op :stroke-cap :butt)))
++  (set! (.-miterLimit ctx) (double (get op :miter-limit 4.0)))
++  (when (fn? (.-setLineDash ctx))
++    (let [dash (:stroke-dash op)]
++      (.setLineDash ctx (into-array dash))
++      (set! (.-lineDashOffset ctx)
++            (if (seq dash)
++              (let [pattern (if (odd? (count dash)) (concat dash dash) dash)]
++                (path/dash-phase (get op :stroke-dash-offset 0.0) (reduce + 0.0 pattern)))
++              0.0))))
++  (.stroke ctx))
+ 
+ 
+ (defn- trace-path!
+@@ -262,78 +261,79 @@
+   (let [op (:op draw)
+         kind (:op/kind op)
+         m (:model-m draw)]
+-    (when (seq (:instances op))
+-      (unsupported! :instanced-2d "Canvas2D backend does not support instanced 2D rendering"))
+-    (when (= :draw/mesh-2d kind)
+-      (unsupported! :mesh-2d "Canvas2D backend does not support 2D mesh rendering"))
+-    (.save ctx)
+-    (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
+-    (.translate ctx 0 height)
+-    (.scale ctx 1 -1)
+-    ;; column-major 4x4 -> Canvas2D transform(a b c d e f)
+-    (.transform ctx
+-                (nth m 0)
+-                (nth m 1)
+-                (nth m 4)
+-                (nth m 5)
+-                (nth m 12)
+-                (nth m 13))
+-    (case kind
+-      :draw/fill-rect (let [[x y w h] (:rect op)]
+-                        (set! (.-fillStyle ctx) (->css-color (:color op)))
+-                        (.fillRect ctx x y w h))
+-      :draw/stroke-rect (let [[x y w h] (:rect op)]
+-                          (.beginPath ctx)
+-                          (.rect ctx x y w h)
+-                          (stroke-current-path! ctx op (:color op) m))
+-      :draw/fill-circle (let [[cx cy] (:center op)]
++    (when-not (math/singular-2d-transform? m)
++      (when (seq (:instances op))
++        (unsupported! :instanced-2d "Canvas2D backend does not support instanced 2D rendering"))
++      (when (= :draw/mesh-2d kind)
++        (unsupported! :mesh-2d "Canvas2D backend does not support 2D mesh rendering"))
++      (.save ctx)
++      (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
++      (.translate ctx 0 height)
++      (.scale ctx 1 -1)
++      ;; column-major 4x4 -> Canvas2D transform(a b c d e f)
++      (.transform ctx
++                  (nth m 0)
++                  (nth m 1)
++                  (nth m 4)
++                  (nth m 5)
++                  (nth m 12)
++                  (nth m 13))
++      (case kind
++        :draw/fill-rect (let [[x y w h] (:rect op)]
+                           (set! (.-fillStyle ctx) (->css-color (:color op)))
+-                          (.beginPath ctx)
+-                          (.arc ctx cx cy (:radius op) 0 (* 2 js/Math.PI))
+-                          (.fill ctx))
+-      :draw/stroke-circle (let [[cx cy] (:center op)]
++                          (.fillRect ctx x y w h))
++        :draw/stroke-rect (let [[x y w h] (:rect op)]
++                            (.beginPath ctx)
++                            (.rect ctx x y w h)
++                            (stroke-current-path! ctx op (:color op)))
++        :draw/fill-circle (let [[cx cy] (:center op)]
++                            (set! (.-fillStyle ctx) (->css-color (:color op)))
+                             (.beginPath ctx)
+                             (.arc ctx cx cy (:radius op) 0 (* 2 js/Math.PI))
+-                            (.closePath ctx)
+-                            (stroke-current-path! ctx op (:color op) m))
+-      :draw/path (do (trace-path! ctx (:segments op))
+-                     (when-let [fill (:fill op)]
+-                       (set! (.-fillStyle ctx) (->css-color fill))
+-                       (if (= :evenodd (:fill-rule op))
+-                         (.fill ctx "evenodd")
+-                         (.fill ctx)))
+-                     (when-let [stroke (:stroke op)]
+-                       (stroke-current-path! ctx op stroke m)))
+-      :draw/image (let [[x y w h] (:rect op)
+-                        opacity (double (get op :opacity 1.0))
+-                        resource (:resource op)
+-                        image (:image resource)]
+-                    (set! (.-globalAlpha ctx) opacity)
+-                    (cond
+-                      ;; Placeholder: flat white fill honouring :opacity.
+-                      (= :placeholder (:resource/kind resource))
+-                      (do (set! (.-fillStyle ctx)
+-                                (->css-color [1.0 1.0 1.0 1.0]))
+-                          (.fillRect ctx x y w h))
+-                      ;; Real image: map the source sub-rect into the dst
+-                      ;; rect under :image/fit, then blit with drawImage.
+-                      ;; The context is y-flipped into the IR's cartesian
+-                      ;; convention, so counter-flip locally to keep the
+-                      ;; bitmap upright.
+-                      image (let [iw (:width resource)
+-                                  ih (:height resource)
+-                                  fit (get op :image/fit :fill)
+-                                  src (get op :image/src-rect [0 0 iw ih])
+-                                  [dx dy dw dh sx sy sw sh]
+-                                  (math/image-fit-rect fit [x y w h] src)]
+-                              (.save ctx)
+-                              (.translate ctx dx (+ dy dh))
+-                              (.scale ctx 1 -1)
+-                              (.drawImage ctx image sx sy sw sh 0 0 dw dh)
+-                              (.restore ctx)))
+-                    (set! (.-globalAlpha ctx) 1.0))
+-      nil)
+-    (.restore ctx)))
++                            (.fill ctx))
++        :draw/stroke-circle (let [[cx cy] (:center op)]
++                              (.beginPath ctx)
++                              (.arc ctx cx cy (:radius op) 0 (* 2 js/Math.PI))
++                              (.closePath ctx)
++                              (stroke-current-path! ctx op (:color op)))
++        :draw/path (do (trace-path! ctx (:segments op))
++                       (when-let [fill (:fill op)]
++                         (set! (.-fillStyle ctx) (->css-color fill))
++                         (if (= :evenodd (:fill-rule op))
++                           (.fill ctx "evenodd")
++                           (.fill ctx)))
++                       (when-let [stroke (:stroke op)]
++                         (stroke-current-path! ctx op stroke)))
++        :draw/image (let [[x y w h] (:rect op)
++                          opacity (double (get op :opacity 1.0))
++                          resource (:resource op)
++                          image (:image resource)]
++                      (set! (.-globalAlpha ctx) opacity)
++                      (cond
++                        ;; Placeholder: flat white fill honouring :opacity.
++                        (= :placeholder (:resource/kind resource))
++                        (do (set! (.-fillStyle ctx)
++                                  (->css-color [1.0 1.0 1.0 1.0]))
++                            (.fillRect ctx x y w h))
++                        ;; Real image: map the source sub-rect into the dst
++                        ;; rect under :image/fit, then blit with drawImage.
++                        ;; The context is y-flipped into the IR's cartesian
++                        ;; convention, so counter-flip locally to keep the
++                        ;; bitmap upright.
++                        image (let [iw (:width resource)
++                                    ih (:height resource)
++                                    fit (get op :image/fit :fill)
++                                    src (get op :image/src-rect [0 0 iw ih])
++                                    [dx dy dw dh sx sy sw sh]
++                                    (math/image-fit-rect fit [x y w h] src)]
++                                (.save ctx)
++                                (.translate ctx dx (+ dy dh))
++                                (.scale ctx 1 -1)
++                                (.drawImage ctx image sx sy sw sh 0 0 dw dh)
++                                (.restore ctx)))
++                      (set! (.-globalAlpha ctx) 1.0))
++        nil)
++      (.restore ctx))))
+ 
+ 
+ (defn- paint-text!
+@@ -342,60 +342,61 @@
+    :alpha text transforms into Cartesian coordinates and aligns/rotates glyphs
+    natively."
+   [^js ctx draw height]
+-  (.save ctx)
+-  (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
+-  (set! (.-fillStyle ctx) (->css-color (or (:color draw) [0.0 0.0 0.0 1.0])))
+-  (set! (.-font ctx)
+-        (str (double (get draw :font-size 14.0))
+-             "px "
+-             (or (:font-family draw) "monospace")))
+-  (set! (.-textBaseline ctx) "alphabetic")
+-  (let [op (:op draw)
+-        gt? (boolean (:glyphs-transformed? draw))
+-        rot (double (or (:rotation draw) (:rotation op) 0.0))
+-        path (if (contains? draw :path) (:path draw) (:path op))
+-        simple? (and (not gt?) (zero? rot) (empty? path))]
+-    (if simple?
+-      (.fillText ctx (str (:text draw)) (:screen-x draw) (:screen-y draw))
+-      (let [m (:model-m draw)]
+-        (.translate ctx 0 height)
+-        (.scale ctx 1 -1)
+-        (when (and gt? m)
+-          (.transform ctx
+-                      (nth m 0)
+-                      (nth m 1)
+-                      (nth m 4)
+-                      (nth m 5)
+-                      (nth m 12)
+-                      (nth m 13)))
+-        (let [{:keys [fallback-horizontal? placements]}
+-              (if (seq path)
+-                (font/path-glyph-placements draw)
+-                {:fallback-horizontal? true :placements nil})]
+-          (if-not fallback-horizontal?
+-            (doseq [{:keys [text x y angle advance]} placements]
+-              (.save ctx)
+-              (.translate ctx x y)
+-              (when-not (zero? angle)
+-                (.rotate ctx angle))
+-              (.scale ctx 1 -1)
+-              (.fillText ctx text (- (* 0.5 advance)) 0)
+-              (.restore ctx))
+-            (let [fs (double (get draw :font-size 14.0))
+-                  tw (font/measure-text-advance (str (:text draw)) fs (:font-family draw)
+-                                                (or (:font/atlas draw) (:font/atlas op)))
+-                  align (or (:align draw) (:align op) :start)
+-                  x-off (if (some? (:anchor-x draw))
+-                          (case align :center (- (/ tw 2.0)) :end (- tw) 0.0)
+-                          0.0)
+-                  ax (double (or (:anchor-x draw) (:baseline-x draw) (:screen-x draw)))
+-                  ay (double (or (:anchor-y draw) (:baseline-y draw) (- (double height) (double (:screen-y draw)))))]
+-              (.translate ctx ax ay)
+-              (when-not (zero? rot)
+-                (.rotate ctx rot))
+-              (.scale ctx 1 -1)
+-              (.fillText ctx (str (:text draw)) x-off 0)))))))
+-  (.restore ctx))
++  (when-not (math/singular-2d-transform? (:model-m draw))
++    (.save ctx)
++    (apply-clips! ctx (:clips draw) (:stencil-clips draw) height)
++    (set! (.-fillStyle ctx) (->css-color (or (:color draw) [0.0 0.0 0.0 1.0])))
++    (set! (.-font ctx)
++          (str (double (get draw :font-size 14.0))
++               "px "
++               (or (:font-family draw) "monospace")))
++    (set! (.-textBaseline ctx) "alphabetic")
++    (let [op (:op draw)
++          gt? (boolean (:glyphs-transformed? draw))
++          rot (double (or (:rotation draw) (:rotation op) 0.0))
++          path (if (contains? draw :path) (:path draw) (:path op))
++          simple? (and (not gt?) (zero? rot) (empty? path))]
++      (if simple?
++        (.fillText ctx (str (:text draw)) (:screen-x draw) (:screen-y draw))
++        (let [m (:model-m draw)]
++          (.translate ctx 0 height)
++          (.scale ctx 1 -1)
++          (when (and gt? m)
++            (.transform ctx
++                        (nth m 0)
++                        (nth m 1)
++                        (nth m 4)
++                        (nth m 5)
++                        (nth m 12)
++                        (nth m 13)))
++          (let [{:keys [fallback-horizontal? placements]}
++                (if (seq path)
++                  (font/path-glyph-placements draw)
++                  {:fallback-horizontal? true :placements nil})]
++            (if-not fallback-horizontal?
++              (doseq [{:keys [text x y angle advance]} placements]
++                (.save ctx)
++                (.translate ctx x y)
++                (when-not (zero? angle)
++                  (.rotate ctx angle))
++                (.scale ctx 1 -1)
++                (.fillText ctx text (- (* 0.5 advance)) 0)
++                (.restore ctx))
++              (let [fs (double (get draw :font-size 14.0))
++                    tw (font/measure-text-advance (str (:text draw)) fs (:font-family draw)
++                                                  (or (:font/atlas draw) (:font/atlas op)))
++                    align (or (:align draw) (:align op) :start)
++                    x-off (if (some? (:anchor-x draw))
++                            (case align :center (- (/ tw 2.0)) :end (- tw) 0.0)
++                            0.0)
++                    ax (double (or (:anchor-x draw) (:baseline-x draw) (:screen-x draw)))
++                    ay (double (or (:anchor-y draw) (:baseline-y draw) (- (double height) (double (:screen-y draw)))))]
++                (.translate ctx ax ay)
++                (when-not (zero? rot)
++                  (.rotate ctx rot))
++                (.scale ctx 1 -1)
++                (.fillText ctx (str (:text draw)) x-off 0)))))))
++    (.restore ctx)))
+ 
+ 
+ ;; ---------------------------------------------------------------------------
+diff --git a/test/dao/postgraphics/path_test.cljc b/test/dao/postgraphics/path_test.cljc
+index f50d9d5a..66deb552 100644
+--- a/test/dao/postgraphics/path_test.cljc
++++ b/test/dao/postgraphics/path_test.cljc
+@@ -349,6 +349,19 @@
+         (is (near? 0 (coverage stroke [(+ start 1.75) 20])))))))
+ 
+ 
++(deftest dash-phase-validates-period-and-uses-floating-point
++  (doseq [total [0 -3 ##Inf ##-Inf ##NaN]]
++    (let [error (try
++                  (p/dash-phase 1 total)
++                  nil
++                  (catch #?(:cljd Object :cljs js/Error :default Exception) e e))]
++      (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
++      (is (re-find #"Dash pattern length" (or (ex-message error) "")))))
++  ;; 2^63 - 1 rounds to 2^63 as a double on every host.
++  (is (= 2.0 (p/dash-phase 9223372036854775807 3)))
++  (is (= 2.0 (p/dash-phase -1 3))))
++
++
+ (deftest direct-stroke-expansion-refuses-infinite-dash-offsets
+   (let [line [{:points [[10 20] [20 20]] :closed? false}]]
+     (doseq [offset [##Inf ##-Inf]]
+diff --git a/test/dao/postgraphics/web/canvas_test.cljs b/test/dao/postgraphics/web/canvas_test.cljs
+index 42a75c41..b55b9c4e 100644
+--- a/test/dao/postgraphics/web/canvas_test.cljs
++++ b/test/dao/postgraphics/web/canvas_test.cljs
+@@ -505,4 +505,24 @@
+             (is (= expected
+                    (mapv (fn [[x y]]
+                            (aget (.-data (.getImageData pixels x y 1 1)) 0))
+-                         points)))))))))
++                         points))))))))
++  (testing "near-singular transforms elide fills and transformed glyphs"
++    (let [{:keys [canvas calls]} (fake-canvas 80 80)
++          frame (lower/lower-frame
++                  [{:op/kind :transform/push :scale [1.0e-13 1] :translate [16 0]}
++                   {:op/kind :draw/fill-rect :rect [0 8 4.0e13 12] :color [1 0 0 1]}
++                   {:op/kind :draw/text :text "A" :position [0 40] :glyphs-transform? true
++                    :color [1 0 0 1]}
++                   {:op/kind :draw/text :text "B" :position [0 60] :color [0 1 0 1]}
++                   {:op/kind :transform/pop}]
++                  {:viewport-width 80 :viewport-height 80})]
++      (canvas/submit-software! canvas frame)
++      (is (not (contains? (call-names calls) :fillRect)))
++      (is (= ["B"] (mapv second (filter #(= :fillText (first %)) @calls))))
++      (when (exists? js/document)
++        (let [surface (.createElement js/document "canvas")
++              _ (set! (.-width surface) 80)
++              _ (set! (.-height surface) 80)
++              ^js pixels (.getContext surface "2d")]
++          (canvas/submit-software! surface frame)
++          (is (zero? (aget (.-data (.getImageData pixels 17 65 1 1)) 0))))))))
+diff --git a/test/dao/postgraphics/web/gpu_test.cljs b/test/dao/postgraphics/web/gpu_test.cljs
+index 5514bb8e..b97d1f05 100644
+--- a/test/dao/postgraphics/web/gpu_test.cljs
++++ b/test/dao/postgraphics/web/gpu_test.cljs
+@@ -1172,6 +1172,12 @@
+         frame (lower/lower-frame [{:op/kind :draw/fill-rect :rect [0 0 8 8]
+                                    :color [1 0 0 1]}]
+                                  (lower-opts 64 64))]
++    (let [before @log
++          err (rejection-data
++                #(webgpu/submit-webgpu! canvas frame
++                                        {:eye-targets {:left target :right (dissoc target :depth-view)}}))]
++      (is (= [-8 :right] ((juxt :code :xr/eye) err)))
++      (is (= before @log)))
+     (webgpu/submit-webgpu! canvas frame {:eye-targets (constantly target)})
+     (is (= 2 (count (:passes @log))))
+     (is (= 1 (:submits @log)))

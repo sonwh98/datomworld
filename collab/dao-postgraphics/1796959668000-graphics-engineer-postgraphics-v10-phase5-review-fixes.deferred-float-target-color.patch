@@ -1,0 +1,415 @@
+# Saved by the orchestrator on 2026-12-11. UNVERIFIED, INCOMPLETE work-in-progress by codex gpt-6.2-sol (thread 01a26314-55cd-7963-aa67-57ca83433e0f).
+# Subject: Phase 5 review MINOR 2, colour encoding of unlit meshes on float targets (native kind 22 and the WebGPU unlit branch).
+# The Architect deferred this item to the 'native depth contract' slice so native/ stays byte-identical for the Phases 3-5 merge (rulings: 1796959280000-*.findings.md, part D).
+# Base: fix/postgraphics-v10-merge-review@3746f1b0. The fixer was stopped mid-flight; nothing here was built or tested.
+# Part A applies with: git apply - for the four whole-file changes. Part B is the reference diff of two mixed files (test/dao/postgraphics/web/gpu_test.cljs, docs/design/dao.postgraphics.v10.md); take only the unlit-output test and the float-target sentence from it.
+
+### PART A: whole-file changes
+diff --git a/native/jolt-wgpu/probes/headless_readback.rs b/native/jolt-wgpu/probes/headless_readback.rs
+index add59456..33e0dce7 100644
+--- a/native/jolt-wgpu/probes/headless_readback.rs
++++ b/native/jolt-wgpu/probes/headless_readback.rs
+@@ -1993,6 +1993,46 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
+         compare(case, 1, pixel(8, 8), expected);
+     }
+ 
++    let mut float_desc = off_desc;
++    float_desc[12] = 3; // Rgba16Float
++    ok(jolt_wgpu_create_texture(ctx, 62, float_desc.as_ptr(), float_desc.len()));
++    ok(jolt_wgpu_create_texture_view(ctx, 63, 62, ds_view.as_ptr(), ds_view.len()));
++    let mut float_pipeline = [0u8; 48];
++    float_pipeline[0] = 2;
++    float_pipeline[4] = 22;
++    float_pipeline[8] = 3;
++    float_pipeline[12] = 1;
++    ok(jolt_wgpu_create_pipeline(ctx, 64, float_pipeline.as_ptr(), float_pipeline.len()));
++    upload_buf(65, 3, &quad_at(0.5, [0.5, 0.25, 0.75, 1.0]));
++    let mut cmd = frame(119);
++    begin_pass(&mut cmd, 63, -1, 1, 0);
++    bind_draw(&mut cmd, 64, 65, 50);
++    bind_cascades(&mut cmd, &[(49, 2.0)]);
++    draw_quad(&mut cmd);
++    submit(&mut cmd);
++    let mut bytes = [0u8; 8];
++    assert_eq!(
++        jolt_wgpu_test_readback(ctx, 62, 0, 8, 8, 1, 1, bytes.as_mut_ptr(), bytes.len()),
++        8,
++        "{}",
++        error()
++    );
++    let actual = std::array::from_fn::<_, 4, _>(|i| {
++        let bits = u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]);
++        // This fixture expects finite unsigned channels in [0, 1].
++        assert!(bits <= 0x3c00);
++        let exponent = i32::from(bits >> 10);
++        let fraction = f32::from(bits & 0x03ff) / 1024.0;
++        (fraction + if exponent == 0 { 0.0 } else { 1.0 }) * 2f32.powi(exponent.max(1) - 15)
++    });
++    let expected = [0.214041, 0.050876, 0.522522, 1.0];
++    let case = "shadowed-rgba16f-linear-color";
++    println!(
++        "PHASE5_READBACK [{:?} Rgba16Float 1 {}] {case} actual={actual:?} expected={expected:?} tolerance=2/255",
++        adapter.backend, adapter.name
++    );
++    assert!(actual.into_iter().zip(expected).all(|(a, e)| (a - e).abs() <= 2.0 / 255.0), "{case}");
++
+     let mut caster_pipeline = [0u8; 48];
+     caster_pipeline[0] = 2;
+     caster_pipeline[4] = 3;
+@@ -2090,7 +2130,7 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
+         );
+         compare(case, 4, actual, expected);
+     }
+-    check("layout_two_phase5_metal_readback", 14);
++    check("layout_two_phase5_metal_readback", 15);
+ }
+ 
+ 
+diff --git a/native/jolt-wgpu/src/cascades.wgsl b/native/jolt-wgpu/src/cascades.wgsl
+index b9a2b139..aaf40d15 100644
+--- a/native/jolt-wgpu/src/cascades.wgsl
++++ b/native/jolt-wgpu/src/cascades.wgsl
+@@ -54,8 +54,13 @@ fn visibility(map: texture_depth_2d, projected: vec3<f32>, bias: f32) -> f32 {
+     }
+     return sum;
+ }
++fn shadow_color(color: vec4<f32>, factor: f32) -> vec4<f32> {
++    let c = color.rgb;
++    let linear = select(pow((c + vec3(0.055)) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
++    return vec4(OUTPUT_COLOR, color.a);
++}
+ @fragment fn fs_shadowed(f: Fragment) -> @location(0) vec4<f32> {
+-    if shadows.count.x == 0u { return f.color; }
++    if shadows.count.x == 0u { return shadow_color(f.color, 1.0); }
+     let last = shadows.count.x - 1u;
+     var index = 0u;
+     while index < last && f.camera_depth > shadows.cascades[index].limits.x {
+@@ -71,5 +76,5 @@ fn visibility(map: texture_depth_2d, projected: vec3<f32>, bias: f32) -> f32 {
+         case 2u: { factor = visibility(depth_2, projected, cascade.limits.y); }
+         default: { factor = visibility(depth_3, projected, cascade.limits.y); }
+     }
+-    return vec4(f.color.rgb * factor, f.color.a);
++    return shadow_color(f.color, factor);
+ }
+diff --git a/native/jolt-wgpu/src/context.rs b/native/jolt-wgpu/src/context.rs
+index cef5b962..0b66f36b 100644
+--- a/native/jolt-wgpu/src/context.rs
++++ b/native/jolt-wgpu/src/context.rs
+@@ -728,32 +728,31 @@ impl Context {
+             _ => None,
+         };
+         let builtin;
+-        let source = if builtin_mesh {
++        let source = if builtin_mesh || kind == 22 {
+             let target = if b[8] == 0 {
+                 self.surface_format()?
+             } else {
+                 b[8] as u16
+             };
+-            builtin = if kind == 2 {
+-                include_str!("mesh.wgsl").replace("MESH_LIT", "true")
+-            } else {
+-                include_str!("mesh_unlit.wgsl").to_owned()
++            builtin = match kind {
++                2 => include_str!("mesh.wgsl").replace("MESH_LIT", "true"),
++                22 => include_str!("cascades.wgsl").to_owned(),
++                _ => include_str!("mesh_unlit.wgsl").to_owned(),
+             }
+-                .replace(
+-                    "OUTPUT_COLOR",
+-                    if matches!(target, 1 | 2) {
+-                        "srgb(result)"
+-                    } else {
+-                        "result"
+-                    },
+-                );
++            .replace(
++                "OUTPUT_COLOR",
++                match (kind, matches!(target, 1 | 2)) {
++                    (22, true) => "c * factor",
++                    (22, false) => "linear * factor",
++                    (_, true) => "srgb(result)",
++                    (_, false) => "result",
++                },
++            );
+             builtin.as_str()
+         } else if ui.is_some() {
+             builtin = include_str!("ui.wgsl")
+                 .replace("UI_PREMULTIPLY", if b[16] >= 2 { "true" } else { "false" });
+             builtin.as_str()
+-        } else if kind == 22 {
+-            include_str!("cascades.wgsl")
+         } else if post.is_some() {
+             include_str!("post.wgsl")
+         } else {
+@@ -1135,7 +1134,9 @@ mod vertex_input_tests {
+             include_str!("post.wgsl"),
+             include_str!("cascades.wgsl"),
+         ] {
+-            let source = source.replace("UI_PREMULTIPLY", "false");
++            let source = source
++                .replace("UI_PREMULTIPLY", "false")
++                .replace("OUTPUT_COLOR", "linear * factor");
+             let module = naga::front::wgsl::parse_str(&source)
+                 .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+             naga::valid::Validator::new(
+diff --git a/src/cljs/dao/postgraphics/web/wgsl.cljs b/src/cljs/dao/postgraphics/web/wgsl.cljs
+index 0fec5dab..bd433d17 100644
+--- a/src/cljs/dao/postgraphics/web/wgsl.cljs
++++ b/src/cljs/dao/postgraphics/web/wgsl.cljs
+@@ -284,7 +284,7 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
+      let texColor = TEX_SAMPLE;
+      let texResult = texColor * input.color;
+      if (u.material1.w < 0.5) {
+-       return clamp(texResult, vec4<f32>(0.0), vec4<f32>(1.0));
++       UNLIT_COLOR
+      }
+      var visibility : f32 = 1.0;
+      SHADOW_VISIBILITY
+@@ -350,7 +350,7 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
+           (when shadow? shadow-declarations)
+           "\n"
+           mesh-fragment)
+-     #"TEXTURE_TYPE|TEX_SAMPLE|SHADOW_VISIBILITY|OUTPUT_COLOR"
++     #"TEXTURE_TYPE|TEX_SAMPLE|SHADOW_VISIBILITY|UNLIT_COLOR|OUTPUT_COLOR"
+      (fn [token]
+        (case token
+          "TEXTURE_TYPE"
+@@ -363,6 +363,10 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
+          (if shadow?
+            "let viewDepth = -(shadows.view * vec4<f32>(input.worldPos, 1.0)).z;\n     visibility = shadowVisibility(input.worldPos, viewDepth);"
+            "")
++         "UNLIT_COLOR"
++         (if (= :srgb encode)
++           "return clamp(texResult, vec4<f32>(0.0), vec4<f32>(1.0));"
++           "return vec4<f32>(srgbToLinear(texResult.rgb), texResult.a);")
+          "OUTPUT_COLOR"
+          (if (= :srgb encode)
+            "let outRgb = clamp(linearToSrgb(lit), vec3<f32>(0.0), vec3<f32>(1.0));\n     return vec4<f32>(outRgb, clamp(texResult.a, 0.0, 1.0));"
+
+### PART B: mixed files (reference only)
+diff --git a/docs/design/dao.postgraphics.v10.md b/docs/design/dao.postgraphics.v10.md
+index dc42e4ca..5f64ab79 100644
+--- a/docs/design/dao.postgraphics.v10.md
++++ b/docs/design/dao.postgraphics.v10.md
+@@ -179,8 +179,8 @@ Negotiate one explicit profile before encoding:
+ 
+ ### 4.1 Stroke & Fill Grammar (`lowering.cljc`, `path.cljc`)
+ 
+-- `:stroke-join` (`:bevel`/`:miter`/`:round`), `:stroke-cap` (`:butt`/`:square`/`:round`), `:miter-limit` (`>= 1.0`), `:stroke-dash` (finite non-negative, at least one positive, odd-length doubled), `:stroke-dash-offset` (normalized via `(mod offset total-dash-len)`), `:fill-rule` (`:nonzero`/`:evenodd`).
+-- Propagate `:fill-rule` through all `path.cljc` stages (`sweep`, boundary extraction, core validation, thin-feature recovery) while keeping `:nonzero` union for stroke overlaps. Dash splitter resets per subpath, handles closed-seam joins, and advances deterministically past `0.0` entries.
++- `:stroke-join` (`:bevel`/`:miter`/`:round`), `:stroke-cap` (`:butt`/`:square`/`:round`), `:miter-limit` (`>= 1.0`), `:stroke-dash` (finite non-negative, at least one positive, odd-length doubled), `:stroke-dash-offset` (normalized by floating-point remainder, adding the pattern length to a negative remainder), `:fill-rule` (`:nonzero`/`:evenodd`).
++- Propagate `:fill-rule` through all `path.cljc` stages (`sweep`, boundary extraction, core validation, thin-feature recovery) while keeping `:nonzero` union for stroke overlaps. Dash splitter resets per subpath, handles closed-seam joins, and advances deterministically past `0.0` entries. Canvas2D transforms screen-space stroke paths before applying stroke width, dash lengths, and dash offset in screen pixels.
+ 
+ ### 4.2 Indexed `:draw/mesh-2d` & Quantized 48B GPU Instancing (`lowering.cljc`, `wgpu_renderer.cljc`, `wgsl.cljc`)
+ 
+@@ -194,6 +194,8 @@ Negotiate one explicit profile before encoding:
+ 
+ - `:clip/push-oriented-rect` and `:clip/push-path`, balanced with `:clip/pop` (max depth `<= 255`).
+ - **Whole-sequence attachment planning:** If any pass in a depth-preserving chain (primary surface, secondary surfaces, or 4× MSAA targets) uses stencil clipping, allocate that chain's shared depth-stencil attachment as `Depth24PlusStencil8` (`format = 6`, `depth_attachment = 2`) from the **first** pass in the chain.
++- Stencil clipping applies to meshes, lines, and fullscreen post draws.
++- Browser WebXR requests a stencil-capable projection layer. Preflight requires a declared stencil-capable depth attachment for each eye in a stencil-clipped pass.
+ - **Balanced stencil-zero invariant:** The first pass in any depth-preserving chain clears depth+stencil (`1.0`, `0`); every stencil-clipped pass balances pushes and pops, guaranteeing stencil is `0` at every pass exit.
+ - **Push / draw / pop protocol:**
+   - Push (`d -> d+1`): `0x18` (`STENCIL_REF d`), bind kind `16` (`fs_stencil`, `depth_attachment = 2`, `stencil_mode = 2` IncrementClamp, **no** op `9`/`10`), draw **non-overlapping** interior triangulation (zero AA fringe); save `{:geom-key :model-m :scissor}` on clip stack.
+@@ -208,6 +210,7 @@ Negotiate one explicit profile before encoding:
+ ### 5.1 Unified Atlas Snapshot & Text Caching (`font.cljc`, `lowering.cljc`, `wgpu_renderer.cljc`)
+ 
+ - Single immutable atlas snapshot (`:atlas/id`, `:atlas/generation`, `:atlas/kind` `:msdf`/`:alpha`, `:atlas/px-range`, `:atlas/em-size`, `:atlas/pad-px`, `:atlas/texture`, `:atlas/fallback`, `:atlas/glyphs`) passed through validation, `font/measure-text`, lowering, and tessellation. (Complex OpenType shaping and BiDi are explicitly deferred.)
++- A supplied `:atlas/ascent` must be finite.
+ - `:draw/text` optional keys: `:font/atlas`, `:halo-color`, `:halo-width` (`>= 0.0`, **requires `:atlas/kind :msdf`** when `> 0`), `:rotation`, `:glyphs-transform?`, `:path` (`>= 2` points; skips zero-length segments, falls back to horizontal if total length `== 0`, clips glyphs outside `[0, total-len]`), `:path-align`, `:path-offset`.
+ - `:custom-font-atlas false` limits text to the embedded default atlas. `:gpu-font-atlas false` refuses atlas textures backed by GPU resources. Browser WebGPU accepts custom atlases with static texture maps. Canvas2D uses system fonts and advertises both flags as false.
+ - **Geometry cache key:** Unconditionally includes **all** baked placement, color, and per-glyph halo-expansion inputs in both screen-anchor and `:glyphs-transform? true` modes: `[atlas-id atlas-generation text font-size align color baseline-x baseline-y rotation path path-align path-offset glyphs-transform? per-glyph-halo-expansions]`, where `per-glyph-halo-expansions` is the ordered vector of `[halo-tx-g halo-ty-g quantized-effective-halo-px-g]` across emitted glyphs.
+@@ -239,6 +242,7 @@ Negotiate one explicit profile before encoding:
+   - **Textured or lit + shadowed:** Rejected before submission with `:wgpu/unsupported` (`:reason :shadowed-mesh-requires-untextured-unlit`).
+ - `:mesh-3d-light-limit` gives the host's maximum logical lights per lit mesh. WebGPU and Flutter report the fixed shader capacity of 8. Native layout 2 derives its capacity from the storage binding size. An over-limit draw is refused with `:mesh-light-limit-exceeded`.
+ - Mesh albedo may sample a color render target. A depth-only source is refused with `:mesh-albedo-requires-color-texture`.
++- Native shadowed meshes and browser WebGPU unlit meshes write linear RGB to float targets and keep their sRGB output on 8-bit targets.
+ - Shadowed meshes are native-only. Browser WebGPU advertises `:mesh-3d-shadowed false`, with its earlier shadow pipeline pending an owner decision.
+ - Native shadow visibility compares receiver depths in the caster's remapped depth space, `(z + 1) / 2`, and uses the final cascade beyond its split.
+ - Update `mock_wgpu.cljc:161` to validate storage offset alignment and binding size against negotiated limits.
+diff --git a/test/dao/postgraphics/web/gpu_test.cljs b/test/dao/postgraphics/web/gpu_test.cljs
+index 01514640..eaf55e49 100644
+--- a/test/dao/postgraphics/web/gpu_test.cljs
++++ b/test/dao/postgraphics/web/gpu_test.cljs
+@@ -1,6 +1,7 @@
+ (ns dao.postgraphics.web.gpu-test
+   (:require
+-    [cljs.test :refer-macros [deftest is testing]]
++    [clojure.string :as str]
++    [cljs.test :refer-macros [async deftest is testing]]
+     [dao.host.bytes :as bytes]
+     [dao.postgraphics.lowering :as lower]
+     [dao.postgraphics.math :as math]
+@@ -9,7 +10,8 @@
+     [dao.postgraphics.web.gpu.device :as device]
+     [dao.postgraphics.web.gpu.lifecycle :as lifecycle]
+     [dao.postgraphics.web.pipeline :as pipeline]
+-    [dao.postgraphics.web.wgsl :as wgsl]))
++    [dao.postgraphics.web.wgsl :as wgsl]
++    [dao.postgraphics.web.xr :as xr]))
+ 
+ 
+ (defn- approx=
+@@ -191,6 +193,14 @@
+      {:canvas canvas :device device :context context :state state :log log :caps caps})))
+ 
+ 
++(deftest unlit-mesh-output-follows-target-encoding
++  (let [unlit-branch #(re-find #"if \(u.material1.w < 0.5\) \{[\s\S]*?\}" (wgsl/mesh % false))]
++    (is (str/includes? (unlit-branch :srgb)
++                       "return clamp(texResult, vec4<f32>(0.0), vec4<f32>(1.0));"))
++    (is (str/includes? (unlit-branch :linear)
++                       "return vec4<f32>(srgbToLinear(texResult.rgb), texResult.a);"))))
++
++
+ (deftest rects-are-lowered-into-browser-screen-space
+   (let [lowered (lower/lower-frame [{:op/kind :draw/fill-rect,
+                                      :rect [10 20 30 40],
+@@ -1054,6 +1064,146 @@
+         (is (= [0 1 2 2 1 1] refs))))))
+ 
+ 
++(defn- clipped-draw-frames
++  []
++  (let [camera {:op/kind :camera3d/set :camera3d/projection :orthographic
++                :camera3d/left 0 :camera3d/right 64 :camera3d/bottom 0 :camera3d/top 64
++                :camera3d/near 0.1 :camera3d/far 10}
++        clip {:op/kind :clip/push-path
++              :segments [[:move-to 8 8] [:line-to 56 8] [:line-to 8 56] [:close]]}
++        clipped (fn [setup draw]
++                  (lower/lower-frame
++                    (into (conj setup {:op/kind :frame/clear :color [0 0 0 1]})
++                          [clip draw {:op/kind :clip/pop}])
++                    (lower-opts 64 64)))]
++    [[:triangle (clipped [camera] {:op/kind :draw3d/mesh
++                                   :vertices [[0 0 -2] [64 0 -2] [64 64 -2]]
++                                   :indices [[0 1 2]] :fill [1 0 0 1]
++                                   :lighting-enabled false})]
++     [:line (clipped [camera] {:op/kind :draw3d/lines
++                               :vertices [[0 16.5 -2] [64 16.5 -2]]
++                               :edges [[0 1]] :color [1 0 0 1]})]
++     [:post (clipped [{:op/kind :target/push :target/id :color
++                       :target/width 64 :target/height 64}
++                      {:op/kind :draw/fill-rect :rect [0 0 64 64] :color [1 0 0 1]}
++                      {:op/kind :target/pop}]
++                     {:op/kind :draw/post :post/kernel :tonemap-reinhard-r1
++                      :post/inputs {:color :color} :post/params {:exposure 1.0}})]]))
++
++
++(deftest clipped-triangle-line-and-post-encode-stencil-state
++  (doseq [[kind frame] (clipped-draw-frames)]
++    (testing (name kind)
++      (let [{:keys [canvas log]} (recording-rig {:width 64 :height 64})]
++        (webgpu/submit-webgpu! canvas frame)
++        (let [pipelines (into {} (map (juxt :id identity)) (:pipelines @log))
++              cmds (:commands (last (:passes @log)))
++              relevant (filterv #(#{:pipeline :stencil-ref :draw :draw-indexed} (first %)) cmds)
++              draw-index (first (keep-indexed (fn [i [op pid]]
++                                                (when (and (= :pipeline op)
++                                                           (not= "fs_stencil" (get-in pipelines [pid :fragment :entryPoint])))
++                                                  i))
++                                              relevant))
++              pipe (get pipelines (second (nth relevant draw-index)))
++              last-ref (last (filter #(= :stencil-ref (first %)) (take (+ draw-index 1) relevant)))
++              next-cmd (nth relevant (inc draw-index))]
++          (is (= "equal" (get-in pipe [:depthStencil :stencilFront :compare])))
++          (is (= [:stencil-ref 1] (if (= :stencil-ref (first next-cmd)) next-cmd last-ref))))))))
++
++
++(defn- read-clipped-frame!
++  [^js gpu-device frame]
++  (let [queue (.-queue gpu-device)
++        surface (.createTexture gpu-device #js {:size #js [64 64] :format "rgba8unorm" :usage 17})
++        context #js {:configure (fn [_]) :getCurrentTexture (fn [] surface)}
++        canvas #js {:width 64 :height 64 :getContext (fn [_] context)}
++        readback (.createBuffer gpu-device #js {:size (* 64 256) :usage 9})]
++    (.pushErrorScope gpu-device "validation")
++    (device/install-device! (device/canvas-state canvas) canvas gpu-device
++                            (pipeline/capabilities {}) "rgba8unorm")
++    (webgpu/submit-webgpu! canvas frame)
++    (let [encoder (.createCommandEncoder gpu-device)]
++      (.copyTextureToBuffer encoder #js {:texture surface}
++                            #js {:buffer readback :bytesPerRow 256} #js [64 64])
++      (.submit queue #js [(.finish encoder)]))
++    (-> (.popErrorScope gpu-device)
++        (.then (fn [err]
++                 (when err (throw (js/Error. (.-message err))))
++                 (.mapAsync readback 1)))
++        (.then (fn []
++                 (let [pixels (js/Uint8Array. (.getMappedRange readback))
++                       red (fn [x] (aget pixels (+ (* 47 256) (* 4 x))))]
++                   [(red 20) (red 52)])))
++        (.finally (fn []
++                    (.destroy readback)
++                    (.destroy surface))))))
++
++
++(deftest clipped-triangle-line-and-post-pixels
++  ;; The Node lane checks the command stream above. A browser runs the same
++  ;; lowered frames on WebGPU and reads back one covered pixel on each side.
++  (when (exists? js/document)
++    (async done
++           (-> (js/Promise.resolve)
++               (.then #(.requestAdapter (.-gpu js/navigator)))
++               (.then #(.requestDevice %))
++               (.then (fn [gpu-device]
++                        (-> (js/Promise.all
++                              (into-array
++                                (for [[kind frame] (clipped-draw-frames)]
++                                  (-> (read-clipped-frame! gpu-device frame)
++                                      (.then (fn [[inside outside]]
++                                               (is (pos? inside) (str kind " inside"))
++                                               (is (zero? outside) (str kind " outside"))))))))
++                            (.finally #(.destroy gpu-device)))))
++               (.catch #(is false (str "WebGPU readback failed: " %)))
++               (.finally done)))))
++
++
++(deftest native-xr-eye-depth-stencil-contract
++  (let [{:keys [canvas device log]} (recording-rig {:width 64 :height 64})
++        layer #js {:textureWidth 64 :textureHeight 64}
++        projection-opts (atom nil)
++        view #js {}
++        binding #js {:getPreferredColorFormat (constantly "bgra8unorm")
++                     :createProjectionLayer (fn [opts] (reset! projection-opts opts) layer)
++                     :getViewSubImage (fn [_ _]
++                                        #js {:getViewDescriptor (constantly #js {})
++                                             :colorTexture #js {:width 64 :height 64
++                                                                :createView (constantly view)}
++                                             :depthStencilTexture #js {:format (.-depthStencilFormat @projection-opts)
++                                                                       :createView (constantly view)}
++                                             :viewport #js {:x 0 :y 0 :width 64 :height 64}})}
++        old-binding (aget js/globalThis "XRGPUBinding")]
++    (try
++      (aset js/globalThis "XRGPUBinding" (fn [_ _] binding))
++      (let [session #js {:updateRenderState (fn [_])}
++            presenter ((xr/native-presenter device) session)
++            target ((:eye-target presenter) #js {})
++            frame (second (first (clipped-draw-frames)))
++            baseline @log]
++        (is (= "depth24plus-stencil8" (.-depthStencilFormat @projection-opts)))
++        (is (= "depth24plus-stencil8" (:depth-format target)))
++        (is (identical? view (:depth-view target)))
++        (doseq [bad-target [(dissoc target :depth-format)
++                            (assoc target :depth-format "depth24plus")
++                            (dissoc target :depth-view)]]
++          (let [err (rejection-data
++                      #(webgpu/submit-webgpu! canvas frame
++                                              {:eye-targets {:left target :right bad-target}}))]
++            (is (= [-8 :stencil-clip :right] ((juxt :code :capability :xr/eye) err)))
++            (is (= baseline @log) "preflight rejects before encoding either eye")))
++        (webgpu/submit-webgpu! canvas frame {:eye-targets (constantly target)})
++        (is (= 1 (:submits @log)))
++        (is (= ["clear" "clear"]
++               (mapv #(get-in % [:descriptor :depthStencilAttachment :stencilLoadOp])
++                     (:passes @log)))))
++      (finally
++        (if (undefined? old-binding)
++          (js-delete js/globalThis "XRGPUBinding")
++          (aset js/globalThis "XRGPUBinding" old-binding))))))
++
++
+ (deftest phase4-webgpu-glyph-2d-msdf-halo-and-multi-run
+   (testing "WebGPU dispatches MSDF halo text via wgsl/glyph-2d and emits Parameters + per-q_g runs"
+     (let [{:keys [canvas log]} (recording-rig {:width 128 :height 128})

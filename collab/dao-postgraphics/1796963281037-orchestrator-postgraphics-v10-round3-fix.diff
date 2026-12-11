@@ -1,0 +1,570 @@
+# Saved by the orchestrator. UNCOMMITTED round-3 fix diff on fix/postgraphics-v10-merge-review@4148cad9 in wt-postgraphics-v10-mergefix, 2026-12-11. Answers the Gemini review (1796961080000-*) and the Architect's adjudication (1796962207000-*).
+# 15 modified tracked files (git diff), then the new untracked .gitattributes. native/ and the shader bundle are byte-identical to 4148cad9.
+
+diff --git a/assets/shaders/simple_mesh.shaderbundle.sha256 b/assets/shaders/simple_mesh.shaderbundle.sha256
+index 8d743db7..609ddc7c 100644
+--- a/assets/shaders/simple_mesh.shaderbundle.sha256
++++ b/assets/shaders/simple_mesh.shaderbundle.sha256
+@@ -1,2 +1,4 @@
+ 7d8c2d12510a21e385da704e0d00422ccc96c8a2ab65351674ba40dde247734c  src/shaders/simple_mesh.vert
+ 0e2ec7f69263fea5392f031a76fbba049b77a3968722c2e416057b18cd83b09c  src/shaders/simple_mesh.frag
++34dc168369c221cf56f823bcc255e644b85eb73add378b7507cc2cd487b8b07b  src/shaders/simple_mesh.shaderbundle.json
++06237a7f65dc3b3868ee710f083fd73e9ae27bf83c60fabbf9fc4a741eec92d2  assets/shaders/simple_mesh.shaderbundle
+diff --git a/bin/compile-shaders.sh b/bin/compile-shaders.sh
+index bdbd5292..31de192f 100755
+--- a/bin/compile-shaders.sh
++++ b/bin/compile-shaders.sh
+@@ -31,13 +31,33 @@ fi
+ mkdir -p "$(dirname "$OUTPUT")"
+ 
+ cd "$ROOT"
++work="$(mktemp -d "$(dirname "$OUTPUT")/.simple-mesh.XXXXXX")"
++trap 'rm -rf "$work"' EXIT
++candidate="$work/simple_mesh.shaderbundle"
+ 
+ "$IMPELLERC" \
+   --runtime-stage-metal \
+   --runtime-stage-gles \
+   --runtime-stage-gles3 \
+   --runtime-stage-vulkan \
+-  "--sl=$OUTPUT" \
++  "--sl=$candidate" \
+   "--shader-bundle=$(cat "$BUNDLE_SPEC")"
+ 
++if ! cmp -s "$candidate" "$OUTPUT"; then
++  if [[ "${CHECK_BUNDLE:-0}" == 1 ]]; then
++    echo "Compiled shader bundle differs from $OUTPUT" >&2
++    exit 1
++  fi
++  mv "$candidate" "$OUTPUT"
++fi
++
++sources=(src/shaders/simple_mesh.vert src/shaders/simple_mesh.frag
++         src/shaders/simple_mesh.shaderbundle.json assets/shaders/simple_mesh.shaderbundle)
++if command -v sha256sum >/dev/null; then
++  sha256sum "${sources[@]}" > "$work/sources.sha256"
++else
++  shasum -a 256 "${sources[@]}" > "$work/sources.sha256"
++fi
++mv "$work/sources.sha256" "$OUTPUT.sha256"
++
+ echo "Compiled shader bundle: $OUTPUT"
+diff --git a/docs/design/dao.postgraphics.v10.md b/docs/design/dao.postgraphics.v10.md
+index 49bd02ac..6e38917c 100644
+--- a/docs/design/dao.postgraphics.v10.md
++++ b/docs/design/dao.postgraphics.v10.md
+@@ -107,7 +107,7 @@ Negotiate one explicit profile before encoding:
+ ### 2.5 Host Effect Handler Parity & Whole-Frame Execution Predicate (`wgpu.jolt`, `web.cljs`, `flutter.cljd`, `mock_wgpu.cljc`)
+ 
+ 1. **Whole-frame capability predicate (`frame-supported? [caps lowered]`):**
+-   - Evaluated **before** minting resource effects or executing any pass. Checks per-op flags (`:stencil-clip`, `:instanced-2d`, `:msdf-glyph`, `:custom-font-atlas`, `:gpu-font-atlas`, `:write-texture-region`, `:mesh-3d-lit`, `:mesh-3d-shadowed`, `:layout-2-post`, `:lru-eviction`) and **whole-frame ordering flags** (`:mixed-2d-3d-order`, `:offscreen-target-transitions`).
++   - Evaluated **before** minting resource effects or executing any pass. Checks per-op flags (`:stencil-clip`, `:instanced-2d`, `:msdf-glyph`, `:custom-font-atlas`, `:gpu-font-atlas`, `:write-texture-region`, `:mesh-3d-lit`, `:mesh-3d-shadowed`, `:layout-2-post`, `:stencil-clip-post`, `:lru-eviction`) and **whole-frame ordering flags** (`:mixed-2d-3d-order`, `:offscreen-target-transitions`).
+    - If any required flag is `false`, the adapter executes **nothing** and emits one correlated `{:event :wgpu/unsupported :req/id ... :device-epoch ... :capability <cap> :reason <msg>}` with zero side effects.
+ 
+    | Capability / Retirement Model | `wgpu.jolt` (`native/jolt-wgpu`) | `mock_wgpu.cljc` | `web.cljs` (WebGPU) | `web.cljs` (Canvas2D fallback) | `flutter.cljd` (current split) |
+@@ -194,7 +194,7 @@ Negotiate one explicit profile before encoding:
+ 
+ - `:clip/push-oriented-rect` and `:clip/push-path`, balanced with `:clip/pop` (max depth `<= 255`).
+ - **Whole-sequence attachment planning:** If any pass in a depth-preserving chain (primary surface, secondary surfaces, or 4× MSAA targets) uses stencil clipping, allocate that chain's shared depth-stencil attachment as `Depth24PlusStencil8` (`format = 6`, `depth_attachment = 2`) from the **first** pass in the chain.
+-- Stencil clipping applies to meshes, lines, and fullscreen post draws.
++- Meshes and lines take stencil clipping where the backend supports both the draw and stencil clipping. Fullscreen post draws take it only on browser WebGPU, which explicitly advertises `:stencil-clip-post`. Native layout-2 post kinds 18–21 require `depth_attachment = 0`, while a stencil mode requires `depth_attachment = 2`.
+ - Browser WebXR requests a stencil-capable projection layer. Preflight requires a declared stencil-capable depth attachment for each eye in a stencil-clipped pass.
+ - **Balanced stencil-zero invariant:** The first pass in any depth-preserving chain clears depth+stencil (`1.0`, `0`); every stencil-clipped pass balances pushes and pops, guaranteeing stencil is `0` at every pass exit.
+ - **Push / draw / pop protocol:**
+@@ -243,7 +243,7 @@ Negotiate one explicit profile before encoding:
+ - `:mesh-3d-light-limit` gives the host's maximum logical lights per lit mesh. WebGPU and Flutter report the fixed shader capacity of 8. Native layout 2 derives its capacity from the storage binding size. An over-limit draw is refused with `:mesh-light-limit-exceeded`.
+ - Mesh albedo may sample a color render target. A depth-only source is refused with `:mesh-albedo-requires-color-texture`.
+ - Shadowed meshes are native-only. Browser WebGPU advertises `:mesh-3d-shadowed false`, with its earlier shadow pipeline pending an owner decision.
+-- Native `mesh_unlit.wgsl:14`, `mesh.wgsl:18`, and `cascades.wgsl:36` apply `z = (z + w) * 0.5` to projections already in `[0, w]` (`math.cljc:486–501`), while WebGPU (`web/wgsl.cljs:115–116`) and the CPU raster use the projected depth directly. This admits geometry between the eye and near plane and uses only half the depth range for in-frustum geometry (`native/jolt-wgpu/probes/headless_readback.rs:1555` measures depth 0.25 for a quad at raw clip z = −0.5), and removal is planned in the "native depth contract" slice.
++- Native `mesh_unlit.wgsl:14`, `mesh.wgsl:18`, and `cascades.wgsl:36` apply `z = (z + w) * 0.5` to projections already in `[0, w]` (`math.cljc:486–501`), while WebGPU (`web/wgsl.cljs:176–178`) and the CPU raster use the projected depth directly. This admits geometry between the eye and near plane and uses only half the depth range for in-frustum geometry (`native/jolt-wgpu/probes/headless_readback.rs:1736–1740` confirms by pixel colour that the quad at raw clip z = −0.5 draws and occludes the later mesh), and removal is planned in the "native depth contract" slice.
+ - Native shadow visibility compares receiver depths in the caster's remapped depth space, `(z + 1) / 2`, and uses the final cascade beyond its split.
+ - Update `mock_wgpu.cljc:161` to validate storage offset alignment and binding size against negotiated limits.
+ - **Lighting convention (ratified 2026-12-11, Phase 5 Architect round 2 — supersedes v4 "Lighting" where they conflict):** a directional light's `:direction` is the **surface-to-light** vector, used as authored (no negation); `:material/specular` is used **as authored** (the specular colour is not sRGB-linearized; `:material/emissive`, light `:color` and `:fill` are linearized as before). The CPU raster (`raster.cljc`), native `mesh.wgsl`, and WebGPU `wgsl.cljs` follow this convention. Flutter software (`flutter/canvas.cljd`) linearizes light `:color` through the shared raster, and Flutter GPU linearizes the packed sRGB light colour in `src/shaders/simple_mesh.frag` through the committed `simple_mesh.shaderbundle`. Superseded as historical: v4's `L = -normalize(light.direction)` and its sRGB treatment of `:material/specular`; the `dao.postgraphics.wgpu.md` §2.1.4 items listing the positive direction and raw specular as deviations to fix; the `dao.postgraphics.flutter.md` shader sample negating the light direction.
+diff --git a/src/cljc/dao/postgraphics/math.cljc b/src/cljc/dao/postgraphics/math.cljc
+index 66b49075..75ac5bfd 100644
+--- a/src/cljc/dao/postgraphics/math.cljc
++++ b/src/cljc/dao/postgraphics/math.cljc
+@@ -318,6 +318,14 @@
+   (affine (nth m 0) (nth m 4) (nth m 1) (nth m 5) (nth m 12) (nth m 13)))
+ 
+ 
++(defn singular-2d-transform?
++  "True when the 2D affine model transform collapses area."
++  [model-m]
++  (when model-m
++    (let [{:keys [m00 m01 m10 m11]} (matrix4->affine model-m)]
++      (<= (mabs (- (* m00 m11) (* m01 m10))) 1.0e-12))))
++
++
+ (defn transform-point
+   [{:keys [m00 m01 m10 m11 tx ty]} [x y]]
+   [(+ (* m00 x) (* m01 y) tx) (+ (* m10 x) (* m11 y) ty)])
+diff --git a/src/cljc/dao/postgraphics/path.cljc b/src/cljc/dao/postgraphics/path.cljc
+index f517127b..b7c372ee 100644
+--- a/src/cljc/dao/postgraphics/path.cljc
++++ b/src/cljc/dao/postgraphics/path.cljc
+@@ -649,6 +649,16 @@
+     (if (neg? offset) (- r) r)))
+ 
+ 
++(defn dash-phase
++  "Normalize a dash offset into one period, in the same units as total."
++  [offset total]
++  (when-not (v/finite-number? offset)
++    (v/reject! ":stroke-dash-offset must be finite"))
++  (let [r (dash-remainder offset total)
++        phase (if (neg? r) (+ r total) r)]
++    (if (>= phase total) 0.0 phase)))
++
++
+ (defn- compile-dash-pattern
+   [dash dash-offset]
+   (when (some? dash)
+@@ -670,10 +680,7 @@
+         (not-any? #(nth % 3) intervals) :empty
+         (every? #(nth % 3) intervals) :solid
+         :else
+-        (let [off (double (or dash-offset 0.0))
+-              r (dash-remainder off actual-total)
+-              phase (if (neg? r) (+ r actual-total) r)
+-              start-pos (if (>= phase actual-total) 0.0 phase)
++        (let [start-pos (dash-phase (double (or dash-offset 0.0)) actual-total)
+               n (count intervals)
+               idx0 (loop [i 0]
+                      (let [[_ t1 _ _] (nth intervals i)]
+diff --git a/src/cljc/dao/postgraphics/wgpu_renderer.cljc b/src/cljc/dao/postgraphics/wgpu_renderer.cljc
+index f75a3804..aa2ff9c5 100644
+--- a/src/cljc/dao/postgraphics/wgpu_renderer.cljc
++++ b/src/cljc/dao/postgraphics/wgpu_renderer.cljc
+@@ -68,8 +68,18 @@
+    resource effects or executing any pass so unsupported frames fail atomically
+    with :wgpu/unsupported and zero side effects."
+   [caps lowered]
+-  (if (nil? caps)
++  (cond
++    (and (not (true? (:stencil-clip-post caps)))
++         (some #(and (= :draw/post (:op/kind %))
++                     (or (:stencil-clip %) (seq (:stencil-clips %))))
++               (mapcat :draws (:passes lowered))))
++    {:supported? false :capability :stencil-clip-post
++     :reason "Backend does not support stencil-clipped post-processing"}
++
++    (nil? caps)
+     {:supported? true}
++
++    :else
+     (let [l2-caps? (>= (or (:version caps) 0) 2)
+           cap? (fn [k]
+                  (if (contains? caps k)
+diff --git a/src/cljs/dao/postgraphics/web/canvas.cljs b/src/cljs/dao/postgraphics/web/canvas.cljs
+index 372fd152..de8da1c5 100644
+--- a/src/cljs/dao/postgraphics/web/canvas.cljs
++++ b/src/cljs/dao/postgraphics/web/canvas.cljs
+@@ -9,6 +9,7 @@
+     [dao.postgraphics.font :as font]
+     [dao.postgraphics.math :as math]
+     [dao.postgraphics.packing :as pack]
++    [dao.postgraphics.path :as path]
+     [dao.postgraphics.raster :as raster]
+     [dao.postgraphics.wgpu-renderer :as renderer]))
+ 
+@@ -207,22 +208,26 @@
+ 
+ 
+ (defn- stroke-current-path!
+-  [^js ctx op color]
+-  ;; Canvas retains the transform applied when building the current path.
+-  ;; Stroke that path in pixel coordinates so the pen and dashes stay uniform.
+-  (when-not (= :local (:transform-mode op))
+-    (.setTransform ctx 1 0 0 1 0 0))
+-  (set! (.-strokeStyle ctx) (->css-color color))
+-  (set! (.-lineWidth ctx) (double (get op :stroke-width 1.0)))
+-  (set! (.-lineJoin ctx) (name (get op :stroke-join :bevel)))
+-  (set! (.-lineCap ctx) (name (get op :stroke-cap :butt)))
+-  (set! (.-miterLimit ctx) (double (get op :miter-limit 4.0)))
+-  (when (fn? (.-setLineDash ctx))
+-    (.setLineDash ctx (into-array (:stroke-dash op)))
+-    (set! (.-lineDashOffset ctx) (if (seq (:stroke-dash op))
+-                                   (double (get op :stroke-dash-offset 0.0))
+-                                   0.0)))
+-  (.stroke ctx))
++  [^js ctx op color model-m]
++  (when-not (math/singular-2d-transform? model-m)
++    ;; Canvas retains the transform applied when building the current path.
++    ;; Stroke that path in pixel coordinates so the pen and dashes stay uniform.
++    (when-not (= :local (:transform-mode op))
++      (.setTransform ctx 1 0 0 1 0 0))
++    (set! (.-strokeStyle ctx) (->css-color color))
++    (set! (.-lineWidth ctx) (double (get op :stroke-width 1.0)))
++    (set! (.-lineJoin ctx) (name (get op :stroke-join :bevel)))
++    (set! (.-lineCap ctx) (name (get op :stroke-cap :butt)))
++    (set! (.-miterLimit ctx) (double (get op :miter-limit 4.0)))
++    (when (fn? (.-setLineDash ctx))
++      (let [dash (:stroke-dash op)]
++        (.setLineDash ctx (into-array dash))
++        (set! (.-lineDashOffset ctx)
++              (if (seq dash)
++                (let [pattern (if (odd? (count dash)) (concat dash dash) dash)]
++                  (path/dash-phase (get op :stroke-dash-offset 0.0) (reduce + 0.0 pattern)))
++                0.0))))
++    (.stroke ctx)))
+ 
+ 
+ (defn- trace-path!
+@@ -280,7 +285,7 @@
+       :draw/stroke-rect (let [[x y w h] (:rect op)]
+                           (.beginPath ctx)
+                           (.rect ctx x y w h)
+-                          (stroke-current-path! ctx op (:color op)))
++                          (stroke-current-path! ctx op (:color op) m))
+       :draw/fill-circle (let [[cx cy] (:center op)]
+                           (set! (.-fillStyle ctx) (->css-color (:color op)))
+                           (.beginPath ctx)
+@@ -290,7 +295,7 @@
+                             (.beginPath ctx)
+                             (.arc ctx cx cy (:radius op) 0 (* 2 js/Math.PI))
+                             (.closePath ctx)
+-                            (stroke-current-path! ctx op (:color op)))
++                            (stroke-current-path! ctx op (:color op) m))
+       :draw/path (do (trace-path! ctx (:segments op))
+                      (when-let [fill (:fill op)]
+                        (set! (.-fillStyle ctx) (->css-color fill))
+@@ -298,7 +303,7 @@
+                          (.fill ctx "evenodd")
+                          (.fill ctx)))
+                      (when-let [stroke (:stroke op)]
+-                       (stroke-current-path! ctx op stroke)))
++                       (stroke-current-path! ctx op stroke m)))
+       :draw/image (let [[x y w h] (:rect op)
+                         opacity (double (get op :opacity 1.0))
+                         resource (:resource op)
+diff --git a/src/cljs/dao/postgraphics/web/gpu.cljs b/src/cljs/dao/postgraphics/web/gpu.cljs
+index ddd5f5e8..f474c200 100644
+--- a/src/cljs/dao/postgraphics/web/gpu.cljs
++++ b/src/cljs/dao/postgraphics/web/gpu.cljs
+@@ -42,6 +42,7 @@
+    :mesh-3d-light-limit pack/max-packed-lights
+    :mesh-3d-shadowed false
+    :layout-2-post true
++   :stencil-clip-post true
+    :lru-eviction true})
+ 
+ 
+@@ -156,6 +157,8 @@
+                                       (not= pipeline/stencil-format depth-fmt)))
+                 (pipeline/unsupported! "XR eye depth attachment lacks stencil aspect"
+                                        {:capability :stencil-clip, :xr/eye eye}))
++              (when-not (:depth-view target)
++                (pipeline/unsupported! "XR eye depth attachment missing" {:xr/eye eye}))
+               (cond-> (assoc target :eye eye, :depth-format (or depth-fmt pipeline/depth-format))
+                 (:xr/multiview-eyes pass)
+                 (assoc :multiview (get (:xr/multiview-eyes pass) eye)))))
+@@ -321,7 +324,9 @@
+      :over-canvas        the transparent canvas :over-layer passes present
+                          to (see dao.postgraphics.web.platform-view)
+      :eye-targets        fn of :left | :right answering one XR eye's
+-                         attachments {:view :depth-view :depth-format :width :height}
++                         attachments {:view :depth-view :depth-format :width :height}.
++                         Omitting :depth-format declares depth24plus, which
++                         is valid only for passes without stencil clipping.
+      :submit-layers!     fn called with resolved XR compositor layers when present
+      :persistent-targets the host's persistent-target state {id descriptor};
+                          ids named here live across frames, every other
+@@ -332,9 +337,6 @@
+    (let [support (renderer/frame-supported? capabilities lowered)
+          _ (when-not (:supported? support)
+              (pipeline/unsupported! (:reason support) (select-keys support [:capability :reason])))
+-         passes (:passes lowered)
+-         {:keys [pass-stencil? stencil-targets]} (stencil-chain-plan passes)
+-         eye-attachments (mapv #(eye-attachments! %1 %2 (:eye-targets opts)) passes pass-stencil?)
+          state-atom (device/canvas-state canvas)]
+      (case (:state @state-atom)
+        (:idle :lost) (do (device/start-init! state-atom canvas)
+@@ -346,7 +348,10 @@
+        (:unsupported :failed) (pipeline/unsupported! "WebGPU device unavailable"
+                                                      {:state (:state @state-atom)})
+        :ready
+-       (let [ctx (assoc (device/context state-atom
++       (let [passes (:passes lowered)
++             {:keys [pass-stencil? stencil-targets]} (stencil-chain-plan passes)
++             eye-attachments (mapv #(eye-attachments! %1 %2 (:eye-targets opts)) passes pass-stencil?)
++             ctx (assoc (device/context state-atom
+                                         (:target-registry lowered)
+                                         (:persistent-targets opts))
+                         :canvas canvas, :opts opts,
+diff --git a/src/cljs/dao/postgraphics/web/gpu/draw.cljs b/src/cljs/dao/postgraphics/web/gpu/draw.cljs
+index 90e3dac6..25d4937e 100644
+--- a/src/cljs/dao/postgraphics/web/gpu/draw.cljs
++++ b/src/cljs/dao/postgraphics/web/gpu/draw.cljs
+@@ -41,13 +41,6 @@
+   (res/f32 (apply concat vertices)))
+ 
+ 
+-(defn- singular-2d-transform?
+-  [model-m]
+-  (when model-m
+-    (let [{:keys [m00 m01 m10 m11]} (math/matrix4->affine model-m)]
+-      (<= (math/mabs (- (* m00 m11) (* m01 m10))) 1.0e-12))))
+-
+-
+ (defn active-draw?
+   "True when a lowered draw emits GPU work rather than eliding as a no-op
+    (empty :instances, empty :draw/mesh-2d, or singular 2D transform)."
+@@ -59,7 +52,7 @@
+         raw3d? (contains? #{:draw3d/triangles :draw3d/lines} kind)]
+     (not (or (and (contains? op :instances) (empty? (:instances op)))
+              (and (not mesh?) (not post?) (not raw3d?)
+-                  (:model-m draw) (singular-2d-transform? (:model-m draw)))
++                  (:model-m draw) (math/singular-2d-transform? (:model-m draw)))
+              (and (= :draw/mesh-2d kind)
+                   (or (empty? (:vertices op)) (empty? (:indices op))))))))
+ 
+@@ -208,7 +201,7 @@
+         model-m (:model-m clip)
+         [_ _ vw vh] (attachment-viewport attachments)
+         scissor (or (:scissor clip) [0 0 vw vh])
+-        [verts tx] (if (singular-2d-transform? model-m)
++        [verts tx] (if (math/singular-2d-transform? model-m)
+                      [[] (math/identity-mat4)]
+                      (case ckind
+                        :oriented-rect
+diff --git a/src/cljs/dao/postgraphics/web/xr.cljs b/src/cljs/dao/postgraphics/web/xr.cljs
+index f207544d..e96ecd97 100644
+--- a/src/cljs/dao/postgraphics/web/xr.cljs
++++ b/src/cljs/dao/postgraphics/web/xr.cljs
+@@ -264,8 +264,8 @@
+                  ^js depth (.-depthStencilTexture image)
+                  ^js vp (.-viewport image)]
+              {:view (.createView color descriptor)
+-              :depth-view (.createView depth descriptor)
+-              :depth-format (.-format depth)
++              :depth-view (when depth (.createView depth descriptor))
++              :depth-format (when depth (.-format depth))
+               :color-format format
+               :width (.-width color) :height (.-height color)
+               :viewport [(.-x vp) (.-y vp) (.-width vp) (.-height vp)]}))}))))
+diff --git a/test/dao/postgraphics/flutter_test.cljd b/test/dao/postgraphics/flutter_test.cljd
+index c44b43f1..4f807193 100644
+--- a/test/dao/postgraphics/flutter_test.cljd
++++ b/test/dao/postgraphics/flutter_test.cljd
+@@ -1,5 +1,7 @@
+ (ns dao.postgraphics.flutter-test
+-  (:require ["dart:io" :as dart-io]
++  (:require ["dart:core" :as dart-core]
++            ["dart:io" :as dart-io]
++            ["dart:isolate" :as isolate]
+             ["package:crypto/crypto.dart" :as crypto]
+             [clojure.string :as str]
+             [clojure.test :refer [deftest is testing]]
+@@ -9,23 +11,32 @@
+             [dao.postgraphics.packing :as packing]))
+ 
+ 
++(defn- repo-file
++  [path]
++  (if-let [^dart-core/Uri lib (isolate/Isolate.resolvePackageUriSync
++                                (dart-core/Uri.parse "package:datomworld_cljd/"))]
++    (dart-io/File.fromUri (.resolve lib (str "../" path)))
++    (throw (ex-info "Cannot resolve the datomworld_cljd package root" {:path path}))))
++
++
+ (deftest flutter-mesh-linearizes-packed-light-color
+   (let [draw {:lights [{:kind :ambient :color [0.5 0.25 0.75] :intensity 0.8}]}
+         packed (packing/packed-lighting-block draw)
+-        shader (.readAsStringSync (dart-io/File. "src/shaders/simple_mesh.frag"))]
++        shader (.readAsStringSync (repo-file "src/shaders/simple_mesh.frag"))]
+     (is (= [0.5 0.25 0.75 0.8] (subvec packed 12 16)))
+     (is (str/includes? shader "vec3 lc = srgbToLinear(colorIntensity.rgb);"))))
+ 
+ 
+ (deftest flutter-mesh-bundle-source-stamp-is-current
+-  (let [sources ["src/shaders/simple_mesh.vert" "src/shaders/simple_mesh.frag"]
+-        stamp (.readAsStringSync (dart-io/File. "assets/shaders/simple_mesh.shaderbundle.sha256"))
++  (let [inputs ["src/shaders/simple_mesh.vert" "src/shaders/simple_mesh.frag"
++                "src/shaders/simple_mesh.shaderbundle.json" "assets/shaders/simple_mesh.shaderbundle"]
++        stamp (.readAsStringSync (repo-file "assets/shaders/simple_mesh.shaderbundle.sha256"))
+         current (str/join "\n"
+-                          (for [source sources]
+-                            (str (.convert crypto/sha256 (.readAsBytesSync (dart-io/File. source)))
++                          (for [source inputs]
++                            (str (.convert crypto/sha256 (.readAsBytesSync (repo-file source)))
+                                  "  " source)))]
+-    (is (= (str/trim stamp) current)
+-        "Rebuild with bin/compile-shaders.sh and refresh the source SHA-256 stamp.")))
++    (is (= (str/trim (str/replace stamp "\r\n" "\n")) current)
++        "Rebuild the bundle and its SHA-256 stamp with bin/compile-shaders.sh.")))
+ 
+ 
+ (deftest backend-selection-is-explicit
+diff --git a/test/dao/postgraphics/path_test.cljc b/test/dao/postgraphics/path_test.cljc
+index 2091cd34..f50d9d5a 100644
+--- a/test/dao/postgraphics/path_test.cljc
++++ b/test/dao/postgraphics/path_test.cljc
+@@ -349,6 +349,18 @@
+         (is (near? 0 (coverage stroke [(+ start 1.75) 20])))))))
+ 
+ 
++(deftest direct-stroke-expansion-refuses-infinite-dash-offsets
++  (let [line [{:points [[10 20] [20 20]] :closed? false}]]
++    (doseq [offset [##Inf ##-Inf]]
++      (let [error (try
++                    (p/expand-stroke line {:width 4 :stroke-dash [1 2]
++                                           :stroke-dash-offset offset :color white})
++                    nil
++                    (catch #?(:cljd Object :cljs js/Error :default Exception) e e))]
++        (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
++        (is (re-find #":stroke-dash-offset" (or (ex-message error) "")))))))
++
++
+ (deftest phase3-stroke-dashing-and-offsets
+   ;; Odd-length pattern [8] doubles cleanly to [8 8].
+   (let [line [{:points [[10 20] [50 20]] :closed? false}]
+diff --git a/test/dao/postgraphics/web/canvas_test.cljs b/test/dao/postgraphics/web/canvas_test.cljs
+index 6a9cb6aa..42a75c41 100644
+--- a/test/dao/postgraphics/web/canvas_test.cljs
++++ b/test/dao/postgraphics/web/canvas_test.cljs
+@@ -475,4 +475,34 @@
+           (is (= [255 0 255]
+                  (mapv (fn [d] (red (+ 16 (* d dx)) (+ 72 (* d dy)))) [3 9 16])))
+           (is (zero? (red (+ 16 (* 3 dx) (* 3 dy))
+-                          (+ 72 (* 3 dy) (* 3 dx))))))))))
++                          (+ 72 (* 3 dy) (* 3 dx)))))))))
++  (testing "large dash offsets keep their phase and singular transforms elide strokes"
++    (doseq [[transform op phase points expected]
++            (concat
++              (for [offset [1.0e20 1.0e39]]
++                [{:op/kind :transform/push :scale [2 1]}
++                 {:segments [[:move-to 8 8] [:line-to 28 8]]
++                  :stroke-dash [1 2] :stroke-dash-offset offset}
++                 1.0 [[16 71] [18 71] [19 71]] [0 255 0]])
++              [[{:op/kind :transform/push :scale [0 1] :translate [16 0]}
++                {:segments [[:move-to 8 8] [:line-to 8 28]]}
++                nil [[16 66]] [0]]])]
++      (let [{:keys [canvas ctx calls]} (fake-canvas 80 80)
++            frame (lower/lower-frame [transform (assoc op :op/kind :draw/path
++                                                       :stroke [1 0 0 1] :stroke-width 4)
++                                      {:op/kind :transform/pop}]
++                                     {:viewport-width 80 :viewport-height 80})]
++        (canvas/submit-software! canvas frame)
++        (is (= (some? phase) (contains? (call-names calls) :stroke)))
++        (when (some? phase)
++          (is (= phase (.-lineDashOffset ctx))))
++        (when (exists? js/document)
++          (let [surface (.createElement js/document "canvas")
++                _ (set! (.-width surface) 80)
++                _ (set! (.-height surface) 80)
++                ^js pixels (.getContext surface "2d")]
++            (canvas/submit-software! surface frame)
++            (is (= expected
++                   (mapv (fn [[x y]]
++                           (aget (.-data (.getImageData pixels x y 1 1)) 0))
++                         points)))))))))
+diff --git a/test/dao/postgraphics/web/gpu_test.cljs b/test/dao/postgraphics/web/gpu_test.cljs
+index 813865e0..5514bb8e 100644
+--- a/test/dao/postgraphics/web/gpu_test.cljs
++++ b/test/dao/postgraphics/web/gpu_test.cljs
+@@ -1151,6 +1151,33 @@
+                (.finally done)))))
+ 
+ 
++(deftest xr-eye-preflight-waits-for-webgpu-readiness
++  (let [canvas #js {}
++        state (device/canvas-state canvas)
++        frame (second (first (clipped-draw-frames)))
++        provider-calls (atom [])
++        opts {:eye-targets (fn [eye] (swap! provider-calls conj eye) nil)}]
++    (with-redefs [device/start-init! (fn [state-atom _] (swap! state-atom assoc :state :initializing))]
++      (doseq [initial-state [:idle :initializing]]
++        (swap! state assoc :state initial-state)
++        (let [err (rejection-data #(webgpu/submit-webgpu! canvas frame opts))]
++          (is (= :not-ready (:dao.postgraphics/reason err)))
++          (is (= :initializing (:state @state)))
++          (is (empty? @provider-calls)))))))
++
++
++(deftest unclipped-xr-eye-defaults-to-depth24plus
++  (let [{:keys [canvas log]} (recording-rig {:width 64 :height 64})
++        target {:view #js {} :depth-view #js {} :width 64 :height 64}
++        frame (lower/lower-frame [{:op/kind :draw/fill-rect :rect [0 0 8 8]
++                                   :color [1 0 0 1]}]
++                                 (lower-opts 64 64))]
++    (webgpu/submit-webgpu! canvas frame {:eye-targets (constantly target)})
++    (is (= 2 (count (:passes @log))))
++    (is (= 1 (:submits @log)))
++    (is (= ["depth24plus"] (mapv #(get-in % [:depthStencil :format]) (:pipelines @log))))))
++
++
+ (deftest native-xr-eye-depth-stencil-contract
+   (let [{:keys [canvas device log]} (recording-rig {:width 64 :height 64})
+         layer #js {:textureWidth 64 :textureHeight 64}
+@@ -1158,12 +1185,13 @@
+         view #js {}
+         binding #js {:getPreferredColorFormat (constantly "bgra8unorm")
+                      :createProjectionLayer (fn [opts] (reset! projection-opts opts) layer)
+-                     :getViewSubImage (fn [_ _]
++                     :getViewSubImage (fn [_ ^js eye]
+                                         #js {:getViewDescriptor (constantly #js {})
+                                              :colorTexture #js {:width 64 :height 64
+                                                                 :createView (constantly view)}
+-                                             :depthStencilTexture #js {:format (.-depthStencilFormat @projection-opts)
+-                                                                       :createView (constantly view)}
++                                             :depthStencilTexture (when-not (.-noDepth eye)
++                                                                    #js {:format (.-depthStencilFormat @projection-opts)
++                                                                         :createView (constantly view)})
+                                              :viewport #js {:x 0 :y 0 :width 64 :height 64}})}
+         old-binding (aget js/globalThis "XRGPUBinding")]
+     (try
+@@ -1171,14 +1199,18 @@
+       (let [session #js {:updateRenderState (fn [_])}
+             presenter ((xr/native-presenter device) session)
+             target ((:eye-target presenter) #js {})
++            no-depth ((:eye-target presenter) #js {:noDepth true})
+             frame (second (first (clipped-draw-frames)))
+             baseline @log]
+         (is (= "depth24plus-stencil8" (.-depthStencilFormat @projection-opts)))
+         (is (= "depth24plus-stencil8" (:depth-format target)))
+         (is (identical? view (:depth-view target)))
++        (is (nil? (:depth-view no-depth)))
++        (is (nil? (:depth-format no-depth)))
+         (doseq [bad-target [(dissoc target :depth-format)
+                             (assoc target :depth-format "depth24plus")
+-                            (dissoc target :depth-view)]]
++                            (dissoc target :depth-view)
++                            no-depth]]
+           (let [err (rejection-data
+                       #(webgpu/submit-webgpu! canvas frame
+                                               {:eye-targets {:left target :right bad-target}}))]
+diff --git a/test/dao/postgraphics/wgpu_renderer_test.cljc b/test/dao/postgraphics/wgpu_renderer_test.cljc
+index ca5f3452..f2e80f1e 100644
+--- a/test/dao/postgraphics/wgpu_renderer_test.cljc
++++ b/test/dao/postgraphics/wgpu_renderer_test.cljc
+@@ -3459,6 +3459,22 @@
+       (is (pos? (get-in r-parent-fail [:residency-buckets :quarantined-destroy-bytes]))))))
+ 
+ 
++(deftest stencil-clipped-post-requires-explicit-capability
++  (let [source [{:op/kind :target/push :target/id :src :target/width 16 :target/height 16}
++                {:op/kind :target/pop}]
++        post {:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :src}}
++        unclipped (lower/lower-frame (conj source post) config)
++        clipped (lower/lower-frame (into source [{:op/kind :clip/push-oriented-rect :rect [0 0 8 8]}
++                                                 post {:op/kind :clip/pop}])
++                                   config)
++        caps {:version 2 :stencil-clip true :layout-2-post true}]
++    (doseq [host [nil caps (assoc caps :stencil-clip-post false)]]
++      (is (= [false :stencil-clip-post]
++             ((juxt :supported? :capability) (renderer/frame-supported? host clipped))))
++      (is (:supported? (renderer/frame-supported? host unclipped))))
++    (is (:supported? (renderer/frame-supported? (assoc caps :stencil-clip-post true) clipped)))))
++
++
+ (deftest v10-phase3-layout1-refuses-phase3-ops-with-wgpu-unsupported
+   ;; Both layout-1 mocks (:legacy-mock) and decoded raw native layout-1 capabilities
+   ;; (omitting layout-2 keys) must reject Phase 3 ops atomically with :wgpu/unsupported.
+
+=== new file: .gitattributes ===
+/src/shaders/simple_mesh.vert text eol=lf
+/src/shaders/simple_mesh.frag text eol=lf
+/src/shaders/simple_mesh.shaderbundle.json text eol=lf
+/assets/shaders/simple_mesh.shaderbundle.sha256 text eol=lf
+/assets/shaders/simple_mesh.shaderbundle binary

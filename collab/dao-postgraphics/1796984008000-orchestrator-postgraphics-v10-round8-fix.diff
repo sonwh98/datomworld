@@ -1,0 +1,108 @@
+diff --git a/bin/compile-shaders.sh b/bin/compile-shaders.sh
+index 42d55755..ff600f15 100755
+--- a/bin/compile-shaders.sh
++++ b/bin/compile-shaders.sh
+@@ -28,15 +28,28 @@ if [ ! -x "$IMPELLERC" ]; then
+   exit 1
+ fi
+ 
++# Anchor a possibly-relative directory to the caller's working directory so
++# that neither mktemp parent below can stay relative: a relative path (e.g.
++# CHECK_BUNDLE=1 TMPDIR=. run from outside the repository) would resolve
++# against $ROOT once the script cd's below, stranding the directory in the
++# caller's cwd.  A trailing slash (macOS TMPDIR carries one) is tolerated by
++# the raw join.  This must run before any cd.
++abs_dir() {
++  case "$1" in
++    /*) printf '%s' "$1" ;;
++    *) printf '%s' "${PWD%/}/$1" ;;
++  esac
++}
++
+ if [[ "${CHECK_BUNDLE:-0}" == 1 ]]; then
+   if [[ ! -f "$OUTPUT" ]]; then
+     echo "Compiled shader bundle is missing: $OUTPUT" >&2
+     exit 1
+   fi
+-  work="$(mktemp -d "${TMPDIR:-/tmp}/.simple-mesh.XXXXXX")"
++  work="$(mktemp -d "$(abs_dir "${TMPDIR:-/tmp}")/.simple-mesh.XXXXXX")"
+ else
+   mkdir -p "$(dirname "$OUTPUT")"
+-  work="$(mktemp -d "$(dirname "$OUTPUT")/.simple-mesh.XXXXXX")"
++  work="$(mktemp -d "$(abs_dir "$(dirname "$OUTPUT")")/.simple-mesh.XXXXXX")"
+ fi
+ trap 'rm -rf "$work"' EXIT
+ 
+diff --git a/src/cljs/dao/postgraphics/web/canvas.cljs b/src/cljs/dao/postgraphics/web/canvas.cljs
+index 86bbbefa..51b0c1ff 100644
+--- a/src/cljs/dao/postgraphics/web/canvas.cljs
++++ b/src/cljs/dao/postgraphics/web/canvas.cljs
+@@ -416,14 +416,23 @@
+                (not (and (= :draw-2d pipeline) (contains? op :instances) (empty? (:instances op))))
+                (not (math/singular-2d-transform? model-m)))
+       (doseq [clip stencil-clips]
+-        (math/matrix4->affine (:model-m clip)))
++        (math/matrix4->affine (:model-m clip))
++        ;; Direct submissions can carry a malformed path clip; apply-clips!
++        ;; indexes :segments after the blit, so validate them here too.
++        (when (= :path (:clip/kind clip))
++          (v/check-path-segments! (get-in clip [:op :segments]))))
+       (when (= :draw-2d pipeline)
+         ;; Direct submissions can have the mesh kind only on the op.
+         (when (and (= :draw/mesh-2d kind) (not= :draw/mesh-2d (:op/kind draw)))
+           (unsupported! :mesh-2d "Canvas2D backend does not support 2D mesh rendering"))
+         (when (and (#{:draw/fill-circle :draw/stroke-circle} kind)
+                    (not (and (v/finite-number? (:radius op)) (> (:radius op) 0.0))))
+-          (v/reject! (str kind " :radius must be > 0")))))
++          (v/reject! (str kind " :radius must be > 0")))
++        ;; Direct submissions can carry malformed segments; trace-path!
++        ;; indexes them after the blit, so validate before touching the
++        ;; canvas (lowering already validates them for lowered frames).
++        (when (= :draw/path kind)
++          (v/check-path-segments! (:segments op)))))
+     (when (and (= :draw-2d pipeline) (#{:draw/stroke-rect :draw/stroke-circle :draw/path} kind))
+       (when-some [dash (:stroke-dash op)]
+         (v/check-dash-pattern! dash)
+diff --git a/test/dao/postgraphics/web/canvas_test.cljs b/test/dao/postgraphics/web/canvas_test.cljs
+index 163b93fb..17e459b5 100644
+--- a/test/dao/postgraphics/web/canvas_test.cljs
++++ b/test/dao/postgraphics/web/canvas_test.cljs
+@@ -521,6 +521,38 @@
+       (is (empty? @calls)))))
+ 
+ 
++(deftest submit-software-refuses-malformed-path-segments-before-blitting
++  (let [{:keys [canvas calls]} (fake-canvas 80 80)
++        draw {:pipeline :draw-2d :model-m identity-mvp
++              :op {:op/kind :draw/path
++                   :segments [[:move-to 0 0] [:line-to 4]]
++                   :fill [1 0 0 1]}}
++        error (try
++                (canvas/submit-software! canvas {:passes [{:draws [draw]}]})
++                nil
++                (catch js/Error e e))]
++    (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
++    (is (re-find #"draw/path has an invalid segment" (ex-message error)))
++    (is (empty? @calls)
++        "the rejection happens before the blit and any Canvas2D call")))
++
++
++(deftest submit-software-refuses-malformed-path-clip-before-blitting
++  (let [{:keys [canvas calls]} (fake-canvas 80 80)
++        draw {:pipeline :draw-2d :model-m identity-mvp
++              :op {:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
++              :stencil-clips [{:clip/kind :path :model-m identity-mvp
++                               :op {:segments [[:move-to 0 0] [:line-to 4]]}}]}
++        error (try
++                (canvas/submit-software! canvas {:passes [{:draws [draw]}]})
++                nil
++                (catch js/Error e e))]
++    (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
++    (is (re-find #"draw/path has an invalid segment" (ex-message error)))
++    (is (empty? @calls)
++        "the rejection happens before the blit and any Canvas2D call")))
++
++
+ (deftest screen-space-dashes-under-nonuniform-scale
+   (doseq [[end [dx dy]] [[[28 8] [1 0]] [[8 28] [0 -1]]]]
+     (let [{:keys [canvas ctx calls]} (fake-canvas 80 80)

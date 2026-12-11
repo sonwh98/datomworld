@@ -1,0 +1,186 @@
+diff --git a/src/cljc/dao/postgraphics/validation.cljc b/src/cljc/dao/postgraphics/validation.cljc
+index 32575c75..4acf3488 100644
+--- a/src/cljc/dao/postgraphics/validation.cljc
++++ b/src/cljc/dao/postgraphics/validation.cljc
+@@ -91,7 +91,8 @@
+ (defn check-dash-pattern!
+   "Validates a :stroke-dash pattern vector: non-empty sequence of finite
+    non-negative numbers with at least one positive value, every positive
+-   entry >= MIN_DASH_INTERVAL (1e-6), and doubled total period >= MIN_DASH_PERIOD (0.05)."
++   entry >= MIN_DASH_INTERVAL (1e-6), and a finite total period (doubling
++   odd patterns) >= MIN_DASH_PERIOD (0.05)."
+   [dash]
+   (when-not (and (sequential? dash)
+                  (seq dash)
+@@ -101,8 +102,9 @@
+   (when (some #(let [d (double %)] (and (pos? d) (< d MIN_DASH_INTERVAL))) dash)
+     (reject! (str ":stroke-dash positive intervals must be >= " MIN_DASH_INTERVAL)))
+   (let [pat (mapv double dash)
+-        s (reduce + 0.0 pat)
+-        period (if (odd? (count pat)) (* 2.0 s) s)]
++        period (reduce + 0.0 (if (odd? (count pat)) (into pat pat) pat))]
++    (when-not (finite-number? period)
++      (reject! ":stroke-dash total period must be finite"))
+     (when (< period MIN_DASH_PERIOD)
+       (reject! (str ":stroke-dash total period must be >= " MIN_DASH_PERIOD))))
+   dash)
+diff --git a/src/cljs/dao/postgraphics/web/canvas.cljs b/src/cljs/dao/postgraphics/web/canvas.cljs
+index 56cd3b80..bb749307 100644
+--- a/src/cljs/dao/postgraphics/web/canvas.cljs
++++ b/src/cljs/dao/postgraphics/web/canvas.cljs
+@@ -11,6 +11,7 @@
+     [dao.postgraphics.packing :as pack]
+     [dao.postgraphics.path :as path]
+     [dao.postgraphics.raster :as raster]
++    [dao.postgraphics.validation :as v]
+     [dao.postgraphics.wgpu-renderer :as renderer]))
+ 
+ 
+@@ -163,7 +164,9 @@
+                      (let [[px py] (math/transform-point aff [x y])]
+                        [px (- height py)]))]]
+     (.beginPath ctx)
+-    (case kind
++    (case (if (math/singular-2d-transform? model-m) :empty kind)
++      :empty (.clip ctx)
++
+       :oriented-rect
+       (let [[rx ry rw rh] (:rect op)
+             [p0 p1 p2 p3] (mapv (fn [[x y]] (pt x y))
+@@ -261,7 +264,8 @@
+   (let [op (:op draw)
+         kind (:op/kind op)
+         m (:model-m draw)]
+-    (when-not (math/singular-2d-transform? m)
++    (when-not (or (and (contains? op :instances) (empty? (:instances op)))
++                  (math/singular-2d-transform? m))
+       (when (seq (:instances op))
+         (unsupported! :instanced-2d "Canvas2D backend does not support instanced 2D rendering"))
+       (when (= :draw/mesh-2d kind)
+@@ -411,6 +415,11 @@
+   [^js canvas lowered]
+   (doseq [pass (:passes lowered)
+           draw (:draws pass)]
++    (when (and (= :draw-2d (:pipeline draw))
++               (#{:draw/stroke-rect :draw/stroke-circle :draw/path}
++                (get-in draw [:op :op/kind])))
++      (when-some [dash (get-in draw [:op :stroke-dash])]
++        (v/check-dash-pattern! dash)))
+     (when (and (#{:draw3d/mesh :draw3d/triangles :draw3d/lines} (:op/kind draw))
+                (seq (:stencil-clips draw)))
+       (unsupported! :stencil-clip "Canvas2D backend does not support stencil clipping on 3D draws"))
+diff --git a/src/cljs/dao/postgraphics/web/gpu.cljs b/src/cljs/dao/postgraphics/web/gpu.cljs
+index f474c200..7374d87b 100644
+--- a/src/cljs/dao/postgraphics/web/gpu.cljs
++++ b/src/cljs/dao/postgraphics/web/gpu.cljs
+@@ -159,6 +159,8 @@
+                                        {:capability :stencil-clip, :xr/eye eye}))
+               (when-not (:depth-view target)
+                 (pipeline/unsupported! "XR eye depth attachment missing" {:xr/eye eye}))
++              (when-not (:view target)
++                (pipeline/unsupported! "XR eye color attachment missing" {:xr/eye eye}))
+               (cond-> (assoc target :eye eye, :depth-format (or depth-fmt pipeline/depth-format))
+                 (:xr/multiview-eyes pass)
+                 (assoc :multiview (get (:xr/multiview-eyes pass) eye)))))
+diff --git a/test/dao/postgraphics/lowering_test.cljc b/test/dao/postgraphics/lowering_test.cljc
+index 126400a2..252adf1f 100644
+--- a/test/dao/postgraphics/lowering_test.cljc
++++ b/test/dao/postgraphics/lowering_test.cljc
+@@ -1014,6 +1014,17 @@
+       (is (= :validation-failure (reason [bad])) (pr-str bad)))))
+ 
+ 
++(deftest dash-period-overflow-is-rejected-at-frame-validation
++  (doseq [dash [[1.0e308 1.0e308] [1.0e308]]]
++    (let [error (try
++                  (lower/validate-frame! [{:op/kind :draw/stroke-rect :rect [0 0 10 10]
++                                           :color [1 0 0 1] :stroke-dash dash}])
++                  nil
++                  (catch #?(:cljd Object :cljs js/Error :default Exception) e e))]
++      (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
++      (is (re-find #":stroke-dash total period must be finite" (or (ex-message error) ""))))))
++
++
+ (deftest phase3-mesh-2d-and-instances-lowering
+   (let [opts {:viewport-width 100 :viewport-height 100 :supports-image? true :supports-render-targets? true}
+         reason (fn [ops]
+diff --git a/test/dao/postgraphics/web/canvas_test.cljs b/test/dao/postgraphics/web/canvas_test.cljs
+index b55b9c4e..a9fb51c1 100644
+--- a/test/dao/postgraphics/web/canvas_test.cljs
++++ b/test/dao/postgraphics/web/canvas_test.cljs
+@@ -446,6 +446,20 @@
+     (is (empty? @calls))))
+ 
+ 
++(deftest submit-software-refuses-overflowing-dash-period-before-blitting
++  (let [{:keys [canvas calls]} (fake-canvas 80 80)
++        frame (lower/lower-frame [{:op/kind :draw/stroke-rect :rect [0 0 10 10]
++                                   :color [1 0 0 1]}]
++                                 {:viewport-width 80 :viewport-height 80})
++        malformed (assoc-in frame [:passes 0 :draws 0 :op :stroke-dash] [1.0e308 1.0e308])
++        error (try
++                (canvas/submit-software! canvas malformed)
++                nil
++                (catch js/Error e e))]
++    (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
++    (is (empty? @calls))))
++
++
+ (deftest screen-space-dashes-under-nonuniform-scale
+   (doseq [[end [dx dy]] [[[28 8] [1 0]] [[8 28] [0 -1]]]]
+     (let [{:keys [canvas ctx calls]} (fake-canvas 80 80)
+@@ -525,4 +539,29 @@
+               _ (set! (.-height surface) 80)
+               ^js pixels (.getContext surface "2d")]
+           (canvas/submit-software! surface frame)
+-          (is (zero? (aget (.-data (.getImageData pixels 17 65 1 1)) 0))))))))
++          (is (zero? (aget (.-data (.getImageData pixels 17 65 1 1)) 0)))))))
++  (testing "empty image instances and near-singular stencil clips paint no pixels"
++    (let [opts {:viewport-width 80 :viewport-height 80 :supports-image? true}
++          placeholder {:op/kind :draw/image :rect [16 8 4 12]
++                       :image/source :image/placeholder}
++          empty-instances (lower/lower-frame [(assoc placeholder :instances [])] opts)
++          empty-clip (lower/lower-frame
++                       [{:op/kind :transform/push :scale [1.0e-13 1] :translate [16 0]}
++                        {:op/kind :clip/push-oriented-rect :rect [0 8 4.0e13 12]}
++                        {:op/kind :transform/pop}
++                        {:op/kind :draw/fill-rect :rect [16 8 4 12] :color [1 0 0 1]}
++                        {:op/kind :clip/pop}]
++                       opts)]
++      (doseq [[frame expected] [[empty-instances []]
++                                [empty-clip [:beginPath :rect :clip :beginPath :clip :fillRect]]]]
++        (let [{:keys [canvas calls]} (fake-canvas 80 80)]
++          (canvas/submit-software! canvas frame)
++          (is (= expected (filterv #{:beginPath :rect :moveTo :lineTo :closePath :clip :fillRect :drawImage}
++                                   (mapv first @calls)))))
++        (when (exists? js/document)
++          (let [surface (.createElement js/document "canvas")
++                _ (set! (.-width surface) 80)
++                _ (set! (.-height surface) 80)
++                ^js pixels (.getContext surface "2d")]
++            (canvas/submit-software! surface frame)
++            (is (zero? (aget (.-data (.getImageData pixels 17 65 1 1)) 0)))))))))
+diff --git a/test/dao/postgraphics/web/gpu_test.cljs b/test/dao/postgraphics/web/gpu_test.cljs
+index b97d1f05..ff9d00fe 100644
+--- a/test/dao/postgraphics/web/gpu_test.cljs
++++ b/test/dao/postgraphics/web/gpu_test.cljs
+@@ -1172,12 +1172,13 @@
+         frame (lower/lower-frame [{:op/kind :draw/fill-rect :rect [0 0 8 8]
+                                    :color [1 0 0 1]}]
+                                  (lower-opts 64 64))]
+-    (let [before @log
+-          err (rejection-data
+-                #(webgpu/submit-webgpu! canvas frame
+-                                        {:eye-targets {:left target :right (dissoc target :depth-view)}}))]
+-      (is (= [-8 :right] ((juxt :code :xr/eye) err)))
+-      (is (= before @log)))
++    (doseq [attachment [:depth-view :view]]
++      (let [before @log
++            err (rejection-data
++                  #(webgpu/submit-webgpu! canvas frame
++                                          {:eye-targets {:left target :right (dissoc target attachment)}}))]
++        (is (= [-8 :right] ((juxt :code :xr/eye) err)))
++        (is (= before @log))))
+     (webgpu/submit-webgpu! canvas frame {:eye-targets (constantly target)})
+     (is (= 2 (count (:passes @log))))
+     (is (= 1 (:submits @log)))
