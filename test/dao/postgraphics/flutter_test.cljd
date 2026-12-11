@@ -1,8 +1,31 @@
 (ns dao.postgraphics.flutter-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require ["dart:io" :as dart-io]
+            ["package:crypto/crypto.dart" :as crypto]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [dao.host.bytes :as bytes]
             [dao.postgraphics.flutter :as flutter]
-            [dao.postgraphics.lowering :as lower]))
+            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.packing :as packing]))
+
+
+(deftest flutter-mesh-linearizes-packed-light-color
+  (let [draw {:lights [{:kind :ambient :color [0.5 0.25 0.75] :intensity 0.8}]}
+        packed (packing/packed-lighting-block draw)
+        shader (.readAsStringSync (dart-io/File. "src/shaders/simple_mesh.frag"))]
+    (is (= [0.5 0.25 0.75 0.8] (subvec packed 12 16)))
+    (is (str/includes? shader "vec3 lc = srgbToLinear(colorIntensity.rgb);"))))
+
+
+(deftest flutter-mesh-bundle-source-stamp-is-current
+  (let [sources ["src/shaders/simple_mesh.vert" "src/shaders/simple_mesh.frag"]
+        stamp (.readAsStringSync (dart-io/File. "assets/shaders/simple_mesh.shaderbundle.sha256"))
+        current (str/join "\n"
+                          (for [source sources]
+                            (str (.convert crypto/sha256 (.readAsBytesSync (dart-io/File. source)))
+                                 "  " source)))]
+    (is (= (str/trim stamp) current)
+        "Rebuild with bin/compile-shaders.sh and refresh the source SHA-256 stamp.")))
 
 
 (deftest backend-selection-is-explicit

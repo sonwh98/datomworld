@@ -32,6 +32,7 @@
                  :scale (fn [x y] (record! :scale x y)),
                  :rotate (fn [a] (record! :rotate a)),
                  :transform (fn [a b c d e f] (record! :transform a b c d e f)),
+                 :setTransform (fn [& args] (apply record! :setTransform args)),
                  :beginPath (fn [] (record! :beginPath)),
                  :rect (fn [x y w h] (record! :rect x y w h)),
                  :clip (fn [& args] (swap! calls conj (into [:clip] args))),
@@ -443,3 +444,35 @@
     (is (= [:wgpu/unsupported :custom-font-atlas -8]
            ((juxt :event :capability :code) err)))
     (is (empty? @calls))))
+
+
+(deftest screen-space-dashes-under-nonuniform-scale
+  (doseq [[end [dx dy]] [[[28 8] [1 0]] [[8 28] [0 -1]]]]
+    (let [{:keys [canvas ctx calls]} (fake-canvas 80 80)
+          lowered (lower/lower-frame [{:op/kind :transform/push :scale [2 1]}
+                                      {:op/kind :draw/path
+                                       :segments [[:move-to 8 8] (into [:line-to] end)]
+                                       :stroke [1 0 0 1] :stroke-width 4
+                                       :stroke-dash [8 8] :stroke-dash-offset 2}
+                                      {:op/kind :transform/pop}]
+                                     {:viewport-width 80 :viewport-height 80})]
+      (canvas/submit-software! canvas lowered)
+      (is (= [[:transform 2 0 0 1 0 0]
+              [:lineTo (first end) (second end)]
+              [:setTransform 1 0 0 1 0 0]
+              [:setLineDash [8 8]]
+              [:stroke]]
+             (filterv #(#{:transform :lineTo :setTransform :setLineDash :stroke} (first %)) @calls)))
+      (is (= 4 (.-lineWidth ctx)))
+      (is (= 2 (.-lineDashOffset ctx)))
+      (when (exists? js/document)
+        (let [surface (.createElement js/document "canvas")
+              _ (set! (.-width surface) 80)
+              _ (set! (.-height surface) 80)
+              ^js pixels (.getContext surface "2d")
+              red (fn [x y] (aget (.-data (.getImageData pixels x y 1 1)) 0))]
+          (canvas/submit-software! surface lowered)
+          (is (= [255 0 255]
+                 (mapv (fn [d] (red (+ 16 (* d dx)) (+ 72 (* d dy)))) [3 9 16])))
+          (is (zero? (red (+ 16 (* 3 dx) (* 3 dy))
+                          (+ 72 (* 3 dy) (* 3 dx))))))))))

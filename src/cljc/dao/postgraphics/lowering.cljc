@@ -562,11 +562,10 @@
                        (v/reject!
                          "draw/text :align must be :start, :center, or :end")))
                    (when-some [atlas (:font/atlas op)]
-                     ;; Atlas identity names an immutable snapshot within this pass.
-                     (let [key [(:atlas/id atlas) (:atlas/generation atlas 0)]]
-                       (when-not (contains? @validated-atlases key)
-                         (v/check-font-atlas! atlas)
-                         (vswap! validated-atlases conj key))))
+                     ;; Only the same immutable snapshot can reuse validation.
+                     (when-not (some #(identical? atlas %) @validated-atlases)
+                       (v/check-font-atlas! atlas)
+                       (vswap! validated-atlases conj atlas)))
                    (when (contains? op :halo-width)
                      (let [hw (:halo-width op)
                            atlas-kind (or (get-in op [:font/atlas :atlas/kind]) :alpha)]
@@ -880,7 +879,7 @@
   ([frame] (validate-frame! frame {}))
   ([frame opts]
    (when-not (vector? frame) (v/reject! "Frame must be a vector"))
-   (let [validated-atlases (volatile! #{})
+   (let [validated-atlases (volatile! [])
          layer-count (validate-eye-scopes! frame opts)
          version (or (:postgraphics/version opts)
                      (if (= :xr-stereo (:surface/kind opts)) 9 4))]
@@ -1270,9 +1269,7 @@
                (if-not (:supports-render-targets? opts)
                  (v/reject! :unsupported-op
                             "draw/post not supported by this backend")
-                 (do (when (pos? stencil-depth)
-                       (v/reject! "draw/post does not support stencil clipping"))
-                     (validate-post! op target-stack produced-targets opts)
+                 (do (validate-post! op target-stack produced-targets opts)
                      (recur (next ops)
                             model-stack
                             clip-stack

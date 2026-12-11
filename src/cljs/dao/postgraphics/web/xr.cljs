@@ -252,7 +252,7 @@
       (let [^js binding (js/XRGPUBinding. session device)
             format (.getPreferredColorFormat binding)
             ^js layer (.createProjectionLayer
-                        binding #js {:colorFormat format :depthStencilFormat "depth24plus"})]
+                        binding #js {:colorFormat format :depthStencilFormat "depth24plus-stencil8"})]
         (.updateRenderState session #js {:layers #js [layer]})
         {:capabilities {:eye-width (.-textureWidth layer)
                         :eye-height (.-textureHeight layer)}
@@ -265,6 +265,7 @@
                  ^js vp (.-viewport image)]
              {:view (.createView color descriptor)
               :depth-view (.createView depth descriptor)
+              :depth-format (.-format depth)
               :color-format format
               :width (.-width color) :height (.-height color)
               :viewport [(.-x vp) (.-y vp) (.-width vp) (.-height vp)]}))}))))

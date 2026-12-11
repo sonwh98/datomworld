@@ -2,7 +2,8 @@
   (:require [clojure.test :refer [deftest is testing]]
             [dao.host.text :as text] [dao.host.bytes :as bytes]
             [dao.postgraphics.font :as font]
-            [dao.postgraphics.math :as m]))
+            [dao.postgraphics.math :as m]
+            [dao.postgraphics.validation :as validation]))
 
 
 (deftest scalar-advances-and-fallback
@@ -86,6 +87,14 @@
                   0xFFFD {:advance 10.0 :bearing-x 0.0 :bearing-y 16.0 :qw 10.0 :qh 20.0
                           :u0 (/ 160.0 width) :v0 (/ 16.0 height)
                           :u1 (/ 180.0 width) :v1 (/ 56.0 height)}}})
+
+
+(deftest atlas-ascent-must-be-finite
+  (let [atlas (make-test-msdf-atlas {})]
+    (doseq [ascent ["bad" ##NaN]]
+      (is (thrown-with-msg? #?(:cljd Object :cljs js/Error :jolt Exception :clj clojure.lang.ExceptionInfo)
+                            #":atlas/ascent"
+            (validation/check-font-atlas! (assoc atlas :atlas/ascent ascent)))))))
 
 
 (deftest unified-atlas-snapshot-and-unicode-measurement

@@ -633,6 +633,22 @@
                    :limit max-dash-pieces})))
 
 
+(defn- dash-remainder
+  "Floating-point remainder for a finite offset and a positive pattern length."
+  [offset total]
+  (let [magnitude (if (neg? offset) (- offset) offset)
+        ;; Descending powers of two keep each subtraction exact, even when
+        ;; the quotient is too large to represent the phase.
+        divisors (loop [d total ds ()]
+                   (if (<= d magnitude)
+                     (recur (+ d d) (conj ds d))
+                     ds))
+        r (reduce (fn [remaining d]
+                    (if (>= remaining d) (- remaining d) remaining))
+                  magnitude divisors)]
+    (if (neg? offset) (- r) r)))
+
+
 (defn- compile-dash-pattern
   [dash dash-offset]
   (when (some? dash)
@@ -655,8 +671,9 @@
         (every? #(nth % 3) intervals) :solid
         :else
         (let [off (double (or dash-offset 0.0))
-              r (- off (* actual-total (m/mfloor (/ off actual-total))))
-              start-pos (if (>= r actual-total) 0.0 (max 0.0 r))
+              r (dash-remainder off actual-total)
+              phase (if (neg? r) (+ r actual-total) r)
+              start-pos (if (>= phase actual-total) 0.0 phase)
               n (count intervals)
               idx0 (loop [i 0]
                      (let [[_ t1 _ _] (nth intervals i)]

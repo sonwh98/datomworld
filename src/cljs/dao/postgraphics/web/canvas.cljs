@@ -206,22 +206,23 @@
                    :capability capability :reason message})))
 
 
-(defn- apply-stroke-style!
-  [^js ctx op sx]
-  (let [scale (if (pos? sx) sx 1.0)
-        w (/ (double (get op :stroke-width 1.0)) scale)]
-    (set! (.-lineWidth ctx) w)
-    (set! (.-lineJoin ctx) (name (get op :stroke-join :bevel)))
-    (set! (.-lineCap ctx) (name (get op :stroke-cap :butt)))
-    (set! (.-miterLimit ctx) (double (get op :miter-limit 4.0)))
-    (when (fn? (.-setLineDash ctx))
-      (if-let [dash (seq (:stroke-dash op))]
-        (do
-          (.setLineDash ctx (into-array (map #(/ (double %) scale) dash)))
-          (set! (.-lineDashOffset ctx) (/ (double (get op :stroke-dash-offset 0.0)) scale)))
-        (do
-          (.setLineDash ctx #js [])
-          (set! (.-lineDashOffset ctx) 0.0))))))
+(defn- stroke-current-path!
+  [^js ctx op color]
+  ;; Canvas retains the transform applied when building the current path.
+  ;; Stroke that path in pixel coordinates so the pen and dashes stay uniform.
+  (when-not (= :local (:transform-mode op))
+    (.setTransform ctx 1 0 0 1 0 0))
+  (set! (.-strokeStyle ctx) (->css-color color))
+  (set! (.-lineWidth ctx) (double (get op :stroke-width 1.0)))
+  (set! (.-lineJoin ctx) (name (get op :stroke-join :bevel)))
+  (set! (.-lineCap ctx) (name (get op :stroke-cap :butt)))
+  (set! (.-miterLimit ctx) (double (get op :miter-limit 4.0)))
+  (when (fn? (.-setLineDash ctx))
+    (.setLineDash ctx (into-array (:stroke-dash op)))
+    (set! (.-lineDashOffset ctx) (if (seq (:stroke-dash op))
+                                   (double (get op :stroke-dash-offset 0.0))
+                                   0.0)))
+  (.stroke ctx))
 
 
 (defn- trace-path!
@@ -255,11 +256,7 @@
   [^js ctx draw height]
   (let [op (:op draw)
         kind (:op/kind op)
-        m (:model-m draw)
-        ;; The op is drawn under the model matrix, so a scale transform
-        ;; would otherwise scale the stroke too.  Divide stroke widths by
-        ;; the screen-space x-scale to keep them constant in screen pixels.
-        sx (math/affine-scale-x m)]
+        m (:model-m draw)]
     (when (seq (:instances op))
       (unsupported! :instanced-2d "Canvas2D backend does not support instanced 2D rendering"))
     (when (= :draw/mesh-2d kind)
@@ -281,20 +278,19 @@
                         (set! (.-fillStyle ctx) (->css-color (:color op)))
                         (.fillRect ctx x y w h))
       :draw/stroke-rect (let [[x y w h] (:rect op)]
-                          (set! (.-strokeStyle ctx) (->css-color (:color op)))
-                          (apply-stroke-style! ctx op sx)
-                          (.strokeRect ctx x y w h))
+                          (.beginPath ctx)
+                          (.rect ctx x y w h)
+                          (stroke-current-path! ctx op (:color op)))
       :draw/fill-circle (let [[cx cy] (:center op)]
                           (set! (.-fillStyle ctx) (->css-color (:color op)))
                           (.beginPath ctx)
                           (.arc ctx cx cy (:radius op) 0 (* 2 js/Math.PI))
                           (.fill ctx))
       :draw/stroke-circle (let [[cx cy] (:center op)]
-                            (set! (.-strokeStyle ctx) (->css-color (:color op)))
-                            (apply-stroke-style! ctx op sx)
                             (.beginPath ctx)
                             (.arc ctx cx cy (:radius op) 0 (* 2 js/Math.PI))
-                            (.stroke ctx))
+                            (.closePath ctx)
+                            (stroke-current-path! ctx op (:color op)))
       :draw/path (do (trace-path! ctx (:segments op))
                      (when-let [fill (:fill op)]
                        (set! (.-fillStyle ctx) (->css-color fill))
@@ -302,9 +298,7 @@
                          (.fill ctx "evenodd")
                          (.fill ctx)))
                      (when-let [stroke (:stroke op)]
-                       (set! (.-strokeStyle ctx) (->css-color stroke))
-                       (apply-stroke-style! ctx op sx)
-                       (.stroke ctx)))
+                       (stroke-current-path! ctx op stroke)))
       :draw/image (let [[x y w h] (:rect op)
                         opacity (double (get op :opacity 1.0))
                         resource (:resource op)
