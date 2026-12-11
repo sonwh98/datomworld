@@ -1028,6 +1028,7 @@ void main() {
   vec3 outRgb;
   if (has_lighting > 0.5) {
     vec3 kd = sRgbToLin(diffRgb);
+    // SUPERSEDED 2026-12-11 by dao.postgraphics.v10.md §6: ks = specular, used as authored.
     vec3 ks = sRgbToLin(specular);
     vec3 ke = sRgbToLin(emissive);
     vec3 view = normalize(camera_pos - wpos);

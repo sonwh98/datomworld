@@ -90,8 +90,8 @@ Five gaps in existing shared `src/cljc/dao/postgraphics/` code MUST be fixed in 
      - **Reliable terminal signals (§3.5)**: amend `emit-signal!` (`terminal.cljc:20–25`) to retain `:dao.terminal/reset`, `:dao.terminal/presented-geometry`, `:dao.terminal/input-profile`, `:dao.terminal/coordinate-space-change`, `:dao.terminal/frame-skipped`, and `:dao.terminal/rejection` in the shared bounded `outbound-pending` retain-and-retry queue; ignore no append result and never drop signals on transient pressure.
      - *"Presented"* means the terminal's defined successful submission/presentation-scheduling point (`queue.submit` + `surface_tex.present`), **not** physical scanout or GPU completion. Resource retirement follows §3.1 separately.
 4. **CPU reference oracle reconciliation (`raster.cljc`, before W4)**:
-   - SUPERSEDED (2026-12-11, ratified in `dao.postgraphics.v10.md` §6): the positive `(:direction light)` and un-linearized `:material/specular` in `raster.cljc` are now the normative convention, matched by native `mesh.wgsl`, WebGPU, and Flutter. Only the strict `<` depth-comparison item below remains historical context. Original text: `raster.cljc:237` currently uses positive `(:direction light)` instead of normative v4's negated `-normalize(direction)`, `raster.cljc:287` does not linearize `:material/specular` from sRGB, and `raster.cljc:448,535` use strict `<` depth comparison instead of v4's `<=`.
-   - Fix `raster.cljc` and add independent equation fixtures (directional-light sign, non-white specular color, equal-depth pass) before using `raster.cljc` as the W4 acceptance oracle.
+   - SUPERSEDED (2026-12-11, ratified in `dao.postgraphics.v10.md` §6): the positive `(:direction light)` and un-linearized `:material/specular` in `raster.cljc` are now the normative convention, matched by native `mesh.wgsl`, WebGPU, and Flutter. The strict `<` depth-comparison item below is unaffected by that decision and still stands. Original text: `raster.cljc:237` currently uses positive `(:direction light)` instead of normative v4's negated `-normalize(direction)`, `raster.cljc:287` does not linearize `:material/specular` from sRGB, and `raster.cljc:448,535` use strict `<` depth comparison instead of v4's `<=`.
+   - SUPERSEDED in part (2026-12-11, `dao.postgraphics.v10.md` §6): the directional-light sign and non-white specular fixtures are no longer fixes to make; the positive direction and as-authored specular are normative. The equal-depth fixture still applies. Original text: Fix `raster.cljc` and add independent equation fixtures (directional-light sign, non-white specular color, equal-depth pass) before using `raster.cljc` as the W4 acceptance oracle.
 5. **Pure GUI normalization & geometry stage (`dao.postgraphics.gui-adapter`, before W2/W5)**:
    - `dao.gui.event` (`src/cljc/dao/gui/event.cljc:118`) strictly validates canonical envelopes (`:runtime/source`, `:runtime/seq`, `:runtime/time-us`, `:runtime/value`) and rejects raw `:input/pointer` maps with `:unrecognized-event-kind`.
    - Add a pure `.cljc` adapter downstream of the terminal and raw OS input stream that:
@@ -433,7 +433,7 @@ The round-2 adversarial recheck narrowed the reuse claim; this is the binding st
 | sRGB transfer helpers | **verbatim, standalone** | whether/where they are called depends on target and input color space (`gpu.cljs:64,70`) |
 | vertex-stage transform core | **reuse** | MVP, world-position, inverse-transpose; fragment-normal renormalization still owed |
 | blend state | **not reusable** | no conforming state exists — browser pipeline targets carry only `:format` |
-| fragment shader & sampler defaults | **not reusable unchanged** | directional-light sign, specular color space, sRGB output clamp, repeat-vs-clamp defaults all deviate from v4 |
+| fragment shader & sampler defaults | **not reusable unchanged** | sRGB output clamp and repeat-vs-clamp defaults deviate from v4; the directional-light sign and the specular color space no longer do (v10 §6 superseded v4's negated direction and sRGB specular on 2026-12-11) |
 
 ### 6.1 Pipelines: six v4-visible + one internal
 
@@ -455,7 +455,7 @@ Kinds 0–5 are the six v4-visible pipelines; kind 6 is minted by the renderer f
 
 Authored fresh in the new portable namespace (§2 diagram), corrected against independent fixtures before any implementation comparison (round-1-architect H7):
 
-- v4 Blinn-Phong: negated `-normalize(direction)` diffuse; `:material/specular` linearized from sRGB; renormalization of interpolated fragment normals.
+- v4 Blinn-Phong: negated `-normalize(direction)` diffuse (SUPERSEDED 2026-12-11 by `dao.postgraphics.v10.md` §6: the direction is the surface-to-light vector, used as authored); `:material/specular` linearized from sRGB (SUPERSEDED by the same decision: used as authored); renormalization of interpolated fragment normals (unaffected).
 - Target-dependent output encoding: linear values to float targets (HDR preserved end to end); sRGB encoding only where the target is an sRGB surface.
 - A depth-texture sampling stage for v4 depth sources (aspect `1` views), selected by cfg `texture_sample_kind = 1` with a depth/unfilterable layout and non-filtering sampler (§5.1), mapping sampled `d` to `(d, 0, 0, 1)`.
 - v1 source-over blend **on a non-sRGB UNORM view**, so blending arithmetic runs on stored sRGB values: color `{SrcAlpha, OneMinusSrcAlpha}`, alpha `{One, OneMinusSrcAlpha}` — half-white over opaque black must read `0.5`, not the ≈`0.735` linear-space artifact; the alpha source factor is `One`, never `SrcAlpha`.
@@ -571,7 +571,7 @@ Every slice carries falsifiable acceptance gates. The ABI layout version stays `
 - *P0-1*: `lowering.cljc` accepts normative v4 `:target/width`/`:target/height` and keyword ids, preserves `:target/clear`/`:target/mipmap`/formats, resolves camera/clip/text against the active target; `:meta/region` ∩ clip-stack fixtures (clipped-away → empty published geometry).
 - *P0-2*: ordered pass segments — the A↔B ancestor-sampling frame lowers to three segments in bytecode order (the round-1-architect probe case); mid-pass `:frame/clear` and `:camera3d/set` splits present.
 - *P0-3*: terminal four-state lifecycle — `:presented-frame-id` advances exactly once per matching ack; duplicate/obsolete acks are no-ops; retries keep the submission id; final drops emit exactly one `:dao.terminal/frame-skipped`; synchronous terminals pass unchanged via the immediate-ack path.
-- *P0-4*: `raster.cljc` oracle fixes plus independent equation fixtures (directional sign → black on the aligned probe, non-white specular, equal-depth `<=` pass).
+- *P0-4*: `raster.cljc` oracle fixes plus independent equation fixtures (directional sign → black on the aligned probe, non-white specular, equal-depth `<=` pass). SUPERSEDED in part (2026-12-11, `dao.postgraphics.v10.md` §6): the directional-sign and non-white-specular fixes are void; only the equal-depth `<=` fixture remains.
 - *P0-5*: `gui-adapter` pure tests — physical y-down → logical y-up at DPI scale, profile/coordinate-space publication per generation, presented geometry published before any pointer packet referencing the frame.
 
 **W0a — pre-freeze native capability spikes (macOS + Linux, real GPU, no Scheme renderer yet).** Cargo-test probes under `native/jolt-wgpu/probes/`, each falsifiable:
