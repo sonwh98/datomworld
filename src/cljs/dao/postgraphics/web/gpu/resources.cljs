@@ -260,18 +260,6 @@
            entry)))))
 
 
-(defn dummy-depth!
-  "A 1x1 depth texture standing in for shadow cascade slots and post inputs
-   a draw does not supply."
-  [ctx]
-  (or (:dummy-depth (device/st ctx))
-      (let [^js tex (create-texture! ctx 1 1 pipeline/depth-format 1
-                                     (device/usage pipeline/texture-usage [:texture-binding]))
-            entry {:texture tex, :view (.createView tex)}]
-        (swap! (:state-atom ctx) assoc :dummy-depth entry)
-        entry)))
-
-
 (defn allocate-target!
   "Create the color and depth attachments of one render target.  A :depth
    format target is one depth24plus texture that serves as both the depth

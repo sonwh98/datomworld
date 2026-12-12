@@ -98,7 +98,7 @@
                         (vals (:texture-cache @state-atom))
                         (vals (:external-textures @state-atom))
                         (vals (:canvases @state-atom))
-                        (keep @state-atom [:white-texture :font-atlas :dummy-depth]))]
+                        (keep @state-atom [:white-texture :font-atlas]))]
     (destroy-entry! entry)))
 
 
@@ -115,7 +115,7 @@
            :modules {}, :pipelines {}, :layouts {}, :samplers {}, :targets {},
            :texture-cache {}, :texture-cache-bytes 0, :texture-cache-lru [],
            :external-textures {}, :canvases {},
-           :font-atlas nil, :white-texture nil, :dummy-depth nil,
+           :font-atlas nil, :white-texture nil,
            :lost-reason info, :device-epoch (inc epoch))
     (when-let [notify (:on-device-lost @state-atom)]
       (notify epoch))
@@ -127,7 +127,7 @@
   [:modules {} :pipelines {} :layouts {} :samplers {} :targets {}
    :texture-cache {} :texture-cache-bytes 0 :texture-cache-lru []
    :external-textures {} :canvases {}
-   :font-atlas nil :white-texture nil :dummy-depth nil])
+   :font-atlas nil :white-texture nil])
 
 
 (defn install-device!

@@ -448,8 +448,8 @@
 
 (defn dispatch
   "Lowered draw -> pipeline plan.  :family selects the shader and vertex
-   path, :depth-state the fixed depth state, and :shadow? / :kernel /
-   :stencil-mode the shader and stencil-state variant."
+   path, :depth-state the fixed depth state, :kernel the post shader entry
+   point, and :stencil-mode the stencil-state variant."
   [draw]
   (let [op-kind (:op/kind draw)
         stencil? (boolean (seq (:stencil-clips draw)))
@@ -468,8 +468,7 @@
                :text {:family :glyph-2d, :depth-state 0, :op-kind op-kind}
                :draw-post {:family :post, :depth-state 0, :kernel (:kernel draw), :op-kind op-kind}
                (:mesh-3d :mesh-textured-3d :draw-3d)
-               {:family :mesh, :depth-state (depth-state draw),
-                :shadow? (boolean (get-in draw [:op :shadow/source])), :op-kind op-kind}
+               {:family :mesh, :depth-state (depth-state draw), :op-kind op-kind}
                :line-3d {:family :line-3d, :depth-state (depth-state draw), :op-kind op-kind}
                (v/reject! :unsupported-op (str "Unsupported lowered pipeline: " (:pipeline draw))))]
     (cond-> plan
@@ -542,11 +541,10 @@
                    {:module :stencil-2d,
                     :entryPoint "fs_stencil",
                     :targets (color-targets family color-format capabilities)}
-                   :else {:module [:mesh encode (boolean (:shadow? plan))
-                                   (boolean (:depth-source? plan))],
+                   :else {:module [:mesh encode (boolean (:depth-source? plan))],
                           :entryPoint "fs_main",
                           :targets (color-targets family color-format capabilities)})
-        vertex {:module (:module (or fragment {:module [:mesh :linear (boolean (:shadow? plan)) false]})),
+        vertex {:module (get fragment :module [:mesh :linear false]),
                 :entryPoint (if post? "vs_post" "vs_main"),
                 :buffers [(if post? position-vertex-layout packed-vertex-layout)]}]
     (cond-> {:label (str "dao.postgraphics/" (name family)),

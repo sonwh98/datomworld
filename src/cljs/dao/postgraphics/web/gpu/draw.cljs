@@ -2,7 +2,7 @@
   "Per-draw WebGPU encoding of lowered dao.postgraphics draws.  Every
    lowered pipeline dispatches through pipeline/dispatch to one encoder
    here: screen-space 2D fills, images and text over the canonical W3
-   Packed12F path, meshes (with optional cascaded shadows), 3D lines and
+   Packed12F path, meshes, 3D lines and
    the revisioned post kernels.  dao.postgraphics.web.gpu owns passes; this
    namespace never opens or closes one."
   (:require [dao.postgraphics.binary :as b]
@@ -315,75 +315,18 @@
     draw))
 
 
-(defn- camera-view-matrix
-  "The view matrix of a lowered camera op, derived exactly as
-   dao.postgraphics.math/build-camera derives it (cascaded shadows need a
-   fragment's view depth, which the mvp alone cannot yield)."
-  [camera]
-  (or (when-let [view (:camera3d/view-matrix camera)]
-        (mapv double view))
-      (let [[rx ry rz] (get camera :camera3d/rotation [0.0 0.0 0.0])]
-        (math/mat4-invert
-          (-> (math/mat4-translation (get camera :camera3d/position [0.0 0.0 0.0]))
-              (math/mat4-mul (math/mat4-rotation-z rz))
-              (math/mat4-mul (math/mat4-rotation-y ry))
-              (math/mat4-mul (math/mat4-rotation-x rx)))))))
-
-
-;; Pending owner decision. Browser submission refuses shadowed meshes.
-(defn- shadow-uniforms
-  "The 400-byte cascade block: view matrix, cascade count, then four
-   cascade records of world-to-shadow and (split-depth, bias, map width,
-   map height)."
-  [ctx cascades view]
-  (let [cascade (fn [c]
-                  (let [tid (:target/id c)
-                        {:keys [width height]} (or (get (:registry ctx) tid)
-                                                   (get (:persistent ctx) tid))]
-                    (concat (mapv double (:world-to-shadow c))
-                            [(double (:split-depth c)) (double (:bias c))
-                             (double (or width 1)) (double (or height 1))])))
-        n (count cascades)]
-    (res/f32 (concat (mapv double view)
-                     [(double n) 0.0 0.0 0.0]
-                     (mapcat cascade cascades)
-                     (repeat (* 20 (- 4 n)) 0.0)))))
-
-
-(defn- shadow-bind-group!
-  "Group 2 of a shadow-casting mesh: the cascade depth maps at bindings
-   0..3, unused slots bound to the 1x1 dummy depth texture."
-  [ctx ^js pipeline-object cascades]
-  (let [dummy (:view (res/dummy-depth! ctx))
-        views (mapv (fn [cascade]
-                      (if cascade
-                        (:view (res/texture-entry!
-                                 ctx {:resource/kind :target-texture,
-                                      :target/id (:target/id cascade)}))
-                        dummy))
-                    (concat cascades (repeat (- 4 (count cascades)) nil)))]
-    (.createBindGroup (:device ctx)
-                      #js {:layout (.getBindGroupLayout pipeline-object 2),
-                           :entries (into-array
-                                      (map-indexed (fn [binding view]
-                                                     #js {:binding binding, :resource view})
-                                                   views))})))
-
-
 (defn- encode-mesh!
   [ctx ^js rp draw attachments plan]
   (let [draw (effective-draw draw attachments)
         payload (:payload draw)
         color? (some? (:view attachments))
-        cascades (get-in draw [:op :shadow/source :cascades])
-        shadow? (and color? (pos? (count cascades)))
         v-data (interleave-vertex-data payload)
         i-data (index-data (:indices payload) 3)
         u-data (res/f32 (into (pack/packed-vertex-uniforms draw)
                               (pack/packed-lighting-block draw)))
         texture (when color? (res/texture-entry! ctx (:texture draw)))
         [vx vy vw vh] (attachment-viewport attachments)
-        plan (assoc plan :shadow? shadow? :depth-source? (boolean (:depth? texture)))
+        plan (assoc plan :depth-source? (boolean (:depth? texture)))
         ^js pipeline-object (res/pipeline-for! ctx plan attachments)
         v-buffer (res/create-buffer! ctx device/vertex-usage v-data)
         i-buffer (res/create-buffer! ctx device/index-usage i-data)
@@ -398,15 +341,6 @@
                                           (if (:depth? texture)
                                             :nearest
                                             (get-in draw [:op :texture/filter] :linear))))))
-    (when shadow?
-      (.setBindGroup rp 2 (shadow-bind-group! ctx pipeline-object cascades))
-      (.setBindGroup rp 3 (res/uniform-bind-group!
-                            ctx pipeline-object 3
-                            (res/create-buffer!
-                              ctx device/uniform-usage
-                              (shadow-uniforms ctx cascades
-                                               (or (some-> (:multiview attachments) :view-matrix)
-                                                   (camera-view-matrix (:camera draw))))))))
     (.setVertexBuffer rp 0 v-buffer)
     (.setIndexBuffer rp i-buffer "uint32")
     (.drawIndexed rp (.-length i-data) 1 0 0 0)))
@@ -548,8 +482,7 @@
 
 (defn encode-draw!
   "Encode one lowered draw into the open render pass `rp`.  A depth-only
-   pass (a shadow-map target) has no color attachment, so only the pipelines
-   that write depth are encoded."
+   pass has no color attachment, so only mesh and 3D line draws are encoded."
   [ctx ^js rp draw attachments]
   (when (active-draw? draw)
     (let [plan (pipeline/dispatch draw)

@@ -4,8 +4,7 @@
    text feeds the native terminal and the browser.  The mesh, depth-image
    and post kernels are browser authoring: the r4 §6.2 target-dependent output
    encoding and the v8 kernels, whose math matches dao.postgraphics.raster
-   (select-cascade, sample-csm-pcf-2x2, ssao-r1-occlusion,
-   ssao-bilateral-blur-r1, taa-resolve-pixel-r1).
+   (ssao-r1-occlusion, ssao-bilateral-blur-r1, taa-resolve-pixel-r1).
 
    Sources are plain strings selected by dao.postgraphics.web.pipeline
    descriptors; dao.postgraphics.web.gpu owns the shader modules."
@@ -112,17 +111,11 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
 ;; space) so the WebGPU path lights like the software path.  Two r4 §6.2
 ;; properties hold:
 ;;
-;; 1. dao.postgraphics v2/v5 matrices (math/build-camera) and worldToShadow
-;;    already emit WebGPU [0, w] clip depth (NDC [0, 1]); vs_main writes
-;;    u.mvp * vec4<f32>(input.position, 1.0) directly without remapping.
+;; 1. dao.postgraphics v2/v5 matrices (math/build-camera) emit WebGPU [0, w]
+;;    clip depth (NDC [0, 1]); vs_main writes u.mvp * vec4<f32>(input.position,
+;;    1.0) directly without remapping.
 ;; 2. Output encoding follows the target: sRGB transfer on 8-bit UNORM
 ;;    views (the canvas, :rgba8), linear values on float targets.
-;;
-;; The shadow variant adds group 2 (up to four cascade depth maps) and
-;; group 3 (the view matrix and per-cascade world-to-shadow, split depth,
-;; bias and map size).  Visibility from the fixed 2x2 PCF multiplies the
-;; first directional light only (v5 §5.2), exactly as the reference
-;; evaluators do.
 
 (def ^:private mesh-declarations
   "struct Light {
@@ -187,97 +180,7 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
    }")
 
 
-;; Pending owner decision. Shadowed meshes currently submit through native only.
-(def ^:private shadow-declarations
-  "struct Cascade {
-     worldToShadow : mat4x4<f32>,
-     split : vec4<f32>,       // split-depth, bias, map width, map height
-   };
-
-   struct Shadows {
-     view : mat4x4<f32>,
-     count : vec4<f32>,       // cascade count (x)
-     cascades : array<Cascade, 4>,
-   };
-
-   @group(2) @binding(0) var shadow0 : texture_depth_2d;
-   @group(2) @binding(1) var shadow1 : texture_depth_2d;
-   @group(2) @binding(2) var shadow2 : texture_depth_2d;
-   @group(2) @binding(3) var shadow3 : texture_depth_2d;
-   @group(3) @binding(0) var<uniform> shadows : Shadows;
-
-   // The first cascade whose split-depth reaches the view depth wins;
-   // fragments beyond the last bound clamp to the final cascade
-   // (raster/select-cascade).  Splits are producer-authored; nothing is
-   // fitted on the GPU.
-   fn cascadeIndex(viewDepth : f32) -> i32 {
-     let n = i32(shadows.count.x);
-     var index = n - 1;
-     for (var i = 0; i < n; i = i + 1) {
-       if (viewDepth <= shadows.cascades[i].split.x) {
-         index = i;
-         break;
-       }
-     }
-     return index;
-   }
-
-   // One clamped depth texel of cascade `index`, as a visibility bit
-   // against `reference` (raster/sample-csm-pcf-2x2's `lit`).
-   fn litTexel(index : i32, x : i32, y : i32, reference : f32) -> f32 {
-     let zero = vec2<i32>(0);
-     let p = vec2<i32>(x, y);
-     switch (index) {
-       case 0: {
-         let last = vec2<i32>(textureDimensions(shadow0)) - vec2<i32>(1);
-         let d = textureLoad(shadow0, clamp(p, zero, last), 0);
-         return select(0.0, 1.0, reference <= d);
-       }
-       case 1: {
-         let last = vec2<i32>(textureDimensions(shadow1)) - vec2<i32>(1);
-         let d = textureLoad(shadow1, clamp(p, zero, last), 0);
-         return select(0.0, 1.0, reference <= d);
-       }
-       case 2: {
-         let last = vec2<i32>(textureDimensions(shadow2)) - vec2<i32>(1);
-         let d = textureLoad(shadow2, clamp(p, zero, last), 0);
-         return select(0.0, 1.0, reference <= d);
-       }
-       default: {
-         let last = vec2<i32>(textureDimensions(shadow3)) - vec2<i32>(1);
-         let d = textureLoad(shadow3, clamp(p, zero, last), 0);
-         return select(0.0, 1.0, reference <= d);
-       }
-     }
-   }
-
-   // Fixed 2x2 PCF shadow visibility for one fragment.  Outside the light
-   // frustum the fragment is lit (v5 §5.2).
-   fn shadowVisibility(worldPos : vec3<f32>, viewDepth : f32) -> f32 {
-     let index = cascadeIndex(viewDepth);
-     let cascade = shadows.cascades[index];
-     let clip = cascade.worldToShadow * vec4<f32>(worldPos, 1.0);
-     if (clip.w <= 1.0e-6) {
-       return 1.0;
-     }
-     let ndc = clip.xyz / clip.w;
-     if (ndc.x < -1.0 || ndc.x > 1.0 || ndc.y < -1.0 || ndc.y > 1.0 ||
-         ndc.z < 0.0 || ndc.z > 1.0) {
-       return 1.0;
-     }
-     let uv = vec2<f32>(0.5 * (1.0 + ndc.x), 0.5 * (1.0 - ndc.y));
-     let c = uv * cascade.split.zw - vec2<f32>(0.5, 0.5);
-     let x0 = i32(floor(c.x));
-     let y0 = i32(floor(c.y));
-     let reference = ndc.z - cascade.split.y;
-     let sum = litTexel(index, x0, y0, reference)
-             + litTexel(index, x0 + 1, y0, reference)
-             + litTexel(index, x0, y0 + 1, reference)
-             + litTexel(index, x0 + 1, y0 + 1, reference);
-     return sum * 0.25;
-   }")
-
-
+;; The escaped newline preserves the original fragment source bytes.
 (def ^:private mesh-fragment
   "@fragment
    fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
@@ -287,8 +190,7 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
        return clamp(texResult, vec4<f32>(0.0), vec4<f32>(1.0));
      }
      var visibility : f32 = 1.0;
-     SHADOW_VISIBILITY
-     let Kd = srgbToLinear(texResult.rgb);
+     \n     let Kd = srgbToLinear(texResult.rgb);
      let Ks = u.material0.rgb;
      let shininess = u.material0.w;
      let Ke = srgbToLinear(u.material1.rgb);
@@ -341,32 +243,23 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
 
 
 (defn mesh
-  "Mesh / flat-triangle / line source for one target encoding, with optional
-   cascaded-shadow and depth-source stages."
-  ([encode shadow?] (mesh encode shadow? false))
-  ([encode shadow? depth-source?]
-   (str/replace
-     (str mesh-declarations
-          (when shadow? shadow-declarations)
-          "\n"
-          mesh-fragment)
-     #"TEXTURE_TYPE|TEX_SAMPLE|SHADOW_VISIBILITY|OUTPUT_COLOR"
-     (fn [token]
-       (case token
-         "TEXTURE_TYPE"
-         (if depth-source? "texture_depth_2d" "texture_2d<f32>")
-         "TEX_SAMPLE"
-         (if depth-source?
-           "vec4<f32>(textureSampleLevel(tex, samp, input.uv, 0), 0.0, 0.0, 1.0)"
-           "textureSample(tex, samp, input.uv)")
-         "SHADOW_VISIBILITY"
-         (if shadow?
-           "let viewDepth = -(shadows.view * vec4<f32>(input.worldPos, 1.0)).z;\n     visibility = shadowVisibility(input.worldPos, viewDepth);"
-           "")
-         "OUTPUT_COLOR"
-         (if (= :srgb encode)
-           "let outRgb = clamp(linearToSrgb(lit), vec3<f32>(0.0), vec3<f32>(1.0));\n     return vec4<f32>(outRgb, clamp(texResult.a, 0.0, 1.0));"
-           "return vec4<f32>(lit, texResult.a);"))))))
+  "Mesh / flat-triangle / line source for one target encoding and texture type."
+  [encode depth-source?]
+  (str/replace
+    (str mesh-declarations "\n" mesh-fragment)
+    #"TEXTURE_TYPE|TEX_SAMPLE|OUTPUT_COLOR"
+    (fn [token]
+      (case token
+        "TEXTURE_TYPE"
+        (if depth-source? "texture_depth_2d" "texture_2d<f32>")
+        "TEX_SAMPLE"
+        (if depth-source?
+          "vec4<f32>(textureSampleLevel(tex, samp, input.uv, 0), 0.0, 0.0, 1.0)"
+          "textureSample(tex, samp, input.uv)")
+        "OUTPUT_COLOR"
+        (if (= :srgb encode)
+          "let outRgb = clamp(linearToSrgb(lit), vec3<f32>(0.0), vec3<f32>(1.0));\n     return vec4<f32>(outRgb, clamp(texResult.a, 0.0, 1.0));"
+          "return vec4<f32>(lit, texResult.a);")))))
 
 
 ;; --- post kernels (v5 §5.4 / v8 §4.2-4.3) ------------------------------------
@@ -770,7 +663,7 @@ fn fs_glyph(f : Fragment) -> @location(0) vec4<f32> {
       :post post
       (throw (ex-info "Unknown shader module" {:module module})))
 
-    (and (vector? module) (= :mesh (first module)))
-    (mesh (nth module 1) (nth module 2) (boolean (nth module 3 false)))
+    (and (vector? module) (= 3 (count module)) (= :mesh (first module)))
+    (mesh (nth module 1) (nth module 2))
 
     :else (throw (ex-info "Unknown shader module" {:module module}))))
