@@ -49,7 +49,11 @@
 
 
 (defonce ^:private gpu-state
-  (atom {:context nil, :pipeline nil, :host-buffer nil, :white-texture nil}))
+  (atom {:context nil,
+         :pipeline nil,
+         :host-buffer nil,
+         :white-texture nil,
+         :failed? false}))
 
 
 (defonce ^:private gpu-ready-future (atom nil))
@@ -88,7 +92,7 @@
                                 (.-lengthInBytes rgba))]
     (.then (ensure-gpu-ready!)
            (fn [_ready?]
-             (let [^gpu/GpuContext context (:context @gpu-state)
+             (let [^gpu/GpuContext? context (:context @gpu-state)
                    gpu-tex (when context
                              (let [^gpu/Texture texture (.createTexture
                                                           context
@@ -208,8 +212,10 @@
                :context ctx
                :pipeline pipeline
                :host-buffer (.createHostBuffer ctx)
-               :white-texture white-texture))
-      (dart/print "GPU shaders not found in bundle."))))
+               :white-texture white-texture
+               :failed? false))
+      (do (swap! gpu-state assoc :failed? true)
+          (dart/print "GPU shaders not found in bundle.")))))
 
 
 (defn- ensure-gpu-ready!
@@ -233,7 +239,8 @@
         :else
         (let [ctx gpu/gpuContext]
           (if (nil? ctx)
-            (do (dart/print "Flutter GPU is not available on this device.")
+            (do (swap! gpu-state assoc :failed? true)
+                (dart/print "Flutter GPU is not available on this device.")
                 (async/Future.value false))
             (let [fut (-> ^async/Future
                        (gpu/ShaderLibrary.fromAsset
@@ -241,7 +248,8 @@
                           (.then (fn [lib]
                                    (reset! gpu-ready-future nil)
                                    (if (nil? lib)
-                                     (do (dart/print
+                                     (do (swap! gpu-state assoc :failed? true)
+                                         (dart/print
                                            "Failed to load shader library")
                                          false)
                                      (do (install-gpu-state! ctx lib)
@@ -249,6 +257,7 @@
                           (.catchError
                             (fn [e]
                               (reset! gpu-ready-future nil)
+                              (swap! gpu-state assoc :failed? true)
                               (dart/print
                                 (str "Failed to load GPU shaders: " e))
                               false)))]
@@ -375,10 +384,11 @@
   (reject-non-gpu-draws! lowered)
   (init-gpu!)
   (let [state @gpu-state
-        ^gpu/GpuContext context (:context state)
-        ^gpu/RenderPipeline pipeline (:pipeline state)
-        ^gpu/HostBuffer host-buffer (:host-buffer state)]
-    (if (and context pipeline host-buffer)
+        ^gpu/GpuContext? context (:context state)
+        ^gpu/RenderPipeline? pipeline (:pipeline state)
+        ^gpu/HostBuffer? host-buffer (:host-buffer state)]
+    (cond
+      (and context pipeline host-buffer)
       (let [clear-col (pack/clear-color lowered)
             ^double r (double (nth clear-col 0))
             ^double g (double (nth clear-col 1))
@@ -389,13 +399,17 @@
                                                  gpu/StorageMode.devicePrivate
                                                  (int width)
                                                  (int height))
+            depth-format (.-defaultDepthStencilFormat context)
             ^gpu/Texture depth-texture (.createTexture
                                          context
                                          gpu/StorageMode.devicePrivate
                                          (int width)
                                          (int height)
                                          .format
-                                         gpu/PixelFormat.d24UnormS8Uint)
+                                         (if (= depth-format
+                                                gpu/PixelFormat.unknown)
+                                           gpu/PixelFormat.d32FloatS8UInt
+                                           depth-format))
             render-target (gpu/RenderTarget.singleColor
                             (gpu/ColorAttachment. .texture
                                                   texture
@@ -436,5 +450,9 @@
             nil))
         (.submit command-buffer)
         (.asImage texture))
+
+      (:failed? state)
       (v/reject! :unsupported-op
-                 "Flutter GPU is not available; Canvas fallback is disabled"))))
+                 "Flutter GPU is not available; Canvas fallback is disabled")
+
+      :else nil)))
