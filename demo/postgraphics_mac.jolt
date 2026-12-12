@@ -96,7 +96,7 @@
       (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
       (let [window (sdl/open!)]
         (try
-          (let [ctx (gpu/create-context!)]
+          (let [ctx (gpu/create-context! {:raw? true})]
             (try
               (let [{:keys [pixel-width pixel-height]} (sdl/metrics window)]
                 (gpu/attach! ctx 1 pixel-width pixel-height (sdl/handle-blob window)))

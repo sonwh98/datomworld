@@ -1,0 +1,56 @@
+I will read the rounds 4–6 confirmation prompt to inspect the new changes, rulings, and review focus areas.
+Next, I will read the three patch diffs (rounds 4, 5, and 6), the second reviewer's closure pass, and the Architect's ruling to inspect every change made since round 3.
+I have read all three patch diffs, the second reviewer's closure pass, and the Architect's ruling. Next, I will read the fixer reports for rounds 4–6 and check the live worktree files (including `bin/compile-shaders.sh`, `validation.cljc`, `canvas.cljs`, `gpu.cljs`, `flutter_test.cljd`, `dao.postgraphics.v10.md`, and Android/macOS Flutter manifests) to confirm every detail and evaluate the four observations (a)–(d).
+I have finished reviewing all round 4–6 diffs, the Architect's rulings, the four observations (a)–(d), and the Flutter platform manifests. I am confirming exact test line numbers and current timestamps before writing the final confirmation report.
+Completed-GMT: 2026-12-11 09:39:07 GMT
+Completed-Local: 2026-12-11 16:39:07 +07
+
+*(Read-only confirmation: skipped plan artifact, made no edits, and ran no mutating commands.)*
+
+### 1. Round 4 — five items
+
+| Item | Status | Evidence (`file:line`) & pinning test |
+|---|---|---|
+| **1** `CHECK_BUNDLE=1` stamp check | **RESOLVED** | [compile-shaders.sh](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/bin/compile-shaders.sh#L31-L75) compares `$work/sources.sha256` against `$OUTPUT.sha256`, prints `diff -u` on mismatch, exits 1, and moves neither file in check mode. Verified by fixer with `CHECK_BUNDLE=1 bin/compile-shaders.sh` (pass + stale-copy fail). |
+| **2** `dash-phase` validation & coercion | **RESOLVED** | [path.cljc](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljc/dao/postgraphics/path.cljc#L652-L662) coerces both args to `double` and rejects non-finite offset or non-finite/non-positive period. Pinned by `dash-phase-validates-period-and-uses-floating-point` ([path_test.cljc](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/path_test.cljc#L352-L362)). |
+| **3** Duplicate `singular-2d-transform?` | **RESOLVED** | Private duplicate removed from [wgpu_renderer.cljc](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljc/dao/postgraphics/wgpu_renderer.cljc#L1412), [wgpu_renderer.cljc](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljc/dao/postgraphics/wgpu_renderer.cljc#L1548); both call `m/singular-2d-transform?`. Covered by `wgpu_renderer_test.cljc` across JVM/CLJS/Jolt/Dart. |
+| **4** Canvas2D near-singular elision | **RESOLVED** | [canvas.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljs/dao/postgraphics/web/canvas.cljs#L267-L268), [canvas.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljs/dao/postgraphics/web/canvas.cljs#L349) elide at top of `paint-2d-draw!` and `paint-text!`; `stroke-current-path!` drops `model-m`. Pinned by `screen-space-dashes-under-nonuniform-scale` ([canvas_test.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/web/canvas_test.cljs#L523-L542), Node + Chrome pixels). |
+| **5** Unclipped missing `:depth-view` test | **RESOLVED** | Pinned in `unclipped-xr-eye-defaults-to-depth24plus` ([gpu_test.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/web/gpu_test.cljs#L1175-L1181)), asserting `[-8 :right]` and unchanged `@log`. |
+
+### 2. Round 5 — four items
+
+| Item | Status | Evidence (`file:line`) & pinning test |
+|---|---|---|
+| **A** Overflowing dash period + Canvas preflight | **RESOLVED** | [validation.cljc](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljc/dao/postgraphics/validation.cljc#L104-L109) sums the doubled odd pattern in caller order and rejects non-finite period; [canvas.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljs/dao/postgraphics/web/canvas.cljs#L418-L422) validates `:stroke-dash` before blitting. Pinned by `dash-period-overflow-is-rejected-at-frame-validation` ([lowering_test.cljc](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/lowering_test.cljc#L1017-L1025)) and `submit-software-refuses-overflowing-dash-period-before-blitting` ([canvas_test.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/web/canvas_test.cljs#L449-L460)). |
+| **B** Canvas2D `:instances []` elision | **RESOLVED** | [canvas.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljs/dao/postgraphics/web/canvas.cljs#L267-L268) elides explicit empty `:instances` before painting (non-empty `:instances` remains refused at `:433` via `frame-supported?`). Pinned by `screen-space-dashes-under-nonuniform-scale` ([canvas_test.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/web/canvas_test.cljs#L543-L567)). |
+| **C** Canvas2D near-singular stencil clips | **RESOLVED** | [canvas.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljs/dao/postgraphics/web/canvas.cljs#L166-L168) clips to an empty path (`beginPath` + `clip`) when `math/singular-2d-transform?` holds, masking both `paint-2d-draw!` and `paint-text!`. Pinned by `screen-space-dashes-under-nonuniform-scale` ([canvas_test.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/web/canvas_test.cljs#L548-L567)). |
+| **D** XR preflight missing `:view` | **RESOLVED** | [gpu.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljs/dao/postgraphics/web/gpu.cljs#L162-L163) rejects missing `:view` inside `:ready` before encoder creation. Pinned by `unclipped-xr-eye-defaults-to-depth24plus` ([gpu_test.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/web/gpu_test.cljs#L1175-L1181)). |
+
+### 3. Round 6 and the findings that awaited Dart
+
+| Item | Status | Evidence (`file:line`) & pinning test |
+|---|---|---|
+| **Round 6** `repo-file` under Dart test runner | **RESOLVED** | [flutter_test.cljd](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/flutter_test.cljd#L12-L39) resolves paths against `Directory.current` (repo root) with a path+CWD error message, retaining the 4-input stamp and `\r\n` normalization. Pinned by `flutter-mesh-linearizes-packed-light-color` and `flutter-mesh-bundle-source-stamp-is-current` in `bb test:sub:cljd dao.postgraphics` (17 namespaces, 344 tests, 0 failures). |
+
+- **Findings that awaited Dart:** All are now **RESOLVED** on the final tree (`bb test:sub:cljd` ran 344 tests, +4 over `4148cad9`'s 340, covering A3, A4, A6, plus the round 3–6 tests: `stencil-clipped-post-requires-explicit-capability`, `direct-stroke-expansion-refuses-infinite-dash-offsets`, `dash-phase-validates-period-and-uses-floating-point`, `dash-period-overflow-is-rejected-at-frame-validation`, and `flutter-mesh-bundle-source-stamp-is-current`).
+
+### 4. New findings in the rounds 4–6 deltas (with stop-rule classification)
+
+No BLOCKER, MAJOR, or MINOR findings. Three NITs (none merge-blocking):
+
+- **NIT | [compile-shaders.sh](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/bin/compile-shaders.sh#L31-L36) *(observation a)* — Check mode creates temp dir inside `$(dirname "$OUTPUT")`:** Skipping `mkdir -p` in `CHECK_BUNDLE=1` keeps check mode from creating `assets/shaders/`, so a tree missing `assets/shaders/` fails closed at `mktemp` (exit 1, zero side effects) with a `mktemp` message rather than a bundle-missing message, and normal check runs briefly create a dotdir inside `assets/shaders/`. **Correction:** In `CHECK_BUNDLE=1`, use `mktemp -d` under `${TMPDIR:-/tmp}` (check mode never `mv`s into `assets/shaders/`). **Stop rule:** Non-blocking NIT (not a P0/P1; fails closed with zero mutation).
+- **NIT | [canvas.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljs/dao/postgraphics/web/canvas.cljs#L418-L422) — Direct-lowered preflight checks `:stroke-dash` but not `:stroke-dash-offset`:** A hand-mutated lowered frame bypassing `lower-frame` with valid `:stroke-dash` and `:stroke-dash-offset ##Inf` still blits before `path/dash-phase` throws at `:230`. (Valid frames from `lower-frame` cannot hit this because `lowering.cljc:462` rejects non-finite offsets.) **Correction:** Validate `(v/finite-number? (get-in draw [:op :stroke-dash-offset] 0.0))` alongside `check-dash-pattern!`. **Stop rule:** Non-blocking NIT (only affects malformed bypassed IR, not a regression on valid lowered frames).
+- **NIT | [dao.postgraphics.v10.md](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/docs/design/dao.postgraphics.v10.md#L251) *(observation d)* — Forward pointer to `known-gaps.md`:** The technical claims are verified accurate ([AndroidManifest.xml](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/android/app/src/main/AndroidManifest.xml#L47) has `EnableFlutterGPU`, [Info.plist](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/macos/Runner/Info.plist) does not, and [gpu.cljd](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljd/dao/postgraphics/flutter/gpu.cljd#L186) returns true without the engine flag). However, `docs/agents/known-gaps.md` does not yet contain the Flutter GPU rows on this branch. **Correction:** Add the Architect's ledger rows when merging. **Stop rule:** Non-blocking NIT (merge-time ledger housekeeping).
+
+*(Dismissed observations: `(b)` `when-not` indentation in [canvas.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/src/cljs/dao/postgraphics/web/canvas.cljs) is idiomatic Clojure formatted by `cljstyle`, not a defect; `(c)` reading red at `(17, 65)` in [canvas_test.cljs](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/web/canvas_test.cljs#L542), [L567](file:///Users/sto/workspace/wt-postgraphics-v10-mergefix/test/dao/postgraphics/web/canvas_test.cljs#L567) reliably distinguishes painted red/white (`255`) from cleared black (`0`) alongside the mock command-log checks at `:534–535,558–560`, though transformed text `"A"` at `y_fb = 40` is command-checked rather than pixel-checked. Still exclude the two untracked `.jolt/cpcache/*.edn` files before commit.)*
+
+### 5. Verdict
+
+**APPROVED** *(on the code, for merging this branch with Phases 3–5 into `master`; the macOS Flutter-GPU run remains a separate gate, and the proposed deferrals/ledger rows await owner approval at merge).*
+
+**Could not check:** Independently rerunning the test suites or `CHECK_BUNDLE=1 bin/compile-shaders.sh` (relied on orchestrator/fixer results), Windows CRLF checkout behavior, live WebXR hardware, and the separate macOS Flutter-GPU demo run. Independently verified `git diff --quiet 3746f1b0 -- native/`, `git diff --quiet 4148cad9 -- assets/shaders/simple_mesh.shaderbundle`, worktree status, platform runner manifests, and `known-gaps.md`.
+
+
+---
+Session-ID: agy gemini-4-neon-xhigh conversation 57a33c16-6693-4841-82da-62560864a8bc
+Meta: {"conversation_id": "57a33c16-6693-4841-82da-62560864a8bc", "status": "SUCCESS", "duration_seconds": 20798.651208, "num_turns": 3, "usage": {"input_tokens": 976812, "output_tokens": 129430, "thinking_tokens": 102961, "cache_read_tokens": 20257441, "total_tokens": 1106242}}

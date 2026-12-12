@@ -254,7 +254,7 @@
     (input/extraction-check! sdl-events/decode-input config)
     (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
     (let [run! (fn [host]
-                 (let [ctx (gpu/create-context!)]
+                 (let [ctx (gpu/create-context! {:raw? true})]
                    (try (drive! ctx host frames scripted? resize-at)
                         (finally (gpu/checked (gpu/c-destroy-context ctx))))))]
       (if headless?
