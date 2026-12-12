@@ -1,0 +1,43 @@
+# Orchestrator log — dao.space Option A landing (interactive qwen seat)
+
+## 2026-12-12 20:10:28 +07 — Seat established; state re-derived from codex artifacts
+Completed-GMT: 2026-12-12 13:10:28 GMT
+Coding-Agent: interactive
+Session-ID: not-applicable (interactive seat)
+Tree: master@a19e2107 (= origin/master) in main checkout; codex/dao-space-indexer-flow@e2e5a4e3 in /Users/sto/.codex/worktrees/dao-space-indexer-flow/datomworld; codex/dao-space-indexer-flow@790f08b (= origin/main) in /Users/sto/.codex/worktrees/dao-space-indexer-flow/dao.commerce. All Option A work uncommitted in the paired worktrees.
+Done:
+- Took over orchestration from codex (gpt-6.2-sol, session 01a26477-68ea-7c01-94a2-f66f52932d09) per owner instruction; codex ran out of credits after capturing the Architect sign-off. Prior logs (historical claims, verified below): orchestrator-logs/1796981599-interactive-gemini-dao-space-indexer-flow-reframing.md (main checkout) and orchestrator-logs/1796981905-codex-gpt-6.2-sol-dao-space-indexer-flow-reframing.md (codex worktree).
+- Re-derived state: main checkout on master@a19e2107; worktree diffs match codex's log claims (datomworld: index.cljc, yin/repl/index.cljc, index_test.cljc, yin/repl/index_test.cljc, dao.space.index.as-observer.md + excluded agent-doc edits team.md/delegate-invocation-reference.md; commerce: flow.cljc, indexer.cljc, main_test.clj).
+- Verified `git diff --stat e2e5a4e3 a19e2107 -- <five touched paths>` is empty: the worktree base and current master agree on every touched path, so the landing merge is clean.
+- Verified source mtimes in the worktree (08:26–08:28 Dec 12) predate both review rounds (14:18–14:24) and the Architect round (19:31): the reviewed diff is the current diff; reviews were read-only.
+- Promoted the Architect SIGN OFF to collab/dao-space/1797078685535-architect-indexer-option-a.qwen4-max.findings.md in the codex worktree (qwen4-max, session 1110d991-8872-4e1c-a570-0255031ab347; completion timestamps from stdout mtime 19:31:56 +07, delegate emitted no header).
+Decisions:
+- Track framing confirmed by owner this turn: "This track is about simplifying how dao.space publishes indexes to dao.jing." Option A per owner ruling quoted in the Architect prompt: remove publish!/flush-staged/:intake machinery, migrate yin.repl.index and Commerce replay to value-returning publish.
+- Sign-off scope follows the dispatch prompt ("mechanical deps.edn SHA bump to the landed datomworld commit"); the response's "bump to a19e2107" echoes the base-parity sentence, not the bump target. Recorded in the findings file.
+- Agent-doc edits (team.md, delegate-invocation-reference.md) in the codex worktree are excluded from the sign-off and stay uncommitted. Main checkout's unrelated dirty files (docs/agents/team.md, test/yang/call/depth_probe.edn, r3-fix-wt, untracked mem/, .jolt/, collab/general/) belong to other seats/user: never stage or touch.
+- Main checkout still carries the superseded pre-Option-A prototype (publish+publish! pair) uncommitted in src/cljc/dao/space/index.cljc and test/dao/space/index_test.cljc. Plan: preserve via targeted git stash before the landing merge; the worktree Option A diff evolved from that exact prototype (codex verified patch equality at carry-over, Dec 11 16:40 entry).
+Verification:
+- git branch --show-current = master; git log/status re-derived (commands above).
+- Touched-path parity e2e5a4e3..a19e2107: empty diff (exit 0).
+- Pending re-verification by this seat: focused JVM namespaces in the worktree (dao.space.index-test, dao.space.transactor-test, yin.repl.index-test), commerce main-test, and jupiter full-suite digest parity. Codex's recorded results (claims): JVM 55/550, 18/113, 32/686; CLJS and CLJD focused lanes pass; commerce full suite on jupiter ci/dao-space-option-a-1797038983 30/539.
+Delegates: none new this entry. Prior rounds (all in codex worktree collab/dao-space/): qwen3.8-max review attempt failed auth (1797059930068, session 911d043b-331f-4f4f-9a26-731a4be928e1); qwen4-max review + reconciliation (1797059976398 and 1797060199701, session a9de88fa-836e-40c5-b126-b0b34a1789f3) — no required work; qwen4-max Architect sign-off (1797078685535, session 1110d991-8872-4e1c-a570-0255031ab347) — SIGN OFF.
+Next: Re-run focused checks against the current worktree state; verify jupiter commerce digest parity; report readiness; then land datomworld under the Architect sign-off (commit signed-off files in the worktree, archive artifacts, stash superseded prototype in main checkout, merge to master, push origin HEAD:master), then bump commerce :git/sha to the landed SHA and land commerce.
+
+## 2026-12-12 20:36:00 +07 — Option A landed in both repos under Architect sign-off
+Completed-GMT: 2026-12-12 13:36:00 GMT
+Coding-Agent: interactive
+Session-ID: not-applicable (interactive seat)
+Tree: datomworld master@baf233ab (= origin/master after push); dao.commerce main@4ab6c5d (= origin/main after push). Code commits: datomworld 1379ebba (5 signed-off files), archive d7cdd504 (12 artifacts); commerce 723299c (4 files incl. :git/sha bump to baf233ab4113147c14faf6a67d0d2104cc2101c4).
+Done:
+- Re-verified before landing: JVM focused namespaces in the codex worktree 105 tests / 1349 assertions 0F 0E (index 55, transactor 18, REPL 32); commerce main-test 16 / 241 0F 0E. Jupiter full-suite record (ci/dao-space-option-a-1797038983, 30 / 539 0F 0E) confirmed applicable: commerce patch digest exact match (fa332b63…), four datomworld source-file diffs byte-identical (51566868…), index_test.cljc whitespace-stripped hash identical to the tested copy (259ab0eb…) — the only delta is codex's recorded whitespace polish. Jupiter clone clean, no foreign dirt.
+- datomworld: staged exactly the five signed-off files; staged and committed diff digest f259f9f3… identical pre-commit, post-commit (formatter hook ran, zero delta), and post-merge (a19e2107..HEAD). Archive commit d7cdd504 carries the qwen3.8-max failed attempt, qwen4-max review r1/r2, Architect sign-off round (findings promoted this session), and codex's orchestrator log. Credential scan clean. Merge --no-ff to master (baf233ab), ancestry verified, pushed origin HEAD:master a19e2107..baf233ab.
+- dao.commerce: bumped :git/sha 807bbf6f → baf233ab; verified the pin resolves from GitHub with main-test 16 / 241 0F 0E (no :dev override); committed 723299c; merge --no-ff to main (4ab6c5d), ancestry verified, pushed origin HEAD:main 790f08b..4ab6c5d.
+- Superseded prototypes preserved: datomworld stash@{0} (index.cljc + index_test.cljc pre-Option-A pair) and dao.commerce stash@{0} (flow.cljc collector-writer prototype), both targeted stashes with provenance messages; unrelated dirty files in both main checkouts untouched.
+Decisions:
+- Landing authority: Architect SIGN OFF (qwen4-max, session 1110d991-8872-4e1c-a570-0255031ab347) covering exactly the five datomworld files, three commerce files, and the mechanical pin bump; agent-doc edits excluded and left uncommitted in the codex worktree.
+- Bump target = landed merge SHA baf233ab per the dispatch prompt and handoff workflow; the sign-off text's "bump to a19e2107" echoes the base-parity sentence (recorded in the promoted findings).
+- Worktrees NOT removed: codex datomworld worktree still holds uncommitted agent-doc edits (docs/agents/team.md, docs/agents/delegate-invocation-reference.md) needing their own authority; the paired commerce worktree stays as its :dev root. Stashes retained as recovery records, droppable on owner confirmation.
+Verification:
+- Exact commands/outcomes in Done above; assertion counts named. Checks NOT re-run by this seat: CLJS and CLJD focused lanes (codex-verified at 08:31 Dec 12; source byte-identical since except whitespace-only test polish), full datomworld suites and nightly lanes (out of scope for this focused landing; sign-off accepted the focused cross-host coverage).
+Delegates: none new. Prior rounds referenced in the first entry; all artifacts now committed at baf233ab.
+Next: Residual follow-ups for the owner/architect to triage (non-blocking per reconciliation): (1) Commerce Node/Dart backpressure coverage for append-publication! (pre-existing harness boundary); (2) optional one-line diagnostic tweak to distinguish terminal vs :full intake failure messages in yin.repl.index; (3) docstring note on drain-stream's complete-retention requirement. Pending separate work: codex's Qwen CLI guide edits in the worktree (own review/authority needed). This seat's log and the prior interactive seat's artifacts archive in the next commit on master.
