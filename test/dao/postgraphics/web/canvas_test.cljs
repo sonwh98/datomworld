@@ -32,6 +32,7 @@
                  :scale (fn [x y] (record! :scale x y)),
                  :rotate (fn [a] (record! :rotate a)),
                  :transform (fn [a b c d e f] (record! :transform a b c d e f)),
+                 :setTransform (fn [& args] (apply record! :setTransform args)),
                  :beginPath (fn [] (record! :beginPath)),
                  :rect (fn [x y w h] (record! :rect x y w h)),
                  :clip (fn [& args] (swap! calls conj (into [:clip] args))),
@@ -310,7 +311,7 @@
 
 (deftest submit-software-refuses-mesh-2d-and-instances-with-wgpu-unsupported
   (testing "Canvas2D submit-software! throws :wgpu/unsupported (-8) on :draw/mesh-2d and :instances"
-    (let [{:keys [canvas]} (fake-canvas 100 100)
+    (let [{:keys [canvas calls]} (fake-canvas 100 100)
           tex {:rgba (js/Uint8Array. [255 0 0 255]) :width 1 :height 1 :cache-key :c2d-inst}
           mesh-lowered (lower/lower-frame
                          [{:op/kind :draw/mesh-2d
@@ -335,7 +336,8 @@
       (is (= -8 (:code mesh-err)))
       (is (= :wgpu/unsupported (:dao.postgraphics/reason inst-err)))
       (is (= :instanced-2d (:capability inst-err)))
-      (is (= -8 (:code inst-err))))))
+      (is (= -8 (:code inst-err)))
+      (is (empty? @calls)))))
 
 
 (deftest submit-software-refuses-3d-under-stencil-atomically
@@ -443,3 +445,216 @@
     (is (= [:wgpu/unsupported :custom-font-atlas -8]
            ((juxt :event :capability :code) err)))
     (is (empty? @calls))))
+
+
+(deftest submit-software-refuses-overflowing-dash-period-before-blitting
+  (let [{:keys [canvas calls]} (fake-canvas 80 80)
+        frame (lower/lower-frame [{:op/kind :draw/stroke-rect :rect [0 0 10 10]
+                                   :color [1 0 0 1]}]
+                                 {:viewport-width 80 :viewport-height 80})
+        malformed (assoc-in frame [:passes 0 :draws 0 :op :stroke-dash] [1.0e308 1.0e308])
+        error (try
+                (canvas/submit-software! canvas malformed)
+                nil
+                (catch js/Error e e))]
+    (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+    (is (empty? @calls))))
+
+
+(deftest submit-software-refuses-invalid-dash-offset-before-blitting
+  (let [{:keys [canvas calls]} (fake-canvas 80 80)
+        draw {:pipeline :draw-2d :model-m identity-mvp
+              :op {:op/kind :draw/stroke-rect :rect [0 0 10 10] :color [1 0 0 1]
+                   :stroke-dash [1 2] :stroke-dash-offset ##Inf}}
+        error (try
+                (canvas/submit-software! canvas {:passes [{:draws [draw]}]})
+                nil
+                (catch js/Error e e))]
+    (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+    (is (re-find #":stroke-dash-offset must be finite" (ex-message error)))
+    (is (empty? @calls))))
+
+
+(deftest submit-software-refuses-projective-overlay-matrices-before-blitting
+  (let [projective (assoc identity-mvp 3 0.25)
+        rect {:pipeline :draw-2d :model-m identity-mvp
+              :op {:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}}
+        clip {:clip/kind :oriented-rect :op {:rect [0 0 8 8]} :model-m projective}]
+    (doseq [draw [(assoc rect :model-m projective)
+                  (assoc rect :stencil-clips [clip])
+                  {:pipeline :text :text "A" :screen-x 5 :screen-y 20
+                   :glyphs-transformed? true :model-m projective}]]
+      (let [{:keys [canvas calls]} (fake-canvas 80 80)
+            error (try
+                    (canvas/submit-software! canvas {:passes [{:draws [draw]}]})
+                    nil
+                    (catch js/Error e e))]
+        (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+        (is (re-find #"4x4 matrix must be 2D-affine" (ex-message error)))
+        (is (empty? @calls))))))
+
+
+(deftest submit-software-refuses-direct-mesh-2d-before-blitting
+  (let [{:keys [canvas calls]} (fake-canvas 80 80)
+        draw {:pipeline :draw-2d :model-m identity-mvp :op {:op/kind :draw/mesh-2d}}
+        error (try
+                (canvas/submit-software! canvas {:passes [{:draws [draw]}]})
+                nil
+                (catch js/Error e (ex-data e)))]
+    (is (= [:wgpu/unsupported :mesh-2d -8]
+           ((juxt :dao.postgraphics/reason :capability :code) error)))
+    (is (empty? @calls))))
+
+
+(deftest submit-software-refuses-invalid-circle-radius-before-blitting
+  (doseq [kind [:draw/fill-circle :draw/stroke-circle]
+          radius [##NaN ##Inf 0 -1]]
+    (let [{:keys [canvas calls]} (fake-canvas 80 80)
+          draw {:pipeline :draw-2d :model-m identity-mvp
+                :op {:op/kind kind :center [10 10] :radius radius :color [1 0 0 1]}}
+          error (try
+                  (canvas/submit-software! canvas {:passes [{:draws [draw]}]})
+                  nil
+                  (catch js/Error e e))]
+      (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+      (is (re-find #":radius must be > 0" (ex-message error)))
+      (is (empty? @calls)))))
+
+
+(deftest submit-software-refuses-malformed-path-segments-before-blitting
+  (let [{:keys [canvas calls]} (fake-canvas 80 80)
+        draw {:pipeline :draw-2d :model-m identity-mvp
+              :op {:op/kind :draw/path
+                   :segments [[:move-to 0 0] [:line-to 4]]
+                   :fill [1 0 0 1]}}
+        error (try
+                (canvas/submit-software! canvas {:passes [{:draws [draw]}]})
+                nil
+                (catch js/Error e e))]
+    (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+    (is (re-find #"draw/path has an invalid segment" (ex-message error)))
+    (is (empty? @calls)
+        "the rejection happens before the blit and any Canvas2D call")))
+
+
+(deftest submit-software-refuses-malformed-path-clip-before-blitting
+  (let [{:keys [canvas calls]} (fake-canvas 80 80)
+        draw {:pipeline :draw-2d :model-m identity-mvp
+              :op {:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
+              :stencil-clips [{:clip/kind :path :model-m identity-mvp
+                               :op {:segments [[:move-to 0 0] [:line-to 4]]}}]}
+        error (try
+                (canvas/submit-software! canvas {:passes [{:draws [draw]}]})
+                nil
+                (catch js/Error e e))]
+    (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+    (is (re-find #"draw/path has an invalid segment" (ex-message error)))
+    (is (empty? @calls)
+        "the rejection happens before the blit and any Canvas2D call")))
+
+
+(deftest screen-space-dashes-under-nonuniform-scale
+  (doseq [[end [dx dy]] [[[28 8] [1 0]] [[8 28] [0 -1]]]]
+    (let [{:keys [canvas ctx calls]} (fake-canvas 80 80)
+          lowered (lower/lower-frame [{:op/kind :transform/push :scale [2 1]}
+                                      {:op/kind :draw/path
+                                       :segments [[:move-to 8 8] (into [:line-to] end)]
+                                       :stroke [1 0 0 1] :stroke-width 4
+                                       :stroke-dash [8 8] :stroke-dash-offset 2}
+                                      {:op/kind :transform/pop}]
+                                     {:viewport-width 80 :viewport-height 80})]
+      (canvas/submit-software! canvas lowered)
+      (is (= [[:transform 2 0 0 1 0 0]
+              [:lineTo (first end) (second end)]
+              [:setTransform 1 0 0 1 0 0]
+              [:setLineDash [8 8]]
+              [:stroke]]
+             (filterv #(#{:transform :lineTo :setTransform :setLineDash :stroke} (first %)) @calls)))
+      (is (= 4 (.-lineWidth ctx)))
+      (is (= 2 (.-lineDashOffset ctx)))
+      (when (exists? js/document)
+        (let [surface (.createElement js/document "canvas")
+              _ (set! (.-width surface) 80)
+              _ (set! (.-height surface) 80)
+              ^js pixels (.getContext surface "2d")
+              red (fn [x y] (aget (.-data (.getImageData pixels x y 1 1)) 0))]
+          (canvas/submit-software! surface lowered)
+          (is (= [255 0 255]
+                 (mapv (fn [d] (red (+ 16 (* d dx)) (+ 72 (* d dy)))) [3 9 16])))
+          (is (zero? (red (+ 16 (* 3 dx) (* 3 dy))
+                          (+ 72 (* 3 dy) (* 3 dx)))))))))
+  (testing "large dash offsets keep their phase and singular transforms elide strokes"
+    (doseq [[transform op phase points expected]
+            (concat
+              (for [offset [1.0e20 1.0e39]]
+                [{:op/kind :transform/push :scale [2 1]}
+                 {:segments [[:move-to 8 8] [:line-to 28 8]]
+                  :stroke-dash [1 2] :stroke-dash-offset offset}
+                 1.0 [[16 71] [18 71] [19 71]] [0 255 0]])
+              [[{:op/kind :transform/push :scale [0 1] :translate [16 0]}
+                {:segments [[:move-to 8 8] [:line-to 8 28]]}
+                nil [[16 66]] [0]]])]
+      (let [{:keys [canvas ctx calls]} (fake-canvas 80 80)
+            frame (lower/lower-frame [transform (assoc op :op/kind :draw/path
+                                                       :stroke [1 0 0 1] :stroke-width 4)
+                                      {:op/kind :transform/pop}]
+                                     {:viewport-width 80 :viewport-height 80})]
+        (canvas/submit-software! canvas frame)
+        (is (= (some? phase) (contains? (call-names calls) :stroke)))
+        (when (some? phase)
+          (is (= phase (.-lineDashOffset ctx))))
+        (when (exists? js/document)
+          (let [surface (.createElement js/document "canvas")
+                _ (set! (.-width surface) 80)
+                _ (set! (.-height surface) 80)
+                ^js pixels (.getContext surface "2d")]
+            (canvas/submit-software! surface frame)
+            (is (= expected
+                   (mapv (fn [[x y]]
+                           (aget (.-data (.getImageData pixels x y 1 1)) 0))
+                         points))))))))
+  (testing "near-singular transforms elide fills and transformed glyphs"
+    (let [{:keys [canvas calls]} (fake-canvas 80 80)
+          frame (lower/lower-frame
+                  [{:op/kind :transform/push :scale [1.0e-13 1] :translate [16 0]}
+                   {:op/kind :draw/fill-rect :rect [0 8 4.0e13 12] :color [1 0 0 1]}
+                   {:op/kind :draw/text :text "A" :position [0 40] :glyphs-transform? true
+                    :color [1 0 0 1]}
+                   {:op/kind :draw/text :text "B" :position [0 60] :color [0 1 0 1]}
+                   {:op/kind :transform/pop}]
+                  {:viewport-width 80 :viewport-height 80})]
+      (canvas/submit-software! canvas frame)
+      (is (not (contains? (call-names calls) :fillRect)))
+      (is (= ["B"] (mapv second (filter #(= :fillText (first %)) @calls))))
+      (when (exists? js/document)
+        (let [surface (.createElement js/document "canvas")
+              _ (set! (.-width surface) 80)
+              _ (set! (.-height surface) 80)
+              ^js pixels (.getContext surface "2d")]
+          (canvas/submit-software! surface frame)
+          (is (zero? (aget (.-data (.getImageData pixels 17 65 1 1)) 0)))))))
+  (testing "empty image instances and near-singular stencil clips paint no pixels"
+    (let [opts {:viewport-width 80 :viewport-height 80 :supports-image? true}
+          placeholder {:op/kind :draw/image :rect [16 8 4 12]
+                       :image/source :image/placeholder}
+          empty-instances (lower/lower-frame [(assoc placeholder :instances [])] opts)
+          empty-clip (lower/lower-frame
+                       [{:op/kind :transform/push :scale [1.0e-13 1] :translate [16 0]}
+                        {:op/kind :clip/push-oriented-rect :rect [0 8 4.0e13 12]}
+                        {:op/kind :transform/pop}
+                        {:op/kind :draw/fill-rect :rect [16 8 4 12] :color [1 0 0 1]}
+                        {:op/kind :clip/pop}]
+                       opts)]
+      (doseq [[frame expected] [[empty-instances []]
+                                [empty-clip [:beginPath :rect :clip :beginPath :clip :fillRect]]]]
+        (let [{:keys [canvas calls]} (fake-canvas 80 80)]
+          (canvas/submit-software! canvas frame)
+          (is (= expected (filterv #{:beginPath :rect :moveTo :lineTo :closePath :clip :fillRect :drawImage}
+                                   (mapv first @calls)))))
+        (when (exists? js/document)
+          (let [surface (.createElement js/document "canvas")
+                _ (set! (.-width surface) 80)
+                _ (set! (.-height surface) 80)
+                ^js pixels (.getContext surface "2d")]
+            (canvas/submit-software! surface frame)
+            (is (zero? (aget (.-data (.getImageData pixels 17 65 1 1)) 0)))))))))

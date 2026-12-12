@@ -42,6 +42,7 @@
    :mesh-3d-light-limit pack/max-packed-lights
    :mesh-3d-shadowed false
    :layout-2-post true
+   :stencil-clip-post true
    :lru-eviction true})
 
 
@@ -140,23 +141,30 @@
       :format format, :color-format format, :canvas canvas})))
 
 
-(defn- eye-target!
-  "The attachments of one XR eye, answered by the frame's eye-target
-   provider (opts :eye-targets, a fn of the eye keyword)."
-  [ctx eye stencil?]
-  (when-not (ifn? (get-in ctx [:opts :eye-targets]))
-    (pipeline/unsupported! "XR eye pass without an eye-target provider" {}))
-  (let [target ((get-in ctx [:opts :eye-targets]) eye)]
-    (when-not target (pipeline/unsupported! "XR eye attachment missing" {:xr/eye eye}))
-    (let [depth-fmt (or (:depth-format target)
-                        (when stencil? pipeline/stencil-format)
-                        pipeline/depth-format)]
-      (when (and stencil? (not= pipeline/stencil-format depth-fmt))
-        (pipeline/unsupported! "XR eye depth attachment lacks stencil aspect"
-                               {:capability :stencil-clip, :xr/eye eye}))
-      (merge {:sample-count 1, :color-format (:format (device/st ctx)),
-              :depth-format depth-fmt, :eye eye}
-             target))))
+(defn- eye-attachments!
+  "Resolve this pass's XR attachments before any GPU work begins."
+  [pass stencil? eye-target]
+  (when (and (= :default (:target pass))
+             (or (:xr/eye pass) (:xr/multiview-eyes pass) (ifn? eye-target)))
+    (when-not (ifn? eye-target)
+      (pipeline/unsupported! "XR eye pass without an eye-target provider" {}))
+    (mapv (fn [eye]
+            (let [target (eye-target eye)
+                  depth-fmt (:depth-format target)]
+              (when-not target
+                (pipeline/unsupported! "XR eye attachment missing" {:xr/eye eye}))
+              (when (and stencil? (or (nil? (:depth-view target))
+                                      (not= pipeline/stencil-format depth-fmt)))
+                (pipeline/unsupported! "XR eye depth attachment lacks stencil aspect"
+                                       {:capability :stencil-clip, :xr/eye eye}))
+              (when-not (:depth-view target)
+                (pipeline/unsupported! "XR eye depth attachment missing" {:xr/eye eye}))
+              (when-not (:view target)
+                (pipeline/unsupported! "XR eye color attachment missing" {:xr/eye eye}))
+              (cond-> (assoc target :eye eye, :depth-format (or depth-fmt pipeline/depth-format))
+                (:xr/multiview-eyes pass)
+                (assoc :multiview (get (:xr/multiview-eyes pass) eye)))))
+          (if-let [eye (:xr/eye pass)] [eye] [:left :right]))))
 
 
 (defn- target-attachments
@@ -174,28 +182,16 @@
    matrices, and a monoscopic :default pass into each eye — a WebGPU
    emulation of the two-layer stereo pass with the identical clip math, so
    its output matches the dual-pass eye output."
-  [ctx pass stencil?]
+  [ctx pass stencil? eye-attachments]
   (let [target-id (:target pass)
         target-stencil? (boolean (or stencil? (contains? (:stencil-targets ctx) target-id)))]
     (cond
       (not= :default target-id)
       [(target-attachments ctx target-id target-stencil?)]
 
-      (some? (:xr/eye pass))
-      (when-let [t (eye-target! ctx (:xr/eye pass) target-stencil?)]
-        [t])
-
-      (some? (:xr/multiview-eyes pass))
-      (for [eye [:left :right]
-            :let [target (eye-target! ctx eye target-stencil?)]
-            :when target]
-        (assoc target :multiview (get (:xr/multiview-eyes pass) eye)))
-
-      (ifn? (get-in ctx [:opts :eye-targets]))
-      (for [eye [:left :right]
-            :let [target (eye-target! ctx eye target-stencil?)]
-            :when target]
-        target)
+      eye-attachments
+      (mapv #(merge {:sample-count 1, :color-format (:format (device/st ctx))} %)
+            eye-attachments)
 
       :else
       [(canvas-attachments! ctx pass target-stencil?)])))
@@ -330,7 +326,9 @@
      :over-canvas        the transparent canvas :over-layer passes present
                          to (see dao.postgraphics.web.platform-view)
      :eye-targets        fn of :left | :right answering one XR eye's
-                         attachments {:view :depth-view :width :height}
+                         attachments {:view :depth-view :depth-format :width :height}.
+                         Omitting :depth-format declares depth24plus, which
+                         is valid only for passes without stencil clipping.
      :submit-layers!     fn called with resolved XR compositor layers when present
      :persistent-targets the host's persistent-target state {id descriptor};
                          ids named here live across frames, every other
@@ -354,6 +352,7 @@
        :ready
        (let [passes (:passes lowered)
              {:keys [pass-stencil? stencil-targets]} (stencil-chain-plan passes)
+             eye-attachments (mapv #(eye-attachments! %1 %2 (:eye-targets opts)) passes pass-stencil?)
              ctx (assoc (device/context state-atom
                                         (:target-registry lowered)
                                         (:persistent-targets opts))
@@ -366,7 +365,7 @@
                    :let [pass (nth passes pass-idx)
                          stencil? (nth pass-stencil? pass-idx)
                          over? (= :over-layer (:layer pass))]
-                   attachments (pass-targets ctx pass stencil?)]
+                   attachments (pass-targets ctx pass stencil? (nth eye-attachments pass-idx))]
              (when over? (vreset! over-drawn? true))
              (encode-pass! ctx encoder pass attachments
                            (when-let [id (:resolve-to pass)]

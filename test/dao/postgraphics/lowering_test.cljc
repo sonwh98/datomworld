@@ -4,8 +4,10 @@
     [clojure.test :refer [deftest is]]
     [dao.gui.foreign-surface :as foreign]
     [dao.host.bytes :as bytes]
+    [dao.postgraphics.font :as font]
     [dao.postgraphics.lowering :as lower]
-    [dao.postgraphics.math :as m]))
+    [dao.postgraphics.math :as m]
+    [dao.postgraphics.validation :as v]))
 
 
 (defn- approx=
@@ -1012,6 +1014,17 @@
       (is (= :validation-failure (reason [bad])) (pr-str bad)))))
 
 
+(deftest dash-period-overflow-is-rejected-at-frame-validation
+  (doseq [dash [[1.0e308 1.0e308] [1.0e308]]]
+    (let [error (try
+                  (lower/validate-frame! [{:op/kind :draw/stroke-rect :rect [0 0 10 10]
+                                           :color [1 0 0 1] :stroke-dash dash}])
+                  nil
+                  (catch #?(:cljd Object :cljs js/Error :default Exception) e e))]
+      (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+      (is (re-find #":stroke-dash total period must be finite" (or (ex-message error) ""))))))
+
+
 (deftest phase3-mesh-2d-and-instances-lowering
   (let [opts {:viewport-width 100 :viewport-height 100 :supports-image? true :supports-render-targets? true}
         reason (fn [ops]
@@ -1103,6 +1116,44 @@
                     {:op/kind :meta/region :rect [0 0 5 5]
                      :op/meta {:node-id :pv :foreign/id :pv :foreign/surface {:mode :platform-view}}}
                     {:op/kind :clip/pop}])))))
+
+
+(deftest atlas-validation-is-scoped-to-the-snapshot-object
+  (let [atlas (font/default-atlas)
+        draw {:op/kind :draw/text :text "A" :position [20 20] :align :end
+              :font-size 20 :font/atlas atlas}
+        advance-path [:font/atlas :atlas/glyphs 0x41 :advance]
+        invalid-draw (assoc-in draw advance-path "bad")
+        valid-draw (assoc-in draw advance-path 10.0)
+        error (try
+                (lower/lower-frame [draw invalid-draw])
+                nil
+                (catch #?(:cljd Object :cljs js/Error :default Exception) e e))]
+    (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+    (is (re-find #":advance" (or (ex-message error) "")))
+    (is (approx-vec= [8.0 10.0]
+                     (mapv :baseline-x (mapcat :draws (:passes (lower/lower-frame [draw valid-draw]))))))))
+
+
+(deftest repeated-text-draws-reuse-atlas-validation
+  (let [atlas (font/default-atlas)
+        draw {:op/kind :draw/text :text "A" :position [20 20] :font/atlas atlas}
+        frame (vec (repeat 20 draw))
+        lower-draws #(mapv (juxt :pipeline :text :baseline-x :baseline-y)
+                           (mapcat :draws (:passes (lower/lower-frame frame))))
+        expected (vec (repeat 20 [:text "A" 20.0 20.0]))]
+    (is (= expected
+           #?(:cljd (lower-draws)
+              :default
+              (let [calls (atom [])
+                    check-atlas! v/check-font-atlas!
+                    result (with-redefs [v/check-font-atlas! (fn [snapshot]
+                                                               (swap! calls conj snapshot)
+                                                               (check-atlas! snapshot))]
+                             (lower-draws))]
+                (is (= 1 (count @calls)))
+                (is (identical? atlas (first @calls)))
+                result))))))
 
 
 (deftest phase4-text-atlas-halo-path-and-transform-validation

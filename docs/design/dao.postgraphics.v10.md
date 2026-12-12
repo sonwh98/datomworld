@@ -108,7 +108,7 @@ Negotiate one explicit profile before encoding:
 ### 2.5 Host Effect Handler Parity & Whole-Frame Execution Predicate (`wgpu.jolt`, `web.cljs`, `flutter.cljd`, `mock_wgpu.cljc`)
 
 1. **Whole-frame capability predicate (`frame-supported? [caps lowered]`):**
-   - Evaluated **before** minting resource effects or executing any pass. Checks per-op flags (`:stencil-clip`, `:instanced-2d`, `:msdf-glyph`, `:custom-font-atlas`, `:gpu-font-atlas`, `:write-texture-region`, `:mesh-3d-lit`, `:mesh-3d-shadowed`, `:layout-2-post`, `:lru-eviction`) and **whole-frame ordering flags** (`:mixed-2d-3d-order`, `:offscreen-target-transitions`).
+   - Evaluated **before** minting resource effects or executing any pass. Checks per-op flags (`:stencil-clip`, `:instanced-2d`, `:msdf-glyph`, `:custom-font-atlas`, `:gpu-font-atlas`, `:write-texture-region`, `:mesh-3d-lit`, `:mesh-3d-shadowed`, `:layout-2-post`, `:stencil-clip-post`, `:lru-eviction`) and **whole-frame ordering flags** (`:mixed-2d-3d-order`, `:offscreen-target-transitions`).
    - If any required flag is `false`, the adapter executes **nothing** and emits one correlated `{:event :wgpu/unsupported :req/id ... :device-epoch ... :capability <cap> :reason <msg>}` with zero side effects.
 
    | Capability / Retirement Model | `wgpu.jolt` (`native/jolt-wgpu`) | `mock_wgpu.cljc` | `web.cljs` (WebGPU) | `web.cljs` (Canvas2D fallback) | `flutter.cljd` (current split) |
@@ -190,8 +190,8 @@ Negotiate one explicit profile before encoding:
 
 ### 4.1 Stroke & Fill Grammar (`lowering.cljc`, `path.cljc`)
 
-- `:stroke-join` (`:bevel`/`:miter`/`:round`), `:stroke-cap` (`:butt`/`:square`/`:round`), `:miter-limit` (`>= 1.0`), `:stroke-dash` (finite non-negative, at least one positive, odd-length doubled), `:stroke-dash-offset` (normalized via `(mod offset total-dash-len)`), `:fill-rule` (`:nonzero`/`:evenodd`).
-- Propagate `:fill-rule` through all `path.cljc` stages (`sweep`, boundary extraction, core validation, thin-feature recovery) while keeping `:nonzero` union for stroke overlaps. Dash splitter resets per subpath, handles closed-seam joins, and advances deterministically past `0.0` entries.
+- `:stroke-join` (`:bevel`/`:miter`/`:round`), `:stroke-cap` (`:butt`/`:square`/`:round`), `:miter-limit` (`>= 1.0`), `:stroke-dash` (finite non-negative, at least one positive, odd-length doubled), `:stroke-dash-offset` (normalized by floating-point remainder, adding the pattern length to a negative remainder), `:fill-rule` (`:nonzero`/`:evenodd`).
+- Propagate `:fill-rule` through all `path.cljc` stages (`sweep`, boundary extraction, core validation, thin-feature recovery) while keeping `:nonzero` union for stroke overlaps. Dash splitter resets per subpath, handles closed-seam joins, and advances deterministically past `0.0` entries. Canvas2D transforms screen-space stroke paths before applying stroke width, dash lengths, and dash offset in screen pixels.
 
 ### 4.2 Indexed `:draw/mesh-2d` & Quantized 48B GPU Instancing (`lowering.cljc`, `wgpu_renderer.cljc`, `wgsl.cljc`)
 
@@ -205,6 +205,8 @@ Negotiate one explicit profile before encoding:
 
 - `:clip/push-oriented-rect` and `:clip/push-path`, balanced with `:clip/pop` (max depth `<= 255`).
 - **Whole-sequence attachment planning:** If any pass in a depth-preserving chain (primary surface, secondary surfaces, or 4× MSAA targets) uses stencil clipping, allocate that chain's shared depth-stencil attachment as `Depth24PlusStencil8` (`format = 6`, `depth_attachment = 2`) from the **first** pass in the chain.
+- Meshes and lines take stencil clipping where the backend supports both the draw and stencil clipping. Fullscreen post draws take it only on browser WebGPU, which explicitly advertises `:stencil-clip-post`. Native layout-2 post kinds 18–21 require `depth_attachment = 0`, while a stencil mode requires `depth_attachment = 2`.
+- Browser WebXR requests a stencil-capable projection layer. Preflight requires a declared stencil-capable depth attachment for each eye in a stencil-clipped pass.
 - **Balanced stencil-zero invariant:** The first pass in any depth-preserving chain clears depth+stencil (`1.0`, `0`); every stencil-clipped pass balances pushes and pops, guaranteeing stencil is `0` at every pass exit.
 - **Push / draw / pop protocol:**
   - Push (`d -> d+1`): `0x18` (`STENCIL_REF d`), bind kind `16` (`fs_stencil`, `depth_attachment = 2`, `stencil_mode = 2` IncrementClamp, **no** op `9`/`10`), draw **non-overlapping** interior triangulation (zero AA fringe); save `{:geom-key :model-m :scissor}` on clip stack.
@@ -219,6 +221,7 @@ Negotiate one explicit profile before encoding:
 ### 5.1 Unified Atlas Snapshot & Text Caching (`font.cljc`, `lowering.cljc`, `wgpu_renderer.cljc`)
 
 - Single immutable atlas snapshot (`:atlas/id`, `:atlas/generation`, `:atlas/kind` `:msdf`/`:alpha`, `:atlas/px-range`, `:atlas/em-size`, `:atlas/pad-px`, `:atlas/texture`, `:atlas/fallback`, `:atlas/glyphs`) passed through validation, `font/measure-text`, lowering, and tessellation. (Complex OpenType shaping and BiDi are explicitly deferred.)
+- A supplied `:atlas/ascent` must be finite.
 - `:draw/text` optional keys: `:font/atlas`, `:halo-color`, `:halo-width` (`>= 0.0`, **requires `:atlas/kind :msdf`** when `> 0`), `:rotation`, `:glyphs-transform?`, `:path` (`>= 2` points; skips zero-length segments, falls back to horizontal if total length `== 0`, clips glyphs outside `[0, total-len]`), `:path-align`, `:path-offset`.
 - `:custom-font-atlas false` limits text to the embedded default atlas. `:gpu-font-atlas false` refuses atlas textures backed by GPU resources. Browser WebGPU accepts custom atlases with static texture maps. Canvas2D uses system fonts and advertises both flags as false.
 - **Geometry cache key:** Unconditionally includes **all** baked placement, color, and per-glyph halo-expansion inputs in both screen-anchor and `:glyphs-transform? true` modes: `[atlas-id atlas-generation text font-size align color baseline-x baseline-y rotation path path-align path-offset glyphs-transform? per-glyph-halo-expansions]`, where `per-glyph-halo-expansions` is the ordered vector of `[halo-tx-g halo-ty-g quantized-effective-halo-px-g]` across emitted glyphs.
@@ -251,10 +254,12 @@ Negotiate one explicit profile before encoding:
 - `:mesh-3d-light-limit` gives the host's maximum logical lights per lit mesh. WebGPU and Flutter report the fixed shader capacity of 8. Native layout 2 derives its capacity from the storage binding size. An over-limit draw is refused with `:mesh-light-limit-exceeded`.
 - Mesh albedo may sample a color render target. A depth-only source is refused with `:mesh-albedo-requires-color-texture`.
 - Shadowed meshes are native-only. Browser WebGPU advertises `:mesh-3d-shadowed false`, with its earlier shadow pipeline pending an owner decision.
+- Native `mesh_unlit.wgsl:14`, `mesh.wgsl:18`, and `cascades.wgsl:36` apply `z = (z + w) * 0.5` to projections already in `[0, w]` (`math.cljc:486–501`), while WebGPU (`web/wgsl.cljs:176–178`) and the CPU raster use the projected depth directly. This admits geometry between the eye and near plane and uses only half the depth range for in-frustum geometry (`native/jolt-wgpu/probes/headless_readback.rs:1736–1740` confirms by pixel colour that the quad at raw clip z = −0.5 draws and occludes the later mesh), and removal is planned in the "native depth contract" slice.
 - Native shadow visibility compares receiver depths in the caster's remapped depth space, `(z + 1) / 2`, and uses the final cascade beyond its split.
 - Update `mock_wgpu.cljc:161` to validate storage offset alignment and binding size against negotiated limits.
-- **Lighting convention (ratified 2026-12-11, Phase 5 Architect round 2 — supersedes v4 "Lighting" where they conflict):** a directional light's `:direction` is the **surface-to-light** vector, used as authored (no negation); `:material/specular` is used **as authored** (the specular scalar is not sRGB-linearized; light `:color` and `:fill` are linearized as before). All four implementations (CPU `raster.cljc`, native `mesh.wgsl`, WebGPU `wgsl.cljs`, Flutter) follow this convention. Superseded as historical: v4's `L = -normalize(light.direction)` and its sRGB treatment of `:material/*`; the `dao.postgraphics.wgpu.md` §2.1.4 items listing the positive direction and raw specular as deviations to fix; the `dao.postgraphics.flutter.md` shader sample negating the light direction.
+- **Lighting convention (ratified 2026-12-11, Phase 5 Architect round 2 — supersedes v4 "Lighting" where they conflict):** a directional light's `:direction` is the **surface-to-light** vector, used as authored (no negation); `:material/specular` is used **as authored** (the specular colour is not sRGB-linearized; `:material/emissive`, light `:color` and `:fill` are linearized as before). The CPU raster (`raster.cljc`), native `mesh.wgsl`, and WebGPU `wgsl.cljs` follow this convention. Flutter software (`flutter/canvas.cljd`) linearizes light `:color` through the shared raster, and Flutter GPU linearizes the packed sRGB light colour in `src/shaders/simple_mesh.frag` through the committed `simple_mesh.shaderbundle`. Superseded as historical: v4's `L = -normalize(light.direction)` and its sRGB treatment of `:material/specular`; the `dao.postgraphics.wgpu.md` §2.1.4 items listing the positive direction and raw specular as deviations to fix; the `dao.postgraphics.flutter.md` shader sample negating the light direction.
 - Canvas2D advertises `:mesh-3d-lit true` (software Blinn-Phong through the shared raster, matching Flutter's capability map).
+- The repository enables Flutter GPU only for Android (`android/app/src/main/AndroidManifest.xml`), and nothing enables it on the other platforms: an Apple build needs the `FLTEnableFlutterGPU` key in its Info.plist — a directly launched Release binary ignores the `--enable-flutter-gpu` argument (observed 2026-12-12) — and without that key the default `:auto` backend selects `:gpu` and paints nothing (`docs/agents/known-gaps.md`).
 
 ---
 

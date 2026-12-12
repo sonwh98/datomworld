@@ -60,6 +60,7 @@
                  :closePath (fn [] (record! :closePath)),
                  :arc (fn [x y r s e] (record! :arc x y r s e)),
                  :fill (fn [& args] (swap! calls conj (into [:fill] args))),
+                 :setTransform (fn [& args] (apply record! :setTransform args)),
                  :stroke (fn [] (record! :stroke)),
                  :setLineDash (fn [arr] (record! :setLineDash (vec arr))),
                  :fillRect (fn [x y w h] (record! :fillRect x y w h)),

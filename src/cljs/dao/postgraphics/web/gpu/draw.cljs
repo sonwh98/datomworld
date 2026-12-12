@@ -41,13 +41,6 @@
   (res/f32 (apply concat vertices)))
 
 
-(defn- singular-2d-transform?
-  [model-m]
-  (when model-m
-    (let [{:keys [m00 m01 m10 m11]} (math/matrix4->affine model-m)]
-      (<= (math/mabs (- (* m00 m11) (* m01 m10))) 1.0e-12))))
-
-
 (defn active-draw?
   "True when a lowered draw emits GPU work rather than eliding as a no-op
    (empty :instances, empty :draw/mesh-2d, or singular 2D transform)."
@@ -59,7 +52,7 @@
         raw3d? (contains? #{:draw3d/triangles :draw3d/lines} kind)]
     (not (or (and (contains? op :instances) (empty? (:instances op)))
              (and (not mesh?) (not post?) (not raw3d?)
-                  (:model-m draw) (singular-2d-transform? (:model-m draw)))
+                  (:model-m draw) (math/singular-2d-transform? (:model-m draw)))
              (and (= :draw/mesh-2d kind)
                   (or (empty? (:vertices op)) (empty? (:indices op))))))))
 
@@ -208,7 +201,7 @@
         model-m (:model-m clip)
         [_ _ vw vh] (attachment-viewport attachments)
         scissor (or (:scissor clip) [0 0 vw vh])
-        [verts tx] (if (singular-2d-transform? model-m)
+        [verts tx] (if (math/singular-2d-transform? model-m)
                      [[] (math/identity-mat4)]
                      (case ckind
                        :oriented-rect
@@ -378,7 +371,7 @@
 
 
 (defn- encode-mesh!
-  [ctx ^js rp draw attachments]
+  [ctx ^js rp draw attachments plan]
   (let [draw (effective-draw draw attachments)
         payload (:payload draw)
         color? (some? (:view attachments))
@@ -390,8 +383,7 @@
                               (pack/packed-lighting-block draw)))
         texture (when color? (res/texture-entry! ctx (:texture draw)))
         [vx vy vw vh] (attachment-viewport attachments)
-        plan {:family :mesh, :depth-state (pipeline/depth-state draw),
-              :shadow? shadow?, :depth-source? (boolean (:depth? texture))}
+        plan (assoc plan :shadow? shadow? :depth-source? (boolean (:depth? texture)))
         ^js pipeline-object (res/pipeline-for! ctx plan attachments)
         v-buffer (res/create-buffer! ctx device/vertex-usage v-data)
         i-buffer (res/create-buffer! ctx device/index-usage i-data)
@@ -421,7 +413,7 @@
 
 
 (defn- encode-lines!
-  [ctx ^js rp draw attachments]
+  [ctx ^js rp draw attachments plan]
   (let [draw (effective-draw draw attachments)
         ;; lines are unlit and single-coloured; the shared collapse forces
         ;; lighting off and feeds :color through :fill for every vertex.
@@ -432,7 +424,6 @@
         u-data (res/f32 (into (pack/packed-vertex-uniforms line-draw)
                               (pack/packed-lighting-block line-draw)))
         [vx vy vw vh] (attachment-viewport attachments)
-        plan {:family :line-3d, :depth-state (pipeline/depth-state draw)}
         ^js pipeline-object (res/pipeline-for! ctx plan attachments)
         v-buffer (res/create-buffer! ctx device/vertex-usage v-data)
         i-buffer (res/create-buffer! ctx device/index-usage i-data)
@@ -456,14 +447,13 @@
    missing input (a TAA history that is :none or absent) binds the white
    texture: its float sample type satisfies the layout and the kernel never
    reads it."
-  [ctx ^js rp draw attachments]
+  [ctx ^js rp draw attachments plan]
   (let [kernel (:kernel draw)
         inputs (into {} (:inputs draw))
         params (:params draw)
         history? (and (not= :none (get params :taa/history :none))
                       (contains? inputs :history))
         [vx vy vw vh] (attachment-viewport attachments)
-        plan {:family :post, :depth-state 0, :kernel kernel}
         ^js pipeline-object (res/pipeline-for! ctx plan attachments)
         {:keys [group-0 group-1]} (res/post-layout! ctx kernel)
         u-buffer (res/create-buffer! ctx device/uniform-usage
@@ -572,6 +562,8 @@
         (when (#{:fill-2d :image-2d :instanced-2d :glyph-2d} family)
           (set-viewport-scissor! rp draw vx vy (nth (attachment-viewport attachments) 2)
                                  (nth (attachment-viewport attachments) 3)))
+        (when (and (#{:post :mesh :line-3d} family) (:stencil-mode plan))
+          (.setStencilReference rp (count (:stencil-clips draw))))
         (case family
           :glyph-2d
           (encode-glyph-2d! ctx rp attachments plan draw)
@@ -593,6 +585,6 @@
                 model-m (when (or mesh2d? (and (= :draw/image op-kind) instanced?))
                           (:model-m draw))]
             (encode-screen! ctx rp attachments plan draw vertices index-spec entry model-m))
-          :post (encode-post! ctx rp draw attachments)
-          :mesh (encode-mesh! ctx rp draw attachments)
-          :line-3d (encode-lines! ctx rp draw attachments))))))
+          :post (encode-post! ctx rp draw attachments plan)
+          :mesh (encode-mesh! ctx rp draw attachments plan)
+          :line-3d (encode-lines! ctx rp draw attachments plan))))))

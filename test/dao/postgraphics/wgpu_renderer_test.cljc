@@ -3460,6 +3460,22 @@
       (is (pos? (get-in r-parent-fail [:residency-buckets :quarantined-destroy-bytes]))))))
 
 
+(deftest stencil-clipped-post-requires-explicit-capability
+  (let [source [{:op/kind :target/push :target/id :src :target/width 16 :target/height 16}
+                {:op/kind :target/pop}]
+        post {:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :src}}
+        unclipped (lower/lower-frame (conj source post) config)
+        clipped (lower/lower-frame (into source [{:op/kind :clip/push-oriented-rect :rect [0 0 8 8]}
+                                                 post {:op/kind :clip/pop}])
+                                   config)
+        caps {:version 2 :stencil-clip true :layout-2-post true}]
+    (doseq [host [nil caps (assoc caps :stencil-clip-post false)]]
+      (is (= [false :stencil-clip-post]
+             ((juxt :supported? :capability) (renderer/frame-supported? host clipped))))
+      (is (:supported? (renderer/frame-supported? host unclipped))))
+    (is (:supported? (renderer/frame-supported? (assoc caps :stencil-clip-post true) clipped)))))
+
+
 (deftest v10-phase3-layout1-refuses-phase3-ops-with-wgpu-unsupported
   ;; Both layout-1 mocks (:legacy-mock) and decoded raw native layout-1 capabilities
   ;; (omitting layout-2 keys) must reject Phase 3 ops atomically with :wgpu/unsupported.

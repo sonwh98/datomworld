@@ -34,19 +34,10 @@
 
 
 (defn light-floats
-  "r4 variable-length storage payload; no legacy eight-light truncation."
+  "r4 variable-length storage payload with a dummy slot for zero lights."
   [draw]
-  (let [op (:op draw) lights (:lights draw)]
-    (vec (concat (:camera-pos draw) [(count lights)]
-                 (get op :material/specular [0 0 0]) [(get op :material/shininess 32)]
-                 (get op :material/emissive [0 0 0]) [(if (:lighting-enabled draw) 1 0)]
-                 (mapcat (fn [light]
-                           (concat (:color light) [(get light :intensity 1)]
-                                   (case (:kind light)
-                                     :directional (concat (:direction light) [0])
-                                     :point (concat (:position light) [(get light :range 100)])
-                                     [0 0 0 0])
-                                   [(case (:kind light) :directional 1 :point 2 0) 0 0 0])) lights)))))
+  (let [n (count (:lights draw))]
+    (packing/packed-lighting-block draw n (max 1 n))))
 
 
 (defn mesh-resource
@@ -113,7 +104,8 @@
                              {:op :index :buffer-id index-id :fmt 1 :offset 0}
                              {:op :uniforms :buffer-id uniform-id :arena-offset uniform-offset}]
                       (:lighting-enabled draw)
-                      (conj {:op :lights :buffer-id light-id :offset light-offset :count (count (:lights draw))})
+                      (conj {:op :lights :buffer-id light-id :offset light-offset
+                             :count (max 1 (count (:lights draw)))})
                       true
                       (conj {:op :texture :slot 0 :view-id view-id :sampler-id sampler-id}
                             {:op :draw-indexed :index-count index-count :first-index 0 :vertex-offset 0 :instance-count 1}))))

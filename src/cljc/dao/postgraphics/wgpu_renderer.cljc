@@ -69,8 +69,18 @@
    resource effects or executing any pass so unsupported frames fail atomically
    with :wgpu/unsupported and zero side effects."
   [caps lowered]
-  (if (nil? caps)
+  (cond
+    (and (not (true? (:stencil-clip-post caps)))
+         (some #(and (= :draw/post (:op/kind %))
+                     (or (:stencil-clip %) (seq (:stencil-clips %))))
+               (mapcat :draws (:passes lowered))))
+    {:supported? false :capability :stencil-clip-post
+     :reason "Backend does not support stencil-clipped post-processing"}
+
+    (nil? caps)
     {:supported? true}
+
+    :else
     (let [l2-caps? (>= (or (:version caps) 0) 2)
           cap? (fn [k]
                  (if (contains? caps k)
@@ -1255,12 +1265,6 @@
       false)))
 
 
-(defn- singular-2d-transform?
-  [model-m]
-  (let [{:keys [m00 m01 m10 m11]} (m/matrix4->affine model-m)]
-    (<= (m/mabs (- (* m00 m11) (* m01 m10))) 1.0e-12)))
-
-
 (defn- mesh-2d-geometry-data
   [cfg {:keys [vertices indices uvs color colors]}]
   (let [vcount (count vertices)
@@ -1485,7 +1489,7 @@
              false
              #(path/clip-path-vertices (:segments op) model-m fill-rule)]))
         tx (if use-model? model-m (m/identity-mat4))]
-    (if (singular-2d-transform? model-m)
+    (if (m/singular-2d-transform? model-m)
       [s {:key geom-key :count 0 :tx tx}]
       (if-let [entry (get-in s [:geometry-cache geom-key])]
         [s (assoc entry :tx tx)]
@@ -1621,7 +1625,7 @@
         instanced? (boolean (seq instances))
         stencil-depth (count (:stencil-clips draw))]
     (if (or (and has-instances-key? (not instanced?))
-            (and (not mesh?) (not post?) (:model-m draw) (singular-2d-transform? (:model-m draw)))
+            (and (not mesh?) (not post?) (:model-m draw) (m/singular-2d-transform? (:model-m draw)))
             (and mesh2d? (or (empty? (get-in draw [:op :vertices]))
                              (empty? (get-in draw [:op :indices])))))
       [s [] []]

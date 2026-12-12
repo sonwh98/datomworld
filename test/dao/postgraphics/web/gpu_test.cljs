@@ -1,6 +1,6 @@
 (ns dao.postgraphics.web.gpu-test
   (:require
-    [cljs.test :refer-macros [deftest is testing]]
+    [cljs.test :refer-macros [async deftest is testing]]
     [dao.host.bytes :as bytes]
     [dao.postgraphics.lowering :as lower]
     [dao.postgraphics.math :as math]
@@ -9,7 +9,8 @@
     [dao.postgraphics.web.gpu.device :as device]
     [dao.postgraphics.web.gpu.lifecycle :as lifecycle]
     [dao.postgraphics.web.pipeline :as pipeline]
-    [dao.postgraphics.web.wgsl :as wgsl]))
+    [dao.postgraphics.web.wgsl :as wgsl]
+    [dao.postgraphics.web.xr :as xr]))
 
 
 (defn- approx=
@@ -1052,6 +1053,185 @@
         ;; Push clip 0 (ref 0) -> Push clip 1 (ref 1) -> Draw 1 (ref 2)
         ;; -> Pop clip 1 (ref 2) -> Draw 2 (ref 1) -> Pop clip 0 (ref 1).
         (is (= [0 1 2 2 1 1] refs))))))
+
+
+(defn- clipped-draw-frames
+  []
+  (let [camera {:op/kind :camera3d/set :camera3d/projection :orthographic
+                :camera3d/left 0 :camera3d/right 64 :camera3d/bottom 0 :camera3d/top 64
+                :camera3d/near 0.1 :camera3d/far 10}
+        clip {:op/kind :clip/push-path
+              :segments [[:move-to 8 8] [:line-to 56 8] [:line-to 8 56] [:close]]}
+        clipped (fn [setup draw]
+                  (lower/lower-frame
+                    (into (conj setup {:op/kind :frame/clear :color [0 0 0 1]})
+                          [clip draw {:op/kind :clip/pop}])
+                    (lower-opts 64 64)))]
+    [[:triangle (clipped [camera] {:op/kind :draw3d/mesh
+                                   :vertices [[0 0 -2] [64 0 -2] [64 64 -2]]
+                                   :indices [[0 1 2]] :fill [1 0 0 1]
+                                   :lighting-enabled false})]
+     [:line (clipped [camera] {:op/kind :draw3d/lines
+                               :vertices [[0 16.5 -2] [64 16.5 -2]]
+                               :edges [[0 1]] :color [1 0 0 1]})]
+     [:post (clipped [{:op/kind :target/push :target/id :color
+                       :target/width 64 :target/height 64}
+                      {:op/kind :draw/fill-rect :rect [0 0 64 64] :color [1 0 0 1]}
+                      {:op/kind :target/pop}]
+                     {:op/kind :draw/post :post/kernel :tonemap-reinhard-r1
+                      :post/inputs {:color :color} :post/params {:exposure 1.0}})]]))
+
+
+(deftest clipped-triangle-line-and-post-encode-stencil-state
+  (doseq [[kind frame] (clipped-draw-frames)]
+    (testing (name kind)
+      (let [{:keys [canvas log]} (recording-rig {:width 64 :height 64})]
+        (webgpu/submit-webgpu! canvas frame)
+        (let [pipelines (into {} (map (juxt :id identity)) (:pipelines @log))
+              cmds (:commands (last (:passes @log)))
+              relevant (filterv #(#{:pipeline :stencil-ref :draw :draw-indexed} (first %)) cmds)
+              draw-index (first (keep-indexed (fn [i [op pid]]
+                                                (when (and (= :pipeline op)
+                                                           (not= "fs_stencil" (get-in pipelines [pid :fragment :entryPoint])))
+                                                  i))
+                                              relevant))
+              pipe (get pipelines (second (nth relevant draw-index)))
+              last-ref (last (filter #(= :stencil-ref (first %)) (take (+ draw-index 1) relevant)))
+              next-cmd (nth relevant (inc draw-index))]
+          (is (= "equal" (get-in pipe [:depthStencil :stencilFront :compare])))
+          (is (= [:stencil-ref 1] (if (= :stencil-ref (first next-cmd)) next-cmd last-ref))))))))
+
+
+(defn- read-clipped-frame!
+  [^js gpu-device frame]
+  (let [queue (.-queue gpu-device)
+        surface (.createTexture gpu-device #js {:size #js [64 64] :format "rgba8unorm" :usage 17})
+        context #js {:configure (fn [_]) :getCurrentTexture (fn [] surface)}
+        canvas #js {:width 64 :height 64 :getContext (fn [_] context)}
+        readback (.createBuffer gpu-device #js {:size (* 64 256) :usage 9})]
+    (.pushErrorScope gpu-device "validation")
+    (device/install-device! (device/canvas-state canvas) canvas gpu-device
+                            (pipeline/capabilities {}) "rgba8unorm")
+    (webgpu/submit-webgpu! canvas frame)
+    (let [encoder (.createCommandEncoder gpu-device)]
+      (.copyTextureToBuffer encoder #js {:texture surface}
+                            #js {:buffer readback :bytesPerRow 256} #js [64 64])
+      (.submit queue #js [(.finish encoder)]))
+    (-> (.popErrorScope gpu-device)
+        (.then (fn [err]
+                 (when err (throw (js/Error. (.-message err))))
+                 (.mapAsync readback 1)))
+        (.then (fn []
+                 (let [pixels (js/Uint8Array. (.getMappedRange readback))
+                       red (fn [x] (aget pixels (+ (* 47 256) (* 4 x))))]
+                   [(red 20) (red 52)])))
+        (.finally (fn []
+                    (.destroy readback)
+                    (.destroy surface))))))
+
+
+(deftest clipped-triangle-line-and-post-pixels
+  ;; The Node lane checks the command stream above. A browser runs the same
+  ;; lowered frames on WebGPU and reads back one covered pixel on each side.
+  (when (exists? js/document)
+    (async done
+           (-> (js/Promise.resolve)
+               (.then #(.requestAdapter (.-gpu js/navigator)))
+               (.then #(.requestDevice %))
+               (.then (fn [gpu-device]
+                        (-> (js/Promise.all
+                              (into-array
+                                (for [[kind frame] (clipped-draw-frames)]
+                                  (-> (read-clipped-frame! gpu-device frame)
+                                      (.then (fn [[inside outside]]
+                                               (is (pos? inside) (str kind " inside"))
+                                               (is (zero? outside) (str kind " outside"))))))))
+                            (.finally #(.destroy gpu-device)))))
+               (.catch #(is false (str "WebGPU readback failed: " %)))
+               (.finally done)))))
+
+
+(deftest xr-eye-preflight-waits-for-webgpu-readiness
+  (let [canvas #js {}
+        state (device/canvas-state canvas)
+        frame (second (first (clipped-draw-frames)))
+        provider-calls (atom [])
+        opts {:eye-targets (fn [eye] (swap! provider-calls conj eye) nil)}]
+    (with-redefs [device/start-init! (fn [state-atom _] (swap! state-atom assoc :state :initializing))]
+      (doseq [initial-state [:idle :initializing]]
+        (swap! state assoc :state initial-state)
+        (let [err (rejection-data #(webgpu/submit-webgpu! canvas frame opts))]
+          (is (= :not-ready (:dao.postgraphics/reason err)))
+          (is (= :initializing (:state @state)))
+          (is (empty? @provider-calls)))))))
+
+
+(deftest unclipped-xr-eye-defaults-to-depth24plus
+  (let [{:keys [canvas log]} (recording-rig {:width 64 :height 64})
+        target {:view #js {} :depth-view #js {} :width 64 :height 64}
+        frame (lower/lower-frame [{:op/kind :draw/fill-rect :rect [0 0 8 8]
+                                   :color [1 0 0 1]}]
+                                 (lower-opts 64 64))]
+    (doseq [attachment [:depth-view :view]]
+      (let [before @log
+            err (rejection-data
+                  #(webgpu/submit-webgpu! canvas frame
+                                          {:eye-targets {:left target :right (dissoc target attachment)}}))]
+        (is (= [-8 :right] ((juxt :code :xr/eye) err)))
+        (is (= before @log))))
+    (webgpu/submit-webgpu! canvas frame {:eye-targets (constantly target)})
+    (is (= 2 (count (:passes @log))))
+    (is (= 1 (:submits @log)))
+    (is (= ["depth24plus"] (mapv #(get-in % [:depthStencil :format]) (:pipelines @log))))))
+
+
+(deftest native-xr-eye-depth-stencil-contract
+  (let [{:keys [canvas device log]} (recording-rig {:width 64 :height 64})
+        layer #js {:textureWidth 64 :textureHeight 64}
+        projection-opts (atom nil)
+        view #js {}
+        binding #js {:getPreferredColorFormat (constantly "bgra8unorm")
+                     :createProjectionLayer (fn [opts] (reset! projection-opts opts) layer)
+                     :getViewSubImage (fn [_ ^js eye]
+                                        #js {:getViewDescriptor (constantly #js {})
+                                             :colorTexture #js {:width 64 :height 64
+                                                                :createView (constantly view)}
+                                             :depthStencilTexture (when-not (.-noDepth eye)
+                                                                    #js {:format (.-depthStencilFormat @projection-opts)
+                                                                         :createView (constantly view)})
+                                             :viewport #js {:x 0 :y 0 :width 64 :height 64}})}
+        old-binding (aget js/globalThis "XRGPUBinding")]
+    (try
+      (aset js/globalThis "XRGPUBinding" (fn [_ _] binding))
+      (let [session #js {:updateRenderState (fn [_])}
+            presenter ((xr/native-presenter device) session)
+            target ((:eye-target presenter) #js {})
+            no-depth ((:eye-target presenter) #js {:noDepth true})
+            frame (second (first (clipped-draw-frames)))
+            baseline @log]
+        (is (= "depth24plus-stencil8" (.-depthStencilFormat @projection-opts)))
+        (is (= "depth24plus-stencil8" (:depth-format target)))
+        (is (identical? view (:depth-view target)))
+        (is (nil? (:depth-view no-depth)))
+        (is (nil? (:depth-format no-depth)))
+        (doseq [bad-target [(dissoc target :depth-format)
+                            (assoc target :depth-format "depth24plus")
+                            (dissoc target :depth-view)
+                            no-depth]]
+          (let [err (rejection-data
+                      #(webgpu/submit-webgpu! canvas frame
+                                              {:eye-targets {:left target :right bad-target}}))]
+            (is (= [-8 :stencil-clip :right] ((juxt :code :capability :xr/eye) err)))
+            (is (= baseline @log) "preflight rejects before encoding either eye")))
+        (webgpu/submit-webgpu! canvas frame {:eye-targets (constantly target)})
+        (is (= 1 (:submits @log)))
+        (is (= ["clear" "clear"]
+               (mapv #(get-in % [:descriptor :depthStencilAttachment :stencilLoadOp])
+                     (:passes @log)))))
+      (finally
+        (if (undefined? old-binding)
+          (js-delete js/globalThis "XRGPUBinding")
+          (aset js/globalThis "XRGPUBinding" old-binding))))))
 
 
 (deftest phase4-webgpu-glyph-2d-msdf-halo-and-multi-run
