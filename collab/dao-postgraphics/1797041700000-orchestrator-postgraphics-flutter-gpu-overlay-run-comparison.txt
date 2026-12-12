@@ -1,0 +1,12 @@
+capture side: 480x480 px
+--- out/gpu-new.rgba
+  lit pixels (reference): 31559 of 230400
+  mean RGB over lit pixels: reference [106.01, 161.53, 190.74]  this [106.41, 161.86, 191.04]
+  max channel diff 111/255   median 1/255
+  pixels differing by more than 2/255: 1 (0.00%)   by more than 16/255: 1 (0.00%)
+--- out/gpu-old.rgba
+  lit pixels (reference): 31559 of 230400
+  mean RGB over lit pixels: reference [106.01, 161.53, 190.74]  this [110.88, 174.54, 213.55]
+  max channel diff 107/255   median 24/255
+  pixels differing by more than 2/255: 30887 (97.87%)   by more than 16/255: 21516 (68.18%)
+wrote /dev/null

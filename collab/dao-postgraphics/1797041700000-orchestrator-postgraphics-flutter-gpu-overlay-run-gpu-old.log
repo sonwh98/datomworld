@@ -1,0 +1,6 @@
+[IMPORTANT:flutter/shell/platform/embedder/embedder_surface_metal_impeller.mm(53)] Using the Impeller rendering backend (MetalSDF).
+flutter: SMOKE: backend gpu gpu-available true
+flutter: SMOKE: image 480x480
+flutter: SMOKE: wrote /Users/sto/Library/Containers/com.example.cljdDatomworld/Data/tmp/smoke/gpu-old-early.rgba
+flutter: SMOKE: image 480x480
+flutter: SMOKE: wrote /Users/sto/Library/Containers/com.example.cljdDatomworld/Data/tmp/smoke/gpu-old.rgba

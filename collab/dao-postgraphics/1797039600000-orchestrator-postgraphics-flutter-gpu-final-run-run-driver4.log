@@ -1,0 +1,21 @@
+asset: /Users/sto/workspace/wt-postgraphics-flutter-smoke/build/macos/Build/Products/Release/cljd_datomworld.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/shaders/simple_mesh.shaderbundle
+app asset == new bundle
+--- run gpu-new (gpu) 08:34:59 --enable-flutter-gpu=true
+gpu-new exit=0
+flutter: SMOKE: backend gpu gpu-available true
+flutter: SMOKE: image 480x480
+flutter: SMOKE: wrote /Users/sto/Library/Containers/com.example.cljdDatomworld/Data/tmp/smoke/gpu-new.rgba
+captured gpu-new.rgba (921600 bytes)
+--- run software (software) 08:35:07 
+software exit=0
+flutter: SMOKE: backend software gpu-available true
+flutter: SMOKE: image 480x480
+flutter: SMOKE: wrote /Users/sto/Library/Containers/com.example.cljdDatomworld/Data/tmp/smoke/software.rgba
+captured software.rgba (921600 bytes)
+--- run gpu-old (gpu) 08:35:15 --enable-flutter-gpu=true
+gpu-old exit=0
+flutter: SMOKE: backend gpu gpu-available true
+flutter: SMOKE: image 480x480
+flutter: SMOKE: wrote /Users/sto/Library/Containers/com.example.cljdDatomworld/Data/tmp/smoke/gpu-old.rgba
+captured gpu-old.rgba (921600 bytes)
+asset restored to the new bundle

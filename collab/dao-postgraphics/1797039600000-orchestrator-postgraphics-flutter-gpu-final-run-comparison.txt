@@ -1,0 +1,12 @@
+capture side: 480x480 px
+--- out/gpu-new.rgba
+  lit pixels (reference): 31374 of 230400
+  mean RGB over lit pixels: reference [105.61, 162.68, 194.32]  this [105.96, 162.98, 194.62]
+  max channel diff 111/255   median 1/255
+  pixels differing by more than 2/255: 1 (0.00%)   by more than 16/255: 1 (0.00%)
+--- out/gpu-old.rgba
+  lit pixels (reference): 31374 of 230400
+  mean RGB over lit pixels: reference [105.61, 162.68, 194.32]  this [110.63, 176.03, 216.71]
+  max channel diff 107/255   median 24/255
+  pixels differing by more than 2/255: 31374 (100.00%)   by more than 16/255: 20865 (66.50%)
+wrote /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797039600000-orchestrator-postgraphics-flutter-gpu-final-run-compare.txt

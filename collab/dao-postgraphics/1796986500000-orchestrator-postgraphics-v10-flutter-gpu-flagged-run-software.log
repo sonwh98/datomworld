@@ -1,0 +1,15 @@
+[IMPORTANT:flutter/shell/platform/embedder/embedder_surface_metal_impeller.mm(53)] Using the Impeller rendering backend (MetalSDF).
+flutter: SMOKE: backend software gpu-available true
+flutter: SMOKE: image 480x480
+[ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: PathAccessException: Cannot open file, path = '/tmp/postgfx-flutter-smoke/out/software.rgba' (OS Error: Operation not permitted, errno = 1)
+#0      _File.throwIfError (dart:io/file_impl.dart:779)
+#1      _File.openSync (dart:io/file_impl.dart:572)
+#2      _File.writeAsBytesSync (dart:io/file_impl.dart:744)
+#3      capture$BANG_.<anonymous closure>.<anonymous closure> (package:datomworld_cljd/cljd-out/datomworld/demo/smoke-main.dart:55)
+#4      Future._propagateToListeners.handleValueCallback (dart:async/future_impl.dart:948)
+#5      Future._propagateToListeners (dart:async/future_impl.dart:977)
+#6      Future._complete (dart:async/future_impl.dart:711)
+#7      _SyncCompleter.complete (dart:async/future_impl.dart:113)
+#8      _futurizeWithError.<anonymous closure> (dart:ui/painting.dart:9219)
+#9      _Image.toByteData.<anonymous closure>.<anonymous closure> (dart:ui/painting.dart:2228)
+
