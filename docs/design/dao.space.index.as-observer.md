@@ -130,21 +130,18 @@ index-state = {:indexes  {:eavt bt :aevt bt :avet bt :vaet bt}   ; dao.data.btre
                :schema   {attr {:db/valueType :db.type/ref ...}} ; supplied; which attrs are refs
                :max-t    nil | n                                 ; greatest writer t folded; nil until one is (§4.2)
                :rejected n                                       ; monotonic count of rejected batches — never drained (§2.2)
-               :publish  nil | {:intake writer
-                                :staged nil | {:payloads [...] :next i}}   ; optional, §4.1
+               :publish  {:manifest nil | m}                    ; most recent built manifest, §4.1
                :defects  []}                                     ; drainable diagnostics: one event per rejected batch since last drain
 
 ;; all in dao.space.index, beside index-datoms and publish-index!
 ;; over the consumer alone:
-ready?           (fn [x] (nil? (get-in x [:publish :staged])))
-load             index/fold-batch                              ; pure; §2.2
-run              index/flush-staged                            ; resumes a staged publication at :next; identity otherwise (§4.1)
-index/publish!   index-state → index-state'                    ; explicit: stage this state's trees, then flush (§4.1)
+index/fold-batch index-state batch → index-state'               ; pure; §2.2
+index/publish    index-state → publication result               ; builds an ordered delta (§4.1)
 index/drain      index-state → [index-state' defects]          ; clears :defects only; :rejected is untouched
 index/db-value   index-state → query value                     ; §5: the covered trees as a dao.space.query source
 ;; over the whole {:observer :consumer} session — the cursor and gap count live in the observer half:
 index/coverage   session → {:cursor c :ingress-gaps g :rejected n :batch b :max-t t}   ; §5
-index/checkpoint session → candidate                           ; §4.2: publish!'s coverage, captured at its boundary
+index/checkpoint session → candidate                           ; §4.2: publish's coverage, captured at its boundary
 index/restore    candidate storage-opts → index-state          ; §4.2: the consumer half; the composition re-attaches the observer at :cursor
 ```
 
@@ -154,20 +151,14 @@ publishes (`{:stream :cursor :ingress-gaps}`) — the dependency runs
 `dao.space.index → dao.stream.observer`, never the reverse — and the
 generic loop stays ignorant of every index field.
 
-Driven as `(run-on-stream {:observer o :consumer index-state} ready?
-index/fold-batch index/flush-staged)` over any `dao.stream` reader
-handle attached through `dao.stream.observer/attach`. The coordination
-inspects no field of the index state; it drives it as readily as a VM —
-which is the point of decision 2. **Publication is an explicit composition
-step**, not a policy inside the loop: the composition calls `publish!`
-between rounds (after every *n* rounds, on `blocked`, on a timer — its
-choice), and only the *resumption* of a staged publication lives inside
-`run`, so that `ready?` stays false until the intake has accepted every
-payload. Calling `publish!` while a publication is still staged is a caller
-error (the composition checks `ready?` first); a staged publication is never
-replaced, only resumed (§4.1). `:ids` records whether it is `:owned` by this
-session or `:shared` with others (§3.1); the distinction governs what a
-checkpoint may restore (§4.2).
+A composition can drive the fold over any attached reader with
+`(run-on-stream {:observer o :consumer index-state} (constantly true)
+index/fold-batch identity)`. It calls `publish` at its chosen boundary
+and sends the resulting payloads through its output stream. In a
+`dao.stream.flow` stage these payloads go in the output port's emission.
+The composition owns delivery and backpressure. `:ids` records whether the
+allocator is `:owned` by this session or `:shared` with others (§3.1).
+The distinction governs what a checkpoint may restore (§4.2).
 
 ### 2.2 `fold-batch`
 
@@ -424,12 +415,10 @@ must not be confused: the **stored-address marks on the trees' nodes**,
 which are what `store-tree` consults (dirtiness lives in the tree, not in
 the storage), and the **identity of `:storage`**, so that a stored node is
 never re-stored under a second handle. What does *not* persist is the
-recording handle's content: the blobs it recorded since the last flush are
-exactly the payloads to append, in store order, and `flush-staged` drains
-them once the intake has accepted the manifest, so the handle never grows
-with history. Append cost is therefore proportional to what changed;
-`jing/materialize!`'s dedup at the far end is a second line of defence, not
-the mechanism.
+recording handle's content. Each successful `publish` returns the dirty
+node blobs in store order with the manifest last, then drains the recorder.
+Append cost is proportional to what changed. `jing/materialize!` also
+deduplicates content by address.
 
 **Draining is safe only if nothing ever refaults through the drained
 handle.** `store-tree` needs nothing from it (marks live in the tree), but
@@ -438,7 +427,7 @@ storage it was given (`btree.cljc`, `set! storage storage'`), and
 `resident-root` refaults an evicted root through that field. On the JVM a
 root restored from a durable store is held by a soft reference (the
 `kv-storage` default ref-type there); on a resumed checkpoint session the
-sequence *resume → publish through the recording handle → flush → drain →
+sequence *resume → publish through the recording handle → drain →
 GC clears the root → next fold or query refaults the root through the
 drained handle* ends in "missing index segment". Child slots are unaffected
 (they fault through the durable store the settings name). The invariant the
@@ -462,29 +451,19 @@ the **tree's** settings, not the storage passed to `store-tree`, so a
   and a query consumer wants eviction. Restoring through the read path would
   reproduce the sequence above exactly.
 
-Re-restoring the trees from the durable store after each flush was
+Re-restoring the trees from the durable store after each publication was
 considered and rejected — "append success means enqueued, not materialized"
 (`dao.space.index.md`), so the durable store may not yet hold the blobs the
 new manifest names, and `-restore` throws on absence. cljs and cljd default
 to `:strong` already and never see the hazard.
 
-**The staged publication is a state machine, not a list.** `publish!`
-stages `{:payloads [blob₁ … blobₖ manifest] :next 0}` — the blobs recorded
-since the last flush in store order, the manifest last — and `flush-staged`
-appends from `:next`, advancing it after each `ok`, so a payload the intake
-has accepted is never appended again by an ordinary retry. `full` on payload
-*i* leaves `:next = i` and the state not-ready; the next round resumes at
-*i*. `closed`, `invalid-value`, a malformed outcome, and `transport-error`
-are outcomes this forwarder cannot continue from: it throws, with the
-staged state — including `:next` — preserved in the thrown value, so the
-composition decides and a retry after a repaired intake resumes rather than
-repeats. Manifest-last still holds, so a partial prefix is never a
-publication. The guarantee is **at-most-once acceptance per staged
-occurrence under ordinary retries**; content-address deduplication at
-`jing/materialize!` is a separate guarantee that makes an *abnormal*
-re-append (after a lost session, §7) harmless, not exactly-once. The
-recording handle's content is drained only when the manifest has been
-accepted, i.e. when `:next` reaches the end.
+**The composition owns delivery.** A successful `publish` returns
+`{:status :ok :state s' :manifest m :manifest-address a :payloads [...]}`.
+The composition retains the payloads until delivery and resumes a partial
+append at the first unaccepted payload. It delivers each publication in
+order, because later deltas may reuse nodes from earlier ones. A policy
+refusal returns `:status :refused` with its reason and no payloads.
+The recorder retains its dirty blobs so a retry checks the same graph.
 
 ### 4.2 The checkpoint
 
@@ -492,9 +471,9 @@ accepted, i.e. when `:next` reaches the end.
 checkpoint, from which the watermark and incremental indexes resume". A
 checkpoint here is a *value with a validity contract*, in three parts.
 
-**Capture at one boundary.** `publish!` is called between rounds, when the
+**Capture at one boundary.** `publish` is called between rounds, when the
 session's cursor sits exactly after the last batch its trees cover. It
-stages the publication on the consumer; `checkpoint`, called on the
+returns the consumer with the built manifest; `checkpoint`, called on the
 **session** at that same boundary — before any further round — captures a
 **candidate**
 
@@ -509,7 +488,7 @@ allocator, ordinal, greatest writer `t` (§2.2 step 3), monotonic rejected
 count, mode, and schema. The cursor and gap count are not in the index
 state — `run-on-stream` advances them in the observer half, including on a
 `gap` — which is why capture takes the session; the rule that nothing is
-folded between `publish!` and `checkpoint` binds whoever calls the two, and
+folded between `publish` and `checkpoint` binds whoever calls the two, and
 the two are meant to be adjacent calls in the composition. A candidate
 whose cursor were later than its manifest's coverage would, on restart,
 skip every batch in between permanently.
@@ -596,20 +575,12 @@ in `dao.jing` — remains open (§8); its validity conditions above do not.
 
 ## 5. Relationship to the transactor and to `publish-index!`
 
-The transactor remains the writer and the owner of `t`. "Indexing is the
-writer's duty" becomes: *the writer runs `dao.space.index` as an observer
-over its own stream* — one index state attached to its local memory-log,
-publishing on its policy. `publish-index!` is then a convenience over the
-same functions: attach at `:oldest`, `fold-batch` to `blocked`, publish
-once, discard the state. Its full-history behaviour is preserved as the
-degenerate case of an observer that never kept state, and its manifest
-format, intake path, and retry-safety are unchanged.
-
-`dao.space.index` gains `fold-batch`, `publish!`, `flush-staged`, `drain`,
-`db-value`, `checkpoint`, `restore`, the admitting per-element rule, and the
-resolution-fact attributes; it loses nothing. Nothing about `dao.jing`
-changes: it still materializes opaque payloads from intake pools and never
-interprets.
+The transactor owns `t` and writes transaction records to its local stream.
+`publish-index!` is the bulk publisher used by the transactor. It snapshots
+the full input and writes its publication to an explicit intake. An
+incremental composition folds observed batches and delivers the delta from
+`publish`. Both paths produce the same node and manifest formats for
+`dao.jing` to materialize.
 
 **`dao.space.query` gains one source kind.** An index state is not a query
 value today: `query/value?` accepts relations, views, and *opened
@@ -648,11 +619,11 @@ not at publish) and *over what* (any medium, not only the writer's own).
 
 | Invariant | How the observer honours it |
 |---|---|
-| No hidden global state | Allocator, batch ordinal, trees, staged publication — all fields of one index-state value threaded through `run-on-stream`. No registry of observers; a composition holds the states it created. |
+| No hidden global state | Allocator, batch ordinal, trees, and last built manifest — all fields of one index-state value threaded through `run-on-stream`. No registry of observers; a composition holds the states it created. |
 | No implicit control flow | Indexing happens in exactly one place: `fold-batch` inside the observe step. Nothing indexes on write, on query, or on publish. |
 | No callbacks | `fold-batch` is a function (index-state, batch) → index-state'. The driver is `run-on-stream`; cadence is the composition's. |
-| No shared mutable state | `dao.data.btree` values are persistent; two sessions never share a tree by reference they could both mutate. The recording handle's identity persists with the session and its content is drained at each accepted manifest (§4.1); a shared allocator is a value threaded serially, never an atom (§3.1). |
-| No layer collapsing | *append* (writer) → medium → *observe/fold* (this note) → *publish* (intake) → *materialize* (`dao.jing`) → *query*. The VM is a sibling observer, not a stage. |
+| No shared mutable state | `dao.data.btree` values are persistent; two sessions never share a tree by reference they could both mutate. The recording handle's identity persists with the session and its content is drained when a publication is built (§4.1); a shared allocator is a value threaded serially, never an atom (§3.1). |
+| No layer collapsing | *append* (writer) → medium → *observe/fold* (this note) → *publish* (payloads) → intake → *materialize* (`dao.jing`) → *query*. The VM is a sibling observer, not a stage. |
 | No assumed graphs | Ref resolution uses only the supplied `:schema`; the observer does not infer which values are refs. Batch shape is validated by the admitting per-element rule and the outer grammar of §2.2 step 0; malformed input is a defect, not a guess. |
 
 ---
@@ -673,12 +644,8 @@ of its own. The pending fix from `yin.vm.macro.md` §5 — keep the throw,
 carry the partial `{:observer :consumer}` session in `ex-data` — lands in this
 namespace.
 
-**Phase 0′ — parity over the transactor's medium.** *Gated on the
-`run-on-stream` partial-session fix landing first* (Phase 0's pending item):
-a round that finishes a staged publication and then throws on a later read
-or fold would otherwise hand the caller its pre-round session, and a retry
-would repeat the accepted publication. `dao.space.index` gains `fold-batch`,
-`publish!`, `flush-staged`, `drain`, `db-value`, `checkpoint`, `restore`,
+**Phase 0′ — parity over the transactor's medium.** `dao.space.index`
+provides `fold-batch`, `publish`, `drain`, `db-value`, `checkpoint`, `restore`,
 the admitting element rule and outer grammar, and the resolution facts; a
 `:resolved` session attached at `:oldest` over a transactor's local
 memory-log produces trees **logically equal** to `index-datoms` over
@@ -701,10 +668,8 @@ including the within-row `e`, `v`, `m` order; a `gap` immediately before
 `checkpoint` yields a candidate carrying the recovery cursor and the
 incremented gap count; `:max-t` `nil` on an empty stream and the reopened
 empty checkpoint deriving watermark `0`; `run-on-stream` `blocked`/`end` behaviour;
-the publication state machine — `ok/full/full/ok`, refusal at the manifest,
-a terminal outcome after accepted blobs with `:next` preserved in the
-throw, a successful resumption followed by a read failure, and a second
-`publish!` after more batches appending only the blobs stored since the
+manifest-last payload order, a policy refusal that emits no payloads,
+and a second `publish` after more batches emitting only the blobs stored since the
 first (count them); the **checkpoint candidate** round-trips through
 `pr-str`/`read-string` (it, unlike a live session, is plain data), a
 candidate whose manifest is not yet materialized is *not* promoted, nor

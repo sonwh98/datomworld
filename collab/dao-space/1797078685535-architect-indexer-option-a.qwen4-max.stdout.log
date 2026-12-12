@@ -1,0 +1,12 @@
+⚠ SAFE MODE — all customizations disabled (hooks, extensions, skills, MCP servers, QWEN.md). Restart without --safe-mode to resume normal operation.
+**SIGN OFF** — Option A, datomworld changes plus Commerce migration and mechanical deps.edn SHA bump to a19e2107.
+
+**Invariants.** Removing `:intake` from the session makes stream ownership explicit: `publish` is pure build-and-return (`index.cljc`, `{:status :ok :state :manifest :manifest-address :payloads}`); delivery lives in compositions. No callbacks, no layer collapse — the chain append → fold → publish → intake → materialize → query is intact. The recorder atom and `reset!` drain are pre-existing host-local mechanics, not new shared state. Unitarity holds: indexes are derived interpretations; the local log remains rebuildable.
+
+**Retries.** Indexer `append-publication!` persists `:next` per accepted payload before recurring, so both `:full` (returns false) and terminal throws leave the accepted prefix recorded; retry resumes at the first unaccepted payload. Manifest-last plus acceptance-gated promotion means a partial prefix is never a publication. Forced-backpressure test proves no re-append (`count (filter #{(first @accepted)}) = 1`). REPL throws on any non-ok and replays the whole round on a fresh round-local intake from the verified frontier — sound, with jing dedup as second defence.
+
+**Checkpoint consistency.** Indexer captures drained cursors inside `pending-publication`, materializes and calls `read-manifest` before `head!`, commits session/cursors and clears pending atomically only on full acceptance. REPL frontier verification unchanged. Refusal retains recorder blobs — correct given stored-address marks on shared btree nodes; retry-refuses-identically is tested.
+
+**Portability/compatibility.** Session no longer requires a writer; cljc tests pass on JVM/Node/Dart (55/18/32). Commerce JVM 30/539 green; Node/Dart indexer coverage gap is a pre-existing harness boundary, not a regression. No touched paths diverge from upstream base.
+
+**Residual (non-blocking, per reconciliation):** drain-at-build makes payload retention a docstring-enforced composition obligation; terminal-vs-backpressure message distinction lost. Acceptable under the owner-approved contract; follow-ups noted.

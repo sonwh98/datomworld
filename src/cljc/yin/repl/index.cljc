@@ -446,11 +446,10 @@
    certifies the whole reachable closure itself and throws over any reused
    blob the budget cannot carry — which the caller reads as 'reconstruct in
    full', never as 'publish an uncertified suffix'."
-  [ix candidate intake published]
+  [ix candidate published]
   (let [policy (publication-policy ix)]
     (index/restore candidate
                    {:content-store (:content-store ix)
-                    :intake intake
                     :mode :resolved
                     :schema {}
                     :branching-factor (:branching-factor policy)
@@ -465,7 +464,7 @@
    mismatched frontier, rejected record, or a publication policy the
    retained frontier was not published under returns nil: the caller must
    reconstruct in full, never publish an uncertain suffix."
-  [ix intake]
+  [ix]
   (let [{:keys [cursor transactions manifest-address manifest max-t policy]}
         (:materialization ix)
         declared (publication-policy ix)]
@@ -486,7 +485,7 @@
         (let [candidate {:manifest-address manifest-address
                          :mode :resolved :schema-address (jing/segment-key {})
                          :ids nil :batch transactions :max-t max-t :rejected 0}
-              consumer (restore-session ix candidate intake policy)
+              consumer (restore-session ix candidate policy)
               expected (- (:transactions ix) transactions)]
           (loop [cursor cursor, consumer consumer, n 0]
             (let [r (stream/next (:local ix) cursor)]
@@ -511,12 +510,9 @@
    An incremental publication the declared byte budget refuses is rebuilt
    through the bounded bulk path (docs/design/yin.repl.dht-composition.md
    section 5, R2), which cuts pages inside the budget instead of emitting a
-   payload it cannot carry.  A refusal stages and appends nothing, so the
-   round's intake is still clean for that replacement and the refused
-   consumer — its recorder, its folded trees and every address it minted —
-   is dropped whole rather than leaking into it.  A `:full` intake is not
-   that: it stopped mid-append, so it stays a failure here and is retried
-   where it stopped."
+   payload it cannot carry. A policy refusal leaves the round's intake
+   empty for the bulk fallback. An append failure fails the round and
+   leaves the verified frontier available for a later round to replay."
   [ix]
   (let [{:keys [transactor intake]} (:publication ix)
         bulk! (fn []
@@ -527,27 +523,26 @@
                     (throw (ex-info "published log frontier could not be read"
                                     {:result tail})))
                   (assoc result :cursor (:dao.stream/cursor tail))))]
-    (if-let [{:keys [cursor consumer]} (suffix-state ix intake)]
+    (if-let [{:keys [cursor consumer]} (suffix-state ix)]
       (let [;; A fresh round has exactly one intake; still honor the
             ;; caller's selection function and its pool-membership rule.
             select-stream (:select-stream (:publish-opts ix) first)
             selected (when (fn? select-stream) (select-stream [intake]))
             _ (when-not (identical? selected intake)
                 (throw (ex-info "publication must select its round's intake" {})))
-            {:keys [status state reason oversize]} (index/publish! consumer)]
-        (cond
-          (= :ok status)
-          (let [manifest (get-in state [:publish :manifest])]
+            {:keys [status manifest manifest-address payloads]} (index/publish consumer)]
+        (if (= :refused status)
+          (bulk!)
+          (do
+            (doseq [payload payloads]
+              (let [result (stream/append! intake payload)]
+                (when-not (and (stream/valid-outcome? :append! result)
+                               (= :dao.stream/ok (:dao.stream/outcome result)))
+                  (throw (ex-info "complete-retention publication intake refused"
+                                  {:result result})))))
             {:cursor cursor
              :manifest manifest
-             :manifest-address (jing/segment-key manifest)})
-
-          (= :refused status)
-          (bulk!)
-
-          :else
-          (throw (ex-info "complete-retention publication intake refused"
-                          {:status status, :reason reason, :oversize oversize}))))
+             :manifest-address manifest-address})))
       (bulk!))))
 
 
