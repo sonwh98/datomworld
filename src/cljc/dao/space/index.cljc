@@ -26,7 +26,7 @@
    datom or separator terminates instead of escaping as a successful
    publication. Reuse of an already-published graph is permitted only under
    the same policy: `restore` certifies a reused closure whose policy
-   changed or is unknown, and a session `publish!` refuses one nobody
+   changed or is unknown, and a session `publish` refuses one nobody
    certified. The policy never enters the manifest, whose schema is
    unchanged by it.
 
@@ -50,7 +50,7 @@
    The same namespace is also the *stateful* dao.stream observer of
    docs/design/dao.space.index.as-observer.md: `session` builds the consumer
    half a `dao.stream.observer/run-on-stream` session drives with
-   `fold-batch`/`flush-staged`, `publish!`/`checkpoint`/`restore` publish and
+   `fold-batch`, `publish`/`checkpoint`/`restore` publish and
    recover it, and `db-value` hands its live trees to `dao.space.query`. The
    index is a symmetric peer observer there — it never evaluates, and it
    creates, appends to, and closes no medium."
@@ -821,8 +821,7 @@
 ;;    :storage  <recording kv-storage>                ; store-tree target; its identity
 ;;                                                          persists across publishes (§4.1)
 ;;    :recorder <recording content handle>            ; blobs recorded since the last
-;;                                                          flush; drained at each accepted
-;;                                                          manifest
+;;                                                          successful publish
 ;;    :branching-factor n                             ; every node the session folds or
 ;;                                                          restores splits at
 ;;    :publication-policy {:branching-factor n        ; section 5's immutable generic policy:
@@ -842,17 +841,11 @@
 ;;                                                          until one is (§4.2)
 ;;    :rejected n                                     ; monotonic count of rejected
 ;;                                                          batches — never drained (§2.2)
-;;    :publish  {:intake w                            ; where publications append
-;;               :staged nil | {:payloads [...] :next i}   ; §4.1's state machine
-;;               :manifest nil | m}                   ; the last publication's manifest
-;;    :defects  []}                                   ; one event per rejected batch
-;;                                                          since the last drain
+;;    :publish  {:manifest nil | m}                   ; the last built manifest
+;;    :defects  []}                                   ; rejected batches since last drain
 ;;
-;; Driven as (observer/run-on-stream {:observer o :consumer st} ready?
-;; index/fold-batch index/flush-staged) with ready? answering
-;; (nil? (get-in x [:publish :staged])). The coordination inspects no index
-;; field; publication is an explicit composition step between rounds, and only
-;; the resumption of a staged publication lives inside run.
+;; Compositions fold observed batches, then call publish at their chosen
+;; boundary and deliver its ordered payloads through their own streams.
 
 (def batch-attr
   "§3.2's batch-ordinal fact attribute. A medium must not assert attributes in
@@ -969,10 +962,6 @@
                                       per-batch tempids and owns every
                                       positive user id it allocates
       :schema {attr {:db/valueType ...}}  which attributes are refs
-      :intake w                        the dao.stream writer publications
-                                      append to; nil builds a session that
-                                      folds but cannot publish (publish!
-                                      throws until an intake is supplied)
       :branching-factor n              at least 2 (default 512)
       :max-payload-bytes b             the declared byte ceiling of one
                                       publication payload, or nil for no
@@ -992,12 +981,9 @@
    A fresh session's trees are empty, so no clean subgraph is reachable and
    its policy needs no certification; `restore` is where a reused closure is
    certified against a declared byte ceiling."
-  [{:keys [mode schema intake branching-factor max-payload-bytes ids ref-type]}]
+  [{:keys [mode schema branching-factor max-payload-bytes ids ref-type]}]
   (validate-mode! mode)
   (validate-schema! schema)
-  (when (and (some? intake) (not (stream/writer? intake)))
-    (throw (ex-info "index session :intake must be a dao.stream writer"
-                    {:intake intake})))
   (validate-branching! (or branching-factor default-branching-factor))
   (validate-max-payload-bytes! max-payload-bytes)
   (when (and (= :resolved mode) (some? ids))
@@ -1032,7 +1018,7 @@
      :schema schema,
      :max-t nil,
      :rejected 0,
-     :publish {:intake intake, :staged nil, :manifest nil},
+     :publish {:manifest nil},
      :defects []}))
 
 
@@ -1277,113 +1263,23 @@
 
 
 ;; -----------------------------------------------------------------------------
-;; Publication: publish! stages, flush-staged resumes (§4.1)
+;; Publication (§4.1)
 ;; -----------------------------------------------------------------------------
 
-(defn- publication-terminal
-  "§4.1's throw for an outcome this forwarder cannot continue from — closed,
-   invalid-value, transport-error, a malformed answer. The staged
-   publication is preserved with :next at the count of accepted payloads
-   (manifest-last still holds, so a partial prefix is never a publication),
-   and the consumer it reached rides under :consumer so a driving
-   run-on-stream carries the session that resumes rather than repeats."
-  [index-state accepted payload result]
-  (let [state' (assoc-in index-state [:publish :staged :next] accepted)]
-    (throw
-      (ex-info "index publication cannot continue from this intake outcome"
-               {:outcome (when (map? result) (:dao.stream/outcome result)),
-                :result result,
-                :payload payload,
-                :next accepted,
-                :consumer state'}))))
+(defn publish
+  "Build this session's delta publication as ordered payloads. Store the
+   dirty subgraphs through the session's recording storage and emit their
+   blobs in store order, with the manifest last.
 
+   On success returns :status :ok, :state, :manifest, :manifest-address and
+   :payloads. The returned state carries the manifest for checkpoint and
+   the recorder is drained. The composition owns delivery of the payloads
+   and must retain them until accepted before publishing the next delta.
 
-(defn- attempt-publication
-  "Append staged payloads from :next until the intake accepts the manifest,
-   answers full, or answers an outcome this forwarder cannot continue from.
-   Returns {:status :ok, :state s'} — staged cleared, recording handle
-   drained, ready for the next fold cycle — or {:status :full, :state s',
-   :next i} with :next left at the failing payload so an ordinary retry
-   never re-appends a payload the intake already accepted (at-most-once
-   acceptance per staged occurrence under ordinary retries)."
+   A policy refusal returns :status :refused, :state and :reason with no
+   payloads or new manifest. The recorder retains the recorded blobs so a
+   retry against the same state can still check the whole dirty subgraph."
   [index-state]
-  (let [{:keys [intake staged]} (:publish index-state)
-        payloads (:payloads staged)]
-    (loop [i (:next staged)]
-      (if (= i (count payloads))
-        ;; :next reached the end: the manifest has been accepted, which is
-        ;; the only condition under which the recording handle is drained
-        {:status :ok,
-         :state (-> index-state
-                    (assoc-in [:publish :staged] nil)
-                    (update :recorder (fn [handle]
-                                        (reset! (:state handle) {:content {}, :order []})
-                                        handle)))}
-        (let [payload (nth payloads i)
-              result (stream/append! intake payload)]
-          (cond
-            (not (stream/valid-outcome? :append! result))
-            (publication-terminal index-state i payload result)
-
-            (= :dao.stream/ok (:dao.stream/outcome result))
-            (recur (inc i))
-
-            (= :dao.stream/full (:dao.stream/outcome result))
-            {:status :full,
-             :state (assoc-in index-state [:publish :staged :next] i),
-             :next i}
-
-            :else
-            (publication-terminal index-state i payload result)))))))
-
-
-(defn publish!
-  "Stage this state's trees as one publication and attempt it (§2.1, §4.1) —
-   the explicit composition step between run-on-stream rounds, after every n
-   rounds, on blocked, or on a timer: the composition's choice. Each tree
-   stores through the session's persistent recording storage, so only the
-   subgraph dirty since the last publication is recorded, and the staged
-   payloads are those recorded blobs in store order with the manifest last.
-
-   Returns {:status :ok, :state s'} on success, {:status :full, :state s',
-   :next i} when the intake refused payload i — the staged publication is
-   still held (the consumer is not ready; flush-staged resumes at i), and a
-   payload already accepted is never appended again by an ordinary retry —
-   or {:status :refused, :state s', :reason r} when the session's own
-   publication policy will not carry this publication at all. A terminal
-   intake outcome after accepted blobs throws carrying :next and the
-   successor :consumer, so the caller can resume publication from a
-   restored session. Calling publish! while a publication is still staged is
-   a caller error — a staged publication is never replaced, only resumed.
-
-   The two policy refusals are section 5's, and neither stages nor appends
-   anything, so the intake stays clean for the replacement publication its
-   caller makes through the bounded bulk path (R2):
-
-     :dao.space.index/oversize-payload  a recorded blob or the manifest
-                                       exceeds the declared byte ceiling. An
-                                       incremental session cannot recut
-                                       pages its trees were folded at, so it
-                                       refuses rather than emitting a
-                                       payload the budget cannot carry.
-     :dao.space.index/uncertified-reuse a byte ceiling is declared over a
-                                       reused closure nobody certified
-                                       against it; restore certifies, and a
-                                       state that skipped it publishes
-                                       nothing.
-
-   A refusal answers the state unchanged, so a retry refuses identically:
-   the refusal terminates instead of looping. A state carrying no
-   :publication-policy declares no byte ceiling and is measured against
-   nothing."
-  [index-state]
-  (when-some [staged (get-in index-state [:publish :staged])]
-    (throw (ex-info
-             "publish! while a publication is still staged is a caller error; flush-staged resumes it"
-             {:staged staged})))
-  (when-not (stream/writer? (get-in index-state [:publish :intake]))
-    (throw (ex-info "publish! requires an intake writer on the session"
-                    {:publish (:publish index-state)})))
   (let [trees (:indexes index-state)
         storage (:storage index-state)
         root-addr (fn [tree]
@@ -1416,26 +1312,14 @@
       (let [payloads (conj (mapv (fn [[address bs]]
                                    (jing/segment-value address bs))
                                  order)
-                           manifest)]
-        (attempt-publication
-          (-> index-state
-              (assoc-in [:publish :staged] {:payloads payloads, :next 0})
-              (assoc-in [:publish :manifest] manifest)))))))
-
-
-(defn flush-staged
-  "The session's `run` (§2.1): resume a staged publication at :next, or do
-   nothing when nothing is staged (a ready consumer's run is identity —
-   publication happens only through publish!, and only its resumption lives
-   inside the coordination loop). On completion the staged publication is
-   cleared and the recording handle drained, ready for the next fold cycle;
-   :full leaves :next at the failing payload and the consumer not-ready; a
-   terminal outcome throws with the successor consumer under :consumer and
-   :next preserved."
-  [index-state]
-  (if (nil? (get-in index-state [:publish :staged]))
-    index-state
-    (:state (attempt-publication index-state))))
+                           manifest)
+            address (jing/segment-key manifest)]
+        (reset! (:state (:recorder index-state)) {:content {}, :order []})
+        {:status :ok,
+         :state (assoc-in index-state [:publish :manifest] manifest),
+         :manifest manifest,
+         :manifest-address address,
+         :payloads payloads}))))
 
 
 (defn drain
@@ -1513,12 +1397,12 @@
 
 
 (defn checkpoint
-  "Capture a checkpoint candidate at publish!'s boundary (§4.2): call it on
+  "Capture a checkpoint candidate at publish's boundary (§4.2): call it on
    the session before any further round folds — nothing may be folded
-   between publish! and checkpoint, or a restart would skip every batch in
+   between publish and checkpoint, or a restart would skip every batch in
    between permanently. The candidate is plain data (it survives
    pr-str/read-string; a live session does not), carrying the manifest
-   address publish! staged, the observer's cursor and gap count, and the
+   address built by publish, the observer's cursor and gap count, and the
    consumer's allocator, ordinal, greatest writer t, monotonic rejected
    count, mode, and schema hash.
 
@@ -1530,7 +1414,7 @@
   (let [{:keys [observer consumer]} (require-session session)
         manifest (get-in consumer [:publish :manifest])]
     (when-not manifest
-      (throw (ex-info "checkpoint requires a publication: call publish! first"
+      (throw (ex-info "checkpoint requires a publication: call publish first"
                       {:coverage (coverage session)})))
     {:manifest-address (jing/segment-key manifest),
      :cursor (:cursor observer),
@@ -1638,7 +1522,6 @@
 
    opts:
      {:content-store h   durable jing handle the manifest and blobs read from
-      :intake w          the new session's intake writer
       :mode m            of the session being constructed; must equal the
                          candidate's
       :schema s          ditto; its schema address must match candidate's
@@ -1662,14 +1545,11 @@
                          a declared byte ceiling then certifies the whole
                          reachable closure here, before the restored session
                          may publish any of it again}"
-  [candidate {:keys [content-store intake mode schema ref-type verify?
+  [candidate {:keys [content-store mode schema ref-type verify?
                      branching-factor max-payload-bytes published-policy]}]
   (when-not (and (map? candidate) (jing/segment-address? (:manifest-address candidate)))
     (throw (ex-info "restore takes a checkpoint candidate carrying a manifest address"
                     {:candidate candidate})))
-  (when-not (stream/writer? intake)
-    (throw (ex-info "restore :intake must be a dao.stream writer"
-                    {:intake intake})))
   (when-not (= mode (:mode candidate))
     (throw (ex-info "checkpoint candidate mode does not match the session being constructed"
                     {:candidate-mode (:mode candidate), :session-mode mode})))
@@ -1721,5 +1601,5 @@
      :schema schema,
      :max-t (:max-t candidate),
      :rejected (:rejected candidate),
-     :publish {:intake intake, :staged nil, :manifest nil},
+     :publish {:manifest nil},
      :defects []}))

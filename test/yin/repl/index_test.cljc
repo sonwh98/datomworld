@@ -404,16 +404,14 @@
                              (stream/append! writer (literal-packet round))
                              (repl.index/step ix round))
                            initial (range 1 13))
-                intake (:dao.stream/handle
-                         (memory-log/create! {:dao.stream/type memory-log/transport-type}))
                 replay (reduce index/fold-batch
-                               (index/session {:mode :resolved :schema {} :intake intake
+                               (index/session {:mode :resolved :schema {}
                                                :branching-factor 16})
                                (stream-values (:local ix)))
-                result (index/publish! replay)]
+                result (index/publish replay)]
             (is (= :ok (:status result)))
             (is (= (get-in ix [:materialization :manifest])
-                   (get-in result [:state :publish :manifest]))
+                   (:manifest result))
                 "all four root addresses equal a full insertion replay, including splits")))))))
 
 

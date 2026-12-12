@@ -2,7 +2,7 @@
   "Contract tests for dao.space.index: the agent-side covered-index publisher
    (docs/design/dao.jing.md, Publication from an agent) and the stateful
    dao.stream observer session of docs/design/dao.space.index.as-observer.md
-   (fold-batch, publish!, flush-staged, drain, db-value, checkpoint,
+   (fold-batch, publish, drain, db-value, checkpoint,
    restore — the §7 Phase 0′ acceptance checklist).
 
    publish-index! snapshots an agent-local dao.stream, builds the four
@@ -956,13 +956,6 @@
 ;; ---------------------------------------------------------------------------
 
 
-(defn- ready?
-  "§2.1's readiness predicate: a consumer with a staged publication is not
-   ready, and its run resumes the publication."
-  [x]
-  (nil? (get-in x [:publish :staged])))
-
-
 (defn- folded-rows
   "The EAVT tree of an index state as a set — the fold's whole content."
   [st]
@@ -970,24 +963,27 @@
 
 
 (defn- resolved-session
-  "A :resolved session over an intake, defaulting to branching factor 4 so
-   modest row counts force splits."
-  ([intake]
-   (resolved-session intake {:branching-factor 4}))
-  ([intake opts]
-   (index/session (merge {:mode :resolved, :schema {}, :intake intake} opts))))
+  "A :resolved session with branching factor 4 so modest row counts force splits."
+  []
+  (index/session {:mode :resolved, :schema {}, :branching-factor 4}))
 
 
 (defn- unresolved-session
   "An :unresolved session over the ref schema the mode-matrix cases use."
-  ([intake]
-   (unresolved-session intake nil))
-  ([intake opts]
+  ([] (unresolved-session nil))
+  ([opts]
    (index/session (merge {:mode :unresolved,
                           :schema {:test/ref {:db/valueType :db.type/ref}},
-                          :intake intake,
                           :branching-factor 4}
                          opts))))
+
+
+(defn- materialize-publication
+  [publication]
+  (let [store (content-handle)]
+    (doseq [payload (:payloads publication)]
+      (jing/materialize! store payload))
+    store))
 
 
 (defn- attach-to
@@ -1003,36 +999,14 @@
    end, folding every observed batch."
   [handle st]
   (observer/run-on-stream {:observer (attach-to handle), :consumer st}
-                          ready? index/fold-batch index/flush-staged))
+                          (constantly true) index/fold-batch identity))
 
 
 (defn- resumed
   "Continue an existing session's observer half over its consumer."
   [session]
   (observer/run-on-stream {:observer (:observer session), :consumer (:consumer session)}
-                          ready? index/fold-batch index/flush-staged))
-
-
-(defn- scripted-intake
-  "A v2 writer whose append! answers through behaviour, a function of the
-   count of payloads already accepted and the payload: :ok, another append
-   outcome keyword (:full, :closed, ...), or a full result map (including
-   malformed non-outcome answers, exercised by passing a map without
-   :dao.stream/outcome). Accepted payloads are recorded in order."
-  [behaviour]
-  (let [accepted (atom [])]
-    {:handle (reify stream/IDaoStreamWriter
-               (append!
-                 [_ payload]
-                 (let [n (count @accepted)
-                       r (behaviour n payload)
-                       result (if (map? r)
-                                r
-                                {:dao.stream/outcome (keyword "dao.stream" (name r))})]
-                   (when (= :dao.stream/ok (:dao.stream/outcome result))
-                     (swap! accepted conj payload))
-                   result)))
-     :accepted accepted}))
+                          (constantly true) index/fold-batch identity))
 
 
 (defn- evicting-medium
@@ -1066,34 +1040,6 @@
      :append! (fn [v] (swap! data update :values conj v))}))
 
 
-(defn- gated-medium
-  "A reader medium that serves `values` and answers blocked at the tail
-   until fail! is called, after which a read at the tail answers
-   transport-error — the seam for a terminal read after processed batches."
-  [values]
-  (let [data (atom {:values (vec values), :fail? false})]
-    {:handle (reify stream/IDaoStreamReader
-               (cursor
-                 [_ _]
-                 {:dao.stream/outcome :dao.stream/ok, :dao.stream/cursor {:pos 0}})
-
-               (next
-                 [_ cursor]
-                 (let [{:keys [values fail?]} @data
-                       pos (:pos cursor)]
-                   (cond
-                     (and fail? (>= pos (count values)))
-                     {:dao.stream/outcome :dao.stream/transport-error}
-
-                     (< pos (count values))
-                     {:dao.stream/outcome :dao.stream/ok,
-                      :dao.stream/value (nth values pos),
-                      :dao.stream/cursor {:pos (inc pos)}}
-
-                     :else {:dao.stream/outcome :dao.stream/blocked}))))
-     :fail! (fn [] (swap! data assoc :fail? true))}))
-
-
 (defn- leaf-addresses
   "Every leaf blob address reachable from a manifest's EAVT root in a
    materialized store — for removing exactly one leaf."
@@ -1114,30 +1060,29 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest fold-batch-outer-grammar
-  (let [intake (open-intake)
-        row [16 :test/a "x" 0 1]
+  (let [row [16 :test/a "x" 0 1]
         record {:dao.space/transaction {:t 7, :datoms [[17 :test/b "y" 7 1]]}}]
     (testing "a bare transaction record is one admitted element"
-      (let [st (index/fold-batch (resolved-session intake) record)]
+      (let [st (index/fold-batch (resolved-session) record)]
         (is (zero? (:rejected st)))
         (is (= 1 (:batch st)))
         (is (= #{[17 :test/b "y" 7 1]} (folded-rows st)))
         (is (= 7 (:max-t st)))))
     (testing "a bare d5 row is one admitted element"
-      (let [st (index/fold-batch (resolved-session intake) row)]
+      (let [st (index/fold-batch (resolved-session) row)]
         (is (= #{row} (folded-rows st)))))
     (testing "a vector of both element shapes is one batch"
-      (let [st (index/fold-batch (resolved-session intake) [row record])]
+      (let [st (index/fold-batch (resolved-session) [row record])]
         (is (zero? (:rejected st)))
         (is (= 1 (:batch st)))
         (is (= #{row [17 :test/b "y" 7 1]} (folded-rows st)))))
     (testing "a five-row batch is a batch, not one row: its first slot is a vector"
       (let [rows (mapv (fn [i] [16 :test/a (str "v" i) 0 1]) (range 5))
-            st (index/fold-batch (resolved-session intake) rows)]
+            st (index/fold-batch (resolved-session) rows)]
         (is (zero? (:rejected st)))
         (is (= (set rows) (folded-rows st)))))
     (testing "any other sequential is a batch of elements and nothing else — no nesting"
-      (let [st (index/fold-batch (resolved-session intake)
+      (let [st (index/fold-batch (resolved-session)
                                  (list row record))]
         (is (zero? (:rejected st)))
         (is (= #{row [17 :test/b "y" 7 1]} (folded-rows st)))))))
@@ -1145,8 +1090,7 @@
 
 (deftest fold-batch-rejects-malformed-outer-values
   (doseq [outer ["not-a-batch" 42 nil {:not :a-transaction} #{[16 :test/a "x" 0 1]}]]
-    (let [intake (open-intake)
-          st (index/fold-batch (resolved-session intake) outer)]
+    (let [st (index/fold-batch (resolved-session) outer)]
       (is (= 1 (:rejected st)) (str "must reject " (pr-str outer)))
       (is (= 1 (:batch st)) "the ordinal advances exactly once, never zero")
       (is (empty? (folded-rows st)) "no tree is touched")
@@ -1156,10 +1100,9 @@
 
 
 (deftest fold-batch-rejects-a-malformed-nested-record
-  (let [intake (open-intake)
-        good [16 :test/a "x" 0 1]
+  (let [good [16 :test/a "x" 0 1]
         bad {:dao.space/transaction {:t 1, :datoms :not-a-vector}}
-        st (index/fold-batch (resolved-session intake) [good bad])]
+        st (index/fold-batch (resolved-session) [good bad])]
     (is (= 1 (:rejected st)))
     (is (= 1 (:batch st)))
     (is (empty? (folded-rows st)) "a valid prefix never lands: the fold is atomic per batch")
@@ -1172,22 +1115,19 @@
 
 (deftest fold-batch-rejects-a-batch-whose-element-is-not-an-element
   (testing "a four-slot vector is a batch of elements, not one short row"
-    (let [intake (open-intake)
-          st (index/fold-batch (resolved-session intake) [16 :test/a "x" 0])]
+    (let [st (index/fold-batch (resolved-session) [16 :test/a "x" 0])]
       (is (= 1 (:rejected st)))
       (is (= {:position 0, :reason :element, :element 16, :batch 0}
              (first (:defects st))))))
   (testing "a non-element among elements defects the whole batch"
-    (let [intake (open-intake)
-          st (index/fold-batch (resolved-session intake) [[16 :test/a "x" 0 1] "garbage"])]
+    (let [st (index/fold-batch (resolved-session) [[16 :test/a "x" 0 1] "garbage"])]
       (is (= 1 (:rejected st)))
       (is (= {:position 1, :reason :element, :element "garbage", :batch 0}
              (first (:defects st)))))))
 
 
 (deftest fold-batch-valid-invalid-valid-batches
-  (let [intake (open-intake)
-        st (-> (resolved-session intake)
+  (let [st (-> (resolved-session)
                (index/fold-batch [[16 :test/a "x" 0 1]])
                (index/fold-batch "garbage")
                (index/fold-batch [[17 :test/b "y" 0 1]]))]
@@ -1198,8 +1138,7 @@
 
 
 (deftest fold-batch-empty-batch-advances-the-ordinal-only
-  (let [intake (open-intake)
-        before (index/fold-batch (resolved-session intake) [[16 :test/a "x" 3 1]])
+  (let [before (index/fold-batch (resolved-session) [[16 :test/a "x" 3 1]])
         after (index/fold-batch before [])]
     (is (= 1 (:batch before)))
     (is (= 2 (:batch after)) "an empty admitted batch advances :batch once")
@@ -1211,10 +1150,9 @@
 
 (deftest fold-batch-rejection-leaves-ids-untouched
   (testing "a planned allocation that the batch never commits advances nothing"
-    (let [intake (open-intake)
-          ;; e tempid plans an allocation; the m slot's user-positive id
+    (let [;; e tempid plans an allocation; the m slot's user-positive id
           ;; defects the batch after it — :ids must not move
-          st (index/fold-batch (unresolved-session intake)
+          st (index/fold-batch (unresolved-session)
                                [[-16 :test/a "v" 0 99]])]
       (is (= 1 (:rejected st)))
       (is (= {:next-eid datom/first-user-id, :ownership :owned} (:ids st))))))
@@ -1256,7 +1194,6 @@
               st (index/fold-batch (index/session
                                      {:mode mode,
                                       :schema {:test/ref {:db/valueType :db.type/ref}},
-                                      :intake (open-intake),
                                       :branching-factor 4})
                                    row)]
           (if (= :accept expected)
@@ -1265,12 +1202,10 @@
             (is (= 1 (:rejected st))
                 (str mode " " slot " " class " must defect: " (pr-str row))))))))
   (testing "the passes really pass through untouched where the matrix says so"
-    (let [intake (open-intake)
-          st (index/fold-batch (resolved-session intake) [20 :test/ref 30 0 1])]
+    (let [st (index/fold-batch (resolved-session) [20 :test/ref 30 0 1])]
       (is (contains? (folded-rows st) [20 :test/ref 30 0 1])
           "a user-positive declared-ref v passes on :resolved"))
-    (let [intake (open-intake)
-          st (index/fold-batch (unresolved-session intake) [-16 :test/plain -9 0 1])]
+    (let [st (index/fold-batch (unresolved-session) [-16 :test/plain -9 0 1])]
       (is (contains? (folded-rows st) [16 :test/plain -9 0 1])
           "an undeclared negative v is a value, not a ref: untouched, e resolved"))))
 
@@ -1280,8 +1215,7 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest fold-batch-allocates-deterministically-in-first-occurrence-order
-  (let [intake (open-intake)
-        st (index/fold-batch (unresolved-session intake)
+  (let [st (index/fold-batch (unresolved-session)
                              [[-10 :test/ref -20 0 1] [-30 :test/ref -10 0 -40]])]
     (is (zero? (:rejected st)))
     (is (= {:next-eid 20, :ownership :owned} (:ids st)))
@@ -1303,14 +1237,12 @@
 
 (deftest fold-batch-resolves-and-joins-m-tempids
   (testing "an m tempid joins e's id through the shared batch-local table"
-    (let [intake (open-intake)
-          st (index/fold-batch (unresolved-session intake)
+    (let [st (index/fold-batch (unresolved-session)
                                [[-16 :test/a "v" 0 -16]])]
       (is (contains? (folded-rows st) [16 :test/a "v" 0 16])
           "the same tempid in e and m is one durable id")))
   (testing "a distinct m tempid gets its own id and facts"
-    (let [intake (open-intake)
-          st (index/fold-batch (unresolved-session intake)
+    (let [st (index/fold-batch (unresolved-session)
                                [[-16 :test/a "v" 0 -17]])]
       (is (contains? (folded-rows st) [16 :test/a "v" 0 17]))
       (is (contains? (folded-rows st) [17 index/tempid-attr -17 0 datom/default-op])))))
@@ -1318,9 +1250,8 @@
 
 (deftest fold-batch-resolves-v-only-and-m-only-tempids
   (testing "a tempid that appears only as a declared-ref v, or only as m, still gets an id"
-    (let [intake (open-intake)
-          ;; -17 appears only as v and -18 only as m: neither is ever an e
-          st (index/fold-batch (unresolved-session intake)
+    (let [;; -17 appears only as v and -18 only as m: neither is ever an e
+          st (index/fold-batch (unresolved-session)
                                [[-16 :test/ref -17 0 -18]])
           rows (folded-rows st)
           tempid-facts (set (filter #(= index/tempid-attr (index/datom-a %)) rows))]
@@ -1337,12 +1268,11 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest run-on-stream-folds-a-local-medium-to-blocked
-  (let [intake (open-intake)
-        batches [[16 :test/a "x" 0 1]
+  (let [batches [[16 :test/a "x" 0 1]
                  {:dao.space/transaction {:t 2, :datoms [[17 :test/b "y" 2 1]]}}
                  [[18 :test/c "z" 0 1] [19 :test/c "w" 0 1]]]
         local (open-local batches)
-        session (driven local (resolved-session intake))]
+        session (driven local (resolved-session))]
     (is (= 3 (:batch (:consumer session))) "every appended value folded as one batch")
     (is (= 2 (:max-t (:consumer session))))
     (is (= 4 (count (folded-rows (:consumer session)))))
@@ -1351,10 +1281,9 @@
 
 
 (deftest run-on-stream-folds-a-closed-medium-to-end
-  (let [intake (open-intake)
-        local (open-local [[16 :test/a "x" 0 1] [17 :test/b "y" 0 1]])]
+  (let [local (open-local [[16 :test/a "x" 0 1] [17 :test/b "y" 0 1]])]
     (stream/close! local)
-    (let [session (driven local (resolved-session intake))]
+    (let [session (driven local (resolved-session))]
       (is (= 2 (:batch (:consumer session))))
       (is (= 2 (count (folded-rows (:consumer session))))))))
 
@@ -1374,8 +1303,7 @@
                                         {:t (index/datom-t r), :datoms [r]}}]
                                       [r]))
                                   rows))
-        intake (open-intake 2048)
-        session (driven local (resolved-session intake))
+        session (driven local (resolved-session))
         st (:consumer session)
         baseline (index/index-datoms (index/snapshot-datoms local))]
     (testing "trees logically equal to index-datoms over snapshot-datoms, every order"
@@ -1404,13 +1332,13 @@
             "forcing again after the fold still sees the old trees")
         (is (contains? (folded-rows st') [9000 :work/a "later" 0 1]))))
     (testing "and a valid restore of what it publishes"
-      (let [published (:state (index/publish! st))
-            store (materialize-through-observer [intake])
+      (let [publication (index/publish st)
+            published (:state publication)
+            store (materialize-publication publication)
             candidate (index/checkpoint {:observer (:observer session),
                                          :consumer published})
             restored (index/restore candidate
                                     {:content-store store,
-                                     :intake (open-intake),
                                      :mode :resolved,
                                      :schema {}})]
         (is (some? (index/verify-candidate candidate store)))
@@ -1429,8 +1357,7 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest reject-drain-checkpoint-restore-keeps-rejected
-  (let [intake (open-intake)
-        st (-> (unresolved-session intake)
+  (let [st (-> (unresolved-session)
                (index/fold-batch [[-16 :test/a "x" 0 1]])
                (index/fold-batch "garbage"))
         [drained defects] (index/drain st)]
@@ -1438,13 +1365,13 @@
     (is (= :outer (:reason (first defects))))
     (is (empty? (:defects drained)))
     (is (= 1 (:rejected drained)) ":rejected is never drained")
-    (let [published (:state (index/publish! drained))
-          store (materialize-through-observer [intake])
+    (let [publication (index/publish drained)
+          published (:state publication)
+          store (materialize-publication publication)
           observer (attach-to (open-local []))
           candidate (index/checkpoint {:observer observer, :consumer published})
           restored (index/restore candidate
                                   {:content-store store,
-                                   :intake (open-intake),
                                    :mode :unresolved,
                                    :schema {:test/ref {:db/valueType :db.type/ref}}})]
       (is (some? (index/verify-candidate candidate store)))
@@ -1455,19 +1382,18 @@
 
 
 (deftest empty-stream-checkpoint-derives-watermark-zero
-  (let [intake (open-intake)
-        local (open-local [])
-        session (driven local (resolved-session intake))
+  (let [local (open-local [])
+        session (driven local (resolved-session))
         st (:consumer session)]
     (is (nil? (:max-t st)) ":max-t is nil until a row is folded")
     (is (zero? (:batch st)) "an empty stream folds no batch at all")
-    (let [published (:state (index/publish! st))
-          store (materialize-through-observer [intake])
+    (let [publication (index/publish st)
+          published (:state publication)
+          store (materialize-publication publication)
           candidate (index/checkpoint {:observer (:observer session),
                                        :consumer published})
           restored (index/restore candidate
                                   {:content-store store,
-                                   :intake (open-intake),
                                    :mode :resolved,
                                    :schema {}})]
       (is (some? (index/verify-candidate candidate store)))
@@ -1482,8 +1408,7 @@
 
 (deftest gap-immediately-before-checkpoint-carries-recovery-cursor-and-count
   (let [medium (evicting-medium [[16 :test/a "x" 0 1] [17 :test/a "y" 0 1]])
-        intake (open-intake)
-        session (driven (:handle medium) (resolved-session intake))]
+        session (driven (:handle medium) (resolved-session))]
     (is (zero? (:ingress-gaps (:observer session))))
     ;; evict the middle of the log and extend past it: the next round adopts
     ;; the recovery cursor and counts one gap, then folds the retained tail
@@ -1499,7 +1424,7 @@
       (is (= #{[16 :test/a "x" 0 1] [17 :test/a "y" 0 1] [19 :test/a "w" 0 1]}
              (folded-rows (:consumer session')))
           "the evicted batch is absent from the value and the gap is counted")
-      (let [published (:state (index/publish! (:consumer session')))
+      (let [published (:state (index/publish (:consumer session')))
             candidate (index/checkpoint {:observer (:observer session'),
                                          :consumer published})]
         (is (= {:pos 4} (:cursor candidate))
@@ -1510,179 +1435,24 @@
 
 
 ;; ---------------------------------------------------------------------------
-;; The publication state machine (§4.1)
-;; ---------------------------------------------------------------------------
-
-(defn- many-row-state
-  "A :resolved consumer over 40 folded rows at branching factor 4: enough
-   blobs that a publication has a body, not just a manifest."
-  [intake]
-  (reduce index/fold-batch
-          (resolved-session intake)
-          (map vector (mapv (fn [i] [i :test/a (str "v" i) 0 1]) (range 40)))))
-
-
-(deftest publication-ok-full-full-ok
-  (let [budget (atom 2)
-        intake (scripted-intake (fn [n _]
-                                  (if (and (pos? @budget) (>= n 3))
-                                    (do (swap! budget dec) :full)
-                                    :ok)))
-        fresh (many-row-state (:handle intake))]
-    (is (= fresh (index/flush-staged fresh))
-        "run is total: a ready consumer's flush-staged is identity")
-    (let [p (index/publish! fresh)]
-      (is (= :full (:status p)) "the first attempt stops at payload 3")
-      (is (= 3 (:next p)))
-      (is (= 3 (count @(:accepted intake))))
-      (let [f1 (index/flush-staged (:state p))]
-        (is (some? (get-in f1 [:publish :staged])) "still staged: the consumer is not ready")
-        (is (= 3 (get-in f1 [:publish :staged :next])) "no further payload accepted")
-        (let [f2 (index/flush-staged f1)]
-          (is (nil? (get-in f2 [:publish :staged]))
-              "the third attempt completes: the manifest was accepted")
-          (is (= (count (get-in (:state p) [:publish :staged :payloads]))
-                 (count @(:accepted intake)))
-              "every payload appended exactly once across the three attempts")
-          (is (= (jing/segment-key (get-in f2 [:publish :manifest]))
-                 (jing/segment-key (last @(:accepted intake))))
-              "the manifest is the last accepted payload"))))))
-
-
-(deftest publication-refusal-from-the-first-payload-resumes-once-each
-  (let [intake (scripted-intake (fn [_ _] :full))
-        p (index/publish! (many-row-state (:handle intake)))
-        staged (get-in (:state p) [:publish :staged])]
-    (is (= :full (:status p)))
-    (is (zero? (:next p)))
-    (is (= (jing/segment-key (get-in (:state p) [:publish :manifest]))
-           (jing/segment-key (last (:payloads staged))))
-        "manifest-last: a partial prefix is never a publication")
-    (let [repaired (scripted-intake (fn [_ _] :ok))
-          done (index/flush-staged (assoc-in (:state p)
-                                             [:publish :intake]
-                                             (:handle repaired)))]
-      (is (nil? (get-in done [:publish :staged])))
-      (is (= (count (:payloads staged)) (count @(:accepted repaired)))
-          "the repaired intake received every payload, exactly once, from :next 0"))))
-
-
-(deftest publication-refusal-exactly-at-the-manifest-resumes-with-one-append
-  (let [;; size the refusal to this state's own payload list: accept every
-        ;; blob, refuse the manifest
-        probe (scripted-intake (fn [_ _] :full))
-        probe-p (index/publish! (many-row-state (:handle probe)))
-        payload-count (count (get-in probe-p [:state :publish :staged :payloads]))
-        manifest-idx (dec payload-count)
-        at-manifest (scripted-intake (fn [n _] (if (< n manifest-idx) :ok :full)))
-        p (index/publish! (many-row-state (:handle at-manifest)))]
-    (is (= :full (:status p)))
-    (is (= manifest-idx (:next p))
-        "every blob accepted; :next sits exactly at the manifest")
-    (is (= manifest-idx (count @(:accepted at-manifest))))
-    (let [repaired (scripted-intake (fn [_ _] :ok))
-          done (index/flush-staged (assoc-in (:state p)
-                                             [:publish :intake]
-                                             (:handle repaired)))]
-      (is (nil? (get-in done [:publish :staged])))
-      (is (= 1 (count @(:accepted repaired)))
-          "resumption appends only the manifest, never a blob again"))))
-
-
-(deftest publication-terminal-outcome-preserves-next-and-resumes
-  (let [terminal (fn []
-                   (scripted-intake (fn [n _]
-                                      (if (zero? n)
-                                        :ok
-                                        {:dao.stream/outcome :dao.stream/closed}))))]
-    (is (thrown-with-msg? #?(:cljs js/Error :cljd Object :default Exception)
-                          #"cannot continue"
-          (index/publish! (many-row-state (:handle (terminal))))))
-    (let [intake (terminal)
-          carried (try
-                    (index/publish! (many-row-state (:handle intake)))
-                    nil
-                    (catch #?(:clj Exception :cljs js/Error :cljd Object) e
-                      (:consumer (ex-data e))))
-          payload-count (count (get-in carried [:publish :staged :payloads]))
-          repaired (scripted-intake (fn [_ _] :ok))
-          done (index/flush-staged (assoc-in carried [:publish :intake]
-                                             (:handle repaired)))]
-      (is (= 1 (get-in carried [:publish :staged :next]))
-          "the throw preserves :next at the one accepted blob")
-      (is (= 1 (count @(:accepted intake))))
-      (is (nil? (get-in done [:publish :staged])) "the retry completes")
-      (is (= (dec payload-count) (count @(:accepted repaired)))
-          "the repaired intake appended only the remaining payloads"))))
-
-
-(deftest publication-while-staged-is-a-caller-error
-  (let [intake (scripted-intake (fn [_ _] :full))
-        p (index/publish! (many-row-state (:handle intake)))]
-    (is (thrown-with-msg? #?(:cljs js/Error :cljd Object :default Exception)
-                          #"still staged"
-          (index/publish! (:state p))))))
-
-
-(deftest a-resumed-publication-then-read-failure-carries-the-completed-session
-  (let [medium (gated-medium [[16 :test/a "x" 0 1] [17 :test/a "y" 0 1]])
-        refusing (scripted-intake (fn [_ _] :full))
-        session (driven (:handle medium) (resolved-session (:handle refusing)))]
-    (is (= 2 (:batch (:consumer session))))
-    ;; the composition's publication step: the intake refuses, the consumer
-    ;; is not ready
-    (let [staged (index/publish! (:consumer session))]
-      (is (= :full (:status staged)))
-      (is (some? (get-in (:state staged) [:publish :staged])))
-      ;; now the intake is repaired and the medium's reads start failing: the
-      ;; round finishes the publication, then throws on the read
-      ((:fail! medium))
-      (let [repaired (scripted-intake (fn [_ _] :ok))
-            carried (try
-                      (observer/run-on-stream
-                        (-> {:observer (:observer session), :consumer (:state staged)}
-                            (assoc-in [:consumer :publish :intake] (:handle repaired)))
-                        ready? index/fold-batch index/flush-staged)
-                      nil
-                      (catch #?(:clj Exception :cljs js/Error :cljd Object) e
-                        (:session (ex-data e))))]
-        (is (some? carried) "the terminal read threw and carried the session")
-        (is (nil? (get-in carried [:consumer :publish :staged]))
-            "the publication completed inside the failing round")
-        (is (= 2 (count @(:accepted repaired)))
-            "one blob and the manifest were appended — the publication is done")
-        ;; a retry against a repaired reader repeats nothing
-        (let [quiet (reify stream/IDaoStreamReader
-                      (cursor
-                        [_ _]
-                        {:dao.stream/outcome :dao.stream/ok, :dao.stream/cursor {:pos 2}})
-
-                      (next [_ _] {:dao.stream/outcome :dao.stream/blocked}))
-              _retried (observer/run-on-stream (assoc-in carried [:observer :stream] quiet)
-                                               ready? index/fold-batch index/flush-staged)]
-          (is (= 2 (count @(:accepted repaired)))
-              "the retry did not re-append the accepted publication"))))))
-
-
-(deftest second-publish-after-more-batches-appends-only-new-blobs
-  (let [intake (open-intake 8192)
-        local (open-local (mapv (fn [i] [i :work/a (str "t" i) 0 1]) (range 300)))
-        session (driven local (resolved-session intake))
-        pub-a (index/publish! (:consumer session))
-        first-values (intake-values intake)]
+(deftest second-publish-after-more-batches-emits-only-new-blobs
+  (let [local (open-local (mapv (fn [i] [i :work/a (str "t" i) 0 1]) (range 300)))
+        session (driven local (resolved-session))
+        pub-a (index/publish (:consumer session))
+        first-values (:payloads pub-a)]
     (is (= :ok (:status pub-a)))
     (is (> (count first-values) 4) "the first publication carried real blobs")
-    (let [pub-b (index/publish! (index/fold-batch (:state pub-a)
-                                                  [[999 :work/a "new1" 0 1]
-                                                   [998 :work/a "new2" 0 1]]))
-          new-values (drop (count first-values) (intake-values intake))
+    (let [pub-b (index/publish (index/fold-batch (:state pub-a)
+                                                [[999 :work/a "new1" 0 1]
+                                                 [998 :work/a "new2" 0 1]]))
+          new-values (:payloads pub-b)
           old-by-address (into {} (map (fn [p] [(jing/segment-key p) p])) first-values)
           overlap (set/intersection
                     (set (keys old-by-address))
                     (set (map jing/segment-key new-values)))]
       (is (= :ok (:status pub-b)))
       (is (< (count new-values) 20)
-          "the second publication appends only the blobs stored since the first — a delta, not the tree")
+          "the second publication emits only the blobs stored since the first — a delta, not the tree")
       (is (< (count new-values) (count first-values)))
       (is (= (jing/segment-key (get-in (:state pub-b) [:publish :manifest]))
              (jing/segment-key (last new-values)))
@@ -1704,10 +1474,9 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest checkpoint-candidate-round-trips-through-print
-  (let [intake (open-intake)
-        local (open-local [[16 :test/a "x" 2 1]])
-        session (driven local (unresolved-session intake))
-        published (:state (index/publish! (:consumer session)))
+  (let [local (open-local [[16 :test/a "x" 2 1]])
+        session (driven local (unresolved-session))
+        published (:state (index/publish (:consumer session)))
         candidate (index/checkpoint {:observer (:observer session),
                                      :consumer published})]
     (is (map? candidate))
@@ -1716,19 +1485,17 @@
 
 
 (deftest checkpoint-requires-a-publication
-  (let [intake (open-intake)
-        observer (attach-to (open-local []))]
+  (let [observer (attach-to (open-local []))]
     (is (thrown-with-msg? #?(:cljs js/Error :cljd Object :default Exception)
                           #"requires a publication"
           (index/checkpoint {:observer observer,
-                             :consumer (resolved-session intake)})))))
+                             :consumer (resolved-session)})))))
 
 
 (deftest candidate-not-promoted-when-the-manifest-is-missing
-  (let [intake (open-intake)
-        local (open-local (datoms 40))
-        session (driven local (resolved-session intake {:branching-factor 4}))
-        published (:state (index/publish! (:consumer session)))
+  (let [local (open-local (datoms 40))
+        session (driven local (resolved-session))
+        published (:state (index/publish (:consumer session)))
         candidate (index/checkpoint {:observer (:observer session),
                                      :consumer published})]
     (is (nil? (index/verify-candidate candidate (content-handle)))
@@ -1736,11 +1503,11 @@
 
 
 (deftest candidate-not-promoted-when-a-leaf-is-absent
-  (let [intake (open-intake)
-        local (open-local (datoms 40))
-        session (driven local (resolved-session intake {:branching-factor 4}))
-        published (:state (index/publish! (:consumer session)))
-        store (materialize-through-observer [intake])
+  (let [local (open-local (datoms 40))
+        session (driven local (resolved-session))
+        publication (index/publish (:consumer session))
+        published (:state publication)
+        store (materialize-publication publication)
         candidate (index/checkpoint {:observer (:observer session),
                                      :consumer published})
         manifest (get-in published [:publish :manifest])
@@ -1756,14 +1523,14 @@
 
 
 (deftest restore-refuses-mismatched-mode-schema-and-shared-allocator
-  (let [intake (open-intake)
-        local (open-local [[16 :test/a "x" 0 1]])
-        session (driven local (resolved-session intake))
-        published (:state (index/publish! (:consumer session)))
-        store (materialize-through-observer [intake])
+  (let [local (open-local [[16 :test/a "x" 0 1]])
+        session (driven local (resolved-session))
+        publication (index/publish (:consumer session))
+        published (:state publication)
+        store (materialize-publication publication)
         candidate (index/checkpoint {:observer (:observer session),
                                      :consumer published})
-        opts {:content-store store, :intake (open-intake), :schema {}}]
+        opts {:content-store store, :schema {}}]
     (is (thrown-with-msg? #?(:cljs js/Error :cljd Object :default Exception)
                           #"mode"
           (index/restore candidate (assoc opts :mode :unresolved))))
@@ -1773,13 +1540,12 @@
                                           :mode :resolved
                                           :schema {:test/ref {:db/valueType :db.type/ref}}))))
     (testing "a :shared allocator is a snapshot, never a checkpoint"
-      (let [shared-intake (open-intake)
-            shared-local (open-local [[-16 :test/a "x" 0 1]])
+      (let [shared-local (open-local [[-16 :test/a "x" 0 1]])
             shared-session (driven shared-local
-                                   (unresolved-session shared-intake
-                                                       {:ids {:ownership :shared}}))
-            shared-published (:state (index/publish! (:consumer shared-session)))
-            shared-store (materialize-through-observer [shared-intake])
+                                   (unresolved-session {:ids {:ownership :shared}}))
+            publication (index/publish (:consumer shared-session))
+            shared-published (:state publication)
+            shared-store (materialize-publication publication)
             shared-candidate (index/checkpoint {:observer (:observer shared-session),
                                                 :consumer shared-published})]
         (is (some? (index/verify-candidate shared-candidate shared-store))
@@ -1789,7 +1555,6 @@
                               #":shared"
               (index/restore shared-candidate
                              {:content-store shared-store,
-                              :intake (open-intake),
                               :mode :unresolved,
                               :schema {:test/ref {:db/valueType :db.type/ref}}})))))))
 
@@ -1800,22 +1565,20 @@
 
 (deftest f2-refault-hazard-through-the-test-ref-seam
   (let [;; round 1: a session that publishes something restorable
-        intake (open-intake)
         local (open-local (datoms 40))
-        session (driven local (resolved-session intake {:branching-factor 4}))
-        published (:state (index/publish! (:consumer session)))
-        store (materialize-through-observer [intake])
+        session (driven local (resolved-session))
+        publication (index/publish (:consumer session))
+        published (:state publication)
+        store (materialize-publication publication)
         candidate (index/checkpoint {:observer (:observer session),
                                      :consumer published})
         restore-opts {:content-store store, :mode :resolved, :schema {}}]
     (is (some? (index/verify-candidate candidate store)))
     (testing "a session restored through :test refs, published, drained, cleared: the query throws"
       (let [resumed (index/restore candidate
-                                   (assoc restore-opts
-                                          :intake (open-intake)
-                                          :ref-type :test))
+                                   (assoc restore-opts :ref-type :test))
             folded (index/fold-batch resumed [[500 :test/a "new" 0 1]])
-            published-again (:state (index/publish! folded))]
+            published-again (:state (index/publish folded))]
         ;; the recording handle is drained; every :test ref is cleared; the
         ;; next query refaults the root through the drained handle
         (bt/clear-test-refs! (:eavt (:indexes published-again)))
@@ -1823,23 +1586,22 @@
                               #"missing index segment"
               (bt/seq (:eavt (:indexes published-again)))))))
     (testing "the same sequence through the session-constructed :strong storage: no throw"
-      (let [resumed (index/restore candidate
-                                   (assoc restore-opts :intake (open-intake)))
+      (let [resumed (index/restore candidate restore-opts)
             _ (is (= :strong (:ref-type (bt/settings (:eavt (:indexes resumed)))))
                   "a restored session pins its roots :strong, never the host default")
             folded (index/fold-batch resumed [[500 :test/a "new" 0 1]])
-            published-again (:state (index/publish! folded))]
+            published-again (:state (index/publish folded))]
         (bt/clear-test-refs! (:eavt (:indexes published-again)))
         (is (= 41 (count (bt/seq (:eavt (:indexes published-again)))))
             "refaults resolve against durable content, never the handle")))))
 
 
 (deftest read-path-restored-indexes-carries-the-host-default-ref-type
-  (let [intake (open-intake)
-        local (open-local (datoms 8))
-        session (driven local (resolved-session intake {:branching-factor 4}))
-        published (:state (index/publish! (:consumer session)))
-        store (materialize-through-observer [intake])
+  (let [local (open-local (datoms 8))
+        session (driven local (resolved-session))
+        publication (index/publish (:consumer session))
+        published (:state publication)
+        store (materialize-publication publication)
         manifest (get-in published [:publish :manifest])
         read-path-ref-type (:ref-type
                              (bt/settings
@@ -1952,35 +1714,32 @@
 
 
 (deftest an-incremental-publication-the-byte-budget-refuses-is-never-emitted
-  (let [intake (open-intake)
-        st (index/fold-batch
-             (index/session {:mode :resolved, :schema {}, :intake intake,
+  (let [st (index/fold-batch
+             (index/session {:mode :resolved, :schema {},
                              :branching-factor 4, :max-payload-bytes 8})
              (datoms 4))
-        result (index/publish! st)]
+        result (index/publish st)
+        recorded @(:state (:recorder st))]
     (is (= :refused (:status result)))
     (is (= :dao.space.index/oversize-payload (:reason result)))
     (is (some? (:oversize result)) "the refusal names what it measured")
-    (is (= st (:state result))
-        "a refusal answers the state unchanged, so a retry refuses identically")
-    (is (nil? (get-in result [:state :publish :staged])) "nothing was staged")
-    (is (empty? (intake-values intake))
-        "nothing was appended: the intake stays clean for the bounded bulk path")
-    (is (= :refused (:status (index/publish! (:state result))))
-        "the refusal terminates rather than looping")))
+    (is (nil? (:payloads result)))
+    (is (nil? (get-in result [:state :publish :manifest])))
+    (is (seq (:order recorded)) "refusal preserves the recorded dirty blobs")
+    (is (= result (index/publish (:state result))) "retry refuses the same graph")
+    (is (= recorded @(:state (:recorder st))))))
 
 
 (deftest restore-certifies-a-reused-closure-against-the-declared-byte-budget
-  (let [intake (open-intake)
-        local (open-local (datoms 16))
-        session (driven local (resolved-session intake {:branching-factor 4}))
-        published (:state (index/publish! (:consumer session)))
-        store (materialize-through-observer [intake])
+  (let [local (open-local (datoms 16))
+        session (driven local (resolved-session))
+        publication (index/publish (:consumer session))
+        published (:state publication)
+        store (materialize-publication publication)
         candidate (index/checkpoint {:observer (:observer session),
                                      :consumer published})
         biggest (reduce max 0 (map bytes/length (vals @(:store store))))
-        opts {:content-store store, :intake (open-intake),
-              :mode :resolved, :schema {}}]
+        opts {:content-store store, :mode :resolved, :schema {}}]
     (is (some? (index/verify-candidate candidate store)))
     (is (pos? biggest))
     (testing "a declared count cap other than the manifest's is a foreign policy"
@@ -2005,3 +1764,55 @@
         (is (= (:branching-factor (get-in published [:publish :manifest]))
                (:branching-factor restored))
             "the manifest's count-cap meaning is unchanged by the policy")))))
+
+
+;; ---------------------------------------------------------------------------
+;; Value-returning `publish` (for dao.stream.flow / pure-reducer compositions)
+;; ---------------------------------------------------------------------------
+
+(deftest publish-returns-delta-payloads
+  (testing "a session folds and publishes as data"
+    (let [s0 (index/session {:mode :resolved, :schema {}, :branching-factor 4})
+          rows-a (datoms 40)
+          s1 (reduce index/fold-batch s0 (map vector rows-a))
+          pub-a (index/publish s1)
+          store (content-handle)]
+      (is (= :ok (:status pub-a)))
+      (is (= (:manifest pub-a) (get-in pub-a [:state :publish :manifest])))
+      (is (= (jing/segment-key (:manifest pub-a)) (:manifest-address pub-a)))
+      (is (= (:manifest pub-a) (last (:payloads pub-a)))
+          "manifest is last in the returned payloads vector")
+      (is (> (count (:payloads pub-a)) 4))
+      (is (empty? (:order @(:state (:recorder (:state pub-a)))))
+          "recorder is drained on :ok")
+      (doseq [p (:payloads pub-a)]
+        (jing/materialize! store p))
+      (is (= (set rows-a)
+             (set (index/read-datoms store (:manifest-address pub-a))))
+          "materializing the returned payloads reads back all folded datoms")
+      (testing "second publish emits only the delta blobs"
+        (let [rows-b [[999 :work/a "new1" 0 1] [998 :work/a "new2" 0 1]]
+              s2 (index/fold-batch (:state pub-a) rows-b)
+              pub-b (index/publish s2)]
+          (is (= :ok (:status pub-b)))
+          (is (< (count (:payloads pub-b)) (count (:payloads pub-a)))
+              "delta publication carries fewer payloads than initial build")
+          (is (= (:manifest pub-b) (last (:payloads pub-b))))
+          (doseq [p (:payloads pub-b)]
+            (jing/materialize! store p))
+          (is (= (set (concat rows-a rows-b))
+                 (set (index/read-datoms store (:manifest-address pub-b)))))))
+      (testing "checkpoint and restore work with value-returning publication"
+        (let [obs (attach-to (open-local []))
+              candidate (index/checkpoint {:observer obs, :consumer (:state pub-a)})
+              restored (index/restore candidate
+                                      {:content-store store,
+                                       :mode :resolved,
+                                       :schema {}})]
+          (is (some? (index/verify-candidate candidate store)))
+          (let [pub-c (index/publish (index/fold-batch restored [[1000 :work/a "restored" 0 1]]))]
+            (is (= :ok (:status pub-c)))
+            (doseq [p (:payloads pub-c)]
+              (jing/materialize! store p))
+            (is (= (inc (count rows-a))
+                   (count (index/read-datoms store (:manifest-address pub-c)))))))))))
