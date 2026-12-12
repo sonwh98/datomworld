@@ -53,15 +53,11 @@ The Orchestrator routes work using these cost profiles. Flat subscriptions are p
 |                 |                                        | the fast-resetting quota window (separate from `gemini-4-carbon`'s longer-resetting pool); prefer             |
 |                 |                                        | Hydrogen over Neon for speed/token efficiency, not separate quota capacity.                                 |
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
-| qwen            | Token Plan subscription (Alibaba Cloud | The `qwen` CLI is Alibaba's own coding agent (`@qwen-code/qwen-code@0.17.0`, npm-global under nvm node      |
-|                 | Model Studio, ap-southeast-1)          | v26.1.0), not a Claude Code wrapper. Headless dispatch and session mechanics measured (2026-11-04): caller  |
-|                 |                                        | `--session-id <uuid>`, follow-up `qwen --resume <uuid>` (round-trip verified; chats stored per project      |
-|                 |                                        | under ~/.qwen/projects/). Implementation requires `--approval-mode auto-edit`: the default mode silently    |
-|                 |                                        | no-ops tools headless. Config `~/.qwen/settings.json`: key in env `BAILIAN_TOKEN_PLAN_API_KEY`; gateway     |
-|                 |                                        | https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1 (the key 403s at cn-beijing).        |
-|                 |                                        | Measured catalog: `qwen3.8-max` (default), `qwen3.8-flash`, `qwen3.7-max`, `qwen3.6-flash`,                 |
-|                 |                                        | `deepseek-v4-pro`; all others denied or absent. Routing status: available NOW (coding round-trip passed:    |
-|                 |                                        | files written, assertions passed, resume verified).                                                         |
+| qwen            | Flat: Qwen subscription                | Default to the route used by plain `qwen`. On the laptop that is `qwen-subscription` with `qwen4-max`.      |
+|                 |                                        | Use plan mode for review and auto-edit for implementation. See delegate-invocation-reference.md for recipes.|
+|                 |                                        | The Model Studio Token Plan is a separate route. Verify it independently before explicitly selecting it.    |
+|                 |                                        | Token Plan tiers probed 2026-11-04 (edits, assertions, resume verified): `qwen3.8-max`, `qwen3.8-flash`,    |
+|                 |                                        | `qwen3.7-max`, `qwen3.6-flash`, `deepseek-v4-pro`; the Singapore plan now also lists `qwen4-max`.           |
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
 | claude          | Inactive / Cancelled                   | Subscription stopped by owner. Do not route tasks here.                                                     |
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
@@ -160,15 +156,14 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 |                             | engineering, integration work, network streams, VM runtimes,       | architecture decisions. Validate compiler-lowering and other        |
 |                             | moderate-complexity implementation, and subagent fallback.         | specialist work with focused tests and independent review.          |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `gpt-6.2-astra`             | GPT-6.2 flagship superseding gpt-6-astra; record agentic/terminal  | Premium tier / heaviest shared codex pool draw. **Avoid for:**      |
-|                             | benchmarks (Agents' Last Exam, Terminal-Bench-Science) while using | Routine coding or high-volume sweeps where gpt-6.2-sol, Terra, or   |
-|                             | fewer output tokens per task (stretching shared codex limits).     | Luna suffice; reserve for the highest-risk or hardest problems.     |
-|                             | **Best for:** Hardest architecture, security sign-offs, large      |                                                                     |
-|                             | codebases, computer use, and complex multi-step engineering.       |                                                                     |
+| `gpt-6.3-astra`             | Current Codex flagship. OpenAI reports 89.6% on Vals Code          | Uses the shared Codex pool. Standard API token rates are 4× Sol's   |
+|                             | Migration v1.1 and 3× the prior Astra usage allowance for Plus,    | for short-context requests. Repo-specific parity, latency, and      |
+|                             | Pro, and Business. **Best for** behavior-preserving migrations,    | quota use still need measurement. **Avoid for** routine edits       |
+|                             | cross-runtime debugging, architecture, and complex frontend work.  | and high-volume QA. Use Sol for everyday work or Luna for sweeps.   |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `gpt-6.2-sol`               | GPT-6.2 efficient workhorse superseding gpt-6.1-sol; completes     | Still draws the shared codex pool; sits below gpt-6.2-astra on      |
+| `gpt-6.2-sol`               | GPT-6.2 efficient workhorse superseding gpt-6.1-sol; completes     | Still draws the shared codex pool; sits below gpt-6.3-astra on      |
 |                             | heavy agentic tasks with fewer output tokens (better codex quota   | frontier architectural/security proofs. **Avoid for:** Highest-risk |
-|                             | mileage), tighter spec/template fidelity, and stronger multi-step  | consensus/cryptographic sign-offs (use gpt-6.2-astra) or trivial    |
+|                             | mileage), tighter spec/template fidelity, and stronger multi-step  | consensus/cryptographic sign-offs (use gpt-6.3-astra) or trivial    |
 |                             | reasoning. **Best for:** Complex implementation, code review,      | high-volume tasks (use Luna/Flash).                                 |
 |                             | debugging, and everyday multi-step agentic workflows.              |                                                                     |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
@@ -202,13 +197,21 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 |                             | sessions. **Best for:** Scoped subagent work, bounded searches,    | security sign-offs, or subtle invariant proofs; escalate to         |
 |                             | routine QA, extraction, and fast iteration.                        | `muse-wonder-1.0`.                                                  |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `qwen3.8-max`               | Qwen (Alibaba) flagship on the `qwen` CLI's Token Plan (serving    | Capability not benchmarked from this fleet yet (availability        |
-|                             | model, probed live 2026-11-04); latest generation. **Best for:**   | measured only); treat early dispatches as candidates for the        |
-|                             | Implementation and review rounds on the qwen lane, pending in-repo | standing kimi quality gate before trusting verdicts. **Avoid for:** |
-|                             | evaluation.                                                        | Long-context jobs: context size not probe-verified.                 |
+| `qwen4-max`                 | Qwen 4.0 flagship: 1M-token context, text/image/video input.       | Preferred Qwen model for cross-family review when authorized;       |
+|                             | Alibaba reports 49% fewer tokens than Qwen3.8-Max on               | see delegate-invocation-reference.md for the headless command.      |
+|                             | Terminal-Bench 4.0 at High effort. The laptop's plain `qwen`       | Token Plan charges the standard Max rate; latency and quota use     |
+|                             | routes to it via `qwen-subscription`; headless route verified      | on our workloads are unmeasured. **Avoid for:** quick edits,        |
+|                             | 2026-12-12. **Best for:** multi-file implementation, debugging,    | extraction, and repetitive QA where Flash suffices. Keep the        |
+|                             | and cross-family review.                                           | independent review gate for Qwen-authored changes.                  |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `qwen3.8-flash`             | Qwen fast tier on the same plan (probed live 2026-11-04). **Best   | Lighter tier than 3.8-max. **Avoid for:** Hardest reasoning or      |
-|                             | for:** Latency-sensitive iteration, QA spot-checks, extraction,    | disputed findings; use `qwen3.8-max` or escalate per the ladder.    |
+| `qwen3.8-max`               | Previous Qwen flagship, probed on the Model Studio Token Plan      | The laptop's configured Token Plan returned 401 on 2026-12-12;      |
+|                             | 2026-11-04. **Best for:** implementation and review rounds on      | probe before use. Capability not benchmarked from this fleet;       |
+|                             | the Token Plan route, pending in-repo evaluation.                  | treat early dispatches as candidates for the standing kimi          |
+|                             |                                                                    | quality gate. **Avoid for:** long-context jobs (context size        |
+|                             |                                                                    | not probe-verified).                                                |
++-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
+| `qwen3.8-flash`             | Qwen fast tier on the Token Plan (probed live 2026-11-04). **Best  | Lighter tier than 3.8-max. **Avoid for:** Hardest reasoning or      |
+|                             | for:** Latency-sensitive iteration, QA spot-checks, extraction,    | disputed findings; use `qwen4-max` or escalate per the ladder.      |
 |                             | and this seat's own interactive runs.                              |                                                                     |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
 | `qwen3.7-max`               | Prior-generation Qwen flagship, still served on the plan (probed   | Superseded within the lane by `qwen3.8-max`. **Avoid for:** Any     |
@@ -220,6 +223,21 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 | `deepseek-v4-pro` (qwen     | NOTE: the `qwen` lane's Token Plan ALSO serves `deepseek-v4-pro`   | Same-family collision: a deepseek-v4-pro author on the qwen lane    |
 | lane note)                  | (probed live 2026-11-04), in addition to the Qwen tiers.           | must NOT be reviewed by the DeepSeek lane (same family).            |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
+
+GPT-6.3 Astra routing guidance is based on published evaluations and pricing.
+ChatGPT-authenticated headless dispatch requires Codex CLI 0.177.1 or later
+and an eligible account with access.
+[OpenAI launch results](https://openai.com/index/introducing-gpt-6-3-astra/) ·
+[API pricing](https://developers.openai.com/api/docs/pricing?image-pricing-expanded=true&latest-pricing-expanded=true) ·
+[Codex access](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex)
+
+Use `qwen4-max` when configuring Qwen 4.0 Max. Alibaba's Singapore Token Plan
+lists it for Personal and Team editions. The Datomworld orchestrator log
+records a review dispatch on this model.
+[Qwen launch results](https://qwen.ai/blog?id=qwen4-max) ·
+[Qwen model catalog](https://docs.qwencloud.com/developer-guides/getting-started/text-generation-models) ·
+[Token Plan availability](https://www.alibabacloud.com/help/en/model-studio/token-plan-product-updates)
+
 ## Role Selection & Reviewer Independence
 
 The Orchestrator is completely responsible for selecting the implementer for a given role. It dynamically

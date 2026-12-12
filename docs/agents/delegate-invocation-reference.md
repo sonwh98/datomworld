@@ -275,14 +275,8 @@ the extra directories explicitly (qwen: `--include-directories <dir>`; claude fa
 |                | **muse-wonder-1.0**,      | `--reasoning-effort        |                      | sandbox (on)              | <uuid>`              | <uuid>`            |
 |                | `muse-spark-1.3`          | <effort>`                  |                      |                           |                      |                    |
 +----------------+---------------------------+----------------------------+----------------------+---------------------------+----------------------+--------------------+
-| `qwen`         | Alibaba Model Studio      | `-m <model>`               | `--approval-mode     | `--approval-mode          | caller UUID via      | `--resume <uuid>`  |
-|                | (Token Plan,              |                            | plan`                | auto-edit` (default mode  | `--session-id`       |                    |
-|                | ap-southeast-1);          |                            |                      | no-ops tools headless)    |                      |                    |
-|                | `qwen3.8-max`,            |                            |                      |                           |                      |                    |
-|                | `qwen3.8-flash`,          |                            |                      |                           |                      |                    |
-|                | `qwen3.7-max`,            |                            |                      |                           |                      |                    |
-|                | `qwen3.6-flash`,          |                            |                      |                           |                      |                    |
-|                | `deepseek-v4-pro`         |                            |                      |                           |                      |                    |
+| `qwen`         | Qwen subscription         | configured default or      | `--approval-mode     | `--approval-mode          | caller UUID via      | `--resume <uuid>`  |
+|                | `qwen4-max` on this host   | `-m <model>`               | plan`                | auto-edit`                | `--session-id`       |                    |
 
 Naming: the **billing lane** is `claude-api` (the metered Anthropic API account, a routing-status concept); the **wrapper script** is `claude-cloud` (its on-disk name — do not rename the executable), reached via `CLAUDE_BIN="claude-cloud"`. The wrapper scripts (`claude-cloud`, `glm`, `deepseek`) configure provider endpoints and credentials, then execute
 `claude --model "$MODEL" "$@"`, so `claude`/`claude-cloud`/`glm`/`deepseek` share one CLI base: none needs a PTY, all
@@ -335,23 +329,26 @@ shell writes still gate). Never pass `--yolo`, `--disable-approval`, or
 moves (the muse lane has swung between geo-restricted, windowed, and live
 several times — that file, not this one, is the current authority).
 
-**Qwen-code routing:** the `qwen` CLI is Alibaba's own coding agent
-(`@qwen-code/qwen-code@0.17.0`, npm-global under nvm node v26.1.0) — a
-first-class agent like `kimi` or `muse`, NOT a Claude Code wrapper (the
-withdrawn `~/.local/bin/qwen` wrapper is gone; the name collision it
-caused is why only this CLI answers to `qwen` now). Config
-`~/.qwen/settings.json`: the key lives in `env` as
-`BAILIAN_TOKEN_PLAN_API_KEY`; providers at
-`https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1`
-(the key 403s at cn-beijing — region-bound, same as the Anthropic
-endpoint); default model `qwen3.8-max`. Measured usable catalog:
-`qwen3.8-max`, `qwen3.8-flash`, `qwen3.7-max`, `qwen3.6-flash`,
-`deepseek-v4-pro` — everything else the config previously listed (from a
-bl-side auto-setup that also guessed the wrong region) returns
-"Access to model denied" or "Model not exist". A pre-edit backup of the
-auto-written config sits at `~/.qwen/settings.json.bak.1793811000`.
-Account management runs through the separate `bl` CLI — `bl` is NOT a
-coding lane.
+**Qwen Code routing.** Start with the same configured account and model as
+plain interactive `qwen`. On the laptop on 2026-12-12, Qwen Code 0.29.10
+used `qwen-subscription` with `qwen4-max`. For headless work, the arguments
+`--auth-type qwen-subscription -m qwen4-max` pin that same route. Verify the
+account/model pair with a content-free prompt before sending private code
+when the route has changed or has not been exercised recently:
+
+```sh
+qwen 'Reply exactly OK.' --auth-type qwen-subscription -m qwen4-max \
+  --safe-mode --approval-mode plan --advisor off --telemetry=false \
+  --max-wall-time 45s < /dev/null
+```
+
+A model override can select a different provider. On 2026-12-12,
+forcing `qwen3.8-max` selected a configured Alibaba Model Studio Token Plan
+route that returned HTTP 401. If a model override fails authentication
+while plain `qwen` works, retry the content-free probe with the interactive
+defaults. Consult `~/.qwen/settings.json` for the selected auth type and model.
+Keep credential checks limited to presence and provider selection. For a
+Token Plan run, probe that account and model separately.
 
 Measured session mechanics (2026-11-04, all round-trips verified — a
 caller-UUID agent like the Claude family and Muse):
@@ -367,9 +364,8 @@ caller-UUID agent like the Claude family and Muse):
   - **Headless approval flags do NOT carry into a resume** (observed
   2026-11-07): a follow-up without an approval flag hangs on the first
   tool approval ("requires user approval but cannot execute in
-  non-interactive mode"), and `-y` conflicts with `--approval-mode`
-  (yolo IS the approval mode) — pass `--approval-mode
-  yolo`/`auto-edit` on EVERY resume. `--resume` of an ALREADY-COMPLETED
+  non-interactive mode"). Repeat `--approval-mode plan` for review or the
+  approved implementation mode on every resume. `--resume` of an ALREADY-COMPLETED
   headless session can also no-op with "Closed (exit 0). No action
   pending." even when the follow-up asks for new work — if a resume
   returns instantly with that line or prints the help text (a flag
@@ -483,16 +479,20 @@ muse exec --trust-workspace --approval-mode never --model muse-wonder-1.0 --sess
 # Muse follow-up: resume the exact recorded UUID interactively (never `muse resume --last`).
 # Headless failure modes and the server-side verification record: see Known CLI quirks.
 
-# Qwen Code (Alibaba) — native CLI; positional prompt is the headless form (-p is deprecated).
-# Implementation: --approval-mode auto-edit (default mode silently no-ops tools headless).
-# Read-only review: --approval-mode plan.
-qwen --session-id <uuid> --approval-mode auto-edit "<prompt>" < /dev/null \
-  > collab/<topic>/<timestamp>-<role>-<task>.qwen3.8-max.stdout.log 2>&1
+# Qwen Code — read-only review with the laptop's configured subscription.
+# Supply the authorized diff and source excerpts in review-input.md.
+qwen --session-id "$review_session" --auth-type qwen-subscription -m qwen4-max \
+  --safe-mode --approval-mode plan --advisor off --telemetry=false \
+  --max-wall-time 8m --output-format text < "$review_input" \
+  > "$review_log" 2>&1
 
-# Qwen follow-up: resume the same caller UUID from the SAME working directory
-# (chats are stored per project path under ~/.qwen/projects/).
-qwen --resume <uuid> --approval-mode auto-edit "<follow-up prompt>" < /dev/null \
-  > collab/<topic>/<timestamp>-<role>-<task>-r2.qwen3.8-max.stdout.log 2>&1
+# Review follow-up: same working directory, saved UUID, and pinned route.
+qwen --resume "$review_session" --auth-type qwen-subscription -m qwen4-max \
+  --safe-mode --approval-mode plan --advisor off --telemetry=false \
+  --max-wall-time 8m --output-format text < "$followup_input" \
+  > "$followup_log" 2>&1
+
+# Implementation: use the selected route with --approval-mode auto-edit.
 
 # Codex
 codex exec -m <model> <review-or-implementation-flag> --json - < <prompt> \
