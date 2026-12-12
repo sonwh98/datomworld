@@ -51,7 +51,7 @@ void main() {
         vec4 colorIntensity = f.lights[i * 3];
         vec4 vecRange = f.lights[i * 3 + 1];
         float kind = f.lights[i * 3 + 2].x;
-        vec3 lc = colorIntensity.rgb;
+        vec3 lc = srgbToLinear(colorIntensity.rgb);
         float intensity = colorIntensity.w;
         if (kind < 0.5) {
             amb += lc * intensity;

@@ -76,6 +76,27 @@
      :cljs (js/Math.exp (double x))))
 
 
+(defn matan2
+  "Two-argument arctangent."
+  [y x]
+  #?(:cljd (math/atan2 (double y) (double x))
+     :clj (Math/atan2 (double y) (double x))
+     :cljs (js/Math.atan2 (double y) (double x))))
+
+
+(defn mhypot
+  "Euclidean norm sqrt(x^2 + y^2) without intermediate overflow."
+  [x y]
+  (let [ax (mabs x)
+        ay (mabs y)
+        hi (max ax ay)
+        lo (min ax ay)]
+    (if (zero? hi)
+      0.0
+      (let [r (/ lo hi)]
+        (* hi (msqrt (+ 1.0 (* r r))))))))
+
+
 (def PI
   #?(:clj Math/PI
      :cljs js/Math.PI
@@ -297,6 +318,14 @@
   (affine (nth m 0) (nth m 4) (nth m 1) (nth m 5) (nth m 12) (nth m 13)))
 
 
+(defn singular-2d-transform?
+  "True when the 2D affine model transform collapses area."
+  [model-m]
+  (when model-m
+    (let [{:keys [m00 m01 m10 m11]} (matrix4->affine model-m)]
+      (<= (mabs (- (* m00 m11) (* m01 m10))) 1.0e-12))))
+
+
 (defn transform-point
   [{:keys [m00 m01 m10 m11 tx ty]} [x y]]
   [(+ (* m00 x) (* m01 y) tx) (+ (* m10 x) (* m11 y) ty)])
@@ -435,6 +464,20 @@
     projection))
 
 
+(defn camera-view-matrix
+  [op]
+  (if-let [vmat (:camera3d/view-matrix op)]
+    (mapv double vmat)
+    (let [pos (get op :camera3d/position [0.0 0.0 0.0])
+          rot (get op :camera3d/rotation [0.0 0.0 0.0])
+          [rx ry rz] rot
+          camera-world (-> (mat4-translation pos)
+                           (mat4-mul (mat4-rotation-z rz))
+                           (mat4-mul (mat4-rotation-y ry))
+                           (mat4-mul (mat4-rotation-x rx)))]
+      (mat4-invert camera-world))))
+
+
 (defn build-camera
   [op width height]
   (let [projection (if-let [matrix (:camera3d/projection-matrix op)]
@@ -487,16 +530,7 @@
                                              (/ near (- near far))
                                              1.0))
                        nil))
-        view (if-let [vmat (:camera3d/view-matrix op)]
-               (mapv double vmat)
-               (let [pos (get op :camera3d/position [0.0 0.0 0.0])
-                     rot (get op :camera3d/rotation [0.0 0.0 0.0])
-                     [rx ry rz] rot
-                     camera-world (-> (mat4-translation pos)
-                                      (mat4-mul (mat4-rotation-z rz))
-                                      (mat4-mul (mat4-rotation-y ry))
-                                      (mat4-mul (mat4-rotation-x rx)))]
-                 (mat4-invert camera-world)))]
+        view (camera-view-matrix op)]
     (mat4-mul (jitter-projection projection op) view)))
 
 

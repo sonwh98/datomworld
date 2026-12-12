@@ -117,6 +117,28 @@
              (mapv int (first (:indices op)))) "first triangle u32 LE"))))
 
 
+(defn- previous-light-floats
+  "r4 variable-length storage payload; no legacy eight-light truncation."
+  [draw]
+  (let [op (:op draw) lights (:lights draw)]
+    (vec (concat (:camera-pos draw) [(count lights)]
+                 (get op :material/specular [0 0 0]) [(get op :material/shininess 32)]
+                 (get op :material/emissive [0 0 0]) [(if (:lighting-enabled draw) 1 0)]
+                 (mapcat (fn [light]
+                           (concat (:color light) [(get light :intensity 1)]
+                                   (case (:kind light)
+                                     :directional (concat (:direction light) [0])
+                                     :point (concat (:position light) [(get light :range 100)])
+                                     [0 0 0 0])
+                                   [(case (:kind light) :directional 1 :point 2 0) 0 0 0])) lights)))))
+
+
+(deftest demo-scene-light-payloads-match-the-previous-packer
+  (let [draws (mapcat :draws (:passes (lowered-frame)))]
+    (is (= (mapv #(b/f32s config (previous-light-floats %)) draws)
+           (mapv #(b/f32s config (mac/light-floats %)) draws)))))
+
+
 (deftest light-payload-is-variable-length-without-truncation
   (testing "r4 §5.3 storage payload: 12-float header plus 12 floats per light"
     (let [draw (first (filter #(= :earth (get-in % [:texture :key]))
@@ -124,13 +146,28 @@
           floats (mac/light-floats draw)
           n (count (:lights draw))]
       (is (= (+ 12 (* 12 n)) (count floats)))
-      (is (= n (nth floats 3)) "light count field")
-      (is (= 1 (nth floats 11)) "lighting enabled")
+      (is (== n (nth floats 3)) "light count field")
+      (is (== 1 (nth floats 11)) "lighting enabled")
       (let [eleven (assoc draw :lights (vec (repeat 11 {:kind :point :color [1 1 1]
                                                         :position [1 2 3] :intensity 0.5 :range 9})))
             floats' (mac/light-floats eleven)]
-        (is (= 11 (nth floats' 3)) "no eight-light truncation")
+        (is (== 11 (nth floats' 3)) "no eight-light truncation")
         (is (= (+ 12 (* 12 11)) (count floats')))))))
+
+
+(deftest zero-light-mesh-binds-one-dummy-slot
+  (let [{:keys [draws lowered resources]} (encode-frame 7)
+        draw (assoc (first draws) :lights [] :lighting-enabled true)
+        payload (mac/light-floats draw)
+        lowered (assoc-in lowered [:passes 1 :draws] [draw])
+        arenas (mac/arenas config [draw] caps)
+        pipeline-key [true (:depth-test draw) (:depth-write draw)]
+        encoded (mac/commands config 7 lowered resources {pipeline-key 5} 10 11 (:slices arenas))
+        bindings (filter #(= :lights (:op %)) (:records (b/decode-commands encoded)))]
+    (is (= 24 (count payload)))
+    (is (zero? (nth payload 3)))
+    (is (every? zero? (subvec payload 12)))
+    (is (= [1] (mapv :count bindings)))))
 
 
 (deftest arenas-respect-device-alignment-and-limits

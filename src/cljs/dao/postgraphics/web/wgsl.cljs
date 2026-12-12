@@ -23,6 +23,41 @@
   canonical/IMAGE_2D)
 
 
+(def instanced-2d
+  "Canonical W3 instanced 2D pipeline (cfg kind 4): local-space instancing
+   reading an aligned storage InstanceBuffer at @group(2)."
+  canonical/INSTANCED_2D)
+
+
+(def stencil-2d
+  "Canonical W3 stencil-only geometry pipeline (cfg kind 16) with no color
+   writes (writeMask 0) using Packed12F local/screen coordinates."
+  "struct Uniforms {
+  mvp      : mat4x4<f32>,
+  model    : mat4x4<f32>,
+  modelInv : mat4x4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u : Uniforms;
+
+struct VSIn {
+  @location(0) position : vec3<f32>,
+  @location(1) uv       : vec2<f32>,
+  @location(2) normal   : vec3<f32>,
+  @location(3) color    : vec4<f32>,
+};
+
+@vertex
+fn vs_main(input : VSIn) -> @builtin(position) vec4<f32> {
+  return u.mvp * vec4<f32>(input.position, 1.0);
+}
+
+@fragment
+fn fs_stencil() -> @location(0) vec4<f32> {
+  return vec4<f32>(0.0);
+}")
+
+
 (def depth-image-2d
   "A :depth render target sampled as a v4 depth source (r4 §5.1
    texture_sample_kind 1): texture_depth_2d with a non-filtering sampler,
@@ -67,6 +102,8 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
 }")
 
 
+;; The browser uses fixed-size inline lighting uniforms. Its submit boundary
+;; rejects light counts beyond that array and native kind-22 materials.
 ;; --- mesh, lines and flat triangles -----------------------------------------
 ;;
 ;; The uniform layout is packing/packed-vertex-uniforms ++
@@ -150,6 +187,7 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
    }")
 
 
+;; Pending owner decision. Shadowed meshes currently submit through native only.
 (def ^:private shadow-declarations
   "struct Cascade {
      worldToShadow : mat4x4<f32>,
@@ -263,7 +301,7 @@ fn fs_main(input : VSOut) -> @location(0) vec4<f32> {
      let count = i32(u.cameraPos.w);
      for (var i = 0; i < count; i = i + 1) {
        let L = u.lights[i];
-       let lc = L.color.rgb;
+       let lc = srgbToLinear(L.color.rgb);
        let intensity = L.color.w;
        let kind = L.kind.x;
        if (kind < 0.5) {
@@ -652,6 +690,71 @@ fn sampleOccluded(p : vec3<f32>, tangent : vec3<f32>, bitangent : vec3<f32>,
 }")
 
 
+(def glyph-2d
+  "Phase 4 MSDF / alpha glyph pipeline (cfg kind 12 equivalent) matching
+   native ui.wgsl Parameters + fs_glyph semantics over straight-alpha source-over."
+  "struct Parameters {
+  transform  : mat4x4<f32>,
+  rect       : vec4<f32>,
+  radii      : vec4<f32>,
+  fill       : vec4<f32>,
+  stroke     : vec4<f32>,
+  effects    : vec4<f32>,
+  shadow     : vec4<f32>,
+  clip_rect  : vec4<f32>,
+  clip_radii : vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> p : Parameters;
+@group(1) @binding(0) var atlas : texture_2d<f32>;
+@group(1) @binding(1) var atlas_sampler : sampler;
+
+struct VSIn {
+  @location(0) position : vec3<f32>,
+  @location(1) uv       : vec2<f32>,
+  @location(2) normal   : vec3<f32>,
+  @location(3) color    : vec4<f32>,
+};
+
+struct Fragment {
+  @builtin(position) position : vec4<f32>,
+  @location(0) uv    : vec2<f32>,
+  @location(1) local : vec2<f32>,
+  @location(2) color : vec4<f32>,
+};
+
+@vertex
+fn vs_main(v : VSIn) -> Fragment {
+  return Fragment(p.transform * vec4<f32>(v.position, 1.0), v.uv, v.position.xy, v.color);
+}
+
+@fragment
+fn fs_glyph(f : Fragment) -> @location(0) vec4<f32> {
+  let texel = textureSample(atlas, atlas_sampler, f.uv);
+  let median = max(min(texel.r, texel.g), min(max(texel.r, texel.g), texel.b));
+  let unit_range = p.effects.y / vec2<f32>(textureDimensions(atlas));
+  let pixel_range = max(0.5 * dot(unit_range, 1.0 / max(fwidth(f.uv), vec2<f32>(0.000001))), 1.0);
+  let sd = (median - 0.5) * pixel_range;
+  let fill_a = clamp(sd + 0.5, 0.0, 1.0);
+  if (p.effects.x >= 1.5) {
+    return texel * f.color;
+  }
+  if (p.effects.x < 0.5) {
+    return vec4<f32>(f.color.rgb, f.color.a * texel.a);
+  }
+  if (p.effects.w <= 0.0 || p.stroke.a <= 0.0) {
+    return vec4<f32>(f.color.rgb, f.color.a * fill_a);
+  }
+  let halo_cov = clamp(sd + p.effects.w + 0.5, 0.0, 1.0);
+  let eff_fill_a = f.color.a * fill_a;
+  let eff_halo_a = p.stroke.a * halo_cov;
+  let out_pm = f.color.rgb * eff_fill_a + p.stroke.rgb * eff_halo_a * (1.0 - eff_fill_a);
+  let out_a = eff_fill_a + eff_halo_a * (1.0 - eff_fill_a);
+  let out_rgb = select(vec3<f32>(0.0), out_pm / out_a, out_a > 0.000001);
+  return vec4<f32>(out_rgb, out_a);
+}")
+
+
 (defn source
   "WGSL text for a pipeline descriptor's :module key."
   [module]
@@ -660,7 +763,10 @@ fn sampleOccluded(p : vec3<f32>, tangent : vec3<f32>, bitangent : vec3<f32>,
     (case module
       :fill-2d fill-2d
       :image-2d image-2d
+      :glyph-2d glyph-2d
       :image-depth-2d depth-image-2d
+      :instanced-2d instanced-2d
+      :stencil-2d stencil-2d
       :post post
       (throw (ex-info "Unknown shader module" {:module module})))
 

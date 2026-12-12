@@ -9,8 +9,10 @@
             [dao.postgraphics.flutter.gpu :as gpu-render]
             [dao.postgraphics.flutter.canvas :as canvas-render]
             [dao.postgraphics.flutter.texture :as tex]
+            [dao.postgraphics.font :as font]
             [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.math :as pmath]
+            [dao.postgraphics.packing :as pack]
             [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.wgpu-renderer :as renderer]))
 
@@ -57,12 +59,25 @@
    :offscreen-target-transitions false
    :stencil-clip false
    :instanced-2d false
+   :mesh-2d false
    :msdf-glyph false
+   ;; Paragraph painting uses system fonts and cannot sample the supplied glyphs.
+   :custom-font-atlas false
    :write-texture-region false
    :mesh-3d-lit true
+   :mesh-3d-light-limit pack/max-packed-lights
    :mesh-3d-shadowed false
    :layout-2-post false
    :lru-eviction false})
+
+
+(defn- unsupported!
+  [capability reason]
+  (throw (ex-info (str "[wgpu/unsupported] " reason)
+                  {:dao.postgraphics/reason :wgpu/unsupported
+                   :event :wgpu/unsupported :code -8
+                   :capability capability
+                   :reason reason})))
 
 
 (defn check-frame-supported!
@@ -70,11 +85,11 @@
   [lowered]
   (let [res (renderer/frame-supported? FLUTTER_CAPABILITIES lowered)]
     (when-not (:supported? res)
-      (throw (ex-info (str "[wgpu/unsupported] " (:reason res))
-                      {:dao.postgraphics/reason :wgpu/unsupported
-                       :event :wgpu/unsupported :code -8
-                       :capability (:capability res)
-                       :reason (:reason res)})))
+      (unsupported! (:capability res) (:reason res)))
+    (when (some (fn [pass]
+                  (some #(seq (get-in % [:op :stroke-dash])) (:draws pass)))
+                (:passes lowered))
+      (unsupported! :stroke-dash "Flutter backend does not support dashed strokes"))
     lowered))
 
 
@@ -102,6 +117,32 @@
     paint))
 
 
+(defn- ->stroke-join
+  [join]
+  (case join
+    :miter ui/StrokeJoin.miter
+    :round ui/StrokeJoin.round
+    ui/StrokeJoin.bevel))
+
+
+(defn- ->stroke-cap
+  [cap]
+  (case cap
+    :square ui/StrokeCap.square
+    :round ui/StrokeCap.round
+    ui/StrokeCap.butt))
+
+
+(defn- apply-stroke-style!
+  [^ui/Paint p op ^double sx]
+  (let [w (double (get op :stroke-width 1.0))
+        scaled-w (if (> sx 0.0) (/ w sx) w)]
+    (set! (.-strokeWidth p) scaled-w)
+    (set! (.-strokeJoin p) (->stroke-join (:stroke-join op)))
+    (set! (.-strokeCap p) (->stroke-cap (:stroke-cap op)))
+    (set! (.-strokeMiterLimit p) (double (get op :miter-limit 4.0)))))
+
+
 (defn- apply-clips!
   [^ui/Canvas canvas clips]
   (doseq [[x y w h] clips]
@@ -113,27 +154,33 @@
   "Builds a ui.Path from a :draw/path :segments vector.  Segment vocabulary:
    [:move-to x y] [:line-to x y] [:quad-to cx cy x y]
    [:cubic-to cx1 cy1 cx2 cy2 x y] [:close]."
-  ^ui/Path [segments]
-  (let [path (ui/Path.)]
-    (doseq [seg segments]
-      (case (first seg)
-        :move-to (.moveTo path (double (nth seg 1)) (double (nth seg 2)))
-        :line-to (.lineTo path (double (nth seg 1)) (double (nth seg 2)))
-        :quad-to (.quadraticBezierTo path
-                                     (double (nth seg 1))
-                                     (double (nth seg 2))
-                                     (double (nth seg 3))
-                                     (double (nth seg 4)))
-        :cubic-to (.cubicTo path
-                            (double (nth seg 1))
-                            (double (nth seg 2))
-                            (double (nth seg 3))
-                            (double (nth seg 4))
-                            (double (nth seg 5))
-                            (double (nth seg 6)))
-        :close (.close path)
-        nil))
-    path))
+  (^ui/Path [segments]
+   (build-path segments :nonzero))
+  (^ui/Path [segments fill-rule]
+   (let [path (ui/Path.)]
+     (set! (.-fillType path)
+           (if (= :evenodd fill-rule)
+             ui/PathFillType.evenOdd
+             ui/PathFillType.nonZero))
+     (doseq [seg segments]
+       (case (first seg)
+         :move-to (.moveTo path (double (nth seg 1)) (double (nth seg 2)))
+         :line-to (.lineTo path (double (nth seg 1)) (double (nth seg 2)))
+         :quad-to (.quadraticBezierTo path
+                                      (double (nth seg 1))
+                                      (double (nth seg 2))
+                                      (double (nth seg 3))
+                                      (double (nth seg 4)))
+         :cubic-to (.cubicTo path
+                             (double (nth seg 1))
+                             (double (nth seg 2))
+                             (double (nth seg 3))
+                             (double (nth seg 4))
+                             (double (nth seg 5))
+                             (double (nth seg 6)))
+         :close (.close path)
+         nil))
+     path)))
 
 
 (defn- paint-2d-draw!
@@ -147,9 +194,13 @@
         ;; The op draws under the model matrix; divide stroke widths by the
         ;; screen-space x-scale so strokes stay constant in screen pixels
         ;; under scale transforms.
-        sx (pmath/affine-scale-x (:model-m draw))
-        stroke-width (fn ^double [sw]
-                       (let [w (double sw)] (if (> sx 0.0) (/ w sx) w)))]
+        sx (pmath/affine-scale-x (:model-m draw))]
+    (when (seq (:instances op))
+      (unsupported! :instanced-2d "Flutter backend does not support instanced 2D rendering"))
+    (when (= :draw/mesh-2d kind)
+      (unsupported! :mesh-2d "Flutter backend does not support 2D mesh rendering"))
+    (when (seq (:stroke-dash op))
+      (unsupported! :stroke-dash "Flutter backend does not support dashed strokes"))
     (.save canvas)
     (apply-clips! canvas (:clips draw))
     (.translate canvas 0.0 height)
@@ -160,8 +211,8 @@
       (let [[x y w h] (:rect op)
             stroke? (= kind :draw/stroke-rect)
             ^ui/Paint p (->paint (:color op) stroke?)]
-        (when-let [sw (:stroke-width op)]
-          (set! (.-strokeWidth p) (stroke-width sw)))
+        (when stroke?
+          (apply-stroke-style! p op sx))
         (.drawRect
           canvas
           (ui/Rect.fromLTWH (double x) (double y) (double w) (double h))
@@ -170,19 +221,18 @@
       (let [[cx cy] (:center op)
             stroke? (= kind :draw/stroke-circle)
             ^ui/Paint p (->paint (:color op) stroke?)]
-        (when-let [sw (:stroke-width op)]
-          (set! (.-strokeWidth p) (stroke-width sw)))
+        (when stroke?
+          (apply-stroke-style! p op sx))
         (.drawCircle canvas
                      (ui/Offset. (double cx) (double cy))
                      (double (:radius op))
                      p))
-      :draw/path (let [path (build-path (:segments op))]
+      :draw/path (let [path (build-path (:segments op) (get op :fill-rule :nonzero))]
                    (when-let [fill (:fill op)]
                      (.drawPath canvas path (->paint fill false)))
                    (when-let [stroke (:stroke op)]
                      (let [^ui/Paint p (->paint stroke true)]
-                       (set! (.-strokeWidth p)
-                             (stroke-width (get op :stroke-width 1.0)))
+                       (apply-stroke-style! p op sx)
                        (.drawPath canvas path p))))
       :draw/image
       (let [[x y w h] (:rect op)
@@ -259,36 +309,84 @@
    :screen-y (:screen-y draw)})
 
 
-(defn- paint-text!
-  "Renders one :text op. screen-x/screen-y are already in y-down screen
-   space (pre-flipped by the lowering); shifted up by the laid-out
-   paragraph's alphabetic baseline so the baseline rests exactly at screen-y
-   (Paragraph's natural anchor is the top of the first line, not the
-   baseline). Using the true metric avoids the font-size approximation."
-  [^ui/Canvas canvas draw]
-  (let [{:keys [text color font-size font-family screen-x screen-y]}
-        (text-render-fields draw)
-        [r g b a] color
-        text-color (m/Color.fromARGB (int (* 255.0 (double (or a 1.0))))
-                                     (int (* 255.0 (double r)))
-                                     (int (* 255.0 (double g)))
-                                     (int (* 255.0 (double b))))
-        builder
-        (ui/ParagraphBuilder.
-          (ui/ParagraphStyle. .fontSize font-size .fontFamily font-family))]
+(defn- build-paragraph
+  ^ui/Paragraph [^String text ^double font-size ^String font-family ^ui/Color text-color]
+  (let [builder (ui/ParagraphBuilder.
+                  (ui/ParagraphStyle. .fontSize font-size .fontFamily font-family))]
     (.pushStyle builder (ui/TextStyle. .color text-color))
     (.addText builder text)
     (let [^ui/Paragraph para (.build builder)]
       (.layout para (ui/ParagraphConstraints. .width 1.0e6))
-      (.save canvas)
-      (apply-clips! canvas (:clips draw))
-      (.drawParagraph canvas
-                      para
-                      (ui/Offset. (double screen-x)
-                                  (text-baseline-offset (double screen-y)
-                                                        (.-alphabeticBaseline
-                                                          para))))
-      (.restore canvas))))
+      para)))
+
+
+(defn- paint-text!
+  "Renders one :text op. Unrotated screen-space text shifts up by the measured
+   alphabetic baseline; rotated, :glyphs-transformed?, or :path non-halo
+   :alpha text transforms into Cartesian coordinates and rotates/places glyphs."
+  ([^ui/Canvas canvas draw]
+   (paint-text! canvas draw (double (get-in draw [:viewport :height] 0.0))))
+  ([^ui/Canvas canvas draw ^double height]
+   (let [{:keys [text color font-size font-family screen-x screen-y]}
+         (text-render-fields draw)
+         [r g b a] color
+         text-color (m/Color.fromARGB (int (* 255.0 (double (or a 1.0))))
+                                      (int (* 255.0 (double r)))
+                                      (int (* 255.0 (double g)))
+                                      (int (* 255.0 (double b))))
+         op (:op draw)
+         gt? (boolean (:glyphs-transformed? draw))
+         rot (double (or (:rotation draw) (:rotation op) 0.0))
+         path (if (contains? draw :path) (:path draw) (:path op))
+         simple? (and (not gt?) (zero? rot) (empty? path))]
+     (.save canvas)
+     (apply-clips! canvas (:clips draw))
+     (if simple?
+       (let [^ui/Paragraph para (build-paragraph text (double font-size) font-family text-color)]
+         (.drawParagraph canvas
+                         para
+                         (ui/Offset. (double screen-x)
+                                     (text-baseline-offset (double screen-y)
+                                                           (.-alphabeticBaseline para)))))
+       (do
+         (.translate canvas 0.0 height)
+         (.scale canvas 1.0 -1.0)
+         (when (and gt? (:model-m draw))
+           (.transform canvas (->f64-list (:model-m draw))))
+         (let [{:keys [fallback-horizontal? placements]}
+               (if (seq path)
+                 (font/path-glyph-placements draw)
+                 {:fallback-horizontal? true :placements nil})]
+           (if-not fallback-horizontal?
+             (doseq [{:keys [x y angle advance] gtext :text} placements]
+               (let [^ui/Paragraph gpara (build-paragraph (str gtext) (double font-size) font-family text-color)]
+                 (.save canvas)
+                 (.translate canvas (double x) (double y))
+                 (when-not (zero? (double angle))
+                   (.rotate canvas (double angle)))
+                 (.scale canvas 1.0 -1.0)
+                 (.drawParagraph canvas
+                                 gpara
+                                 (ui/Offset. (- (* 0.5 (double advance)))
+                                             (- (.-alphabeticBaseline gpara))))
+                 (.restore canvas)))
+             (let [^ui/Paragraph para (build-paragraph text (double font-size) font-family text-color)
+                   tw (font/measure-text-advance text (double font-size) font-family
+                                                 (or (:font/atlas draw) (:font/atlas op)))
+                   align (or (:align draw) (:align op) :start)
+                   x-off (if (some? (:anchor-x draw))
+                           (case align :center (- (/ tw 2.0)) :end (- tw) 0.0)
+                           0.0)
+                   ax (double (or (:anchor-x draw) (:baseline-x draw) screen-x))
+                   ay (double (or (:anchor-y draw) (:baseline-y draw) (- height (double screen-y))))]
+               (.translate canvas ax ay)
+               (when-not (zero? rot)
+                 (.rotate canvas rot))
+               (.scale canvas 1.0 -1.0)
+               (.drawParagraph canvas
+                               para
+                               (ui/Offset. x-off (- (.-alphabeticBaseline para)))))))))
+     (.restore canvas))))
 
 
 (deftype PostgraphicsPainter
@@ -333,7 +431,7 @@
                     draw (:draws pass)]
               (case (:pipeline draw)
                 :draw-2d (paint-2d-draw! canvas draw height)
-                :text (paint-text! canvas draw)
+                :text (paint-text! canvas draw height)
                 nil)))
           (catch Object e
             (dart/print (str "Paint failed: " e)))))))

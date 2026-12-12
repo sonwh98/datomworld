@@ -1,4 +1,4 @@
-// Packed12F and r4 §5.3. Textures, vertex colours, lights and materials are sRGB.
+// Packed12F and r4 §5.3. Textures, vertex colours, lights and emissive color are sRGB. Specular color is linear.
 struct Matrices { mvp: mat4x4<f32>, model: mat4x4<f32>, inverse_model: mat4x4<f32> };
 struct Light { color: vec4<f32>, vector: vec4<f32>, kind: vec4<f32> };
 struct Lighting { camera_count: vec4<f32>, specular: vec4<f32>, emissive_enabled: vec4<f32>, lights: array<Light> };
@@ -31,7 +31,7 @@ fn unit(v: vec3<f32>) -> vec3<f32> { return v / max(length(v), 0.000001); }
    let light=lighting.lights[i]; let energy=linear(light.color.rgb)*light.color.w;
    if(light.kind.x<0.5) { diffuse+=energy; }
    else {
-    var direction=-unit(light.vector.xyz); var attenuation=1.0;
+    var direction=unit(light.vector.xyz); var attenuation=1.0;
     if(light.kind.x>1.5) {
      let delta=light.vector.xyz-f.world; direction=unit(delta);
      let falloff=max(0.0,1.0-length(delta)/max(light.vector.w,0.000001)); attenuation=falloff*falloff;
@@ -40,7 +40,7 @@ fn unit(v: vec3<f32>) -> vec3<f32> { return v / max(length(v), 0.000001); }
     specular+=energy*pow(max(dot(n,unit(direction+view)),0.0),lighting.specular.w)*attenuation;
    }
   }
-  result=base*diffuse+linear(lighting.specular.rgb)*specular+linear(lighting.emissive_enabled.rgb);
+  result=base*diffuse+lighting.specular.rgb*specular+linear(lighting.emissive_enabled.rgb);
  }
  return vec4(OUTPUT_COLOR,texel.a*f.color.a);
 }

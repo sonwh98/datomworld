@@ -8,6 +8,7 @@
             [dao.postgraphics.path :as path]
             [dao.postgraphics.font :as font]
             [dao.postgraphics.math :as m]
+            [dao.postgraphics.packing :as pack]
             [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.validation :as v]
             [dao.stream :as stream]))
@@ -44,17 +45,49 @@
   #{:draw3d/mesh :draw3d/triangles :draw3d/lines})
 
 
+(def ^:private layout-2-only-caps
+  #{:stencil-clip :instanced-2d :msdf-glyph :mesh-2d
+    :write-texture-region :mesh-3d-lit :mesh-3d-shadowed
+    :layout-2-post :lru-eviction})
+
+
+(defn- draw-font-atlas
+  [draw]
+  (or (:font/atlas draw) (get-in draw [:op :font/atlas])))
+
+
+(defn- shadow-material-unsupported?
+  [draw]
+  (and (= :draw3d/mesh (:op/kind draw))
+       (get-in draw [:op :shadow/source])
+       (or (:texture draw) (:lighting-enabled draw))))
+
+
 (defn frame-supported?
   "Whole-frame capability predicate (v10 §2.5). Evaluated before minting any
    resource effects or executing any pass so unsupported frames fail atomically
    with :wgpu/unsupported and zero side effects."
   [caps lowered]
-  (if (nil? caps)
+  (cond
+    (and (not (true? (:stencil-clip-post caps)))
+         (some #(and (= :draw/post (:op/kind %))
+                     (or (:stencil-clip %) (seq (:stencil-clips %))))
+               (mapcat :draws (:passes lowered))))
+    {:supported? false :capability :stencil-clip-post
+     :reason "Backend does not support stencil-clipped post-processing"}
+
+    (nil? caps)
     {:supported? true}
-    (let [cap? (fn [k] (not (false? (get caps k true))))
+
+    :else
+    (let [l2-caps? (>= (or (:version caps) 0) 2)
+          cap? (fn [k]
+                 (if (contains? caps k)
+                   (boolean (get caps k))
+                   (or (not (contains? layout-2-only-caps k)) l2-caps?)))
           passes (:passes lowered)
           draws (into [] (mapcat :draws) passes)
-          has-offscreen? (boolean (some #(not= :default (:target %)) passes))
+          has-offscreen? (boolean (some #(not= :default (:target % :default)) passes))
           has-2d-before-3d? (loop [seen-2d? false ds draws]
                               (if-let [d (first ds)]
                                 (let [k (:op/kind d)]
@@ -65,9 +98,13 @@
                                 false))
           has-stencil? (boolean (some #(or (:stencil-clip %) (seq (:stencil-clips %))) draws))
           has-instanced? (boolean (some #(seq (get-in % [:op :instances])) draws))
+          has-mesh-2d? (boolean (some #(= :draw/mesh-2d (:op/kind %)) draws))
           has-msdf? (boolean (some #(and (= :draw/text (:op/kind %))
-                                         (or (= :msdf (get-in % [:op :font/atlas :atlas/kind]))
-                                             (pos? (get-in % [:op :halo-width] 0))))
+                                         (or (= :msdf (or (get-in % [:font/atlas :atlas/kind])
+                                                          (get-in % [:op :font/atlas :atlas/kind])))
+                                             (pos? (or (:halo-width %)
+                                                       (get-in % [:op :halo-width])
+                                                       0))))
                                    draws))
           has-lit-3d? (boolean (some #(and (= :draw3d/mesh (:op/kind %)) (:lighting-enabled %)) draws))
           has-shadowed-3d? (boolean (some #(and (= :draw3d/mesh (:op/kind %))
@@ -77,6 +114,13 @@
           has-region-write? (boolean (or (:write-texture-region? lowered) (seq (:atlas-updates lowered))))
           has-lru? (boolean (:lru-eviction? lowered))]
       (cond
+        (some shadow-material-unsupported? draws)
+        {:supported? false :capability :mesh-3d-shadowed
+         :reason :shadowed-mesh-requires-untextured-unlit}
+        (and (:mesh-3d-light-limit caps)
+             (some #(and (= :draw3d/mesh (:op/kind %)) (:lighting-enabled %)
+                         (> (count (:lights %)) (:mesh-3d-light-limit caps))) draws))
+        {:supported? false :capability :mesh-3d-lit :reason :mesh-light-limit-exceeded}
         (and has-offscreen? (not (cap? :offscreen-target-transitions)))
         {:supported? false :capability :offscreen-target-transitions
          :reason "Backend does not support offscreen target transitions"}
@@ -89,9 +133,26 @@
         (and has-instanced? (not (cap? :instanced-2d)))
         {:supported? false :capability :instanced-2d
          :reason "Backend does not support instanced 2D rendering"}
+        (and has-mesh-2d? (not (cap? :mesh-2d)))
+        {:supported? false :capability :mesh-2d
+         :reason "Backend does not support 2D mesh rendering"}
         (and has-msdf? (not (cap? :msdf-glyph)))
         {:supported? false :capability :msdf-glyph
          :reason "Backend does not support MSDF glyph rendering"}
+        (and (false? (:custom-font-atlas caps (not= 1 (:version caps))))
+             (some #(and (= :draw/text (:op/kind %))
+                         (not (font/embedded-atlas? (draw-font-atlas %))))
+                   draws))
+        {:supported? false :capability :custom-font-atlas
+         :reason "Backend supports only default font text"}
+
+        (and (false? (:gpu-font-atlas caps))
+             (some #(and (= :draw/text (:op/kind %))
+                         (vector? (:atlas/texture (draw-font-atlas %))))
+                   draws))
+        {:supported? false :capability :gpu-font-atlas
+         :reason "Browser WebGPU requires a static map for :font/atlas :atlas/texture"}
+
         (and has-lit-3d? (not (cap? :mesh-3d-lit)))
         {:supported? false :capability :mesh-3d-lit
          :reason "Backend does not support lit 3D meshes"}
@@ -158,16 +219,22 @@
 
 
 (defn- pipeline
-  [s kind color-format depth-attachment depth-state sample-count]
-  (let [profile (wire-profile s)
-        key [kind color-format (get-in s [:surfaces (:encoding-surface s) :surface-format]) depth-attachment depth-state 0 sample-count]]
-    (if-let [id (get-in s [:pipeline-ids key])] [s id []]
-            (let [[s id fx] (resource s :wgpu/create-pipeline
-                                      {:cfg-bytes (b/encode-cfg {:kind kind :color-format color-format
-                                                                 :depth-attachment depth-attachment :depth-state depth-state
-                                                                 :sample-count sample-count}
-                                                                profile)})]
-              [(assoc-in s [:pipeline-ids key] id) id fx]))))
+  ([s kind color-format depth-attachment depth-state sample-count]
+   (pipeline s kind color-format depth-attachment depth-state sample-count 0 0))
+  ([s kind color-format depth-attachment depth-state sample-count blend-mode stencil-mode]
+   (let [profile (wire-profile s)
+         key [kind color-format (get-in s [:surfaces (:encoding-surface s) :surface-format])
+              depth-attachment depth-state 0 sample-count blend-mode stencil-mode]]
+     (if-let [id (get-in s [:pipeline-ids key])]
+       [s id []]
+       (let [[s id fx] (resource s :wgpu/create-pipeline
+                                 {:cfg-bytes (b/encode-cfg {:kind kind :color-format color-format
+                                                            :depth-attachment depth-attachment :depth-state depth-state
+                                                            :sample-count sample-count
+                                                            :blend-mode blend-mode
+                                                            :stencil-mode stencil-mode}
+                                                           profile)})]
+         [(assoc-in s [:pipeline-ids key] id) id fx])))))
 
 
 (defn- bucket-key
@@ -181,7 +248,7 @@
 (defn- texture-format-bytes-per-pixel
   [format]
   (case format
-    (:rgba8 1 :bgra8 2 :depth 5) 4
+    (:rgba8 1 :bgra8 2 :depth 5 :depth-stencil 6) 4
     (:rgba16f 3) 8
     (:rgba32f 4) 16
     (:r8 7) 1
@@ -260,17 +327,45 @@
        (or quarantined-destroy-bytes 0) (or reserved-bytes 0))))
 
 
+(defn- register-pending-target-tex
+  [s tex-id req-id view-req view-id bytes]
+  (-> s
+      (ledger-add tex-id {:bytes bytes :bucket :live :evictable? false :child-views #{view-id}})
+      (assoc-in [:pending-target-creates tex-id]
+                {:parent-req req-id :view-req view-req :view-id view-id
+                 :pending-reqs #{req-id view-req}})
+      (assoc-in [:pending-target-reqs req-id] tex-id)
+      (assoc-in [:pending-target-reqs view-req] tex-id)))
+
+
+(defn- allocate-surface-depth-stencil
+  [s width height]
+  (let [profile (wire-profile s)
+        [s depth fx] (resource s :wgpu/create-texture
+                               {:desc-bytes (b/encode-descriptor :texture
+                                                                 {:width width :height height :format 6 :usage 2 :sample-count 1}
+                                                                 profile)})
+        [s depth-view fx2] (resource s :wgpu/create-texture-view
+                                     {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect 0} profile)})
+        d-bytes (texture-gpu-bytes width height 6 1 1)
+        s (register-pending-target-tex s depth (:req/id (first fx)) (:req/id (first fx2)) depth-view d-bytes)]
+    [s {:color-id 0 :depth-id depth-view :format 0 :sample-count 1 :depth-format 6
+        :texture-ids [depth] :resource-ids [depth-view depth]}
+     (into fx fx2)]))
+
+
 (defn- allocate-target
-  [s {:keys [width height format mipmap sample-count persistent?]}]
+  [s {:keys [width height format mipmap sample-count persistent? depth-format]}]
   (when mipmap (v/reject! :unsupported-op "W1 target mip generation requires W4"))
   (let [profile (wire-profile s)
         sc (or sample-count 1)
         fmt (case format :rgba8 1 :rgba16f 3 :rgba32f 4 :depth 5
                   (v/reject! :unsupported-op "Unsupported target format"))
+        d-fmt (if (= fmt 5) 5 (or depth-format 5))
         _ (when (and (= 4 sc)
                      (or (not (contains? (get-in s [:capabilities :msaa-4x-formats]) fmt))
                          (and (not= fmt 5)
-                              (not (contains? (get-in s [:capabilities :msaa-4x-formats]) 5)))))
+                              (not (contains? (get-in s [:capabilities :msaa-4x-formats]) d-fmt)))))
             (throw (ex-info "[wgpu/unsupported] Format does not support 4x MSAA"
                             {:dao.postgraphics/reason :wgpu/unsupported :event :wgpu/unsupported :code -8
                              :format format :sample-count sc})))
@@ -278,52 +373,48 @@
         [s tex fx] (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format fmt :usage usage :sample-count sc} profile)})
         [s view fx2] (resource s :wgpu/create-texture-view {:texture-id tex :desc-bytes (b/encode-descriptor :view {:aspect (if (= fmt 5) 1 0)} profile)})
         [s depth fx3] (if (= fmt 5) [s tex []]
-                          (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format 5 :usage 2 :sample-count sc} profile)}))
+                          (resource s :wgpu/create-texture {:desc-bytes (b/encode-descriptor :texture {:width width :height height :format d-fmt :usage 2 :sample-count sc} profile)}))
         [s depth-view fx4] (if (= fmt 5) [s view []]
-                               (resource s :wgpu/create-texture-view {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect 1} profile)}))
+                               (resource s :wgpu/create-texture-view {:texture-id depth :desc-bytes (b/encode-descriptor :view {:aspect (if (= d-fmt 6) 0 1)} profile)}))
         tex-bytes (texture-gpu-bytes width height fmt 1 sc)
-        depth-bytes (when (not= fmt 5) (texture-gpu-bytes width height 5 1 sc))
-        tex-req (:req/id (first fx))
-        view-req (:req/id (first fx2))
-        s (-> s
-              (ledger-add tex {:bytes tex-bytes :bucket :live :evictable? false :child-views #{view}})
-              (assoc-in [:pending-target-creates tex]
-                        {:parent-req tex-req :view-req view-req :view-id view
-                         :pending-reqs #{tex-req view-req}})
-              (assoc-in [:pending-target-reqs tex-req] tex)
-              (assoc-in [:pending-target-reqs view-req] tex))
+        depth-bytes (when (not= fmt 5) (texture-gpu-bytes width height d-fmt 1 sc))
+        s (register-pending-target-tex s tex (:req/id (first fx)) (:req/id (first fx2)) view tex-bytes)
         s (if depth-bytes
-            (let [depth-req (:req/id (first fx3))
-                  depth-view-req (:req/id (first fx4))]
-              (-> s
-                  (ledger-add depth {:bytes depth-bytes :bucket :live :evictable? false :child-views #{depth-view}})
-                  (assoc-in [:pending-target-creates depth]
-                            {:parent-req depth-req :view-req depth-view-req :view-id depth-view
-                             :pending-reqs #{depth-req depth-view-req}})
-                  (assoc-in [:pending-target-reqs depth-req] depth)
-                  (assoc-in [:pending-target-reqs depth-view-req] depth)))
+            (register-pending-target-tex s depth (:req/id (first fx3)) (:req/id (first fx4)) depth-view depth-bytes)
             s)]
     [s {:color-id (if (= fmt 5) -1 view) :depth-id depth-view :format (if (= fmt 5) 255 fmt)
-        :sample-count sc
+        :sample-count sc :depth-format d-fmt
         :texture-ids (vec (distinct [tex depth]))
         :resource-ids (vec (distinct [view depth-view tex depth]))}
      (vec (concat fx fx2 fx3 fx4))]))
 
 
 (defn- target
-  [s id registry]
-  (if (= id :default)
-    [s {:color-id 0 :depth-id 0 :format 0 :sample-count 1} []]
-    (if-let [allocation (get-in s [:persistent-targets id :allocation])]
-      [s allocation []]
-      (let [{:keys [width height format mipmap sample-count] :as descriptor} (get registry id)
-            surface (:encoding-surface s)
-            key (cond-> [id width height format mipmap sample-count]
-                  (= :xr-stereo (get-in s [:surfaces surface :surface/kind])) (conj surface))]
-        (if-let [allocation (get-in s [:target-pool key])]
-          [s allocation []]
-          (let [[s allocation effects] (allocate-target s descriptor)]
-            [(assoc-in s [:target-pool key] allocation) allocation effects]))))))
+  ([s id registry] (target s id registry false))
+  ([s id registry stencil?]
+   (if (= id :default)
+     (if-not stencil?
+       [s {:color-id 0 :depth-id 0 :format 0 :sample-count 1 :depth-format 5} []]
+       (let [sid (:encoding-surface s)
+             {:keys [width height]} (get-in s [:surfaces sid])
+             key [::surface-ds sid width height]]
+         (if-let [allocation (get-in s [:target-pool key])]
+           [s allocation []]
+           (let [[s allocation effects] (allocate-surface-depth-stencil s width height)]
+             [(assoc-in s [:target-pool key] allocation) allocation effects]))))
+     (if-let [allocation (get-in s [:persistent-targets id :allocation])]
+       [s allocation []]
+       (let [{:keys [width height format mipmap sample-count] :as descriptor} (get registry id)
+             surface (:encoding-surface s)
+             xr? (= :xr-stereo (get-in s [:surfaces surface :surface/kind]))
+             key (cond-> [id width height format mipmap sample-count]
+                   xr? (conj surface)
+                   stencil? (into (if xr? [:stencil] [nil :stencil])))
+             descriptor (cond-> descriptor stencil? (assoc :depth-format 6))]
+         (if-let [allocation (get-in s [:target-pool key])]
+           [s allocation []]
+           (let [[s allocation effects] (allocate-target s descriptor)]
+             [(assoc-in s [:target-pool key] allocation) allocation effects])))))))
 
 
 (def ^:private alpha-modes #{:opaque :premultiplied :postmultiplied})
@@ -370,13 +461,35 @@
 (declare release-eviction-reservation quarantine-destroy-batch-tex)
 
 
+(defn- retire-target-tex
+  [s tid]
+  (if (contains? (:pending-target-creates s) tid)
+    (assoc-in s [:pending-target-creates tid :drop-on-settle?] true)
+    (quarantine-destroy-batch-tex s tid)))
+
+
+(defn- retire-target-pool-keys
+  [s keys-to-drop]
+  (if (empty? keys-to-drop)
+    s
+    (let [s (reduce (fn [s k]
+                      (reduce retire-target-tex s (get-in s [:target-pool k :texture-ids])))
+                    s keys-to-drop)]
+      (update s :target-pool #(apply dissoc % keys-to-drop)))))
+
+
 (defn- detach-surface
   [s id]
   (let [s (if (and (:terminal s)
                    (or (= id (:primary-surface-id s)) (get-in s [:surfaces id])))
             (drop-surface-submission s id)
-            s)]
-    (cond-> (-> s (update :surfaces dissoc id) (update :attaching-surfaces dissoc id))
+            s)
+        ds-keys (filterv (fn [k] (and (vector? k) (= ::surface-ds (first k)) (= id (second k))))
+                         (keys (:target-pool s)))]
+    (cond-> (-> s
+                (retire-target-pool-keys ds-keys)
+                (update :surfaces dissoc id)
+                (update :attaching-surfaces dissoc id))
       (= id (get-in s [:awaiting-eviction :surface/id])) release-eviction-reservation)))
 
 
@@ -427,8 +540,13 @@
         (let [limit (get-in s [:capabilities :max_texture_dimension_2d])
               _ (when (and (integer? limit) (or (> width limit) (> height limit)))
                   (v/reject! :unsupported-op "Persistent target exceeds device texture limits"))
+              d-fmt (if (and (= :layout-2 (wire-profile s))
+                             (not= :depth format)
+                             (or (= 1 sample-count)
+                                 (contains? (get-in s [:capabilities :msaa-4x-formats]) 6)))
+                      6 5)
               descriptor {:id id :width width :height height :format format :mipmap mipmap?
-                          :sample-count sample-count :persistent? true}
+                          :sample-count sample-count :persistent? true :depth-format d-fmt}
               [s allocation effects] (allocate-target s descriptor)
               pending {:target/id id :allocation allocation}]
           (-> s
@@ -438,7 +556,7 @@
       :wgpu/destroy-persistent-target
       (do
         (when-not entry (v/reject! "Unknown persistent target"))
-        (reduce quarantine-destroy-batch-tex
+        (reduce retire-target-tex
                 (update s :persistent-targets dissoc id)
                 (get-in entry [:allocation :texture-ids])))
       (v/reject! :unsupported-op "Unsupported renderer lifecycle effect"))))
@@ -498,15 +616,15 @@
 
 (defn- detach-xr-surface
   [s id]
-  (let [owned (filter (fn [[k _]] (and (= 7 (count k)) (= id (peek k))))
-                      (:target-pool s))
+  (let [owned-keys (filterv (fn [k]
+                              (and (vector? k)
+                                   (or (and (= ::surface-ds (first k)) (= id (second k)))
+                                       (and (not= ::surface-ds (first k)) (>= (count k) 7) (= id (nth k 6))))))
+                            (keys (:target-pool s)))
         arena-id (get-in s [:surfaces id :xr/uniform-arena :id])
         s (-> s
               (detach-surface id)
-              (update :target-pool #(apply dissoc % (map first owned))))
-        s (reduce (fn [s [_ alloc]]
-                    (reduce quarantine-destroy-batch-tex s (:texture-ids alloc)))
-                  s owned)]
+              (retire-target-pool-keys owned-keys))]
     (if arena-id
       (let [[s destroy] (effect s :wgpu/destroy-resource {:res/id arena-id})]
         (update s :outbound-pending conj destroy))
@@ -966,7 +1084,7 @@
 
 (defn- image-resource
   [draw]
-  (let [r (get-in draw [:op :resource])]
+  (let [r (or (:texture draw) (get-in draw [:op :resource]))]
     (cond
       (or (nil? r) (= :placeholder (:resource/kind r)))
       {:width 1 :height 1 :rgba (b/frozen [255 255 255 255]) :cache-key :placeholder}
@@ -982,10 +1100,6 @@
         r))))
 
 
-;; v8-3 §4: cfg kinds 7 (shadow-casting mesh) and 8 (post) bind mixed color
-;; and depth maps, so their cfg texture_sample_kind stays 0 and each bound
-;; view carries its own sample type (v5 §7.2).
-(def ^:private shadow-mesh-pipeline-kind 7)
 (def ^:private post-pipeline-kind 8)
 
 
@@ -1052,7 +1166,8 @@
   [s ids registry]
   (reduce (fn [[s views fx] id]
             (let [[s allocation afx] (target s id registry)]
-              [s (conj views (target-view-id s id allocation registry)) (into fx afx)]))
+              [(reduce ledger-touch s (:texture-ids allocation))
+               (conj views (target-view-id s id allocation registry)) (into fx afx)]))
           [s [] []] ids))
 
 
@@ -1071,55 +1186,320 @@
       false)))
 
 
-(defn- singular-2d-transform?
-  [model-m]
-  (let [{:keys [m00 m01 m10 m11]} (m/matrix4->affine model-m)]
-    (<= (m/mabs (- (* m00 m11) (* m01 m10))) 1.0e-12)))
+(defn- mesh-2d-geometry-data
+  [cfg {:keys [vertices indices uvs color colors]}]
+  (let [vcount (count vertices)
+        fallback-color (or color [1.0 1.0 1.0 1.0])
+        packed-verts (mapv (fn [i]
+                             (let [[px py] (nth vertices i)
+                                   [u v] (if uvs (nth uvs i) [0.0 0.0])
+                                   [r g b a] (if colors (nth colors i) fallback-color)]
+                               [(double px) (double py) 0.0
+                                (double u) (double v)
+                                0.0 0.0 1.0
+                                (double r) (double g) (double b) (double a)]))
+                           (range vcount))
+        idx-fmt (if (<= vcount 65535) 0 1)
+        flat-idx (into [] (mapcat identity) indices)
+        icount (count flat-idx)
+        idx-bytes (if (zero? idx-fmt)
+                    (let [raw (vec (mapcat b/u16 flat-idx))]
+                      (b/frozen (if (odd? icount) (into raw [0 0]) raw)))
+                    (b/frozen (mapcat b/u32 flat-idx)))]
+    {:bytes (b/floats cfg (mapcat identity packed-verts))
+     :count vcount
+     :index-bytes idx-bytes
+     :index-count icount
+     :index-format idx-fmt}))
+
+
+(defn- text-geometry-cache-key
+  [draw op atlas-snap per-glyph-halo-expansions]
+  [(:atlas/id atlas-snap)
+   (:atlas/generation atlas-snap 0)
+   (or (:text draw) (:text op) "")
+   (double (or (:font-size draw) (:font-size op) 14.0))
+   (or (:align draw) (:align op) :start)
+   (or (:color draw) (:color op) [1.0 1.0 1.0 1.0])
+   (:baseline-x draw)
+   (:baseline-y draw)
+   (double (or (:rotation draw) (:rotation op) 0.0))
+   (if (contains? draw :path) (:path draw) (:path op))
+   (or (:path-align draw) (:path-align op) :start)
+   (double (or (:path-offset draw) (:path-offset op) 0.0))
+   (boolean (or (:glyphs-transformed? draw) (:glyphs-transform? op)))
+   per-glyph-halo-expansions])
 
 
 (defn- geometry
   [s draw image]
   (let [kind (:op/kind draw)
         op (:op draw)
-        local? (local-2d-draw? draw)
-        key (case kind
-              :draw/text [kind (select-keys draw [:text :baseline-x :baseline-y :font-size :font-family :color])]
-              :draw/post [kind op (:viewport draw)]
-              :draw/image (if local?
-                            [:draw/image :local (:rect op) (:image/src-rect op) (:image/fit op)
-                             (:opacity op) (:width image) (:height image)]
-                            [kind op (:model-m draw) (select-keys image [:width :height])])
-              (if local?
-                [kind op :local]
-                [kind op (:model-m draw) (select-keys image [:width :height])]))]
-    (if-let [entry (get-in s [:geometry-cache key])]
-      [s entry]
-      (let [vertices (case kind
-                       :draw/text (font/text-quad-vertices draw)
-                       :draw/image (if local?
-                                     (path/image-quad-local draw image)
-                                     (path/image-vertices draw image))
-                       :draw/post (post-triangle-vertices draw)
-                       :draw3d/mesh
-                       (let [{:keys [vertices indices uvs normals colors fill]} op]
-                         (mapv (fn [i]
-                                 (into [] cat [(nth vertices i) (nth uvs i)
-                                               (if normals (nth normals i) [0 0 1])
-                                               (if colors (nth colors i) (or fill [1 1 1 1]))]))
-                               (mapcat identity indices)))
-                       (path/draw-vertices draw))
-            entry {:key key :bytes (b/floats (:config s) (mapcat identity vertices)) :count (count vertices)}]
-        [(assoc-in s [:geometry-cache key] entry) entry]))))
+        local? (local-2d-draw? draw)]
+    (if (= :draw/text kind)
+      (let [layout (font/layout-text-runs draw)
+            key (text-geometry-cache-key draw op (:atlas layout) (:per-glyph-halo-expansions layout))]
+        (if-let [entry (get-in s [:geometry-cache key])]
+          [s entry]
+          (let [verts (:vertices layout)
+                entry (if (empty? verts)
+                        {:key key :count 0 :runs [] :per-glyph-halo-expansions []}
+                        {:key key
+                         :bytes (b/floats (:config s) (mapcat identity verts))
+                         :count (count verts)
+                         :runs (:runs layout)
+                         :per-glyph-halo-expansions (:per-glyph-halo-expansions layout)})]
+            [(assoc-in s [:geometry-cache key] entry) entry])))
+      (let [key (case kind
+                  :draw/post [kind op (:viewport draw)]
+                  :draw/image (if local?
+                                [:draw/image :local (:rect op) (:image/src-rect op) (:image/fit op)
+                                 (:opacity op) (:width image) (:height image)]
+                                [kind op (:model-m draw) (select-keys image [:width :height])])
+                  :draw/mesh-2d (if-let [rid (:resource/id op)]
+                                  [:draw/mesh-2d :id rid (:resource/revision op 0)
+                                   (:color op) (boolean (:colors op))
+                                   (count (:vertices op)) (count (:indices op))]
+                                  [:draw/mesh-2d (select-keys op [:vertices :indices :uvs :colors :color]) :local])
+                  (if local?
+                    [kind op :local]
+                    [kind op (:model-m draw) (select-keys image [:width :height])]))]
+        (if-let [entry (get-in s [:geometry-cache key])]
+          [s entry]
+          (if (= :draw/mesh-2d kind)
+            (let [entry (if (or (empty? (:vertices op)) (empty? (:indices op)))
+                          {:key key :count 0 :index-count 0}
+                          (assoc (mesh-2d-geometry-data (:config s) op) :key key))]
+              [(assoc-in s [:geometry-cache key] entry) entry])
+            (let [vertices (case kind
+                             :draw/image (if local?
+                                           (path/image-quad-local draw image)
+                                           (path/image-vertices draw image))
+                             :draw/post (post-triangle-vertices draw)
+                             :draw3d/mesh
+                             (let [{:keys [vertices indices uvs normals colors fill]} op]
+                               (mapv (fn [i]
+                                       (into [] cat [(nth vertices i) (if uvs (nth uvs i) [0 0])
+                                                     (if normals (nth normals i) [0 0 1])
+                                                     (if colors (nth colors i) (or fill [1 1 1 1]))]))
+                                     (mapcat identity indices)))
+                             (path/draw-vertices draw))
+                  entry {:key key :bytes (b/floats (:config s) (mapcat identity vertices)) :count (count vertices)}]
+              [(assoc-in s [:geometry-cache key] entry) entry])))))))
 
 
 (defn- uniforms
-  [draw]
+  ([draw] (uniforms draw (and (local-2d-draw? draw) (some? (:model-m draw)))))
+  ([draw use-model?]
+   (let [{:keys [width height]} (:viewport draw)
+         projection [(/ 2.0 width) 0 0 0 0 (/ 2.0 height) 0 0 0 0 1 0 -1 -1 0 1]
+         model (if use-model? (:model-m draw) (m/identity-mat4))
+         mvp (if use-model? (m/mat4-mul projection model) projection)]
+     (concat mvp model (m/identity-mat4)))))
+
+
+(defn- glyph-parameters-uniforms
+  "Pack the 48-float (192B) Parameters uniform for builtin ui.wgsl fs_glyph (kind 12)."
+  [draw atlas effective-halo-px]
   (let [{:keys [width height]} (:viewport draw)
         projection [(/ 2.0 width) 0 0 0 0 (/ 2.0 height) 0 0 0 0 1 0 -1 -1 0 1]
         use-model? (and (local-2d-draw? draw) (some? (:model-m draw)))
-        model (if use-model? (:model-m draw) (m/identity-mat4))
-        mvp (if use-model? (m/mat4-mul projection model) projection)]
-    (concat mvp model (m/identity-mat4))))
+        mvp (if use-model? (m/mat4-mul projection (:model-m draw)) projection)
+        op (:op draw)
+        [fr fg fb fa] (mapv double (or (:color draw) (:color op) [1.0 1.0 1.0 1.0]))
+        [hr hg hb ha] (mapv double (or (:halo-color draw) (:halo-color op) [0.0 0.0 0.0 0.0]))
+        mode (if (= :msdf (:atlas/kind atlas)) 1.0 0.0)
+        px-range (double (or (:atlas/px-range atlas) 0.0))]
+    (concat mvp
+            [0.0 0.0 0.0 0.0]
+            [0.0 0.0 0.0 0.0]
+            [fr fg fb fa]
+            [hr hg hb ha]
+            [mode px-range 0.0 (double effective-halo-px)]
+            [0.0 0.0 0.0 0.0]
+            [0.0 0.0 0.0 0.0]
+            [0.0 0.0 0.0 0.0])))
+
+
+(defn- quantize-unorm8
+  [c]
+  (let [q (int (m/mfloor (+ (* (double c) 255.0) 0.5)))]
+    (min 255 (max 0 q))))
+
+
+(defn- pack-instance-chunks
+  [cfg instances min-align max-bind]
+  (let [max-per-chunk (quot (- (long max-bind) 48) 48)
+        _ (when (< max-per-chunk 1)
+            (throw (ex-info "[wgpu/unsupported] max_storage_buffer_binding_size < 96"
+                            {:dao.postgraphics/reason :wgpu/unsupported
+                             :event :wgpu/unsupported :code -8
+                             :capability :instanced-2d})))
+        chunks (vec (partition-all max-per-chunk instances))
+        last-idx (dec (count chunks))
+        align (max 4 (long min-align))]
+    (loop [i 0
+           cur-off 0
+           byte-parts []
+           chunk-descs []]
+      (if (= i (count chunks))
+        {:bytes (b/frozen (into [] cat byte-parts))
+         :chunks chunk-descs}
+        (let [chunk (nth chunks i)
+              k (count chunk)
+              header (concat (b/u32 k) (b/u32 0) (b/u32 0) (b/u32 0) (repeat 32 0))
+              items (mapcat (fn [{:keys [pos-scale uv-rect rotation color]}]
+                              (let [[r g b a] color]
+                                (concat (b/f32s cfg pos-scale)
+                                        (b/f32s cfg uv-rect)
+                                        (b/f32 cfg rotation)
+                                        [(quantize-unorm8 r)
+                                         (quantize-unorm8 g)
+                                         (quantize-unorm8 b)
+                                         (quantize-unorm8 a)]
+                                        (repeat 8 0))))
+                            chunk)
+              raw-len (+ 48 (* 48 k))
+              padded-len (if (= i last-idx)
+                           raw-len
+                           (* align (quot (+ raw-len (dec align)) align)))
+              pad-bytes (repeat (- padded-len raw-len) 0)]
+          (recur (inc i)
+                 (+ cur-off padded-len)
+                 (conj byte-parts header items pad-bytes)
+                 (conj chunk-descs {:offset cur-off :count k})))))))
+
+
+(defn- ensure-geometry-buffers
+  [s geo]
+  (let [[s vbuf fx-v] (if-let [id (:buffer-id geo)]
+                        [s id []]
+                        (buffer s :vertex 3 :packed12f (:key geo) (:bytes geo) (:key geo)))
+        s (assoc-in s [:geometry-cache (:key geo) :buffer-id] vbuf)]
+    (if (:index-count geo)
+      (let [repr (if (zero? (:index-format geo)) :u16 :u32)
+            [s ibuf fx-i] (if-let [id (:index-buffer-id geo)]
+                            [s id []]
+                            (buffer s :index 5 repr (:key geo) (:index-bytes geo) (:key geo)))
+            s (assoc-in s [:geometry-cache (:key geo) :index-buffer-id] ibuf)]
+        [s vbuf ibuf (into fx-v fx-i)])
+      [s vbuf nil fx-v])))
+
+
+(defn- clip-geometry
+  [s clip]
+  (let [ckind (:clip/kind clip)
+        op (:op clip)
+        model-m (:model-m clip)
+        aff (m/matrix4->affine model-m)
+        translate-only? (:translate-only? aff)
+        fill-rule (get op :fill-rule :nonzero)
+        [geom-key use-model? verts-fn]
+        (case ckind
+          :oriented-rect
+          [[:stencil/oriented-rect (:rect op)]
+           true
+           #(path/oriented-rect-vertices (:rect op) (m/identity-mat4))]
+          :path
+          (if translate-only?
+            [[:stencil/path (:segments op) fill-rule]
+             true
+             #(path/clip-path-vertices (:segments op) (m/identity-mat4) fill-rule)]
+            [[:stencil/path (:segments op) fill-rule model-m]
+             false
+             #(path/clip-path-vertices (:segments op) model-m fill-rule)]))
+        tx (if use-model? model-m (m/identity-mat4))]
+    (if (m/singular-2d-transform? model-m)
+      [s {:key geom-key :count 0 :tx tx}]
+      (if-let [entry (get-in s [:geometry-cache geom-key])]
+        [s (assoc entry :tx tx)]
+        (let [verts (verts-fn)
+              entry (if (empty? verts)
+                      {:key geom-key :count 0}
+                      {:key geom-key
+                       :bytes (b/floats (:config s) (mapcat identity verts))
+                       :count (count verts)})]
+          [(assoc-in s [:geometry-cache geom-key] entry)
+           (assoc entry :tx tx)])))))
+
+
+(defn- stencil-pass-commands
+  [s format sample-count stencil-mode stencil-ref vbuf vcount tx viewport scissor]
+  (let [[s pipe fx] (pipeline s 16 format 2 0 sample-count 0 stencil-mode)
+        {:keys [width height]} viewport
+        [sx sy sw sh] (b/clamp-scissor (mapv #(int (m/mfloor %)) scissor)
+                                       (int width) (int height))
+        uniform-floats (vec (uniforms {:viewport viewport :model-m tx} true))]
+    [s fx
+     [{:op :stencil-ref :ref stencil-ref}
+      {:op :pipeline :pipeline-id pipe}
+      {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
+      {:op :scissor :x sx :y sy :w sw :h sh}
+      {:op :vertex :buffer-id vbuf :offset 0}
+      {:op :uniforms :floats uniform-floats}
+      {:op :draw :vertex-count vcount :first-vertex 0 :instance-count 1}]]))
+
+
+(defn- push-stencil-clip
+  [s active-stack clip format sample-count viewport]
+  (let [d (count active-stack)
+        [s geo] (clip-geometry s clip)
+        scissor (or (:scissor clip) [0 0 (:width viewport) (:height viewport)])]
+    (if (zero? (:count geo))
+      [s (conj active-stack {:clip/id (:clip/id clip)
+                             :geom-key (:key geo)
+                             :vertex-count 0
+                             :model-m (:tx geo)
+                             :scissor scissor
+                             :viewport viewport})
+       [] []]
+      (let [[s vbuf _ bfx] (ensure-geometry-buffers s geo)
+            [s pfx cmds] (stencil-pass-commands s format sample-count 2 d vbuf (:count geo) (:tx geo) viewport scissor)
+            entry {:clip/id (:clip/id clip)
+                   :geom-key (:key geo)
+                   :vertex-count (:count geo)
+                   :buffer-id vbuf
+                   :model-m (:tx geo)
+                   :scissor scissor
+                   :viewport viewport}]
+        [s (conj active-stack entry) (into bfx pfx) cmds]))))
+
+
+(defn- pop-stencil-clip
+  [s active-stack format sample-count]
+  (let [d (count active-stack)
+        top (peek active-stack)
+        rest-stack (pop active-stack)]
+    (if (zero? (:vertex-count top))
+      [s rest-stack [] []]
+      (let [[s pfx cmds] (stencil-pass-commands s format sample-count 3 d
+                                                (:buffer-id top) (:vertex-count top)
+                                                (:model-m top) (:viewport top) (:scissor top))]
+        [s rest-stack pfx cmds]))))
+
+
+(defn- sync-stencil-stack
+  [s active-stack target-clips format sample-count viewport]
+  (if (and (empty? active-stack) (empty? target-clips))
+    [s active-stack [] []]
+    (let [prefix-len (loop [i 0]
+                       (if (and (< i (count active-stack))
+                                (< i (count target-clips))
+                                (= (:clip/id (nth active-stack i))
+                                   (:clip/id (nth target-clips i))))
+                         (recur (inc i))
+                         i))
+          [s stack-after-pops pop-fx pop-cmds]
+          (loop [st s cur active-stack fx [] cmds []]
+            (if (<= (count cur) prefix-len)
+              [st cur fx cmds]
+              (let [[st nxt pfx pcmds] (pop-stencil-clip st cur format sample-count)]
+                (recur st nxt (into fx pfx) (into cmds pcmds)))))]
+      (reduce (fn [[st cur fx cmds] clip]
+                (let [[st nxt pfx pcmds] (push-stencil-clip st cur clip format sample-count viewport)]
+                  [st nxt (into fx pfx) (into cmds pcmds)]))
+              [s stack-after-pops pop-fx pop-cmds]
+              (subvec (vec target-clips) prefix-len)))))
 
 
 (defn- ready-atlas
@@ -1138,98 +1518,178 @@
     atlas))
 
 
+(defn- text-static-texture-resource
+  [atlas-snap]
+  (let [tex (:atlas/texture atlas-snap)]
+    (when (map? tex)
+      (cond
+        (= :font-atlas (:cache-key tex)) (if (font/embedded-atlas-texture? tex)
+                                           tex
+                                           (dissoc tex :cache-key))
+        (or (contains? tex :cache-key) (contains? tex :resource/id)) tex
+        (font/embedded-atlas-texture? tex) (assoc tex :cache-key :font-atlas)
+        :else tex))))
+
+
 (defn- draw-records
   [s draw format depth-attachment sample-count registry]
   (let [op-kind (:op/kind draw)
         mesh? (= :draw3d/mesh op-kind)
-        post? (= :draw/post op-kind)]
-    (if (and (not mesh?) (not post?) (:model-m draw) (singular-2d-transform? (:model-m draw)))
+        mesh2d? (= :draw/mesh-2d op-kind)
+        post? (= :draw/post op-kind)
+        text? (= :draw/text op-kind)
+        layout-2? (= :layout-2 (wire-profile s))
+        glyph-builtin? (and text? layout-2?)
+        instances (get-in draw [:op :instances])
+        has-instances-key? (contains? (:op draw) :instances)
+        instanced? (boolean (seq instances))
+        stencil-depth (count (:stencil-clips draw))]
+    (if (or (and has-instances-key? (not instanced?))
+            (and (not mesh?) (not post?) (:model-m draw) (m/singular-2d-transform? (:model-m draw)))
+            (and mesh2d? (or (empty? (get-in draw [:op :vertices]))
+                             (empty? (get-in draw [:op :indices])))))
       [s [] []]
-      (let [_ (when mesh?
-                (when-not (= :external-texture (get-in draw [:texture :resource/kind]))
-                  (v/reject! :unsupported-op "Mesh drawing requires an external texture"))
-                (when (:lighting-enabled draw)
-                  (v/reject! :unsupported-op "External-textured meshes support unlit drawing only")))
-            image (when (= :draw/image op-kind) (image-resource draw))
-            source (or image (:texture draw))
+      (let [shadow (when mesh? (get-in draw [:op :shadow/source]))
+            lit? (and mesh? (:lighting-enabled draw))
+            text-atlas (when text?
+                         (font/normalize-atlas (draw-font-atlas draw)))
+            text-static-tex (when text-atlas (text-static-texture-resource text-atlas))
+            image (when (or (and mesh? (not shadow))
+                            (= :draw/image op-kind)
+                            instanced?
+                            (and mesh2d? (some? (get-in draw [:op :resource])))
+                            text-static-tex)
+                    (or text-static-tex (image-resource draw)))
+            source (or image (:texture draw) (get-in draw [:op :resource]))
             external (when (= :external-texture (:resource/kind source))
                        (imported-external s (:foreign/id source)))
             atlas (when (= :atlas (:resource/kind source))
                     (ready-atlas s source))
-            ;; v8-3 §4.1: every cascade's depth view binds alongside the mesh's
-            ;; color map, which needs a mixed-binding pipeline kind.
-            shadow (when mesh? (get-in draw [:op :shadow/source]))
             [s shadow-views sfx] (if shadow
                                    (bind-target-views s (mapv :target/id (:cascades shadow)) registry)
                                    [s [] []])
-            ;; v5 §5.4: a post draw samples its inactive input target views in the
-            ;; lowered slot order.
             [s post-views pfx] (if post?
                                  (bind-target-views s (mapv (comp :target/id second) (:inputs draw)) registry)
                                  [s [] []])
-            target-fx (into sfx pfx)
-            depth-state (if (and mesh? (= 1 depth-attachment))
+            [s allocation afx] (if (and mesh? (= :target-texture (:resource/kind image)))
+                                 (if-let [allocation (get-in s [:encoding-targets (:target/id image)])]
+                                   [s allocation []]
+                                   (target s (:target/id image) registry))
+                                 [s (when (:target/persistent? image)
+                                      (get-in s [:persistent-targets (:target/id image) :allocation])) []])
+            s (reduce ledger-touch s (:texture-ids allocation))
+            target-fx (into (into sfx pfx) afx)
+            depth-state (if (and mesh? (contains? #{1 2} depth-attachment))
                           (+ (if (:depth-test draw) 1 0) (if (:depth-write draw) 2 0))
                           0)
+            stencil-mode (if (pos? stencil-depth) 1 0)
             kind (cond post? post-pipeline-kind
-                       shadow shadow-mesh-pipeline-kind
+                       shadow 22
+                       lit? 2
                        mesh? 3
+                       instanced? 4
+                       glyph-builtin? 12
                        (#{:draw/text :draw/image} op-kind) 1
+                       (and mesh2d? (some? (get-in draw [:op :resource]))) 1
                        :else 0)
-            textured? (or mesh? post? (= 1 kind))
+            textured? (or post? (#{1 2 3 4 12} kind))
             image (cond
                     (and image external) external
                     (and image atlas) atlas
                     :else image)
-            allocation (when (:target/persistent? image)
-                         (get-in s [:persistent-targets (:target/id image) :allocation]))
             _ (when (and (= :target-texture (:resource/kind image))
                          (not (pos? (:color-id allocation -1))))
-                (v/reject! :unsupported-op "Target texture sampling requires W4"))
+                (if mesh?
+                  (throw (ex-info "[wgpu/unsupported] Mesh albedo requires a color texture"
+                                  {:dao.postgraphics/reason :wgpu/unsupported
+                                   :event :wgpu/unsupported :code -8
+                                   :reason :mesh-albedo-requires-color-texture}))
+                  (v/reject! :unsupported-op "Target texture sampling requires W4")))
             clamp-one-mip? (false? (get-in draw [:op :texture/mipmap]))
             [s geo] (geometry s draw image)]
-        (if (zero? (:count geo)) [s [] []]
-            (let [[s pipe fx] (pipeline s kind format depth-attachment depth-state sample-count)
-                  [s vertex fx2] (if-let [id (:buffer-id geo)]
-                                   [s id []]
-                                   (buffer s :vertex 3 :packed12f (:key geo) (:bytes geo) (:key geo)))
-                  s (assoc-in s [:geometry-cache (:key geo) :buffer-id] vertex)
-                  [s view fx3] (cond
-                                 post? [s nil []]
-                                 external [s (:res/id external) []]
-                                 atlas (texture-view-for s (:texture-id atlas) (:view-id atlas)
-                                                         (:mip-count atlas) clamp-one-mip?)
-                                 allocation [s (:color-id allocation) []]
-                                 textured? (texture s (if (= :draw/text op-kind)
-                                                        {:width 256 :height 256 :rgba (font/atlas-rgba-bytes) :cache-key :font-atlas}
-                                                        image)
-                                                    clamp-one-mip?)
-                                 :else [s nil []])
-                  [s samp fx4] (if textured? (sampler s (sampler-key draw)) [s nil []])
-                  {:keys [width height]} (:viewport draw)
-                  [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw))
-                                             (int width) (int height))
-                  bindings (cond
-                             post? (mapv (fn [slot view-id]
-                                           {:op :texture :slot slot :view-id view-id :sampler-id samp})
-                                         (range) post-views)
-                             shadow (into [{:op :texture :slot 0 :view-id view :sampler-id samp}]
-                                          (map-indexed (fn [i view-id]
-                                                         {:op :texture :slot (inc i) :view-id view-id
-                                                          :sampler-id samp})
-                                                       shadow-views))
-                             textured? [{:op :texture :slot 0 :view-id view :sampler-id samp}]
-                             :else [])]
-              [s (vec (concat target-fx fx fx2 fx3 fx4))
-               (-> [{:op :pipeline :pipeline-id pipe}
-                    {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-                    {:op :scissor :x x :y y :w w :h h}
-                    {:op :vertex :buffer-id vertex :offset 0}
-                    {:op :uniforms :floats (vec (if mesh?
-                                                  (concat (:mvp draw) (:model-m draw) (m/mat4-invert (:model-m draw)))
-                                                  (uniforms draw)))}]
-                   (into bindings)
-                   (conj {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count 1}))]))))))
+        (if (zero? (:count geo))
+          [s [] []]
+          (let [[s pipe fx] (pipeline s kind format depth-attachment depth-state sample-count 0 stencil-mode)
+                [s vertex ibuf fx2] (ensure-geometry-buffers s geo)
+                [s view fx3] (cond
+                               post? [s nil []]
+                               external [s (:res/id external) []]
+                               atlas (texture-view-for s (:texture-id atlas) (:view-id atlas)
+                                                       (:mip-count atlas) clamp-one-mip?)
+                               allocation [s (:color-id allocation) []]
+                               textured? (texture s image clamp-one-mip?)
+                               :else [s nil []])
+                [s samp fx4] (if textured? (sampler s (sampler-key draw)) [s nil []])
+                [s ibuf-inst inst-chunks fx5]
+                (if instanced?
+                  (let [min-align (get-in s [:capabilities :min_storage_buffer_offset_alignment] 256)
+                        max-bind (get-in s [:capabilities :max_storage_buffer_binding_size] 134217728)
+                        packed (pack-instance-chunks (:config s) instances min-align max-bind)
+                        chunk-key [:instances (vec instances) min-align max-bind]
+                        [s sbuf sfx] (buffer s :storage 17 :instances chunk-key (:bytes packed) nil)]
+                    [s sbuf (:chunks packed) sfx])
+                  [s nil nil []])
+                {:keys [width height]} (:viewport draw)
+                [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw))
+                                           (int width) (int height))
+                bindings (cond
+                           post? (mapv (fn [slot view-id]
+                                         {:op :texture :slot slot :view-id view-id :sampler-id samp})
+                                       (range) post-views)
+                           shadow [{:op :cascades
+                                    :entries (mapv (fn [view-id cascade]
+                                                     {:view-id view-id
+                                                      :split (or (:split-depth cascade) 3.4028234663852886e38)
+                                                      :bias (:bias cascade)
+                                                      :matrix (:world-to-shadow cascade)})
+                                                   shadow-views (:cascades shadow))}]
+                           textured? [{:op :texture :slot 0 :view-id view :sampler-id samp}]
+                           :else [])
+                base-cmds (cond-> []
+                            (pos? stencil-depth)
+                            (conj {:op :stencil-ref :ref stencil-depth})
+                            true
+                            (into [{:op :pipeline :pipeline-id pipe}
+                                   {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
+                                   {:op :scissor :x x :y y :w w :h h}
+                                   {:op :vertex :buffer-id vertex :offset 0}])
+                            ibuf
+                            (conj {:op :index :buffer-id ibuf :fmt (:index-format geo) :offset 0})
+                            (not glyph-builtin?)
+                            (into [{:op :uniforms :floats (vec (if mesh?
+                                                                 (if shadow
+                                                                   (concat (:mvp draw) (:model-m draw)
+                                                                           (m/camera-view-matrix (:camera draw)))
+                                                                   (pack/packed-vertex-uniforms draw))
+                                                                 (uniforms draw)))}])
+                            true
+                            (into bindings))
+                draw-emit (fn [icount]
+                            (if ibuf
+                              {:op :draw-indexed :index-count (:index-count geo)
+                               :first-index 0 :vertex-offset 0 :instance-count icount}
+                              {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count icount}))
+                cmds (cond
+                       glyph-builtin?
+                       (let [runs (or (seq (:runs geo))
+                                      [{:first-vertex 0 :vertex-count (:count geo) :effective-halo-px 0.0}])]
+                         (reduce (fn [out {:keys [first-vertex vertex-count effective-halo-px]}]
+                                   (-> out
+                                       (conj {:op :uniforms
+                                              :floats (vec (glyph-parameters-uniforms draw text-atlas effective-halo-px))})
+                                       (conj {:op :draw :vertex-count vertex-count :first-vertex first-vertex :instance-count 1})))
+                                 base-cmds runs))
+                       instanced?
+                       (reduce (fn [out {:keys [offset count]}]
+                                 (-> out
+                                     (conj {:op :lights :buffer-id ibuf-inst :offset offset :count count})
+                                     (conj (draw-emit count))))
+                               base-cmds inst-chunks)
+                       lit?
+                       (conj base-cmds {:op :lights :lighting-draw draw} (draw-emit 1))
+                       :else
+                       (conj base-cmds (draw-emit 1)))]
+            [s (vec (concat target-fx fx fx2 fx3 fx4 fx5)) cmds]))))))
 
 
 (defn- xr-uniform-buffer
@@ -1251,7 +1711,11 @@
 
 (defn- check-frame-supported!
   [s lowered]
-  (let [res (frame-supported? (:capabilities s) lowered)]
+  (let [caps (:capabilities s)
+        caps (if (= :layout-2 (wire-profile s))
+               caps
+               (assoc (or caps {:version 1}) :custom-font-atlas false :mesh-3d-shadowed false))
+        res (frame-supported? caps lowered)]
     (when-not (:supported? res)
       (throw (ex-info (str "[wgpu/unsupported] " (:reason res))
                       {:dao.postgraphics/reason :wgpu/unsupported
@@ -1273,12 +1737,44 @@
                     (some unknown (keys (:target-registry lowered)))
                     (some (comp unknown :layer/source) (:xr/layers lowered))
                     (some (comp unknown :target/id :resource :op) draws)
+                    (some (comp unknown :target/id :texture) draws)
                     (some (comp unknown :target/id second) (mapcat :inputs draws))
                     (some unknown (map :target/id (mapcat (comp :cascades :shadow/source :op) draws))))]
         (when hit
           (throw (ex-info "Persistent target revision is unknown; recreate target or reset context"
                           {:dao.postgraphics/reason :target-revision-unknown
                            :target/id hit})))))))
+
+
+(defn- encode-lighting-arena
+  [s records]
+  (let [alignment (get-in s [:capabilities :min_storage_buffer_offset_alignment] 256)
+        max-size (get-in s [:capabilities :max_storage_buffer_binding_size] 134217728)
+        max-lights (quot (- max-size 48) 48)
+        [records data] (reduce (fn [[out data] record]
+                                 (if-let [draw (:lighting-draw record)]
+                                   (let [logical-count (count (:lights draw))
+                                         physical-count (max 1 logical-count)
+                                         _ (when (> physical-count max-lights)
+                                             (throw (ex-info "[wgpu/unsupported] Mesh lighting exceeds storage binding limit"
+                                                             {:dao.postgraphics/reason :wgpu/unsupported
+                                                              :event :wgpu/unsupported :code -8
+                                                              :reason :mesh-light-limit-exceeded})))
+                                         padding (mod (- (count data)) alignment)
+                                         offset (+ (count data) padding)
+                                         floats (pack/packed-lighting-block draw logical-count physical-count)]
+                                     [(conj out {:op :lights :offset offset :count physical-count})
+                                      (into (into data (repeat padding 0)) (b/f32s (:config s) floats))])
+                                   [(conj out record) data]))
+                               [[] []] records)]
+    (if (seq data)
+      (let [data (b/frozen data)
+            digest (bytes/to-vector (hash/sha256-bytes data))
+            [s id effects] (buffer s :storage 17 :lighting digest data nil)]
+        [s (mapv #(if (and (= :lights (:op %)) (nil? (:buffer-id %)))
+                    (assoc % :buffer-id id)
+                    %) records) effects])
+      [s records []])))
 
 
 (defn encode-frame
@@ -1313,15 +1809,44 @@
         s (-> s
               (assoc :encoding-surface id)
               (update :frame-seq (fnil inc 0)))
+        passes (:passes lowered)
+        pass-chains (loop [i 0 chain-by-target {} out []]
+                      (if (= i (count passes))
+                        out
+                        (let [p (nth passes i)
+                              tkey [(:target p) (:xr/eye p)]
+                              cid (if (or (= :clear (get-in p [:depth :load]))
+                                          (not (contains? chain-by-target tkey)))
+                                    i
+                                    (get chain-by-target tkey))]
+                          (recur (inc i) (assoc chain-by-target tkey cid) (conj out cid)))))
+        chain-stencil? (reduce-kv (fn [m i cid]
+                                    (if (some #(seq (:stencil-clips %)) (:draws (nth passes i)))
+                                      (assoc m cid true)
+                                      m))
+                                  {} pass-chains)
         [s effects records]
-        (reduce (fn [[s effects records] pass]
-                  (let [[s t fx] (target s (:target pass) (:target-registry lowered))
+        (reduce (fn [[s effects records] pass-idx]
+                  (let [pass (nth passes pass-idx)
+                        stencil? (boolean (get chain-stencil? (nth pass-chains pass-idx)))
+                        [s t fx] (target s (:target pass) (:target-registry lowered) stencil?)
+                        _ (when (and stencil? (not= 6 (:depth-format t)))
+                            (throw (ex-info "[wgpu/unsupported] Target depth attachment lacks stencil aspect"
+                                            {:dao.postgraphics/reason :wgpu/unsupported
+                                             :event :wgpu/unsupported :code -8
+                                             :capability :stencil-clip})))
+                        pass-depth-att (cond
+                                         (= -1 (:depth-id t)) 0
+                                         (= 6 (:depth-format t)) 2
+                                         :else 1)
                         ;; v8-2 §3.1: a multisampled pass carries the hardware
                         ;; resolve target recorded at :target/pop; the resolve
                         ;; allocation is ensured before the pass references it.
                         [s rt rfx] (if-let [rid (:resolve-to pass)]
                                      (target s rid (:target-registry lowered))
                                      [s nil []])
+                        s (cond-> (assoc-in s [:encoding-targets (:target pass)] t)
+                            rt (assoc-in [:encoding-targets (:resolve-to pass)] rt))
                         [r g blue a] (get-in pass [:color :clear-value] [0 0 0 1])
                         begin (cond-> {:op :begin-pass :color-id (:color-id t) :depth-id (:depth-id t)
                                        :color-load (if (= :clear (get-in pass [:color :load])) 1 0)
@@ -1341,29 +1866,45 @@
                                  (conj {:op :resolve :view-id (:color-id rt)})
                                  (and layout-2? (integer? next-rev) (pos? next-rev) (pos? (:color-id t -1)))
                                  (conj {:op :revision :expected (if (and (integer? prev-rev) (pos? prev-rev)) prev-rev 0) :next next-rev}))
-                        [s fx commands] (reduce (fn [[s fx records] draw]
-                                                  (let [[s more commands] (draw-records s draw (:format t)
-                                                                                        (if (= -1 (:depth-id t)) 0 1)
-                                                                                        (get t :sample-count 1)
-                                                                                        (:target-registry lowered))
-                                                        raw-expected-rev (or (:target/expected-revision draw)
-                                                                             (get-in draw [:op :target/expected-revision]))
-                                                        expected-rev (when (and layout-2? (integer? raw-expected-rev))
-                                                                       raw-expected-rev)
-                                                        sampled-tid (when expected-rev
-                                                                      (or (get-in draw [:op :resource :target/id])
-                                                                          (some (fn [[_ v]] (when (:target/persistent? v) (:target/id v)))
-                                                                                (:inputs draw))))
-                                                        sampled-vid (when sampled-tid
-                                                                      (get-in s [:persistent-targets sampled-tid :allocation :color-id]))
-                                                        commands (if (and expected-rev (pos? (or sampled-vid -1)))
-                                                                   (into [{:op :check-revision :target-id sampled-vid :expected expected-rev}]
-                                                                         commands)
-                                                                   commands)]
-                                                    [s (into fx more) (into records commands)]))
-                                                [s (into fx rfx) prefix] (:draws pass))]
-                    [s (into effects fx) (into records (conj commands {:op :end-pass}))]))
-                [s [] []] (:passes lowered))
+                        pass-format (:format t)
+                        pass-sc (get t :sample-count 1)
+                        [s active-clips fx commands]
+                        (reduce (fn [[s active-clips fx records] draw]
+                                  (let [[s more draw-cmds] (draw-records s draw pass-format
+                                                                         pass-depth-att
+                                                                         pass-sc
+                                                                         (:target-registry lowered))]
+                                    (if (empty? draw-cmds)
+                                      [s active-clips (into fx more) records]
+                                      (let [[s next-clips sfx scmds]
+                                            (sync-stencil-stack s active-clips (or (:stencil-clips draw) [])
+                                                                pass-format pass-sc (:viewport draw))
+                                            raw-expected-rev (or (:target/expected-revision draw)
+                                                                 (get-in draw [:texture :target/expected-revision])
+                                                                 (get-in draw [:op :target/expected-revision]))
+                                            expected-rev (when (and layout-2? (integer? raw-expected-rev))
+                                                           raw-expected-rev)
+                                            sampled-tid (when expected-rev
+                                                          (or (get-in draw [:op :resource :target/id])
+                                                              (get-in draw [:texture :target/id])
+                                                              (some (fn [[_ v]] (when (:target/persistent? v) (:target/id v)))
+                                                                    (:inputs draw))))
+                                            sampled-vid (when sampled-tid
+                                                          (get-in s [:persistent-targets sampled-tid :allocation :color-id]))
+                                            draw-cmds (if (and expected-rev (pos? (or sampled-vid -1)))
+                                                        (into [{:op :check-revision :target-id sampled-vid :expected expected-rev}]
+                                                              draw-cmds)
+                                                        draw-cmds)]
+                                        [s next-clips (-> fx (into sfx) (into more))
+                                         (-> records (into scmds) (into draw-cmds))]))))
+                                [s [] (into fx rfx) prefix] (:draws pass))
+                        [s _ exit-fx exit-cmds]
+                        (if (seq active-clips)
+                          (sync-stencil-stack s active-clips [] pass-format pass-sc nil)
+                          [s [] [] []])]
+                    [s (-> effects (into fx) (into exit-fx))
+                     (-> records (into commands) (into exit-cmds) (conj {:op :end-pass}))]))
+                [s [] []] (range (count passes)))
         [s effects layers] (encode-xr-layers s effects lowered)
         alignment (get-in s [:capabilities :min_uniform_buffer_offset_alignment] 256)
         stride (* alignment (quot (+ 191 alignment) alignment))
@@ -1374,12 +1915,13 @@
         [s uniform uniform-effects] (cond
                                       (nil? data) [s nil []]
                                       (= :xr-stereo (:surface/kind surface)) (xr-uniform-buffer s id data)
-                                      :else (buffer s :uniform 9 :arena (bytes/to-vector data) data nil))
+                                      :else (buffer s :uniform 9 :arena (bytes/to-vector (hash/sha256-bytes data)) data nil))
         records (first (reduce (fn [[out offset] r]
                                  (if (= :uniforms (:op r))
                                    [(conj out (-> r (dissoc :floats) (assoc :buffer-id uniform :arena-offset offset))) (+ offset stride)]
                                    [(conj out r) offset])) [[] 0] records))
-        effects (into effects uniform-effects)
+        [s records lighting-effects] (encode-lighting-arena s records)
+        effects (into (into effects uniform-effects) lighting-effects)
         req (:next-req s)
         [s submit] (effect s :wgpu/submit-frame
                            (cond-> (merge metadata {:surface/id id :surface-epoch (:surface-epoch surface)
@@ -1408,7 +1950,7 @@
                              (seq layers) (assoc :xr/layers layers)
                              (seq (:platform-view/splits lowered))
                              (assoc :platform-view/splits (:platform-view/splits lowered))))]
-    [(cond-> (dissoc s :encoding-surface) (:persistent-targets lowered) (assoc :persistent-targets (:persistent-targets lowered)))
+    [(cond-> (dissoc s :encoding-surface :encoding-targets) (:persistent-targets lowered) (assoc :persistent-targets (:persistent-targets lowered)))
      (conj effects submit)]))
 
 
@@ -1764,13 +2306,22 @@
         epoch (:surface-epoch event)]
     (if (and epoch (:surface-epoch current) (< epoch (:surface-epoch current)))
       s
-      (-> s
-          (assoc-in [:surfaces id]
-                    (merge {:alpha-mode :opaque :max-in-flight 1}
-                           current
-                           (select-keys attaching [:alpha-mode :width :height])
-                           (select-keys event [:alpha-mode :width :height :surface-epoch :surface-format])))
-          (update :attaching-surfaces dissoc id)))))
+      (let [next-surface (merge {:alpha-mode :opaque :max-in-flight 1}
+                                current
+                                (select-keys attaching [:alpha-mode :width :height])
+                                (select-keys event [:alpha-mode :width :height :surface-epoch :surface-format]))
+            nw (:width next-surface)
+            nh (:height next-surface)
+            stale-ds (filterv (fn [k]
+                                (and (vector? k)
+                                     (= ::surface-ds (first k))
+                                     (= id (second k))
+                                     (or (not= nw (nth k 2)) (not= nh (nth k 3)))))
+                              (keys (:target-pool s)))]
+        (-> s
+            (retire-target-pool-keys stale-ds)
+            (assoc-in [:surfaces id] next-surface)
+            (update :attaching-surfaces dissoc id))))))
 
 
 (defn- xr-session-event?
@@ -1915,8 +2466,10 @@
           (let [{:keys [buffer-key geom-key]} (get-in s [:pending-buffer-writes req-id])
                 s (update s :pending-buffer-writes dissoc req-id)]
             (if (= tag :wgpu/ok)
-              (cond-> (update-in s [:static-buffers buffer-key] dissoc :bytes)
-                geom-key (update-in [:geometry-cache geom-key] dissoc :bytes))
+              (let [role (first buffer-key)]
+                (cond-> (update-in s [:static-buffers buffer-key] dissoc :bytes)
+                  (and geom-key (= :vertex role)) (update-in [:geometry-cache geom-key] dissoc :bytes)
+                  (and geom-key (= :index role)) (update-in [:geometry-cache geom-key] dissoc :index-bytes)))
               s))
 
           (contains? (:pending-texture-reqs s) req-id)
@@ -1991,14 +2544,7 @@
 
 (defn- drop-target-pool
   [s]
-  (let [s (reduce (fn [s alloc]
-                    (reduce (fn [s tid]
-                              (if (contains? (:pending-target-creates s) tid)
-                                (assoc-in s [:pending-target-creates tid :drop-on-settle?] true)
-                                (quarantine-destroy-batch-tex s tid)))
-                            s (:texture-ids alloc)))
-                  s (vals (:target-pool s)))]
-    (assoc s :target-pool {})))
+  (retire-target-pool-keys s (vec (keys (:target-pool s)))))
 
 
 (defn- wipe-non-texture-caches
@@ -2070,11 +2616,7 @@
         (if (and (not= :wgpu/ok (:event event))
                  (= (:allocation (get-in s [:persistent-targets id])) expected-allocation))
           (let [s (update s :persistent-targets dissoc id)]
-            (reduce (fn [s tid]
-                      (if (contains? (:pending-target-creates s) tid)
-                        (assoc-in s [:pending-target-creates tid :drop-on-settle?] true)
-                        (quarantine-destroy-batch-tex s tid)))
-                    s (:texture-ids expected-allocation)))
+            (reduce retire-target-tex s (:texture-ids expected-allocation)))
           s))
       (and (contains? #{:wgpu/error :wgpu/unsupported} (:event event))
            (= (:device-epoch s) (:device-epoch event)) p
@@ -2247,7 +2789,9 @@
   (into #{}
         (keep (fn [op]
                 (when (map? op)
-                  (let [src (or (:image/source op) (:texture/source op))]
+                  (let [src (or (:image/source op)
+                                (:texture/source op)
+                                (get-in op [:font/atlas :atlas/texture]))]
                     (when (and (vector? src) (= :atlas (first src)) (= 3 (count src)))
                       [(nth src 1) (nth src 2)])))))
         ops))
@@ -2273,9 +2817,12 @@
 
 (defn- image-cache-key-and-bytes
   "Compute the prospective static-texture cache key and GPU byte size for a
-   raw frame op's image resource (nil if not a static texture)."
+   raw frame op's image or custom font-atlas resource (nil if not a static texture)."
   [op]
-  (let [src (:image/source op)
+  (let [src (or (:image/source op)
+                (:texture/source op)
+                (when (= :draw/text (:op/kind op))
+                  (get-in op [:font/atlas :atlas/texture])))
         r (when (map? src) src)]
     (when (and r (not (#{:target-texture :external-texture :atlas :placeholder} (:resource/kind r))))
       (let [rid (or (:resource/id r)
@@ -2445,6 +2992,7 @@
                                                    (when (map? op)
                                                      (or (unknown (:target/id op))
                                                          (unknown (:image/source op))
+                                                         (unknown (:texture/source op))
                                                          (unknown (:layer/source op))
                                                          (unknown (:target/resolve-to op))
                                                          (some unknown (vals (:post/inputs op)))

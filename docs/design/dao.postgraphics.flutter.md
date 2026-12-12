@@ -1028,6 +1028,7 @@ void main() {
   vec3 outRgb;
   if (has_lighting > 0.5) {
     vec3 kd = sRgbToLin(diffRgb);
+    // SUPERSEDED 2026-12-11 by dao.postgraphics.v10.md §6: ks = specular, used as authored.
     vec3 ks = sRgbToLin(specular);
     vec3 ke = sRgbToLin(emissive);
     vec3 view = normalize(camera_pos - wpos);
@@ -1045,7 +1046,8 @@ void main() {
         // ambient
         acc += lcolor * kd;
       } else if (ltype < 1.5) {
-        // directional: lpd is direction *from* the light
+        // directional: SUPERSEDED 2026-12-11 by dao.postgraphics.v10.md §6 — lpd is the
+        // surface-to-light vector, used as authored (L = normalize(lpd)). Sample kept historical.
         vec3 L = normalize(-lpd);
         vec3 H = normalize(L + view);
         float ndl = max(0.0, dot(norm, L));

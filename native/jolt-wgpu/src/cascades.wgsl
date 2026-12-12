@@ -41,23 +41,26 @@ fn visibility(map: texture_depth_2d, projected: vec3<f32>, bias: f32) -> f32 {
     if any(uv < vec2(0.0)) || any(uv >= vec2(1.0)) || projected.z < 0.0 || projected.z > 1.0 {
         return 1.0;
     }
+    // The unlit caster writes (NDC z + 1) / 2. Bias is in NDC units.
+    let compare_depth = (projected.z - bias + 1.0) * 0.5;
     let extent = vec2<i32>(textureDimensions(map));
     let base = vec2<i32>(floor(uv * vec2<f32>(extent) - 0.5));
     var sum = 0.0;
     for (var y = 0; y < 2; y++) {
         for (var x = 0; x < 2; x++) {
             let sample = textureLoad(map, clamp(base + vec2(x,y), vec2(0), extent-1), 0);
-            sum += select(0.0, 0.25, projected.z - bias <= sample);
+            sum += select(0.0, 0.25, compare_depth <= sample);
         }
     }
     return sum;
 }
 @fragment fn fs_shadowed(f: Fragment) -> @location(0) vec4<f32> {
+    if shadows.count.x == 0u { return f.color; }
+    let last = shadows.count.x - 1u;
     var index = 0u;
-    while index < shadows.count.x && f.camera_depth > shadows.cascades[index].limits.x {
+    while index < last && f.camera_depth > shadows.cascades[index].limits.x {
         index++;
     }
-    if index >= shadows.count.x { return f.color; }
     let cascade = shadows.cascades[index];
     let point = cascade.world_to_shadow * vec4(f.world, 1.0);
     let projected = point.xyz / point.w;

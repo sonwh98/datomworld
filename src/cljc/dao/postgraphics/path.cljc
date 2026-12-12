@@ -393,13 +393,14 @@
 
 
 (defn- inside-edges?
-  [edges [px py]]
-  (not (zero? (reduce + (for [[a b :as edge] edges
-                              :when (and (not= (second a) (second b))
-                                         (<= (min (second a) (second b)) py)
-                                         (< py (max (second a) (second b)))
-                                         (< (x-at edge py) px))]
-                          (if (< (second a) (second b)) 1 -1))))))
+  ([edges pt] (inside-edges? edges pt #(not (zero? %))))
+  ([edges [px py] inside?]
+   (inside? (reduce + (for [[a b :as edge] edges
+                            :when (and (not= (second a) (second b))
+                                       (<= (min (second a) (second b)) py)
+                                       (< py (max (second a) (second b)))
+                                       (< (x-at edge py) px))]
+                        (if (< (second a) (second b)) 1 -1))))))
 
 
 (defn- thin-cell
@@ -415,68 +416,70 @@
 
 
 (defn- thin-quads
-  [cells edges color swap?]
-  (vec (mapcat
-         (fn [[a b c d]]
-           (let [l (sub d a) r (sub c b) t (unit (add l r))
-                 perpendicular [(second t) (- (first t))]
-                 h0 (m/mabs (dot (sub b a) perpendicular))
-                 h1 (m/mabs (dot (sub c d) perpendicular))
-                 dominant (if swap?
-                            (> (m/mabs (second t)) (+ (m/mabs (first t)) v/EPSILON))
-                            (>= (m/mabs (second t)) (m/mabs (first t))))]
-             (if (and dominant (> (max h0 h1) 0) (<= (max h0 h1) 1.0))
-               (let [m0 (mid a b) m1 (mid c d)
-                     start? (not (inside-edges? edges (sub m0 (mul t 0.001))))
-                     end? (not (inside-edges? edges (add m1 (mul t 0.001))))
-                     len (norm (sub m1 m0))
-                     inset (min 0.5 (/ len 2))
-                     stations (vec (concat
-                                     (if start? [[(sub m0 (mul t 0.5)) h0 0]
-                                                 [(add m0 (mul t inset)) h0 1]] [[m0 h0 1]])
-                                     (if end? [[(sub m1 (mul t inset)) h1 1]
-                                               [(add m1 (mul t 0.5)) h1 0]] [[m1 h1 1]])))
-                     rail (fn [center h lane]
-                            (let [rc (/ (- 1 h) 2.0) ro (/ (+ 1 h) 2.0)
-                                  offset (nth [(- ro) (- rc) rc ro] lane)
-                                  p (add center (mul perpendicular offset))]
-                              (if swap? [(second p) (first p)] p)))
-                     span (fn [[[p0 h0 cov0] [p1 h1 cov1]] lane]
-                            (let [c0 (if (#{0 3} lane) 0 h0)
-                                  c1 (if (#{0 3} (inc lane)) 0 h0)
-                                  d0 (if (#{0 3} lane) 0 h1)
-                                  d1 (if (#{0 3} (inc lane)) 0 h1)
-                                  p00 (rail p0 h0 lane) p01 (rail p0 h0 (inc lane))
-                                  p10 (rail p1 h1 lane) p11 (rail p1 h1 (inc lane))
-                                  k (if (= cov0 cov1) 1 4)
-                                  node (fn [i j]
-                                         (let [u (/ i (double k)) vv (/ j (double k))]
-                                           (vertex (lerp (lerp p00 p01 u) (lerp p10 p11 u) vv) color
-                                                   (* (+ cov0 (* vv (- cov1 cov0)))
-                                                      (+ (* (- 1 vv) (+ c0 (* u (- c1 c0))))
-                                                         (* vv (+ d0 (* u (- d1 d0)))))))))]
-                              (mapcat (fn [[i j]]
-                                        (let [a (node i j) b (node (inc i) j)
-                                              c (node (inc i) (inc j)) d (node i (inc j))]
-                                          (into (triangle a b c) (triangle a c d))))
-                                      (for [i (range k) j (range k)] [i j]))))]
-                 (mapcat (fn [station-pair] (mapcat #(span station-pair %) (range 3)))
-                         (partition 2 1 stations))) []))) (mapcat thin-cell cells))))
+  ([cells edges color swap?] (thin-quads cells edges color swap? #(not (zero? %))))
+  ([cells edges color swap? inside?]
+   (vec (mapcat
+          (fn [[a b c d]]
+            (let [l (sub d a) r (sub c b) t (unit (add l r))
+                  perpendicular [(second t) (- (first t))]
+                  h0 (m/mabs (dot (sub b a) perpendicular))
+                  h1 (m/mabs (dot (sub c d) perpendicular))
+                  dominant (if swap?
+                             (> (m/mabs (second t)) (+ (m/mabs (first t)) v/EPSILON))
+                             (>= (m/mabs (second t)) (m/mabs (first t))))]
+              (if (and dominant (> (max h0 h1) 0) (<= (max h0 h1) 1.0))
+                (let [m0 (mid a b) m1 (mid c d)
+                      start? (not (inside-edges? edges (sub m0 (mul t 0.001)) inside?))
+                      end? (not (inside-edges? edges (add m1 (mul t 0.001)) inside?))
+                      len (norm (sub m1 m0))
+                      inset (min 0.5 (/ len 2))
+                      stations (vec (concat
+                                      (if start? [[(sub m0 (mul t 0.5)) h0 0]
+                                                  [(add m0 (mul t inset)) h0 1]] [[m0 h0 1]])
+                                      (if end? [[(sub m1 (mul t inset)) h1 1]
+                                                [(add m1 (mul t 0.5)) h1 0]] [[m1 h1 1]])))
+                      rail (fn [center h lane]
+                             (let [rc (/ (- 1 h) 2.0) ro (/ (+ 1 h) 2.0)
+                                   offset (nth [(- ro) (- rc) rc ro] lane)
+                                   p (add center (mul perpendicular offset))]
+                               (if swap? [(second p) (first p)] p)))
+                      span (fn [[[p0 h0 cov0] [p1 h1 cov1]] lane]
+                             (let [c0 (if (#{0 3} lane) 0 h0)
+                                   c1 (if (#{0 3} (inc lane)) 0 h0)
+                                   d0 (if (#{0 3} lane) 0 h1)
+                                   d1 (if (#{0 3} (inc lane)) 0 h1)
+                                   p00 (rail p0 h0 lane) p01 (rail p0 h0 (inc lane))
+                                   p10 (rail p1 h1 lane) p11 (rail p1 h1 (inc lane))
+                                   k (if (= cov0 cov1) 1 4)
+                                   node (fn [i j]
+                                          (let [u (/ i (double k)) vv (/ j (double k))]
+                                            (vertex (lerp (lerp p00 p01 u) (lerp p10 p11 u) vv) color
+                                                    (* (+ cov0 (* vv (- cov1 cov0)))
+                                                       (+ (* (- 1 vv) (+ c0 (* u (- c1 c0))))
+                                                          (* vv (+ d0 (* u (- d1 d0)))))))))]
+                               (mapcat (fn [[i j]]
+                                         (let [a (node i j) b (node (inc i) j)
+                                               c (node (inc i) (inc j)) d (node i (inc j))]
+                                           (into (triangle a b c) (triangle a c d))))
+                                       (for [i (range k) j (range k)] [i j]))))]
+                  (mapcat (fn [station-pair] (mapcat #(span station-pair %) (range 3)))
+                          (partition 2 1 stations))) []))) (mapcat thin-cell cells)))))
 
 
 (defn- valid-core-cell?
-  [edges cell]
-  (let [p (mul (reduce add [0 0] cell) (/ 1.0 (count cell)))
-        winding (reduce + (for [[a b :as edge] edges
-                                :when (and (not= (second a) (second b))
-                                           (<= (min (second a) (second b)) (second p))
-                                           (< (second p) (max (second a) (second b)))
-                                           (< (x-at edge (second p)) (first p)))]
-                            (if (< (second a) (second b)) 1 -1)))
-        clearance (fn [[a b]]
-                    (let [d (sub b a) t (max 0.0 (min 1.0 (/ (dot (sub p a) d) (dot d d))))]
-                      (norm (sub p (lerp a b t)))))]
-    (and (not (zero? winding)) (every? #(>= (clearance %) (- 0.5 (/ 2 GRID_SCALE))) edges))))
+  ([edges cell] (valid-core-cell? edges cell #(not (zero? %))))
+  ([edges cell inside?]
+   (let [p (mul (reduce add [0 0] cell) (/ 1.0 (count cell)))
+         winding (reduce + (for [[a b :as edge] edges
+                                 :when (and (not= (second a) (second b))
+                                            (<= (min (second a) (second b)) (second p))
+                                            (< (second p) (max (second a) (second b)))
+                                            (< (x-at edge (second p)) (first p)))]
+                             (if (< (second a) (second b)) 1 -1)))
+         clearance (fn [[a b]]
+                     (let [d (sub b a) t (max 0.0 (min 1.0 (/ (dot (sub p a) d) (dot d d))))]
+                       (norm (sub p (lerp a b t)))))]
+     (and (inside? winding) (every? #(>= (clearance %) (- 0.5 (/ 2 GRID_SCALE))) edges)))))
 
 
 (defn- clip-packed
@@ -522,32 +525,43 @@
                (mapcat polygon-triangles pieces))) (partition 3 thin)))))
 
 
+(defn- fill-rule->inside-fn
+  [fill-rule]
+  (if (= fill-rule :evenodd)
+    #(not (zero? (rem % 2)))
+    #(not (zero? %))))
+
+
 (defn- triangulate-component
-  "Tessellate all subpaths as one non-zero-winding fill. Output is a vector of
-   CCW Packed12F vertices, with a one-pixel AA fringe and local thin fallback."
+  "Tessellate all subpaths as one fill component using inside?. Output is a
+   vector of CCW Packed12F vertices, with a one-pixel AA fringe and local thin fallback."
   ([subpaths] (triangulate-component subpaths {:color [1 1 1 1]}))
-  ([subpaths {:keys [color] :or {color [1 1 1 1]}}]
-   (let [edges (contour-edges subpaths) cells (sweep edges)]
+  ([subpaths {:keys [color fill-rule] :or {color [1 1 1 1] fill-rule :nonzero}}]
+   (let [inside? (fill-rule->inside-fn fill-rule)
+         edges (contour-edges subpaths)
+         cells (sweep edges inside?)]
      (if (empty? cells) []
          (let [boundaries (mapv simplify (boundary-loops cells))
                inward (mapv #(hash-map :points (offset-loop % -0.5)) boundaries)
-               core (filterv #(valid-core-cell? edges %) (sweep (contour-edges inward) neg?))
+               core (filterv #(valid-core-cell? edges % inside?) (sweep (contour-edges inward) neg?))
                [x0 y0 x1 y1] (bbox (mapcat identity boundaries))]
            (if (and (empty? core) (<= (- x1 x0) 1) (<= (- y1 y0) 1))
              (island-quads cells color)
              (let [base (into (solid-cells core color) (fringe (boundary-loops core) color))
                    footprint (into (solid-cells core color) (fringe (boundary-loops core) color true))
                    swapped (mapv (fn [[a b]] [(vec (reverse a)) (vec (reverse b))]) edges)
-                   thin (into (thin-quads cells edges color false) (thin-quads (sweep swapped) swapped color true))]
+                   thin (into (thin-quads cells edges color false inside?)
+                              (thin-quads (sweep swapped inside?) swapped color true inside?))]
                (into base (uncovered-thin thin footprint)))))))))
 
 
-(defn triangulate-nonzero
-  "All contours participate in one winding classification. Disconnected
-   components retain their own local erosion/island decision (r5 §2.3-4)."
-  ([subpaths] (triangulate-nonzero subpaths {:color [1 1 1 1]}))
-  ([subpaths opts]
-   (let [loops (mapv simplify (boundary-loops (sweep (contour-edges subpaths))))
+(defn triangulate-fill
+  "Tessellate closed/implicit subpaths under :nonzero (default) or :evenodd
+   fill rule. Disconnected components retain independent erosion/island logic."
+  ([subpaths] (triangulate-fill subpaths {:color [1 1 1 1]}))
+  ([subpaths {:keys [fill-rule] :as opts :or {fill-rule :nonzero}}]
+   (let [inside? (fill-rule->inside-fn fill-rule)
+         loops (mapv simplify (boundary-loops (sweep (contour-edges subpaths) inside?)))
          outers (filterv #(pos? (area %)) loops)
          holes (filterv #(neg? (area %)) loops)
          owner (fn [hole]
@@ -556,7 +570,16 @@
      (vec (mapcat (fn [outer]
                     (triangulate-component
                       (mapv #(hash-map :points % :closed? true)
-                            (into [outer] (filter #(= outer (owner %)) holes))) opts)) outers)))))
+                            (into [outer] (filter #(= outer (owner %)) holes)))
+                      opts))
+                  outers)))))
+
+
+(defn triangulate-nonzero
+  "All contours participate in one winding classification (defaults to :nonzero;
+   pass :fill-rule :evenodd in opts for even-odd fills)."
+  ([subpaths] (triangulate-fill subpaths {:color [1 1 1 1]}))
+  ([subpaths opts] (triangulate-fill subpaths opts)))
 
 
 (defn circle-subpath
@@ -600,50 +623,339 @@
     (ccw-contour (into [p a] (arc a b 0)))))
 
 
+(def ^:private max-dash-pieces 10000)
+
+
+(defn- dash-limit-exceeded!
+  []
+  (throw (ex-info (str "[dash-piece-limit-exceeded] Dash piece count exceeded limit (" max-dash-pieces ")")
+                  {:dao.postgraphics/reason :dash-piece-limit-exceeded
+                   :limit max-dash-pieces})))
+
+
+(defn- dash-remainder
+  "Floating-point remainder for a finite offset and a positive pattern length."
+  [offset total]
+  (let [magnitude (if (neg? offset) (- offset) offset)
+        ;; Descending powers of two keep each subtraction exact, even when
+        ;; the quotient is too large to represent the phase.
+        divisors (loop [d total ds ()]
+                   (if (<= d magnitude)
+                     (recur (+ d d) (conj ds d))
+                     ds))
+        r (reduce (fn [remaining d]
+                    (if (>= remaining d) (- remaining d) remaining))
+                  magnitude divisors)]
+    (if (neg? offset) (- r) r)))
+
+
+(defn dash-phase
+  "Normalize a dash offset into one period, in the same units as total."
+  [offset total]
+  (let [offset (when (number? offset) (double offset))
+        total (when (number? total) (double total))]
+    (when-not (v/finite-number? offset)
+      (v/reject! ":stroke-dash-offset must be finite"))
+    (when-not (and (v/finite-number? total) (pos? total))
+      (v/reject! "Dash pattern length must be finite and positive"))
+    (let [r (dash-remainder offset total)
+          phase (if (neg? r) (+ r total) r)]
+      (if (>= phase total) 0.0 phase))))
+
+
+(defn- compile-dash-pattern
+  [dash dash-offset]
+  (when (some? dash)
+    (v/check-dash-pattern! dash)
+    (let [pat0 (mapv double dash)
+          pat (if (odd? (count pat0)) (into pat0 pat0) pat0)
+          ;; Build strictly positive [t0 t1 len on?] intervals; compute total
+          ;; from interval accumulation so boundary checks never drift.
+          intervals (loop [i 0 pos 0.0 acc []]
+                      (if (= i (count pat))
+                        acc
+                        (let [len (nth pat i)]
+                          (if (pos? len)
+                            (let [end (+ pos len)]
+                              (recur (inc i) end (conj acc [pos end len (even? i)])))
+                            (recur (inc i) pos acc)))))
+          actual-total (nth (peek intervals) 1)]
+      (cond
+        (not-any? #(nth % 3) intervals) :empty
+        (every? #(nth % 3) intervals) :solid
+        :else
+        (let [start-pos (dash-phase (double (or dash-offset 0.0)) actual-total)
+              n (count intervals)
+              idx0 (loop [i 0]
+                     (let [[_ t1 _ _] (nth intervals i)]
+                       (if (or (= i (dec n)) (< start-pos t1))
+                         i
+                         (recur (inc i)))))
+              [_ t1 _full-len _] (nth intervals idx0)
+              rem0 (- t1 start-pos)]
+          (if (> rem0 1.0e-12)
+            {:intervals intervals :start-idx idx0 :rem0 rem0}
+            (let [next-i (mod (inc idx0) n)]
+              {:intervals intervals
+               :start-idx next-i
+               :rem0 (nth (nth intervals next-i) 2)})))))))
+
+
+(defn- dash-subpath
+  [{:keys [points closed?]} {:keys [intervals start-idx rem0]} existing-pieces]
+  (let [ps (if closed? (coalesce points) (coalesce-line points))]
+    (if (< (count ps) 2)
+      []
+      (let [edges (filterv (fn [[a b]] (> (norm (sub b a)) v/EPSILON))
+                           (if closed? (pairs ps) (mapv vector ps (rest ps))))]
+        (if (empty? edges)
+          []
+          (let [n (count intervals)
+                init-on? (nth (nth intervals start-idx) 3)
+                first-pt (first (first edges))
+                [e0 e1] (first edges)
+                loop-piece-cap (if (and closed? init-on?) max-dash-pieces (dec max-dash-pieces))
+                finalize-pieces
+                (fn [pieces cur ended-on?]
+                  (let [pieces (if (and cur (>= (count cur) 2)) (conj pieces cur) pieces)
+                        out (cond
+                              (and closed? init-on? ended-on? (= 1 (count pieces)))
+                              [{:points ps :closed? true}]
+
+                              (and closed? init-on? ended-on? (> (count pieces) 1))
+                              (let [merged (into (pop (peek pieces)) (first pieces))
+                                    mid-pieces (subvec pieces 1 (dec (count pieces)))]
+                                (into [{:points (coalesce-line merged) :closed? false}]
+                                      (keep (fn [pts]
+                                              (let [c (coalesce-line pts)]
+                                                (when (>= (count c) 2) {:points c :closed? false})))
+                                            mid-pieces)))
+
+                              :else
+                              (vec (keep (fn [pts]
+                                           (let [c (coalesce-line pts)]
+                                             (when (>= (count c) 2) {:points c :closed? false})))
+                                         pieces)))]
+                    (when (> (+ existing-pieces (count out)) max-dash-pieces)
+                      (dash-limit-exceeded!))
+                    out))]
+            (loop [edge-idx 0
+                   cur-pt e0
+                   end-pt e1
+                   left (norm (sub e1 e0))
+                   idx start-idx
+                   rem rem0
+                   on? init-on?
+                   cur (if init-on? [first-pt] nil)
+                   pieces []]
+              (cond
+                (<= left 1.0e-12)
+                (let [next-edge-idx (inc edge-idx)]
+                  (if (< next-edge-idx (count edges))
+                    (let [[na nb] (nth edges next-edge-idx)]
+                      (recur next-edge-idx na nb (norm (sub nb na)) idx rem on? cur pieces))
+                    (finalize-pieces pieces cur (and on? (some? cur) (>= (count cur) 2)))))
+
+                (<= rem 1.0e-12)
+                (let [next-idx (mod (inc idx) n)
+                      [_ _ next-len next-on?] (nth intervals next-idx)]
+                  (cond
+                    (and on? (not next-on?))
+                    (let [commit? (and cur (>= (count cur) 2))]
+                      (when (and commit? (> (+ existing-pieces (count pieces)) loop-piece-cap))
+                        (dash-limit-exceeded!))
+                      (recur edge-idx cur-pt end-pt left next-idx next-len false nil
+                             (if commit? (conj pieces cur) pieces)))
+
+                    (and (not on?) next-on?)
+                    (recur edge-idx cur-pt end-pt left next-idx next-len true [cur-pt] pieces)
+
+                    :else
+                    (recur edge-idx cur-pt end-pt left next-idx next-len next-on? cur pieces)))
+
+                :else
+                (let [hit-end? (<= left (+ rem 1.0e-9))
+                      step (if hit-end? left rem)
+                      raw-left (if hit-end? 0.0 (- left step))
+                      stuck? (and (not hit-end?) (>= raw-left left))]
+                  (when stuck?
+                    (dash-limit-exceeded!))
+                  (let [next-pt (if hit-end? end-pt (lerp cur-pt end-pt (/ step left)))
+                        next-left raw-left
+                        next-rem (if hit-end? (max 0.0 (- rem left)) (max 0.0 (- rem step)))
+                        next-cur (when on?
+                                   (if (same? (peek cur) next-pt)
+                                     cur
+                                     (conj cur next-pt)))]
+                    (recur edge-idx next-pt end-pt next-left idx next-rem on? next-cur pieces)))))))))))
+
+
+(defn- dash-subpaths
+  [subpaths dash dash-offset]
+  (let [compiled (compile-dash-pattern dash dash-offset)]
+    (cond
+      (nil? compiled) subpaths
+      (= :solid compiled) subpaths
+      (= :empty compiled) []
+      :else (reduce (fn [acc sp]
+                      (into acc (dash-subpath sp compiled (count acc))))
+                    []
+                    subpaths))))
+
+
+(defn- simplify-colinear-forward
+  [ps]
+  (if (< (count ps) 3)
+    ps
+    (reduce (fn [acc c]
+              (if (< (count acc) 2)
+                (conj acc c)
+                (let [a (nth acc (- (count acc) 2))
+                      b (peek acc)
+                      t0 (unit (sub b a))
+                      t1 (unit (sub c b))]
+                  (if (and (< (m/mabs (cross t0 t1)) 1.0e-9)
+                           (> (dot t0 t1) 0.999999999))
+                    (conj (pop acc) c)
+                    (conj acc c)))))
+            []
+            ps)))
+
+
+(defn- subpath->stroke-contours
+  [{:keys [points closed?]} {:keys [r join cap miter-limit]}]
+  (let [ps (coalesce points)
+        ps (if closed? ps (simplify-colinear-forward ps))
+        n (count ps)]
+    (if (< n 2)
+      []
+      (let [edges (if closed? (pairs ps) (mapv vector ps (rest ps)))
+            ts (mapv (fn [[a b]] (unit (sub b a))) edges)
+            ns (mapv (fn [[x y]] [(- y) x]) ts)
+            rectangles
+            (map-indexed
+              (fn [i [a b]]
+                (let [t (nth ts i) nrm (nth ns i)
+                      a (if (and (not closed?) (= cap :square) (zero? i)) (sub a (mul t r)) a)
+                      b (if (and (not closed?) (= cap :square) (= i (dec (count edges)))) (add b (mul t r)) b)]
+                  (ccw-contour [(sub a (mul nrm r)) (sub b (mul nrm r))
+                                (add b (mul nrm r)) (add a (mul nrm r))]))) edges)
+            joins
+            (mapcat
+              (fn [i]
+                (let [prev (mod (dec i) (count edges)) next (mod i (count edges))
+                      t0 (nth ts prev) t1 (nth ts next)
+                      p (nth ps i) n0 (nth ns prev) n1 (nth ns next)
+                      turn (cross t0 t1)
+                      side (if (pos? turn) -1 1)
+                      a (add p (mul n0 (* side r))) b (add p (mul n1 (* side r)))
+                      bis (unit (add n0 n1)) den (dot bis n1)
+                      mu (if (> den v/EPSILON) (/ 1 den) (+ miter-limit 1))]
+                  (cond
+                    (< (m/mabs turn) v/EPSILON)
+                    (if (and (= join :round) (< (dot t0 t1) (- v/EPSILON)))
+                      [(disk p r)]
+                      [])
+                    (= join :round) [(round-join p a b r)]
+                    (and (= join :miter) (<= mu miter-limit))
+                    [(ccw-contour [p a (add p (mul bis (* side r mu))) b])]
+                    :else [(ccw-contour [p a b])])))
+              (if closed? (range n) (range 1 (dec n))))
+            caps (if (and (not closed?) (= cap :round)) [(disk (first ps) r) (disk (peek ps) r)] [])]
+        (into [] (concat rectangles joins caps))))))
+
+
+(defn- contours-bbox
+  [contours]
+  (bbox (mapcat :points contours)))
+
+
+(defn- bbox-overlap?
+  [[ax0 ay0 ax1 ay1] [bx0 by0 bx1 by1] eps]
+  (and (<= (- ax0 eps) (+ bx1 eps))
+       (<= (- bx0 eps) (+ ax1 eps))
+       (<= (- ay0 eps) (+ by1 eps))
+       (<= (- by0 eps) (+ ay1 eps))))
+
+
+(defn- merge-bbox
+  [[ax0 ay0 ax1 ay1] [bx0 by0 bx1 by1]]
+  [(min ax0 bx0) (min ay0 by0) (max ax1 bx1) (max ay1 by1)])
+
+
+(defn- connected-stroke-components
+  "Partitions stroke contour groups by bounding-box intersection so
+   non-overlapping dash pieces tessellate independently while overlapping or
+   self-crossing groups still undergo shared :nonzero planar union."
+  [groups]
+  (if (<= (count groups) 1)
+    groups
+    (let [eps 1.0e-3
+          sorted (sort-by #(nth (:bbox %) 0) compare groups)
+          [active done]
+          (reduce
+            (fn [[active done] g]
+              (let [gb (:bbox g)
+                    gx0 (nth gb 0)
+                    retired (filterv #(< (+ (nth (:bbox %) 2) eps) (- gx0 eps)) active)
+                    staying (filterv #(>= (+ (nth (:bbox %) 2) eps) (- gx0 eps)) active)
+                    done (into done retired)
+                    {overlapping true disjoint false}
+                    (group-by (fn [comp]
+                                (and (bbox-overlap? (:bbox comp) gb eps)
+                                     (boolean (some #(bbox-overlap? (:bbox %) gb eps)
+                                                    (:items comp)))))
+                              staying)
+                    merged (reduce (fn [acc comp]
+                                     {:min-idx (min (:min-idx acc) (:min-idx comp))
+                                      :bbox (merge-bbox (:bbox acc) (:bbox comp))
+                                      :items (into (:items acc) (:items comp))})
+                                   {:min-idx (:idx g) :bbox gb :items [g]}
+                                   overlapping)]
+                [(conj (vec disjoint) merged) done]))
+            [[] []]
+            sorted)]
+      (sort-by :min-idx compare (into done active)))))
+
+
 (defn expand-stroke
-  "Screen-pixel stroke expansion, including bevel/miter/round joins and
-   butt/square/round caps. Union contours before AA to avoid double blending
-   on translucent crossings. A subpixel width uses the box-filter trapezoid."
-  [subpaths {:keys [width join cap miter-limit color]
+  "Screen-pixel stroke expansion, including bevel/miter/round joins,
+   butt/square/round caps, and optional stroke-dash / stroke-dash-offset. Union
+   contours before AA via :nonzero to avoid double blending on crossings."
+  [subpaths {:keys [width join cap miter-limit color dash dash-offset
+                    stroke-dash stroke-dash-offset]
              :or {width 1.0 join :bevel cap :butt miter-limit 4.0 color [1 1 1 1]}}]
   (if (<= width 0) []
-      (let [r (/ width 2.0)
-            contours
-            (vec (mapcat
-                   (fn [{:keys [points closed?]}]
-                     (let [ps (coalesce points) n (count ps)]
-                       (if (< n 2) []
-                           (let [edges (if closed? (pairs ps) (mapv vector ps (rest ps)))
-                                 ts (mapv (fn [[a b]] (unit (sub b a))) edges)
-                                 ns (mapv (fn [[x y]] [(- y) x]) ts)
-                                 rectangles
-                                 (map-indexed
-                                   (fn [i [a b]]
-                                     (let [t (nth ts i) nrm (nth ns i)
-                                           a (if (and (not closed?) (= cap :square) (zero? i)) (sub a (mul t r)) a)
-                                           b (if (and (not closed?) (= cap :square) (= i (dec (count edges)))) (add b (mul t r)) b)]
-                                       (ccw-contour [(sub a (mul nrm r)) (sub b (mul nrm r))
-                                                     (add b (mul nrm r)) (add a (mul nrm r))]))) edges)
-                                 joins
-                                 (mapcat
-                                   (fn [i]
-                                     (let [prev (mod (dec i) (count edges)) next (mod i (count edges))
-                                           p (nth ps i) n0 (nth ns prev) n1 (nth ns next)
-                                           turn (cross (nth ts prev) (nth ts next))
-                                           side (if (pos? turn) -1 1)
-                                           a (add p (mul n0 (* side r))) b (add p (mul n1 (* side r)))
-                                           bis (unit (add n0 n1)) den (dot bis n1)
-                                           mu (if (> den v/EPSILON) (/ 1 den) (+ miter-limit 1))]
-                                       (cond
-                                         (< (m/mabs turn) v/EPSILON) []
-                                         (= join :round) [(round-join p a b r)]
-                                         (and (= join :miter) (<= mu miter-limit))
-                                         [(ccw-contour [p a (add p (mul bis (* side r mu))) b])]
-                                         :else [(ccw-contour [p a b])])))
-                                   (if closed? (range n) (range 1 (dec n))))
-                                 caps (if (and (not closed?) (= cap :round)) [(disk (first ps) r) (disk (peek ps) r)] [])]
-                             (concat rectangles joins caps))))) subpaths))]
-        (triangulate-nonzero contours {:color color}))))
+      (let [dash-pat (or dash stroke-dash)
+            dash-off (or dash-offset stroke-dash-offset 0.0)
+            subpaths (if (some? dash-pat) (dash-subpaths subpaths dash-pat dash-off) subpaths)
+            opts {:r (/ width 2.0) :join join :cap cap :miter-limit miter-limit}
+            groups (into []
+                         (keep-indexed
+                           (fn [i sp]
+                             (let [cs (subpath->stroke-contours sp opts)]
+                               (when (seq cs)
+                                 {:idx i
+                                  :bbox (contours-bbox cs)
+                                  :items [{:bbox (contours-bbox cs) :contours cs}]
+                                  :min-idx i}))))
+                         subpaths)]
+        (cond
+          (empty? groups) []
+          (= 1 (count groups))
+          (triangulate-nonzero (vec (mapcat :contours (:items (first groups)))) {:color color})
+          :else
+          (let [components (connected-stroke-components
+                             (mapv (fn [g]
+                                     {:idx (:idx g)
+                                      :bbox (:bbox g)
+                                      :contours (:contours (first (:items g)))})
+                                   groups))]
+            (vec (mapcat (fn [comp]
+                           (triangulate-nonzero
+                             (vec (mapcat :contours (:items comp)))
+                             {:color color}))
+                         components)))))))
 
 
 (defn- rect-subpath
@@ -700,6 +1012,27 @@
                            4 (/ (+ ey (* (- 1 ty) eh)) height)))) vertices)))))
 
 
+(defn oriented-rect-vertices
+  "Exact non-overlapping interior triangulation of an affine-transformed rect
+   with zero AA fringe, for GPU stencil clipping (v10 §4.3)."
+  [[x y w h] model-m]
+  (let [a (m/matrix4->affine model-m)
+        pts (mapv #(m/transform-point a %)
+                  [[x y] [(+ x w) y] [(+ x w) (+ y h)] [x (+ y h)]])
+        [v0 v1 v2 v3] (mapv #(vertex % [1.0 1.0 1.0 1.0] 1.0) pts)]
+    (into (triangle v0 v1 v2) (triangle v0 v2 v3))))
+
+
+(defn clip-path-vertices
+  "Exact non-overlapping interior triangulation of a flattened path using the
+   given :fill-rule (:nonzero or :evenodd) with zero AA fringe, for stencil clipping."
+  ([segments model-m] (clip-path-vertices segments model-m :nonzero))
+  ([segments model-m fill-rule]
+   (let [subpaths (flatten-path segments model-m)
+         inside? (fill-rule->inside-fn fill-rule)]
+     (solid-cells (sweep (contour-edges subpaths) inside?) [1.0 1.0 1.0 1.0]))))
+
+
 (defn draw-vertices
   "All solid v1 2D kinds as Packed12F, in fill-before-stroke order.
    When :transform-mode is :local, tessellates in local coordinates using
@@ -707,18 +1040,28 @@
   [{:keys [op model-m op/kind]}]
   (let [color (get op :color [1.0 1.0 1.0 1.0])
         width (get op :stroke-width 1.0)
+        fill-rule (get op :fill-rule :nonzero)
+        stroke-opts {:width width
+                     :join (get op :stroke-join :bevel)
+                     :cap (get op :stroke-cap :butt)
+                     :miter-limit (get op :miter-limit 4.0)
+                     :dash (get op :stroke-dash)
+                     :dash-offset (get op :stroke-dash-offset 0.0)}
         m (if (= :local (:transform-mode op)) (m/identity-mat4) model-m)]
     (case kind
       :draw/path
       (let [subpaths (flatten-path (:segments op) m)]
-        (into (if-let [fill (:fill op)] (triangulate-nonzero subpaths {:color fill}) [])
+        (into (if-let [fill (:fill op)]
+                (triangulate-fill subpaths {:color fill :fill-rule fill-rule})
+                [])
               (if-let [stroke (:stroke op)]
-                (expand-stroke subpaths {:width width :color stroke :join :bevel :cap :butt}) [])))
+                (expand-stroke subpaths (assoc stroke-opts :color stroke))
+                [])))
       (:draw/fill-rect :draw/stroke-rect :draw/fill-circle :draw/stroke-circle)
       (let [subpath (if (contains? #{:draw/fill-rect :draw/stroke-rect} kind)
                       (rect-subpath (:rect op) m)
                       (circle-subpath (:center op) (:radius op) m))]
         (if (contains? #{:draw/fill-rect :draw/fill-circle} kind)
-          (triangulate-nonzero [subpath] {:color color})
-          (expand-stroke [subpath] {:width width :color color :join :bevel :cap :butt})))
+          (triangulate-fill [subpath] {:color color :fill-rule fill-rule})
+          (expand-stroke [subpath] (assoc stroke-opts :color color))))
       (v/reject! :unsupported-op "Unsupported 2D draw kind"))))

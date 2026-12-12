@@ -1,0 +1,5 @@
+/src/shaders/simple_mesh.vert text eol=lf
+/src/shaders/simple_mesh.frag text eol=lf
+/src/shaders/simple_mesh.shaderbundle.json text eol=lf
+/assets/shaders/simple_mesh.shaderbundle.sha256 text eol=lf
+/assets/shaders/simple_mesh.shaderbundle binary

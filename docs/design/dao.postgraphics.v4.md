@@ -269,7 +269,9 @@ V = normalize(C - P)               ; view direction
 ambient_term = sum over ambient lights of (light.color × light.intensity) × K_d
 
 per-directional-light contribution:
-  L = -normalize(light.direction)
+  L = -normalize(light.direction)   ; SUPERSEDED 2026-12-11 by dao.postgraphics.v10.md §6:
+                                    ; :direction is the surface-to-light vector, used as authored.
+                                    ; :material/specular is likewise used as authored (not sRGB-linearized).
   H = normalize(L + V)
   diffuse  = max(0, dot(N, L)) × light.color × light.intensity × K_d
   specular = pow(max(0, dot(N, H)), s) × light.color × light.intensity × K_s
@@ -292,7 +294,10 @@ fragment.a   = K_d.a   ; alpha is taken from the diffuse base, unaffected by lig
 The lighting equation is computed in **linear** color space: sRGB inputs
 (`:fill`, `:material/*`, light `:color`) are converted to linear before
 multiplication and the equation is evaluated in linear. This preserves correct
-light addition. The conversion functions are the standard sRGB transfer:
+light addition. SUPERSEDED in part 2026-12-11 by `dao.postgraphics.v10.md` §6:
+`:material/specular` is used as authored and is no longer converted; the
+directional-light direction here is likewise superseded (see the note above).
+The conversion functions are the standard sRGB transfer:
 
 ```
 linear = (sRGB <= 0.04045) ? sRGB / 12.92 : ((sRGB + 0.055) / 1.055)^2.4

@@ -1,6 +1,42 @@
 (ns dao.postgraphics.flutter-test
-  (:require [clojure.test :refer [deftest is testing]]
-            [dao.postgraphics.flutter :as flutter]))
+  (:require ["dart:io" :as dart-io]
+            ["package:crypto/crypto.dart" :as crypto]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [dao.host.bytes :as bytes]
+            [dao.postgraphics.flutter :as flutter]
+            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.packing :as packing]))
+
+
+(defn- repo-file
+  [path]
+  (let [file (dart-io/File. path)]
+    (when-not (.existsSync file)
+      (let [cwd (.-path dart-io/Directory.current)]
+        (throw (ex-info (str "Cannot find " path " from working directory " cwd ".")
+                        {:path path :cwd cwd}))))
+    file))
+
+
+(deftest flutter-mesh-linearizes-packed-light-color
+  (let [draw {:lights [{:kind :ambient :color [0.5 0.25 0.75] :intensity 0.8}]}
+        packed (packing/packed-lighting-block draw)
+        shader (.readAsStringSync (repo-file "src/shaders/simple_mesh.frag"))]
+    (is (= [0.5 0.25 0.75 0.8] (subvec packed 12 16)))
+    (is (str/includes? shader "vec3 lc = srgbToLinear(colorIntensity.rgb);"))))
+
+
+(deftest flutter-mesh-bundle-source-stamp-is-current
+  (let [inputs ["src/shaders/simple_mesh.vert" "src/shaders/simple_mesh.frag"
+                "src/shaders/simple_mesh.shaderbundle.json" "assets/shaders/simple_mesh.shaderbundle"]
+        stamp (.readAsStringSync (repo-file "assets/shaders/simple_mesh.shaderbundle.sha256"))
+        current (str/join "\n"
+                          (for [source inputs]
+                            (str (.convert crypto/sha256 (.readAsBytesSync (repo-file source)))
+                                 "  " source)))]
+    (is (= (str/trim (str/replace stamp "\r\n" "\n")) current)
+        "Rebuild the bundle and its SHA-256 stamp with bin/compile-shaders.sh.")))
 
 
 (deftest backend-selection-is-explicit
@@ -43,3 +79,118 @@
     (is (contains? (:supported-3d-ops policy) :draw3d/mesh))
     (is (every? (fn [p] (contains? (:supported-pipelines policy) p))
                 [:clear :camera-reset :mesh-3d :draw-3d :draw-2d :text]))))
+
+
+(deftest phase3-flutter-capability-gating-and-refusals
+  (testing "FLUTTER_CAPABILITIES honestly advertises Phase 3 unsupported features"
+    (is (false? (:mesh-2d flutter/FLUTTER_CAPABILITIES)))
+    (is (false? (:instanced-2d flutter/FLUTTER_CAPABILITIES)))
+    (is (false? (:stencil-clip flutter/FLUTTER_CAPABILITIES))))
+  (let [opts {:viewport-width 100.0
+              :viewport-height 100.0
+              :supports-render-targets? false
+              :supports-image? false}
+        refuse-data (fn [lowered]
+                      (try (flutter/check-frame-supported! lowered)
+                           nil
+                           (catch Object e (ex-data e))))]
+    (testing "refuses :draw/mesh-2d atomically with :wgpu/unsupported (-8)"
+      (let [d (refuse-data
+                (lower/lower-frame [{:op/kind :draw/mesh-2d
+                                     :vertices [[0 0] [10 0] [10 10]]
+                                     :indices [[0 1 2]]
+                                     :color [1 0 0 1]}]
+                                   opts))]
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason d)))
+        (is (= -8 (:code d)))
+        (is (= :mesh-2d (:capability d)))))
+    (testing "refuses instanced draws atomically with :wgpu/unsupported (-8)"
+      (let [d (refuse-data
+                (lower/lower-frame [{:op/kind :draw/mesh-2d
+                                     :vertices [[0 0] [10 0] [10 10]]
+                                     :indices [[0 1 2]]
+                                     :color [1 0 0 1]
+                                     :instances [{:pos-scale [0 0 1 1] :color [1 0 0 1]}]}]
+                                   opts))]
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason d)))
+        (is (= -8 (:code d)))
+        (is (= :instanced-2d (:capability d)))))
+    (testing "refuses :stencil-clip (rotated/path clip) atomically with :wgpu/unsupported (-8)"
+      (let [d (refuse-data
+                (lower/lower-frame [{:op/kind :transform/push :rotate 0.4}
+                                    {:op/kind :clip/push-oriented-rect :rect [10 10 20 20]}
+                                    {:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
+                                    {:op/kind :clip/pop}
+                                    {:op/kind :transform/pop}]
+                                   opts))]
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason d)))
+        (is (= -8 (:code d)))
+        (is (= :stencil-clip (:capability d)))))
+    (testing "refuses :stroke-dash atomically with :wgpu/unsupported (-8)"
+      (let [d (refuse-data
+                (lower/lower-frame [{:op/kind :draw/path
+                                     :segments [[:move-to 0 0] [:line-to 40 0]]
+                                     :stroke [1 0 0 1]
+                                     :stroke-width 2.0
+                                     :stroke-dash [6.0 4.0]}]
+                                   opts))]
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason d)))
+        (is (= -8 (:code d)))
+        (is (= :stroke-dash (:capability d)))))
+    (testing "accepts non-dashed :stroke-join, :stroke-cap, :miter-limit, and :fill-rule :evenodd"
+      (let [supported (lower/lower-frame
+                        [{:op/kind :draw/path
+                          :segments [[:move-to 0 0] [:line-to 40 0] [:line-to 40 40] [:close]]
+                          :fill [1 0 0 1]
+                          :fill-rule :evenodd
+                          :stroke [0 1 0 1]
+                          :stroke-width 3.0
+                          :stroke-join :round
+                          :stroke-cap :square
+                          :miter-limit 6.0}]
+                        opts)]
+        (is (= supported (flutter/check-frame-supported! supported))))))
+  (testing "Phase 4 Flutter capabilities reject MSDF/halo atomically while accepting rotated/path alpha text"
+    (let [opts {:viewport-width 128.0 :viewport-height 128.0 :supports-render-targets? false :supports-image? false}
+          refuse-data (fn [lowered]
+                        (try (flutter/check-frame-supported! lowered)
+                             nil
+                             (catch Object e (ex-data e))))
+          msdf-atlas {:atlas/id :f/msdf :atlas/generation 1 :atlas/kind :msdf
+                      :atlas/em-size 20.0 :atlas/px-range 4.0 :atlas/pad-px 2.0
+                      :atlas/width 4 :atlas/height 4
+                      :atlas/texture {:width 4 :height 4 :rgba (bytes/from-vector (vec (repeat 64 255)))}
+                      :atlas/fallback 0x41
+                      :atlas/glyphs {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                           :u0 0.25 :v0 0.25 :u1 0.75 :v1 0.75}}}]
+      (let [d1 (refuse-data (lower/lower-frame [{:op/kind :draw/text :text "A" :position [10 20] :font/atlas msdf-atlas}] opts))
+            d2 (refuse-data {:passes [{:target :default
+                                       :draws [{:pipeline :text
+                                                :op/kind :draw/text
+                                                :text "A"
+                                                :font/atlas {:atlas/kind :alpha}
+                                                :halo-width 1.0}]}]})]
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason d1)))
+        (is (= :msdf-glyph (:capability d1)))
+        (is (= -8 (:code d1)))
+        (is (= :wgpu/unsupported (:dao.postgraphics/reason d2)))
+        (is (= :msdf-glyph (:capability d2))))
+      (let [alpha-tr (lower/lower-frame [{:op/kind :transform/push :rotate 0.25}
+                                         {:op/kind :draw/text :text "AB" :position [10 20]
+                                          :font-size 16.0 :rotation 0.5 :glyphs-transform? true
+                                          :path [[0 0] [40 0]]}
+                                         {:op/kind :transform/pop}]
+                                        opts)]
+        (is (= alpha-tr (flutter/check-frame-supported! alpha-tr)))))))
+
+
+(deftest phase5-flutter-refuses-unsupported-mesh-capabilities
+  (doseq [[capability draws]
+          [[:mesh-3d-shadowed [{:op/kind :draw3d/mesh :op {:shadow/source {:cascades [{}]}}}]]
+           [:mesh-3d-lit [{:op/kind :draw3d/mesh :lighting-enabled true
+                           :lights (vec (repeat 9 {:kind :ambient :color [1 1 1]}))}]]
+           [:mixed-2d-3d-order [{:op/kind :draw/fill-rect} {:op/kind :draw3d/mesh}
+                                {:op/kind :draw/text}]]]]
+    (let [err (try (flutter/check-frame-supported! {:passes [{:target :default :draws draws}]}) nil
+                   (catch Object e (ex-data e)))]
+      (is (= [:wgpu/unsupported capability -8] ((juxt :event :capability :code) err))))))

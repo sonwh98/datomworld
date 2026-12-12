@@ -1,9 +1,6 @@
-# W0a headless scaffold
+# W0a / v10 native jolt-wgpu crate
 
-This crate implements the r4 eighteen-function C ABI with layout version 1.
-Production outputs are staticlib and cdylib. `exports.darwin` enumerates exactly
-those eighteen entry points. All entry points catch Rust panics, and diagnostic
-text is process scoped, readable before any successful context creation.
+This crate implements the 22-function C ABI (`exports.darwin` enumerates all 22 entry points; 18 base r4 functions plus `device_epoch`, `enable_extensions`, `extension_bits`, and `write_texture_region`). Layout version 1 is built by default, and layout version 2 (`libjolt_wgpu_layout2`) is enabled with Cargo feature `layout-2` (or `./tools/jolt-wgpu-build.sh build --layout-2`). All entry points catch Rust panics, and diagnostic text is process scoped, readable before any successful context creation.
 
 Run from this directory (activate `~/.cargo/env` first):
 
@@ -18,6 +15,9 @@ From the repository root:
 ```sh
 timeout 360 bb build:jolt-wgpu
 timeout 660 bb probe:jolt-wgpu
+timeout 360 ./tools/jolt-wgpu-build.sh build --layout-2
+timeout 660 ./tools/jolt-wgpu-build.sh probe --layout-2
+JOLT_WGPU_LIBRARY=build/native/macos/jolt-wgpu/lib/libjolt_wgpu_layout2.dylib jolt -Srepro -M:jolt test/dao/postgraphics/wgpu_dispatch_check.jolt
 nm -gU build/native/macos/jolt-wgpu/lib/libjolt_wgpu.dylib
 ```
 
@@ -92,9 +92,8 @@ ABI in non-test builds. Neither helper is exported by the production dylib.
 
 Rust's generated Darwin export list also includes four objc2 registration
 globals from wgpu's statically linked raw-window-metal dependency. Darwin ld
-unions its generated list with exports.darwin. The probe checks all 22 public
-symbols: exactly the 18 below plus these four runtime globals, with no other
-extras. No post-link visibility editing is performed.
+unions its generated list with `exports.darwin`. The probe checks all 26 public
+symbols: all 22 ABI symbols listed in `exports.darwin` plus these four runtime globals, with no other extras. No post-link visibility editing is performed.
 
 ```text
 ___CLASS_RawWindowMetalLayer
@@ -111,6 +110,9 @@ _jolt_wgpu_create_texture_view
 _jolt_wgpu_destroy_context
 _jolt_wgpu_destroy_resource
 _jolt_wgpu_detach_surface
+_jolt_wgpu_device_epoch
+_jolt_wgpu_enable_extensions
+_jolt_wgpu_extension_bits
 _jolt_wgpu_last_error
 _jolt_wgpu_layout_version
 _jolt_wgpu_poll
@@ -119,6 +121,7 @@ _jolt_wgpu_resize
 _jolt_wgpu_submit_frame
 _jolt_wgpu_write_buffer
 _jolt_wgpu_write_texture
+_jolt_wgpu_write_texture_region
 ```
 
 ## Initial scaffold acceptance (historical, 2026-11-29, Apple M1 Pro Metal)
@@ -132,8 +135,8 @@ filesystem sandbox because Metal adapters are hidden inside it.
 | native/jolt-wgpu | `timeout 300 cargo build --release --locked` | release staticlib + cdylib built |
 | native/jolt-wgpu | `timeout 300 cargo test -p jolt-wgpu --locked -- --nocapture` | 1 unit + 2 integration tests passed; Metal pixel results above |
 | repository root | `timeout 360 bb build:jolt-wgpu` | installed production dylib |
-| repository root | `timeout 660 bb probe:jolt-wgpu` | test-readback + test-panic tests passed; all 22 exports matched |
-| repository root | `nm -gU build/native/macos/jolt-wgpu/lib/libjolt_wgpu.dylib` | exactly 18 ABI + 4 objc2 runtime symbols, listed above |
+| repository root | `timeout 660 bb probe:jolt-wgpu` | test-readback + test-panic tests passed; all 26 exports matched (historical 22 on initial 18-fn ABI) |
+| repository root | `nm -gU build/native/macos/jolt-wgpu/lib/libjolt_wgpu.dylib` | 22 ABI + 4 objc2 runtime symbols = 26 (18 ABI + 4 objc2 runtime = 22 on initial scaffold) |
 
 The installed dylib was also loaded with Python ctypes and returned layout
 version 1. `git diff --check` passed. No CLJC, Jolt, dev source or deps.edn files
@@ -226,15 +229,13 @@ checked through submit_frame with no queue submission or presentation fact.
 All 33 non-finite clear/viewport cases reject structurally. There are three
 async error-category cases, two independent-epoch/exhaustion cases, and seven
 view-range/depth-poisoning cases. Invalid context returns -1 with readable
-process diagnostics. The 22 production exports remain exactly 18 ABI symbols
-plus the same four objc2 runtime globals listed above.
+process diagnostics. Currently `exports.darwin` exports 22 ABI symbols + 4 objc2 runtime globals = 26 (up from the initial 18 ABI + 4 = 22).
 
 
 ## W2-pre AppKit attach/present contract
 
 Pass the existing §5.4 32-byte blob: u32 version 1, u32 platform 1, u64 live
-NSView pointer, u64 display 0, u64 reserved 0. The ABI signature and eighteen
-symbols are unchanged. Attach still returns 0 on success; the newly incremented
+NSView pointer, u64 display 0, u64 reserved 0. The ABI signature and symbol list are unchanged. Attach still returns 0 on success; the newly incremented
 surface epoch, extent and resolved format arrive in its kind-2 fact. Device
 epoch and resource registry are unchanged by attach/detach/resize. A different
 resolved swapchain format requires the caller to recreate format-dependent
@@ -285,8 +286,8 @@ The 15 test executions cover 8 distinct test functions: the seven unit functions
 also execute inside the integration fixture. All 274 shared structural corpus
 cases remain green (2 accepts / 272 rejects), and all 272 rejects still have zero
 submission. Apple M1 Pro Metal readback remains center `[204,102,51,255]`, corner
-`[26,51,77,255]`, tolerance ±1/255. Production exports remain 18 ABI + 4 objc2
-runtime globals = 22. Probe output has 23 JSON lines for 16 distinct checks:
+`[26,51,77,255]`, tolerance ±1/255. Production exports are 22 ABI + 4 objc2
+runtime globals = 26 (18 + 4 = 22 at initial W2-pre acceptance). Probe output has 23 JSON lines for 16 distinct checks:
 15 passing checks and one explicit W2-demo-gated real-window e2e check. No actual
 NSView, retained-object lifecycle or drawable presentation was tested by these
 headless gates. `git diff --check` passed. No bb.edn, CLJC or Jolt source changed.
@@ -294,10 +295,12 @@ headless gates. `git diff --check` passed. No bb.edn, CLJC or Jolt source change
 ## Native layout 2
 
 The layout query returns 1 by default and 2 when built with Cargo feature
-`layout-2`. Handler registration can compare this value exactly. The first u32 of the
+`layout-2` (or `./tools/jolt-wgpu-build.sh build --layout-2`, producing
+`build/native/<platform>/jolt-wgpu/lib/libjolt_wgpu_layout2.<ext>`). Handler registration can compare this value exactly. The first u32 of the
 24-byte context descriptor selects the profile. Layout 1 retains the r4
 records, capabilities and events. Layout 2 also accepts legacy descriptors
-and frames. Existing Jolt lowering continues to select a layout-1 context.
+and frames. Run `JOLT_WGPU_LIBRARY=build/native/<platform>/jolt-wgpu/lib/libjolt_wgpu_layout2.<ext> jolt -Srepro -M:jolt test/dao/postgraphics/wgpu_dispatch_check.jolt`
+to verify Jolt FFI dispatch against the native layout-2 library.
 
 All fields are little-endian and packed. IDs keep r4's safe-integer domain.
 

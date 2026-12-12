@@ -1,4 +1,4 @@
-//! Standalone Win32 / D3D12 live window demo exercising the exact 18-symbol
+//! Standalone Win32 / D3D12 live window demo exercising the exact 22-symbol
 //! `jolt_wgpu_*` C ABI (`SURF_WINDOW` platform = 6, Win32 `HWND` + `HINSTANCE`).
 //!
 //! Renders the shared Earth / Moon / Rings scene (`datomworld.demo.earth-moon-scene`)
@@ -715,14 +715,14 @@ mod win32 {
             0.0,
             0.0,
             // light 1: directional, color [1.0, 0.96, 0.86], intensity 1.55,
-            // negated direction [-(-0.4), -(0.7), -(0.9)] = [0.4, -0.7, -0.9], kind 1
+            // surface-to-light direction [-0.4, 0.7, 0.9], kind 1
             1.0,
             0.96,
             0.86,
             1.55,
-            0.4,
-            -0.7,
-            -0.9,
+            -0.4,
+            0.7,
+            0.9,
             0.0,
             1.0,
             0.0,

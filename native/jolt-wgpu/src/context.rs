@@ -708,7 +708,7 @@ impl Context {
         if b[9] != 0 {
             self.check_samples(depth_format, sample_count)?;
         }
-        let mesh = matches!(kind, 2 | 3);
+        let builtin_mesh = source.is_empty() && matches!(kind, 2 | 3);
         let ui = match kind {
             12 => Some("fs_glyph"),
             13 => Some("fs_rrect"),
@@ -728,14 +728,17 @@ impl Context {
             _ => None,
         };
         let builtin;
-        let source = if source.is_empty() && mesh {
+        let source = if builtin_mesh {
             let target = if b[8] == 0 {
                 self.surface_format()?
             } else {
                 b[8] as u16
             };
-            builtin = include_str!("mesh.wgsl")
-                .replace("MESH_LIT", if kind == 2 { "true" } else { "false" })
+            builtin = if kind == 2 {
+                include_str!("mesh.wgsl").replace("MESH_LIT", "true")
+            } else {
+                include_str!("mesh_unlit.wgsl").to_owned()
+            }
                 .replace(
                     "OUTPUT_COLOR",
                     if matches!(target, 1 | 2) {
@@ -1006,6 +1009,11 @@ impl Context {
         );
         Ok(0)
     }
+    #[cfg(test)]
+    pub(super) fn test_adapter_info(&self) -> wgpu::AdapterInfo {
+        self.adapter.get_info()
+    }
+
     #[cfg(any(test, feature = "test-readback"))]
     #[allow(clippy::too_many_arguments)]
     pub fn readback(

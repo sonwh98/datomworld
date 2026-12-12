@@ -148,6 +148,7 @@
               {:op :push-viewport :x 0.0 :y 0.0 :w 64.0 :h 64.0 :min-depth 0.0 :max-depth 1.0}
               {:op :check-revision :target-id 20 :expected 5}
               {:op :post-inputs :slot0 21 :slot1 22 :slot2 0 :slot3 0 :expected-revision 0}
+              {:op :lights :buffer-id 25 :offset 128 :count 1}
               {:op :cascades :entries [{:view-id 30 :split 10.0 :bias 0.125 :matrix ident}
                                        {:view-id 31 :split 50.0 :bias 0.25 :matrix ident}]}
               {:op :pop-viewport}

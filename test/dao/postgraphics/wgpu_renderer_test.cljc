@@ -1,5 +1,5 @@
 (ns dao.postgraphics.wgpu-renderer-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             #?(:jolt [jolt.scheme :as scheme])
             [dao.host.bytes :as bytes]
             [dao.postgraphics.binary :as b]
@@ -826,12 +826,8 @@
                                   external-import))))))))
 
 
-(deftest unsupported-wgpu-meshes-are-rejected
-  (is (= :unsupported-op
-         (:dao.postgraphics/reason
-           (rejection-data #(encode (ready-state)
-                                    [external-camera (dissoc external-mesh :texture/source)])))))
-  (is (= :unsupported-op
+(deftest legacy-profile-refuses-lit-meshes
+  (is (= :wgpu/unsupported
          (:dao.postgraphics/reason
            (rejection-data #(encode (ready-state)
                                     [external-camera
@@ -1616,36 +1612,25 @@
                                                      :target/format :depth :target/sample-count 4}))))))
 
 
-(deftest v8-3-csm-and-ssao-post-encode-and-cycle-rig
-  (let [mat16 [1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0]
+(deftest v8-3-legacy-ssao-post-encode-and-cycle-rig
+  (let [mat16 (m/identity-mat4)
         frame [{:op/kind :target/push :target/id :c0 :target/width 32 :target/height 32 :target/format :depth}
-               {:op/kind :target/pop}
-               {:op/kind :target/push :target/id :c1 :target/width 32 :target/height 32 :target/format :depth}
                {:op/kind :target/pop}
                {:op/kind :target/push :target/id :ao :target/width 32 :target/height 32 :target/format :rgba8}
                {:op/kind :draw/post :post/kernel :ssao-r1
                 :post/inputs {:depth :c0}
                 :post/params {:inv-projection mat16 :radius 0.5 :bias 0.02}}
                {:op/kind :target/pop}
-               {:op/kind :camera3d/set :camera3d/projection :perspective
-                :camera3d/fov 45.0 :camera3d/near 0.1 :camera3d/far 50.0}
-               (assoc external-mesh
-                      :shadow/source {:cascades [{:target/id :c0 :world-to-shadow mat16 :split-depth 10.0 :bias 0.001}
-                                                 {:target/id :c1 :world-to-shadow mat16 :split-depth 40.0 :bias 0.002}]
-                                      :filter :pcf-2x2-r1})
                {:op/kind :draw/post :post/kernel :ssao-bilateral-blur-r1
                 :post/inputs {:color :ao :depth :c0}
                 :post/params {:spatial-sigma 1.2 :depth-sigma 0.02}}]
-        imported (cycle-rig (update (rig {}) :r renderer/handle-effect (assoc external-import :native/handle 1234)))
-        _ (terminal/put-frame! (:frames imported) frame)
-        rendered (cycle-rig imported)
-        records (submit-records rendered)
-        tex-binds (filterv #(= :texture (:op %)) records)]
+        setup (rig {})
+        _ (terminal/put-frame! (:frames setup) frame)
+        rendered (cycle-rig setup)
+        records (submit-records rendered)]
     (is (some #(= :wgpu/frame-presented (:event %)) (values (:events rendered))))
     (is (empty? (filter #(= :wgpu/error (:event %)) (values (:events rendered)))))
-    (is (some #(= :wgpu/submit-frame (:effect %)) (values (:effects rendered))))
-    ;; Mesh binds external slot 0 + cascade depth slots 1..2; post binds input slots 0..M
-    (is (some #(= [0 1 2] %) (partition 3 1 (mapv :slot tex-binds))))
+    (is (= [0 0 1] (mapv :slot (filter #(= :texture (:op %)) records))))
     ;; Wire cfg domains for kinds 7 & 8 and invalid kind 9 / texture-sample-kind 1
     (is (= {:version 1 :kind 7 :color-format 2 :depth-attachment 1 :depth-state 1 :texture-sample-kind 0 :sample-count 1}
            (b/decode-cfg (b/encode-cfg {:kind 7 :color-format 2 :depth-attachment 1 :depth-state 1 :texture-sample-kind 0}))))
@@ -3136,3 +3121,708 @@
                   sig (last (filter #(= :dao.terminal/rejection (:message/kind %)) (values (:signals rejected))))]
               (is (= :wgpu/resource-budget-exceeded (:reason sig)))
               (is (contains? (get-in rejected [:r :persistent-targets]) :cache/rt)))))))))
+
+
+(deftest v10-phase3-draw-mesh-2d-u16-padding-u32-and-empty-noop
+  (let [setup (-> (layout2-rig-cfg {} {:resource/retain-cpu? false})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        single-tri [{:op/kind :draw/mesh-2d
+                     :vertices [[0 0] [20 0] [0 20]]
+                     :indices [[0 1 2]]
+                     :color [1 0 0 1]
+                     :resource/id :tri-2d
+                     :resource/revision 1}]
+        _ (terminal/put-frame! (:frames setup) single-tri)
+        s1 (cycle-rig setup)
+        fx1 (values (:effects s1))
+        recs1 (submit-records s1)
+        idx-rec (first (filter #(= :index (:op %)) recs1))
+        draw-rec (first (filter #(= :draw-indexed (:op %)) recs1))
+        idx-write (first (filter #(and (= :wgpu/write-buffer (:effect %))
+                                       (= (:buffer-id idx-rec) (:res/id %)))
+                                 fx1))]
+    (is (= 0 (get-in s1 [:r :terminal :presented-frame-id])))
+    (is (= 0 (:fmt idx-rec)) "Single triangle (3 vertices <= 65535) uses Uint16")
+    (is (= 3 (:index-count draw-rec)) "Logical index count stays 3")
+    (is (= 8 (bytes/length (:data-bytes idx-write)))
+        "Odd Uint16 index upload pads 6 bytes with 2 trailing zero bytes to 8 bytes")
+    (is (= [0 0 1 0 2 0 0 0] (bytes/to-vector (:data-bytes idx-write))))
+    (is (every? #(nil? (:bytes %)) (vals (get-in s1 [:r :static-buffers]))))
+    (is (some #(and (vector? %) (= :vertex (first %)) (= :packed12f (nth % 2)))
+              (keys (get-in s1 [:r :static-buffers]))))
+    (is (some #(and (vector? %) (= :index (first %)) (= :u16 (nth % 2)))
+              (keys (get-in s1 [:r :static-buffers]))))
+    ;; Empty vertices / indices are clean no-ops with zero GPU allocations or draws.
+    (let [before-fx (count fx1)
+          _ (terminal/put-frame! (:frames s1) [{:op/kind :draw/mesh-2d :vertices [] :indices []}
+                                               {:op/kind :draw/mesh-2d :vertices [[0 0] [1 0] [0 1]] :indices []}])
+          s2 (cycle-rig s1)
+          recs2 (submit-records s2)
+          new-fx (drop before-fx (values (:effects s2)))]
+      (is (= 1 (get-in s2 [:r :terminal :presented-frame-id])))
+      (is (empty? (filter #(#{:draw :draw-indexed} (:op %)) recs2)))
+      (is (not-any? #(= :wgpu/create-buffer (:effect %)) new-fx)))
+    ;; 65535 (Uint16 max boundary) stays Uint16 while 65536 switches to Uint32 (format = 1).
+    (let [verts-65535 (vec (repeat 65535 [0.0 0.0]))
+          _ (terminal/put-frame! (:frames s1) [{:op/kind :draw/mesh-2d
+                                                :vertices verts-65535
+                                                :indices [[0 1 65534]]
+                                                :color [1 1 0 1]
+                                                :resource/id :boundary-u16
+                                                :resource/revision 1}])
+          s-u16 (cycle-rig s1)
+          recs-u16 (submit-records s-u16)
+          idx-u16 (first (filter #(= :index (:op %)) recs-u16))
+          verts-65536 (vec (repeat 65536 [0.0 0.0]))
+          _ (terminal/put-frame! (:frames s-u16) [{:op/kind :draw/mesh-2d
+                                                   :vertices verts-65536
+                                                   :indices [[0 1 65535]]
+                                                   :color [0 1 0 1]
+                                                   :resource/id :big-2d
+                                                   :resource/revision 1}])
+          s3 (cycle-rig s-u16)
+          recs3 (submit-records s3)
+          idx3 (first (filter #(= :index (:op %)) recs3))]
+      (is (= 0 (:fmt idx-u16)) "65535 vertices still fit in Uint16 (format = 0)")
+      (is (= 1 (:fmt idx3)) "65536 vertices switch to Uint32 (format = 1)")
+      (is (= 3 (:index-count (first (filter #(= :draw-indexed (:op %)) recs3)))))
+      (is (some #(and (vector? %) (= :index (first %)) (= :u16 (nth % 2)))
+                (keys (get-in s-u16 [:r :static-buffers]))))
+      (is (some #(and (vector? %) (= :index (first %)) (= :u32 (nth % 2)))
+                (keys (get-in s3 [:r :static-buffers])))))))
+
+
+(deftest v10-phase3-gpu-instancing-quantization-and-chunking
+  ;; Negotiate small storage binding limit: max_storage_buffer_binding_size = 144 -> capacity = 2/chunk.
+  ;; Alignment = 256 -> chunk 0 at offset 0 (count 2), chunk 1 at offset 256 (count 1).
+  (let [setup (-> (layout2-rig {:max_storage_buffer_binding_size 144
+                                :min_storage_buffer_offset_alignment 256})
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  cycle-rig)
+        img (make-rgba-image 2 2 255 :resource/id :inst-tex :resource/revision 1)
+        instances [{:pos-scale [1 2 1 1] :uv-rect [0 0 1 1] :rotation 0.0 :color [0.5 0.0 1.0 0.5]}
+                   {:pos-scale [10 20 2 2] :uv-rect [0 0 1 1] :rotation 0.25 :color [0.0 1.0 0.0 1.0]}
+                   {:pos-scale [33 44 1.5 2.5] :uv-rect [0.25 0.5 0.5 0.5] :rotation 0.5 :color [0.25 0.5 0.75 1.0]}]
+        _ (terminal/put-frame! (:frames setup)
+                               [{:op/kind :draw/image :rect [0 0 8 8] :image/source img
+                                 :instances instances}])
+        s1 (cycle-rig setup)
+        fx1 (values (:effects s1))
+        recs1 (submit-records s1)
+        lights-recs (filterv #(= :lights (:op %)) recs1)
+        draw-recs (filterv #(= :draw (:op %)) recs1)
+        inst-buf-id (:buffer-id (first lights-recs))
+        inst-write (first (filter #(and (= :wgpu/write-buffer (:effect %))
+                                        (= inst-buf-id (:res/id %)))
+                                  fx1))
+        raw (bytes/to-vector (:data-bytes inst-write))
+        chunk0-hdr-count (b/read-uint (:data-bytes inst-write) 0 4)
+        ;; In chunk 0, instance 0 starts at offset 48, color_rgba8 at offset 48 + 36 = 84.
+        q0-rgba (subvec raw 84 88)
+        ;; Chunk 1 starts at offset 256: 48B header (count=1) + 48B instance 2 (color at 256+48+36 = 340).
+        chunk1-hdr-count (b/read-uint (:data-bytes inst-write) 256 4)
+        q2-rgba (subvec raw 340 344)]
+    (is (= 0 (get-in s1 [:r :terminal :presented-frame-id])))
+    (is (= #{4} (set (for [e fx1 :when (= :wgpu/create-pipeline (:effect e))]
+                       (:kind (b/decode-cfg (:cfg-bytes e) :layout-2))))))
+    (is (= [{:offset 0 :count 2} {:offset 256 :count 1}]
+           (mapv #(select-keys % [:offset :count]) lights-recs)))
+    (is (= [2 1] (mapv :instance-count draw-recs)))
+    (is (= 2 chunk0-hdr-count))
+    (is (= 1 chunk1-hdr-count))
+    (is (= [128 0 255 128] q0-rgba) "Round-half-up 0.5 -> 128 packed LE into u32 color_rgba8")
+    (is (= [64 128 191 255] q2-rgba))
+    (is (some #(and (vector? %) (= :storage (first %)) (= :instances (nth % 2)))
+              (keys (get-in s1 [:r :static-buffers]))))
+    ;; Untextured instanced :draw/mesh-2d binds placeholder + op 10 + draw-indexed.
+    (terminal/put-frame! (:frames s1)
+                         [{:op/kind :draw/mesh-2d
+                           :vertices [[0 0] [4 0] [0 4]]
+                           :indices [[0 1 2]]
+                           :instances instances}])
+    (let [s2 (cycle-rig s1)
+          recs2 (submit-records s2)
+          di (filterv #(= :draw-indexed (:op %)) recs2)
+          l2 (filterv #(= :lights (:op %)) recs2)]
+      (is (= 1 (get-in s2 [:r :terminal :presented-frame-id])))
+      (is (= [2 1] (mapv :instance-count di)))
+      (is (= [0 256] (mapv :offset l2))))
+    ;; Empty :instances [] is a valid no-op.
+    (terminal/put-frame! (:frames s1) [{:op/kind :draw/image :rect [0 0 8 8] :image/source img :instances []}])
+    (let [s3 (cycle-rig s1)
+          recs3 (submit-records s3)]
+      (is (empty? (filter #(#{:draw :draw-indexed} (:op %)) recs3))))))
+
+
+(deftest v10-phase3-sequence-planned-stencil-clipping-and-minor-retire-fix
+  ;; 1. Depth-preserving 3D -> offscreen -> nested stencil-clipped 2D -> 3D on :default & :secondary & 4x MSAA.
+  (let [setup (-> (layout2-rig)
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+                  (update :r renderer/handle-effect
+                          (surface-request :wgpu/attach-surface :secondary {:width 64 :height 64}))
+                  (update :r renderer/handle-effect (assoc external-import :native/handle 1234))
+                  (update :r renderer/handle-effect
+                          {:effect :wgpu/create-persistent-target :device-epoch 1
+                           :target/id :msaa/resolve :width 32 :height 32 :format :rgba8})
+                  cycle-rig)
+        _ (terminal/put-frame! (:frames setup)
+                               [{:op/kind :target/push :target/id :msaa/resolve :target/persistent? true
+                                 :target/load :clear :target/next-revision 1}
+                                {:op/kind :target/pop}])
+        setup (cycle-rig setup)
+        mixed-ops [external-camera
+                   {:op/kind :state/depth-test :enabled true}
+                   {:op/kind :state/depth-write :enabled true}
+                   external-mesh
+                   ;; Intervening offscreen pass isolates target while keeping :default's depth chain intact.
+                   {:op/kind :target/push :target/id :off :target/width 16 :target/height 16 :target/format :rgba8}
+                   {:op/kind :draw/fill-rect :rect [0 0 8 8] :color [0 1 0 1]}
+                   {:op/kind :target/pop}
+                   ;; Scissor clip under translate-only ancestry, then stencil-clipped 2D nested mix (oriented-rect + path).
+                   {:op/kind :clip/push-rect :rect [0 0 40 40]}
+                   {:op/kind :transform/push :rotate 0.25}
+                   {:op/kind :clip/push-oriented-rect :rect [4 4 30 30]}
+                   {:op/kind :transform/push :translate [2 3]}
+                   {:op/kind :clip/push-path :segments [[:move-to 0 0] [:line-to 20 0] [:line-to 10 20] [:close]]
+                    :fill-rule :evenodd}
+                   {:op/kind :draw/fill-rect :rect [0 0 16 16] :color [1 0 0 1]}
+                   {:op/kind :clip/pop}
+                   {:op/kind :transform/pop}
+                   ;; Transform changes after inner pop; outer clip 1's pop still replays saved push-time transform/scissor!
+                   {:op/kind :transform/push :scale [2 2]}
+                   {:op/kind :draw/fill-rect :rect [5 5 10 10] :color [0 0 1 1]}
+                   {:op/kind :transform/pop}
+                   {:op/kind :clip/pop}
+                   {:op/kind :transform/pop}
+                   {:op/kind :clip/pop}
+                   ;; Follow-up 3D mesh after stencil pop must still use depth_attachment = 2 & depth_state = 3.
+                   external-mesh]
+        _ (terminal/put-frame! (:frames setup) mixed-ops)
+        s1 (cycle-rig setup)
+        fx1 (values (:effects s1))
+        recs1 (submit-records s1)
+        begins1 (filterv #(= :begin-pass (:op %)) recs1)
+        default-pass0 (first begins1)
+        offscreen-pass1 (second begins1)
+        default-pass2 (nth begins1 2)
+        tex-descs1 (mapv #(b/decode-descriptor :texture (:desc-bytes %) :layout-2)
+                         (filter #(= :wgpu/create-texture (:effect %)) fx1))
+        pipes1 (into {} (for [e fx1 :when (= :wgpu/create-pipeline (:effect e))]
+                          [(:res/id e) (b/decode-cfg (:cfg-bytes e) :layout-2)]))
+        draws-in-pass2 (take-while #(not= :end-pass (:op %))
+                                   (drop 1 (drop-while #(not= default-pass2 %) recs1)))
+        kind16-cmds (partition-by #(= :stencil-ref (:op %)) draws-in-pass2)
+        stencil-pushes (filterv #(and (= :pipeline (:op %))
+                                      (= 16 (:kind (get pipes1 (:pipeline-id %))))
+                                      (= 2 (:stencil-mode (get pipes1 (:pipeline-id %)))))
+                                draws-in-pass2)
+        stencil-pops (filterv #(and (= :pipeline (:op %))
+                                    (= 16 (:kind (get pipes1 (:pipeline-id %))))
+                                    (= 3 (:stencil-mode (get pipes1 (:pipeline-id %)))))
+                              draws-in-pass2)
+        stencil-refs (mapv :ref (filter #(= :stencil-ref (:op %)) draws-in-pass2))
+        kind16-has-tex-or-lights?
+        (some (fn [[_ pipe-id]]
+                (= 16 (:kind (get pipes1 pipe-id))))
+              (keep-indexed (fn [idx r]
+                              (when (and (= :pipeline (:op r))
+                                         (= 16 (:kind (get pipes1 (:pipeline-id r)))))
+                                ;; Scan up to next :draw for op 9 or op 10
+                                (let [tail (take-while #(not= :draw (:op %))
+                                                       (drop idx (vec draws-in-pass2)))]
+                                  (when (some #(#{:texture :lights} (:op %)) tail)
+                                    [idx (:pipeline-id r)]))))
+                            draws-in-pass2))
+        unclipped-3d-pipes (filter #(and (= 3 (:kind %)) (= 0 (:stencil-mode %))) (vals pipes1))]
+    (is (some? kind16-cmds))
+    (is (= 1 (get-in s1 [:r :terminal :presented-frame-id])))
+    (is (pos? (:depth-id default-pass0)) "Chain planner allocates Depth24PlusStencil8 from Pass 0")
+    (is (= (:depth-id default-pass0) (:depth-id default-pass2))
+        "Pass 2 inherits the exact same Depth24PlusStencil8 view from Pass 0")
+    (is (= 1 (:depth-load default-pass0)) "Pass 0 clears depth+stencil")
+    (is (= 0 (:depth-load default-pass2)) "Pass 2 loads Pass 0's preserved depth + stencil")
+    (is (some #(= 6 (:format %)) tex-descs1))
+    (is (not= (:depth-id offscreen-pass1) (:depth-id default-pass0)))
+    (is (= 2 (count stencil-pushes)))
+    (is (= 2 (count stencil-pops)))
+    ;; Refs: push0(0), push1(1), draw2(2), pop1(2), draw1(1), pop0(1)
+    (is (= [0 1 2 2 1 1] stencil-refs))
+    (is (nil? kind16-has-tex-or-lights?) "kind 16 stencil draws never bind op 9 or op 10")
+    (is (every? #(and (= 2 (:depth-attachment %)) (= 3 (:depth-state %))) unclipped-3d-pipes)
+        "3D mesh depth state remains enabled for depth_attachment == 2")
+    ;; Verify secondary surface chain planning & 4x MSAA stencil clipping.
+    (let [before-fx2 (count (values (:effects s1)))
+          _ (terminal/put-frame! (:frames s1) {:surface/id :secondary :frame mixed-ops})
+          s2 (cycle-rig s1)
+          fx2 (drop before-fx2 (values (:effects s2)))
+          sec-tex-descs (mapv #(b/decode-descriptor :texture (:desc-bytes %) :layout-2)
+                              (filter #(= :wgpu/create-texture (:effect %)) fx2))
+          msaa-ops [{:op/kind :target/push :target/id :msaa :target/width 32 :target/height 32
+                     :target/sample-count 4 :target/resolve-to :msaa/resolve}
+                    {:op/kind :clip/push-oriented-rect :rect [2 2 20 20]}
+                    {:op/kind :draw/fill-rect :rect [0 0 16 16] :color [1 1 0 1]}
+                    {:op/kind :clip/pop}
+                    {:op/kind :target/pop}]
+          before-fx3 (count (values (:effects s2)))
+          _ (terminal/put-frame! (:frames s2) msaa-ops)
+          s3 (cycle-rig s2)
+          fx3 (drop before-fx3 (values (:effects s3)))
+          msaa-texs (mapv #(b/decode-descriptor :texture (:desc-bytes %) :layout-2)
+                          (filter #(= :wgpu/create-texture (:effect %)) fx3))
+          msaa-pipes (mapv #(b/decode-cfg (:cfg-bytes %) :layout-2)
+                           (filter #(= :wgpu/create-pipeline (:effect %)) fx3))]
+      (is (= 2 (get-in s2 [:r :terminal :presented-frame-id])))
+      (is (some #(= 6 (:format %)) sec-tex-descs)
+          "Secondary surface chain allocates its own Depth24PlusStencil8 attachment")
+      (is (some #(and (= :wgpu/submit-frame (:effect %)) (= :secondary (:surface/id %))) fx2))
+      (is (= 3 (get-in s3 [:r :terminal :presented-frame-id])))
+      (is (some #(and (= 4 (:sample-count %)) (= 6 (:format %))) msaa-texs)
+          "4x MSAA stencil-clipped target allocates 4x Depth24PlusStencil8")
+      (is (some #(and (= 16 (:kind %)) (= 4 (:sample-count %)) (= 2 (:stencil-mode %))) msaa-pipes))
+      (is (some #(and (= 0 (:kind %)) (= 4 (:sample-count %)) (= 1 (:stencil-mode %))) msaa-pipes)))
+    ;; Carried Phase 2 MINOR fix: destroying an in-flight persistent target waits via :drop-on-settle?.
+    (let [s-minor (-> (layout2-rig)
+                      (update :r renderer/handle-effect
+                              (surface-request :wgpu/attach-surface :primary {:width 32 :height 32}))
+                      cycle-rig)
+          r0 (:r s-minor)
+          r-creating (renderer/handle-effect r0 {:effect :wgpu/create-persistent-target
+                                                 :device-epoch 1 :target/id :p-fly
+                                                 :width 4 :height 4 :format :rgba8})
+          create-fx (:outbound-pending r-creating)
+          r-destroyed (renderer/handle-effect r-creating {:effect :wgpu/destroy-persistent-target
+                                                          :device-epoch 1 :target/id :p-fly})
+          imm-destroys (filter #(= :wgpu/destroy-resource (:effect %))
+                               (drop (count create-fx)
+                                     (:outbound-pending r-destroyed)))]
+      (is (empty? imm-destroys)
+          "In-flight target textures route through :drop-on-settle? instead of premature destroy")
+      (is (every? :drop-on-settle? (vals (select-keys (:pending-target-creates r-destroyed)
+                                                      (keys (:pending-target-creates r-destroyed))))))
+      (let [s-inflight (assoc s-minor :r r-destroyed)
+            s-settled (settle-rig s-inflight)]
+        (is (nil? (get-in s-settled [:r :persistent-targets :p-fly])))
+        (is (empty? (get-in s-settled [:r :pending-target-creates])))
+        (is (= 0 (get-in s-settled [:r :residency-buckets :quarantined-destroy-bytes])))))))
+
+
+(deftest v10-phase3-destroying-batch-failure-orders
+  (let [prepare-batch
+        (fn []
+          (let [s (-> (layout2-rig)
+                      (update :r renderer/handle-effect
+                              (surface-request :wgpu/attach-surface :primary {:width 32 :height 32}))
+                      cycle-rig)
+                s-created (-> s
+                              (update :r renderer/handle-effect
+                                      {:effect :wgpu/create-persistent-target
+                                       :device-epoch 1 :target/id :p-batch
+                                       :width 4 :height 4 :format :rgba8})
+                              settle-rig)
+                color-id (get-in s-created [:r :persistent-targets :p-batch :allocation :texture-ids 0])
+                before-fx (count (:outbound-pending (:r s-created)))
+                r-dest (renderer/handle-effect (:r s-created)
+                                               {:effect :wgpu/destroy-persistent-target
+                                                :device-epoch 1 :target/id :p-batch})
+                batch-ev (get-in r-dest [:evicting-resources color-id])
+                batch-fx (vec (drop before-fx (:outbound-pending r-dest)))]
+            {:r-dest r-dest :color-id color-id :batch-ev batch-ev :batch-fx batch-fx}))]
+    ;; Order 1: child view destroy fails while parent destroy succeeds later.
+    (let [{:keys [r-dest color-id batch-ev]} (prepare-batch)
+          view-req (first (:pending-view-reqs batch-ev))
+          parent-req (:parent-req batch-ev)]
+      (is (= :destroying-batch (:phase batch-ev)))
+      (is (= :quarantined (get-in r-dest [:texture-ledger color-id :bucket])))
+      (let [r-view-fail (renderer/handle-event r-dest {:event :wgpu/error :device-epoch 1
+                                                       :req/id view-req :code -7})
+            r-parent-ok (renderer/handle-event r-view-fail {:event :wgpu/ok :device-epoch 1
+                                                            :req/id parent-req})]
+        (is (nil? (get-in r-view-fail [:evicting-resources color-id])))
+        (is (= :quarantined (get-in r-parent-ok [:texture-ledger color-id :bucket])))
+        (is (pos? (get-in r-parent-ok [:residency-buckets :quarantined-destroy-bytes])))))
+    ;; Order 2: child view destroy succeeds, then parent destroy fails.
+    (let [{:keys [r-dest color-id batch-ev]} (prepare-batch)
+          view-reqs (vec (:pending-view-reqs batch-ev))
+          parent-req (:parent-req batch-ev)
+          r-after-views (reduce (fn [st rid]
+                                  (renderer/handle-event st {:event :wgpu/ok :device-epoch 1 :req/id rid}))
+                                r-dest view-reqs)
+          r-parent-fail (renderer/handle-event r-after-views {:event :wgpu/error :device-epoch 1
+                                                              :req/id parent-req})]
+      (is (= :destroying-batch (get-in r-after-views [:evicting-resources color-id :phase])))
+      (is (nil? (get-in r-parent-fail [:evicting-resources color-id])))
+      (is (= :quarantined (get-in r-parent-fail [:texture-ledger color-id :bucket])))
+      (is (pos? (get-in r-parent-fail [:residency-buckets :quarantined-destroy-bytes]))))))
+
+
+(deftest stencil-clipped-post-requires-explicit-capability
+  (let [source [{:op/kind :target/push :target/id :src :target/width 16 :target/height 16}
+                {:op/kind :target/pop}]
+        post {:op/kind :draw/post :post/kernel :blur5-x-r1 :post/inputs {:color :src}}
+        unclipped (lower/lower-frame (conj source post) config)
+        clipped (lower/lower-frame (into source [{:op/kind :clip/push-oriented-rect :rect [0 0 8 8]}
+                                                 post {:op/kind :clip/pop}])
+                                   config)
+        caps {:version 2 :stencil-clip true :layout-2-post true}]
+    (doseq [host [nil caps (assoc caps :stencil-clip-post false)]]
+      (is (= [false :stencil-clip-post]
+             ((juxt :supported? :capability) (renderer/frame-supported? host clipped))))
+      (is (:supported? (renderer/frame-supported? host unclipped))))
+    (is (:supported? (renderer/frame-supported? (assoc caps :stencil-clip-post true) clipped)))))
+
+
+(deftest v10-phase3-layout1-refuses-phase3-ops-with-wgpu-unsupported
+  ;; Both layout-1 mocks (:legacy-mock) and decoded raw native layout-1 capabilities
+  ;; (omitting layout-2 keys) must reject Phase 3 ops atomically with :wgpu/unsupported.
+  (let [raw-l1-caps {:version 1
+                     :enabled-features [0 0]
+                     :compression/features #{}
+                     :formats {1 {:renderable? true :blendable? true :filterable? true}}
+                     :min_uniform_buffer_offset_alignment 256
+                     :min_storage_buffer_offset_alignment 256
+                     :max_texture_dimension_2d 8192
+                     :max_storage_buffer_binding_size 134217728
+                     :max_bind_groups 4}
+        stencil-frame [{:op/kind :clip/push-oriented-rect :rect [2 2 10 10]}
+                       {:op/kind :draw/fill-rect :rect [0 0 8 8] :color [1 0 0 1]}
+                       {:op/kind :clip/pop}]
+        instanced-frame [{:op/kind :draw/image
+                          :image/source (make-rgba-image 2 2 255 :resource/id :inst-l1 :resource/revision 1)
+                          :rect [0 0 8 8]
+                          :instances [{:pos-scale [0 0 1 1] :color [1 0 0 1]}]}]
+        mesh2d-frame [{:op/kind :draw/mesh-2d
+                       :vertices [[0 0] [10 0] [10 10]]
+                       :indices [[0 1 2]]
+                       :color [1 0 0 1]}]]
+    (doseq [[frame expected-cap] [[stencil-frame :stencil-clip]
+                                  [instanced-frame :instanced-2d]
+                                  [mesh2d-frame :mesh-2d]]]
+      (let [res (renderer/frame-supported? raw-l1-caps (lower/lower-frame frame config))]
+        (is (false? (:supported? res)))
+        (is (= expected-cap (:capability res))))
+      (let [setup (rig {})
+            before-fx (count (values (:effects setup)))
+            _ (terminal/put-frame! (:frames setup) frame)
+            s1 (cycle-rig setup)
+            sig (last (values (:signals s1)))]
+        (is (= :dao.terminal/rejection (:message/kind sig)))
+        (is (= :wgpu/unsupported (:reason sig)))
+        (is (= before-fx (count (values (:effects s1))))
+            "Refusal emits zero GPU resource effects")))))
+
+
+(defn- msdf-bytes-rgba
+  [w h]
+  (bytes/from-vector
+    (vec (mapcat (fn [[_ _]] [200 180 160 255])
+                 (for [y (range h) x (range w)] [x y])))))
+
+
+(defn- make-phase4-msdf-atlas
+  [{:keys [atlas-id generation width height pad-px px-range texture]
+    :or {atlas-id :p4/msdf generation 1 width 64 height 64 pad-px 4.0 px-range 8.0}}]
+  {:atlas/id atlas-id
+   :atlas/generation generation
+   :atlas/kind :msdf
+   :atlas/width width
+   :atlas/height height
+   :atlas/px-range px-range
+   :atlas/em-size 20.0
+   :atlas/line-height 24.0
+   :atlas/pad-px pad-px
+   :atlas/texture (or texture {:width width :height height :rgba (msdf-bytes-rgba width height)})
+   :atlas/fallback 0xFFFD
+   :atlas/glyphs {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                        :u0 (/ 8.0 width) :v0 (/ 8.0 height)
+                        :u1 (/ 20.0 width) :v1 (/ 28.0 height)}
+                  0x42 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                        :u0 (/ 28.0 width) :v0 (/ 8.0 height)
+                        :u1 (/ 40.0 width) :v1 (/ 28.0 height)}
+                  0x03A9 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                          :u0 (/ 8.0 width) :v0 (/ 34.0 height)
+                          :u1 (/ 20.0 width) :v1 (/ 54.0 height)}
+                  0xFFFD {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                          :u0 (/ 28.0 width) :v0 (/ 34.0 height)
+                          :u1 (/ 40.0 width) :v1 (/ 54.0 height)}}})
+
+
+(defn- uniform-floats-for-records
+  [rig recs]
+  (let [fx (values (:effects rig))
+        writes (into {} (keep (fn [e]
+                                (when (= :wgpu/write-buffer (:effect e))
+                                  [(:res/id e) (:data-bytes e)]))
+                              fx))]
+    (mapv (fn [u]
+            (let [buf (get writes (:buffer-id u))
+                  off (:arena-offset u)]
+              (mapv #(b/read-f32 buf (+ off (* 4 %))) (range 48))))
+          (filter #(= :uniforms (:op %)) recs))))
+
+
+(deftest v10-phase4-layout2-msdf-routing-cache-keys-and-legacy-refusal
+  (let [msdf (make-phase4-msdf-atlas {})
+        new-l2-setup (fn []
+                       (-> (layout2-rig)
+                           (update :r renderer/handle-effect
+                                   (surface-request :wgpu/attach-surface :primary {:width 128 :height 128}))
+                           cycle-rig))
+        submit-l2 (fn [r-st frame]
+                    (terminal/put-frame! (:frames r-st) frame)
+                    (let [nxt (cycle-rig r-st)
+                          sub (last (filter #(= :wgpu/submit-frame (:effect %)) (values (:effects nxt))))
+                          recs (:records (b/decode-commands (:cmd-bytes sub) :layout-2))]
+                      [nxt recs (values (:effects nxt))]))]
+    ;; 1. Layout-2 routes :draw/text (including alpha & MSDF) through builtin kind 12 (fs_glyph).
+    (let [[s1 recs1 fx1] (submit-l2 (new-l2-setup)
+                                    [{:op/kind :draw/text :text "AB" :position [10 20] :font-size 20.0}])
+          pipe-cfgs (keep (fn [e]
+                            (when (= :wgpu/create-pipeline (:effect e))
+                              (b/decode-cfg (:cfg-bytes e) :layout-2)))
+                          fx1)
+          ufloats1 (uniform-floats-for-records s1 recs1)]
+      (is (some #(= 12 (:kind %)) pipe-cfgs) "layout-2 :draw/text compiles builtin kind 12 fs_glyph")
+      (is (= 0.0 (nth (first ufloats1) 32)) "Embedded :alpha atlas emits effects.x = 0.0")
+      (is (= 0.0 (nth (first ufloats1) 35)) "No halo emits effects.w = 0.0"))
+
+    ;; 2. 0.006 px -> 0.00 px boundary verification in shader Parameters.effects.w vs 0.015 px -> 0.01 px.
+    (let [[s-below recs-b _] (submit-l2 (new-l2-setup)
+                                        [{:op/kind :draw/text :text "A" :position [10 20] :font-size 20.0
+                                          :font/atlas msdf :halo-width 0.006 :halo-color [1 0 0 1]}])
+          [s-above recs-a _] (submit-l2 s-below [{:op/kind :draw/text :text "A" :position [10 20] :font-size 20.0
+                                                  :font/atlas msdf :halo-width 0.015 :halo-color [1 0 0 1]}])
+          ub (first (uniform-floats-for-records s-below recs-b))
+          ua (first (uniform-floats-for-records s-above recs-a))]
+      (is (= 1.0 (nth ub 32)))
+      (is (= 8.0 (nth ub 33)))
+      (is (= 0.0 (nth ub 35)) "0.006 px floors to 0.00 px in Parameters.effects.w")
+      (is (< (m/mabs (- (nth ua 35) 0.01)) 1.0e-5) "0.015 px floors to 0.01 px in Parameters.effects.w")
+      (is (= [1.0 0.0 0.0 1.0] (subvec ua 28 32)) "Parameters.stroke encodes halo color"))
+
+    ;; 3. Curved multi-glyph :path under nonuniform scale emits distinct contiguous equal-q_g draws.
+    (let [aniso-msdf (assoc (make-phase4-msdf-atlas {:pad-px 2.0 :px-range 4.0})
+                            :atlas/glyphs
+                            {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                   :u0 (/ 4.0 64.0) :v0 (/ 2.0 64.0) :u1 (/ 28.0 64.0) :v1 (/ 62.0 64.0)}
+                             0x42 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                   :u0 (/ 32.0 64.0) :v0 (/ 2.0 64.0) :u1 (/ 56.0 64.0) :v1 (/ 62.0 64.0)}
+                             0xFFFD {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                     :u0 (/ 4.0 64.0) :v0 (/ 2.0 64.0) :u1 (/ 28.0 64.0) :v1 (/ 62.0 64.0)}})
+          frame [{:op/kind :transform/push :scale [1.0 4.0]}
+                 {:op/kind :draw/text :text "AABB" :position [0 0] :font-size 20.0
+                  :font/atlas aniso-msdf :halo-width 0.8 :halo-color [1 0 0 1]
+                  :path [[0 0] [24 0] [24 48]] :glyphs-transform? true}
+                 {:op/kind :transform/pop}]
+          [s-curved recs-c _] (submit-l2 (new-l2-setup) frame)
+          draws (filterv #(= :draw (:op %)) recs-c)
+          ufloats-c (uniform-floats-for-records s-curved recs-c)]
+      (is (= 2 (count draws)) "Contiguous equal-q_g runs partition AA and BB into 2 draws")
+      (is (= [12 12] (mapv :vertex-count draws)))
+      (is (= [0 12] (mapv :first-vertex draws)))
+      (is (< (m/mabs (- (nth (first ufloats-c) 35) 0.8)) 1.0e-5))
+      (is (< (m/mabs (- (nth (second ufloats-c) 35) 0.66)) 1.0e-5)))
+
+    ;; 4. Cache-key distinctness: distinct anchors, colors, scales in both screen & transformed modes.
+    (let [[s1 _ _] (submit-l2 (new-l2-setup)
+                              [{:op/kind :draw/text :text "A" :position [10 10] :font-size 20.0
+                                :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :color [1 1 1 1]}])
+          vbuf-count (fn [st] (count (filter #(= :vertex (first %)) (keys (get-in st [:r :static-buffers])))))
+          c1 (vbuf-count s1)
+          ;; Distinct anchor -> new buffer
+          [s2 _ _] (submit-l2 s1 [{:op/kind :draw/text :text "A" :position [20 10] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :color [1 1 1 1]}])
+          c2 (vbuf-count s2)
+          ;; Distinct color -> new buffer
+          [s3 _ _] (submit-l2 s2 [{:op/kind :draw/text :text "A" :position [20 10] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :color [0 1 0 1]}])
+          c3 (vbuf-count s3)
+          ;; :glyphs-transform? true at scale 1 vs scale 2 -> distinct buffers because per-glyph-halo-expansions differ!
+          [s4 _ _] (submit-l2 s3 [{:op/kind :transform/push :scale [1 1]}
+                                  {:op/kind :draw/text :text "A" :position [5 5] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :glyphs-transform? true}
+                                  {:op/kind :transform/pop}])
+          c4 (vbuf-count s4)
+          ;; Pan (translate only, identical scale [1 1]) -> reuses cached buffer!
+          [s5 _ _] (submit-l2 s4 [{:op/kind :transform/push :translate [30 40]}
+                                  {:op/kind :draw/text :text "A" :position [5 5] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :glyphs-transform? true}
+                                  {:op/kind :transform/pop}])
+          c5 (vbuf-count s5)
+          ;; Scale [2 2] -> different local halo expansion -> new buffer!
+          [s6 _ _] (submit-l2 s5 [{:op/kind :transform/push :scale [2 2]}
+                                  {:op/kind :draw/text :text "A" :position [5 5] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1] :glyphs-transform? true}
+                                  {:op/kind :transform/pop}])
+          c6 (vbuf-count s6)]
+      (is (> c2 c1))
+      (is (> c3 c2))
+      (is (> c4 c3))
+      (is (= c5 c4) "Translation-only change in :glyphs-transform? reuses vertex buffer")
+      (is (> c6 c5) "Scale change altering per-glyph halo expansion creates distinct buffer"))
+
+    ;; 5. Non-ASCII Unicode MSDF + GPU [:atlas id gen] reader tracking parity.
+    (let [gpu-msdf (make-phase4-msdf-atlas {:texture [:atlas :glyph-atlas 1]})
+          setup-atlas (-> (new-l2-setup)
+                          (update :r renderer/handle-effect
+                                  {:effect :wgpu/create-atlas :device-epoch 1
+                                   :atlas/id :glyph-atlas :atlas/generation 1
+                                   :width 64 :height 64 :format :rgba8})
+                          cycle-rig)
+          omega-str (apply str (map char [0x03A9]))
+          [s-gpu recs-g _] (submit-l2 setup-atlas
+                                      [{:op/kind :draw/text :text omega-str :position [10 20] :font-size 20.0
+                                        :font/atlas gpu-msdf :halo-width 1.0 :halo-color [1 1 0 1]}])
+          vid (get-in s-gpu [:r :atlases [:glyph-atlas 1] :view-id])]
+      (is (some #(and (= :texture (:op %)) (= vid (:view-id %))) recs-g))
+      (is (contains? (get-in s-gpu [:r :atlas-readers]) [:glyph-atlas 1 :fenced])))
+
+    ;; 6. Legacy accepts embedded alpha and refuses custom fonts atomically.
+    (testing "Layout-1 refuses a custom alpha atlas with dark RGB"
+      (let [alpha (assoc msdf :atlas/kind :alpha
+                         :atlas/id :default/ascii-alpha :atlas/generation 0
+                         :atlas/texture {:width 64 :height 64
+                                         :rgba (b/frozen (mapcat identity (repeat (* 64 64) [0 0 0 255])))})
+            frame [{:op/kind :draw/text :text "A" :position [10 20] :font/atlas alpha}]
+            legacy (rig {})
+            before-fx (count (values (:effects legacy)))
+            _ (terminal/put-frame! (:frames legacy) frame)
+            rejected (cycle-rig legacy)
+            sig (last (values (:signals rejected)))]
+        (is (= :custom-font-atlas
+               (:capability (renderer/frame-supported? {:version 1} (lower/lower-frame frame config)))))
+        (is (= :dao.terminal/rejection (:message/kind sig)))
+        (is (= :wgpu/unsupported (:reason sig)))
+        (is (= before-fx (count (values (:effects rejected)))))))
+    (let [raw-l1-caps {:version 1
+                       :enabled-features [0 0]
+                       :compression/features #{}
+                       :formats {1 {:renderable? true :blendable? true :filterable? true}}
+                       :min_uniform_buffer_offset_alignment 256
+                       :min_storage_buffer_offset_alignment 256
+                       :max_texture_dimension_2d 8192
+                       :max_storage_buffer_binding_size 134217728
+                       :max_bind_groups 4}
+          l1-alpha-res (renderer/frame-supported? raw-l1-caps
+                                                  (lower/lower-frame [{:op/kind :draw/text :text "A" :position [10 20]}]
+                                                                     config))
+          l1-msdf-res (renderer/frame-supported? raw-l1-caps
+                                                 (lower/lower-frame [{:op/kind :draw/text :text "A" :position [10 20]
+                                                                      :font/atlas msdf}]
+                                                                    config))
+          l1-rig (rig {})
+          before-fx (count (values (:effects l1-rig)))
+          _ (terminal/put-frame! (:frames l1-rig)
+                                 [{:op/kind :draw/text :text "A" :position [10 20] :font-size 20.0
+                                   :font/atlas msdf :halo-width 1.0 :halo-color [1 0 0 1]}])
+          rejected (cycle-rig l1-rig)
+          sig (last (values (:signals rejected)))]
+      (is (true? (:supported? l1-alpha-res)))
+      (is (false? (:supported? l1-msdf-res)))
+      (is (= :msdf-glyph (:capability l1-msdf-res)))
+      (is (= :dao.terminal/rejection (:message/kind sig)))
+      (is (= :wgpu/unsupported (:reason sig)))
+      (is (= before-fx (count (values (:effects rejected))))))))
+
+
+(defn- phase5-rig
+  [limits]
+  (-> (layout2-rig limits)
+      (update :r renderer/handle-effect
+              (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+      cycle-rig))
+
+
+(deftest phase5-general-mesh-materials-and-storage-limits
+  (let [setup (phase5-rig {:min_storage_buffer_offset_alignment 128
+                           :max_storage_buffer_binding_size 144})
+        mesh (-> external-mesh
+                 (dissoc :texture/source :uvs)
+                 (assoc :normals [[0 0 1] [0 0 1] [0 0 1]]))
+        tex {:width 1 :height 1 :rgba (b/frozen [128 64 32 255])}
+        textured (assoc mesh :texture/source tex :uvs [[0 0] [1 0] [0 1]])
+        enable {:op/kind :state/lighting-enable :enabled true}
+        ambient {:op/kind :light/ambient :color [1 1 1]}
+        frame [external-camera mesh textured enable mesh ambient ambient textured rect]
+        [_ effects] (encode (:r setup) frame)
+        submit (last effects)
+        records (:records (b/decode-commands (:cmd-bytes submit) :layout-2))
+        lights (filterv #(= :lights (:op %)) records)
+        data (:data-bytes (some #(when (and (= :wgpu/write-buffer (:effect %))
+                                            (= (:buffer-id (first lights)) (:res/id %))) %) effects))
+        primed (reduce (fn [host effect] (first (mock/handle-effect host effect)))
+                       (:h setup) (butlast effects))]
+    (is (= [3 2 0] (into [] (comp (filter #(= :wgpu/create-pipeline (:effect %)))
+                                  (map #(-> % :cfg-bytes b/decode-cfg :kind))) effects)))
+    (is (= [[255 255 255 255] [128 64 32 255]]
+           (mapv (comp bytes/to-vector :data-bytes)
+                 (filter #(= :wgpu/write-texture (:effect %)) effects))))
+    (is (= [[0 1] [128 2]] (mapv (juxt :offset :count) lights)))
+    (is (zero? (b/read-f32 data 12)))
+    (is (every? zero? (map #(bytes/get data %) (range 48 96))))
+    (is (= 2.0 (b/read-f32 data 140)))
+    (is (some #(= :wgpu/frame-submitted (:event %)) (second (mock/handle-effect primed submit))))
+    (let [misaligned (mapv #(if (= % (second lights)) (assoc % :offset 64) %) records)
+          bad-submit (assoc submit :cmd-bytes (b/encode-commands config (:req/id submit) misaligned :layout-2))]
+      (is (= [[:wgpu/error -7]]
+             (mapv (juxt :event :code) (second (mock/handle-effect primed bad-submit)))))
+      (is (= [[:wgpu/error -7]]
+             (mapv (juxt :event :code)
+                   (second (mock/handle-effect (assoc primed :max_storage_buffer_binding_size 143)
+                                               submit))))))
+    (is (= :mesh-light-limit-exceeded
+           (:reason (rejection-data #(encode (:r setup)
+                                             [external-camera enable ambient ambient ambient mesh])))))))
+
+
+(deftest phase5-shadowed-mesh-cascade-bindings-and-refusal
+  (let [setup (phase5-rig {})
+        mat (m/identity-mat4)
+        shadow {:cascades [{:target/id :c0 :world-to-shadow mat :split-depth 2.0 :bias 0.125}
+                           {:target/id :c1 :world-to-shadow mat :split-depth 8.0 :bias 0.25}]}
+        mesh (-> external-mesh
+                 (dissoc :texture/source :uvs)
+                 (assoc :shadow/source shadow :normals [[0 0 1] [0 0 1] [0 0 1]]))
+        camera (assoc external-camera :camera3d/position [0 0 3])
+        base [{:op/kind :target/push :target/id :c0 :target/width 8 :target/height 8 :target/format :depth}
+              {:op/kind :target/pop}
+              {:op/kind :target/push :target/id :c1 :target/width 8 :target/height 8 :target/format :depth}
+              {:op/kind :target/pop}
+              camera]
+        _ (terminal/put-frame! (:frames setup) (conj base mesh))
+        rendered (cycle-rig setup)
+        effects (values (:effects rendered))
+        records (submit-records rendered)
+        entries (:entries (first (filter #(= :cascades (:op %)) records)))]
+    (is (some #(= :wgpu/frame-presented (:event %)) (values (:events rendered))))
+    (is (= [22] (mapv #(-> % :cfg-bytes b/decode-cfg :kind)
+                      (filter #(= :wgpu/create-pipeline (:effect %)) effects))))
+    (is (= [[2.0 0.125 mat] [8.0 0.25 mat]] (mapv (juxt :split :bias :matrix) entries)))
+    (is (= (m/mat4-translation [0 0 -3])
+           (subvec (first (uniform-floats-for-records rendered records)) 32)))
+    (is (not-any? #{:texture :lights} (map :op records)))
+    (doseq [draws [[(assoc external-mesh :shadow/source shadow)]
+                   [{:op/kind :state/lighting-enable :enabled true} mesh]]]
+      (is (= {:event :wgpu/unsupported :reason :shadowed-mesh-requires-untextured-unlit}
+             (select-keys (rejection-data #(encode (:r setup) (into base draws))) [:event :reason]))))))
+
+
+(deftest phase5-render-target-mesh-albedo
+  (let [setup (phase5-rig {})
+        frame (fn [format]
+                [{:op/kind :target/push :target/id :albedo :target/width 8 :target/height 8
+                  :target/format format}
+                 {:op/kind :target/pop}
+                 external-camera
+                 (assoc external-mesh :texture/source :albedo)])
+        _ (terminal/put-frame! (:frames setup) (frame :rgba8))
+        rendered (cycle-rig setup)
+        records (submit-records rendered)]
+    (is (some #(= :wgpu/frame-presented (:event %)) (values (:events rendered))))
+    (is (= (:color-id (first records))
+           (:view-id (first (filter #(= :texture (:op %)) records)))))
+    (is (= {:event :wgpu/unsupported :reason :mesh-albedo-requires-color-texture}
+           (select-keys (rejection-data #(encode (:r setup) (frame :depth))) [:event :reason])))))

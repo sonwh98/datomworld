@@ -122,10 +122,22 @@ fn rectangle(f: Fragment, fill: vec4<f32>, stroke: vec4<f32>) -> vec4<f32> {
     let median = max(min(texel.r, texel.g), min(max(texel.r, texel.g), texel.b));
     let unit_range = p.effects.y / vec2<f32>(textureDimensions(atlas));
     let pixel_range = max(0.5 * dot(unit_range, 1.0 / max(fwidth(f.uv), vec2(0.000001))), 1.0);
-    let sdf = clamp((median - 0.5) * pixel_range + 0.5, 0.0, 1.0);
+    let sd = (median - 0.5) * pixel_range;
+    let fill_a = clamp(sd + 0.5, 0.0, 1.0);
     let clip = clipped(f);
-    if p.effects.x == 2.0 { return output_color(texel * f.color * vec4(1.0, 1.0, 1.0, clip)); }
-    return output_color(vec4(f.color.rgb, f.color.a * select(texel.a, sdf, p.effects.x == 1.0) * clip));
+    if p.effects.x >= 1.5 { return output_color(texel * f.color * vec4(1.0, 1.0, 1.0, clip)); }
+    if p.effects.x < 0.5 { return output_color(vec4(f.color.rgb, f.color.a * texel.a * clip)); }
+    if p.effects.w <= 0.0 || p.stroke.a <= 0.0 {
+        return output_color(vec4(f.color.rgb, f.color.a * fill_a * clip));
+    }
+    let halo_cov = clamp(sd + p.effects.w + 0.5, 0.0, 1.0);
+    let eff_fill_a = f.color.a * fill_a;
+    let eff_halo_a = p.stroke.a * halo_cov;
+    let out_pm = (f.color.rgb * eff_fill_a + p.stroke.rgb * eff_halo_a * (1.0 - eff_fill_a)) * clip;
+    let out_a = (eff_fill_a + eff_halo_a * (1.0 - eff_fill_a)) * clip;
+    if UI_PREMULTIPLY { return vec4(out_pm, out_a); }
+    let out_rgb = select(vec3(0.0), out_pm / out_a, out_a > 0.000001);
+    return vec4(out_rgb, out_a);
 }
 fn normal_cdf(x: f32) -> f32 {
     let t = 1.0 / (1.0 + 0.2316419 * abs(x));

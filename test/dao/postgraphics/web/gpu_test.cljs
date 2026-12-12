@@ -1,6 +1,7 @@
 (ns dao.postgraphics.web.gpu-test
   (:require
-    [cljs.test :refer-macros [deftest is testing]]
+    [cljs.test :refer-macros [async deftest is testing]]
+    [dao.host.bytes :as bytes]
     [dao.postgraphics.lowering :as lower]
     [dao.postgraphics.math :as math]
     [dao.postgraphics.terminal :as terminal]
@@ -8,7 +9,8 @@
     [dao.postgraphics.web.gpu.device :as device]
     [dao.postgraphics.web.gpu.lifecycle :as lifecycle]
     [dao.postgraphics.web.pipeline :as pipeline]
-    [dao.postgraphics.web.wgsl :as wgsl]))
+    [dao.postgraphics.web.wgsl :as wgsl]
+    [dao.postgraphics.web.xr :as xr]))
 
 
 (defn- approx=
@@ -107,6 +109,8 @@
                                               (swap! commands conj [:scissor (vec args)]))
                             :setPipeline (fn [p]
                                            (swap! commands conj [:pipeline (.-id p)]))
+                            :setStencilReference (fn [r]
+                                                   (swap! commands conj [:stencil-ref r]))
                             :setBindGroup (fn [slot bg]
                                             (swap! commands conj [:bind-group slot bg]))
                             :setVertexBuffer (fn [slot buf]
@@ -130,6 +134,7 @@
                                            d (js->clj desc :keywordize-keys true)
                                            arr (js/ArrayBuffer. (:size d))]
                                        (swap! log update :buffers conj (assoc d :id bid))
+                                       (swap! log assoc-in [:buffer-arrays bid] arr)
                                        #js {:id bid
                                             :getMappedRange (fn [] arr)
                                             :unmap (fn [] nil)
@@ -166,7 +171,9 @@
                                         (let [d (js->clj desc :keywordize-keys true)]
                                           (swap! log update :bind-groups conj d)
                                           #js {:bindGroup d}))
-                     :createCommandEncoder (fn [] encoder)}
+                     :createCommandEncoder (fn []
+                                             (swap! log update :encoders (fnil inc 0))
+                                             encoder)}
          swap-tex (make-texture #js {:size #js [width height 1] :format format :usage 16})
          context #js {:configure (fn [cfg]
                                    (swap! log update :configures conj
@@ -427,9 +434,9 @@
       (is (= "one" (get-in pipelines [0 :fragment :targets 0 :blend :alpha :srcFactor])))
       (is (= "depth24plus" (get-in pipelines [0 :depthStencil :format])))
       (is (= "triangle-list" (get-in pipelines [2 :primitive :topology])))
-      ;; 2D fill uses wgsl/fill-2d (1 bind group), text uses wgsl/image-2d (2 bind groups)
+      ;; 2D fill uses wgsl/fill-2d (1 bind group), text uses wgsl/glyph-2d (2 bind groups)
       (is (some #(= wgsl/fill-2d %) shader-codes))
-      (is (some #(= wgsl/image-2d %) shader-codes))
+      (is (some #(= wgsl/glyph-2d %) shader-codes))
       ;; math/build-camera already emits WebGPU [0, w] clip-z; vs_main must not remap [-w, w]
       (is (not-any? #(>= (.indexOf ^string % "clip.z = (clip.z + clip.w) * 0.5;") 0) shader-codes))
       ;; depth-image-2d uses integer mip 0 for texture_depth_2d
@@ -642,7 +649,7 @@
 ;; v8-3 / v8-4 CSM, SSAO, and TAA dispatch
 ;; ---------------------------------------------------------------------------
 
-(deftest csm-cascaded-shadows-dispatch-and-uniforms
+(deftest phase5-shadow-materials-refuse-before-webgpu-submit
   (let [{:keys [canvas log]} (recording-rig {:width 128 :height 128})
         id-mat (math/identity-mat4)
         p-c0 (lifecycle/create-persistent-target!
@@ -669,23 +676,26 @@
                                             :split-depth 10.0 :bias 0.001}
                                            {:target/id :c1 :world-to-shadow id-mat
                                             :split-depth 40.0 :bias 0.003}]}}]
-        lowered (lower/lower-frame frame (assoc (lower-opts 128 128) :persistent-targets persistent))]
-    (webgpu/submit-webgpu! canvas lowered {:persistent-targets persistent})
-    (let [pipelines (:pipelines @log)
-          shadow-pipe (second pipelines)
-          depth-pass (first (:passes @log))
-          main-pass (last (:passes @log))
-          bind-groups (filter #(= :bind-group (first %)) (:commands main-pass))]
-      ;; Depth-only shadow pass has 0 color attachments and no fragment stage
-      (is (empty? (get-in depth-pass [:descriptor :colorAttachments])))
-      (is (nil? (:fragment (first pipelines))))
-      ;; Shadow-receiving mesh binds groups 0..3 and compiles shadow WGSL
-      (is (some? (:fragment shadow-pipe)))
-      (is (= #{0 1 2 3} (set (map second bind-groups))))
-      ;; Group 2 has 4 cascade depth texture views (2 active + 2 dummy depth)
-      (let [group2 (some #(when (= 2 (second %)) (nth % 2)) bind-groups)]
-        (is (= 4 (count (get-in (js->clj (.-bindGroup group2) :keywordize-keys true) [:entries])))))
-      (is (= 1 (:submits @log))))))
+        lowered (lower/lower-frame frame (assoc (lower-opts 128 128) :persistent-targets persistent))
+        submit #(webgpu/submit-webgpu! canvas % {:persistent-targets persistent})
+        unlit (update lowered :passes
+                      (fn [passes]
+                        (mapv (fn [pass]
+                                (update pass :draws
+                                        (fn [draws] (mapv #(assoc % :lighting-enabled false) draws))))
+                              passes)))
+        oversized {:passes [{:target :default
+                             :draws [{:op/kind :draw3d/mesh :lighting-enabled true
+                                      :lights (repeat 9 {:kind :ambient :color [1 1 1]})}]}]}
+        lit-error (rejection-data #(submit lowered))
+        unlit-error (rejection-data #(submit unlit))
+        size-error (rejection-data #(submit oversized))]
+    (is (= :shadowed-mesh-requires-untextured-unlit (:reason lit-error)))
+    (is (= :mesh-3d-shadowed (:capability unlit-error)))
+    (is (= :mesh-light-limit-exceeded (:reason size-error)))
+    (is (every? #(= :wgpu/unsupported (:event %)) [lit-error unlit-error size-error]))
+    (is (empty? (:passes @log)))
+    (is (zero? (:submits @log)))))
 
 
 (deftest post-kernels-ssao-and-taa-dispatch-and-wgsl-validity
@@ -788,8 +798,6 @@
                    :blur-radius 8.0 :color [0 0 0 0.5]}
                   {:op/kind :clip/push-rrect
                    :rect [0 0 50 50] :radii [8 8 8 8]}
-                  {:op/kind :clip/push-path
-                   :segments [[:move-to 0 0] [:line-to 10 0] [:line-to 10 10] [:close]]}
                   {:op/kind :state/blend-2d :mode :multiply}
                   {:op/kind :backdrop/blur :rect [0 0 50 50] :radius 8.0}
                   {:op/kind :viewport/push :rect [0 0 50 50]}
@@ -909,3 +917,355 @@
         (is (= -7 (:code huge-err)))
         (is (= :wgpu/resource-budget-exceeded (:dao.postgraphics/reason huge-err)))
         (is (zero? (- (count (:textures @log)) before-tex)))))))
+
+
+(deftest phase3-mesh-2d-uint16-padding-uint32-and-empty-noop
+  (testing "untextured & textured :draw/mesh-2d upload Uint16 (2B padded when odd) and Uint32, while empty elides"
+    (let [{:keys [canvas log]} (recording-rig {:width 128 :height 128})
+          tex {:rgba (js/Uint8Array. [255 0 0 255]) :width 1 :height 1 :cache-key :mesh-tex}
+          odd-u16 [{:op/kind :draw/mesh-2d
+                    :vertices [[0 0] [10 0] [10 10]]
+                    :indices [[0 1 2]]
+                    :color [1 0 0 1]}]
+          textured-u16 [{:op/kind :draw/mesh-2d
+                         :vertices [[0 0] [10 0] [10 10] [0 10]]
+                         :indices [[0 1 2] [0 2 3]]
+                         :uvs [[0 0] [1 0] [1 1] [0 1]]
+                         :texture/source tex}]
+          huge-verts (vec (map (fn [i] [(double (mod i 128)) (double (quot i 128))]) (range 65536)))
+          huge-u32 [{:op/kind :draw/mesh-2d
+                     :vertices huge-verts
+                     :indices [[0 1 65535]]
+                     :color [0 1 0 1]}]
+          empty-mesh [{:op/kind :draw/mesh-2d :vertices [[0 0] [10 0] [10 10]] :indices []}]]
+      (webgpu/submit-webgpu! canvas (lower/lower-frame odd-u16 (lower-opts 128 128)))
+      (let [p0 (first (:passes @log))
+            idx-buf (first (filter #(= 16 (:usage %)) (:buffers @log)))
+            idx-cmd (first (filter #(= :index-buffer (first %)) (:commands p0)))
+            draw-cmd (first (filter #(= :draw-indexed (first %)) (:commands p0)))]
+        (is (= 8 (:size idx-buf)) "3 u16 indices pad +2 bytes to 8 bytes")
+        (is (= "uint16" (nth idx-cmd 2)))
+        (is (= [3 1 0 0 0] (second draw-cmd))))
+      (webgpu/submit-webgpu! canvas (lower/lower-frame textured-u16 (lower-opts 128 128)))
+      (let [p1 (second (:passes @log))
+            bg-slots (mapv second (filter #(= :bind-group (first %)) (:commands p1)))
+            idx-cmd (first (filter #(= :index-buffer (first %)) (:commands p1)))
+            draw-cmd (first (filter #(= :draw-indexed (first %)) (:commands p1)))]
+        (is (= [0 1] bg-slots))
+        (is (= "uint16" (nth idx-cmd 2)))
+        (is (= [6 1 0 0 0] (second draw-cmd))))
+      (webgpu/submit-webgpu! canvas (lower/lower-frame huge-u32 (lower-opts 128 128)))
+      (let [p2 (nth (:passes @log) 2)
+            idx-cmd (first (filter #(= :index-buffer (first %)) (:commands p2)))
+            draw-cmd (first (filter #(= :draw-indexed (first %)) (:commands p2)))]
+        (is (= "uint32" (nth idx-cmd 2)))
+        (is (= [3 1 0 0 0] (second draw-cmd))))
+      (let [bufs-before (count (:buffers @log))]
+        (webgpu/submit-webgpu! canvas (lower/lower-frame empty-mesh (lower-opts 128 128)))
+        (let [p3 (peek (:passes @log))]
+          (is (empty? (filter #(#{:draw :draw-indexed} (first %)) (:commands p3))))
+          (is (= bufs-before (count (:buffers @log)))))))))
+
+
+(deftest phase3-instanced-2d-chunking-storage-binding-and-draws
+  (testing "instanced :draw/image and :draw/mesh-2d emit INSTANCED_2D shader, UNORM8 storage chunks, and @group(2)"
+    (let [{:keys [canvas state log]} (recording-rig {:width 128 :height 128})
+          tex {:rgba (js/Uint8Array. [255 255 255 255]) :width 1 :height 1 :cache-key :inst-tex}
+          _ (swap! state assoc-in [:capabilities :min_storage_buffer_offset_alignment] 256)
+          _ (swap! state assoc-in [:capabilities :max_storage_buffer_binding_size] 144)
+          img-frame [{:op/kind :draw/image
+                      :image/source tex
+                      :rect [0 0 10 10]
+                      :instances [{:pos-scale [0 0 1 1] :color [1.0 0.0 0.5 0.5]}
+                                  {:pos-scale [10 0 2 2] :rotation 0.5 :color [0.0 1.0 0.0 1.0]}
+                                  {:pos-scale [20 0 1 1] :color [0.0 0.0 1.0 1.0]}]}]
+          mesh-frame [{:op/kind :draw/mesh-2d
+                       :vertices [[0 0] [10 0] [10 10]]
+                       :indices [[0 1 2]]
+                       :instances [{:pos-scale [5 5 1 1] :color [1 0 0 1]}
+                                   {:pos-scale [15 5 1 1] :color [0 1 0 1]}]}]]
+      ;; max_binding_size 144 => (144 - 48)/48 = 2 instances per chunk => 2 chunks ([2, 1]).
+      (webgpu/submit-webgpu! canvas (lower/lower-frame img-frame (lower-opts 128 128)))
+      (let [p0 (first (:passes @log))
+            draws (filterv #(= :draw (first %)) (:commands p0))
+            sbuf (last (filter #(= 128 (:usage %)) (:buffers @log)))
+            arr (get (:buffer-arrays @log) (:id sbuf))
+            dv (js/DataView. arr)
+            g2-bindings (filterv #(some (fn [e] (some? (get-in e [:resource :offset]))) (:entries %))
+                                 (:bind-groups @log))]
+        (is (some #(>= (.indexOf ^string (:code %) "var<storage, read> inst : InstanceBuffer;") 0)
+                  (:shaders @log)))
+        ;; Chunk 0 has count=2, total size 256 (padded to 256 align) + Chunk 1 96 bytes = 352 bytes.
+        (is (= 352 (:size sbuf)))
+        (is (= 2 (.getUint32 dv 0 true)))
+        ;; Quantized UNORM8 color [1.0 0.0 0.5 0.5] -> [255 0 128 128] at offset 48 + 36 = 84.
+        (is (= [255 0 128 128]
+               [(.getUint8 dv 84) (.getUint8 dv 85) (.getUint8 dv 86) (.getUint8 dv 87)]))
+        ;; Chunk 1 header at aligned offset 256 has count=1.
+        (is (= 1 (.getUint32 dv 256 true)))
+        (is (= [{:offset 0 :size 144} {:offset 256 :size 96}]
+               (mapv #(select-keys (get-in % [:entries 0 :resource]) [:offset :size]) g2-bindings)))
+        (is (= [[6 2 0 0] [6 1 0 0]] (mapv second draws))))
+      (webgpu/submit-webgpu! canvas (lower/lower-frame mesh-frame (lower-opts 128 128)))
+      (let [p1 (second (:passes @log))
+            idx-draws (filterv #(= :draw-indexed (first %)) (:commands p1))]
+        (is (= [[3 2 0 0 0]] (mapv second idx-draws)))))))
+
+
+(deftest phase3-stencil-clip-attachments-pipelines-and-stack
+  (testing "sequence-planned depth24plus-stencil8 promotion, fs_stencil writeMask 0, and nested push/draw/pop"
+    (let [{:keys [canvas log]} (recording-rig {:width 128 :height 128})
+          frame [{:op/kind :clip/push-oriented-rect :rect [10 10 40 40]}
+                 {:op/kind :transform/push :rotate 0.25}
+                 {:op/kind :clip/push-path :segments [[:move-to 0 0] [:line-to 30 0] [:line-to 15 30] [:close]]}
+                 {:op/kind :draw/fill-rect :rect [0 0 20 20] :color [1 0 0 1]}
+                 {:op/kind :clip/pop}
+                 {:op/kind :transform/pop}
+                 {:op/kind :draw/fill-rect :rect [0 0 20 20] :color [0 1 0 1]}
+                 {:op/kind :clip/pop}
+                 {:op/kind :draw/fill-rect :rect [0 0 10 10] :color [0 0 1 1]}]
+          lowered (lower/lower-frame frame (lower-opts 128 128))]
+      (webgpu/submit-webgpu! canvas lowered)
+      (let [p0 (first (:passes @log))
+            ds-tex (first (filter #(= "depth24plus-stencil8" (:format %)) (:textures @log)))
+            ds-att (get-in p0 [:descriptor :depthStencilAttachment])
+            cmds (:commands p0)
+            refs (mapv second (filter #(= :stencil-ref (first %)) cmds))
+            stencil-pipes (filterv #(= "fs_stencil" (get-in % [:fragment :entryPoint]))
+                                   (:pipelines @log))
+            tested-pipe (first (filter #(and (= "depth24plus-stencil8"
+                                                (get-in % [:depthStencil :format]))
+                                             (= "keep"
+                                                (get-in % [:depthStencil :stencilFront :passOp]))
+                                             (zero? (get-in % [:depthStencil :stencilWriteMask])))
+                                       (:pipelines @log)))]
+        (is (some? ds-tex))
+        (is (= "clear" (:stencilLoadOp ds-att)))
+        (is (= "store" (:stencilStoreOp ds-att)))
+        (is (= 0 (:stencilClearValue ds-att)))
+        (is (seq stencil-pipes))
+        (is (every? #(= 0 (get-in % [:fragment :targets 0 :writeMask])) stencil-pipes))
+        (is (some #(= "increment-clamp" (get-in % [:depthStencil :stencilFront :passOp]))
+                  stencil-pipes))
+        (is (some #(= "decrement-clamp" (get-in % [:depthStencil :stencilFront :passOp]))
+                  stencil-pipes))
+        (is (some? tested-pipe))
+        ;; Push clip 0 (ref 0) -> Push clip 1 (ref 1) -> Draw 1 (ref 2)
+        ;; -> Pop clip 1 (ref 2) -> Draw 2 (ref 1) -> Pop clip 0 (ref 1).
+        (is (= [0 1 2 2 1 1] refs))))))
+
+
+(defn- clipped-draw-frames
+  []
+  (let [camera {:op/kind :camera3d/set :camera3d/projection :orthographic
+                :camera3d/left 0 :camera3d/right 64 :camera3d/bottom 0 :camera3d/top 64
+                :camera3d/near 0.1 :camera3d/far 10}
+        clip {:op/kind :clip/push-path
+              :segments [[:move-to 8 8] [:line-to 56 8] [:line-to 8 56] [:close]]}
+        clipped (fn [setup draw]
+                  (lower/lower-frame
+                    (into (conj setup {:op/kind :frame/clear :color [0 0 0 1]})
+                          [clip draw {:op/kind :clip/pop}])
+                    (lower-opts 64 64)))]
+    [[:triangle (clipped [camera] {:op/kind :draw3d/mesh
+                                   :vertices [[0 0 -2] [64 0 -2] [64 64 -2]]
+                                   :indices [[0 1 2]] :fill [1 0 0 1]
+                                   :lighting-enabled false})]
+     [:line (clipped [camera] {:op/kind :draw3d/lines
+                               :vertices [[0 16.5 -2] [64 16.5 -2]]
+                               :edges [[0 1]] :color [1 0 0 1]})]
+     [:post (clipped [{:op/kind :target/push :target/id :color
+                       :target/width 64 :target/height 64}
+                      {:op/kind :draw/fill-rect :rect [0 0 64 64] :color [1 0 0 1]}
+                      {:op/kind :target/pop}]
+                     {:op/kind :draw/post :post/kernel :tonemap-reinhard-r1
+                      :post/inputs {:color :color} :post/params {:exposure 1.0}})]]))
+
+
+(deftest clipped-triangle-line-and-post-encode-stencil-state
+  (doseq [[kind frame] (clipped-draw-frames)]
+    (testing (name kind)
+      (let [{:keys [canvas log]} (recording-rig {:width 64 :height 64})]
+        (webgpu/submit-webgpu! canvas frame)
+        (let [pipelines (into {} (map (juxt :id identity)) (:pipelines @log))
+              cmds (:commands (last (:passes @log)))
+              relevant (filterv #(#{:pipeline :stencil-ref :draw :draw-indexed} (first %)) cmds)
+              draw-index (first (keep-indexed (fn [i [op pid]]
+                                                (when (and (= :pipeline op)
+                                                           (not= "fs_stencil" (get-in pipelines [pid :fragment :entryPoint])))
+                                                  i))
+                                              relevant))
+              pipe (get pipelines (second (nth relevant draw-index)))
+              last-ref (last (filter #(= :stencil-ref (first %)) (take (+ draw-index 1) relevant)))
+              next-cmd (nth relevant (inc draw-index))]
+          (is (= "equal" (get-in pipe [:depthStencil :stencilFront :compare])))
+          (is (= [:stencil-ref 1] (if (= :stencil-ref (first next-cmd)) next-cmd last-ref))))))))
+
+
+(defn- read-clipped-frame!
+  [^js gpu-device frame]
+  (let [queue (.-queue gpu-device)
+        surface (.createTexture gpu-device #js {:size #js [64 64] :format "rgba8unorm" :usage 17})
+        context #js {:configure (fn [_]) :getCurrentTexture (fn [] surface)}
+        canvas #js {:width 64 :height 64 :getContext (fn [_] context)}
+        readback (.createBuffer gpu-device #js {:size (* 64 256) :usage 9})]
+    (.pushErrorScope gpu-device "validation")
+    (device/install-device! (device/canvas-state canvas) canvas gpu-device
+                            (pipeline/capabilities {}) "rgba8unorm")
+    (webgpu/submit-webgpu! canvas frame)
+    (let [encoder (.createCommandEncoder gpu-device)]
+      (.copyTextureToBuffer encoder #js {:texture surface}
+                            #js {:buffer readback :bytesPerRow 256} #js [64 64])
+      (.submit queue #js [(.finish encoder)]))
+    (-> (.popErrorScope gpu-device)
+        (.then (fn [err]
+                 (when err (throw (js/Error. (.-message err))))
+                 (.mapAsync readback 1)))
+        (.then (fn []
+                 (let [pixels (js/Uint8Array. (.getMappedRange readback))
+                       red (fn [x] (aget pixels (+ (* 47 256) (* 4 x))))]
+                   [(red 20) (red 52)])))
+        (.finally (fn []
+                    (.destroy readback)
+                    (.destroy surface))))))
+
+
+(deftest clipped-triangle-line-and-post-pixels
+  ;; The Node lane checks the command stream above. A browser runs the same
+  ;; lowered frames on WebGPU and reads back one covered pixel on each side.
+  (when (exists? js/document)
+    (async done
+           (-> (js/Promise.resolve)
+               (.then #(.requestAdapter (.-gpu js/navigator)))
+               (.then #(.requestDevice %))
+               (.then (fn [gpu-device]
+                        (-> (js/Promise.all
+                              (into-array
+                                (for [[kind frame] (clipped-draw-frames)]
+                                  (-> (read-clipped-frame! gpu-device frame)
+                                      (.then (fn [[inside outside]]
+                                               (is (pos? inside) (str kind " inside"))
+                                               (is (zero? outside) (str kind " outside"))))))))
+                            (.finally #(.destroy gpu-device)))))
+               (.catch #(is false (str "WebGPU readback failed: " %)))
+               (.finally done)))))
+
+
+(deftest xr-eye-preflight-waits-for-webgpu-readiness
+  (let [canvas #js {}
+        state (device/canvas-state canvas)
+        frame (second (first (clipped-draw-frames)))
+        provider-calls (atom [])
+        opts {:eye-targets (fn [eye] (swap! provider-calls conj eye) nil)}]
+    (with-redefs [device/start-init! (fn [state-atom _] (swap! state-atom assoc :state :initializing))]
+      (doseq [initial-state [:idle :initializing]]
+        (swap! state assoc :state initial-state)
+        (let [err (rejection-data #(webgpu/submit-webgpu! canvas frame opts))]
+          (is (= :not-ready (:dao.postgraphics/reason err)))
+          (is (= :initializing (:state @state)))
+          (is (empty? @provider-calls)))))))
+
+
+(deftest unclipped-xr-eye-defaults-to-depth24plus
+  (let [{:keys [canvas log]} (recording-rig {:width 64 :height 64})
+        target {:view #js {} :depth-view #js {} :width 64 :height 64}
+        frame (lower/lower-frame [{:op/kind :draw/fill-rect :rect [0 0 8 8]
+                                   :color [1 0 0 1]}]
+                                 (lower-opts 64 64))]
+    (doseq [attachment [:depth-view :view]]
+      (let [before @log
+            err (rejection-data
+                  #(webgpu/submit-webgpu! canvas frame
+                                          {:eye-targets {:left target :right (dissoc target attachment)}}))]
+        (is (= [-8 :right] ((juxt :code :xr/eye) err)))
+        (is (= before @log))))
+    (webgpu/submit-webgpu! canvas frame {:eye-targets (constantly target)})
+    (is (= 2 (count (:passes @log))))
+    (is (= 1 (:submits @log)))
+    (is (= ["depth24plus"] (mapv #(get-in % [:depthStencil :format]) (:pipelines @log))))))
+
+
+(deftest native-xr-eye-depth-stencil-contract
+  (let [{:keys [canvas device log]} (recording-rig {:width 64 :height 64})
+        layer #js {:textureWidth 64 :textureHeight 64}
+        projection-opts (atom nil)
+        view #js {}
+        binding #js {:getPreferredColorFormat (constantly "bgra8unorm")
+                     :createProjectionLayer (fn [opts] (reset! projection-opts opts) layer)
+                     :getViewSubImage (fn [_ ^js eye]
+                                        #js {:getViewDescriptor (constantly #js {})
+                                             :colorTexture #js {:width 64 :height 64
+                                                                :createView (constantly view)}
+                                             :depthStencilTexture (when-not (.-noDepth eye)
+                                                                    #js {:format (.-depthStencilFormat @projection-opts)
+                                                                         :createView (constantly view)})
+                                             :viewport #js {:x 0 :y 0 :width 64 :height 64}})}
+        old-binding (aget js/globalThis "XRGPUBinding")]
+    (try
+      (aset js/globalThis "XRGPUBinding" (fn [_ _] binding))
+      (let [session #js {:updateRenderState (fn [_])}
+            presenter ((xr/native-presenter device) session)
+            target ((:eye-target presenter) #js {})
+            no-depth ((:eye-target presenter) #js {:noDepth true})
+            frame (second (first (clipped-draw-frames)))
+            baseline @log]
+        (is (= "depth24plus-stencil8" (.-depthStencilFormat @projection-opts)))
+        (is (= "depth24plus-stencil8" (:depth-format target)))
+        (is (identical? view (:depth-view target)))
+        (is (nil? (:depth-view no-depth)))
+        (is (nil? (:depth-format no-depth)))
+        (doseq [bad-target [(dissoc target :depth-format)
+                            (assoc target :depth-format "depth24plus")
+                            (dissoc target :depth-view)
+                            no-depth]]
+          (let [err (rejection-data
+                      #(webgpu/submit-webgpu! canvas frame
+                                              {:eye-targets {:left target :right bad-target}}))]
+            (is (= [-8 :stencil-clip :right] ((juxt :code :capability :xr/eye) err)))
+            (is (= baseline @log) "preflight rejects before encoding either eye")))
+        (webgpu/submit-webgpu! canvas frame {:eye-targets (constantly target)})
+        (is (= 1 (:submits @log)))
+        (is (= ["clear" "clear"]
+               (mapv #(get-in % [:descriptor :depthStencilAttachment :stencilLoadOp])
+                     (:passes @log)))))
+      (finally
+        (if (undefined? old-binding)
+          (js-delete js/globalThis "XRGPUBinding")
+          (aset js/globalThis "XRGPUBinding" old-binding))))))
+
+
+(deftest phase4-webgpu-glyph-2d-msdf-halo-and-multi-run
+  (testing "WebGPU dispatches MSDF halo text via wgsl/glyph-2d and emits Parameters + per-q_g runs"
+    (let [{:keys [canvas log]} (recording-rig {:width 128 :height 128})
+          rgba (bytes/from-vector (vec (repeat (* 4 64 64) 220)))
+          aniso-msdf {:atlas/id :web/msdf :atlas/generation 1 :atlas/kind :msdf
+                      :atlas/width 64 :atlas/height 64 :atlas/px-range 4.0 :atlas/em-size 20.0
+                      :atlas/line-height 24.0 :atlas/pad-px 2.0
+                      :atlas/texture {:width 64 :height 64 :rgba rgba}
+                      :atlas/fallback 0x41
+                      :atlas/glyphs {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                           :u0 (/ 4.0 64.0) :v0 (/ 2.0 64.0) :u1 (/ 28.0 64.0) :v1 (/ 62.0 64.0)}
+                                     0x42 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
+                                           :u0 (/ 32.0 64.0) :v0 (/ 2.0 64.0) :u1 (/ 56.0 64.0) :v1 (/ 62.0 64.0)}}}
+          frame [{:op/kind :transform/push :scale [1.0 4.0]}
+                 {:op/kind :draw/text :text "AABB" :position [0 0] :font-size 20.0
+                  :font/atlas aniso-msdf :halo-width 0.8 :halo-color [1 0 0 1]
+                  :path [[0 0] [24 0] [24 48]] :glyphs-transform? true}
+                 {:op/kind :transform/pop}]
+          lowered (lower/lower-frame frame (lower-opts 128 128))]
+      (testing "GPU-backed glyph atlases reject the entire frame before encoding"
+        (let [gpu-atlas (assoc aniso-msdf :atlas/texture [:atlas :web/msdf 1])
+              gpu-frame (assoc-in frame [1 :font/atlas] gpu-atlas)
+              before @log
+              err (rejection-data #(webgpu/submit-webgpu! canvas (lower/lower-frame gpu-frame (lower-opts 128 128))))]
+          (is (= :wgpu/unsupported (:dao.postgraphics/reason err)))
+          (is (= :gpu-font-atlas (:capability err)))
+          (is (= before @log))))
+      (webgpu/submit-webgpu! canvas lowered)
+      (let [shader-codes (map :code (:shaders @log))
+            pass-cmds (mapcat :commands (:passes @log))
+            draws (filterv #(= :draw (first %)) pass-cmds)]
+        (is (some #(= wgsl/glyph-2d %) shader-codes))
+        (is (= [[12 1 0 0] [12 1 12 0]] (mapv second draws))
+            "Contiguous equal-q_g runs issue two slice draws over shared vertex buffer")
+        (is (some #(and (= 64 (:width %)) (= 64 (:height %))) (:writes @log)))))))
