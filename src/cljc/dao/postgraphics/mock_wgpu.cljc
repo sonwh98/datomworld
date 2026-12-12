@@ -83,9 +83,10 @@
   "Explicit GPU retirement helper for Phase 1/2 tests: emits a
    :wgpu/submission-completed watermark event for the active device epoch."
   [s submission-seq]
-  [s {:event :wgpu/submission-completed :req/id 0
-      :device-epoch (:device-epoch s)
-      :submission-seq submission-seq :status 0}])
+  [(update s :retired-watermark (fnil max 0) submission-seq)
+   {:event :wgpu/submission-completed :req/id 0
+    :device-epoch (:device-epoch s)
+    :submission-seq submission-seq :status 0}])
 
 
 (defn xr-frame-begin
@@ -112,7 +113,8 @@
           (update :surfaces #(reduce-kv (fn [m k surface]
                                           (if (= :xr-stereo (:surface/kind surface)) m (assoc m k surface)))
                                         {} %))
-          (assoc :resources {} :seen {} :delayed [] :outbound-pending []))
+          (assoc :resources {} :seen {} :delayed [] :outbound-pending []
+                 :next-submission-seq 0 :retired-watermark 0 :drained-through 0))
       s)))
 
 
@@ -325,6 +327,8 @@
       :wgpu/create-buffer (do (b/check! (and (integer? (:size e)) (<= 0 (:size e) b/max-id) (<= 0 (:usage e) 31)) "Buffer scalar range")
                               [(assoc-in s [:resources id] (assoc (select-keys e [:size :usage]) :kind :buffer)) (select-keys e [:size :usage])])
       :wgpu/write-buffer (let [r (require-resource s id :buffer)]
+                           (when (:last-submission r)
+                             (throw (ex-info "Submitted buffers are immutable" {:code -7 :no-poison? true})))
                            (b/check! (and (odd? (:usage r)) (<= 0 (:offset e)) (<= (+ (:offset e) (bytes/length (:data-bytes e))) (:size r))) "Invalid write range/usage")
                            [s {:offset (:offset e)}])
       :wgpu/write-texture (let [r (require-resource s id :texture)
@@ -376,6 +380,10 @@
       :wgpu/destroy-resource
       (do (when-not (contains? (:resources s) id)
             (throw (ex-info "Unknown/destroyed resource" {:code -2})))
+          (let [last-submit (get-in s [:resources id :last-submission] 0)
+                retired (if (:gpu-completion-events s) (:retired-watermark s 0) (:drained-through s 0))]
+            (when (> last-submit retired)
+              (throw (ex-info "Buffer is still in flight" {:code -7}))))
           [(update s :resources dissoc id) {}])
       :wgpu/attach-surface
       (let [id (get e :surface/id (:primary-surface-id s))
@@ -464,7 +472,8 @@
         (when-not surface
           (throw (ex-info "Surface is not attached" {:code -11})))
         [(assoc-in s [:surfaces id] data) data])
-      :wgpu/poll [s {:wait? (:wait? e)}]
+      :wgpu/poll [(cond-> s (:wait? e) (assoc :drained-through (:next-submission-seq s)))
+                  {:wait? (:wait? e)}]
       (b/malformed! "Unknown effect"))))
 
 
@@ -502,11 +511,13 @@
                       (let [present-fail (or (get-in s [:fail-present (:req/id e)])
                                              (get-in s [:fail-present :wgpu/submit-frame]))
                             fenced? (boolean (:gpu-completion-events s))
-                            next-seq (when fenced? (inc (:next-submission-seq s 0)))
-                            s (if next-seq (assoc s :next-submission-seq next-seq) s)
+                            next-seq (inc (:next-submission-seq s))
+                            buffer-ids (keep :buffer-id (:records decoded))
+                            s (reduce (fn [s id] (assoc-in s [:resources id :last-submission] next-seq))
+                                      (assoc s :next-submission-seq next-seq) buffer-ids)
                             submitted (cond-> (merge base {:event :wgpu/frame-submitted}
                                                      (select-keys e [:generation-id :submission-id]))
-                                        next-seq (assoc :submission-seq next-seq))
+                                        fenced? (assoc :submission-seq next-seq))
                             presented (merge base {:event :wgpu/frame-presented}
                                              (select-keys e [:generation-id :submission-id]))]
                         (cond

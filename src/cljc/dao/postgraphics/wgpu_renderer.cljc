@@ -19,7 +19,8 @@
   {:config (merge {:supports-image? true} config) :ready? false :primary-surface-id (:primary-surface-id config :primary) :surfaces {}
    :next-req 1 :next-res 1 :pipeline-ids {}
    :target-pool {} :persistent-targets {} :external-textures {} :detached-generations {} :pending-lifecycle {}
-   :static-buffers {} :static-textures {} :geometry-cache {} :outbound-pending []
+   :static-buffers {} :transient-buffers {} :transient-requests {} :transient-pending {}
+   :static-textures {} :geometry-cache {} :outbound-pending []
    :sampler-ids {} :texture-views {} :pending-buffer-writes {} :logical-resources {} :retired-textures #{}
    :residency {:gpu-texture-bytes 0 :cpu-recovery-bytes 0} :texture-bytes {}
    :residency-buckets {:live-bytes 0 :pending-create-bytes 0 :quarantined-destroy-bytes 0 :reserved-bytes 0}
@@ -216,6 +217,87 @@
                  (not retain?) (assoc-in [:pending-buffer-writes (:req/id write)]
                                          {:buffer-key key :geom-key geom-key}))]
          [s id (conj effects write)])))))
+
+
+(def ^:private default-transient-inflight-frames 16)
+(def ^:private default-transient-grace-frames 4)
+
+
+(defn- transient-ids
+  [s]
+  (into #{} (keep (fn [entry] (when (= :live (:state entry)) (:res/id entry))))
+        (vals (:transient-buffers s))))
+
+
+(defn- transient-inflight-count
+  [s]
+  (let [ids (transient-ids s)]
+    (count (filter #(some ids (:res-ids %)) (vals (:in-flight-unfenced s))))))
+
+
+(defn- transient-buffer
+  [s role usage data]
+  (let [key [role usage (bytes/to-vector (hash/sha256-bytes data))]
+        frame (:frame-seq s)]
+    (if-let [id (get-in s [:transient-buffers key :res/id])]
+      [(assoc-in s [:transient-buffers key :last-used-frame] frame) id []]
+      (do
+        (when (and (not (get-in s [:capabilities :gpu-completion-events]))
+                   (false? (get-in s [:capabilities :blocking-drain]))
+                   (>= (+ (transient-inflight-count s) (count (:transient-pending s)))
+                       (get-in s [:config :transient-inflight-frames] default-transient-inflight-frames)))
+          (throw (ex-info "Transient upload buffer budget exceeded"
+                          {:dao.postgraphics/reason :wgpu/resource-budget-exceeded
+                           :code -7 :budget :transient-buffers})))
+        (let [size (bytes/length data)
+              [s id [create]] (resource s :wgpu/create-buffer {:usage usage :size size})
+              [s write] (effect s :wgpu/write-buffer {:res/id id :offset 0 :data-bytes data})]
+          [(-> s
+               (assoc-in [:transient-buffers key] {:res/id id :bytes size :last-used-frame frame :state :live})
+               (assoc-in [:transient-requests (:req/id create)] {:key key :id id})
+               (assoc-in [:transient-requests (:req/id write)] {:key key :id id}))
+           id [create write]])))))
+
+
+(defn- reap-transient-buffers
+  [s current-ids]
+  (let [pinned (into current-ids (mapcat :res-ids)
+                     (concat (vals (:transient-pending s))
+                             (vals (:in-flight-unfenced s))
+                             (keep (fn [[seq-no entry]]
+                                     (when (> seq-no (:completed-watermark s)) entry))
+                                   (:in-flight-fenced s))))
+        cutoff (- (:frame-seq s) (get-in s [:config :transient-grace-frames] default-transient-grace-frames))]
+    (reduce (fn [[s effects] [key {:keys [state last-used-frame] id :res/id :as entry}]]
+              (if (and (= :live state) (<= last-used-frame cutoff) (not (contains? pinned id)))
+                (let [[s destroy] (effect s :wgpu/destroy-resource {:res/id id})]
+                  ;; Keep the old allocation charged while freeing its digest for future uploads.
+                  [(-> s
+                       (update :transient-buffers dissoc key)
+                       (assoc-in [:transient-buffers id] (assoc entry :state :destroying))
+                       (assoc-in [:transient-requests (:req/id destroy)] {:key id :id id :destroy? true}))
+                   (conj effects destroy)])
+                [s effects]))
+            [s []] (sort-by (comp :res/id val) (:transient-buffers s)))))
+
+
+(defn- queue-transient-reap
+  [s]
+  (let [[s effects] (reap-transient-buffers s #{})]
+    (update s :outbound-pending into effects)))
+
+
+(defn- handle-transient-request
+  [s req-id tag]
+  (let [{:keys [key id destroy?]} (get-in s [:transient-requests req-id])
+        s (update s :transient-requests dissoc req-id)]
+    (cond
+      (not= id (get-in s [:transient-buffers key :res/id])) s
+      (and destroy? (not= tag :wgpu/ok))
+      (assoc-in s [:transient-buffers key :state] :destroy-failed)
+      (or destroy? (not= tag :wgpu/ok))
+      (update s :transient-buffers dissoc key)
+      :else s)))
 
 
 (defn- pipeline
@@ -489,6 +571,8 @@
     (cond-> (-> s
                 (retire-target-pool-keys ds-keys)
                 (update :surfaces dissoc id)
+                (update :transient-pending
+                        #(into {} (remove (fn [[_ entry]] (= id (:surface/id entry)))) %))
                 (update :attaching-surfaces dissoc id))
       (= id (get-in s [:awaiting-eviction :surface/id])) release-eviction-reservation)))
 
@@ -620,15 +704,10 @@
                               (and (vector? k)
                                    (or (and (= ::surface-ds (first k)) (= id (second k)))
                                        (and (not= ::surface-ds (first k)) (>= (count k) 7) (= id (nth k 6))))))
-                            (keys (:target-pool s)))
-        arena-id (get-in s [:surfaces id :xr/uniform-arena :id])
-        s (-> s
-              (detach-surface id)
-              (retire-target-pool-keys owned-keys))]
-    (if arena-id
-      (let [[s destroy] (effect s :wgpu/destroy-resource {:res/id arena-id})]
-        (update s :outbound-pending conj destroy))
-      s)))
+                            (keys (:target-pool s)))]
+    (-> s
+        (detach-surface id)
+        (retire-target-pool-keys owned-keys))))
 
 
 (defn- xr-session-effect
@@ -1252,6 +1331,7 @@
             [(assoc-in s [:geometry-cache key] entry) entry])))
       (let [key (case kind
                   :draw/post [kind op (:viewport draw)]
+                  :draw3d/mesh [kind op]
                   :draw/image (if local?
                                 [:draw/image :local (:rect op) (:image/src-rect op) (:image/fit op)
                                  (:opacity op) (:width image) (:height image)]
@@ -1625,8 +1705,7 @@
                   (let [min-align (get-in s [:capabilities :min_storage_buffer_offset_alignment] 256)
                         max-bind (get-in s [:capabilities :max_storage_buffer_binding_size] 134217728)
                         packed (pack-instance-chunks (:config s) instances min-align max-bind)
-                        chunk-key [:instances (vec instances) min-align max-bind]
-                        [s sbuf sfx] (buffer s :storage 17 :instances chunk-key (:bytes packed) nil)]
+                        [s sbuf sfx] (transient-buffer s :instances 17 (:bytes packed))]
                     [s sbuf (:chunks packed) sfx])
                   [s nil nil []])
                 {:keys [width height]} (:viewport draw)
@@ -1692,23 +1771,6 @@
             [s (vec (concat target-fx fx fx2 fx3 fx4 fx5)) cmds]))))))
 
 
-(defn- xr-uniform-buffer
-  [s surface-id data]
-  (let [path [:surfaces surface-id :xr/uniform-arena]
-        old (get-in s path)
-        size (bytes/length data)
-        [s id effects] (if (and old (<= size (:size old)))
-                         [s (:id old) []]
-                         (let [[s id create] (resource s :wgpu/create-buffer {:size size :usage 9})
-                               [s destroy] (if old
-                                             (effect s :wgpu/destroy-resource {:res/id (:id old)})
-                                             [s nil])]
-                           [(assoc-in s path {:id id :size size}) id
-                            (cond-> create destroy (conj destroy))]))
-        [s write] (effect s :wgpu/write-buffer {:res/id id :offset 0 :data-bytes data})]
-    [s id (conj effects write)]))
-
-
 (defn- check-frame-supported!
   [s lowered]
   (let [caps (:capabilities s)
@@ -1769,8 +1831,7 @@
                                [[] []] records)]
     (if (seq data)
       (let [data (b/frozen data)
-            digest (bytes/to-vector (hash/sha256-bytes data))
-            [s id effects] (buffer s :storage 17 :lighting digest data nil)]
+            [s id effects] (transient-buffer s :lighting 17 data)]
         [s (mapv #(if (and (= :lights (:op %)) (nil? (:buffer-id %)))
                     (assoc % :buffer-id id)
                     %) records) effects])
@@ -1912,16 +1973,16 @@
         data (when (seq slices)
                (b/frozen (mapcat #(concat (b/f32s (:config s) (:floats %))
                                           (repeat (- stride 192) 0)) slices)))
-        [s uniform uniform-effects] (cond
-                                      (nil? data) [s nil []]
-                                      (= :xr-stereo (:surface/kind surface)) (xr-uniform-buffer s id data)
-                                      :else (buffer s :uniform 9 :arena (bytes/to-vector (hash/sha256-bytes data)) data nil))
+        [s uniform uniform-effects] (if data (transient-buffer s :arena 9 data) [s nil []])
         records (first (reduce (fn [[out offset] r]
                                  (if (= :uniforms (:op r))
                                    [(conj out (-> r (dissoc :floats) (assoc :buffer-id uniform :arena-offset offset))) (+ offset stride)]
                                    [(conj out r) offset])) [[] 0] records))
         [s records lighting-effects] (encode-lighting-arena s records)
         effects (into (into effects uniform-effects) lighting-effects)
+        bound-transient-ids (into #{} (filter (transient-ids s)) (keep :buffer-id records))
+        [s reap-effects] (reap-transient-buffers s bound-transient-ids)
+        effects (into effects reap-effects)
         req (:next-req s)
         [s submit] (effect s :wgpu/submit-frame
                            (cond-> (merge metadata {:surface/id id :surface-epoch (:surface-epoch surface)
@@ -1950,7 +2011,9 @@
                              (seq layers) (assoc :xr/layers layers)
                              (seq (:platform-view/splits lowered))
                              (assoc :platform-view/splits (:platform-view/splits lowered))))]
-    [(cond-> (dissoc s :encoding-surface :encoding-targets) (:persistent-targets lowered) (assoc :persistent-targets (:persistent-targets lowered)))
+    [(cond-> (dissoc s :encoding-surface :encoding-targets)
+       (:persistent-targets lowered) (assoc :persistent-targets (:persistent-targets lowered))
+       (seq bound-transient-ids) (assoc-in [:transient-pending req] {:surface/id id :res-ids bound-transient-ids}))
      (conj effects submit)]))
 
 
@@ -2282,6 +2345,7 @@
                :pending-view-creates {} :pending-target-reqs {} :pending-target-creates {} :failed-frames {}
                :residency-buckets {:live-bytes 0 :pending-create-bytes 0 :quarantined-destroy-bytes 0 :reserved-bytes 0}
                :texture-ledger {} :evicting-resources {} :awaiting-eviction nil
+               :transient-buffers {} :transient-requests {} :transient-pending {}
                :atlases {} :atlas-readers {} :awaiting-atlas-write nil
                :in-flight-fenced {} :in-flight-unfenced {} :completed-watermark 0 :awaiting-drain nil)
         ;; GPU residency dies with the device; retained CPU recovery bytes
@@ -2333,7 +2397,12 @@
          (= (:surface-epoch surface) (get event :surface-epoch (:surface-epoch surface))))))
 
 
+(declare pin-submission)
+
+
 (defn handle-event
+  "Apply a host event. The caller must flush the returned state's
+   :outbound-pending effects after the call."
   [s event]
   (let [tag (or (:event event) (:message/kind event))
         epoch (:device-epoch event)
@@ -2365,7 +2434,8 @@
                 (assoc :completed-watermark w)
                 (update :in-flight-fenced
                         #(into {} (remove (fn [[k _]] (<= k w))) %))
-                (remove-atlas-readers :fenced #(<= % w))))
+                (remove-atlas-readers :fenced #(<= % w))
+                queue-transient-reap))
           s))
       (= tag :wgpu/surface-detached)
       (if (or (nil? epoch) (= epoch (:device-epoch s)))
@@ -2386,7 +2456,8 @@
           (-> s
               (update :in-flight-unfenced #(apply dissoc % barrier-reqs))
               (assoc :awaiting-drain nil)
-              (remove-atlas-readers :unfenced barrier-reqs))
+              (remove-atlas-readers :unfenced barrier-reqs)
+              queue-transient-reap)
           (-> s
               (assoc :awaiting-drain nil :last-drain-error event))))
       (= tag :xr/ready)
@@ -2452,10 +2523,28 @@
            (= (:req/id event) (get-in s [:attaching-surfaces id :req/id]))
            (get-in s [:attaching-surfaces id]))
       (update s :attaching-surfaces dissoc id)
+      (and (= epoch (:device-epoch s))
+           (get-in s [:transient-pending (:req/id event)])
+           (#{:wgpu/frame-submitted :wgpu/frame-presented :wgpu/error :wgpu/unsupported} tag))
+      (let [req-id (:req/id event)
+            {:keys [res-ids] sid :surface/id} (get-in s [:transient-pending req-id])
+            s (update s :transient-pending dissoc req-id)
+            accepted? (or (#{:wgpu/frame-submitted :wgpu/frame-presented} tag)
+                          (= :acceptance-unknown (:disposition event)))
+            s (if accepted? (pin-submission s sid req-id (:submission-seq event) res-ids) s)]
+        (cond-> (queue-transient-reap s)
+          (and (#{:wgpu/frame-submitted :wgpu/frame-presented} tag)
+               (not (get-in s [:capabilities :gpu-completion-events]))
+               (not (false? (get-in s [:capabilities :blocking-drain])))
+               (> (transient-inflight-count s) (get-in s [:config :transient-inflight-frames] default-transient-inflight-frames)))
+          request-drain))
       (and (or (nil? epoch) (= epoch (:device-epoch s)))
            (#{:wgpu/ok :wgpu/error :wgpu/unsupported} tag))
       (let [req-id (:req/id event)]
         (cond
+          (contains? (:transient-requests s) req-id)
+          (handle-transient-request s req-id tag)
+
           (some? (handle-quarantine-event s req-id tag))
           (handle-quarantine-event s req-id tag)
 
@@ -2554,8 +2643,7 @@
       (assoc :pipeline-ids {} :static-buffers {}
              :geometry-cache {} :sampler-id nil :sampler-ids {}
              :texture-views {}
-             :pending-buffer-writes (apply dissoc (:pending-buffer-writes s) request-ids))
-      (update :surfaces update-vals #(dissoc % :xr/uniform-arena))))
+             :pending-buffer-writes (apply dissoc (:pending-buffer-writes s) request-ids))))
 
 
 (defn- non-texture-request?
@@ -2720,7 +2808,7 @@
            (or (nil? surface)
                (and (:surface-epoch event)
                     (not= (:surface-epoch event)
-                          (:surface-epoch (pending-for s id)))))) s
+                          (:surface-epoch (pending-for s id)))))) (handle-event s event)
       (#{:wgpu/device-lost :dao.terminal/reset} tag)
       (if (or (nil? (:device-epoch event)) (= (:device-epoch s) (:device-epoch event)))
         (lose s)
@@ -3035,8 +3123,11 @@
                                                    (when (= (:frame-seq next-state) (:last-used-frame entry))
                                                      tid)))
                                            (:texture-ledger next-state))
+                        bound-transient-ids (get-in next-state [:transient-pending (:req/id submit) :res-ids])
+                        frame-effects (remove #(get-in next-state [:transient-requests (:req/id %) :destroy?]) effects)
                         res-ids (-> used-tex-ids
-                                    (into (keep :res/id effects))
+                                    (into bound-transient-ids)
+                                    (into (keep :res/id frame-effects))
                                     (into (mapcat #(get-in % [:allocation :resource-ids]))
                                           (vals written-targets)))]
                     {:renderer-state (assoc next-state :persistent-targets (:persistent-targets s))
@@ -3046,7 +3137,7 @@
                      :effects effects :req-id (:req/id submit)
                      :surface-epoch (:surface-epoch submit)
                      :device-epoch (:device-epoch s) :geometry-report (:geometry-report lowered)
-                     :request-ids (set (map :req/id effects))}))
+                     :request-ids (set (map :req/id frame-effects))}))
         t (:terminal s)
         result (terminal/step (cond-> (assoc t :validate-frame! identity :present-frame! present)
                                 busy? (dissoc :pending-submission)) read)
@@ -3162,6 +3253,8 @@
 
 (defn destroy-resource
   [s id]
+  (when (some #(= id (:res/id %)) (vals (:transient-buffers s)))
+    (v/reject! "Transient buffers are destroyed by frame retirement"))
   (let [[s e] (effect s :wgpu/destroy-resource {:res/id id})
         gpu-drop (get-in s [:texture-bytes id] 0)
         cpu-drop (reduce + 0 (keep (fn [[_ v]]

@@ -1988,7 +1988,7 @@
 
 (defn- xr-soak-retained
   [{:keys [r h]}]
-  [(mapv #(count (get r %)) [:target-pool :persistent-targets :static-buffers
+  [(mapv #(count (get r %)) [:target-pool :persistent-targets :static-buffers :transient-buffers
                              :static-textures :geometry-cache :pipeline-ids :surfaces
                              :attaching-surfaces :external-textures])
    (frequencies (map :kind (vals (:resources h))))
@@ -2061,7 +2061,7 @@
             (is (empty? (get-in detached [:r :target-pool])))
             (is (empty? (get-in detached [:h :surfaces])))
             (is (empty? (filter #{:texture :view} (map :kind (vals (get-in detached [:h :resources]))))))
-            (is (= 1 (count (filter #(= :buffer (:kind %)) (vals (get-in detached [:h :resources]))))))
+            (is (= 3 (count (filter #(= :buffer (:kind %)) (vals (get-in detached [:h :resources]))))))
             (recur detached 1))
           (let [lost-event (assoc last-begin :event :xr/session-state :state :lost)
                 _ (stream/append! events lost-event)
@@ -3235,8 +3235,9 @@
     (is (= 1 chunk1-hdr-count))
     (is (= [128 0 255 128] q0-rgba) "Round-half-up 0.5 -> 128 packed LE into u32 color_rgba8")
     (is (= [64 128 191 255] q2-rgba))
-    (is (some #(and (vector? %) (= :storage (first %)) (= :instances (nth % 2)))
-              (keys (get-in s1 [:r :static-buffers]))))
+    (is (some #(= [:instances 17] (subvec % 0 2))
+              (keys (get-in s1 [:r :transient-buffers]))))
+    (is (not-any? #(= :storage (first %)) (keys (get-in s1 [:r :static-buffers]))))
     ;; Untextured instanced :draw/mesh-2d binds placeholder + op 10 + draw-indexed.
     (terminal/put-frame! (:frames s1)
                          [{:op/kind :draw/mesh-2d
@@ -3826,3 +3827,307 @@
            (:view-id (first (filter #(= :texture (:op %)) records)))))
     (is (= {:event :wgpu/unsupported :reason :mesh-albedo-requires-color-texture}
            (select-keys (rejection-data #(encode (:r setup) (frame :depth))) [:event :reason])))))
+
+
+(defn- transient-rig
+  ([] (transient-rig {} {}))
+  ([host-opts renderer-opts]
+   (-> (layout2-rig-cfg host-opts renderer-opts)
+       (update :r renderer/handle-effect (surface-request :wgpu/attach-surface :primary {:width 64 :height 64}))
+       cycle-rig)))
+
+
+(defn- moving-rect
+  [n]
+  [{:op/kind :transform/push :translate [n 0]}
+   (assoc rect :transform-mode :local)
+   {:op/kind :transform/pop}])
+
+
+(defn- transient-frame
+  [rg frame]
+  (terminal/put-frame! (:frames rg) frame)
+  (cycle-rig rg))
+
+
+(defn- retire-through
+  [rg seq-no]
+  (let [[h event] (mock/retire-submission (:h rg) seq-no)]
+    (stream/append! (:events rg) event)
+    (cycle-rig (assoc rg :h h))))
+
+
+(defn- effects-since
+  [before after]
+  (filterv #(<= (get-in before [:r :next-req]) (:req/id %) (dec (get-in after [:r :next-req])))
+           (values (:effects after))))
+
+
+(defn- transient-entries
+  [rg role]
+  (keep (fn [[key entry]] (when (and (vector? key) (= role (first key))) entry))
+        (get-in rg [:r :transient-buffers])))
+
+
+(defn- destroyed-ids
+  [effects]
+  (mapv :res/id (filter #(= :wgpu/destroy-resource (:effect %)) effects)))
+
+
+(deftest v10-transient-arena-bounded-across-frames
+  (loop [rg (transient-rig) n 1]
+    (let [presented (transient-frame rg (moving-rect n))
+          retired (retire-through presented n)
+          entries (transient-entries retired :arena)]
+      (is (= (dec n) (get-in presented [:r :terminal :presented-frame-id])))
+      (is (= (min 4 n) (count entries)))
+      (is (every? #(integer? (:bytes %)) entries))
+      (if (< n 256)
+        (recur retired (inc n))
+        (is (= #{:vertex} (set (map first (keys (get-in retired [:r :static-buffers]))))))))))
+
+
+(deftest v10-transient-arena-pinned-until-retired
+  (let [initial (transient-rig)
+        five (reduce (fn [rg n] (transient-frame rg (moving-rect n))) initial (range 1 6))
+        delayed (transient-frame (assoc-in five [:h :delay] #{:wgpu/submit-frame}) (moving-rect 6))
+        entries (sort-by :last-used-frame (transient-entries delayed :arena))
+        ids (mapv :res/id entries)
+        pending (get-in delayed [:r :terminal :pending-submission])]
+    (is (= 6 (count ids)))
+    (is (contains? (:res-ids pending) (last ids)))
+    (is (empty? (destroyed-ids (effects-since initial delayed))))
+    (let [retired (retire-through delayed 4)
+          [h acks] (mock/release-delayed (:h retired))]
+      (is (= (subvec ids 0 2) (destroyed-ids (effects-since delayed retired))))
+      (is (contains? (get-in retired [:r :terminal :pending-submission :res-ids]) (last ids)))
+      (doseq [event acks] (stream/append! (:events retired) event))
+      (let [seventh (transient-frame (assoc retired :h (assoc h :delay #{})) (moving-rect 7))]
+        (is (= (subvec ids 0 3) (destroyed-ids (effects-since delayed seventh))))
+        (is (= 6 (get-in seventh [:r :terminal :presented-frame-id])))))))
+
+
+(deftest v10-transient-secondary-timeout-releases-pending-slot
+  (let [initial (transient-rig {:gpu-completion-events false :blocking-drain false}
+                               {:transient-inflight-frames 1})
+        attached (cycle-rig (update initial :r renderer/handle-effect
+                                    (surface-request :wgpu/attach-surface :secondary {:width 64 :height 64})))
+        waiting (transient-frame (assoc-in attached [:h :delay] #{:wgpu/submit-frame})
+                                 {:surface/id :secondary :frame (moving-rect 1)})
+        pending (get-in waiting [:r :surfaces :secondary :terminal :pending-submission])
+        tick (fn [rg timestamp]
+               (stream/append! (:events rg) {:event :surface/tick :surface/id :secondary
+                                             :timestamp-ms timestamp})
+               (cycle-rig rg))
+        armed (tick waiting 10)
+        detached (tick armed (get-in armed [:r :surfaces :secondary :terminal :ack-deadline-ms]))
+        next-frame (transient-frame (assoc-in detached [:h :delay] #{}) (moving-rect 2))]
+    (is (= :secondary (get-in waiting [:r :transient-pending (:req-id pending) :surface/id])))
+    (is (nil? (get-in detached [:r :surfaces :secondary])))
+    (is (empty? (get-in detached [:r :transient-pending])))
+    (is (empty? (destroyed-ids (effects-since waiting detached))))
+    (is (= 0 (get-in next-frame [:r :terminal :presented-frame-id])))))
+
+
+(deftest v10-transient-write-once
+  (let [initial (transient-rig)
+        final (reduce (fn [rg n] (transient-frame rg (moving-rect n))) initial [1 2 1 3 1 2])
+        effects (effects-since initial final)
+        binds (for [submit effects :when (= :wgpu/submit-frame (:effect submit))
+                    record (:records (b/decode-commands (:cmd-bytes submit) :layout-2))
+                    :when (= :uniforms (:op record))]
+                [(:buffer-id record) (:req/id submit)])]
+    (is (= 6 (count binds)))
+    (is (= 3 (count (set (map first binds)))))
+    (doseq [[id submit-req] binds]
+      (let [uploads (filter #(= id (:res/id %)) effects)]
+        (is (= [:wgpu/create-buffer :wgpu/write-buffer] (mapv :effect uploads)))
+        (is (every? #(< (:req/id %) submit-req) uploads))))))
+
+
+(deftest v10-transient-digest-hit-repins-without-upload
+  (let [first-frame (transient-frame (transient-rig) (moving-rect 1))
+        id (:res/id (first (transient-entries first-frame :arena)))
+        second-frame (transient-frame first-frame (moving-rect 1))
+        retired (retire-through second-frame 1)
+        aged (reduce (fn [rg _] (transient-frame rg clear-frame)) retired (range 4))
+        done (retire-through aged 2)]
+    (is (= [:wgpu/submit-frame] (mapv :effect (effects-since first-frame second-frame))))
+    (is (contains? (get-in second-frame [:r :in-flight-fenced 2 :res-ids]) id))
+    (is (empty? (destroyed-ids (effects-since first-frame aged))))
+    (is (= [id] (destroyed-ids (effects-since aged done))))
+    (is (empty? (destroyed-ids (effects-since done (retire-through done 2)))))))
+
+
+(deftest v10-transient-unfenced-drains-at-inflight-cap
+  (let [rg (transient-rig {:gpu-completion-events false} {:transient-inflight-frames 3})]
+    (loop [before rg n 1]
+      (let [after (transient-frame before (moving-rect n))
+            effects (effects-since before after)]
+        (is (= (dec n) (get-in after [:r :terminal :presented-frame-id])))
+        (is (<= (count (transient-entries after :arena)) 7))
+        (when (= n 4)
+          (is (= [:wgpu/submit-frame :wgpu/poll] (mapv :effect (take-last 2 effects))))
+          (is (true? (:wait? (last effects)))))
+        (when (< n 10)
+          (recur after (inc n)))))))
+
+
+(deftest v10-transient-neither-fence-nor-drain-refuses
+  (let [rg (transient-rig {:gpu-completion-events false :blocking-drain false}
+                          {:transient-inflight-frames 3})
+        ready (reduce (fn [rg n]
+                        (let [after (transient-frame rg (moving-rect n))]
+                          (is (= (dec n) (get-in after [:r :terminal :presented-frame-id])))
+                          after))
+                      rg (range 1 4))
+        refused (transient-frame ready (moving-rect 4))
+        rejection (last (values (:signals refused)))
+        retry (transient-frame refused (moving-rect 1))]
+    (is (= {:reason :wgpu/resource-budget-exceeded :budget :transient-buffers}
+           (select-keys rejection [:reason :budget])))
+    (is (empty? (effects-since ready refused)))
+    (is (= [:wgpu/submit-frame] (mapv :effect (effects-since refused retry))))
+    (is (= 3 (get-in retry [:r :terminal :presented-frame-id])))))
+
+
+(deftest v10-instance-storage-is-transient
+  (let [mesh {:op/kind :draw/mesh-2d :vertices [[0 0] [4 0] [0 4]] :indices [[0 1 2]]}]
+    (loop [rg (transient-rig) n 1]
+      (let [presented (transient-frame rg [(assoc mesh :instances [{:pos-scale [n 0 1 1]}])])
+            id (:buffer-id (first (filter #(= :lights (:op %)) (submit-records presented))))
+            retired (retire-through presented n)]
+        (is (= (dec n) (get-in presented [:r :terminal :presented-frame-id])))
+        (is (contains? (get-in presented [:r :in-flight-fenced n :res-ids]) id))
+        (is (not-any? #{id} (destroyed-ids (effects-since rg presented))))
+        (is (= (min 4 n) (count (transient-entries retired :instances))))
+        (when (< n 32)
+          (recur retired (inc n)))))))
+
+
+(deftest v10-transient-destroy-error-stays-charged
+  (let [initial (transient-rig)
+        fourth (reduce (fn [rg n] (retire-through (transient-frame rg (moving-rect n)) n))
+                       initial (range 1 5))
+        id (:res/id (first (sort-by :last-used-frame (transient-entries fourth :arena))))
+        failed (transient-frame (assoc-in fourth [:h :fail :wgpu/destroy-resource] -7) (moving-rect 5))
+        failed-entry (get-in failed [:r :transient-buffers id])
+        retry (transient-frame (assoc-in failed [:h :fail] {}) (moving-rect 1))]
+    (is (= [id] (destroyed-ids (effects-since fourth failed))))
+    (is (= :destroy-failed (:state failed-entry)))
+    (is (pos? (:bytes failed-entry)))
+    (is (= 5 (count (get-in failed [:r :transient-buffers]))))
+    (is (= 4 (get-in failed [:r :terminal :presented-frame-id])))
+    (is (= (get-in fourth [:r :static-buffers]) (get-in failed [:r :static-buffers])))
+    (is (= 5 (get-in retry [:r :terminal :presented-frame-id])))
+    (is (= failed-entry (get-in retry [:r :transient-buffers id])))
+    (is (not-any? #{id} (destroyed-ids (effects-since failed retry))))))
+
+
+(deftest v10-transient-upload-error-drops-entry
+  (let [initial (transient-frame (transient-rig) (moving-rect 1))
+        write-req (inc (get-in initial [:r :next-req]))
+        failed (transient-frame (assoc-in initial [:h :fail write-req] -7) (moving-rect 2))
+        write (first (filter #(= write-req (:req/id %)) (effects-since initial failed)))
+        retry (transient-frame failed (moving-rect 2))]
+    (is (= :wgpu/write-buffer (:effect write)))
+    (is (= 1 (count (transient-entries failed :arena))))
+    (is (= 0 (get-in failed [:r :terminal :presented-frame-id])))
+    (is (empty? (destroyed-ids (effects-since initial failed))))
+    (is (= 2 (count (transient-entries retry :arena))))
+    (is (not-any? #(= (:res/id write) (:res/id %)) (transient-entries retry :arena)))))
+
+
+(deftest v10-transient-device-lost-clears-without-destroy
+  (let [initial (transient-frame (transient-rig) (moving-rect 1))
+        old (:res/id (first (transient-entries initial :arena)))
+        lost-event {:event :wgpu/device-lost :device-epoch 1}
+        _ (stream/append! (:events initial) lost-event)
+        lost (cycle-rig (update initial :h mock/handle-event lost-event))
+        _ (is (empty? (effects-since initial lost)))
+        _ (stream/append! (:events lost) (mock/ready (:h lost)))
+        ready (cycle-rig lost)
+        _ (stream/append! (:events lost) {:event :wgpu/ok :device-epoch 1 :res/id old :req/id 3})
+        late (cycle-rig ready)
+        attached (cycle-rig (update late :r renderer/handle-effect
+                                    (assoc (surface-request :wgpu/attach-surface :primary {:width 64 :height 64})
+                                           :device-epoch 2)))
+        recovered (transient-frame attached (moving-rect 1))
+        new (:res/id (first (transient-entries recovered :arena)))]
+    (is (empty? (get-in lost [:r :transient-buffers])))
+    (is (= (dissoc (:r ready) :event-cursor) (dissoc (:r late) :event-cursor)))
+    (is (= 2 (get-in recovered [:r :device-epoch])))
+    (is (some? new))
+    (is (not= old new))))
+
+
+(deftest v10-mesh-geometry-key-ignores-model-matrix
+  (let [mesh (dissoc external-mesh :texture/source)
+        [final effects] (reduce (fn [[rg effects] n]
+                                  (let [frame [external-camera {:op/kind :transform/push :translate [(/ n 100.0) 0 0]}
+                                               mesh {:op/kind :transform/pop}]
+                                        next (retire-through (transient-frame rg frame) n)]
+                                    [next (into effects (effects-since rg next))]))
+                                [(transient-rig) []] (range 1 65))
+        creates (filter #(= :wgpu/create-buffer (:effect %)) effects)
+        vertex (filter #(= 3 (:usage %)) creates)
+        id (:res/id (first vertex))]
+    (is (= 63 (get-in final [:r :terminal :presented-frame-id])))
+    (is (= 64 (count (filter #(= 9 (:usage %)) creates))))
+    (is (= 1 (count vertex)))
+    (is (= 1 (count (filter #(and (= id (:res/id %)) (= :wgpu/write-buffer (:effect %))) effects))))))
+
+
+(deftest xr-uniform-arena-is-transient
+  (let [caps (assoc (:xr/capabilities (mock/initial-state)) :multiview? true)
+        initial (cycle-rig (update (rig {:xr/capabilities caps :gpu-completion-events true :emit-submitted? true})
+                                   :r renderer/handle-effect (assoc xr-attach :xr/multiview? true)))
+        final (reduce (fn [rg n]
+                        (let [pose {:position [n 0 0] :orientation [0 0 0 1]}
+                              eyes (update-vals xr-views #(-> %
+                                                              (assoc :position [n 0 0])
+                                                              (assoc-in [:view-matrix 12] (- n))))
+                              begin (mock/xr-frame-begin (:h rg) :stereo
+                                                         {:xr/frame-seq n :xr/eyes eyes :xr/head-pose pose
+                                                          :xr/should-render? true})
+                              ops (into [] (mapcat (fn [eye]
+                                                     (let [view (get eyes eye)]
+                                                       [{:op/kind :xr/eye-begin :xr/eye eye}
+                                                        {:op/kind :camera3d/set-v5
+                                                         :camera3d/view-matrix (:view-matrix view)
+                                                         :camera3d/projection-matrix (:projection-matrix view)
+                                                         :camera3d/position (:position view)}
+                                                        (dissoc external-mesh :texture/source)
+                                                        {:op/kind :xr/eye-end}])))
+                                        [:left :right])]
+                          (stream/append! (:events rg) begin)
+                          (transient-frame rg (assoc (select-keys begin [:surface/id :xr/session-epoch :xr/frame-seq])
+                                                     :frame ops))))
+                      initial (range 1 7))
+        effects (effects-since initial final)
+        ids (map :res/id (transient-entries final :arena))]
+    (is (= 6 (count ids)))
+    (is (= 6 (count (get-in final [:r :in-flight-fenced]))))
+    (is (empty? (destroyed-ids effects)))
+    (doseq [id ids]
+      (is (= [:wgpu/create-buffer :wgpu/write-buffer]
+             (mapv :effect (filter #(= id (:res/id %)) effects)))))))
+
+
+(deftest destroy-of-in-flight-buffer-is-rejected
+  (doseq [fenced? [true false]]
+    (let [rg (transient-frame (transient-rig {:gpu-completion-events fenced?} {}) (moving-rect 1))
+          id (:res/id (first (transient-entries rg :arena)))
+          base {:device-epoch 1 :req/id 10000 :res/id id}
+          destroy (assoc base :effect :wgpu/destroy-resource)
+          write (assoc base :effect :wgpu/write-buffer :req/id 10001 :offset 0 :data-bytes (b/frozen [0]))
+          [h [destroy-reply]] (mock/handle-effect (:h rg) destroy)
+          [h [write-reply]] (mock/handle-effect h write)
+          h (if fenced?
+              (first (mock/retire-submission h 1))
+              (first (mock/handle-effect h (assoc base :effect :wgpu/poll :req/id 10002 :wait? true))))
+          [h [retired-write]] (mock/handle-effect h (assoc write :req/id 10003))
+          [h [retired-destroy]] (mock/handle-effect h (assoc destroy :req/id 10004))]
+      (is (= [-7 -7 -7] (mapv :code [destroy-reply write-reply retired-write])))
+      (is (= :wgpu/ok (:event retired-destroy)))
+      (is (nil? (get-in h [:resources id]))))))
