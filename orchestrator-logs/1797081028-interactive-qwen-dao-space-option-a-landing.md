@@ -60,3 +60,20 @@ Verification:
 - Grid-alignment checker (python, pipe/border positions per table): 0 newly misaligned lines vs HEAD base. Credential grep: no matches. Staged/committed/landed diff digests equal (0b1948fd…). git merge-base --is-ancestor f7a83237 origin/master: ok. No tests affected (docs-only change); no test rerun needed or performed.
 Delegates: none.
 Next: Guide-edit residual closed. Remaining open items unchanged from the prior entry (Commerce Node/Dart backpressure coverage, REPL message tweak, drain-stream docstring note — owner/architect triage). Both stashes droppable on owner confirmation; codex worktrees now clean and removable on owner instruction (commerce one is the :dev root for future paired work).
+
+## 2026-12-13 07:44:12 +07 — Final handoff: open-issues brief written for successor orchestrator
+Completed-GMT: 2026-12-13 00:44:12 GMT
+Coding-Agent: interactive
+Session-ID: not-applicable (interactive seat)
+Tree: master@13e98882 (= origin/master) at entry start; this log update committed and pushed on top. Untracked in-flight artifact: collab/dao-space/1797122601000-orchestrator-dao-space-open-issues-handoff.prompt.md (stays untracked per artifact lifecycle until the successor's round closes).
+Done:
+- Owner instruction (exact words): "write a brief for the open issues so that another orchestrator can take over". Wrote the handoff brief at collab/dao-space/1797122601000-orchestrator-dao-space-open-issues-handoff.prompt.md covering: landed-state table with SHAs and verification of record; five open issues (O1 Commerce Node/Dart backpressure coverage — owner scope decision first; O2 REPL terminal-vs-:full message tweak at yin/repl/index.cljc:541 — review required, not trivial; O3 drain-stream docstring at dao.commerce catalog_view.cljc:18 — trivial-edit candidate; O4 three stashes — owner confirmation; O5 worktree removal — owner instruction); standing constraints, never-touch list of other seats' dirt, and the mandated report format.
+- Grounded every citation against the landed trees before writing: drain-stream located at catalog_view.cljc:18 (private, no docstring; NOT in datomworld — earlier log entries' shorthand corrected here); forced-backpressure test at main_test.clj:114-140 (JVM-only; shadow has only :browser-test, no Dart alias); append-publication! at indexer.cljc:84/:129; REPL throw site read at index.cljc:521-550.
+- An earlier owner request ("write a brief for the problem. i'll dispatch another agent") was ambiguous; the clarifying question was cancelled and the request superseded by this handoff. The brief records that exception-track candidates are NOT in the successor's scope.
+Decisions:
+- Brief scope = this seat's open issues only; landed work declared closed (verify, never redo). O1 routed as an owner/Architect scope decision before implementation; O2 explicitly outside the trivial-edit exemption (message text is behavior-visible); O3 inside it if docstring-only.
+- Log append committed so the successor's foreign-dirt check sees a clean tracked tree; the brief itself stays untracked per lifecycle.
+Verification:
+- Live git check 2026-12-13 07:34 +07: datomworld master=origin/master@13e98882, commerce main=origin/main@4ab6c5d; no track files uncommitted. Citation greps/reads named in Done. No tests run for this unit (documentation handoff).
+Delegates: none. Successor seat pending owner dispatch; brief header carries Implementers: pending.
+Next: Seat passed on. Successor starts its own log referencing this file and the brief, re-derives state from the tree, and works O1–O5 under the brief's routes. This seat has no further units.
