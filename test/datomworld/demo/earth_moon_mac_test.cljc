@@ -265,3 +265,14 @@
       (is (= {:lit [20.0 80.0 140.0] :shadow [1.0 2.0 14.0]
               :hemisphere true :texture-tint true :pass? true}
              (mac/pixel-oracle lowered data 1 2))))))
+
+
+(deftest demo-rejects-scissor-before-narrowing
+  (let [{:keys [lowered resources arenas draws]} (encode-frame 7)
+        broken (assoc-in lowered [:passes 0 :draws 0 :scissor 2] 2147483648)
+        pipelines (into {} (map (fn [draw] [[(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)] 5])) draws)
+        error (try (mac/commands config 7 broken resources pipelines 10 11 (:slices arenas))
+                   nil
+                   (catch #?(:clj Exception :cljs :default :cljd :default) e e))]
+    (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+    (is (re-find #"earth-moon/commands.*scissor" (ex-message error)))))

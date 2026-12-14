@@ -9,7 +9,7 @@
                 binary/command-layouts)))
 
 (defn- observed [value]
-  (str (pr-str value) " (type " (type value) ")"))
+  (str (pr-str value) " (type " #?(:cljd (.-runtimeType value) :default (type value)) ")"))
 
 (defn checked-record
   "Validate all signed wire fields without changing the record."
