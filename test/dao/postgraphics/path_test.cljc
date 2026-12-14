@@ -536,7 +536,8 @@
     (let [error (construction-error #(constructed/checked-record :test {:op :scissor :x 0 :y 0 :w value :h 1}))]
       (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
       (is (re-find #"test.*scissor.*:w" (ex-message error)))))
-  #?(:cljs nil
+  #?(:cljs (is (= {:op :draw-indexed :vertex-offset 1.0}
+                  (constructed/checked-record :test {:op :draw-indexed :vertex-offset 1.0})))
      :default (is (some? (construction-error #(constructed/checked-record :test {:op :draw-indexed :vertex-offset 1.0})))))
   (let [row [0 0 0 0.25 0.75 0 0 1 1 1 1 1]]
     (is (= row (constructed/checked-row :test :image 3 row)))
