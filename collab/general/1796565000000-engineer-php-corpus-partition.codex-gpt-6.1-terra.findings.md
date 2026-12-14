@@ -7,3 +7,5 @@ Independent ID audit: 5,932 programs, 5,932 unique IDs, shard sizes 1,483 each; 
 `bb gen:antlr`: rc 0 after activating mise (initial attempt without mise: rc 127, `bb` absent from PATH). `clojure -M:kondo --lint test/yang/php/antlr/e2e_test.clj`: rc 0, 0 errors and 0 warnings. `git diff --check`: rc 0.
 
 The full oracle file was absent in this worktree and searched local CI trees on jupiter and shiva. No claim of full oracle parity is possible without 5,932 comparisons and zero mismatches.
+
+Verification is in progress: four separate JVM shard runs, each followed by a second fresh JVM run. No execution result or baseline-count equality is asserted until their receipts are available. Logs and exit receipts are under `target/php-corpus-partition/` in this worktree.
