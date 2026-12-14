@@ -1,0 +1,434 @@
+#:blog{:title "dao.postgraphics on a yang compiler pipeline"
+       :date #inst "2026-12-14T10:01:00.000-00:00"
+       :abstract
+       [:p
+        "An architectural proposal (v11, P0 through P4) reframing graphics in datom.world around the same compiler pipeline as "
+        [:code "yin"]
+        " and "
+        [:code "yang"]
+        ": a backend-agnostic visual IR ("
+        [:code "dao.postgraphics"]
+        "), pure stream-to-stream compilers ("
+        [:code "yang.postgraphics.*"]
+        "), declarative topology wiring ("
+        [:code "dao.stream.flow"]
+        "), and a graphics-agnostic WGPU compute and rendering terminal ("
+        [:code "dao.nao.wgpu"]
+        ") that generic WebGPU applications will be able to drive through a thin stream adapter."]
+       :content
+       [:section.blog-article
+        [:div.section-inner
+         [:article
+          :$blog-title
+          :$blog-date
+
+          [:p
+           [:strong "Status: "]
+           [:code "dao.postgraphics"]
+           " v11 is an architecture proposal whose modules, compilers, and gates are planned P0 through P4 implementation work rather than shipped runtime code. Today the repository already provides the underlying stream compiler and wiring primitives ("
+           [:code "yang.stage"]
+           ", "
+           [:code "yang.frontend"]
+           ", and "
+           [:code "dao.stream.flow"]
+           " v1) alongside the v10 native and browser WGPU baseline; the new "
+           [:code "dao.postgraphics.{world,view,query}"]
+           ", "
+           [:code "yang.postgraphics.*"]
+           ", "
+           [:code "dao.nao.wgpu.*"]
+           ", and "
+           [:code "dao.engine"]
+           " namespaces described below represent the clean-sheet target design."]
+
+          [:p
+           "In "
+           [:code "datom.world"]
+           ", "
+           [:em "interpretation creates semantics"]
+           ": programs compile into one Universal AST ("
+           [:code "yin"]
+           "), and independent interpreters attach over "
+           [:code "dao.stream"]
+           " to execute, index, type-check, or inspect that same truth. "
+           "In the proposed "
+           [:code "dao.postgraphics"]
+           " v11 design, that same compiler lens is applied to visual computing. Instead of treating graphics as a bag of toolkit opcodes coupled to a UI renderer, v11 proposes splitting the stack into a universal semantic visual IR, pure "
+           [:code "yang"]
+           " lowering compilers, and an interchangeable WGPU compute and rendering terminal capable of spanning 2D UIs, 3D games, and XR."]
+
+          [:h2 "1. Three layers, three clean boundaries"]
+
+          [:p
+           "Earlier v10 designs conflated scene description, camera/viewer policies, hit-testing, and GPU resource lifetimes inside one packet stream. In the v11 design, each concern sits in its own orthogonal layer connected exclusively by streams:"]
+
+          [:figure {:style "margin: 2rem auto; text-align: center;"}
+           [:a {:href "/assets/postgraphics-on-yang-pipeline.svg"
+                :style "display: block;"
+                :aria-label "Open the dao.postgraphics on a yang compiler pipeline diagram at full size"}
+            [:img {:src "/assets/postgraphics-on-yang-pipeline.svg"
+                   :alt "Proposed v11 three-layer architecture coupled by dao.stream and targeted for dao.stream.flow wiring: Layer 1 hosts dao.postgraphics World and Observation fed by scene authors and planned dao.engine physics; Layer 2 hosts yang.postgraphics.* compilers (wgpu static stages plus 120 Hz/XR composer, interaction, a11y, and software) alongside peer query; Layer 3 hosts dao.nao.wgpu.stream, custodian, and interchangeable WGPU terminals including Browser WebGPU, Native Rust wgpu, Headless/Remote, and any generic WebGPU app."
+                   :width 1100
+                   :height 1180
+                   :loading "lazy"
+                   :style "display: block; width: 100%; max-width: 1100px; height: auto; margin: 0 auto;"}]]
+           [:figcaption "Proposed three-layer v11 architecture coupled over dao.stream: Layer 1 describes visual worlds and observations (consuming immutable physics field revisions planned for dao.engine), Layer 2 compiles them through yang.postgraphics.* (splitting lossless static stages from the 120 Hz/XR composer and feeding GPU-less peers directly), and Layer 3 executes generic WebGPU plans on interchangeable terminals. Select the diagram to view it at full size."]]
+
+          [:ul
+           [:li
+            [:strong "Layer 1 (" [:code "dao.postgraphics.*"] "): universal semantic visual IR. "]
+            "Defines observer-independent World geometry, materials, lights, clocks, and spatial interaction panels separately from Observation (viewer optics, stereo frusta, tracking poses, passthrough, and reprojection). Following the continuation-based simulation vision sketched in "
+            [:a {:href "/blog/a-tale-of-six-engines.blog"} "A Tale of Six Engines"]
+            ", v11 places physics and gameplay simulation outside graphics in "
+            [:code "dao.engine"]
+            " (running as pure "
+            [:code "yin.vm"]
+            " continuations over finite complete streams under the v11 §3.2.1 contract) to publish immutable field revisions such as "
+            [:code "[:field/dust 240]"]
+            " that World simply references."]
+           [:li
+            [:strong "Layer 2 (" [:code "yang.postgraphics.*"] "): pure stream compilers. "]
+            "Multiple sibling compilers subscribe to the same World and Observation streams: "
+            [:code "yang.postgraphics.wgpu"]
+            " (GPU command plans and WGSL), "
+            [:code "yang.postgraphics.interaction"]
+            " (projected hit-test and input-routing geometry), "
+            [:code "yang.postgraphics.a11y"]
+            " (accessibility trees), and "
+            [:code "yang.postgraphics.software"]
+            " (CPU oracle and Canvas painting)."]
+           [:li
+            [:strong "Layer 3 (" [:code "dao.nao.wgpu.*"] "): universal WGPU compute and render terminal. "]
+            "v11 positions "
+            [:code "dao.nao"]
+            " (alongside the inference runtime described in "
+            [:code "dao.nao.md"]
+            " and a future "
+            [:code "dao.nao.wgpu.md"]
+            " contract review) as the general compute umbrella, where "
+            [:code "dao.nao.wgpu"]
+            " manages device custody, buffer and texture lifetimes, explicit descriptor tables, and physical replay alongside potential future compute backends such as CUDA or ROCm."]]
+
+          [:h3 "Keeping UI events and general compute clean"]
+
+          [:p
+           "Two boundary decisions keep this three-tier split decoupled. First, v11 uses the name "
+           [:code "yang.postgraphics.interaction"]
+           " instead of the earlier draft name "
+           [:code "yang.postgraphics.terminal"]
+           " so the input-geometry compiler never collides with Layer-3 hardware terminals. It lowers each frozen frame attempt into bottom-left Cartesian quads, inverse transforms, clip coverage, paint order, and "
+           [:code ":interaction/path"]
+           " metadata, while the presentation driver waits for a neutral presentation-outcome fact before publishing "
+           [:code ":dao.terminal/presented-geometry"]
+           " to "
+           [:code "dao.gui.event"]
+           ". Graphics never imports event policy; "
+           [:code "dao.gui.event"]
+           " observes the stream."]
+
+          [:p
+           "Second, placing Layer 3 at "
+           [:code "dao.nao.wgpu"]
+           " reflects that WebGPU compute (pipelines, storage buffers, atomics, dispatches, and readback) serves physics, DSP, and ML workloads just as well as rendering. Under v11 §2, "
+           [:code "dao.nao.wgpu.*"]
+           " must carry zero direct or transitive dependency on "
+           [:code "dao.postgraphics.*"]
+           ", "
+           [:code "yang.*"]
+           ", or "
+           [:code "dao.nao"]
+           "'s higher-level "
+           [:code "yin.vm"]
+           " and vLLM inference modules. Namespace ancestry signals domain role, never hidden coupling."]
+
+          [:h2 "2. Widening yang to stream-to-stream compilers"]
+
+          [:p
+           "Traditionally, "
+           [:code "yang"]
+           " namespaces house syntax frontends (Clojure, Python, TypeScript, and PHP today, with Scheme and Tao designed) that parse external notation into "
+           [:code "yin.vm"]
+           " UAST. Yet the core abstraction already built into "
+           [:code "yang.frontend"]
+           " and "
+           [:code "yang.stage"]
+           " is broader: immutable portable-data manifests paired with pure stream transformers of the shape "
+           [:code "(transform state value) -> [state' [[port value] ...]]"]
+           ". Widening "
+           [:code "yang"]
+           "'s charter to general "
+           [:code "dao.stream"]
+           "-to-"
+           [:code "dao.stream"]
+           " compilers ("
+           [:code "IR_A -> IR_B"]
+           ") lets the planned graphics compilers reuse the exact same selection, validation, and derivation machinery."]
+
+          [:p
+           "At the same time, compiling a shader or mesh is different from pacing a 120 Hz or XR display. v11 separates those two execution shapes explicitly:"]
+
+          [:ul
+           [:li
+            [:strong "Off-cadence static compilation on " [:code "yang.stage"] ": "]
+            "Single lossless inputs read with "
+            [:code "stream/anchor-oldest"]
+            " over finite sealed generations: schema elaboration, UAST-to-WGSL specialization, mesh/path triangulation, font atlas preparation, and static render-graph templates. Because landed "
+            [:code "yang.stage/step"]
+            " transitions directly to "
+            [:code ":status :end"]
+            " on stream end without calling the transform, v11 static transforms commit multi-item batches atomically on an explicit in-band "
+            [:code ":seal"]
+            " item."]
+           [:li
+            [:strong "Cadence-paced frame composition (" [:code "yang.postgraphics.wgpu.composer"] "): "]
+            "A separate pure multi-port reducer designed for 120 Hz or XR cadence over bounded evicting snapshot rings. Each tick freezes one attempt selection (latest World, latest predicted Observation pose, latest completed static artifacts, and swapchain availability) and emits a closed "
+            [:code "dao.nao.wgpu.stream"]
+            " plan without stalling behind oldest-first compiler queues."]]
+
+          [:h2 "3. Targeting WGPU when WGPU is not CPU bytecode"]
+
+          [:p
+           "WGPU is not a scalar VM ISA, so in v11 targeting WGPU means compiling declarative visual worlds into a two-part GPU target:"]
+
+          [:ol
+           [:li
+            [:strong "Ahead-of-time shader codegen and resource lowering: "]
+            "Compiling shading models and material graphs into canonical UTF-8 WGSL modules, paired with explicit "
+            [:code "BindGroupLayout"]
+            ", "
+            [:code "PipelineLayout"]
+            ", vertex layout, and packed buffer assets."]
+           [:li
+            [:strong "Per-frame linear command emission: "]
+            "Emitting an ordered sequence of generic WebGPU operations ("
+            [:code ":begin-render-pass"]
+            ", "
+            [:code ":set-pipeline"]
+            ", "
+            [:code ":set-bind-group"]
+            ", "
+            [:code ":set-vertex-buffer"]
+            ", "
+            [:code ":draw"]
+            ", "
+            [:code ":dispatch"]
+            ", "
+            [:code ":submit"]
+            ", "
+            [:code ":present"]
+            ", plus symbolic swapchain acquisition resolved atomically inside execution). On native hosts and Jolt, v11 specifies packing that stream into a flat binary command bytecode (a 40-byte naturally aligned header plus zero-padded 8-byte-aligned operation records) replayed without semantic interpretation."]]
+
+          [:h3 "How shader programs are planned"]
+
+          [:p
+           "No WGSL files will remain duplicated or baked into Rust or ClojureScript once consolidated in P1. Core rendering suites ("
+           [:code "ui"]
+           ", "
+           [:code "mesh"]
+           ", "
+           [:code "mesh_unlit"]
+           ", "
+           [:code "post"]
+           ", "
+           [:code "cascades"]
+           ") are designed to be generated from one portable "
+           [:code ".cljc"]
+           " corpus inside "
+           [:code "yang.postgraphics.wgpu"]
+           ", deterministically expanded and content-hashed per specialization key."]
+
+          [:p
+           "Under v11 §2.1.2, custom materials, scattering functions, and compute kernels are written as inspectable, typed, first-order "
+           [:code "yin.vm"]
+           " UAST definitions (authored in Clojure or any "
+           [:code "yang"]
+           " language frontend). A pure "
+           [:code "yang.stage"]
+           " compiler pass verifies static GPU confinement (rejecting recursion, dynamic allocation, captured closures, indirect calls, side effects, and divergent derivatives, while proving loop bounds) and lowers pinned, manifest-approved P2 through P4 definitions to typed WGSL that also runs on the CPU reference oracle for parity testing."]
+
+          [:h2 "4. Declarative pipeline wiring with dao.stream.flow"]
+
+          [:p
+           "Having pure stages keeps the pipeline graph itself as data. Landed "
+           [:code "dao.stream.flow"]
+           " v1 already provides the declarative EDN topology DSL, retention validation, and IR checker that v11 targets in P4 to wire "
+           [:code "dao.postgraphics"]
+           ", "
+           [:code "yang.postgraphics.*"]
+           ", and "
+           [:code "dao.nao.wgpu"]
+           " together without hand-written glue:"]
+
+          [:ul
+           [:li
+            [:strong "Multi-port joins and routed emissions (available in Flow v1): "]
+            [:code ":input :event"]
+            " tags incoming tuples with "
+            [:code "{:port p :stream sid :value v}"]
+            ", while "
+            [:code ":result :control"]
+            " routes outputs and diagnostics to distinct ports."]
+           [:li
+            [:strong "Mixed retention guarantees in one graph (available in Flow v1): "]
+            "Static compilation fits "
+            [:code ":complete"]
+            " streams with "
+            [:code ":halt"]
+            ", 120 Hz World and Observation updates fit "
+            [:code ":evicting-snapshot"]
+            " rings with "
+            [:code ":adopt"]
+            ", and device command/fact queues use "
+            [:code ":evicting-command-with-reconcile"]
+            " so a dropped device fact can trigger epoch isolation and rebuild instead of skipping commands."]
+           [:li
+            [:strong "Malleability and P4 handoff contract: "]
+            "Inserting a theme filter, culler, or sibling observer means editing one Flow EDN pipeline while "
+            [:code "flow/validate-ir"]
+            " mechanically checks ports, aliases, and cycles before boot. Because Flow v1 has no implicit hot splice, v11's P4 handoff contract specifies preparing a separate static Flow generation and atomically fencing and rebinding the terminal input rather than splicing live graphs."]]
+
+          [:p
+           "In the delivery plan, P2 and P3 build the stages and reducers directly as pure functions so runtime parity and encoding speed (gated at both "
+           [:code "p95 <= 2 ms"]
+           " and "
+           [:code "<= 1.10x"]
+           " matched baseline "
+           [:code "p95"]
+           " for 1,000 draws) are proven first; P4 then extends "
+           [:code "flow/validate-ir"]
+           " with "
+           [:code ":single-writer?"]
+           " and moves full pipeline orchestration onto Flow."]
+
+          [:h2 "5. Game-scale mutable scenes: local transient, global immutable"]
+
+          [:p
+           "Sparse UI trees change only a few nodes per frame, so a chunked Merkle DAG handles them cheaply (v11 gates warm "
+           [:code "p95 < 1.5 ms"]
+           " for 3 changed leaves in a 10,000-node tree at 120 Hz). A game or VR scene is harsher: 2,000 distinct entities and 100 skinned rigs can move on every tick. Mutating thousands of persistent tree nodes and synchronously serializing canonical CBOR plus BLAKE3 hashes at 120 Hz would exhaust the frame budget."]
+
+          [:p
+           "Following the same observation-boundary pattern used in "
+           [:code "yin.vm"]
+           " compilation and hot loops ("
+           [:em "local mutable or transient during assembly, strictly immutable on publication"]
+           "), v11 specifies three complementary rules:"]
+
+          [:ul
+           [:li
+            [:strong "Single-owner assembly: "]
+            "Inside one producer tick, batch structural edits in Clojure "
+            [:code "transient"]
+            " collections finalized with "
+            [:code "persistent!"]
+            ", and write dynamic transforms, poses, joints, and parameters into locally owned typed "
+            [:code "f32"]
+            " scratch buffers keyed by stable row bindings."]
+           [:li
+            [:strong "Zero-copy sealing at the boundary: "]
+            "Seal the scratch slice by transferring exclusive ownership (revoking writable aliases) as an immutable revision handle such as "
+            [:code "[:field/poses 240]"]
+            ". Topology in the Merkle DAG changes by "
+            [:code "O(1)"]
+            " per tick when existing entities move."]
+           [:li
+            [:strong "Lazy digests on ephemeral frames: "]
+            "Authoritative roots, archival captures, cache keys, remote replication, and replay checkpoints always compute full incremental "
+            [:code "dao.jing"]
+            " BLAKE3 digests. Ephemeral 120 Hz local display snapshots publish immediately after validation with a generation-scoped immutable revision reference and compute the identical canonical digest lazily off the display path."]]
+
+          [:p
+           "Both paths are targeted release gates at 120 Hz across 10,000 frames: sparse UI admission at "
+           [:code "p95 < 1.5 ms"]
+           " and heterogeneous game churn (10,000 nodes with 2,000 moving entities and 100 skinned rigs per frame) at "
+           [:code "p95 < 2.0 ms"]
+           ", checking zero escaping transients, lazy-digest parity, and bounded post-GC memory."]
+
+          [:h2 "6. Generic WebGPU apps as terminals"]
+
+          [:p
+           "W3C WebGPU (and native C "
+           [:code "webgpu.h"]
+           ") standardizes an imperative device API, not a portable wire format. Normally every engine couples its scene graph, shaders, text shaper, and draw dispatch tightly around "
+           [:code "GPUDevice"]
+           "."]
+
+          [:p
+           "Because "
+           [:code "dao.nao.wgpu.stream"]
+           " is designed to mirror W3C WebGPU operations 1:1 without a single visual concept, the terminal side shrinks to a pure executor. In P2, v11 budgets roughly 350 to 450 LOC for the browser executor ("
+           [:code "dao.nao.wgpu.web"]
+           "). More broadly, any application that already holds a "
+           [:code "GPUDevice"]
+           " (a TypeScript web app, a Rust "
+           [:code "wgpu"]
+           " binary, C++ Dawn, or an existing 3D engine wanting an overlaid HUD or embedded portal) can act as a "
+           [:code "datom.world"]
+           " terminal via a thin stream replay adapter:"]
+
+          [:ol
+           [:li "Report device limits, supported features, and target surface format on the fact stream."]
+           [:li "Read closed command batches from " [:code "dao.stream"] " (in-process, Worker, FFI, IPC, or network)."]
+           [:li "Map symbolic IDs in a flat object table and issue the matching " [:code "GPUDevice"] ", " [:code "GPUCommandEncoder"] ", and " [:code "GPUQueue"] " calls."]
+           [:li "Present into a host canvas context or an offscreen " [:code "GPUTexture"] ", and return correlated completion, resize, or loss facts."]]
+
+          [:p
+           "That host application never imports Clojure, "
+           [:code "yin.vm"]
+           ", "
+           [:code "yang"]
+           ", layout engines, or scene compilers."]
+
+          [:h2 "7. Devices without a GPU"]
+
+          [:p
+           "Because Layer 1 ("
+           [:code "dao.postgraphics"]
+           ") contains zero GPU concepts, a device without a GPU does not need to load "
+           [:code "yang.postgraphics.wgpu"]
+           " or "
+           [:code "dao.nao.wgpu"]
+           ". In the v11 design, three mechanisms cover GPU-less hosts without diluting the semantic IR:"]
+
+          [:ul
+           [:li
+            [:strong "Direct CPU and Canvas compilers: "]
+            [:code "yang.postgraphics.software"]
+            " attaches directly to World and Observation streams to emit software paint operations for Browser Canvas2D, Flutter Canvas (preserving "
+            [:code "paint-3d!"]
+            "), and the portable CPU rasterizer, and runs CPU fallbacks for field and particle kernels when no GPU is present. Non-visual peers ("
+            [:code "yang.postgraphics.a11y"]
+            ", "
+            [:code "yang.postgraphics.interaction"]
+            ", "
+            [:code "dao.postgraphics.query"]
+            ", and SVG/PDF/glTF exporters) run purely on CPU directly over Layer 1."]
+           [:li
+            [:strong "Whole-frame honesty, never silent breakage: "]
+            "In "
+            [:code ":auto"]
+            " mode, if no GPU is available or pre-submit initialization fails, the host selects a software or Canvas peer only after proving whole-frame coverage of the requested semantic projection, reporting the chosen backend and reason explicitly. When a world demands unsupported effects (such as multilayer PBR or custom shaders), the host either executes an explicit profile-authorized downgrade derivation with diagnostics or refuses the frame visibly rather than silently skipping nodes or rendering a blank frame. Explicit "
+            [:code ":gpu"]
+            " mode always fails visibly."]
+           [:li
+            [:strong "Headless and remote terminals: "]
+            "Where an offscreen or headless host exposes a software WebGPU or Vulkan adapter, "
+            [:code "dao.nao.wgpu.headless"]
+            " can bind offscreen outputs directly, while "
+            [:code "dao.nao.wgpu.remote"]
+            " is designed to offload device custody over "
+            [:code "dao.stream"]
+            " to a remote GPU host."]]
+
+          [:p
+           "Just as "
+           [:code "yin.vm"]
+           " separates language syntax from machine execution, separating "
+           [:code "dao.postgraphics"]
+           " (meaning), "
+           [:code "yang.postgraphics.*"]
+           " (compilation), and "
+           [:code "dao.nao.wgpu"]
+           " (generic GPU terminal) sets up rendering and portable GPU compute as composable, inspectable data streams."]
+          ]]]
+}

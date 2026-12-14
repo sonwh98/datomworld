@@ -1,0 +1,209 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1180" viewBox="0 0 1100 1180" role="img" aria-labelledby="title description">
+  <title id="title">dao.postgraphics on a yang compiler pipeline</title>
+  <desc id="description">Proposed three-layer v11 architecture coupled by dao.stream and planned for declarative wiring with dao.stream.flow: Layer 1 (dao.postgraphics semantic World and Observation, fed by scene authors and planned dao.engine physics), Layer 2 (yang.postgraphics.* compilers including yang.stage static compilation, the 120 Hz/XR cadence composer, interaction, a11y, software, and peer raycast queries), and Layer 3 (dao.nao.wgpu.stream, custodian, and four interchangeable WebGPU terminals including any generic WebGPU app with a thin replay adapter).</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#91a4bd"/>
+    </marker>
+    <marker id="teal-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#55c9cb"/>
+    </marker>
+    <marker id="purple-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#c2a3ff"/>
+    </marker>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
+      .heading { font-size: 31px; font-weight: 700; fill: #f3f6ff; }
+      .subtitle { font-size: 17px; fill: #c5d2e5; }
+      .label { font-size: 18px; font-weight: 650; fill: #f3f6ff; }
+      .sublabel { font-size: 15.5px; font-weight: 600; fill: #e5ecff; }
+      .small { font-size: 13.5px; fill: #b8c7dc; }
+      .micro { font-size: 12.5px; font-weight: 600; fill: #67d8d5; }
+      .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; }
+      .flow { fill: none; stroke: #91a4bd; stroke-width: 2.2; marker-end: url(#arrow); }
+      .stream-flow { fill: none; stroke: #55c9cb; stroke-width: 2.4; marker-end: url(#teal-arrow); }
+      .stream-rail { fill: none; stroke: #55c9cb; stroke-width: 2.4; }
+      .design { fill: none; stroke: #c2a3ff; stroke-width: 2.2; stroke-dasharray: 6 5; marker-end: url(#purple-arrow); }
+      .layer1 { fill: #182c3b; stroke: #70b8e1; stroke-width: 1.5; }
+      .yang { fill: #292236; stroke: #a281cc; stroke-width: 1.6; }
+      .yang-inner { fill: #201a2c; stroke: #b89ae0; stroke-width: 1.4; }
+      .compute { fill: #1d253d; stroke: #7b93d6; stroke-width: 1.5; }
+      .stream-bus { fill: #0d2e38; stroke: #55c9cb; stroke-width: 2.5; }
+      .custodian { fill: #162235; stroke: #6482ad; stroke-width: 1.6; }
+      .terminal { fill: #18263a; stroke: #425775; stroke-width: 1.5; }
+      .cursor { fill: #67d8d5; stroke: #0d1727; stroke-width: 2; }
+    </style>
+  </defs>
+
+  <rect width="1100" height="1180" rx="24" fill="#0d1727"/>
+  <text x="550" y="48" text-anchor="middle" class="heading">dao.postgraphics on a yang compiler pipeline</text>
+  <text x="550" y="76" text-anchor="middle" class="subtitle">Proposed v11 three-layer architecture coupled by dao.stream and targeted for dao.stream.flow wiring</text>
+
+  <!-- Band 1: Layer 1 Producers + Semantic Stream -->
+  <text x="60" y="114" class="eyebrow" fill="#70b8e1">LAYER 1 · DAO.POSTGRAPHICS (UNIVERSAL SEMANTIC VISUAL IR)</text>
+
+  <rect x="60" y="126" width="308" height="72" rx="14" class="layer1"/>
+  <text x="214" y="154" text-anchor="middle" class="label">Scene Authors &amp; UI</text>
+  <text x="214" y="179" text-anchor="middle" class="small">dao.gui.compiler · 2D UI, 3D scenes, panels</text>
+
+  <rect x="396" y="126" width="308" height="72" rx="14" class="layer1"/>
+  <text x="550" y="154" text-anchor="middle" class="label">dao.engine (yin.vm)</text>
+  <text x="550" y="179" text-anchor="middle" class="small">:complete physics -&gt; [:field/dust 240]</text>
+
+  <rect x="732" y="126" width="308" height="72" rx="14" class="layer1"/>
+  <text x="886" y="154" text-anchor="middle" class="label">Observation &amp; Tracking</text>
+  <text x="886" y="179" text-anchor="middle" class="small">dao.postgraphics.view · optics, pose, frusta</text>
+
+  <path d="M214 198 V236" class="stream-flow"/>
+  <path d="M550 198 V236" class="stream-flow"/>
+  <path d="M886 198 V236" class="stream-flow"/>
+
+  <!-- Layer 1 Stream Bus -->
+  <rect x="60" y="236" width="980" height="74" rx="16" class="stream-bus"/>
+  <text x="550" y="264" text-anchor="middle" class="eyebrow" fill="#67d8d5">DAO.STREAM · WORLD + OBSERVATION + SEMANTIC PROFILE</text>
+  <text x="550" y="290" text-anchor="middle" class="small" fill="#dcf6f7">Local transient &amp; f32 scratch sealed on publish · lazy Jing digests · independent non-destructive cursors</text>
+
+  <!-- Distribution rails from Layer 1 Stream Bus -->
+  <!-- Left sibling rail at x=34 -->
+  <path d="M110 310 V334 H34 V653" class="stream-rail"/>
+  <circle cx="110" cy="310" r="5" class="cursor"/>
+  <path d="M34 410 H60" class="stream-flow"/>
+  <path d="M34 524 H60" class="stream-flow"/>
+  <path d="M34 653 H60" class="stream-flow"/>
+
+  <!-- Right compiler taps -->
+  <path d="M664 310 V366" class="stream-flow"/>
+  <circle cx="664" cy="310" r="5" class="cursor"/>
+  <text x="676" y="342" class="micro">:complete defs</text>
+
+  <path d="M846 310 V612 H820" class="stream-flow"/>
+  <circle cx="846" cy="310" r="5" class="cursor"/>
+  <text x="854" y="330" class="micro">:evicting</text>
+  <text x="854" y="346" class="micro">World+View</text>
+
+  <path d="M966 310 V436" class="stream-flow"/>
+  <circle cx="966" cy="310" r="5" class="cursor"/>
+
+  <!-- Band 2: Layer 2 Interpretive & Compiler Branches -->
+  <text x="60" y="352" class="eyebrow" fill="#d8b9fa">LAYER 2 · YANG.POSTGRAPHICS.* COMPILERS &amp; PEER INTERPRETERS</text>
+
+  <!-- Left column: sibling interpreters -->
+  <rect x="60" y="366" width="368" height="72" rx="14" class="layer1"/>
+  <text x="244" y="394" text-anchor="middle" class="label">dao.postgraphics.query</text>
+  <text x="244" y="419" text-anchor="middle" class="small">Peer 3D raycast &amp; skinned picking (World + View)</text>
+
+  <rect x="60" y="454" width="368" height="130" rx="14" class="yang"/>
+  <text x="244" y="478" text-anchor="middle" class="eyebrow" fill="#d8b9fa">INTERACTION COMPILER</text>
+  <text x="244" y="502" text-anchor="middle" class="label">yang.postgraphics.interaction</text>
+  <text x="244" y="526" text-anchor="middle" class="small">Lowered hit regions, inverse maps &amp; clips</text>
+  <text x="244" y="546" text-anchor="middle" class="small">Driver joins candidate + neutral outcome fact</text>
+  <text x="244" y="566" text-anchor="middle" class="small">-&gt; :dao.terminal/presented-geometry -&gt; dao.gui.event</text>
+
+  <rect x="60" y="600" width="368" height="106" rx="14" class="yang"/>
+  <text x="244" y="626" text-anchor="middle" class="eyebrow" fill="#d8b9fa">SIBLING COMPILERS (NO WGPU)</text>
+  <text x="244" y="652" text-anchor="middle" class="label">yang.postgraphics.{a11y, software}</text>
+  <text x="244" y="677" text-anchor="middle" class="small">Accessibility trees · CPU raster, Canvas2D, Flutter</text>
+  <text x="244" y="695" text-anchor="middle" class="small">Full-frame honesty for devices without a GPU</text>
+
+  <!-- Center-right: yang.postgraphics.wgpu container -->
+  <rect x="490" y="366" width="382" height="340" rx="16" class="yang"/>
+  <text x="664" y="388" text-anchor="middle" class="eyebrow" fill="#d8b9fa">YANG.POSTGRAPHICS.WGPU (YANG.FRONTEND)</text>
+
+  <rect x="508" y="396" width="312" height="102" rx="12" class="yang-inner"/>
+  <text x="664" y="423" text-anchor="middle" class="sublabel">Static Stages · yang.stage</text>
+  <text x="664" y="447" text-anchor="middle" class="small">:complete · anchor-oldest · explicit :seal commits</text>
+  <text x="664" y="468" text-anchor="middle" class="small">Confined yin.vm UAST -&gt; WGSL + .cljc suites</text>
+  <text x="664" y="487" text-anchor="middle" class="small">Meshes, paths, font atlases, pipeline layouts</text>
+
+  <path d="M664 498 V536" class="stream-flow"/>
+  <text x="676" y="521" class="micro">artifacts</text>
+
+  <rect x="508" y="536" width="312" height="150" rx="12" class="yang-inner"/>
+  <text x="664" y="563" text-anchor="middle" class="sublabel">Cadence Composer · composer</text>
+  <text x="664" y="587" text-anchor="middle" class="small">120 Hz / XR multi-port pure reducer</text>
+  <text x="664" y="609" text-anchor="middle" class="small">Joins World + Pose + Artifacts + Telemetry</text>
+  <text x="664" y="631" text-anchor="middle" class="small">Freezes attempt · solves passes &amp; lifetimes</text>
+  <text x="664" y="653" text-anchor="middle" class="small">Never stalls on static compilation backlog</text>
+
+  <!-- Cross link: composer frozen attempt -> interaction compiler -->
+  <path d="M508 558 H428" class="design"/>
+  <text x="459" y="546" text-anchor="middle" class="small" fill="#d8b9fa">frozen</text>
+  <text x="459" y="576" text-anchor="middle" class="small" fill="#d8b9fa">attempt</text>
+
+  <!-- Far right: independent compute branch -->
+  <rect x="892" y="436" width="148" height="202" rx="14" class="compute"/>
+  <text x="966" y="468" text-anchor="middle" class="eyebrow" fill="#a8beff">COMPUTE</text>
+  <text x="966" y="497" text-anchor="middle" class="sublabel">Compute</text>
+  <text x="966" y="518" text-anchor="middle" class="sublabel">Compiler</text>
+  <text x="966" y="550" text-anchor="middle" class="small">dao.engine kernels</text>
+  <text x="966" y="570" text-anchor="middle" class="small">&amp; standalone</text>
+  <text x="966" y="590" text-anchor="middle" class="small">compute (ML/DSP)</text>
+  <text x="966" y="616" text-anchor="middle" class="small">No display barrier</text>
+
+  <!-- Emissions to Layer 3 Bus -->
+  <path d="M664 686 V744" class="stream-flow"/>
+  <text x="676" y="726" class="micro">closed command plan</text>
+
+  <path d="M966 638 V744" class="stream-flow"/>
+  <text x="976" y="726" class="micro">compute plan</text>
+
+  <!-- Layer 3 Stream Bus -->
+  <rect x="60" y="744" width="980" height="74" rx="16" class="stream-bus"/>
+  <text x="550" y="772" text-anchor="middle" class="eyebrow" fill="#67d8d5">DAO.NAO.WGPU.STREAM · GENERIC W3C WEBGPU COMMAND PLANS &amp; CORRELATED FACTS</text>
+  <text x="550" y="798" text-anchor="middle" class="small" fill="#dcf6f7">1:1 data mirror of WebGPU (WGSL, pipelines, passes, draws, dispatches, submit, present) · zero visual IR</text>
+
+  <!-- Bidirectional arrows Bus <-> Custodian -->
+  <path d="M530 818 V850" class="stream-flow"/>
+  <path d="M570 850 V818" class="stream-flow"/>
+
+  <!-- Band 3: Layer 3 Custodian & Terminals -->
+  <rect x="60" y="850" width="980" height="84" rx="16" class="custodian"/>
+  <text x="550" y="876" text-anchor="middle" class="eyebrow" fill="#8fb3e8">LAYER 3 · DAO.NAO.WGPU.CUSTODIAN (SOLE-WRITER PURE REDUCER)</text>
+  <text x="550" y="901" text-anchor="middle" class="label">Monotone IDs · VRAM &amp; pipeline ledger · Atomic swapchain acquire</text>
+  <text x="550" y="923" text-anchor="middle" class="small">Zero dependency on dao.postgraphics, yang, or dao.nao inference · emits neutral outcome facts</text>
+
+  <!-- Distribution to 4 Terminals -->
+  <path d="M530 934 V966" class="stream-flow"/>
+  <path d="M570 966 V934" class="stream-flow"/>
+  <path d="M163 966 H937" class="stream-rail"/>
+  <path d="M163 966 V998" class="stream-flow"/>
+  <path d="M187 998 V966" class="stream-flow"/>
+  <path d="M413 966 V998" class="stream-flow"/>
+  <path d="M437 998 V966" class="stream-flow"/>
+  <path d="M663 966 V998" class="stream-flow"/>
+  <path d="M687 998 V966" class="stream-flow"/>
+  <path d="M913 966 V998" class="stream-flow"/>
+  <path d="M937 998 V966" class="stream-flow"/>
+  <text x="285" y="955" text-anchor="middle" class="micro">:local/wgpu-cmds (down)  &lt;-&gt;  :local/wgpu-facts (up)</text>
+
+  <!-- Terminal 1 -->
+  <rect x="60" y="998" width="230" height="110" rx="14" class="terminal"/>
+  <text x="175" y="1028" text-anchor="middle" class="sublabel">Browser WebGPU</text>
+  <text x="175" y="1054" text-anchor="middle" class="small">dao.nao.wgpu.web</text>
+  <text x="175" y="1076" text-anchor="middle" class="small">~350-450 LOC budget</text>
+  <text x="175" y="1096" text-anchor="middle" class="small">Same-task swapchain present</text>
+
+  <!-- Terminal 2 -->
+  <rect x="310" y="998" width="230" height="110" rx="14" class="terminal"/>
+  <text x="425" y="1028" text-anchor="middle" class="sublabel">Native Rust wgpu</text>
+  <text x="425" y="1054" text-anchor="middle" class="small">native/jolt-wgpu</text>
+  <text x="425" y="1076" text-anchor="middle" class="small">40B binary codec + surface.rs</text>
+  <text x="425" y="1096" text-anchor="middle" class="small">Metal, Vulkan, D3D12</text>
+
+  <!-- Terminal 3 -->
+  <rect x="560" y="998" width="230" height="110" rx="14" class="terminal"/>
+  <text x="675" y="1028" text-anchor="middle" class="sublabel">Headless &amp; Remote</text>
+  <text x="675" y="1054" text-anchor="middle" class="small">dao.nao.wgpu.{headless,remote}</text>
+  <text x="675" y="1076" text-anchor="middle" class="small">Offscreen readback &amp; CI</text>
+  <text x="675" y="1096" text-anchor="middle" class="small">GPU offload over dao.stream</text>
+
+  <!-- Terminal 4 -->
+  <rect x="810" y="998" width="230" height="110" rx="14" class="terminal"/>
+  <text x="925" y="1028" text-anchor="middle" class="sublabel">Any WebGPU App</text>
+  <text x="925" y="1054" text-anchor="middle" class="small">Generic GPUDevice host</text>
+  <text x="925" y="1076" text-anchor="middle" class="small">JS/TS, Rust, C++ Dawn, Python</text>
+  <text x="925" y="1096" text-anchor="middle" class="small">+ thin stream replay adapter</text>
+
+  <!-- Footer -->
+  <text x="550" y="1148" text-anchor="middle" class="small">Planned P4 wiring via dao.stream.flow (mixed :complete, :evicting-snapshot, and :evicting-command-with-reconcile edges)</text>
+</svg>
