@@ -269,7 +269,8 @@
 
 (deftest demo-rejects-scissor-before-narrowing
   (let [{:keys [lowered resources arenas draws]} (encode-frame 7)
-        broken (assoc-in lowered [:passes 0 :draws 0 :scissor 2] 2147483648)
+        broken {:passes [(assoc (first (:passes lowered)) :draws
+                                [(assoc (first draws) :scissor [0 0 2147483648 1])])]}
         pipelines (into {} (map (fn [draw] [[(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)] 5])) draws)
         error (try (mac/commands config 7 broken resources pipelines 10 11 (:slices arenas))
                    nil
