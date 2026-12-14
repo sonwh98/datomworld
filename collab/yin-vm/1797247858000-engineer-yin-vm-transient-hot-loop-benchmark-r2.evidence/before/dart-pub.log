@@ -1,0 +1,35 @@
+mise WARN  failed to write cache file: /Users/sto/Library/Caches/mise/chezscheme/10.4.1/exec_env_f9003207cf9e4d4c-6a722.msgpack.z Operation not permitted (os error 1)
+mise WARN  failed to write cache file: /Users/sto/Library/Caches/mise/android-sdk/23.0/exec_env_f9003207cf9e4d4c-6a722.msgpack.z Operation not permitted (os error 1)
+Resolving dependencies...
+Downloading packages...
+  _fe_analyzer_shared 99.0.0 (108.0.0 available)
+  analyzer 12.1.0 (14.4.0 available)
+  clock 1.1.2 (1.1.3 available)
+  coverage 1.15.1 (1.16.0 available)
+  crypto 3.0.7 (3.0.8 available)
+  frontend_server_client 4.0.0 (4.2.0 available)
+  glob 2.1.3 (2.2.0 available)
+  http_multi_server 3.2.2 (3.2.3 available)
+  io 1.0.5 (1.1.0 available)
+  mime 2.0.0 (2.1.0 available)
+  package_config 2.2.0 (3.0.0 available)
+  pool 1.5.2 (1.5.3 available)
+  pub_semver 2.2.0 (2.2.1 available)
+  shelf 1.4.2 (1.4.3 available)
+  shelf_static 1.1.3 (1.2.0 available)
+  source_maps 0.10.13 (0.10.14 available)
+  stack_trace 1.12.1 (1.12.2 available)
+  test 1.31.1 (1.32.0 available)
+  test_api 0.7.12 (0.7.14 available)
+  test_core 0.6.18 (0.6.20 available)
+  vector_math 2.4.2 (2.4.3 available)
+  vm_service 15.2.0 (15.4.0 available)
+  web 1.1.1 (1.1.2 available)
+  yaml 3.1.3 (3.1.4 available)
+Got dependencies!
+24 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+Cannot open file, path = '/Users/sto/.pub-cache/active_roots/cb/46d467ada8cce7ec92e0f3a88465bb8f899439d113ebc23b6a7bde96b8a6a5' (OS Error: Operation not permitted, errno = 1)
+Failed to update packages.
+
+exit=66

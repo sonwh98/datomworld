@@ -1,0 +1,88 @@
+Loading initial Timbre config from: :default
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+SLF4J(W): Class path contains SLF4J bindings targeting slf4j-api versions 1.7.x or earlier.
+SLF4J(W): Ignoring binding found at [jar:file:/Users/sto/.m2/repository/org/slf4j/slf4j-simple/1.7.36/slf4j-simple-1.7.36.jar!/org/slf4j/impl/StaticLoggerBinder.class]
+SLF4J(W): See https://www.slf4j.org/codes.html#ignoredBindings for an explanation.
+Resolving dependencies...
+Downloading packages...
++ _fe_analyzer_shared 67.0.0 (108.0.0 available)
++ analyzer 6.4.1 (14.4.0 available)
++ async 2.13.1
++ collection 1.19.1
++ convert 3.1.2
++ crypto 3.0.8
++ file 7.0.1
++ glob 2.2.0
++ meta 1.19.0
++ package_config 2.2.0 (3.0.0 available)
++ path 1.9.1
++ pub_semver 2.2.1
++ source_span 1.10.2
++ string_scanner 1.4.1
++ term_glyph 1.2.2
++ typed_data 1.4.0
++ watcher 1.2.1
++ yaml 3.1.4
+Changed 18 dependencies!
+3 packages have newer versions incompatible with dependency constraints.
+Try `dart pub outdated` for more information.
+Warning: Packages added when offline may not resolve to the latest compatible version available.
+
+=== Compiling cljd.core to Dart 3 ===
+
+=== Compiling to Dart... === @19:05:48
+  yin.vm.semantic-engine-test
+DYNAMIC WARNING: can't resolve member []= on target type dynamic of library dart:core  (no source location)
+DYNAMIC WARNING: can't resolve member length on target type dynamic of library dart:core  (no source location)
+DYNAMIC WARNING: can't resolve member write on target type dynamic of library dart:core  at line: 1341, column: 39, file: dao/data/btree.cljc
+DYNAMIC WARNING: can't resolve member write on target type dynamic of library dart:core  at line: 53, column: 31, file: yin/vm/values.cljc
+DYNAMIC WARNING: can't resolve member write on target type dynamic of library dart:core  at line: 89, column: 31, file: yin/vm/values.cljc
+Compilation succeeded - All clear! 👌 @19:05:53
+Exception in thread "Thread-0" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.getProcessPids0(Native Method)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.descendants(ProcessHandleImpl.java:434)
+	at babashka.process$destroy_tree.invokeStatic(process.cljc:172)
+	at babashka.process$destroy_tree.invoke(process.cljc:163)
+	at babashka.process$process_STAR_$fn__13910.invoke(process.cljc:431)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base@25.0.4/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.4/java.lang.Thread.run(Thread.java:1474)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:832)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:808)
+Running 1 test files in 1 shards
+00:00 +0: loading /Users/sto/workspace/datomworld-yinvm-transient/build/cljd-agg/shard_0_test.dart
+00:00 +0 -1: loading /Users/sto/workspace/datomworld-yinvm-transient/build/cljd-agg/shard_0_test.dart [E]
+  Failed to load "/Users/sto/workspace/datomworld-yinvm-transient/build/cljd-agg/shard_0_test.dart": Failed to create server socket (OS Error: Operation not permitted, errno = 1), address = 127.0.0.1, port = 0
+  dart:io-patch/socket_patch.dart 1248:7                           _NativeSocket.bind
+  ===== asynchronous gap ===========================
+  dart:io-patch/socket_patch.dart 2195:12                          _RawServerSocket.bind.<fn>
+  ===== asynchronous gap ===========================
+  dart:io-patch/socket_patch.dart 2515:12                          _ServerSocket.bind.<fn>
+  ===== asynchronous gap ===========================
+  dart:_http/http_impl.dart 3479:24                                _HttpServer.bind.<fn>
+  ===== asynchronous gap ===========================
+  package:flutter_tools/src/test/flutter_tester_device.dart 89:15  FlutterTesterTestDevice.start
+  ===== asynchronous gap ===========================
+  package:flutter_tools/src/test/flutter_platform.dart 679:51      FlutterPlatform._startTest.<fn>
+  ===== asynchronous gap ===========================
+  package:flutter_tools/src/base/async_guard.dart 108:24           asyncGuard.<fn>
+  
+00:00 +0 -1: Some tests failed.
+
+Failing tests:
+  /Users/sto/workspace/datomworld-yinvm-transient/build/cljd-agg/shard_0_test.dart: loading /Users/sto/workspace/datomworld-yinvm-transient/build/cljd-agg/shard_0_test.dart
+Exception in thread "Thread-1" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.getProcessPids0(Native Method)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.descendants(ProcessHandleImpl.java:434)
+	at babashka.process$destroy_tree.invokeStatic(process.cljc:172)
+	at babashka.process$destroy_tree.invoke(process.cljc:163)
+	at babashka.process$process_STAR_$fn__13910.invoke(process.cljc:431)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base@25.0.4/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.4/java.lang.Thread.run(Thread.java:1474)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:832)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:808)
+
+exit=1

@@ -1,0 +1,4 @@
+TRANSIENT get [15 nil :missing] select-keys {15 15, :present-nil nil}
+VERIFY semantic step/run/fuel, wait-set and multi-shot parity, bounded tail depth
+
+exit=0

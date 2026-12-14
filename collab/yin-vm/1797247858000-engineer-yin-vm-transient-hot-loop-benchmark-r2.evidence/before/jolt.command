@@ -1,0 +1,1 @@
+timeout -k 10s 600s /Users/sto/workspace/datomworld-yinvm-transient/build/tools/jolt/bin/jolt -Srepro -Sdeps \{:aliases\ \{:local-bench\ \{:extra-paths\ \[\"target/bench/source\"\ \"test\"\]\}\}\} -M:jolt:jolt-test:local-bench -m yin.vm.bench-runner 

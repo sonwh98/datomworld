@@ -1,0 +1,17 @@
+mise WARN  failed to write cache file: /Users/sto/Library/Caches/mise/chezscheme/10.4.1/exec_env_f9003207cf9e4d4c-6a722.msgpack.z Operation not permitted (os error 1)
+mise WARN  failed to write cache file: /Users/sto/Library/Caches/mise/android-sdk/23.0/exec_env_f9003207cf9e4d4c-6a722.msgpack.z Operation not permitted (os error 1)
+HEAD b3662fa742389552a3c13bed01be9737afb39595
+Darwin 25.6.0 arm64
+ProductName:		macOS
+ProductVersion:		26.7.3
+BuildVersion:		25G342
+openjdk version "17.0.18" 2026-01-20
+OpenJDK Runtime Environment Homebrew (build 17.0.18+0)
+OpenJDK 64-Bit Server VM Homebrew (build 17.0.18+0, mixed mode, sharing)
+{:version "1.12.4.1602"
+v26.1.0
+{"v8":"14.6.202.34-node.19","cpus":8,"cpu":"Apple M1 Pro","ram":17179869184}
+babashka v1.13.225
+Dart SDK version: 3.13.7 (stable) (Thu Oct 22 14:28:57 2026 -0700) on "macos_arm64"
+10.4.1
+45fe5194b76c25bb94175b9eb3bff122916c82a8

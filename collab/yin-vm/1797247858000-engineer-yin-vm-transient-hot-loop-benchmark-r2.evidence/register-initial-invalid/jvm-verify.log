@@ -1,0 +1,10 @@
+Loading initial Timbre config from: :default
+WARNING: load already refers to: #'clojure.core/load in namespace: yin.vm.encoder, being replaced by: #'yin.vm.encoder/load
+TRANSIENT get [15 nil :missing] select-keys {15 15, :present-nil nil}
+Execution error (NullPointerException) at yin.vm.debruijn.register/bind-positional (register.cljc:112).
+Cannot invoke "Object.getClass()" because "x" is null
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-17184661220221227721.edn
+
+exit=1

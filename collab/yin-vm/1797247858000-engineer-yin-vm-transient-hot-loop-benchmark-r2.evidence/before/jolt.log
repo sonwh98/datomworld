@@ -1,0 +1,23 @@
+Unhandled exception: jolt.ffi/load-library: cannot load /Users/sto/workspace/datomworld-yinvm-transient/build/native/darwin-arm64/jolt-crypto/lib/libjolt_crypto.dylib
+  ex-data: {:candidates [/Users/sto/workspace/datomworld-yinvm-transient/build/native/darwin-arm64/jolt-crypto/lib/libjolt_crypto.dylib]}
+  at ./src/jolt/dao/host/hash.jolt:81:1
+  trace:
+    ffi-load-library
+    ldr-load-body
+    for-each
+    ns-require+use
+    ldr-load-body
+    for-each
+    ns-require+use
+    ldr-load-body
+    for-each
+    ns-require+use
+    ldr-load-body
+    ns-require+use
+    jfn$jolt.main/run-ns$0
+    jolt.main/with-entry-bindings (jolt-core/jolt/main.clj:205)
+    jolt.main/run-ns (jolt-core/jolt/main.clj:238)
+    jolt.main/run-command (jolt-core/jolt/main.clj:1318)
+    jolt.main/run-with-context-option (jolt-core/jolt/main.clj:1277)
+
+exit=1

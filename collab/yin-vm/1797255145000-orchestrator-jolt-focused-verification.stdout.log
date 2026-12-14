@@ -1,0 +1,13 @@
+=== jolt yin.vm.semantic-engine-test ===
+NS yin.vm.semantic-engine-test tests 9 assertions 26 pass 26 fail 0 error 0
+SUMMARY {:namespaces 1, :load-failures 0, :tests 9, :assertions 26, :pass 26, :fail 0, :error 0}
+=== jolt yin.vm.debruijn-test ===
+NS yin.vm.debruijn-test tests 79 assertions 351 pass 351 fail 0 error 0
+SUMMARY {:namespaces 1, :load-failures 0, :tests 79, :assertions 351, :pass 351, :fail 0, :error 0}
+=== jolt yin.vm.parity-test ===
+NS yin.vm.parity-test tests 5 assertions 60 pass 60 fail 0 error 0
+SUMMARY {:namespaces 1, :load-failures 0, :tests 5, :assertions 60, :pass 60, :fail 0, :error 0}
+=== jolt yin.vm.continuation-invoke-test ===
+NS yin.vm.continuation-invoke-test tests 5 assertions 24 pass 24 fail 0 error 0
+SUMMARY {:namespaces 1, :load-failures 0, :tests 5, :assertions 24, :pass 24, :fail 0, :error 0}
+JOLT-FOCUSED-DONE

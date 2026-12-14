@@ -1,0 +1,9 @@
+(let [m (reduce (fn [acc n] (assoc! acc n n)) (transient {}) (range 16))
+      m (assoc! m :present-nil nil)
+      v (-> (transient [:a :b]) (assoc! 0 :c) (assoc! 2 :d) pop!)
+      direct-selection (try (select-keys m [15 :present-nil :absent])
+                            (catch Exception e [:unsupported (ex-message e)]))
+      result [(get m 15) (get m :present-nil :missing) (get m :absent :missing)
+              (nth v 0) (count v) (persistent! v) (count (persistent! m))]]
+  (println :transient-operations result :select-keys direct-selection)
+  (assert (= [15 nil :missing :c 2 [:c :b] 17] result)))

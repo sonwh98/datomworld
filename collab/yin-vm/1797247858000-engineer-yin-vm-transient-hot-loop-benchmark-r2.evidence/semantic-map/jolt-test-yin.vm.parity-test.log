@@ -1,0 +1,4 @@
+LOAD-FAILURE yin.vm.parity-test -- Syntax error macroexpanding at (dao/host/hash.jolt:81:1).
+SUMMARY {:namespaces 1, :load-failures 1, :tests 0, :assertions 0, :pass 0, :fail 0, :error 0}
+
+exit=1
