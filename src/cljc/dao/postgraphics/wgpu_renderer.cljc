@@ -2,6 +2,7 @@
   "Portable W1 rendering policy. Pure encode-frame plus directional stream driver.
    FIFO resource prerequisites need no round trips (r4 §7.1)."
   (:require [dao.postgraphics.binary :as b]
+            [dao.postgraphics.constructed :as constructed]
             [dao.host.bytes :as bytes]
             [dao.host.hash :as hash]
             [dao.postgraphics.lowering :as lower]
@@ -1285,7 +1286,7 @@
                     (let [raw (vec (mapcat b/u16 flat-idx))]
                       (b/frozen (if (odd? icount) (into raw [0 0]) raw)))
                     (b/frozen (mapcat b/u32 flat-idx)))]
-    {:bytes (b/floats cfg (mapcat identity packed-verts))
+    {:bytes (b/floats cfg (constructed/packed-components :wgpu-renderer :draw/mesh-2d packed-verts))
      :count vcount
      :index-bytes idx-bytes
      :index-count icount
@@ -1324,7 +1325,7 @@
                 entry (if (empty? verts)
                         {:key key :count 0 :runs [] :per-glyph-halo-expansions []}
                         {:key key
-                         :bytes (b/floats (:config s) (mapcat identity verts))
+                         :bytes (b/floats (:config s) (constructed/packed-components :wgpu-renderer :draw/text verts))
                          :count (count verts)
                          :runs (:runs layout)
                          :per-glyph-halo-expansions (:per-glyph-halo-expansions layout)})]
@@ -1364,7 +1365,7 @@
                                                      (if colors (nth colors i) (or fill [1 1 1 1]))]))
                                      (mapcat identity indices)))
                              (path/draw-vertices draw))
-                  entry {:key key :bytes (b/floats (:config s) (mapcat identity vertices)) :count (count vertices)}]
+                  entry {:key key :bytes (b/floats (:config s) (constructed/packed-components :wgpu-renderer kind vertices)) :count (count vertices)}]
               [(assoc-in s [:geometry-cache key] entry) entry])))))))
 
 
@@ -1497,7 +1498,7 @@
               entry (if (empty? verts)
                       {:key geom-key :count 0}
                       {:key geom-key
-                       :bytes (b/floats (:config s) (mapcat identity verts))
+                       :bytes (b/floats (:config s) (constructed/packed-components :wgpu-renderer :stencil-clip verts))
                        :count (count verts)})]
           [(assoc-in s [:geometry-cache geom-key] entry)
            (assoc entry :tx tx)])))))
@@ -1507,14 +1508,15 @@
   [s format sample-count stencil-mode stencil-ref vbuf vcount tx viewport scissor]
   (let [[s pipe fx] (pipeline s 16 format 2 0 sample-count 0 stencil-mode)
         {:keys [width height]} viewport
-        [sx sy sw sh] (b/clamp-scissor (mapv #(int (m/mfloor %)) scissor)
-                                       (int width) (int height))
+        [sx sy sw sh] (b/clamp-scissor (mapv #(constructed/pixel-int :wgpu-renderer/stencil (m/mfloor %)) scissor)
+                                       (constructed/pixel-int :wgpu-renderer/stencil width)
+                                       (constructed/pixel-int :wgpu-renderer/stencil height))
         uniform-floats (vec (uniforms {:viewport viewport :model-m tx} true))]
     [s fx
      [{:op :stencil-ref :ref stencil-ref}
       {:op :pipeline :pipeline-id pipe}
       {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-      {:op :scissor :x sx :y sy :w sw :h sh}
+      (constructed/checked-record :wgpu-renderer/stencil {:op :scissor :x sx :y sy :w sw :h sh})
       {:op :vertex :buffer-id vbuf :offset 0}
       {:op :uniforms :floats uniform-floats}
       {:op :draw :vertex-count vcount :first-vertex 0 :instance-count 1}]]))
@@ -1709,8 +1711,9 @@
                     [s sbuf (:chunks packed) sfx])
                   [s nil nil []])
                 {:keys [width height]} (:viewport draw)
-                [x y w h] (b/clamp-scissor (mapv #(int (m/mfloor %)) (:scissor draw))
-                                           (int width) (int height))
+                [x y w h] (b/clamp-scissor (mapv #(constructed/pixel-int :wgpu-renderer/draw (m/mfloor %)) (:scissor draw))
+                                           (constructed/pixel-int :wgpu-renderer/draw width)
+                                           (constructed/pixel-int :wgpu-renderer/draw height))
                 bindings (cond
                            post? (mapv (fn [slot view-id]
                                          {:op :texture :slot slot :view-id view-id :sampler-id samp})
@@ -1730,7 +1733,7 @@
                             true
                             (into [{:op :pipeline :pipeline-id pipe}
                                    {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-                                   {:op :scissor :x x :y y :w w :h h}
+                                   (constructed/checked-record :wgpu-renderer/draw {:op :scissor :x x :y y :w w :h h})
                                    {:op :vertex :buffer-id vertex :offset 0}])
                             ibuf
                             (conj {:op :index :buffer-id ibuf :fmt (:index-format geo) :offset 0})
@@ -1745,8 +1748,9 @@
                             (into bindings))
                 draw-emit (fn [icount]
                             (if ibuf
-                              {:op :draw-indexed :index-count (:index-count geo)
-                               :first-index 0 :vertex-offset 0 :instance-count icount}
+                              (constructed/checked-record :wgpu-renderer/draw
+                                {:op :draw-indexed :index-count (:index-count geo)
+                                 :first-index 0 :vertex-offset 0 :instance-count icount})
                               {:op :draw :vertex-count (:count geo) :first-vertex 0 :instance-count icount}))
                 cmds (cond
                        glyph-builtin?

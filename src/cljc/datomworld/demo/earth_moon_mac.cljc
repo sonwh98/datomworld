@@ -4,6 +4,7 @@
    procedural textures remain the fallback; runner rings are always generated."
   (:require [dao.host.bytes :as bytes]
             [dao.postgraphics.binary :as b]
+            [dao.postgraphics.constructed :as constructed]
             [dao.postgraphics.packing :as packing]
             [dao.postgraphics.math :as m]
             [datomworld.demo.earth-moon-runner :as runner]))
@@ -95,11 +96,12 @@
                         {:keys [uniform-offset light-offset]} (nth slices i)
                         {:keys [vertex-id index-id view-id sampler-id index-count]} (get resources (get-in draw [:texture :key]))
                         {:keys [width height]} (:viewport draw)
-                        [x y w h] (b/clamp-scissor (mapv int (:scissor draw))
-                                                   (int width) (int height))]
+                        [x y w h] (b/clamp-scissor (mapv #(constructed/pixel-int :earth-moon/commands %) (:scissor draw))
+                                                   (constructed/pixel-int :earth-moon/commands width)
+                                                   (constructed/pixel-int :earth-moon/commands height))]
                     (cond-> [{:op :pipeline :pipeline-id (get pipelines [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)])}
                              {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-                             {:op :scissor :x x :y y :w w :h h}
+                             (constructed/checked-record :earth-moon/commands {:op :scissor :x x :y y :w w :h h})
                              {:op :vertex :buffer-id vertex-id :offset 0}
                              {:op :index :buffer-id index-id :fmt 1 :offset 0}
                              {:op :uniforms :buffer-id uniform-id :arena-offset uniform-offset}]
@@ -108,7 +110,7 @@
                              :count (max 1 (count (:lights draw)))})
                       true
                       (conj {:op :texture :slot 0 :view-id view-id :sampler-id sampler-id}
-                            {:op :draw-indexed :index-count index-count :first-index 0 :vertex-offset 0 :instance-count 1}))))
+                            (constructed/checked-record :earth-moon/commands {:op :draw-indexed :index-count index-count :first-index 0 :vertex-offset 0 :instance-count 1})))))
                 (:draws pass))
               [{:op :end-pass}]))) (:passes lowered)))))
 
