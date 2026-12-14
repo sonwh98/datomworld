@@ -5,6 +5,7 @@
             [dao.postgraphics.binary :as b]
             [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.math :as m]
+            #?@(:cljd [] :default [[dao.postgraphics.path :as path]])
             [dao.postgraphics.wgpu-renderer :as renderer]
             [dao.postgraphics.mock-wgpu :as mock]
             [dao.postgraphics.terminal :as terminal]
@@ -4131,3 +4132,17 @@
       (is (= [-7 -7 -7] (mapv :code [destroy-reply write-reply retired-write])))
       (is (= :wgpu/ok (:event retired-destroy)))
       (is (nil? (get-in h [:resources id]))))))
+
+
+#?(:cljd nil
+   :default
+   (deftest malformed-geometry-fails-before-packing
+  (let [row [0 0 0 0.25 0.75 0 0 1 1 1 1 1]]
+    (doseq [[bad location] [[(conj row {}) "row 0"] [(assoc row 4 {}) "component 4"]]]
+      (let [error (try
+                    (with-redefs [path/draw-vertices (fn [_] [bad])]
+                      (encode (ready-state) [rect]))
+                    nil
+                    (catch #?(:cljd Object :cljs :default :clj Exception) e e))]
+        (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+        (is (re-find (re-pattern location) (ex-message error))))))))
