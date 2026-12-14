@@ -5,6 +5,7 @@
    array and injects a put! writer, mirroring the rasterizer's pixel sinks.
    Lighting uniforms reproduce raster/blinn-phong, so the shaders match the CPU."
   (:require
+    [dao.postgraphics.constructed :as constructed]
     [dao.postgraphics.math :as math]
     [dao.postgraphics.raster :as raster]))
 
@@ -124,19 +125,11 @@
             uv (nth attrs 0)
             nrm (nth attrs 1)
             col (nth attrs 3)
+            row (constructed/checked-row :packing/pack-vertex-floats! (:op/kind op) i
+                                         (into [] cat [v uv nrm col]))
             o (* i 12)]
-        (put! o (double (nth v 0)))
-        (put! (+ o 1) (double (nth v 1)))
-        (put! (+ o 2) (double (nth v 2)))
-        (put! (+ o 3) (double (nth uv 0)))
-        (put! (+ o 4) (double (nth uv 1)))
-        (put! (+ o 5) (double (nth nrm 0)))
-        (put! (+ o 6) (double (nth nrm 1)))
-        (put! (+ o 7) (double (nth nrm 2)))
-        (put! (+ o 8) (double (nth col 0)))
-        (put! (+ o 9) (double (nth col 1)))
-        (put! (+ o 10) (double (nth col 2)))
-        (put! (+ o 11) (double (nth col 3)))))
+        (dotimes [j 12]
+          (put! (+ o j) (double (nth row j))))))
     (* n 12)))
 
 

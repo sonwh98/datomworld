@@ -1,6 +1,7 @@
 (ns dao.postgraphics.path-test
   (:require [clojure.test :refer [deftest is]]
             [dao.postgraphics.path :as p]
+            [dao.postgraphics.constructed :as constructed]
             [dao.postgraphics.math :as m]
             [dao.postgraphics.validation :as v]))
 
@@ -521,3 +522,26 @@
     (is (every? #(= 1.0 (nth % 11)) path-vs))
     (is (near? 1.0 (strict-coverage-sum path-vs [5.5 5.5])))
     (is (near? 0.0 (strict-coverage-sum path-vs [20.5 20.5])))))
+
+
+(defn construction-error [f]
+  (try (f) nil
+       (catch #?(:cljd Object :cljs :default :clj Exception) e e)))
+
+(deftest checked-construction-contract
+  (doseq [value [-2147483648 2147483647 -1]]
+    (let [record {:op :draw-indexed :vertex-offset value}]
+      (is (= record (constructed/checked-record :test record)))))
+  (doseq [value [-2147483649 2147483648 1.5 nil]]
+    (let [error (construction-error #(constructed/checked-record :test {:op :scissor :x 0 :y 0 :w value :h 1}))]
+      (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+      (is (re-find #"test.*scissor.*:w" (ex-message error)))))
+  #?(:cljs (is (= {:op :draw-indexed :vertex-offset 1.0}
+                  (constructed/checked-record :test {:op :draw-indexed :vertex-offset 1.0})))
+     :default (is (some? (construction-error #(constructed/checked-record :test {:op :draw-indexed :vertex-offset 1.0})))))
+  (let [row [0 0 0 0.25 0.75 0 0 1 1 1 1 1]]
+    (is (= row (constructed/checked-row :test :image 3 row)))
+    (doseq [[bad location] [[(conj row {}) "row 3"] [(assoc row 4 {}) "component 4"]]]
+      (let [error (construction-error #(constructed/checked-row :test :image 3 bad))]
+        (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
+        (is (re-find (re-pattern location) (ex-message error)))))))
