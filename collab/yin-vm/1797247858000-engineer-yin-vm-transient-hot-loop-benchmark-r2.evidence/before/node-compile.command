@@ -1,0 +1,1 @@
+timeout -k 10s 240s clojure -Sdeps \{:aliases\ \{:local-bench\ \{:extra-paths\ \[\"target/bench/source\"\ \"test\"\]\}\}\} -M:cljs:local-bench -m shadow.cljs.devtools.cli compile vm-bench --config-merge \{:main\ yin.vm.bench-runner/-main\ :output-to\ \"target/bench/node-runner.js\"\} 

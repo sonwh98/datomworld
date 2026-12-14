@@ -1,0 +1,1 @@
+JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home timeout -k 10s 420s clojure -Sdeps '{:aliases {:local-bench {:extra-paths ["target/bench/source" "test"]}}}' -J-Xms512m -J-Xmx2g -M:local-bench -m yin.vm.bench-runner

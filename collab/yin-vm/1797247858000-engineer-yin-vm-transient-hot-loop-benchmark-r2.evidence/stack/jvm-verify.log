@@ -1,0 +1,6 @@
+Loading initial Timbre config from: :default
+WARNING: load already refers to: #'clojure.core/load in namespace: yin.vm.encoder, being replaced by: #'yin.vm.encoder/load
+TRANSIENT get [15 nil :missing] select-keys {15 15, :present-nil nil}
+VERIFY stack step/run/fuel, wait-set and multi-shot parity, bounded tail depth
+
+exit=0

@@ -1,0 +1,10 @@
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing yin.vm.debruijn-test
+
+Ran 79 tests containing 358 assertions.
+0 failures, 0 errors.
+
+exit=0

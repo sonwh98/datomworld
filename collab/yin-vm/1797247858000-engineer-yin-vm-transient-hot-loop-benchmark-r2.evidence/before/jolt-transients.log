@@ -1,0 +1,2 @@
+:transient-operations [15 nil :missing :c 2 [:c :b] 17] :select-keys {15 15, :present-nil nil}
+exit=0

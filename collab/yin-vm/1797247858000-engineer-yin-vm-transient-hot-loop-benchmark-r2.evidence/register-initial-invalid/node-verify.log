@@ -1,0 +1,19 @@
+TRANSIENT get [15 nil :missing] select-keys {15 15, :present-nil nil}
+SHADOW import error /Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/shadow.module.main.append.js
+
+/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/cljs/core.cljs:4949
+(defn take
+^
+Error: Assert failed: (number? n)
+    at cljs$core$take.cljs$core$IFn$_invoke$arity$2 (/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/cljs/core.cljs:4949:1)
+    at Object.yin$vm$debruijn$register$bind_positional [as bind_positional] (/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/yin/vm/debruijn/register.cljc:112:8)
+    at Object.yin.vm.debruijn.register/run-active-continuation [as run_active_continuation] (/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/yin/vm/debruijn/register.cljc:902:28)
+    at step-fn (/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/yin/vm/debruijn/register.cljc:1000:22)
+    at Object.yin.vm.engine/run-loop [as run_loop] (/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/yin/vm/engine.cljc:2217:33)
+    at run-fn (/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/yin/vm/debruijn/register.cljc:998:4)
+    at Object.yin.vm.ffi/maybe-run [as maybe_run] (/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/yin/vm/ffi.cljc:341:6)
+    at Object.vm [as yin$vm$IVM$run$arity$1] (/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/yin/vm/debruijn/register.cljc:1011:16)
+    at Object.yin$vm$run [as run] (/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/yin/vm.cljc:52:6)
+    at Object.yin$vm$bench_runner$verify [as verify] (/Users/sto/workspace/datomworld-yinvm-transient/.shadow-cljs/builds/vm-bench/dev/out/cljs-runtime/yin/vm/bench_runner.cljc:234:28)
+
+exit=1

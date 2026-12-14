@@ -1,0 +1,26 @@
+TRANSIENT get [15 nil :missing] select-keys {15 15, :present-nil nil}
+Unhandled exception:
+type 'Null' is not a subtype of type 'num' in type cast
+#0      ifn_take_M__18695hm$1.$_invoke$2.<anonymous closure> (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/cljd/core.dart:36229:14)
+#1      LazySeq.sval (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/cljd/core.dart:14871:22)
+#2      LazySeq.$_seq$0 (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/cljd/core.dart:14909:7)
+#3      $C$fallback$$lcoc_core$DOT_IReduce$D$$cext.$_reduce$2 (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/cljd/core.dart:1829:44)
+#4      ifn_into_M__18695hm$1.$_invoke$2 (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/cljd/core.dart:30606:75)
+#5      vec (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/cljd/core.dart:44656:24)
+#6      bind_positional (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/debruijn/register.dart:1411:18)
+#7      run_active_continuation (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/debruijn/register.dart:2916:43)
+#8      run_scheduler.<anonymous closure> (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/debruijn/register.dart:3273:24)
+#9      run_loop (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/engine.dart:5932:31)
+#10     run_scheduler (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/debruijn/register.dart:3272:21)
+#11     maybe_run (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/ffi.dart:493:33)
+#12     $C$lcoyvd_register$DOT_DebruijnRegisterVM$$lcoy_vm$DOT_IVM$D$$cext.run$0 (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/debruijn/register.dart:46:18)
+#13     verify (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/bench-runner.dart:1053:63)
+#14     run_workloads (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/bench-runner.dart:752:16)
+#15     ifn_$_main_M__18695hm$1.$_invoke$vararg (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/bench-candidate.dart:32:22)
+#16     IFnMixin_Z.$_invoke$2 (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/cljd/core.dart:9436:14)
+#17     main (file:///Users/sto/workspace/datomworld-yinvm-transient/lib/cljd-out/yin/vm/bench-candidate.dart:42:33)
+#18     main (file:///Users/sto/workspace/datomworld-yinvm-transient/target/bench/dart_candidate.dart:4:9)
+#19     _delayEntrypointInvocation.<anonymous closure> (dart:isolate-patch/isolate_patch.dart:311:33)
+#20     _RawReceivePort._handleMessage (dart:isolate-patch/isolate_patch.dart:192:12)
+
+exit=255

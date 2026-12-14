@@ -1,0 +1,93 @@
+mise WARN  failed to write cache file: /Users/sto/Library/Caches/mise/android-sdk/23.0/exec_env_f9003207cf9e4d4c-6a722.msgpack.z Operation not permitted (os error 1)
+mise WARN  failed to write cache file: /Users/sto/Library/Caches/mise/chezscheme/10.4.1/exec_env_f9003207cf9e4d4c-6a722.msgpack.z Operation not permitted (os error 1)
+Loading initial Timbre config from: :default
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+SLF4J(W): Class path contains SLF4J bindings targeting slf4j-api versions 1.7.x or earlier.
+SLF4J(W): Ignoring binding found at [jar:file:/Users/sto/.m2/repository/org/slf4j/slf4j-simple/1.7.36/slf4j-simple-1.7.36.jar!/org/slf4j/impl/StaticLoggerBinder.class]
+SLF4J(W): See https://www.slf4j.org/codes.html#ignoredBindings for an explanation.
+Resolving dependencies...
+Downloading packages...
++ _fe_analyzer_shared 67.0.0 (108.0.0 available)
++ analyzer 6.4.1 (14.4.0 available)
++ async 2.13.1
++ collection 1.19.1
++ convert 3.1.2
++ crypto 3.0.8
++ file 7.0.1
++ glob 2.2.0
++ meta 1.19.0
++ package_config 2.2.0 (3.0.0 available)
++ path 1.9.1
++ pub_semver 2.2.1
++ source_span 1.10.2
++ string_scanner 1.4.1
++ term_glyph 1.2.2
++ typed_data 1.4.0
++ watcher 1.2.1
++ yaml 3.1.4
+Changed 18 dependencies!
+3 packages have newer versions incompatible with dependency constraints.
+Try `dart pub outdated` for more information.
+Warning: Packages added when offline may not resolve to the latest compatible version available.
+PathAccessException: Cannot delete file, path = '/Users/sto/.dart-tool/dart-flutter-telemetry.log' (OS Error: Operation not permitted, errno = 1)
+#0      _Link.throwIfError (dart:io/link.dart:358)
+#1      _File._deleteSync (dart:io/file_impl.dart:364)
+#2      FileSystemEntity.deleteSync (dart:io/file_system_entity.dart:425)
+#3      ForwardingFileSystemEntity.deleteSync (package:file/src/forwarding/forwarding_file_system_entity.dart:71)
+#4      LogHandler.save (package:unified_analytics/src/log_handler.dart:306)
+#5      AnalyticsImpl.send (package:unified_analytics/src/analytics.dart:643)
+#6      DartdevRunner.runCommand (package:dartdev/dartdev.dart:332)
+<asynchronous suspension>
+#7      runDartdev (package:dartdev/dartdev.dart:54)
+<asynchronous suspension>
+#8      main (file:///Volumes/Work/s/w/ir/x/w/sdk/pkg/dartdev/bin/dartdev.dart:13)
+<asynchronous suspension>
+
+Resolving dependencies...
+Downloading packages...
++ _fe_analyzer_shared 61.0.0 (108.0.0 available)
++ analyzer 5.13.0 (14.4.0 available)
++ async 2.13.1
++ collection 1.19.1
++ convert 3.1.2
++ crypto 3.0.8
++ file 7.0.1
++ glob 2.2.0
++ meta 1.19.0
++ package_config 2.2.0 (3.0.0 available)
++ path 1.9.1
++ pub_semver 2.2.1
++ source_span 1.10.2
++ string_scanner 1.4.1
++ term_glyph 1.2.2
++ typed_data 1.4.0
++ watcher 1.2.1
++ yaml 3.1.4
+Changed 18 dependencies!
+3 packages have newer versions incompatible with dependency constraints.
+Try `dart pub outdated` for more information.
+Warning: Packages added when offline may not resolve to the latest compatible version available.
+PathAccessException: Cannot delete file, path = '/Users/sto/.dart-tool/dart-flutter-telemetry.log' (OS Error: Operation not permitted, errno = 1)
+#0      _Link.throwIfError (dart:io/link.dart:358)
+#1      _File._deleteSync (dart:io/file_impl.dart:364)
+#2      FileSystemEntity.deleteSync (dart:io/file_system_entity.dart:425)
+#3      ForwardingFileSystemEntity.deleteSync (package:file/src/forwarding/forwarding_file_system_entity.dart:71)
+#4      LogHandler.save (package:unified_analytics/src/log_handler.dart:306)
+#5      AnalyticsImpl.send (package:unified_analytics/src/analytics.dart:643)
+#6      DartdevRunner.runCommand (package:dartdev/dartdev.dart:332)
+<asynchronous suspension>
+#7      runDartdev (package:dartdev/dartdev.dart:54)
+<asynchronous suspension>
+#8      main (file:///Volumes/Work/s/w/ir/x/w/sdk/pkg/dartdev/bin/dartdev.dart:13)
+<asynchronous suspension>
+
+Error when reading 'bin/analyzer.dart': No such file or directory.
+Execution error at cljd.compiler/mk-live-analyzer-info (compiler.cljc:214).
+EOF while reading
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-1786181583025240002.edn
+
+exit=1
