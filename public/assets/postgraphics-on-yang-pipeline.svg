@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1180" viewBox="0 0 1100 1180" role="img" aria-labelledby="title description">
   <title id="title">dao.postgraphics on a yang compiler pipeline</title>
-  <desc id="description">Proposed three-layer v11 architecture coupled by dao.stream and planned for declarative wiring with dao.stream.flow: Layer 1 (dao.postgraphics semantic World and Observation, fed by scene authors and planned dao.engine physics), Layer 2 (yang.postgraphics.* compilers including yang.stage static compilation, the 120 Hz/XR cadence composer, interaction, a11y, software, and peer raycast queries), and Layer 3 (dao.nao.wgpu.stream, custodian, and four interchangeable WebGPU terminals including any generic WebGPU app with a thin replay adapter).</desc>
+  <desc id="description">Proposed three-layer architecture coupled by dao.stream and planned for declarative wiring with dao.stream.flow: Layer 1 (dao.postgraphics semantic World and Observation, fed by scene authors and planned dao.engine physics), Layer 2 (yang.postgraphics.* compilers including yang.stage static compilation, the 120 Hz/XR cadence composer, interaction, a11y, software, and peer raycast queries), and Layer 3 (dao.nao.wgpu.stream, custodian, and four interchangeable WebGPU terminals including any generic WebGPU app with a thin replay adapter).</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#91a4bd"/>
@@ -37,7 +37,7 @@
 
   <rect width="1100" height="1180" rx="24" fill="#0d1727"/>
   <text x="550" y="48" text-anchor="middle" class="heading">dao.postgraphics on a yang compiler pipeline</text>
-  <text x="550" y="76" text-anchor="middle" class="subtitle">Proposed v11 three-layer architecture coupled by dao.stream and targeted for dao.stream.flow wiring</text>
+  <text x="550" y="76" text-anchor="middle" class="subtitle">Proposed three-layer architecture coupled by dao.stream and wired with dao.stream.flow</text>
 
   <!-- Band 1: Layer 1 Producers + Semantic Stream -->
   <text x="60" y="114" class="eyebrow" fill="#70b8e1">LAYER 1 · DAO.POSTGRAPHICS (UNIVERSAL SEMANTIC VISUAL IR)</text>
@@ -112,7 +112,7 @@
   <rect x="508" y="396" width="312" height="102" rx="12" class="yang-inner"/>
   <text x="664" y="423" text-anchor="middle" class="sublabel">Static Stages · yang.stage</text>
   <text x="664" y="447" text-anchor="middle" class="small">:complete · anchor-oldest · explicit :seal commits</text>
-  <text x="664" y="468" text-anchor="middle" class="small">Confined yin.vm UAST -&gt; WGSL + .cljc suites</text>
+  <text x="664" y="468" text-anchor="middle" class="small">Confined yin.vm UAST -&gt; WGSL + shader suites</text>
   <text x="664" y="487" text-anchor="middle" class="small">Meshes, paths, font atlases, pipeline layouts</text>
 
   <path d="M664 498 V536" class="stream-flow"/>
@@ -180,14 +180,14 @@
   <rect x="60" y="998" width="230" height="110" rx="14" class="terminal"/>
   <text x="175" y="1028" text-anchor="middle" class="sublabel">Browser WebGPU</text>
   <text x="175" y="1054" text-anchor="middle" class="small">dao.nao.wgpu.web</text>
-  <text x="175" y="1076" text-anchor="middle" class="small">~350-450 LOC budget</text>
+  <text x="175" y="1076" text-anchor="middle" class="small">~350-450 LOC target</text>
   <text x="175" y="1096" text-anchor="middle" class="small">Same-task swapchain present</text>
 
   <!-- Terminal 2 -->
   <rect x="310" y="998" width="230" height="110" rx="14" class="terminal"/>
   <text x="425" y="1028" text-anchor="middle" class="sublabel">Native Rust wgpu</text>
-  <text x="425" y="1054" text-anchor="middle" class="small">native/jolt-wgpu</text>
-  <text x="425" y="1076" text-anchor="middle" class="small">40B binary codec + surface.rs</text>
+  <text x="425" y="1054" text-anchor="middle" class="small">FFI host executor</text>
+  <text x="425" y="1076" text-anchor="middle" class="small">40B binary command codec</text>
   <text x="425" y="1096" text-anchor="middle" class="small">Metal, Vulkan, D3D12</text>
 
   <!-- Terminal 3 -->
@@ -205,5 +205,5 @@
   <text x="925" y="1096" text-anchor="middle" class="small">+ thin stream replay adapter</text>
 
   <!-- Footer -->
-  <text x="550" y="1148" text-anchor="middle" class="small">Planned P4 wiring via dao.stream.flow (mixed :complete, :evicting-snapshot, and :evicting-command-with-reconcile edges)</text>
+  <text x="550" y="1148" text-anchor="middle" class="small">Planned wiring via dao.stream.flow (mixed :complete, :evicting-snapshot, and :evicting-command-with-reconcile edges)</text>
 </svg>
