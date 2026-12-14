@@ -275,4 +275,4 @@
                    nil
                    (catch #?(:cljd Object :cljs :default :clj Exception) e e))]
     (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
-    (is (re-find #"earth-moon/commands.*scissor" (ex-message error)))))
+    (is (re-find #"earth-moon/commands.*scissor.*:w" (ex-message error)))))

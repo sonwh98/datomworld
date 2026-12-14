@@ -44,10 +44,10 @@
 
 (defn pixel-int
   "Check a pixel value before the caller's narrowing conversion."
-  [producer value]
+  [producer field value]
   (when-not (and (validation/finite-number? value)
                  (<= -2147483648 value 2147483647))
     (validation/reject!
-      (str "producer " producer " op :scissor pixel expected number in "
+      (str "producer " producer " op :scissor field " field " expected pixel number in "
            "[-2147483648, 2147483647], observed " (observed value))))
   (int value))

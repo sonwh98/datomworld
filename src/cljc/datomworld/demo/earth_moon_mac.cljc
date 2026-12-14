@@ -96,9 +96,10 @@
                         {:keys [uniform-offset light-offset]} (nth slices i)
                         {:keys [vertex-id index-id view-id sampler-id index-count]} (get resources (get-in draw [:texture :key]))
                         {:keys [width height]} (:viewport draw)
-                        [x y w h] (b/clamp-scissor (mapv #(constructed/pixel-int :earth-moon/commands %) (:scissor draw))
-                                                   (constructed/pixel-int :earth-moon/commands width)
-                                                   (constructed/pixel-int :earth-moon/commands height))]
+                        [x y w h] (b/clamp-scissor (mapv #(constructed/pixel-int :earth-moon/commands %1 %2)
+                                                         [:x :y :w :h] (:scissor draw))
+                                                   (constructed/pixel-int :earth-moon/commands :viewport-width width)
+                                                   (constructed/pixel-int :earth-moon/commands :viewport-height height))]
                     (cond-> [{:op :pipeline :pipeline-id (get pipelines [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)])}
                              {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
                              (constructed/checked-record :earth-moon/commands {:op :scissor :x x :y y :w w :h h})

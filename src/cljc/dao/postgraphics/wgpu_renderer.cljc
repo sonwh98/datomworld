@@ -1508,9 +1508,10 @@
   [s format sample-count stencil-mode stencil-ref vbuf vcount tx viewport scissor]
   (let [[s pipe fx] (pipeline s 16 format 2 0 sample-count 0 stencil-mode)
         {:keys [width height]} viewport
-        [sx sy sw sh] (b/clamp-scissor (mapv #(constructed/pixel-int :wgpu-renderer/stencil (m/mfloor %)) scissor)
-                                       (constructed/pixel-int :wgpu-renderer/stencil width)
-                                       (constructed/pixel-int :wgpu-renderer/stencil height))
+        [sx sy sw sh] (b/clamp-scissor (mapv #(constructed/pixel-int :wgpu-renderer/stencil %1 (m/mfloor %2))
+                                             [:x :y :w :h] scissor)
+                                       (constructed/pixel-int :wgpu-renderer/stencil :viewport-width width)
+                                       (constructed/pixel-int :wgpu-renderer/stencil :viewport-height height))
         uniform-floats (vec (uniforms {:viewport viewport :model-m tx} true))]
     [s fx
      [{:op :stencil-ref :ref stencil-ref}
@@ -1711,9 +1712,10 @@
                     [s sbuf (:chunks packed) sfx])
                   [s nil nil []])
                 {:keys [width height]} (:viewport draw)
-                [x y w h] (b/clamp-scissor (mapv #(constructed/pixel-int :wgpu-renderer/draw (m/mfloor %)) (:scissor draw))
-                                           (constructed/pixel-int :wgpu-renderer/draw width)
-                                           (constructed/pixel-int :wgpu-renderer/draw height))
+                [x y w h] (b/clamp-scissor (mapv #(constructed/pixel-int :wgpu-renderer/draw %1 (m/mfloor %2))
+                                                 [:x :y :w :h] (:scissor draw))
+                                           (constructed/pixel-int :wgpu-renderer/draw :viewport-width width)
+                                           (constructed/pixel-int :wgpu-renderer/draw :viewport-height height))
                 bindings (cond
                            post? (mapv (fn [slot view-id]
                                          {:op :texture :slot slot :view-id view-id :sampler-id samp})
