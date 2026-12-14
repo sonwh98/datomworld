@@ -526,7 +526,7 @@
 
 (defn construction-error [f]
   (try (f) nil
-       (catch #?(:clj Exception :cljs :default :cljd :default) e e)))
+       (catch #?(:cljd Object :cljs :default :clj Exception) e e)))
 
 (deftest checked-construction-contract
   (doseq [value [-2147483648 2147483647 -1]]

@@ -273,6 +273,6 @@
         pipelines (into {} (map (fn [draw] [[(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)] 5])) draws)
         error (try (mac/commands config 7 broken resources pipelines 10 11 (:slices arenas))
                    nil
-                   (catch #?(:clj Exception :cljs :default :cljd :default) e e))]
+                   (catch #?(:cljd Object :cljs :default :clj Exception) e e))]
     (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
     (is (re-find #"earth-moon/commands.*scissor" (ex-message error)))))

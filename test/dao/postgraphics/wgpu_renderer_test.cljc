@@ -4141,6 +4141,6 @@
                     (with-redefs [path/draw-vertices (fn [_] [bad])]
                       (encode (ready-state) [rect]))
                     nil
-                    (catch #?(:clj Exception :cljs :default :cljd :default) e e))]
+                    (catch #?(:cljd Object :cljs :default :clj Exception) e e))]
         (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
         (is (re-find (re-pattern location) (ex-message error)))))))
