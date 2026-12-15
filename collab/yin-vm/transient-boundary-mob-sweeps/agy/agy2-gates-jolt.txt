@@ -1,0 +1,19 @@
+=== jolt focused (kernel suites included) ===
+--- yin.vm.semantic-engine-test
+SUMMARY {:namespaces 1, :load-failures 0, :tests 9, :assertions 26, :pass 26, :fail 0, :error 0}
+--- yin.vm.debruijn-test
+SUMMARY {:namespaces 1, :load-failures 0, :tests 79, :assertions 351, :pass 351, :fail 0, :error 0}
+--- yin.vm.debruijn.register-test
+SUMMARY {:namespaces 1, :load-failures 0, :tests 29, :assertions 116, :pass 116, :fail 0, :error 0}
+--- yin.vm.debruijn.stack-effects-test
+SUMMARY {:namespaces 1, :load-failures 0, :tests 30, :assertions 203, :pass 203, :fail 0, :error 0}
+--- yin.vm.debruijn.stack-parity-test
+SUMMARY {:namespaces 1, :load-failures 0, :tests 16, :assertions 472, :pass 472, :fail 0, :error 0}
+--- yin.vm.parity-test
+SUMMARY {:namespaces 1, :load-failures 0, :tests 5, :assertions 60, :pass 60, :fail 0, :error 0}
+--- yin.vm.continuation-invoke-test
+SUMMARY {:namespaces 1, :load-failures 0, :tests 5, :assertions 24, :pass 24, :fail 0, :error 0}
+--- yin.vm.store-write-audit-test
+SUMMARY {:namespaces 1, :load-failures 1, :tests 0, :assertions 0, :pass 0, :fail 0, :error 0}
+--- yin.vm.debruijn.transient-boundary-test
+SUMMARY {:namespaces 1, :load-failures 0, :tests 8, :assertions 3242943, :pass 3242943, :fail 0, :error 0}

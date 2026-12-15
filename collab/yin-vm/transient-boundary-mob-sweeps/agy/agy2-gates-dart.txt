@@ -1,0 +1,5 @@
+=== dart transient-boundary kernel suite ===
+00:04 +5: null yin.vm.debruijn.transient-boundary-test/cell-effects-and-gc-threshold-preserve-live-transient-roots-test
+00:05 +6: null yin.vm.debruijn.transient-boundary-test/ffi-two-step-park-repark-and-resume-test
+00:05 +7: null yin.vm.debruijn.transient-boundary-test/park-to-resume-opcode-roundtrip-test
+00:05 +8: All tests passed!

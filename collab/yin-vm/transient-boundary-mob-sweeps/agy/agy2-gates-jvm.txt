@@ -1,0 +1,45 @@
+=== verbatim JVM gates ===
+--- yin.vm.debruijn-test
+
+Ran 79 tests containing 358 assertions.
+0 failures, 0 errors.
+--- yin.vm.debruijn.register-test
+
+Ran 29 tests containing 116 assertions.
+0 failures, 0 errors.
+--- yin.vm.debruijn.stack-test
+
+Ran 14 tests containing 23 assertions.
+0 failures, 0 errors.
+--- yin.vm.debruijn.stack-effects-test
+
+Ran 30 tests containing 203 assertions.
+0 failures, 0 errors.
+--- yin.vm.debruijn.stack-parity-test
+
+Ran 16 tests containing 472 assertions.
+0 failures, 0 errors.
+--- yin.vm.debruijn.stack-tail-completion-test
+
+Ran 10 tests containing 29 assertions.
+0 failures, 0 errors.
+--- yin.vm.debruijn.transient-boundary-test
+
+Ran 8 tests containing 3242943 assertions.
+0 failures, 0 errors.
+--- yin.vm.parity-test
+
+Ran 5 tests containing 60 assertions.
+0 failures, 0 errors.
+--- yin.vm.continuation-invoke-test
+
+Ran 5 tests containing 24 assertions.
+0 failures, 0 errors.
+--- yin.vm.store-write-audit-test
+
+Ran 3 tests containing 129 assertions.
+0 failures, 0 errors.
+=== kondo ===
+Loading initial Timbre config from: :default
+src/cljc/yin/vm/debruijn/stack.cljc:52:29: info: Unused excluded var: eval
+linting took 1528ms, errors: 0, warnings: 0

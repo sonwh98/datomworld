@@ -1,0 +1,49 @@
+Warning: Tool "skill" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+Completed-GMT: 2026-12-15 03:20:00 GMT
+Completed-Local: 2026-12-15 10:20:00 +0700 (Asia/Bangkok)
+
+# Architecture sign-off review — transient-boundary fix-1 (branch `transient-boundary-agy`, base `0c0c96e4`)
+
+Read-only review. No files edited, no commands run. I verified the patch text, the shared engine predicate, both split loops, the carrier records, the restore delegations, the new test file, the harness diff, and the archived gate/sweep evidence directly; suite *results* are taken from the archived verbatim gate files (I did not re-run them).
+
+## Findings
+
+| Severity | File:line | Invariant / evidence | Recommended correction |
+|---|---|---|---|
+| P3 (binding pre-commit) | `.flutter-plugins-dependencies` (worktree root) | Generated file (`"do not edit or check into version control"`, `date_created 2026-12-15 09:16`), still `M` in git status — re-dirtied by the Dart sweep. Consensus mechanical item 2, not yet done. Not part of the 5-file patch. | `git checkout -- .flutter-plugins-dependencies` before commit; exclude from the staged set. |
+| P3 | `engine.cljc:2724` (`count-allocation` docstring) | `allocating-effects` (`:2704`) is a by-convention set; the reciprocal sentence on `count-allocation` is still absent. A future third caller added without updating the set would reintroduce the stale-root sweep. | Add the reciprocal docstring sentence + a GC-threshold test for `:cell/new-provenance` (the new GC test at `transient_boundary_test.cljc:247` covers `:cell/new` only). Recorded owner follow-up; next engine touch. |
+| P3 | `agy2-gates-node.txt` | Archives only `register-test` + `stack-effects-test` (2 ns, matches the prompt). The fix-1 stdout additionally claims Node `transient-boundary-test` (3.24M) + engaged verify probes passed, but that verbatim output is not archived. | Archive the Node boundary-test/verify output (or note it as orchestrator-attested). Evidence hygiene, not a correctness gap. |
+| P3 | `…mob.agy.findings.md` | No fix-1 section (lane quota-killed at the documentation step). Fix-1 evidence lives in the mob record + `agy2-gates-*.txt` instead. | Optionally append a fix-1 addendum pointing at the gates files. Documentation only. |
+| P3 (follow-up) | `register.cljc` / `stack.cljc` fuel locals | JVM W4 per-instruction `Long` boxing (~36–69 MB/run at fuel ≥500), reviewer-measured. | Primitive `fuel`/`pc` loop locals in a later pass. Recorded owner follow-up. |
+| Note | Node register W5 | `agy2-node.log:134-140` median 6.754 ms = 0.947× raw (≈0.97× drift-corrected); min 6.697 ms > baseline max 6.654 ms — a real in-process loss, attributed to `effects/continuation-defect` re-validation in register restore, untouched by this patch. | Separate orthogonal experiment (recorded). Not a blocker. |
+
+No P1/P2 architecture or correctness finding. All four original review findings are dispositioned and the consensus follow-up confirmed the fixes; the Jolt/Dart coverage recommendation is now satisfied (Jolt 9 namespaces incl. the kernel suites + new test, 8 green; Dart new kernel suite 8 tests green). The 9th Jolt namespace `store-write-audit-test` load-fails because it is a `.clj` (JVM-only) file — pre-existing, untouched by the patch (confirmed: `test/yin/vm/store_write_audit_test.clj`, and the patch touches only the 5 listed files).
+
+## Review questions
+
+**1. Invariants — preserved; stale-state GC contract is acceptable architecture.**
+- *No hidden global state / no shared mutable state:* all transient state is loop-local (`regs`/`k`, `s`/`k`). The only mutation cells are the `volatile!` memoizers in `hot-run-effect` (`register.cljc:1029`, `stack.cljc:1058`) — function-local, single-call, single-threaded, never escaping. `RegStep`/`StackStep` (`register.cljc:857`, `stack.cljc:938`) are `deftype` carriers built only by boundary helpers and unpacked on the next line via `instance?` + field access; they never enter returned state. I traced every construction site: each returns either a carrier the loop immediately destructures or a persistent map.
+- *No implicit control flow:* carriers are explicit return values; hot compute/call/return arms `recur` directly; `ex-info` is reserved for genuine errors.
+- *No layer collapsing:* the engine still owns effect dispatch, GC, park/resume. The kernels consult the shared pure predicate `engine/allocation-collects?` (`engine.cljc:2709`) and call `engine/handle-effect`; they do not reimplement engine semantics.
+- *Stale-state contract:* documented at both loop entries (`register.cljc:1316`, `stack.cljc:1358`), enumerating exactly which keys non-parking engine ops touch. I confirmed `collect` has a single in-run trigger — `count-allocation` (`engine.cljc:2731`), whose two callers (`:2839`, `:2872`) are unchanged and both in `allocating-effects`. Every other engine op reached from the loop (`check-callee-effect!` reads `:callable-effects`/`:modules`/`:primitives`; `put-active`, `gensym`, `resolve-var`, `active-store`, `pin-refs`, `park-id`) touches only non-stale keys, or receives a materialized state (`hot-snapshot` before `:resume`, `:park`, FFI, and the GC fallback). The predicate extraction is behavior-identical: old `(>= (inc since) threshold)` → new 1-arity, same non-collect branch. This is a sound, centralized contract locked by the GC-threshold test; a deeper engine-side redesign is **not** required before landing. Residual risk is the by-convention set (P3 above).
+
+**2. Boundary soundness — no architectural hazard in the edit-root round-trips.**
+Park = `persistent!` once; resume = fresh `editable-transient` from the immutable captured snapshot per invocation (multi-shot safe). The transient→persistent→transient round-trips (`hot-run-effect` non-blocked-after-lazy-build, `:current-continuation`) are safe: `persistent!` retires the old transient (never reused — I checked every `persistent!` site), and `transient` on the resulting `PersistentVector` creates a fresh edit root with copy-on-write edits that cannot mutate the captured snapshot. CLJD is gated by `editable-transient`'s reader conditional and empirically covered by the Dart kernel suite (park→resume, FFI two-step, multi-shot, 3.24M assertions green). M2 holds: `stack-restore` now yields `IEditableCollection` vectors, never `SubVec` (docstring updated; `step-subvec-to-hot-run-interop-test` locks the step→run handoff). No retired-transient reuse found.
+
+**3. step-vs-run independence trade — acceptable with the parity suites as reference, must be in the commit message.**
+`step1` text and the `IVM` methods are unchanged (both patch hunks end at `run-scheduler`; consensus verified byte-identity to HEAD). But `step1`'s callees now share hot-loop helpers (`body-of-pc`→`body-of-bodies`, `return-transition`→`hot-return-registers`, `register-restore`→`hot-restore-registers`; stack `row-at` loop rewrite, `stack-restore` rewrite), so step-vs-run no longer *independently* checks restore/return logic. I verified the rewrites are semantics-preserving field-for-field (first-match body lookup; nil-fill + saved-pairs + dest restore; truncate-to-base + conj return; `pop ck`; `store-of`/`halted?`/`value`). Acceptable because the parity suites (`stack-parity-test` 16/472, `parity-test` 5/60, `debruijn-test` 79/358), the persistent `ffi-call`/`run-effect` paths, and the new per-fuel lockstep snapshot-equality tests (fuel 1/2/3/50 vs `step-slice`) remain external references. The commit message must carry this note (already in the owner decision table).
+
+**4. Landing plan — sound for an `engine.cljc` change.**
+`bb test:sub yin.vm` runs the full `yin.vm`-prefix subsystem across the clj/cljs/cljd lanes (`subsystems.edn:45-46`, `bb.edn:487`), covering engine consumers beyond the focused set (semantic engine, walker, named kernels); `dao.stream` is a separate subsystem precondition. The engine change is a pure extraction with two unchanged callers and the full JVM focused set green (10 ns + kondo 0/0). Commit on this branch → push → remote tri-host gate → merge → push is the right sequence.
+
+## Binding pre-commit conditions (mechanical, outside the patch)
+1. Revert `.flutter-plugins-dependencies` (still modified).
+2. Stage exactly the 5 patch files; the new test file is already staged (`A`) and now included in the regenerated `candidate.patch`.
+3. Commit message must note the `step1`-callee sharing (Q3) and may reference the recorded follow-ups.
+
+Items 1 (agy2 CSVs), 3 (test staging), 4 (verbatim gates) of the consensus readiness list are confirmed done in the worktree; item 2 (Flutter revert) is the one outstanding mechanical step.
+
+SIGN-OFF: APPROVED — the transient-boundary fix-1 patch is architecturally sound and review-reconciled; commit may proceed once the three binding mechanical conditions above are met (notably the `.flutter-plugins-dependencies` revert). The P3 follow-ups (reciprocal `count-allocation` docstring + `:cell/new-provenance` GC test, JVM W4 primitive locals, register-restore validation cost, fresh interleaved Node baseline, Jolt timing park) are recorded owner decisions and do not block landing.

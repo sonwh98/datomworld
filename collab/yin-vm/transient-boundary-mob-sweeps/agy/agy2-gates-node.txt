@@ -1,0 +1,14 @@
+=== node focused ===
+npm-ci cache hit (inputs and outputs verified)
+antlr cache hit (inputs and outputs verified)
+Loading initial Timbre config from: :default
+[:yin-repl] Compiling ...
+[:yin-repl] Build completed. (278 files, 8 compiled, 0 warnings, 3.75s)
+--- yin.vm.debruijn.register-test
+
+Ran 29 tests containing 116 assertions.
+0 failures, 0 errors.
+--- yin.vm.debruijn.stack-effects-test
+
+Ran 30 tests containing 203 assertions.
+0 failures, 0 errors.
