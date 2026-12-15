@@ -37,7 +37,7 @@ Header flags exactly 0 commands or 1 facts. Record flags always zero. Queue impl
 
 ### Payload notation and closed enumerations
 
-Bare fields (including passId), counts, masks, tags within payloads and enums are u32. I = positive u64 physical object ID in one typed namespace, U = u64 including zero, F = finite binary32 round nearest ties even, S = i32 two's complement, T = B strict UTF-8 without NUL, H = inline 32 raw BLAKE3-256 bytes. Normalize float zero positive. `[x ...]` means u32 count then that many packed tuples, `F4` four scalars. `?x` means u32 presence 0 absent or 1 followed by x. No implicit presence or null IDs. Listed enum values start at **zero** in order. Mask lists start at **bit zero** in order. Reject all spare values and bits. Booleans false true. Fields named format, aspect, dimension, compare, topology, stepMode, front (primitive), cull, indexFmt, alpha (configure), transfer, milestone, result, reason and their explicitly typed variants use the corresponding lists. An absent strip index format disables indexed strip draws. Positive integer counts such as samples are literal, samples only 1 or 4. V1 is a restricted portable subset, refuse unsupported combinations.
+Bare fields (including passId), counts, masks, tags within payloads and enums are u32. I = positive u64 physical object ID in one typed namespace, U = u64 including zero, F = finite binary32 round nearest ties even, S = i32 two's complement, T = B strict UTF-8 without NUL, H = inline 32 raw BLAKE3-256 bytes. Normalize float zero positive. `[x ...]` means u32 count then that many packed tuples, `F4` four scalars. `?x` means u32 presence 0 absent or 1 followed by x. No implicit presence or null IDs. Listed enum values start at **zero** in order. Mask lists start at **bit zero** in order. Reject all spare values and bits. The readMask and writeMask of depth are bare stencil masks, not the color writeMask list. `bool` fields encode as u32, 0 false and 1 true. Fields named format, aspect, dimension, compare, topology, stepMode, front (primitive), cull, indexFmt, alpha (configure), transfer, milestone, result, reason and their explicitly typed variants use the corresponding lists. An absent strip index format disables indexed strip draws. Positive integer counts such as samples are literal, samples only 1 or 4. V1 is a restricted portable subset, refuse unsupported combinations.
 
 ```text
 format    rgba8unorm bgra8unorm rgba8unorm-srgb bgra8unorm-srgb rgba16float
@@ -116,7 +116,7 @@ bindingLayout = bindingNumber visibility kind:binding variant
 33 compute-pass       passId
 ```
 
-For op 32 the mask follows the count and precedes the colors. Selector 0 = header surface, 1 = followed by view:I. Mask bit 0 depth attachment present, bits 1..8 resolve view present for color 0..7 respectively. Color body = load store clear:F4 followed by a second selector when set (single-sample resolve destination, including the current surface). Bits for nonexistent colors must be zero. Depth attachment = view:I depthLoad:load depthStore:store clearDepth:F stencilLoad:load stencilStore:store clearStencil. Unused clears zero, unused stencil on depth-only uses load/store and zero. Require at least one attachment. Pass IDs positive unique batch-local u32. Textures are 2D arrays including one-layer, views inherit format. Pipelines use explicit required layouts even for empty groups. No implicit vertex streams.
+For op 32 the mask follows the count and precedes the colors. Selector 0 = header surface, 1 = followed by view:I. Mask bit 0 depth attachment present, bits 1..8 resolve view present for color 0..7 respectively. Color body = load store clear:F4 followed by a second selector when the color's resolve bit is set (single-sample resolve destination, including the current surface). Bits for nonexistent colors must be zero. Depth attachment = view:I depthLoad:load depthStore:store clearDepth:F stencilLoad:load stencilStore:store clearStencil. Unused clears zero, unused stencil on depth-only uses load/store and zero. Require at least one attachment. Pass IDs positive unique batch-local u32. Textures are 2D arrays including one-layer, views inherit format. Pipelines use explicit required layouts even for empty groups. No implicit vertex streams.
 
 Canonicalize BindGroupLayout by ascending unique binding with full variant fields, PipelineLayout by **ordered** group slots including empty layouts, VertexLayout by stride, step and unique attributes sorted by location with offsets and formats. Sort group resources by binding, constants by UTF-8 name, reject duplicates. Preserve vertex slot, color and pass order. Require the encoded order. Reject `layout: "auto"` and inferred sharing. Validate reflected shader interfaces including texture_external separately from sampled views. Dynamic offsets follow binding order. Include explicit unused bindings in identity.
 
@@ -199,7 +199,7 @@ P0 common maxima (MiB = 2^20 bytes). Lower negotiated limits win. Reject incompa
 | Device outstanding requests / readback leases / imports / drains | 256 / 4 / 32 / 1 |
 | Host descriptor and pass metadata / held packet and referenced payload bytes per device | 32 MiB / 128 MiB |
 
-Ready advertises variable limits in §3, remaining ceilings fixed for this profile. Require stricter adapter checks locally, publish additional constraints in pinned session support data before plan selection or refuse. No unbounded decode, metadata or error queues.
+Both bounds of the last row are host memory outside the §5 device ledger. The 32 MiB descriptor and pass metadata cache and the 128 MiB of held packet and referenced payload bytes never add to or reserve against the 512 MiB VRAM ceiling. Realizing an inline definition still reserves its module and pipeline residency under §5. Ready advertises variable limits in §3, remaining ceilings fixed for this profile. Require stricter adapter checks locally, publish additional constraints in pinned session support data before plan selection or refuse. No unbounded decode, metadata or error queues.
 
 ## 4. Single writer, progress and evidence
 
@@ -276,7 +276,7 @@ RC drain(U64 ctx, U64 id, In ptr, U32 len);
 RC readback(U64 ctx, U64 id, In ptr, U32 len);
 ```
 
-ABI version 1 and bounded thread-local last_error (≤4096 UTF-8 bytes, no terminator) available before open. Open returns positive opaque context via out pointer, epoch returns zero on error. Serialize calls per context. Retain live AppKit, Android or Linux window/display pairing with correct affinity until final use. Close fences and settles context or reports failure. Every input is one copied command packet, id equals request. Match function to sole control or complete submission. No retained Chez pointers, callbacks across ABI, per-draw crossings or unwinding. Check non-null, size and nonaliasing caller contract. Queries copy one ready packet or oldest fact packet respectively for capabilities or nonblocking poll. Empty poll succeeds with written zero. Short output returns required length without consumption or partial copy.
+ABI version 1 and bounded thread-local last_error available before open. The message is at most 4096 UTF-8 bytes without terminator; an overlong native message is cut at the last scalar boundary that fits, never splitting a UTF-8 scalar. Open returns positive opaque context via out pointer, epoch returns zero on error. Serialize calls per context. Retain live AppKit, Android or Linux window/display pairing with correct affinity until final use. Close fences and settles context or reports failure. Every input is one copied command packet, id equals request. Match function to sole control or complete submission. No retained Chez pointers, callbacks across ABI, per-draw crossings or unwinding. Check non-null, size and nonaliasing caller contract. Queries copy one ready packet or oldest fact packet respectively for capabilities or nonblocking poll. Every `(dst, cap, written)` output follows one rule. Success copies the whole item and sets written to the byte length copied; no pending message or fact succeeds with written zero. Short output returns −7, sets written to the required byte length and copies nothing, without consumption or partial copy. last_error copies all of the pending message or none of it: a short buffer returns −7 with the required length and leaves the message pending for a retry with a larger cap, so a 4096-byte buffer never truncates.
 
 RC 0 success, −1 bad context, −2 invalid packet/arguments, −3 unsupported, −4 capacity, −5 stale, −6 definite host failure, −7 short output, −8 unknown acceptance. Convert synchronous control results to facts once in the adapter (destroy included), drain blocks only to declared timeout. Queue rc 0 means irrevocable acceptance, sequence via poll. Inline realization facts via poll even on subsequent failure. Negative definite rc maps to rejection, −8 requires reconciliation. Never report a negative submit after known acceptance. Post-submit errors and readback data arrive via poll. Reserve event capacity before dispatch.
 
@@ -301,7 +301,7 @@ Required portable EDN shape under `dao.postgraphics`. Example addresses below an
 
 Version exactly 1. Requires ordered distinct addresses forming a closed DAG. Resolve units, precision, defaults, invariants, color space and reference cardinalities from schema closure. Color keyword, capabilities set of qualified keywords, limits keyword → positive safe integer, features qualified keyword → required or optional, models qualified keyword → definition address, contributors ordered vector with keyword domain, schema and module addresses and semantic role → qualified export map. Empty collections allowed. Fallback default refuse, per-feature refuse or named derivation. Verify hashes, dependency exports, role and signature, resolve conflicting bindings by explicit alias or selection. Preserve unknown data opaquely, refuse unresolved evaluation. Intersect limits and features with whole-projection sink evidence. Missing required support fails. Authorized optional derivation creates a new root, diagnostic and fresh coverage check.
 
-Use dao.jing/canonical-bytes and registered BLAKE3-256 default. Normalize negative zero and integral floats to exact integers, reject duplicate normalized keys, nonfinite and magnitudes above 2^53−1, retain nonintegral binary64 and original syntax separately. Verify equality on digest hits. Immutable sealed local [producer generation revision] references may defer digest with pinned dependencies and revoked writable aliases. Resolve before persistent identity or indexing.
+Use dao.jing/canonical-bytes and registered BLAKE3-256 default. Normalize negative zero and integral floats to exact integers, reject duplicate normalized keys, nonfinite and magnitudes above 2^53−1, retain nonintegral binary64 and original syntax separately. Verify equality on digest hits. Immutable sealed local [producer generation revision] references may defer digest with pinned dependencies and revoked writable aliases per [v11 §2.1](dao.postgraphics.v11.md#21-values-identities-and-admission) "Ephemeral local publication" (never a content hash or persistent identity, pins released on settlement, outstanding work bounded). Resolve before persistent identity or indexing.
 
 Pure exports take [occurrence resolved-profile context] with scoped node, ordered instance path and immutable explicit dependencies. Validate returns ordered diagnostics [stage source path requirement reason evidence], observe returns facts. Separate Yang lowering bundle includes `{:domain :scene :module :hash/scene-compiler :exports {:lower :scene/segments}}` and approved model bindings by definition address to vocabulary, CPU evaluator, generator revision and specialization policy. Lower returns ordered segments, dependencies and pass-complete fragments. No ambient authority, physical IDs or shared writer. Add domains by verified bindings without changing core.
 
@@ -356,9 +356,9 @@ Surface adapter declaration requires slot, generation, coordinate space, milesto
 
 ## 8. Golden packets and review gates
 
-Hex groups are bytes in wire order. Fresh cases at epoch 4, numbers below decimal. Independent portable encoder and Rust reader must compare exact bytes and decoded operations, including zero effects for every rejection.
+Hex groups are bytes in wire order. Every case boots a fresh session and epoch instance at epoch 4, so requests never run backwards when the cases replay in sequence; only F is E's reply inside one session. Numbers below decimal. Independent portable encoder and Rust reader must compare exact bytes and decoded operations, including zero effects for every rejection.
 
-**A. Offscreen.** Live COPY_DST buffer 20 capacity 16. Request [1 2097152] exercises >2^53. Write four bytes at offset zero then submit. Record starts 40,72. Blob 80+0 length 4 and four pad bytes. Total 40+32+8+8 = 88.
+**A. Offscreen.** Live COPY_DST buffer 20 capacity 16. Request [1 2097152] exercises >2^53. Write four bytes at offset zero then submit. Records start 40,72. Blob at absolute 80, section-relative offset 0, length 4 and four pad bytes. Total 40+32+8+8 = 88.
 
 ```hex
 4e574750 01000000 58000000 04000000 00000000 00000000 01000000 00002000 02000000 50000000
@@ -383,7 +383,7 @@ Hex groups are bytes in wire order. Fresh cases at epoch 4, numbers below decima
 01000000 02000000 03000000 04000000 00000000 00010000
 ```
 
-**D. Rejections.** Full bad record length (7) followed by additional exact patches. Each patch independently overwrites the indicated decimal byte offset of the named packet, keeping every other byte.
+**D. Rejections.** Full bad record length (7) followed by additional exact patches. Each patch independently overwrites the indicated decimal byte offset of the named packet (E and F below), keeping every other byte.
 
 ```hex
 4e574750 01000000 30000000 04000000 00000000 00000000 01000000 00000000 01000000 30000000
@@ -405,12 +405,68 @@ Hex groups are bytes in wire order. Fresh cases at epoch 4, numbers below decima
 | B | 20 | 06000000 | stale generation |
 | B | 56 | 00020000 | spare mask |
 | C | 92 | 0c000000 | invalid pitch |
+| E | 144 | 02000000 | spare presence |
+| E | 708 | 02000000 | spare boolean |
+| F | 6 | 0000 | fact opcode in command packet |
+| F | 296 | 01000000 | reason on success |
 
 Also truncate A after byte 86 inclusive, or append eight zero bytes and patch offset 8 to 60000000 (trailing junk). Reject malformed text even when structurally framed, e.g. fact diagnostic with invalid UTF-8 C0 AF below (reason invalid, blob at 64, total 72).
 
 ```hex
 4e574750 01000100 48000000 04000000 00000000 00000000 01000000 00000000 01000000 40000000
 8c000000 18000000 00000000 00000000 02000000 00000000 c0af0000 00000000
+```
+
+**E. Definitions and MSAA pass.** Fresh session with (2,7) configured 64×64 rgba8unorm and live 64×64 four-sample render attachments: depth24plus-stencil8 texture 25, rgba8unorm texture 26 and rgba16float texture 27. Request 904 inlines in dependency order module 30 (digest is BLAKE3-256 of its WGSL), sampler 31 (u clamp-to-edge, v mirror-repeat, w repeat, mag and min linear, mip nearest, LOD 0 to 8, compare less-equal), 2d all-aspect single-level single-layer views 32, 33 and 34 of textures 25, 26 and 27 at mip 0 and layer 0, bind-group-layout 35 (binding 0 sampler comparison visible to fragment, binding 1 uniform minSize 256 not dynamic visible to vertex and fragment), pipeline-layout 36 [35], vertex-layout 37 (stride 8, vertex step, location 0 offset 0 float32x2) and render-pipeline 38.
+
+Pipeline 38 has layout 36, opaque specialization bytes 00..1f, vertex entry vs_main without constants and vertex layout 37, fragment entry fs_main with constant scale 2.0, targets rgba8unorm writing all channels blended color [add src-alpha one-minus-src-alpha] and alpha [add one one-minus-src-alpha], then rgba16float writing red and alpha without blend, topology triangle-list without index format, front ccw, cull back, depth24plus-stencil8 with depth write, compare less, front face [less-equal keep keep replace], back face [always zero invert increment-clamp], read and write mask 255, bias −2, slope 1.5, clamp 0, four samples, sample mask all ones and alpha-to-coverage. Pass 1 has two colors and mask 3: color 0 is view 33, clear, discard, [0.5 0.25 0.125 1], resolving to the surface by second selector 0; color 1 is view 34, clear, store, zero; depth is view 32 with both loads clear, both stores discard, depth 1 and stencil 0. Commands begin-render-pass 1, set-pipeline 38, end-pass, submit, present.
+
+Records start 40,96,152,200,248,296,360,392,440,712,840,856,872,880,888. Blob start 896. Blobs in reference order sit at section offsets 0, 256, 264 and 272 with lengths 256, 7, 7 and 5: the WGSL `override scale:f32; struct Out {@location(0) a:vec4f, @location(1) b:vec4f} @vertex fn vs_main(@location(0) p:vec2f) -> @builtin(position) vec4f {return vec4f(p*scale, 0., 1.);} @fragment fn fs_main() -> Out {return Out(vec4f(1., .5, .25, 1.), vec4f(.5));}`, vs_main, fs_main and scale, zero-padded to eight. Total 896+280 = 1176.
+
+```hex
+4e574750 01000000 98040000 04000000 02000000 07000000 88030000 00000000 0f000000 80030000
+05000000 38000000 1e000000 00000000 786384e4 69794afb a51f0daf d03fd064 8d4bdefa d58a6675
+19af23cf d4011101 00000000 00010000 04000000 38000000 1f000000 00000000 00000000 02000000
+01000000 01000000 01000000 00000000 00000000 00000041 01000000 03000000 03000000 30000000
+20000000 00000000 19000000 00000000 00000000 00000000 00000000 01000000 00000000 01000000
+03000000 30000000 21000000 00000000 1a000000 00000000 00000000 00000000 00000000 01000000
+00000000 01000000 03000000 30000000 22000000 00000000 1b000000 00000000 00000000 00000000
+00000000 01000000 00000000 01000000 06000000 40000000 23000000 00000000 02000000 00000000
+02000000 03000000 02000000 01000000 03000000 00000000 00000000 00010000 00000000 00000000
+07000000 20000000 24000000 00000000 01000000 23000000 00000000 00000000 08000000 30000000
+25000000 00000000 08000000 00000000 00000000 01000000 00000000 00000000 00000000 01000000
+0a000000 10010000 26000000 00000000 24000000 00000000 00010203 04050607 08090a0b 0c0d0e0f
+10111213 14151617 18191a1b 1c1d1e1f 1e000000 00000000 00010000 07000000 00000000 01000000
+25000000 00000000 01000000 1e000000 00000000 08010000 07000000 01000000 10010000 05000000
+00000040 02000000 00000000 0f000000 01000000 00000000 04000000 05000000 00000000 01000000
+05000000 04000000 09000000 00000000 00000000 00000000 00000000 02000000 01000000 09000000
+01000000 01000000 03000000 00000000 00000000 02000000 07000000 01000000 03000000 04000000
+ff000000 ff000000 feffffff 0000c03f 00000000 04000000 ffffffff 01000000 20000000 80000000
+01000000 02000000 03000000 01000000 21000000 00000000 01000000 01000000 0000003f 0000803e
+0000003e 0000803f 00000000 01000000 22000000 00000000 01000000 00000000 00000000 00000000
+00000000 00000000 20000000 00000000 01000000 01000000 0000803f 01000000 01000000 00000000
+44000000 10000000 01000000 00000000 46000000 10000000 26000000 00000000 4f000000 08000000
+50000000 08000000 51000000 08000000 6f766572 72696465 20736361 6c653a66 33323b20 73747275
+6374204f 7574207b 406c6f63 6174696f 6e283029 20613a76 65633466 2c20406c 6f636174 696f6e28
+31292062 3a766563 34667d20 40766572 74657820 666e2076 735f6d61 696e2840 6c6f6361 74696f6e
+28302920 703a7665 63326629 202d3e20 40627569 6c74696e 28706f73 6974696f 6e292076 65633466
+207b7265 7475726e 20766563 34662870 2a736361 6c652c20 302e2c20 312e293b 7d204066 7261676d
+656e7420 666e2066 735f6d61 696e2829 202d3e20 4f757420 7b726574 75726e20 4f757428 76656334
+6628312e 2c202e35 2c202e32 352c2031 2e292c20 76656334 66282e35 29293b7d 76735f6d 61696e00
+66735f6d 61696e00 7363616c 65000000
+```
+
+**F. Facts.** Reply to E in the same session, flags 1 and the same epoch, slot, generation and request. Nine acknowledged records carry [commandOp subject] [5 30] [4 31] [3 32] [3 33] [3 34] [6 35] [7 36] [8 37] [10 38], then wgpu/frame-submitted sequence 1, presentation-outcome attempt 904 success at native-present-return without reason and completed-prefix 1. Records start 40,64,88,112,136,160,184,208,232,256,272,304. Blob start = total = 40+9×24+16+32+16 = 320.
+
+```hex
+4e574750 01000100 40010000 04000000 02000000 07000000 88030000 00000000 0c000000 40010000
+81000000 18000000 05000000 1e000000 00000000 00000000 81000000 18000000 04000000 1f000000
+00000000 00000000 81000000 18000000 03000000 20000000 00000000 00000000 81000000 18000000
+03000000 21000000 00000000 00000000 81000000 18000000 03000000 22000000 00000000 00000000
+81000000 18000000 06000000 23000000 00000000 00000000 81000000 18000000 07000000 24000000
+00000000 00000000 81000000 18000000 08000000 25000000 00000000 00000000 81000000 18000000
+0a000000 26000000 00000000 00000000 84000000 10000000 01000000 00000000 85000000 20000000
+88030000 00000000 00000000 02000000 00000000 00000000 86000000 10000000 01000000 00000000
 ```
 
 ### Acceptance
