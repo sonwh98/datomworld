@@ -1,0 +1,2 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+API Error: 502 Backend error: dial tcp: lookup open.bigmodel.cn: i/o timeout (tunnel open.bigmodel.cn:443). This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (open.bigmodel.cn).
