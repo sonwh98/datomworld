@@ -30,19 +30,22 @@ struct Fragment {
 }
 @vertex fn vs_main(v: Vertex) -> Fragment {
     let local = vec4(v.position, 1.0);
-    var clip = matrices.mvp * local;
+    let clip = matrices.mvp * local;
     let world = matrices.model * local;
     let camera_depth = -(matrices.world_to_view * world).z;
-    clip.z = 0.5 * (clip.z + clip.w);
     return Fragment(clip, world.xyz, camera_depth, v.color);
 }
-fn visibility(map: texture_depth_2d, projected: vec3<f32>, bias: f32) -> f32 {
-    let uv = projected.xy * vec2(0.5, -0.5) + 0.5;
-    if any(uv < vec2(0.0)) || any(uv >= vec2(1.0)) || projected.z < 0.0 || projected.z > 1.0 {
+fn visibility(map: texture_depth_2d, point: vec4<f32>, bias: f32) -> f32 {
+    // Match shadow-uv's positive-w test before the perspective divide.
+    if point.w <= 1e-6 { return 1.0; }
+    let projected = point.xyz / point.w;
+    if any(abs(projected.xy) > vec2(1.0)) || projected.z < 0.0 || projected.z > 1.0 {
         return 1.0;
     }
-    // The unlit caster writes (NDC z + 1) / 2. Bias is in NDC units.
-    let compare_depth = (projected.z - bias + 1.0) * 0.5;
+    let uv = projected.xy * vec2(0.5, -0.5) + 0.5;
+    // Caster and receiver share the raw [0,1] depth contract; bias is in
+    // NDC units. Never remap a second time.
+    let compare_depth = projected.z - bias;
     let extent = vec2<i32>(textureDimensions(map));
     let base = vec2<i32>(floor(uv * vec2<f32>(extent) - 0.5));
     var sum = 0.0;
@@ -63,13 +66,12 @@ fn visibility(map: texture_depth_2d, projected: vec3<f32>, bias: f32) -> f32 {
     }
     let cascade = shadows.cascades[index];
     let point = cascade.world_to_shadow * vec4(f.world, 1.0);
-    let projected = point.xyz / point.w;
     var factor = 1.0;
     switch index {
-        case 0u: { factor = visibility(depth_0, projected, cascade.limits.y); }
-        case 1u: { factor = visibility(depth_1, projected, cascade.limits.y); }
-        case 2u: { factor = visibility(depth_2, projected, cascade.limits.y); }
-        default: { factor = visibility(depth_3, projected, cascade.limits.y); }
+        case 0u: { factor = visibility(depth_0, point, cascade.limits.y); }
+        case 1u: { factor = visibility(depth_1, point, cascade.limits.y); }
+        case 2u: { factor = visibility(depth_2, point, cascade.limits.y); }
+        default: { factor = visibility(depth_3, point, cascade.limits.y); }
     }
     return vec4(f.color.rgb * factor, f.color.a);
 }
