@@ -1,0 +1,10 @@
+Loading initial Timbre config from: :default
+vendored Java/PhpLexerBase.java aba493b6e819daaa1a9e800d7d77ddac71504ad9b8fb916fb3d8b0203bf386a2
+vendored JavaScript/PhpLexerBase.js d5fc3fbb28176a1943d5b0d6d968062523e64ef0d2be1c6e10eb6cf59dcff455
+vendored PhpLexer.g4 21a682a8e2962042d9e6ed39fa65b6feadca09736d64c0d7177a25d184a4ecab
+vendored PhpParser.g4 f7242cb72f6dda0036e9d625097c33d8458df236524b2b6824966a6dd2421dfc
+Execution error (UnresolvedAddressException) at sun.nio.ch.Net/checkAddress (Net.java:137).
+null
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-12281127319275414398.edn
