@@ -78,12 +78,21 @@
 ;; Body & frame addressing
 ;; =============================================================================
 
+(defn- body-of-bodies
+  [bodies pc]
+  (let [n (count bodies)]
+    (loop [i 0]
+      (when (< i n)
+        (let [body (nth bodies i)]
+          (if (and (<= (:start body) pc) (<= pc (:end body)))
+            body
+            (recur (inc i))))))))
+
+
 (defn- body-of-pc
   "Return the declared body map covering instruction `pc` in `segment`."
   [{:keys [bodies]} pc]
-  (some (fn [{:keys [start end] :as body}]
-          (when (and (<= start pc) (<= pc end)) body))
-        bodies))
+  (body-of-bodies bodies pc))
 
 
 (defn- frame-value
@@ -400,6 +409,31 @@
 ;; Return transitions & restore
 ;; =============================================================================
 
+(defn- fresh-transient-regs
+  [n]
+  (loop [i 0, r (transient [])]
+    (if (< i n)
+      (recur (inc i) (conj! r nil))
+      r)))
+
+
+(defn- hot-restore-registers
+  [n saved dest value]
+  (let [cnt (count saved)
+        regs (loop [i 0, r (fresh-transient-regs n)]
+               (if (< i cnt)
+                 (let [pair (nth saved i)]
+                   (recur (inc i) (assoc! r (nth pair 0) (nth pair 1))))
+                 r))]
+    (if (some? dest) (assoc! regs dest value) regs)))
+
+
+(defn- hot-return-registers
+  [bodies frame value]
+  (let [n (:registers (body-of-bodies bodies (:return-pc frame)))]
+    (hot-restore-registers n (:regs frame) (:dest frame) value)))
+
+
 (defn- return-transition
   "Unified return transition: restores caller frame from continuation if
    pending, otherwise halts the VM with `val`. Only pc, frames, registers,
@@ -411,18 +445,11 @@
   (let [continuation (:continuation vm)]
     (if (seq continuation)
       (let [frame (peek continuation)
-            return-pc (:return-pc frame)
-            body (body-of-pc (:segment vm) return-pc)
-            reg-count (:registers body)
-            dest (:dest frame)
-            restored-regs (reduce (fn [acc [r v]] (assoc acc r v))
-                                  (vec (repeat reg-count nil))
-                                  (:regs frame))
-            final-regs (if (some? dest)
-                         (assoc restored-regs dest val)
-                         restored-regs)]
+            final-regs (persistent!
+                         (hot-return-registers (:bodies (:segment vm))
+                                               frame val))]
         (assoc vm
-               :pc return-pc
+               :pc (:return-pc frame)
                :frames (:frames frame)
                :registers final-regs
                :continuation (pop continuation)
@@ -468,15 +495,11 @@
                        val)
     (let [pc (:pc entry)
           body (body-of-pc (:segment base) pc)
-          reg-count (:registers body)
-          dest (:dest entry)
-          restored-regs
-          (reduce (fn [acc [r v]] (assoc acc r v))
-                  (vec (repeat reg-count nil))
-                  (:regs entry))
-          final-regs (if (some? dest)
-                       (assoc restored-regs dest val)
-                       restored-regs)]
+          final-regs (persistent!
+                       (hot-restore-registers (:registers body)
+                                              (:regs entry)
+                                              (:dest entry)
+                                              val))]
       (assoc base
              :pc pc
              :frames (:frames entry)
@@ -827,15 +850,657 @@
 ;; Scheduling & Protocol Implementations
 ;; =============================================================================
 
+;; Internal non-escaping step carrier returned only by cold/boundary opcode
+;; helpers so `run-active-continuation` stays small enough for HotSpot C2 JIT
+;; (`< 8000` bytecodes) while hot compute/call/return arms `recur` directly
+;; with zero carrier allocation.
+(deftype RegStep
+  [state pc frames regs k store value])
+
+
+(defn- editable-transient
+  [v]
+  (if #?(:cljd (satisfies? cljd.core/IEditableCollection v)
+         :cljs (or (instance? PersistentVector v)
+                   (satisfies? IEditableCollection v))
+         :clj (instance? clojure.lang.IEditableCollection v))
+    (transient v)
+    (reduce conj! (transient []) v)))
+
+
+(defn- hot-frame
+  [continuation]
+  (let [n (count continuation)]
+    (when (pos? n) (nth continuation (dec n)))))
+
+
+(defn- collect-reg-args
+  [regs arg-regs]
+  (let [n (count arg-regs)]
+    (case n
+      0 []
+      1 [(nth regs (nth arg-regs 0))]
+      2 [(nth regs (nth arg-regs 0)) (nth regs (nth arg-regs 1))]
+      3 [(nth regs (nth arg-regs 0))
+         (nth regs (nth arg-regs 1))
+         (nth regs (nth arg-regs 2))]
+      4 [(nth regs (nth arg-regs 0))
+         (nth regs (nth arg-regs 1))
+         (nth regs (nth arg-regs 2))
+         (nth regs (nth arg-regs 3))]
+      (loop [i 0, acc (transient [])]
+        (if (< i n)
+          (recur (inc i) (conj! acc (nth regs (nth arg-regs i))))
+          (persistent! acc))))))
+
+
+(defn- hot-bind-positional
+  [arity regs arg-regs]
+  (let [argc (count arg-regs)]
+    (case arity
+      0 []
+      1 [(if (pos? argc) (nth regs (nth arg-regs 0)) nil)]
+      2 [(if (pos? argc) (nth regs (nth arg-regs 0)) nil)
+         (if (< 1 argc) (nth regs (nth arg-regs 1)) nil)]
+      3 [(if (pos? argc) (nth regs (nth arg-regs 0)) nil)
+         (if (< 1 argc) (nth regs (nth arg-regs 1)) nil)
+         (if (< 2 argc) (nth regs (nth arg-regs 2)) nil)]
+      4 [(if (pos? argc) (nth regs (nth arg-regs 0)) nil)
+         (if (< 1 argc) (nth regs (nth arg-regs 1)) nil)
+         (if (< 2 argc) (nth regs (nth arg-regs 2)) nil)
+         (if (< 3 argc) (nth regs (nth arg-regs 3)) nil)]
+      (loop [i 0, acc (transient [])]
+        (if (< i arity)
+          (recur (inc i)
+                 (conj! acc (if (< i argc) (nth regs (nth arg-regs i)) nil)))
+          (persistent! acc))))))
+
+
+(defn- save-live-regs
+  [regs live]
+  (let [n (count live)]
+    (case n
+      0 []
+      1 (let [r0 (nth live 0)] [[r0 (nth regs r0)]])
+      2 (let [r0 (nth live 0)
+              r1 (nth live 1)]
+          [[r0 (nth regs r0)] [r1 (nth regs r1)]])
+      3 (let [r0 (nth live 0)
+              r1 (nth live 1)
+              r2 (nth live 2)]
+          [[r0 (nth regs r0)] [r1 (nth regs r1)] [r2 (nth regs r2)]])
+      (loop [i 0, acc (transient [])]
+        (if (< i n)
+          (let [r (nth live i)]
+            (recur (inc i) (conj! acc [r (nth regs r)])))
+          (persistent! acc))))))
+
+
+(defn- make-reg-closure
+  [state inst frames store-of]
+  (values/closure
+    (:owner state)
+    (cond-> {:type :closure,
+             :arity (nth inst 2),
+             :body-pc (nth inst 3),
+             :frames frames}
+      store-of (assoc :store-of store-of))))
+
+
+(defn- push-reg-frame!
+  [k pc rd frames regs live store-of]
+  (conj! k (cond-> {:site-pc pc,
+                    :return-pc (inc pc),
+                    :frames frames,
+                    :regs (save-live-regs regs live),
+                    :live live,
+                    :dest rd}
+             store-of (assoc :store-of store-of))))
+
+
+(defn- init-callee-regs
+  [locals arity n]
+  (loop [i arity, r (transient locals)]
+    (if (< i n)
+      (recur (inc i) (conj! r nil))
+      r)))
+
+
+(defn- invoke-reg-host-fn
+  [f regs arg-regs]
+  (case (count arg-regs)
+    0 (f)
+    1 (f (nth regs (nth arg-regs 0)))
+    2 (f (nth regs (nth arg-regs 0))
+         (nth regs (nth arg-regs 1)))
+    3 (f (nth regs (nth arg-regs 0))
+         (nth regs (nth arg-regs 1))
+         (nth regs (nth arg-regs 2)))
+    4 (f (nth regs (nth arg-regs 0))
+         (nth regs (nth arg-regs 1))
+         (nth regs (nth arg-regs 2))
+         (nth regs (nth arg-regs 3)))
+    (apply f (collect-reg-args regs arg-regs))))
+
+
+(defn- hot-snapshot
+  [base pc frames regs continuation store-of value]
+  (assoc base
+         :pc pc
+         :frames frames
+         :registers (persistent! regs)
+         :continuation (persistent! continuation)
+         :store-of store-of
+         :value value))
+
+
+(defn- halt-reg-snapshot
+  [base pc frames regs continuation result]
+  (assoc (hot-snapshot base pc frames regs continuation nil result)
+         :halted? true))
+
+
+(defn- hot-payload
+  [state site-pc frames regs pk store-of inst]
+  (let [op (nth inst 0)
+        _ (when-not (rcode/boundary-opcodes op)
+            (throw (ex-info "Instruction is not a continuation boundary"
+                            {:rule :continuation-site, :pc site-pc})))
+        live (nth inst (rcode/live-slot-index op))
+        tail? (and (= :call op) (true? (nth inst 4)))
+        pc' (inc site-pc)
+        images (:images state)]
+    (cond-> {:segment (:segment state),
+             :site-pc site-pc,
+             :pc pc',
+             :frames frames,
+             :regs (save-live-regs regs live),
+             :live live,
+             :continuation pk,
+             :dest (if tail? nil (nth inst 1)),
+             :resume-mode (if tail? :return-result :write-result),
+             :format format-tag,
+             :hash (:hash state),
+             :image (nth (effects/image-row images pc') 0 nil)}
+      (< 1 (count images)) (assoc :images images)
+      store-of (assoc :store-of store-of))))
+
+
+(defn- hot-run-effect
+  [state pc frames regs k store-of effect inst]
+  (let [parked-k (volatile! nil)
+        freeze-payload!
+        (fn []
+          (let [pk (or @parked-k
+                       (let [v (persistent! k)]
+                         (vreset! parked-k v)
+                         v))]
+            (hot-payload state pc frames regs pk store-of inst)))
+        lazy-builders
+        {:stream/put (fn [_state eff res]
+                       (assoc (freeze-payload!)
+                              :reason :put
+                              :stream-id (:stream-id res)
+                              :datom (:val eff))),
+         :stream/next (fn [_state _eff res]
+                        (assoc (freeze-payload!)
+                               :reason :next
+                               :cursor-ref (:cursor-ref res)
+                               :stream-id (:stream-id res))),
+         :module/require (fn [_state _eff _res]
+                           (freeze-payload!))}
+        s0 (if (= store-of (:store-of state))
+             state
+             (assoc state :store-of store-of))
+        {:keys [state value blocked?]}
+        (engine/handle-effect s0 effect {:park-entry-fns lazy-builders})]
+    (if blocked?
+      {:blocked (assoc state
+                       :pc (inc pc)
+                       :frames frames
+                       :registers (persistent! regs)
+                       :continuation (or @parked-k (persistent! k))
+                       :store-of store-of)}
+      {:state state,
+       :value value,
+       :k (if-some [pk @parked-k] (transient pk) k)})))
+
+
+(defn- step-reg-call-effect
+  [state bodies pc frames regs k store-of value f result inst]
+  (if (engine/allocation-collects? state result)
+    (let [ready (hot-snapshot state pc frames regs k store-of value)
+          next-state (run-call-effect
+                       (engine/check-callee-effect!
+                         ready f result [:register pc])
+                       result inst)]
+      (if (engine/active-continuation? next-state)
+        (RegStep. next-state
+                  (:pc next-state)
+                  (:frames next-state)
+                  (editable-transient (:registers next-state))
+                  (editable-transient (:continuation next-state))
+                  (:store-of next-state)
+                  (:value next-state))
+        next-state))
+    (let [s0 (if (= store-of (:store-of state))
+               state
+               (assoc state :store-of store-of))
+          checked (engine/check-callee-effect! s0 f result [:register pc])
+          eff-res (hot-run-effect checked pc frames regs k store-of result inst)]
+      (if-let [blocked (:blocked eff-res)]
+        blocked
+        (let [next-state (:state eff-res)
+              eff-val (:value eff-res)
+              k1 (:k eff-res)
+              tail? (nth inst 4)]
+          (if tail?
+            (if-let [frame (hot-frame k1)]
+              (RegStep. next-state
+                        (:return-pc frame)
+                        (:frames frame)
+                        (hot-return-registers bodies frame eff-val)
+                        (pop! k1)
+                        (:store-of frame)
+                        eff-val)
+              (halt-reg-snapshot next-state pc frames regs k1 eff-val))
+            (RegStep. next-state
+                      (inc pc)
+                      frames
+                      (assoc! regs (nth inst 1) eff-val)
+                      k1
+                      store-of
+                      eff-val)))))))
+
+
+(defn- step-reg-call-continuation
+  [state bodies regs f arg-regs]
+  (let [argc (count arg-regs)
+        _ (when-not (= 1 argc)
+            (throw (ex-info "Continuation expects exactly one argument"
+                            {:reason :continuation-arity, :argc argc})))
+        result (nth regs (nth arg-regs 0))
+        c (values/payload f)]
+    (check-format! state c)
+    (if (= :return-result (:resume-mode c))
+      (let [ck (:continuation c)]
+        (if (seq ck)
+          (let [frame (peek ck)]
+            (RegStep. state
+                      (:return-pc frame)
+                      (:frames frame)
+                      (hot-return-registers bodies frame result)
+                      (pop! (editable-transient ck))
+                      (:store-of frame)
+                      result))
+          (assoc state
+                 :pc (:pc c)
+                 :frames (:frames c)
+                 :registers (persistent! regs)
+                 :continuation ck
+                 :store-of nil
+                 :value result
+                 :halted? true)))
+      (let [target-pc (:pc c)
+            n (:registers (body-of-bodies bodies target-pc))]
+        (RegStep. state
+                  target-pc
+                  (:frames c)
+                  (hot-restore-registers n (:regs c) (:dest c) result)
+                  (editable-transient (:continuation c))
+                  (:store-of c)
+                  result)))))
+
+
+(defn- hot-ffi-call
+  [state pc frames regs k store-of value inst]
+  (let [op (nth inst 2)
+        args (collect-reg-args regs (nth inst 3))
+        {:keys [call-in]} (ffi/require-call-pair! (:resources state) op)
+        pk (persistent! k)
+        pregs (persistent! regs)
+        payload (hot-payload state pc frames pregs pk store-of inst)
+        vm1 (assoc state
+                   :pc (inc pc)
+                   :frames frames
+                   :registers pregs
+                   :continuation pk
+                   :store-of store-of
+                   :value value)
+        call-id (ffi/call-id vm1 (engine/park-id vm1))
+        parked (engine/park-continuation (engine/pin-refs vm1 args)
+                                         payload
+                                         call-id)
+        request (apply2/request call-id op args)
+        result (ffi/put-request vm1 call-in request)
+        blocked (fn [entry]
+                  (-> parked
+                      (update :wait-set (fnil conj []) entry)
+                      (assoc :value :yin/blocked
+                             :blocked? true
+                             :halted? false)))]
+    (case (:dao.stream/outcome result)
+      :dao.stream/ok (blocked (ffi/response-wait-entry payload call-id))
+      :dao.stream/full (blocked (assoc payload
+                                       :request-sent true
+                                       :call-id call-id
+                                       :op op
+                                       :reason :put
+                                       :stream-id vm/call-in-stream-key
+                                       :datom request))
+      (throw (ex-info "FFI request could not be appended"
+                      {:op op,
+                       :outcome (or (:dao.stream/outcome result)
+                                    (:dao.stream.apply/outcome result))})))))
+
+
+(defn- step-reg-stream-op
+  [op inst state pc frames regs k store-of]
+  (case op
+    :stream-make
+    (let [cap (or (nth inst 2) vm/default-stream-capacity)
+          {:keys [state value]}
+          (engine/handle-effect
+            state
+            (module/make-effect :stream/make {:capacity cap})
+            nil)]
+      (RegStep. state (inc pc) frames (assoc! regs (nth inst 1) value)
+                k store-of value))
+
+    :stream-put
+    (let [eff (module/make-effect :stream/put
+                                  {:stream (nth regs (nth inst 2)),
+                                   :val (nth regs (nth inst 3))})
+          eff-res (hot-run-effect state pc frames regs k store-of eff inst)]
+      (if-let [blocked (:blocked eff-res)]
+        blocked
+        (let [eff-val (:value eff-res)]
+          (RegStep. (:state eff-res) (inc pc) frames
+                    (assoc! regs (nth inst 1) eff-val)
+                    (:k eff-res) store-of eff-val))))
+
+    :stream-cursor
+    (let [{:keys [state value]}
+          (engine/handle-effect
+            state
+            (module/make-effect :stream/cursor
+                                {:stream (nth regs (nth inst 2))})
+            nil)]
+      (RegStep. state (inc pc) frames (assoc! regs (nth inst 1) value)
+                k store-of value))
+
+    :stream-next
+    (let [eff (module/make-effect :stream/next
+                                  {:cursor (nth regs (nth inst 2))})
+          eff-res (hot-run-effect state pc frames regs k store-of eff inst)]
+      (if-let [blocked (:blocked eff-res)]
+        blocked
+        (let [eff-val (:value eff-res)]
+          (RegStep. (:state eff-res) (inc pc) frames
+                    (assoc! regs (nth inst 1) eff-val)
+                    (:k eff-res) store-of eff-val))))
+
+    :stream-close
+    (let [{:keys [state value]}
+          (engine/handle-effect
+            state
+            (module/make-effect :stream/close
+                                {:stream (nth regs (nth inst 2))})
+            nil)]
+      (RegStep. state (inc pc) frames (assoc! regs (nth inst 1) value)
+                k store-of value))))
+
+
+(defn- step-reg-control-op
+  [op inst state pc frames regs k store-of value]
+  (case op
+    :halt
+    (halt-reg-snapshot state pc frames regs k (nth regs (nth inst 1)))
+
+    :current-continuation
+    (let [k-empty? (zero? (count k))
+          pk (if k-empty? [] (persistent! k))
+          payload (hot-payload state pc frames regs pk store-of inst)
+          reified (values/continuation
+                    (:owner state)
+                    (assoc payload :type :reified-continuation))
+          k' (if k-empty? k (transient pk))]
+      (RegStep. state (inc pc) frames (assoc! regs (nth inst 1) reified)
+                k' store-of value))
+
+    :park
+    (let [pk (persistent! k)
+          pregs (persistent! regs)
+          payload (hot-payload state pc frames pregs pk store-of inst)]
+      (engine/park-continuation
+        (assoc state
+               :pc (inc pc)
+               :frames frames
+               :registers pregs
+               :continuation pk
+               :store-of store-of
+               :value value)
+        payload))
+
+    :resume
+    (let [val (nth regs (nth inst 2))
+          ready (hot-snapshot state pc frames regs k store-of value)
+          next-state (engine/resume-continuation
+                       ready (nth inst 1) val register-restore)]
+      (if (engine/active-continuation? next-state)
+        (RegStep. next-state
+                  (:pc next-state)
+                  (:frames next-state)
+                  (editable-transient (:registers next-state))
+                  (editable-transient (:continuation next-state))
+                  (:store-of next-state)
+                  (:value next-state))
+        next-state))
+
+    :ffi-call
+    (hot-ffi-call state pc frames regs k store-of value inst)
+
+    (throw (ex-info (str "Unknown opcode in segment: " op)
+                    {:rule :unknown-opcode, :op op, :pc pc}))))
+
+
+(defn- step-reg-boundary
+  [op inst state pc frames regs k store-of value]
+  (case op
+    (:stream-make :stream-put :stream-cursor :stream-next :stream-close)
+    (step-reg-stream-op op inst state pc frames regs k store-of)
+    (step-reg-control-op op inst state pc frames regs k store-of value)))
+
+
+(defn- run-active-continuation
+  [vm fuel]
+  ;; Stale-field contract: while an activation runs in this loop, `:pc`,
+  ;; `:frames`, `:registers`, `:continuation`, `:store-of`, and `:value` live
+  ;; in loop locals (with `regs` and `k` as owner-local transients), so those
+  ;; keys on `state` are stale until `hot-snapshot` or a boundary exit writes
+  ;; them back. Any engine operation that traces `module/gc-roots` (guarded by
+  ;; the shared `engine/allocation-collects?` predicate) or inspects full VM
+  ;; registers must materialize `state` via `hot-snapshot` first; non-parking
+  ;; `engine/handle-effect` paths touch only `:store`, `:module-stores`,
+  ;; `:resources`, `:heap`, `:gc`, `:id-counter`, and `:yin.k/*`.
+  (let [segment (:segment vm)
+        bodies (:bodies segment)
+        instructions (:instructions segment)]
+    (loop [state vm
+           pc (:pc vm)
+           frames (:frames vm)
+           regs (editable-transient (:registers vm))
+           k (editable-transient (:continuation vm))
+           store-of (:store-of vm)
+           value (:value vm)
+           fuel fuel]
+      (if (and fuel (zero? fuel))
+        (hot-snapshot state pc frames regs k store-of value)
+        (let [inst (nth instructions pc)
+              op (nth inst 0)
+              remaining (when fuel (dec fuel))]
+          (case op
+            :const
+            (recur state (inc pc) frames (assoc! regs (nth inst 1) (nth inst 2))
+                   k store-of value remaining)
+
+            :load-bound
+            (recur state (inc pc) frames
+                   (assoc! regs (nth inst 1)
+                           (frame-value frames (nth inst 2) (nth inst 3)))
+                   k store-of value remaining)
+
+            :load-free
+            (recur state (inc pc) frames
+                   (assoc! regs (nth inst 1)
+                           (engine/resolve-var
+                             (:free-env state)
+                             (engine/active-store state store-of)
+                             (:primitives state) (:modules state) (nth inst 2)))
+                   k store-of value remaining)
+
+            :closure
+            (recur state (inc pc) frames
+                   (assoc! regs (nth inst 1)
+                           (make-reg-closure state inst frames store-of))
+                   k store-of value remaining)
+
+            :move
+            (recur state (inc pc) frames
+                   (assoc! regs (nth inst 1) (nth regs (nth inst 2)))
+                   k store-of value remaining)
+
+            :call
+            (let [rd (nth inst 1)
+                  f (nth regs (nth inst 2))
+                  arg-regs (nth inst 3)
+                  tail? (nth inst 4)]
+              (case (engine/operator-kind state f)
+                :closure
+                (let [c (values/payload f)
+                      entry (:body-pc c)
+                      arity (:arity c)
+                      locals (hot-bind-positional arity regs arg-regs)
+                      n (:registers (body-of-bodies bodies entry))
+                      k' (if tail?
+                           k
+                           (push-reg-frame!
+                             k pc rd frames regs (nth inst 5) store-of))]
+                  (recur state entry (conj (:frames c) locals)
+                         (init-callee-regs locals arity n)
+                         k' (:store-of c) value remaining))
+
+                :host-fn
+                (let [result (invoke-reg-host-fn f regs arg-regs)]
+                  (cond
+                    (module/effect? result)
+                    (let [res (step-reg-call-effect
+                                state bodies pc frames regs k store-of value
+                                f result inst)]
+                      (if (instance? RegStep res)
+                        (let [^RegStep step res]
+                          (recur (.-state step) (.-pc step) (.-frames step)
+                                 (.-regs step) (.-k step) (.-store step)
+                                 (.-value step) remaining))
+                        res))
+
+                    tail?
+                    (if-let [frame (hot-frame k)]
+                      (recur state (:return-pc frame) (:frames frame)
+                             (hot-return-registers bodies frame result)
+                             (pop! k) (:store-of frame) result remaining)
+                      (halt-reg-snapshot state pc frames regs k result))
+
+                    :else
+                    (recur state (inc pc) frames (assoc! regs rd result)
+                           k store-of value remaining)))
+
+                :continuation
+                (let [res (step-reg-call-continuation
+                            state bodies regs f arg-regs)]
+                  (if (instance? RegStep res)
+                    (let [^RegStep step res]
+                      (recur (.-state step) (.-pc step) (.-frames step)
+                             (.-regs step) (.-k step) (.-store step)
+                             (.-value step) remaining))
+                    res))))
+
+            :branch-false
+            (recur state (if (nth regs (nth inst 1)) (inc pc) (nth inst 2))
+                   frames regs k store-of value remaining)
+
+            :jump
+            (recur state (nth inst 1) frames regs k store-of value remaining)
+
+            :return
+            (let [result (nth regs (nth inst 1))]
+              (if-let [frame (hot-frame k)]
+                (recur state (:return-pc frame) (:frames frame)
+                       (hot-return-registers bodies frame result)
+                       (pop! k) (:store-of frame) result remaining)
+                (halt-reg-snapshot state pc frames regs k result)))
+
+            :store-get
+            (recur state (inc pc) frames
+                   (assoc! regs (nth inst 1)
+                           (get (engine/active-store state store-of) (nth inst 2)))
+                   k store-of value remaining)
+
+            :store-put
+            (let [val (nth inst 3)
+                  next-state (engine/put-active state store-of (nth inst 2) val)]
+              (recur next-state (inc pc) frames (assoc! regs (nth inst 1) val)
+                     k store-of value remaining))
+
+            :define
+            (let [val (nth regs (nth inst 3))
+                  next-state (engine/put-active state store-of (nth inst 2) val)]
+              (recur next-state (inc pc) frames (assoc! regs (nth inst 1) val)
+                     k store-of value remaining))
+
+            :gensym
+            (let [[id next-state] (engine/gensym state (nth inst 2))]
+              (recur next-state (inc pc) frames (assoc! regs (nth inst 1) id)
+                     k store-of value remaining))
+
+            (let [res (step-reg-boundary
+                        op inst state pc frames regs k store-of value)]
+              (if (instance? RegStep res)
+                (let [^RegStep step res]
+                  (recur (.-state step) (.-pc step) (.-frames step)
+                         (.-regs step) (.-k step) (.-store step)
+                         (.-value step) remaining))
+                res))))))))
+
+
+(defn run-fuel
+  "Run at most fuel instructions of the current activation."
+  [vm fuel]
+  (when-not (and (integer? fuel) (pos? fuel))
+    (throw (ex-info "Fuel must be a positive exact integer"
+                    {:rule :fuel, :fuel fuel})))
+  (cond
+    (engine/active-continuation? vm)
+    (run-active-continuation vm fuel)
+
+    (or (:blocked? vm) (seq (:ready-queue vm)))
+    (let [vm' (engine/scheduler-round vm register-restore)]
+      (if (and (> fuel 1) (engine/active-continuation? vm'))
+        (run-active-continuation vm' (dec fuel))
+        vm'))
+
+    :else vm))
+
+
 (defn- run-scheduler
   "The raw runner: already-loaded work only, through the shared scheduler
-   loop with this machine's step function and its restore bound into the
-   engine's run-queue resumption. `ffi/maybe-run` wraps this for bridge
-   dispatch."
+   loop with this machine's hot activation runner and its restore bound
+   into the engine's run-queue resumption. `ffi/maybe-run` wraps this for
+   bridge dispatch."
   [vm]
   (engine/run-loop vm
                    engine/active-continuation?
-                   step1
+                   #(run-active-continuation % nil)
                    #(engine/resume-from-run-queue % register-restore)))
 
 

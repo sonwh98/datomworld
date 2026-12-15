@@ -2662,8 +2662,9 @@
     (trace vm
            heap
            (update roots :data
-                   into (mapcat (fn [id] (let [e (get heap id)]
-                                           [(:value e) (:provenance e)]))
+                   into (mapcat (fn [id]
+                                  (let [e (get heap id)]
+                                    [(:value e) (:provenance e)]))
                                 pins))
            (set pins)
            true)))
@@ -2701,17 +2702,36 @@
                        :threshold (max (:base gc) (* 2 (count heap))))))))
 
 
+(def ^:private allocating-effects
+  "The built-in effect kinds whose dispatch invokes `count-allocation`."
+  #{:cell/new :cell/new-provenance})
+
+
+(defn allocation-collects?
+  "True when the next counted cell allocation on `state` triggers a
+   stop-the-world `collect` (which traces `module/gc-roots`). With `effect`,
+   true iff `effect` is one of `allocating-effects` and that allocation
+   reaches the GC threshold. Positional hot loops keep active registers in
+   transient locals and consult this shared predicate to materialize `state`
+   before `handle-effect` whenever `collect` will run."
+  ([state]
+   (let [gc (gc-of state)]
+     (>= (inc (:since gc)) (:threshold gc))))
+  ([state effect]
+   (and (contains? allocating-effects (:effect effect))
+        (allocation-collects? state))))
+
+
 (defn- count-allocation
   "`state` with one allocation counted, collected first when the count
    reaches the threshold. `roots`, the values being boxed (the content, and
    for a mint the provenance), are held by no register yet, so each is
    traced as an extra root."
   [state & roots]
-  (let [gc (gc-of state)
-        since (inc (:since gc))]
-    (if (>= since (:threshold gc))
-      (collect state (vec roots))
-      (assoc state :gc (assoc gc :since since)))))
+  (if (allocation-collects? state)
+    (collect state (vec roots))
+    (let [gc (gc-of state)]
+      (assoc state :gc (assoc gc :since (inc (:since gc)))))))
 
 
 (defn pin-refs

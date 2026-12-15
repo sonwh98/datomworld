@@ -192,11 +192,17 @@
   "The offset-table row whose range holds `pc`; a pc one past the end of
    the last row (the pc after a final instruction) falls in that row."
   [images pc]
-  (or (some (fn [[_ off len :as row]]
-              (when (and (<= off pc) (< pc (+ off len))) row))
-            images)
-      (let [[_ off len :as row] (peek images)]
-        (when (and row (= pc (+ off len))) row))))
+  (let [n (count images)]
+    (or (loop [i 0]
+          (when (< i n)
+            (let [row (nth images i)
+                  off (nth row 1)
+                  len (nth row 2)]
+              (if (and (<= off pc) (< pc (+ off len)))
+                row
+                (recur (inc i))))))
+        (let [[_ off len :as row] (peek images)]
+          (when (and row (= pc (+ off len))) row)))))
 
 
 ;; =============================================================================
@@ -525,6 +531,26 @@
     (assoc vm :halted? true :stack [val] :value val :store-of nil)))
 
 
+(defn- editable-vec?
+  [v]
+  #?(:cljd (satisfies? cljd.core/IEditableCollection v)
+     :cljs (or (instance? PersistentVector v)
+               (satisfies? IEditableCollection v))
+     :clj (instance? clojure.lang.IEditableCollection v)))
+
+
+(defn- editable-transient
+  [v]
+  (if (editable-vec? v)
+    (transient v)
+    (reduce conj! (transient []) v)))
+
+
+(defn- hot-truncate!
+  [s n]
+  (if (= n (count s)) s (recur (pop! s) n)))
+
+
 (defn stack-restore
   "This machine's one restore function, `base entry val -> state`
    (`yin.vm.engine.md` section 2.1; design section 4.1, item 4). `base` is
@@ -550,13 +576,14 @@
      envelope, so `ffi/call-result` unwraps it and checks correlation, and
      the parked call leaves `:parked` rather than accumulating.
 
-   A `:return-result` entry delivers through the return transition.
-   Otherwise the registers are written from the entry and `val` is conjed
-   onto the restored `:stack` -- the B3 obligation that every
-   value-producing opcode lands on the stack, since there is no
-   accumulator. `:segment` is never written from the entry: the code space
-   is kernel state, and since appending moves nothing, the entry's
-   absolute pcs and stack bases still name what they named."
+   A `:return-result` entry delivers through the return transition (producing
+   an `IEditableCollection` vector rather than a `SubVec`). Otherwise the
+   registers are written from the entry and `val` is conjed onto the restored
+   `:stack` -- the B3 obligation that every value-producing opcode lands on
+   the stack, since there is no accumulator. `:segment` is never written from
+   the entry: the code space is kernel state, and since appending moves
+   nothing, the entry's absolute pcs and stack bases still name what they
+   named."
   [base entry val]
   (when-not (and (= format-tag (:format entry))
                  (some #(= (:image entry) (nth % 0)) (:images base)))
@@ -571,17 +598,42 @@
     (let [call-id (:call-id entry)
           base (if call-id (update base :parked dissoc call-id) base)
           val (if call-id (ffi/call-result val call-id) val)
-          restored (assoc base
-                          :pc (:pc entry)
-                          :frames (:frames entry)
-                          :continuation (:continuation entry)
-                          :stack (vec (:stack entry))
-                          :store-of (:store-of entry)
-                          :value val
-                          :halted? false)]
+          entry-stack (:stack entry)]
       (if (= :return-result (:resume-mode entry))
-        (return-transition restored val)
-        (assoc restored :stack (conj (:stack restored) val))))))
+        (let [ck (:continuation entry)]
+          (if (seq ck)
+            (let [frame (peek ck)
+                  s' (conj! (hot-truncate! (editable-transient entry-stack)
+                                           (:stack-base frame))
+                            val)]
+              (assoc base
+                     :pc (:return-pc frame)
+                     :frames (:frames frame)
+                     :continuation (pop ck)
+                     :stack (persistent! s')
+                     :store-of (:store-of frame)
+                     :value val
+                     :halted? false))
+            (assoc base
+                   :pc (:pc entry)
+                   :frames (:frames entry)
+                   :continuation ck
+                   :stack [val]
+                   :store-of nil
+                   :value val
+                   :halted? true)))
+        (let [pstack (if (editable-vec? entry-stack)
+                       (conj entry-stack val)
+                       (persistent!
+                         (conj! (reduce conj! (transient []) entry-stack) val)))]
+          (assoc base
+                 :pc (:pc entry)
+                 :frames (:frames entry)
+                 :continuation (:continuation entry)
+                 :stack pstack
+                 :store-of (:store-of entry)
+                 :value val
+                 :halted? false))))))
 
 
 (defn- park-entry-fns
@@ -879,15 +931,598 @@
 ;; Scheduling
 ;; =============================================================================
 
+;; Internal non-escaping step carrier returned only by cold/boundary opcode
+;; helpers so `run-active-continuation` stays small enough for HotSpot C2 JIT
+;; (`< 8000` bytecodes) while hot compute/call/return arms `recur` directly
+;; with zero carrier allocation.
+(deftype StackStep
+  [state pc frames s k store value])
+
+
+(defn- hot-top
+  [v]
+  (let [n (count v)]
+    (when (pos? n) (nth v (dec n)))))
+
+
+(defn- collect-stack-args
+  [s base argc]
+  (case argc
+    0 []
+    1 [(nth s base)]
+    2 [(nth s base) (nth s (+ base 1))]
+    3 [(nth s base) (nth s (+ base 1)) (nth s (+ base 2))]
+    4 [(nth s base)
+       (nth s (+ base 1))
+       (nth s (+ base 2))
+       (nth s (+ base 3))]
+    (loop [i 0, acc (transient [])]
+      (if (< i argc)
+        (recur (inc i) (conj! acc (nth s (+ base i))))
+        (persistent! acc)))))
+
+
+(defn- bind-stack-locals
+  [s arg-base argc arity]
+  (case arity
+    0 []
+    1 [(if (pos? argc) (nth s arg-base) nil)]
+    2 [(if (pos? argc) (nth s arg-base) nil)
+       (if (< 1 argc) (nth s (+ arg-base 1)) nil)]
+    3 [(if (pos? argc) (nth s arg-base) nil)
+       (if (< 1 argc) (nth s (+ arg-base 1)) nil)
+       (if (< 2 argc) (nth s (+ arg-base 2)) nil)]
+    4 [(if (pos? argc) (nth s arg-base) nil)
+       (if (< 1 argc) (nth s (+ arg-base 1)) nil)
+       (if (< 2 argc) (nth s (+ arg-base 2)) nil)
+       (if (< 3 argc) (nth s (+ arg-base 3)) nil)]
+    (loop [i 0, r (transient [])]
+      (if (< i arity)
+        (recur (inc i)
+               (conj! r (if (< i argc) (nth s (+ arg-base i)) nil)))
+        (persistent! r)))))
+
+
+(defn- make-stack-closure
+  [state inst frames store-of]
+  (values/closure
+    (:owner state)
+    (cond-> {:type :closure,
+             :arity (nth inst 1),
+             :body-pc (nth inst 2),
+             :frames frames}
+      store-of (assoc :store-of store-of))))
+
+
+(defn- push-stack-frame!
+  [k pc frames f-pos store-of]
+  (conj! k (cond-> {:return-pc (inc pc),
+                    :frames frames,
+                    :stack-base f-pos}
+             store-of (assoc :store-of store-of))))
+
+
+(defn- invoke-stack-host-fn
+  [f s arg-base argc]
+  (case argc
+    0 (f)
+    1 (f (nth s arg-base))
+    2 (f (nth s arg-base) (nth s (+ arg-base 1)))
+    3 (f (nth s arg-base)
+         (nth s (+ arg-base 1))
+         (nth s (+ arg-base 2)))
+    4 (f (nth s arg-base)
+         (nth s (+ arg-base 1))
+         (nth s (+ arg-base 2))
+         (nth s (+ arg-base 3)))
+    (apply f (collect-stack-args s arg-base argc))))
+
+
+(defn- hot-snapshot
+  [base pc frames stack continuation store-of value]
+  (assoc base
+         :pc pc
+         :frames frames
+         :stack (persistent! stack)
+         :continuation (persistent! continuation)
+         :store-of store-of
+         :value value))
+
+
+(defn- halt-stack-return
+  [state pc frames ret-val]
+  (assoc state
+         :pc pc
+         :frames frames
+         :stack [ret-val]
+         :continuation []
+         :store-of nil
+         :value ret-val
+         :halted? true))
+
+
+(defn- hot-registers
+  [state pc' frames ps pk store-of]
+  (cond-> {:segment (:segment state),
+           :pc pc',
+           :frames frames,
+           :stack ps,
+           :continuation pk,
+           :format format-tag,
+           :hash (:hash state),
+           :image (nth (row-at (:images state) pc') 0 nil)}
+    store-of (assoc :store-of store-of)))
+
+
+(defn- hot-run-effect
+  [state pc frames s' k store-of effect tail-call?]
+  (let [pc' (inc pc)
+        parked-vecs (volatile! nil)
+        freeze-regs!
+        (fn []
+          (let [[ps pk] (or @parked-vecs
+                            (let [pair [(persistent! s') (persistent! k)]]
+                              (vreset! parked-vecs pair)
+                              pair))]
+            (cond-> (hot-registers state pc' frames ps pk store-of)
+              tail-call? (assoc :resume-mode :return-result))))
+        lazy-builders
+        {:stream/put (fn [_state _eff res]
+                       (assoc (freeze-regs!)
+                              :reason :put
+                              :stream-id (:stream-id res))),
+         :stream/next (fn [_state _eff res]
+                        (assoc (freeze-regs!)
+                               :reason :next
+                               :cursor-ref (:cursor-ref res)
+                               :stream-id (:stream-id res))),
+         :module/require (fn [_state _eff _res]
+                           (freeze-regs!))}
+        s0 (if (= store-of (:store-of state))
+             state
+             (assoc state :store-of store-of))
+        {:keys [state value blocked?]}
+        (engine/handle-effect s0 effect {:park-entry-fns lazy-builders})]
+    (if blocked?
+      (let [[ps pk] (or @parked-vecs [(persistent! s') (persistent! k)])]
+        {:blocked (assoc state
+                         :pc pc'
+                         :frames frames
+                         :stack ps
+                         :continuation pk
+                         :store-of store-of)})
+      (if-some [[ps pk] @parked-vecs]
+        {:state state,
+         :value value,
+         :s (conj! (transient ps) value),
+         :k (transient pk)}
+        {:state state,
+         :value value,
+         :s (conj! s' value),
+         :k k}))))
+
+
+(defn- step-stack-call-effect
+  [state pc frames s' k store-of value f result tail?]
+  (if (engine/allocation-collects? state result)
+    (let [ready (hot-snapshot state pc frames s' k store-of value)
+          next-state (run-effect
+                       (engine/check-callee-effect! ready f result [:stack pc])
+                       result
+                       (:stack ready))]
+      (if (engine/active-continuation? next-state)
+        (StackStep. next-state
+                    (:pc next-state)
+                    (:frames next-state)
+                    (editable-transient (:stack next-state))
+                    (editable-transient (:continuation next-state))
+                    (:store-of next-state)
+                    (:value next-state))
+        next-state))
+    (let [s0 (if (= store-of (:store-of state))
+               state
+               (assoc state :store-of store-of))
+          checked (engine/check-callee-effect! s0 f result [:stack pc])
+          eff-res (hot-run-effect
+                    checked pc frames s' k store-of result (true? tail?))]
+      (if-let [blocked (:blocked eff-res)]
+        blocked
+        (StackStep. (:state eff-res)
+                    (inc pc)
+                    frames
+                    (:s eff-res)
+                    (:k eff-res)
+                    store-of
+                    (:value eff-res))))))
+
+
+(defn- step-stack-call-continuation
+  [state pc frames s k store-of value f arg-base argc]
+  (when-not (= 1 argc)
+    (throw (ex-info "Continuation expects exactly one argument"
+                    {:reason :continuation-arity, :argc argc})))
+  (let [arg (nth s arg-base)
+        entry (values/payload f)]
+    (when-not (and (= format-tag (:format entry))
+                   (some #(= (:image entry) (nth % 0)) (:images state)))
+      (refuse-continuation! state entry))
+    (if (:request-sent entry)
+      (-> (hot-snapshot state pc frames s k store-of value)
+          (update :wait-set (fnil conj [])
+                  (ffi/response-wait-entry entry (:call-id entry)))
+          (assoc :value :yin/blocked
+                 :blocked? true
+                 :halted? false))
+      (let [call-id (:call-id entry)
+            state' (if call-id (update state :parked dissoc call-id) state)
+            val (if call-id (ffi/call-result arg call-id) arg)]
+        (if (= :return-result (:resume-mode entry))
+          (let [ck (:continuation entry)]
+            (if (seq ck)
+              (let [frame (peek ck)]
+                (StackStep. state'
+                            (:return-pc frame)
+                            (:frames frame)
+                            (conj! (hot-truncate!
+                                     (editable-transient (:stack entry))
+                                     (:stack-base frame))
+                                   val)
+                            (pop! (editable-transient ck))
+                            (:store-of frame)
+                            val))
+              (assoc state'
+                     :pc (:pc entry)
+                     :frames (:frames entry)
+                     :continuation ck
+                     :stack [val]
+                     :store-of nil
+                     :value val
+                     :halted? true)))
+          (StackStep. state'
+                      (:pc entry)
+                      (:frames entry)
+                      (conj! (editable-transient (:stack entry)) val)
+                      (editable-transient (:continuation entry))
+                      (:store-of entry)
+                      val))))))
+
+
+(defn- hot-ffi-call
+  [state pc frames s k store-of value op argc]
+  (let [total (count s)
+        base (- total argc)
+        args (collect-stack-args s base argc)
+        {:keys [call-in]} (ffi/require-call-pair! (:resources state) op)
+        ps (persistent! (hot-truncate! s base))
+        pk (persistent! k)
+        pc' (inc pc)
+        regs (hot-registers state pc' frames ps pk store-of)
+        vm1 (assoc state
+                   :pc pc'
+                   :frames frames
+                   :stack ps
+                   :continuation pk
+                   :store-of store-of
+                   :value value)
+        call-id (ffi/call-id vm1 (engine/park-id vm1))
+        parked (engine/park-continuation (engine/pin-refs vm1 args)
+                                         regs
+                                         call-id)
+        request (apply2/request call-id op args)
+        result (ffi/put-request vm1 call-in request)
+        blocked (fn [entry]
+                  (-> parked
+                      (update :wait-set (fnil conj []) entry)
+                      (assoc :value :yin/blocked
+                             :blocked? true
+                             :halted? false)))]
+    (case (:dao.stream/outcome result)
+      :dao.stream/ok (blocked (ffi/response-wait-entry regs call-id))
+      :dao.stream/full (blocked (assoc regs
+                                       :request-sent true
+                                       :call-id call-id
+                                       :op op
+                                       :reason :put
+                                       :stream-id vm/call-in-stream-key
+                                       :datom request))
+      (throw (ex-info "FFI request could not be appended"
+                      {:op op,
+                       :outcome (or (:dao.stream/outcome result)
+                                    (:dao.stream.apply/outcome result))})))))
+
+
+(defn- step-stack-stream-op
+  [op inst state pc frames s k store-of]
+  (case op
+    :stream-make
+    (let [cap (or (nth inst 1) vm/default-stream-capacity)
+          {:keys [state value]}
+          (engine/handle-effect
+            state
+            (module/make-effect :stream/make {:capacity cap})
+            nil)]
+      (StackStep. state (inc pc) frames (conj! s value) k store-of value))
+
+    :stream-put
+    (let [val (hot-top s)
+          s1 (pop! s)
+          target (hot-top s1)
+          s' (pop! s1)
+          eff (module/make-effect :stream/put {:stream target, :val val})
+          eff-res (hot-run-effect state pc frames s' k store-of eff false)]
+      (if-let [blocked (:blocked eff-res)]
+        blocked
+        (StackStep. (:state eff-res) (inc pc) frames
+                    (:s eff-res) (:k eff-res) store-of (:value eff-res))))
+
+    :stream-cursor
+    (let [sr (hot-top s)
+          s' (pop! s)
+          {:keys [state value]}
+          (engine/handle-effect
+            state
+            (module/make-effect :stream/cursor {:stream sr})
+            nil)]
+      (StackStep. state (inc pc) frames (conj! s' value) k store-of value))
+
+    :stream-next
+    (let [cr (hot-top s)
+          s' (pop! s)
+          eff (module/make-effect :stream/next {:cursor cr})
+          eff-res (hot-run-effect state pc frames s' k store-of eff false)]
+      (if-let [blocked (:blocked eff-res)]
+        blocked
+        (StackStep. (:state eff-res) (inc pc) frames
+                    (:s eff-res) (:k eff-res) store-of (:value eff-res))))
+
+    :stream-close
+    (let [sr (hot-top s)
+          s' (pop! s)
+          {:keys [state value]}
+          (engine/handle-effect
+            state
+            (module/make-effect :stream/close {:stream sr})
+            nil)]
+      (StackStep. state (inc pc) frames (conj! s' value) k store-of value))))
+
+
+(defn- step-stack-control-op
+  [op inst state pc frames s k store-of value]
+  (case op
+    :halt
+    (let [res (hot-top s)]
+      (assoc (hot-snapshot state pc frames s k nil res) :halted? true))
+
+    :current-continuation
+    (let [s-empty? (zero? (count s))
+          k-empty? (zero? (count k))
+          ps (if s-empty? [] (persistent! s))
+          pk (if k-empty? [] (persistent! k))
+          pc' (inc pc)
+          reified (values/continuation
+                    (:owner state)
+                    (assoc (hot-registers state pc' frames ps pk store-of)
+                           :type :reified-continuation))
+          s' (conj! (if s-empty? s (transient ps)) reified)
+          k' (if k-empty? k (transient pk))]
+      (StackStep. state pc' frames s' k' store-of value))
+
+    :park
+    (let [pc' (inc pc)
+          ps (persistent! s)
+          pk (persistent! k)
+          payload (hot-registers state pc' frames ps pk store-of)]
+      (engine/park-continuation
+        (assoc state
+               :pc pc'
+               :frames frames
+               :stack ps
+               :continuation pk
+               :store-of store-of
+               :value value)
+        payload))
+
+    :resume
+    (let [val (hot-top s)
+          s' (pop! s)
+          ready (hot-snapshot state pc frames s' k store-of value)
+          next-state (engine/resume-continuation
+                       ready (nth inst 1) val stack-restore)]
+      (if (engine/active-continuation? next-state)
+        (StackStep. next-state
+                    (:pc next-state)
+                    (:frames next-state)
+                    (editable-transient (:stack next-state))
+                    (editable-transient (:continuation next-state))
+                    (:store-of next-state)
+                    (:value next-state))
+        next-state))
+
+    :ffi-call
+    (hot-ffi-call state pc frames s k store-of value
+                  (nth inst 1) (nth inst 2))
+
+    (throw (ex-info (str "Unknown opcode in segment: " op)
+                    {:rule :unknown-opcode, :op op, :pc pc}))))
+
+
+(defn- step-stack-boundary
+  [op inst state pc frames s k store-of value]
+  (case op
+    (:stream-make :stream-put :stream-cursor :stream-next :stream-close)
+    (step-stack-stream-op op inst state pc frames s k store-of)
+    (step-stack-control-op op inst state pc frames s k store-of value)))
+
+
+(defn- run-active-continuation
+  [vm fuel]
+  ;; Stale-field contract: while an activation runs in this loop, `:pc`,
+  ;; `:frames`, `:stack`, `:continuation`, `:store-of`, and `:value` live in
+  ;; loop locals (with `s` and `k` as owner-local transients), so those keys
+  ;; on `state` are stale until `hot-snapshot` or a boundary exit writes them
+  ;; back. Any engine operation that traces `module/gc-roots` (guarded by the
+  ;; shared `engine/allocation-collects?` predicate) or inspects full VM
+  ;; registers must materialize `state` via `hot-snapshot` first; non-parking
+  ;; `engine/handle-effect` paths touch only `:store`, `:module-stores`,
+  ;; `:resources`, `:heap`, `:gc`, `:id-counter`, and `:yin.k/*`.
+  (let [segment (:segment vm)]
+    (loop [state vm
+           pc (:pc vm)
+           frames (:frames vm)
+           s (editable-transient (:stack vm))
+           k (editable-transient (:continuation vm))
+           store-of (:store-of vm)
+           value (:value vm)
+           fuel fuel]
+      (if (and fuel (zero? fuel))
+        (hot-snapshot state pc frames s k store-of value)
+        (let [inst (nth segment pc)
+              op (nth inst 0)
+              remaining (when fuel (dec fuel))]
+          (case op
+            :const
+            (recur state (inc pc) frames (conj! s (nth inst 1))
+                   k store-of value remaining)
+
+            :load-bound
+            (recur state (inc pc) frames
+                   (conj! s (frame-value frames (nth inst 1) (nth inst 2)))
+                   k store-of value remaining)
+
+            :load-free
+            (recur state (inc pc) frames
+                   (conj! s (engine/resolve-var
+                              (:free-env state)
+                              (engine/active-store state store-of)
+                              (:primitives state) (:modules state) (nth inst 1)))
+                   k store-of value remaining)
+
+            :closure
+            (recur state (inc pc) frames
+                   (conj! s (make-stack-closure state inst frames store-of))
+                   k store-of value remaining)
+
+            :push
+            (recur state (inc pc) frames s k store-of value remaining)
+
+            :call
+            (let [argc (nth inst 1)
+                  tail? (nth inst 2)
+                  total (count s)
+                  f-pos (- total argc 1)
+                  f (nth s f-pos)
+                  arg-base (inc f-pos)]
+              (case (engine/operator-kind state f)
+                :closure
+                (let [c (values/payload f)
+                      locals (bind-stack-locals s arg-base argc (:arity c))
+                      k' (if tail?
+                           k
+                           (push-stack-frame! k pc frames f-pos store-of))]
+                  (recur state (:body-pc c) (conj (:frames c) locals)
+                         (hot-truncate! s f-pos) k' (:store-of c) value remaining))
+
+                :host-fn
+                (let [result (invoke-stack-host-fn f s arg-base argc)
+                      s' (hot-truncate! s f-pos)]
+                  (if (module/effect? result)
+                    (let [res (step-stack-call-effect
+                                state pc frames s' k store-of value f result tail?)]
+                      (if (instance? StackStep res)
+                        (let [^StackStep step res]
+                          (recur (.-state step) (.-pc step) (.-frames step)
+                                 (.-s step) (.-k step) (.-store step)
+                                 (.-value step) remaining))
+                        res))
+                    (recur state (inc pc) frames (conj! s' result)
+                           k store-of value remaining)))
+
+                :continuation
+                (let [res (step-stack-call-continuation
+                            state pc frames s k store-of value f arg-base argc)]
+                  (if (instance? StackStep res)
+                    (let [^StackStep step res]
+                      (recur (.-state step) (.-pc step) (.-frames step)
+                             (.-s step) (.-k step) (.-store step)
+                             (.-value step) remaining))
+                    res))))
+
+            :return
+            (let [ret-val (hot-top s)]
+              (if-let [frame (hot-top k)]
+                (recur state (:return-pc frame) (:frames frame)
+                       (conj! (hot-truncate! s (:stack-base frame)) ret-val)
+                       (pop! k) (:store-of frame) value remaining)
+                (halt-stack-return state pc frames ret-val)))
+
+            :jump
+            (recur state (nth inst 1) frames s k store-of value remaining)
+
+            :branch-false
+            (let [val (hot-top s)]
+              (recur state (if val (inc pc) (nth inst 1)) frames
+                     (pop! s) k store-of value remaining))
+
+            :store-get
+            (recur state (inc pc) frames
+                   (conj! s (get (engine/active-store state store-of) (nth inst 1)))
+                   k store-of value remaining)
+
+            :store-put
+            (let [v (nth inst 2)
+                  next-state (engine/put-active state store-of (nth inst 1) v)]
+              (recur next-state (inc pc) frames (conj! s v)
+                     k store-of value remaining))
+
+            :define
+            (let [v (hot-top s)
+                  next-state (engine/put-active state store-of (nth inst 1) v)
+                  s' (conj! (pop! s) v)]
+              (recur next-state (inc pc) frames s' k store-of value remaining))
+
+            :gensym
+            (let [[id next-state] (engine/gensym state (nth inst 1))]
+              (recur next-state (inc pc) frames (conj! s id)
+                     k store-of value remaining))
+
+            (let [res (step-stack-boundary
+                        op inst state pc frames s k store-of value)]
+              (if (instance? StackStep res)
+                (let [^StackStep step res]
+                  (recur (.-state step) (.-pc step) (.-frames step)
+                         (.-s step) (.-k step) (.-store step)
+                         (.-value step) remaining))
+                res))))))))
+
+
+(defn run-fuel
+  "Run at most fuel instructions of the current activation."
+  [vm fuel]
+  (when-not (and (integer? fuel) (pos? fuel))
+    (throw (ex-info "Fuel must be a positive exact integer"
+                    {:rule :fuel, :fuel fuel})))
+  (cond
+    (engine/active-continuation? vm)
+    (run-active-continuation vm fuel)
+
+    (or (:blocked? vm) (seq (:ready-queue vm)))
+    (let [vm' (engine/scheduler-round vm stack-restore)]
+      (if (and (> fuel 1) (engine/active-continuation? vm'))
+        (run-active-continuation vm' (dec fuel))
+        vm'))
+
+    :else vm))
+
+
 (defn- run-scheduler
   "The raw runner: already-loaded work only, through the shared scheduler
-   loop with this machine's step function and its restore bound into the
-   engine's run-queue resumption. `ffi/maybe-run` wraps this for bridge
-   dispatch."
+   loop with this machine's hot activation runner and its restore bound
+   into the engine's run-queue resumption. `ffi/maybe-run` wraps this for
+   bridge dispatch."
   [vm]
   (engine/run-loop vm
                    engine/active-continuation?
-                   step1
+                   #(run-active-continuation % nil)
                    #(engine/resume-from-run-queue % stack-restore)))
 
 

@@ -337,7 +337,14 @@
     (transient-probe)
     (when (= workload "verify") (report-transient-selection))
     (doseq [label selected]
-      (let [slice (get slicers label (when (= label "semantic") semantic/run-fuel))]
+      (let [default-slice (case label
+                            "semantic" semantic/run-fuel
+                            "register" register/run-fuel
+                            "stack" stack/run-fuel
+                            nil)
+            slice (if (contains? slicers label)
+                    (get slicers label)
+                    default-slice)]
         (if (= workload "verify")
           (verify label slice)
           (doseq [row workloads :when (or (nil? workload) (= workload (first row)))]
