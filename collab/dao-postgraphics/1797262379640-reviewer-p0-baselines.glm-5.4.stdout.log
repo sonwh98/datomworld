@@ -1,0 +1,85 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through open.bigmodel.cn, which isn't compatible with this update. Auto mode works for now, and its classifier requests are billed as before. These classifier requests will end by February 16, 2027. After that, in sessions like this one, actions that need a check ask you first or don't run. Auto mode will need a Claude model. Otherwise, use another permission mode. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"auto_mode"}
+Completed-GMT: 2026-12-14 17:12 GMT
+Completed-Local: 2026-12-15 00:12 Asia/Ho_Chi_Minh (+07)
+
+**Verdict: NOT READY as a P0 record.** Freeze compliance passes and every reported number matches its log and reproduces from the raw samples. One P1 and six P2s need a report revision (r5) plus small driver/result fixes. No P0. Nothing was re-run or edited; the full report is also saved in the plan file, since `ExitPlanMode` is not available in this build.
+
+## Check results
+
+1. **Worktree hygiene and freeze: PASS.**
+   - `git diff --stat HEAD` and the staged diff are empty, and status for `src`, `deps.edn`, `bb.edn`, `shadow-cljs.edn` and `jolt-toolchain.edn` is empty.
+   - All 75 untracked paths sit under `bench/postgraphics/` (64) and `collab/dao-postgraphics/` (11).
+   - No new wire opcodes or kinds: the packer only reads `b/command-layouts`, `b/layout-2-command-layouts` and `b/widths`.
+2. **Protocol fidelity:**
+   - **Sparse UI: PASS.** Tree shape, 3 leaves per frame, 120 Hz, 10,000 frames, validation, 15-call digest cap and 20 full recomputes are all as specified.
+   - **Game:** the timed path passes, but two §9 falsifiers are vacuous (P2-1) and the CLJS live-bytes metric is invalid (P2-4).
+   - **W2:** the protocol shape passes, with P2-2 and P2-3. I reconciled the 122,656 command bytes against the layouts by hand.
+3. **Transcription: PASS.**
+   - Every cell in the §3.1, §3.2 and §4 tables matches its log.
+   - I recomputed all admission percentiles, phase totals and digest counts from the four `.edn` sample files; they match to 7 decimals.
+   - The W2 per-run, pooled and ratio figures recompute from `w2-jolt.edn`.
+
+## Findings
+
+**P1 | `bench/postgraphics/p0_common.cljc:39-45`; `results/initial/sparse-cljs.log:1`; report `:11-15,21-22,80-83` | CLJS verdicts hold only under an undisclosed spin-paced regime.**
+- `pace!` sleeps to deadline−4 ms, then busy-spins (`:40-41`). `SPEC.md:43-47` prescribes a sleep seam only, and the report never mentions the spin.
+- An undisclosed earlier run of the same workload has `:falsified true`: work p95 5.0882 ms, hash total 24,142 ms, jitter p50 2.706 ms. The reported run has p95 1.2948 ms, 9,978 ms and 0.00025 ms.
+- The two runs share the same 20 check roots and 72,072 digest calls, and both are release builds.
+- In the earlier run's raw samples, the 19 frames right after each untimed audit have p50 0.7933 ms against 2.2637 ms for the whole run. The gap comes from core idle state, not workload.
+- Fix: disclose the spin tail and the earlier run in §3/§6. Add a pacing switch and take one sleep-only CLJS run per admission bench (about 4 minutes), or get an Architect ruling that "warm" means spin-paced. Record `:pacing` and `:measured-at`. Label `results/initial/` and `results/game-overlap/` as superseded.
+
+**P2-1 | `p0_game.cljc:115-127` (and `:8-12`); report `:26-29,134-135` | Two §9 falsifiers are not instrumented.**
+- `audit!` hashes `@published` and a copy made two lines earlier (`:117`), in the same call, through the same code path (`:123-124`). Nothing is deferred past scratch reuse and nothing is independent.
+- The topology guard hashes the `def` constant `scene`, and the frame path (`:97-113`) holds no per-entity structure.
+- Fix: store the digest in the pin at retention and recompute from the retained snapshot at a later audit by an independent path. Replace the topology guard with an identity or allocation guard, or relabel both rows "not instrumented".
+
+**P2-2 | `p0_w2.cljc:93-96,130-142,167-171`; report `:23,179,181` | The ≤ 2 ms verdict is not about flat packing.**
+- The bound is applied to whole legacy `encode-frame`; only `b/encode-commands` is swapped. Packing alone is never timed.
+- "FALSIFIED on ≤ 2 ms" therefore says the legacy encode path misses by about 70×, not whether flat packing meets the bound.
+- The "~115 ms/frame upstream" figure is the flat arm's p50, which still includes packing.
+- The ratio bound is computed correctly (0.7281 pooled).
+- Fix: time the packing call alone in both arms and report packing-only p95 against both bounds. State the 142.258 ms figure as the legacy path.
+
+**P2-3 | `p0_w2.cljc:100-117,162-163`; report `:161,178` | Parity evidence is doubled.**
+- Both arms are compared against a baseline-produced reference (`:108`, `:130-137`), and the count sums both arms.
+- Only 6,000 of the 12,000 are flat against baseline; the other 6,000 are baseline against its own output.
+- The report also names the comparator `bytes/equal?`; it is Chez `bytevector=?` (`:78-80`).
+- Fix: emit per-arm counts and correct the row.
+
+**P2-4 | `p0_common.cljc:55-59`; `results/game-cljs.log:1`; report `:139` | CLJS post-GC live bytes omit the whole sealed payload.**
+- The metric is `used_heap_size`, which excludes ArrayBuffer backing stores.
+- The game run retains 66,560,000 bytes of typed arrays yet reports 8,467,208 bytes at frame 10,000, less than the sparse run's 15,266,096.
+- Fix: add `process.memoryUsage().arrayBuffers` at each checkpoint, or relabel the row "JS heap only".
+
+**P2-5 | report `:9,13-15,66,74,233-235`; `p0_w2.cljc:154`; `results/w2-jolt-orch.log:1-2` | The report contradicts itself on W2 and records the wrong command.**
+- Lines 13–15 and 66 still say "no completed run"; §4 says it ran. The "Compiled" stamp (14:44 GMT) predates the run's artifacts (15:29:42 GMT).
+- Line 74 says every Jolt log carries the identity-gate line. `w2-jolt-orch.log` has none, because the Orchestrator invoked `jolt -Srepro -M:jolt` directly and bypassed the `bb jolt` preflight (`src/dev/jolt_target_run.clj:63-70`).
+- The `:command` stored in `w2-jolt.edn` is the hardcoded `bb jolt …` literal.
+- Fix: reconcile the stale text and stamp. List the two W2 artifacts in §8. Record the real command and state that the preflight was bypassed.
+
+**P2-6 | `results/env.log:18-20,29` | Hardware identifiers are in the evidence bundle.**
+- The file holds the machine serial number, hardware UUID, provisioning UDID and user name.
+- No tracked file in the repo contains these today.
+- Fix: redact those lines and filter them at capture time, before any commit. `env.edn` already has everything the report cites.
+
+## P3
+
+- **Cross-runtime root mismatch (report `:204-207`):** the cause is most likely host number kind, not run-verified. Transforms where `0.01·f` is integral are integer content on CLJS but float64 on Jolt (`src/cljc/dao/host/integer.cljc:66-76`), and the driver applies no §2.1 normalization. Normalizing on Jolt would give cross-host Merkle parity for free.
+- **Post-GC growth falsifier (report `:199-203`):** the data already decides it. Game-Jolt minus 665,600 bytes per pin is 112.47 → 113.43 → 114.59 MB, up 2.13 MB over 9,000 frames. Report the pin-adjusted residual.
+- **W2 is not steady-state:** p95 rises 17.9% (baseline) and 20.7% (flat) from run 1 to run 3 with identical allocation, while halves within a run are stable.
+- **Flat arm skips baseline validation:** it elides the per-field checks in `src/cljc/dao/postgraphics/binary.cljc:587,595-597,605`. "Only command packing differs" is therefore incomplete.
+- **Lint line (report `:189`):** it says 498 ms "matching stored `results/lint.log`", but that log says 578 ms.
+- **`bb jolt` wrapper (`src/dev/jolt_launch.clj:123-124`):** it buffers child output until exit, and its teardown fails in this sandbox (`results/w2-jolt.err:1-10`). A wall-time kill loses a long run's output and may orphan the Chez child.
+- **Superseded game runs:** `results/game-overlap/` (Jolt p95 3.641 ms, CLJS 1.582 ms) is undisclosed.
+- **Missing provenance:** add run timestamps and SHA-256 of the driver sources, which are untracked. `p0_common.cljc` was modified after the sparse CLJS bundle was built, though the bundle's `pace!`, `observe!` and `force-live!` do match current source.
+- **Worth adding to the baseline:**
+  - Deadline misses: 95 of 10,000 Jolt sparse frames and 90 of 10,000 Jolt game frames exceed 8.33 ms.
+  - Per-digest cost: 0.138 ms on CLJS and 0.449 ms on Jolt.
+  - Jolt allocation: about 424 KB per digest, including audits.
+
+## Plan on approval
+
+1. Write this review to `collab/dao-postgraphics/1797262379640-reviewer-p0-baselines.glm-5.4.findings.md`. That is the only repo file touched; the fixes above are for the implementer seat.
+2. Save a memory entry for this round's status and the reusable traps (spin versus sleep pacing, the CLJS live-bytes gap, the `bb jolt` buffering).

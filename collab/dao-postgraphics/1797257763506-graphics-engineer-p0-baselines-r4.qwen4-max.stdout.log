@@ -1,0 +1,58 @@
+Warning: Node.js 25.6.1 can cause high temporary memory usage during shell safety checks. Upgrade to Node.js 26.12.1. Qwen Code will continue normally. See https://github.com/QwenLM/qwen-code/issues/15165
+ACP write error: Error: write EPIPE
+    at afterWriteDispatched (node:internal/stream_base_commons:159:15)
+    at writeGeneric (node:internal/stream_base_commons:150:3)
+    at Socket._writeGeneric (node:net:1025:11)
+    at Socket._write (node:net:1037:8)
+    at writeOrBuffer (node:internal/streams/writable:570:12)
+    at _write (node:internal/streams/writable:499:10)
+    at Writable.write (node:internal/streams/writable:508:10)
+    at Object.write (node:internal/webstreams/adapters:216:63)
+    at invokePromiseCallback (node:internal/webstreams/util:172:10)
+    at node:internal/webstreams/util:177:23 {
+  errno: -32,
+  code: 'EPIPE',
+  syscall: 'write'
+}
+Warning: Tool "cron_create" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+Completed-GMT: 2026-12-14 14:47:00 GMT
+Completed-Local: 2026-12-14 21:47:00 Asia/Ho_Chi_Minh (+07)
+
+**Outcome: report compiled; W2 run and fresh lint are BLOCKED — this session has no command-execution path.** I did not claim any run that did not happen, and did not route around the denied action.
+
+## What was done
+
+1. **W2 diagnosis (read-only, complete).** The stopped `w2-jolt.log` is not a code stall: `jolt_target_run.clj` passthrough buffers the child's output via `p/shell {:out :string}` and emits only at exit, and `w2-jolt.err` shows bb's `destroy_tree` failing (`sysctl failed`) during teardown — the signature of the external `--max-wall-time` kill recorded in the brief. The cited `byte-array` lint error is already fixed in the current `p0_w2.cljc` (uses `dao.host.bytes/alloc`, which has a Jolt override). Static audit found the driver Jolt-sound: `with-redefs` exists in the pinned fork with call-site var deref; `jolt-array-vec` is a live backing accessor (`natives-array.ss`); header/field layout, endianness, s64 id encoding, and the shared `:f32-bits` lambda match `binary.cljc` exactly. No edit was needed or made.
+2. **Compiled `collab/dao-postgraphics/1797249683562-p0-baselines.md`** (created; the only repo file written) — environment, exact recorded commands, all raw metrics transcribed from the result files, falsifier status, W2 gap with hand-back commands, caveats.
+3. **Execution blocker:** no `run_shell_command`/`monitor` exists (verified via registry search + probe subagent); `cron_create` (the only shell-capable gate) was refused by the permission bridge in non-interactive mode; `claude-agent-acp` is not installed (ENOENT); Codex CLI is usage-limited until 23:32 +07 per the brief. Scratch runners left at `/tmp/p0w2-launch.sh`, `/tmp/p0w2-job.sh` (never executed).
+
+## Raw baseline summary (from stored logs; r2/r3 seats measured, r4 transcribed)
+
+| Gate | CLJS p50/p95/p99 (ms) | Jolt p50/p95/p99 (ms) | Falsifier |
+|---|---|---|---|
+| Sparse UI (10k frames) | 0.9707 / **1.2948** / 1.6620 | 2.9860 / **4.2270** / 8.0660 | CLJS pass; **Jolt falsified** (≥1.5) |
+| Game (10k frames) | 1.5087 / **1.6251** / 2.3405 | 3.4950 / **4.0190** / 7.7580 | CLJS pass; **Jolt falsified** (≥2.0) |
+| W2 flat packing | — | **no completed run** | open |
+
+All consistency checks passed on both runtimes: digest calls max 10 ≤ cap 15 (72,072 total; verify histogram cross-checks), 20/20 full-recompute equal, 100/100 retention + topology, 20/20 lazy-vs-full; game topology hash identical cross-runtime.
+
+**kondo:** stored `results/lint.log` = `errors: 0, warnings: 0` (578 ms); a fresh r4 re-run is outstanding.
+
+## Hand-back (shell-capable seat, repo root, allow ~40 min)
+
+```sh
+export JOLT_HOME=/Users/sto/workspace/datomworld-yinvm-transient/build/tools/jolt
+bb jolt bench/postgraphics/p0_w2_jolt.jolt > bench/postgraphics/results/w2-jolt.log 2> bench/postgraphics/results/w2-jolt.err
+clj -M:kondo --lint bench/postgraphics/p0_common.cljc bench/postgraphics/p0_sparse.cljc bench/postgraphics/p0_game.cljc bench/postgraphics/p0_w2.cljc
+```
+
+## Unresolved caveats
+
+- W2 parity/timing/GC and both P3 bounds (≤2 ms p95, ≤1.10× baseline) unmeasured; end-to-end remains mock-only by design.
+- Post-GC live bytes trend upward in all four runs (game-Jolt 119→147→181 MB) — flagged for the Architect's "unbounded growth" reading; drivers falsified on p95 only.
+- Sparse final roots differ cross-runtime (each passes internal checks); cross-host hash equality belongs to the separate P2 Semantic purity gate.
+- Cache misses `:unmeasurable` (no PMU on macOS); `verify*.log` argv not recorded.
+- No `src/` changes, no commits, no toolchain edits; `p0_w2.cljc` unchanged by r4.

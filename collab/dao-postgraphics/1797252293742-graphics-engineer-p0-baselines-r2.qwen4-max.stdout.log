@@ -1,0 +1,2 @@
+Warning: Node.js 25.6.1 can cause high temporary memory usage during shell safety checks. Upgrade to Node.js 26.12.1. Qwen Code will continue normally. See https://github.com/QwenLM/qwen-code/issues/15165
+Run aborted: wall-clock budget of 2700s exceeded (--max-wall-time).
