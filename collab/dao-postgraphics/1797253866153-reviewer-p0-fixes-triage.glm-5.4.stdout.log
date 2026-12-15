@@ -1,0 +1,77 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+We're changing auto mode to no longer charge for classifier requests in Claude Code. However, this session isn't eligible because your requests go through open.bigmodel.cn, which isn't compatible with this update. Auto mode works for now, and its classifier requests are billed as before. These classifier requests will end by February 16, 2027. After that, in sessions like this one, actions that need a check ask you first or don't run. Auto mode will need a Claude model. Otherwise, use another permission mode. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"auto_mode"}
+Completed-GMT: 2026-12-14 17:37:15 GMT
+Completed-Local: 2026-12-15 00:37:15 +07
+
+**Verdict: NOT READY.** 0×P0, 2×P1, 4×P2, 10×P3. The four P0 fixes are correct as written. The blockers are a deterministic red test on the Dart lane and a dropped emulator guard.
+
+Everything below comes from reading the diff and its callers. I re-ran no suites and edited nothing; the one extra command was `cljstyle check` (read-only). Plan mode was active and `ExitPlanMode` is not available in this session, so the report is also saved in the plan file noted at the end.
+
+## P1
+
+P1 | `test/dao/postgraphics/flutter_cljd_test.cljd:70,77` | Both assertions are `(some #(= eps (nth % 3)) …)`, but synthesized clip `w` is now snapped to `clip-w-min` = `(* 1.0e-6 1.000001)` (`src/cljc/dao/postgraphics/math.cljc:663,678`), which is not `=` to `1.0e-6`. The CLJ twin was updated (`test/dao/postgraphics/math_test.cljc:283,290`); this copy was not. It is a plain `_test.cljd`, so `cljd_agg.clj` runs it, and only `dao.postgraphics.flutter-test` was run. | Mirror `math_test.cljc:283` in both assertions.
+
+P1 | `src/cljd/dao/postgraphics/flutter/gpu.cljd:167-178` | `probe-engine` reports `:available` for any non-nil context with a known depth format. The diff deletes the emulator/simulator exclusion and the docstring explaining it ("satisfies context creation but silently fails to render custom mesh pipelines"). The source worktree kept it: `collab/dao-postgraphics/1797244813249-p0-worktree-diffs.patch:1473-1511` short-circuits to `{:status :unavailable :reason :emulator}` and tests it. On an emulator `:auto` now takes the GPU path; `submit-gpu!` (`gpu.cljd:502-509`) accepts any `asImage` and the painter acks (`flutter.cljd:441-444,469`). That is the blank success §6.4 and the §9 "Peer honesty" falsifier forbid. The on-device outcome is unverified (triage line 29). | Restore `is-emulator?` and the `emulator?` short-circuit in `probe-engine`, add the `:emulator` test case, and run the §9 emulator gate.
+
+## P2
+
+P2 | `src/cljd/dao/postgraphics/flutter/canvas.cljd:88-118`, `flutter.cljd:445-469` | For a new `frame-seq`, `paint-3d!` finds `frame-key` ≠ `ready-key`, starts raster and decode, and returns `false` without drawing. The painter then skips the backdrop, the 2D overlay and the ack, so each accepted frame is first presented as an empty picture until the decode lands (`:watch` on `frame-seq*`, `flutter.cljd:529`). Master and the hosts worktree drew clear colour, last image and 2D on every paint. This hits `:software` and the `:auto` fallback, including 2D-only frames (`src/cljd/datomworld/demo/postgraphics.cljd`). | For frames without 3D draws, skip the image: paint backdrop and 2D, return true. Otherwise keep the clear colour and last decoded image on screen while pending, and ack only when the frame's own image is drawn.
+
+P2 | `src/cljd/dao/postgraphics/flutter.cljd:360-361` | An empty vector frame is now rejected with `:validation-failure`. Portable `lower-frame []` yields one default clear pass (`src/cljc/dao/postgraphics/lowering.cljc:1660,1672-1673`) and the browser peer accepts `[]`. `src/cljd/datomworld/demo/dao_gui.cljd:67` uses `(put-frame! [])` as `clear-frame!`, exposed at `:246` and called at `:406`: the last frame stays on screen, a rejection prints, and the REPL still answers `:cleared`. | Accept `[]` as "clear to default" (paint the backdrop, ack), or make `clear-frame!` emit `{:op/kind :frame/clear …}` and document the Flutter-only refusal.
+
+P2 | `collab/dao-postgraphics/1797249683562-p0-worktree-triage.md:28` | It records `presented=0 skipped=2` (occlusion `-13`) and "Visible window presentation remains unverified"; your run on this diff gave `presented=2 skipped=0`. The demo also exits 0 and prints `pixel=PASS` when nothing was presented (`demo/postgraphics_mac.jolt:154-163,171-174`). | Re-record the demo result with its conditions. Make the demo exit non-zero when `presented` is 0 under `--frames N` unless `--allow-occluded` is passed.
+
+P2 | `collab/dao-postgraphics/1797249683562-p0-worktree-triage.md:26-30` | `math.cljc` and `raster.cljc` are cross-host but only the CLJ lane ran; `cargo test` ran the default profile only; the Jolt check ran against layout-2 only. P1-1 was sitting in that gap. | Before sign-off run:
+- `bb src/dev/cljd_agg.clj --only dao.postgraphics.flutter-test,dao.postgraphics.flutter-cljd-test,dao.postgraphics.math-test,dao.postgraphics.raster-test`
+- `bb test:sub:cljs dao.postgraphics`
+- the `postgraphics-suites` list in `src/dev/jolt_j2_lane.clj:142`
+- `cargo test --features layout-2,test-readback,test-panic`
+
+## P3
+
+P3 | `collab/dao-postgraphics/1797249683562-p0-worktree-triage.md:9` | The acquire row is labelled "Cherry-pick candidate" while its own text says applying it would duplicate B1. | Relabel it "superseded by B1, do not cherry-pick".
+
+P3 | `src/cljc/datomworld/demo/earth_moon_mac.cljc:163` | `m/project` runs on unclipped earth vertices. The new `reject!` in `clip->screen` (`math.cljc:567-569`) turns a NaN the viewport filter used to discard into a hard failure if any vertex reaches `w ≤ ε`. It is unreachable with today's fixed camera. | Test `w` via `clip-coords` first, or clip before projecting.
+
+P3 | `src/cljd/dao/postgraphics/flutter.cljd:374-380`, `gpu.cljd:487-491` | `:image/placeholder` mesh textures are refused in all three backends, although both render them (GPU: white texture at `gpu.cljd:260-263`; software: untextured via `texture.cljd:23-49`). Lowering admits them (`lowering.cljc:1337`). | Exempt `{:resource/kind :placeholder}` in both checks and add a test.
+
+P3 | `src/cljd/dao/postgraphics/flutter.cljd:455-461,515` | `:loading` has no deadline. The binding stays `:outbound-pending` (`terminal.cljc:295-297`) until the shader future settles, and no `handle-event!` ticks are fed, so `ack-timeout-ms` never applies. | Add a load deadline that rejects the pending submission.
+
+P3 | `src/cljd/dao/postgraphics/flutter/gpu.cljd:235-251` and tests | Test gaps:
+- `ensure-gpu-ready!` two-arity is untested; the hosts worktree had `one-shader-load-and-stable-outcome`.
+- `finish-paint!` ack and reject paths are untested.
+- `resolve-backend-mode` always receives `true` in production (`flutter.cljd:390,502`), so the auto cases of `backend-selection-is-explicit` are vacuous and `gpu-available?` (`gpu.cljd:189-193`) is dead.
+- There is no triangle far-clip test for `clip-triangle-depth-attrs` (`math.cljc:835-841`).
+- Nothing pins a second WGSL depth remap.
+- The epoch assertions sit after the layout-2 assert (`wgpu_dispatch_check.jolt:32-39`), so they never run on layout 1.
+
+| Port the hosts tests; add a `clip-triangle-depth-attrs` far case and a source-level remap guard; move the epoch asserts before the layout assert.
+
+P3 | `src/cljd/dao/postgraphics/flutter/gpu.cljd:460-465` | Per-draw `:depth-test` and `:depth-write` now drive compare and write, where master set `less` and write unconditionally. That is a behaviour change in the path §6.4/§7 freeze after the honesty repair, untested and unstated. `check-frame-supported!` also runs three times per GPU paint (`flutter.cljd:362,389`, `gpu.cljd:484`). | Revert, or record it as an intended parity fix with a test; validate once per lowered frame.
+
+P3 | `src/cljd/dao/postgraphics/flutter.cljd:462-473` | A 2D overlay exception happens after the GPU image was submitted and drawn. The partial picture is shown while the terminal receives a rejection. | Validate the overlay before `drawImage`, or report presented-with-fault.
+
+P3 | `src/cljd/dao/postgraphics/flutter.cljd:412-415` | Rejection signals gain `:capability` and `:gpu-failure`. The ingress allowlist (`terminal.cljc:272-277`) carries `:event` and `:code` but not these. | Declare them in the terminal contract or keep them host-local.
+
+P3 | `raster.cljc:649-654,711-714`; `test/dao/postgraphics/math_test.cljc:476-515`; `flutter.cljd:368-369`; `gpu.cljd:231-234`; `canvas.cljd:109-114`; `demo/postgraphics_mac.jolt:23-24` | `cljstyle check` exits 2 on lines this diff adds: continuation args not re-aligned, single blank lines between top-level forms, misaligned `.then` and callback args. | `cljstyle fix` these six files, then re-run kondo.
+
+P3 | `demo/postgraphics_mac.jolt:120-131,148-149` | `PREPARE first-frame-ms=` and `FIRST-PRESENT` profiling prints remain in the gate demo. The verification command cites `--auto-close`, which the demo does not parse (`:97-98`). | Remove or gate behind a flag; correct the record.
+
+P3 | `collab/dao-postgraphics/1797244807494-p0-worktree-inventory.md` | A 7-line truncated duplicate of the 10:40:13 inventory. | Delete.
+
+## Confirmed correct
+
+- **Depth.** `build-camera` already emits a `[0,1]` matrix (`math.cljc:494-509`), so dropping the WGSL remap in `mesh.wgsl:16`, `mesh_unlit.wgsl:12` and `cascades.wgsl:33,48` removes a double map.
+  - Browser (`src/cljs/dao/postgraphics/web/wgsl.cljs:115-117,171`) and Flutter GLSL (`src/shaders/simple_mesh.vert:20`) already emit raw depth.
+  - The clipper is inclusive on `0 ≤ z ≤ w`, guards at `clip-w-min` above `EPSILON`, snaps `z` exactly on the far plane, and interpolates attributes with the same parameter.
+  - Adding the far plane to the software raster (`raster.cljc:649,711`) matches WebGPU clipping.
+  - `cascades.wgsl:38-59` now mirrors `shadow-uv` (`raster.cljc:784-794`), and `post.wgsl:58` compares against depth in the convention it reads.
+  - Probe edits keep their expected depths (`headless_readback.rs:407,1555-1586,1961,2006,2013`).
+- **Mac demo.** `encode-frame` always ends with the submit (`wgpu_renderer.cljc:1992-2021`), so `butlast` never acquires a drawable. A resize discards the prepared submission (`postgraphics_mac.jolt:23`). SDL flags `0x8 | 0x20` are right, and Windows keeps the SDL-only show (`sdl3.jolt:43`).
+- **Epoch.** `native/jolt-wgpu/src/lib.rs:150` returns `u32`, so `:uint32` matches. The other FFI signatures in `wgpu.jolt` and `sdl3.jolt` match `lib.rs`.
+- **Flutter.** Fallback is pre-submit-only, the software gate is whole-frame, explicit `:gpu` refuses, and the ack follows a successful paint. `submit()` is `void` and throws in the pinned SDK (`command_buffer.dart:240-249`), so post-submit errors carry no `:gpu/phase` and are refused.
+- **Triage.** All sixteen worktree rows (lines 7–22) match the inventory. I checked the acquire, shader and epoch claims against `dca4f272` and the captured patch.
+- **Freeze compliance.** No new wire opcodes or kinds: nothing under codec, lowering, binary or replay changed. The only additions are rejection-capability keywords, `:gpu/phase` in `ex-data`, and the two signal keys in P3.
+
+Plan file: `/Users/sto/.claude-glm/plans/read-collab-dao-postgraphics-17972538661-frolicking-babbage.md` (report copy, fix sequence, verification commands).
