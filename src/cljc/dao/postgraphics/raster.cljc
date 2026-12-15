@@ -588,7 +588,7 @@
    Sink: {:put-pixel! :depth-get :depth-set! :viewport-w :viewport-h}.
    Draw keys consumed: :pipeline :op :mvp :model-m :lights :camera-pos
    :lighting-enabled :depth-test :depth-write :clips :texture.
-   Each primitive is near-plane clipped in clip space before projection."
+   Each primitive is depth clipped in clip space before projection."
   [pass sink]
   (let [vp-w (:viewport-w sink)
         vp-h (:viewport-h sink)
@@ -646,12 +646,12 @@
                                        (nth verts (nth tri 2))
                                        (vertex-attrs op (nth tri 2)))]
                 (doseq [{[c0 c1 c2] :verts, [b0 b1 b2] :attrs}
-                        (math/clip-triangle-near-attrs (:clip p0)
-                                                       (:clip p1)
-                                                       (:clip p2)
-                                                       (:bundle p0)
-                                                       (:bundle p1)
-                                                       (:bundle p2))]
+                        (math/clip-triangle-depth-attrs (:clip p0)
+                                                        (:clip p1)
+                                                        (:clip p2)
+                                                        (:bundle p0)
+                                                        (:bundle p1)
+                                                        (:bundle p2))]
                   (let [sv0 (screen-vertex c0 b0 vp-w vp-h)
                         sv1 (screen-vertex c1 b1 vp-w vp-h)
                         sv2 (screen-vertex c2 b2 vp-w vp-h)
@@ -708,10 +708,10 @@
                                          (nth verts i1)
                                          (vertex-attrs op i1))]
                   (when-let [{[c0 c1] :verts, [b0 b1] :attrs}
-                             (math/clip-line-near-attrs (:clip p0)
-                                                        (:clip p1)
-                                                        (:bundle p0)
-                                                        (:bundle p1))]
+                             (math/clip-line-depth-attrs (:clip p0)
+                                                         (:clip p1)
+                                                         (:bundle p0)
+                                                         (:bundle p1))]
                     (let [col0 (nth b0 3)
                           col1 (nth b1 3)]
                       (rasterize-line!

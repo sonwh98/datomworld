@@ -404,7 +404,7 @@ unsafe fn mesh_sphere_probe(ctx: i64) {
             vertices.extend(floats(&[
                 x * 0.85,
                 y * 0.85,
-                -z * 0.5,
+                0.5 - z * 0.25, // The whole sphere lies inside [0,w].
                 col as f32 / cols as f32,
                 row as f32 / rows as f32,
                 x,
@@ -1552,34 +1552,34 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     make_pipeline(23, 0, 2, 0, 1, fill_2d_wgsl); // clipped 2D draw (Equal / Keep)
     make_pipeline(24, 0, 2, 0, 0, fill_2d_wgsl); // unclipped 2D clear test
 
-    // Mesh A (green near z=-0.5 -> depth 0.25): covers left-top+bottom x=[-1..0.2], y=[-1..1]
+    // Mesh A (green near depth 0.25): covers left-top+bottom x=[-1..0.2], y=[-1..1]
     upload_buf(
         25,
         3,
         &pack_verts(
             &[
-                [-1.0, -1.0, -0.5],
-                [0.2, -1.0, -0.5],
-                [0.2, 1.0, -0.5],
-                [-1.0, -1.0, -0.5],
-                [0.2, 1.0, -0.5],
-                [-1.0, 1.0, -0.5],
+                [-1.0, -1.0, 0.25],
+                [0.2, -1.0, 0.25],
+                [0.2, 1.0, 0.25],
+                [-1.0, -1.0, 0.25],
+                [0.2, 1.0, 0.25],
+                [-1.0, 1.0, 0.25],
             ],
             [0.0, 1.0, 0.0, 1.0],
         ),
     );
-    // Mesh B (yellow far z=+0.5 -> depth 0.75): covers full screen [-1..1] x [-1..1]
+    // Mesh B (yellow far depth 0.75): covers full screen [-1..1] x [-1..1]
     upload_buf(
         26,
         3,
         &pack_verts(
             &[
-                [-1.0, -1.0, 0.5],
-                [1.0, -1.0, 0.5],
-                [1.0, 1.0, 0.5],
-                [-1.0, -1.0, 0.5],
-                [1.0, 1.0, 0.5],
-                [-1.0, 1.0, 0.5],
+                [-1.0, -1.0, 0.75],
+                [1.0, -1.0, 0.75],
+                [1.0, 1.0, 0.75],
+                [-1.0, -1.0, 0.75],
+                [1.0, 1.0, 0.75],
+                [-1.0, 1.0, 0.75],
             ],
             [1.0, 1.0, 0.0, 1.0],
         ),
@@ -1711,7 +1711,7 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     push_pop_stencil(&mut seq_cmd, 2, 22, 28); // pop clip 2 (2 -> 1)
     push_pop_stencil(&mut seq_cmd, 1, 22, 27); // pop clip 1 (1 -> 0)
 
-    // Follow-up far Mesh B (yellow z=+0.5 -> depth 0.75) with stencil_mode=0, depth_state=3
+    // Follow-up far Mesh B (yellow depth 0.75) with stencil_mode=0, depth_state=3
     seq_cmd.extend([0x18, 0, 0]);
     seq_cmd.extend(5u16.to_le_bytes());
     seq_cmd.extend(20u64.to_le_bytes());
@@ -1958,7 +1958,7 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
             depth_view.len(),
         ));
     }
-    for (uniform, camera_z) in [(50, -1.0), (51, -3.0)] {
+    for (uniform, camera_z) in [(50, -1.5), (51, -3.0)] {
         let mut matrices = ident_uniform;
         matrices[46] = camera_z;
         upload_buf(uniform, 9, &floats(&matrices));
@@ -2003,14 +2003,14 @@ struct VSOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     ok(jolt_wgpu_create_pipeline(ctx, 59, caster_pipeline.as_ptr(), caster_pipeline.len()));
     let mut cmd = frame(115);
     begin_pass(&mut cmd, -1, 47, 0, 1);
-    bind_draw(&mut cmd, 59, 26, 1); // Identity transforms, caster z=+0.5.
+    bind_draw(&mut cmd, 59, 26, 1); // Identity transforms, caster z=0.75.
     bind_albedo(&mut cmd, 3);
     draw_quad(&mut cmd);
     cmd.extend(2u16.to_le_bytes());
     begin_pass(&mut cmd, -1, 49, 0, 1); // Clear first cascade to fully visible.
     submit(&mut cmd);
 
-    upload_buf(60, 3, &quad_at(0.6, [1.0, 1.0, 0.0, 1.0]));
+    upload_buf(60, 3, &quad_at(0.875, [1.0, 1.0, 0.0, 1.0]));
     let mut past_last = ident_uniform;
     past_last[46] = -6.0;
     upload_buf(61, 9, &floats(&past_last));

@@ -560,8 +560,13 @@
 
 (defn clip->screen
   "Perspective-divide a clip-space [x y z w] and map to the viewport,
-   returning screen coords, NDC z, and 1/w for perspective-correct interp."
+   returning screen coords, NDC z, and 1/w for perspective-correct interp.
+   Guard w <= EPSILON before the divide (v11 §5.1): callers present
+   unclipped vertices only after near clipping, which guarantees w > ε."
   [[x y z w] viewport-width viewport-height]
+  (when (<= (double w) EPSILON)
+    (reject! (str "Perspective divide requires w > " EPSILON
+                  ", observed " w "; near-clip before projecting")))
   (let [inv-w (/ 1.0 w)
         ndc-x (* x inv-w)
         ndc-y (* y inv-w)
@@ -653,43 +658,55 @@
      (+ (double wa) (* td (- (double wb) (double wa))))]))
 
 
-(defn- w-distance
-  [v]
-  (- (double (nth v 3)) EPSILON))
+;; Leave a representable gap above the divide guard and snap synthesized
+;; coordinates to the boundary to avoid cancellation at the intersection.
+(def ^:private clip-w-min (* EPSILON 1.000001))
 
 
-(defn- z-distance
-  [v]
-  (+ (double (nth v 2)) EPSILON))
+(defn- depth-distance
+  [plane v]
+  (case plane
+    :w (- (double (nth v 3)) clip-w-min)
+    :near (double (nth v 2))
+    :far (- (double (nth v 3)) (double (nth v 2)))))
+
+
+(defn- depth-intersection
+  [plane a b t]
+  (let [v (interp-clip-vertex a b t)]
+    (case plane
+      :w (assoc v 3 clip-w-min)
+      :near (assoc v 2 0.0)
+      :far (assoc v 2 (nth v 3)))))
 
 
 (defn- clip-line-against-plane
-  [v1 v2 d-fn]
-  (let [d1 (double (d-fn v1))
-        d2 (double (d-fn v2))
-        in1 (> d1 0.0)
-        in2 (> d2 0.0)]
+  [v1 v2 plane]
+  (let [d1 (double (depth-distance plane v1))
+        d2 (double (depth-distance plane v2))
+        in1 (>= d1 0.0)
+        in2 (>= d2 0.0)]
     (cond (and in1 in2) [v1 v2]
           (and (not in1) (not in2)) nil
           :else (let [t (/ d1 (- d1 d2))
-                      vi (interp-clip-vertex v1 v2 t)]
+                      vi (depth-intersection plane v1 v2 t)]
                   (if in1 [v1 vi] [vi v2])))))
 
 
 (defn clip-line-near
   [v1 v2]
-  (when-let [pair (clip-line-against-plane v1 v2 w-distance)]
-    (clip-line-against-plane (nth pair 0) (nth pair 1) z-distance)))
+  (when-let [pair (clip-line-against-plane v1 v2 :w)]
+    (clip-line-against-plane (nth pair 0) (nth pair 1) :near)))
 
 
 (defn- clip-triangle-against-plane
-  [v1 v2 v3 d-fn]
-  (let [d1 (double (d-fn v1))
-        d2 (double (d-fn v2))
-        d3 (double (d-fn v3))
-        in1 (> d1 0.0)
-        in2 (> d2 0.0)
-        in3 (> d3 0.0)
+  [v1 v2 v3 plane]
+  (let [d1 (double (depth-distance plane v1))
+        d2 (double (depth-distance plane v2))
+        d3 (double (depth-distance plane v3))
+        in1 (>= d1 0.0)
+        in2 (>= d2 0.0)
+        in3 (>= d3 0.0)
         in-count (+ (if in1 1 0) (if in2 1 0) (if in3 1 0))]
     (case in-count
       3 [[v1 v2 v3]]
@@ -697,23 +714,23 @@
       1 (let [[in-v out-v1 out-v2 d-in d-o1 d-o2] (cond in1 [v1 v2 v3 d1 d2 d3]
                                                         in2 [v2 v3 v1 d2 d3 d1]
                                                         in3 [v3 v1 v2 d3 d1 d2])
-              i1 (interp-clip-vertex in-v out-v1 (/ d-in (- d-in d-o1)))
-              i2 (interp-clip-vertex in-v out-v2 (/ d-in (- d-in d-o2)))]
+              i1 (depth-intersection plane in-v out-v1 (/ d-in (- d-in d-o1)))
+              i2 (depth-intersection plane in-v out-v2 (/ d-in (- d-in d-o2)))]
           [[in-v i1 i2]])
       2 (let [[out-v in-v1 in-v2 d-out d-i1 d-i2]
               (cond (not in1) [v1 v2 v3 d1 d2 d3]
                     (not in2) [v2 v3 v1 d2 d3 d1]
                     (not in3) [v3 v1 v2 d3 d1 d2])
-              i1 (interp-clip-vertex in-v1 out-v (/ d-i1 (- d-i1 d-out)))
-              i2 (interp-clip-vertex in-v2 out-v (/ d-i2 (- d-i2 d-out)))]
+              i1 (depth-intersection plane in-v1 out-v (/ d-i1 (- d-i1 d-out)))
+              i2 (depth-intersection plane in-v2 out-v (/ d-i2 (- d-i2 d-out)))]
           [[in-v1 i1 in-v2] [in-v2 i1 i2]]))))
 
 
 (defn clip-triangle-near
   [v1 v2 v3]
-  (let [after-w (clip-triangle-against-plane v1 v2 v3 w-distance)]
+  (let [after-w (clip-triangle-against-plane v1 v2 v3 :w)]
     (reduce (fn [acc [a b c]]
-              (into acc (clip-triangle-against-plane a b c z-distance)))
+              (into acc (clip-triangle-against-plane a b c :near)))
             []
             after-w)))
 
@@ -744,13 +761,13 @@
 (defn- clip-triangle-plane-attrs
   "Returns a vector of {:verts [v1 v2 v3] :attrs [b1 b2 b3]} for the clip of
    triangle (v1 v2 v3) with bundles (b1 b2 b3) against one plane."
-  [v1 v2 v3 b1 b2 b3 d-fn]
-  (let [d1 (double (d-fn v1))
-        d2 (double (d-fn v2))
-        d3 (double (d-fn v3))
-        in1 (> d1 0.0)
-        in2 (> d2 0.0)
-        in3 (> d3 0.0)
+  [v1 v2 v3 b1 b2 b3 plane]
+  (let [d1 (double (depth-distance plane v1))
+        d2 (double (depth-distance plane v2))
+        d3 (double (depth-distance plane v3))
+        in1 (>= d1 0.0)
+        in2 (>= d2 0.0)
+        in3 (>= d3 0.0)
         in-count (+ (if in1 1 0) (if in2 1 0) (if in3 1 0))]
     (case in-count
       3 [{:verts [v1 v2 v3], :attrs [b1 b2 b3]}]
@@ -761,8 +778,8 @@
                     in3 [v3 v1 v2 b3 b1 b2 d3 d1 d2])
               t1 (/ d-in (- d-in d-o1))
               t2 (/ d-in (- d-in d-o2))]
-          [{:verts [in-v (interp-clip-vertex in-v out-v1 t1)
-                    (interp-clip-vertex in-v out-v2 t2)],
+          [{:verts [in-v (depth-intersection plane in-v out-v1 t1)
+                    (depth-intersection plane in-v out-v2 t2)],
             :attrs [in-b (interp-bundle in-b out-b1 t1)
                     (interp-bundle in-b out-b2 t2)]}])
       2 (let [[out-v in-v1 in-v2 out-b in-b1 in-b2 d-out d-i1 d-i2]
@@ -771,8 +788,8 @@
                     (not in3) [v3 v1 v2 b3 b1 b2 d3 d1 d2])
               t1 (/ d-i1 (- d-i1 d-out))
               t2 (/ d-i2 (- d-i2 d-out))
-              i1 (interp-clip-vertex in-v1 out-v t1)
-              i2 (interp-clip-vertex in-v2 out-v t2)
+              i1 (depth-intersection plane in-v1 out-v t1)
+              i2 (depth-intersection plane in-v2 out-v t2)
               ib1 (interp-bundle in-b1 out-b t1)
               ib2 (interp-bundle in-b2 out-b t2)]
           [{:verts [in-v1 i1 in-v2], :attrs [in-b1 ib1 in-b2]}
@@ -783,23 +800,23 @@
   "Near-clip triangle (v1 v2 v3 clip-space [x y z w]) carrying per-vertex
    bundles (b1 b2 b3).  Returns a vector of {:verts :attrs} maps."
   [v1 v2 v3 b1 b2 b3]
-  (let [after-w (clip-triangle-plane-attrs v1 v2 v3 b1 b2 b3 w-distance)]
+  (let [after-w (clip-triangle-plane-attrs v1 v2 v3 b1 b2 b3 :w)]
     (reduce (fn [acc {[a b c] :verts, [ab bb cb] :attrs}]
-              (into acc (clip-triangle-plane-attrs a b c ab bb cb z-distance)))
+              (into acc (clip-triangle-plane-attrs a b c ab bb cb :near)))
             []
             after-w)))
 
 
 (defn- clip-line-plane-attrs
-  [v1 v2 b1 b2 d-fn]
-  (let [d1 (double (d-fn v1))
-        d2 (double (d-fn v2))
-        in1 (> d1 0.0)
-        in2 (> d2 0.0)]
+  [v1 v2 b1 b2 plane]
+  (let [d1 (double (depth-distance plane v1))
+        d2 (double (depth-distance plane v2))
+        in1 (>= d1 0.0)
+        in2 (>= d2 0.0)]
     (cond (and in1 in2) {:verts [v1 v2], :attrs [b1 b2]}
           (and (not in1) (not in2)) nil
           :else (let [t (/ d1 (- d1 d2))
-                      vi (interp-clip-vertex v1 v2 t)
+                      vi (depth-intersection plane v1 v2 t)
                       bi (interp-bundle b1 b2 t)]
                   (if in1
                     {:verts [v1 vi], :attrs [b1 bi]}
@@ -811,8 +828,25 @@
    Returns {:verts :attrs} or nil if fully clipped."
   [v1 v2 b1 b2]
   (when-let [{[a b] :verts, [ab bb] :attrs}
-             (clip-line-plane-attrs v1 v2 b1 b2 w-distance)]
-    (clip-line-plane-attrs a b ab bb z-distance)))
+             (clip-line-plane-attrs v1 v2 b1 b2 :w)]
+    (clip-line-plane-attrs a b ab bb :near)))
+
+
+(defn clip-triangle-depth-attrs
+  "Clip a triangle and its attributes to the homogeneous depth volume."
+  [v1 v2 v3 b1 b2 b3]
+  (into []
+        (mapcat (fn [{[a b c] :verts, [ab bb cb] :attrs}]
+                  (clip-triangle-plane-attrs a b c ab bb cb :far)))
+        (clip-triangle-near-attrs v1 v2 v3 b1 b2 b3)))
+
+
+(defn clip-line-depth-attrs
+  "Clip a line and its attributes to the homogeneous depth volume."
+  [v1 v2 b1 b2]
+  (when-let [{[a b] :verts, [ab bb] :attrs}
+             (clip-line-near-attrs v1 v2 b1 b2)]
+    (clip-line-plane-attrs a b ab bb :far)))
 
 
 (defn- finite-vector?

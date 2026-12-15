@@ -9,7 +9,8 @@
     [dao.gui.event.policy :as policy]
     [dao.gui.layout :as layout]
     [dao.gui.text :as text]
-    [dao.postgraphics.math :as pg]))
+    [dao.postgraphics.math :as pg]
+    [dao.postgraphics.validation :as pgv]))
 
 
 (def ^:dynamic *evaluation-path* [])
@@ -908,7 +909,7 @@
     (when-not (and (vector? point) (= 3 (count point)) (every? number? point))
       (throw (ex-info "A world anchor requires a 3D point" {:path *evaluation-path*})))
     (let [[x y z w :as clip] (pg/clip-coords (pg/build-camera camera width height) point)]
-      (if (and (pos? w) (<= (- w) x w) (<= (- w) y w) (<= 0 z w))
+      (if (and (> w pgv/EPSILON) (<= (- w) x w) (<= (- w) y w) (<= 0 z w))
         (let [{:keys [screen-x screen-y]} (pg/clip->screen clip width height)
               ax (+ screen-x (if (affine-profile?) 0 (:abs-x ctx)))
               ay (+ (- height screen-y) (if (affine-profile?) 0 (:abs-y ctx)))

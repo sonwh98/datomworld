@@ -50,7 +50,7 @@
                         "demo/postgraphics_input.jolt" *command-line-args*)))}
 
   demo:postgraphics-mac
-  {:doc "Live macOS SDL3/wgpu demo; needs build:jolt-wgpu and bootstrap:jolt (or JOLT_HOME). --frames N --auto-close; --layout-mismatch demonstrates refusal."
+  {:doc "Live macOS SDL3/wgpu demo; needs build:jolt-wgpu and bootstrap:jolt (or JOLT_HOME). --frames N [--allow-occluded] [--profile]; --layout-mismatch demonstrates refusal."
    :task (System/exit
           (:exit (apply shell {:continue true} "bash" "-c"
                         "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/postgraphics_mac.jolt \"$@\""

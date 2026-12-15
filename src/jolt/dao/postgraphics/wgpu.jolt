@@ -66,7 +66,9 @@
 
 
 (def ^:private c-device-epoch
-  (try (ffi/defcfn dev-epoch "jolt_wgpu_device_epoch" [:int64] :int64) dev-epoch
+  ;; Rust returns u32; an :int64 return declaration reads garbage high bits
+  ;; on ABIs that do not zero-extend the return register.
+  (try (ffi/defcfn dev-epoch "jolt_wgpu_device_epoch" [:int64] :uint32) dev-epoch
        (catch Exception _ nil)))
 
 

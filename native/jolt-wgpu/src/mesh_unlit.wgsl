@@ -10,8 +10,6 @@ fn srgb(c: vec3<f32>) -> vec3<f32> { let v=clamp(c,vec3(0.0),vec3(1.0)); return 
 @vertex fn vs_main(v: Vertex) -> Fragment {
  var f: Fragment;
  f.position=matrices.mvp*vec4(v.position,1.0);
- // OpenGL camera depth [-w,w] becomes WebGPU [0,w].
- f.position.z=(f.position.z+f.position.w)*0.5;
  f.uv=v.uv; f.color=v.color; return f;
 }
 @fragment fn fs_main(f: Fragment) -> @location(0) vec4<f32> {
