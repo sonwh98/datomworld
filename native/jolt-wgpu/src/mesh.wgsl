@@ -14,8 +14,6 @@ fn unit(v: vec3<f32>) -> vec3<f32> { return v / max(length(v), 0.000001); }
 @vertex fn vs_main(v: Vertex) -> Fragment {
  var f: Fragment;
  f.position=matrices.mvp*vec4(v.position,1.0);
- // OpenGL camera depth [-w,w] becomes WebGPU [0,w].
- f.position.z=(f.position.z+f.position.w)*0.5;
  f.world=(matrices.model*vec4(v.position,1.0)).xyz;
  f.normal=(transpose(matrices.inverse_model)*vec4(v.normal,0.0)).xyz;
  f.uv=v.uv; f.color=v.color; return f;

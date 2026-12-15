@@ -266,7 +266,7 @@
   (let [eps v/EPSILON]
     (fn [v]
       (and (>= (nth v 3) (- eps boundary-tol))
-           (>= (nth v 2) (- eps boundary-tol))))))
+           (>= (nth v 2) 0.0)))))
 
 
 (def line-outside-by-w [0.0 0.0 1.0 0.0])
@@ -280,14 +280,14 @@
     (let [clipped-line (math/clip-line-near line-outside-by-w line-inside)]
       (is (= 2 (count clipped-line)))
       (is (every? clipped-vertex-valid? clipped-line))
-      (is (some #(= v/EPSILON (nth % 3)) clipped-line))))
+      (is (some #(and (> (nth % 3) v/EPSILON) (approx= v/EPSILON (nth % 3))) clipped-line))))
   (testing "triangle clipping does not synthesize vertices with invalid w_c"
     (let [tris (math/clip-triangle-near line-outside-by-w
                                         tri-inside-a
                                         tri-inside-b)]
       (is (= 2 (count tris)))
       (is (every? clipped-vertex-valid? (mapcat seq tris)))
-      (is (some #(= v/EPSILON (nth % 3)) (mapcat seq tris))))))
+      (is (some #(and (> (nth % 3) v/EPSILON) (approx= v/EPSILON (nth % 3))) (mapcat seq tris))))))
 
 
 (deftest clip-line-near-fully-inside
@@ -461,3 +461,108 @@
           (is (approx= jy (- yj y0)))
           (is (approx= jx (- oxj ox0)))
           (is (approx= jy (- oyj oy0))))))))
+
+
+;; ---------------------------------------------------------------------------
+;; Near-depth contract (v11 §5.1): one [0,1] depth mapping, w <= ε guarded
+;; before the perspective divide, consistent clipped attributes.
+;; ---------------------------------------------------------------------------
+
+(def ^:private near-depth-mvp
+  (math/build-camera {:camera3d/projection :perspective
+                      :camera3d/fov 90
+                      :camera3d/near 0.1
+                      :camera3d/far 100.0
+                      :camera3d/position [0 0 0]
+                      :camera3d/rotation [0 0 0]}
+                     100 100))
+
+
+(deftest project-maps-near-and-far-exactly-once
+  (testing "view depth -near projects to NDC z 0 and -far to 1, never (z+1)/2"
+    (is (approx= 0.0 (:z-ndc (math/project near-depth-mvp [0 0 -0.1] 100 100))))
+    (is (approx= 1.0 (:z-ndc (math/project near-depth-mvp [0 0 -100.0] 100 100))))
+    ;; Mid depth follows far*(d-near)/(d*(far-near)); a second remap would
+    ;; lift every in-frustum depth into the upper half of [0,1].
+    (is (approx= (/ (* 100.0 (- 1.0 0.1)) (* 1.0 (- 100.0 0.1)))
+                 (:z-ndc (math/project near-depth-mvp [0 0 -1.0] 100 100))))))
+
+
+(deftest clip->screen-guards-w-before-divide
+  (testing "w <= epsilon refuses the divide instead of producing inf/NaN"
+    (doseq [w [0.0 (- eps) (* 0.5 eps) eps -1.0]]
+      (let [data (try (math/clip->screen [0.0 0.0 0.5 w] 100 100)
+                      nil
+                      (catch #?(:cljd Object :cljs :default :default Exception) e
+                        (ex-data e)))]
+        (is (= :validation-failure (:dao.postgraphics/reason data))
+            (str "w=" w " must be refused before the perspective divide"))))
+    (is (approx= (/ 1.0 (* 2.0 eps))
+                 (:inv-w (math/clip->screen [0.0 0.0 0.5 (* 2.0 eps)] 100 100))))))
+
+
+(deftest near-clip-keeps-homogeneous-depth-volume
+  (testing "synthesized vertices stay in w > ε and z >= 0; in-frustum z <= w"
+    (let [outside [0.0 0.0 -1.0 0.0]
+          inside-a [0.5 0.0 0.5 1.0]
+          inside-b [0.0 0.5 0.75 1.5]
+          tris (math/clip-triangle-near outside inside-a inside-b)]
+      (is (seq tris))
+      (doseq [v (mapcat seq tris)]
+        (is (> (nth v 3) eps))
+        (is (>= (nth v 2) 0.0))
+        (is (<= (nth v 2) (+ (nth v 3) boundary-tol)))))))
+
+
+(deftest clipped-attributes-match-screen-space-perspective-correction
+  (testing "linear clip-space attribute interpolation is the perspective-correct
+            boundary value: it equals screen-barycentric interpolation at the
+            same physical point (the identity the rasterizer relies on)"
+    (let [;; A sits inside the w-plane, B behind the camera; the w-plane
+          ;; intersection synthesizes one new vertex on edge A->B.
+          a [0.0 0.0 0.5 1.0]
+          b [2.0 0.0 1.5 -1.0]
+          uv-a [0.0 0.25]
+          uv-b [1.0 0.75]
+          bundle-a [uv-a [0.0 0.0 1.0] [0.0 0.0 -1.0] [1.0 0.0 0.0 1.0]]
+          bundle-b [uv-b [0.0 1.0 0.0] [2.0 0.0 -3.0] [0.0 1.0 0.0 1.0]]
+          {:keys [verts attrs]} (math/clip-line-near-attrs a b bundle-a bundle-b)
+          vi (second verts)
+          uv-i (first (second attrs))
+          ;; Independent oracle: convert the clip-space intersection parameter
+          ;; to the screen-space barycentric, then interpolate uv/w over 1/w.
+          t (/ (- (nth a 3) (nth vi 3)) (- (nth a 3) (nth b 3)))
+          w-i (+ (nth a 3) (* t (- (nth b 3) (nth a 3))))
+          x-i (+ (nth a 0) (* t (- (nth b 0) (nth a 0))))
+          s0 (/ (nth a 0) (nth a 3))
+          s1 (/ (nth b 0) (nth b 3))
+          lambda (/ (- (/ x-i w-i) s0) (- s1 s0))
+          pc (fn [i]
+               (/ (+ (* (- 1.0 lambda) (/ (nth uv-a i) (nth a 3)))
+                     (* lambda (/ (nth uv-b i) (nth b 3))))
+                  (/ 1.0 w-i)))]
+      (is (approx= (nth vi 3) eps))
+      (is (approx-vec= [(pc 0) (pc 1)] uv-i))
+      ;; Endpoint bundles pass through untouched (continuity at t=0 and t=1).
+      (is (= bundle-a (first attrs))))))
+
+
+(deftest far-clip-interpolates-attributes
+  (let [inside [0.0 0.0 0.5 1.0]
+        outside [0.0 0.0 1.5 1.0]
+        a [[0.0]]
+        b [[1.0]]
+        {:keys [verts attrs]} (math/clip-line-depth-attrs inside outside a b)]
+    (is (= [inside [0.0 0.0 1.0 1.0]] verts))
+    (is (= [a [[0.5]]] attrs))))
+
+
+(deftest triangle-far-clip-interpolates-attributes
+  (let [a [0.0 0.0 0.5 1.0]
+        b [1.0 0.0 1.5 1.0]
+        c [0.0 1.0 1.5 1.0]
+        result (math/clip-triangle-depth-attrs a b c [[0.0]] [[2.0]] [[4.0]])]
+    (is (= [{:verts [a [0.5 0.0 1.0 1.0] [0.0 0.5 1.0 1.0]]
+             :attrs [[[0.0]] [[1.0]] [[2.0]]]}]
+           result))
+    (is (empty? (math/clip-triangle-depth-attrs b c b [[0.0]] [[2.0]] [[4.0]])))))

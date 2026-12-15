@@ -7,7 +7,6 @@
 
 
 (def eps 1.0e-6)
-(def boundary-tol 1.0e-12)
 
 
 (def identity-view-matrix
@@ -45,7 +44,7 @@
 
 (defn- clipped-vertex-valid?
   [v]
-  (and (>= (nth v 3) (- eps boundary-tol)) (>= (nth v 2) (- eps boundary-tol))))
+  (and (> (nth v 3) eps) (>= (nth v 2) 0.0)))
 
 
 (defn- approx=
@@ -67,14 +66,14 @@
     (let [clipped-line (pmath/clip-line-near line-outside-by-w line-inside)]
       (is (= 2 (count clipped-line)))
       (is (every? clipped-vertex-valid? clipped-line))
-      (is (some #(= eps (nth % 3)) clipped-line))))
+      (is (some #(and (> (nth % 3) eps) (approx= eps (nth % 3))) clipped-line))))
   (testing "triangle clipping does not synthesize vertices with invalid w_c"
     (let [tris (pmath/clip-triangle-near line-outside-by-w
                                          tri-inside-a
                                          tri-inside-b)]
       (is (= 2 (count tris)))
       (is (every? clipped-vertex-valid? (mapcat seq tris)))
-      (is (some #(= eps (nth % 3)) (mapcat seq tris))))))
+      (is (some #(and (> (nth % 3) eps) (approx= eps (nth % 3))) (mapcat seq tris))))))
 
 
 (deftest default-flutter-renderer-is-hybrid-capable

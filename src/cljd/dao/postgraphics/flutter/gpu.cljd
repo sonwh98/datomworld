@@ -9,7 +9,8 @@
             ["package:vector_math/vector_math.dart" :as vm32]
             [dao.postgraphics.flutter.texture :as tex]
             [dao.postgraphics.packing :as pack]
-            [dao.postgraphics.validation :as v]))
+            [dao.postgraphics.validation :as v]
+            [dao.postgraphics.wgpu-renderer :as renderer]))
 
 
 ;; --- GPU helpers ---
@@ -27,7 +28,7 @@
 
 (defn- floats->view
   "Copies a sequence of doubles into a fresh Float32List and emplaces it on the
-   host buffer, returning the buffer view ready to bind as a uniform."
+  host buffer, returning the buffer view ready to bind as a uniform."
   [^gpu/HostBuffer host-buffer floats]
   (let [n (count floats)
         ^type/Float32List data (type/Float32List. n)]
@@ -48,15 +49,10 @@
     data))
 
 
-(defonce ^:private gpu-state
-  (atom {:context nil,
-         :pipeline nil,
-         :host-buffer nil,
-         :white-texture nil,
-         :failed? false}))
-
-
-(defonce ^:private gpu-ready-future (atom nil))
+;; One status machine per isolate: :unprobed -> :available/:unavailable,
+;; then :available -> :loading -> :ready/:failed. A settled failure stays
+;; observable; it is never silently retried per frame.
+(defonce ^:private gpu-state (atom {:status :unprobed}))
 
 
 (defn- require-rgba-byte-size!
@@ -71,7 +67,7 @@
                    ", got " actual)))))
 
 
-(declare init-gpu! ensure-gpu-ready!)
+(declare ensure-gpu-ready!)
 
 
 (defn create-rgba-texture!
@@ -90,9 +86,9 @@
   (let [rgba-list (.asUint8List (.-buffer rgba)
                                 (.-offsetInBytes rgba)
                                 (.-lengthInBytes rgba))]
-    (.then (ensure-gpu-ready!)
-           (fn [_ready?]
-             (let [^gpu/GpuContext? context (:context @gpu-state)
+    (.then ^async/Future (ensure-gpu-ready!)
+           (fn [ready?]
+             (let [^gpu/GpuContext? context (when ready? (:context @gpu-state))
                    gpu-tex (when context
                              (let [^gpu/Texture texture (.createTexture
                                                           context
@@ -170,122 +166,114 @@
 
 
 (defn- is-emulator?
-  "Synchronous emulator/simulator detection.  iOS: SIMULATOR_DEVICE_NAME
-   env var.  Android: getprop ro.kernel.qemu returns \"1\" on emulators."
   []
-  (or (.containsKey (.-environment io/Platform) "SIMULATOR_DEVICE_NAME")
-      (try (= "1"
-              (.trim ^String
-               (.-stdout
-                 (.runSync io/Process "getprop" ["ro.kernel.qemu"]))))
-           (catch Object _ false))))
+  (or (and io/Platform.isIOS
+           (.containsKey (.-environment io/Platform) "SIMULATOR_DEVICE_NAME"))
+      (and io/Platform.isAndroid
+           (try
+             (= "1" (.trim ^String (.-stdout (.runSync io/Process "getprop" ["ro.kernel.qemu"]))))
+             (catch Object _ false)))))
+
+
+(defn probe-engine
+  "Exclude emulators before accessing the lazy engine context."
+  [emulator? acquire!]
+  (if emulator?
+    {:status :unavailable :reason :emulator}
+    (try
+      (let [^gpu/GpuContext? ctx (acquire!)]
+        (cond
+          (nil? ctx) {:status :unavailable :reason :no-context}
+          (= gpu/PixelFormat.unknown (.-defaultDepthStencilFormat ctx))
+          {:status :unavailable :reason :no-depth-stencil}
+          :else {:status :available :context ctx}))
+      (catch Object e
+        {:status :unavailable :reason :engine :message (str e)}))))
+
+
+(defn gpu-status
+  "Probe the engine once per isolate. Shader readiness is a separate fact."
+  []
+  (when (= :unprobed (:status @gpu-state))
+    (reset! gpu-state (probe-engine (is-emulator?) (fn [] gpu/gpuContext))))
+  (select-keys @gpu-state [:status :reason :message]))
 
 
 (defn gpu-available?
-  "True when Flutter GPU (Impeller) exposes a context AND the device is not an
-   emulator or simulator.  Emulators run Impeller through software Vulkan
-   (Swiftshader), which satisfies context creation but silently fails to render
-   custom mesh pipelines — so we exclude them via synchronous detection."
+  "True when the engine probe found a usable context (shader load may still
+   be pending). Definitive unavailability and settled failures are false."
   []
-  (and (some? gpu/gpuContext) (not (is-emulator?))))
+  (contains? #{:available :loading :ready} (:status (gpu-status))))
 
 
-(defn- install-gpu-state!
-  [^gpu/GpuContext ctx ^gpu/ShaderLibrary lib]
+(defn- shader-resources
+  [^gpu/GpuContext ctx ^gpu/ShaderLibrary? lib]
+  (when-not lib
+    (throw (dart/Exception. "Could not load simple_mesh.shaderbundle")))
   (let [vert (. lib "[]" "SimpleVertex")
         frag (. lib "[]" "SimpleFragment")]
-    (if (and vert frag)
-      (let [pipeline (.createRenderPipeline ctx vert frag)
-            white-texture (let [bytes (type/ByteData. 4)]
-                            (.setUint8 bytes 0 255)
-                            (.setUint8 bytes 1 255)
-                            (.setUint8 bytes 2 255)
-                            (.setUint8 bytes 3 255)
-                            (let [texture (.createTexture
-                                            ctx
-                                            gpu/StorageMode.hostVisible
-                                            1
-                                            1)]
-                              (.overwrite texture bytes)
-                              texture))]
-        (swap! gpu-state assoc
-               :context ctx
-               :pipeline pipeline
-               :host-buffer (.createHostBuffer ctx)
-               :white-texture white-texture
-               :failed? false))
-      (do (swap! gpu-state assoc :failed? true)
-          (dart/print "GPU shaders not found in bundle.")))))
+    (when-not (and vert frag)
+      (throw (dart/Exception. "Missing SimpleVertex or SimpleFragment shader")))
+    (let [bytes (type/ByteData. 4)
+          texture (.createTexture ctx gpu/StorageMode.hostVisible 1 1)]
+      (.setUint32 bytes 0 0xffffffff)
+      (.overwrite texture bytes)
+      {:context ctx
+       :pipeline (.createRenderPipeline ctx vert frag)
+       :host-buffer (.createHostBuffer ctx)
+       :white-texture texture})))
 
 
-(defn- ensure-gpu-ready!
-  "Returns a Future<bool> that resolves once GPU init has been attempted —
-   true if `gpu-state` now carries a context, false if the device has no
-   GPU or the shader library failed to load. `ShaderLibrary.fromAsset`
-   returns a `Future<ShaderLibrary?>` (not the synchronous value earlier
-   Flutter GPU versions returned), so this cannot populate `gpu-state`
-   before returning, and any texture built from a nil `:context` bakes
-   that in permanently (`PgTexture` is immutable, never re-uploaded) — so
-   every caller that builds a texture must await this rather than read
-   `gpu-state` right after a fire-and-forget kickoff. Concurrent callers
-   during the load window share the one in-flight future rather than each
-   triggering a separate asset load; it is cleared on both success and
-   failure so a transient failure is retried by the next caller, matching
-   this function's prior behavior of retrying on every call until
-   `:context` was set."
-  ^async/Future []
-  (cond (:context @gpu-state) (async/Future.value true)
-        @gpu-ready-future @gpu-ready-future
-        :else
-        (let [ctx gpu/gpuContext]
-          (if (nil? ctx)
-            (do (swap! gpu-state assoc :failed? true)
-                (dart/print "Flutter GPU is not available on this device.")
-                (async/Future.value false))
-            (let [fut (-> ^async/Future
-                       (gpu/ShaderLibrary.fromAsset
-                         "assets/shaders/simple_mesh.shaderbundle")
-                          (.then (fn [lib]
-                                   (reset! gpu-ready-future nil)
-                                   (if (nil? lib)
-                                     (do (swap! gpu-state assoc :failed? true)
-                                         (dart/print
-                                           "Failed to load shader library")
-                                         false)
-                                     (do (install-gpu-state! ctx lib)
-                                         (some? (:context @gpu-state))))))
-                          (.catchError
-                            (fn [e]
-                              (reset! gpu-ready-future nil)
-                              (swap! gpu-state assoc :failed? true)
-                              (dart/print
-                                (str "Failed to load GPU shaders: " e))
-                              false)))]
-              (reset! gpu-ready-future fut)
-              fut)))))
+(defn- shader-failed!
+  [state* e]
+  (reset! state* {:status :failed :reason :shaders :message (str e)})
+  false)
 
 
-(defn- init-gpu!
-  "Fire-and-forget GPU init kickoff for synchronous per-frame callers
-   (`submit-gpu!`) that cannot await a Future and only need `gpu-state` as
-   of *this* frame, tolerating a still-nil `:context` (the pre-existing
-   \"not ready\" signal). Callers that build a texture must await
-   `ensure-gpu-ready!` directly instead — see its docstring."
-  []
-  (ensure-gpu-ready!)
-  nil)
+(defn ensure-gpu-ready!
+  "One shared shader load for all painters and texture uploads. Returns a
+   Future<bool>: true once the pipeline resources exist, false on a
+   definitive engine/shader failure. A settled failure stays observable,
+   even when the next frame arrives immediately; concurrent callers during
+   the load window share the one in-flight future. The two-arity form
+   injects state and loader for unit tests."
+  (^async/Future []
+   (gpu-status)
+   (ensure-gpu-ready! gpu-state
+                      (fn [ctx]
+                        (.then ^async/Future
+                         (gpu/ShaderLibrary.fromAsset
+                           "assets/shaders/simple_mesh.shaderbundle")
+                               (fn [lib] (shader-resources ctx lib))))))
+  (^async/Future [state* load!]
+   (let [{:keys [status context future]} @state*]
+     (case status
+       :ready (async/Future.value true)
+       :loading future
+       :available
+       (try
+         (let [pending (-> ^async/Future (load! context)
+                           (.then (fn [resources]
+                                    (reset! state* (assoc resources :status :ready))
+                                    true))
+                           (.catchError (fn [e] (shader-failed! state* e))))]
+           (reset! state* {:status :loading :future pending})
+           pending)
+         (catch Object e
+           (async/Future.value (shader-failed! state* e))))
+       (async/Future.value false)))))
 
 
 (defn- render-mesh-gpu!
   [^gpu/RenderPass pass draw ^gpu/RenderPipeline pipeline
    ^gpu/HostBuffer host-buffer]
   (let [{:keys [op]} draw
-        verts (:vertices op)
         indices (:indices op)
         pg-tex (:texture/source op)
-        texture (or (when (instance? tex/PgTexture pg-tex)
-                      (.-gpu ^tex/PgTexture pg-tex))
-                    (:white-texture @gpu-state))
+        texture (cond
+                  (instance? gpu/Texture pg-tex) pg-tex
+                  (instance? tex/PgTexture pg-tex) (.-gpu ^tex/PgTexture pg-tex)
+                  :else (:white-texture @gpu-state))
         sampler (sampler-options op)
         v-data (vertices->float32-list op)
         ^type/Uint16List i-data (indices->uint16-list indices 3)
@@ -325,7 +313,6 @@
         ;; lighting off and feeds :color through :fill for every vertex.
         line-draw (pack/unlit-line-draw draw)
         line-op (:op line-draw)
-        verts (:vertices line-op)
         edges (:edges line-op)
         texture (:white-texture @gpu-state)
         sampler (sampler-options line-op)
@@ -351,12 +338,11 @@
     (.drawIndexed pass (.-length i-data))))
 
 
-(defn- gpu-supported-draw?
+(defn- supported-draw?
   "True when a lowered draw is one this Flutter renderer can paint — either
    directly via Flutter GPU (clear, camera-reset, mesh-3d, draw-3d) or via
-   the 2D Canvas overlay in PostgraphicsPainter (draw-2d, text). The name
-   is historical; reject-non-gpu-draws! is really 'reject unrenderable
-   draws'."
+   the 2D Canvas overlay in PostgraphicsPainter (draw-2d, text). Covers
+   both split backends."
   [draw]
   (case (:pipeline draw)
     (:clear :camera-reset :mesh-3d :line-3d :draw-2d :text) true
@@ -365,94 +351,175 @@
     false))
 
 
-(defn- reject-non-gpu-draws!
+(def FLUTTER_CAPABILITIES
+  "v10 §2.5 capability map for the Flutter CustomPainter / Flutter GPU backend.
+   Rejects interleaved 2D->3D->2D draw ordering and offscreen target transitions
+   atomically with :wgpu/unsupported before executing any pass."
+  {:gpu-completion-events false
+   :blocking-drain false
+   :irrevocable-submit-acceptance false
+   :mixed-2d-3d-order false
+   :offscreen-target-transitions false
+   :stencil-clip false
+   :instanced-2d false
+   :mesh-2d false
+   :msdf-glyph false
+   ;; Paragraph painting uses system fonts and cannot sample the supplied glyphs.
+   :custom-font-atlas false
+   :write-texture-region false
+   :mesh-3d-lit true
+   :mesh-3d-light-limit pack/max-packed-lights
+   :mesh-3d-shadowed false
+   :layout-2-post false
+   :lru-eviction false})
+
+
+(defn- unsupported!
+  [capability reason]
+  (throw (ex-info (str "[wgpu/unsupported] " reason)
+                  {:dao.postgraphics/reason :wgpu/unsupported
+                   :event :wgpu/unsupported :code -8
+                   :capability capability
+                   :reason reason})))
+
+
+(defn check-frame-supported!
+  "Enforces whole-frame capability gating (v10 §2.5) before any pass executes."
   [lowered]
-  (when-let [draw (some (fn [pass]
-                          (some (fn [draw]
-                                  (when-not (gpu-supported-draw? draw) draw))
-                                (:draws pass)))
-                        (:passes lowered))]
-    (v/reject! :unsupported-op
-               (str "Flutter GPU renderer does not support pipeline " (:pipeline
-                                                                        draw)
-                    "; add a Flutter GPU pipeline for this op instead of "
-                    "falling back to Canvas"))))
+  (when-not (seq (:passes lowered))
+    (unsupported! :pass "Flutter frame has no render pass"))
+  (when (or (seq (:xr/layers lowered))
+            (seq (:platform-view/bounds lowered))
+            (seq (:platform-view/splits lowered)))
+    (unsupported! :host-composition "Flutter cannot compose XR layers or platform views"))
+  (let [res (renderer/frame-supported? FLUTTER_CAPABILITIES lowered)]
+    (when-not (:supported? res)
+      (unsupported! (:capability res) (:reason res)))
+    (when (some (fn [pass]
+                  (some #(seq (get-in % [:op :stroke-dash])) (:draws pass)))
+                (:passes lowered))
+      (unsupported! :stroke-dash "Flutter backend does not support dashed strokes"))
+    (when (or (some #(= :clear (get-in % [:color :load])) (rest (:passes lowered)))
+              (some #(= :clear (get-in % [:depth :load]))
+                    (rest (drop-while #(empty? (:draws %)) (:passes lowered)))))
+      (unsupported! :pass-clears "Flutter cannot clear attachments between draws"))
+    (doseq [pass (:passes lowered)
+            draw (:draws pass)]
+      (when-not (supported-draw? draw)
+        (unsupported! :pipeline (str "Unsupported Flutter pipeline " (:pipeline draw))))
+      (when (#{:atlas :external-texture} (get-in draw [:texture :resource/kind]))
+        (unsupported! :texture-source "Flutter requires a realized mesh texture")))
+    lowered))
+
+
+(defn- pre-submit-error
+  [data]
+  (ex-info (str "Flutter GPU could not prepare frame: " (or (:message data) (:reason data)))
+           (merge {:dao.postgraphics/reason :wgpu/unsupported
+                   :event :wgpu/unsupported :code -8
+                   :capability :flutter-gpu}
+                  data
+                  {:gpu/phase :pre-submit})))
+
+
+(defn- encode-frame!
+  [lowered ^double width ^double height
+   ^gpu/GpuContext context ^gpu/RenderPipeline pipeline ^gpu/HostBuffer host-buffer]
+  (let [clear-col (pack/clear-color lowered)
+        ^double r (double (nth clear-col 0))
+        ^double g (double (nth clear-col 1))
+        ^double b (double (nth clear-col 2))
+        ^double a (double (or (nth clear-col 3) 1.0))
+        ^gpu/CommandBuffer command-buffer (.createCommandBuffer context)
+        ^gpu/Texture texture (.createTexture context
+                                             gpu/StorageMode.devicePrivate
+                                             (int width)
+                                             (int height))
+        ;; probe-engine already refused an unknown depth format.
+        depth-format (.-defaultDepthStencilFormat context)
+        ^gpu/Texture depth-texture (.createTexture
+                                     context
+                                     gpu/StorageMode.devicePrivate
+                                     (int width)
+                                     (int height)
+                                     .format
+                                     depth-format)
+        render-target (gpu/RenderTarget.singleColor
+                        (gpu/ColorAttachment. .texture
+                                              texture
+                                              .clearValue
+                                              (vm32/Vector4. r g b a)
+                                              .loadAction
+                                              gpu/LoadAction.clear
+                                              .storeAction
+                                              gpu/StoreAction.store)
+                        .depthStencilAttachment
+                        (gpu/DepthStencilAttachment.
+                          .texture
+                          depth-texture
+                          .depthLoadAction
+                          gpu/LoadAction.clear
+                          .depthStoreAction
+                          gpu/StoreAction.dontCare
+                          .depthClearValue
+                          1.0))
+        ^gpu/RenderPass render-pass (.createRenderPass command-buffer
+                                                       render-target)]
+    (.setDepthCompareOperation render-pass gpu/CompareFunction.less)
+    (.setDepthWriteEnable render-pass true)
+    (.reset host-buffer)
+    ;; 3D pipelines render here; :draw-2d/:text paint in the Canvas
+    ;; overlay after the GPU image is drawn.
+    (doseq [pass (:passes lowered)
+            draw (:draws pass)]
+      (case (:pipeline draw)
+        :mesh-3d (render-mesh-gpu! render-pass draw pipeline host-buffer)
+        :line-3d (render-lines-gpu! render-pass draw pipeline host-buffer)
+        :draw-3d
+        (case (get-in draw [:op :op/kind])
+          :draw3d/triangles
+          (render-mesh-gpu! render-pass draw pipeline host-buffer)
+          :draw3d/lines
+          (render-lines-gpu! render-pass draw pipeline host-buffer)
+          nil)
+        nil))
+    [command-buffer texture]))
+
+
+(defn submit-checked-gpu!
+  "Returns an image for a submitted frame, or nil while shaders load.
+   Only errors tagged :gpu/phase :pre-submit allow software recovery."
+  [lowered ^double width ^double height]
+  (doseq [{:keys [pipeline texture clips op]} (mapcat :draws (:passes lowered))
+          :when (#{:mesh-3d :draw-3d :line-3d} pipeline)]
+    (when (and texture
+               (not= :placeholder (:resource/kind texture))
+               (not (or (instance? gpu/Texture texture)
+                        (and (instance? tex/PgTexture texture)
+                             (some? (.-gpu ^tex/PgTexture texture))))))
+      (throw (pre-submit-error {:reason :texture-source :message "Texture has no GPU handle"})))
+    (when (seq clips)
+      (throw (pre-submit-error {:reason :clip :message "GPU cannot clip 3D draws"})))
+    (when (some (fn [indices] (some #(> % 65535) indices))
+                (or (:indices op) (:edges op)))
+      (throw (pre-submit-error {:reason :index-width :message "GPU requires 16-bit indices"}))))
+  (when (= :available (:status (gpu-status)))
+    (ensure-gpu-ready!))
+  (let [{:keys [status context pipeline host-buffer]} @gpu-state]
+    (case status
+      :loading nil
+      :ready (let [[^gpu/CommandBuffer command-buffer ^gpu/Texture texture]
+                   (try
+                     (encode-frame! lowered width height context pipeline host-buffer)
+                     (catch Object e
+                       (throw (pre-submit-error {:reason :encoding :message (str e)}))))]
+               (.submit command-buffer)
+               (or (.asImage texture)
+                   (throw (ex-info "Flutter GPU returned no image after submit" {}))))
+      (throw (pre-submit-error (gpu-status))))))
 
 
 (defn submit-gpu!
-  [lowered ^double width ^double height]
-  (reject-non-gpu-draws! lowered)
-  (init-gpu!)
-  (let [state @gpu-state
-        ^gpu/GpuContext? context (:context state)
-        ^gpu/RenderPipeline? pipeline (:pipeline state)
-        ^gpu/HostBuffer? host-buffer (:host-buffer state)]
-    (cond
-      (and context pipeline host-buffer)
-      (let [clear-col (pack/clear-color lowered)
-            ^double r (double (nth clear-col 0))
-            ^double g (double (nth clear-col 1))
-            ^double b (double (nth clear-col 2))
-            ^double a (double (or (nth clear-col 3) 1.0))
-            ^gpu/CommandBuffer command-buffer (.createCommandBuffer context)
-            ^gpu/Texture texture (.createTexture context
-                                                 gpu/StorageMode.devicePrivate
-                                                 (int width)
-                                                 (int height))
-            depth-format (.-defaultDepthStencilFormat context)
-            ^gpu/Texture depth-texture (.createTexture
-                                         context
-                                         gpu/StorageMode.devicePrivate
-                                         (int width)
-                                         (int height)
-                                         .format
-                                         (if (= depth-format
-                                                gpu/PixelFormat.unknown)
-                                           gpu/PixelFormat.d32FloatS8UInt
-                                           depth-format))
-            render-target (gpu/RenderTarget.singleColor
-                            (gpu/ColorAttachment. .texture
-                                                  texture
-                                                  .clearValue
-                                                  (vm32/Vector4. r g b a)
-                                                  .loadAction
-                                                  gpu/LoadAction.clear
-                                                  .storeAction
-                                                  gpu/StoreAction.store)
-                            .depthStencilAttachment
-                            (gpu/DepthStencilAttachment.
-                              .texture
-                              depth-texture
-                              .depthLoadAction
-                              gpu/LoadAction.clear
-                              .depthStoreAction
-                              gpu/StoreAction.dontCare
-                              .depthClearValue
-                              1.0))
-            ^gpu/RenderPass render-pass (.createRenderPass command-buffer
-                                                           render-target)]
-        (.setDepthCompareOperation render-pass gpu/CompareFunction.less)
-        (.setDepthWriteEnable render-pass true)
-        (.reset host-buffer)
-        ;; TODO: implement other pipelines (clear, text, 2D)
-        (doseq [pass (:passes lowered)
-                draw (:draws pass)]
-          (case (:pipeline draw)
-            :mesh-3d (render-mesh-gpu! render-pass draw pipeline host-buffer)
-            :line-3d (render-lines-gpu! render-pass draw pipeline host-buffer)
-            :draw-3d
-            (case (get-in draw [:op :op/kind])
-              :draw3d/triangles
-              (render-mesh-gpu! render-pass draw pipeline host-buffer)
-              :draw3d/lines
-              (render-lines-gpu! render-pass draw pipeline host-buffer)
-              nil)
-            nil))
-        (.submit command-buffer)
-        (.asImage texture))
-
-      (:failed? state)
-      (v/reject! :unsupported-op
-                 "Flutter GPU is not available; Canvas fallback is disabled")
-
-      :else nil)))
+  "Preflight direct callers before encoding any GPU commands."
+  [lowered width height]
+  (submit-checked-gpu! (check-frame-supported! lowered) width height))

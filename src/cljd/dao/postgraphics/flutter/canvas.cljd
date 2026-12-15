@@ -1,6 +1,5 @@
 (ns dao.postgraphics.flutter.canvas
-  (:require ["dart:core" :as core]
-            ["dart:typed_data" :as type]
+  (:require ["dart:typed_data" :as type]
             ["dart:ui" :as ui]
             [dao.postgraphics.flutter.texture :as tex]
             [dao.postgraphics.packing :as pack]
@@ -72,66 +71,58 @@
                   passes))))
 
 
-(defn paint-3d!
-  "Software-rasterizes the lowered frame's 3D draws into an RGBA buffer and
-   presents it.  Display is decoupled from rasterization: every paint cheaply
-   draws the clear-colour backdrop plus the most recently decoded ui.Image
-   (held in image-holder, an atom owned by the calling widget — never shared
-   across demos).  The expensive render + async decode is throttled by
-   decoding? to a single in-flight job: at 60fps each software render+decode is
-   far slower than a frame, so kicking a fresh decode every paint backs the
-   decode queue up faster than it drains and the completion callbacks never get
-   isolate time — the image then only appears once the frame loop stops.  The
-   in-flight guard bounds the queue to one, keeps the isolate responsive enough
-   for the callback to run, and skips the wasted render on dropped frames.
+(defn dispose-image!
+  [image-holder]
+  (when-let [^ui/Image image (:image @image-holder)]
+    (.dispose image))
+  (reset! image-holder :disposed))
 
-   frame-seq* / rendered-seq* gate the render on actual frame change: a repaint
-   triggered purely by a freshly decoded image (image-holder changing) re-runs
-   this fn but, finding frame-seq* unchanged, only re-presents — it does not
-   kick another render/decode, so a paused frame stream settles instead of
-   busy-looping.  decoding? and rendered-seq* are advanced only AFTER the
-   synchronous render succeeds, so an exception mid-render (caught upstream)
-   leaves both untouched and the frame is retried rather than wedging the
-   rasterizer."
+
+(defn paint-3d!
+  "Paints the decoded backing image for this frame and size, returning true.
+   Pending 3D frames retain the previous image over the clear colour.
+   A clear or overlay-only frame needs no decode."
   [^ui/Canvas canvas lowered ^double width ^double height image-holder decoding?
-   frame-seq* rendered-seq*]
+   frame-seq]
   (let [w (int width)
         h (int height)
-        clear-color (pack/clear-color lowered)]
-    ;; Cheap, every-paint presentation: clear backdrop + last decoded
-    ;; image.
-    (let [[cr cg cb ca] clear-color
-          ^ui/Paint backdrop (ui/Paint.)]
-      (set! (.-color backdrop)
-            (ui/Color.fromARGB (int (* 255.0 (double (or ca 1.0))))
-                               (int (* 255.0 (double cr)))
-                               (int (* 255.0 (double cg)))
-                               (int (* 255.0 (double cb)))))
-      (.drawRect canvas (ui/Rect.fromLTWH 0.0 0.0 width height) backdrop))
-    (when-let [^ui/Image img @image-holder]
-      (.drawImage canvas img ui/Offset.zero (ui/Paint.)))
-    ;; Render only on a new frame, at most one decode in flight.
-    (when (and (not @decoding?) (not (== @frame-seq* @rendered-seq*)))
-      (let [seq @frame-seq*
-            lowered (prepare-textures lowered)
-            rgba (type/Uint8List. (* w h 4))
-            depth (type/Float64List. (* w h))]
-        (clear! rgba depth clear-color)
-        (doseq [pass (:passes lowered)]
-          (raster/render-3d!
-            pass
-            {:put-pixel! (fn [x y r g b a] (put-pixel! rgba w x y r g b a)),
-             :depth-get (fn [x y] (depth-get depth w x y)),
-             :depth-set! (fn [x y z] (depth-set! depth w x y z)),
-             :viewport-w w,
-             :viewport-h h}))
-        ;; Render succeeded: claim this frame and mark a decode in flight.
-        (reset! rendered-seq* seq)
-        (reset! decoding? true)
-        (ui/decodeImageFromPixels rgba
-                                  w
-                                  h
-                                  ui/PixelFormat.rgba8888
-                                  (fn [^ui/Image image]
-                                    (reset! image-holder image)
-                                    (reset! decoding? false)))))))
+        frame-key [frame-seq w h]
+        scene? (some #(#{:mesh-3d :draw-3d :line-3d} (:pipeline %))
+                     (mapcat :draws (:passes lowered)))
+        [r g b a] (pack/clear-color lowered)
+        {ready-key :frame-key ^ui/Image? ready-image :image} @image-holder]
+    (when-not (and scene? (= frame-key ready-key))
+      (let [paint (ui/Paint.)]
+        (set! (.-color paint) (ui/Color.fromARGB (byte255 (or a 1.0)) (byte255 r) (byte255 g) (byte255 b)))
+        (.drawRect canvas (ui/Rect.fromLTWH 0.0 0.0 width height) paint)))
+    (when (and scene? ready-image)
+      (.drawImage canvas ready-image ui/Offset.zero (ui/Paint.)))
+    (if (or (not scene?) (= frame-key ready-key))
+      true
+      (do
+        (when-not @decoding?
+          (let [lowered (prepare-textures lowered)
+                rgba (type/Uint8List. (* w h 4))
+                depth (type/Float64List. (* w h))]
+            (clear! rgba depth (pack/clear-color lowered))
+            (doseq [pass (:passes lowered)]
+              (raster/render-3d!
+                pass
+                {:put-pixel! (fn [x y r g b a] (put-pixel! rgba w x y r g b a)),
+                 :depth-get (fn [x y] (depth-get depth w x y)),
+                 :depth-set! (fn [x y z] (depth-set! depth w x y z)),
+                 :viewport-w w,
+                 :viewport-h h}))
+            (reset! decoding? true)
+            (try
+              (ui/decodeImageFromPixels rgba w h ui/PixelFormat.rgba8888
+                                        (fn [^ui/Image image]
+                                          (reset! decoding? false)
+                                          (if (= :disposed @image-holder)
+                                            (.dispose image)
+                                            (do (when ready-image (.dispose ready-image))
+                                                (reset! image-holder {:frame-key frame-key :image image})))))
+              (catch Object e
+                (reset! decoding? false)
+                (throw e)))))
+        false))))

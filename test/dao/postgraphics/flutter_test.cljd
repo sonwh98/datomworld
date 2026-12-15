@@ -1,10 +1,15 @@
 (ns dao.postgraphics.flutter-test
-  (:require ["dart:io" :as dart-io]
+  (:require ["dart:async" :as async]
+            ["dart:ui" :as ui]
+            ["dart:io" :as dart-io]
+            ["dart:typed_data" :as type]
             ["package:crypto/crypto.dart" :as crypto]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dao.host.bytes :as bytes]
             [dao.postgraphics.flutter :as flutter]
+            [dao.postgraphics.flutter.gpu :as flutter-gpu]
+            [dao.postgraphics.flutter.texture :as tex]
             [dao.postgraphics.lowering :as lower]
             [dao.postgraphics.packing :as packing]))
 
@@ -69,11 +74,7 @@
 
 
 ;; Backend capability gate: the painter and frame validation both lower with
-;; render targets and image ops unsupported, so the demo frame contract above
-;; is exactly what the widget can present. Paint-error behavior (exceptions
-;; caught per paint attempt, reported with dart/print, no automatic backend
-;; fallback or retry) lives in PostgraphicsPainter.paint and requires the
-;; Dart/Flutter runtime, so it is not unit-testable from this cljd namespace.
+;; whole-frame capability checks.
 (deftest backend-policy-declares-supported-pipelines
   (let [policy flutter/GPU_RENDERER_POLICY]
     (is (contains? (:supported-3d-ops policy) :draw3d/mesh))
@@ -194,3 +195,149 @@
     (let [err (try (flutter/check-frame-supported! {:passes [{:target :default :draws draws}]}) nil
                    (catch Object e (ex-data e)))]
       (is (= [:wgpu/unsupported capability -8] ((juxt :event :capability :code) err))))))
+
+
+(deftest engine-probe-handles-disabled-impeller-and-missing-context
+  (let [calls (atom 0)
+        disabled (fn [] (swap! calls inc) (throw (ex-info "Engine switch disabled" {})))]
+    (is (= {:status :unavailable :reason :emulator} (flutter-gpu/probe-engine true disabled)))
+    (is (zero? @calls))
+    (is (= {:status :unavailable :reason :no-context} (flutter-gpu/probe-engine false (fn [] nil))))
+    (is (= [:unavailable :engine] ((juxt :status :reason) (flutter-gpu/probe-engine false disabled))))
+    (is (= 1 @calls))))
+
+
+(deftest one-shader-load-and-stable-outcome
+  (doseq [success? [true false]]
+    (let [state* (atom {:status :available :context :test})
+          calls (atom 0)
+          load! (fn [ctx]
+                  (swap! calls inc)
+                  (if success?
+                    (async/Future.value {:context ctx :pipeline :test})
+                    (async/Future.error (ex-info "shader load failed" {}))))
+          pending (flutter-gpu/ensure-gpu-ready! state* load!)]
+      (is (= :loading (:status @state*)))
+      (is (identical? pending (flutter-gpu/ensure-gpu-ready! state* load!)))
+      (is (= success? (await pending)))
+      (is (= (if success? :ready :failed) (:status @state*)))
+      (when-not success? (is (= :shaders (:reason @state*))))
+      (is (= success? (await (flutter-gpu/ensure-gpu-ready! state* load!))))
+      (is (= 1 @calls))))
+  (let [state* (atom {:status :unavailable :reason :engine})]
+    (is (false? (await (flutter-gpu/ensure-gpu-ready! state* (fn [_] (throw (ex-info "unexpected load" {})))))))
+    (is (= :engine (:reason @state*)))))
+
+
+(deftest auto-recovers-only-before-submit-and-for-a-whole-software-frame
+  (let [texture (tex/->PgTexture nil (type/Uint8List. 4) 1 1)
+        frame {:passes [{:target :default
+                         :draws [{:pipeline :mesh-3d :op/kind :draw3d/mesh
+                                  :texture texture}]}]}
+        gpu-only (assoc-in frame [:passes 0 :draws 0 :texture]
+                           (tex/->PgTexture nil nil 1 1))
+        failure {:gpu/phase :pre-submit :reason :shaders}
+        unavailable (fn [_ _ _] (throw (ex-info "Shader initialization failed" failure)))
+        submit (fn [mode lowered draw!] (flutter/submit-frame! mode lowered 8.0 8.0 draw!))
+        refusal (fn [mode lowered draw!]
+                  (try (submit mode lowered draw!) nil
+                       (catch Object e (ex-data e))))]
+    (is (= {:mode :loading} (submit :auto frame (fn [_ _ _] nil))))
+    (is (= {:mode :gpu :image :presentable}
+           (submit :auto frame (fn [_ _ _] :presentable))))
+    (is (= {:mode :software :gpu-failure failure} (submit :auto frame unavailable)))
+    (is (= failure (refusal :gpu frame unavailable)))
+    (let [placeholder (assoc-in frame [:passes 0 :draws 0 :texture] {:resource/kind :placeholder})]
+      (is (= :software (:mode (submit :auto placeholder unavailable))))
+      (is (= :software (:mode (submit :software placeholder unavailable))))
+      ;; The subsequent clip gate must be reached before an engine probe.
+      (let [clipped (assoc-in placeholder [:passes 0 :draws 0 :clips] [[0 0 4 4]])]
+        (is (= :clip (:reason (refusal :gpu clipped flutter-gpu/submit-gpu!))))))
+    (is (= [:texture-source failure]
+           ((juxt :capability :gpu-failure) (refusal :auto gpu-only unavailable))))
+    (is (= :texture-source (:capability (refusal :software gpu-only unavailable))))
+    (is (= {:mode :software :gpu-failure nil}
+           (submit :software frame (fn [_ _ _] (throw (ex-info "GPU must not run" {}))))))
+    (let [uncertain {:gpu/phase :submit}]
+      (is (= uncertain
+             (refusal :auto frame
+                      (fn [_ _ _] (throw (ex-info "Submit outcome unknown" uncertain)))))))
+    (let [probes (atom 0)
+          mixed (update-in frame [:passes 0 :draws]
+                           #(into [{:pipeline :draw-2d :op/kind :draw/fill-rect}] %))]
+      (is (= :mixed-2d-3d-order
+             (:capability (refusal :auto mixed (fn [_ _ _] (swap! probes inc) nil)))))
+      (is (= :pass
+             (:capability (refusal :auto {:passes []} (fn [_ _ _] (swap! probes inc) nil)))))
+      (is (zero? @probes)))))
+
+
+(deftest initial-depth-clear-is-compatible-with-a-background-clear
+  (let [background {:target :default :color {:load :clear} :draws []}
+        camera {:target :default :color {:load :load} :depth {:load :clear}
+                :draws [{:pipeline :mesh-3d :op/kind :draw3d/mesh}]}
+        frame {:passes [background camera]}]
+    (is (= frame (flutter/check-frame-supported! frame)))
+    (is (= :pass-clears
+           (try (flutter/check-frame-supported! (update frame :passes conj camera)) nil
+                (catch Object e (:capability (ex-data e))))))))
+
+
+(defn- pending-binding
+  []
+  (atom {:lifecycle :outbound-pending :generation-id 1
+         :pending-submission {:submission-id 1 :generation-id 1 :device-epoch 0 :req-id 1}}))
+
+
+(defn- paint-picture
+  ^ui/Picture [frame image-holder decoding? binding*]
+  (let [recorder (ui/PictureRecorder.)
+        painter #_{:clj-kondo/ignore [:unresolved-var]}
+        (flutter/PostgraphicsPainter. (atom frame) image-holder decoding? (atom 1)
+                                      :software (atom {}) (atom nil) binding*)]
+    (.paint painter (ui/Canvas. recorder) (ui/Size. 8.0 8.0))
+    (.endRecording recorder)))
+
+
+(deftest clear-and-2d-paint-immediately
+  (doseq [[frame expected] [[[] [0 0 0 255]]
+                            [[{:op/kind :draw/fill-rect :rect [0 0 8 8] :color [1 0 0 1]}]
+                             [255 0 0 255]]]]
+    (let [binding* (pending-binding)
+          decoding? (atom false)
+          picture (paint-picture frame (atom nil) decoding? binding*)
+          ^ui/Image image (await (.toImage picture 8 8))
+          ^type/ByteData bytes (await (.toByteData image))]
+      (is (= expected (mapv #(.getUint8 bytes %) (range 4))))
+      (is (false? @decoding?))
+      (is (= 0 (:presented-frame-id @binding*)))
+      (is (nil? (:pending-submission @binding*)))
+      (.dispose image)
+      (.dispose picture))))
+
+
+(deftest pending-software-frame-keeps-last-image-until-own-decode
+  (let [binding* (pending-binding)
+        frame [{:op/kind :camera3d/set :camera3d/projection :perspective
+                :camera3d/fov 45.0 :camera3d/near 0.1 :camera3d/far 10.0}
+               {:op/kind :draw3d/mesh :vertices [[0 0 -1] [1 0 -1] [0 1 -1]]
+                :texture/source :image/placeholder :uvs [[0 0] [1 0] [0 1]]
+                :indices [[0 1 2]] :fill [1 0 0 1]}]
+        previous (paint-picture [{:op/kind :draw/fill-rect :rect [0 0 8 8] :color [0 1 0 1]}]
+                                (atom nil) (atom false) (pending-binding))
+        ^ui/Image old-image (await (.toImage previous 8 8))
+        holder (atom {:image old-image :frame-key [0 8 8]})
+        pending (paint-picture frame holder (atom true) binding*)
+        ^ui/Image interim (await (.toImage pending 8 8))
+        ^type/ByteData bytes (await (.toByteData interim))]
+    (is (= [0 255 0 255] (mapv #(.getUint8 bytes %) (range 4))))
+    (is (some? (:pending-submission @binding*)))
+    (is (nil? (:presented-frame-id @binding*)))
+    (reset! holder {:image interim :frame-key [1 8 8]})
+    (.dispose (paint-picture frame holder (atom false) binding*))
+    (is (= 0 (:presented-frame-id @binding*)))
+    (is (nil? (:pending-submission @binding*)))
+    (.dispose previous)
+    (.dispose pending)
+    (.dispose old-image)
+    (.dispose interim)))
