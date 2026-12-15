@@ -142,6 +142,7 @@
 (def postgraphics-suites
   ["dao.postgraphics.path-test" "dao.postgraphics.font-test"
    "dao.postgraphics.wgsl-test" "dao.postgraphics.math-test"
+   "dao.postgraphics.p1-shaders-test" "dao.postgraphics.binary-test"
    "dao.postgraphics.lowering-test" "dao.postgraphics.lowering-ordered-segments-test"
    "dao.postgraphics.packing-test" "dao.postgraphics.raster-test"
    "dao.postgraphics.terminal-test" "dao.postgraphics.terminal-async-accounting-test"
@@ -151,7 +152,12 @@
 
 (def postgraphics-excluded
   (vec (concat
-         (for [ns ["dao.postgraphics.web-test" "dao.postgraphics.web.gpu-test" "dao.postgraphics.web.canvas-test"]]
+         [{:ns "dao.postgraphics.constructed-audit-test"
+           :reason "JVM source-tree audit"
+           :capability "java.io.File and java.util.regex.Matcher"
+           :owner "postgraphics"}]
+         (for [ns ["dao.postgraphics.web-test" "dao.postgraphics.web.gpu-test" "dao.postgraphics.web.canvas-test"
+                   "dao.postgraphics.web.p1-mesh-test"]]
            {:ns ns :reason "Browser adapter" :capability "DOM/WebGPU/Canvas" :owner "postgraphics web"})
          (for [ns ["dao.postgraphics.flutter-test" "dao.postgraphics.flutter-cljd-test" "dao.postgraphics.v3-compliance-repro-test"]]
            {:ns ns :reason "Flutter adapter" :capability "Flutter" :owner "postgraphics Flutter"}))))
@@ -792,7 +798,7 @@
         timeout-ms (or timeout-ms 600000)
         _ (when (empty? nses) (throw (ex-info "No postgraphics suites selected" {})))
         _ (fs/create-dirs (str logs "/postgraphics"))
-        cp (-> (p/shell {:out :string} "clojure" "-Spath" "-A:jolt:jolt-test") :out str/trim)
+        cp (-> (p/shell {:out :string} "clojure" "-Spath" "-A:jolt-test") :out str/trim)
         log (str logs "/postgraphics/jvm.log")
         jvm (run-watched
               (into ["sh" "-c" (str "cp=\"$1\"; shift; exec java -Xmx1200m -cp \"$cp\" clojure.main src/dev/jolt_j2_jvm_runner.clj \"$@\" > " log " 2>&1")
