@@ -1,0 +1,439 @@
+Exception in thread "Thread-2" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.getProcessPids0(Native Method)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.descendants(ProcessHandleImpl.java:434)
+	at babashka.process$destroy_tree.invokeStatic(process.cljc:172)
+	at babashka.process$destroy_tree.invoke(process.cljc:163)
+	at babashka.process$process_STAR_$fn__13910.invoke(process.cljc:431)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base@25.0.4/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.4/java.lang.Thread.run(Thread.java:1474)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:832)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:808)
+Exception in thread "Thread-3" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.getProcessPids0(Native Method)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.descendants(ProcessHandleImpl.java:434)
+	at babashka.process$destroy_tree.invokeStatic(process.cljc:172)
+	at babashka.process$destroy_tree.invoke(process.cljc:163)
+	at babashka.process$process_STAR_$fn__13910.invoke(process.cljc:431)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base@25.0.4/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.4/java.lang.Thread.run(Thread.java:1474)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:832)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:808)
+Exception in thread "Thread-4" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.getProcessPids0(Native Method)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.descendants(ProcessHandleImpl.java:434)
+	at babashka.process$destroy_tree.invokeStatic(process.cljc:172)
+	at babashka.process$destroy_tree.invoke(process.cljc:163)
+	at babashka.process$process_STAR_$fn__13910.invoke(process.cljc:431)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base@25.0.4/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.4/java.lang.Thread.run(Thread.java:1474)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:832)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:808)
+verified build/native/src/antlr4-cpp-runtime-4.13.2-source.zip sha256 0ed13668906e86dbc0dcddf30fdee68c10203dea4e83852b4edb810821bee3c4
+Exception in thread "Thread-5" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.getProcessPids0(Native Method)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.descendants(ProcessHandleImpl.java:434)
+	at babashka.process$destroy_tree.invokeStatic(process.cljc:172)
+	at babashka.process$destroy_tree.invoke(process.cljc:163)
+	at babashka.process$process_STAR_$fn__13910.invoke(process.cljc:431)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base@25.0.4/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.4/java.lang.Thread.run(Thread.java:1474)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:832)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:808)
+-- Building without demo. To enable demo build use: -DWITH_DEMO=True
+-- The C compiler identification is AppleClang 21.0.0.21000401
+-- The CXX compiler identification is AppleClang 21.0.0.21000401
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- Configuring done (1.2s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime-build
+Exception in thread "Thread-6" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.getProcessPids0(Native Method)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.descendants(ProcessHandleImpl.java:434)
+	at babashka.process$destroy_tree.invokeStatic(process.cljc:172)
+	at babashka.process$destroy_tree.invoke(process.cljc:163)
+	at babashka.process$process_STAR_$fn__13910.invoke(process.cljc:431)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base@25.0.4/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.4/java.lang.Thread.run(Thread.java:1474)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:832)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:808)
+[  1%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/BufferedTokenStream.cpp.o
+[  1%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/ANTLRInputStream.cpp.o
+[  1%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/ANTLRErrorListener.cpp.o
+[  2%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/ANTLRFileStream.cpp.o
+[  3%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/BaseErrorListener.cpp.o
+[  4%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/BailErrorStrategy.cpp.o
+[  5%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/DefaultErrorStrategy.cpp.o
+[  6%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/CommonToken.cpp.o
+[  7%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/ANTLRErrorStrategy.cpp.o
+[  8%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/CommonTokenStream.cpp.o
+[  8%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/ConsoleErrorListener.cpp.o
+[  9%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/Lexer.cpp.o
+[ 10%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/DiagnosticErrorListener.cpp.o
+[ 10%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/Exceptions.cpp.o
+[ 10%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/InterpreterRuleContext.cpp.o
+[ 11%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/CommonTokenFactory.cpp.o
+[ 12%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/InputMismatchException.cpp.o
+[ 13%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/IntStream.cpp.o
+[ 13%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/CharStream.cpp.o
+[ 14%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/FailedPredicateException.cpp.o
+[ 15%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/LexerInterpreter.cpp.o
+[ 16%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/LexerNoViableAltException.cpp.o
+[ 17%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/NoViableAltException.cpp.o
+[ 18%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/ParserRuleContext.cpp.o
+[ 18%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/ListTokenSource.cpp.o
+[ 19%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/Parser.cpp.o
+[ 19%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/ParserInterpreter.cpp.o
+[ 19%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/Recognizer.cpp.o
+[ 19%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/UnbufferedCharStream.cpp.o
+[ 20%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/ProxyErrorListener.cpp.o
+[ 21%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/UnbufferedTokenStream.cpp.o
+[ 22%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/RuntimeMetaData.cpp.o
+[ 23%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/RuleContext.cpp.o
+[ 24%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/TokenStream.cpp.o
+[ 26%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/TokenSource.cpp.o
+[ 26%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/RecognitionException.cpp.o
+[ 27%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/Vocabulary.cpp.o
+[ 27%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/Token.cpp.o
+[ 28%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/TokenStreamRewriter.cpp.o
+[ 29%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/RuleContextWithAltNum.cpp.o
+[ 29%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/WritableToken.cpp.o
+[ 31%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ATNSimulator.cpp.o
+[ 31%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ATNState.cpp.o
+[ 31%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ATNDeserializationOptions.cpp.o
+[ 32%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ATN.cpp.o
+[ 33%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ATNConfigSet.cpp.o
+[ 34%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ATNConfig.cpp.o
+[ 36%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ATNDeserializer.cpp.o
+[ 36%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ArrayPredictionContext.cpp.o
+[ 36%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ActionTransition.cpp.o
+[ 36%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ATNStateType.cpp.o
+[ 37%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/AmbiguityInfo.cpp.o
+[ 38%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/AtomTransition.cpp.o
+[ 39%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ContextSensitivityInfo.cpp.o
+[ 40%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/DecisionEventInfo.cpp.o
+[ 41%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/DecisionState.cpp.o
+[ 41%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/DecisionInfo.cpp.o
+[ 42%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/EpsilonTransition.cpp.o
+[ 43%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ErrorInfo.cpp.o
+[ 43%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LL1Analyzer.cpp.o
+[ 44%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerATNConfig.cpp.o
+[ 45%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerATNSimulator.cpp.o
+[ 46%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerActionExecutor.cpp.o
+[ 47%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerChannelAction.cpp.o
+[ 47%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerAction.cpp.o
+[ 47%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerIndexedCustomAction.cpp.o
+[ 48%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerCustomAction.cpp.o
+[ 49%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerModeAction.cpp.o
+[ 50%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerMoreAction.cpp.o
+[ 51%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerSkipAction.cpp.o
+[ 52%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerPopModeAction.cpp.o
+[ 52%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerPushModeAction.cpp.o
+[ 52%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/NotSetTransition.cpp.o
+[ 53%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LexerTypeAction.cpp.o
+[ 53%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ParserATNSimulator.cpp.o
+[ 55%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/OrderedATNConfigSet.cpp.o
+[ 55%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/LookaheadEventInfo.cpp.o
+[ 56%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ParseInfo.cpp.o
+[ 57%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/PredicateTransition.cpp.o
+[ 57%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/PredictionContext.cpp.o
+[ 58%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/PredictionContextCache.cpp.o
+[ 59%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/PredicateEvalInfo.cpp.o
+[ 60%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/PrecedencePredicateTransition.cpp.o
+[ 61%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/PredictionMode.cpp.o
+[ 62%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/PredictionContextMergeCache.cpp.o
+[ 62%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/ProfilingATNSimulator.cpp.o
+[ 63%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/RangeTransition.cpp.o
+[ 64%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/SingletonPredictionContext.cpp.o
+[ 65%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/SetTransition.cpp.o
+[ 66%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/RuleTransition.cpp.o
+[ 66%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/SemanticContext.cpp.o
+[ 67%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/StarLoopbackState.cpp.o
+[ 67%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/Transition.cpp.o
+[ 68%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/dfa/DFA.cpp.o
+[ 68%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/dfa/DFASerializer.cpp.o
+[ 69%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/WildcardTransition.cpp.o
+[ 70%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/dfa/LexerDFASerializer.cpp.o
+[ 71%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/dfa/DFAState.cpp.o
+[ 72%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/atn/TransitionType.cpp.o
+[ 72%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/internal/Synchronization.cpp.o
+[ 73%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/misc/Interval.cpp.o
+[ 74%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/support/Any.cpp.o
+[ 75%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/misc/MurmurHash.cpp.o
+[ 75%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/support/Arrays.cpp.o
+[ 76%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/misc/Predicate.cpp.o
+[ 77%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/misc/IntervalSet.cpp.o
+[ 77%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/support/CPPUtils.cpp.o
+[ 78%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/support/StringUtils.cpp.o
+[ 79%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/misc/InterpreterDataReader.cpp.o
+[ 80%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/support/Utf8.cpp.o
+[ 81%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/ErrorNodeImpl.cpp.o
+[ 82%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/ParseTreeListener.cpp.o
+[ 82%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/IterativeParseTreeWalker.cpp.o
+[ 83%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/ParseTree.cpp.o
+[ 83%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/ParseTreeVisitor.cpp.o
+[ 84%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/ParseTreeWalker.cpp.o
+[ 85%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/TerminalNodeImpl.cpp.o
+[ 86%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/Trees.cpp.o
+[ 87%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/pattern/TagChunk.cpp.o
+[ 88%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/pattern/ParseTreePatternMatcher.cpp.o
+[ 89%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/pattern/ParseTreeMatch.cpp.o
+[ 89%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/pattern/RuleTagToken.cpp.o
+[ 90%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/pattern/Chunk.cpp.o
+[ 90%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/pattern/TextChunk.cpp.o
+[ 91%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/pattern/ParseTreePattern.cpp.o
+[ 91%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/pattern/TokenTagToken.cpp.o
+[ 92%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/xpath/XPathElement.cpp.o
+[ 93%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/xpath/XPath.cpp.o
+[ 94%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/xpath/XPathLexer.cpp.o
+[ 94%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/xpath/XPathLexerErrorListener.cpp.o
+[ 95%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/xpath/XPathWildcardAnywhereElement.cpp.o
+[ 96%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/xpath/XPathRuleAnywhereElement.cpp.o
+[ 96%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/xpath/XPathTokenElement.cpp.o
+[ 97%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/xpath/XPathRuleElement.cpp.o
+[ 98%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/xpath/XPathTokenAnywhereElement.cpp.o
+[ 99%] Building CXX object runtime/CMakeFiles/antlr4_static.dir/src/tree/xpath/XPathWildcardElement.cpp.o
+/Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/src/antlr4-cpp-runtime-4.13.2/runtime/src/UnbufferedCharStream.cpp:101:41: warning: comparison of integers of different signs: 'value_type' (aka 'char32_t') and 'int_type' (aka 'int') [-Wsign-compare]
+  101 |   if (_data[static_cast<size_t>(index)] == std::char_traits<wchar_t>::eof()) {
+      |       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ ^  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+1 warning generated.
+/Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/src/antlr4-cpp-runtime-4.13.2/runtime/src/tree/xpath/XPathLexer.cpp:158:48: warning: unused parameter 'context' [-Wunused-parameter]
+  158 | void XPathLexer::IDAction(antlr4::RuleContext *context, size_t actionIndex) {
+      |                                                ^
+1 warning generated.
+[100%] Linking CXX static library libantlr4-runtime.a
+[100%] Built target antlr4_static
+Exception in thread "Thread-7" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.getProcessPids0(Native Method)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.descendants(ProcessHandleImpl.java:434)
+	at babashka.process$destroy_tree.invokeStatic(process.cljc:172)
+	at babashka.process$destroy_tree.invoke(process.cljc:163)
+	at babashka.process$process_STAR_$fn__13910.invoke(process.cljc:431)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base@25.0.4/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.4/java.lang.Thread.run(Thread.java:1474)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:832)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:808)
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/lib/libantlr4-runtime.a
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/ListTokenSource.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/misc
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/misc/InterpreterDataReader.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/misc/IntervalSet.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/misc/Predicate.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/misc/MurmurHash.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/misc/Interval.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/ParseTreeVisitor.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/ParseTreeWalker.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath/XPathWildcardElement.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath/XPathElement.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath/XPathTokenElement.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath/XPathTokenAnywhereElement.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath/XPathLexerErrorListener.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath/XPathWildcardAnywhereElement.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath/XPathRuleElement.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath/XPath.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath/XPathRuleAnywhereElement.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/xpath/XPathLexer.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/ParseTreeListener.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/ErrorNode.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/TerminalNode.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/Trees.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/AbstractParseTreeVisitor.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/TerminalNodeImpl.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/ParseTreeType.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/IterativeParseTreeWalker.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/ErrorNodeImpl.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/pattern
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/pattern/ParseTreePattern.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/pattern/RuleTagToken.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/pattern/ParseTreeMatch.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/pattern/Chunk.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/pattern/TokenTagToken.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/pattern/ParseTreePatternMatcher.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/pattern/TextChunk.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/pattern/TagChunk.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/ParseTreeProperty.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/tree/ParseTree.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/LexerNoViableAltException.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/Version.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/ANTLRInputStream.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/WritableToken.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/FlatHashSet.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/FailedPredicateException.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/Recognizer.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/dfa
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/dfa/LexerDFASerializer.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/dfa/DFAState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/dfa/DFA.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/dfa/DFASerializer.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/Parser.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/ANTLRFileStream.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/ConsoleErrorListener.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/ANTLRErrorStrategy.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/ProxyErrorListener.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/Vocabulary.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/Exceptions.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/UnbufferedTokenStream.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/TokenStreamRewriter.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/TokenStream.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/internal
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/internal/Synchronization.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/TokenSource.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/ANTLRErrorListener.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/antlr4-common.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/BufferedTokenStream.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/ParserRuleContext.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/CommonTokenFactory.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/RuleContext.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/RuleContextWithAltNum.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/CommonToken.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/InterpreterRuleContext.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/DiagnosticErrorListener.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/support
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/support/BitSet.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/support/CPPUtils.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/support/Declarations.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/support/StringUtils.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/support/Casts.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/support/Unicode.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/support/Arrays.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/support/Any.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/support/Utf8.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/ParserInterpreter.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/RuntimeMetaData.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/RecognitionException.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/antlr4-runtime.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/Lexer.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/CommonTokenStream.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/UnbufferedCharStream.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/CharStream.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/InputMismatchException.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/Token.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/IntStream.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/DefaultErrorStrategy.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ParserATNSimulatorOptions.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerCustomAction.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LoopEndState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ActionTransition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PlusBlockStartState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/SetTransition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PredicateEvalInfo.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerTypeAction.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ATNDeserializer.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerMoreAction.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/RuleTransition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/StarLoopEntryState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/SemanticContextType.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/StarBlockStartState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/DecisionState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerIndexedCustomAction.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PlusLoopbackState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerATNConfig.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PredictionMode.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/BlockEndState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ATNConfig.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/TokensStartState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PredictionContext.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/SerializedATNView.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/RuleStartState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerChannelAction.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerSkipAction.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ParseInfo.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/Transition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/NotSetTransition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/BasicState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PredictionContextMergeCache.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ParserATNSimulator.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PredicateTransition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/AtomTransition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PredictionContextType.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerPushModeAction.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/EpsilonTransition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/OrderedATNConfigSet.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/AmbiguityInfo.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LL1Analyzer.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ATNSimulator.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PredictionContextCache.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/RangeTransition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/RuleStopState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ErrorInfo.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/HashUtils.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerModeAction.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PredictionContextMergeCacheOptions.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ProfilingATNSimulator.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/TransitionType.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ATNConfigSet.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ATNType.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/WildcardTransition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ATN.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ArrayPredictionContext.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/SingletonPredictionContext.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerPopModeAction.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ATNState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/DecisionInfo.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/BlockStartState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerATNSimulator.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/SemanticContext.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ContextSensitivityInfo.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LookaheadEventInfo.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ATNStateType.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerActionType.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/StarLoopbackState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerAction.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/DecisionEventInfo.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/LexerActionExecutor.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/PrecedencePredicateTransition.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/ATNDeserializationOptions.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/atn/BasicBlockStartState.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/NoViableAltException.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/TokenFactory.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/BailErrorStrategy.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/BaseErrorListener.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/LexerInterpreter.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/.idea
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/include/antlr4-runtime/FlatHashMap.h
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/share/doc/libantlr4/README.md
+-- Installing: /Users/sto/workspace/datomworld-pg-v11-p0-bench/build/native/darwin-arm64/antlr4-runtime/share/doc/libantlr4/VERSION
+Exception in thread "Thread-8" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.getProcessPids0(Native Method)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.descendants(ProcessHandleImpl.java:434)
+	at babashka.process$destroy_tree.invokeStatic(process.cljc:172)
+	at babashka.process$destroy_tree.invoke(process.cljc:163)
+	at babashka.process$process_STAR_$fn__13910.invoke(process.cljc:431)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base@25.0.4/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.4/java.lang.Thread.run(Thread.java:1474)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:832)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:808)
+build:jolt-native FAILED: no generated parser in build/antlr/python3/cpp; run `clj -M:antlr-gen --target cpp` first
+Exception in thread "Thread-0" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.getProcessPids0(Native Method)
+	at java.base@25.0.4/java.lang.ProcessHandleImpl.descendants(ProcessHandleImpl.java:434)
+	at babashka.process$destroy_tree.invokeStatic(process.cljc:172)
+	at babashka.process$destroy_tree.invoke(process.cljc:163)
+	at babashka.process$process_STAR_$fn__13910.invoke(process.cljc:431)
+	at clojure.lang.AFn.run(AFn.java:22)
+	at java.base@25.0.4/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base@25.0.4/java.lang.Thread.run(Thread.java:1474)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:832)
+	at org.graalvm.nativeimage.builder/com.oracle.svm.core.thread.PlatformThreads.threadStartRoutine(PlatformThreads.java:808)

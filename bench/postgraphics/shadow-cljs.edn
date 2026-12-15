@@ -1,0 +1,9 @@
+{:deps {:aliases [:cljs]}
+ :builds {:game {:target :node-script
+                 :main bench.postgraphics.p0-game/-main
+                 :output-to "../../target/p0-game.js"
+                 :js-options {:node-modules-dir "../../node_modules"}}
+          :sparse {:target :node-script
+                   :main bench.postgraphics.p0-sparse/-main
+                   :output-to "../../target/p0-sparse.js"
+                   :js-options {:node-modules-dir "../../node_modules"}}}}

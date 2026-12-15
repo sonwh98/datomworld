@@ -1,0 +1,24 @@
+#<time-monotonic 0.046900000>
+Exception: variable sstats is not bound
+Exception: variable sstats is not bound
+Exception: variable sstats is not bound
+Exception: variable sstats is not bound
+17977168interaction environment:
+  make-sstats, set-sstats-bytes!, set-sstats-cpu!, set-sstats-gc-bytes!,
+  set-sstats-gc-count!, set-sstats-gc-cpu!, set-sstats-gc-real!,
+  set-sstats-real!, sstats-bytes, sstats-cpu, sstats-difference,
+  sstats-gc-bytes, sstats-gc-count, sstats-gc-cpu, sstats-gc-real,
+  sstats-print, sstats-real, sstats?
+(chezscheme):
+  make-sstats, set-sstats-bytes!, set-sstats-cpu!, set-sstats-gc-bytes!,
+  set-sstats-gc-count!, set-sstats-gc-cpu!, set-sstats-gc-real!,
+  set-sstats-real!, sstats-bytes, sstats-cpu, sstats-difference,
+  sstats-gc-bytes, sstats-gc-count, sstats-gc-cpu, sstats-gc-real,
+  sstats-print, sstats-real, sstats?
+(scheme):
+  make-sstats, set-sstats-bytes!, set-sstats-cpu!, set-sstats-gc-bytes!,
+  set-sstats-gc-count!, set-sstats-gc-cpu!, set-sstats-gc-real!,
+  set-sstats-real!, sstats-bytes, sstats-cpu, sstats-difference,
+  sstats-gc-bytes, sstats-gc-count, sstats-gc-cpu, sstats-gc-real,
+  sstats-print, sstats-real, sstats?
+#[#{sstats pfwch3jd8ts96giujpitoverj-0} #<time-thread 0.048182125> #<time-monotonic 0.046721000> 924288 1 #<time-collector-cpu 0.000026000> #<time-collector-real 0.000028000> 5920]9737441#<time-collector-real 0.000028000>
