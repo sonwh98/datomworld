@@ -541,3 +541,60 @@
               by-fuel (drive #(run-with-fuel kind 2 %) true)]
           (is (= by-step by-run))
           (is (= by-step by-fuel)))))))
+
+
+(deftest transient-continuation-pop-through-tail-boundary-and-unit-gc-test
+  ;; Regression for ClojureDart `TransientVector.-pop!` (`tv-editable-array-for`
+  ;; nil-`VectorNode` cast at `33 -> 32` / `65 -> 64` tail boundaries and
+  ;; unit-vector pops): drives a heap-reclamation-style non-tail cell-allocating
+  ;; continuation at `:gc-threshold 1` on both `:register` and `:stack` so
+  ;; `:continuation` (and `:stack`) grows past 65 frames and unwinds all the
+  ;; way down through `65 -> 64`, `33 -> 32`, and `1 -> 0`. Asserts equality
+  ;; against `IVM/step` (`step1`) at every single step as well as full `vm/run`
+  ;; and multi-step `run-fuel`.
+  (let [discard (fn [node] (app (lam [] (then node (lit nil)))))
+        spin-prog
+        (then (define 'spin
+                (lam ['n]
+                     (branch (op '= (ref-to 'n) (lit 0))
+                             (lit :done)
+                             (then (discard (op 'cell/new (ref-to 'n)))
+                                   (app (ref-to 'spin)
+                                        (op '- (ref-to 'n) (lit 1)))))))
+              (app (ref-to 'spin) (lit 36)))]
+    (doseq [kind [:register :stack]]
+      (testing (str "heap-reclamation pop down through 65->64, 33->32, and 1->0 on " kind)
+        (let [rf (fuel-runner kind)
+              vm0 (load-vm kind spin-prog {:gc-threshold 1})
+              res-run (vm/run vm0)
+              res-fuel-7 (run-with-fuel kind 7 vm0)]
+          (assert-no-escaping-transients! res-run [kind :pop-boundary-run] true)
+          (is (= :done (vm/value res-run)))
+          (is (<= 36 (:id-counter res-run)))
+          (is (<= (count (:heap res-run)) 2))
+          (loop [s-step vm0
+                 s-fuel vm0
+                 step-idx 0
+                 seen-depths #{}]
+            (if (or (vm/halted? s-step) (vm/blocked? s-step))
+              (do (is (= :done (vm/value s-fuel)))
+                  (is (contains? seen-depths 65))
+                  (is (contains? seen-depths 64))
+                  (is (contains? seen-depths 33))
+                  (is (contains? seen-depths 32))
+                  (is (contains? seen-depths 1))
+                  (is (contains? seen-depths 0))
+                  (is (= (snapshot-keys s-step) (snapshot-keys s-fuel)))
+                  (is (= (snapshot-keys s-step) (snapshot-keys res-run)))
+                  (is (= (snapshot-keys s-step) (snapshot-keys res-fuel-7))))
+              (let [next-step (vm/step s-step)
+                    next-fuel (rf s-fuel 1)
+                    k-depth (count (:continuation next-fuel))]
+                (assert-no-escaping-transients!
+                  next-fuel [kind :pop-step step-idx] true)
+                (is (= (snapshot-keys next-step) (snapshot-keys next-fuel))
+                    (str "Mismatch against step1 at " [kind step-idx k-depth]))
+                (recur next-step
+                       next-fuel
+                       (inc step-idx)
+                       (conj seen-depths k-depth))))))))))

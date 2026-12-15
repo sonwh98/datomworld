@@ -546,9 +546,26 @@
     (reduce conj! (transient []) v)))
 
 
+(defn- hot-pop!
+  "Pop one element from transient vector `tv`. On ClojureDart, works around
+   `TransientVector.-pop!` passing `cnt - 1` instead of `cnt - 2` to
+   `tv-editable-array-for` at multiple-of-32 tail boundaries (`cnt = 32*m + 1`
+   for `m >= 1`, which indexes a nil `VectorNode` slot in `tv-ensure-editable`)
+   and produces a fresh empty transient when `cnt <= 1`, keeping every pop O(1)."
+  #?(:clj {:inline (fn [tv] `(pop! ~tv))})
+  [tv]
+  #?(:cljd (let [n (count tv)]
+             (cond
+               (zero? n) (pop! tv)
+               (== n 1) (transient [])
+               (zero? (bit-and (dec n) 31)) (transient (pop (persistent! tv)))
+               :else (pop! tv)))
+     :default (pop! tv)))
+
+
 (defn- hot-truncate!
   [s n]
-  (if (= n (count s)) s (recur (pop! s) n)))
+  (if (= n (count s)) s (recur (hot-pop! s) n)))
 
 
 (defn stack-restore
@@ -1167,7 +1184,7 @@
                                      (editable-transient (:stack entry))
                                      (:stack-base frame))
                                    val)
-                            (pop! (editable-transient ck))
+                            (hot-pop! (editable-transient ck))
                             (:store-of frame)
                             val))
               (assoc state'
@@ -1245,9 +1262,9 @@
 
     :stream-put
     (let [val (hot-top s)
-          s1 (pop! s)
+          s1 (hot-pop! s)
           target (hot-top s1)
-          s' (pop! s1)
+          s' (hot-pop! s1)
           eff (module/make-effect :stream/put {:stream target, :val val})
           eff-res (hot-run-effect state pc frames s' k store-of eff false)]
       (if-let [blocked (:blocked eff-res)]
@@ -1257,7 +1274,7 @@
 
     :stream-cursor
     (let [sr (hot-top s)
-          s' (pop! s)
+          s' (hot-pop! s)
           {:keys [state value]}
           (engine/handle-effect
             state
@@ -1267,7 +1284,7 @@
 
     :stream-next
     (let [cr (hot-top s)
-          s' (pop! s)
+          s' (hot-pop! s)
           eff (module/make-effect :stream/next {:cursor cr})
           eff-res (hot-run-effect state pc frames s' k store-of eff false)]
       (if-let [blocked (:blocked eff-res)]
@@ -1277,7 +1294,7 @@
 
     :stream-close
     (let [sr (hot-top s)
-          s' (pop! s)
+          s' (hot-pop! s)
           {:keys [state value]}
           (engine/handle-effect
             state
@@ -1324,7 +1341,7 @@
 
     :resume
     (let [val (hot-top s)
-          s' (pop! s)
+          s' (hot-pop! s)
           ready (hot-snapshot state pc frames s' k store-of value)
           next-state (engine/resume-continuation
                        ready (nth inst 1) val stack-restore)]
@@ -1452,7 +1469,7 @@
               (if-let [frame (hot-top k)]
                 (recur state (:return-pc frame) (:frames frame)
                        (conj! (hot-truncate! s (:stack-base frame)) ret-val)
-                       (pop! k) (:store-of frame) value remaining)
+                       (hot-pop! k) (:store-of frame) value remaining)
                 (halt-stack-return state pc frames ret-val)))
 
             :jump
@@ -1461,7 +1478,7 @@
             :branch-false
             (let [val (hot-top s)]
               (recur state (if val (inc pc) (nth inst 1)) frames
-                     (pop! s) k store-of value remaining))
+                     (hot-pop! s) k store-of value remaining))
 
             :store-get
             (recur state (inc pc) frames
@@ -1477,7 +1494,7 @@
             :define
             (let [v (hot-top s)
                   next-state (engine/put-active state store-of (nth inst 1) v)
-                  s' (conj! (pop! s) v)]
+                  s' (conj! (hot-pop! s) v)]
               (recur next-state (inc pc) frames s' k store-of value remaining))
 
             :gensym

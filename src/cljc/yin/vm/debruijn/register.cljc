@@ -868,6 +868,23 @@
     (reduce conj! (transient []) v)))
 
 
+(defn- hot-pop!
+  "Pop one element from transient vector `tv`. On ClojureDart, works around
+   `TransientVector.-pop!` passing `cnt - 1` instead of `cnt - 2` to
+   `tv-editable-array-for` at multiple-of-32 tail boundaries (`cnt = 32*m + 1`
+   for `m >= 1`, which indexes a nil `VectorNode` slot in `tv-ensure-editable`)
+   and produces a fresh empty transient when `cnt <= 1`, keeping every pop O(1)."
+  #?(:clj {:inline (fn [tv] `(pop! ~tv))})
+  [tv]
+  #?(:cljd (let [n (count tv)]
+             (cond
+               (zero? n) (pop! tv)
+               (== n 1) (transient [])
+               (zero? (bit-and (dec n) 31)) (transient (pop (persistent! tv)))
+               :else (pop! tv)))
+     :default (pop! tv)))
+
+
 (defn- hot-frame
   [continuation]
   (let [n (count continuation)]
@@ -1100,7 +1117,7 @@
                         (:return-pc frame)
                         (:frames frame)
                         (hot-return-registers bodies frame eff-val)
-                        (pop! k1)
+                        (hot-pop! k1)
                         (:store-of frame)
                         eff-val)
               (halt-reg-snapshot next-state pc frames regs k1 eff-val))
@@ -1130,7 +1147,7 @@
                       (:return-pc frame)
                       (:frames frame)
                       (hot-return-registers bodies frame result)
-                      (pop! (editable-transient ck))
+                      (hot-pop! (editable-transient ck))
                       (:store-of frame)
                       result))
           (assoc state
@@ -1408,7 +1425,7 @@
                     (if-let [frame (hot-frame k)]
                       (recur state (:return-pc frame) (:frames frame)
                              (hot-return-registers bodies frame result)
-                             (pop! k) (:store-of frame) result remaining)
+                             (hot-pop! k) (:store-of frame) result remaining)
                       (halt-reg-snapshot state pc frames regs k result))
 
                     :else
@@ -1437,7 +1454,7 @@
               (if-let [frame (hot-frame k)]
                 (recur state (:return-pc frame) (:frames frame)
                        (hot-return-registers bodies frame result)
-                       (pop! k) (:store-of frame) result remaining)
+                       (hot-pop! k) (:store-of frame) result remaining)
                 (halt-reg-snapshot state pc frames regs k result)))
 
             :store-get

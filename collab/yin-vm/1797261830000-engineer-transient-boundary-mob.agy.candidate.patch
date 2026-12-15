@@ -1,5 +1,5 @@
 diff --git a/src/cljc/yin/vm/debruijn/register.cljc b/src/cljc/yin/vm/debruijn/register.cljc
-index f18e83b5..a5f53fa8 100644
+index f18e83b5..16b3f1c0 100644
 --- a/src/cljc/yin/vm/debruijn/register.cljc
 +++ b/src/cljc/yin/vm/debruijn/register.cljc
 @@ -78,12 +78,21 @@
@@ -103,7 +103,7 @@ index f18e83b5..a5f53fa8 100644
        (assoc base
               :pc pc
               :frames (:frames entry)
-@@ -827,15 +850,656 @@
+@@ -827,15 +850,674 @@
  ;; Scheduling & Protocol Implementations
  ;; =============================================================================
  
@@ -111,7 +111,8 @@ index f18e83b5..a5f53fa8 100644
 +;; helpers so `run-active-continuation` stays small enough for HotSpot C2 JIT
 +;; (`< 8000` bytecodes) while hot compute/call/return arms `recur` directly
 +;; with zero carrier allocation.
-+(deftype RegStep [state pc frames regs k store value])
++(deftype RegStep
++  [state pc frames regs k store value])
 +
 +
 +(defn- editable-transient
@@ -122,6 +123,23 @@ index f18e83b5..a5f53fa8 100644
 +         :clj (instance? clojure.lang.IEditableCollection v))
 +    (transient v)
 +    (reduce conj! (transient []) v)))
++
++
++(defn- hot-pop!
++  "Pop one element from transient vector `tv`. On ClojureDart, works around
++   `TransientVector.-pop!` passing `cnt - 1` instead of `cnt - 2` to
++   `tv-editable-array-for` at multiple-of-32 tail boundaries (`cnt = 32*m + 1`
++   for `m >= 1`, which indexes a nil `VectorNode` slot in `tv-ensure-editable`)
++   and produces a fresh empty transient when `cnt <= 1`, keeping every pop O(1)."
++  #?(:clj {:inline (fn [tv] `(pop! ~tv))})
++  [tv]
++  #?(:cljd (let [n (count tv)]
++             (cond
++               (zero? n) (pop! tv)
++               (== n 1) (transient [])
++               (zero? (bit-and (dec n) 31)) (transient (pop (persistent! tv)))
++               :else (pop! tv)))
++     :default (pop! tv)))
 +
 +
 +(defn- hot-frame
@@ -356,7 +374,7 @@ index f18e83b5..a5f53fa8 100644
 +                        (:return-pc frame)
 +                        (:frames frame)
 +                        (hot-return-registers bodies frame eff-val)
-+                        (pop! k1)
++                        (hot-pop! k1)
 +                        (:store-of frame)
 +                        eff-val)
 +              (halt-reg-snapshot next-state pc frames regs k1 eff-val))
@@ -386,7 +404,7 @@ index f18e83b5..a5f53fa8 100644
 +                      (:return-pc frame)
 +                      (:frames frame)
 +                      (hot-return-registers bodies frame result)
-+                      (pop! (editable-transient ck))
++                      (hot-pop! (editable-transient ck))
 +                      (:store-of frame)
 +                      result))
 +          (assoc state
@@ -664,7 +682,7 @@ index f18e83b5..a5f53fa8 100644
 +                    (if-let [frame (hot-frame k)]
 +                      (recur state (:return-pc frame) (:frames frame)
 +                             (hot-return-registers bodies frame result)
-+                             (pop! k) (:store-of frame) result remaining)
++                             (hot-pop! k) (:store-of frame) result remaining)
 +                      (halt-reg-snapshot state pc frames regs k result))
 +
 +                    :else
@@ -693,7 +711,7 @@ index f18e83b5..a5f53fa8 100644
 +              (if-let [frame (hot-frame k)]
 +                (recur state (:return-pc frame) (:frames frame)
 +                       (hot-return-registers bodies frame result)
-+                       (pop! k) (:store-of frame) result remaining)
++                       (hot-pop! k) (:store-of frame) result remaining)
 +                (halt-reg-snapshot state pc frames regs k result)))
 +
 +            :store-get
@@ -765,7 +783,7 @@ index f18e83b5..a5f53fa8 100644
  
  
 diff --git a/src/cljc/yin/vm/debruijn/stack.cljc b/src/cljc/yin/vm/debruijn/stack.cljc
-index 02ee1cd3..800f7f5d 100644
+index 02ee1cd3..ea2e6736 100644
 --- a/src/cljc/yin/vm/debruijn/stack.cljc
 +++ b/src/cljc/yin/vm/debruijn/stack.cljc
 @@ -192,11 +192,17 @@
@@ -791,7 +809,7 @@ index 02ee1cd3..800f7f5d 100644
  
  
  ;; =============================================================================
-@@ -525,6 +531,26 @@
+@@ -525,6 +531,43 @@
      (assoc vm :halted? true :stack [val] :value val :store-of nil)))
  
  
@@ -810,15 +828,32 @@ index 02ee1cd3..800f7f5d 100644
 +    (reduce conj! (transient []) v)))
 +
 +
++(defn- hot-pop!
++  "Pop one element from transient vector `tv`. On ClojureDart, works around
++   `TransientVector.-pop!` passing `cnt - 1` instead of `cnt - 2` to
++   `tv-editable-array-for` at multiple-of-32 tail boundaries (`cnt = 32*m + 1`
++   for `m >= 1`, which indexes a nil `VectorNode` slot in `tv-ensure-editable`)
++   and produces a fresh empty transient when `cnt <= 1`, keeping every pop O(1)."
++  #?(:clj {:inline (fn [tv] `(pop! ~tv))})
++  [tv]
++  #?(:cljd (let [n (count tv)]
++             (cond
++               (zero? n) (pop! tv)
++               (== n 1) (transient [])
++               (zero? (bit-and (dec n) 31)) (transient (pop (persistent! tv)))
++               :else (pop! tv)))
++     :default (pop! tv)))
++
++
 +(defn- hot-truncate!
 +  [s n]
-+  (if (= n (count s)) s (recur (pop! s) n)))
++  (if (= n (count s)) s (recur (hot-pop! s) n)))
 +
 +
  (defn stack-restore
    "This machine's one restore function, `base entry val -> state`
     (`yin.vm.engine.md` section 2.1; design section 4.1, item 4). `base` is
-@@ -550,13 +576,14 @@
+@@ -550,13 +593,14 @@
       envelope, so `ffi/call-result` unwraps it and checks correlation, and
       the parked call leaves `:parked` rather than accumulating.
  
@@ -840,7 +875,7 @@ index 02ee1cd3..800f7f5d 100644
    [base entry val]
    (when-not (and (= format-tag (:format entry))
                   (some #(= (:image entry) (nth % 0)) (:images base)))
-@@ -571,17 +598,42 @@
+@@ -571,17 +615,42 @@
      (let [call-id (:call-id entry)
            base (if call-id (update base :parked dissoc call-id) base)
            val (if call-id (ffi/call-result val call-id) val)
@@ -893,7 +928,7 @@ index 02ee1cd3..800f7f5d 100644
  
  
  (defn- park-entry-fns
-@@ -879,15 +931,597 @@
+@@ -879,15 +948,598 @@
  ;; Scheduling
  ;; =============================================================================
  
@@ -901,7 +936,8 @@ index 02ee1cd3..800f7f5d 100644
 +;; helpers so `run-active-continuation` stays small enough for HotSpot C2 JIT
 +;; (`< 8000` bytecodes) while hot compute/call/return arms `recur` directly
 +;; with zero carrier allocation.
-+(deftype StackStep [state pc frames s k store value])
++(deftype StackStep
++  [state pc frames s k store value])
 +
 +
 +(defn- hot-top
@@ -1132,7 +1168,7 @@ index 02ee1cd3..800f7f5d 100644
 +                                     (editable-transient (:stack entry))
 +                                     (:stack-base frame))
 +                                   val)
-+                            (pop! (editable-transient ck))
++                            (hot-pop! (editable-transient ck))
 +                            (:store-of frame)
 +                            val))
 +              (assoc state'
@@ -1210,9 +1246,9 @@ index 02ee1cd3..800f7f5d 100644
 +
 +    :stream-put
 +    (let [val (hot-top s)
-+          s1 (pop! s)
++          s1 (hot-pop! s)
 +          target (hot-top s1)
-+          s' (pop! s1)
++          s' (hot-pop! s1)
 +          eff (module/make-effect :stream/put {:stream target, :val val})
 +          eff-res (hot-run-effect state pc frames s' k store-of eff false)]
 +      (if-let [blocked (:blocked eff-res)]
@@ -1222,7 +1258,7 @@ index 02ee1cd3..800f7f5d 100644
 +
 +    :stream-cursor
 +    (let [sr (hot-top s)
-+          s' (pop! s)
++          s' (hot-pop! s)
 +          {:keys [state value]}
 +          (engine/handle-effect
 +            state
@@ -1232,7 +1268,7 @@ index 02ee1cd3..800f7f5d 100644
 +
 +    :stream-next
 +    (let [cr (hot-top s)
-+          s' (pop! s)
++          s' (hot-pop! s)
 +          eff (module/make-effect :stream/next {:cursor cr})
 +          eff-res (hot-run-effect state pc frames s' k store-of eff false)]
 +      (if-let [blocked (:blocked eff-res)]
@@ -1242,7 +1278,7 @@ index 02ee1cd3..800f7f5d 100644
 +
 +    :stream-close
 +    (let [sr (hot-top s)
-+          s' (pop! s)
++          s' (hot-pop! s)
 +          {:keys [state value]}
 +          (engine/handle-effect
 +            state
@@ -1289,7 +1325,7 @@ index 02ee1cd3..800f7f5d 100644
 +
 +    :resume
 +    (let [val (hot-top s)
-+          s' (pop! s)
++          s' (hot-pop! s)
 +          ready (hot-snapshot state pc frames s' k store-of value)
 +          next-state (engine/resume-continuation
 +                       ready (nth inst 1) val stack-restore)]
@@ -1417,7 +1453,7 @@ index 02ee1cd3..800f7f5d 100644
 +              (if-let [frame (hot-top k)]
 +                (recur state (:return-pc frame) (:frames frame)
 +                       (conj! (hot-truncate! s (:stack-base frame)) ret-val)
-+                       (pop! k) (:store-of frame) value remaining)
++                       (hot-pop! k) (:store-of frame) value remaining)
 +                (halt-stack-return state pc frames ret-val)))
 +
 +            :jump
@@ -1426,7 +1462,7 @@ index 02ee1cd3..800f7f5d 100644
 +            :branch-false
 +            (let [val (hot-top s)]
 +              (recur state (if val (inc pc) (nth inst 1)) frames
-+                     (pop! s) k store-of value remaining))
++                     (hot-pop! s) k store-of value remaining))
 +
 +            :store-get
 +            (recur state (inc pc) frames
@@ -1442,7 +1478,7 @@ index 02ee1cd3..800f7f5d 100644
 +            :define
 +            (let [v (hot-top s)
 +                  next-state (engine/put-active state store-of (nth inst 1) v)
-+                  s' (conj! (pop! s) v)]
++                  s' (conj! (hot-pop! s) v)]
 +              (recur next-state (inc pc) frames s' k store-of value remaining))
 +
 +            :gensym
@@ -1496,10 +1532,22 @@ index 02ee1cd3..800f7f5d 100644
  
  
 diff --git a/src/cljc/yin/vm/engine.cljc b/src/cljc/yin/vm/engine.cljc
-index e4cc0fbc..264773f9 100644
+index e4cc0fbc..df604956 100644
 --- a/src/cljc/yin/vm/engine.cljc
 +++ b/src/cljc/yin/vm/engine.cljc
-@@ -2701,17 +2701,36 @@
+@@ -2662,8 +2662,9 @@
+     (trace vm
+            heap
+            (update roots :data
+-                   into (mapcat (fn [id] (let [e (get heap id)]
+-                                           [(:value e) (:provenance e)]))
++                   into (mapcat (fn [id]
++                                  (let [e (get heap id)]
++                                    [(:value e) (:provenance e)]))
+                                 pins))
+            (set pins)
+            true)))
+@@ -2701,17 +2702,36 @@
                         :threshold (max (:base gc) (* 2 (count heap))))))))
  
  
@@ -1563,10 +1611,10 @@ index 2d814c0a..37e47a11 100644
            (doseq [row workloads :when (or (nil? workload) (= workload (first row)))]
 diff --git a/test/yin/vm/debruijn/transient_boundary_test.cljc b/test/yin/vm/debruijn/transient_boundary_test.cljc
 new file mode 100644
-index 00000000..f1eee457
+index 00000000..1f9f8a55
 --- /dev/null
 +++ b/test/yin/vm/debruijn/transient_boundary_test.cljc
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,600 @@
 +(ns yin.vm.debruijn.transient-boundary-test
 +  "Invariants and boundary parity tests for the transient hot loops and
 +   O(1) effect boundaries in `yin.vm.debruijn.register` and
@@ -1997,10 +2045,14 @@ index 00000000..f1eee457
 +  (reify
 +    stream/IDaoStreamReader
 +    (cursor [_ anchor] (stream/cursor delegate anchor))
++
 +    (next [_ cursor] (stream/next delegate cursor))
 +
++
 +    stream/IDaoStreamWriter
-+    (append! [_ v]
++
++    (append!
++      [_ v]
 +      (if (pos? @gate-atom)
 +        (do (swap! gate-atom dec)
 +            {:dao.stream/outcome :dao.stream/full})
@@ -2106,3 +2158,60 @@ index 00000000..f1eee457
 +              by-fuel (drive #(run-with-fuel kind 2 %) true)]
 +          (is (= by-step by-run))
 +          (is (= by-step by-fuel)))))))
++
++
++(deftest transient-continuation-pop-through-tail-boundary-and-unit-gc-test
++  ;; Regression for ClojureDart `TransientVector.-pop!` (`tv-editable-array-for`
++  ;; nil-`VectorNode` cast at `33 -> 32` / `65 -> 64` tail boundaries and
++  ;; unit-vector pops): drives a heap-reclamation-style non-tail cell-allocating
++  ;; continuation at `:gc-threshold 1` on both `:register` and `:stack` so
++  ;; `:continuation` (and `:stack`) grows past 65 frames and unwinds all the
++  ;; way down through `65 -> 64`, `33 -> 32`, and `1 -> 0`. Asserts equality
++  ;; against `IVM/step` (`step1`) at every single step as well as full `vm/run`
++  ;; and multi-step `run-fuel`.
++  (let [discard (fn [node] (app (lam [] (then node (lit nil)))))
++        spin-prog
++        (then (define 'spin
++                (lam ['n]
++                     (branch (op '= (ref-to 'n) (lit 0))
++                             (lit :done)
++                             (then (discard (op 'cell/new (ref-to 'n)))
++                                   (app (ref-to 'spin)
++                                        (op '- (ref-to 'n) (lit 1)))))))
++              (app (ref-to 'spin) (lit 36)))]
++    (doseq [kind [:register :stack]]
++      (testing (str "heap-reclamation pop down through 65->64, 33->32, and 1->0 on " kind)
++        (let [rf (fuel-runner kind)
++              vm0 (load-vm kind spin-prog {:gc-threshold 1})
++              res-run (vm/run vm0)
++              res-fuel-7 (run-with-fuel kind 7 vm0)]
++          (assert-no-escaping-transients! res-run [kind :pop-boundary-run] true)
++          (is (= :done (vm/value res-run)))
++          (is (<= 36 (:id-counter res-run)))
++          (is (<= (count (:heap res-run)) 2))
++          (loop [s-step vm0
++                 s-fuel vm0
++                 step-idx 0
++                 seen-depths #{}]
++            (if (or (vm/halted? s-step) (vm/blocked? s-step))
++              (do (is (= :done (vm/value s-fuel)))
++                  (is (contains? seen-depths 65))
++                  (is (contains? seen-depths 64))
++                  (is (contains? seen-depths 33))
++                  (is (contains? seen-depths 32))
++                  (is (contains? seen-depths 1))
++                  (is (contains? seen-depths 0))
++                  (is (= (snapshot-keys s-step) (snapshot-keys s-fuel)))
++                  (is (= (snapshot-keys s-step) (snapshot-keys res-run)))
++                  (is (= (snapshot-keys s-step) (snapshot-keys res-fuel-7))))
++              (let [next-step (vm/step s-step)
++                    next-fuel (rf s-fuel 1)
++                    k-depth (count (:continuation next-fuel))]
++                (assert-no-escaping-transients!
++                  next-fuel [kind :pop-step step-idx] true)
++                (is (= (snapshot-keys next-step) (snapshot-keys next-fuel))
++                    (str "Mismatch against step1 at " [kind step-idx k-depth]))
++                (recur next-step
++                       next-fuel
++                       (inc step-idx)
++                       (conj seen-depths k-depth))))))))))
