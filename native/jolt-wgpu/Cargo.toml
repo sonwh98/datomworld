@@ -34,3 +34,12 @@ path = "probes/headless_readback.rs"
 [[test]]
 name = "w0a_capability_matrix"
 path = "probes/w0a_capability_matrix.rs"
+
+[[test]]
+name = "p1_shared_mesh"
+path = "probes/p1_shared_mesh.rs"
+required-features = ["test-readback"]
+
+[[bin]]
+name = "p1-shaders-mac-demo"
+path = "probes/p1_mac_demo.rs"
