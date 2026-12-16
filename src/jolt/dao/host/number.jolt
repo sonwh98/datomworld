@@ -99,6 +99,30 @@
   (double x))
 
 
+;; Fixnum-length assumption: n derives from bytevector-length, exact for
+;; every reachable buffer (game scratch ≤ 204800 bytes); a ≥ 2^60 buffer
+;; would raise, not misbehave silently.
+(def ^:private scan-f32le
+  (scheme/eval-string
+    "(lambda (a limit)
+       (let ([n (bytevector-length a)])
+         (and (fxzero? (fxand n 3))
+              (let loop ([k 0])
+                (or (fx=? k n)
+                    (let ([x (bytevector-ieee-single-ref a k (endianness little))])
+                      (and (flfinite? x) (fl<= (flabs x) limit)
+                           (loop (fx+ k 4)))))))))"))
+
+
+(defn f32le-finite-in-range?
+  "Chez-local predicate over a packed little-endian float32 bytevector.
+   True when every element is finite and in the inclusive interval
+   [-limit, limit], using the limit as a double. Empty buffers pass.
+   Buffers with a partial float at the end return false."
+  [a limit]
+  (scan-f32le a (double limit)))
+
+
 (defn decimal?
   "P. True for decimal content: jolt's `BigDecimal`."
   [x]

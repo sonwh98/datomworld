@@ -89,6 +89,20 @@
         (is (= expected-hex (bytes->hex digest)))))))
 
 
+(deftest blake3-chunk-and-direct-call-boundaries
+  ;; Upstream BLAKE3 1.8.7 test_vectors.json, using its repeating 0-250
+  ;; input pattern and the first 32 bytes of each unkeyed output.
+  (doseq [[n expected]
+          [[1024 "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7"]
+           [4096 "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969"]
+           [4097 "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995"]]]
+    (let [input (bytes/from-vector (mapv #(mod % 251) (range n)))
+          digest (hash/blake3-bytes input)
+          fresh (hash/blake3-bytes input)]
+      (is (= expected (bytes->hex digest) (bytes->hex fresh)))
+      (is (not (identical? digest fresh))))))
+
+
 (deftest hash-refusals-and-immutability
   (testing "non-byte values are refused with :unsupported-value"
     (is (= :unsupported-value

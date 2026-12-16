@@ -93,6 +93,11 @@ JOLT_CRYPTO_EXPORT int jolt_crypto_random(uint8_t *out, size_t n) {
   return JC_OK;
 }
 
+/* Chez's bounded u8* call can borrow these buffers from the Scheme heap.
+ * Use both pointers synchronously and never retain them or call back.
+ * Callers must invoke this via a PLAIN active-thread foreign call (never
+ * :blocking / __collect_safe): collection may not move the borrowed
+ * bytevectors while this function reads and writes them. */
 JOLT_CRYPTO_EXPORT int jolt_crypto_blake3(const uint8_t *in, size_t n,
                                           uint8_t *out32) {
   if (!in || !out32) return JC_ARG;

@@ -8,15 +8,15 @@
    bytes (jolt's byte array) and return fresh host bytes representing the
    32-byte digest (256 bits). They leave their arguments unmodified.
 
-   Both are `:blocking` calls into native/jolt-crypto, which `bb
-   build:jolt-native` builds: BLAKE3 is the vendored upstream C reference,
-   SHA-256 the declared system libcrypto's EVP API. The input is copied into
-   caller-owned native memory (never a C string, so embedded NUL is data),
-   the digest is read back into a fresh jolt byte array, and the memory is
-   freed on every path: each native acquisition owns its own release,
-   established as soon as it is acquired (`with-native`), so a later
-   allocation or copy that fails still frees every earlier buffer, and each
-   free runs whether or not another failed.
+   Both call into native/jolt-crypto, which `bb build:jolt-native` builds:
+   BLAKE3 is the vendored upstream C reference, SHA-256 the declared system
+   libcrypto's EVP API. Small bytevector-backed BLAKE3 inputs go directly
+   through one synchronous Chez call, relying on its borrowed arguments
+   staying pinned by the active-thread rule: the wrapper trusts C `const`
+   discipline for input immutability there (no defensive copy as in the
+   blocking path). Other BLAKE3 inputs and all SHA-256
+   inputs use the blocking path with caller-owned native memory. Each
+   native acquisition establishes its own release (`with-native`).
 
    Loading this namespace is the provenance gate (§6.3): it refuses, by
    throwing, unless the wrapper writes this namespace's layout and reports
@@ -37,7 +37,8 @@
     [clojure.java.io :as io]
     [clojure.string :as str]
     [dao.host.bytes :as bytes]
-    [jolt.ffi :as ffi]))
+    [jolt.ffi :as ffi]
+    [jolt.scheme :as scheme]))
 
 
 ;; =============================================================================
@@ -78,7 +79,7 @@
           [:native :libcrypto]))
 
 
-(ffi/load-library library)
+(def ^:private loaded-library (ffi/load-library library))
 (ffi/defcfn ^:private c-layout-version "jolt_crypto_layout_version" [] :int)
 (ffi/defcfn ^:private c-provenance "jolt_crypto_provenance" [:pointer :size_t] :int)
 
@@ -170,6 +171,37 @@
     (refuse "libcrypto is older than the declared minimum")))
 
 
+;; Keep the time Chez must wait for collection bounded. Larger inputs use
+;; the blocking entry, which can release the Scheme thread during hashing.
+(def ^:private blake3-direct-max-bytes 4096)
+
+
+;; PROHIBITION: `blake3-direct` must remain a plain (non-:blocking,
+;; non-__collect_safe) active-thread foreign call. Making it collect-safe or
+;; blocking lets collection move the borrowed input/output bytevectors
+;; mid-call while C reads/writes them — silent corruption no test would
+;; catch; "consistency with sha256" is NOT a valid reason to change it.
+(def ^:private blake3-direct
+  (let [entry (ffi/find-symbol loaded-library "jolt_crypto_blake3")]
+    (when-not entry
+      (refuse-load "the library lacks jolt_crypto_blake3" {}))
+    ((scheme/eval-string
+       "(lambda (entry)
+          (let ([digest (foreign-procedure entry (u8* size_t u8*) int)])
+            (lambda (input output)
+              (let ([in (jolt-array-vec input)])
+                (and (bytevector? in)
+                     (digest in (bytevector-length in) (jolt-array-vec output)))))))")
+     entry)))
+
+
+(defn- check-status!
+  [entry status]
+  (when-not (zero? status)
+    (throw (ex-info (str "jolt-crypto " entry " failed")
+                    {:entry entry, :status status}))))
+
+
 (defn- digest
   "The 32-byte result of wrapper entry `c-fn` over `bs`, copied into a fresh
    jolt byte array."
@@ -180,11 +212,8 @@
         (when (pos? n) (ffi/write-array in bs))
         (with-native 32
           (fn [out]
-            (let [status (c-fn in n out)]
-              (when-not (zero? status)
-                (throw (ex-info (str "jolt-crypto " entry " failed")
-                                {:entry entry, :status status})))
-              (ffi/read-array out 32))))))))
+            (check-status! entry (c-fn in n out))
+            (ffi/read-array out 32)))))))
 
 
 ;; =============================================================================
@@ -203,7 +232,17 @@
   "P. 32-byte BLAKE3 digest of host bytes `bs`, returning fresh host bytes."
   [bs]
   (check-bytes! 'blake3-bytes bs)
-  (digest 'blake3-bytes c-blake3 bs))
+  (or (when (<= (alength bs) blake3-direct-max-bytes)
+        ;; Chez's ordinary u8* call borrows these bytevectors for its
+        ;; duration. The C wrapper keeps neither pointer and calls no Scheme.
+        ;; `out` must stay a fresh (byte-array 32): bytevector-backed and
+        ;; unboxed by construction — the direct call passes it unguarded.
+        (let [out (byte-array 32)]
+          (when-let [status (blake3-direct bs out)]
+            (check-status! 'blake3-bytes status)
+            out)))
+      ;; Older images may contain byte arrays with boxed backing.
+      (digest 'blake3-bytes c-blake3 bs)))
 
 
 (defn sha256-bytes

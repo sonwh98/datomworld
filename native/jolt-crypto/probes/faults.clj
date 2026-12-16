@@ -17,7 +17,8 @@
 ;;     the uninstrumented call answers.
 ;; Prints PASS/FAIL per scenario; exits nonzero on any FAIL.
 (ns faults
-  (:require [jolt.ffi :as ffi]))
+  (:require [jolt.ffi :as ffi]
+            [jolt.scheme :as scheme]))
 
 
 ;; Lane B: the child reports which host scheme launched it (silent when
@@ -149,9 +150,17 @@
   (check "verify: signature copy fails" {:fail-write 3} #(sign/verify pub msg sig) {:threw :write})
   (check "verify: the message free fails; others still released" {:fail-free 2}
          #(sign/verify pub msg sig) {:threw :free})
-  ;; hash: input, then digest buffer
+  ;; hash: small input borrows its backing; the blocking path still owns
+  ;; and cleans up its two native allocations.
   (check "blake3 success" {} #(v (hash/blake3-bytes msg)) {:value (v (hash/blake3-bytes msg))})
-  (check "blake3: digest allocation fails after input" {:fail-alloc 2} #(hash/blake3-bytes msg) {:threw :alloc})
+  (check "small blake3: no caller-owned native allocation" {:fail-alloc 1}
+         #(v (hash/blake3-bytes msg)) {:value (v (hash/blake3-bytes msg))})
+  (let [boxed ((scheme/eval-string "(lambda () (make-jolt-array (vector 97 98 99) 'byte))"))]
+    (check "boxed blake3: matches a bytevector-backed input" {}
+           #(v (hash/blake3-bytes boxed))
+           {:value (v (hash/blake3-bytes (bytes/from-vector [97 98 99])))}))
+  (check "blocking blake3: digest allocation fails after input" {:fail-alloc 2}
+         #(hash/blake3-bytes (byte-array 4097)) {:threw :alloc})
   (check "sha256: input copy fails" {:fail-write 1} #(hash/sha256-bytes msg) {:threw :write})
   (check "sha256: the digest-buffer free fails; input still released" {:fail-free 2}
          #(hash/sha256-bytes msg) {:threw :free}))
