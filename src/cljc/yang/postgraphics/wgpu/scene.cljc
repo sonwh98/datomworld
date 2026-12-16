@@ -1,0 +1,2069 @@
+(ns yang.postgraphics.wgpu.scene
+  "Portable geometry and reference shading for scene contributors."
+  (:require [dao.host.bytes :as bytes]
+            #?(:cljd ["dart:math" :as math])))
+
+
+(def EPSILON 1.0e-6)
+
+
+(defn finite-number?
+  "True when x is a number that is neither NaN nor infinite. Strict by
+   design: NaN and ±∞ are rejected at validate-frame! time rather than
+   propagated into lowering math."
+  [x]
+  (and (number? x)
+       #?(:cljs (js/isFinite x)
+          :cljd (.-isFinite ^num x)
+          ;; The jolt host (Chez) has no java.lang.Double: a NaN and an
+          ;; infinity are the only numbers whose self-difference is nonzero.
+          :jolt (zero? (- x x))
+          :clj (Double/isFinite (double x)))))
+
+
+(defn reject!
+  "Canonical postgraphics rejection: ex-info with the rejection reason in
+   the :dao.postgraphics/reason key so terminal/rejection-reason can route
+   it. Default reason is :validation-failure."
+  ([message] (reject! :validation-failure message))
+  ([reason message]
+   (throw (ex-info (str "[" (name reason) "] " message)
+                   {:dao.postgraphics/reason reason}))))
+
+
+;; ---------------------------------------------------------------------------
+;; Host transcendentals
+;; ---------------------------------------------------------------------------
+
+(defn mcos
+  [x]
+  #?(:clj (Math/cos (double x))
+     :cljs (js/Math.cos (double x))
+     :cljd (math/cos (double x))))
+
+
+(defn msin
+  [x]
+  #?(:clj (Math/sin (double x))
+     :cljs (js/Math.sin (double x))
+     :cljd (math/sin (double x))))
+
+
+(defn msqrt
+  [x]
+  #?(:clj (Math/sqrt (double x))
+     :cljs (js/Math.sqrt (double x))
+     :cljd (math/sqrt (double x))))
+
+
+(defn- mtan
+  [x]
+  #?(:clj (Math/tan (double x))
+     :cljs (js/Math.tan (double x))
+     :cljd (math/tan (double x))))
+
+
+(defn mabs
+  [x]
+  #?(:clj (Math/abs (double x))
+     :cljs (js/Math.abs (double x))
+     :cljd (let [d (double x)] (if (< d 0.0) (- d) d))))
+
+
+(defn mpow
+  [x e]
+  #?(:clj (Math/pow (double x) (double e))
+     :cljs (js/Math.pow (double x) (double e))
+     :cljd (math/pow (double x) (double e))))
+
+
+(defn mfloor
+  [x]
+  #?(:clj (long (Math/floor (double x)))
+     :cljs (js/Math.floor (double x))
+     :cljd (.floor (double x))))
+
+
+(defn mlog
+  "Natural logarithm."
+  [x]
+  #?(:clj (Math/log (double x))
+     :cljs (js/Math.log (double x))
+     :cljd (math/log (double x))))
+
+
+(defn mexp
+  "Natural exponent."
+  [x]
+  #?(:cljd (math/exp (double x))
+     :clj (Math/exp (double x))
+     :cljs (js/Math.exp (double x))))
+
+
+(defn matan2
+  "Two-argument arctangent."
+  [y x]
+  #?(:cljd (math/atan2 (double y) (double x))
+     :clj (Math/atan2 (double y) (double x))
+     :cljs (js/Math.atan2 (double y) (double x))))
+
+
+(defn mhypot
+  "Euclidean norm sqrt(x^2 + y^2) without intermediate overflow."
+  [x y]
+  (let [ax (mabs x)
+        ay (mabs y)
+        hi (max ax ay)
+        lo (min ax ay)]
+    (if (zero? hi)
+      0.0
+      (let [r (/ lo hi)]
+        (* hi (msqrt (+ 1.0 (* r r))))))))
+
+
+(def PI
+  #?(:clj Math/PI
+     :cljs js/Math.PI
+     :cljd math/pi))
+
+
+;; ---------------------------------------------------------------------------
+;; Numeric helpers
+;; ---------------------------------------------------------------------------
+
+(defn approx-zero?
+  [x]
+  (< (mabs (double x)) EPSILON))
+
+
+(defn approx-one?
+  [x]
+  (< (mabs (- (double x) 1.0)) EPSILON))
+
+
+;; ---------------------------------------------------------------------------
+;; Mat4 constructors / predicates
+;; ---------------------------------------------------------------------------
+
+(defn mat4
+  [& xs]
+  (vec (map double xs)))
+
+
+(defn identity-mat4
+  []
+  (mat4 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1))
+
+
+(defn matrix-valid-numbers?
+  [m n]
+  (and (vector? m)
+       (= n (count m))
+       (every? finite-number? m)))
+
+
+;; ---------------------------------------------------------------------------
+;; Mat4 arithmetic
+;; ---------------------------------------------------------------------------
+
+(defn mat4-mul
+  "Returns the product a·b, both column-major 16-vecs."
+  [a b]
+  (vec (for [col (range 4)
+             row (range 4)]
+         (+ (* (nth a row) (nth b (* col 4)))
+            (* (nth a (+ 4 row)) (nth b (+ (* col 4) 1)))
+            (* (nth a (+ 8 row)) (nth b (+ (* col 4) 2)))
+            (* (nth a (+ 12 row)) (nth b (+ (* col 4) 3)))))))
+
+
+(defn mat4-translation
+  [[tx ty tz]]
+  (mat4 1 0 0 0 0 1 0 0 0 0 1 0 (or tx 0.0) (or ty 0.0) (or tz 0.0) 1))
+
+
+(defn mat4-scale
+  [[sx sy sz]]
+  (mat4 (or sx 1.0) 0 0 0 0 (or sy 1.0) 0 0 0 0 (or sz 1.0) 0 0 0 0 1))
+
+
+(defn mat4-rotation-x
+  [a]
+  (let [c (mcos a) s (msin a)] (mat4 1 0 0 0 0 c s 0 0 (- s) c 0 0 0 0 1)))
+
+
+(defn mat4-rotation-y
+  [a]
+  (let [c (mcos a) s (msin a)] (mat4 c 0 (- s) 0 0 1 0 0 s 0 c 0 0 0 0 1)))
+
+
+(defn mat4-rotation-z
+  [a]
+  (let [c (mcos a) s (msin a)] (mat4 c s 0 0 (- s) c 0 0 0 0 1 0 0 0 0 1)))
+
+
+;; ---------------------------------------------------------------------------
+;; Mat4 inversion
+;; ---------------------------------------------------------------------------
+
+(defn mat4-invert
+  "Returns the inverse of column-major 16-vec m, rejecting when singular."
+  [m]
+  (let [a00 (nth m 0)
+        a01 (nth m 1)
+        a02 (nth m 2)
+        a03 (nth m 3)
+        a10 (nth m 4)
+        a11 (nth m 5)
+        a12 (nth m 6)
+        a13 (nth m 7)
+        a20 (nth m 8)
+        a21 (nth m 9)
+        a22 (nth m 10)
+        a23 (nth m 11)
+        a30 (nth m 12)
+        a31 (nth m 13)
+        a32 (nth m 14)
+        a33 (nth m 15)
+        b00 (- (* a00 a11) (* a01 a10))
+        b01 (- (* a00 a12) (* a02 a10))
+        b02 (- (* a00 a13) (* a03 a10))
+        b03 (- (* a01 a12) (* a02 a11))
+        b04 (- (* a01 a13) (* a03 a11))
+        b05 (- (* a02 a13) (* a03 a12))
+        b06 (- (* a20 a31) (* a21 a30))
+        b07 (- (* a20 a32) (* a22 a30))
+        b08 (- (* a20 a33) (* a23 a30))
+        b09 (- (* a21 a32) (* a22 a31))
+        b10 (- (* a21 a33) (* a23 a31))
+        b11 (- (* a22 a33) (* a23 a32))
+        det (+ (* b00 b11)
+               (- (* b01 b10))
+               (* b02 b09)
+               (* b03 b08)
+               (- (* b04 b07))
+               (* b05 b06))]
+    (when (approx-zero? det) (reject! "4x4 matrix is not invertible"))
+    (let [inv-det (/ 1.0 det)]
+      (mat4 (* (- (* a11 b11) (* a12 b10) (- (* a13 b09))) inv-det)
+            (* (+ (- (* a01 b11)) (* a02 b10) (- (* a03 b09))) inv-det)
+            (* (- (* a31 b05) (* a32 b04) (- (* a33 b03))) inv-det)
+            (* (+ (- (* a21 b05)) (* a22 b04) (- (* a23 b03))) inv-det)
+            (* (+ (- (* a10 b11)) (* a12 b08) (- (* a13 b07))) inv-det)
+            (* (- (* a00 b11) (* a02 b08) (- (* a03 b07))) inv-det)
+            (* (+ (- (* a30 b05)) (* a32 b02) (- (* a33 b01))) inv-det)
+            (* (- (* a20 b05) (* a22 b02) (- (* a23 b01))) inv-det)
+            (* (- (* a10 b10) (* a11 b08) (- (* a13 b06))) inv-det)
+            (* (+ (- (* a00 b10)) (* a01 b08) (- (* a03 b06))) inv-det)
+            (* (- (* a30 b04) (* a31 b02) (- (* a33 b00))) inv-det)
+            (* (+ (- (* a20 b04)) (* a21 b02) (- (* a23 b00))) inv-det)
+            (* (+ (- (* a10 b09)) (* a11 b07) (- (* a12 b06))) inv-det)
+            (* (- (* a00 b09) (* a01 b07) (- (* a02 b06))) inv-det)
+            (* (+ (- (* a30 b03)) (* a31 b01) (- (* a32 b00))) inv-det)
+            (* (- (* a20 b03) (* a21 b01) (- (* a22 b00))) inv-det)))))
+
+
+;; ---------------------------------------------------------------------------
+;; Affine 2D helpers
+;; ---------------------------------------------------------------------------
+
+(defn affine-translate-only?
+  [{:keys [m00 m01 m10 m11]}]
+  (and (approx-one? m00)
+       (approx-zero? m01)
+       (approx-zero? m10)
+       (approx-one? m11)))
+
+
+(defn affine
+  [m00 m01 m10 m11 tx ty]
+  (let [m {:m00 (double m00),
+           :m01 (double m01),
+           :m10 (double m10),
+           :m11 (double m11),
+           :tx (double tx),
+           :ty (double ty),
+           :affine-2d? true}]
+    (assoc m :translate-only? (affine-translate-only? m))))
+
+
+(defn matrix4-translation-only?
+  [m]
+  (and (approx-one? (nth m 0))
+       (approx-zero? (nth m 1))
+       (approx-zero? (nth m 2))
+       (approx-zero? (nth m 3))
+       (approx-zero? (nth m 4))
+       (approx-one? (nth m 5))
+       (approx-zero? (nth m 6))
+       (approx-zero? (nth m 7))
+       (approx-zero? (nth m 8))
+       (approx-zero? (nth m 9))
+       (approx-one? (nth m 10))
+       (approx-zero? (nth m 11))
+       (approx-zero? (nth m 14))
+       (approx-one? (nth m 15))))
+
+
+(defn matrix4-affine?
+  "Non-throwing predicate: true when the 16-vec m is a valid 2D-affine
+   transform (no perspective/Z coupling). Callers that want a specific
+   rejection message guard on this; matrix4->affine rejects directly."
+  [m]
+  (and (approx-zero? (nth m 2))
+       (approx-zero? (nth m 3))
+       (approx-zero? (nth m 6))
+       (approx-zero? (nth m 7))
+       (approx-one? (nth m 10))
+       (approx-zero? (nth m 11))
+       (approx-zero? (nth m 14))
+       (approx-one? (nth m 15))))
+
+
+(defn axis-aligned-2d?
+  "True when a column-major mat4 keeps axis-aligned rects axis-aligned in 2D:
+   an affine 2D transform with a positive diagonal XY linear part, identity Z
+   basis, and zero Z translation. Rotation, 3D tilt/translation, reflection,
+   shear, and perspective do not."
+  [mat]
+  (and (matrix4-affine? mat)
+       (approx-zero? (nth mat 1))
+       (approx-zero? (nth mat 4))
+       (approx-zero? (nth mat 8))
+       (approx-zero? (nth mat 9))
+       (> (double (nth mat 0)) EPSILON)
+       (> (double (nth mat 5)) EPSILON)))
+
+
+(defn matrix4->affine
+  [m]
+  (when-not (matrix4-affine? m)
+    (reject! "4x4 matrix must be 2D-affine for 2D lowering"))
+  (affine (nth m 0) (nth m 4) (nth m 1) (nth m 5) (nth m 12) (nth m 13)))
+
+
+(defn singular-2d-transform?
+  "True when the 2D affine model transform collapses area."
+  [model-m]
+  (when model-m
+    (let [{:keys [m00 m01 m10 m11]} (matrix4->affine model-m)]
+      (<= (mabs (- (* m00 m11) (* m01 m10))) 1.0e-12))))
+
+
+(defn transform-point
+  [{:keys [m00 m01 m10 m11 tx ty]} [x y]]
+  [(+ (* m00 x) (* m01 y) tx) (+ (* m10 x) (* m11 y) ty)])
+
+
+(defn transformed-rect
+  [m [x y w h]]
+  (let [points [(transform-point m [x y]) (transform-point m [(+ x w) y])
+                (transform-point m [(+ x w) (+ y h)])
+                (transform-point m [x (+ y h)])]
+        xs (map first points)
+        ys (map second points)
+        min-x (apply min xs)
+        max-x (apply max xs)
+        min-y (apply min ys)
+        max-y (apply max ys)]
+    [min-x min-y (- max-x min-x) (- max-y min-y)]))
+
+
+(defn cart-rect->screen
+  [[x y w h] viewport-height]
+  [x (- viewport-height (+ y h)) w h])
+
+
+(defn resolve-clip-rect
+  [m rect viewport-height]
+  (let [[x y w h] rect]
+    (if (:translate-only? m)
+      [(+ x (:tx m)) (- viewport-height (+ y (:ty m) h)) w h]
+      {:clip/quad (mapv (fn [pt]
+                          (let [[sx sy] (transform-point m pt)]
+                            [sx (- viewport-height sy)]))
+                        [[x y] [(+ x w) y] [(+ x w) (+ y h)] [x (+ y h)]])
+       :clip/bounds (cart-rect->screen (transformed-rect m rect) viewport-height)})))
+
+
+(defn affine-scale-x
+  "Screen-space scale factor of a 2D-affine 16-vec (column-major) matrix:
+   the length of the transformed x-axis basis, sqrt(m00² + m01²).  Backends
+   divide stroke widths by this so strokes stay constant in screen pixels
+   under scale transforms."
+  [m]
+  (msqrt (+ (* (nth m 0) (nth m 0)) (* (nth m 1) (nth m 1)))))
+
+
+(defn image-fit-rect
+  "Maps a :draw/image source sub-rect into a destination rect under a fit
+   mode, returning [dst-x dst-y dst-w dst-h src-x src-y src-w src-h].
+   dst is the op rect [x y w h]; src is [sx sy sw sh] in source pixels.
+     :fill    stretch source over the whole destination
+     :contain scale to fit inside dst, letterboxing the short axis
+     :cover   scale to cover dst, cropping the source's overflowing axis
+     :none    centre-crop at source pixel size (no scaling)"
+  [fit [x y w h] [sx sy sw sh]]
+  (let [x (double x)
+        y (double y)
+        w (double w)
+        h (double h)
+        sx (double sx)
+        sy (double sy)
+        sw (double sw)
+        sh (double sh)]
+    (case fit
+      :contain (let [scale (min (/ w sw) (/ h sh))
+                     fw (* sw scale)
+                     fh (* sh scale)]
+                 [(+ x (/ (- w fw) 2.0)) (+ y (/ (- h fh) 2.0)) fw fh sx sy sw
+                  sh])
+      :cover (let [scale (max (/ w sw) (/ h sh))
+                   fw (/ w scale)
+                   fh (/ h scale)]
+               [x y w h (+ sx (/ (- sw fw) 2.0)) (+ sy (/ (- sh fh) 2.0)) fw
+                fh])
+      :none (let [vw (min sw w)
+                  vh (min sh h)]
+              [(+ x (/ (- w vw) 2.0)) (+ y (/ (- h vh) 2.0)) vw vh
+               (+ sx (/ (- sw vw) 2.0)) (+ sy (/ (- sh vh) 2.0)) vw vh])
+      ;; :fill and any unknown fit fall through to a straight stretch.
+      [x y w h sx sy sw sh])))
+
+
+;; ---------------------------------------------------------------------------
+;; op->mat4
+;; ---------------------------------------------------------------------------
+
+(defn- matrix-op->mat4
+  [mat]
+  (cond
+    (matrix-valid-numbers? mat 16) (mapv double mat)
+    (matrix-valid-numbers? mat 9)
+    (let [[m00 m01 m02 m10 m11 m12 m20 m21 m22] mat]
+      (mat4 m00 m10 0.0 m20 m01 m11 0.0 m21 0.0 0.0 1.0 0.0 m02 m12 0.0 m22))
+    :else (reject! "matrix must be a 9- or 16-element numeric vector")))
+
+
+(defn op->mat4
+  [op]
+  (if-let [mat (:matrix op)]
+    (matrix-op->mat4 mat)
+    (let [translate (or (:translate op) [0.0 0.0 0.0])
+          scale (or (:scale op) [1.0 1.0 1.0])
+          rotate (let [r (:rotate op)]
+                   (cond (nil? r) [0.0 0.0 0.0]
+                         (number? r) [0.0 0.0 (double r)]
+                         (and (vector? r) (= 3 (count r))) (mapv double r)
+                         :else (reject!
+                                 "rotate must be a number or [rx ry rz]")))]
+      (when-not (or (and (vector? translate) (= 2 (count translate)))
+                    (and (vector? translate) (= 3 (count translate))))
+        (reject! "translate must be [x y] or [x y z]"))
+      (when-not (or (and (vector? scale) (= 2 (count scale)))
+                    (and (vector? scale) (= 3 (count scale))))
+        (reject! "scale must be [x y] or [x y z]"))
+      (let [[rx ry rz] rotate]
+        (-> (mat4-translation translate)
+            (mat4-mul (mat4-rotation-z rz))
+            (mat4-mul (mat4-rotation-y ry))
+            (mat4-mul (mat4-rotation-x rx))
+            (mat4-mul (mat4-scale scale)))))))
+
+
+;; ---------------------------------------------------------------------------
+;; Camera / projection
+;; ---------------------------------------------------------------------------
+
+(defn- jitter-projection
+  "v8-4 §4.3: apply the op's optional :camera3d/jitter sub-pixel NDC offset by
+   pre-multiplying the projection matrix by T(jx, jy, 0), which shifts projected
+   NDC by [jx jy] uniformly across all view depths for both :perspective and
+   :orthographic cameras. An op without :camera3d/jitter returns projection
+   untouched, so pre-v8-4 camera matrices stay byte-identical."
+  [projection op]
+  (if-let [[jx jy] (:camera3d/jitter op)]
+    (when projection
+      (mat4-mul (mat4-translation [(double jx) (double jy) 0.0]) projection))
+    projection))
+
+
+(defn camera-view-matrix
+  [op]
+  (if-let [vmat (:camera3d/view-matrix op)]
+    (mapv double vmat)
+    (let [pos (get op :camera3d/position [0.0 0.0 0.0])
+          rot (get op :camera3d/rotation [0.0 0.0 0.0])
+          [rx ry rz] rot
+          camera-world (-> (mat4-translation pos)
+                           (mat4-mul (mat4-rotation-z rz))
+                           (mat4-mul (mat4-rotation-y ry))
+                           (mat4-mul (mat4-rotation-x rx)))]
+      (mat4-invert camera-world))))
+
+
+(defn build-camera
+  [op width height]
+  (let [projection (if-let [matrix (:camera3d/projection-matrix op)]
+                     (mapv double matrix)
+                     (case (:camera3d/projection op)
+                       :perspective (let [fov (double (:camera3d/fov op))
+                                          near (double (:camera3d/near op))
+                                          far (double (:camera3d/far op))
+                                          aspect (double (get op
+                                                              :camera3d/aspect
+                                                              (/ width height)))
+                                          f (/ 1.0 (mtan (/ (* fov PI) 360.0)))
+                                          z-range (- near far)]
+                                      (mat4 (/ f aspect)
+                                            0.0
+                                            0.0
+                                            0.0
+                                            0.0
+                                            f
+                                            0.0
+                                            0.0
+                                            0.0
+                                            0.0
+                                            (/ far z-range)
+                                            -1.0
+                                            0.0
+                                            0.0
+                                            (/ (* near far) z-range)
+                                            0.0))
+                       :orthographic (let [left (double (:camera3d/left op))
+                                           right (double (:camera3d/right op))
+                                           bottom (double (:camera3d/bottom op))
+                                           top (double (:camera3d/top op))
+                                           near (double (:camera3d/near op))
+                                           far (double (:camera3d/far op))]
+                                       (mat4 (/ 2.0 (- right left))
+                                             0.0
+                                             0.0
+                                             0.0
+                                             0.0
+                                             (/ 2.0 (- top bottom))
+                                             0.0
+                                             0.0
+                                             0.0
+                                             0.0
+                                             (/ 1.0 (- near far))
+                                             0.0
+                                             (- (/ (+ right left) (- right left)))
+                                             (- (/ (+ top bottom) (- top bottom)))
+                                             (/ near (- near far))
+                                             1.0))
+                       nil))
+        view (camera-view-matrix op)]
+    (mat4-mul (jitter-projection projection op) view)))
+
+
+(defn camera-pos-from-view-matrix
+  [view-matrix]
+  (let [inv (mat4-invert (mapv double view-matrix))]
+    [(nth inv 12) (nth inv 13) (nth inv 14)]))
+
+
+;; ---------------------------------------------------------------------------
+;; Projection
+;; ---------------------------------------------------------------------------
+
+(defn clip-coords
+  "Transform object-space vertex v (vec3) through 16-vec mvp into
+   homogeneous clip space, returning [x y z w] (no perspective divide)."
+  [mvp v]
+  (let [[vx vy vz] (mapv double v)]
+    [(+ (* (nth mvp 0) vx) (* (nth mvp 4) vy) (* (nth mvp 8) vz) (nth mvp 12))
+     (+ (* (nth mvp 1) vx) (* (nth mvp 5) vy) (* (nth mvp 9) vz) (nth mvp 13))
+     (+ (* (nth mvp 2) vx) (* (nth mvp 6) vy) (* (nth mvp 10) vz) (nth mvp 14))
+     (+ (* (nth mvp 3) vx)
+        (* (nth mvp 7) vy)
+        (* (nth mvp 11) vz)
+        (nth mvp 15))]))
+
+
+(defn clip->screen
+  "Perspective-divide a clip-space [x y z w] and map to the viewport,
+   returning screen coords, NDC z, and 1/w for perspective-correct interp.
+   Guard w <= EPSILON before the divide (v11 §5.1): callers present
+   unclipped vertices only after near clipping, which guarantees w > ε."
+  [[x y z w] viewport-width viewport-height]
+  (when (<= (double w) EPSILON)
+    (reject! (str "Perspective divide requires w > " EPSILON
+                  ", observed " w "; near-clip before projecting")))
+  (let [inv-w (/ 1.0 w)
+        ndc-x (* x inv-w)
+        ndc-y (* y inv-w)
+        ndc-z (* z inv-w)]
+    {:screen-x (* (+ ndc-x 1.0) 0.5 (double viewport-width)),
+     :screen-y (* (- 1.0 ndc-y) 0.5 (double viewport-height)),
+     :z-ndc ndc-z,
+     :inv-w inv-w}))
+
+
+(defn project
+  "Project vertex v through mvp, returning screen coords, NDC z, and 1/w
+   for perspective-correct interpolation."
+  [mvp v viewport-width viewport-height]
+  (clip->screen (clip-coords mvp v) viewport-width viewport-height))
+
+
+;; ---------------------------------------------------------------------------
+;; Vec3
+;; ---------------------------------------------------------------------------
+
+(defn vec3-sub
+  [a b]
+  [(- (nth a 0) (nth b 0)) (- (nth a 1) (nth b 1)) (- (nth a 2) (nth b 2))])
+
+
+(defn vec3-add
+  [a b]
+  [(+ (nth a 0) (nth b 0)) (+ (nth a 1) (nth b 1)) (+ (nth a 2) (nth b 2))])
+
+
+(defn dot3
+  [a b]
+  (+ (* (nth a 0) (nth b 0)) (* (nth a 1) (nth b 1)) (* (nth a 2) (nth b 2))))
+
+
+(defn vec3-normalize
+  [v]
+  (let [x (double (nth v 0))
+        y (double (nth v 1))
+        z (double (nth v 2))
+        len (msqrt (+ (* x x) (* y y) (* z z)))]
+    (if (< len EPSILON) [0.0 0.0 0.0] [(/ x len) (/ y len) (/ z len)])))
+
+
+;; ---------------------------------------------------------------------------
+;; Normal transform (inverse-transpose of model 3x3)
+;; ---------------------------------------------------------------------------
+
+(defn normal-matrix
+  "Precompute the model matrix inverse for repeated normal transforms.
+   Returns a 16-vec to pass to apply-normal-matrix once per vertex,
+   so the 4x4 inversion is done once per draw rather than per vertex."
+  [m]
+  (mat4-invert m))
+
+
+(defn apply-normal-matrix
+  "Transforms a vec3 normal by the inverse-transpose of the upper-left 3x3,
+   given a precomputed inverse from normal-matrix.  NOT renormalised."
+  [inv normal]
+  (let [x (double (nth normal 0))
+        y (double (nth normal 1))
+        z (double (nth normal 2))]
+    [(+ (* (nth inv 0) x) (* (nth inv 1) y) (* (nth inv 2) z))
+     (+ (* (nth inv 4) x) (* (nth inv 5) y) (* (nth inv 6) z))
+     (+ (* (nth inv 8) x) (* (nth inv 9) y) (* (nth inv 10) z))]))
+
+
+(defn inverse-transpose-3x3
+  "Transforms a vec3 normal by the inverse-transpose of the upper-left
+   3x3 of the given 16-vec model matrix.  Result is NOT renormalised."
+  [m normal]
+  (apply-normal-matrix (mat4-invert m) normal))
+
+
+;; ---------------------------------------------------------------------------
+;; Near-plane clipping
+;; ---------------------------------------------------------------------------
+
+(defn- interp-clip-vertex
+  [va vb t]
+  (let [[xa ya za wa] va
+        [xb yb zb wb] vb
+        td (double t)]
+    [(+ (double xa) (* td (- (double xb) (double xa))))
+     (+ (double ya) (* td (- (double yb) (double ya))))
+     (+ (double za) (* td (- (double zb) (double za))))
+     (+ (double wa) (* td (- (double wb) (double wa))))]))
+
+
+;; Leave a representable gap above the divide guard and snap synthesized
+;; coordinates to the boundary to avoid cancellation at the intersection.
+(def ^:private clip-w-min (* EPSILON 1.000001))
+
+
+(defn- depth-distance
+  [plane v]
+  (case plane
+    :w (- (double (nth v 3)) clip-w-min)
+    :near (double (nth v 2))
+    :far (- (double (nth v 3)) (double (nth v 2)))))
+
+
+(defn- depth-intersection
+  [plane a b t]
+  (let [v (interp-clip-vertex a b t)]
+    (case plane
+      :w (assoc v 3 clip-w-min)
+      :near (assoc v 2 0.0)
+      :far (assoc v 2 (nth v 3)))))
+
+
+(defn- clip-line-against-plane
+  [v1 v2 plane]
+  (let [d1 (double (depth-distance plane v1))
+        d2 (double (depth-distance plane v2))
+        in1 (>= d1 0.0)
+        in2 (>= d2 0.0)]
+    (cond (and in1 in2) [v1 v2]
+          (and (not in1) (not in2)) nil
+          :else (let [t (/ d1 (- d1 d2))
+                      vi (depth-intersection plane v1 v2 t)]
+                  (if in1 [v1 vi] [vi v2])))))
+
+
+(defn clip-line-near
+  [v1 v2]
+  (when-let [pair (clip-line-against-plane v1 v2 :w)]
+    (clip-line-against-plane (nth pair 0) (nth pair 1) :near)))
+
+
+(defn- clip-triangle-against-plane
+  [v1 v2 v3 plane]
+  (let [d1 (double (depth-distance plane v1))
+        d2 (double (depth-distance plane v2))
+        d3 (double (depth-distance plane v3))
+        in1 (>= d1 0.0)
+        in2 (>= d2 0.0)
+        in3 (>= d3 0.0)
+        in-count (+ (if in1 1 0) (if in2 1 0) (if in3 1 0))]
+    (case in-count
+      3 [[v1 v2 v3]]
+      0 []
+      1 (let [[in-v out-v1 out-v2 d-in d-o1 d-o2] (cond in1 [v1 v2 v3 d1 d2 d3]
+                                                        in2 [v2 v3 v1 d2 d3 d1]
+                                                        in3 [v3 v1 v2 d3 d1 d2])
+              i1 (depth-intersection plane in-v out-v1 (/ d-in (- d-in d-o1)))
+              i2 (depth-intersection plane in-v out-v2 (/ d-in (- d-in d-o2)))]
+          [[in-v i1 i2]])
+      2 (let [[out-v in-v1 in-v2 d-out d-i1 d-i2]
+              (cond (not in1) [v1 v2 v3 d1 d2 d3]
+                    (not in2) [v2 v3 v1 d2 d3 d1]
+                    (not in3) [v3 v1 v2 d3 d1 d2])
+              i1 (depth-intersection plane in-v1 out-v (/ d-i1 (- d-i1 d-out)))
+              i2 (depth-intersection plane in-v2 out-v (/ d-i2 (- d-i2 d-out)))]
+          [[in-v1 i1 in-v2] [in-v2 i1 i2]]))))
+
+
+(defn clip-triangle-near
+  [v1 v2 v3]
+  (let [after-w (clip-triangle-against-plane v1 v2 v3 :w)]
+    (reduce (fn [acc [a b c]]
+              (into acc (clip-triangle-against-plane a b c :near)))
+            []
+            after-w)))
+
+
+;; ---------------------------------------------------------------------------
+;; Attribute-carrying near-plane clipping
+;;
+;; Same Sutherland-Hodgman against the homogeneous near frustum (w-plane then
+;; z-plane), but carrying a per-vertex attribute bundle (a vector of attribute
+;; vectors, e.g. [uv normal world-pos color]) through, interpolating every
+;; attribute at synthesized vertices by the same t as the clip-space
+;; intersection so all per-vertex data stays continuous across the boundary.
+;; ---------------------------------------------------------------------------
+
+(defn- interp-attr
+  [attr-a attr-b t]
+  (let [td (double t)]
+    (mapv (fn [a b] (+ (double a) (* td (- (double b) (double a)))))
+          attr-a
+          attr-b)))
+
+
+(defn- interp-bundle
+  [bundle-a bundle-b t]
+  (mapv (fn [a b] (interp-attr a b t)) bundle-a bundle-b))
+
+
+(defn- clip-triangle-plane-attrs
+  "Returns a vector of {:verts [v1 v2 v3] :attrs [b1 b2 b3]} for the clip of
+   triangle (v1 v2 v3) with bundles (b1 b2 b3) against one plane."
+  [v1 v2 v3 b1 b2 b3 plane]
+  (let [d1 (double (depth-distance plane v1))
+        d2 (double (depth-distance plane v2))
+        d3 (double (depth-distance plane v3))
+        in1 (>= d1 0.0)
+        in2 (>= d2 0.0)
+        in3 (>= d3 0.0)
+        in-count (+ (if in1 1 0) (if in2 1 0) (if in3 1 0))]
+    (case in-count
+      3 [{:verts [v1 v2 v3], :attrs [b1 b2 b3]}]
+      0 []
+      1 (let [[in-v out-v1 out-v2 in-b out-b1 out-b2 d-in d-o1 d-o2]
+              (cond in1 [v1 v2 v3 b1 b2 b3 d1 d2 d3]
+                    in2 [v2 v3 v1 b2 b3 b1 d2 d3 d1]
+                    in3 [v3 v1 v2 b3 b1 b2 d3 d1 d2])
+              t1 (/ d-in (- d-in d-o1))
+              t2 (/ d-in (- d-in d-o2))]
+          [{:verts [in-v (depth-intersection plane in-v out-v1 t1)
+                    (depth-intersection plane in-v out-v2 t2)],
+            :attrs [in-b (interp-bundle in-b out-b1 t1)
+                    (interp-bundle in-b out-b2 t2)]}])
+      2 (let [[out-v in-v1 in-v2 out-b in-b1 in-b2 d-out d-i1 d-i2]
+              (cond (not in1) [v1 v2 v3 b1 b2 b3 d1 d2 d3]
+                    (not in2) [v2 v3 v1 b2 b3 b1 d2 d3 d1]
+                    (not in3) [v3 v1 v2 b3 b1 b2 d3 d1 d2])
+              t1 (/ d-i1 (- d-i1 d-out))
+              t2 (/ d-i2 (- d-i2 d-out))
+              i1 (depth-intersection plane in-v1 out-v t1)
+              i2 (depth-intersection plane in-v2 out-v t2)
+              ib1 (interp-bundle in-b1 out-b t1)
+              ib2 (interp-bundle in-b2 out-b t2)]
+          [{:verts [in-v1 i1 in-v2], :attrs [in-b1 ib1 in-b2]}
+           {:verts [in-v2 i1 i2], :attrs [in-b2 ib1 ib2]}]))))
+
+
+(defn clip-triangle-near-attrs
+  "Near-clip triangle (v1 v2 v3 clip-space [x y z w]) carrying per-vertex
+   bundles (b1 b2 b3).  Returns a vector of {:verts :attrs} maps."
+  [v1 v2 v3 b1 b2 b3]
+  (let [after-w (clip-triangle-plane-attrs v1 v2 v3 b1 b2 b3 :w)]
+    (reduce (fn [acc {[a b c] :verts, [ab bb cb] :attrs}]
+              (into acc (clip-triangle-plane-attrs a b c ab bb cb :near)))
+            []
+            after-w)))
+
+
+(defn- clip-line-plane-attrs
+  [v1 v2 b1 b2 plane]
+  (let [d1 (double (depth-distance plane v1))
+        d2 (double (depth-distance plane v2))
+        in1 (>= d1 0.0)
+        in2 (>= d2 0.0)]
+    (cond (and in1 in2) {:verts [v1 v2], :attrs [b1 b2]}
+          (and (not in1) (not in2)) nil
+          :else (let [t (/ d1 (- d1 d2))
+                      vi (depth-intersection plane v1 v2 t)
+                      bi (interp-bundle b1 b2 t)]
+                  (if in1
+                    {:verts [v1 vi], :attrs [b1 bi]}
+                    {:verts [vi v2], :attrs [bi b2]})))))
+
+
+(defn clip-line-near-attrs
+  "Near-clip line (v1 v2 clip-space [x y z w]) carrying bundles (b1 b2).
+   Returns {:verts :attrs} or nil if fully clipped."
+  [v1 v2 b1 b2]
+  (when-let [{[a b] :verts, [ab bb] :attrs}
+             (clip-line-plane-attrs v1 v2 b1 b2 :w)]
+    (clip-line-plane-attrs a b ab bb :near)))
+
+
+(defn clip-triangle-depth-attrs
+  "Clip a triangle and its attributes to the homogeneous depth volume."
+  [v1 v2 v3 b1 b2 b3]
+  (into []
+        (mapcat (fn [{[a b c] :verts, [ab bb cb] :attrs}]
+                  (clip-triangle-plane-attrs a b c ab bb cb :far)))
+        (clip-triangle-near-attrs v1 v2 v3 b1 b2 b3)))
+
+
+(defn clip-line-depth-attrs
+  "Clip a line and its attributes to the homogeneous depth volume."
+  [v1 v2 b1 b2]
+  (when-let [{[a b] :verts, [ab bb] :attrs}
+             (clip-line-near-attrs v1 v2 b1 b2)]
+    (clip-line-plane-attrs a b ab bb :far)))
+
+
+(defn- finite-vector?
+  [n xs]
+  (and (vector? xs) (= n (count xs)) (every? finite-number? xs)))
+
+
+(defn valid-pose?
+  [pose]
+  (when (map? pose)
+    (let [{:keys [position orientation]} pose]
+      (and (finite-vector? 3 position)
+           (finite-vector? 4 orientation)
+           (<= (mabs (- (msqrt (reduce + (map #(* (double %) (double %)) orientation))) 1.0)) 1.0e-4)))))
+
+
+(defn- quaternion-mul
+  [[x y z w] [a b c d]]
+  [(+ (* w a) (* x d) (* y c) (- (* z b)))
+   (+ (* w b) (* y d) (* z a) (- (* x c)))
+   (+ (* w c) (* z d) (* x b) (- (* y a)))
+   (- (* w d) (* x a) (* y b) (* z c))])
+
+
+(defn pose-point
+  [{:keys [position orientation]} [a b c]]
+  (let [[x y z w] orientation
+        inverse [(- x) (- y) (- z) w]
+        rotated (quaternion-mul (quaternion-mul orientation [a b c 0]) inverse)
+        norm-squared (reduce + (map #(* (double %) (double %)) orientation))]
+    (mapv + position (map #(/ % norm-squared) (take 3 rotated)))))
+
+
+(defn compose-poses
+  [parent local]
+  (let [orientation (quaternion-mul (:orientation parent) (:orientation local))
+        norm (msqrt (reduce + (map #(* (double %) (double %)) orientation)))]
+    {:position (pose-point parent (:position local))
+     :orientation (mapv #(/ % norm) orientation)}))
+
+
+;; ---------------------------------------------------------------------------
+;; sRGB ↔ linear
+;; ---------------------------------------------------------------------------
+
+(defn srgb->linear
+  "Convert an sRGB [r g b a] colour to linear space.  Alpha passes through."
+  [[r g b a]]
+  (let [f (fn [c]
+            (if (<= c 0.04045)
+              (/ c 12.92)
+              (mpow (/ (+ c 0.055) 1.055) 2.4)))]
+    [(f (double r)) (f (double g)) (f (double b)) (double a)]))
+
+
+(defn linear->srgb
+  "Convert a linear [r g b a] colour to sRGB space.  Alpha passes through."
+  [[r g b a]]
+  (let [f (fn [c]
+            (if (<= c 0.0031308)
+              (* c 12.92)
+              (- (* 1.055 (mpow c (/ 1.0 2.4))) 0.055)))]
+    [(f (double r)) (f (double g)) (f (double b)) (double a)]))
+
+
+;; ---------------------------------------------------------------------------
+;; Per-vertex attribute resolution
+;; ---------------------------------------------------------------------------
+
+(defn vertex-attrs
+  "Returns the resolved per-vertex attributes for vertex index i of op.
+   Returns [uv normal world-pos color].  Per-vertex :colors take precedence
+   over op :fill.  Defaults: uv [0 0], normal = vertex position, color = fill
+   or [1 1 1 1]."
+  [op i]
+  (let [verts (:vertices op)
+        v (nth verts i)
+        default-color (get op :fill [1.0 1.0 1.0 1.0])
+        per-vertex-colors (:colors op)]
+    [(nth (:uvs op) i [0.0 0.0]) (nth (:normals op) i v) v
+     (if per-vertex-colors (nth per-vertex-colors i) default-color)]))
+
+
+;; ---------------------------------------------------------------------------
+;; Texture sampling
+;; ---------------------------------------------------------------------------
+
+(defn- wrap-coord
+  [c mode]
+  (case mode
+    :repeat (let [t (mod c 1.0)] (if (neg? t) (+ t 1.0) t))
+    :mirror (let [t (mod c 2.0)] (if (< t 1.0) t (- 2.0 t)))
+    :clamp (max 0.0 (min 1.0 c))
+    (max 0.0 (min 1.0 c))))
+
+
+(defn- texel-byte
+  "Reads the byte at flat index idx from an RGBA buffer.  Uses aget for JS
+   typed arrays / arrays (the web ImageData buffer, which `nth` would scan
+   linearly), and nth for clj vectors and Dart Uint8List."
+  [rgba idx]
+  #?(:cljs (if (number? (.-length rgba)) (aget rgba idx) (nth rgba idx))
+     :clj (nth rgba idx)
+     :cljd (nth rgba idx)))
+
+
+(defn- sample-rgba-at
+  "Sample a single pixel from an RGBA flat array at integer texel coords.
+   The array holds 0–255 byte values (the natural image/Uint8List storage);
+   the result is normalized to [0,1]."
+  [rgba w x y]
+  (let [idx (* 4 (+ (* (int y) (int w)) (int x)))]
+    [(/ (double (texel-byte rgba idx)) 255.0)
+     (/ (double (texel-byte rgba (+ idx 1))) 255.0)
+     (/ (double (texel-byte rgba (+ idx 2))) 255.0)
+     (/ (double (texel-byte rgba (+ idx 3))) 255.0)]))
+
+
+(defn- sample-level
+  "Sample a single mip level {:rgba [r g b a …] :width w :height h} at UV
+   (u, v) with :wrap/:filter.  :rgba holds 0–255 byte values; returns
+   [r g b a] in [0,1]."
+  [{:keys [rgba width height]} u v wrap filter]
+  (let [w (int width)
+        h (int height)
+        u' (wrap-coord u wrap)
+        v' (wrap-coord v wrap)
+        tx (* u' (dec w))
+        ty (* v' (dec h))]
+    (if (= filter :nearest)
+      (sample-rgba-at rgba w (+ tx 0.5) (+ ty 0.5))
+      (let [x0 (int tx)
+            y0 (int ty)
+            x1 (min (inc x0) (dec w))
+            y1 (min (inc y0) (dec h))
+            fx (- tx x0)
+            fy (- ty y0)
+            c00 (sample-rgba-at rgba w x0 y0)
+            c01 (sample-rgba-at rgba w x0 y1)
+            c10 (sample-rgba-at rgba w x1 y0)
+            c11 (sample-rgba-at rgba w x1 y1)]
+        (mapv (fn [i]
+                (+ (* (nth c00 i) (- 1 fx) (- 1 fy))
+                   (* (nth c01 i) (- 1 fx) fy)
+                   (* (nth c10 i) fx (- 1 fy))
+                   (* (nth c11 i) fx fy)))
+              (range 4))))))
+
+
+(defn sample-texture
+  "Sample a texture at UV (u, v).  opts: :wrap :filter :mip-level :levels.
+   When :levels (a vector of {:rgba :width :height} mip levels, finest first)
+   is present and :mip-level > 0, trilinear-interpolate across the two nearest
+   levels; otherwise sample the base {:rgba :width :height} at level 0.  :rgba
+   holds 0–255 byte values; returns [r g b a] in [0,1]."
+  [texture u v
+   {:keys [wrap filter mip-level levels], :or {wrap :clamp, filter :linear}}]
+  (if (and (seq levels) (number? mip-level) (pos? mip-level))
+    (let [max-lvl (dec (count levels))
+          lod (min (double mip-level) (double max-lvl))
+          l0 (int (mfloor lod))
+          l1 (min max-lvl (inc l0))
+          f (- lod l0)
+          c0 (sample-level (nth levels l0) u v wrap filter)
+          c1 (sample-level (nth levels l1) u v wrap filter)]
+      (mapv (fn [i] (+ (* (nth c0 i) (- 1.0 f)) (* (nth c1 i) f))) (range 4)))
+    (sample-level texture u v wrap filter)))
+
+
+(defn generate-mipmaps
+  "Given base RGBA bytes (0–255 values) and dimensions, returns a vector of
+   successively halved mip levels, each {:rgba <bytes> :width :height}.
+   Level 0 is the base; each subsequent level averages 2×2 blocks of the
+   previous, halving each dimension (floored, min 1) until 1×1."
+  [rgba width height]
+  (loop [levels [{:rgba rgba, :width (int width), :height (int height)}]]
+    (let [{prev :rgba, pw :width, ph :height} (peek levels)
+          nw (max 1 (quot pw 2))
+          nh (max 1 (quot ph 2))]
+      (if (and (== nw pw) (== nh ph))
+        levels
+        (let [out (loop [y 0
+                         acc (transient [])]
+                    (if (< y nh)
+                      (recur (inc y)
+                             (loop [x 0
+                                    acc acc]
+                               (if (< x nw)
+                                 (let [x0 (* 2 x)
+                                       y0 (* 2 y)
+                                       x1 (min (dec pw) (inc x0))
+                                       y1 (min (dec ph) (inc y0))
+                                       o00 (* 4 (+ (* y0 pw) x0))
+                                       o10 (* 4 (+ (* y0 pw) x1))
+                                       o01 (* 4 (+ (* y1 pw) x0))
+                                       o11 (* 4 (+ (* y1 pw) x1))
+                                       avg (fn [k]
+                                             (quot
+                                               (+ (texel-byte prev (+ o00 k))
+                                                  (texel-byte prev (+ o10 k))
+                                                  (texel-byte prev (+ o01 k))
+                                                  (texel-byte prev (+ o11 k)))
+                                               4))]
+                                   (recur (inc x)
+                                          (-> acc
+                                              (conj! (avg 0))
+                                              (conj! (avg 1))
+                                              (conj! (avg 2))
+                                              (conj! (avg 3)))))
+                                 acc)))
+                      (persistent! acc)))]
+          (recur (conj levels {:rgba out, :width nw, :height nh})))))))
+
+
+(defn mip-level-for-triangle
+  "Floating-point LOD for a triangle from its screen-space UV derivatives.
+   Vertices are screen (x,y) with per-vertex (u,v); tex-w/tex-h scale UV to
+   texels.  Returns log2(rho) where rho = max over screen x/y of the texel
+   gradient magnitude, or 0.0 when the surface is magnified (rho ≤ 1) or the
+   triangle is degenerate."
+  [x0 y0 u0 v0 x1 y1 u1 v1 x2 y2 u2 v2 tex-w tex-h]
+  (let [det (+ (* (- y1 y2) (- x0 x2)) (* (- x2 x1) (- y0 y2)))]
+    (if (zero? det)
+      0.0
+      (let [tw (double tex-w)
+            th (double tex-h)
+            du-dx (/ (+ (* u0 (- y1 y2)) (* u1 (- y2 y0)) (* u2 (- y0 y1))) det)
+            dv-dx (/ (+ (* v0 (- y1 y2)) (* v1 (- y2 y0)) (* v2 (- y0 y1))) det)
+            du-dy (/ (+ (* u0 (- x2 x1)) (* u1 (- x0 x2)) (* u2 (- x1 x0))) det)
+            dv-dy (/ (+ (* v0 (- x2 x1)) (* v1 (- x0 x2)) (* v2 (- x1 x0))) det)
+            ax (* du-dx tw)
+            bx (* dv-dx th)
+            ay (* du-dy tw)
+            by (* dv-dy th)
+            rho-x (msqrt (+ (* ax ax) (* bx bx)))
+            rho-y (msqrt (+ (* ay ay) (* by by)))
+            rho (max rho-x rho-y)]
+        (if (> rho 1.0) (/ (mlog rho) (mlog 2.0)) 0.0)))))
+
+
+;; ---------------------------------------------------------------------------
+;; Blinn-Phong lighting (linear space)
+;; ---------------------------------------------------------------------------
+
+(defn blinn-phong
+  "Compute Blinn-Phong lighting in linear space.  Returns [r g b] (no alpha).
+   material: {:diffuse [r g b] :specular [r g b]? :shininess n? :emissive [r g b]?}
+   lights:   sequence of {:kind :ambient|:directional|:point …}
+   normal, world-pos: vec3.  camera-pos: vec3."
+  [{:keys [diffuse specular shininess emissive], :or {shininess 32.0}} lights
+   camera-pos normal world-pos]
+  (let [Kd (or diffuse [1.0 1.0 1.0])
+        Ks (or specular [0.0 0.0 0.0])
+        Ke (or emissive [0.0 0.0 0.0])
+        view-dir (vec3-normalize (vec3-sub camera-pos world-pos))
+        [ar ag ab dr dg db sr sg sb]
+        (reduce
+          (fn [[ar ag ab dr dg db sr sg sb] light]
+            ;; v4 §Lighting Equation operates in linear space; frame
+            ;; light colours arrive as sRGB, so linearise before
+            ;; accumulating.
+            (let [lc (srgb->linear (conj (vec (:color light)) 1.0))
+                  intensity (double (get light :intensity 1.0))]
+              (case (:kind light)
+                :ambient [(+ ar (* (nth lc 0) intensity))
+                          (+ ag (* (nth lc 1) intensity))
+                          (+ ab (* (nth lc 2) intensity)) dr dg db sr sg sb]
+                :directional (let [L (vec3-normalize (:direction light))
+                                   n-l (max 0.0 (dot3 normal L))
+                                   H (vec3-normalize
+                                       (vec3-add L view-dir))
+                                   n-h (max 0.0 (dot3 normal H))
+                                   spec (mpow n-h shininess)]
+                               [ar ag ab (+ dr (* (nth lc 0) n-l intensity))
+                                (+ dg (* (nth lc 1) n-l intensity))
+                                (+ db (* (nth lc 2) n-l intensity))
+                                (+ sr (* (nth lc 0) spec intensity))
+                                (+ sg (* (nth lc 1) spec intensity))
+                                (+ sb (* (nth lc 2) spec intensity))])
+                :point
+                (let [to-light (vec3-sub (:position light) world-pos)
+                      dist (msqrt (dot3 to-light to-light))
+                      range (double (or (:range light) 100.0))
+                      L (vec3-normalize to-light)
+                      n-l (max 0.0 (dot3 normal L))
+                      H (vec3-normalize (vec3-add L view-dir))
+                      n-h (max 0.0 (dot3 normal H))
+                      spec (mpow n-h shininess)
+                      atten (let [t (- 1.0 (/ dist range))]
+                              (if (pos? t) (* t t) 0.0))]
+                  [ar ag ab (+ dr (* (nth lc 0) n-l intensity atten))
+                   (+ dg (* (nth lc 1) n-l intensity atten))
+                   (+ db (* (nth lc 2) n-l intensity atten))
+                   (+ sr (* (nth lc 0) spec intensity atten))
+                   (+ sg (* (nth lc 1) spec intensity atten))
+                   (+ sb (* (nth lc 2) spec intensity atten))])
+                [ar ag ab dr dg db sr sg sb])))
+          [0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0]
+          lights)]
+    [(+ (* (nth Kd 0) ar) (* (nth Kd 0) dr) (* (nth Ks 0) sr) (nth Ke 0))
+     (+ (* (nth Kd 1) ag) (* (nth Kd 1) dg) (* (nth Ks 1) sg) (nth Ke 1))
+     (+ (* (nth Kd 2) ab) (* (nth Kd 2) db) (* (nth Ks 2) sb) (nth Ke 2))]))
+
+
+;; ---------------------------------------------------------------------------
+;; Fragment shading
+;; ---------------------------------------------------------------------------
+
+(defn- clamp01
+  [c]
+  (max 0.0 (min 1.0 (double c))))
+
+
+(defn shade-mesh-fragment
+  "Shade a single fragment for a mesh draw.  Returns [r g b a] in sRGB,
+   clamped to [0,1] so HDR lighting does not overflow the 8-bit sink.
+   draw keys used: :op, :lights, :camera-pos, :lighting-enabled, :texture.
+   Texture sampling :texture/wrap and :texture/filter are read from :op."
+  [draw uv normal world-pos color]
+  (let [op (:op draw)
+        tex-source (:texture draw)
+        tex-sample (when tex-source
+                     (sample-texture tex-source
+                                     (nth uv 0)
+                                     (nth uv 1)
+                                     {:wrap (get op :texture/wrap :clamp),
+                                      :filter (get op :texture/filter :linear),
+                                      :levels (:levels tex-source),
+                                      :mip-level (:mip-level draw)}))
+        ;; v4 §Texture Modulation: fragment.rgba = texture.rgba ×
+        ;; color.rgba
+        ;; (matches the GPU shader's `texColor * input.color`).  Untextured
+        ;; fragments fall through to the per-vertex/fill colour unchanged.
+        tex-result (if tex-sample
+                     [(* (nth tex-sample 0) (nth color 0))
+                      (* (nth tex-sample 1) (nth color 1))
+                      (* (nth tex-sample 2) (nth color 2))
+                      (* (nth tex-sample 3) (nth color 3))]
+                     color)
+        linear-color (srgb->linear tex-result)]
+    (if (:lighting-enabled draw)
+      (let [material (cond-> {:diffuse [(nth linear-color 0)
+                                        (nth linear-color 1)
+                                        (nth linear-color 2)]}
+                       (get op :material/specular)
+                       (assoc :specular (get op :material/specular))
+                       (get op :material/shininess)
+                       (assoc :shininess (get op :material/shininess))
+                       (get op :material/emissive)
+                       (assoc :emissive
+                              (srgb->linear (conj (vec (get op :material/emissive))
+                                                  1.0))))
+            lit (blinn-phong material
+                             (:lights draw)
+                             (:camera-pos draw)
+                             normal
+                             world-pos)
+            result [(nth lit 0) (nth lit 1) (nth lit 2) (nth linear-color 3)]
+            srgb (linear->srgb result)]
+        [(clamp01 (nth srgb 0)) (clamp01 (nth srgb 1)) (clamp01 (nth srgb 2))
+         (clamp01 (nth srgb 3))])
+      [(clamp01 (nth tex-result 0)) (clamp01 (nth tex-result 1))
+       (clamp01 (nth tex-result 2)) (clamp01 (nth tex-result 3))])))
+
+
+;; ---------------------------------------------------------------------------
+;; Triangle rasterizer
+;; ---------------------------------------------------------------------------
+
+(defn- edge-fn
+  [ax ay bx by px py]
+  (- (* (- px ax) (- by ay)) (* (- py ay) (- bx ax))))
+
+
+(defn rasterize-triangle!
+  "Rasterize a triangle.  v0-v2 are projected vertices with :x :y :z :inv-w
+   and per-vertex attributes (:uv :normal :world-pos :color).  Sink is a map
+   of callbacks: {:put-pixel! :depth-get :depth-set! :viewport-w :viewport-h
+   :clips :depth-test? :depth-write? :shade-fn}.  shade-fn is called as
+   (shade-fn uv normal world-pos color) and must return [r g b a]."
+  [v0 v1 v2
+   {:keys [put-pixel! depth-get depth-set! viewport-w viewport-h clips
+           depth-test? depth-write? shade-fn fast-color?]}]
+  (let [raw-area (edge-fn (:x v0) (:y v0) (:x v1) (:y v1) (:x v2) (:y v2))]
+    (when (> (mabs raw-area) EPSILON)
+      ;; Normalize to positive winding by swapping v1/v2 when needed, so
+      ;; the top-left fill rule below applies consistently; both input
+      ;; windings still rasterize identically.
+      (let [[v0 v1 v2 area]
+            (if (neg? raw-area) [v0 v2 v1 (- raw-area)] [v0 v1 v2 raw-area])
+            x0 (:x v0)
+            y0 (:y v0)
+            z0 (:z v0)
+            iw0 (:inv-w v0)
+            x1 (:x v1)
+            y1 (:y v1)
+            z1 (:z v1)
+            iw1 (:inv-w v1)
+            x2 (:x v2)
+            y2 (:y v2)
+            z2 (:z v2)
+            iw2 (:inv-w v2)
+            ;; Pre-extract per-vertex attribute components outside the
+            ;; pixel loop so the hot path below uses direct scalar
+            ;; arithmetic — no closures, no mapv/range allocations.
+            uv0-0 (nth (:uv v0) 0)
+            uv0-1 (nth (:uv v0) 1)
+            uv1-0 (nth (:uv v1) 0)
+            uv1-1 (nth (:uv v1) 1)
+            uv2-0 (nth (:uv v2) 0)
+            uv2-1 (nth (:uv v2) 1)
+            n0-0 (nth (:normal v0) 0)
+            n0-1 (nth (:normal v0) 1)
+            n0-2 (nth (:normal v0) 2)
+            n1-0 (nth (:normal v1) 0)
+            n1-1 (nth (:normal v1) 1)
+            n1-2 (nth (:normal v1) 2)
+            n2-0 (nth (:normal v2) 0)
+            n2-1 (nth (:normal v2) 1)
+            n2-2 (nth (:normal v2) 2)
+            p0-0 (nth (:world-pos v0) 0)
+            p0-1 (nth (:world-pos v0) 1)
+            p0-2 (nth (:world-pos v0) 2)
+            p1-0 (nth (:world-pos v1) 0)
+            p1-1 (nth (:world-pos v1) 1)
+            p1-2 (nth (:world-pos v1) 2)
+            p2-0 (nth (:world-pos v2) 0)
+            p2-1 (nth (:world-pos v2) 1)
+            p2-2 (nth (:world-pos v2) 2)
+            c0-0 (nth (:color v0) 0)
+            c0-1 (nth (:color v0) 1)
+            c0-2 (nth (:color v0) 2)
+            c0-3 (nth (:color v0) 3)
+            c1-0 (nth (:color v1) 0)
+            c1-1 (nth (:color v1) 1)
+            c1-2 (nth (:color v1) 2)
+            c1-3 (nth (:color v1) 3)
+            c2-0 (nth (:color v2) 0)
+            c2-1 (nth (:color v2) 1)
+            c2-2 (nth (:color v2) 2)
+            c2-3 (nth (:color v2) 3)
+            ;; axis-aligned bounding box
+            min-x (max 0.0 (mfloor (min x0 x1 x2)))
+            max-x (min (dec viewport-w) (mfloor (max x0 x1 x2)))
+            min-y (max 0.0 (mfloor (min y0 y1 y2)))
+            max-y (min (dec viewport-h) (mfloor (max y0 y1 y2)))
+            ;; Top-left fill rule: boundary pixels of a shared edge belong
+            ;; to exactly one of the adjacent triangles.  Include the
+            ;; boundary (bias -EPSILON) for top/left edges, exclude it
+            ;; (strict >, bias 0) otherwise — so seams render once, not
+            ;; twice.
+            top-left? (fn [dx dy] (or (> dy 0.0) (and (= dy 0.0) (< dx 0.0))))
+            bias0 (if (top-left? (- x1 x2) (- y1 y2)) (- EPSILON) 0.0)
+            bias1 (if (top-left? (- x2 x0) (- y2 y0)) (- EPSILON) 0.0)
+            bias2 (if (top-left? (- x0 x1) (- y0 y1)) (- EPSILON) 0.0)]
+        (loop [py (int min-y)]
+          (when (<= py (int max-y))
+            (loop [px (int min-x)]
+              (when (<= px (int max-x))
+                (let [cx (+ 0.5 (double px))
+                      cy (+ 0.5 (double py))
+                      w0 (edge-fn x1 y1 x2 y2 cx cy)
+                      w1 (edge-fn x2 y2 x0 y0 cx cy)
+                      w2 (edge-fn x0 y0 x1 y1 cx cy)]
+                  (when (and (> w0 bias0) (> w1 bias1) (> w2 bias2))
+                    (when (or (empty? clips)
+                              (some (fn [[cx' cy' cw ch]]
+                                      (and (>= px cx')
+                                           (>= py cy')
+                                           (< px (+ cx' cw))
+                                           (< py (+ cy' ch))))
+                                    clips))
+                      (let [b0 (/ w0 area)
+                            b1 (/ w1 area)
+                            b2 (/ w2 area)
+                            z-interp (+ (* b0 z0) (* b1 z1) (* b2 z2))]
+                        (when (or (not depth-test?)
+                                  (let [current (depth-get px py)]
+                                    (< z-interp current)))
+                          (when depth-write? (depth-set! px py z-interp))
+                          (let [denom (+ (* b0 iw0) (* b1 iw1) (* b2 iw2))
+                                c0 (/ (* b0 iw0) denom)
+                                c1 (/ (* b1 iw1) denom)
+                                c2 (/ (* b2 iw2) denom)
+                                ;; All per-fragment attribute interpolation
+                                ;; is direct scalar arithmetic — no
+                                ;; closures, no mapv/range allocations in
+                                ;; the hot path.
+                                ic0 (+ (* c0 c0-0) (* c1 c1-0) (* c2 c2-0))
+                                ic1 (+ (* c0 c0-1) (* c1 c1-1) (* c2 c2-1))
+                                ic2 (+ (* c0 c0-2) (* c1 c1-2) (* c2 c2-2))
+                                ic3 (+ (* c0 c0-3) (* c1 c1-3) (* c2 c2-3))]
+                            (if fast-color?
+                              ;; Unlit, untextured meshes: the fragment is
+                              ;; the perspective-correct vertex colour,
+                              ;; clamped. Skip uv/normal/world-pos and the
+                              ;; shade closure entirely — this is the hot
+                              ;; path for vertex-coloured meshes (e.g. the
+                              ;; voxel chunk), avoiding ~4 vector
+                              ;; allocations and a closure call per
+                              ;; fragment.
+                              (put-pixel! px
+                                          py
+                                          (clamp01 ic0)
+                                          (clamp01 ic1)
+                                          (clamp01 ic2)
+                                          (clamp01 ic3))
+                              (let [iu0
+                                    (+ (* c0 uv0-0) (* c1 uv1-0) (* c2 uv2-0))
+                                    iu1
+                                    (+ (* c0 uv0-1) (* c1 uv1-1) (* c2 uv2-1))
+                                    in0 (+ (* c0 n0-0) (* c1 n1-0) (* c2 n2-0))
+                                    in1 (+ (* c0 n0-1) (* c1 n1-1) (* c2 n2-1))
+                                    in2 (+ (* c0 n0-2) (* c1 n1-2) (* c2 n2-2))
+                                    ip0 (+ (* c0 p0-0) (* c1 p1-0) (* c2 p2-0))
+                                    ip1 (+ (* c0 p0-1) (* c1 p1-1) (* c2 p2-1))
+                                    ip2 (+ (* c0 p0-2) (* c1 p1-2) (* c2 p2-2))
+                                    uv [iu0 iu1]
+                                    normal (vec3-normalize [in0 in1 in2])
+                                    world-pos [ip0 ip1 ip2]
+                                    color [ic0 ic1 ic2 ic3]
+                                    [r g b a]
+                                    (shade-fn uv normal world-pos color)]
+                                (put-pixel! px py r g b a))))))))
+                  (recur (inc px)))))
+            (recur (inc py))))))))
+
+
+;; ---------------------------------------------------------------------------
+;; Line rasterizer (DDA)
+;; ---------------------------------------------------------------------------
+
+(defn rasterize-line!
+  "Rasterize a line segment from v0 to v1 (projected vertices).  DDA with
+   depth test and write."
+  [v0 v1
+   {:keys [put-pixel! depth-get depth-set! viewport-w viewport-h clips
+           depth-test? depth-write? color-fn]}]
+  (let [x0 (:x v0)
+        y0 (:y v0)
+        z0 (:z v0)
+        x1 (:x v1)
+        y1 (:y v1)
+        z1 (:z v1)
+        dx (- x1 x0)
+        dy (- y1 y0)
+        steps (max (mabs dx) (mabs dy))
+        steps (if (< steps 1.0) 1.0 steps)]
+    (loop [i 0.0]
+      (when (<= i steps)
+        (let [t (/ i steps)
+              x (+ x0 (* dx t))
+              y (+ y0 (* dy t))
+              z (+ z0 (* (- z1 z0) t))
+              px (int x)
+              py (int y)]
+          (when (and (>= px 0) (< px viewport-w) (>= py 0) (< py viewport-h))
+            (when (or (empty? clips)
+                      (some (fn [[cx cy cw ch]]
+                              (and (>= px cx)
+                                   (>= py cy)
+                                   (< px (+ cx cw))
+                                   (< py (+ cy ch))))
+                            clips))
+              (when (or (not depth-test?) (< z (depth-get px py)))
+                (when depth-write? (depth-set! px py z))
+                (let [[r g b a] (color-fn t)] (put-pixel! px py r g b a)))))
+          (recur (+ i 1.0)))))))
+
+
+;; ---------------------------------------------------------------------------
+;; 3D render pass
+;; ---------------------------------------------------------------------------
+
+(defn prepare-vertex
+  "Transform an object-space vertex into clip space plus its world-space
+   lighting bundle [uv normal world-pos color].  world-pos uses model-m;
+   normal uses normal-m (the precomputed inverse-transpose of model-m, so the
+   4x4 inversion happens once per draw).  Returns {:clip [x y z w] :bundle}."
+  [mvp model-m normal-m vert attrs]
+  (let [[uv obj-normal _obj-pos color] attrs
+        [vx vy vz] vert
+        world-pos [(+ (* (nth model-m 0) vx)
+                      (* (nth model-m 4) vy)
+                      (* (nth model-m 8) vz)
+                      (nth model-m 12))
+                   (+ (* (nth model-m 1) vx)
+                      (* (nth model-m 5) vy)
+                      (* (nth model-m 9) vz)
+                      (nth model-m 13))
+                   (+ (* (nth model-m 2) vx)
+                      (* (nth model-m 6) vy)
+                      (* (nth model-m 10) vz)
+                      (nth model-m 14))]
+        normal (vec3-normalize (apply-normal-matrix normal-m
+                                                    obj-normal))]
+    {:clip (clip-coords mvp vert), :bundle [uv normal world-pos color]}))
+
+
+(defn- screen-vertex
+  "Assemble a rasterizer vertex from a (possibly clipped) clip-space position
+   and its carried [uv normal world-pos color] bundle."
+  [clip bundle viewport-w viewport-h]
+  (let [proj (clip->screen clip viewport-w viewport-h)
+        [uv normal world-pos color] bundle]
+    {:x (:screen-x proj),
+     :y (:screen-y proj),
+     :z (:z-ndc proj),
+     :inv-w (:inv-w proj),
+     :uv uv,
+     :normal normal,
+     :world-pos world-pos,
+     :color color}))
+
+
+(defn render-3d!
+  "Render 3D draws from a lowered pass into the injected sink.
+   Sink: {:put-pixel! :depth-get :depth-set! :viewport-w :viewport-h}.
+   Draw keys consumed: :pipeline :op :mvp :model-m :lights :camera-pos
+   :lighting-enabled :depth-test :depth-write :clips :texture.
+   Each primitive is depth clipped in clip space before projection."
+  [pass sink]
+  (let [vp-w (:viewport-w sink)
+        vp-h (:viewport-h sink)
+        base-sink {:put-pixel! (:put-pixel! sink),
+                   :depth-get (:depth-get sink),
+                   :depth-set! (:depth-set! sink),
+                   :viewport-w vp-w,
+                   :viewport-h vp-h}]
+    (doseq [draw (:draws pass)]
+      (let [pipeline (:pipeline draw)
+            sink' (assoc base-sink
+                         :clips (:clips draw)
+                         :depth-test? (:depth-test draw)
+                         :depth-write? (:depth-write draw))]
+        (case pipeline
+          :clear nil ; handled by caller
+          :camera-reset nil
+          (:mesh-3d :draw-3d)
+          (let [op (:op draw)
+                mvp (:mvp draw)
+                model-m (:model-m draw)
+                normal-m (normal-matrix model-m)
+                verts (:vertices op)
+                indices (:indices op)
+                tex (:texture draw)
+                ;; Trilinear mipmapping is per-triangle: the LOD comes
+                ;; from the triangle's screen-space UV derivatives, so
+                ;; the shade closure is rebuilt per sub-triangle only
+                ;; when the texture carries a mip pyramid.  Untextured /
+                ;; un-mipped draws reuse one closure for the whole draw.
+                mipped? (boolean (:levels tex))
+                ;; Unlit + untextured meshes shade to the interpolated
+                ;; vertex colour; the rasterizer takes a closure-free
+                ;; fast path.
+                fast-color? (and (not (:lighting-enabled draw)) (nil? tex))
+                base-shade (fn [uv n wp c]
+                             (shade-mesh-fragment draw uv n wp c))
+                tri-sink (assoc sink'
+                                :shade-fn base-shade
+                                :fast-color? fast-color?)]
+            (doseq [tri indices]
+              (let [p0 (prepare-vertex mvp
+                                       model-m
+                                       normal-m
+                                       (nth verts (nth tri 0))
+                                       (vertex-attrs op (nth tri 0)))
+                    p1 (prepare-vertex mvp
+                                       model-m
+                                       normal-m
+                                       (nth verts (nth tri 1))
+                                       (vertex-attrs op (nth tri 1)))
+                    p2 (prepare-vertex mvp
+                                       model-m
+                                       normal-m
+                                       (nth verts (nth tri 2))
+                                       (vertex-attrs op (nth tri 2)))]
+                (doseq [{[c0 c1 c2] :verts, [b0 b1 b2] :attrs}
+                        (clip-triangle-depth-attrs (:clip p0)
+                                                   (:clip p1)
+                                                   (:clip p2)
+                                                   (:bundle p0)
+                                                   (:bundle p1)
+                                                   (:bundle p2))]
+                  (let [sv0 (screen-vertex c0 b0 vp-w vp-h)
+                        sv1 (screen-vertex c1 b1 vp-w vp-h)
+                        sv2 (screen-vertex c2 b2 vp-w vp-h)
+                        sink''
+                        (if mipped?
+                          (let [lod (mip-level-for-triangle
+                                      (:x sv0)
+                                      (:y sv0)
+                                      (nth (:uv sv0) 0)
+                                      (nth (:uv sv0) 1)
+                                      (:x sv1)
+                                      (:y sv1)
+                                      (nth (:uv sv1) 0)
+                                      (nth (:uv sv1) 1)
+                                      (:x sv2)
+                                      (:y sv2)
+                                      (nth (:uv sv2) 0)
+                                      (nth (:uv sv2) 1)
+                                      (:width tex)
+                                      (:height tex))
+                                draw' (assoc draw :mip-level lod)]
+                            (assoc sink'
+                                   :shade-fn
+                                   (fn [uv n wp c]
+                                     (shade-mesh-fragment draw' uv n wp c))))
+                          tri-sink)]
+                    (rasterize-triangle! sv0 sv1 sv2 sink''))))))
+          :line-3d
+          ;; Lines are unlit and single-coloured: their colour lives in
+          ;; the op's :color, so collapse it into :fill (clearing
+          ;; per-vertex :colors) before vertex-attrs resolves it.  This
+          ;; mirrors pack/unlit-line-draw, which both GPU backends apply;
+          ;; without it the software path falls back to the white :fill
+          ;; default and every line renders white.
+          (let [base-op (:op draw)
+                op (assoc base-op
+                          :fill (get base-op :color [1.0 1.0 1.0 1.0])
+                          :colors nil)
+                mvp (:mvp draw)
+                model-m (:model-m draw)
+                normal-m (normal-matrix model-m)
+                verts (:vertices op)
+                edges (:edges op)]
+            (when edges
+              (doseq [[i0 i1] edges]
+                (let [p0 (prepare-vertex mvp
+                                         model-m
+                                         normal-m
+                                         (nth verts i0)
+                                         (vertex-attrs op i0))
+                      p1 (prepare-vertex mvp
+                                         model-m
+                                         normal-m
+                                         (nth verts i1)
+                                         (vertex-attrs op i1))]
+                  (when-let [{[c0 c1] :verts, [b0 b1] :attrs}
+                             (clip-line-depth-attrs (:clip p0)
+                                                    (:clip p1)
+                                                    (:bundle p0)
+                                                    (:bundle p1))]
+                    (let [col0 (nth b0 3)
+                          col1 (nth b1 3)]
+                      (rasterize-line!
+                        (screen-vertex c0 b0 vp-w vp-h)
+                        (screen-vertex c1 b1 vp-w vp-h)
+                        (assoc sink'
+                               :color-fn
+                               (fn [t]
+                                 [(+ (* (nth col0 0) (- 1 t)) (* (nth col1 0) t))
+                                  (+ (* (nth col0 1) (- 1 t)) (* (nth col1 1) t))
+                                  (+ (* (nth col0 2) (- 1 t)) (* (nth col1 2) t))
+                                  (+ (* (nth col0 3) (- 1 t))
+                                     (* (nth col1 3) t))])))))))))
+          nil)))))
+
+
+(defn sample-texture-2d
+  "WebGPU normalized bilinear CLAMP_TO_EDGE: texel centers at (i+0.5)/size.
+   Separate from the legacy 3D sampler so its existing contract is preserved."
+  [{:keys [rgba width height]} u v]
+  (let [tx (- (* u width) 0.5) ty (- (* v height) 0.5)
+        x0 (int (mfloor tx)) y0 (int (mfloor ty))
+        fx (- tx x0) fy (- ty y0)
+        texel (fn [x y]
+                (let [x (max 0 (min (dec width) x)) y (max 0 (min (dec height) y))
+                      offset (* 4 (+ x (* width y)))]
+                  (mapv (fn [i]
+                          (/ (double (if (bytes/bytes? rgba)
+                                       (bytes/get rgba (+ offset i))
+                                       (texel-byte rgba (+ offset i)))) 255.0))
+                        (range 4))))
+        a (texel x0 y0) b (texel (inc x0) y0)
+        c (texel x0 (inc y0)) d (texel (inc x0) (inc y0))]
+    (mapv (fn [i]
+            (+ (* (nth a i) (- 1 fx) (- 1 fy))
+               (* (nth b i) fx (- 1 fy))
+               (* (nth c i) (- 1 fx) fy)
+               (* (nth d i) fx fy))) (range 4))))
+
+
+(defn pixel-at-cartesian
+  "RGBA bytes at y-up integer pixel (x,y) in top-down native readback storage."
+  [data width height x y]
+  (let [offset (* 4 (+ x (* width (- height 1 y))))]
+    (mapv #(bytes/get data (+ offset %)) (range 4))))
+
+
+;; ---------------------------------------------------------------------------
+;; v8-3 reference evaluators: cascaded directional shadows + SSAO
+;;
+;; Pure portable counterparts of the GPU kernels (v8 §4). They take injected
+;; accessor closures (:depth-at and friends) instead of host arrays, so the
+;; same code runs on every host; nothing here reads GPU output.
+;; ---------------------------------------------------------------------------
+
+(defn select-cascade
+  "Deterministic CSM cascade selection (v8 §4.1). split-depths are the
+   strictly increasing view-depth far bounds of cascades 0..n-1; the first
+   cascade whose split-depth reaches view-depth wins, and fragments beyond the
+   last bound clamp to the final cascade. No automatic fitting — splits are
+   producer-authored upstream."
+  [split-depths view-depth]
+  (let [d (double view-depth)]
+    (or (first (keep-indexed (fn [i split]
+                               (when (<= d (double split)) i))
+                             split-depths))
+        (dec (count split-depths)))))
+
+
+(defn- shadow-uv
+  "Map a world position through a column-major world-to-shadow matrix to
+   normalized top-down shadow-map UVs (v=0 at ndc-y=+1, matching render-3d!
+   and WebGPU render targets) plus the projected light depth in v2 NDC z [0,1].
+   Returns nil outside the light frustum (outside is lit per v5 §5.2)."
+  [world-to-shadow world-pos]
+  (let [[x y z w] (clip-coords world-to-shadow world-pos)]
+    (when (> (double w) EPSILON)
+      (let [ndc-x (/ x w) ndc-y (/ y w) ndc-z (/ z w)]
+        (when (and (<= -1.0 ndc-x 1.0) (<= -1.0 ndc-y 1.0) (<= 0.0 ndc-z 1.0))
+          {:u (* 0.5 (+ 1.0 ndc-x)), :v (* 0.5 (- 1.0 ndc-y)), :depth ndc-z})))))
+
+
+(defn sample-csm-pcf-2x2
+  "Fixed 2×2 PCF shadow visibility for one fragment (v5 §5.2 / v8 §4.1).
+   shadow-map is {:width w :height h :depth-at (fn [tx ty] -> stored light
+   depth in [0,1])} sampled at texel centers. The projected depth minus the
+   explicit nonnegative bias is compared against the four clamped neighboring
+   depth texels around the projected coordinate; the four visibility bits
+   average. Returns 1.0 (lit) outside the light frustum."
+  [{:keys [width height depth-at]} world-to-shadow bias world-pos]
+  (let [w (int width) h (int height)]
+    (if-let [{:keys [u v depth]} (shadow-uv world-to-shadow world-pos)]
+      (let [cx (- (* u w) 0.5)
+            cy (- (* v h) 0.5)
+            x0 (int (mfloor cx))
+            y0 (int (mfloor cy))
+            clamp-x (fn [tx] (max 0 (min (dec w) tx)))
+            clamp-y (fn [ty] (max 0 (min (dec h) ty)))
+            ref (- depth (double bias))
+            lit (fn [tx ty]
+                  (if (<= ref (double (depth-at (clamp-x tx) (clamp-y ty)))) 1.0 0.0))]
+        (/ (+ (lit x0 y0) (lit (inc x0) y0) (lit x0 (inc y0)) (lit (inc x0) (inc y0)))
+           4.0))
+      1.0)))
+
+
+(defn cascade-texel-density
+  "Shadow texels per world unit for one cascade of a directional light: the
+   map width times the NDC-x gradient of the column-major world-to-shadow
+   matrix, halved because NDC spans two units. A directional light matrix is
+   affine, so the gradient is position independent; a degenerate or
+   perspective row yields 0.0. Cascades covering a wider frustum slice over
+   the same map size step this density down (v8 §6 v8-3 gate)."
+  [world-to-shadow map-width]
+  (let [w (double (nth world-to-shadow 15 0.0))
+        gradient (msqrt (+ (mpow (double (nth world-to-shadow 0)) 2.0)
+                           (mpow (double (nth world-to-shadow 4)) 2.0)
+                           (mpow (double (nth world-to-shadow 8)) 2.0)))]
+    (if (or (< (mabs w) EPSILON) (< gradient EPSILON))
+      0.0
+      (* (double map-width) 0.5 (/ gradient (mabs w))))))
+
+
+;; --- SSAO (v8 §4.2): fixed revisioned hemisphere kernel + bilateral blur ---
+
+(def ssao-kernel-size-r1
+  "Revisioned :ssao-r1 hemisphere kernel sample count."
+  16)
+
+
+(defn- radical-inverse
+  "Van der Corput radical inverse of n in an integer base ≥ 2, pure integer
+   digit arithmetic so the sequence is byte-stable across hosts."
+  [n base]
+  (let [b (int base) scale (/ 1.0 b)]
+    (loop [n (int n) weight scale acc 0.0]
+      (if (zero? n)
+        acc
+        (recur (quot n b) (* weight scale) (+ acc (* (mod n b) weight)))))))
+
+
+(defn ssao-kernel-direction-r1
+  "Fixed revisioned hemisphere-kernel direction i in [0, ssao-kernel-size-r1):
+   stratified hemisphere spiral — height z = (i+0.5)/N, azimuth from the
+   golden bit-reversed sequence. Unit length by construction; no host
+   randomness, so the kernel is byte-stable across hosts."
+  [i]
+  (let [z (/ (+ (double i) 0.5) ssao-kernel-size-r1)
+        r (msqrt (- 1.0 (* z z)))
+        phi (* 2.0 PI (radical-inverse (inc (int i)) 2))]
+    [(* r (mcos phi)) (* r (msin phi)) z]))
+
+
+(defn- unproject-ndc
+  "Inverse-project NDC [x y z] to view space (camera at the origin looking
+   down -z) through a column-major 16-vec inverse projection."
+  [inv-projection x y z]
+  (let [[cx cy cz cw] (clip-coords inv-projection [x y z])]
+    (when (> (double cw) EPSILON)
+      [(/ cx cw) (/ cy cw) (/ cz cw)])))
+
+
+(defn- cross3
+  [[ax ay az] [bx by bz]]
+  [(- (* ay bz) (* az by))
+   (- (* az bx) (* ax bz))
+   (- (* ax by) (* ay bx))])
+
+
+(defn- scale3
+  [[x y z] k]
+  [(* (double x) (double k)) (* (double y) (double k)) (* (double z) (double k))])
+
+
+(defn- orient-to-camera
+  "Flip a reconstructed view-space normal so it faces the camera, which the
+   supplied inverse projection places at the view-space origin."
+  [normal p]
+  (let [n (vec3-normalize normal)]
+    (if (> (dot3 n p) 0.0) (scale3 n -1.0) n)))
+
+
+(defn- tangent-frame
+  "Orthonormal [tangent bitangent] spanning the plane of a unit normal, built
+   from a fixed helper axis so the frame is a pure function of the normal."
+  [normal]
+  (let [helper (if (< (mabs (double (nth normal 0))) 0.9)
+                 [1.0 0.0 0.0]
+                 [0.0 1.0 0.0])
+        tangent (vec3-normalize (cross3 helper normal))]
+    [tangent (cross3 normal tangent)]))
+
+
+(defn ssao-r1-occlusion
+  "Deterministic :ssao-r1 hemisphere-kernel occlusion for one pixel of a depth
+   buffer (v8 §4.2). depth-buffer is {:width w :height h :depth-at (fn [px py]
+   -> NDC z in [0,1])}; inv-projection is the op's column-major 16-vec, whose
+   strict inverse reprojects kernel samples. The surface normal comes from
+   screen-space derivatives of the unprojected position, oriented toward the
+   camera; each of the ssao-kernel-size-r1 hemisphere directions is placed in
+   that tangent frame at radius, reprojected, and counts as occluded when the
+   stored surface at the landing pixel is nearer the camera than the sample by
+   more than bias, inside the radius range check. Returns occlusion in [0,1]
+   (1 = fully occluded), or 0.0 when the pixel does not unproject."
+  [{:keys [width height depth-at]} inv-projection radius bias px py]
+  (let [w (int width) h (int height)
+        radius (double radius) bias (double bias)
+        projection (mat4-invert (mapv double inv-projection))
+        clamp-x (fn [x] (max 0 (min (dec w) (int (mfloor (+ (double x) 0.5))))))
+        clamp-y (fn [y] (max 0 (min (dec h) (int (mfloor (+ (double y) 0.5))))))
+        ndc-x (fn [x] (- (* 2.0 (/ (+ (double x) 0.5) (double w))) 1.0))
+        ndc-y (fn [y] (- 1.0 (* 2.0 (/ (+ (double y) 0.5) (double h)))))
+        view-at (fn [x y]
+                  (unproject-ndc inv-projection (ndc-x x) (ndc-y y)
+                                 (double (depth-at (clamp-x x) (clamp-y y)))))
+        view-depth (fn [p] (- (double (nth p 2))))]
+    (if-let [p (view-at px py)]
+      (let [dx+ (view-at (inc (clamp-x px)) py)
+            dy+ (view-at px (inc (clamp-y py)))
+            normal (when (and dx+ dy+)
+                     (orient-to-camera (cross3 (vec3-sub dx+ p)
+                                               (vec3-sub dy+ p))
+                                       p))]
+        (if-not normal
+          0.0
+          (let [[tangent bitangent] (tangent-frame normal)
+                surface-depth (view-depth p)
+                sample-view (fn [i]
+                              (let [[kx ky kz] (ssao-kernel-direction-r1 i)]
+                                (vec3-add
+                                  p
+                                  (scale3 (vec3-add
+                                            (vec3-add (scale3 tangent kx)
+                                                      (scale3 bitangent ky))
+                                            (scale3 normal kz))
+                                          radius))))
+                occluded? (fn [i]
+                            (let [sp (sample-view i)
+                                  sample-depth (view-depth sp)
+                                  [cx cy cz cw] (clip-coords projection sp)]
+                              (and (> (mabs (double cw)) EPSILON)
+                                   (let [sx (- (* (+ 1.0 (/ cx cw)) 0.5 (double w)) 0.5)
+                                         sy (- (* (- 1.0 (/ cy cw)) 0.5 (double h)) 0.5)
+                                         sz (/ cz cw)]
+                                     (and (<= -0.5 (double sx) (- (double w) 0.5))
+                                          (<= -0.5 (double sy) (- (double h) 0.5))
+                                          (<= 0.0 (double sz) 1.0)
+                                          (when-let [hit (view-at sx sy)]
+                                            (let [hit-depth (view-depth hit)]
+                                              (and (< (mabs (- surface-depth hit-depth)) radius)
+                                                   (< (+ hit-depth bias)
+                                                      sample-depth)))))))))
+                occluded (reduce (fn [n i] (if (occluded? i) (inc n) n))
+                                 0 (range ssao-kernel-size-r1))]
+            (/ (double occluded) (double ssao-kernel-size-r1)))))
+      0.0)))
+
+
+(def ^:private bilateral-window-r1
+  "Fixed :ssao-bilateral-blur-r1 integer texel offsets (v5 §5.4 blur style)."
+  [-2 -1 0 1 2])
+
+
+(defn ssao-bilateral-blur-r1
+  "Deterministic depth-aware bilateral blur of an :ssao-r1 occlusion map
+   (v8 §4.2) over the fixed 5x5 integer-offset window. Spatial weights are a
+   Gaussian of the texel offset with spatial-sigma; range weights are a
+   Gaussian of the NDC depth difference with depth-sigma, so a crevice edge
+   keeps its contrast instead of bleeding across the discontinuity. Texels
+   outside the map clamp. Returns the blurred occlusion in [0,1]."
+  ([occlusion-at depth-buffer px py]
+   (ssao-bilateral-blur-r1 occlusion-at depth-buffer px py 1.2 0.02))
+  ([occlusion-at {:keys [width height depth-at]} px py spatial-sigma depth-sigma]
+   (let [w (int width) h (int height)
+         clamp-x (fn [x] (max 0 (min (dec w) (int x))))
+         clamp-y (fn [y] (max 0 (min (dec h) (int y))))
+         z-at (fn [x y] (double (depth-at (clamp-x x) (clamp-y y))))
+         ao-at (fn [x y] (double (occlusion-at (clamp-x x) (clamp-y y))))
+         zc (z-at px py)
+         s2 (* 2.0 (double spatial-sigma) (double spatial-sigma))
+         d2 (* 2.0 (double depth-sigma) (double depth-sigma))]
+     (loop [offsets (for [dy bilateral-window-r1 dx bilateral-window-r1] [dx dy])
+            weight-sum 0.0 acc 0.0]
+       (if-not (seq offsets)
+         (if (zero? weight-sum) (ao-at px py) (/ acc weight-sum))
+         (let [[dx dy] (first offsets)
+               spatial (mexp (/ (- (+ (* (double dx) (double dx))
+                                      (* (double dy) (double dy)))) s2))
+               dz (- (z-at (+ (int px) dx) (+ (int py) dy)) zc)
+               weight (* spatial (mexp (/ (- (* dz dz)) d2)))]
+           (recur (next offsets)
+                  (+ weight-sum weight)
+                  (+ acc (* weight (ao-at (+ (int px) dx) (+ (int py) dy)))))))))))
+
+
+;; ---------------------------------------------------------------------------
+;; v8-4 reference evaluator: Halton sub-pixel jitter + :taa-resolve-r1
+;;
+;; Pure portable counterparts of the v8 §4.3 temporal kernel. As with the v8-3
+;; evaluators the buffers are injected accessor maps rather than host arrays,
+;; so the accumulation is byte-stable on every host and reads no GPU output.
+;; ---------------------------------------------------------------------------
+
+(defn halton-jitter-2d
+  "Deterministic base-2/base-3 Halton sub-pixel jitter for frame-index of a
+   temporal sequence (v8 §4.3), as the NDC offset pair that :camera3d/jitter
+   applies to the projection. Each Halton sample in [0,1) is centered onto the
+   texel grid — [-0.5, 0.5] texels, the range a TAA jitter needs — then scaled
+   by the two-unit NDC span over the target's width and height. frame-index
+   alone selects the phase: no host randomness, no hidden frame counter."
+  [frame-index width height]
+  (let [jx (- (radical-inverse (int frame-index) 2) 0.5)
+        jy (- (radical-inverse (int frame-index) 3) 0.5)]
+    [(* 2.0 (/ jx (double width)))
+     (* 2.0 (/ jy (double height)))]))
+
+
+(def taa-blend-factor-default-r1
+  "Weight of the current frame in :taa-resolve-r1's lerp(history, current,
+  :blend-factor) when the op omits :blend-factor."
+  0.1)
+
+
+(def ^:private taa-window-r1
+  "Fixed :taa-resolve-r1 neighborhood integer texel offsets (3x3)."
+  [-1 0 1])
+
+
+(defn- bilinear-color
+  "Clamped bilinear sample of a color buffer at continuous pixel coordinates,
+   texel centers on the integers. Integer coordinates return that texel
+   exactly, so an integer reprojection never invents a neighbor's color."
+  [{:keys [width height color-at]} x y]
+  (let [w (int width) h (int height)
+        x0 (int (mfloor x)) y0 (int (mfloor y))
+        fx (- (double x) (double x0)) fy (- (double y) (double y0))
+        clamp-x (fn [tx] (max 0 (min (dec w) tx)))
+        clamp-y (fn [ty] (max 0 (min (dec h) ty)))
+        c00 (color-at (clamp-x x0) (clamp-y y0))
+        c10 (color-at (clamp-x (inc x0)) (clamp-y y0))
+        c01 (color-at (clamp-x x0) (clamp-y (inc y0)))
+        c11 (color-at (clamp-x (inc x0)) (clamp-y (inc y0)))
+        w00 (* (- 1.0 fx) (- 1.0 fy)) w10 (* fx (- 1.0 fy))
+        w01 (* (- 1.0 fx) fy) w11 (* fx fy)]
+    (mapv (fn [i]
+            (+ (* w00 (double (nth c00 i))) (* w10 (double (nth c10 i)))
+               (* w01 (double (nth c01 i))) (* w11 (double (nth c11 i)))))
+          [0 1 2 3])))
+
+
+(defn- neighborhood-aabb
+  "Per-channel [min max] of the clamped 3x3 neighborhood of a color buffer
+   around (px,py). Reprojected history is clamped into this box, which is what
+   bounds a ghosting trail: a stale sample can never paint a color the current
+   frame does not already contain locally."
+  [{:keys [width height color-at]} px py]
+  (let [w (int width) h (int height)
+        clamp-x (fn [tx] (max 0 (min (dec w) tx)))
+        clamp-y (fn [ty] (max 0 (min (dec h) ty)))
+        colors (vec (for [dy taa-window-r1 dx taa-window-r1]
+                      (color-at (clamp-x (+ (int px) dx)) (clamp-y (+ (int py) dy)))))]
+    [(mapv (fn [i] (reduce min (map #(double (nth % i)) colors))) [0 1 2 3])
+     (mapv (fn [i] (reduce max (map #(double (nth % i)) colors))) [0 1 2 3])]))
+
+
+(defn taa-resolve-pixel-r1
+  "Deterministic :taa-resolve-r1 for one pixel (v8 §4.3). current-buf and
+   history-buf are {:width w :height h :color-at (fn [px py] -> [r g b a])};
+   velocity-buf supplies {:velocity-at (fn [px py] -> [vx vy])}, this frame's
+   screen-space motion in pixels, so the history sample lands at
+   (px - vx, py - vy) under clamped bilinear filtering. The reprojected color
+   is clamped into current-buf's 3x3 neighborhood AABB, then blended as
+   lerp(clamped-history, current, :blend-factor).
+
+   A nil history-buf — or :taa/history :none in params — is the producer's
+   init case (v8 §4.3: a dropped frame or device loss resets the chain): the
+   current color is returned without reading history or velocity."
+  [{:keys [color-at] :as current-buf} velocity-buf history-buf params px py]
+  (let [alpha (double (get params :blend-factor taa-blend-factor-default-r1))
+        current (mapv double (color-at px py))]
+    (if (or (nil? history-buf) (= :none (:taa/history params)))
+      current
+      (let [[vx vy] ((:velocity-at velocity-buf) px py)
+            history (bilinear-color history-buf
+                                    (- (double px) (double vx))
+                                    (- (double py) (double vy)))
+            [lo hi] (neighborhood-aabb current-buf px py)
+            clamped (mapv (fn [i]
+                            (min (double (nth hi i))
+                                 (max (double (nth lo i)) (double (nth history i)))))
+                          [0 1 2 3])]
+        (mapv (fn [i]
+                (+ (double (nth clamped i))
+                   (* alpha (- (double (nth current i)) (double (nth clamped i))))))
+              [0 1 2 3])))))
+
+
+(defn taa-resolve-r1
+  "Whole-target :taa-resolve-r1: taa-resolve-pixel-r1 over the destination
+   extent, returned as rows of [r g b a] vectors addressed [py px] so a fixture
+   can diff an accumulated frame against a reference without any host array
+   type. history-buf is the previous frame's resolved target, or nil to
+   initialize from the current frame alone."
+  [current-buf velocity-buf history-buf params]
+  (let [{:keys [width height]} current-buf]
+    (mapv (fn [py]
+            (mapv (fn [px]
+                    (taa-resolve-pixel-r1 current-buf velocity-buf history-buf
+                                          params px py))
+                  (range (int width))))
+          (range (int height)))))
+
+
+(defn render-2d!
+  "Rasterize screen-space Packed12F triangle vertices. sink supplies
+   :viewport-w/:viewport-h and :put-pixel! (x, top-down-row, r, g, b, a).
+   The sink owns source-over blending/storage; optional :texture is realized
+   RGBA8, :clips are top-down scissor rectangles. No depth or color conversion."
+  [vertices {:keys [viewport-h texture] :as sink}]
+  (let [vertex (fn [p]
+                 {:x (nth p 0) :y (- viewport-h (nth p 1)) :z 0.0 :inv-w 1.0
+                  :uv (subvec p 3 5) :normal (subvec p 5 8)
+                  :world-pos (subvec p 0 3) :color (subvec p 8 12)})
+        shade (fn [[u v] _normal _world color]
+                (mapv clamp01 (if texture (mapv * color (sample-texture-2d texture u v)) color)))
+        sink (assoc sink :depth-test? false :depth-write? false :shade-fn shade)]
+    (doseq [[a b c] (partition 3 vertices)]
+      (rasterize-triangle! (vertex a) (vertex b) (vertex c) sink)))
+  nil)
+
+
+(defn depth-order
+  "Order one depth-resolved scope for one view. Preserve authored order
+   within the solid phase and at equal distance. Never sort UI siblings."
+  [draws]
+  (let [solid? #(contains? #{:opaque :masked} (:mode %))
+        transparent (remove solid? draws)]
+    (when (or (> (count (set (map :view draws))) 1)
+              (some #(or (not (#{:blend :transmission} (:mode %)))
+                         (not (finite-number? (:distance %)))
+                         (and (:exact? %) (:intersects? %))) transparent))
+      (reject! :depth-order "Cannot prove a single-view transparency order"))
+    (into (filterv solid? draws)
+          (map second (sort-by (fn [[i d]] [(- (:distance d)) i]) (map-indexed vector transparent))))))
+
+
+(defn cartesian-clip
+  "Apply the local affine before projection of Cartesian coordinates."
+  [model [width height] point]
+  (when-not (and (pos? width) (pos? height)) (reject! "Empty projection extent"))
+  (let [[x y] (transform-point (matrix4->affine model) point)]
+    [(- (/ (* 2.0 x) width) 1.0) (- (/ (* 2.0 y) height) 1.0)]))
