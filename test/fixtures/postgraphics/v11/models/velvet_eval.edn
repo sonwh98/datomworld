@@ -1,0 +1,17 @@
+;; dao.postgraphics v11 CPU evaluator data for :hash/velvet (R15).
+;;
+;; One evaluation per sample of the admitted definition with the lobe
+;; field [:field/velvet-lobes 0.5 0.3 0.15 0.05]: the reference the
+;; generated scattering shader is verified against within :tolerance.
+;; brdf = roughness * sum(i) lobes[i] * cos^i, with 0^0 = 1.
+;;
+{:definition :hash/velvet
+ :tolerance 1e-9
+ :lobes [0.5 0.3 0.15 0.05]
+ :samples
+ [{:case "grazing", :material/cos-theta 0.0, :material/roughness 1.0, :material/brdf 0.5}
+  {:case "quarter", :material/cos-theta 0.25, :material/roughness 1.0, :material/brdf 0.5851562499999999}
+  {:case "half", :material/cos-theta 0.5, :material/roughness 1.0, :material/brdf 0.69375}
+  {:case "normal", :material/cos-theta 1.0, :material/roughness 1.0, :material/brdf 1.0}
+  {:case "roughness scales", :material/cos-theta 0.5, :material/roughness 0.5, :material/brdf 0.346875}
+  {:case "mirror", :material/cos-theta 1.0, :material/roughness 0.0, :material/brdf 0.0}]}

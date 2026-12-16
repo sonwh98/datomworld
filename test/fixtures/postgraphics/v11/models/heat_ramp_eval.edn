@@ -1,0 +1,21 @@
+;; dao.postgraphics v11 CPU evaluator data for :hash/heat-ramp (R15: Wave A
+;; owns the semantic definitions and the CPU evaluator fixtures).
+;;
+;; Each sample is one evaluation of the admitted definition: what the CPU
+;; evaluator answers, and therefore the reference a generated shader is
+;; verified against (v11:110). The values were produced once by the JVM
+;; evaluator in binary64 with its fixed operation order (mix x y t =
+;; x*(1-t) + y*t), checked by hand at the clamped, ember and peak cases,
+;; and are compared on every host within :tolerance.
+;;
+{:definition :hash/heat-ramp
+ :tolerance 1e-9
+ :samples
+ [{:case "clamped below zero", :sim/heat -0.5, :material/radiance [0.1 0.2 0.5]}
+  {:case "frozen blue", :sim/heat 0.0, :material/radiance [0.1 0.2 0.5]}
+  {:case "low", :sim/heat 0.15, :material/radiance [0.325 0.25 0.4]}
+  {:case "half way to ember", :sim/heat 0.3, :material/radiance [0.55 0.30000000000000004 0.3]}
+  {:case "ember", :sim/heat 0.6, :material/radiance [1.0 0.4 0.1]}
+  {:case "above ember", :sim/heat 0.8, :material/radiance [1.0 0.7000000000000001 0.35000000000000003]}
+  {:case "peak", :sim/heat 1.0, :material/radiance [1.0 1.0 0.6]}
+  {:case "clamped above one", :sim/heat 2.0, :material/radiance [1.0 1.0 0.6]}]}

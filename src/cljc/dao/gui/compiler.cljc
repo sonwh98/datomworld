@@ -10,7 +10,9 @@
     [dao.gui.layout :as layout]
     [dao.gui.text :as text]
     [dao.postgraphics.math :as pg]
-    [dao.postgraphics.validation :as pgv]))
+    [dao.postgraphics.profile :as pgp]
+    [dao.postgraphics.validation :as pgv]
+    [dao.postgraphics.world :as pgw]))
 
 
 (def ^:dynamic *evaluation-path* [])
@@ -1673,3 +1675,699 @@
                                (merge {:diagnostic/kind :dao.gui/component-exception
                                        :severity :error :exception e}
                                       (ex-data e)))}))))))
+
+
+;; =============================================================================
+;; Layer 1 World Emission Tap (v11 §3.1 :131-156, §7 :489)
+;; =============================================================================
+
+
+(defn- world-sanitize-value
+  "Recursively strips §2.2 negative-contract keys/values and non-canonical
+   values (functions, symbols, metadata) from authored `:op/meta` payloads so
+   the emitted World satisfies Layer 1 admission cleanly."
+  [x]
+  (cond
+    (nil? x) nil
+    (boolean? x) x
+    (string? x) x
+    (number? x) x
+    (keyword? x) (when-not (or (contains? pgp/excluded-keys x)
+                               (contains? pgp/excluded-values x))
+                   x)
+    (map? x)
+    (reduce-kv
+      (fn [acc k v]
+        (if (or (contains? pgp/excluded-keys k)
+                (contains? pgp/excluded-values k)
+                (contains? pgp/excluded-values v)
+                (and (vector? v) (contains? pgp/excluded-tags (first v)))
+                (fn? v)
+                (symbol? v))
+          acc
+          (let [v' (world-sanitize-value v)]
+            (if (and (some? v) (nil? v'))
+              acc
+              (assoc acc k v')))))
+      {}
+      x)
+    (vector? x)
+    (if (contains? pgp/excluded-tags (first x))
+      nil
+      (into [] (keep world-sanitize-value) x))
+    (set? x)
+    (into #{} (keep world-sanitize-value) x)
+    (sequential? x)
+    (into [] (keep world-sanitize-value) x)
+    :else nil))
+
+
+(defn- world-clamp-unit
+  [n]
+  (let [d (double n)]
+    (cond
+      (< d 0.0) 0.0
+      (> d 1.0) 1.0
+      :else d)))
+
+
+(defn- world-color
+  "Normalizes an RGBA color vector into [r g b a] in [0, 1], defaulting to opaque black."
+  [c]
+  (if (and (vector? c) (= 4 (count c)) (every? number? c))
+    (mapv world-clamp-unit c)
+    [0.0 0.0 0.0 1.0]))
+
+
+(defn- world-positive-rect?
+  [rect]
+  (and (vector? rect) (= 4 (count rect))
+       (every? number? rect)
+       (pos? (nth rect 2))
+       (pos? (nth rect 3))))
+
+
+(defn- world-font-keyword
+  "Converts a font-family string or keyword into a qualified World font address."
+  [ff]
+  (cond
+    (and (keyword? ff) (namespace ff)) ff
+    (keyword? ff) (keyword "font" (name ff))
+    (and (string? ff) (seq ff))
+    (let [clean (-> ff str/lower-case (str/replace #"[^a-z0-9]+" "-") (str/replace #"^-|-$" ""))]
+      (keyword "font" (if (seq clean) clean "default")))
+    :else :font/default))
+
+
+(defn- world-qualified-keyword
+  [default-ns x fallback-name]
+  (cond
+    (and (keyword? x) (namespace x)) x
+    (keyword? x) (keyword default-ns (name x))
+    (and (string? x) (seq x)) (keyword default-ns x)
+    :else (keyword default-ns fallback-name)))
+
+
+(defn- world-transform-of
+  "Converts a compiler `:transform/push` op into a v11 World `:transform` form,
+   or nil for an identity push."
+  [{:keys [translate scale rotate matrix]}]
+  (let [parts (cond-> []
+                (and (vector? translate) (>= (count translate) 2)
+                     (not (and (zero? (first translate)) (zero? (second translate)))))
+                (conj [:translate (first translate) (second translate)])
+
+                (and (number? rotate) (not (zero? rotate)))
+                (conj [:rotate-z rotate])
+
+                (and (vector? scale) (>= (count scale) 2)
+                     (not (and (= 1 (first scale)) (= 1 (second scale)))))
+                (conj [:scale (first scale) (second scale)])
+
+                (and (vector? matrix) (= 16 (count matrix)))
+                (conj (into [:matrix16] matrix))
+
+                (and (vector? matrix) (= 9 (count matrix)))
+                (conj (into [:matrix9] matrix))
+
+                (and (vector? matrix) (= 6 (count matrix)))
+                (conj (into [:affine] matrix)))]
+    (case (count parts)
+      0 nil
+      1 (first parts)
+      (into [:compose] parts))))
+
+
+(defn- world-sub3
+  [[ax ay az] [bx by bz]]
+  [(- (double ax) (double bx))
+   (- (double ay) (double by))
+   (- (double az) (double bz))])
+
+
+(defn- world-cross3
+  [[ax ay az] [bx by bz]]
+  [(- (* ay bz) (* az by))
+   (- (* az bx) (* ax bz))
+   (- (* ax by) (* ay bx))])
+
+
+(defn- world-norm3
+  [[x y z]]
+  (pg/msqrt (+ (* x x) (* y y) (* z z))))
+
+
+(defn- world-mat3->quat
+  "Converts an orthonormal 3x3 basis with columns u, v, n into a unit quaternion [x y z w]."
+  [[ux uy uz] [vx vy vz] [nx ny nz]]
+  (let [trace (+ ux vy nz)
+        q (cond
+            (> trace 0.0)
+            (let [s (* 2.0 (pg/msqrt (+ 1.0 trace)))]
+              [(/ (- vz ny) s) (/ (- nx uz) s) (/ (- uy vx) s) (* 0.25 s)])
+
+            (and (> ux vy) (> ux nz))
+            (let [s (* 2.0 (pg/msqrt (+ 1.0 ux (- vy) (- nz))))]
+              [(* 0.25 s) (/ (+ vx uy) s) (/ (+ nx uz) s) (/ (- vz ny) s)])
+
+            (> vy nz)
+            (let [s (* 2.0 (pg/msqrt (+ 1.0 vy (- ux) (- nz))))]
+              [(/ (+ vx uy) s) (* 0.25 s) (/ (+ ny vz) s) (/ (- nx uz) s)])
+
+            :else
+            (let [s (* 2.0 (pg/msqrt (+ 1.0 nz (- ux) (- vy))))]
+              [(/ (+ nx uz) s) (/ (+ ny vz) s) (* 0.25 s) (/ (- uy vx) s)]))
+        len (pg/msqrt (reduce + (map #(* % %) q)))]
+    (if (> len 1.0e-12)
+      (mapv #(/ % len) q)
+      [0.0 0.0 0.0 1.0])))
+
+
+(defn- world-quad3d->pose
+  "Computes a valid 6-DoF pose `{:position [cx cy cz] :orientation [x y z w]}`
+   from a diegetic panel's four 3D corners `[a b c d]`."
+  [[a b c d]]
+  (let [center [(/ (+ (nth a 0) (nth b 0) (nth c 0) (nth d 0)) 4.0)
+                (/ (+ (nth a 1) (nth b 1) (nth c 1) (nth d 1)) 4.0)
+                (/ (+ (nth a 2) (nth b 2) (nth c 2) (nth d 2)) 4.0)]
+        eu (world-sub3 b a)
+        ev (world-sub3 d a)
+        lu (world-norm3 eu)
+        en (world-cross3 eu ev)
+        ln (world-norm3 en)]
+    (if (and (> lu 1.0e-9) (> ln 1.0e-9))
+      (let [u (mapv #(/ % lu) eu)
+            n (mapv #(/ % ln) en)
+            v (world-cross3 n u)]
+        {:position center :orientation (world-mat3->quat u v n)})
+      {:position center :orientation [0.0 0.0 0.0 1.0]})))
+
+
+(defn- world-shadow-of
+  [{:keys [offset blur-radius color]}]
+  {:kind :drop
+   :offset (if (and (vector? offset) (= 2 (count offset)))
+             [(double (first offset)) (double (second offset))]
+             [0.0 0.0])
+   :blur (max 0.0 (double (or blur-radius 0.0)))
+   :color (world-color color)})
+
+
+(defn- world-backdrop-of
+  [{:keys [radius]}]
+  {:blur (max 0.0 (double (or radius 0.0)))})
+
+
+(defn- world-emitter-state
+  [root-addr]
+  {:root root-addr
+   :next-id 0
+   :nodes {}
+   :definitions #{}
+   :seen-targets #{}
+   :precedence 0})
+
+
+(defn- world-alloc-id
+  [st prefix]
+  (let [n (:next-id st)]
+    [(assoc st :next-id (inc n)) (keyword (str prefix "-" n))]))
+
+
+(defn- world-add-node
+  [st node]
+  (let [id (:id node)
+        defs (pgw/node-references node)]
+    (-> st
+        (assoc-in [:nodes id] node)
+        (update :definitions into defs))))
+
+
+(defn- world-check-region-duplicates!
+  [st op]
+  (if (::authored-region? op)
+    (let [{:keys [node-id recognizers interactive-events]} (:op/meta op)
+          ids (concat (map #(vector node-id (:recognizer/id %)) recognizers)
+                      (map #(vector node-id %) interactive-events))
+          seen (:seen-targets st)]
+      (when (some #(contains? seen %) ids)
+        (interaction-error! (if (seq recognizers)
+                              :duplicate-recognizer
+                              :duplicate-interactive-target)
+                            {:node-id node-id}))
+      (let [prec (:precedence st)]
+        [(-> st
+             (update :seen-targets into ids)
+             (assoc :precedence (inc prec)))
+         (assoc (:op/meta op) :op/precedence prec)]))
+    [(update st :precedence inc)
+     (assoc (:op/meta op) :op/precedence (:precedence st))]))
+
+
+(declare world-lower-ops)
+
+
+(defn- world-flush-pending
+  "Emits any unconsumed `:draw/box-shadow` or `:backdrop/blur` ops as standalone
+   `:vector/shape` nodes before a non-matching op or end of frame."
+  [st children {:keys [shadow backdrop blend]}]
+  (let [[st children]
+        (if (and shadow (world-positive-rect? (:rect shadow)))
+          (let [[st id] (world-alloc-id st "shadow")
+                radii (:radii shadow)
+                node (cond-> {:id id
+                              :op/kind :vector/shape
+                              :shape (if radii
+                                       [:rounded-rect (:rect shadow) radii]
+                                       [:rect (:rect shadow)])
+                              :shadow (world-shadow-of shadow)}
+                       (and blend (not= :source-over blend)) (assoc :blend blend))]
+            [(world-add-node st node) (conj children [(:root st) id])])
+          [st children])
+        [st children]
+        (if (and backdrop (world-positive-rect? (:rect backdrop)))
+          (let [[st id] (world-alloc-id st "backdrop")
+                radii (:radii backdrop)
+                node (cond-> {:id id
+                              :op/kind :vector/shape
+                              :shape (if radii
+                                       [:rounded-rect (:rect backdrop) radii]
+                                       [:rect (:rect backdrop)])
+                              :backdrop (world-backdrop-of backdrop)}
+                       (and blend (not= :source-over blend)) (assoc :blend blend))]
+            [(world-add-node st node) (conj children [(:root st) id])])
+          [st children])]
+    [st children]))
+
+
+(defn- world-find-matching-pop
+  "Returns the index of the matching pop op for push-kind starting at start-idx,
+   or (count ops) if unbalanced."
+  [ops start-idx push-kind pop-kind]
+  (let [n (count ops)]
+    (loop [i start-idx
+           depth 1]
+      (if (>= i n)
+        n
+        (let [k (:op/kind (nth ops i))]
+          (cond
+            (= k push-kind) (recur (inc i) (inc depth))
+            (= k pop-kind) (if (= 1 depth) i (recur (inc i) (dec depth)))
+            :else (recur (inc i) depth)))))))
+
+
+(defn- world-lower-portal
+  [st rect viewport-ops inner-ops]
+  (let [[vx vy vw vh] (or rect [0 0 1 1])
+        extent [(max 1 (double vw)) (max 1 (double vh))]
+        [st portal-id] (world-alloc-id st "portal")
+        root-ref (or (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
+                     (keyword "portal" (name portal-id)))
+        cam-op (last (filter #(= :camera3d/set (:op/kind %)) viewport-ops))
+        camera-id (or (:camera/id cam-op) (:id cam-op) :camera/main)
+        portal-node (cond-> {:id portal-id
+                             :op/kind :view/portal
+                             :root (world-qualified-keyword "portal" root-ref (name portal-id))
+                             :camera camera-id
+                             :extent extent}
+                      (world-positive-rect? [0 0 vw vh])
+                      (assoc :clip [:rect [0 0 vw vh]]))
+        st (world-add-node st portal-node)
+        [st overlay-children] (world-lower-ops st inner-ops)
+        group-children (into [[(:root st) portal-id]] overlay-children)
+        [st group-id] (world-alloc-id st "viewport")
+        group-node (cond-> {:id group-id
+                            :op/kind :ui/group
+                            :children group-children}
+                     (not (and (zero? vx) (zero? vy)))
+                     (assoc :transform [:translate vx vy])
+                     (world-positive-rect? [0 0 vw vh])
+                     (assoc :clip [:rect [0 0 vw vh]]))]
+    [(world-add-node st group-node) [(:root st) group-id]]))
+
+
+(defn- world-lower-panel
+  [st pass world-3d-regions]
+  (let [target-op (first pass)
+        target-id (:target/id target-op)
+        tw (max 1 (or (:target/width target-op) 1))
+        th (max 1 (or (:target/height target-op) 1))
+        inner-ops (if (>= (count pass) 2)
+                    (subvec (vec pass) 1 (dec (count pass)))
+                    [])
+        surface-region (or (first (filter #(some? (get-in % [:op/meta :target/id])) world-3d-regions))
+                           (first world-3d-regions))
+        quad3d (or (:quad3d surface-region)
+                   [[0.0 0.0 0.0] [(double tw) 0.0 0.0] [(double tw) (double th) 0.0] [0.0 (double th) 0.0]])
+        local-size (or (:local-size surface-region) {:width tw :height th})
+        [st panel-id] (world-alloc-id st "panel")
+        content-addr (world-qualified-keyword "panel" target-id (name panel-id))
+        [st visual-children] (world-lower-ops st inner-ops)
+        [st region-children]
+        (reduce
+          (fn [[s acc] r]
+            (let [[s meta-with-prec] (world-check-region-duplicates! s r)
+                  clean-meta (world-sanitize-value (dissoc meta-with-prec :target/id))
+                  lsize (or (:local-size r) local-size)
+                  rw (max 1 (:width lsize tw))
+                  rh (max 1 (:height lsize th))
+                  [s rid] (world-alloc-id s "region")
+                  rnode {:id rid
+                         :op/kind :meta/region
+                         :rect [0 0 rw rh]
+                         :op/meta clean-meta}]
+              [(world-add-node s rnode) (conj acc [(:root s) rid])]))
+          [st []]
+          world-3d-regions)
+        children (into visual-children region-children)
+        panel-node (cond-> {:id panel-id
+                            :op/kind :scene/panel
+                            :content content-addr
+                            :pose (world-quad3d->pose quad3d)
+                            :shape :quad
+                            :quad3d quad3d
+                            :local-size {:width (max 1 (:width local-size tw))
+                                         :height (max 1 (:height local-size th))}}
+                     (seq children) (assoc :children children))]
+    [(world-add-node st panel-node) [(:root st) panel-id]]))
+
+
+(defn- world-lower-ops
+  "Lowers a sequence of pre-flattening `compile-node` ops into scoped Layer 1
+   World nodes, returning `[state' child-refs]`."
+  [st ops]
+  (let [ops (vec ops)
+        n (count ops)]
+    (loop [i 0
+           st st
+           children []
+           pending {:shadow nil :backdrop nil :blend nil}]
+      (if (>= i n)
+        (world-flush-pending st children pending)
+        (let [op (nth ops i)
+              kind (:op/kind op)]
+          (cond
+            ;; Diegetic 3D panel tapped BEFORE emit-offscreen-passes flattens it.
+            (contains? op ::offscreen-pass)
+            (let [[st children] (world-flush-pending st children pending)
+                  pass (::offscreen-pass op)
+                  end-regions (loop [j (inc i)]
+                                (if (and (< j n) (= :world-3d (:region/space (nth ops j))))
+                                  (recur (inc j))
+                                  j))
+                  regions (subvec ops (inc i) end-regions)
+                  [st panel-ref] (world-lower-panel st pass regions)]
+              (recur end-regions st (conj children panel-ref) {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; 3D viewport / portal tapped BEFORE isolate-world-ops flattens it.
+            (= :viewport/push kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  pop-idx (world-find-matching-pop ops (inc i) :viewport/push :viewport/pop)
+                  body (subvec ops (inc i) pop-idx)
+                  vp-ops (into [] (mapcat ::viewport-ops) (filter #(contains? % ::viewport-ops) body))
+                  inner-ops (into [] (remove #(contains? % ::viewport-ops)) body)
+                  [st vp-ref] (world-lower-portal st (:rect op) vp-ops inner-ops)]
+              (recur (min n (inc pop-idx)) st (conj children vp-ref)
+                     {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; Transform scope -> :ui/group with :transform
+            (= :transform/push kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  pop-idx (world-find-matching-pop ops (inc i) :transform/push :transform/pop)
+                  inner-ops (subvec ops (inc i) pop-idx)
+                  [st inner-children] (world-lower-ops st inner-ops)
+                  xf (world-transform-of op)]
+              (if (and (empty? inner-children) (nil? xf))
+                (recur (min n (inc pop-idx)) st children {:shadow nil :backdrop nil :blend (:blend pending)})
+                (let [[st gid] (world-alloc-id st "group")
+                      gnode (cond-> {:id gid :op/kind :ui/group}
+                              xf (assoc :transform xf)
+                              (seq inner-children) (assoc :children inner-children))]
+                  (recur (min n (inc pop-idx))
+                         (world-add-node st gnode)
+                         (conj children [(:root st) gid])
+                         {:shadow nil :backdrop nil :blend (:blend pending)}))))
+
+            ;; Clip scope -> :ui/group with :clip
+            (= :clip/push-rect kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  pop-idx (world-find-matching-pop ops (inc i) :clip/push-rect :clip/pop)
+                  inner-ops (subvec ops (inc i) pop-idx)
+                  [st inner-children] (world-lower-ops st inner-ops)
+                  rect (:rect op)
+                  [st gid] (world-alloc-id st "clip")
+                  gnode (cond-> {:id gid :op/kind :ui/group}
+                          (world-positive-rect? rect) (assoc :clip [:rect rect])
+                          (not (world-positive-rect? rect)) (assoc :opacity 0)
+                          (seq inner-children) (assoc :children inner-children))]
+              (recur (min n (inc pop-idx))
+                     (world-add-node st gnode)
+                     (conj children [(:root st) gid])
+                     {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; Styling combinators coalesced onto following :draw/rrect
+            (= :draw/box-shadow kind)
+            (let [[st children] (if (:shadow pending)
+                                  (world-flush-pending st children (assoc pending :backdrop nil))
+                                  [st children])]
+              (recur (inc i) st children (assoc pending :shadow op)))
+
+            (= :backdrop/blur kind)
+            (let [[st children] (if (:backdrop pending)
+                                  (world-flush-pending st children (assoc pending :shadow nil))
+                                  [st children])]
+              (recur (inc i) st children (assoc pending :backdrop op)))
+
+            (= :state/blend-2d kind)
+            (recur (inc i) st children (assoc pending :blend (:mode op)))
+
+            ;; Rounded rectangle (coalesces matching shadow + backdrop + blend)
+            (= :draw/rrect kind)
+            (let [rect (:rect op)
+                  match-shadow (when (and (:shadow pending) (= rect (:rect (:shadow pending))))
+                                 (:shadow pending))
+                  match-backdrop (when (and (:backdrop pending) (= rect (:rect (:backdrop pending))))
+                                   (:backdrop pending))
+                  [st children] (world-flush-pending
+                                  st children
+                                  {:shadow (when-not match-shadow (:shadow pending))
+                                   :backdrop (when-not match-backdrop (:backdrop pending))
+                                   :blend (:blend pending)})]
+              (if (world-positive-rect? rect)
+                (let [[st id] (world-alloc-id st "shape")
+                      radii (or (:radii op) 0)
+                      blend (:blend pending)
+                      node (cond-> {:id id
+                                    :op/kind :vector/shape
+                                    :shape [:rounded-rect rect radii]}
+                             (:fill op) (assoc :fill (world-color (:fill op)))
+                             (:stroke op) (assoc :stroke {:color (world-color (:stroke op))
+                                                          :width (max 1.0e-3 (double (or (:stroke-width op) 1.0)))})
+                             match-shadow (assoc :shadow (world-shadow-of match-shadow))
+                             match-backdrop (assoc :backdrop (world-backdrop-of match-backdrop))
+                             (and blend (not= :source-over blend)) (assoc :blend blend))]
+                  (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                         {:shadow nil :backdrop nil :blend blend}))
+                (recur (inc i) st children {:shadow nil :backdrop nil :blend (:blend pending)})))
+
+            ;; Filled rectangle
+            (= :draw/fill-rect kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  rect (:rect op)]
+              (if (world-positive-rect? rect)
+                (let [[st id] (world-alloc-id st "rect")
+                      blend (:blend pending)
+                      node (cond-> {:id id
+                                    :op/kind :vector/shape
+                                    :shape [:rect rect]
+                                    :fill (world-color (:color op))}
+                             (and blend (not= :source-over blend)) (assoc :blend blend))]
+                  (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                         {:shadow nil :backdrop nil :blend blend}))
+                (recur (inc i) st children {:shadow nil :backdrop nil :blend (:blend pending)})))
+
+            ;; Text
+            (= :draw/text kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  [px py] (or (:position op) [0 0])
+                  [st id] (world-alloc-id st "text")
+                  run (cond-> {:text (str (or (:text op) ""))
+                               :font (world-font-keyword (:font-family op))
+                               :size (max 1 (or (:font-size op) 14))}
+                        (integer? (:weight op)) (assoc :weight (:weight op))
+                        (boolean? (:italic? op)) (assoc :italic? (:italic? op)))
+                  node (cond-> {:id id
+                                :op/kind :text/paragraph
+                                :runs [run]
+                                :fill (world-color (:color op))}
+                         (not (and (zero? px) (zero? py)))
+                         (assoc :transform [:translate px py]))]
+              (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                     {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; Shaped glyph runs -> semantic :text/paragraph (zero atlas leaks)
+            (= :draw/glyph-run kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  [st id] (world-alloc-id st "text")
+                  run (cond-> {:text (str (or (:text op) ""))
+                               :font (world-font-keyword (:font-family op))
+                               :size (max 1 (or (:font-size op) 14))}
+                        (integer? (:weight op)) (assoc :weight (:weight op))
+                        (boolean? (:italic? op)) (assoc :italic? (:italic? op)))
+                  node {:id id
+                        :op/kind :text/paragraph
+                        :runs [run]
+                        :fill (world-color (:color op))}]
+              (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                     {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; Image or external foreign surface
+            (= :draw/image kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  rect (:rect op)
+                  src (:image/source op)]
+              (if (world-positive-rect? rect)
+                (let [[x y w h] rect]
+                  (if (and (vector? src) (= :external (first src)))
+                    (let [[st id] (world-alloc-id st "surface")
+                          node (cond-> {:id id
+                                        :op/kind :view/surface
+                                        :identity (second src)
+                                        :extent [w h]}
+                                 (not (and (zero? x) (zero? y)))
+                                 (assoc :transform [:translate x y]))]
+                      (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                             {:shadow nil :backdrop nil :blend (:blend pending)}))
+                    (let [[st id] (world-alloc-id st "image")
+                          node (cond-> {:id id
+                                        :op/kind :ui/image
+                                        :content (if (keyword? src)
+                                                   (world-qualified-keyword "image" src nil)
+                                                   (world-sanitize-value src))
+                                        :orientation (get op :image/orientation :identity)
+                                        :crop (get op :image/src-rect :full)
+                                        :fit (get op :image/fit :fill)
+                                        :destination rect}
+                                 (contains? op :opacity) (assoc :opacity (:opacity op)))]
+                      (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                             {:shadow nil :backdrop nil :blend (:blend pending)}))))
+                (recur (inc i) st children {:shadow nil :backdrop nil :blend (:blend pending)})))
+
+            ;; Interactive / semantic region metadata
+            (= :meta/region kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  [st meta-with-prec] (world-check-region-duplicates! st op)
+                  clean-meta (world-sanitize-value meta-with-prec)
+                  rect (:rect op)
+                  ;; If a foreign surface used :platform-view mode (no :draw/image emitted),
+                  ;; still emit its symbolic :view/surface node before the region.
+                  [st children]
+                  (if (and (some? (:foreign/id meta-with-prec))
+                           (= :platform-view (get-in meta-with-prec [:foreign/surface :mode]))
+                           (world-positive-rect? rect))
+                    (let [[x y w h] rect
+                          [st sid] (world-alloc-id st "surface")
+                          snode (cond-> {:id sid
+                                         :op/kind :view/surface
+                                         :identity (:foreign/id meta-with-prec)
+                                         :extent [w h]}
+                                  (not (and (zero? x) (zero? y)))
+                                  (assoc :transform [:translate x y]))]
+                      [(world-add-node st snode) (conj children [(:root st) sid])])
+                    [st children])]
+              (if (world-positive-rect? rect)
+                (let [[st rid] (world-alloc-id st "region")
+                      rnode {:id rid
+                             :op/kind :meta/region
+                             :rect rect
+                             :op/meta clean-meta}]
+                  (recur (inc i) (world-add-node st rnode) (conj children [(:root st) rid])
+                         {:shadow nil :backdrop nil :blend (:blend pending)}))
+                (recur (inc i) st children {:shadow nil :backdrop nil :blend (:blend pending)})))
+
+            ;; Any other unhandled/pop op is skipped cleanly without leaking
+            :else
+            (recur (inc i) st children pending)))))))
+
+
+(defn compile-world
+  "Parallel Layer 1 World emission tap beside `compile-ui` and `compile`
+   (v11 §3.1 :131-156, §7 :489).
+
+   Runs the exact same layout and component evaluation (`compile-node`), taps
+   its structured `{:width :height :flow :overlay}` result BEFORE
+   `emit-offscreen-passes` and `isolate-world-ops` flattening, and returns a
+   scoped `dao.postgraphics` World map carrying measured geometry, vector
+   shapes, text paragraphs, `:meta/region` metadata, `:view/portal` nodes,
+   `:scene/panel` nodes and `:view/surface` nodes with zero §2.2 negative-
+   contract leaks.
+
+   Optional `opts` map accepts:
+     :world    root address keyword (default `:root/gui`)
+     :frame    non-negative integer frame counter (default 0)
+     :profile  profile address keyword (default `:profile/gui`)
+     :clocks   clocks map (default 60 Hz `:clock/app` at anchor 0)
+     :space    space overrides (`:id`, `:units`, `:origin`, `:extent`)
+     :source   source identifier (default `:dao.gui/compiler`)"
+  ([root-form props snapshot capabilities]
+   (compile-world root-form props snapshot capabilities {}))
+  ([root-form props snapshot capabilities opts]
+   (binding [*snapshot* snapshot
+             *capabilities* capabilities
+             *theme* (merge-with merge (:gui/theme snapshot) (:gui/theme props))
+             *evaluation-path* []]
+     (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
+           constraints {:min-width 0, :max-width :unbounded,
+                        :min-height 0, :max-height :unbounded}
+           result
+           (case (resolve-root-mode root-form props)
+             :root-non-fn (compile-node root-form constraints ctx)
+             :root-with-props (compile-node [root-form props] constraints ctx)
+             :root-without-props (compile-node [root-form] constraints ctx)
+             :root-fallback (try (compile-node [root-form nil] constraints ctx)
+                                 (catch #?(:clj clojure.lang.ArityException
+                                           :cljs :default
+                                           :cljd Object)
+                                        e
+                                   (if (arity-mismatch? e)
+                                     (compile-node [root-form] constraints ctx)
+                                     (throw e)))))
+           root-addr (or (:world opts) (get opts pgw/world-key) :root/gui)
+           frame (or (:frame opts) 0)
+           profile-addr (or (:profile opts) (get opts pgw/profile-key) :profile/gui)
+           clocks (or (:clocks opts)
+                      {:master :clock/app
+                       :anchor-us 0
+                       :clock/app {:tick frame :hz 60}})
+           w (max 1 (:width result 0))
+           h (max 1 (:height result 0))
+           space-opts (:space opts)
+           space {:id (or (:id space-opts) :space/gui)
+                  :units (or (:units space-opts) :dp)
+                  :origin (or (:origin space-opts) :top-left)
+                  :extent (or (:extent space-opts) [w h])}
+           st (world-emitter-state root-addr)
+           [st flow-children] (world-lower-ops st (:flow result))
+           [st overlay-children] (world-lower-ops st (:overlay result))
+           [st root-children]
+           (if (seq overlay-children)
+             (let [overlay-node {:id :overlay
+                                 :op/kind :ui/group
+                                 :children overlay-children}]
+               [(world-add-node st overlay-node)
+                (conj flow-children [root-addr :overlay])])
+             [st flow-children])
+           root-node (cond-> {:id :root
+                              :op/kind :ui/group}
+                       (seq root-children) (assoc :children root-children))
+           st (world-add-node st root-node)]
+       {pgw/world-key root-addr
+        :frame frame
+        pgw/profile-key profile-addr
+        :clocks clocks
+        :space space
+        :roots [:root]
+        :nodes (:nodes st)
+        :definitions (vec (sort-by (fn [k] (str (namespace k) "/" (name k)))
+                                   (:definitions st)))
+        :source (or (:source opts) :dao.gui/compiler)}))))

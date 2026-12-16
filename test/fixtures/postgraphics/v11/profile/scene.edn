@@ -1,0 +1,16 @@
+;; dao.postgraphics v11 semantic profile fixture: the §2.1.1 example verbatim
+;; (docs/design/dao.postgraphics.v11.md:92-102; dao.nao.wgpu.md:289-300).
+;; Requires :hash/base (profile/base.edn), so the closure is closed.
+{:dao.postgraphics/profile
+ {:version 1
+  :requires [:hash/base]
+  :default-color-space :linear-srgb
+  :capabilities #{:scene/multilayer-pbr}
+  :limits {:nodes 100000 :loop-bound 64}
+  :features {:material/coat :optional :scene/skin :required}
+  :models {:material/metallic-roughness :hash/pbr :material/velvet :hash/velvet}
+  :contributors [{:domain :scene
+                  :schema :hash/scene-schema
+                  :module :hash/scene-module
+                  :exports {:validate :scene/check :observe :scene/query}}]
+  :fallback {:default :refuse :material/coat [:derive :hash/no-coat]}}}

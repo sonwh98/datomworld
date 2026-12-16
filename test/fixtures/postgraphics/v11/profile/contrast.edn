@@ -1,0 +1,17 @@
+;; dao.postgraphics v11 semantic profile fixture: the profile the contrast
+;; observer re-pins to (docs/design/dao.postgraphics.v11.md:247-255). The
+;; optional :a11y/large-text feature downgrades only through the derivation
+;; :hash/contrast-v2, which a sink must be authorized to apply.
+{:dao.postgraphics/profile
+ {:version 1
+  :requires [:hash/base]
+  :default-color-space :linear-srgb
+  :capabilities #{:vector/rich-styling :a11y/contrast}
+  :limits {:nodes 10000}
+  :features {:a11y/contrast :required :a11y/large-text :optional}
+  :models {:a11y/contrast :hash/contrast-v2}
+  :contributors [{:domain :a11y
+                  :schema :hash/a11y-schema
+                  :module :hash/a11y-module
+                  :exports {:validate :a11y/check :observe :a11y/facts}}]
+  :fallback {:default :refuse :a11y/large-text [:derive :hash/contrast-v2]}}}

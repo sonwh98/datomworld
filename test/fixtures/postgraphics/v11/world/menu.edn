@@ -1,0 +1,57 @@
+;; dao.postgraphics v11 World fixture: the §2.1 root (docs/design/
+;; dao.postgraphics.v11.md:58-67) carrying the §3.1 card (:131-150), in
+;; authored form: the root node is inline and its children nest.
+;;
+;; Addresses such as :root/menu, :profile/menu, :font/ui and :asset/arc are
+;; readable aliases for immutable addresses in this fixture manifest; a
+;; production producer resolves and verifies them before admission. The
+;; clocks read the same instant at one master anchor; the physics clock is
+;; 0.24 of the way into its next tick.
+{:dao.postgraphics/world :root/menu
+ :frame 71
+ :dao.postgraphics/profile :profile/menu
+ :clocks {:master :clock/audio
+          :anchor-us 2002000
+          :clock/audio {:tick 96096 :hz 48000}
+          :clock/app {:tick 120120 :hz 60000}
+          :clock/physics {:tick 240 :hz 120 :alpha 0.24}
+          :clock/media {:tick 180180 :hz 90000 :rate [1 1] :generation 9}}
+ :space {:id :space/main :units :dp :origin :top-left :extent [800 600]}
+ :roots
+ [{:id :card
+   :op/kind :ui/group
+   :transform [:translate 36 24]
+   :children
+   [{:id :panel
+     :op/kind :vector/shape
+     :shape [:rounded-rect [0 0 240 96] 16]
+     :shadow {:kind :drop :offset [0 4] :blur 12 :color [0 0 0 0.28]}
+     :backdrop {:blur 8}
+     :blend :source-over
+     :fill {:kind :linear
+            :from [0 0]
+            :to [240 96]
+            :space :linear-srgb
+            :stops [[0 [0.1 0.2 0.5 0.8]] [1 [0.2 0.5 0.7 0.9]]]}}
+    {:id :label
+     :op/kind :text/paragraph
+     :align :center
+     :path {:segments [[:move 20 64] [:quad 120 4 220 64]] :offset 0}
+     :runs [{:text "Lưu " :font :font/ui :size 22 :weight 600}
+            {:text "hồ sơ" :font :font/ui :size 22 :italic? true}]
+     :language "vi"
+     :fill [1 1 1 1]
+     :outline {:width 1.25 :color [0 0 0 1]}}
+    {:id :action
+     :op/kind :meta/region
+     :rect [0 0 240 96]
+     :op/meta {:node-id :menu/save
+               :interactive-events #{:tap :key}
+               :focus/order 3
+               :focus/scope :toolbar
+               :a11y/role :button
+               :a11y/label "Lưu hồ sơ"
+               :a11y/states #{:enabled :focusable}
+               :a11y/actions #{:focus :activate}}}]}]
+ :definitions [:asset/arc :font/ui]
+ :source :src/menu}

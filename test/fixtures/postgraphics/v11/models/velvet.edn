@@ -1,0 +1,61 @@
+;; dao.postgraphics v11 model definition fixture: :hash/velvet
+;; (docs/design/dao.postgraphics.v11.md:97, :104, :527).
+;;
+;; A custom scattering closure that replaces the default reflectance model:
+;; a bounded fold over a declared four-entry field of lobe weights, each
+;; weighted by a power of the view angle. It exercises what :hash/heat-ramp
+;; does not: a declared bounded field read through a fold, a typed i32
+;; constant as the fold's count, fold bindings, a cast, and two named
+;; functions inlined acyclically. The roughness input is uniform across the
+;; invocation; the view angle is not.
+{:dao.postgraphics.model/definition :hash/velvet
+ :version 1
+ :stage :fragment
+ :inputs [{:name :material/cos-theta
+           :type :f32
+           :range [0 1]
+           :uniform false
+           :units :scalar
+           :domain :direction}
+          {:name :material/roughness
+           :type :f32
+           :range [0 1]
+           :uniform true
+           :units :scalar
+           :domain :direction}]
+ :outputs [{:name :material/brdf
+            :type :f32
+            :range [0 1]
+            :units :scalar
+            :domain :linear-srgb}]
+ :constants [{:name :material/lobe-count :type :i32 :value 4}]
+ :fields [{:name :field/velvet-lobes :type :f32 :length 4}]
+ :textures []
+ :bodies
+ {:material/brdf
+  {:type :call :op :mul
+   :args [{:type :fold
+           :over :field/velvet-lobes
+           :count {:type :constant :name :material/lobe-count}
+           :init {:type :literal :value 0.0 :value-type :f32}
+           :body {:type :call :op :add
+                  :args [{:type :fold/acc}
+                         {:type :invoke :name :material/lobe
+                          :args [{:type :fold/element}
+                                 {:type :fold/index}
+                                 {:type :param :name :material/cos-theta}]}]}}
+          {:type :param :name :material/roughness}]}}
+ :functions
+ {:material/lobe
+  {:params [:material/weight :material/order :material/cosine]
+   :body {:type :call :op :mul
+          :args [{:type :param :name :material/weight}
+                 {:type :invoke :name :material/integer-power
+                  :args [{:type :param :name :material/cosine}
+                         {:type :param :name :material/order}]}]}}
+  :material/integer-power
+  {:params [:material/base :material/exponent]
+   :body {:type :call :op :pow
+          :args [{:type :param :name :material/base}
+                 {:type :call :op :f32
+                  :args [{:type :param :name :material/exponent}]}]}}}}

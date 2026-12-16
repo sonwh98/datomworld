@@ -1,0 +1,13 @@
+;; dao.postgraphics v11 semantic profile fixture: the root of every fixture
+;; closure. Empty collections are allowed (v11 §2.1.1, dao.nao.wgpu.md §7).
+;; The alias :hash/base names a verified canonical Jing segment in production.
+{:dao.postgraphics/profile
+ {:version 1
+  :requires []
+  :default-color-space :linear-srgb
+  :capabilities #{}
+  :limits {}
+  :features {}
+  :models {}
+  :contributors []
+  :fallback {:default :refuse}}}
