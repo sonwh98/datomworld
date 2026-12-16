@@ -8,10 +8,8 @@
    class `byte/1`, signed elements like the JVM's `byte[]`), so shared code
    that reads one with `aget`/`alength`, and the test fixtures, see the
    same value. A byte is read and written as a native integer 0 to 255.
-   Every entry is written over jolt's core array functions only, with the
-   prevalidation and memmove the laws require spelled out, rather than over
-   the `System/arraycopy` and `java.util.Arrays` shims the shared :clj arms
-   would reach."
+   The copy entry validates both ranges before calling Jolt's overlap-safe
+   arraycopy."
   (:refer-clojure :exclude [bytes? get set!]))
 
 
@@ -156,11 +154,5 @@
     (check-index! 'copy! len 0 (min sn dn))
     (check-index! 'copy! src-pos 0 (- sn len))
     (check-index! 'copy! dest-pos 0 (- dn len)))
-  (if (and (identical? src dest) (> dest-pos src-pos))
-    (loop [i (dec len)]
-      (when (<= 0 i)
-        (aset dest (+ dest-pos i) (aget src (+ src-pos i)))
-        (recur (dec i))))
-    (dotimes [i len]
-      (aset dest (+ dest-pos i) (aget src (+ src-pos i)))))
+  (System/arraycopy src src-pos dest dest-pos len)
   nil)

@@ -586,25 +586,6 @@
   [:line :column :end-line :end-column])
 
 
-(defn- check-text
-  "s itself, after refusing any unpaired UTF-16 surrogate."
-  [s]
-  (let [n (text/unit-count s)]
-    (loop [i 0]
-      (when (< i n)
-        (let [c (text/code-unit s i)]
-          (cond
-            (<= 0xD800 c 0xDBFF)
-            (if (and (< (inc i) n) (<= 0xDC00 (text/code-unit s (inc i)) 0xDFFF))
-              (recur (+ i 2))
-              (refuse :unpaired-surrogate
-                      (str "unpaired high surrogate at " i)))
-            (<= 0xDC00 c 0xDFFF)
-            (refuse :unpaired-surrogate (str "unpaired low surrogate at " i))
-            :else (recur (inc i)))))))
-  s)
-
-
 (def max-depth
   "The deepest CBOR item nesting encode emits and decode accepts. The
    top-level item is at depth 1 and every array, map and tag puts its
@@ -670,7 +651,7 @@
 (defn- concat-buffers
   "Concatenates a vector/sequence of host byte arrays into one host byte array."
   [buffers]
-  (let [total (reduce + 0 (map bytes/length buffers))
+  (let [total (reduce (fn [n b] (+ n (bytes/length b))) 0 buffers)
         out (bytes/alloc total)]
     (loop [bufs (seq buffers)
            pos 0]
@@ -679,6 +660,15 @@
           (bytes/copy! b 0 out pos len)
           (recur (next bufs) (+ pos len)))
         out))))
+
+
+(defn- named-frame-bytes
+  [name-bytes payload-buffers]
+  (concat-buffers (into [(write-head 6 27)
+                         (write-head 4 2)
+                         (write-head 3 (bytes/length name-bytes))
+                         name-bytes]
+                        payload-buffers)))
 
 
 (defn- compare-canonical-bytes
@@ -735,14 +725,8 @@
                   (mapv #(+ (* 16 (hex-value (subs h (* 2 %) (inc (* 2 %)))))
                             (hex-value (subs h (inc (* 2 %)) (+ 2 (* 2 %)))))
                         (range 8)))
-        tag-name (host text/utf8-encode "dao.jing/float64")
-        frame-content (concat-buffers [(write-head 4 2)
-                                       (write-head 3 (bytes/length tag-name))
-                                       tag-name
-                                       (write-head 2 (bytes/length payload))
-                                       payload])]
-    (concat-buffers [(write-head 6 27)
-                     frame-content])))
+        tag-name (host text/utf8-encode "dao.jing/float64")]
+    (named-frame-bytes tag-name [(write-head 2 (bytes/length payload)) payload])))
 
 
 (defn- number-bytes
@@ -773,46 +757,48 @@
 (declare value-bytes)
 
 
-(defn- members-bytes
+(defn- sorted-members-bytes
   "Encodes [key value] pairs (value nil for set elements), members at depth d,
    refusing duplicate canonical encodings (dup-class) and portable-equality
    collapses before the collection is built.
-   Returns [[key-bytes key-bytes-hex value-bytes-or-nil] ...]."
+   Returns [key-bytes value-bytes-or-nil] pairs in canonical byte order."
   [pairs set? dup-class d]
   (let [wired (mapv (fn [[k v]]
                       (let [kb (value-bytes k d)
                             vb (when-not set? (value-bytes v d))]
-                        [kb (bytes-hex kb) vb]))
-                    pairs)]
-    (when (< (count (set (map second wired))) (count wired))
-      (refuse dup-class))
+                        [kb vb]))
+                    pairs)
+        ordered (sort #(compare-canonical-bytes (first %1) (first %2)) wired)]
+    ;; Equal encodings are adjacent in this order. Keep this check ahead of
+    ;; portable equality so inputs that fail both retain their refusal class.
+    (loop [members (seq ordered)]
+      (when-let [more (next members)]
+        (when (bytes= (ffirst members) (ffirst more))
+          (refuse dup-class))
+        (recur more)))
     (when (collapse? (map first pairs))
       (refuse :equality-collapse))
-    wired))
+    ordered))
 
 
 (defn- map-bytes
   "A map at depth d; keys and values one level deeper."
   [m d]
   (deep! d :unsupported-value)
-  (let [wired (members-bytes (seq m) false :duplicate-key (inc d))
-        sorted (sort #(compare-canonical-bytes (first %1) (first %2)) wired)
-        pair-buffers (mapcat (fn [[kb _ vb]] [kb vb]) sorted)]
-    (concat-buffers (cons (write-head 5 (count wired)) pair-buffers))))
+  (let [ordered (sorted-members-bytes (seq m) false :duplicate-key (inc d))]
+    (concat-buffers (cons (write-head 5 (count ordered)) (mapcat identity ordered)))))
 
 
 (defn- set-bytes
   "Tag 258 at depth d over an array at d+1; elements at d+2."
   [s d]
   (deep! (inc d) :unsupported-value)
-  (let [wired (members-bytes (map (fn [x] [x nil]) s)
-                             true
-                             :duplicate-element
-                             (+ d 2))
-        sorted (sort #(compare-canonical-bytes (first %1) (first %2)) wired)
-        item-buffers (map first sorted)
-        arr (concat-buffers (cons (write-head 4 (count wired)) item-buffers))]
-    (concat-buffers [(write-head 6 258) arr])))
+  (let [ordered (sorted-members-bytes (map (fn [x] [x nil]) s)
+                                      true
+                                      :duplicate-element
+                                      (+ d 2))
+        heads [(write-head 6 258) (write-head 4 (count ordered))]]
+    (concat-buffers (into heads (map first) ordered))))
 
 
 (defn- meta-bytes
@@ -836,12 +822,8 @@
               (build d)
               (let [name-bytes (host text/utf8-encode "clojure/with-meta")
                     mb (map-bytes kept (+ d 2))
-                    vb (build (+ d 2))
-                    frame-arr (concat-buffers [(write-head 4 2)
-                                               (write-head 3 (bytes/length name-bytes))
-                                               name-bytes
-                                               (concat-buffers [(write-head 4 2) mb vb])])]
-                (concat-buffers [(write-head 6 27) frame-arr]))))))))
+                    vb (build (+ d 2))]
+                (named-frame-bytes name-bytes [(write-head 4 2) mb vb]))))))))
 
 
 (defn- identifier-bytes
@@ -849,20 +831,14 @@
   [tag-name-str x d]
   (deep! (+ d 3) :unsupported-value)
   (let [tag-name-bytes (host text/utf8-encode tag-name-str)
-        ns (namespace x)
-        ns-bytes (if-some [ns-str ns]
-                   (let [ub (host text/utf8-encode (check-text ns-str))]
-                     (concat-buffers [(write-head 3 (bytes/length ub)) ub]))
-                   (bytes/from-vector [0xf6]))
-        name-str (check-text (name x))
-        name-ub (host text/utf8-encode name-str)
-        name-bytes (concat-buffers [(write-head 3 (bytes/length name-ub)) name-ub])
-        inner-arr (concat-buffers [(write-head 4 2) ns-bytes name-bytes])
-        frame-arr (concat-buffers [(write-head 4 2)
-                                   (write-head 3 (bytes/length tag-name-bytes))
-                                   tag-name-bytes
-                                   inner-arr])]
-    (concat-buffers [(write-head 6 27) frame-arr])))
+        ns-buffers (if-some [ns-str (namespace x)]
+                     (let [ub (host text/utf8-encode ns-str)]
+                       [(write-head 3 (bytes/length ub)) ub])
+                     [(bytes/from-vector [0xf6])])
+        name-bytes (host text/utf8-encode (name x))
+        payload (into [(write-head 4 2)] ns-buffers)]
+    (named-frame-bytes tag-name-bytes
+                       (conj payload (write-head 3 (bytes/length name-bytes)) name-bytes))))
 
 
 (defn- list-bytes
@@ -870,13 +846,8 @@
   [x d]
   (deep! (+ d 2) :unsupported-value)
   (let [tag-name-bytes (host text/utf8-encode "dao.jing/list")
-        items (mapv #(value-bytes % (+ d 3)) x)
-        items-arr (concat-buffers (cons (write-head 4 (count items)) items))
-        frame-arr (concat-buffers [(write-head 4 2)
-                                   (write-head 3 (bytes/length tag-name-bytes))
-                                   tag-name-bytes
-                                   items-arr])]
-    (concat-buffers [(write-head 6 27) frame-arr])))
+        items (mapv #(value-bytes % (+ d 3)) x)]
+    (named-frame-bytes tag-name-bytes (cons (write-head 4 (count items)) items))))
 
 
 (defn- value-bytes
@@ -887,7 +858,7 @@
     (nil? x) (do (deep! d :unsupported-value) (bytes/from-vector [0xf6]))
     (boolean? x) (do (deep! d :unsupported-value) (bytes/from-vector [(if x 0xf5 0xf4)]))
     (string? x) (do (deep! d :unsupported-value)
-                    (let [ub (host text/utf8-encode (check-text x))]
+                    (let [ub (host text/utf8-encode x)]
                       (concat-buffers [(write-head 3 (bytes/length ub)) ub])))
     (keyword? x) (identifier-bytes "dao.jing/keyword" x d)
     (symbol? x) (meta-bytes x d #(identifier-bytes "dao.jing/symbol" x %))

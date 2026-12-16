@@ -1,0 +1,53 @@
+(ns dao.host.text-jolt-test
+  (:require
+    [clojure.test :refer [deftest is testing]]
+    [dao.host.text :as text]
+    [jolt.scheme :as scheme]))
+
+
+;; PERSISTENT-IDENTITY PROHIBITION (reviewer 1797377400000 P2-1):
+;; `utf8-encode` borrows Chez's guarantee that strings hold only Unicode
+;; scalar values — no lone surrogate is constructible — so it skips the
+;; surrogate scan other hosts perform. Verified empirically on this fork:
+;; integer->char and (string (integer->char k)) both raise across
+;; 0xD800..0xDFFF. If any future fork/Chz change or new intake (FFI
+;; strings, mutation, boxed paths) can introduce a lone surrogate, restore
+;; a scan BEFORE canonical bytes are emitted: silent WTF-8 in
+;; canonical-bytes corrupts every content hash, Merkle root and cache key.
+
+(def ^:private integer->char-outcome
+  (scheme/eval-string
+    "(lambda (k) (guard (e [(eq? e e) 1]) (integer->char k) 0))"))
+
+(def ^:private scalar-string
+  (scheme/eval-string "(lambda (k) (string (integer->char k)))"))
+
+(defn- ubytes [bs]
+  (mapv (fn [b] (if (neg? b) (+ b 256) b)) (vec bs)))
+
+(deftest lone-surrogate-codepoints-are-unconstructible
+  (testing "integer->char raises across the surrogate range (canonical identity canary)"
+    (doseq [k [0xD800 0xDFFF 0xDBFF 0xDC00 0xDEEE]]
+      (is (= 1 (integer->char-outcome k))
+          (str "integer->char accepted surrogate " k)))
+    (doseq [k [0xD7FF 0xE000 0xFFFF]]
+      (is (= 0 (integer->char-outcome k))
+          (str "integer->char refused adjacent scalar " k)))))
+
+(deftest boundary-scalars-encode-rfc3629
+  (testing "scalars adjacent to the surrogate range encode as plain UTF-8"
+    (is (= [0xED 0x9F 0xBF] (ubytes (text/utf8-encode (scalar-string 0xD7FF))))
+        "U+D7FF encodes ED 9F BF")
+    (is (= [0xEE 0x80 0x80] (ubytes (text/utf8-encode (scalar-string 0xE000))))
+        "U+E000 encodes EE 80 80")
+    (is (= [0xEF 0xBF 0xBF] (ubytes (text/utf8-encode (scalar-string 0xFFFF))))
+        "U+FFFF encodes EF BF BF")
+    (is (= [0xF0 0x9F 0x98 0x80] (ubytes (text/utf8-encode (scalar-string 0x1F600))))
+        "U+1F600 encodes F0 9F 98 80"))
+  (testing "utf8-encode agrees with known bytes on simple strings"
+    (doseq [[s expected]
+            (list ["" []]
+                  ["a" [0x61]]
+                  [(scalar-string 0xDF) [0xC3 0x9F]])]
+      (is (= expected (ubytes (text/utf8-encode s)))
+          (str "utf8-encode " s)))))

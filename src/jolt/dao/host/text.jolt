@@ -17,9 +17,8 @@
      does not invent a value for that input: it throws an ex-info whose
      data carries `:jolt/unimplemented` (and no `:dao.host/refusal`). J1
      stopped on that entry; the options are in the J1 report.
-   - `utf8-encode`'s unpaired-surrogate refusal can never be reached on
-     jolt, because no jolt string has an unpaired surrogate; the check is
-     kept, verbatim, over the code-unit view.
+   - `utf8-encode` relies on Chez strings containing only Unicode scalar
+     values, so every UTF-16 surrogate in their code-unit view is paired.
    - `utf8-decode` is a strict RFC 3629 decoder written here over the
      bytes (Unicode table 3-7), never Chez's `utf8->string`, which
      substitutes; a leading BOM is content.
@@ -43,8 +42,6 @@
 (def ^:private chez-char->integer (scheme/proc "char->integer"))
 (def ^:private chez-integer->char (scheme/proc "integer->char"))
 (def ^:private chez-string->utf8 (scheme/proc "string->utf8"))
-(def ^:private chez-bytevector-length (scheme/proc "bytevector-length"))
-(def ^:private chez-bytevector-u8-ref (scheme/proc "bytevector-u8-ref"))
 (def ^:private chez-string-normalize-nfc (scheme/proc "string-normalize-nfc"))
 
 
@@ -104,24 +101,6 @@
                 (= (inc at) i) (do (reset! code-unit-hint [s ci at])
                                    (+ 0xDC00 (rem (- cp 0x10000) 0x400)))
                 :else (recur (inc ci) (+ at 2))))))))
-
-
-(defn- code-units
-  "The UTF-16 code units of `s` as a vector, in one pass over its
-   scalars: what `code-unit` answers at each index 0 to `unit-count`."
-  [s]
-  (let [n (chez-string-length s)]
-    (loop [ci 0
-           out (transient [])]
-      (if (< ci n)
-        (let [cp (scalar-at s ci)]
-          (recur (inc ci)
-                 (if (< cp 0x10000)
-                   (conj! out cp)
-                   (-> out
-                       (conj! (+ 0xD800 (quot (- cp 0x10000) 0x400)))
-                       (conj! (+ 0xDC00 (rem (- cp 0x10000) 0x400)))))))
-        (persistent! out)))))
 
 
 (defn- high-surrogate?
@@ -193,40 +172,20 @@
 ;; UTF-8
 ;; =============================================================================
 
-(defn- check-surrogates!
-  "Refuse `:unpaired-surrogate` unless every surrogate of `s` is paired,
-   over its code units built once (`code-units`)."
-  [entry s]
-  (let [units (code-units s)
-        n (count units)]
-    (loop [i 0]
-      (when (< i n)
-        (let [c (nth units i)]
-          (cond
-            (high-surrogate? c)
-            (if (and (< (inc i) n) (low-surrogate? (nth units (inc i))))
-              (recur (+ i 2))
-              (refuse entry :unpaired-surrogate (str "unpaired high surrogate at " i)))
-            (low-surrogate? c)
-            (refuse entry :unpaired-surrogate (str "unpaired low surrogate at " i))
-            :else (recur (inc i))))))))
-
-
 (defn utf8-encode
   "P, fresh. The UTF-8 bytes of string `s`, as a jolt byte array (Chez's
    `string->utf8`, copied out of its bytevector). A string holding an
    unpaired surrogate is refused `:unpaired-surrogate` before any host
-   encoder sees it; on jolt no such string exists."
+   encoder sees it; on jolt no such string exists. PROHIBITION: this
+   relies on Chez strings holding only Unicode scalar values; any intake
+   that can introduce a surrogate char (FFI strings, mutation, boxed
+   paths) re-breaks persistent identity — restore a surrogate scan before
+   canonical emission if that invariant ever changes. Canary:
+   `dao.host.text-jolt-test`."
   [s]
   (when-not (string? s)
     (refuse 'utf8-encode :unsupported-value "not a string"))
-  (check-surrogates! 'utf8-encode s)
-  (let [bv (chez-string->utf8 s)
-        n (chez-bytevector-length bv)
-        out (byte-array n)]
-    (dotimes [i n]
-      (aset out i (unchecked-byte (chez-bytevector-u8-ref bv i))))
-    out))
+  (byte-array (chez-string->utf8 s)))
 
 
 (defn- byte-count
