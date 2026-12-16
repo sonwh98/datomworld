@@ -681,9 +681,10 @@ unsafe fn layout_two_readback() {
         -7
     );
     ok(jolt_wgpu_submit_frame(ctx, resolve.as_ptr(), resolve.len()));
-    // Interpolated green rounds ±1/255 across vendors (NVIDIA/Vulkan yields
-    // [0,127,255,255] where Metal yields [0,128,255,255]); use the file's
-    // established ±1/255 pixel tolerance, within the documented 2/255 SDR budget.
+    // Resolve-into-persistent + copy readback of the 0.5-green clear color sits
+    // on the 127.5 unorm rounding boundary: Metal yields 128, NVIDIA/Vulkan 127.
+    // Use the file's established ±1/255 pixel tolerance, within the documented
+    // 2/255 SDR budget (README:158, dao.nao.wgpu.md:474).
     for (actual, expected) in pixel(71, 8, 8).into_iter().zip([0u8, 128, 255, 255]) {
         assert!(actual.abs_diff(expected) <= 1, "depth-poisoning pixel: {actual} vs {expected}");
     }
