@@ -17,38 +17,40 @@
 
 
 (def enums
-  {:format [:rgba8unorm :bgra8unorm :rgba8unorm-srgb :bgra8unorm-srgb :rgba16float
-            :r8unorm :rg8unorm :r16uint :r32uint :depth24plus-stencil8 :depth32float
-            :bc1-rgba-unorm :bc3-rgba-unorm]
-   :vertex-format [:float32 :float32x2 :float32x3 :float32x4 :uint32 :uint32x2
-                   :uint32x4 :unorm8x4 :uint16x4 :sint32]
-   :dimension [:2d :2d-array :cube :cube-array]
-   :aspect [:all :depth-only :stencil-only]
-   :address [:clamp-to-edge :repeat :mirror-repeat]
-   :filter [:nearest :linear]
-   :compare [:never :less :equal :less-equal :greater :not-equal :greater-equal :always]
-   :binding [:uniform :storage :read-only-storage :sampler :texture :storage-texture :externalTexture]
-   :sampler-kind [:filtering :non-filtering :comparison]
-   :sample-type [:float :unfilterable-float :depth :sint :uint]
-   :access [:write-only :read-only :read-write]
-   :step-mode [:vertex :instance]
-   :topology [:triangle-list :triangle-strip :line-list :line-strip :point-list]
-   :index-format [:uint16 :uint32]
-   :front [:ccw :cw]
-   :cull [:none :front :back]
-   :blend-op [:add :subtract :reverse-subtract :min :max]
-   :factor [:zero :one :src :one-minus-src :src-alpha :one-minus-src-alpha :dst
-            :one-minus-dst :dst-alpha :one-minus-dst-alpha :src-alpha-saturated]
-   :stencil-op [:keep :zero :replace :invert :increment-clamp :decrement-clamp
-                :increment-wrap :decrement-wrap]
-   :load [:load :clear]
-   :store [:store :discard]
-   :alpha [:opaque :premultiplied]
-   :transfer [:srgb :linear]
-   :milestone [:none :browser-handoff :native-present-return :compositor-confirmed :displayed]
-   :result [:success :failure]
-   :reason [:invalid :unsupported :stale :capacity :timeout :outdated :lost
-            :validation :provider :internal :gap]})
+  "Wire enum values indexed by their encoded ordinal."
+  (into {}
+        [[:format [:rgba8unorm :bgra8unorm :rgba8unorm-srgb :bgra8unorm-srgb :rgba16float
+                   :r8unorm :rg8unorm :r16uint :r32uint :depth24plus-stencil8 :depth32float
+                   :bc1-rgba-unorm :bc3-rgba-unorm]]
+         [:vertex-format [:float32 :float32x2 :float32x3 :float32x4 :uint32 :uint32x2
+                          :uint32x4 :unorm8x4 :uint16x4 :sint32]]
+         [:dimension [:2d :2d-array :cube :cube-array]]
+         [:aspect [:all :depth-only :stencil-only]]
+         [:address [:clamp-to-edge :repeat :mirror-repeat]]
+         [:filter [:nearest :linear]]
+         [:compare [:never :less :equal :less-equal :greater :not-equal :greater-equal :always]]
+         [:binding [:uniform :storage :read-only-storage :sampler :texture :storage-texture :externalTexture]]
+         [:sampler-kind [:filtering :non-filtering :comparison]]
+         [:sample-type [:float :unfilterable-float :depth :sint :uint]]
+         [:access [:write-only :read-only :read-write]]
+         [:step-mode [:vertex :instance]]
+         [:topology [:triangle-list :triangle-strip :line-list :line-strip :point-list]]
+         [:index-format [:uint16 :uint32]]
+         [:front [:ccw :cw]]
+         [:cull [:none :front :back]]
+         [:blend-op [:add :subtract :reverse-subtract :min :max]]
+         [:factor [:zero :one :src :one-minus-src :src-alpha :one-minus-src-alpha :dst
+                   :one-minus-dst :dst-alpha :one-minus-dst-alpha :src-alpha-saturated]]
+         [:stencil-op [:keep :zero :replace :invert :increment-clamp :decrement-clamp
+                       :increment-wrap :decrement-wrap]]
+         [:load [:load :clear]]
+         [:store [:store :discard]]
+         [:alpha [:opaque :premultiplied]]
+         [:transfer [:srgb :linear]]
+         [:milestone [:none :browser-handoff :native-present-return :compositor-confirmed :displayed]]
+         [:result [:success :failure]]
+         [:reason [:invalid :unsupported :stale :capacity :timeout :outdated :lost
+                   :validation :provider :internal :gap]]]))
 
 
 (def masks
