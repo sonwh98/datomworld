@@ -194,6 +194,8 @@ ff000000 ff000000 feffffff 0000c03f 00000000 04000000 ffffffff 01000000 20000000
                   :yang.frontend/options-schema :hash/options :yang.frontend/lowering-profile :hash/lowering
                   :yang.frontend/runtime-profile :hash/runtime :yang.frontend/support-profile :hash/support}]
     (is (schema/valid-semantic-profile? profile))
+    (is (schema/valid-semantic-profile?
+          (update-in profile [:dao.postgraphics/profile :requires] (constantly []))))
     (is (not (schema/valid-semantic-profile? (update-in profile [:dao.postgraphics/profile :requires] conj :hash/base))))
     (is (schema/valid-target-manifest? manifest))
     (is (not (schema/valid-target-manifest? (assoc manifest :yang.frontend/revision ""))))
