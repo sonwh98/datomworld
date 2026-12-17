@@ -10,9 +10,11 @@
         [:code "datom.world"]
         "'s unified app development architecture, where an HTML terminal ("
         [:code "dao.html"]
-        ") is simply a peer view alongside "
+        ") is simply a peer view alongside the "
         [:code "dao.postgraphics"]
-        " on the exact same "
+        " visual IR and "
+        [:code "dao.nao.wgpu"]
+        " GPU terminals on the exact same "
         [:code "dao.stream"]
         "."]
        :content
@@ -36,9 +38,7 @@
            [:a {:href "/yin.chp"} "yin.vm"]
            " continuations over Server-Sent Events (SSE), echoing Paul Graham's Arc model without Electric Clojure's compile-time macro slicing. Even in that earlier post, the analogy was already hiding in plain sight: "
            [:code "datastar.js"]
-           " operates on the exact same principle as "
-           [:code "dao.postgraphics"]
-           ". Both blindly interpret an incoming stream of syntax to paint a screen without owning application state."]
+           " operates on the exact same principle as our GPU terminal stack. Both blindly interpret an incoming stream of syntax to paint a screen without owning application state."]
 
           [:p
            "Taking that insight to its logical conclusion changes how we name and structure the entire stack. "
@@ -47,7 +47,11 @@
            [:strong [:code "dao.html"]]
            ", a peer terminal view alongside "
            [:strong [:code "dao.postgraphics"]]
-           " on the exact same "
+           " (lowered through "
+           [:code "yang.postgraphics.*"]
+           " to thin "
+           [:code "dao.nao.wgpu"]
+           " GPU terminals) on the exact same "
            [:a {:href "/dao-stream.chp"} "dao.stream"]
            "."]
 
@@ -73,50 +77,56 @@
            " as normalized semantic input and action events."]
 
           [:p
-           "That single boundary eliminates duplicate codebases. The application core contains zero HTML strings, zero CSS selectors, zero GPU coordinates, and zero frame-pacing loops. It has no idea whether the observer on the other end of the stream is a browser DOM tab, a native desktop window, a phone screen, or a 120 Hz VR headset."]
+           "That single boundary eliminates duplicate codebases. The application core contains zero HTML strings, zero CSS selectors, zero GPU coordinates, and zero frame-pacing loops. It has no idea whether the observer on the other end of the stream is a browser DOM tab, a native desktop window, a phone screen, or a 120 Hz VR headset. Crucially, only compact semantic datoms need to cross the network; layout, tessellation, and GPU lowering run locally on the terminal, so 60 to 120 Hz rendering never streams raw pixel frames or vertex buffers over the WAN."]
 
           [:figure {:style "margin: 2rem auto; text-align: center;"}
            [:a {:href "/assets/daostar-unified-app-development.svg"
                 :style "display: block;"
                 :aria-label "Open the DaoStar unified app development peer terminal views diagram at full size"}
             [:img {:src "/assets/daostar-unified-app-development.svg"
-                   :alt "DaoStar unified app architecture: a single terminal-agnostic DaoStar app core (yin.vm continuations, domain state, dao.gui projection) publishes semantic dao.gui datoms onto dao.stream and receives semantic input events, with dao.postgraphics (Desktop, Mobile, Browser GPU, Gaming, and VR/XR) and dao.html (HTML/SSE terminal over dao.stream.http.server to the Browser DOM) attached as swappable peer terminal views."
+                   :alt "DaoStar unified app architecture: a single terminal-agnostic DaoStar app core (yin.vm continuations, domain state, dao.gui projection) publishes semantic dao.gui datoms onto dao.stream and receives semantic input events. Peer View A projects dao.gui into the dao.postgraphics Layer 1 semantic visual IR, lowers it locally via yang.postgraphics stream compilers into dao.nao.wgpu (WebGPU-as-data stream and single-writer custodian), and executes on thin wgpu and navigator.gpu terminals (Desktop, Mobile, Browser GPU, Gaming, and VR/XR). Peer View B lowers the exact same dao.gui datoms through dao.html and dao.stream.http.server to the Browser DOM."
                    :width 1120
-                   :height 770
+                   :height 830
                    :loading "lazy"
                    :style "display: block; width: 100%; max-width: 1120px; height: auto; margin: 0 auto;"}]]
-           [:figcaption "DaoStar unifies application development around one stream medium and swappable peer terminal views. dao.postgraphics (GPU and spatial) and dao.html (HTML/DOM over dao.stream.http.server) observe the exact same dao.gui datoms and return normalized action events onto dao.stream. Select the diagram to view it at full size."]]
+           [:figcaption "DaoStar unifies application development around one stream medium and swappable peer views. Peer View A projects dao.gui into the dao.postgraphics semantic visual IR and lowers locally through yang.postgraphics.* to thin dao.nao.wgpu terminals; Peer View B lowers the exact same dao.gui datoms through dao.html and dao.stream.http.server to the Browser DOM. Select the diagram to view it at full size."]]
 
           [:h2 "2. dao.html and dao.postgraphics as peer terminal views"]
 
           [:p
            "Before this reframing, having an HTML/SSE web framework alongside "
            [:a {:href "/blog/postgraphics-on-yang.blog"} "dao.postgraphics"]
-           " (a GPU terminal that also runs in browsers via WebGPU) looked redundant. Nobody wants to write one codebase for an HTML web app and a second codebase for a "
-           [:code "dao.postgraphics"]
-           " app."]
+           " (which also targets browsers via WebGPU) looked redundant. Nobody wants to write one codebase for an HTML web app and a second codebase for a GPU-rendered app."]
 
           [:p
            "Separating the unified application model ("
            [:code "dao.star"]
            ") from its terminals resolves that tension completely. "
            [:code "dao.html"]
-           " and "
+           " and the "
            [:code "dao.postgraphics"]
-           " are peer views of the exact same "
+           " / "
+           [:code "dao.nao.wgpu"]
+           " pipeline are peer views of the exact same "
            [:code "dao.star"]
            " stream:"]
 
           [:ul
            [:li
-            [:strong "Peer View A (" [:code "dao.postgraphics"] "): "]
-            "Listens to "
+            [:strong "Peer View A (" [:code "dao.postgraphics"] " → " [:code "yang.postgraphics.*"] " → " [:code "dao.nao.wgpu"] "): "]
+            "Projects "
             [:code "dao.gui"]
-            " datoms on "
-            [:code "dao.stream"]
-            " and lowers them through "
+            " datoms into "
+            [:code "dao.postgraphics"]
+            ", a pure Layer 1 semantic visual IR that also represents 3D scenes, PBR materials, timed media, and stereo XR views with zero GPU or host details. Pure "
             [:code "yang.postgraphics.*"]
-            " compilers into GPU scene graphs, typography, shaders, 2D layouts, 3D HUDs, or stereo XR viewports. Pointer, touch, gamepad, gaze, and raycast inputs normalize back into the same semantic action events on "
+            " stream compilers (Layer 2) then lower that visual IR locally into "
+            [:code "dao.nao.wgpu"]
+            " (Layer 3: a graphics-agnostic WebGPU-as-data stream and single-writer custodian) driving thin, dumb "
+            [:code "wgpu"]
+            " and "
+            [:code "navigator.gpu"]
+            " terminals, eliminating duplicated host shaders across desktop, mobile, browser, gaming, and VR. Sibling Yang compilers can tap the exact same visual IR for software/Canvas rendering, accessibility, and hit-testing, while pointer, touch, gamepad, gaze, and raycast inputs normalize back into the same semantic action events on "
             [:code "dao.stream"]
             "."]
            [:li
@@ -136,23 +146,35 @@
            [:code "dao.star"]
            " application as a native GPU app and deploying it as a lightweight HTML web page is which terminal interpreter you attach to the stream. Because "
            [:code "dao.stream"]
-           " supports multiple independent cursors without destructive reads, you can even attach "
+           " supports multiple independent cursors without destructive reads, you can even attach the "
            [:code "dao.postgraphics"]
-           " and "
+           " / "
+           [:code "dao.nao.wgpu"]
+           " pipeline and "
            [:code "dao.html"]
            " to the same live application simultaneously."]
 
           [:h2 "3. Why keeping dao.html as a peer terminal matters"]
 
           [:p
-           "A GPU terminal running in WebGPU can already cover rich interactive browser applications, so why keep "
+           "A GPU terminal running in WebGPU can already cover rich interactive browser applications, and in a "
+           [:code "datom.world"]
+           " network where agents query "
+           [:a {:href "/dao-space.chp"} "dao.space"]
+           " directly with Datalog, traditional SEO becomes obsolete: crawling HTML to guess structured meaning is just another symptom of publishing presentation instead of truth. Even so, keeping "
            [:code "dao.html"]
-           " at all? Because the open web still rewards semantic HTML in places where a canvas or GPU surface pays a heavy tax (the same tax Flutter Web runs into):"]
+           " as a peer terminal remains practical for three reasons (the exact places where canvas-only stacks like Flutter Web pay a heavy tax):"]
 
           [:ul
            [:li
-            [:strong "Search indexing and instant first paint: "]
-            "Public storefronts, blogs, documentation, and landing pages benefit from semantic HTML that crawlers can index and low-end devices can render in kilobytes without downloading or booting a WebGPU runtime."]
+            [:strong "Legacy-web bridge and instant first paint: "]
+            "While the open web still discovers public storefronts, blogs, and documentation through HTTP crawlers rather than "
+            [:code "dao.space"]
+            " Datalog queries, "
+            [:code "dao.html"]
+            " gives every "
+            [:code "dao.star"]
+            " app a zero-extra-code compatibility bridge to legacy search engines and lets low-end devices paint pages in kilobytes without booting a WebGPU runtime."]
            [:li
             [:strong "Native browser ergonomics: "]
             "Screen readers, ARIA landmarks, mobile virtual keyboards, IME composition (such as Vietnamese or CJK text entry), browser find, copy/paste, and password or address autofill come free with the DOM."]
@@ -177,32 +199,46 @@
           [:ul
            [:li
             [:strong "Desktop and mobile apps: "]
-            [:code "dao.postgraphics"]
-            " lowers "
             [:code "dao.gui"]
-            " datoms to crisp 2D layouts, vector graphics, and text shaping over native "
-            [:code "wgpu"]
-            "."]
+            " projects into "
+            [:code "dao.postgraphics"]
+            " and lowers through "
+            [:code "yang.postgraphics.wgpu"]
+            " into thin native "
+            [:code "dao.nao.wgpu"]
+            " terminals (with "
+            [:code "yang.postgraphics.software"]
+            " and native Canvas available as semantic peers)."]
            [:li
             [:strong "Web apps: "]
             "Attach "
             [:code "dao.html"]
             " over "
             [:code "dao.stream.http.server"]
-            " for semantic HTML/SSE in the browser DOM, or attach "
+            " for semantic HTML/SSE in the browser DOM, or lower "
             [:code "dao.postgraphics"]
-            " over WebGPU/WebGL for rich interactive browser workspaces."]
+            " through "
+            [:code "yang.postgraphics.wgpu"]
+            " to "
+            [:code "dao.nao.wgpu"]
+            " over WebGPU (with a Canvas2D software peer) for rich interactive browser workspaces."]
            [:li
-            [:strong "Gaming UI: "]
+            [:strong "Gaming and 3D worlds: "]
             [:code "dao.postgraphics"]
-            " projects the same "
+            " unifies "
             [:code "dao.gui"]
-            " datoms onto in-game HUD overlays, inventory screens, or diegetic 3D terminals inside a scene, paced cleanly at 60 to 120 Hz alongside simulation streams."]
+            " HUD overlays, inventory screens, and diegetic 3D terminals with 3D scenes, PBR materials, skinned meshes, and timed media in one semantic visual IR, composing cleanly at 60 to 120 Hz alongside "
+            [:code "dao.engine"]
+            " simulation streams under a single "
+            [:code "dao.nao.wgpu"]
+            " custodian."]
            [:li
             [:strong "VR and spatial computing: "]
             "The same "
             [:code "dao.gui"]
-            " datoms project onto floating 3D panels in stereo XR viewports, while controller, hand-tracking, and gaze raycasts map back into the same semantic focus and action events on "
+            " datoms project onto floating 3D or curved panels inside "
+            [:code "dao.postgraphics"]
+            " stereo XR observations, while controller, hand-tracking, and gaze raycasts map back into the same semantic focus and action events on "
             [:code "dao.stream"]
             "."]]
 
@@ -211,7 +247,11 @@
            [:code "dao.gui"]
            " stays strictly "
            [:strong "semantic"]
-           " (structure, intent, focus, and actions). Each terminal owns its own "
+           " (structure, intent, focus, and actions), "
+           [:code "dao.postgraphics"]
+           " stays strictly "
+           [:strong "visual and device-agnostic"]
+           ", and each terminal owns its own "
            [:strong "coordinate space"]
            " (DOM document flow, 2D window pixels, or 3D world and XR stereo coordinates) and its own "
            [:strong "frame pacing"]
@@ -223,7 +263,7 @@
            "Underneath "
            [:code "dao.html"]
            " (and also serving bootstrap bundles, APIs, webhooks, and WebSocket upgrades for "
-           [:code "dao.postgraphics"]
+           [:code "dao.nao.wgpu"]
            " browser terminals) sits "
            [:code "dao.stream.http.server"]
            ". Rather than pulling in Ring, "
@@ -264,16 +304,16 @@
            [:code "dao.postgraphics"]
            " and "
            [:code "dao.html"]
-           " as peer terminals also opens a clean bridge in the other direction. Embedding a 150 MB Chromium WebView inside a native GPU terminal drags browser bloat back in, and reimplementing full CSS quirks mode and arbitrary DOM JavaScript is a multi-year sinkhole."]
+           " as peer views also opens a clean bridge in the other direction. Embedding a 150 MB Chromium WebView inside a native GPU terminal drags browser bloat back in, and reimplementing full CSS quirks mode and arbitrary DOM JavaScript is a multi-year sinkhole."]
 
           [:p
            "A tightly scoped HTML-document projector, however, is small and practical: parse a clean subset of semantic HTML (headings, paragraphs, flow and flex layout, links, lists, tables, images, and basic forms) directly into "
            [:code "dao.gui"]
            " datoms, and let "
            [:code "dao.postgraphics"]
-           " render them natively. That gives every native desktop, mobile, or VR "
-           [:code "dao.postgraphics"]
-           " terminal a built-in reader for documentation, blogs, emails, and "
+           " and "
+           [:code "dao.nao.wgpu"]
+           " render them natively. That gives every native desktop, mobile, or VR terminal a built-in reader for documentation, blogs, emails, and "
            [:code "dao.html"]
            " pages without embedding a browser engine, and without teaching "
            [:code "dao.postgraphics"]
@@ -292,9 +332,13 @@
            [:code "dao.stream"]
            ", and let every rendering surface ("
            [:code "dao.postgraphics"]
+           " → "
+           [:code "yang.postgraphics.*"]
+           " → "
+           [:code "dao.nao.wgpu"]
            " for desktop, mobile, browser WebGPU, games, and VR, and "
            [:code "dao.html"]
-           " for the open web DOM) attach as a peer terminal interpreter."]
+           " for the open web DOM) attach as a peer view."]
 
           [:p
            "You no longer learn four stacks to reach four platforms. You build one "
