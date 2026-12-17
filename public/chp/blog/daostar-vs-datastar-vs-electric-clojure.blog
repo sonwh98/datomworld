@@ -6,6 +6,7 @@
                   [:article
                    :$blog-title
                    :$blog-date
+                   [:p [:strong "Update (2026-12-17): "] "This post originally introduced DaoStar as an HTML/SSE web architecture. Taking the browser-as-dumb-terminal insight to its logical conclusion, " [:code "dao.star"] " is now the name of " [:code "datom.world"] "'s unified application development model across desktop, mobile, web, gaming, and VR, where the HTML/SSE terminal (" [:code "dao.html"] ") is simply a peer view alongside " [:code "dao.postgraphics"] " on the exact same " [:code "dao.stream"] ". Read the full reframing in " [:a {:href "/blog/daostar-unified-app-development.blog"} "DaoStar: Unified App Development Across Desktop, Mobile, Web, Gaming, and VR"] "."]
                    [:p "In the datom.world architecture, strict, unyielding axioms apply: everything is an append-only stream, semantics are created purely by interpreters, and shared mutable state is banished."]
                    
                    [:p "For the backend, these axioms yield incredible malleability and time-traveling determinism. But the browser has always been a notoriously hostile host environment. It is riddled with mutable state, heavy Virtual DOM abstractions, and bloated SPA frameworks that fight the streaming philosophy at every turn."]

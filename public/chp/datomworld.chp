@@ -108,7 +108,9 @@
           ", discarding the legacy abstractions of virtual memory and context switching in favor of stream interpretation and first-class continuations allows the OS to operate as a unified semantic heap, where security is enforced by fine-grained capabilities rather than hardware rings."]
          [:p
           "Any software, whether it is an operating system, a compiler, a database, a GPU calculation, a 3D game, or an AI agent, fundamentally boils down to writing interpreters of datom streams. "
-          "Where the old web is limited to HTML, Datom.World interpreters can visualize the same datom streams as anything: 3D video games, traditional web pages, VR environments, or any other form. "
+          "Where the old web is limited to HTML, Datom.World interpreters can visualize the same datom streams as anything: 3D video games, traditional web pages, VR environments, or any other form (see "
+          [:a {:href "/blog/daostar-unified-app-development.blog"} "DaoStar: Unified App Development Across Desktop, Mobile, Web, Gaming, and VR"]
+          "). "
           "This unifies the entire stack into a single, cohesive fabric where data flows through time, continuations flow through space, and intelligence emerges from the network itself."]]]
        [:section.section-light
         [:div.section-inner

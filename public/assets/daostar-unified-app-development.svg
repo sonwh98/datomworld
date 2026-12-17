@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 770" width="1120" height="770" role="img" aria-labelledby="title desc">
+  <title id="title">DaoStar Unified App Development: dao.postgraphics and dao.html as Peer Terminal Views</title>
+  <desc id="desc">Architecture diagram showing a single DaoStar application core emitting semantic dao.gui datoms onto dao.stream, with dao.postgraphics (Desktop, Mobile, Browser GPU, Gaming, and VR/XR) and dao.html (HTML/SSE terminal over dao.stream.http.server to the Browser DOM) attached as swappable peer views.</desc>
+
+  <defs>
+    <style>
+      .bg { fill: #F8FAFC; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 23px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 13.5px; font-weight: 400; fill: #475569; }
+      .section-tag { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+      .card-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 16px; font-weight: 700; fill: #0F172A; }
+      .card-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; font-weight: 600; }
+      .body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 12.5px; fill: #334155; }
+      .small { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 11.5px; fill: #475569; }
+      .tiny { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; fill: #64748B; }
+      .arrow-label { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; font-weight: 600; }
+      .badge-text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 11.5px; font-weight: 600; }
+    </style>
+
+    <filter id="shadow" x="-6%" y="-6%" width="112%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+
+    <linearGradient id="streamGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4338CA"/>
+      <stop offset="50%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+
+    <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#4F46E5"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect class="bg" x="0" y="0" width="1120" height="770" rx="16"/>
+
+  <!-- Header -->
+  <text class="title" x="48" y="50">DaoStar: Unified App Development Across Peer Terminal Views</text>
+  <text class="subtitle" x="48" y="73">Write one dao.star app against dao.gui datoms on dao.stream · Attach dao.postgraphics, dao.html, or both without changing app code</text>
+
+  <!-- ==================== LAYER 1: SINGLE DAO.STAR APP CORE ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="200" y="98" width="720" height="112" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+    <rect x="200" y="98" width="720" height="8" rx="4" fill="#1E293B"/>
+  </g>
+  <text class="section-tag" x="224" y="128" fill="#475569">DAO.STAR · WRITE ONCE · TERMINAL-AGNOSTIC APPLICATION</text>
+  <text class="card-title" x="224" y="152">DaoStar App Core (<tspan class="card-mono" fill="#334155">yin.vm</tspan> Continuations + Domain State + <tspan class="card-mono" fill="#4F46E5">dao.gui</tspan>)</text>
+  <text class="body" x="224" y="175">Pure state transitions over immutable domain datoms. Emits semantic UI datoms (structure, text, inputs, focus, actions).</text>
+  <text class="small" x="224" y="196">Zero HTML/CSS strings · Zero GPU/shader coordinates · Mobile continuations without compile-time macro slicing</text>
+
+  <!-- Bidirectional arrows: App Core <-> dao.stream -->
+  <line x1="485" y1="210" x2="485" y2="258" stroke="#4F46E5" stroke-width="2.2" marker-end="url(#arr-indigo)"/>
+  <text class="arrow-label" x="473" y="238" text-anchor="end" fill="#4338CA">dao.gui UI datoms</text>
+
+  <line x1="635" y1="264" x2="635" y2="216" stroke="#64748B" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arr-slate)"/>
+  <text class="arrow-label" x="647" y="238" text-anchor="start" fill="#475569">semantic input &amp; action events</text>
+
+  <!-- ==================== LAYER 2: DAO.STREAM BUS ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="48" y="264" width="1024" height="72" rx="14" fill="url(#streamGrad)"/>
+  </g>
+  <text class="section-tag" x="74" y="288" fill="#C7D2FE">UNIFYING APPEND-ONLY MEDIUM</text>
+  <text x="74" y="313" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF">dao.stream</text>
+  <text x="184" y="313" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="13.5" fill="#E0E7FF">Canonical UI datom &amp; input event streams · Replayable · Portable across JVM, JS, Dart &amp; Jolt</text>
+
+  <!-- Peer Observers pill inside right side of bus -->
+  <rect x="812" y="278" width="240" height="44" rx="10" fill="#312E81" fill-opacity="0.55" stroke="#A5B4FC" stroke-width="1"/>
+  <text x="932" y="297" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="11.5" font-weight="700" fill="#E0E7FF">Peer Observers (Zero Wrapping)</text>
+  <text x="932" y="313" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#C7D2FE">logging · replay · dao.space.index</text>
+
+  <!-- ==================== ARROWS: DAO.STREAM <-> PEER TERMINALS ==================== -->
+  <line x1="255" y1="336" x2="255" y2="388" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+  <text class="arrow-label" x="243" y="367" text-anchor="end" fill="#0F766E">dao.gui datoms</text>
+
+  <line x1="335" y1="394" x2="335" y2="342" stroke="#64748B" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arr-slate)"/>
+  <text class="arrow-label" x="347" y="367" text-anchor="start" fill="#475569">pointer / touch / XR raycast</text>
+
+  <line x1="785" y1="336" x2="785" y2="388" stroke="#D97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <text class="arrow-label" x="773" y="367" text-anchor="end" fill="#B45309">dao.gui datoms</text>
+
+  <line x1="865" y1="394" x2="865" y2="342" stroke="#64748B" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arr-slate)"/>
+  <text class="arrow-label" x="877" y="367" text-anchor="start" fill="#475569">HTTP / DOM actions</text>
+
+  <!-- ==================== PEER VIEW 1 (LEFT): DAO.POSTGRAPHICS ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="48" y="394" width="490" height="310" rx="16" fill="#FFFFFF" stroke="#99F6E4" stroke-width="2"/>
+    <rect x="48" y="394" width="490" height="34" rx="14" fill="#F0FDFA"/>
+    <rect x="48" y="416" width="490" height="12" fill="#F0FDFA"/>
+    <line x1="48" y1="428" x2="538" y2="428" stroke="#CCFBF1" stroke-width="1"/>
+  </g>
+  <text class="section-tag" x="70" y="416" fill="#0F766E">PEER VIEW A · GPU &amp; SPATIAL TERMINAL</text>
+  <rect x="406" y="402" width="116" height="20" rx="10" fill="#CCFBF1"/>
+  <text class="badge-text" x="464" y="416" text-anchor="middle" fill="#115E59">60-120 Hz GPU</text>
+
+  <!-- dao.postgraphics interpreter box -->
+  <rect x="70" y="444" width="446" height="82" rx="10" fill="#F8FAFC" stroke="#5EEAD4" stroke-width="1.5"/>
+  <text class="card-title" x="88" y="469">dao.postgraphics <tspan class="card-mono" fill="#0D9488">Terminal Interpreter</tspan></text>
+  <text class="body" x="88" y="491">Lowers semantic dao.gui datoms to GPU scene graphs, glyphs,</text>
+  <text class="body" x="88" y="509">shaders, 2D layouts, 3D HUDs, and stereo XR panels.</text>
+
+  <line x1="293" y1="526" x2="293" y2="550" stroke="#0D9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+
+  <!-- 3 Render target chips -->
+  <rect x="70" y="556" width="142" height="66" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text class="card-title" x="82" y="579" font-size="13.5">Desktop &amp; Mobile</text>
+  <text class="small" x="82" y="597">Native <tspan class="card-mono" fill="#0F766E">wgpu</tspan></text>
+  <text class="tiny" x="82" y="613">2D &amp; 3D apps</text>
+
+  <rect x="222" y="556" width="142" height="66" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text class="card-title" x="234" y="579" font-size="13.5">Browser GPU</text>
+  <text class="small" x="234" y="597"><tspan class="card-mono" fill="#0F766E">WebGPU/WebGL</tspan></text>
+  <text class="tiny" x="234" y="613">rich web apps</text>
+
+  <rect x="374" y="556" width="142" height="66" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text class="card-title" x="386" y="579" font-size="13.5">Gaming &amp; VR</text>
+  <text class="small" x="386" y="597"><tspan class="card-mono" fill="#0F766E">HUD / OpenXR</tspan></text>
+  <text class="tiny" x="386" y="613">diegetic 3D UI</text>
+
+  <!-- Optional scoped HTML viewer note -->
+  <rect x="70" y="636" width="446" height="50" rx="9" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <text class="small" x="86" y="657" font-weight="600" fill="#115E59">Optional Interop: Scoped HTML-Document Projector</text>
+  <text class="small" x="86" y="674" fill="#0F766E">HTML subset -&gt; dao.gui datoms -&gt; GPU (renders docs/dao.html pages without WebView)</text>
+
+  <!-- ==================== PEER VIEW 2 (RIGHT): DAO.HTML ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="582" y="394" width="490" height="310" rx="16" fill="#FFFFFF" stroke="#FDE68A" stroke-width="2"/>
+    <rect x="582" y="394" width="490" height="34" rx="14" fill="#FFFBEB"/>
+    <rect x="582" y="416" width="490" height="12" fill="#FFFBEB"/>
+    <line x1="582" y1="428" x2="1072" y2="428" stroke="#FEF3C7" stroke-width="1"/>
+  </g>
+  <text class="section-tag" x="604" y="416" fill="#B45309">PEER VIEW B · HTML / DOM TERMINAL</text>
+  <rect x="936" y="402" width="120" height="20" rx="10" fill="#FEF3C7"/>
+  <text class="badge-text" x="996" y="416" text-anchor="middle" fill="#92400E">Open Web &amp; SEO</text>
+
+  <!-- dao.html HTML generator box -->
+  <rect x="604" y="444" width="446" height="82" rx="10" fill="#F8FAFC" stroke="#FCD34D" stroke-width="1.5"/>
+  <text class="card-title" x="622" y="469">dao.html <tspan class="card-mono" fill="#D97706">HTML / SSE Terminal</tspan></text>
+  <text class="body" x="622" y="491">Lowers the same dao.gui datoms into semantic HTML &amp; Datastar</text>
+  <text class="body" x="622" y="509">SSE patches; translates HTTP actions back to dao.stream events.</text>
+
+  <line x1="827" y1="526" x2="827" y2="550" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- dao.stream.http.server transport strip -->
+  <rect x="604" y="556" width="446" height="54" rx="9" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.3"/>
+  <text class="card-mono" x="622" y="578" fill="#92400E">dao.stream.http.server <tspan font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-weight="400" fill="#78350F">(shared HTTP/1.1 + SSE substrate)</tspan></text>
+  <text class="small" x="622" y="598" fill="#92400E">Portable dao.stream.http.wire + thin TCP edge (Jolt · JVM NIO · Node · Dart)</text>
+
+  <line x1="827" y1="610" x2="827" y2="630" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- Browser DOM target -->
+  <rect x="604" y="636" width="446" height="50" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text class="card-title" x="622" y="657" font-size="14">Browser HTML Rendering Terminal (DOM)</text>
+  <text class="small" x="622" y="675">SEO · native accessibility · IME/autofill · tiny cold start · universal fallback</text>
+
+  <!-- ==================== LEGEND / FOOTER ==================== -->
+  <g transform="translate(48, 728)">
+    <line x1="0" y1="8" x2="26" y2="8" stroke="#4F46E5" stroke-width="2.2" marker-end="url(#arr-indigo)"/>
+    <text class="small" x="34" y="12">UI projection (dao.gui datoms -&gt; terminal)</text>
+
+    <line x1="295" y1="8" x2="321" y2="8" stroke="#64748B" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arr-slate)"/>
+    <text class="small" x="329" y="12">User input &amp; action events back to dao.stream</text>
+
+    <text class="tiny" x="1024" y="12" text-anchor="end">Swap dao.postgraphics and dao.html without changing app code · Both peer views can attach simultaneously</text>
+  </g>
+</svg>
