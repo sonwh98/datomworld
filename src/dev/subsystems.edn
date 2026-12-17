@@ -37,6 +37,13 @@
    :prefixes ["dao.postgraphics"]
    :layer 1}
 
+  ;; v11 compute umbrella (docs/design/dao.nao.md §2): device-side custody,
+  ;; streams and terminals; zero upward deps by contract. Registry layer gates
+  ;; it beside its consumer stack (postgraphics v11 plan, R11 seam).
+  {:name "dao.nao"
+   :prefixes ["dao.nao"]
+   :layer 1}
+
   ;; Layer 2: Virtual Machines & Execution
   {:name "yin.vm.ucf"
    :prefixes ["yin.vm.ucf"]
@@ -72,6 +79,11 @@
   {:name "yang.base"
    :prefixes ["yang.clojure" "yang.frontend" "yang.safepoint"
               "yang.stage" "yang.tails" "yang.io" "yang.core"]
+   :layer 3}
+
+  ;; postgraphics v11 Wave C target branch (docs/design/dao.postgraphics.v11.md §5)
+  {:name "yang.postgraphics"
+   :prefixes ["yang.postgraphics"]
    :layer 3}
 
   ;; Layer 4: Demos & World Applications

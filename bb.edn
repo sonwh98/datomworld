@@ -11,6 +11,14 @@
   {:doc "Run headless wgpu readback/panic probes and verify production exports"
    :task (shell "bash" "tools/jolt-wgpu-build.sh" "probe")}
 
+  demo:p1-shaders-mac
+  {:doc "Live macOS SDL3/Metal window. --frames N limits attempts and cycles through six depth/output pairs on the first six frames. --allow-occluded permits zero presentations with GPU readback. D depth, O output, Space pause, Esc quit."
+   :task (apply shell "node" "demo/p1_mac.mjs" *command-line-args*)}
+
+  demo:p1-shaders
+  {:doc "Serve the live WebGPU spot-check at a printed loopback URL until Ctrl-C. --headless runs Chrome validation and pixel checks, then exits."
+   :task (apply shell "node" "demo/p1_server.mjs" *command-line-args*)}
+
   demo:postgraphics-input-mac
   {:doc "SDL3 keyboard/pointer via shared voxel input and dao.gui.event. --frames N --auto-close runs the windowed gate; --headless --frames N runs the SURF_HEADLESS scripted gate + readback without SDL; requires build:jolt-wgpu and JOLT_HOME or bootstrap:jolt."
    :task (System/exit
