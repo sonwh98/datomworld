@@ -768,7 +768,9 @@
   [manifest]
   (let [{:keys [version requires default-color-space capabilities limits features models contributors fallback]}
         (:dao.postgraphics/profile manifest)]
-    (and (= 1 version) (vector? requires) (every? address? requires) (apply distinct? requires)
+    (and (= 1 version) (vector? requires) (every? address? requires)
+         ;; §2.1.1 allows empty collections; `apply distinct?` needs >= 1 arg
+         (or (empty? requires) (apply distinct? requires))
          (keyword? default-color-space) (qualified-set? capabilities)
          (map-of? keyword? #(and (integer? %) (<= 1 % 9007199254740991)) limits)
          (map-of? qualified-keyword? #{:required :optional} features)
