@@ -335,9 +335,17 @@
     {:nightly nightly :weekly weekly}))
 
 
+(def ^:private slow-jvm-xmx
+  "Per-worker heap cap for slow-tier child JVMs. Without it the JVM default
+   (1/4 of 62 GB on jupiter) lets a 12-worker pool outgrow the host: five
+   4.8-7.4 GB-RSS jvms were OOM-killed on 2026-12-18 (run 20261218-0455).
+   4g x 12 workers fits the box; override with NIGHTLY_SLOW_XMX."
+  (or (System/getenv "NIGHTLY_SLOW_XMX") "-Xmx4g"))
+
+
 (defn- slow-command
   [{:keys [ns vars]}]
-  (into ["clojure" "-M:test" "-i" :slow "-n" ns]
+  (into ["clojure" (str "-J" slow-jvm-xmx) "-M:test" "-i" :slow "-n" ns]
         (mapcat (fn [v] ["-v" v]) vars)))
 
 
@@ -586,7 +594,7 @@
                      (throw (ex-info "Pinned slow fixture missing or ambiguous" {:fixture fixture})))
                    (let [rc (run-cmd! clone log (slow-command (first weekly)))]
                      {:rc rc :result (if (and (= sha (git-out clone "rev-parse" "HEAD"))
-                                               (fixture-passed? fixture rc (slurp log))) :pass :red)}))
+                                              (fixture-passed? fixture rc (slurp log))) :pass :red)}))
                  (catch Exception e {:result :red :error (ex-message e)}))
         completed (System/currentTimeMillis)
         receipt (merge {:sha sha :fixture fixture :var v :mode mode :log log
