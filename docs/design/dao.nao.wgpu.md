@@ -148,7 +148,9 @@ Assign requests at the single device ingress, after producer arbitration. Use ch
 exact u32 epochs/generations. Reject overflow before effects and rebuild before exhaustion.
 `full`/`invalid-value`/`closed` do not consume a request or retain executable work. On `ok`,
 record `(device,epoch,request,canonical-command-digest)` once. Identical duplicates replay
-recorded disposition without GPU execution. Conflicting duplicates refuse. Maintain bounded
+recorded disposition without GPU execution. The recorded disposition includes refusal facts:
+a refused request replays its refusal, and a corrected payload under the same request is a
+conflicting duplicate that refuses. Conflicting duplicates refuse. Maintain bounded
 deduplication records plus an eviction floor: requests below it are stale and never executed.
 Unknown-effect transport errors freeze dependent work; absent resolution isolate/tear down the
 epoch, never infer rejection from silence.
@@ -830,12 +832,19 @@ tests and move validator cases to Layer 1. Keep the dependency audits. Migrate t
 test files as applicable and rerun the pinned Jolt eight-suite lane with migrated coverage
 and unchanged CBOR tests. The Rust probe remains an old-seam regression until P3.
 
-Before deleting old code in the Unit-1 in-place cutover, require 4-runtime `dao.nao.wgpu.mock`
-custody parity on every migrated §5.1 behavioral invariant, the migrated B/C test suites, the
-pinned Jolt eight-suite lane, and CPU-oracle pixel parity. The browser-leg ≤2/255 SDR Chrome
-spot-check is a Unit-2 gate (`dao.nao.wgpu.web` + portable `dao.postgraphics.wgpu` terminal +
-P2 exit demo), not a Unit-1 deletion precondition. The cross-host §9 gate stays open until the
-P3 `dao.nao.wgpu.jolt` leg.
+Before deleting old code in the Unit-1 in-place cutover, require 4-runtime
+`dao.nao.wgpu.mock` custody parity on every migrated §5.1 behavioral invariant (the Unit-1
+checklist below), the migrated B/C test suites, the pinned Jolt eight-suite lane, and
+CPU-oracle pixel parity. For Unit 1, CPU-oracle pixel parity means the executor-free pixel
+proofs: (a) the retargeted composer's admitted NV12/P010 plane commands decoded by the
+independent P3 CPU decoder against the encoded SDR goldens at ≤2/255 per channel, and
+(b) the migrated CPU-oracle raster/material reference suites green on all four runtimes.
+The custody mock is a command-map accounting oracle, not a draw executor; Unit 1 neither
+builds nor requires one. Full three-workload final-pixel parity (A nested-stencil UI,
+B skinned glTF PBR, C video planes + 3D + overlapping UI) is a Unit-2 gate: the browser-leg
+≤2/255 SDR Chrome spot-check (`dao.nao.wgpu.web` + portable `dao.postgraphics.wgpu`
+terminal + P2 exit demo) against the CPU oracle and peer, not a Unit-1 deletion
+precondition. The cross-host §9 gate stays open until the P3 `dao.nao.wgpu.jolt` leg.
 
 Record the Unit-1 gate in the tracker. Delete the old positional schema/codec, external custodian and
 old mock batch shape last in that same atomic unit. The namespace family, consumers, registry and
