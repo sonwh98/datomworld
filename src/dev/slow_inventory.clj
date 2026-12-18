@@ -7,8 +7,10 @@
 
 
 (defn -main
-  [& [manifest-file quick-file selected-file]]
-  (let [selected (when selected-file (set (map symbol (str/split-lines (slurp selected-file)))))
+  [& args]
+  (let [vars? (= "--vars" (first args))
+        [manifest-file quick-file selected-file] (if vars? (rest args) args)
+        selected (when selected-file (set (map symbol (str/split-lines (slurp selected-file)))))
         namespaces (->> (find/find-namespaces-in-dir (io/file "test"))
                         distinct
                         (filter #(str/ends-with? (name %) "-test"))
@@ -23,8 +25,10 @@
                       :let [m (meta v)]
                       :when (:test m)]
                   [(symbol (str n) (str (:name m))) (boolean (:slow m))])
-          slow (frequencies (map (comp symbol namespace first) (filter second tests)))
+          slow (sort (map first (filter second tests)))
           quick (sort (map first (remove second tests)))]
-      (spit manifest-file (pr-str (into (sorted-map) slow)))
+      (spit manifest-file (pr-str (if vars?
+                                     slow
+                                     (into (sorted-map) (frequencies (map (comp symbol namespace) slow))))))
       (when quick-file
         (spit quick-file (apply str (map #(str % "\n") quick)))))))

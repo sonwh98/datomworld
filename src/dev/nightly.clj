@@ -27,6 +27,12 @@
    Per-lane summaries are appended serially after the futures join.
      --list-slow [clone-dir] [--now]  print slow commands; --now also checks
                      clone hygiene before discovery (and cleans generated dirt)
+     --list-slow [clone-dir] --weekly  print the weekly manifest
+     --list-slow [clone-dir] --replay FILE  replay the nightly plan at 12 workers
+     --weekly [clone-dir]  run the pinned fixture on a prepared clean checkout
+     --affected-slice [clone-dir]  require a pass on the candidate checkout
+                     for PHP arrays, references, unset, or walker/VM allocation
+                     and reclamation changes. Both modes emit a SHA receipt.
      NIGHTLY_SLOW_VAR_SHARDS=1 opts in to the measured namespace set; a
                      comma-separated namespace list selects a custom set.
                      Unset or blank keeps whole-namespace scheduling.
@@ -48,7 +54,8 @@
             [babashka.process :as p]
             [clojure.java.io :as io]
             [clojure.edn :as edn]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [cheshire.core :as json]))
 
 
 (load-file (str (fs/parent (fs/absolutize *file*)) "/lane_timing.clj"))
@@ -98,13 +105,13 @@
 
 
 (defn- slow-manifest
-  "Load JVM test vars and record slow counts; fail the lane if inventory fails."
+  "Load JVM test vars and record slow identities; fail the lane if inventory fails."
   [clone out]
   (let [manifest (str out "/jvm-slow-manifest.edn")
         rc (run-cmd! clone (str out "/jvm-slow-discovery.log")
                      ["clojure" "-Sdeps"
                       "{:aliases {:slow-inventory {:extra-paths [\"src/dev\"] :main-opts [\"-m\" \"slow-inventory\"]}}}"
-                      "-M:test:slow-inventory" manifest])]
+                      "-M:test:slow-inventory" "--vars" manifest])]
     (when-not (zero? rc)
       (throw (ex-info "JVM slow discovery failed" {:rc rc})))
     (edn/read-string (slurp manifest))))
@@ -284,42 +291,48 @@
       whole)))
 
 
+(def ^:private slow-cadence-exceptions
+  {'yang.php.antlr.e2e-test/phpt-bug40261-stress-test
+   {:fixture "Zend/tests/bug40261.phpt"
+    :cadence :weekly
+    :gate :affected-slice}})
+
+
 (defn- slow-schedule
-  [clone out manifest]
-  (let [configured (disj (var-shard-namespaces) 'yang.call.exception-contract-test)
-        eligible (into (sorted-map) (filter (fn [[n c]] (and (configured n) (> c 1)))) manifest)
-        inventory (str out "/jvm-slow-vars.edn")
-        expression (str "(let [nses '" (pr-str (vec (keys eligible))) "] "
-                        "(doseq [n nses] (require n)) "
-                        "(spit " (pr-str inventory) " (pr-str (into {} (for [n nses] "
-                        "[n (sort (for [[s v] (ns-publics n) "
-                        ":when (and (:test (meta v)) (:slow (meta v)))] "
-                        "(symbol (str n) (str s))))])))))")
-        alias (pr-str {:aliases {:nightly-var-inventory {:main-opts ["-e" expression]}}})
-        rc (if (seq eligible)
-             (run-cmd! clone (str out "/jvm-slow-vars.log")
-                       ["clojure" "-Sdeps" alias "-M:test:nightly-var-inventory"])
-             0)
-        vars (if (seq eligible)
-               (do (when-not (zero? rc)
-                     (throw (ex-info "JVM slow var discovery failed" {:rc rc})))
-                   (edn/read-string (slurp inventory)))
-               {})]
-    (doseq [[n expected-count] eligible]
-      (when-not (= expected-count (count (get vars n)))
-        (throw (ex-info "JVM slow var inventory differs from manifest" {:namespace n}))))
-    (->> manifest
-         (mapcat (fn [[n _]]
-                   (if-let [vs (seq (get vars n))]
-                     (let [k (min (if (= n 'yang.php.antlr.e2e-test) 12 4) (count vs))]
-                       (mapv (fn [i]
-                               {:ns (str n) :shard (inc i)
-                                :vars (mapv str (take-nth k (drop i vs)))})
-                             (range k)))
-                     [{:ns (str n)}])))
+  [manifest cadence configured]
+  (let [discovered (group-by namespace manifest)
+        counts (frequencies (map (comp symbol namespace) manifest))
+        configured (disj configured 'yang.call.exception-contract-test)]
+    (->> discovered
+         (mapcat (fn [[n all-vars]]
+                   (let [selected (filterv #(= cadence (get-in slow-cadence-exceptions [% :cadence] :nightly))
+                                           all-vars)
+                         k (if (configured (symbol n))
+                             (min (if (= n "yang.php.antlr.e2e-test") 12 4) (count selected))
+                             1)]
+                     (when (seq selected)
+                       (for [i (range k)]
+                         (let [vs (mapv str (take-nth k (drop i selected)))]
+                           (cond-> {:ns n :manifest-vars vs}
+                             (> k 1) (assoc :shard (inc i))
+                             (or (> k 1) (not= selected all-vars))
+                             (assoc :vars vs))))))))
          (sort-by (fn [{:keys [ns shard] :as item}]
-                    [(- (slow-weight manifest item)) ns (or shard 0)]))
+                    [(- (slow-weight counts item)) ns (or shard 0)]))
          vec)))
+
+
+(defn- slow-plans
+  [discovered configured]
+  (let [nightly (slow-schedule discovered :nightly configured)
+        weekly (slow-schedule discovered :weekly #{})
+        identities #(mapcat :manifest-vars %)]
+    (when-not (and (= (frequencies (map str discovered))
+                      (frequencies (identities (concat nightly weekly))))
+                   (= (set (map str (keys slow-cadence-exceptions)))
+                      (set (identities weekly))))
+      (throw (ex-info "Slow cadence manifests differ from discovery" {})))
+    {:nightly nightly :weekly weekly}))
 
 
 (defn- slow-command
@@ -460,12 +473,17 @@
 (defn slow-reconciliation
   "Check each slow child has a summary and the pool ran its manifest count."
   [manifest rows]
-  (let [expected (reduce + (vals manifest))
+  (let [expected (if (map? manifest) (reduce + (vals manifest)) (count manifest))
         missing (mapv :item (filter #(nil? (:tests %)) rows))
+        mismatched (mapv :item
+                         (filter (fn [{:keys [item tests]}]
+                                   (and (:manifest-vars item)
+                                        (not= (count (:manifest-vars item)) tests)))
+                                 rows))
         actual (reduce + (keep :tests rows))
         deficit (max 0 (- expected actual))]
-    {:expected expected :actual actual :deficit deficit :missing missing
-     :pass? (and (empty? missing) (zero? deficit))}))
+    {:expected expected :actual actual :deficit deficit :missing missing :mismatched mismatched
+     :pass? (and (empty? missing) (empty? mismatched) (= expected actual))}))
 
 
 (defn- slow-summary
@@ -529,6 +547,61 @@
          :status status :tests tests}))))
 
 
+(defn- weekly-status
+  []
+  (let [file (str results-dir "/weekly-phpt.edn")]
+    (try
+      (let [{:keys [result completed-ms] :as receipt} (edn/read-string (slurp file))]
+        (assoc receipt :status
+               (cond
+                 (not= :pass result) :red
+                 (<= 0 (- (System/currentTimeMillis) completed-ms) (* 7 24 60 60 1000)) :green
+                 :else :overdue)))
+      (catch java.io.FileNotFoundException _ {:status :overdue})
+      (catch Exception _ {:status :red :reason :unreadable-receipt}))))
+
+
+(defn- fixture-passed?
+  [fixture rc output]
+  (and (zero? rc)
+       (= [(str "php-src slow stress " fixture ": 1 entries; pass 1 unsupported 0 fail 0")]
+          (filterv #(str/starts-with? % "php-src slow stress ") (str/split-lines output)))
+       (= 1 (slow-summary output))
+       (not (test-failure? output))))
+
+
+(defn- run-fixture!
+  [clone mode]
+  (let [[v {:keys [fixture]}] (first slow-cadence-exceptions)
+        sha (git-out clone "rev-parse" "HEAD")
+        out (str (fs/create-temp-dir {:dir (fs/create-dirs results-dir) :prefix "phpt-"}))
+        log (str out "/fixture.log")
+        t0 (System/currentTimeMillis)
+        result (try
+                 (check-clone-hygiene! clone sha println)
+                 (let [selection (edn/read-string (slurp (io/file clone "test/yang/php/antlr/phpt_selection.edn")))
+                       entries (filterv #(= fixture (:id %)) (:entries selection))
+                       {:keys [weekly]} (slow-plans (slow-manifest clone out) #{})]
+                   (when-not (and (= 1 (count entries)) (:slow (first entries)))
+                     (throw (ex-info "Pinned slow fixture missing or ambiguous" {:fixture fixture})))
+                   (let [rc (run-cmd! clone log (slow-command (first weekly)))]
+                     {:rc rc :result (if (and (= sha (git-out clone "rev-parse" "HEAD"))
+                                               (fixture-passed? fixture rc (slurp log))) :pass :red)}))
+                 (catch Exception e {:result :red :error (ex-message e)}))
+        completed (System/currentTimeMillis)
+        receipt (merge {:sha sha :fixture fixture :var v :mode mode :log log
+                        :completed-ms completed :wall-seconds (/ (- completed t0) 1000.0)}
+                       result)
+        receipt-file (str out "/receipt.edn")]
+    (spit receipt-file (pr-str receipt))
+    (when (= mode :weekly)
+      (let [staged (str out "/latest.edn")]
+        (fs/copy receipt-file staged)
+        (fs/move staged (str results-dir "/weekly-phpt.edn") {:replace-existing true :atomic-move true})))
+    (prn receipt)
+    (if (= :pass (:result receipt)) 0 1)))
+
+
 (defn- lane-jvm
   [clone par out summary]
   (let [subset (assigned-subsystems)
@@ -547,15 +620,12 @@
             (log-lane summary (str nm " rc=" exit
                                    " secs=" (quot (- (System/currentTimeMillis) t0) 1000)))
             (when-not (zero? exit) (throw (ex-info (str nm " failed") {}))))
-        manifest (slow-manifest clone out)
-        selected (into (sorted-map)
-                       (filter (fn [[n _]]
-                                 (or (nil? subset)
-                                     (in-subset? (str n) subset))))
-                       manifest)
-        _ (log-lane summary (str "jvm-slow manifest " (pr-str selected)))
-        slow-nss (map str (keys selected))
-        schedule (slow-schedule clone out selected)
+        {:keys [nightly weekly]} (slow-plans (slow-manifest clone out) (var-shard-namespaces))
+        schedule (filterv #(or (nil? subset) (in-subset? (:ns %) subset)) nightly)
+        selected (mapcat :manifest-vars schedule)
+        slow-nss (distinct (map :ns schedule))
+        _ (log-lane summary (str "jvm-slow manifest " (pr-str (frequencies (map (comp namespace symbol) selected)))))
+        _ (log-lane summary (str "jvm-weekly manifest " (pr-str (mapcat :manifest-vars weekly))))
         _ (log-lane summary (str "jvm-slow schedule " (pr-str schedule)))
         ;; quick tier: subsystem-sharded on the full set; per-subsystem
         ;; test:sub:clj runs pooled when a disjoint subset is assigned
@@ -580,6 +650,7 @@
             (log-lane summary (str "FAIL: jvm-slow test count reconciliation deficit="
                                    (:deficit reconciliation) " expected=" (:expected reconciliation)
                                    " executed=" (:actual reconciliation)
+                                   " mismatched jobs=" (pr-str (:mismatched reconciliation))
                                    " missing summaries=" (pr-str (:missing reconciliation))
                                    " INFRA-KILLED=" (pr-str (mapv :item (filter #(= "INFRA-KILLED" (:status %)) (vals slow)))))))]
     (spit summary (str "jvm-quick rc=" quick
@@ -774,19 +845,58 @@
             (do (reset! rc 1)
                 (log (str "FAIL " lane ": " fail " secs=" secs)))
             (log (str lane " rc=0 secs=" secs))))
+        (when (lanes "jvm")
+          (log (str "jvm-weekly receipt " (pr-str (weekly-status)))))
         (log (str "done rc=" @rc))
         (System/exit @rc)))))
 
 
+(defn- replay
+  [schedule discovered path]
+  (let [rows (filter #(and (= "PASS" (:status %)) (= "job" (:timing-scope %)))
+                     (map #(json/parse-string % true) (str/split-lines (slurp path))))
+        var-walls (into {} (for [{:keys [vars wall-seconds]} rows, v vars]
+                             [v (/ wall-seconds (count vars))]))
+        ns-walls (into {} (for [{:keys [vars namespaces wall-seconds]} rows :when (empty? vars)]
+                            [(first namespaces) wall-seconds]))
+        counts (frequencies (map (comp symbol namespace) discovered))
+        corpus-prefix "yang.php.antlr.e2e-test/permutation-corpus-full"
+        corpus-wall (get var-walls (str corpus-prefix "-test"))
+        duration (fn [{:keys [ns vars] :as job}]
+                   (if (seq vars)
+                     (reduce + (for [v vars]
+                                 (or (get var-walls v)
+                                     (when (and corpus-wall (str/starts-with? v (str corpus-prefix "-shard-")))
+                                       (/ corpus-wall 4))
+                                     (slow-weight counts (assoc job :vars [v])))))
+                     (or (get ns-walls ns) (slow-weight counts job))))]
+    (apply max (reduce (fn [workers job]
+                         (let [[ready & others] (sort workers)]
+                           (conj (vec others) (+ ready (duration job)))))
+                       (vec (repeat 12 0)) schedule))))
+
+
 (when (= *file* (System/getProperty "babashka.file"))
-  (if (= "--list-slow" (first *command-line-args*))
-    (let [args (rest *command-line-args*)
-          clone (or (first (remove #(str/starts-with? % "--") args)) ".")
-          _ (when (some #{"--now"} args)
-              (check-clone-hygiene! clone (git-out clone "rev-parse" "HEAD")
-                                    #(binding [*out* *err*] (println %))))
-          out (str (fs/create-temp-dir {:prefix "nightly-slow-list-"}))
-          manifest (slow-manifest clone out)]
-      (doseq [item (slow-schedule clone out manifest)]
-        (prn (slow-command item))))
-    (apply -main *command-line-args*)))
+  (let [[mode & args] *command-line-args*]
+    (case mode
+      "--list-slow"
+      (let [[clone & opts] (if (and (first args) (not (str/starts-with? (first args) "--")))
+                             args (cons "." args))
+            _ (when (some #{"--now"} opts)
+                (check-clone-hygiene! clone (git-out clone "rev-parse" "HEAD")
+                                      #(binding [*out* *err*] (println %))))
+            out (str (fs/create-temp-dir {:prefix "nightly-slow-list-"}))
+            discovered (slow-manifest clone out)
+            {:keys [nightly weekly]} (slow-plans discovered (var-shard-namespaces))
+            path (second (drop-while #(not= "--replay" %) opts))]
+        (doseq [item (if (some #{"--weekly"} opts) weekly nightly)]
+          (prn (slow-command item)))
+        (binding [*out* *err*]
+          (println "reconciled identities" {:discovered (count discovered)
+                                            :nightly (count (mapcat :manifest-vars nightly))
+                                            :weekly (count (mapcat :manifest-vars weekly))})
+          (when path
+            (println "12-worker replay makespan seconds" (replay nightly discovered path)))))
+      "--weekly" (System/exit (run-fixture! (or (first args) ".") :weekly))
+      "--affected-slice" (System/exit (run-fixture! (or (first args) ".") :affected-slice))
+      (apply -main *command-line-args*))))
