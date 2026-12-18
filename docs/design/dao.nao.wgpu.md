@@ -1,46 +1,435 @@
-# dao.nao.wgpu v1 — portable device streams
-
-P0 Track A contract for [postgraphics v11](dao.postgraphics.v11.md) §§2,4–6,8–9. The numbers below select a first interoperability profile for review and testing. They make no claim about measured performance or installed ABI. Keep the baseline isolated until P3 gates pass. No legacy decoder, safe-number ID ceiling or compatibility dispatch enters v1.
+# dao.nao.wgpu — portable device streams
 
 ## 1. Authority and stream shape
 
-Under [datom.world](datom.world.md), commands and evidence are immutable stream values. A single pure custodian interprets them per device. Only a local terminal performs device I/O. Audit the entire import closure of **every** `dao.nao.wgpu.*` namespace on each target, including generated code. Zero direct or transitive dependencies on `dao.postgraphics.*`, `yang.*`, `yin.vm` or [dao.nao](dao.nao.md) inference/vLLM modules. Run standalone compute with all four absent. The two source contracts are independent. Yang consumes both. §7 describes clients only.
+dao.nao.wgpu is essentially reframing WGPU API as a dao.stream API. WGPU functionality is available as a dao.stream.
 
-`dao.nao.wgpu.stream` owns version 1. Separate producers append closed plans on independent reliable ports. A plan has version, queue 0, producer-scoped plan key, optional symbolic surface and generation, definitions, passes, commands and requirements. Requirements are ordered tuples [symbol descriptor-key expected-revision next-revision-or-nil first-command last-command lease-or-nil] per use interval, inclusive, with explicit dependencies in descriptors. Fresh allocations have no expected revision. Symbols are immutable local keys. P2 interim contract (architect-ratified 2026-12-16, collab/dao-postgraphics/1797363858000): the controller/composer resolves symbols to epoch-local physical IDs and supplies {:bindings {symbol id}} with the resolved batch; bindings never enter the wire envelope.
-The custodian validates every requirement tuple and checks declared accesses against actual uses including transitive references before issue; no proposed ID becomes live except through custodian admission under its monotone epoch allocator.
-Generic symbolic lowering and alias attribution are deferred to the Wave C composer (dao.postgraphics.v11.md §5.2); the custodian-side proof obligation is not deferred.
-This interim split is recorded in the P2 gate tracker and closes when the Wave C composer slice lands with lowering and bindings proof. Remote peers negotiate version, limits, features, surface and provider bindings first. Execute custody on the device side. Never transmit foreign physical IDs or pointers. Fence reconnects by session and fresh epoch.
+The declarative command and fact vocabulary is the Layer-3 API. The governing contracts are
+[`dao.stream.md`](./dao.stream.md) and [`dao.stream.host-boundary.md`](./dao.stream.host-boundary.md)
+(§§2.2–2.3, Test 2). See [postgraphics v11](./dao.postgraphics.v11.md) for the client stack.
 
-One append on `:local/wgpu-cmds` is one whole executable transaction. Example in canonical positional form (vector head is the keyword spelling of the operation below).
-
-```edn
-{:dao.nao.wgpu.stream/version 1 :epoch 4 :queue 0 :request [1 2097152]
- :surface 0 :generation 0 :definitions [] :passes []
- :commands [[:write-buffer [20 0] [0 0] [0 4]] [:submit]]
- :blobs [[17 34 51 68]]}
-```
-
-All keys required. Blobs are ordered sealed byte strings (octets shown). Header surface is the resolved slot. The symbolic current target and present operation inherit this sole binding. Reject disagreement before erasing explicit source operands. Definitions and passes are interned tables in dependency order, then flat positional command vectors, no nested command trees. A control has empty tables and one command (standalone define uses one definition and empty commands). Normalize optional operands to nil or their value, counted arrays to vectors and enum keywords to their listed codes. Record the opcode as the vector head, followed by fields in dictionary order. Expand products inline. For op 32 derive count and mask from a vector of [selector load store clear resolve-or-nil] and depth-or-nil. A selector is [:surface] or [:view id]. Facts on `:local/wgpu-facts` use the same version/epoch/request/surface/generation envelope with `:facts` replacing the three tables/commands. Fact tuples follow §3 with epoch and request implicit after the tag. Expand those fields when publishing individual events. Device-wide unsolicited facts use request zero. One event collector serializes callbacks as data, retaining loss and maximal certified prefix outside bounded diagnostics. Protect correlated events by credits or signal a gap.
-
-## 2. Representation and framing
-
-Every reducer u64 including IDs, timestamps, totals, revisions, sequences, offsets and request keys is an unsigned **[lo hi]** pair of u32 in CLJ, CLJS, CLJD and Jolt, including traces and hash inputs. Compare unsigned high then low. For addition reduce low sum modulo 2^32 and carry its quotient into high. For subtraction add 2^32 to a negative low difference and borrow one from high. Reject high outside 0..4294967295. Multiply four little-endian base-65536 limbs by schoolbook convolution into eight, normalize carries and reject any upper four nonzero. Use checked shifts or long division for rounding. Never flatten through JS Number or signed bit operations. Check destination range before narrowing at host boundaries. Encode low word first. [4294967295 0]+[1 0]=[0 1], reverse subtraction restores the first operand. All-ones plus one and zero minus one fail. Rebuild before exhaustion, never wrap or recycle IDs within epoch.
-
-All integers and IEEE floats little-endian. Absolute offsets in bytes.
+Under Test 2 of `dao.stream.host-boundary.md`, a GPU device is an external IO
+boundary: it mutates world state, executes asynchronously in a separate
+hardware domain, and fails for world-dependent reasons (device loss, swapchain
+outdating, VRAM exhaustion). Exposing WGPU directly as a `dao.stream` turns the
+`dao.postgraphics.wgpu` terminal—and any `dao.nao` compute producer—into one
+portable `.cljc` stream composition across JVM, browser (CLJS), Dart (CLJD),
+and Jolt.
 
 ```text
- 0 magic[4] ASCII NWGP      4 version u16 = 1       6 flags u16
- 8 total_bytes u32         12 epoch u32            16 surface_slot u32
-20 surface_generation u32  24 request u64          32 record_count u32
-36 blob_start u32          40 first record
-record +0 op u16   +2 flags u16   +4 aligned_byte_len u32   +8 payload
+host GPU (navigator.gpu | wgpu-rs | headless | mock)
+  └─ dao.nao.wgpu              declarative GPU commands & facts as dao.stream: this document
+       ├─ dao.postgraphics.wgpu   one portable terminal driver (World + View → GPU stream)
+       │    ├─ yang.postgraphics.wgpu   compiles Layer 1 Visual IR → dao.nao.wgpu commands
+       │    └─ dao.postgraphics.terminal  observes facts cursor → :dao.terminal/presented-geometry
+       ├─ dao.nao.compute         independent compute / physics / ML producers
+       └─ dao.stream.remote       remote GPU forwarding, trace capture, deterministic replay
 ```
 
-Header flags exactly 0 commands or 1 facts. Record flags always zero. Queue implicit 0. Epoch positive, surface pair both positive or both zero for offscreen/device scope. Request positive unique increasing per issued transaction within epoch, echoed by replies. No native struct padding. Pack fields consecutively even at unaligned offsets, read bytewise. Round each record including header up to eight with zero bytes. Records cover [40,blob_start) exactly. Blob section starts at aligned batch-relative blob_start. Each B reference is two u32 [section-relative offset, exact length]. Pack nonempty blobs in first-reference traversal order at the next eight-byte boundary starting at zero, zero-pad each including last. One reference per stored span, repeat bytes if necessary. No unreferenced content. Empty section starts at total_bytes. Total equals supplied length and is eight-aligned.
+A GPU device retains no readable command history, so a `dao.nao.wgpu` handle
+declares **`#{:writer :closable}`** (no `reader` surface, per `dao.stream.md`,
+*Surfaces*). Inbound GPU facts—readiness, queue acceptance, presentation
+milestones, completion prefixes, readback bytes, diagnostics, and device loss—
+are deposited by the host boundary adapter onto a **facts stream** supplied by
+the composition, where any number of interpreters hold independent
+non-destructive cursors.
 
-### Payload notation and closed enumerations
+The stream TYPE (`:dao.stream/type :dao.stream/wgpu`) conforms to the `dao.stream` family
+conventions — the `dao.stream.datagram` precedent governs the type axis — while the DATA
+identity of commands and facts is `:dao.nao.wgpu/*` per owner ruling; type-family and
+data-identity are distinct axes, so the precedent is honored, not violated.
 
-Bare fields (including passId), counts, masks, tags within payloads and enums are u32. I = positive u64 physical object ID in one typed namespace, U = u64 including zero, F = finite binary32 round nearest ties even, S = i32 two's complement, T = B strict UTF-8 without NUL, H = inline 32 raw BLAKE3-256 bytes. Normalize float zero positive. `[x ...]` means u32 count then that many packed tuples, `F4` four scalars. `?x` means u32 presence 0 absent or 1 followed by x. No implicit presence or null IDs. Listed enum values start at **zero** in order. Mask lists start at **bit zero** in order. Reject all spare values and bits. The readMask and writeMask of depth are bare stencil masks, not the color writeMask list. `bool` fields encode as u32, 0 false and 1 true. Fields named format, aspect, dimension, compare, topology, stepMode, front (primitive), cull, indexFmt, alpha (configure), transfer, milestone, result, reason and their explicitly typed variants use the corresponding lists. An absent strip index format disables indexed strip draws. Positive integer counts such as samples are literal, samples only 1 or 4. V1 is a restricted portable subset, refuse unsupported combinations.
+Audit every Layer-3 namespace's transitive dependencies on each target, including generated code.
+`dao.nao.wgpu.*` has zero dependencies on `dao.postgraphics.*`, `yang.*`, `yin.vm` or the
+`dao.nao` inference/vLLM modules. Standalone compute must run with all four absent.
+
+Following `dao.stream.md` (*Creation and Attachment*, deferred local
+acquisition) and `dao.stream.host-boundary.md` (§4.1):
+
+1. **Host-composed constructor.** A host constructs its `dao.nao.wgpu`
+   transport entry by closing over non-portable host resources:
+   - `:facts` — the deposit writer handle for `:local/wgpu-facts`, together with
+     its admission declaration (configuration provenance, never interrogated).
+   - `:surfaces` — a map from symbolic `:slot` keywords (e.g. `:main`) to
+     host-local surface objects (`HTMLCanvasElement`, `NSView`,
+     `ANativeWindow`, `wl_surface`).
+   - `:imports` — optional host-local resolver mapping opaque lease tokens to
+     external textures (`GPUExternalTexture`, `IOSurface`, `AHardwareBuffer`).
+   - `:budgets` — explicit byte/count ceilings (`:device-bytes`,
+     `:readback-bytes`, `:max-in-flight`, `:max-resources`).
+2. **`create!` returns immediately.** Calling `create!` with
+   `{:dao.stream/type :dao.stream/wgpu ...}` mints the logical-stream identity
+   and returns `{:dao.stream/outcome :dao.stream/ok :dao.stream/handle h}` at
+   once. Actual GPU adapter/device acquisition runs asynchronously at the
+   boundary and deposits `:dao.nao.wgpu/ready` (or `:lost`) on `:facts`.
+3. **Portable descriptor:**
+
+```clojure
+{:dao.stream/type            :dao.stream/wgpu
+ :dao.stream/identity        id
+ :dao.nao.wgpu/backend    :webgpu} ; :webgpu | :wgpu-rs | :headless | :mock
+```
+
+- The descriptor contains **no** OS window handles, DOM nodes, native pointers,
+  or live leases.
+- `attach!` on another host returns `:dao.stream/not-found` unless a remote
+  bridge (`dao.stream.remote`) explicitly forwards this logical stream.
+
+Permanent acquisition failure deposits its reason and closes the logical stream. Close fences
+appends immediately and cancels pending acquisition. Late readiness cannot reopen a closed handle.
+Closed-to-writes and teardown completion are distinct evidence.
+
+### 1.1 Axiom conformance
+
+**Real WGPU calls happen only in the host seams. Portable code sees only the stream.**
+
+**Axiom 1 — Everything is a Stream (`DW:16`).** `dao.nao.wgpu` exposes WGPU functionality as
+a `dao.stream` boundary. The outbound command stream (`:dao.nao.wgpu/*` commands written via
+`append!`) and the inbound fact stream (`:dao.nao.wgpu/*` facts deposited by the host adapter
+onto the composition-supplied `:facts`) are append-only portable I/O. No portable operation
+waits, parks, or invokes a callback; every asynchronous host result arrives solely as a fact
+deposit. The host seams are **explicitly local, non-migratable direct-I/O modules**
+(`DW:45-46`): **Chrome WebGPU** (`navigator.gpu`, `dao.nao.wgpu.web`,
+`src/cljs/dao/nao/wgpu/web.cljs`) and **Jolt wgpu-native** (`wgpu-rs =29.0.0`,
+`dao.nao.wgpu.jolt`, `src/jolt/dao/nao/wgpu.jolt` + `native/jolt-wgpu`) are the named hosts;
+`:headless` is the browser/native seam with no `:surfaces`; `:mock` is the pure portable
+interpreter. The descriptor names its `:backend` explicitly
+(`:webgpu | :wgpu-rs | :headless | :mock`); nothing about host availability is implicit, and
+portable behavior never assumes a host seam (`DW:46`). Each seam is implementation-private,
+called only by the boundary that owns it, and classifies host errors into data
+(`HB:582-588`; E1.4).
+
+**Axiom 2 — Interpretation Creates Semantics (`DW:17-20`, `DW:50-60`).** The command and fact
+streams are pure syntax; the stream owns no privileged semantics. The boundary is **just one
+interpreter** of the command stream. A **mock interpreter** (`dao.nao.wgpu.mock`) constructs
+deterministic residency/eviction/retirement accounting; a **replay/trace interpreter**
+(`dao.stream.remote` capture) reconstructs the ordered command/fact history; the **real
+device executor** (`dao.nao.wgpu.web`/`.jolt`) constructs GPU effects. All three read the SAME
+append-only commands and facts and each builds its own semantics; none is the stream's own
+meaning, and none consults another to run (`DW:55-60`). Graphics meaning (Visual IR, layout,
+typography, scene, composition) stays in Layer 1/2; the `:attempt →
+:dao.terminal/presented-geometry` join is constructed by the terminal interpreter, not
+privileged by the stream.
+
+**Peer-terminal framing is a DESIGN REQUIREMENT to test, not a metaphor.** Because the
+boundary is one interpreter among many, an independent peer terminal reading the same
+command/fact streams MUST reconstruct the same presented geometry and final accounting. This
+is gated, not asserted: multi-observer facts (zero cursor interference, exact `:attempt`
+correlation), the four-runtime mock differential (same canonical command bytes + same
+injected fact schedule ⇒ same outcomes/accounting, G5), and the DaoStar peer-demo (`V:535`
+peer honesty). A peer that diverges on identical data falsifies the contract.
+
+**No-callbacks invariant (`DW:28`).** Host callbacks (`onSubmittedWorkDone`, `mapAsync`,
+`popErrorScope`, `device.lost`, `requestAnimationFrame`, wgpu-rs completion/loss) only enqueue
+facts onto `:facts`; no callback reaches portable code (E1.4). Cadence is driver policy (OD-5).
+Presentation arrives as a fact. Same-task acquire/encode/submit/present protects the acquired texture's lifetime.
+
+## 2. Values
+
+The `:dao.nao.wgpu/*` command and fact keys are
+`op`, `event`, `device`, `epoch`, `request`, `sequence`, `id`, `action`, `kind`, `usage`,
+`size`, `offset`, `data`, `format`, `extent`, `mips`, `samples`, `layout`, `lease`, `digest`,
+`wgsl`, `bindings`, `vertex`, `attempt`, `surface`, `steps`, `uploads`, `present?`, `source`,
+`slot`, `generation`, `revision`, `expected-revision`, `next-revision`, `stencil-reference`,
+`alpha`, `transfer`, `result`, `milestone`, `reason`, `detail`, `stride` and
+`backend`. The pass command carries one ordered `steps` vector and bounded inline
+`uploads` (§2.1), superseding the earlier separate pass and copy vectors.
+
+Values are plain data compatible with `dao.stream` codecs, including CBOR and Transit.
+Binary payloads use immutable host bytes in process or standard padded Base64
+(`dao.stream.base64`) across serialization boundaries. The boundary copies or seals host
+bytes on append. GPU objects, host handles and writable aliases stay local.
+
+Every command carries `:dao.nao.wgpu/op`, `:dao.nao.wgpu/epoch` and `:dao.nao.wgpu/request`.
+The epoch must match the active `:dao.nao.wgpu/ready` epoch.
+
+Assign requests at the single device ingress, after producer arbitration. Use checked unsigned
+`[lo hi]` pairs on all four runtimes for requests, sequences, byte totals and wide offsets, with
+exact u32 epochs/generations. Reject overflow before effects and rebuild before exhaustion.
+`full`/`invalid-value`/`closed` do not consume a request or retain executable work. On `ok`,
+record `(device,epoch,request,canonical-command-digest)` once. Identical duplicates replay
+recorded disposition without GPU execution. Conflicting duplicates refuse. Maintain bounded
+deduplication records plus an eviction floor: requests below it are stale and never executed.
+Unknown-effect transport errors freeze dependent work; absent resolution isolate/tear down the
+epoch, never infer rejection from silence.
+Specify versioned canonical command bytes, including map/set ordering, defaults, UTF-8, numeric
+widths/normalization, Base64 equivalence and immutable byte ownership. Copy or seal host bytes
+at append; no retained writable alias is legal. Cache identity uses these bytes and dependency
+identities, never host map iteration order. One host collector numbers fact deposits and fences
+epoch transitions. Retain early completion evidence until correlated acceptance; suppress
+duplicate/stale evidence and do not bridge completion holes. Record actual external fact arrival
+order for replay; do not demand identical asynchronous hardware schedules. Four-runtime
+differential gates compare exact canonical command bytes, mock outcomes, normalized fact traces
+and final accounting under the same injected host schedule; physical visuals/compute use
+separately declared tolerances. Include u64 carry/overflow, changed map insertion order,
+duplicate requests, conflicting retries, early/out-of-order completion, stale epoch and
+facts-gap recovery vectors.
+
+### 2.1 Outbound commands (written via `append!`)
+
+Examples illustrate command shape. The versioned schema defines complete signatures and defaults.
+
+#### 1. Resource lifecycle (`:dao.nao.wgpu/resource`)
+
+```clojure
+;; Allocate a logical buffer
+{:dao.nao.wgpu/op      :dao.nao.wgpu/resource
+ :dao.nao.wgpu/epoch   1
+ :dao.nao.wgpu/request [10 0]
+ :dao.nao.wgpu/id      :mesh/fox-verts       ; logical key (keyword, string, or vector)
+ :dao.nao.wgpu/action  :put                  ; :put | :patch | :release
+ :dao.nao.wgpu/next-revision [1 0]
+ :dao.nao.wgpu/kind    :buffer               ; :buffer | :texture | :import
+ :dao.nao.wgpu/usage   #{:vertex :copy-dst}
+ :dao.nao.wgpu/size    4096                  ; bytes (for :buffer)
+ :dao.nao.wgpu/data    <bytes-or-base64>}    ; optional initial or patched bytes
+
+;; Allocate a logical texture
+{:dao.nao.wgpu/op      :dao.nao.wgpu/resource
+ :dao.nao.wgpu/epoch   1
+ :dao.nao.wgpu/request [11 0]
+ :dao.nao.wgpu/id      :tex/cloth
+ :dao.nao.wgpu/action  :put
+ :dao.nao.wgpu/next-revision [1 0]
+ :dao.nao.wgpu/kind    :texture
+ :dao.nao.wgpu/format  :rgba8unorm-srgb
+ :dao.nao.wgpu/extent  [512 512 1]           ; [w h depth-or-layers]
+ :dao.nao.wgpu/mips    1                     ; default 1
+ :dao.nao.wgpu/samples 1                     ; 1 or 4, default 1
+ :dao.nao.wgpu/usage   #{:sampled :copy-dst}
+ :dao.nao.wgpu/data    <bytes-or-base64>
+ :dao.nao.wgpu/layout  {:bytes-per-row 2048 :rows-per-image 512}}
+
+;; Patch an existing logical buffer slice
+{:dao.nao.wgpu/op                :dao.nao.wgpu/resource
+ :dao.nao.wgpu/epoch             1
+ :dao.nao.wgpu/request           [13 0]
+ :dao.nao.wgpu/id                :buf/existing
+ :dao.nao.wgpu/action            :patch
+ :dao.nao.wgpu/kind              :buffer
+ :dao.nao.wgpu/generation        1
+ :dao.nao.wgpu/expected-revision [1 0]
+ :dao.nao.wgpu/next-revision     [2 0]
+ :dao.nao.wgpu/offset            [0 0]
+ :dao.nao.wgpu/data              "AAAAAA=="}
+
+;; Release a logical resource (boundary retires it after in-flight passes complete)
+{:dao.nao.wgpu/op      :dao.nao.wgpu/resource
+ :dao.nao.wgpu/epoch   1
+ :dao.nao.wgpu/request [99 0]
+ :dao.nao.wgpu/id      :mesh/fox-verts
+ :dao.nao.wgpu/action  :release}
+```
+
+- `:put` allocates or replaces the logical resource under `:id`. Replacing an
+  ID currently pinned by an in-flight pass allocates fresh backing storage and
+  retires the old backing once its readers complete—never mutating in-flight
+  memory.
+- `:patch` writes a byte slice (buffer) or sub-rectangle (texture) to an
+  existing resource, serialized after prior readers on the device queue.
+- Reads carry the expected generation and committed revision. Writes to existing resources
+  carry the expected generation, `:dao.nao.wgpu/expected-revision` and the unique consecutive
+  `:dao.nao.wgpu/next-revision`. A fresh allocation has no expected revision.
+- `:kind :import` binds an opaque provider lease token under `:id` with `lease`, extent and
+  format. An opaque external texture uses one lease and a WGSL `texture_external` binding.
+- Planar video uses separate ordinary plane resources sharing one provider lease/fence obligation,
+  or an explicitly atomic plane bundle. NV12 uses R8/RG8 unorm planes sampled as float. P010
+  uses R16Uint words with integer sampling. Color conversion and range/chroma reconstruction
+  are authored in WGSL. Pin the provider lease through every plane consumer (§5.1).
+- `:mips N` allocates the mip levels. Yang authors mip generation as render/compute steps
+  with declared filters. The boundary charges derived views, pipelines and staging used by
+  those steps. Allocated, unwritten levels are structurally valid.
+
+- `:release` removes the logical name immediately and destroys the underlying
+  GPU object (and all derived views/bind-groups) once all referencing
+  submissions retire.
+
+#### 2. Program registration (`:dao.nao.wgpu/program`)
+
+```clojure
+{:dao.nao.wgpu/op       :dao.nao.wgpu/program
+ :dao.nao.wgpu/epoch    1
+ :dao.nao.wgpu/request  [12 0]
+ :dao.nao.wgpu/id       :prog/ui-quad
+ :dao.nao.wgpu/digest   "<blake3-hex>"       ; verified against UTF-8 WGSL bytes
+ :dao.nao.wgpu/wgsl     "<canonical-wgsl>"
+ :dao.nao.wgpu/bindings [[[0 0] :uniform  #{:vertex :fragment} {:dynamic? true :min-size 64}]
+                            [[0 1] :texture  #{:fragment} {:sample :float :dim :2d}]
+                            [[0 2] :sampler  #{:fragment} {:kind :filtering}]]
+ :dao.nao.wgpu/vertex   [{:stride 16 :step :vertex
+                             :attrs [[0 0 :float32x2] [1 8 :float32x2]]}]}
+```
+
+- Explicit `:bindings` and `:vertex` declarations are required (no WebGPU
+  `layout: "auto"`), preserving deterministic cross-host validation and
+  caching.
+- The boundary validates WGSL against `:digest` (and any host-configured
+  trusted-module policy), compiles the shader module once per epoch/digest, and
+  interns `BindGroupLayout`, `PipelineLayout`, and `RenderPipeline` /
+  `ComputePipeline` objects lazily on first `:pass` use, keyed by canonical
+  pipeline identity below.
+
+#### 3. Pass submission (`:dao.nao.wgpu/pass`)
+
+```clojure
+{:dao.nao.wgpu/op      :dao.nao.wgpu/pass
+ :dao.nao.wgpu/epoch   1
+ :dao.nao.wgpu/request [42 0]
+ :dao.nao.wgpu/attempt :attempt/71           ; opaque correlation token for presentation driver
+ :dao.nao.wgpu/surface {:slot :main :generation 7} ; optional; required if presenting
+ :dao.nao.wgpu/uploads
+ [{:resource :buf/uniforms :generation 1
+   :dao.nao.wgpu/expected-revision [1 0]
+   :dao.nao.wgpu/next-revision     [2 0]
+   :offset [256 0] :data "AAAAAA=="}]
+ :dao.nao.wgpu/steps
+ [{:kind   :render
+   :colors [{:target :surface                   ; :surface or {:resource id :mip 0 :layer 0}
+             :load   :clear :clear [0 0 0 1] :store :store
+             :resolve nil}]                     ; optional MSAA resolve target
+   :ops
+   [{:program   :prog/ui-quad
+     :entry     {:vertex "vs_main" :fragment "fs_main"}
+     ;; Explicit pipeline and sampler state fields are listed below.
+     :state     {:topology :triangle-list :cull :none}
+     :bind      {[0 0] {:resource :buf/uniforms :generation 1 :revision [2 0] :offset [0 0] :size 64 :dynamic-offset 256}
+                 [0 1] {:resource :tex/cloth :generation 1 :revision [1 0] :mip 0 :mips 1 :layer 0 :layers 1}
+                 [0 2] {:sampler {:min :linear :mag :linear :address :clamp-to-edge}}}
+     :vertices  {0 {:resource :mesh/fox-verts :generation 1 :revision [1 0] :offset [0 0] :size 4096}}
+     :index     {:resource :mesh/fox-idx :generation 1 :revision [1 0] :format :uint16 :offset [0 0] :size 1024}
+     :dao.nao.wgpu/stencil-reference 0
+     :viewport  [0 0 800 600 0 1]
+     :scissor   [0 0 800 600]
+     :draw      {:indexed? true :count 6 :instances 1 :first 0 :base-vertex 0 :first-instance 0}}]}
+  {:kind :compute
+   :ops  [{:program  :prog/particles
+           :entry    "cs_main"
+           :bind     {[0 0] {:resource :buf/particles-in :generation 1 :revision [1 0]}
+                      [0 1] {:resource :buf/particles-out :generation 1
+                               :dao.nao.wgpu/expected-revision [1 0]
+                               :dao.nao.wgpu/next-revision [2 0]}}
+           :dispatch [256 1 1]}]}]
+ :dao.nao.wgpu/present? true}
+```
+
+One pass command is one atomic queue submission. It may carry bounded `:dao.nao.wgpu/uploads`
+of immutable bytes with explicit buffer slices or texture subresources and layouts. Preflight the complete
+command, reserve backing and staging, snapshot versions, then stage uploads and ordered steps
+for one submit. If the host uses independent queue writes, record their effects and dispositions
+separately from later draw or dispatch failure. The boundary interns inline views, samplers and
+bind groups. Measure separate setup, readback and surface controls as well as the frame crossing.
+
+A pass carries one ordered `:dao.nao.wgpu/steps` vector. A step is a complete render pass,
+complete compute pass, or copy operation. Copy variants are buffer-to-buffer, buffer-to-texture,
+texture-to-buffer and texture-to-texture. Buffer slices declare offset and size. Texture
+subresources declare mip, layer, origin, aspect and extent. Buffer/image copies declare the byte
+layout, including bytes per row and rows per image. No pass crosses step boundaries. Render
+passes have independent depth and stencil load/store/clear/read-only fields. Draw state declares
+per-target blend components and write masks, depth compare/write/bias, stencil front/back
+compare/fail/depth-fail/pass operations and read/write masks, primitive front
+face/cull/topology/strip index format, and multisample count/mask/alpha-to-coverage. Each draw
+supplies `:dao.nao.wgpu/stencil-reference`, optional blend constant, viewport and scissor.
+Program binding declarations and pass bindings are indexed by `[group binding]`; declarations cover uniform,
+storage, read-only storage, sampled/depth/integer/unfilterable/multisampled textures, storage
+textures with access/format/dimension, samplers and external textures. Views specify dimension,
+format, aspect, mip/layer ranges. Samplers specify U/V/W addressing, min/mag/mipmap filtering,
+LOD clamps and comparison. Texture creation declares dimension and legal view formats; texture
+patch declares mip, aspect, origin, extent and layout. Pipeline identity includes complete
+canonical binding/vertex signatures, WGSL digests, stage entry points, typed specialization
+constants and specialization digest, target/depth formats, primitive, blend/depth/stencil and
+multisample state. Validate every field and hazard before dispatch. Unknown required fields or
+unsupported enum values refuse; do not silently ignore them.
+
+For storage buffers the layout selects read-only storage or read-write storage.
+Storage-texture access is feature-gated. Match binding access to WGSL, layout, usage and hazards.
+Refuse stencil operations on depth-only attachments. P2 uses CPU-encoded direct or indexed draws and dispatch. Refuse indirect
+before dispatch with `:unsupported` until a versioned capability defines argument layouts,
+size, bounds, usage, alignment and feature gates.
+
+A presenting pass names the configured slot and its current generation. See §4 for
+same-task presentation and credit settlement.
+
+#### 4. Asynchronous readback (`:dao.nao.wgpu/readback`)
+
+```clojure
+{:dao.nao.wgpu/op       :dao.nao.wgpu/readback
+ :dao.nao.wgpu/epoch    1
+ :dao.nao.wgpu/request  [43 0]
+ :dao.nao.wgpu/source   {:resource :tex/offscreen :generation 1 :revision [1 0] :mip 0 :layer 0 :rect [0 0 256 256]}
+ ;; Buffer source alternative: {:resource :buf/out :generation 1 :revision [1 0] :offset [0 0] :size 1024}
+ :dao.nao.wgpu/format   :rgba8unorm}
+```
+
+Readback pins the exact source version and participates in normal request, acceptance and
+sequence accounting. Allocate ledger-charged MAP_READ/COPY_DST staging and copy on queue 0.
+Texture readback requires a single-sample copy source, a valid mip/layer and nonempty in-bounds
+rectangle, and one of `:rgba8unorm`, `:bgra8unorm`, `:r32uint` or `:rgba16float`. Row stride is
+a multiple of 256 bytes and covers the row. Charge stride × height, cap at one blob and zero
+row padding. Report buffer byte range separately from texture extent, format and stride.
+Map asynchronously and copy out sealed bytes. Report the exact padded stride and delivered length
+for textures or the exact requested buffer byte count. Keep output bytes accounted until delivery
+ownership settles and discard stale results.
+Timeout cancels delivery only. Hold staging through copy retirement, unmap and confirmed release.
+The isolated host-local readback test may wait up to 30 seconds for tight RGBA8 with padding stripped.
+
+#### 5. Surface control (`:dao.nao.wgpu/surface`)
+
+```clojure
+{:dao.nao.wgpu/op         :dao.nao.wgpu/surface
+ :dao.nao.wgpu/epoch      1
+ :dao.nao.wgpu/request    [2 0]
+ :dao.nao.wgpu/slot       :main
+ :dao.nao.wgpu/action     :configure         ; :configure | :detach
+ :dao.nao.wgpu/generation 7
+ :dao.nao.wgpu/extent     [800 600]
+ :dao.nao.wgpu/format     :bgra8unorm
+ :dao.nao.wgpu/alpha      :premultiplied
+ :dao.nao.wgpu/transfer   :srgb}
+```
+
+- `:slot` names a symbolic surface previously bound in the host-composed seam
+  (§3). `:generation` strictly increases on every reconfiguration so late
+  passes targeting an older size are rejected cleanly.
+
+## 3. Inbound facts and validation
+
+### 3.1 Inbound facts (deposited onto the facts stream)
+
+Every fact deposited onto the host-composed facts stream carries
+`:dao.nao.wgpu/device` (the logical-stream identity),
+`:dao.nao.wgpu/epoch`, `:dao.nao.wgpu/event`, and (when correlated)
+`:dao.nao.wgpu/request`. The following 14 keywords are the closed set of
+`:dao.nao.wgpu/event` values.
+
+| `:dao.nao.wgpu/event` | Meaning and key fields |
+|---|---|
+| `:dao.nao.wgpu/ready` | Device epoch is live. Carries `:limits`, `:features`, `:budget-bytes`, `:milestone` (`:browser-handoff` \| `:native-present-return` \| `:compositor-confirmed` \| `:displayed`). |
+| `:dao.nao.wgpu/dispatched` | Provisional queue-sequence fact prior to validation settlement (G1). The command is dispatched and owns a provisional `:sequence` and pins; acceptance is not yet proved. Carries `:request` and `:sequence`. Resolves to `:submitted`, `:execution-failed`, or `:acceptance-unknown`/`:lost`. |
+| `:dao.nao.wgpu/submitted` | Irrevocable acceptance after request-scoped validation. Carries monotonic `:sequence`. |
+| `:dao.nao.wgpu/acceptance-unknown` | Dispatch occurred and acceptance remains unproven. Carries `:reason`. Retain pins, freeze dependent work and await correlated evidence. |
+| `:dao.nao.wgpu/execution-failed` | Correlated post-dispatch failure. Carries request, sequence, reason and affected revisions. Writes or allocations may already have issued. |
+| `:dao.nao.wgpu/presented` | Presentation outcome for `:request` and `:attempt`. Carries `:surface`, `:generation`, `:result` (`:ok` \| `:outdated` \| `:failed`), `:milestone`, and optional `:reason`. |
+| `:dao.nao.wgpu/completed` | GPU finished all submissions through `:sequence` (monotonic prefix watermark). |
+| `:dao.nao.wgpu/readback-ready` | Async readback succeeded for `:request`. Carries `:data` (bytes/Base64) and either buffer byte range or texture extent, format and stride. |
+| `:dao.nao.wgpu/readback-failed` | Async readback failed for `:request`. Carries `:reason` and `:detail`. |
+| `:dao.nao.wgpu/refused` | Known rejection before dispatch. Schema, reference and budget rejection leave committed state unchanged and allocate nothing. Carries `:reason` and `:detail`. |
+| `:dao.nao.wgpu/evicted` | Correlated eviction/needs-upload fact for an opt-in reconstructible logical resource (OQ-3). Carries `:id`, the evicted version/digest and `:reason :needs-upload`; use is refused until the producer restores the exact version within budget. |
+| `:dao.nao.wgpu/diagnostic` | Non-fatal validation warning or shader compilation message. Carries `:reason` and `:detail`. |
+| `:dao.nao.wgpu/lost` | Device lost or unrecoverable epoch error. All prior logical resources and sequences are invalid; a new `:ready` with `epoch' > epoch` signals recovery. |
+| `:dao.nao.wgpu/closed` | The handle is closed to writes. Host retirement requires separate teardown proof. |
+
+### 3.2 Whole-command validation
+
+Validate shape, required fields, closed enums, resource references and the transitive dependency
+closure before dispatch. Check usage, alignment, texture blocks, bounds and overlap for all copies,
+including texture-to-buffer. Validate resource revisions and leases as in §5.1. Publish the versioned
+field, default, enum and limit tables and golden commands for each supported variant before Wave D
+implementation.
+
+### 3.3 Closed profile vocabulary
+
+The portable profile uses keyword enums and usage sets. Sample counts are 1 or 4. Storage-buffer
+and storage-texture access are constrained by §2.1.
 
 ```text
 format    rgba8unorm bgra8unorm rgba8unorm-srgb bgra8unorm-srgb rgba16float
@@ -48,16 +437,16 @@ format    rgba8unorm bgra8unorm rgba8unorm-srgb bgra8unorm-srgb rgba16float
           bc1-rgba-unorm bc3-rgba-unorm
 vertexFmt float32 float32x2 float32x3 float32x4 uint32 uint32x2 uint32x4
           unorm8x4 uint16x4 sint32
-bufferUse mask copy-src copy-dst index vertex uniform storage indirect map-read
-texUse    mask copy-src copy-dst texture-binding storage-binding render-attachment
-visibility mask vertex fragment compute
-writeMask mask red green blue alpha
+bufferUse copy-src copy-dst index vertex uniform storage map-read
+texUse    copy-src copy-dst sampled storage-binding render-attachment
+visibility vertex fragment compute
+writeMask red green blue alpha
 dimension 2d 2d-array cube cube-array
 aspect    all depth-only stencil-only
 address   clamp-to-edge repeat mirror-repeat
 filter    nearest linear
 compare   never less equal less-equal greater not-equal greater-equal always
-binding   uniform storage read-only-storage sampler texture storage-texture externalTexture
+binding   uniform storage read-only-storage sampler texture storage-texture external
 samplerKind filtering non-filtering comparison
 sampleType float unfilterable-float depth sint uint
 access    write-only read-only read-write
@@ -75,258 +464,231 @@ store     store discard
 alpha     opaque premultiplied
 transfer  srgb linear
 milestone none browser-handoff native-present-return compositor-confirmed displayed
-result    success failure
-reason    invalid unsupported stale capacity timeout outdated lost validation provider internal gap
-features  mask bc external-texture float16-filterable storage-read-write prefix blocking-drain hdr
+result    ok outdated failed
+reason    invalid unsupported stale capacity timeout outdated lost validation provider internal gap needs-upload
 ```
-
-## 3. Record dictionary
-
-Decimal opcodes. Hyphenated names map directly to keywords. Fields named for an enum use that enum. Common products expand inline.
-
-```text
-extent = width height layers                origin = x y layer
-image = texture:I mip origin aspect         layout = offset:U bytesPerRow rowsPerImage
-entry = module:I name:T [constantName:T value:F]
-blend = blendOp src:factor dst:factor       target = format writeMask ?(color:blend alpha:blend)
-face = compare fail:stencilOp depthFail:stencilOp pass:stencilOp
-depth = format write:bool compare front:face back:face readMask writeMask bias:S slope:F clamp:F
-resource = bindingNumber kind:binding variant
-  0..2 buffer:I offset:U size:U | 3 sampler:I | 4,5 view:I | 6 import:I
-bindingLayout = bindingNumber visibility kind:binding variant
-  0..2 dynamic:bool minSize:U | 3 samplerKind | 4 sampleType dimension multi:bool
-  5 access format dimension | 6 empty
-```
-
-### Definitions and pass tables
-
-```text
- 1 buffer             id:I size:U bufferUse
- 2 texture            id:I extent mips samples format texUse
- 3 view               id:I texture:I dimension aspect baseMip mipCount baseLayer layerCount
- 4 sampler            id:I u:address v:address w:address mag:filter min:filter mip:filter
-                      minLod:F maxLod:F ?compare
- 5 shader-module      id:I digest:H wgsl:T
- 6 bind-group-layout  id:I [bindingLayout]
- 7 pipeline-layout    id:I [groupLayout:I]
- 8 vertex-layout      id:I stride:U stepMode [location offset:U vertexFmt]
- 9 bind-group         id:I layout:I [resource]
-10 render-pipeline    id:I layout:I specialization:H vertex:entry [vertexLayout:I]
-                      ?(fragment:entry [target]) topology ?indexFmt front cull ?depth
-                      samples sampleMask alphaToCoverage:bool
-11 compute-pipeline   id:I layout:I specialization:H compute:entry
-32 render-pass        passId colorCount mask (selector body) × colorCount optionalDepth
-33 compute-pass       passId
-```
-
-For op 32 the mask follows the count and precedes the colors. Selector 0 = header surface, 1 = followed by view:I. Mask bit 0 depth attachment present, bits 1..8 resolve view present for color 0..7 respectively. Color body = load store clear:F4 followed by a second selector when the color's resolve bit is set (single-sample resolve destination, including the current surface). Bits for nonexistent colors must be zero. Depth attachment = view:I depthLoad:load depthStore:store clearDepth:F stencilLoad:load stencilStore:store clearStencil. Unused clears zero, unused stencil on depth-only uses load/store and zero. Require at least one attachment. Pass IDs positive unique batch-local u32. Textures are 2D arrays including one-layer, views inherit format. Pipelines use explicit required layouts even for empty groups. No implicit vertex streams.
-
-Canonicalize BindGroupLayout by ascending unique binding with full variant fields, PipelineLayout by **ordered** group slots including empty layouts, VertexLayout by stride, step and unique attributes sorted by location with offsets and formats. Sort group resources by binding, constants by UTF-8 name, reject duplicates. Preserve vertex slot, color and pass order. Require the encoded order. Reject `layout: "auto"` and inferred sharing. Validate reflected shader interfaces including texture_external separately from sampled views. Dynamic offsets follow binding order. Include explicit unused bindings in identity.
-
-Hash canonical descriptor payloads without assigned id, prefixed by version and op (both u16), substituting dependency digests for I and length u32 plus actual bytes for B. Use BLAKE3-256 and compare canonical content on hits. Mutable storage and leases carry distinct allocation identity (include epoch u32 and I in their dependency keys), never merge by shape. Pipeline keys cover all state above including exact module bytes via digest, entry, constants and opaque specialization. Cache by epoch and key. Send exact WGSL once per resident miss, verify digest, trusted manifest or approved generator and limits, Naga on native and WebGPU validation on browser. Hash equality gives no execution authority. Reserve before inline realization. Intern pass shapes with symbolic surface generation and dependencies, rebind local indices per batch.
-
-### Queue and controls
-
-```text
-64 write-buffer       buffer:I offset:U data:B
-65 write-texture      dst:image extent bytesPerRow rowsPerImage data:B
-66 copy-buffer        src:I srcOffset:U dst:I dstOffset:U bytes:U
-67 copy-texture       src:image dst:image extent
-68 begin-render-pass  passId
-69 begin-compute-pass passId
-70 set-pipeline       pipeline:I
-71 set-bind-group     slot group:I [dynamicOffset]
-72 set-vertex-buffer  slot buffer:I offset:U size:U
-73 set-index-buffer   buffer:I indexFmt offset:U size:U
-74 set-stencil-reference value
-75 set-viewport       x:F y:F width:F height:F minDepth:F maxDepth:F
-76 set-scissor        x y width height
-77 draw               vertices instances firstVertex firstInstance
-78 draw-indexed       indices instances firstIndex baseVertex:S firstInstance
-79 end-pass           —
-80 submit             —
-81 present            —
-82 dispatch           x y z
-83 buffer-to-texture  src:I layout dst:image extent
-84 texture-to-buffer  src:image dst:I layout extent
-96 configure          width height format texUse alpha transfer
-97 drain              timeoutMs
-98 release            lease:I
-99 readback           source:I staging:I mip layer x y width height format stride
-100 destroy           id:I
-101 import            id:I providerKey:U lease:I bytes:U width height format evidence:H
-102 attach-surface    localBinding:U
-103 detach            —
-```
-
-Configure, attach and detach require a surface header. Attach resolves a live owner-local binding token. Configure activates matching initial or strictly newer resize generation on ack. Fence old uses through settlement before detach or rebind. Release returns an import by lease and removes its ID. Provider and lease tokens are positive, evidence opaque. Other standalone controls are offscreen. One op 1..11 is define, one 64 or 65 is independent upload. Inline only 3..11 before passes, followed by queue commands ending in exactly one submit and only then mandatory present for surface batches, forbidden offscreen. Require actual use of matching current target. Stage writes inside that submit. Independent uploads and readbacks have own acceptance sequence. No controls mixed with queue work.
-
-### Fact records
-
-```text
-128 ready              extension_bits:U features milestone budget:U frameMax blobMax
-                       bufferMax:U dimensionMax layersMax uniformAlign storageAlign
-129 acknowledged       commandOp subject:U
-130 rejected           commandOp reason
-131 acceptance-unknown commandOp reason
-132 wgpu/frame-submitted sequence:I
-133 presentation-outcome attempt:I result milestone ?reason
-134 completed-prefix   sequence:I
-135 job-complete       sequence:I
-136 drained            —
-137 lost               reason
-138 readback-ready     data:B width height format stride
-139 readback-error     reason
-140 diagnostic         reason message:T
-141 external-released  lease:I
-142 surface-ready      milestone
-```
-
-Sequence and attempt use positive u64 encoding independent of object IDs. Set physical attempt equal to request and retain logical correlation in custody. Reason present iff failure on 133. Subject is object ID, release lease or zero for surface operations. For control acknowledgements and rejections commandOp is the decimal opcode itself. Ack each realized definition (including hits), import, destroy, release, attach, configure and detach. Surface-ready accompanies configure with actual milestone overriding device default. Echo original command opcode, use 80 for submission rejection. Independent queue work uses 132 too. Drain success uses 136. Ready, loss, prefix and external fences may be unsolicited. Extension bits zero in v1. One facts packet per correlation header, no command records. Map transport failure separately when no valid header exists.
-
-### Whole-packet validation and limits
-
-Validate header and transport length first. In a bounded first walk require 1..65536 records and count ≤ (blob_start−40)/8 after checking bounds. Require aligned lengths ≥8, checked ends, exact payload-derived round-up, legal presence and masks, zero padding and exact section exhaustion. Check each count before allocation against remaining bytes divided by minimum element size and its cap. Check all additions, products, strides and range ends before slicing. Require strict scalar UTF-8 (reject overlong, surrogates and truncated sequences). Reject unknown versions, magic, tags, enums or flags, misalignment, overlap, aliases, gaps, overflow, truncation and trailing junk. Never skip extensions.
-
-Second walk resolves the entire packet against a shadow table. Require current epoch, authorized request, live surface generation, distinct IDs of proper kind, prior dependencies, no dangling or cyclic references and exact live revisions. Check positive extents, mip/layer ranges, negotiated features and usage, block boundaries (partial only at mip edge), nonoverlapping copies, 4-byte buffer writes/copies, 256-byte buffer-image row pitch, index width, vertex fetch and binding ranges including dynamic offset and negotiated alignment. Check shader interfaces, group completeness, render target formats, sample counts, resolve compatibility, attachment initialization, read/write hazards, balanced unnested passes and command context. Copies outside passes, dispatch only with compute pipeline, draws only with compatible render state. Require valid viewport, depth range [0,1], scissor and dispatch bounds. No host effects on malformed input. After validation, preparation failures report actual realized objects. No transactional rollback of accepted effects.
-
-P0 common maxima (MiB = 2^20 bytes). Lower negotiated limits win. Reject incompatible requirements before issue.
-
-| Scope | Ceiling |
-|---|---|
-| Packet including framing / padded blob section / single blob | 64 MiB / 48 MiB / 32 MiB |
-| WGSL / other T / generic array / total decoded array elements | 1 MiB / 4096 bytes / 65536 / 262144 |
-| Live IDs / definitions per packet / passes / surfaces | 65536 / 4096 / 1024 / 16 |
-| Groups / bindings per group / vertex slots / total attributes / color targets | 4 / 32 / 8 / 16 / 8 |
-| Texture side / layers / mips / buffer / dispatch per axis | 8192 / 256 / 14 and ≤ full chain / 256 MiB / 65535 |
-| Device outstanding requests / readback leases / imports / drains | 256 / 4 / 32 / 1 |
-| Host descriptor and pass metadata / held packet and referenced payload bytes per device | 32 MiB / 128 MiB |
-
-Both bounds of the last row are host memory outside the §5 device ledger. The 32 MiB descriptor and pass metadata cache and the 128 MiB of held packet and referenced payload bytes never add to or reserve against the 512 MiB VRAM ceiling. Realizing an inline definition still reserves its module and pipeline residency under §5. Ready advertises variable limits in §3, remaining ceilings fixed for this profile. Require stricter adapter checks locally, publish additional constraints in pinned session support data before plan selection or refuse. No unbounded decode, metadata or error queues.
 
 ## 4. Single writer, progress and evidence
 
-`dao.nao.wgpu.custodian/step` is total and pure. `(step state event) → [state' batch-or-nil]`. State holds session and fencing token, epoch, queue, capabilities, limits, surface generations and credits, monotone allocators, interning tables, §5 ledger, plan FIFO, revision claims, pending and accepted maps, prefix and holes, leases, deadlines, outbox and continuation. Inputs are tagged plan, control, host fact, provider fence, clock, append disposition, gap or next-turn events. Trace epoch/request/frame/cause. Driver delivers at most one whole batch per transition and drains notices via explicit next turns. No private retry or eviction policy.
+The handle declares `#{:writer :closable}`. Before and after close, `descriptor` returns
+`:dao.stream/ok` with `:dao.stream/descriptor` and `:dao.stream/identity`. The boundary's
+`append!` is total and nonblocking.
 
-| Evidence | Required transition |
+| Append outcome | Meaning |
 |---|---|
-| Fresh ready | Bind epoch, clear physical identities, rebuild from pinned sources. Never reuse old IDs as references. |
-| Plan admitted | Validate all requirements, hold surface credit, reserve bytes, readers and next writes, pin transitive hits before yielding. Save continuation. Move once to pending on issue. |
-| Append full / confirmed | Preserve identical pending output and next cursor / commit once. Ambiguous append requires identity reconciliation. |
-| Definite pre-submit rejection | Cancel only unused claims, pending revisions and presentation slot. Keep realized allocations and separately accepted writes charged. |
-| Unknown acceptance, uncertain dispatch timeout | Freeze dependent writes and reads of uncertain content. Hold pins and leases. Query authoritative disposition or drain and reconstruct content. Without evidence isolate and tear down epoch. Never resubmit uncertain work. |
-| Correlated frame-submitted | Host assigns consecutive queue sequence starting at one at acceptance. Atomically promote revisions, transfer claims to in-flight pins once. A later error cannot revoke acceptance. |
-| Presentation outcome | Publish neutral [:presentation-outcome epoch request attempt slot generation result milestone reason-or-nil]. Release only presentation credit. No geometry or GPU retirement inference. |
-| Certified prefix W | Take max in same epoch and queue. Retire accepted uses ≤ W once. Buffer early evidence until correlated. Job completion covers only that job, never a hole. |
-| Blocking drain | Snapshot issued pre-drain request set at dispatch. On success retire only this set, retain unknown contents as invalid. Failure frees nothing. |
-| Loss, reset, unrecoverable command/fact gap | Freeze admission, cancel continuations, isolate old resources and unresolved imports until owner teardown proof. Fence fresh epoch. Ignore stale replies for current state. No invented completion or cross-epoch destroys. |
+| `:dao.stream/ok` | Accepted onto the boundary's ordered execution path. Acceptance by the GPU is proved separately by `:dao.nao.wgpu/submitted`. |
+| `:dao.stream/full` | Acquisition pending (`:dao.stream/retry? true`), submission or swapchain credits exhausted, or admission needs certified retirement to fit. No execution. |
+| `:dao.stream/invalid-value` | Malformed map, unknown operation, missing required field or non-finite number. No execution. |
+| `:dao.stream/closed` | Handle closed to writes. No execution. |
+| `:dao.stream/transport-error` | Synchronous host failure with unknown acceptance. Reconcile before dependent work. |
 
-Deduplicate equal evidence, reconcile contradictions. Retain early outcome by correlation until submit disposition. A read must name a committed revision or an earlier ordered write in the same plan. Reserve unique consecutive successors, forbid external reads of pending data. Resize, outdated acquisition or XR loss fences affected destinations and histories. Reconfigure, await ack and replan. Timeout permits a new attempt only on definite pre-submit failure.
+Policy gating at the stream layer is composed as middleware. Device refusals are
+`:dao.nao.wgpu/refused` facts. `close!` is idempotent, fences appends, tears down owned
+GPU resources and deposits `:dao.nao.wgpu/closed` when the facts writer can still accept it.
 
-Prepare dependencies including async compilation before acquisition. In one native call or browser animation task acquire immediately before encoding the surface pass, retain only within that call, never suspend or publish the view. On failure before submit drop unpresented references and reject. Submit once then present immediately or hand off in that task. Emit separate failure if presentation fails. Device loss and queue evidence must progress during admission stalls.
+| Evidence | Boundary transition |
+|---|---|
+| Fresh `:dao.nao.wgpu/ready` | Bind the epoch, clear device-local identities and let the producer rebuild from pinned sources. |
+| Admitted command | Reserve the complete closure and credit, pin transitive hits and reserve reader/write claims before suspension. Move once to pending on issue. |
+| Full or confirmed append | Preserve identical retryable output on full. Record confirmed disposition once. |
+| Definite pre-dispatch rejection | Cancel unused claims, pending revisions and presentation credit. Keep realized allocations and separately accepted writes charged. |
+| `:dao.nao.wgpu/dispatched` or `:dao.nao.wgpu/acceptance-unknown` | Dispatch owns the provisional sequence and pins. Freeze dependent reads/writes and hold leases while acceptance is unresolved. Isolate the epoch if the effect stays indeterminate. |
+| `:dao.nao.wgpu/submitted` | Irrevocable acceptance after request-scoped validation. Transfer claims once to in-flight ownership on queue 0. Publish revisions on validated success evidence. |
+| `:dao.nao.wgpu/execution-failed` | Settle correlated post-dispatch failure and affected revisions. Quarantine realized backing through confirmed cleanup. Isolate the epoch for unattributable or indeterminate effects. |
+| `:dao.nao.wgpu/presented` | Correlate device, epoch, request, attempt, slot and generation. Release presentation credit only. |
+| Certified `:dao.nao.wgpu/completed` prefix W | Retire correlated accepted uses through W once. Coalesce certified prefixes by maximum and retain early evidence until correlated. A single job cannot bridge a hole. |
+| Async prefix progress | Service bounded completion, lifecycle and prerequisite work during stalls. Producers pace using the certified prefix and full. Isolated host-local test waits are test policy. |
+| Loss, reset or unrecoverable gap | Fence ingress, cancel continuations, quarantine unresolved imports with the old owner until proven teardown, then rebuild at a fresh epoch. Discard stale evidence for current state. |
 
-Production `[:readback epoch request source rect format stride]` resolves to op 99 with a reserved MAP_READ|COPY_DST staging buffer, mip/layer and nonempty in-bounds rectangle. Single sample copy-src, exact format rgba8unorm, bgra8unorm, r32uint or rgba16float. Stride multiple of 256 ≥ width × bytes per pixel. Charge stride × height, cap at one blob. Copy on queue 0 with normal acceptance and completion. Map asynchronously and poll without blocking. Copy out sealed rows, zero row padding, emit `[:readback-ready epoch request blob-ref [width height] format stride]` or correlated readback-error. Bind source generation and output lease to request. Timeout cancels delivery only. Discard stale results. Hold staging until retirement, unmap and confirmed release. Separate drained isolated test harness only may block up to 30 seconds for tight RGBA8 unorm with padding stripped, outside production sequence and frame loop.
+Native publishes acceptance from the synchronous submission index. Browser publishes it after
+request-scoped validation settles. Browser queue return alone leaves acceptance
+pending. Publish successful presentation only after validated acceptance and the declared
+handoff/present milestone. Completion proves retirement. Successful compute publication also
+requires validated writes and successful completion. A boundary collector serializes settlement,
+deduplicates equal evidence and reconciles contradictions. Uncertain dispatch retains ownership
+and forbids automatic resubmission.
+
+### 4.1 Facts retention and observable closure
+
+Composition supplies a bounded evicting ring or a finite complete-history facts generation.
+For finite generations the driver seals and rotates ahead of capacity, accounting for asynchronous
+facts still owed by in-flight work. The boundary deposits into the active generation without
+interrogating retention. Bound fact payloads, diagnostics and retained bytes including readback
+output. Any unexpected non-`ok` deposit fences the device and closes the GPU resources it owns.
+Subsequent appends observe closure. Deposit `:dao.nao.wgpu/closed` if possible. A gap on
+`:facts` or the command stream freezes ingress and requires teardown and producer rebuild
+from retained sources before new work. Skipped facts prove neither retirement nor presentation.
+
+### 4.2 Same-task presentation and surface credits
+
+Prepare dependencies, including asynchronous compilation, before acquisition. Within one
+synchronous `append!`, acquire the current surface texture, encode, submit once and immediately
+present on native or hand off to browser composition. Hold the view only in that task, with
+no yield, wait, caching or publication. On pre-dispatch failure drop the unpresented references.
+The driver owns browser/native cadence. Manual, worker and offscreen stepping may use any legal
+task. Deadline, credit and generation are explicit data.
+
+If presentation credit is exhausted, return `:dao.stream/full` before execution and retain the
+exact command while its attempt remains valid (§7). An outdated presentation fences that
+generation and marks the surface unconfigured. The driver configures a strictly greater generation
+and replans after acknowledgement. Refuse late passes for older generations before dispatch.
+After submit, presentation failure produces a separate `:dao.nao.wgpu/presented` failure,
+leaving queue acceptance and GPU pins governed by their own evidence.
 
 ## 5. Device residency
 
-Single ledger shared by compute, all surfaces and domains. P0 hard accounted ceiling **512 MiB per device**, with overlapping sublimits 128 MiB modules plus pipelines, 128 MiB imports, 64 MiB transient uploads and 64 MiB readback staging. Apply each applicable predicate in checked pair arithmetic.
+The boundary owns physical objects, interning, admission and retirement. Composition supplies one
+P2 writer ingress for display and independent compute. The terminal driver owns cadence and
+the terminal interpreter joins presentation facts to geometry. Visual IR, layout, typography,
+scene and composition stay upstream.
+
+Single ledger shared by compute, all surfaces and domains. P0 hard accounted ceiling **512 MiB
+per device**, with overlapping sublimits 128 MiB modules plus pipelines, 128 MiB imports, 64 MiB
+transient uploads and 64 MiB readback staging. Apply each applicable predicate in checked pair
+arithmetic.
 
 ```text
 prospective(needed) = live + pending-create + quarantined-destroy + reserved + needed
 admit iff prospective(needed) <= budget
 ```
 
-Count physical backing once, including attachments, reserved swap images, resolves, histories, depth and every arena. Charge buffers at allocated capacity. For each mip i use max(1,floor(side/2^i)) independently. Multiply ceil(width/blockW) × ceil(height/blockH) × blockBytes × layers × samples, sum all levels. BC1/BC3 use 4×4 blocks of 8/16 bytes. Other blocks 1×1, R8 one, RG8 and R16 two, RGBA16 and conservative depth24plus-stencil8 eight, others four. Round each backing to 64 KiB. Use the larger of this estimate and provider-reported footprint including hidden planes or alignment. Imports need a trustworthy bound. Refuse unknown backing count or unbounded imports. Aliases and child views reference parent. Structural metadata has zero VRAM charge in its bounded host cache.
+Count physical backing once, including attachments, reserved swap images, resolves, histories,
+depth and every arena. Charge buffers at allocated capacity. For each mip i use
+max(1,floor(side/2^i)) independently. Multiply ceil(width/blockW) × ceil(height/blockH) ×
+blockBytes × layers × samples, sum all levels. BC1/BC3 use 4×4 blocks of 8/16 bytes. Other
+blocks 1×1, R8 one, RG8 and R16 two, RGBA16 and conservative depth24plus-stencil8 eight, others
+four. Round each backing to 64 KiB. Use the larger of this estimate and provider-reported
+footprint including hidden planes or alignment. Imports need a trustworthy bound. Refuse unknown
+backing count or unbounded imports. Aliases and child views reference parent. Structural
+metadata has zero VRAM charge in its bounded host cache.
 
-On misses reserve 64 KiB-rounded maxima of negotiated conservative estimate and these floors. Module 256 KiB + 8 × source bytes, compute binary 1 MiB + 4 × linked source bytes, render binary 2 MiB + 4 × linked source bytes (unique modules per binary). Charge module and binary separately, each once per shared residency key. Raise estimates for measured larger footprints before enabling profile. Refuse realization without defensible bounds. Logical budget cannot certify driver reclamation.
+On misses reserve 64 KiB-rounded maxima of negotiated conservative estimate and these floors.
+Module 256 KiB + 8 × source bytes, compute binary 1 MiB + 4 × linked source bytes, render binary
+2 MiB + 4 × linked source bytes (unique modules per binary). Charge module and binary
+separately, each once per shared residency key. Raise estimates for measured larger footprints
+before enabling profile. Refuse realization without defensible bounds. Logical budget cannot
+certify driver reclamation.
 
-* On fit reserve once, transfer to pending-create on issue and live on ack. Definite create failure removes its charge. Quarantine ambiguity. Recheck all budgets with needed zero before spending a reservation.
-* On miss exclude all current, pending, suspended, unknown, unretired fenced or unfenced references, protected attachments, active imports and atlases. Select sufficient eligible victims in ascending [last-used-frame alloc-seq] satisfying every deficit. If only drain can make room, suspend for proven drain and recompute. Otherwise refuse before partial allocation. Serialize competing admissions across surfaces. A waiting reservation may put prospective above ceiling only while reclaiming. Keep servicing prior reader prerequisites, lifecycle and completion.
-* Remove lookup aliases and move victims live → quarantined-destroy. Drop referencing groups and **all child views before parent**, pipelines before modules. Collect each synchronous destroy rc as removal evidence, no callback. For wgpu 29 buffer/texture success follows destroy and table removal. Debit only on parent success with zero children. Failure keeps unresolved charge, drops waiting reservation and fails frame. Resume saved continuation once when prospective(0) fits.
-* Transients key [epoch usage layout size verified-content-digest]. Re-pin hits. Align arena slices, never wrap over pending ranges. After encode, acceptance and retirement reap unpinned entries aged ≥4 encodes. Remove failed hits, quarantine failed destroys and acknowledged storage after failed write until safe cleanup. Default cap 16 submissions using transients. Prefix hosts throttle at cap. Blocking-only drain immediately on crossing to 17 before another admission. With neither proof count pending too, deny new allocations at cap with zero effects, allow bounded already-pinned digest reuse only, disable eviction and in-place mutation. Proven predispatch cancellation returns slot.
-* Atlas barrier keys by generation and revision. First valid R → R+1 claimant immediately shuts R to new readers. Count suspended readers. Wait through retirement, drain if needed even without pressure. Reject duplicates, FIFO only consecutive successors of claimed tail. Validate extent, format, row and block alignment before claim. Publish successor on confirmed ordered write success, then service FIFO. On partial or uncertain patch invalidate atlas and dependents, signal loss and rebuild.
-* External lease pins every consumer across surfaces. Record opaque conversion evidence, expiration and highest using sequence. Import just in time or copy while valid and pin through copy completion. Return exactly once after all pending claims settle, prefix covers highest use or proven drain covers all, and all external consumer fences arrive. Definitely unused rejected leases can return immediately. Unknown work retains leases. Release ack ends residency.
+Reserve the complete dependency closure before realization. Keep bounded counts for derived
+objects, held command/blob bytes, outstanding requests and delivered bytes as well as per-class
+byte budgets. The descriptor/pass metadata cache (32 MiB) and held command and referenced bytes
+(128 MiB) are bounded host memory outside the VRAM ledger. Serialize competing admissions across surfaces. On a fit move reserved bytes to
+pending-create on issue and live on acknowledgement. Drop a definite failed create's charge
+and quarantine ambiguous creates. Recheck `prospective(0)` before spending a reservation.
+A reclaiming reservation can exceed prospective capacity while reclamation is pending.
+Select the shortest fitting eligible eviction prefix and remove lookup aliases before reclaiming.
+If certified prior retirement can make room, suspend and keep servicing lifecycle and dependencies.
+Otherwise refuse before partial allocation. Resume exactly once after all applicable budgets fit.
 
-## 6. Native boundary
+Derived cache objects may be evicted subject to budgets and pins. Named resources remain
+resident until release unless the producer opts into a reconstructible version/digest/re-upload
+protocol. Opted-in eviction produces a correlated `:dao.nao.wgpu/evicted` fact. Use is
+refused until the producer restores the exact version within budget. The producer owns
+reconstruction and the boundary has no World or retained-source resolver.
 
-Candidate wgpu-rs =29.0.0. Exact 18 C exports below, scoped to the loaded library (resolve by library handle, including open and close). C11 fixed widths, C calling convention, no struct ABI. Bind Jolt epoch as unsigned 32 bits. Local binding tokens resolve platform handles only in the owning shell.
+### 5.1 Boundary invariants
 
-```c
-#include <stdint.h>
-typedef uint32_t U32;
-typedef uint64_t U64;
-typedef int32_t RC;
-typedef const uint8_t *In;
-typedef uint8_t *Out;
+1. **Single writer, one queue.** Explicit local P2 ingress arbitrates all producers, including
+   display and compute, before append. V1 uses queue 0. P4 adds Flow single-writer checks
+   and lease fencing at every append across topologies.
+2. **All-or-nothing admission.** Validate the whole command and apply every applicable budget
+   predicate before effects. Pure rejection leaves committed state byte-identical with zero
+   allocations. If host realization fails, quarantine temporary allocations until cleanup.
+   Uncertain dispatch cannot roll back issued effects.
+3. **One ledger per device.** Account once for every allocation across surfaces and domains,
+   including all mip levels, layers, samples, attachments, resolves, histories, atlases, buffers,
+   imports, staging, modules and pipeline binaries. Aliases and views reference their parent.
+4. **Pin-through-completion.** Snapshot the transitive generation/revision closure and pin
+   pending, accepted and suspended readers, including hits, imports and readbacks. Keep pins
+   through certified completion, or proven teardown for unresolved ownership. Replacing a pinned
+   ID allocates fresh backing. Patches serialize after prior readers. Release removes the name
+   immediately and retires the backing after readers settle. Ambiguous dispatch retains pins.
+5. **Child-before-parent teardown.** Remove groups and all child views before the backing,
+   and pipelines before modules. Debit only on parent success with zero children. Failed
+   destruction keeps the charge quarantined and fails the waiting admission.
+6. **Deterministic eviction.** Order eligible victims by ascending `[last-used-frame alloc-seq]`.
+   Exclude current, pending, suspended, unknown and unretired pins, protected attachments,
+   active imports and atlases. Never wait on a reader to evict a selected victim.
+7. **Revision discipline.** Commands carry the expected immutable generation and committed
+   revision of each read, and expected and unique consecutive next revision for each write.
+   The boundary derives and validates the access closure. Rebinding cannot change a
+   pinned snapshot. A successor closes its predecessor to new readers. External readers
+   cannot see pending data. Later steps may read earlier ordered writes in the same command.
+   Partial or ambiguous writes make destinations unreadable until resolved or rebuilt.
+8. **External lease pinning.** Leases are single-acquisition, epoch/provider-scoped tokens with
+   bounded bytes/count, validity and opaque conversion and consumer-fence evidence. Import
+   just in time or copy while valid. Release once after every pending and accepted consumer,
+   including planes and copies, retires or teardown is proven, and all external fences settle.
+   Definitely unused rejected leases may return immediately. Unknown acceptance retains
+   them with the old owner. Remote import needs a receiving-host token or owned bytes.
+9. **Acceptance evidence.** Follow §4. `:dao.nao.wgpu/submitted` is irrevocable.
+   Unknown acceptance stops dependent work. Loss isolates the epoch. Completion is
+   certified by the queue prefix, never synthesized.
+10. **Transient uploads and atlas readers.** Key immutable writes by epoch, usage, layout,
+    size and verified digest. Re-pin hits; align slices and avoid wrapping over pending
+    ranges. Remove failed hits and retain charges until safe cleanup. Reap eligible unpinned
+    uploads after encode, acceptance and retirement once at least four encodes old. Default
+    transient in-flight cap is 16. Throttle on async prefixes. Atlas R→R+1 closes R to new
+    readers and waits for all admitted readers. Reject duplicate transitions and queue only
+    consecutive FIFO successors. Publish after confirmed ordered success. Uncertain atlas
+    writes invalidate the atlas and dependents and signal loss.
+11. **Readback staging.** Charge staging through retirement, unmap and delivery or cancellation,
+    then release on confirmation. Timeout cancels delivery only. See §2.1.
+12. **Determinism.** The same commands and injected fact schedule produce the same mock
+    dispositions, residency, eviction and retirement accounting on all four runtimes.
+    Capture external arrival order for replay.
 
-U32 abi_version(void);
-RC last_error(Out dst, U32 cap, U32 *written);
-RC open(U64 *ctx);
-RC close(U64 ctx);
-RC capabilities(U64 ctx, Out dst, U32 cap, U32 *written);
-U32 epoch(U64 ctx);
-RC attach_surface(U64 ctx, U64 id, In ptr, U32 len);
-RC configure(U64 ctx, U64 id, In ptr, U32 len);
-RC detach(U64 ctx, U64 id, In ptr, U32 len);
-RC import(U64 ctx, U64 id, In ptr, U32 len);
-RC release(U64 ctx, U64 id, In ptr, U32 len);
-RC define(U64 ctx, U64 id, In ptr, U32 len);
-RC upload(U64 ctx, U64 id, In ptr, U32 len);
-RC execute_batch(U64 ctx, U64 id, In ptr, U32 len);
-RC destroy(U64 ctx, U64 id, In ptr, U32 len);
-RC poll(U64 ctx, Out dst, U32 cap, U32 *written);
-RC drain(U64 ctx, U64 id, In ptr, U32 len);
-RC readback(U64 ctx, U64 id, In ptr, U32 len);
-```
+## 6. Host seams
 
-ABI version 1 and bounded thread-local last_error available before open. The message is at most 4096 UTF-8 bytes without terminator; an overlong native message is cut at the last scalar boundary that fits, never splitting a UTF-8 scalar. Open returns positive opaque context via out pointer, epoch returns zero on error. Serialize calls per context. Retain live AppKit, Android or Linux window/display pairing with correct affinity until final use. Close fences and settles context or reports failure. Every input is one copied command packet, id equals request. Match function to sole control or complete submission. No retained Chez pointers, callbacks across ABI, per-draw crossings or unwinding. Check non-null, size and nonaliasing caller contract. Queries copy one ready packet or oldest fact packet respectively for capabilities or nonblocking poll. Every `(dst, cap, written)` output follows one rule. Success copies the whole item and sets written to the byte length copied; no pending message or fact succeeds with written zero. Short output returns −7, sets written to the required byte length and copies nothing, without consumption or partial copy. last_error copies all of the pending message or none of it: a short buffer returns −7 with the required length and leaves the message pending for a retry with a larger cap, so a 4096-byte buffer never truncates.
+Each entry is implementation-private and called only by its owning boundary. It takes host
+arguments, returns or deposits plain data, classifies errors into data and reports unsupported
+capability explicitly. All asynchronous results are stream evidence (§1.1).
 
-RC 0 success, −1 bad context, −2 invalid packet/arguments, −3 unsupported, −4 capacity, −5 stale, −6 definite host failure, −7 short output, −8 unknown acceptance. Convert synchronous control results to facts once in the adapter (destroy included), drain blocks only to declared timeout. Queue rc 0 means irrevocable acceptance, sequence via poll. Inline realization facts via poll even on subsequent failure. Negative definite rc maps to rejection, −8 requires reconciliation. Never report a negative submit after known acceptance. Post-submit errors and readback data arrive via poll. Reserve event capacity before dispatch.
+- **P2 browser** (`src/cljs/dao/nao/wgpu/web.cljs`). Use direct `navigator.gpu`, explicit
+  layouts, same-task presentation and request-scoped validation. Keep host surface, media
+  and XR bindings local. Distinguish browser handoff from scanout.
+- **P3 native** (`src/jolt/dao/nao/wgpu.jolt` and `native/jolt-wgpu`). Use
+  `wgpu-rs =29.0.0` with local surface ownership, event collection and an independent
+  native decoder. The earlier v11 proposal listed 18 symbols. The implemented layout-2
+  predecessor has 22 production exports (§8).
+- **Headless and remote.** Headless uses no bound surfaces and renders to offscreen resources
+  with readback. Remote uses `dao.stream.remote` to forward commands and facts. Negotiate schema,
+  limits, features and local bindings, and fence reconnections with a fresh epoch.
+- **Mock.** Pure command-map interpreter with deterministic accounting and injected
+  outdated, loss, full, transport-error and acceptance-unknown schedules.
 
-## 7. Client manifests and ports
+### 6.1 P3 minimal batch ABI
 
-### Semantic profile
+Use seam-scoped `abi_version`, bounded `last_error`, `open`, `close`,
+`attach_surface`, `detach_surface`, `submit_batch` and `poll_facts`. Specify the versioned
+context, buffer lengths, statuses and ownership. An opaque context scopes serialized calls.
+Open returns the context through a caller-owned out parameter. Batch input supplies context,
+pointer and length. Output uses context where applicable, a caller-owned pointer, capacity
+and written length. Copy whole output items. A short buffer reports the required length
+without copying or consuming the item. Validate pointer, length and nonaliasing.
+Version and bounded thread-local last error work before opening a context.
 
-Required portable EDN shape under `dao.postgraphics`. Example addresses below and in the frontend are fixture aliases. Resolve to verified canonical Jing segment addresses before admission.
+Use fixed-width C arguments and in-band controls for configure, readback, resource, program
+and pass commands. Define a bounded versioned flat codec with scalar layout and widths,
+enum tables, alignment, blob bounds, counts and per-version limits before native implementation.
+Both independent portable and Rust decoders must validate the complete batch before effects
+and agree on golden vectors. Checked u64 arithmetic applies in the portable mock and native
+seam. Copy all input before returning, retain no Chez pointers and never unwind across FFI.
+Frame uploads and control work can travel with one submission crossing, with object interning
+inside Rust. Measure crossing counts and bytes.
 
-```edn
-{:dao.postgraphics/profile
- {:version 1 :requires [:hash/base] :default-color-space :linear-srgb
-  :capabilities #{:scene/multilayer-pbr}
-  :limits {:nodes 100000 :loop-bound 64}
-  :features {:material/coat :optional :scene/skin :required}
-  :models {:material/metallic-roughness :hash/pbr}
-  :contributors [{:domain :scene :schema :hash/scene-schema
-                  :module :hash/scene-module
-                  :exports {:validate :scene/check :observe :scene/query}}]
-  :fallback {:default :refuse :material/coat [:derive :hash/no-coat]}}}
-```
+Preserve context isolation, local window/display ownership and affinity through final use,
+bounded polling and explicit rc-to-fact classification. Short output consumes no fact.
+Keep loss and certified prefixes outside saturable diagnostics. Distinguish definite pre-dispatch
+failure from unknown acceptance. A known submit remains accepted if later presentation fails.
+Until P3, retain the layout-2 ownership, return-code, copy-in and no-unwind disciplines and the
+old-seam isolated Rust probe regression. P3 re-targets that probe to the new ABI.
 
-Version exactly 1. Requires ordered distinct addresses forming a closed DAG. Resolve units, precision, defaults, invariants, color space and reference cardinalities from schema closure. Color keyword, capabilities set of qualified keywords, limits keyword → positive safe integer, features qualified keyword → required or optional, models qualified keyword → definition address, contributors ordered vector with keyword domain, schema and module addresses and semantic role → qualified export map. Empty collections allowed. Fallback default refuse, per-feature refuse or named derivation. Verify hashes, dependency exports, role and signature, resolve conflicting bindings by explicit alias or selection. Preserve unknown data opaquely, refuse unresolved evaluation. Intersect limits and features with whole-projection sink evidence. Missing required support fails. Authorized optional derivation creates a new root, diagnostic and fresh coverage check.
+## 7. Portable terminal, static stages and cadence
 
-Use dao.jing/canonical-bytes and registered BLAKE3-256 default. Normalize negative zero and integral floats to exact integers, reject duplicate normalized keys, nonfinite and magnitudes above 2^53−1, retain nonintegral binary64 and original syntax separately. Verify equality on digest hits. Immutable sealed local [producer generation revision] references may defer digest with pinned dependencies and revoked writable aliases per [v11 §2.1](dao.postgraphics.v11.md#21-values-identities-and-admission) "Ephemeral local publication" (never a content hash or persistent identity, pins released on settlement, outstanding work bounded). Resolve before persistent identity or indexing.
-
-Pure exports take [occurrence resolved-profile context] with scoped node, ordered instance path and immutable explicit dependencies. Validate returns ordered diagnostics [stage source path requirement reason evidence], observe returns facts. Separate Yang lowering bundle includes `{:domain :scene :module :hash/scene-compiler :exports {:lower :scene/segments}}` and approved model bindings by definition address to vocabulary, CPU evaluator, generator revision and specialization policy. Lower returns ordered segments, dependencies and pass-complete fragments. No ambient authority, physical IDs or shared writer. Add domains by verified bindings without changing core.
-
-### Target catalog
-
-```edn
-{:yang.frontend/id :yang.postgraphics/wgpu
- :yang.frontend/spi 1 :yang.frontend/revision "1"
- :yang.frontend/language :dao.postgraphics/visual
- :yang.frontend/grammar {:yang.grammar/package :hash/visual-schema
-                         :yang.grammar/entries {:world :dao.postgraphics/world
-                                                :view :dao.postgraphics.view/viewer}
-                         :yang.grammar/export-profile :dao.postgraphics/visual}
- :yang.frontend/options-schema :hash/compiler-options
- :yang.frontend/lowering-profile :hash/yang-postgraphics-wgpu-lowering
- :yang.frontend/runtime-profile :hash/nao-wgpu-stream-v1
- :yang.frontend/support-profile :hash/nao-wgpu-support}
-```
-
-All shown fields required. Structured input, no text pass. Use [yang.frontend](../../src/cljc/yang/frontend.cljc) validate, install immutable [qualified id nonempty revision string] entries with separate local bindings and select from a pinned catalog by id, revision and profile pins. Consume `{:status :ok :manifest m :binding b}` locally. Preserve typed refused reason and evidence including revision-conflict, unknown, ambiguous and incompatible. Verify closure signatures and support against current terminal facts separately. Interaction, a11y and software use independent catalog entries and cursors. Persist parallel derivations with source, manifest, interpreter, profiles, capability and all varying revision pins, positions and output address. Target changes never rewrite World.
-
-### Static and cadence contracts
+Profile and target-manifest validation belong to Layer 1, in `dao.postgraphics.profile` and
+`yang.frontend`. The WGPU boundary interprets the command vocabulary and negotiated capability
+data. Preserve v11 §§4.2 and 5.2 static-stage, port and cadence contracts.
 
 | Ports | Contract |
 |---|---|
@@ -335,11 +697,36 @@ All shown fields required. Structured input, no text pass. Use [yang.frontend](.
 | :artifacts :selection :candidate :contribution :closed-plan :grant :release :outcome | Bounded :complete generations with :halt. Missing fragments abort barrier. Reconcile uncertain handoff before retry. |
 | :local/wgpu-cmds :local/wgpu-facts | :complete with :halt or :evicting-command-with-reconcile with :reconcile. Gap freezes and isolates epoch even under lease. |
 
-[yang.stage](../../src/cljc/yang/stage.cljc) open from oldest, all dependencies in work item or pinned initial state. `(transform state value) → [state' [[port value] ...]]` never reads another port. Emit one atomic artifact set keyed by source, semantic profile, compiler and capabilities for a self-contained item. Otherwise accumulate bounded membership and commit only on in-band `{:kind :seal :generation 7 :count 12}` with matching generation, exact unique membership, count and dependency closure. Precheck sealed input tail for duplicate seals or trailing members before exposing output. Fault generation on either, failed specialization, gap or pending members at end. End bypasses transform. Flush outbox before reading, retain identical pending emission on full and cursor/state on blocked. Keep static specialization, packing and template generation outside display turns.
+[yang.stage](../../src/cljc/yang/stage.cljc) open from oldest, all dependencies in work item or
+pinned initial state. `(transform state value) → [state' [[port value] ...]]` never reads
+another port. Emit one atomic artifact set keyed by source, semantic profile, compiler and
+capabilities for a self-contained item. Otherwise accumulate bounded membership and commit only
+on in-band `{:kind :seal :generation 7 :count 12}` with matching generation, exact unique
+membership, count and dependency closure. Precheck sealed input tail for duplicate seals or
+trailing members before exposing output. Fault generation on either, failed specialization, gap
+or pending members at end. End bypasses transform. Flush outbox before reading, retain identical
+pending emission on full and cursor/state on blocked. Keep static specialization, packing and
+template generation outside display turns.
 
-P0 default per finite generation 4096 elements or 64 MiB including reachable bytes, whichever comes first, two generations per port with producer credits. Rotate only at complete boundaries with checkpoint. Snapshot rings four slots and 64 MiB per port. Bound suspended work and outboxes within port credits. One open barrier per surface, two unsettled attempts per surface. Refuse oversized closures before partial publication. Release unreferenced generations. Measure occupancy before production sizing. No hot unbounded log. For Flow verify actual retention, canonicalize aliases and require exactly one writer per protected stream counting ingress and all outputs. Across topologies check injected boot lease and monotone fence at every append. Settle tails before close.
+P0 default per finite generation 4096 elements or 64 MiB including reachable bytes, whichever
+comes first, two generations per port with producer credits. Rotate only at complete boundaries
+with checkpoint. Snapshot rings four slots and 64 MiB per port. Bound suspended work and
+outboxes within port credits. One open barrier per surface, two unsettled attempts per surface.
+Refuse oversized closures before partial publication. Release unreferenced generations. Measure
+occupancy before production sizing. No hot unbounded log. For Flow verify actual retention,
+canonicalize aliases and require exactly one writer per protected stream counting ingress and
+all outputs. Across topologies check injected boot lease and monotone fence at every append.
+Settle tails before close.
 
-Composer pure transition consumes [port position value] events. Driver polls round-robin at most four per port per turn, ≤64 events and 16 appends, reserving four events and one append for lifecycle, one bounded host poll per turn. Capture tails at tick. For 120 Hz use rational 1/120 s periods without accumulated rounding, XR uses predicted host display timestamp. Inject monotone clock. Cutoff is tick time, final tracking latch by predicted display minus 2 ms, complete barrier and admit by predicted display minus 1 ms (inclusive). Use latest complete World at cutoff including idle reuse, compatible Observation and artifacts and latest valid pose for prediction by latch. Skip if backlog prevents proving selection. No waiting on static work. Late pose requires a new attempt. Freeze once after sampling, for example
+Composer pure transition consumes [port position value] events. Driver polls round-robin at most
+four per port per turn, ≤64 events and 16 appends, reserving four events and one append for
+lifecycle, one bounded host poll per turn. Capture tails at tick. For 120 Hz use rational 1/120
+s periods without accumulated rounding, XR uses predicted host display timestamp. Inject
+monotone clock. Cutoff is tick time, final tracking latch by predicted display minus 2 ms,
+complete barrier and admit by predicted display minus 1 ms (inclusive). Use latest complete
+World at cutoff including idle reuse, compatible Observation and artifacts and latest valid pose
+for prediction by latch. Skip if backlog prevents proving selection. No waiting on static work.
+Late pose requires a new attempt. Freeze once after sampling, for example
 
 ```edn
 {:attempt-id [901 0] :epoch 4 :world-addr :hash/world
@@ -351,129 +738,189 @@ Composer pure transition consumes [port position value] events. Driver polls rou
  :predicted-us [9333 0] :deadline-us [8333 0] :on-missing :drop-display}
 ```
 
-Display and geometry consume this identical selection. Bind logical attempt to unique physical [epoch request slot generation] before dispatch. Recheck epoch, generation, deadlines and grants. On missing tracking, seals, artifacts or credit skip whole tick unless an explicitly named still-valid replacement is authorized, recorded and reflected in both branches. Never submit twice. Default dispatched evidence timeout 2 s, production readback delivery 5 s, blocking drain 1..2000 ms. Deadline expiry never proves retirement.
+Display and geometry consume this identical selection. Bind logical attempt to unique [epoch
+request slot generation] before dispatch. Recheck epoch, generation, deadlines and grants. On
+missing tracking, seals, artifacts or credit skip whole tick unless an explicitly named
+still-valid replacement is authorized, recorded and reflected in both branches. Never submit
+twice. Default dispatched evidence timeout 2 s and production readback delivery 5 s. Deadline
+expiry never proves retirement.
 
-Walk authored scopes to derive ordered [producer segment] slots split on view, contributor, clip, isolation or dependency. Key barrier by selection and plan digest. Require one seal [plan producer fragments] per expected producer, empty explicit. Each fragment names slot, ordered complete passes, symbolic reads/writes, prerequisites, extent, format, samples and load/store needs. Ignore identical duplicates, fault conflicts and undeclared slots, release stale claims. Preserve painter order and depth ties, resolve hazards and attachment lifetimes across slots, refuse contradictions. Emit one closed plan, with separate compute ingress. Keep producer labels and artistic policy upstream.
+Walk authored scopes to derive ordered [producer segment] slots split on view, contributor,
+clip, isolation or dependency. Key barrier by selection and plan digest. Require one seal [plan
+producer fragments] per expected producer, empty explicit. Each fragment names slot, ordered
+complete passes, symbolic reads/writes, prerequisites, extent, format, samples and load/store
+needs. Ignore identical duplicates, fault conflicts and undeclared slots, release stale claims.
+Preserve painter order and depth ties, resolve hazards and attachment lifetimes across slots,
+refuse contradictions. Emit one closed plan, with separate compute ingress. Keep producer labels
+and artistic policy upstream.
 
-Surface adapter declaration requires slot, generation, coordinate space, milestone, input threshold, GPU retirement proof and external fence source. Browser canvas declares browser-handoff, native swapchain native-present-return, headless none with input disabled. XR or remote must declare proven compositor-confirmed or displayed evidence to claim either. Configure input only with explicitly accepted milestone, otherwise disabled. Handoff and present return cannot certify display. GPU reuse requires prefix or proven drain plus applicable consumer fences. Join candidate and outcome in either order by full binding and space, pin until settlement, discard failures and stale generations. Publish :dao.terminal/presented-geometry only on matching success at required milestone, monotonically by attempt without regression, frame-id from zero per terminal generation. Reset invalidates stale spaces.
+Surface adapter declaration requires slot, generation, coordinate space, milestone, input
+threshold, GPU retirement proof and external fence source. Browser canvas declares
+browser-handoff, native swapchain native-present-return, headless none with input disabled. XR
+or remote must declare proven compositor-confirmed or displayed evidence to claim either.
+Configure input only with explicitly accepted milestone, otherwise disabled. Handoff and present
+return cannot certify display. GPU reuse requires a certified prefix plus applicable consumer
+fences. Join candidate and outcome in either order by full binding and space, pin until
+settlement, discard failures and stale generations. Publish :dao.terminal/presented-geometry
+only on matching success at required milestone, monotonically by attempt without regression,
+frame-id from zero per terminal generation. Reset invalidates stale spaces.
 
-## 8. Golden packets and review gates
 
-Hex groups are bytes in wire order. Every case boots a fresh session and epoch instance at epoch 4, so requests never run backwards when the cases replay in sequence; only F is E's reply inside one session. Numbers below decimal. Independent portable encoder and Rust reader must compare exact bytes and decoded operations, including zero effects for every rejection.
+Composer selection, seal, assembly and hazard checks remain pure. The link target emits resource,
+program and pass command maps with symbolic resources, ordered steps and inline uploads.
+Canonical command bytes supply the BLAKE3 plan address. Drop producer physical-ID allocation,
+descriptor/allocation byte calculations, positional encoding and requirement tuple proofs.
+`word` cadence timing survives. `admit` returns the closed plan. The driver calls `append!`
+and feeds the disposition back into the cadence loop.
 
-**A. Offscreen.** Live COPY_DST buffer 20 capacity 16. Request [1 2097152] exercises >2^53. Write four bytes at offset zero then submit. Records start 40,72. Blob at absolute 80, section-relative offset 0, length 4 and four pad bytes. Total 40+32+8+8 = 88.
+Preserve v11 §5.2's bounded multi-port cadence reducer, frozen selection shared with geometry
+lowering, compatible artifact join, complete producer seals, authored ordering, hazard checks,
+credits and deadline policy. Retarget its output payload construction, link/serialization and
+device-fact interfaces. Flush exact pending setup commands on full; retry an unsubmitted display
+command only while its original deadline, generation and leases remain valid, otherwise cancel
+that attempt and replan with a new identity. Never independently resample World/Observation for
+a frozen attempt. Service lifecycle facts during all stalls. Publish presented geometry only for
+a validated successful outcome at the declared milestone, correlated by device, epoch, request,
+attempt and surface generation. Failures and outdated outcomes settle the attempt without
+publishing geometry. Terminal driver also consumes refused/execution-failed/transport-ambiguity
+evidence, with explicit recovery and lease settlement.
 
-```hex
-4e574750 01000000 58000000 04000000 00000000 00000000 01000000 00002000 02000000 50000000
-40000000 20000000 14000000 00000000 00000000 00000000 00000000 04000000
-50000000 08000000 11223344 00000000
-```
+## 8. Atomic cutover and native coverage audit
 
-**B. Two surfaces.** Both (1,6) and (2,7) configured. Request 902 clears only slot 2 to opaque black, stores and presents. Pass 1, one color, mask 0, selector 0. Starts 40,88,104,112,120. Blob start = total = 40+48+16+8+8+8 = 128.
+The predecessor NWGP positional schema had 57 record kinds (11 definitions, 2 pass descriptors,
+21 operations, 8 controls and 15 facts) and a 1,367-line external custodian. The cutover removes
+producer physical-ID allocation, child-before-parent ceremony and seven-field requirement proofs.
+See the [v11 transplant ledger](./dao.postgraphics.v11.md#7-transplant-and-deletion-ledger) for historical
+wire disposition.
 
-```hex
-4e574750 01000000 80000000 04000000 02000000 07000000 86030000 00000000 05000000 80000000
-20000000 30000000 01000000 01000000 00000000 00000000 01000000 00000000
-00000000 00000000 00000000 0000803f
-44000000 10000000 01000000 00000000 4f000000 08000000 50000000 08000000 51000000 08000000
-```
+### 8.1 Namespace and caller disposition
 
-**C. Control.** Request 903 reads live 8×8 RGBA8 copy source 21 into staging 22 capacity 1024. Mip and layer zero, rectangle (1,2,3,4), stride 256. One record at 40. Blob start = total = 40+8+16+32 = 96.
+| Module | Disposition | Role |
+|---|---|---|
+| `dao.nao.wgpu.word` (`B:word.cljc`, 78L) | **RETAIN** | internal checked u64 `[lo hi]` math (byte accounting + producer cadence timing); ratified `V:453` |
+| `dao.nao.wgpu.ledger` (`B:ledger.cljc`, 193L) | **RETAIN** | internal residency math + policy: sizing, budget defaults/clamp, admission predicate `fits?`, deterministic `reclamation`, 4-phase transitions (the `.residency` home; kept name — `catalog.cljc:3` requires it) |
+| `dao.nao.wgpu.command` | **NEW** (replaces `schema.cljc` wire/codec) | declarative command/fact VOCABULARY schema: 5 command kinds + fact table + closed enum/usage tables + canonical descriptor digest + canonical command codec (native P3) + `utf8` helper |
+| `dao.nao.wgpu.boundary` | **NEW** (replaces `custodian.cljc`) | boundary reducer / command interpreter: `append!` validation, admission predicate, interning by canonical digest, residency state machine, pin-through-completion retirement, same-task present, fact deposition |
+| `dao.nao.wgpu.mock` (`B:mock.cljc`, 104L) | **RETAIN ns, MIGRATE shape** | deterministic command-map oracle + fault injection (`open/accounting/event/execute/replay`) |
+| `dao.nao.wgpu.web` | **NEW (P2)** | browser seam `src/cljs/dao/nao/wgpu/web.cljs` (`V:449` name reused) |
+| `dao.nao.wgpu.jolt` | **NEW (P3)** | native seam `src/jolt/dao/nao/wgpu.jolt` + `native/jolt-wgpu` (`V:491` name reused) |
+| `dao.nao.wgpu.schema` | **RETIRED ns** | wire/codec → `command`; `utf8` → `command`; manifest validators → Layer-1 |
+| `dao.nao.wgpu.custodian` | **RETIRED ns** | external reducer → `boundary` |
 
-```hex
-4e574750 01000000 60000000 04000000 00000000 00000000 87030000 00000000 01000000 60000000
-63000000 38000000 15000000 00000000 16000000 00000000 00000000 00000000
-01000000 02000000 03000000 04000000 00000000 00010000
-```
+`word` retains 13 public symbols and `ledger` 23. Cadence timing in composer, compute and media
+keeps `word`; catalog budget clamping keeps `ledger/open`. Keep `utf8` in `command` and
+re-point its callers. The old enum and mask tables become semantic vocabulary tables. The
+positional codec, framing constants and fact unpacker retire. Descriptor and allocation
+calculations are internal to interning and residency. Move profile and manifest validators with
+their tests to Layer 1. Boundary creation, fact deposition and append validation replace the
+three external custodian entries. Mock keeps its five entry names, `open`, `accounting`,
+`event`, `execute` and `replay`, with command maps.
 
-**D. Rejections.** Full bad record length (7) followed by additional exact patches. Each patch independently overwrites the indicated decimal byte offset of the named packet (E and F below), keeping every other byte.
+The `dao.nao` layer-1 registry shard and both dependency audit roots stay in place.
+The `dao.stream` layer-0 shard is unaffected.
 
-```hex
-4e574750 01000000 30000000 04000000 00000000 00000000 01000000 00000000 01000000 30000000
-50000000 07000000
-```
+### 8.2 Coverage before deletion
 
-| Base | Offset | Replacement hex | Reject |
-|---|---:|---|---|
-| A | 4 | 0200 | version |
-| A | 6 | 0200 | reserved flag |
-| A | 32 | ffffffff | count |
-| A | 36 | 48000000 | record overlap |
-| A | 40 | ffff | opcode |
-| A | 42 | 0100 | record flags |
-| A | 48 | 0000000000000000 | null ID |
-| A | 64 | 01000000 | blob alignment |
-| A | 68 | ffffffff | blob overflow |
-| A | 87 | ff | nonzero padding |
-| B | 20 | 06000000 | stale generation |
-| B | 56 | 00020000 | spare mask |
-| C | 92 | 0c000000 | invalid pitch |
-| E | 144 | 02000000 | spare presence |
-| E | 708 | 02000000 | spare boolean |
-| F | 6 | 0000 | fact opcode in command packet |
-| F | 296 | 01000000 | reason on success |
+Wave D Unit 1 lands the in-place cutover in a single atomic merge unit. Land command vocabulary,
+boundary, command-map mock and the retained word/ledger math with migrated tests, re-targeted
+composer and Layer-1 manifest validator relocation.
+Map Slice B's 19 custodian tests by behavior and failure scenario. Of the seven schema tests,
+retire positional codec cases and NWGP packet goldens A–F, carry checked arithmetic into word
+tests and move validator cases to Layer 1. Keep the dependency audits. Migrate the five Slice C
+test files as applicable and rerun the pinned Jolt eight-suite lane with migrated coverage
+and unchanged CBOR tests. The Rust probe remains an old-seam regression until P3.
 
-Also truncate A after byte 86 inclusive, or append eight zero bytes and patch offset 8 to 60000000 (trailing junk). Reject malformed text even when structurally framed, e.g. fact diagnostic with invalid UTF-8 C0 AF below (reason invalid, blob at 64, total 72).
+Before deleting old code in the Unit-1 in-place cutover, require 4-runtime `dao.nao.wgpu.mock`
+custody parity on every migrated §5.1 behavioral invariant, the migrated B/C test suites, the
+pinned Jolt eight-suite lane, and CPU-oracle pixel parity. The browser-leg ≤2/255 SDR Chrome
+spot-check is a Unit-2 gate (`dao.nao.wgpu.web` + portable `dao.postgraphics.wgpu` terminal +
+P2 exit demo), not a Unit-1 deletion precondition. The cross-host §9 gate stays open until the
+P3 `dao.nao.wgpu.jolt` leg.
 
-```hex
-4e574750 01000100 48000000 04000000 00000000 00000000 01000000 00000000 01000000 40000000
-8c000000 18000000 00000000 00000000 02000000 00000000 c0af0000 00000000
-```
+Record the Unit-1 gate in the tracker. Delete the old positional schema/codec, external custodian and
+old mock batch shape last in that same atomic unit. The namespace family, consumers, registry and
+this contract survive. Master receives one active Layer-3 contract in the cutover.
 
-**E. Definitions and MSAA pass.** Fresh session with (2,7) configured 64×64 rgba8unorm and live 64×64 four-sample render attachments: depth24plus-stencil8 texture 25, rgba8unorm texture 26 and rgba16float texture 27. Request 904 inlines in dependency order module 30 (digest is BLAKE3-256 of its WGSL), sampler 31 (u clamp-to-edge, v mirror-repeat, w repeat, mag and min linear, mip nearest, LOD 0 to 8, compare less-equal), 2d all-aspect single-level single-layer views 32, 33 and 34 of textures 25, 26 and 27 at mip 0 and layer 0, bind-group-layout 35 (binding 0 sampler comparison visible to fragment, binding 1 uniform minSize 256 not dynamic visible to vertex and fragment), pipeline-layout 36 [35], vertex-layout 37 (stride 8, vertex step, location 0 offset 0 float32x2) and render-pipeline 38.
+Wave D Unit 2 follows with the browser seam, portable terminal adapter and three-workload
+Chrome visual spot-check. P2 exit also includes custom-material and peer build gates. P3 closes
+native codec, dispatch and cross-host gates. Baseline retirement stays behind P3 parity, W2,
+Mac demo, GUI/Canvas migration and owner ratification of Flutter Android GPU
+retirement and affected workload disposition. Preserve P0 baseline, P1 shared shaders, Slice A,
+Slice C algorithms and P3 offline fixtures through their scheduled gates.
 
-Pipeline 38 has layout 36, opaque specialization bytes 00..1f, vertex entry vs_main without constants and vertex layout 37, fragment entry fs_main with constant scale 2.0, targets rgba8unorm writing all channels blended color [add src-alpha one-minus-src-alpha] and alpha [add one one-minus-src-alpha], then rgba16float writing red and alpha without blend, topology triangle-list without index format, front ccw, cull back, depth24plus-stencil8 with depth write, compare less, front face [less-equal keep keep replace], back face [always zero invert increment-clamp], read and write mask 255, bias −2, slope 1.5, clamp 0, four samples, sample mask all ones and alpha-to-coverage. Pass 1 has two colors and mask 3: color 0 is view 33, clear, discard, [0.5 0.25 0.125 1], resolving to the surface by second selector 0; color 1 is view 34, clear, store, zero; depth is view 32 with both loads clear, both stores discard, depth 1 and stencil 0. Commands begin-render-pass 1, set-pipeline 38, end-pass, submit, present.
+### 8.3 Native capability coverage gate
 
-Records start 40,96,152,200,248,296,360,392,440,712,840,856,872,880,888. Blob start 896. Blobs in reference order sit at section offsets 0, 256, 264 and 272 with lengths 256, 7, 7 and 5: the WGSL `override scale:f32; struct Out {@location(0) a:vec4f, @location(1) b:vec4f} @vertex fn vs_main(@location(0) p:vec2f) -> @builtin(position) vec4f {return vec4f(p*scale, 0., 1.);} @fragment fn fs_main() -> Out {return Out(vec4f(1., .5, .25, 1.), vec4f(.5));}`, vs_main, fs_main and scale, zero-padded to eight. Total 896+280 = 1176.
+The 22 layout-2 production exports below are audited against `native/jolt-wgpu/exports.darwin`
+and the preceding Jolt FFI in `src/jolt/dao/postgraphics/wgpu.jolt`. Command and fact names
+in the table abbreviate `:dao.nao.wgpu/*`. Every production WGPU capability has a stream
+equivalent. A missing equivalent fails the release gate.
 
-```hex
-4e574750 01000000 98040000 04000000 02000000 07000000 88030000 00000000 0f000000 80030000
-05000000 38000000 1e000000 00000000 786384e4 69794afb a51f0daf d03fd064 8d4bdefa d58a6675
-19af23cf d4011101 00000000 00010000 04000000 38000000 1f000000 00000000 00000000 02000000
-01000000 01000000 01000000 00000000 00000000 00000041 01000000 03000000 03000000 30000000
-20000000 00000000 19000000 00000000 00000000 00000000 00000000 01000000 00000000 01000000
-03000000 30000000 21000000 00000000 1a000000 00000000 00000000 00000000 00000000 01000000
-00000000 01000000 03000000 30000000 22000000 00000000 1b000000 00000000 00000000 00000000
-00000000 01000000 00000000 01000000 06000000 40000000 23000000 00000000 02000000 00000000
-02000000 03000000 02000000 01000000 03000000 00000000 00000000 00010000 00000000 00000000
-07000000 20000000 24000000 00000000 01000000 23000000 00000000 00000000 08000000 30000000
-25000000 00000000 08000000 00000000 00000000 01000000 00000000 00000000 00000000 01000000
-0a000000 10010000 26000000 00000000 24000000 00000000 00010203 04050607 08090a0b 0c0d0e0f
-10111213 14151617 18191a1b 1c1d1e1f 1e000000 00000000 00010000 07000000 00000000 01000000
-25000000 00000000 01000000 1e000000 00000000 08010000 07000000 01000000 10010000 05000000
-00000040 02000000 00000000 0f000000 01000000 00000000 04000000 05000000 00000000 01000000
-05000000 04000000 09000000 00000000 00000000 00000000 00000000 02000000 01000000 09000000
-01000000 01000000 03000000 00000000 00000000 02000000 07000000 01000000 03000000 04000000
-ff000000 ff000000 feffffff 0000c03f 00000000 04000000 ffffffff 01000000 20000000 80000000
-01000000 02000000 03000000 01000000 21000000 00000000 01000000 01000000 0000003f 0000803e
-0000003e 0000803f 00000000 01000000 22000000 00000000 01000000 00000000 00000000 00000000
-00000000 00000000 20000000 00000000 01000000 01000000 0000803f 01000000 01000000 00000000
-44000000 10000000 01000000 00000000 46000000 10000000 26000000 00000000 4f000000 08000000
-50000000 08000000 51000000 08000000 6f766572 72696465 20736361 6c653a66 33323b20 73747275
-6374204f 7574207b 406c6f63 6174696f 6e283029 20613a76 65633466 2c20406c 6f636174 696f6e28
-31292062 3a766563 34667d20 40766572 74657820 666e2076 735f6d61 696e2840 6c6f6361 74696f6e
-28302920 703a7665 63326629 202d3e20 40627569 6c74696e 28706f73 6974696f 6e292076 65633466
-207b7265 7475726e 20766563 34662870 2a736361 6c652c20 302e2c20 312e293b 7d204066 7261676d
-656e7420 666e2066 735f6d61 696e2829 202d3e20 4f757420 7b726574 75726e20 4f757428 76656334
-6628312e 2c202e35 2c202e32 352c2031 2e292c20 76656334 66282e35 29293b7d 76735f6d 61696e00
-66735f6d 61696e00 7363616c 65000000
-```
+| # | Native export (`exports.darwin`) | Stream command/fact equivalent | Note |
+|---|---|---|---|
+| 1 | `attach_surface` | `:surface :configure` (`:slot`/`:generation`) + host seam `:surfaces` binding | host surface object bound in the local seam (axiom 1); slot/generation are portable data |
+| 2 | `create_buffer` | `:resource :put :kind :buffer` (`:usage`/`:size`) | logical ID replaces u64 physical ID |
+| 3 | `create_context` | `dao.stream/create!` → `:ready` fact (epoch/limits/features/budget) | device/queue acquisition deferred-local; identity minted at once |
+| 4 | `create_pipeline` | `:program` (WGSL+bindings/vertex) + `:pass` (boundary interns Render/ComputePipeline on first use) | pipeline is boundary-derived, not a producer command; capability reachable |
+| 5 | `create_sampler` | `:pass` `:bind` inline `{n {:sampler {...}}}` (boundary interns) | **intentionally not a standalone command** — inline descriptor + interning (Ruling 3); capability reachable |
+| 6 | `create_texture` | `:resource :put :kind :texture` (format/extent/mips/samples/usage) | |
+| 7 | `create_texture_view` | `:pass` `:bind` texture subresource `{:resource id :mip :mips :layer :layers}` (boundary interns view) | **intentionally not a standalone command** — view is boundary-derived; capability reachable via subresource selection |
+| 8 | `destroy_context` | `dao.stream/close!` → `:closed` fact | idempotent close; teardown |
+| 9 | `destroy_resource` | `:resource :release` | boundary retires backing after in-flight readers complete (pin-through-completion) |
+| 10 | `detach_surface` | `:surface :detach` | |
+| 11 | `device_epoch` | `:ready`/`:lost` fact `:epoch` | epoch is a fact, not a query command; recovery `epoch' > epoch` (u32, `V:453`) |
+| 12 | `enable_extensions` | `create!` feature negotiation → `:ready` `:features` | features negotiated at open, not toggled mid-stream; capability reachable via negotiation |
+| 13 | `extension_bits` | `:ready` `:features` (bitmask) | available features reported as data |
+| 14 | `last_error` | `:refused`/`:diagnostic`/`:readback-failed`/`:lost` `:reason`/`:detail` facts | host errors classified into data (E1.4 seam rule); no portable error-query command |
+| 15 | `layout_version` | native seam `abi_version` (P3 minimal batch ABI) | **intentionally excluded from portable vocabulary** — seam ABI versioning detail, not a WGPU capability; boundary-internal/native |
+| 16 | `poll` | `:facts` stream deposition + portable cursor `poll!` | host adapter deposits facts; interpreters read via independent non-destructive cursors, never poll the device |
+| 17 | `query_capabilities` | `:ready` fact `:limits`/`:features`/`:budget-bytes` | |
+| 18 | `resize` | `:surface :configure` with strictly greater `:generation` | configure covers resize (`V:451`); late passes on old generation refused |
+| 19 | `submit_frame` | `:pass` (one atomic submission; `:present? true` + `:surface` for present) | one crossing per frame; transient writes staged inline (`:dao.nao.wgpu/uploads`, D1) |
+| 20 | `write_buffer` | `:resource :patch` (buffer slice) / `:dao.nao.wgpu/uploads` | inline transient staging in the same submission |
+| 21 | `write_texture` | `:resource :put`/`:patch :kind :texture` (`:data`/`:layout`) / `:dao.nao.wgpu/uploads` | |
+| 22 | `write_texture_region` | `:resource :patch` texture subresource (mip/aspect/origin/extent/layout, G2) | conditionally exported in old seam (`wgpu.jolt:76-77,278-282` throws unsupported if absent); new contract makes it first-class `:patch` |
 
-**F. Facts.** Reply to E in the same session, flags 1 and the same epoch, slot, generation and request. Nine acknowledged records carry [commandOp subject] [5 30] [4 31] [3 32] [3 33] [3 34] [6 35] [7 36] [8 37] [10 38], then wgpu/frame-submitted sequence 1, presentation-outcome attempt 904 success at native-present-return without reason and completed-prefix 1. Records start 40,64,88,112,136,160,184,208,232,256,272,304. Blob start = total = 40+9×24+16+32+16 = 320.
 
-```hex
-4e574750 01000100 40010000 04000000 02000000 07000000 88030000 00000000 0c000000 40010000
-81000000 18000000 05000000 1e000000 00000000 00000000 81000000 18000000 04000000 1f000000
-00000000 00000000 81000000 18000000 03000000 20000000 00000000 00000000 81000000 18000000
-03000000 21000000 00000000 00000000 81000000 18000000 03000000 22000000 00000000 00000000
-81000000 18000000 06000000 23000000 00000000 00000000 81000000 18000000 07000000 24000000
-00000000 00000000 81000000 18000000 08000000 25000000 00000000 00000000 81000000 18000000
-0a000000 26000000 00000000 00000000 84000000 10000000 01000000 00000000 85000000 20000000
-88030000 00000000 00000000 02000000 00000000 00000000 86000000 10000000 01000000 00000000
-```
+The portable vocabulary includes production readback, with staging and its own success/failure
+facts. The predecessor's readback path was test-only. The layout version is native seam metadata.
+A host-local isolated wait is test policy.
 
-### Acceptance
+### 8.4 Canonical golden vectors
 
-Run [v11 §9](dao.postgraphics.v11.md#9-verification-matrix) with pinned fixture, adapter, clock, limits and revision evidence. Fixed deterministic SDR samples after matching transfer and alpha convention require absolute error ≤2/255 per channel against peer and available CPU reference. HDR profile linear RGBA16Float, linear sRGB primaries, reference white 1, RGB [0,16], alpha [0,1]. Require each RGB absolute error ≤ max(0.002, 0.002 × |reference|), alpha ≤0.002, finite values, before tone mapping. Refuse unnegotiated HDR. No averaging away failed samples.
+Before Wave D, publish golden command and fact vectors using the §2–§3 vocabulary. Cover
+`:dao.nao.wgpu/steps`, `:dao.nao.wgpu/uploads`, `:dao.nao.wgpu/stencil-reference`,
+`:dao.nao.wgpu/revision`, `:dao.nao.wgpu/expected-revision`, `:dao.nao.wgpu/next-revision`,
+`:dao.nao.wgpu/dispatched` and `:dao.nao.wgpu/evicted`. Use checked `[lo hi]` u64 pairs for
+requests, sequences, byte totals and wide offsets, and exact u32 epochs and generations.
 
-Cross-review the residency bounds, deadlines and actual adapter milestones against measured workloads. Require standalone compute and dependency audit, replay of saturation, failed acquisition, early prefix, ambiguous submit, stale generation, child failure, transient cap and atlas contention. Preserve W2 gates (1000 draws, 200 warmup, three runs of 2000, every p95 ≤2 ms and ≤1.10× matched baseline) and unchanged-host UI, skinned PBR and YUV composition proof before retirement. These packets freeze representation only. Platform evidence and independent decoder conformance remain implementation gates.
+## 9. Verification and acceptance
+
+1. **Stream conformance.** On CLJ, CLJS, CLJD and Jolt, run mock surface, envelope,
+   outcome-set and idempotent-close checks. No portable append or close waits, parks
+   or calls application callbacks. Drive async lifecycle through facts.
+2. **Canonical goldens and differential.** Use §8.4 vectors. Compare canonical command bytes,
+   normalized facts, dispositions and final accounting on all four runtimes under identical
+   injected schedules.
+   Include map/set order, numeric and Base64 normalization, u64 carry/overflow, dedup/conflicts,
+   stale floors and epochs, early/out-of-order completion and facts gaps. P3 requires agreement
+   with an independent Rust decoder and full-batch rejection before effects.
+3. **Custody and retirement.** Exercise §5.1 and every migrated failure scenario, including
+   zero-effect admission, validation settlement, loss, staging, revisions, lease fences,
+   child-before-parent and swapchain credits. Gate deletion per §8.2.
+4. **Peer interpreters.** An independent terminal and trace observer hold noninterfering
+   cursors on the same facts. Require exact attempt correlation and the DaoStar peer demo.
+5. **Cross-host visual parity.** The v11 §9 workloads are nested stencil UI with outlined
+   curved text, animated skinned glTF PBR and YUV planes plus 3D and overlapping UI. Require
+   deterministic SDR samples within 2/255 per channel against the peer and available CPU
+   reference, with matched transfer and alpha conventions under the same portable terminal.
+   Unit 2 closes the Chrome leg. Cross-host parity stays open until the P3
+   `dao.nao.wgpu.jolt` leg.
+6. **W2 encode.** On Jolt compare 1,000 draws with matched warmed descriptor/payload mix,
+   machine and build against the frozen baseline. Warm 200 frames, time 2,000 frames per
+   run for three runs, and measure from admitted plan through final contiguous canonical
+   native bytes. Report GC, FFI/GPU wait and end-to-end timing separately. Require both
+   p95 ≤ 2 ms and p95 ≤ 1.10 × the matched baseline, with independent Rust reader.
+7. **Native capability coverage.** Require every §8.3 equivalent. Test dispatch, loss/prefix
+   saturation, stale epoch and generation, present failure after acceptance and staged readback.
+   Keep v11's per-runtime admission rows 5–8/24 unchanged. A skipped runtime or backend leaves
+   its gate open. Record fixture, adapter, clock, limits and revision with acceptance evidence.
