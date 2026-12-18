@@ -548,6 +548,8 @@
         w (walk hex)]
     (check! failures id (= (get c "hex") hex) "hex differs from the resource")
     (check! failures id (= (get c "blake3") digest) "BLAKE3 digest differs from the resource")
+    (check! failures id (= digest (jing/content-hash v))
+            "content-hash differs from the digest of the canonical bytes")
     (check! failures id rt? "decoding the frozen hex then encoding differs")
     {:kind "canonical"
      :hex hex

@@ -1,0 +1,85 @@
+;; Run at repository root with jolt -Srepro -M:jolt.
+;; Replay the actual Sparse content-hash inputs. Report call counts and
+;; inclusive/exclusive elapsed milliseconds per frame (p50/p95).
+(load-file "bench/postgraphics/p0_common.cljc")
+(load-file "bench/postgraphics/p0_sparse.cljc")
+(require '[bench.postgraphics.p0-common :as c]
+         '[bench.postgraphics.p0-sparse :as sparse]
+         '[dao.jing :as jing]
+         '[dao.jing.cbor :as cbor]
+         '[dao.host.bytes :as bytes]
+         '[dao.host.hash :as hash]
+         '[dao.host.text :as text])
+
+(def stages
+  '{:encode [dao.jing/canonical-bytes]
+    :digest [dao.host.hash/blake3-bytes]
+    :digest-hex [dao.jing/bytes->hex]
+    :duplicate-hex [dao.jing.cbor/bytes-hex]
+    :key-compare [dao.jing.cbor/compare-canonical-bytes]
+    :key-equality [dao.jing.cbor/collapse?]
+    :fragments [dao.jing.cbor/concat-buffers]
+    :copy [dao.host.bytes/copy!]
+    :alloc [dao.host.bytes/alloc dao.host.bytes/from-vector]
+    :identifier [dao.jing.cbor/identifier-bytes]
+    :verify-text [dao.jing.cbor/check-text]
+    :utf8 [dao.host.text/utf8-encode]
+    :head [dao.jing.cbor/write-head]
+    :number [dao.jing.cbor/number-bytes]
+    :float [dao.jing.cbor/float-bytes]})
+
+(defn profile [fixture]
+  (let [hits (volatile! {})
+        times (volatile! {})
+        child-time (volatile! 0.0)
+        mount (fn [label symbol]
+                (let [v (resolve symbol) f @v]
+                  [v (fn [& args]
+                       (let [parent @child-time
+                             _ (vreset! child-time 0.0)
+                             start (c/now)
+                             out (apply f args)
+                             elapsed (- (c/now) start)
+                             exclusive (- elapsed @child-time)]
+                         (vreset! child-time (+ parent elapsed))
+                         (vswap! hits update label (fnil inc 0))
+                         (when (= :copy label)
+                           (vswap! hits update :copied-bytes (fnil + 0) (last args)))
+                         (vswap! times update label
+                                 (fn [[inclusive self]]
+                                   [(+ (or inclusive 0.0) elapsed)
+                                    (+ (or self 0.0) exclusive)]))
+                         out))]))
+        bindings (into {} (for [[label names] stages sym names :when (resolve sym)] (mount label sym)))
+        rows (with-redefs-fn bindings
+               #(mapv (fn [values]
+                        (vreset! hits {})
+                        (vreset! times {})
+                        (doseq [value values] (jing/content-hash value))
+                        [@hits @times])
+                      fixture))]
+    (doseq [stage (keys stages)]
+      (println stage
+               (select-keys (c/stats (map #(get-in % [0 stage] 0) rows)) [:p50 :p95])
+               (mapv (fn [i] (select-keys (c/stats (map #(get-in % [1 stage i] 0.0) rows)) [:p50 :p95]))
+                     [0 1])))
+    (println :copied-bytes
+             (select-keys (c/stats (map #(get-in % [0 :copied-bytes] 0) rows)) [:p50 :p95]))))
+
+(let [nodes (mapv sparse/node (range 10000))
+      cache (sparse/rebuild nodes)
+      state (atom {:nodes nodes :cache cache :root (get cache 0)})
+      emit jing/content-hash
+      inputs (volatile! [])]
+  (doseq [f (range 10000 10200)] (sparse/frame! state f))
+  (let [fixture (with-redefs [jing/content-hash
+                              (fn [v] (vswap! inputs conj v) (emit v))]
+                  (mapv (fn [f] (vreset! inputs []) (sparse/frame! state f) @inputs)
+                        (range 200)))]
+    (println :root (:root @state))
+    (println :unwrapped (select-keys (c/stats (mapv (fn [values]
+                                                    (let [start (c/now)]
+                                                      (doseq [value values] (emit value))
+                                                      (- (c/now) start)))
+                                                  fixture)) [:p50 :p95 :p99]))
+    (profile fixture)))

@@ -1,0 +1,59 @@
+(ns dao.host.number-jolt-test
+  (:require
+    [clojure.test :refer [deftest is testing]]
+    [dao.host.number :as number]
+    [dao.postgraphics.validation :as validation]
+    [jolt.scheme :as scheme]))
+
+
+(def ^:private make-packed
+  (scheme/eval-string
+    "(lambda (words tail)
+       (let ([a (make-bytevector (+ (* 4 (ja-len words)) tail) 0)])
+         (do ([i 0 (+ i 1)]) ((= i (ja-len words)) a)
+           (bytevector-u32-set! a (* 4 i) (ja-ref words i) (endianness little)))))"))
+
+
+(def ^:private scalar-valid?
+  (scheme/eval-string
+    "(lambda (a limit finite?)
+       (let loop ([k 0])
+         (or (= k (bytevector-length a))
+             (let ([x (bytevector-ieee-single-ref a k (endianness little))])
+               (and (finite? x) (<= (- limit) x limit) (loop (+ k 4)))))))"))
+
+
+(defn- packed
+  [words]
+  (make-packed (long-array words) 0))
+
+
+(deftest scan-f32le-agrees-with-scalar
+  (testing "Signed zeros, subnormals, adjacent floats, boundaries and non-finites"
+    (let [words [0x00000000 0x80000000 0x00000001 0x80000001
+                 0x3f7fffff 0xbf7fffff 0x3f800000 0xbf800000
+                 0x3f800001 0xbf800001 0x7f7fffff 0xff7fffff
+                 0x7f800000 0xff800000 0x7fc00000 0xff800001]
+          limits [0 -0.0 1 1.00000001 1.0000001192092896 6.283185307179586
+                  3.4028234663852886E38 ##Inf ##NaN -1.0]]
+      (doseq [limit limits
+              input (into [[] [0 0x80000000] [0x3f800000 0xbf800000]]
+                          (map #(vector 0 % 0) words))]
+        (let [a (packed input)]
+          (is (= (scalar-valid? a limit validation/finite-number?)
+                 (number/f32le-finite-in-range? a limit)))))))
+  (testing "Deterministic random raw words and long valid prefixes"
+    (let [words (take 512 (rest (iterate #(bit-and (+ (* 1664525 %) 1013904223)
+                                                   0xffffffff)
+                                        31)))
+          valid (map #(bit-and % 0xbf7fffff) words)]
+      (doseq [input (concat (partition 8 words)
+                            [valid (concat valid [0x7f800000])])
+              limit [1 2200 1.0E38 ##Inf]]
+        (let [a (packed input)]
+          (is (= (scalar-valid? a limit validation/finite-number?)
+                 (number/f32le-finite-in-range? a limit)))))))
+  (testing "Partial words refuse the entire buffer"
+    (doseq [tail [1 2 3]]
+      (is (false? (number/f32le-finite-in-range?
+                    (make-packed (long-array [0]) tail) 1))))))

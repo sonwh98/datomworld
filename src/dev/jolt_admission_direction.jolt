@@ -1,0 +1,69 @@
+;; 200-frame, direction-only Jolt comparison using the P0 frame functions.
+;; Run from the repository root with jolt -Srepro -M:jolt and this script.
+;; JOLT_ADMISSION_SCAN=bulk selects the candidate Game predicate in-process.
+;; The Sparse frame uses whichever hash seam the loaded checkout supplies.
+(load-file "bench/postgraphics/p0_common.cljc")
+(load-file "bench/postgraphics/p0_sparse.cljc")
+(load-file "bench/postgraphics/p0_game.cljc")
+(require '[bench.postgraphics.p0-common :as c]
+         '[bench.postgraphics.p0-game :as game]
+         '[bench.postgraphics.p0-sparse :as sparse]
+         '[dao.host.hash :as hash]
+         '[dao.jing :as jing])
+
+
+(def frames 200)
+
+
+(defn capture
+  [label times names frame]
+  (let [rows (loop [i 0 deadline (c/now) rows []]
+               (if (= i times)
+                 rows
+                 (do
+                   (c/pace! :spin deadline)
+                   (let [start (c/now)
+                         row (frame i)]
+                     (recur (inc i) (+ start c/frame-ms) (conj rows row))))))
+        stats (fn [i]
+                (select-keys (c/stats (map #(nth % i) rows)) [:p50 :p95 :p99]))]
+    (println label (zipmap names (map stats (range (count names)))))))
+
+
+(let [nodes (mapv sparse/node (range 10000))
+      cache (sparse/rebuild nodes)
+      state (atom {:nodes nodes :cache cache :root (get cache 0)})]
+  (doseq [f (range 10000 10200)] (sparse/frame! state f))
+  (capture :sparse frames [:work :assembly :validation :hash :publish :calls]
+           #(sparse/frame! state %))
+  (println :sparse-check (sparse/verify! state frames)))
+
+
+(when (= "bulk" (System/getenv "JOLT_ADMISSION_SCAN"))
+  (require 'dao.host.number)
+  (let [scan @(resolve 'dao.host.number/f32le-finite-in-range?)]
+    (alter-var-root #'game/valid? (constantly (fn [a limit _] (scan a limit))))))
+
+
+(let [topology (game/build-topology)
+      owner [(game/scratch 32000) (game/scratch 51200) (game/scratch 3200)]
+      state (atom {:topology topology})]
+  (doseq [f (range 200)] (game/frame! owner state 0 f))
+  (capture :game frames [:work :assembly :validation :seal :publish]
+           #(game/frame! owner state 1 (inc %)))
+  (let [snapshot (game/retain! @state true)]
+    (game/frame! owner state 1 (inc frames))
+    (game/verify-topology! topology @state)
+    (game/audit! snapshot)
+    (println :game-check (jing/content-hash topology) (:digest snapshot))))
+
+
+;; Synthetic worst-call-count frame, with input allocation outside the timer.
+(let [inputs (mapv byte-array [0 54 54 54 85 400 510 728 728 1024 1024 1024 1024 1024 1024])
+      run (fn [_]
+            (let [start (c/now)]
+              (doseq [bs inputs] (hash/blake3-bytes bs))
+              [(* 1e6 (- (c/now) start))]))]
+  (dotimes [i frames] (run i))
+  (capture :blake3-batch frames [:ns-per-15] run)
+  (println :blake3-input-bytes (reduce + (map alength inputs))))
