@@ -1,9 +1,7 @@
 (ns nightly-test
   (:require [clojure.test :refer [deftest is run-tests]]
-            [babashka.fs :as fs]
-            [clojure.string :as str]))
-
-(load-file (str (fs/parent (fs/absolutize *file*)) "/nightly.clj"))
+            [clojure.string :as str]
+            [nightly]))
 
 (deftest cadence-plans
   (let [n 'yang.php.antlr.e2e-test

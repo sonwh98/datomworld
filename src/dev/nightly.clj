@@ -624,7 +624,7 @@
         schedule (filterv #(or (nil? subset) (in-subset? (:ns %) subset)) nightly)
         selected (mapcat :manifest-vars schedule)
         slow-nss (distinct (map :ns schedule))
-        _ (log-lane summary (str "jvm-slow manifest " (pr-str (frequencies (map :ns schedule)))))
+        _ (log-lane summary (str "jvm-slow manifest " (pr-str (frequencies (map (comp namespace symbol) selected)))))
         _ (log-lane summary (str "jvm-weekly manifest " (pr-str (mapcat :manifest-vars weekly))))
         _ (log-lane summary (str "jvm-slow schedule " (pr-str schedule)))
         ;; quick tier: subsystem-sharded on the full set; per-subsystem
