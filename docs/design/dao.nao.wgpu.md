@@ -126,13 +126,14 @@ Presentation arrives as a fact. Same-task acquire/encode/submit/present protects
 
 ## 2. Values
 
-At the command/fact envelope level, the `:dao.nao.wgpu/*` keys are
+The `:dao.nao.wgpu/*` command and fact keys are
 `op`, `event`, `device`, `epoch`, `request`, `sequence`, `id`, `action`, `kind`, `usage`,
 `size`, `offset`, `data`, `format`, `extent`, `mips`, `samples`, `layout`, `lease`, `digest`,
-`wgsl`, `bindings`, `vertex`, `attempt`, `surface`, `passes`, `present?`, `source`, `slot`,
-`generation`, `alpha`, `transfer`, `result`, `milestone`, `reason`, `detail`, `stride` and
-`backend`. The packet's key enumeration includes `passes`. The pass command uses the ordered
-`:steps` shape in §2.1, which replaces the earlier separate pass and copy vectors.
+`wgsl`, `bindings`, `vertex`, `attempt`, `surface`, `steps`, `uploads`, `present?`, `source`,
+`slot`, `generation`, `revision`, `expected-revision`, `next-revision`, `stencil-reference`,
+`alpha`, `transfer`, `result`, `milestone`, `reason`, `detail`, `stride` and
+`backend`. The pass command carries one ordered `steps` vector and bounded inline
+`uploads` (§2.1), superseding the earlier separate pass and copy vectors.
 
 Values are plain data compatible with `dao.stream` codecs, including CBOR and Transit.
 Binary payloads use immutable host bytes in process or standard padded Base64
@@ -177,6 +178,7 @@ Examples illustrate command shape. The versioned schema defines complete signatu
  :dao.nao.wgpu/request [10 0]
  :dao.nao.wgpu/id      :mesh/fox-verts       ; logical key (keyword, string, or vector)
  :dao.nao.wgpu/action  :put                  ; :put | :patch | :release
+ :dao.nao.wgpu/next-revision [1 0]
  :dao.nao.wgpu/kind    :buffer               ; :buffer | :texture | :import
  :dao.nao.wgpu/usage   #{:vertex :copy-dst}
  :dao.nao.wgpu/size    4096                  ; bytes (for :buffer)
@@ -188,6 +190,7 @@ Examples illustrate command shape. The versioned schema defines complete signatu
  :dao.nao.wgpu/request [11 0]
  :dao.nao.wgpu/id      :tex/cloth
  :dao.nao.wgpu/action  :put
+ :dao.nao.wgpu/next-revision [1 0]
  :dao.nao.wgpu/kind    :texture
  :dao.nao.wgpu/format  :rgba8unorm-srgb
  :dao.nao.wgpu/extent  [512 512 1]           ; [w h depth-or-layers]
@@ -196,6 +199,19 @@ Examples illustrate command shape. The versioned schema defines complete signatu
  :dao.nao.wgpu/usage   #{:sampled :copy-dst}
  :dao.nao.wgpu/data    <bytes-or-base64>
  :dao.nao.wgpu/layout  {:bytes-per-row 2048 :rows-per-image 512}}
+
+;; Patch an existing logical buffer slice
+{:dao.nao.wgpu/op                :dao.nao.wgpu/resource
+ :dao.nao.wgpu/epoch             1
+ :dao.nao.wgpu/request           [13 0]
+ :dao.nao.wgpu/id                :buf/existing
+ :dao.nao.wgpu/action            :patch
+ :dao.nao.wgpu/kind              :buffer
+ :dao.nao.wgpu/generation        1
+ :dao.nao.wgpu/expected-revision [1 0]
+ :dao.nao.wgpu/next-revision     [2 0]
+ :dao.nao.wgpu/offset            [0 0]
+ :dao.nao.wgpu/data              "AAAAAA=="}
 
 ;; Release a logical resource (boundary retires it after in-flight passes complete)
 {:dao.nao.wgpu/op      :dao.nao.wgpu/resource
@@ -211,6 +227,9 @@ Examples illustrate command shape. The versioned schema defines complete signatu
   memory.
 - `:patch` writes a byte slice (buffer) or sub-rectangle (texture) to an
   existing resource, serialized after prior readers on the device queue.
+- Reads carry the expected generation and committed revision. Writes to existing resources
+  carry the expected generation, `:dao.nao.wgpu/expected-revision` and the unique consecutive
+  `:dao.nao.wgpu/next-revision`. A fresh allocation has no expected revision.
 - `:kind :import` binds an opaque provider lease token under `:id` with `lease`, extent and
   format. An opaque external texture uses one lease and a WGSL `texture_external` binding.
 - Planar video uses separate ordinary plane resources sharing one provider lease/fence obligation,
@@ -258,7 +277,12 @@ Examples illustrate command shape. The versioned schema defines complete signatu
  :dao.nao.wgpu/request [42 0]
  :dao.nao.wgpu/attempt :attempt/71           ; opaque correlation token for presentation driver
  :dao.nao.wgpu/surface {:slot :main :generation 7} ; optional; required if presenting
- :steps
+ :dao.nao.wgpu/uploads
+ [{:resource :buf/uniforms :generation 1
+   :dao.nao.wgpu/expected-revision [1 0]
+   :dao.nao.wgpu/next-revision     [2 0]
+   :offset [256 0] :data "AAAAAA=="}]
+ :dao.nao.wgpu/steps
  [{:kind   :render
    :colors [{:target :surface                   ; :surface or {:resource id :mip 0 :layer 0}
              :load   :clear :clear [0 0 0 1] :store :store
@@ -268,12 +292,12 @@ Examples illustrate command shape. The versioned schema defines complete signatu
      :entry     {:vertex "vs_main" :fragment "fs_main"}
      ;; Explicit pipeline and sampler state fields are listed below.
      :state     {:topology :triangle-list :cull :none}
-     :bind      {[0 0] {:resource :buf/uniforms :generation 1 :revision [1 0] :offset [0 0] :size 64 :dynamic-offset 256}
+     :bind      {[0 0] {:resource :buf/uniforms :generation 1 :revision [2 0] :offset [0 0] :size 64 :dynamic-offset 256}
                  [0 1] {:resource :tex/cloth :generation 1 :revision [1 0] :mip 0 :mips 1 :layer 0 :layers 1}
                  [0 2] {:sampler {:min :linear :mag :linear :address :clamp-to-edge}}}
      :vertices  {0 {:resource :mesh/fox-verts :generation 1 :revision [1 0] :offset [0 0] :size 4096}}
      :index     {:resource :mesh/fox-idx :generation 1 :revision [1 0] :format :uint16 :offset [0 0] :size 1024}
-     :stencil-reference 0
+     :dao.nao.wgpu/stencil-reference 0
      :viewport  [0 0 800 600 0 1]
      :scissor   [0 0 800 600]
      :draw      {:indexed? true :count 6 :instances 1 :first 0 :base-vertex 0 :first-instance 0}}]}
@@ -281,20 +305,22 @@ Examples illustrate command shape. The versioned schema defines complete signatu
    :ops  [{:program  :prog/particles
            :entry    "cs_main"
            :bind     {[0 0] {:resource :buf/particles-in :generation 1 :revision [1 0]}
-                      [0 1] {:resource :buf/particles-out :generation 1 :revision [1 0]}}
+                      [0 1] {:resource :buf/particles-out :generation 1
+                               :dao.nao.wgpu/expected-revision [1 0]
+                               :dao.nao.wgpu/next-revision [2 0]}}
            :dispatch [256 1 1]}]}]
  :dao.nao.wgpu/present? true}
 ```
 
-One pass command is one atomic queue submission. It may carry bounded `:uploads` of immutable
-bytes with explicit buffer slices or texture subresources and layouts. Preflight the complete
+One pass command is one atomic queue submission. It may carry bounded `:dao.nao.wgpu/uploads`
+of immutable bytes with explicit buffer slices or texture subresources and layouts. Preflight the complete
 command, reserve backing and staging, snapshot versions, then stage uploads and ordered steps
 for one submit. If the host uses independent queue writes, record their effects and dispositions
 separately from later draw or dispatch failure. The boundary interns inline views, samplers and
 bind groups. Measure separate setup, readback and surface controls as well as the frame crossing.
 
-A pass carries one ordered `:steps` vector. A step is a complete render pass, complete compute
-pass, or copy operation. Copy variants are buffer-to-buffer, buffer-to-texture,
+A pass carries one ordered `:dao.nao.wgpu/steps` vector. A step is a complete render pass,
+complete compute pass, or copy operation. Copy variants are buffer-to-buffer, buffer-to-texture,
 texture-to-buffer and texture-to-texture. Buffer slices declare offset and size. Texture
 subresources declare mip, layer, origin, aspect and extent. Buffer/image copies declare the byte
 layout, including bytes per row and rows per image. No pass crosses step boundaries. Render
@@ -302,8 +328,8 @@ passes have independent depth and stencil load/store/clear/read-only fields. Dra
 per-target blend components and write masks, depth compare/write/bias, stencil front/back
 compare/fail/depth-fail/pass operations and read/write masks, primitive front
 face/cull/topology/strip index format, and multisample count/mask/alpha-to-coverage. Each draw
-supplies stencil reference, optional blend constant, viewport and scissor. Program binding
-declarations and pass bindings are indexed by `[group binding]`; declarations cover uniform,
+supplies `:dao.nao.wgpu/stencil-reference`, optional blend constant, viewport and scissor.
+Program binding declarations and pass bindings are indexed by `[group binding]`; declarations cover uniform,
 storage, read-only storage, sampled/depth/integer/unfilterable/multisampled textures, storage
 textures with access/format/dimension, samplers and external textures. Views specify dimension,
 format, aspect, mip/layer ranges. Samplers specify U/V/W addressing, min/mag/mipmap filtering,
@@ -372,11 +398,13 @@ The isolated host-local readback test may wait up to 30 seconds for tight RGBA8 
 Every fact deposited onto the host-composed facts stream carries
 `:dao.nao.wgpu/device` (the logical-stream identity),
 `:dao.nao.wgpu/epoch`, `:dao.nao.wgpu/event`, and (when correlated)
-`:dao.nao.wgpu/request`:
+`:dao.nao.wgpu/request`. The following 14 keywords are the closed set of
+`:dao.nao.wgpu/event` values.
 
 | `:dao.nao.wgpu/event` | Meaning and key fields |
 |---|---|
 | `:dao.nao.wgpu/ready` | Device epoch is live. Carries `:limits`, `:features`, `:budget-bytes`, `:milestone` (`:browser-handoff` \| `:native-present-return` \| `:compositor-confirmed` \| `:displayed`). |
+| `:dao.nao.wgpu/dispatched` | Provisional queue-sequence fact prior to validation settlement (G1). The command is dispatched and owns a provisional `:sequence` and pins; acceptance is not yet proved. Carries `:request` and `:sequence`. Resolves to `:submitted`, `:execution-failed`, or `:acceptance-unknown`/`:lost`. |
 | `:dao.nao.wgpu/submitted` | Irrevocable acceptance after request-scoped validation. Carries monotonic `:sequence`. |
 | `:dao.nao.wgpu/acceptance-unknown` | Dispatch occurred and acceptance remains unproven. Carries `:reason`. Retain pins, freeze dependent work and await correlated evidence. |
 | `:dao.nao.wgpu/execution-failed` | Correlated post-dispatch failure. Carries request, sequence, reason and affected revisions. Writes or allocations may already have issued. |
@@ -385,6 +413,7 @@ Every fact deposited onto the host-composed facts stream carries
 | `:dao.nao.wgpu/readback-ready` | Async readback succeeded for `:request`. Carries `:data` (bytes/Base64) and either buffer byte range or texture extent, format and stride. |
 | `:dao.nao.wgpu/readback-failed` | Async readback failed for `:request`. Carries `:reason` and `:detail`. |
 | `:dao.nao.wgpu/refused` | Known rejection before dispatch. Schema, reference and budget rejection leave committed state unchanged and allocate nothing. Carries `:reason` and `:detail`. |
+| `:dao.nao.wgpu/evicted` | Correlated eviction/needs-upload fact for an opt-in reconstructible logical resource (OQ-3). Carries `:id`, the evicted version/digest and `:reason :needs-upload`; use is refused until the producer restores the exact version within budget. |
 | `:dao.nao.wgpu/diagnostic` | Non-fatal validation warning or shader compilation message. Carries `:reason` and `:detail`. |
 | `:dao.nao.wgpu/lost` | Device lost or unrecoverable epoch error. All prior logical resources and sequences are invalid; a new `:ready` with `epoch' > epoch` signals recovery. |
 | `:dao.nao.wgpu/closed` | The handle is closed to writes. Host retirement requires separate teardown proof. |
@@ -436,7 +465,7 @@ alpha     opaque premultiplied
 transfer  srgb linear
 milestone none browser-handoff native-present-return compositor-confirmed displayed
 result    ok outdated failed
-reason    invalid unsupported stale capacity timeout outdated lost validation provider internal gap
+reason    invalid unsupported stale capacity timeout outdated lost validation provider internal gap needs-upload
 ```
 
 ## 4. Single writer, progress and evidence
@@ -463,7 +492,7 @@ GPU resources and deposits `:dao.nao.wgpu/closed` when the facts writer can stil
 | Admitted command | Reserve the complete closure and credit, pin transitive hits and reserve reader/write claims before suspension. Move once to pending on issue. |
 | Full or confirmed append | Preserve identical retryable output on full. Record confirmed disposition once. |
 | Definite pre-dispatch rejection | Cancel unused claims, pending revisions and presentation credit. Keep realized allocations and separately accepted writes charged. |
-| Provisional dispatch or `:dao.nao.wgpu/acceptance-unknown` | Dispatch owns the provisional sequence and pins. Freeze dependent reads/writes and hold leases while acceptance is unresolved. Isolate the epoch if the effect stays indeterminate. |
+| `:dao.nao.wgpu/dispatched` or `:dao.nao.wgpu/acceptance-unknown` | Dispatch owns the provisional sequence and pins. Freeze dependent reads/writes and hold leases while acceptance is unresolved. Isolate the epoch if the effect stays indeterminate. |
 | `:dao.nao.wgpu/submitted` | Irrevocable acceptance after request-scoped validation. Transfer claims once to in-flight ownership on queue 0. Publish revisions on validated success evidence. |
 | `:dao.nao.wgpu/execution-failed` | Settle correlated post-dispatch failure and affected revisions. Quarantine realized backing through confirmed cleanup. Isolate the epoch for unattributable or indeterminate effects. |
 | `:dao.nao.wgpu/presented` | Correlate device, epoch, request, attempt, slot and generation. Release presentation credit only. |
@@ -553,7 +582,7 @@ Otherwise refuse before partial allocation. Resume exactly once after all applic
 
 Derived cache objects may be evicted subject to budgets and pins. Named resources remain
 resident until release unless the producer opts into a reconstructible version/digest/re-upload
-protocol. Opted-in eviction must produce correlated eviction/needs-upload evidence. Use is
+protocol. Opted-in eviction produces a correlated `:dao.nao.wgpu/evicted` fact. Use is
 refused until the producer restores the exact version within budget. The producer owns
 reconstruction and the boundary has no World or retained-source resolver.
 
@@ -792,23 +821,30 @@ The `dao.stream` layer-0 shard is unaffected.
 
 ### 8.2 Coverage before deletion
 
-The Wave-D cutover lands in a single atomic merge unit. Land command vocabulary, boundary,
-command-map mock and the retained word/ledger math with migrated tests and re-targeted composer.
+Wave D Unit 1 lands the in-place cutover in a single atomic merge unit. Land command vocabulary,
+boundary, command-map mock and the retained word/ledger math with migrated tests, re-targeted
+composer and Layer-1 manifest validator relocation.
 Map Slice B's 19 custodian tests by behavior and failure scenario. Of the seven schema tests,
 retire positional codec cases and NWGP packet goldens A–F, carry checked arithmetic into word
 tests and move validator cases to Layer 1. Keep the dependency audits. Migrate the five Slice C
 test files as applicable and rerun the pinned Jolt eight-suite lane with migrated coverage
 and unchanged CBOR tests. The Rust probe remains an old-seam regression until P3.
 
-Before deleting old code, require green mock coverage of all migrated custody invariants and
-2/255 SDR browser-leg results for all three §9 workloads through the re-targeted composer.
-Record the gate in the tracker. Delete the old positional schema/codec, external custodian and
+Before deleting old code in the Unit-1 in-place cutover, require 4-runtime `dao.nao.wgpu.mock`
+custody parity on every migrated §5.1 behavioral invariant, the migrated B/C test suites, the
+pinned Jolt eight-suite lane, and CPU-oracle pixel parity. The browser-leg ≤2/255 SDR Chrome
+spot-check is a Unit-2 gate (`dao.nao.wgpu.web` + portable `dao.postgraphics.wgpu` terminal +
+P2 exit demo), not a Unit-1 deletion precondition. The cross-host §9 gate stays open until the
+P3 `dao.nao.wgpu.jolt` leg.
+
+Record the Unit-1 gate in the tracker. Delete the old positional schema/codec, external custodian and
 old mock batch shape last in that same atomic unit. The namespace family, consumers, registry and
 this contract survive. Master receives one active Layer-3 contract in the cutover.
 
-P2 is browser-first and includes portable terminal, Chrome demo, custom-material and peer build
-gates. P3 closes native codec, dispatch and cross-host gates. Baseline retirement stays behind
-P3 parity, W2, Mac demo, GUI/Canvas migration and owner ratification of Flutter Android GPU
+Wave D Unit 2 follows with the browser seam, portable terminal adapter and three-workload
+Chrome visual spot-check. P2 exit also includes custom-material and peer build gates. P3 closes
+native codec, dispatch and cross-host gates. Baseline retirement stays behind P3 parity, W2,
+Mac demo, GUI/Canvas migration and owner ratification of Flutter Android GPU
 retirement and affected workload disposition. Preserve P0 baseline, P1 shared shaders, Slice A,
 Slice C algorithms and P3 offline fixtures through their scheduled gates.
 
@@ -839,9 +875,9 @@ equivalent. A missing equivalent fails the release gate.
 | 16 | `poll` | `:facts` stream deposition + portable cursor `poll!` | host adapter deposits facts; interpreters read via independent non-destructive cursors, never poll the device |
 | 17 | `query_capabilities` | `:ready` fact `:limits`/`:features`/`:budget-bytes` | |
 | 18 | `resize` | `:surface :configure` with strictly greater `:generation` | configure covers resize (`V:451`); late passes on old generation refused |
-| 19 | `submit_frame` | `:pass` (one atomic submission; `:present? true` + `:surface` for present) | one crossing per frame; transient writes staged inline (`:uploads`, D1) |
-| 20 | `write_buffer` | `:resource :patch` (buffer slice) / `:pass :uploads` | inline transient staging in the same submission |
-| 21 | `write_texture` | `:resource :put`/`:patch :kind :texture` (`:data`/`:layout`) / `:uploads` | |
+| 19 | `submit_frame` | `:pass` (one atomic submission; `:present? true` + `:surface` for present) | one crossing per frame; transient writes staged inline (`:dao.nao.wgpu/uploads`, D1) |
+| 20 | `write_buffer` | `:resource :patch` (buffer slice) / `:dao.nao.wgpu/uploads` | inline transient staging in the same submission |
+| 21 | `write_texture` | `:resource :put`/`:patch :kind :texture` (`:data`/`:layout`) / `:dao.nao.wgpu/uploads` | |
 | 22 | `write_texture_region` | `:resource :patch` texture subresource (mip/aspect/origin/extent/layout, G2) | conditionally exported in old seam (`wgpu.jolt:76-77,278-282` throws unsupported if absent); new contract makes it first-class `:patch` |
 
 
@@ -849,13 +885,22 @@ The portable vocabulary includes production readback, with staging and its own s
 facts. The predecessor's readback path was test-only. The layout version is native seam metadata.
 A host-local isolated wait is test policy.
 
+### 8.4 Canonical golden vectors
+
+Before Wave D, publish golden command and fact vectors using the §2–§3 vocabulary. Cover
+`:dao.nao.wgpu/steps`, `:dao.nao.wgpu/uploads`, `:dao.nao.wgpu/stencil-reference`,
+`:dao.nao.wgpu/revision`, `:dao.nao.wgpu/expected-revision`, `:dao.nao.wgpu/next-revision`,
+`:dao.nao.wgpu/dispatched` and `:dao.nao.wgpu/evicted`. Use checked `[lo hi]` u64 pairs for
+requests, sequences, byte totals and wide offsets, and exact u32 epochs and generations.
+
 ## 9. Verification and acceptance
 
 1. **Stream conformance.** On CLJ, CLJS, CLJD and Jolt, run mock surface, envelope,
    outcome-set and idempotent-close checks. No portable append or close waits, parks
    or calls application callbacks. Drive async lifecycle through facts.
-2. **Canonical goldens and differential.** Compare canonical command bytes, normalized facts,
-   dispositions and final accounting on all four runtimes under identical injected schedules.
+2. **Canonical goldens and differential.** Use §8.4 vectors. Compare canonical command bytes,
+   normalized facts, dispositions and final accounting on all four runtimes under identical
+   injected schedules.
    Include map/set order, numeric and Base64 normalization, u64 carry/overflow, dedup/conflicts,
    stale floors and epochs, early/out-of-order completion and facts gaps. P3 requires agreement
    with an independent Rust decoder and full-batch rejection before effects.
@@ -868,7 +913,8 @@ A host-local isolated wait is test policy.
    curved text, animated skinned glTF PBR and YUV planes plus 3D and overlapping UI. Require
    deterministic SDR samples within 2/255 per channel against the peer and available CPU
    reference, with matched transfer and alpha conventions under the same portable terminal.
-   Chrome closes its browser leg. Cross-host parity stays open to P3.
+   Unit 2 closes the Chrome leg. Cross-host parity stays open until the P3
+   `dao.nao.wgpu.jolt` leg.
 6. **W2 encode.** On Jolt compare 1,000 draws with matched warmed descriptor/payload mix,
    machine and build against the frozen baseline. Warm 200 frames, time 2,000 frames per
    run for three runs, and measure from admitted plan through final contiguous canonical
