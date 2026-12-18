@@ -1,5 +1,6 @@
 (ns dao.nao.wgpu.ledger
-  "Device residency and deterministic reclaim planning."
+  "Checked device residency accounting for dao.nao.wgpu.md §5.1.
+   The boundary supplies the protected closure and destruction evidence."
   (:require [dao.nao.wgpu.word :as word]))
 
 

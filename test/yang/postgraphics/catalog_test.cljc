@@ -1,6 +1,6 @@
 (ns yang.postgraphics.catalog-test
   (:require [clojure.test :refer [deftest is]]
-            [dao.nao.wgpu.schema :as schema]
+            [yang.frontend :as frontend]
             [dao.stream :as stream]
             [dao.stream.memory-log :as log]
             [yang.postgraphics.catalog :as catalog]
@@ -36,8 +36,10 @@
   (is (= 4 (count (:yang.frontend/entries catalog))))
   (doseq [id (keys catalog/bindings)]
     (let [m (catalog/manifest id)]
-      (is (schema/valid-target-manifest? m))
+      (is (frontend/valid-target-manifest? m))
       (is (= :ok (:status (catalog/select catalog m))))))
+  (is (not (frontend/valid-target-manifest? (assoc manifest :yang.frontend/revision ""))))
+  (is (not (frontend/valid-target-manifest? (dissoc manifest :yang.frontend/support-profile))))
   (is (identical? catalog (catalog/install catalog manifest (catalog/bindings gpu))))
   (is (= :yang.frontend/revision-conflict (:reason (catalog/install catalog manifest identity))))
   (is (= :yang.frontend/unknown (:reason (catalog/select catalog {:yang.frontend/id :unknown/target}))))

@@ -6,7 +6,7 @@
             [dao.host.hash :as hash]
             [dao.host.integer :as integer]
             [dao.jing :as jing]
-            [dao.nao.wgpu.schema :as schema]
+            [dao.nao.wgpu.command :as command]
             [yang.postgraphics.wgpu.shaders.source :as source]
             [yang.postgraphics.wgpu.ui :as ui]
             [yang.postgraphics.wgpu.text :as text]
@@ -40,11 +40,15 @@
   (jing/segment-key (normalized value)))
 
 
-(defn module-record
-  [id wgsl]
-  (let [octets (schema/utf8 wgsl)]
-    (check (<= 1 (count octets) 1048576) :module-size)
-    [:shader-module id (bytes/to-vector (hash/blake3-bytes (bytes/from-vector octets))) wgsl]))
+(defn- program
+  [id wgsl bindings]
+  (check (<= 1 (count (command/utf8 wgsl)) command/wgsl-max) :module-size)
+  {:dao.nao.wgpu/op :dao.nao.wgpu/program
+   :dao.nao.wgpu/id id
+   :dao.nao.wgpu/wgsl wgsl
+   :dao.nao.wgpu/digest (jing/blake3 wgsl)
+   :dao.nao.wgpu/bindings bindings
+   :dao.nao.wgpu/vertex []})
 
 
 (defn- type-name
@@ -210,10 +214,12 @@
           args (map-indexed (fn [i {:keys [id type]}] (str "@location(" i ") " id ": " (type-name type))) attrs)
           wgsl (str (apply str decls) "@fragment fn material(" (str/join ", " args)
                     ") -> @location(0) " (type-name result) " {\n" body "  return " id ";\n}\n")]
-      {:key key :freeze (source/content-hash wgsl) :module (module-record :material wgsl)
-       :layout [:bind-group-layout :material-layout
-                (mapv (fn [i b] [i 2 (if (:length b) :read-only-storage :uniform) false [0 0]])
-                      (range) bindings)]})))
+      {:key key
+       :freeze (source/content-hash wgsl)
+       :program (program (jing/segment-key key) wgsl
+                         (mapv (fn [i b]
+                                 [[0 i] (if (:length b) :read-only-storage :uniform) #{:fragment} {}])
+                               (range) bindings))})))
 
 
 (defn- compile-member
@@ -221,7 +227,7 @@
   (check (and id (vector? dependencies)) :membership)
   [id (case kind
         :material (specialize value (assoc options :approved (get-in pins [:approvals id])))
-        :template (do (check (and (vector? (:passes value)) (vector? (:definitions value))) :template) value)
+        :template (do (check (and (vector? (:steps value)) (vector? (:setup value))) :template) value)
         :path (ui/draw-vertices (assoc value :op/kind :draw/path))
         :indices (packing/index-upload value)
         :glyphs (text/layout-text-runs value)

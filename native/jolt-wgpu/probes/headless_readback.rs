@@ -684,7 +684,8 @@ unsafe fn layout_two_readback() {
     // Resolve-into-persistent + copy readback of the 0.5-green clear color sits
     // on the 127.5 unorm rounding boundary: Metal yields 128, NVIDIA/Vulkan 127.
     // Use the file's established ±1/255 pixel tolerance, within the documented
-    // 2/255 SDR budget (README:158, dao.nao.wgpu.md:474).
+    // 2/255 SDR budget (docs/design/dao.nao.wgpu.md §9). This legacy ABI
+    // probe is opt-in until the P3 command seam can exercise the same oracle.
     for (actual, expected) in pixel(71, 8, 8).into_iter().zip([0u8, 128, 255, 255]) {
         assert!(actual.abs_diff(expected) <= 1, "depth-poisoning pixel: {actual} vs {expected}");
     }

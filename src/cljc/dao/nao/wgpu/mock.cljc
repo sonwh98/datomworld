@@ -1,104 +1,152 @@
 (ns dao.nao.wgpu.mock
-  "Deterministic terminal evidence for admitted NWGP command batches."
-  (:require [dao.nao.wgpu.custodian :as custodian]
+  "Deterministic device evidence for replaying GPU commands."
+  (:require [dao.host.bytes :as bytes]
+            [dao.nao.wgpu.boundary :as boundary]
+            [dao.stream :as stream]
+            [dao.stream.base64 :as base64]
             [dao.nao.wgpu.ledger :as ledger]
-            [dao.nao.wgpu.schema :as schema]
             [dao.nao.wgpu.word :as word]))
 
 
 (defn open
   ([epoch] (open epoch {}))
   ([epoch options]
-   {:custody (custodian/open epoch options) :sequence word/zero}))
-
+   {:boundary (boundary/open (get options :device :mock) epoch options)}))
 
 (defn accounting
-  [{s :custody}]
+  [{s :boundary}]
   (assoc (ledger/summary (:ledger s))
-         :resources (count (:objects s))
+         :resources (count (:resources s))
          :surfaces (count (:surfaces s))
          :in-flight (count (:pending s))
-         :transient-submissions (count (:transient-requests s))
-         :readbacks (count (:readbacks s))
+         :readbacks (count (filter :readback (vals (:pending s))))
          :external-leases (count (:leases s))
          :prefix (:prefix s)))
 
-
 (defn event
-  "Deliver an explicit terminal or local event. Return [mock emitted-output]."
-  [{s :custody :as mock} value]
-  (let [[s output] (custodian/step s value)]
-    [(assoc mock :custody s) output]))
+  "Deliver a device fact or local evidence entry. Returns [mock emitted-output]."
+  [{s :boundary :as mock} value]
+  (let [[next output] (boundary/event s value)]
+    [(assoc mock :boundary next) output]))
 
-
-(defn- terminal-reply
-  [mock batch {:keys [submit complete? presentation-reason]}]
-  (let [s (:custody mock)
-        {:keys [queue? entities surface-change]} (get-in s [:pending (:request batch)])
-        [command subject] (first (:commands batch))
-        surface (:surface batch)
-        milestone (get-in s [:surfaces surface :milestone] :none)
-        seq (if (and queue? (= submit :accept)) (word/add (:sequence mock) word/one) (:sequence mock))
-        definitions (mapv (fn [{:keys [kind id]}] [:acknowledged (schema/opcodes kind) id]) entities)
-        facts (cond
-                (= submit :reject)
-                [[:rejected (schema/opcodes (cond
-                                              (some #{[:submit]} (:commands batch)) :submit
-                                              command command
-                                              :else (ffirst (:definitions batch)))) :validation]]
-                (= submit :unknown) (conj definitions [:acceptance-unknown
-                                                       (schema/opcodes (if (some #{[:submit]} (:commands batch))
-                                                                         :submit (or command (ffirst (:definitions batch)))))
-                                                       :timeout])
-                queue?
-                (cond-> (conj definitions [:wgpu/frame-submitted seq])
-                  (pos? surface) (conj [:presentation-outcome (:request batch)
-                                        (if presentation-reason :failure :success) milestone presentation-reason])
-                  complete? (conj [:completed-prefix seq]))
-                :else (into definitions
-                            (case command
-                              :drain [[:drained]]
-                              :destroy [[:acknowledged 100 subject]]
-                              :release [[:acknowledged 98 subject]]
-                              :attach-surface [[:acknowledged 102 word/zero]]
-                              :configure [[:acknowledged 96 word/zero] [:surface-ready (:milestone surface-change)]]
-                              :detach [[:acknowledged 103 word/zero]]
-                              [])))]
-    [(assoc mock :sequence seq) (custodian/reply batch facts)]))
-
+(defn- dispatch-facts
+  [s c {:keys [submit complete? readback-data presentation-reason]
+        :or {submit :accept complete? true}}]
+  (let [request (:dao.nao.wgpu/request c)
+        sequence (word/add (:last-sequence s) word/one)
+        correlated {:dao.nao.wgpu/device (:device s) :dao.nao.wgpu/epoch (:epoch s)
+                    :dao.nao.wgpu/request request :dao.nao.wgpu/sequence sequence}
+        evidence #(assoc correlated :dao.nao.wgpu/event %)
+        dispatched (evidence :dao.nao.wgpu/dispatched)
+        completion (dissoc (evidence :dao.nao.wgpu/completed) :dao.nao.wgpu/request)
+        readback (get-in s [:pending request :readback])
+        {:keys [slot generation]} (get-in s [:pending request :presentation])
+        readback-fact (when readback
+                        (assoc (evidence :dao.nao.wgpu/readback-ready) :dao.nao.wgpu/data
+                               (or readback-data
+                                   (base64/encode (bytes/alloc (first (:length readback)))))))]
+    (case submit
+      :validation-failed [(assoc (dissoc (evidence :dao.nao.wgpu/refused) :dao.nao.wgpu/sequence)
+                                :dao.nao.wgpu/reason :validation
+                                :dao.nao.wgpu/detail :dao.nao.wgpu/validation-failed)]
+      :transport-error [dispatched (assoc (evidence :transport-error) :dao.nao.wgpu/reason :internal)]
+      :unknown [dispatched (assoc (evidence :dao.nao.wgpu/acceptance-unknown) :dao.nao.wgpu/reason :timeout)]
+      :reject (cond-> [dispatched (assoc (evidence :dao.nao.wgpu/execution-failed)
+                                        :dao.nao.wgpu/reason :validation) completion]
+                readback (conj (assoc (evidence :dao.nao.wgpu/readback-failed)
+                                     :dao.nao.wgpu/reason :validation)))
+      (cond-> [dispatched (evidence :dao.nao.wgpu/submitted)]
+        slot (conj (assoc (evidence :dao.nao.wgpu/presented) :dao.nao.wgpu/surface slot :dao.nao.wgpu/generation generation
+                          :dao.nao.wgpu/attempt (:dao.nao.wgpu/attempt c)
+                          :dao.nao.wgpu/milestone (get-in s [:surfaces slot :milestone] :none)
+                          :dao.nao.wgpu/result (case presentation-reason
+                                                 :outdated :outdated
+                                                 nil :ok
+                                                 :failed)))
+        complete? (conj completion)
+        (and complete? readback-fact) (conj readback-fact)))))
 
 (defn execute
-  "Run one complete batch. Return [mock trace], where trace contains correlated
-   reply packets and any local reclaim actions. Defaults to immediate acceptance,
-   presentation and completion; tests may defer completion or inject a failure."
-  ([mock batch] (execute mock batch {}))
-  ([mock batch options]
-   (let [policy (merge {:submit :accept :complete? true :destroy-success? true :drain-success? true} options)
-         tag (if (or (contains? options :bindings) (contains? options :requirements)) :plan :batch)
-         context (select-keys options [:claims :attempt :bindings :requirements])
-         [mock output] (event mock [tag batch context])]
-     (loop [mock mock output output trace []]
-       (cond
-         (nil? output) [mock trace]
-         (= :destroy-for-reclaim (:kind output))
-         (let [[mock next] (event mock [:reclaim-result (:epoch output) (:id output) (:destroy-success? policy)])]
-           (recur mock next (conj trace output)))
-         (= :drain-for-reclaim (:kind output))
-         (let [[mock next] (event mock [:reclaim-drained (:epoch output) (:request output) (:drain-success? policy)])]
-           (recur mock next (conj trace output)))
-         (contains? output :commands)
-         (let [[mock _] (event mock [:append (:request output) :confirmed])
-               [mock facts] (terminal-reply mock output policy)
-               [mock facts] (event mock [:facts facts])]
-           [mock (conj trace facts)])
-         :else [mock (conj trace output)])))))
-
+  "Append a command, apply the supplied evidence policy and return [mock trace]."
+  ([mock command] (execute mock command {}))
+  ([mock command options]
+   (let [[s opening] (boundary/append! (:boundary mock) command)]
+     (loop [mock (assoc mock :boundary s)
+            work (:effects opening)
+            trace [(cond-> (dissoc opening :effects)
+                     (and (= :transport-error (:submit options))
+                          (some #(= :dispatch (:effect %)) (:effects opening)))
+                     (assoc :dao.stream/outcome :dao.stream/transport-error))]]
+       (if-let [{:keys [effect command backing child request]} (first work)]
+         (let [s (:boundary mock)
+               facts (case effect
+                       :dispatch (dispatch-facts s command options)
+                       :destroy [{:dao.nao.wgpu/device (:device s)
+                                  :dao.nao.wgpu/epoch (:epoch s)
+                                  :dao.nao.wgpu/event (if (get options :destroy-success? true)
+                                                       :destroyed :destroy-failed)
+                                  :dao.nao.wgpu/request request :backing backing :child child}]
+                       [])
+               [mock effects trace]
+               (reduce (fn [[m effects trace] fact]
+                         (let [[m reply] (event m fact)]
+                           [m (into effects (:effects reply))
+                            (cond-> trace (seq (:facts reply)) (conj (dissoc reply :effects)))]))
+                       [mock [] trace] facts)]
+           (recur mock (into (vec (next work)) effects) trace))
+         [mock trace])))))
 
 (defn replay
   "Consume a finite sequence, returning a fresh trace and final accounting."
-  [mock batches]
-  (let [[mock trace] (reduce (fn [[mock trace] batch]
-                               (let [[mock output] (execute mock batch)]
+  [mock commands]
+  (let [[mock trace] (reduce (fn [[mock trace] command]
+                               (let [[mock output] (execute mock command)]
                                  [mock (into trace output)]))
-                             [mock []] batches)]
+                             [mock []] commands)]
     {:mock mock :trace trace :accounting (accounting mock)}))
+
+(defn- transit!
+  [cell f]
+  (loop []
+    (let [before @cell
+          [after reply] (f before)]
+      (if (compare-and-set! cell before after) reply (recur)))))
+
+(defn stream-handle
+  "Attach a writer to host-owned mock state. Local evidence and ingress share
+   the same state cell, including the active epoch used to fence close."
+  [cell]
+  (let [device (get-in @cell [:boundary :device])
+        descriptor {:dao.stream/type :dao.stream/wgpu :dao.stream/identity device :dao.nao.wgpu/backend :mock}]
+    (reify
+      stream/IDaoStreamDescriptor
+      (descriptor [_]
+        {:dao.stream/outcome :dao.stream/ok :dao.stream/identity device :dao.stream/descriptor descriptor})
+      stream/IDaoStreamWriter
+      (append! [_ command]
+        (if-not (map? command)
+          {:dao.stream/outcome :dao.stream/invalid-value}
+          (transit! cell
+                    (fn [m]
+                      (let [s (:boundary m)
+                            command (cond-> command
+                                      (not (contains? command :dao.nao.wgpu/request))
+                                      (assoc :dao.nao.wgpu/request (word/add (:last-request s) word/one))
+                                      (not (contains? command :dao.nao.wgpu/epoch))
+                                      (assoc :dao.nao.wgpu/epoch (:epoch s)))
+                            [next trace] (execute m command)]
+                        [next (assoc (first trace) :facts (into [] (mapcat :facts) trace))])))))
+      stream/IDaoStreamClosable
+      (close! [_]
+        (transit! cell
+                  (fn [m]
+                    (let [[next reply] (event m {:dao.nao.wgpu/device device :dao.nao.wgpu/epoch (get-in m [:boundary :epoch])
+                                                 :dao.nao.wgpu/event :dao.nao.wgpu/closed})]
+                      [next (assoc reply :dao.stream/outcome :dao.stream/ok)])))))))
+
+
+(defn open-stream
+  "Host-local mock ingress. A fresh request is assigned in the same atomic
+   transition as admission."
+  [epoch options]
+  (stream-handle (atom (open epoch options))))

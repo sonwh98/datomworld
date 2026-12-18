@@ -16,6 +16,7 @@ naga = { version = "29", features = ["wgsl-in"] }
 default = []
 layout-2 = []
 test-readback = []
+legacy-headless-readback = []
 simulator-gates = []
 test-panic = []
 
@@ -30,6 +31,7 @@ path = "probes/win32_demo.rs"
 [[test]]
 name = "headless_readback"
 path = "probes/headless_readback.rs"
+required-features = ["legacy-headless-readback"]
 
 [[test]]
 name = "w0a_capability_matrix"

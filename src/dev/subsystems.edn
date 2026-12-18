@@ -38,7 +38,7 @@
    :layer 1}
 
   ;; v11 compute umbrella (docs/design/dao.nao.md §2): device-side custody,
-  ;; streams and terminals; zero upward deps by contract. Registry layer gates
+  ;; command streams and terminals; zero upward deps by contract. Registry layer gates
   ;; it beside its consumer stack (postgraphics v11 plan, R11 seam).
   {:name "dao.nao"
    :prefixes ["dao.nao"]

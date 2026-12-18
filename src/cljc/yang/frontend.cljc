@@ -149,6 +149,21 @@
           {:status :ok, :manifest m}))))
 
 
+(defn valid-target-manifest?
+  "True for a portable SPI 1 target manifest with qualified addresses and exports."
+  [manifest]
+  (let [grammar (:yang.frontend/grammar manifest)]
+    (and (ok? (validate manifest))
+         (qualified-keyword? (:yang.frontend/language manifest))
+         (qualified-keyword? (:yang.grammar/package grammar))
+         (qualified-keyword? (:yang.grammar/export-profile grammar))
+         (every? (fn [[name export]] (and (keyword? name) (qualified-keyword? export)))
+                 (:yang.grammar/entries grammar))
+         (every? #(qualified-keyword? (get manifest %))
+                 [:yang.frontend/options-schema :yang.frontend/lowering-profile
+                  :yang.frontend/runtime-profile :yang.frontend/support-profile]))))
+
+
 ;; =============================================================================
 ;; Catalog (section 3.3)
 ;; =============================================================================

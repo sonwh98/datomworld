@@ -355,6 +355,14 @@
    ;; names stores, it writes none.
    "src/cljc/dao/postgraphics/uast.cljc"
    {["forbidden-types" :map] 1}
+   ;; v11 Wave D1: `:store` in these literals is the WGPU attachment
+   ;; store-OP vocabulary (`:load :store :clear :resolve`) inside the command
+   ;; validator's enums table and its color? field-spec — pure data naming a
+   ;; GPU state bit. dao.nao.wgpu.command carries no VM program store and
+   ;; cannot (transitive dependency audit pins the layer boundary).
+   "src/cljc/dao/nao/wgpu/command.cljc"
+   {["enums" :map] 1
+    ["color?" :map] 1}
    ;; a dao.space published-index handle, not a VM store; and the two
    ;; datomic-compat published-read sites (the query value the reader
    ;; returns, and the checked-source realization), whose payloads name
