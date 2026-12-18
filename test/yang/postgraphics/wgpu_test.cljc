@@ -1,10 +1,8 @@
 (ns yang.postgraphics.wgpu-test
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is]]
-            [dao.host.bytes :as bytes]
-            [dao.host.hash :as hash]
             [dao.jing :as jing]
-            [dao.nao.wgpu.schema :as schema]
+            [dao.nao.wgpu.command :as command]
             [yang.postgraphics.wgpu :as gpu]
             [yang.postgraphics.wgpu.shaders.source :as source]))
 
@@ -48,11 +46,12 @@
 
 (deftest specialized-material
   (let [[graph options] (fixture heat)
-        {:keys [freeze key module layout]} (gpu/specialize graph options)
-        [_ _ digest wgsl] module]
+        {:keys [freeze key program]} (gpu/specialize graph options)
+        {digest :dao.nao.wgpu/digest wgsl :dao.nao.wgpu/wgsl} program]
     (is (= (source/content-hash wgsl) freeze))
-    (is (= (bytes/to-vector (hash/blake3-bytes (bytes/from-vector (schema/utf8 wgsl)))) digest))
-    (is (= [:bind-group-layout :material-layout []] layout))
+    (is (= (jing/blake3 wgsl) digest))
+    (is (empty? (:dao.nao.wgpu/bindings program)))
+    (is (command/valid? (assoc program :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [1 0])))
     (is (= 32 (count (:digest key))))
     (is (not= key (gpu/specialization-key graph (assoc options :features #{:f16}))))
     (is (= (str "@fragment fn material(@location(0) arg0: f32) -> @location(0) f32 {\n"
@@ -94,8 +93,9 @@
                  [(-> admitted (assoc :graph g) (assoc-in [:key :graph] a))
                   (assoc options :layout [:weights] :approved [a :hash/generator])]))
         shader (apply gpu/specialize (args graph))
-        code (last (:module shader))]
-    (is (= [[0 2 :read-only-storage false [0 0]]] (last (:layout shader))))
+        code (get-in shader [:program :dao.nao.wgpu/wgsl])]
+    (is (= [[[0 0] :read-only-storage #{:fragment} {}]]
+           (get-in shader [:program :dao.nao.wgpu/bindings])))
     (is (= 0.625 (run-scalar code {"arg0" 0.25 "field0[0]" 0.5 "field0[1]" 0.25})))
     (is (str/includes? code "array<f32, 2>"))
     (is (str/includes? code "field0[0]"))

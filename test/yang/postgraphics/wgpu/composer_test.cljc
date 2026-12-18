@@ -1,116 +1,102 @@
 (ns yang.postgraphics.wgpu.composer-test
   (:require [clojure.test :refer [deftest is]]
-            [dao.host.bytes :as bytes]
-            [dao.host.hash :as hash]
-            [dao.nao.wgpu.custodian :as custodian]
+            [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
             [dao.nao.wgpu.mock :as mock]
-            [dao.nao.wgpu.schema :as schema]
             [yang.postgraphics.wgpu.composer :as c]))
 
+(defn settled
+  [m commands]
+  (reduce (fn [m c] (first (mock/execute m c))) m commands))
 
-(defn rejected
-  [s event reason]
-  (let [[same reply] (custodian/step s event)]
-    (is (identical? s same))
-    (is (= :rejected (get-in reply [:facts 0 0])) (pr-str reply))
-    (is (= reason (get-in reply [:facts 0 2])) (pr-str reply))))
-
+(def program
+  (let [wgsl "@compute @workgroup_size(1) fn entry() {}"]
+    {:dao.nao.wgpu/op :dao.nao.wgpu/program :dao.nao.wgpu/id :kernel :dao.nao.wgpu/wgsl wgsl
+     :dao.nao.wgpu/digest (jing/blake3 wgsl) :dao.nao.wgpu/bindings [[[0 0] :uniform #{:compute} {:min-size 16}]]
+     :dao.nao.wgpu/vertex []}))
 
 (def compute
-  (let [code "@compute @workgroup_size(1) fn entry() {}"
-        digest (bytes/to-vector (hash/blake3-bytes (bytes/from-vector (schema/utf8 code))))]
-    {:epoch 4 :definitions [[:shader-module :shader digest code]
-                            [:bind-group-layout :layout [[0 4 :uniform false [16 0]]]]
-                            [:pipeline-layout :pl [:layout]]
+  {:epoch 4 :setup [program]
+   :steps [{:kind :compute :ops [{:program :kernel :entry "entry"
+                                  :bind {[0 0] {:resource :u}}
+                                  :dispatch [1 1 1]}]}]})
 
-                            [:bind-group :group :layout [[0 :uniform :u [0 0] [16 0]]]]
-                            [:compute-pipeline :pipeline :pl digest :shader "entry" []]]
-     :passes [[:compute-pass 1]]
-     :commands [[:begin-compute-pass 1] [:set-pipeline :pipeline] [:set-bind-group 0 :group []]
-                [:dispatch 1 1 1] [:end-pass]]}))
-
+(defn allocate [id usage]
+  {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/id id :dao.nao.wgpu/action :put :dao.nao.wgpu/kind :buffer
+   :dao.nao.wgpu/size [16 0] :dao.nao.wgpu/usage usage :dao.nao.wgpu/next-revision [1 0]})
 
 (defn allocated
-  [label usage]
+  [id usage]
   (let [m (mock/open 4)
-        plan (c/link (:custody m) {:epoch 4 :definitions [[:buffer label [16 0] usage]]})
-        [warm _] (apply mock/execute m (rest (:event plan)))
-        [warm _] (mock/event warm [:track-revision [1 0] [0 0]])]
-    [warm (assoc (:custody warm) :resources (:resources plan))]))
-
+        plan (c/link (:boundary m) {:epoch 4 :setup [(allocate id usage)]})
+        m (settled m (:commands plan))]
+    [m (:boundary m)]))
 
 (deftest transitive-plan
-  (let [[m snapshot] (allocated :u 16)
-        s (:custody m)
-        {:keys [event address derivation]} (c/link snapshot compute)
-        [tag batch proof] event
-        [_ trace] (mock/execute m batch proof)]
-    (is (= :plan tag))
-    (is (= :segment/blake3-95749ddcdcadb69e110db978de487b1c62d576c4238b7b7eb6aafaa0e385b1a8 address))
+  (let [[m snap] (allocated :u #{:uniform})
+        {:keys [commands address derivation]} (c/link snap compute)
+        warm (settled m commands)]
     (is (= address (first derivation)))
-    (is (= 6 (count (:bindings proof)) (count (:requirements proof))))
-    (is (every? #(= 7 (count %)) (:requirements proof)))
-    (is (= batch (second (custodian/step s event))))
-    (is (some #(= :wgpu/frame-submitted (first %)) (:facts (peek trace))) (pr-str trace))
-    (is (nil? (:bindings batch)))
-    (is (= batch (schema/decode (schema/encode batch))))
-    (rejected s (assoc-in event [2 :requirements 0 0] :unknown) :validation)
-    (rejected s (assoc-in event [2 :requirements 0 1] (vec (repeat 32 0))) :validation)
-    (rejected s (update-in event [2 :requirements] #(filterv (fn [row] (not= :shader (first row))) %)) :validation)))
-
+    (is (= [:dao.nao.wgpu/program :dao.nao.wgpu/pass] (mapv :dao.nao.wgpu/op commands)))
+    (is (every? command/valid? commands))
+    (is (= {:resource :u :generation 1 :revision [1 0]}
+           (get-in (second commands) [:dao.nao.wgpu/steps 0 :ops 0 :bind [0 0]])))
+    (is (= [3 0] (:prefix (mock/accounting warm))))
+    (is (= 3 (:backings (mock/accounting warm))))))
 
 (deftest binding-bijection
-  (let [[m snapshot] (allocated :u 16)
-        [_ batch proof] (:event (c/link snapshot compute))
-        bindings (:bindings proof)]
-    (doseq [bad [(assoc bindings :unused [99 0])
-                 (assoc bindings :shader (:layout bindings))]]
-      (rejected (:custody m) [:plan batch (assoc proof :bindings bad)] :validation))))
-
+  (let [[m snap] (allocated :u #{:uniform})
+        [register submit] (:commands (c/link snap compute))
+        m (settled m [register])]
+    (doseq [bind [{} {[0 0] {:resource :u :generation 1 :revision [1 0]}
+                       [0 1] {:resource :u :generation 1 :revision [1 0]}}]]
+      (let [[same trace] (mock/execute m (assoc-in submit [:dao.nao.wgpu/steps 0 :ops 0 :bind] bind))]
+        (is (= (:boundary m) (:boundary same)))
+        (is (= :validation (get-in trace [0 :facts 0 :dao.nao.wgpu/reason])))))))
 
 (deftest lease-is-not-provider
-  (let [s (custodian/open 4 {:features #{:external-texture}})
-        plan {:epoch 4 :commands [[:import :ext [2 0] [8 0] [65536 0] 16 16 :rgba8unorm (vec (repeat 32 0))]]}
-        {:keys [event]} (c/link s plan)]
-    (is (= (second event) (second (custodian/step s event))))
-    (rejected s (assoc-in event [2 :requirements 0 6] [2 0]) :validation)))
-
+  (let [cmd {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/id :ext :dao.nao.wgpu/action :put :dao.nao.wgpu/kind :import
+             :dao.nao.wgpu/next-revision [1 0] :dao.nao.wgpu/extent [16 16 1] :dao.nao.wgpu/format :rgba8unorm
+             :dao.nao.wgpu/lease :lease/frame}
+        m (mock/open 4 {:imports {:lease/frame {:valid? true :bytes [65536 0]}}})
+        c (first (:commands (c/link (:boundary m) {:epoch 4 :setup [cmd]})))
+        [warm _] (mock/execute m c)
+        [unchanged trace] (mock/execute m (assoc c :dao.nao.wgpu/lease :provider/camera))]
+    (is (= 1 (:resources (mock/accounting warm))))
+    (is (= (:boundary m) (:boundary unchanged)))
+    (is (= :validation (get-in trace [0 :facts 0 :dao.nao.wgpu/reason])))))
 
 (deftest epoch-cursor-and-alias
-  (let [[m cold] (allocated :dst 2)
-        upload {:epoch 4 :blobs [[1 2 3 4]] :commands [[:write-buffer :dst [0 0] [0 4]]]}
-        plan (c/link cold upload)
-        [warm _] (apply mock/execute m (rest (:event plan)))
-        s (:custody warm)
-        snapshot (assoc s :resources (:resources plan))
-        {:keys [event]} (c/link snapshot (assoc upload :aliases {:other :dst}
-                                                :commands [[:write-buffer :other [0 0] [0 4]]]))
-        next-plan (c/link snapshot {:epoch 4 :definitions [[:buffer :next [16 0] 2]]})]
-    (is (= {:dst [1 0]} (get-in event [2 :bindings])))
-    (is (= [2 0] (get-in next-plan [:event 1 :definitions 0 1])))
-    (is (= (second event) (second (custodian/step s event))))
-    (rejected s (assoc-in event [2 :requirements 0 2] [0 0]) :stale)))
+  (let [[m snapshot] (allocated :dst #{:copy-dst})
+        upload {:epoch 4 :uploads [{:resource :dst :offset [0 0] :data "AQIDBA=="
+                                    :dao.nao.wgpu/next-revision [2 0]}]}
+        plan (c/link snapshot upload)
+        [command] (:commands plan)
+        warm (settled m [command])
+        next (:commands (c/link (:boundary warm) (-> upload
+                                                    (assoc :aliases {:other :dst})
+                                                    (assoc-in [:uploads 0 :resource] :other)
+                                                    (assoc-in [:uploads 0 :dao.nao.wgpu/next-revision] [3 0]))))]
+    (is (= [2 0] (:dao.nao.wgpu/request command)))
+    (is (= :dst (get-in next [0 :dao.nao.wgpu/uploads 0 :resource])))
+    (is (= [2 0] (get-in next [0 :dao.nao.wgpu/uploads 0 :dao.nao.wgpu/expected-revision])))))
 
-
-(def surface [:window 3])
-(def clear-pass [:render-pass 1 [[[:surface] :clear :store [0.0 0.0 0.0 1.0] nil]] nil])
-(def clear-commands [[:begin-render-pass 1] [:end-pass]])
-
+(def surface :main)
+(def clear-pass {:kind :render :colors [{:target :surface :load :clear :store :store
+                                        :clear [0 0 0 1]}] :ops []})
 
 (deftest resolved-surface
-  (let [m (mock/open 4 {:surface-bindings {[3 0] {:backings 2 :milestone :native-present-return}}})
-        control (fn [m [i cmd]]
-                  (first (mock/execute m {schema/version-key 1 :epoch 4 :queue 0 :request [i 0]
-                                          :surface 1 :generation 7 :definitions [] :passes []
-                                          :commands [cmd] :blobs []})))
-        s (:custody (reduce control m [[1 [:attach-surface [3 0]]]
-                                       [2 [:configure 64 64 :rgba8unorm 16 :opaque :srgb]]]))
-        plan (c/link (assoc s :surfaces {surface {:slot 1 :generation 7}})
-                     {:epoch 4 :surface surface :generation 7 :passes [clear-pass] :commands clear-commands})]
-    (is (= [4 [3 0] 1 7] (:correlation plan)))
-    (is (= (second (:event plan)) (second (custodian/step s (:event plan)))))
-    (is (= [[:submit] [:present]] (take-last 2 (get-in plan [:event 1 :commands]))))))
-
+  (let [m (mock/open 4 {:surfaces {surface {:backings 2 :milestone :native-present-return}}})
+        m (settled m [{:dao.nao.wgpu/op :dao.nao.wgpu/surface :dao.nao.wgpu/epoch 4 :dao.nao.wgpu/request [1 0] :dao.nao.wgpu/slot surface
+                       :dao.nao.wgpu/generation 7 :dao.nao.wgpu/action :configure :dao.nao.wgpu/extent [64 64]
+                       :dao.nao.wgpu/format :rgba8unorm :dao.nao.wgpu/alpha :opaque :dao.nao.wgpu/transfer :srgb}])
+        plan (c/link (:boundary m) {:epoch 4 :surface surface :generation 7 :steps [clear-pass]
+                                   :selection {:epoch 4 :surface surface :generation 7 :attempt-id [1 0]}})
+        [c] (:commands plan)
+        [_ trace] (mock/execute m c)]
+    (is (= [4 [2 0] surface 7] (:correlation plan)))
+    (is (= [clear-pass] (:dao.nao.wgpu/steps c)))
+    (is (some #(= :dao.nao.wgpu/presented (:dao.nao.wgpu/event %)) (mapcat :facts trace)))))
 
 (defn feed
   [s events]
@@ -128,7 +114,7 @@
    :expected [:ui :empty] :slots [[:ui :base]]})
 
 
-(def device {:epoch 4 :last-id [0 0] :last-request [2 0] :surfaces {surface {:slot 1 :generation 7}}})
+(def device {:epoch 4 :last-request [2 0] :surfaces {surface {:slot surface :generation 7}}})
 (def latch [:latch 1 {:now-us [6333 0] :tracking-tail 82}])
 (def admit [:admit 1 {:now-us [7333 0] :device device}])
 
@@ -147,7 +133,7 @@
   [s producer]
   [:contribution (if (= producer :ui) 2 1)
    {:key (get-in s [:barrier :key]) :producer producer
-    :fragments (if (= producer :ui) [{:segment :base :passes [clear-pass] :commands clear-commands}] [])}])
+    :fragments (if (= producer :ui) [{:segment :base :steps [clear-pass]}] [])}])
 
 
 (deftest exact-deadlines-and-frozen-attempt
@@ -164,7 +150,7 @@
             :predicted-us [8333 0] :deadline-us [8333 0] :on-missing :drop-display} selection))
     (is (= :closed-plan tag))
     (is (identical? selection (get-in plan [:derivation 1 :selection])))
-    (is (= [4 [3 0] 1 7] (get-in sent [:pending [1 0] :correlation])))
+    (is (= [4 [3 0] surface 7] (get-in sent [:pending [1 0] :correlation])))
     (is (nil? (second (c/transition sent (assoc admit 1 2)))))
     (is (= :discard (first (second (c/transition sent (assoc (contribution s :ui) 1 3))))))
     (is (= :discard (first (second (c/transition sent [:candidate 1 {:attempt-id [1 0]}])))))
@@ -231,16 +217,22 @@
 
 
 (deftest resident-descriptor-reuse
-  (let [[m snapshot] (allocated :u 16)
+  (let [[m snapshot] (allocated :u #{:uniform})
         plan (c/link snapshot compute)
-        [warm _] (apply mock/execute m (rest (:event plan)))
-        s (:custody warm)
-        second-plan (c/link (assoc s :resources (:resources plan)) compute)]
-    (is (= [6 0] (:last-id second-plan)))
-    (is (empty? (get-in second-plan [:event 1 :definitions])))
-    (is (= (get-in second-plan [:event 1]) (second (custodian/step s (:event second-plan)))))
-    (is (= (:address plan) (:address (c/link snapshot compute))))))
-
+        warm (settled m (:commands plan))
+        second-plan (c/link (:boundary warm) compute)]
+    (is (= [:dao.nao.wgpu/pass] (mapv :dao.nao.wgpu/op (:commands second-plan))))
+    (is (= (:address plan) (:address (c/link snapshot compute))))
+    (is (= 3 (:backings (mock/accounting (settled warm (:commands second-plan))))))
+    (doseq [changed [(assoc-in compute [:setup 0 :dao.nao.wgpu/bindings 0 3 :min-size] 32)
+                     (assoc-in compute [:setup 0 :dao.nao.wgpu/vertex]
+                               [{:stride 8 :step :vertex :attrs [[0 0 :float32x2]]}])]]
+      (is (= :stale
+             (try
+               (c/link (:boundary warm) changed)
+               nil
+               (catch #?(:cljd Object :cljs :default :default Exception) ex
+                 (:reason (ex-data ex)))))))))
 
 (defn compose-two
   [a b]
@@ -253,20 +245,18 @@
 
 
 (deftest authored-order-and-hazards
-  (let [first-slot {:segment :x :passes [clear-pass] :commands clear-commands :writes {:layer 1}}
-        last-slot {:segment :y :passes [(-> clear-pass (assoc-in [2 0 1] :load)
-                                            (assoc-in [2 0 3] [0.0 0.0 0.0 0.0]))]
-                   :commands clear-commands :reads {:layer 1}}
+  (let [first-slot {:segment :x :steps [clear-pass] :writes {:layer 1}}
+        last-slot {:segment :y :steps [(assoc-in clear-pass [:colors 0 :load] :load)]
+                   :reads {:layer 1}}
         [tag closed] (compose-two first-slot last-slot)]
     (is (= :closed-plan tag))
-    (is (= [:clear :load] (mapv #(get-in % [2 0 1]) (get-in closed [:event 1 :passes]))))
-    (is (= [1 2] (mapv second (get-in closed [:event 1 :passes]))))
+    (is (= [:clear :load] (mapv #(get-in % [:colors 0 :load])
+                                (get-in closed [:commands 0 :dao.nao.wgpu/steps]))))
     (is (= [:fault :read-hazard] (compose-two first-slot (assoc last-slot :reads {:layer 2}))))
-    (is (= [:fault :incomplete-pass] (compose-two (update first-slot :commands pop) last-slot)))
+    (is (= [:fault :fragment] (compose-two (assoc first-slot :steps {}) last-slot)))
     (is (= [:fault :attachment-hazard]
            (compose-two (assoc first-slot :attachments {:depth {:load :clear :store :discard :shape [64 64]}})
                         (assoc last-slot :attachments {:depth {:load :load :store :store :shape [64 64]}}))))))
-
 
 (deftest semantic-clock-boundary
   (let [s (-> ready
@@ -279,3 +269,47 @@
     (is (= [:skipped :admission] (second (c/transition complete (assoc-in admit [2 :now-us] [6001 0])))))
     (is (= :gap (:fault (feed complete [[:grant 2 {:kind :gap}]]))))
     (is (= 5 (:epoch (feed complete [[:loss 1 {:epoch 5}]]))))))
+
+(deftest planar-bindings-and-authored-mip-order
+  (let [m (mock/open 4)
+        plane (fn [id format]
+                {:dao.nao.wgpu/op :dao.nao.wgpu/resource
+                 :dao.nao.wgpu/id id :dao.nao.wgpu/kind :texture :dao.nao.wgpu/action :put
+                 :dao.nao.wgpu/next-revision [1 0] :dao.nao.wgpu/format format
+                 :dao.nao.wgpu/extent [4 4 1] :dao.nao.wgpu/mips 3
+                 :dao.nao.wgpu/usage #{:sampled :render-attachment}})
+        wgsl (str "@group(0) @binding(0) var src: texture_2d<f32>;\n"
+                  "@group(0) @binding(1) var words: texture_2d<u32>;\n"
+                  "@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0); }\n"
+                  "@fragment fn fs() -> @location(0) vec4f { return vec4f("
+                  "textureLoad(src,vec2i(0),0).r + f32(textureLoad(words,vec2i(0),0).r)); }")
+        program {:dao.nao.wgpu/op :dao.nao.wgpu/program :dao.nao.wgpu/id :video/mips
+                 :dao.nao.wgpu/wgsl wgsl :dao.nao.wgpu/digest (jing/blake3 wgsl)
+                 :dao.nao.wgpu/vertex []
+                 :dao.nao.wgpu/bindings [[[0 0] :texture #{:fragment} {:sample :float :dim :2d}]
+                                         [[0 1] :texture #{:fragment} {:sample :uint :dim :2d}]]}
+        mk-step (fn [from to revision]
+                  {:kind :render
+                   :colors [{:target {:resource :video/nv12 :mip to :dao.nao.wgpu/next-revision revision}
+                             :load :clear :clear [0 0 0 1] :store :store}]
+                   :ops [{:program :video/mips :entry {:vertex "vs" :fragment "fs"}
+                          :dao.nao.wgpu/stencil-reference 0 :draw {:count 3}
+                          :bind {[0 0] {:resource :video/nv12 :mip from}
+                                 [0 1] {:resource :video/p010 :mip 0}}}]})
+        plan (c/link (:boundary m)
+                     {:epoch 4
+                      :setup [(plane :video/nv12 :r8unorm) (plane :video/p010 :r16uint) program]
+                      :steps [(mk-step 0 1 [2 0]) (mk-step 1 2 [3 0])]})
+        commands (:commands plan)
+        [setup pass] [(pop commands) (peek commands)]
+        warm (settled m setup)
+        [done trace] (mock/execute warm pass)
+        [same refusal] (mock/execute warm
+                                     (assoc-in pass [:dao.nao.wgpu/steps 0 :ops 0 :bind [0 0] :mip] 1))]
+    (is (= [0 1] (mapv #(get-in % [:ops 0 :bind [0 0] :mip]) (:dao.nao.wgpu/steps pass))))
+    (is (= [1 2] (mapv #(get-in % [:colors 0 :target :mip]) (:dao.nao.wgpu/steps pass))))
+    (is (= [2 0] (get-in pass [:dao.nao.wgpu/steps 1 :ops 0 :bind [0 0] :revision])))
+    (is (= [3 0] (get-in done [:boundary :backings [4 1] :revision])))
+    (is (some #(= :dao.nao.wgpu/submitted (:dao.nao.wgpu/event %)) (mapcat :facts trace)))
+    (is (= (:boundary warm) (:boundary same)))
+    (is (= :validation (get-in refusal [0 :facts 0 :dao.nao.wgpu/reason])))))

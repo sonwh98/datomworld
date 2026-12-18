@@ -1,5 +1,5 @@
 (ns dao.nao.wgpu.word
-  "Checked unsigned pair arithmetic shared by the wire and residency accounting."
+  "Checked unsigned pair arithmetic shared by command identity, residency and cadence."
   (:refer-clojure :exclude [compare zero?]))
 
 

@@ -1,0 +1,1041 @@
+(ns dao.nao.wgpu.boundary
+  "Pure device ingress and evidence reducer. Effects name work for a host adapter."
+  (:require [dao.host.bytes :as bytes]
+            [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
+            [dao.nao.wgpu.ledger :as ledger]
+            [dao.nao.wgpu.word :as word]
+            [dao.stream.base64 :as base64]))
+
+(defn open
+  ([device epoch] (open device epoch {}))
+  ([device epoch {:keys [budgets max-in-flight max-resources dedup-count] :as options}]
+   (word/check! (word/u32? epoch) :invalid "Invalid epoch")
+   {:device device :epoch epoch :options options :status :ready
+    :ledger (ledger/open (or budgets {}))
+    :max-in-flight (or max-in-flight ledger/transient-cap)
+    :max-resources (or max-resources 4096)
+    :dedup-count (or dedup-count 1024)
+    :last-request word/zero :last-sequence word/zero :last-generation 0
+    :prefix word/zero :certified-prefix word/zero :encode-count word/zero
+    :resources {} :backings {} :programs {} :surfaces {} :surface-generations {}
+    :pending {} :queue {} :requests {} :request-order []}))
+
+(defn- fact
+  [s event request fields]
+  (cond-> (assoc fields :dao.nao.wgpu/device (:device s) :dao.nao.wgpu/epoch (:epoch s) :dao.nao.wgpu/event event)
+    request (assoc :dao.nao.wgpu/request request)))
+
+(defn- output
+  [outcome facts effects]
+  {:dao.stream/outcome outcome :facts facts :effects effects})
+
+(defn- check!
+  [ok reason]
+  (word/check! ok reason (name reason)))
+
+(defn- as-pair
+  [value]
+  (if (word/pair? value) value (word/from-number value)))
+
+(defn- data-length
+  [value]
+  (let [n (count value)]
+    (- (* 3 (quot n 4))
+       (cond
+         (and (>= n 2) (= \= (nth value (- n 2)))) 2
+         (and (pos? n) (= \= (nth value (dec n)))) 1
+         :else 0))))
+
+(defn- buffer-range
+  [{:keys [size]} {:keys [offset] n :size} alignment]
+  (let [start (or offset word/zero)
+        amount (if n (as-pair n) (word/sub size start))]
+    (check! (and (not (word/zero? amount))
+                 (zero? (mod (first start) alignment))
+                 (zero? (mod (first amount) alignment))
+                 (word/<=? (word/add start amount) size)) :validation)
+    [start amount]))
+
+(defn- mip-extent
+  [[width height layers] mip]
+  (loop [w width h height n mip]
+    (if (zero? n) [w h layers]
+        (recur (max 1 (quot w 2)) (max 1 (quot h 2)) (dec n)))))
+
+(defn- image-range
+  [{:keys [extent mips format view-formats]}
+   {:keys [mip layer origin aspect dimension]
+    size :extent mip-count :mips layer-count :layers view-format :format}]
+  (let [mip (or mip 0)
+        _ (check! (<= (+ mip (or mip-count 1)) mips) :validation)
+        [width height layers] (mip-extent extent mip)
+        [x y z] (or origin [0 0 (or layer 0)])
+        [w h d] (or size [width height (or layer-count 1)])
+        [bw bh bp] (ledger/block format)]
+    (check! (and (pos? w) (pos? h) (pos? d)
+                 (<= (+ x w) width) (<= (+ y h) height) (<= (+ z d) layers)
+                 (zero? (mod x bw)) (zero? (mod y bh))
+                 (or (= (+ x w) width) (zero? (mod w bw)))
+                 (or (= (+ y h) height) (zero? (mod h bh)))
+                 (or (nil? view-format) (= view-format format) (contains? view-formats view-format))
+                 (case dimension
+                   :2d (= 1 d)
+                   :cube (and (= w h) (= 6 d))
+                   :cube-array (and (= w h) (zero? (mod d 6)))
+                   true)
+                 (case aspect
+                   :stencil-only (= :depth24plus-stencil8 format)
+                   :depth-only (#{:depth32float :depth24plus-stencil8} format)
+                   true)) :validation)
+    {:origin [x y z] :extent [w h d] :mip mip :aspect (or aspect :all)
+     :row-bytes (* (ledger/ceil-div w bw) bp)
+     :rows (ledger/ceil-div h bh)}))
+
+(defn- pitched-size
+  [{:keys [row-bytes rows extent]} {:keys [bytes-per-row rows-per-image offset]} alignment]
+  (check! (and (>= bytes-per-row row-bytes) (>= rows-per-image rows)
+               (zero? (mod bytes-per-row alignment))) :validation)
+  (let [images (nth extent 2)
+        n (word/add (word/mul (word/from-number bytes-per-row)
+                              (word/from-number (+ rows (* (dec images) rows-per-image))))
+                    (or offset word/zero))]
+    (word/sub n (word/from-number (- bytes-per-row row-bytes)))))
+
+(defn- pin
+  [plan backing]
+  (update plan :pins conj backing))
+
+(defn- reference
+  [s plan {:keys [resource generation revision]
+           expected :dao.nao.wgpu/expected-revision next :dao.nao.wgpu/next-revision}
+   usage]
+  (let [backing (get-in s [:resources resource])
+        desc (get-in s [:backings backing])
+        committed (get (get plan :step-versions (:writes plan)) backing (:revision desc))]
+    (check! (not (contains? (:evicted s) resource)) :needs-upload)
+    (check! (and desc (= generation (:generation desc))) :stale)
+    (check! (not (:unreadable? desc)) :stale)
+    (check! (not (contains? (:writer-claims s) backing)) :busy)
+    (check! (or (nil? usage) (contains? (:usage desc) usage)) :validation)
+    (if next
+      (do
+        (check! (and (= expected committed) (= next (word/add committed word/one))) :stale)
+        [(-> (pin plan backing) (assoc-in [:writes backing] next)) desc])
+      (do (check! (= revision committed) :stale)
+          [(pin plan backing) desc]))))
+
+(defn- upload
+  [s plan {:keys [data layout] :as ref}]
+  (let [[plan desc] (reference s plan ref :copy-dst)
+        size (data-length data)]
+    (case (:kind desc)
+      :buffer (buffer-range desc (assoc ref :size size) 4)
+      :texture (check! (and layout (word/<=? (pitched-size (image-range desc ref) layout 1)
+                                              (word/from-number size))) :validation)
+      (check! false :validation))
+    (-> plan (update :upload-bytes word/add (word/from-number size))
+        (update :upload-layouts conj [(:kind desc) (:usage desc) layout size data]))))
+
+(defn- next-generation
+  [s]
+  (let [n (inc (:last-generation s))]
+    (check! (word/u32? n) :capacity)
+    n))
+
+(defn- resource-plan
+  [s plan {id :dao.nao.wgpu/id action :dao.nao.wgpu/action kind :dao.nao.wgpu/kind size :dao.nao.wgpu/size usage :dao.nao.wgpu/usage
+           extent :dao.nao.wgpu/extent format :dao.nao.wgpu/format mips :dao.nao.wgpu/mips samples :dao.nao.wgpu/samples lease :dao.nao.wgpu/lease
+           data :dao.nao.wgpu/data layout :dao.nao.wgpu/layout revision :dao.nao.wgpu/next-revision generation :dao.nao.wgpu/generation
+           expected :dao.nao.wgpu/expected-revision digest :dao.nao.wgpu/digest reconstructible? :dao.nao.wgpu/reconstructible?
+           offset :dao.nao.wgpu/offset mip :dao.nao.wgpu/mip origin :dao.nao.wgpu/origin aspect :dao.nao.wgpu/aspect
+           view-formats :dao.nao.wgpu/view-formats}]
+  (let [prior (get-in s [:resources id])
+        old (get-in s [:backings prior])
+        owned-version? (and old (= expected (:revision old)) (= generation (:generation old)))]
+    (case action
+      :release (do
+                 (check! (and old (or (and (nil? expected) (nil? generation)) owned-version?)) :stale)
+                 (check! (not (contains? (:writer-claims s) prior)) :busy)
+                 (assoc plan :release id :retire prior))
+      :patch (let [atlas? (contains? (get-in s [:options :atlas-ids]) id)
+                   predecessor (and atlas? (get-in s [:writer-claims prior]))
+                   prior-write (when predecessor (get-in s [:pending predecessor]))
+                   _ (check! old :stale)
+                   _ (check! (= kind (:kind old)) :validation)
+                   _ (when predecessor (check! (and (= prior (:atlas prior-write))
+                                                    (= :waiting-atlas (:status prior-write))) :busy))
+                   projected (cond-> s
+                               predecessor (-> (update :writer-claims dissoc prior)
+                                               (assoc-in [:backings prior :revision] (get-in prior-write [:writes prior]))))]
+               (upload projected (cond-> plan atlas? (assoc :atlas prior))
+                       (cond-> {:resource id :generation generation :dao.nao.wgpu/expected-revision expected
+                                :dao.nao.wgpu/next-revision revision :data data}
+                         (= kind :buffer) (assoc :offset offset)
+                         (= kind :texture) (assoc :layout layout :mip mip :origin origin
+                                                  :aspect aspect :extent extent))))
+      :put (let [restore (get-in s [:evicted id])
+                 g (if restore (:generation restore) (next-generation s))
+                 backing [(:epoch s) g]
+                 provider (get-in s [:options :imports lease])
+                 active (get-in s [:leases lease])
+                 plane? (and lease (= kind :texture))
+                 provider-backing (when plane? [:lease lease])
+                 desc {:id id :kind kind :size (when size (as-pair size)) :format format
+                       :extent extent :mips (or mips 1) :samples (or samples 1)
+                       :usage usage :revision revision :generation g :lease lease :digest digest :view-formats view-formats}
+                 est (case kind
+                       :buffer (:size desc)
+                       :texture (apply ledger/texture-bytes (concat extent [mips samples format]))
+                       :import (:bytes provider))]
+             (check! (if restore
+                       (= [generation revision digest] ((juxt :generation :revision :digest) restore))
+                       (if old owned-version? (and (nil? expected) (nil? generation)))) :stale)
+             (when-not restore
+               (check! (= revision (if old (word/add expected word/one) word/one)) :stale))
+             (check! (not (contains? (:writer-claims s) prior)) :busy)
+             (check! (and (word/pair? est) (not (word/zero? est))) :validation)
+             (when lease
+               (check! (and (:valid? provider)
+                            (word/pair? (:bytes provider))
+                            (not (word/zero? (:bytes provider)))) :provider)
+               (if plane?
+                 (let [plane (get-in provider [:planes id])]
+                   (check! (and (= [format extent] ((juxt :format :extent) plane))
+                                (= 1 mips samples) (not old) (not reconstructible?)
+                                (or (and active (= provider-backing (:provider-backing active))
+                                         (not (contains? (:planes active) id)))
+                                    (and (nil? active) (not (contains? (:leases-used s) lease)))))
+                           :provider))
+                 (check! (not (contains? (:leases-used s) lease)) :provider))
+               (when-not active
+                 (check! (< (count (:leases s)) (get-in s [:options :max-leases] 32)) :capacity)))
+             (when restore
+               (check! (and data (= digest (jing/blake3-bytes (base64/decode data)))
+                            (= (select-keys desc [:kind :size :extent :format :mips :samples :usage :view-formats])
+                               (select-keys restore [:kind :size :extent :format :mips :samples :usage :view-formats]))) :validation))
+             (when reconstructible? (check! (and digest (not= kind :import)) :validation))
+             (when data
+               (check! (contains? usage :copy-dst) :validation)
+               (if (= :buffer kind)
+                 (buffer-range desc {:size (data-length data)} 4)
+                 (check! (and (= 1 samples) layout
+                              (word/<=? (pitched-size (image-range desc {:extent extent}) layout 1)
+                                        (word/from-number (data-length data)))) :validation)))
+             (cond-> (-> plan
+                 (assoc :put [id backing desc] :retire prior :generation (when-not restore g)
+                        :lease lease :provider-backing provider-backing :upload-bytes (if data (word/from-number (data-length data)) word/zero)
+                        :upload-layouts (if data [[kind usage layout (data-length data) data]] []))
+                 (update :rows conj [backing (assoc (ledger/charge est (if (= kind :import) #{:import} #{}))
+                                                  :evictable? (boolean reconstructible?))]))
+               (and plane? (nil? active))
+               (update :rows conj [provider-backing (ledger/charge (:bytes provider) #{:import})]))))))
+
+(defn- program-plan
+  [s plan {id :dao.nao.wgpu/id digest :dao.nao.wgpu/digest wgsl :dao.nao.wgpu/wgsl bindings :dao.nao.wgpu/bindings vertex :dao.nao.wgpu/vertex}]
+  (let [module [:module digest]
+        descriptor {:module module :digest digest :bindings (vec (sort-by first bindings)) :vertex vertex
+                    :source-size (word/from-number (count (command/utf8 wgsl)))}]
+    (check! (or (nil? (get-in s [:programs id])) (= descriptor (get-in s [:programs id]))) :stale)
+    (cond-> (assoc plan :program [id descriptor])
+      (nil? (get-in s [:ledger :entries module]))
+      (update :rows conj [module (ledger/charge (ledger/pipeline-bytes :shader-module (:source-size descriptor))
+                                                #{:pipeline})]))))
+
+(declare add-view)
+
+(defn- bind-resource
+  [s plan [_ kind _ params] v]
+  (if (= kind :sampler)
+    (do
+      (check! (and (:sampler v)
+                   (= (= :comparison (:kind params)) (contains? (:sampler v) :compare))) :validation)
+      plan)
+    (let [usage (case kind :uniform :uniform (:storage :read-only-storage) :storage
+                      :texture :sampled :storage-texture :storage-binding :external nil)
+          [plan desc] (reference s plan v usage)
+          change? (contains? v :dao.nao.wgpu/next-revision)]
+      (check! (= change? (boolean (or (= kind :storage)
+                                     (and (= kind :storage-texture) (not= :read-only (:access params)))))) :validation)
+      (case kind
+        (:uniform :storage :read-only-storage)
+        (let [dynamic-offset (get v :dynamic-offset 0)
+              [start amount] (buffer-range desc v 4)]
+          (check! (and (= :buffer (:kind desc))
+                       (word/<=? (as-pair (get params :min-size 0)) amount)
+                       (if (:dynamic? params)
+                         (and (zero? (mod dynamic-offset 256))
+                              (word/<=? (word/add (word/add start amount) (word/from-number dynamic-offset))
+                                         (:size desc)))
+                         (zero? dynamic-offset))) :validation))
+        :external (check! (= :import (:kind desc)) :validation)
+        :texture (do
+                   (check! (= (:dim params) (get v :dimension (:dim params))) :validation)
+                   (image-range desc (assoc v :dimension (:dim params)))
+                   (check! (and (= (boolean (:multisampled? params)) (> (:samples desc) 1))
+                                (= (:sample params)
+                                   (case (:format desc)
+                                     (:r16uint :r32uint) :uint
+                                     (:depth24plus-stencil8 :depth32float) :depth
+                                     :rgba16float (if (contains? (get-in s [:options :features]) :float16-filterable)
+                                                    :float :unfilterable-float)
+                                     :float))) :validation))
+        :storage-texture
+        (do (check! (= (:dim params) (get v :dimension (:dim params))) :validation)
+            (image-range desc (assoc v :dimension (:dim params)))
+            (check! (and (= (get v :format (:format desc)) (:format params))
+                         (or (= :write-only (:access params))
+                             (contains? (get-in s [:options :features]) :storage-read-write))) :unsupported)))
+      (if (#{:texture :storage-texture} kind) (add-view plan desc v) plan))))
+
+(defn- add-pipeline
+  [s plan step {:keys [program entry constants state specialization-digest] :as op}]
+  (let [{:keys [module digest bindings vertex source-size] :as spec} (get-in s [:programs program])
+        key [:pipeline (jing/segment-key [digest bindings vertex (:kind step) entry constants
+                                          specialization-digest state (:formats step)])]
+        decls (map first bindings)
+        bound (:bind op)
+        _ (check! spec :stale)
+        _ (check! (= (set decls) (set (keys bound))) :validation)
+        plan (reduce (fn [plan [slot :as declaration]] (bind-resource s plan declaration (get bound slot)))
+                     plan bindings)
+        plan (reduce (fn [plan [_ v]]
+                       (let [[plan desc] (reference s plan v :vertex)]
+                         (buffer-range desc v 4)
+                         plan))
+                     plan (:vertices op))
+        plan (if-let [v (:index op)]
+               (let [[plan desc] (reference s plan v :index)]
+                 (buffer-range desc v (if (= :uint16 (:format v)) 2 4))
+                 plan)
+               plan)]
+    (check! (= (boolean (get-in op [:draw :indexed?])) (boolean (:index op))) :validation)
+    (let [entries (into {} (map (fn [[slot binding]]
+                                  [slot (if-let [id (:resource binding)]
+                                          (-> binding
+                                              (dissoc :resource :generation :revision :dynamic-offset
+                                                      :dao.nao.wgpu/expected-revision :dao.nao.wgpu/next-revision)
+                                              (assoc :backing (get-in s [:resources id])))
+                                          binding)])) bound)
+          group [:bind-group (jing/segment-key [key entries])]]
+      (cond-> (-> (reduce (fn [p [_ entry]]
+                           (if-let [backing (get-in s [:resources (:resource entry)])]
+                             (update-in p [:children backing] (fnil conj #{}) group)
+                             p))
+                         plan bound)
+                  (pin module) (pin key))
+      (and (nil? (get-in s [:ledger :entries key])) (not (contains? (:new-pipelines plan) key)))
+      (-> (update :new-pipelines conj key)
+          (update :rows conj [key (assoc (ledger/charge (ledger/pipeline-bytes
+                                                          (if (= :compute (:kind step))
+                                                            :compute-pipeline :render-pipeline)
+                                                          source-size) #{:pipeline})
+                                        :evictable? true :parents #{module})]))))))
+
+(defn- add-view
+  [plan desc spec]
+  (let [backing [(:dao.nao.wgpu/epoch (:command plan)) (:generation desc)]
+        view [:view (select-keys spec [:mip :mips :layer :layers :dimension :format :aspect])]]
+    (update-in plan [:children backing] (fnil conj #{}) view)))
+
+(defn- attachment
+  [s plan surface target write?]
+  (if (= :surface target)
+    (do (check! (and surface write?) :validation) [plan [(:format surface) 1]])
+    (let [[plan desc] (reference s plan target :render-attachment)]
+      (check! (= write? (contains? target :dao.nao.wgpu/next-revision)) :validation)
+      (image-range desc target)
+      [(add-view plan desc target) [(get target :format (:format desc)) (:samples desc)]])))
+
+(defn- copy-step
+  [s plan {:keys [op source destination extent layout size]}]
+  (let [[plan src] (reference s plan source :copy-src)
+        [plan dst] (reference s plan destination :copy-dst)
+        _ (check! (and (contains? source :revision)
+                       (contains? destination :dao.nao.wgpu/next-revision)) :validation)
+        buffer-src? (#{:buffer-to-buffer :buffer-to-texture} op)
+        buffer-dst? (#{:buffer-to-buffer :texture-to-buffer} op)
+        image-src (when-not buffer-src? (image-range src (assoc source :extent extent)))
+        image-dst (when-not buffer-dst? (image-range dst (assoc destination :extent extent)))
+        amount (if (= op :buffer-to-buffer) (as-pair size)
+                   (when (or buffer-src? buffer-dst?) (pitched-size (or image-src image-dst) layout 256)))]
+    (check! (and (= (boolean buffer-src?) (= :buffer (:kind src)))
+                 (= (boolean buffer-dst?) (= :buffer (:kind dst)))
+                 (= 1 (:samples src) (:samples dst))) :validation)
+    (when (and image-src image-dst)
+      (check! (and (= (:format src) (:format dst)) (= (:extent image-src) (:extent image-dst))) :validation))
+    (when buffer-src? (buffer-range src (assoc source :size amount) 4))
+    (when buffer-dst? (buffer-range dst (assoc destination :size amount) 4))
+    (when (= (:resource source) (:resource destination))
+      (if buffer-src?
+        (let [a (:offset source word/zero)
+              b (:offset destination word/zero)]
+          (check! (or (word/<=? (word/add a amount) b)
+                      (word/<=? (word/add b amount) a)) :validation))
+        (check! (or (not= (:mip image-src) (:mip image-dst))
+                    (some true? (map (fn [a an b bn]
+                                       (or (<= (+ a an) b) (<= (+ b bn) a)))
+                                     (:origin image-src) (:extent image-src)
+                                     (:origin image-dst) (:extent image-dst)))) :validation)))
+    plan))
+
+(defn- subresources-overlap?
+  [a b]
+  (and (map? a) (map? b) (= (:resource a) (:resource b))
+       (every? (fn [[k span]]
+                 (let [x (get a k 0) y (get b k 0)]
+                   (and (< x (+ y (get b span 1))) (< y (+ x (get a span 1))))))
+               [[:mip :mips] [:layer :layers]])))
+
+(defn- render-step
+  [s plan config {:keys [ops colors depth-stencil] :as step}]
+  (let [targets (cond-> (into [] (mapcat #(keep % [:target :resolve])) colors)
+                  depth-stencil (conj (:target depth-stencil)))
+        sampled (mapcat (comp vals :bind) ops)
+        _ (doseq [target targets, binding sampled]
+            (check! (not (subresources-overlap? target binding)) :validation))
+        _ (doseq [[i target] (map-indexed vector targets), other (drop (inc i) targets)]
+            (check! (and (not (and (= :surface target) (= :surface other)))
+                         (not (subresources-overlap? target other))) :validation))
+        [plan attachments] (reduce (fn [[p signatures] {:keys [target resolve]}]
+                                     (let [[p [format samples :as signature]] (attachment s p config target true)
+                                           [p [resolved resolved-samples]]
+                                           (if resolve (attachment s p config resolve true) [p signature])]
+                                       (check! (and (= format resolved)
+                                                    (or (nil? resolve) (= [4 1] [samples resolved-samples])))
+                                               :validation)
+                                       [p (conj signatures signature)]))
+                                   [plan []] colors)
+        depth-writes? (boolean (and depth-stencil
+                                    (or (not (:depth-read-only? depth-stencil))
+                                        (and (:stencil-store depth-stencil)
+                                             (not (:stencil-read-only? depth-stencil))))))
+        [plan depth] (if depth-stencil
+                       (attachment s plan config (:target depth-stencil) depth-writes?)
+                       [plan nil])
+        [depth-format] depth
+        formats (mapv first attachments)
+        samples (map second (cond-> attachments depth (conj depth)))
+        sample-count (or (first samples) 1)]
+    (check! (every? #(= sample-count %) samples) :validation)
+    (when depth-format (check! (#{:depth24plus-stencil8 :depth32float} depth-format) :validation))
+    (when (some #(contains? depth-stencil %)
+                [:stencil-load :stencil-store :stencil-clear :stencil-read-only?])
+      (check! (= :depth24plus-stencil8 depth-format) :validation))
+    (reduce (fn [plan {:keys [state] :as op}]
+              (when-let [targets (:targets state)]
+                (check! (= formats (mapv :format targets)) :validation))
+              (when-let [descriptor (:depth-stencil state)]
+                (check! (and (= depth-format (:format descriptor))
+                             (or depth-writes? (not (:write? descriptor)))) :validation)
+                (when (or (:stencil-front descriptor) (:stencil-back descriptor))
+                  (check! (= :depth24plus-stencil8 depth-format) :validation)))
+              (check! (= sample-count (get-in state [:multisample :count] 1)) :validation)
+              (add-pipeline s plan (assoc step :formats [formats depth-format sample-count]) op))
+            plan ops)))
+
+(defn- pass-plan
+  [s plan {steps :dao.nao.wgpu/steps uploads :dao.nao.wgpu/uploads
+           surface :dao.nao.wgpu/surface presenting? :dao.nao.wgpu/present?}]
+  (let [{:keys [slot generation]} surface
+        config (get-in s [:surfaces slot])]
+    (when surface (check! (and config (= generation (:generation config))) :stale))
+    (when presenting? (check! (not (contains? (:surface-credits s) slot)) :busy))
+    (reduce
+      (fn [plan {:keys [kind ops] :as step}]
+        (let [plan (assoc plan :step-versions (:writes plan))]
+          (dissoc (case kind
+                    :copy (copy-step s plan step)
+                    :compute (reduce #(add-pipeline s %1 step %2) plan ops)
+                    :render (render-step s plan config step))
+                  :step-versions)))
+      (reduce (partial upload s)
+              (cond-> plan config (pin (:backing config)) presenting? (assoc :presentation surface))
+              uploads)
+      steps)))
+
+(defn- readback-plan
+  [s plan {src :dao.nao.wgpu/source format :dao.nao.wgpu/format}]
+  (let [[plan desc] (reference s plan src :copy-src)
+        result (if (= :buffer (:kind desc))
+                 (let [[offset n] (buffer-range desc src 4)]
+                   (check! (and (nil? format) (contains? src :size)) :validation)
+                   {:dao.nao.wgpu/offset offset :dao.nao.wgpu/size n :length n})
+                 (let [[x y w h] (:rect src)
+                       _ (check! (and (= format (:format desc)) (some? format)
+                                      (= 1 (:samples desc)) (pos? (or w 0)) (pos? (or h 0))) :validation)
+                       image (image-range desc (assoc src :origin [x y (get src :layer 0)]
+                                                     :extent [w h 1]))
+                       stride (* 256 (ledger/ceil-div (:row-bytes image) 256))]
+                   {:dao.nao.wgpu/format format :dao.nao.wgpu/extent [w h] :dao.nao.wgpu/stride stride
+                    :length (word/mul (word/from-number stride) (word/from-number h))}))]
+    (check! (word/<=? (:length result) (word/from-number command/blob-max)) :capacity)
+    (assoc plan :readback result)))
+
+(defn- surface-plan
+  [s plan {slot :dao.nao.wgpu/slot action :dao.nao.wgpu/action generation :dao.nao.wgpu/generation
+           extent :dao.nao.wgpu/extent format :dao.nao.wgpu/format alpha :dao.nao.wgpu/alpha transfer :dao.nao.wgpu/transfer}]
+  (let [old (get-in s [:surfaces slot])
+        config (get-in s [:options :surfaces slot])]
+    (check! (and config (> generation (get-in s [:surface-generations slot] 0))) :stale)
+    (check! (not (contains? (:surface-credits s) slot)) :busy)
+    (if (= :detach action)
+      (assoc plan :surface [slot generation nil] :retire (:backing old))
+      (let [backing [:surface slot generation]
+            count (:backings config)]
+        (check! (and (word/u32? count) (pos? count)) :validation)
+        (check! (or old (< (clojure.core/count (:surfaces s)) ledger/surface-cap)) :capacity)
+        (-> plan
+            (assoc :surface [slot generation {:backing backing :generation generation :format format
+                                              :extent extent :alpha alpha :transfer transfer
+                                              :milestone (:milestone config)}]
+                   :retire (:backing old))
+            (update :rows conj [backing (ledger/charge
+                                           (word/mul (ledger/texture-bytes (first extent) (second extent) 1 1 1 format)
+                                                     (word/from-number count)) #{})]))))))
+
+(defn- plan
+  [s {op :dao.nao.wgpu/op request :dao.nao.wgpu/request :as c}]
+  (let [base {:command c :status :reserved :pins #{} :writes {} :rows []
+              :new-pipelines #{} :upload-bytes word/zero :upload-layouts []}
+        p (case op
+            :dao.nao.wgpu/resource (resource-plan s base c)
+            :dao.nao.wgpu/program (program-plan s base c)
+            :dao.nao.wgpu/pass (pass-plan s base c)
+            :dao.nao.wgpu/readback (readback-plan s base c)
+            :dao.nao.wgpu/surface (surface-plan s base c))
+        upload-key (when-not (word/zero? (:upload-bytes p))
+                     [:upload (jing/segment-key [(:epoch s) (:upload-layouts p)
+                                                (:dao.nao.wgpu/data c)])])
+        phase (get-in s [:ledger :entries upload-key :phase])]
+    (check! (not= phase :quarantined-destroy) :busy)
+    (cond-> (dissoc p :upload-layouts)
+      upload-key (-> (assoc :upload-key upload-key) (pin upload-key))
+      (and upload-key (nil? phase))
+      (update :rows conj [upload-key (assoc (ledger/charge (:upload-bytes p) #{:transient})
+                                          :transient? true)])
+      (:readback p)
+      (update :rows conj [[:readback request] (ledger/charge (get-in p [:readback :length]) #{:readback})]))))
+
+(defn- protected-backings
+  [s]
+  (into #{} (mapcat (fn [{:keys [pins rows retire]}]
+                     (cond-> (into pins (map first) rows) retire (conj retire))))
+        (vals (:pending s))))
+
+(defn- remember
+  [s request digest]
+  (let [s (-> s (assoc :last-request request)
+              (assoc-in [:requests request] digest)
+              (update :request-order conj request))
+        excess (- (count (:request-order s)) (:dedup-count s))]
+    (if (pos? excess)
+      (let [[old] (:request-order s)]
+        (-> s (update :requests dissoc old) (update :request-order subvec 1)))
+      s)))
+
+(defn- atlas-wait?
+  [s request backing]
+  (and backing
+       (some (fn [[prior {:keys [pins]}]]
+               (and (neg? (word/compare prior request)) (contains? pins backing)))
+             (:pending s))))
+
+(defn- settle-atlas
+  [s]
+  (if (or (not= :ready (:status s))
+          (some #(#{:reserved :dispatched :unknown :reclaiming :waiting-budget} (:status %)) (vals (:pending s))))
+    [s []]
+    (let [[[request p]] (sort-by (fn [[[lo hi]]] [hi lo])
+                                 (filter (fn [[_ p]] (= :waiting-atlas (:status p))) (:pending s)))]
+      (if (and p (not (atlas-wait? s request (:atlas p))))
+        [(assoc-in s [:pending request :status] :reserved)
+         [{:effect :dispatch :command (:command p)}]]
+        [s []]))))
+
+(defn- acquire-lease
+  [s lease provider-backing [id backing]]
+  (let [entry (get-in s [:leases lease]
+                      {:backings #{} :planes #{} :provider-backing provider-backing
+                       :fenced? (not (get-in s [:options :imports lease :fence-required?]))})]
+    (-> s (update :leases-used (fnil conj #{}) lease)
+        (assoc-in [:leases lease] (-> entry (update :backings conj backing)
+                                     (update :planes conj id))))))
+
+(defn- release-lease-backing
+  [s lease backing]
+  (let [{:keys [backings provider-backing]} (get-in s [:leases lease])]
+    (if-not (contains? backings backing)
+      [s []]
+      (let [remaining (disj backings backing)]
+        (if (seq remaining)
+          [(assoc-in s [:leases lease :backings] remaining) []]
+          [(cond-> (update s :leases dissoc lease)
+             (= :live (get-in s [:ledger :entries provider-backing :phase]))
+             (update :ledger #(-> % (ledger/quarantine provider-backing)
+                                  (ledger/destroyed provider-backing))))
+           [{:effect :return-lease :lease lease}]])))))
+
+(defn- reserve-dispatch
+  [s request digest {:keys [command pins rows generation lease provider-backing put writes presentation atlas] :as p}]
+  (let [wait? (atlas-wait? s request atlas)]
+    [(cond-> (-> (if digest (remember s request digest) s)
+               (assoc-in [:pending request] (assoc p :status (if wait? :waiting-atlas :reserved)))
+               (update :ledger ledger/reserve rows)
+               (update :encode-count word/add word/one)
+               (update :ledger ledger/touch pins (word/add (:encode-count s) word/one))
+               (update :writer-claims merge (zipmap (keys writes) (repeat request))))
+     generation (assoc :last-generation generation)
+     lease (acquire-lease lease provider-backing put)
+     presentation (assoc-in [:surface-credits (:slot presentation)] request))
+     (output :dao.stream/ok [] (if wait? [] [{:effect :dispatch :command command}]))]))
+
+(declare schedule-destruction)
+
+(defn- start-reclaim
+  [s request p victims]
+  (let [reclaim (reduce (fn [state backing]
+                          (let [{:keys [id] :as version} (get-in state [:backings backing])]
+                            (cond-> (-> state (update :ledger ledger/quarantine backing)
+                                        (assoc-in [:destroy-work backing] request))
+                              version (-> (update :resources dissoc id)
+                                          (assoc-in [:evicted id] version)))))
+                        (assoc-in s [:pending request] (assoc p :status :reclaiming :victims (set victims)))
+                        victims)
+        [scheduled effects] (schedule-destruction reclaim)]
+    [scheduled
+     (output :dao.stream/ok
+             (into [] (keep (fn [backing]
+                              (when-let [{:keys [id revision generation digest]} (get-in s [:backings backing])]
+                                (fact s :dao.nao.wgpu/evicted request
+                                      {:dao.nao.wgpu/id id :dao.nao.wgpu/revision revision
+                                       :dao.nao.wgpu/generation generation :dao.nao.wgpu/digest digest
+                                       :dao.nao.wgpu/reason :needs-upload})))) victims)
+             effects)]))
+
+(defn- protected-for-plan
+  [s {:keys [pins retire]}]
+  (cond-> (into (protected-backings s) pins) retire (conj retire)))
+
+(defn- after-certified-retirement
+  [s p]
+  (let [outstanding (into {} (remove (fn [[_ command]] (= :submitted (:status command)))) (:pending s))]
+    (and (< (count outstanding) (count (:pending s)))
+         (ledger/reclamation (:ledger s) (map second (:rows p))
+                             (protected-for-plan (assoc s :pending outstanding) p)))))
+
+(defn- settle-admission
+  [s]
+  (if-let [[request p] (when (= :ready (:status s))
+                        (first (filter (fn [[_ p]] (= :waiting-budget (:status p))) (:pending s))))]
+    (let [protected (protected-for-plan (update s :pending dissoc request) p)
+          victims (ledger/reclamation (:ledger s) (map second (:rows p)) protected)]
+      (cond
+        (seq victims) (start-reclaim s request p victims)
+        (some? victims) (reserve-dispatch s request nil p)
+        :else [s {:facts [] :effects []}]))
+    [s {:facts [] :effects []}]))
+
+(defn append!
+  "Return [state outcome]. Validation, references and budget checks precede
+   every state change. The host may execute only an explicit :dispatch effect."
+  [s c]
+  (let [request (:dao.nao.wgpu/request c)]
+    (cond
+      (= :closed (:status s)) [s (output :dao.stream/closed [] [])]
+      (not= :ready (:status s)) [s (assoc (output :dao.stream/full [] []) :dao.stream/retry? true)]
+      :else
+      (try
+        (let [c (command/normalize c)
+              encoded (command/canonical-bytes c)
+              held (word/from-number (bytes/length encoded))
+              digest (jing/blake3-bytes encoded)
+              recorded (get-in s [:requests request])]
+          (check! (= (:epoch s) (:dao.nao.wgpu/epoch c)) :stale)
+          (cond
+            recorded
+            (do (check! (= digest recorded) :validation)
+                [s (assoc (output :dao.stream/ok [] []) :duplicate? true)])
+            :else
+            (do
+              (check! (pos? (word/compare request (:last-request s))) :stale)
+              (check! (and (< (count (:pending s)) (:max-in-flight s))
+                           (not-any? #(#{:reserved :reclaiming :waiting-budget :dispatched :unknown} (:status %)) (vals (:pending s)))) :busy)
+              (let [{:keys [rows children program] :as p} (assoc (plan s c) :command-bytes held)
+                    pending-bytes (reduce word/add held (keep :command-bytes (vals (:pending s))))
+                    current-children (into {} (map (fn [[id xs]] [id (set xs)])) (:backing-children s))
+                    next-children (merge-with into current-children children)
+                    metadata (if (or (not= current-children next-children)
+                                     (and program (not= (get (:programs s) (first program)) (second program))))
+                               (let [next-programs (cond-> (:programs s) program (assoc (first program) (second program)))]
+                                 (bytes/length (jing/canonical-bytes [next-programs next-children])))
+                               0)]
+                (check! (word/<=? pending-bytes (word/from-number
+                                                 (get-in s [:options :max-held-command-bytes] (* 128 ledger/mib)))) :capacity)
+                (check! (<= metadata (get-in s [:options :max-metadata-bytes] (* 32 ledger/mib))) :capacity)
+                (check! (<= (+ (count (get-in s [:ledger :entries])) (count rows)) (:max-resources s)) :capacity)
+                (check! (word/<=? (:upload-bytes p) (word/from-number command/blob-max)) :capacity)
+                (when (:upload-key p)
+                  (check! (< (count (filter :upload-key (vals (:pending s)))) ledger/transient-cap) :busy))
+                (let [victims (ledger/reclamation (:ledger s) (map second rows) (protected-for-plan s p))]
+                  (cond
+                    (seq victims) (start-reclaim (remember s request digest) request p victims)
+                    (some? victims) (reserve-dispatch s request digest p)
+                    (after-certified-retirement s p)
+                    [(assoc-in (remember s request digest) [:pending request] (assoc p :status :waiting-budget))
+                     (output :dao.stream/ok [] [])]
+                    :else (check! false :capacity)))))))
+        (catch #?(:cljd Object :cljs :default :default Exception) e
+          (let [reason (get (ex-data e) :reason :invalid)]
+            (case reason
+              :invalid [s (output :dao.stream/invalid-value [] [])]
+              :busy [s (assoc (output :dao.stream/full [] []) :dao.stream/retry? true)]
+              [s (output :dao.stream/ok [(fact s :dao.nao.wgpu/refused request {:dao.nao.wgpu/reason reason})] [])])))))))
+
+(defn- drop-backing
+  [s id]
+  (-> s (update :ledger #(-> % (ledger/quarantine id) (ledger/destroyed id)))
+      (update :backings dissoc id)
+      (update :retirement disj id)))
+
+(defn- release-claims
+  [claims request writes]
+  (reduce (fn [claims backing]
+            (if (= request (get claims backing)) (dissoc claims backing) claims))
+          claims (keys writes)))
+
+(defn- publish
+  [s request {:keys [put release program surface writes retire children]}]
+  (let [[id backing desc] put
+        [program-id specification] program
+        [slot generation config] surface]
+    (cond-> (reduce-kv (fn [s backing revision]
+                        (assoc-in s [:backings backing :revision] revision))
+                      (update s :writer-claims release-claims request writes) writes)
+      (seq children) (update :backing-children
+                             (fn [prior]
+                               (reduce-kv (fn [prior backing views]
+                                            (update prior backing (fn [existing]
+                                                                    (vec (sort-by (juxt first pr-str) (into (set existing) views))))))
+                                          prior children)))
+      put (-> (assoc-in [:resources id] backing)
+              (assoc-in [:backings backing] desc)
+              (update :evicted dissoc id))
+      release (update :resources dissoc release)
+      retire (update :retirement (fnil conj #{}) retire)
+      program (assoc-in [:programs program-id] specification)
+      surface (assoc-in [:surface-generations slot] generation)
+      config (assoc-in [:surfaces slot] config)
+      (and surface (nil? config)) (update :surfaces dissoc slot))))
+
+(defn- allocation-order
+  [s id]
+  (let [[lo hi] (get-in s [:ledger :entries id :alloc-seq])] [hi lo]))
+
+(defn- schedule-destruction
+  [s]
+  (if (not= :ready (:status s))
+    [s []]
+    (reduce (fn [[state effects] backing]
+              (let [child (first (get-in state [:backing-children backing]))
+                    request (get-in state [:destroy-work backing])]
+                (if (or (contains? (:destroy-inflight state) backing)
+                        (and child (or (contains? (:child-destruction state) child)
+                                       (contains? (:failed-children state) child))))
+                  [state effects]
+                  [(cond-> (assoc-in state [:destroy-inflight backing] child)
+                     child (assoc-in [:child-destruction child] backing))
+                   (conj effects {:effect :destroy :backing backing :request request :child child})])))
+            [s []] (sort-by #(allocation-order s %) (keys (:destroy-work s))))))
+
+(defn- reap
+  [s]
+  (let [pinned (protected-backings s)
+        eligible? (fn [backing]
+                    (let [lease (get-in s [:backings backing :lease])]
+                      (and (not (contains? pinned backing))
+                           (or (nil? lease) (get-in s [:leases lease :fenced?])))))
+        transient (into #{} (keep (fn [[id {:keys [transient? last-used-frame phase]}]]
+                                    (when (and transient? (= phase :live)
+                                               (word/<=? [4 0] (word/sub (:encode-count s) last-used-frame)))
+                                      id)))
+                        (get-in s [:ledger :entries]))]
+    (reduce (fn [state id]
+              (-> state (update :retirement disj id)
+                  (update :ledger ledger/quarantine id)
+                  (assoc-in [:destroy-work id] nil)))
+            s (filter eligible? (into transient (:retirement s))))))
+
+(defn- settle-prefix
+  [s]
+  (loop [s s]
+    (if (= (:prefix s) (:certified-prefix s))
+      s
+      (let [sequence (word/add (:prefix s) word/one)
+            request (get-in s [:queue sequence])
+            p (get-in s [:pending request])]
+        (if (and p (#{:submitted :failed} (:status p)))
+          (let [s (-> s (assoc :prefix sequence)
+                      (update :queue dissoc sequence)
+                      (update :pending dissoc request))]
+            (recur (if (or (:readback p) (contains? (set (vals (:surface-credits s))) request))
+                     (assoc-in s [:pending request] (assoc (dissoc p :upload-key) :pins #{} :rows [] :retired? true))
+                     s)))
+          s)))))
+
+(defn- failed-writes
+  [s request {:keys [writes put upload-key atlas]}]
+  (let [s (reduce (fn [s backing]
+                    (assoc-in s [:backings backing :unreadable?] true)) s (keys writes))]
+    (cond-> (-> s (update :writer-claims release-claims request writes)
+                (update :surface-credits #(into {} (remove (fn [[_ r]] (= r request))) %)))
+      put (-> (assoc-in [:backings (second put)] (assoc (nth put 2) :unreadable? true))
+              (update :retirement (fnil conj #{}) (second put))
+              (update :resources (fn [resources]
+                                   (if (= (second put) (get resources (first put)))
+                                     (dissoc resources (first put)) resources))))
+      upload-key (update :retirement (fnil conj #{}) upload-key)
+      atlas (assoc :status :lost))))
+
+(defn- cancel-reservation
+  [s request p]
+  (-> s
+      (update :ledger (fn [l] (reduce (fn [l [id]] (-> l (ledger/issue id) (ledger/cancel-create id)))
+                                      l (:rows p))))
+      (update :pending dissoc request)
+      (update :writer-claims release-claims request (:writes p))
+      (update :surface-credits dissoc (get-in p [:presentation :slot]))))
+
+(defn- rejected-reservation
+  [s request p refusal]
+  (let [atlas (:atlas p)
+        successors (when atlas
+                     (->> (:pending s)
+                          (filter (fn [[_ other]] (and (= atlas (:atlas other))
+                                                       (= :waiting-atlas (:status other)))))
+                          (sort-by (fn [[[lo hi]]] [hi lo]))))
+        released (reduce (fn [state [r plan]] (cancel-reservation state r plan))
+                         (cancel-reservation s request p) successors)
+        [released effects] (release-lease-backing released (:lease p) (second (:put p)))]
+    [released (into [refusal] (map (fn [[r _]] (fact s :dao.nao.wgpu/refused r
+                                                   {:dao.nao.wgpu/reason :stale}))) successors) effects]))
+
+(defn- settle-isolated-leases
+  [s epoch]
+  (let [leases (get-in s [:isolated epoch :leases])
+        ready (sort-by pr-str (keep (fn [[lease entry]] (when (:fenced? entry) lease)) leases))
+        waiting (apply dissoc leases ready)]
+    [(if (seq waiting)
+       (assoc-in s [:isolated epoch] {:torn-down? true :leases waiting})
+       (update s :isolated dissoc epoch))
+     {:facts [] :effects (mapv (fn [lease] {:effect :return-lease :lease lease :epoch epoch}) ready)}]))
+
+(defn event
+  "Apply explicitly supplied evidence. Duplicate/stale evidence is inert.
+   :destroyed is local proof, separate from the stream's public fact family."
+  [s {device :dao.nao.wgpu/device epoch :dao.nao.wgpu/epoch request :dao.nao.wgpu/request sequence :dao.nao.wgpu/sequence
+      kind :dao.nao.wgpu/event :as f}]
+  (let [p (get-in s [:pending request])
+        correlated? (and p (= sequence (:sequence p)))
+        accepted? (= :submitted (:status p))]
+    (cond
+      (not= device (:device s)) [s {:facts [] :effects []}]
+      (and (= :dao.nao.wgpu/ready kind) (= :lost (:status s))
+           (word/u32? epoch) (> epoch (:epoch s)))
+      [(assoc (open device epoch (:options s)) :isolated
+              (cond-> (:isolated s {}) (not (:torn-down? s)) (assoc (:epoch s) (dissoc s :isolated))))
+       {:facts [f] :effects []}]
+      (and (= :teardown-proven kind) (contains? (:isolated s) epoch))
+      (settle-isolated-leases s epoch)
+      (and (= :teardown-proven kind) (= epoch (:epoch s))
+           (#{:lost :closed} (:status s)) (not (:torn-down? s)))
+      (settle-isolated-leases
+        (assoc (open device epoch (:options s)) :status (:status s) :torn-down? true
+               :isolated (assoc (:isolated s {}) epoch (dissoc s :isolated)))
+        epoch)
+      (and (= :provider-fence kind) (get-in s [:isolated epoch :leases (:lease f)]))
+      (let [settled (assoc-in s [:isolated epoch :leases (:lease f) :fenced?] true)]
+        (if (get-in s [:isolated epoch :torn-down?])
+          (settle-isolated-leases settled epoch)
+          [settled {:facts [] :effects []}]))
+      (not= epoch (:epoch s)) [s {:facts [] :effects []}]
+      :else
+      (let [[next facts effects]
+            (case kind
+              :dao.nao.wgpu/refused
+              (if (= :reserved (:status p))
+                (rejected-reservation s request p f)
+                [s [] []])
+              :drain-failed
+              (if (= :waiting-budget (:status p))
+                [(update s :pending dissoc request)
+                 [(fact s :dao.nao.wgpu/refused request {:dao.nao.wgpu/reason :capacity})] []]
+                [s [] []])
+              :dao.nao.wgpu/dispatched
+              (if (and (= :reserved (:status p)) (word/pair? sequence)
+                       (= sequence (word/add (:last-sequence s) word/one)))
+                [(-> s (assoc :last-sequence sequence)
+                     (assoc-in [:pending request] (assoc p :sequence sequence :status :dispatched))
+                     (assoc-in [:queue sequence] request)
+                     (update :ledger #(reduce (fn [l [id]] (ledger/issue l id)) % (:rows p)))) [f] []]
+                [s [] []])
+              (:dao.nao.wgpu/acceptance-unknown :transport-error)
+              (if (and correlated? (= :dispatched (:status p)))
+                [(assoc-in s [:pending request :status] :unknown)
+                 [(assoc f :dao.nao.wgpu/event :dao.nao.wgpu/acceptance-unknown)] []] [s [] []])
+              :dao.nao.wgpu/submitted
+              (if (and correlated? (#{:dispatched :unknown} (:status p)))
+                [(-> s (update :ledger #(reduce (fn [l [id]] (ledger/realize l id)) % (:rows p)))
+                     (assoc-in [:pending request :status] :submitted)
+                     (publish request p)) [f] []] [s [] []])
+              :dao.nao.wgpu/execution-failed
+              (if (and correlated? (#{:dispatched :unknown :submitted} (:status p)))
+                [(-> s
+                     (update :ledger #(reduce (fn [l [id]]
+                                                (if (= :pending-create (get-in l [:entries id :phase]))
+                                                  (ledger/realize l id) l)) % (:rows p)))
+                     (assoc-in [:pending request :status] :failed)
+                     (failed-writes request p))
+                 (cond-> [f] (:atlas p)
+                   (conj (fact s :dao.nao.wgpu/lost request {:dao.nao.wgpu/reason :validation})))
+                 (cond-> [] (:atlas p) (conj {:effect :teardown :epoch epoch}))]
+                [s [] []])
+              :dao.nao.wgpu/completed
+              (if (and (word/pair? sequence)
+                       (pos? (word/compare sequence (:certified-prefix s)))
+                       (or (word/<=? sequence (:last-sequence s))
+                           (and (some #(= :reserved (:status %)) (vals (:pending s)))
+                                (= sequence (word/add (:last-sequence s) word/one)))))
+                [(assoc s :certified-prefix sequence) [f] []] [s [] []])
+              (:dao.nao.wgpu/readback-ready :dao.nao.wgpu/readback-failed)
+              (let [descriptor (:readback p)
+                    data (:dao.nao.wgpu/data f)
+                    success? (= kind :dao.nao.wgpu/readback-ready)]
+                (cond
+                  (not (and correlated? descriptor)) [s [] []]
+                  (and success?
+                       (not (and (string? data) (<= (count data) (* 2 command/blob-max))
+                                 (= (:length descriptor) (word/from-number (data-length data)))
+                                 (base64/text? data))))
+                  [s [] []]
+                  (or (not (:retired? p)) (seq (:readback-blockers p)))
+                  (if (:readback-evidence p) [s [] []]
+                      [(assoc-in s [:pending request :readback-evidence] f) [] []])
+                  (and success? (not accepted?)) [s [] []]
+                  :else [(-> s (drop-backing [:readback request]) (update :pending dissoc request))
+                         (if (:cancelled? p) [] [(merge f (dissoc descriptor :length))]) []]))
+              :dao.nao.wgpu/presented
+              (let [{:keys [slot generation]} (:presentation p)
+                    attempt (get-in p [:command :dao.nao.wgpu/attempt])]
+                (cond
+                  (not (and correlated? slot
+                            (= request (get-in s [:surface-credits slot]))
+                            (= attempt (:dao.nao.wgpu/attempt f)) (= slot (:dao.nao.wgpu/surface f))
+                            (= generation (:dao.nao.wgpu/generation f))))
+                  [s [] []]
+                  (not accepted?)
+                  (if (:presentation-evidence p) [s [] []]
+                      [(assoc-in s [:pending request :presentation-evidence] f) [] []])
+                  :else
+                  [(cond-> (update s :surface-credits dissoc slot)
+                     (:retired? p) (update :pending dissoc request)
+                     (= :outdated (:dao.nao.wgpu/result f))
+                     (-> (update :retirement (fnil conj #{}) (get-in s [:surfaces slot :backing]))
+                         (update :surfaces dissoc slot)))
+                   [f] []]))
+              :facts-gap (if (= :ready (:status s))
+                           [(assoc s :status :lost)
+                            [(fact s :dao.nao.wgpu/lost nil {:dao.nao.wgpu/reason :gap})]
+                            [{:effect :teardown :epoch epoch}]]
+                           [s [] []])
+              :dao.nao.wgpu/lost (if (= :ready (:status s))
+                         [(assoc s :status :lost) [f] [{:effect :teardown :epoch epoch}]]
+                         [s [] []])
+              :dao.nao.wgpu/closed (if (not= :closed (:status s))
+                           [(assoc s :status :closed) [f] [{:effect :teardown :epoch epoch}]]
+                           [s [] []])
+              :provider-fence
+              (if-let [lease (:lease f)]
+                (if (get-in s [:leases lease])
+                  [(assoc-in s [:leases lease :fenced?] true) [] []]
+                  [s [] []])
+                [s [] []])
+              (:readback-unmap-failed :readback-delivery-failed)
+              (if (and correlated? (:readback p))
+                (let [blocker (if (= :readback-unmap-failed kind) :unmap :delivery)]
+                  [(update-in s [:pending request :readback-blockers] (fnil conj #{}) blocker) [] []])
+                [s [] []])
+              (:readback-unmapped :readback-delivery-settled)
+              (if (and correlated? (:readback p))
+                (let [blocker (if (= :readback-unmapped kind) :unmap :delivery)]
+                  [(update-in s [:pending request :readback-blockers] disj blocker) [] []])
+                [s [] []])
+              :readback-cancel
+              (if (and p (:readback p) (not (:cancelled? p)))
+                [(assoc-in s [:pending request :cancelled?] true)
+                 [(fact s :dao.nao.wgpu/readback-failed request {:dao.nao.wgpu/reason :timeout})] []]
+                [s [] []])
+              :destroyed
+              (let [id (:backing f)
+                    child (:child f)
+                    lease (get-in s [:backings id :lease])]
+                (if (and (contains? (:destroy-inflight s) id)
+                         (= child (get-in s [:destroy-inflight id]))
+                         (= request (get-in s [:destroy-work id])))
+                  (let [s (update s :destroy-inflight dissoc id)]
+                    (if child
+                      [(-> s (update :child-destruction dissoc child)
+                           (update :backing-children
+                                   (fn [children]
+                                     (reduce-kv (fn [out backing entries]
+                                                  (assoc out backing (filterv #(not= child %) entries)))
+                                                {} children)))) [] []]
+                      (let [s (-> s (update :ledger ledger/destroyed id)
+                                  (update :backings dissoc id)
+                                  (update :backing-children dissoc id)
+                                  (update :destroy-work dissoc id))
+                            [s effects] (release-lease-backing s lease id)
+                            victims (disj (:victims p) id)]
+                        (cond
+                          (not (contains? (:victims p) id)) [s [] effects]
+                          (seq victims) [(assoc-in s [:pending request :victims] victims) [] effects]
+                          :else (let [[s out] (reserve-dispatch s request nil (dissoc p :victims))]
+                                  [s [] (into effects (:effects out))])))))
+                  [s [] []]))
+              :destroy-failed
+              (let [id (:backing f)
+                    child (:child f)]
+                (if (and (contains? (:destroy-inflight s) id)
+                         (= child (get-in s [:destroy-inflight id]))
+                         (= request (get-in s [:destroy-work id])))
+                  [(cond-> (-> s (update :destroy-inflight dissoc id) (update :destroy-work dissoc id))
+                     child (-> (update :child-destruction dissoc child)
+                               (update :failed-children (fnil conj #{}) child))
+                     request (update :pending dissoc request))
+                   (cond-> [] request (conj (fact s :dao.nao.wgpu/execution-failed request
+                                                  {:dao.nao.wgpu/reason :internal}))) []]
+                  [s [] []]))
+              [s [] []])
+            next (if (or (identical? s next) (not= :ready (:status next)))
+                   next
+                   (reap (settle-prefix next)))
+            [next retire-effects] (schedule-destruction next)
+            [next admission] (settle-admission next)
+            [next dispatch-effects] (settle-atlas next)
+            deferred (when (#{:dao.nao.wgpu/submitted :dao.nao.wgpu/completed
+                              :readback-unmapped :readback-delivery-settled} kind)
+                       (mapcat (fn [[_ p]]
+                                 (cond-> []
+                                   (and (= :submitted (:status p)) (:presentation-evidence p))
+                                   (conj (:presentation-evidence p))
+                                   (and (:retired? p) (:readback-evidence p) (empty? (:readback-blockers p)))
+                                   (conj (:readback-evidence p))))
+                               (sort-by (fn [[[lo hi]]] [hi lo]) (:pending next))))]
+        (reduce (fn [[s out] f]
+                  (let [[s reply] (event s f)]
+                    [s (-> out (update :facts into (:facts reply))
+                           (update :effects into (:effects reply)))]))
+                [next {:facts (into facts (:facts admission))
+                       :effects (into (into (into effects retire-effects) (:effects admission))
+                                      dispatch-effects)}]
+                deferred)))))

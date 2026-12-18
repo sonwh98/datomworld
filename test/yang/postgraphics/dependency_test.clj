@@ -58,7 +58,8 @@
                           (filter #(str/ends-with? % ".cljc"))
                           (map #(symbol (str "dao.nao.wgpu." (subs % 0 (- (count %) 5))))))
                     (file-seq (io/file "src/cljc/dao/nao/wgpu")))]
-    (is (<= 5 (count roots)))
+    (is (every? roots '[dao.nao.wgpu.command dao.nao.wgpu.boundary dao.nao.wgpu.mock
+                        dao.nao.wgpu.ledger dao.nao.wgpu.word]))
     (doseq [target [:clj :cljs :cljd :jolt]]
       (testing (name target)
         (let [edges (graph target roots)]
