@@ -44,6 +44,9 @@
     (is (= [3 0] (:prefix (mock/accounting warm))))
     (is (= 3 (:backings (mock/accounting warm))))))
 
+(defn- custody [mock]
+  (dissoc (:boundary mock) :last-request :requests :request-order))
+
 (deftest binding-bijection
   (let [[m snap] (allocated :u #{:uniform})
         [register submit] (:commands (c/link snap compute))
@@ -51,7 +54,7 @@
     (doseq [bind [{} {[0 0] {:resource :u :generation 1 :revision [1 0]}
                        [0 1] {:resource :u :generation 1 :revision [1 0]}}]]
       (let [[same trace] (mock/execute m (assoc-in submit [:dao.nao.wgpu/steps 0 :ops 0 :bind] bind))]
-        (is (= (:boundary m) (:boundary same)))
+        (is (= (custody m) (custody same)))
         (is (= :validation (get-in trace [0 :facts 0 :dao.nao.wgpu/reason])))))))
 
 (deftest lease-is-not-provider
@@ -61,9 +64,11 @@
         m (mock/open 4 {:imports {:lease/frame {:valid? true :bytes [65536 0]}}})
         c (first (:commands (c/link (:boundary m) {:epoch 4 :setup [cmd]})))
         [warm _] (mock/execute m c)
-        [unchanged trace] (mock/execute m (assoc c :dao.nao.wgpu/lease :provider/camera))]
+        [unchanged trace] (mock/execute warm (assoc c :dao.nao.wgpu/lease :provider/camera
+                                                    :dao.nao.wgpu/id :ext/other
+                                                    :dao.nao.wgpu/request [2 0]))]
     (is (= 1 (:resources (mock/accounting warm))))
-    (is (= (:boundary m) (:boundary unchanged)))
+    (is (= (custody warm) (custody unchanged)))
     (is (= :validation (get-in trace [0 :facts 0 :dao.nao.wgpu/reason])))))
 
 (deftest epoch-cursor-and-alias
@@ -311,5 +316,5 @@
     (is (= [2 0] (get-in pass [:dao.nao.wgpu/steps 1 :ops 0 :bind [0 0] :revision])))
     (is (= [3 0] (get-in done [:boundary :backings [4 1] :revision])))
     (is (some #(= :dao.nao.wgpu/submitted (:dao.nao.wgpu/event %)) (mapcat :facts trace)))
-    (is (= (:boundary warm) (:boundary same)))
+    (is (= (custody warm) (custody same)))
     (is (= :validation (get-in refusal [0 :facts 0 :dao.nao.wgpu/reason])))))

@@ -281,10 +281,12 @@
 
 (defn- depth-attachment?
   [x]
-  (fields! x {:target resource-ref?}
-           {:depth-load (:load enums) :depth-store (:store enums) :depth-clear finite?
-            :depth-read-only? boolean? :stencil-load (:load enums)
-            :stencil-store (:store enums) :stencil-clear word/u32? :stencil-read-only? boolean?}))
+  (and (fields! x {:target resource-ref?}
+                {:depth-load (:load enums) :depth-store (:store enums) :depth-clear finite?
+                 :depth-read-only? boolean? :stencil-load (:load enums)
+                 :stencil-store (:store enums) :stencil-clear word/u32? :stencil-read-only? boolean?})
+       (or (not= :clear (:depth-load x)) (contains? x :depth-clear))
+       (or (not= :clear (:stencil-load x)) (contains? x :stencil-clear))))
 
 (defn- step?
   [x]

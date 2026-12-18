@@ -112,11 +112,11 @@
           [after reply] (f before)]
       (if (compare-and-set! cell before after) reply (recur)))))
 
-(defn open-stream
-  "Host-local mock ingress. All producers share a single writer. A fresh
-   request is assigned in the same atomic transition as admission."
-  [epoch {:keys [device] :or {device :mock} :as options}]
-  (let [cell (atom (open epoch options))
+(defn stream-handle
+  "Attach a writer to host-owned mock state. Local evidence and ingress share
+   the same state cell, including the active epoch used to fence close."
+  [cell]
+  (let [device (get-in @cell [:boundary :device])
         descriptor {:dao.stream/type :dao.stream/wgpu :dao.stream/identity device :dao.nao.wgpu/backend :mock}]
     (reify
       stream/IDaoStreamDescriptor
@@ -140,6 +140,13 @@
       (close! [_]
         (transit! cell
                   (fn [m]
-                    (let [[next reply] (event m {:dao.nao.wgpu/device device :dao.nao.wgpu/epoch epoch
+                    (let [[next reply] (event m {:dao.nao.wgpu/device device :dao.nao.wgpu/epoch (get-in m [:boundary :epoch])
                                                  :dao.nao.wgpu/event :dao.nao.wgpu/closed})]
                       [next (assoc reply :dao.stream/outcome :dao.stream/ok)])))))))
+
+
+(defn open-stream
+  "Host-local mock ingress. A fresh request is assigned in the same atomic
+   transition as admission."
+  [epoch options]
+  (stream-handle (atom (open epoch options))))
