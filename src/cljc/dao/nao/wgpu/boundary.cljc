@@ -7,6 +7,7 @@
             [dao.nao.wgpu.word :as word]
             [dao.stream.base64 :as base64]))
 
+
 (defn open
   ([device epoch] (open device epoch {}))
   ([device epoch {:keys [budgets max-in-flight max-resources dedup-count] :as options}]
@@ -21,22 +22,27 @@
     :resources {} :backings {} :programs {} :surfaces {} :surface-generations {}
     :pending {} :queue {} :requests {} :request-order []}))
 
+
 (defn- fact
   [s event request fields]
   (cond-> (assoc fields :dao.nao.wgpu/device (:device s) :dao.nao.wgpu/epoch (:epoch s) :dao.nao.wgpu/event event)
     request (assoc :dao.nao.wgpu/request request)))
 
+
 (defn- output
   [outcome facts effects]
   {:dao.stream/outcome outcome :facts facts :effects effects})
+
 
 (defn- check!
   [ok reason]
   (word/check! ok reason (name reason)))
 
+
 (defn- as-pair
   [value]
   (if (word/pair? value) value (word/from-number value)))
+
 
 (defn- data-length
   [value]
@@ -46,6 +52,7 @@
          (and (>= n 2) (= \= (nth value (- n 2)))) 2
          (and (pos? n) (= \= (nth value (dec n)))) 1
          :else 0))))
+
 
 (defn- buffer-range
   [{:keys [size]} {:keys [offset] n :size} alignment]
@@ -57,11 +64,13 @@
                  (word/<=? (word/add start amount) size)) :validation)
     [start amount]))
 
+
 (defn- mip-extent
   [[width height layers] mip]
   (loop [w width h height n mip]
     (if (zero? n) [w h layers]
         (recur (max 1 (quot w 2)) (max 1 (quot h 2)) (dec n)))))
+
 
 (defn- image-range
   [{:keys [extent mips format view-formats] creation-dimension :dimension}
@@ -97,6 +106,7 @@
      :row-bytes (* (ledger/ceil-div w bw) bp)
      :rows (ledger/ceil-div h bh)}))
 
+
 (defn- pitched-size
   [{:keys [row-bytes rows extent]} {:keys [bytes-per-row rows-per-image offset]} alignment]
   (check! (and (>= bytes-per-row row-bytes) (>= rows-per-image rows)
@@ -107,11 +117,14 @@
                     (or offset word/zero))]
     (word/sub n (word/from-number (- bytes-per-row row-bytes)))))
 
+
 (defn- pin
   [plan backing]
   (update plan :pins conj backing))
 
+
 (declare subresources-overlap?)
+
 
 (defn- reference
   [s plan {:keys [resource generation revision]
@@ -145,6 +158,20 @@
        next (assoc-in [:writes backing] next))
      desc]))
 
+
+(defn aligned-upload
+  "Physical layout for browser staging. Image rows use WebGPU's copy-buffer
+   alignment, independently of the producer's packed source pitch."
+  [desc {:keys [data] :as ref}]
+  (if (= :buffer (:kind desc))
+    (let [length (data-length data)]
+      {:length length :charge (* 16 (ledger/ceil-div length 16))})
+    (let [{:keys [row-bytes rows extent origin]} (image-range desc ref)
+          pitch (* 256 (ledger/ceil-div row-bytes 256))]
+      {:charge (* pitch rows (nth extent 2)) :pitch pitch :row-bytes row-bytes
+       :rows rows :extent extent :origin origin})))
+
+
 (defn- upload
   [s plan {:keys [data layout] :as ref}]
   (let [[plan desc] (reference s plan ref :copy-dst)
@@ -152,16 +179,20 @@
     (case (:kind desc)
       :buffer (buffer-range desc (assoc ref :size size) 4)
       :texture (check! (and (= 1 (:samples desc)) layout (word/<=? (pitched-size (image-range desc ref) layout 1)
-                                              (word/from-number size))) :validation)
+                                                                   (word/from-number size))) :validation)
       (check! false :validation))
-    (-> plan (update :upload-bytes word/add (word/from-number size))
-        (update :upload-layouts conj [(:kind desc) (:usage desc) layout size data]))))
+    (let [physical (when (get-in s [:options :aligned-upload-staging?])
+                     (dissoc (aligned-upload desc ref) :origin))]
+      (-> plan (update :upload-bytes word/add (word/from-number (get physical :charge size)))
+          (update :upload-layouts conj (cond-> [(:kind desc) (:usage desc) layout size data] physical (conj physical)))))))
+
 
 (defn- next-generation
   [s]
   (let [n (inc (:last-generation s))]
     (check! (word/u32? n) :capacity)
     n))
+
 
 (defn- resource-plan
   [s plan {id :dao.nao.wgpu/id action :dao.nao.wgpu/action kind :dao.nao.wgpu/kind size :dao.nao.wgpu/size usage :dao.nao.wgpu/usage
@@ -251,13 +282,14 @@
                               (word/<=? (pitched-size (image-range desc {:extent extent}) layout 1)
                                         (word/from-number (data-length data)))) :validation)))
              (cond-> (-> plan
-                 (assoc :put [id backing desc] :retire prior :generation (when-not restore g)
-                        :lease lease :provider-backing provider-backing :upload-bytes (if data (word/from-number (data-length data)) word/zero)
-                        :upload-layouts (if data [[kind usage layout (data-length data) data]] []))
-                 (update :rows conj [backing (assoc (ledger/charge est (if (= kind :import) #{:import} #{}))
-                                                  :evictable? (boolean reconstructible?))]))
+                         (assoc :put [id backing desc] :retire prior :generation (when-not restore g)
+                                :lease lease :provider-backing provider-backing :upload-bytes (if data (word/from-number (data-length data)) word/zero)
+                                :upload-layouts (if data [[kind usage layout (data-length data) data]] []))
+                         (update :rows conj [backing (assoc (ledger/charge est (if (= kind :import) #{:import} #{}))
+                                                            :evictable? (boolean reconstructible?))]))
                (and plane? (nil? active))
                (update :rows conj [provider-backing (ledger/charge (:bytes provider) #{:import})]))))))
+
 
 (defn- program-plan
   [s plan {id :dao.nao.wgpu/id digest :dao.nao.wgpu/digest wgsl :dao.nao.wgpu/wgsl bindings :dao.nao.wgpu/bindings vertex :dao.nao.wgpu/vertex}]
@@ -272,7 +304,9 @@
       (update :rows conj [module (ledger/charge (ledger/pipeline-bytes :shader-module (:source-size descriptor))
                                                 #{:pipeline})]))))
 
+
 (declare add-view)
+
 
 (defn- bind-resource
   [s plan [_ kind _ params] v]
@@ -286,7 +320,7 @@
           [plan desc] (reference s plan v usage)
           change? (contains? v :dao.nao.wgpu/next-revision)]
       (check! (= change? (boolean (or (= kind :storage)
-                                     (and (= kind :storage-texture) (not= :read-only (:access params)))))) :validation)
+                                      (and (= kind :storage-texture) (not= :read-only (:access params)))))) :validation)
       (case kind
         (:uniform :storage :read-only-storage)
         (let [dynamic-offset (get v :dynamic-offset 0)
@@ -296,7 +330,7 @@
                        (if (:dynamic? params)
                          (and (zero? (mod dynamic-offset 256))
                               (word/<=? (word/add (word/add start amount) (word/from-number dynamic-offset))
-                                         (:size desc)))
+                                        (:size desc)))
                          (zero? dynamic-offset))) :validation))
         :external (check! (= :import (:kind desc)) :validation)
         :texture (do
@@ -318,11 +352,19 @@
                              (contains? (get-in s [:options :features]) :storage-read-write))) :unsupported)))
       (if (#{:texture :storage-texture} kind) (add-view plan desc v) plan))))
 
+
+(defn pipeline-key
+  "The ledger identity of a physical pipeline, shared with device adapters."
+  [{:keys [digest bindings vertex]} {:keys [kind formats]}
+   {:keys [entry constants specialization-digest state]}]
+  [:pipeline (jing/segment-key [digest bindings vertex kind entry constants
+                                specialization-digest state formats])])
+
+
 (defn- add-pipeline
-  [s plan step {:keys [program entry constants state specialization-digest] :as op}]
-  (let [{:keys [module digest bindings vertex source-size] :as spec} (get-in s [:programs program])
-        key [:pipeline (jing/segment-key [digest bindings vertex (:kind step) entry constants
-                                          specialization-digest state (:formats step)])]
+  [s plan step {:keys [program] :as op}]
+  (let [{:keys [module bindings source-size] :as spec} (get-in s [:programs program])
+        key (pipeline-key spec step op)
         decls (map first bindings)
         bound (:bind op)
         _ (check! spec :stale)
@@ -351,24 +393,26 @@
                                           binding)])) bound)
           group [:bind-group (jing/segment-key [key entries])]]
       (cond-> (-> (reduce (fn [p [_ entry]]
-                           (if-let [backing (get-in s [:resources (:resource entry)])]
-                             (update-in p [:children backing] (fnil conj #{}) group)
-                             p))
-                         plan bound)
+                            (if-let [backing (get-in s [:resources (:resource entry)])]
+                              (update-in p [:children backing] (fnil conj #{}) group)
+                              p))
+                          plan bound)
                   (pin module) (pin key))
-      (and (nil? (get-in s [:ledger :entries key])) (not (contains? (:new-pipelines plan) key)))
-      (-> (update :new-pipelines conj key)
-          (update :rows conj [key (assoc (ledger/charge (ledger/pipeline-bytes
-                                                          (if (= :compute (:kind step))
-                                                            :compute-pipeline :render-pipeline)
-                                                          source-size) #{:pipeline})
-                                        :evictable? true :parents #{module})]))))))
+        (and (nil? (get-in s [:ledger :entries key])) (not (contains? (:new-pipelines plan) key)))
+        (-> (update :new-pipelines conj key)
+            (update :rows conj [key (assoc (ledger/charge (ledger/pipeline-bytes
+                                                            (if (= :compute (:kind step))
+                                                              :compute-pipeline :render-pipeline)
+                                                            source-size) #{:pipeline})
+                                           :evictable? true :parents #{module})]))))))
+
 
 (defn- add-view
   [plan desc spec]
   (let [backing [(:dao.nao.wgpu/epoch (:command plan)) (:generation desc)]
         view [:view (select-keys spec [:mip :mips :layer :layers :dimension :format :aspect])]]
     (update-in plan [:children backing] (fnil conj #{}) view)))
+
 
 (defn- attachment
   [s plan surface target write?]
@@ -378,6 +422,7 @@
       (check! (= write? (contains? target :dao.nao.wgpu/next-revision)) :validation)
       (image-range desc target)
       [(add-view plan desc target) [(get target :format (:format desc)) (:samples desc)]])))
+
 
 (defn- copy-step
   [s plan {:keys [op source destination extent layout size]}]
@@ -411,6 +456,7 @@
                                      (:origin image-dst) (:extent image-dst)))) :validation)))
     plan))
 
+
 (defn- subresources-overlap?
   [a b]
   (and (map? a) (map? b) (= (:resource a) (:resource b))
@@ -418,6 +464,7 @@
                  (let [x (get a k 0) y (get b k 0)]
                    (and (< x (+ y (get b span 1))) (< y (+ x (get a span 1))))))
                [[:mip :mips] [:layer :layers]])))
+
 
 (defn- render-step
   [s plan config {:keys [ops colors depth-stencil] :as step}]
@@ -466,6 +513,7 @@
               (add-pipeline s plan (assoc step :formats [formats depth-format sample-count]) op))
             plan ops)))
 
+
 (defn- pass-plan
   [s plan {steps :dao.nao.wgpu/steps uploads :dao.nao.wgpu/uploads
            surface :dao.nao.wgpu/surface presenting? :dao.nao.wgpu/present?}]
@@ -487,6 +535,7 @@
               uploads)
       steps)))
 
+
 (defn- readback-plan
   [s plan {src :dao.nao.wgpu/source format :dao.nao.wgpu/format}]
   (let [[plan desc] (reference s plan src :copy-src)
@@ -498,12 +547,13 @@
                        _ (check! (and (= format (:format desc)) (some? format)
                                       (= 1 (:samples desc)) (pos? (or w 0)) (pos? (or h 0))) :validation)
                        image (image-range desc (assoc src :origin [x y (get src :layer 0)]
-                                                     :extent [w h 1]))
+                                                      :extent [w h 1]))
                        stride (* 256 (ledger/ceil-div (:row-bytes image) 256))]
                    {:dao.nao.wgpu/format format :dao.nao.wgpu/extent [w h] :dao.nao.wgpu/stride stride
                     :length (word/mul (word/from-number stride) (word/from-number h))}))]
     (check! (word/<=? (:length result) (word/from-number command/blob-max)) :capacity)
     (assoc plan :readback result)))
+
 
 (defn- surface-plan
   [s plan {slot :dao.nao.wgpu/slot action :dao.nao.wgpu/action generation :dao.nao.wgpu/generation
@@ -524,8 +574,9 @@
                                               :milestone (:milestone config)}]
                    :retire (:backing old))
             (update :rows conj [backing (ledger/charge
-                                           (word/mul (ledger/texture-bytes (first extent) (second extent) 1 1 1 format)
-                                                     (word/from-number count)) #{})]))))))
+                                          (word/mul (ledger/texture-bytes (first extent) (second extent) 1 1 1 format)
+                                                    (word/from-number count)) #{})]))))))
+
 
 (defn- plan
   [s {op :dao.nao.wgpu/op request :dao.nao.wgpu/request :as c}]
@@ -539,22 +590,24 @@
             :dao.nao.wgpu/surface (surface-plan s base c))
         upload-key (when-not (word/zero? (:upload-bytes p))
                      [:upload (jing/segment-key [(:epoch s) (:upload-layouts p)
-                                                (:dao.nao.wgpu/data c)])])
+                                                 (:dao.nao.wgpu/data c)])])
         phase (get-in s [:ledger :entries upload-key :phase])]
     (check! (not= phase :quarantined-destroy) :busy)
     (cond-> (dissoc p :upload-layouts)
       upload-key (-> (assoc :upload-key upload-key) (pin upload-key))
       (and upload-key (nil? phase))
       (update :rows conj [upload-key (assoc (ledger/charge (:upload-bytes p) #{:transient})
-                                          :transient? true)])
+                                            :transient? true)])
       (:readback p)
       (update :rows conj [[:readback request] (ledger/charge (get-in p [:readback :length]) #{:readback})]))))
+
 
 (defn- protected-backings
   [s]
   (into #{} (mapcat (fn [{:keys [pins rows retire]}]
-                     (cond-> (into pins (map first) rows) retire (conj retire))))
+                      (cond-> (into pins (map first) rows) retire (conj retire))))
         (vals (:pending s))))
+
 
 (defn- remember
   [s request digest]
@@ -567,12 +620,14 @@
         (-> s (update :requests dissoc old) (update :request-order subvec 1)))
       s)))
 
+
 (defn- atlas-wait?
   [s request backing]
   (and backing
        (some (fn [[prior {:keys [pins]}]]
                (and (neg? (word/compare prior request)) (contains? pins backing)))
              (:pending s))))
+
 
 (defn- settle-atlas
   [s]
@@ -586,6 +641,7 @@
          [{:effect :dispatch :command (:command p)}]]
         [s []]))))
 
+
 (defn- acquire-lease
   [s lease provider-backing [id backing]]
   (let [entry (get-in s [:leases lease]
@@ -593,7 +649,8 @@
                        :fenced? (not (get-in s [:options :imports lease :fence-required?]))})]
     (-> s (update :leases-used (fnil conj #{}) lease)
         (assoc-in [:leases lease] (-> entry (update :backings conj backing)
-                                     (update :planes conj id))))))
+                                      (update :planes conj id))))))
+
 
 (defn- release-lease-backing
   [s lease backing]
@@ -609,21 +666,24 @@
                                   (ledger/destroyed provider-backing))))
            [{:effect :return-lease :lease lease}]])))))
 
+
 (defn- reserve-dispatch
   [s request digest {:keys [command pins rows generation lease provider-backing put writes presentation atlas] :as p}]
   (let [wait? (atlas-wait? s request atlas)]
     [(cond-> (-> (if digest (remember s request digest) s)
-               (assoc-in [:pending request] (assoc p :status (if wait? :waiting-atlas :reserved)))
-               (update :ledger ledger/reserve rows)
-               (update :encode-count word/add word/one)
-               (update :ledger ledger/touch pins (word/add (:encode-count s) word/one))
-               (update :writer-claims merge (zipmap (keys writes) (repeat request))))
-     generation (assoc :last-generation generation)
-     lease (acquire-lease lease provider-backing put)
-     presentation (assoc-in [:surface-credits (:slot presentation)] request))
+                 (assoc-in [:pending request] (assoc p :status (if wait? :waiting-atlas :reserved)))
+                 (update :ledger ledger/reserve rows)
+                 (update :encode-count word/add word/one)
+                 (update :ledger ledger/touch pins (word/add (:encode-count s) word/one))
+                 (update :writer-claims merge (zipmap (keys writes) (repeat request))))
+       generation (assoc :last-generation generation)
+       lease (acquire-lease lease provider-backing put)
+       presentation (assoc-in [:surface-credits (:slot presentation)] request))
      (output :dao.stream/ok [] (if wait? [] [{:effect :dispatch :command command}]))]))
 
+
 (declare schedule-destruction)
+
 
 (defn- start-reclaim
   [s request p victims]
@@ -646,9 +706,11 @@
                                        :dao.nao.wgpu/reason :needs-upload})))) victims)
              effects)]))
 
+
 (defn- protected-for-plan
   [s {:keys [pins retire]}]
   (cond-> (into (protected-backings s) pins) retire (conj retire)))
+
 
 (defn- after-certified-retirement
   [s p]
@@ -657,10 +719,11 @@
          (ledger/reclamation (:ledger s) (map second (:rows p))
                              (protected-for-plan (assoc s :pending outstanding) p)))))
 
+
 (defn- settle-admission
   [s]
   (if-let [[request p] (when (= :ready (:status s))
-                        (first (filter (fn [[_ p]] (= :waiting-budget (:status p))) (:pending s))))]
+                         (first (filter (fn [[_ p]] (= :waiting-budget (:status p))) (:pending s))))]
     (let [protected (protected-for-plan (update s :pending dissoc request) p)
           victims (ledger/reclamation (:ledger s) (map second (:rows p)) protected)]
       (cond
@@ -668,6 +731,7 @@
         (some? victims) (reserve-dispatch s request nil p)
         :else [s {:facts [] :effects []}]))
     [s {:facts [] :effects []}]))
+
 
 (defn- admit-command
   [s c request digest held]
@@ -683,7 +747,7 @@
                      (bytes/length (jing/canonical-bytes [next-programs next-children])))
                    0)]
     (check! (word/<=? pending-bytes (word/from-number
-                                     (get-in s [:options :max-held-command-bytes] (* 128 ledger/mib)))) :capacity)
+                                      (get-in s [:options :max-held-command-bytes] (* 128 ledger/mib)))) :capacity)
     (check! (<= metadata (get-in s [:options :max-metadata-bytes] (* 32 ledger/mib))) :capacity)
     (check! (<= (+ (count (get-in s [:ledger :entries])) (count rows)) (:max-resources s)) :capacity)
     (check! (word/<=? (:upload-bytes p) (word/from-number command/blob-max)) :capacity)
@@ -694,13 +758,17 @@
         (seq victims) (start-reclaim (remember s request digest) request p victims)
         (some? victims) (reserve-dispatch s request digest p)
         (after-certified-retirement s p)
-        [(assoc-in (remember s request digest) [:pending request] (assoc p :status :waiting-budget))
-         (output :dao.stream/ok [] [])]
+        (if (and (:presentation p) (:synchronous-presentation? (:options s)))
+          (check! false :busy)
+          [(assoc-in (remember s request digest) [:pending request] (assoc p :status :waiting-budget))
+           (output :dao.stream/ok [] [])])
         :else (check! false :capacity)))))
+
 
 (defn- refusal
   [s request reason]
   (output :dao.stream/ok [(fact s :dao.nao.wgpu/refused request {:dao.nao.wgpu/reason reason})] []))
+
 
 (defn- remember-refusals
   [s facts]
@@ -711,6 +779,7 @@
                 (assoc-in s [:requests request :refusals] [f])
                 s)))
           s facts))
+
 
 (defn append!
   "Return [state outcome]. Refused valid requests consume their ingress identity
@@ -744,11 +813,13 @@
         (catch #?(:cljd Object :cljs :default :default Exception) _
           [s (output :dao.stream/invalid-value [] [])])))))
 
+
 (defn- drop-backing
   [s id]
   (-> s (update :ledger #(-> % (ledger/quarantine id) (ledger/destroyed id)))
       (update :backings dissoc id)
       (update :retirement disj id)))
+
 
 (defn- release-claims
   [claims request writes]
@@ -756,14 +827,15 @@
             (if (= request (get claims backing)) (dissoc claims backing) claims))
           claims (keys writes)))
 
+
 (defn- publish
   [s request {:keys [put release program surface writes retire children]}]
   (let [[id backing desc] put
         [program-id specification] program
         [slot generation config] surface]
     (cond-> (reduce-kv (fn [s backing revision]
-                        (assoc-in s [:backings backing :revision] revision))
-                      (update s :writer-claims release-claims request writes) writes)
+                         (assoc-in s [:backings backing :revision] revision))
+                       (update s :writer-claims release-claims request writes) writes)
       (seq children) (update :backing-children
                              (fn [prior]
                                (reduce-kv (fn [prior backing views]
@@ -780,9 +852,11 @@
       config (assoc-in [:surfaces slot] config)
       (and surface (nil? config)) (update :surfaces dissoc slot))))
 
+
 (defn- allocation-order
   [s id]
   (let [[lo hi] (get-in s [:ledger :entries id :alloc-seq])] [hi lo]))
+
 
 (defn- schedule-destruction
   [s]
@@ -800,6 +874,7 @@
                    (conj effects {:effect :destroy :backing backing :request request :child child})])))
             [s []] (sort-by #(allocation-order s %) (keys (:destroy-work s))))))
 
+
 (defn- reap
   [s]
   (let [pinned (protected-backings s)
@@ -814,14 +889,16 @@
                         (get-in s [:ledger :entries]))]
     (reduce (fn [state id]
               (cond-> (-> state (update :retirement disj id)
-                            (assoc-in [:destroy-work id] nil))
+                          (assoc-in [:destroy-work id] nil))
                 (= :live (get-in state [:ledger :entries id :phase]))
                 (update :ledger ledger/quarantine id)))
             s (filter eligible? (into transient (:retirement s))))))
 
+
 (defn- discard-readback
   [s request]
   (-> s (drop-backing [:readback request]) (update :pending dissoc request)))
+
 
 (defn- discard-retired-readback
   [s request]
@@ -833,6 +910,7 @@
                             (get-in p [:readback-evidence :dao.nao.wgpu/event])))))
       (discard-readback s request)
       s)))
+
 
 (defn- settle-prefix
   [s]
@@ -849,11 +927,12 @@
             (recur (if (or (:readback p) (contains? (set (vals (:surface-credits s))) request))
                      (-> s
                          (assoc-in [:pending request] (assoc (dissoc p :upload-key :command :command-bytes)
-                                                              :attempt (get-in p [:command :dao.nao.wgpu/attempt])
-                                                              :pins #{} :rows [] :retired? true))
+                                                             :attempt (get-in p [:command :dao.nao.wgpu/attempt])
+                                                             :pins #{} :rows [] :retired? true))
                          (discard-retired-readback request))
                      s)))
           s)))))
+
 
 (defn- failed-writes
   [s request {:keys [writes put upload-key atlas rows readback provider-backing status]}]
@@ -876,28 +955,34 @@
       upload-key (update :retirement (fnil conj #{}) upload-key)
       atlas (assoc :status :lost))))
 
+
 (defn- cancel-reservation
   [s request p]
   (-> s
-      (update :ledger (fn [l] (reduce (fn [l [id]] (-> l (ledger/issue id) (ledger/cancel-create id)))
-                                      l (:rows p))))
+      (update :ledger (fn [l]
+                        (reduce (fn [l [id]] (-> l (ledger/issue id) (ledger/cancel-create id)))
+                                l (:rows p))))
       (update :pending dissoc request)
       (update :writer-claims release-claims request (:writes p))
       (update :surface-credits dissoc (get-in p [:presentation :slot]))))
+
 
 (defn- rejected-reservation
   [s request p refusal]
   (let [atlas (:atlas p)
         successors (when atlas
                      (->> (:pending s)
-                          (filter (fn [[_ other]] (and (= atlas (:atlas other))
-                                                       (= :waiting-atlas (:status other)))))
+                          (filter (fn [[_ other]]
+                                    (and (= atlas (:atlas other))
+                                         (= :waiting-atlas (:status other)))))
                           (sort-by (fn [[[lo hi]]] [hi lo]))))
         released (reduce (fn [state [r plan]] (cancel-reservation state r plan))
                          (cancel-reservation s request p) successors)
         [released effects] (release-lease-backing released (:lease p) (second (:put p)))]
-    [released (into [refusal] (map (fn [[r _]] (fact s :dao.nao.wgpu/refused r
-                                                   {:dao.nao.wgpu/reason :stale}))) successors) effects]))
+    [released (into [refusal] (map (fn [[r _]]
+                                     (fact s :dao.nao.wgpu/refused r
+                                           {:dao.nao.wgpu/reason :stale}))) successors) effects]))
+
 
 (defn- settle-isolated-leases
   [s epoch]
@@ -908,6 +993,7 @@
        (assoc-in s [:isolated epoch] {:torn-down? true :leases waiting})
        (update s :isolated dissoc epoch))
      {:facts [] :effects (mapv (fn [lease] {:effect :return-lease :lease lease :epoch epoch}) ready)}]))
+
 
 (defn event
   "Apply explicitly supplied evidence. Duplicate/stale evidence is inert.
@@ -945,6 +1031,19 @@
               (if (= :reserved (:status p))
                 (rejected-reservation s request p f)
                 [s [] []])
+              :surface-outdated
+              (let [{:keys [slot generation]} (:presentation p)]
+                (if (and (= :reserved (:status p)) slot
+                         (= [slot generation (get-in p [:command :dao.nao.wgpu/attempt])]
+                            ((juxt :dao.nao.wgpu/surface :dao.nao.wgpu/generation :dao.nao.wgpu/attempt) f)))
+                  (let [outdated (assoc f :dao.nao.wgpu/event :dao.nao.wgpu/presented
+                                        :dao.nao.wgpu/result :outdated)
+                        [released facts effects] (rejected-reservation s request p outdated)]
+                    [(-> released
+                         (update :retirement (fnil conj #{}) (get-in s [:surfaces slot :backing]))
+                         (update :surfaces dissoc slot))
+                     facts effects])
+                  [s [] []]))
               :drain-failed
               (if (= :waiting-budget (:status p))
                 [(update s :pending dissoc request)
@@ -967,6 +1066,10 @@
                 [(-> s (update :ledger #(reduce (fn [l [id]] (ledger/realize l id)) % (:rows p)))
                      (assoc-in [:pending request :status] :submitted)
                      (publish request p)) [f] []] [s [] []])
+              :dao.nao.wgpu/diagnostic
+              (if (and correlated? (= :dispatched (:status p)))
+                [s [f] []]
+                [s [] []])
               :dao.nao.wgpu/execution-failed
               (if (and correlated? (#{:dispatched :unknown :submitted} (:status p)))
                 [(-> s
@@ -977,7 +1080,7 @@
                      (failed-writes request p)
                      (discard-retired-readback request))
                  (cond-> [f] (:atlas p)
-                   (conj (fact s :dao.nao.wgpu/lost request {:dao.nao.wgpu/reason :validation})))
+                         (conj (fact s :dao.nao.wgpu/lost request {:dao.nao.wgpu/reason :validation})))
                  (cond-> [] (:atlas p) (conj {:effect :teardown :epoch epoch}))]
                 [s [] []])
               :dao.nao.wgpu/completed
@@ -1029,11 +1132,11 @@
                             [{:effect :teardown :epoch epoch}]]
                            [s [] []])
               :dao.nao.wgpu/lost (if (= :ready (:status s))
-                         [(assoc s :status :lost) [f] [{:effect :teardown :epoch epoch}]]
-                         [s [] []])
+                                   [(assoc s :status :lost) [f] [{:effect :teardown :epoch epoch}]]
+                                   [s [] []])
               :dao.nao.wgpu/closed (if (not= :closed (:status s))
-                           [(assoc s :status :closed) [f] [{:effect :teardown :epoch epoch}]]
-                           [s [] []])
+                                     [(assoc s :status :closed) [f] [{:effect :teardown :epoch epoch}]]
+                                     [s [] []])
               :provider-fence
               (if-let [lease (:lease f)]
                 (if (get-in s [:leases lease])
