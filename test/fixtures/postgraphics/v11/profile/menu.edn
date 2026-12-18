@@ -1,0 +1,18 @@
+;; dao.postgraphics v11 semantic profile fixture: the profile of the §3.1 UI
+;; root :root/menu (docs/design/dao.postgraphics.v11.md:59, :131-150). Its
+;; capabilities are the two semantic descriptors that root requests
+;; (:vector/rich-styling, :text/outlined); text shaping and path placement
+;; are required features bound to model definitions.
+{:dao.postgraphics/profile
+ {:version 1
+  :requires [:hash/base]
+  :default-color-space :linear-srgb
+  :capabilities #{:vector/rich-styling :text/outlined}
+  :limits {:nodes 100000 :loop-bound 64}
+  :features {:text/shaping :required :text/path-placement :required}
+  :models {:text/shaping :hash/shaping :text/path-placement :hash/path-layout}
+  :contributors [{:domain :text
+                  :schema :hash/text-schema
+                  :module :hash/text-module
+                  :exports {:validate :text/check :observe :text/facts}}]
+  :fallback {:default :refuse}}}

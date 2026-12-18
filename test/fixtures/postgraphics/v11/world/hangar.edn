@@ -1,0 +1,122 @@
+;; dao.postgraphics v11 World fixture: the §3.2 scene (docs/design/
+;; dao.postgraphics.v11.md:160-187), in authored form. A right-handed stage
+;; in metres: a skinned pilot instance, a spot light, a bulk swarm placed by
+;; a pinned physics field, a perspective camera, an environment and a curved
+;; panel that maps the :root/menu UI into the scene.
+;;
+;; The swarm is placed by two pinned field revisions. dao.engine publishes
+;; those; this World only references them, by content address
+;; (dao.postgraphics.v11.md:192, :206). The placeholder addresses here have
+;; the verified form and stand for resolved physics output.
+{:dao.postgraphics/world :root/hangar
+ :frame 71
+ :dao.postgraphics/profile :profile/stage
+ :clocks {:master :clock/audio
+          :anchor-us 2002000
+          :clock/audio {:tick 96096 :hz 48000}
+          :clock/app {:tick 120120 :hz 60000}
+          :clock/physics {:tick 240 :hz 120 :alpha 0.24}
+          :clock/media {:tick 180180 :hz 90000 :rate [1 1] :generation 9}}
+ :space {:id :space/stage :units :metres :origin :center :extent [2160 2160]}
+ :roots
+ [{:id :hangar
+   :op/kind :scene/group
+   :units :metres
+   :children
+   [{:id :pilot
+     :op/kind :scene/instance
+     :prototype :asset/fox
+     :transform [:translate 0 0 -3]
+     :attributes {:position :field/p
+                  :normal :field/n
+                  :tangent :field/t
+                  :uv/set0 :field/st
+                  :uv/set1 :field/lightmap
+                  :color/set0 :field/tint
+                  :sim/heat :field/temperature}
+     :skin {:skeleton :rig/fox
+            :joints [:hip :knee :foot]
+            :inverse-bind :field/bind
+            :indices :field/j
+            :weights :field/w
+            :pose :animation/walk}
+     :morphs [{:delta :field/smile :weight 0.35}]
+     :material {:model :material/metallic-roughness
+                :base-color :image/cloth
+                :alpha-mode :mask
+                :alpha-cutoff 0.5
+                :double-sided? false
+                :metallic 0.1
+                :roughness 0.42
+                :normal :image/weave
+                :occlusion :image/ao
+                :clearcoat 0.2
+                :transmission 0.05
+                :sheen 0.3
+                :emissive {:definition :hash/heat-ramp
+                           :inputs {:heat :sim/heat}}}}
+    {:id :key
+     :op/kind :light/spot
+     :pose :track/lamp
+     :cone-deg [18 32]
+     :lumens 1500
+     :shadows {:casters [:pilot] :softness 0.4}}
+    {:id :swarm
+     :op/kind :scene/instances
+     :prototype :asset/mote
+     :placements [:field/dust 240]
+     :prior [:field/dust 239]
+     :alpha 0.24}
+    {:id :lens
+     :op/kind :scene/camera
+     :projection :perspective
+     :vertical-fov-deg 72
+     :near 0.05
+     :far 500
+     :exposure-ev 1
+     :focus-m 3
+     :aperture-f 2.8
+     :tone :filmic}
+    {:id :air
+     :op/kind :scene/environment
+     :probe :image/studio
+     :fog {:density 0.02}
+     :bloom 0.15
+     :ambient-occlusion 0.6
+     :grade :look/warm}
+    {:id :console
+     :op/kind :scene/panel
+     :content :root/menu
+     :anchor :stage
+     :pose :pose/console
+     :shape :cylinder
+     :radius-m 1.5
+     :arc-rad 0.8
+     :height-m 0.4}]}]
+ :fields {[:field/dust 240] {:address :segment/blake3-0000000000000000000000000000000000000000000000000000000000000001}
+          [:field/dust 239] {:address :segment/blake3-0000000000000000000000000000000000000000000000000000000000000002}}
+ :definitions [:asset/fox
+               :asset/mote
+               :rig/fox
+               :animation/walk
+               :track/lamp
+               :pose/console
+               :image/cloth
+               :image/weave
+               :image/ao
+               :image/studio
+               :look/warm
+               :hash/heat-ramp
+               :root/menu
+               :field/p
+               :field/n
+               :field/t
+               :field/st
+               :field/lightmap
+               :field/tint
+               :field/temperature
+               :field/bind
+               :field/j
+               :field/w
+               :field/smile]
+ :source :src/hangar}

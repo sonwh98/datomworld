@@ -1,0 +1,39 @@
+;; dao.postgraphics v11 semantic profile fixture: the profile of the §3.2
+;; scene root :root/hangar (docs/design/dao.postgraphics.v11.md:160-187).
+;; It extends the §2.1.1 scene profile with the features the hangar uses and
+;; tightens its node budget; every binding it shares with :profile/scene
+;; agrees with it (feature levels), so the closure resolves without a
+;; selection.
+{:dao.postgraphics/profile
+ {:version 1
+  :requires [:hash/base :profile/scene]
+  :default-color-space :linear-srgb
+  :capabilities #{:scene/multilayer-pbr}
+  :limits {:nodes 50000 :loop-bound 64 :children 64 :depth 32}
+  :features {:material/coat :optional
+             :material/transmission :optional
+             :material/sheen :optional
+             :material/emissive :required
+             :material/normal-map :optional
+             :material/occlusion-map :optional
+             :material/double-sided :optional
+             :scene/morphs :optional
+             :scene/bulk-instances :required
+             :scene/panels :required
+             :light/shadows :required
+             :camera/depth-of-field :optional
+             :camera/tonemapping :required
+             :camera/exposure :required
+             :scene/fog :optional
+             :scene/bloom :optional
+             :scene/ambient-occlusion :optional
+             :scene/grading :optional
+             :scene/image-based-lighting :required}
+  :models {}
+  :contributors [{:domain :material
+                  :schema :hash/material-schema
+                  :module :hash/material-module
+                  :exports {:validate :material/check}}]
+  :fallback {:default :refuse
+             :material/coat [:derive :hash/no-coat]
+             :material/transmission [:derive :hash/no-transmission]}}}

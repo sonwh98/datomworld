@@ -1,0 +1,24 @@
+;; dao.postgraphics v11 NEGATIVE model definition fixture
+;; (docs/design/dao.postgraphics.v11.md:110, :527: "divergent derivative").
+;;
+;; An implicit derivative inside a branch whose condition varies per
+;; element. Static admission must refuse it: the derivative is undefined
+;; in divergent control, so no lowerer may schedule it.
+{:dao.postgraphics.model/definition :hash/divergent-derivative
+ :version 1
+ :stage :fragment
+ :inputs [{:name :sim/heat :type :f32 :range [0 1] :uniform false
+           :units :kelvin :domain :temperature}]
+ :outputs [{:name :material/radiance :type :f32 :units :linear-radiance
+            :domain :linear-srgb}]
+ :constants [{:name :material/ember :type :f32 :value 0.6}]
+ :bodies
+ {:material/radiance
+  {:type :if
+   :test {:type :call :op :less
+          :args [{:type :param :name :sim/heat}
+                 {:type :constant :name :material/ember}]}
+   :then {:type :call :op :dpdx
+          :args [{:type :param :name :sim/heat}]}
+   :else {:type :param :name :sim/heat}}}
+ :fields [] :textures [] :functions {}}

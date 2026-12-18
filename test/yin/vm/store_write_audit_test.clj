@@ -333,6 +333,28 @@
    ;; its color and depth :store entries specify attachment store operations.
    "src/cljc/dao/postgraphics/lowering.cljc"
    {["segment" :map] 2}
+   ;; v11 Wave A landing: the World intern store is the content-addressing
+   ;; Merkle table (`{address {::bytes ...}}`) threaded as a pure value —
+   ;; not a VM program store. The detector conservatively treats any symbol
+   ;; named `store` (intern-bytes' update, the chunk-address loop) and every
+   ;; `{:store ...}` answer map (intern-value, chunk-address, merkle-open,
+   ;; merkleize, materialize) as sites; all are functional construction in
+   ;; dao.postgraphics.world, which carries no yin.vm dependency at all
+   ;; (v11 §2 compute-namespace boundary; pinned by
+   ;; test/yang/postgraphics/dependency_test.clj).
+   "src/cljc/dao/postgraphics/world.cljc"
+   {["intern-bytes" "update"] 1
+    ["intern-value" :map] 1
+    ["chunk-address" :map] 3
+    ["merkle-open" :map] 1
+    ["merkleize" :map] 1
+    ["materialize" "assoc"] 1
+    ["materialize" :map] 1}
+   ;; forbidden-types is a pure data table of forbidden KEYWORD NAMES
+   ;; (:store :effect :store-put ...) that UAST payloads must not carry; it
+   ;; names stores, it writes none.
+   "src/cljc/dao/postgraphics/uast.cljc"
+   {["forbidden-types" :map] 1}
    ;; a dao.space published-index handle, not a VM store; and the two
    ;; datomic-compat published-read sites (the query value the reader
    ;; returns, and the checked-source realization), whose payloads name

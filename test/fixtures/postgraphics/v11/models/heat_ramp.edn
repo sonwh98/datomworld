@@ -1,0 +1,61 @@
+;; dao.postgraphics v11 model definition fixture: :hash/heat-ramp
+;; (docs/design/dao.postgraphics.v11.md:176, :194, :527).
+;;
+;; A material closure: a typed, acyclic graph of pure functions. It maps a
+;; scalar (the :sim/heat attribute an instance binds) through a clamped
+;; temperature ramp to emitted linear radiance: blue-black below the ember
+;; point (0.6), ember red there, yellow-white at the peak. Authored in the
+;; restricted grammar of dao.postgraphics.uast (§2.1.2): typed constants,
+;; one declared input, pure arithmetic, selection. Nothing here names a
+;; target language, a device or a pass.
+{:dao.postgraphics.model/definition :hash/heat-ramp
+ :version 1
+ :stage :fragment
+ :inputs [{:name :sim/heat
+           :type :f32
+           :range [0 1]
+           :uniform false
+           :units :kelvin
+           :domain :temperature}]
+ :outputs [{:name :material/radiance
+            :type [:vec :f32 3]
+            :range [0 1]
+            :units :linear-radiance
+            :domain :linear-srgb}]
+ :constants [{:name :material/zero :type :f32 :value 0.0}
+             {:name :material/one :type :f32 :value 1.0}
+             {:name :material/ember :type :f32 :value 0.6}
+             {:name :material/cold :type [:vec :f32 3] :value [0.1 0.2 0.5]}
+             {:name :material/ember-color :type [:vec :f32 3] :value [1.0 0.4 0.1]}
+             {:name :material/peak :type [:vec :f32 3] :value [1.0 1.0 0.6]}]
+ :bodies
+ {:material/radiance
+  {:type :if
+   :test {:type :call :op :less
+          :args [{:type :param :name :sim/heat}
+                 {:type :constant :name :material/ember}]}
+   :then {:type :call :op :mix
+          :args [{:type :constant :name :material/cold}
+                 {:type :constant :name :material/ember-color}
+                 {:type :call :op :div
+                  :args [{:type :call :op :clamp
+                          :args [{:type :param :name :sim/heat}
+                                 {:type :constant :name :material/zero}
+                                 {:type :constant :name :material/one}]}
+                         {:type :constant :name :material/ember}]}]}
+   :else {:type :call :op :mix
+          :args [{:type :constant :name :material/ember-color}
+                 {:type :constant :name :material/peak}
+                 {:type :call :op :div
+                  :args [{:type :call :op :sub
+                          :args [{:type :call :op :clamp
+                                  :args [{:type :param :name :sim/heat}
+                                         {:type :constant :name :material/zero}
+                                         {:type :constant :name :material/one}]}
+                                 {:type :constant :name :material/ember}]}
+                         {:type :call :op :sub
+                          :args [{:type :constant :name :material/one}
+                                 {:type :constant :name :material/ember}]}]}]}}}
+ :fields []
+ :textures []
+ :functions {}}

@@ -1,0 +1,23 @@
+;; dao.postgraphics v11 NEGATIVE model definition fixture
+;; (docs/design/dao.postgraphics.v11.md:108, :527: "recursive negative").
+;;
+;; A named function that invokes itself. Static admission must refuse the
+;; call-graph cycle before anything tries to inline it.
+{:dao.postgraphics.model/definition :hash/recursive
+ :version 1
+ :stage :fragment
+ :inputs [{:name :sim/heat :type :f32 :range [0 1] :uniform false
+           :units :kelvin :domain :temperature}]
+ :outputs [{:name :material/radiance :type :f32 :units :linear-radiance
+            :domain :linear-srgb}]
+ :constants []
+ :bodies
+ {:material/radiance
+  {:type :invoke :name :material/again
+   :args [{:type :param :name :sim/heat}]}}
+ :fields [] :textures []
+ :functions
+ {:material/again
+  {:params [:material/x]
+   :body {:type :invoke :name :material/again
+          :args [{:type :param :name :material/x}]}}}}
