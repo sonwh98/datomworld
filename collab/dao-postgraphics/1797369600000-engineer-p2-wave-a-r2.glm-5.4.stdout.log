@@ -1,0 +1,2 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+API Error: The model has reached its context window limit.
