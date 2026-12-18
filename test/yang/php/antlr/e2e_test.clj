@@ -471,12 +471,46 @@
       (is (= total compared) "every quick program has a recorded oracle result"))))
 
 
-(deftest ^:slow permutation-corpus-full-test
-  (let [oracle (read-edn-file "build/yang-php/permutation_oracle_full.edn")
-        {:keys [total mismatches]} (run-corpus (perms/full) oracle)]
-    (is (= (* 2 (count perms/full-ids)) total))
+(defn- full-corpus-shards
+  [programs]
+  (reduce (fn [shards [index program]]
+            (update shards (mod index 4) conj program))
+          [[] [] [] []]
+          (map-indexed vector programs)))
+
+
+(defn- run-full-corpus-shard
+  [shard-index]
+  (let [programs (perms/full)
+        shards (full-corpus-shards programs)
+        original-frequencies (frequencies (map :id programs))
+        shard-frequencies (frequencies (map :id (mapcat identity shards)))
+        oracle (read-edn-file "build/yang-php/permutation_oracle_full.edn")
+        {:keys [total compared mismatches]} (run-corpus (nth shards shard-index) oracle)]
+    (println "permutation corpus shard" (inc shard-index)
+             "executed" total "compared" compared "missing" (- total compared)
+             "mismatched" (count mismatches))
+    (is (= (* 2 (count perms/full-ids)) (count programs)))
+    (is (every? #(= 1 %) (vals original-frequencies)))
+    (is (= original-frequencies shard-frequencies))
+    (is (= (count (nth shards shard-index)) total))
     (is (empty? mismatches) (pr-str (take 3 mismatches)))))
 
+
+(deftest ^:slow permutation-corpus-full-shard-1
+  (run-full-corpus-shard 0))
+
+
+(deftest ^:slow permutation-corpus-full-shard-2
+  (run-full-corpus-shard 1))
+
+
+(deftest ^:slow permutation-corpus-full-shard-3
+  (run-full-corpus-shard 2))
+
+
+(deftest ^:slow permutation-corpus-full-shard-4
+  (run-full-corpus-shard 3))
 
 (deftest phpt-parsing-and-matching-test
   (let [text "--TEST--\nt\n--FILE--\n<?php echo 1;\n--EXPECTF--\nint(%d) %s\n"
