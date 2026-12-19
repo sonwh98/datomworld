@@ -1,0 +1,63 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+Completed-GMT: 2026-12-19 19:09:07 GMT
+Completed-Local: 2026-12-20 02:09:07 +0700
+Coding-Agent: glm-5.4-startplan-subagent
+Session-ID: ac59bf05-c4f2-4c5a-b48d-620ea1f1e384
+
+## Verdict: acceptance met, but one deliverable needs a copy from you
+
+The fix was already committed and pushed before this dispatch. Session `sess_0c940a75` landed `b107709dc` at 00:48 and wrote findings at 00:56; the orchestrator's log had recorded two environmental failures and deferred a re-dispatch, which is this run. I reviewed the committed fix, found no reason to change it, and re-verified it first-hand on both hosts.
+
+**Not done:** the findings file is not at the canonical path. The write to the main checkout's `collab/` directory was not granted (unattended session), and I did not route around it. Per `docs/agents/delegate-invocation-reference.md`, it is staged at the worktree root under the same name. One command finishes it:
+
+```
+cp /Users/sto/workspace/datomworld-w0a-fix/1797698730000-engineer-w0a-isolation.glm-5.4-standsub.findings.md \
+   /Users/sto/workspace/datomworld/collab/dao-postgraphics/
+```
+
+**No further dispatch of this round is needed.** Merging the branch is the open action.
+
+## Verification (this run, first-hand)
+
+| Gate | Result at `b107709dc` |
+|---|---|
+| shiva full suite, run 1 | rc=0 — 15/0, 0/0, 0/0, 15/0, 1/0, **21/0** |
+| shiva full suite, run 2 | rc=0 — same counts |
+| shiva w0a binary × 60 | **60/60 green**, 0 retries, 0 kernel Xids |
+| jupiter full suite (software path) | rc=0 — 15/0, 0/0, 0/0, 15/0, 1/0, **21/0** |
+| jupiter w0a binary × 20 | 20/20 green on llvmpipe |
+| clippy (shiva), w0a target | 20 warnings, none on a line the fix authored |
+
+- **Driver:** RTX 4070 SUPER, 580.196.07 (via `nvidia-smi`).
+- **Why the repeats:** at the 35% pre-fix red rate, two green runs happen by luck 42% of the time, so two alone prove little.
+- **The driver bug is not gone.** Across every post-fix run I can account for on shiva (166 green), there was exactly one driver fault; the fix's retry absorbed it. That one occurred in the earlier run's loop, whose logs I read but did not reproduce.
+- **`dmesg` is a false negative on shiva:** it prints nothing because `kernel.dmesg_restrict = 1`. The kernel journal shows 0 Xids on the five prior boots and 35 on the current one, the first pair at 08:34:39 EST, the same second as the failing `run.log`. Xid 32 is present pre-fix, so the defect is attributed partly to the driver, as the addendum requires.
+
+## Review of the committed fix
+
+No P0–P2 findings. The fix deviates from the addendum's letter in three places, all justified:
+
+- **Three shared devices, not one:** `required_features` is fixed per Device, and the HDR test needs a device without the float32 features to verify its refusals.
+- **Bounded 30 s wait, not indefinite:** the Device is private to the shim, and the research the addendum cites warns that an indefinite wait on a lost device can panic.
+- **Nothing to join:** neither probe nor shim spawns a thread.
+
+Two P3s are left open:
+
+- A dead branch and misleading comment in `surface()` (`w0a_capability_matrix.rs:345-357`). I left it because fixing it would move a tip that two verifications are bound to.
+- `docs/agents/known-gaps.md:616` still calls the defect "cross-test contamination". It is outside this brief's scope; it should be reworded when the branch lands.
+
+## Commit and push
+
+No new commit from this run; there was nothing to commit. `git ls-remote` confirms `fix/w0a-probe-isolation` is `b107709dc` on origin and master is untouched at `ca7d8716`. The commit subject is "w0a capability-matrix probe shares one device per feature set" rather than the brief's literal "probe isolation"; I left the pushed commit alone.
+
+## Not verified
+
+- Windows/WARP, Android and iOS-simulator lanes; macOS Metal in this run.
+- `headless_readback` — not built by the mandated feature set.
+- The retry's exhaustion path (four consecutive faults) — never observed.
+- A forced clean rebuild in this run; my shiva runs reused the binary from the 01:14 confirmation round, with cargo's fingerprint check passing.
+
+## Left behind
+
+- **Both hosts:** `~/ci/logs/w0a-isolation-fix-r2/` (logs and `verify.sh`) and the scratch clone `~/ci/datomworld-w0a-fix` at `b107709dc`. Nothing is running, and the pre-existing checkouts are untouched.
+- **Worktree:** the staged findings file (untracked) and `target/w0a-r2/verify.sh` (git-ignored).

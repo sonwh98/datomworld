@@ -71,7 +71,9 @@ Two things in the ledger row do not hold once measured:
 
   Failing test histogram: `w0a_storage_buffer_lights_gt8` ×10, `hdr_format_matrix` +
   `storage_buffer_lights_gt8` ×2, `non_srgb_unorm_blending` ×1, `hdr_format_matrix` ×1.
-  No run failed in the 1st–3rd device lifecycle. Whichever test created its device latest lost.
+  No run failed in the 1st–3rd device lifecycle. First failure landed on lifecycle #4 (hdr's
+  default context) in 3 runs, #7 (`non_srgb`) in 1, #8 (`storage`) in 10. Whichever test created
+  its device latest lost.
 
   Xid types across those 40 runs: 32 ×26 lines, plus Xid 13 (`Graphics Exception:
   ILLEGAL_OPCODE`, `Class 0000c997`, a compute class), Xid 31 (`MMU Fault: ENGINE GRAPHICS
@@ -179,8 +181,8 @@ All six `W0A_CHECK` markers pass; hdr reports `"float32_blendable":"enabled_and_
 ### 3.4 Local (macOS, Metal), as a pre-ship sanity check
 
 21/0; 32/32 across loops; `headless adapter: Apple M1 Pro (Metal)` ×3 per run; no retries.
-`cargo clippy`: 20 warnings, all pre-existing (19 in `src/`, one `useless_vec` on an untouched
-line of the probe); none in the new code.
+`cargo clippy`: 20 warnings, all pre-existing — 19 in `src/` (lib.rs 12, surface.rs 5, events.rs 2)
+and one `useless_vec` on a probe line my commit does not touch; none in the new code.
 
 ## 4. Things to know
 
@@ -194,7 +196,8 @@ line of the probe); none in the new code.
   to each host by pushing straight into a fresh scratch clone over ssh, not via origin; the
   remote HEAD was checked against the laptop's hash and the probe file's sha1 on both hosts.
 - The brief said the worktree was "clean off origin/master"; it was 1 commit behind.
-- Three compile errors of mine were caught by the local build and never reached a host.
+- Four compile errors of mine, across two rounds, were caught by the local build and never
+  reached a host.
 
 ## 5. Left on the hosts
 
