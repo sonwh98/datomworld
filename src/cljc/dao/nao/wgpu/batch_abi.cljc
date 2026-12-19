@@ -1,3 +1,4 @@
+;; Status mapping lives in CLJC so every host can test the same reducer evidence without loading the native library.
 (ns dao.nao.wgpu.batch-abi
   "Byte transport for resolved native effects and their evidence."
   (:require [clojure.walk :as walk]
@@ -97,16 +98,31 @@
   (let [evidence (or correlation (boundary/correlation state nil nil))]
     (cond
       (= rc -11) [(assoc evidence :dao.nao.wgpu/event :surface-outdated :surface-use (:surface-use plan))]
-      (#{-99 -8} rc) (cond-> []
-                     correlation (conj (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/dispatched)
-                                       (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/acceptance-unknown
-                                              :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail))
-                     true (conj (assoc (boundary/correlation state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/lost
-                                      :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail)))
-      (or (nil? correlation) (#{-2 -3 -9} rc))
-      [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/lost
-              :dao.nao.wgpu/reason (if (= rc -7) :unsupported :lost)
+      (#{-2 -3} rc)
+      [(assoc (boundary/correlation state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed
               :dao.nao.wgpu/detail detail)]
+
+      ;; A contained panic leaves the context usable. Only -8 isolates the epoch.
+      (#{-99 -8} rc)
+      (cond-> []
+        correlation (conj (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/dispatched)
+                          (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/acceptance-unknown
+                                 :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail))
+        (and (= rc -99) (nil? correlation))
+        (conj (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/diagnostic
+                     :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail))
+        (= rc -8) (conj (assoc (boundary/correlation state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/lost
+                               :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail)))
+
+      (= rc -9)
+      [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/lost
+              :dao.nao.wgpu/reason :lost :dao.nao.wgpu/detail detail)]
+
+      (nil? correlation)
+      [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/lost
+              :dao.nao.wgpu/reason (if (= rc -7) :unsupported :internal)
+              :dao.nao.wgpu/detail detail)]
+
       :else
       [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/refused
               :dao.nao.wgpu/reason (get {-6 :capacity -7 :unsupported -10 :busy -5 :validation -12 :unsupported -13 :capacity} rc :invalid)
