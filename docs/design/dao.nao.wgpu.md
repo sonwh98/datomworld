@@ -124,6 +124,80 @@ peer honesty). A peer that diverges on identical data falsifies the contract.
 facts onto `:facts`; no callback reaches portable code (E1.4). Cadence is driver policy (OD-5).
 Presentation arrives as a fact. Same-task acquire/encode/submit/present protects the acquired texture's lifetime.
 
+### 1.2 Ergonomic entry point (`dao.nao.wgpu/open-gpu!`)
+
+Per `dao.stream.md` (*Creation and Attachment*), code that knows its transport
+statically calls the transport's functions directly—no `dispatch-table` or
+ambient global registry is involved. Rather than requiring callers to assemble a
+facts stream, mint an initial `:dao.stream/newest` cursor before `create!`, and
+wire host transport plumbing by hand, the top-level `dao.nao.wgpu` namespace
+provides `open-gpu!`, which accepts a plain declarative map describing the
+desired GPU (analogous to opening a file by name):
+
+```clojure
+(dao.nao.wgpu/open-gpu!
+  {:power    :high-performance  ; :high-performance | :low-power
+   :backend  :wgpu-rs           ; :webgpu | :wgpu-rs | :headless | :mock
+   :surface  :main              ; symbolic surface slot (omit for headless/compute)
+   :features #{}                ; optional requested feature keywords
+   :limits   {}})               ; optional requested device limits
+```
+
+- **Optional host-composition overrides.** A `:facts` override supplies a
+  deposit writer, a reader on the writer’s destination sequence, and that
+  destination’s admission declaration, as `{:writer w :reader r :admission a}`.
+  The host composition declares that both handles address that sequence. Pass
+  the writer and declaration to the boundary. Callers may also pass `:surfaces`
+  (explicit symbolic-slot-to-host-surface map), `:imports`, or `:budgets`.
+- **Cursor-before-create ordering.** Before calling the selected boundary’s
+  `create!`, call `(stream/cursor r :dao.stream/newest)`. This position includes
+  the first deposit caused by create while retained. Eviction and gap recovery
+  follow §4.1.
+- **Default facts stream.** Without a `:facts` override, create a fresh local
+  evicting `:local/wgpu-facts` stream per open, following §4.1. The
+  implementation declares its finite default entry count, retained payload
+  bytes, and maximum fact and diagnostic sizes in one default admission policy.
+  Evict oldest entries to enforce both retention ceilings. Bound diagnostics
+  and cap readback requests before dispatch so every valid fact, including its
+  readback representation and envelope, fits the declaration. The boundary uses
+  the supplied declaration. Consumers requiring a complete history supply a
+  finite generation and drive rotation under §4.1.
+- **Non-blocking open outcome map.** `open-gpu!` returns
+  `:dao.stream/invalid-spec` for a malformed selection or override and
+  `:dao.stream/not-found` for a recognized backend unavailable on this target.
+  Return any non-`ok` result from facts creation, cursor minting, or boundary
+  creation unchanged. A failed facts creation or cursor mint does not start
+  boundary creation. On success return
+  `{:dao.stream/outcome :dao.stream/ok :gpu h :facts r :cursor c}`, where `h`
+  is the writer/closable from `:dao.stream/handle` and `c` is the minted facts
+  cursor. This local result carries live handles. Each interpreter may use its
+  own cursor on `r`. Later acquisition failure arrives as `:dao.nao.wgpu/lost`
+  and closes the GPU logical stream as specified in §1.
+- **Host-local static dispatch.** `dao.nao.wgpu` is a host-local composition
+  namespace. Each target’s `open-gpu!` branches on the explicit `:backend` and
+  calls the corresponding owning boundary’s constructor. Real GPU I/O remains
+  in that boundary’s private host seam. There is no registry, registration
+  side effect, or host discovery. `:webgpu` selects the browser implementation,
+  `:wgpu-rs` the Jolt implementation, and `:mock` the command-map interpreter.
+  `:headless` selects the target’s compiled-in browser or native implementation
+  with no bound surfaces and preserves `:headless` in its descriptor. A target
+  with no such implementation returns `:dao.stream/not-found`. A non-headless
+  call that names `:surface` must supply its binding in `:surfaces`. A headless
+  call requires an empty surface map and no `:surface`.
+- **Fresh identity per open.** Each successful open creates a fresh logical GPU
+  identity and independent boundary, even if the selected adapter is the same.
+  The host supplies exclusive live surface bindings to each boundary and
+  handles physical sharing explicitly. Opens never pool or reuse boundaries.
+  Caller-supplied facts streams may be shared, with facts correlated by logical
+  GPU identity and epoch.
+- **Close ownership.** The caller closes the returned GPU handle. On close or
+  permanent acquisition failure, the owning boundary releases its default facts
+  writer after final owed deposits and closes the owned facts stream so
+  retained history remains readable through its tail. It leaves caller-supplied
+  facts open. On failure before a GPU handle is returned, the facade closes any
+  default facts stream it allocated. Neither discarding the returned reader nor
+  reaching a facts gap releases GPU custody. Gap handling follows §4.1.
+
 ## 2. Values
 
 The `:dao.nao.wgpu/*` command and fact keys are
@@ -799,6 +873,7 @@ wire disposition.
 
 | Module | Disposition | Role |
 |---|---|---|
+| `dao.nao.wgpu` | **NEW** | host-local `open-gpu!` composition (§1.2) with declared facts retention, cursor minting before creation, and direct calls to the selected boundary constructor |
 | `dao.nao.wgpu.word` (`B:word.cljc`, 78L) | **RETAIN** | internal checked u64 `[lo hi]` math (byte accounting + producer cadence timing); ratified `V:453` |
 | `dao.nao.wgpu.ledger` (`B:ledger.cljc`, 193L) | **RETAIN** | internal residency math + policy: sizing, budget defaults/clamp, admission predicate `fits?`, deterministic `reclamation`, 4-phase transitions (the `.residency` home; kept name — `catalog.cljc:3` requires it) |
 | `dao.nao.wgpu.command` | **NEW** (replaces `schema.cljc` wire/codec) | declarative command/fact VOCABULARY schema: 5 command kinds + fact table + closed enum/usage tables + canonical descriptor digest + canonical command codec (native P3) + `utf8` helper |
@@ -907,6 +982,14 @@ requests, sequences, byte totals and wide offsets, and exact u32 epochs and gene
 1. **Stream conformance.** On CLJ, CLJS, CLJD and Jolt, run mock surface, envelope,
    outcome-set and idempotent-close checks. No portable append or close waits, parks
    or calls application callbacks. Drive async lifecycle through facts.
+   Exercise `open-gpu!` with a constructor fixture that deposits `ready` (and,
+   in a separate run, `lost`) before returning. The returned cursor must observe
+   that retained fact, and a second reader at the same cursor must observe the
+   same fact. In a reversed-order control, minting `:dao.stream/newest` after
+   that deposit must skip it. Verify that a failed cursor mint leaves the
+   constructor uncalled, that unavailable and malformed selections return the
+   declared outcomes, and that forced default-stream eviction yields a gap
+   under §4.1.
 2. **Canonical goldens and differential.** Use §8.4 vectors. Compare canonical command bytes,
    normalized facts, dispositions and final accounting on all four runtimes under identical
    injected schedules.
