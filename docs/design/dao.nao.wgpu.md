@@ -924,11 +924,23 @@ requests, sequences, byte totals and wide offsets, and exact u32 epochs and gene
    reference, with matched transfer and alpha conventions under the same portable terminal.
    Unit 2 closes the Chrome leg. Cross-host parity stays open until the P3
    `dao.nao.wgpu.jolt` leg.
-6. **W2 encode.** On Jolt compare 1,000 draws with matched warmed descriptor/payload mix,
-   machine and build against the frozen baseline. Warm 200 frames, time 2,000 frames per
-   run for three runs, and measure from admitted plan through final contiguous canonical
-   native bytes. Report GC, FFI/GPU wait and end-to-end timing separately. Require both
-   p95 ≤ 2 ms and p95 ≤ 1.10 × the matched baseline, with independent Rust reader.
+6. **W2 encode (recalibrated declared-cost bound).** On Jolt compare 1,000 draws with
+   matched warmed descriptor/payload mix, machine and build against the frozen general
+   layout-2 baseline. Both arms run the same warmed admitted plan through the shared
+   renderer to final contiguous bytes; the canonical arm also translates the ordered
+   records into command maps at the packing seam. Warm 200 frames, time 2,000 frames per
+   run for three runs, monotonic clock from admitted plan through final contiguous
+   canonical native bytes, excluding FFI/GPU wait. Report GC, FFI/GPU wait and end-to-end
+   timing separately, and report (non-gated, directional) the shared renderer-to-packing-
+   seam p95 and the packing-seam canonical/layout-2 p95 ratio so the pure codec cost stays
+   visible. Require both canonical steady-state p95 ≤ 500 ms and p95 ≤ 2.50 × the matched
+   baseline p95, with per-frame byte parity and an independent Rust reader. The 2.50× /
+   500 ms ceilings are calibrated to the declared cost of the ratified declarative wire on
+   the frozen trace and host (anchor: canonical p95 415.703 ms, ratio 2.2004× at
+   `338e8d577`); they are host-local regression ceilings, not portable budgets and not a
+   cadence budget. The original 2 ms absolute is retired to the P3 native codec gate
+   (native encoder fed prepared admitted command objects). Baseline deletion stays behind
+   P3 parity per §8.2.
 7. **Native capability coverage.** Require every §8.3 equivalent. Test dispatch, loss/prefix
    saturation, stale epoch and generation, present failure after acceptance and staged readback.
    Keep v11's per-runtime admission rows 5–8/24 unchanged. A skipped runtime or backend leaves

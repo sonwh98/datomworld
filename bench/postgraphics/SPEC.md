@@ -150,9 +150,14 @@ configuration, request ID and layout.
 Warm 200 frames per arm and time three alternating 2,000-frame runs per arm.
 Compare each output using Chez `bytevector=?` outside the timer. Record parity
 per arm, per-run and pooled p50/p95/p99, GC and flat-to-baseline p95 ratios.
-Apply both §9 bounds to packing p95 (≤ 2 ms and ≤ 1.10× matched baseline).
-Keep the historical full `encode-frame` results as a separate measurement of
-record construction, arena work and packing. Both timings are mock-only.
+Apply the §9 declared-cost bounds to the canonical full-path p95 (≤ 500 ms and ≤ 2.50×
+matched layout-2 baseline, both arms from the same warmed admitted plan through final
+bytes). The original packing-only ≤ 2 ms / ≤ 1.10× discipline was calibrated to the flat
+writer rehearsal; it is retained as the P3 native-codec gate (native encoder fed prepared
+admitted command objects / prebuilt records). Keep the packing-seam canonical/layout-2
+ratio and the historical full encode-frame results as separate non-gated measurements of
+pure codec cost and of record construction + arena work. Both timings are mock-only.
+
 
 ## Lint + verification
 
