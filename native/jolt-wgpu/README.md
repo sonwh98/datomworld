@@ -88,6 +88,40 @@ fixture includes the shim source directly. `cfg(test)` exposes readback and the
 submission counter in that fixture; `test-readback` exposes only the readback
 ABI in non-test builds. Neither helper is exported by the production dylib.
 
+## P3 U0 batch-ABI shape model
+
+`src/batch.rs` (with `batch/decode.rs` and `batch/execute.rs`) models the P3 minimal
+batch ABI of `docs/design/dao.nao.wgpu.md` §6.1 in Rust. It is compiled only with the
+`test-readback` feature and exports no C symbol: the real FFI is U2's work. The eight
+entries are `abi_version`, `last_error`, `open`, `close`, `attach_surface`,
+`detach_surface`, `submit_batch` and `poll_facts`.
+
+- `submit_batch` copies the whole batch in, decodes and validates all of it before any
+  effect, and performs at most one queue submission.
+- `poll_facts` makes one non-blocking device poll and copies whole fact records into a
+  caller-owned buffer. A record that does not fit is reported by its required length and
+  is not consumed.
+- No entry unwinds. A panic returns `PANIC` with a bounded, thread-local diagnostic.
+- `completed` and `lost` sit outside the saturable fact queue.
+- The batch format is a probe-local shape model under the `DWG0` magic, not a transport
+  codec. U1 owns the wire and U2 swaps the reader.
+
+The model has no residency ledger, eviction, request deduplication, revision guards,
+leases, compute steps, storage textures, real swapchains or device-loss recovery.
+
+```sh
+cargo test --manifest-path native/jolt-wgpu/Cargo.toml --locked --features test-readback --test batch_abi_capability_matrix -- --nocapture
+cargo test --manifest-path native/jolt-wgpu/Cargo.toml --locked --features test-readback --test batch_abi_lifecycle -- --nocapture
+```
+
+`batch_abi_capability_matrix` drives the w0a capability matrix through the batch shape:
+each exercise builds command records, hands batches to `submit_batch` and reads facts
+back. It also proves the ABI assumptions on hardware and records the plane and
+depth-readback path choices. It shares one context per feature set for the whole binary
+and never closes one, because driver 580.196.07 faults device-lifecycle churn.
+`batch_abi_lifecycle` exercises `close` and reopen in a process of its own. Both print
+machine-readable `P3U0_CHECK {JSON}` lines.
+
 ## Runtime exports
 
 Rust's generated Darwin export list also includes four objc2 registration
