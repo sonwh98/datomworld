@@ -112,6 +112,7 @@
 
 
 (defn- remember
+  "Drivers must supply :bytes as the occupancy hint for each snapshot sample."
   [s port position value]
   (let [gap? (= :gap (:kind value))
         sample (if gap? (:replacement value) value)

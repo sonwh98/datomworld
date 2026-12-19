@@ -1,6 +1,7 @@
 (ns yang.postgraphics.wgpu.composer-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [dao.jing :as jing]
+            [dao.nao.wgpu.boundary :as boundary]
             [dao.nao.wgpu.command :as command]
             [dao.nao.wgpu.mock :as mock]
             [yang.postgraphics.wgpu.composer :as c]))
@@ -86,6 +87,28 @@
     (is (= :dst (get-in next [0 :dao.nao.wgpu/uploads 0 :resource])))
     (is (= [2 0] (get-in next [0 :dao.nao.wgpu/uploads 0 :dao.nao.wgpu/expected-revision])))))
 
+(deftest backward-request-after-receipt-eviction
+  (let [m (mock/open 4 {:dedup-count 1})
+        snapshot (:boundary m)
+        proposal (fn [s id]
+                   (first (:commands (c/link s {:epoch 4 :setup [(allocate id #{:uniform})]}))))
+        old (proposal snapshot :late)
+        first-command (proposal snapshot :first)
+        warm (settled m [first-command])
+        second-command (proposal (:boundary warm) :second)
+        current (:boundary (settled warm [second-command]))
+        [same refusal] (boundary/append! current old)
+        [_ fresh] (boundary/append! current (proposal current :late))]
+    (is (= [1 0] (:dao.nao.wgpu/request old)))
+    (is (= [2 0] (:last-request current)))
+    (is (nil? (get-in current [:requests [1 0]])))
+    (is (identical? current same))
+    (is (= [[:dao.nao.wgpu/refused [1 0] :stale]]
+           (mapv (juxt :dao.nao.wgpu/event :dao.nao.wgpu/request :dao.nao.wgpu/reason)
+                 (:facts refusal))))
+    (is (empty? (:effects refusal)))
+    (is (= :dispatch (get-in fresh [:effects 0 :effect])))))
+
 (def surface :main)
 (def clear-pass {:kind :render :colors [{:target :surface :load :clear :store :store
                                         :clear [0 0 0 1]}] :ops []})
@@ -132,6 +155,37 @@
          [:observation 20 {:address :hash/view :dao.postgraphics/world :root/menu}]
          [:artifacts 6 {:source :root/menu :profile :profile/menu :capabilities :hash/display :output :hash/set}]
          [:tracking 82 {:kind :gap :replacement pose}] [:cadence 91 tick]]))
+
+(deftest snapshot-byte-cap
+  (let [sample (assoc pose :bytes 33554432)
+        [s first-output] (c/transition (c/open 4) [:tracking 1 sample])
+        [at-limit second-output] (c/transition s [:tracking 2 sample])
+        [after refusal] (c/transition at-limit [:tracking 3 (assoc sample :bytes 1)])]
+    (is (nil? first-output))
+    (is (nil? second-output))
+    (is (= [[1 sample] [2 sample]] (get-in at-limit [:rings :tracking])))
+    (is (= [:fault :snapshot] refusal))
+    (is (= (:rings at-limit) (:rings after)))))
+
+(deftest tracking-ring-overflow-adopts-latest-complete
+  (let [samples [[:tracking 83 (assoc pose :pose :head/b :sample-us [6050 0])]
+                 [:tracking 84 (assoc pose :pose :head/c :sample-us [6100 0])]
+                 [:tracking 85 (assoc pose :pose :head/d :sample-us [6150 0])]
+                 [:tracking 86 (assoc pose :pose :head/e :sample-us [6200 0] :complete? true)]
+                 [:tracking 87 (assoc pose :pose :head/f :sample-us [6250 0] :complete? false)]]
+        [through-86 results] (reduce (fn [[s outputs] event]
+                                      (let [[next output] (c/transition s event)]
+                                        [next (conj outputs output)]))
+                                    [ready []] (pop samples))
+        [_ incomplete] (c/transition through-86 (peek samples))
+        [_ [tag selection]] (c/transition through-86 (assoc-in latch [2 :tracking-tail] 86))]
+    (is (= [nil nil nil nil] results))
+    (is (= [83 84 85 86] (mapv first (get-in through-86 [:rings :tracking]))))
+    (is (= [:fault :snapshot] incomplete))
+    (is (= :selection tag))
+    (is (= 86 (get-in selection [:positions :tracking])))
+    (is (= {:observation :hash/view :pose :head/e :sample-us [6200 0]}
+           (:effective-view selection)))))
 
 
 (defn contribution
@@ -240,13 +294,13 @@
                  (:reason (ex-data ex)))))))))
 
 (defn compose-two
-  [a b]
-  (let [tick (assoc tick :expected [:a :b] :slots [[:a :x] [:b :y]])
-        s (feed (assoc-in ready [:tick :expected] [:a :b])
-                [[:cadence 92 tick] latch])
-        contribution (fn [pos p f] [:contribution pos {:key (get-in s [:barrier :key]) :producer p :fragments [f]}])
-        joined (feed s [(contribution 1 :b b) (contribution 2 :a a)])]
-    (second (c/transition joined admit))))
+  ([a b] (compose-two device a b))
+  ([snapshot a b]
+   (let [tick (assoc tick :expected [:a :b] :slots [[:a :x] [:b :y]])
+         s (feed ready [[:cadence 92 tick] latch])
+         contribution (fn [pos p f] [:contribution pos {:key (get-in s [:barrier :key]) :producer p :fragments [f]}])
+         joined (feed s [(contribution 1 :b b) (contribution 2 :a a)])]
+     (second (c/transition joined (assoc-in admit [2 :device] snapshot))))))
 
 
 (deftest authored-order-and-hazards
@@ -262,6 +316,49 @@
     (is (= [:fault :attachment-hazard]
            (compose-two (assoc first-slot :attachments {:depth {:load :clear :store :discard :shape [64 64]}})
                         (assoc last-slot :attachments {:depth {:load :load :store :store :shape [64 64]}}))))))
+
+(deftest sealed-render-target-hazards
+  (let [m (mock/open 4 {:surfaces {surface {:backings 2 :milestone :native-present-return}}})
+        m (settled m [{:dao.nao.wgpu/op :dao.nao.wgpu/surface :dao.nao.wgpu/epoch 4
+                       :dao.nao.wgpu/request [1 0] :dao.nao.wgpu/slot surface
+                       :dao.nao.wgpu/generation 7 :dao.nao.wgpu/action :configure
+                       :dao.nao.wgpu/extent [64 64] :dao.nao.wgpu/format :rgba8unorm
+                       :dao.nao.wgpu/alpha :opaque :dao.nao.wgpu/transfer :srgb}])
+        texture {:dao.nao.wgpu/op :dao.nao.wgpu/resource
+                 :dao.nao.wgpu/id :image :dao.nao.wgpu/kind :texture :dao.nao.wgpu/action :put
+                 :dao.nao.wgpu/next-revision [1 0] :dao.nao.wgpu/format :rgba8unorm
+                 :dao.nao.wgpu/extent [64 64 1] :dao.nao.wgpu/mips 2
+                 :dao.nao.wgpu/usage #{:sampled :render-attachment}}
+        wgsl (str "@group(0) @binding(0) var src: texture_2d<f32>;\n"
+                  "@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0); }\n"
+                  "@fragment fn fs() -> @location(0) vec4f { return textureLoad(src, vec2i(0), 0); }")
+        shader {:dao.nao.wgpu/op :dao.nao.wgpu/program :dao.nao.wgpu/id :sample-image
+                :dao.nao.wgpu/wgsl wgsl :dao.nao.wgpu/digest (jing/blake3 wgsl)
+                :dao.nao.wgpu/vertex []
+                :dao.nao.wgpu/bindings [[[0 0] :texture #{:fragment} {:sample :float :dim :2d}]]}
+        color (assoc (get-in clear-pass [:colors 0])
+                     :target {:resource :image :mip 0 :dao.nao.wgpu/next-revision [2 0]})
+        sample {:program :sample-image :entry {:vertex "vs" :fragment "fs"}
+                :dao.nao.wgpu/stencil-reference 0 :draw {:count 3}
+                :bind {[0 0] {:resource :image :mip 0}}}
+        setup {:segment :x :setup [texture (assoc texture :dao.nao.wgpu/id :other-image) shader]}
+        aliased (assoc clear-pass :colors [color color])
+        simultaneous (assoc clear-pass :colors [color] :ops [sample])]
+    (doseq [[hazard bad good] [[:aliased-target aliased (assoc-in aliased [:colors 1 :target :resource] :other-image)]
+                               [:simultaneous-use simultaneous (assoc-in simultaneous [:ops 0 :bind [0 0] :mip] 1)]]]
+      (testing (name hazard)
+        (let [[tag plan] (compose-two (:boundary m) setup {:segment :y :steps [bad]})
+              [good-tag good-plan] (compose-two (:boundary m) setup {:segment :y :steps [good]})
+              commands (:commands plan)
+              warm (settled m (pop commands))
+              [after refusal] (boundary/append! (:boundary warm) (peek commands))
+              [_ accepted] (boundary/append! (:boundary warm) (peek (:commands good-plan)))]
+          (is (= :closed-plan tag good-tag))
+          (is (= [[:dao.nao.wgpu/refused :validation]]
+                 (mapv (juxt :dao.nao.wgpu/event :dao.nao.wgpu/reason) (:facts refusal))))
+          (is (empty? (:effects refusal)))
+          (is (= (custody warm) (custody {:boundary after})))
+          (is (= :dispatch (get-in accepted [:effects 0 :effect]))))))))
 
 (deftest semantic-clock-boundary
   (let [s (-> ready
