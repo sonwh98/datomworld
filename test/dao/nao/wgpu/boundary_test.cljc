@@ -92,16 +92,30 @@
     (is (get-in accepted [:pending [2 0] :retired?]))))
 
 
+(defn- destroy-readback
+  [s request]
+  (event s (assoc (evidence nil :destroyed nil) :backing [:readback [request 0]])))
+
+
 (deftest readback-staging-outlives-retirement
   (let [s (-> (warm)
               (append (readback 2 1))
               (accept 2 2)
+              (event (evidence 2 :readback-unmapped 2))
               (event (evidence nil :dao.nao.wgpu/completed 2)))
-        before (ledger/summary (:ledger s))
-        [done out] (boundary/event s
-                                   (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2) :dao.nao.wgpu/data "AAAAAA=="))]
-    (is (= [65536 0] (get-in before [:prospective :readback])))
+        [awaiting out] (boundary/event s
+                                       (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2)
+                                              :dao.nao.wgpu/data "AAAAAA=="))
+        [destroy] (:effects out)
+        wrong (destroy-readback awaiting 3)
+        done (destroy-readback awaiting 2)]
+    (is (= :destroy (:effect destroy)))
+    (is (= [:readback [2 0]] (:backing destroy)))
+    (is (= :live (get-in s [:ledger :entries [:readback [2 0]] :phase])))
+    (is (= :quarantined-destroy (get-in awaiting [:ledger :entries [:readback [2 0]] :phase])))
+    (is (= awaiting wrong))
     (is (= [0 0] (get-in (ledger/summary (:ledger done)) [:prospective :readback])))
+    (is (= (ledger/summary (:ledger (warm))) (ledger/summary (:ledger done))))
     (is (= [2 0] (get-in out [:facts 0 :dao.nao.wgpu/request])))))
 
 
@@ -119,7 +133,8 @@
         [reserved out] (boundary/event reclaim
                                        (assoc (evidence 3 :destroyed nil) :backing (:backing destroy)))]
     (is (= :old (get-in eviction [:facts 0 :dao.nao.wgpu/id])))
-    (is (= {:effect :destroy :backing [1 1] :request [3 0] :child nil} destroy))
+    (is (= {:effect :destroy :backing [1 1] :request [3 0] :child nil
+            :scope {:epoch 1 :kind :backing}} destroy))
     (is (= 2 (:backings (ledger/summary (:ledger reclaim)))))
     (is (= :dispatch (get-in out [:effects 0 :effect])))
     (is (= 2 (:backings (ledger/summary (:ledger reserved)))))))
@@ -232,9 +247,12 @@
   (let [s (-> (warm) (append (readback 2 1)) (accept 2 2)
               (event (evidence 2 :readback-cancel nil)))
         s (event s (evidence nil :dao.nao.wgpu/completed 2))
-        [done out] (boundary/event s (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2) :dao.nao.wgpu/data "AAAAAA=="))]
-    (is (= [65536 0] (get-in (ledger/summary (:ledger s)) [:prospective :readback])))
-    (is (= [0 0] (get-in (ledger/summary (:ledger done)) [:prospective :readback])))
+        [held early] (boundary/event s (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2) :dao.nao.wgpu/data "AAAAAA=="))
+        [awaiting out] (boundary/event held (evidence 2 :readback-unmapped 2))]
+    (is (= [65536 0] (get-in (ledger/summary (:ledger held)) [:prospective :readback])))
+    (is (empty? (:effects early)))
+    (is (= :destroy (get-in out [:effects 0 :effect])))
+    (is (= [0 0] (get-in (ledger/summary (:ledger (destroy-readback awaiting 2))) [:prospective :readback])))
     (is (empty? (:facts out)))))
 
 
@@ -247,13 +265,14 @@
 (deftest early-readback-is-delivered-once-after-certified-prefix
   (let [s (-> (warm) (append (readback 2 1)) (accept 2 2))
         ready (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2) :dao.nao.wgpu/data "AAAAAA==")
-        [early withheld] (boundary/event s ready)
+        [early withheld] (boundary/event (event s (evidence 2 :readback-unmapped 2)) ready)
         [retired delivered] (boundary/event early (evidence nil :dao.nao.wgpu/completed 2))
         [same duplicate] (boundary/event retired ready)]
     (is (empty? (:facts withheld)))
     (is (= [65536 0] (get-in (ledger/summary (:ledger early)) [:prospective :readback])))
     (is (= [2 0] (get-in delivered [:facts 1 :dao.nao.wgpu/request])))
-    (is (= [0 0] (get-in (ledger/summary (:ledger retired)) [:prospective :readback])))
+    (is (= :destroy (get-in delivered [:effects 0 :effect])))
+    (is (= [0 0] (get-in (ledger/summary (:ledger (destroy-readback retired 2))) [:prospective :readback])))
     (is (identical? same retired))
     (is (empty? (:facts duplicate)))))
 
@@ -346,8 +365,8 @@
     (is (empty? (:effects second-wait)))
     (is (= [5 0] (:last-request same)))
     (is (= :stale (get-in duplicate [:facts 0 :dao.nao.wgpu/reason])))
-    (is (= [3 0] (get-in first-dispatch [:effects 0 :command :dao.nao.wgpu/request])))
-    (is (= [4 0] (get-in second-dispatch [:effects 0 :command :dao.nao.wgpu/request])))
+    (is (= [3 0] (get-in first-dispatch [:effects 0 :correlation :dao.nao.wgpu/request])))
+    (is (= [4 0] (get-in second-dispatch [:effects 0 :correlation :dao.nao.wgpu/request])))
     (is (= [2 0] (get-in s [:backings [1 1] :revision])))
     (is (= :lost (:status lost)))
     (is (get-in lost [:backings [1 1] :unreadable?]))
@@ -556,9 +575,9 @@
     (is (= [4 0] (:upload-bytes packed-plan)))
     (is (= [16 0] (:upload-bytes aligned-plan)))
     (is (not= (:upload-key packed-plan) (:upload-key aligned-plan)))
-    (is (= {:dao.stream/outcome :dao.stream/ok :facts []
-            :effects [{:effect :dispatch :command (command/normalize c)}]}
-           packed-out aligned-out))))
+    (doseq [out [packed-out aligned-out]]
+      (is (= :dao.stream/ok (:dao.stream/outcome out)))
+      (is (= (command/normalize c) (get-in out [:effects 0 :plan :command]))))))
 
 
 (deftest synchronous-presentation-retries-without-consuming-request-under-budget-pressure
@@ -884,7 +903,9 @@
   (doseq [[fault confirmation] [[:readback-unmap-failed :readback-unmapped]
                                 [:readback-delivery-failed :readback-delivery-settled]]]
     (let [s (-> (warm) (append (readback 2 1)) (accept 2 2)
-                (event (evidence nil :dao.nao.wgpu/completed 2)) (event (evidence 2 fault 2)))
+                (event (evidence 2 :readback-unmapped 2))
+                (event (evidence nil :dao.nao.wgpu/completed 2))
+                (event (evidence 2 fault 2)))
           fact (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2) :dao.nao.wgpu/data "AAAAAA==")
           [held reply] (boundary/event s fact)
           [same _] (boundary/event held (evidence 2 confirmation 3))
@@ -892,7 +913,10 @@
       (is (empty? (:facts reply)))
       (is (identical? held same))
       (is (= [65536 0] (get-in (ledger/summary (:ledger held)) [:prospective :readback])))
-      (is (= [0 0] (get-in (ledger/summary (:ledger done)) [:prospective :readback])))
+      (is (empty? (:effects reply)))
+      (is (= :destroy (get-in delivered [:effects 0 :effect])))
+      (is (= [65536 0] (get-in (ledger/summary (:ledger done)) [:prospective :readback])))
+      (is (= [0 0] (get-in (ledger/summary (:ledger (destroy-readback done 2))) [:prospective :readback])))
       (is (= :dao.nao.wgpu/readback-ready (get-in delivered [:facts 0 :dao.nao.wgpu/event]))))))
 
 
@@ -1151,10 +1175,10 @@
         (is (= :dao.stream/invalid-value (:dao.stream/outcome out)))))))
 
 
-(deftest retired-readback-cancel-and-failure-drop-staging
+(deftest retired-readback-cancel-and-failure-schedule-staging-destruction
   (let [reserved (append (warm) (readback 2 1))
         complete (evidence nil :dao.nao.wgpu/completed 2)
-        retired (-> reserved (accept 2 2) (event complete))
+        retired (-> reserved (accept 2 2) (event complete) (event (evidence 2 :readback-unmapped 2)))
         failed (-> reserved (event (evidence 2 :dao.nao.wgpu/dispatched 2))
                    (event (evidence 2 :dao.nao.wgpu/execution-failed 2)) (event complete))
         [cancelled reply] (boundary/event retired (evidence 2 :readback-cancel nil))
@@ -1163,7 +1187,8 @@
     (is (= :dao.nao.wgpu/readback-failed (get-in reply [:facts 0 :dao.nao.wgpu/event])))
     (doseq [done [cancelled failed failed-after-retirement late]]
       (is (empty? (:pending done)))
-      (is (= [0 0] (get-in (ledger/summary (:ledger done)) [:prospective :readback]))))
+      (is (= :quarantined-destroy (get-in done [:ledger :entries [:readback [2 0]] :phase])))
+      (is (= [0 0] (get-in (ledger/summary (:ledger (destroy-readback done 2))) [:prospective :readback]))))
     (is (identical? failed late))))
 
 
@@ -1227,12 +1252,10 @@
                     (put-done (program-command 2 :gpu/mesh demo-wgsl []) 2))
         reserved (append opening (render-to 3 :a 1 {}))
         fact (assoc (evidence 3 :surface-outdated nil)
-                    :dao.nao.wgpu/attempt [:render/frame 3] :dao.nao.wgpu/surface :a
-                    :dao.nao.wgpu/generation 1 :dao.nao.wgpu/result :outdated
-                    :dao.nao.wgpu/milestone :browser-handoff)
+                    :surface-use (get-in reserved [:pending [3 0] :surface-use]))
         [next output] (boundary/event reserved fact)
         [_ stale] (boundary/append! next (render-to 4 :a 1 {}))]
-    (is (= reserved (event reserved (assoc fact :dao.nao.wgpu/attempt :attempt/other))))
+    (is (= reserved (event reserved (assoc-in fact [:surface-use :attempt] :attempt/other))))
     (is (= (:last-sequence opening) (:last-sequence next)))
     (is (empty? (:surface-credits next)))
     (is (empty? (:surfaces next)))
@@ -1240,3 +1263,139 @@
     (is (= [:dao.nao.wgpu/presented] (mapv :dao.nao.wgpu/event (:facts output))))
     (is (= :stale (get-in stale [:facts 0 :dao.nao.wgpu/reason])))
     (is (= 2 (get-in (put-done next (configure 5 :a 2) 3) [:surfaces :a :generation])))))
+
+
+(deftest admitted-copy-contains-resolved-coordinates
+  (let [s (-> (warm)
+              (put-done (assoc (texture 2 :image :rgba8unorm)
+                               :dao.nao.wgpu/extent [8 4 2] :dao.nao.wgpu/mips 2) 2)
+              (put-done (assoc (buffer 3 :destination) :dao.nao.wgpu/size [1024 0]) 3))
+        copy {:kind :copy :op :texture-to-buffer
+              :source {:resource :image :generation 2 :revision [1 0] :mip 1 :layer 1}
+              :destination {:resource :destination :generation 3 :offset [4 0]
+                            :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0]}
+              :layout {:bytes-per-row 256 :rows-per-image 2 :offset [8 0]}}
+        pass {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/epoch 1
+              :dao.nao.wgpu/request [4 0] :dao.nao.wgpu/steps [copy]}
+        [_ out] (boundary/append! s pass)
+        dispatch (first (:effects out))
+        [_ outside] (boundary/append! s (assoc-in pass [:dao.nao.wgpu/steps 0 :destination :offset] [768 0]))]
+    (is (= {:dao.nao.wgpu/device :device :dao.nao.wgpu/epoch 1
+            :dao.nao.wgpu/request [4 0] :dao.nao.wgpu/sequence [4 0]}
+           (:correlation dispatch)))
+    (is (= {:kind :copy :op :texture-to-buffer :extent [4 2 1]
+            :source {:backing [1 2] :origin [0 0 1] :mip 1 :aspect :all}
+            :destination {:backing [1 3] :offset [12 0]}
+            :layout {:bytes-per-row 256 :rows-per-image 2}}
+           (get-in dispatch [:plan :steps 0])))
+    (is (= :validation (get-in outside [:facts 0 :dao.nao.wgpu/reason])))
+    (is (empty? (:effects outside)))))
+
+
+(deftest bind-group-index-is-bounded-before-dispatch
+  (let [s (boundary/open :device 1)
+        program (fn [idx]
+                  (program-command 1 :gpu/sparse demo-wgsl
+                                   [[[idx 0] :uniform #{:vertex} {}]]))]
+    (is (= :dispatch (get-in (second (boundary/append! s (program 3))) [:effects 0 :effect])))
+    (doseq [idx [4 4294967295]]
+      (let [[next out] (boundary/append! s (program idx))]
+        (is (= :validation (get-in out [:facts 0 :dao.nao.wgpu/reason])))
+        (is (empty? (:effects out)))
+        (is (= (:ledger s) (:ledger next)))))))
+
+
+(deftest expired-non-presenting-surface-settles-admission
+  (let [opening (-> (boundary/open :device 1 surface-options)
+                    (put-done (configure 1 :a 1) 1)
+                    (put-done (program-command 2 :gpu/mesh demo-wgsl []) 2))
+        command (assoc (render-to 3 :a 1 {}) :dao.nao.wgpu/present? false)
+        [reserved dispatch] (boundary/append! opening command)
+        token (get-in dispatch [:effects 0 :plan :surface-use])
+        expired (assoc (evidence 3 :surface-outdated nil) :surface-use token)
+        [settled out] (boundary/event reserved expired)]
+    (is (= [1 [:surface :a 1]] ((juxt :generation :backing) token)))
+    (is (empty? (:surface-credits reserved)))
+    (is (= reserved (event reserved (assoc-in expired [:surface-use :generation] 2))))
+    (is (empty? (:pending settled)))
+    (is (empty? (:surfaces settled)))
+    (is (= :dao.nao.wgpu/refused (get-in out [:facts 0 :dao.nao.wgpu/event])))
+    (is (= :outdated (get-in out [:facts 0 :dao.nao.wgpu/detail])))
+    (is (= 2 (get-in (put-done settled (configure 4 :a 2) 3) [:surfaces :a :generation])))))
+
+
+(deftest provisional-destroy-failure-keeps-only-realized-rows-charged
+  (let [s (-> (boundary/open :device 1 surface-options)
+              (put-done (configure 1 :a 1) 1)
+              (put-done (program-command 2 :gpu/mesh demo-wgsl []) 2))
+        pass (render-to 3 :a 1 {})
+        pass (update-in pass [:dao.nao.wgpu/steps 0 :ops]
+                        (fn [[op]] [op (assoc-in op [:entry :vertex] "other")]))
+        [reserved _] (boundary/append! s pass)
+        [pipeline unused] (seq (get-in reserved [:pending [3 0] :new-pipelines]))
+        [rejected out] (boundary/event reserved (assoc (evidence 3 :dao.nao.wgpu/refused nil)
+                                                       :dao.nao.wgpu/reason :validation
+                                                       :realized #{pipeline}))
+        failed (event rejected (assoc (evidence nil :destroy-failed nil) :backing pipeline))
+        [closed _] (boundary/event failed (evidence nil :dao.nao.wgpu/closed nil))]
+    (is (empty? (:pending rejected)))
+    (is (empty? (:surface-credits rejected)))
+    (is (= [:destroy pipeline] ((juxt :effect :backing) (first (:effects out)))))
+    (is (= :dao.nao.wgpu/refused (get-in out [:facts 0 :dao.nao.wgpu/event])))
+    (is (nil? (get-in out [:facts 0 :realized])))
+    (is (= :reserved (get-in reserved [:ledger :entries unused :phase])))
+    (is (nil? (get-in rejected [:ledger :entries unused])))
+    (is (= :quarantined-destroy (get-in failed [:ledger :entries pipeline :phase])))
+    (is (= (:ledger failed) (:ledger closed)))
+    (is (= :dao.stream/closed (:dao.stream/outcome (second (boundary/append! closed pass)))))
+    (is (zero? (:backings (ledger/summary (:ledger (event closed (evidence nil :teardown-proven nil)))))))))
+
+
+(deftest failed-canvas-cleanup-still-attempts-device-teardown
+  (let [s (-> (boundary/open :device 1 surface-options)
+              (put-done (configure 1 :a 1) 1)
+              (put-done (configure 2 :b 1) 2))
+        close (evidence nil :dao.nao.wgpu/closed nil)
+        result (fn [scope outcome] (assoc (evidence nil :teardown-result nil) :scope scope :result outcome))
+        [closed a] (boundary/event s close)
+        [next b] (boundary/event closed (result [:canvas :a] :failed))
+        [last-step device] (boundary/event next (result [:canvas :b] :ok))
+        [held out] (boundary/event last-step (result [:device] :ok))
+        [proved _] (boundary/event held (evidence nil :teardown-proven nil))]
+    (is (= [[:canvas :a] [:canvas :b] [:device]]
+           (mapv #(get-in % [:effects 0 :scope]) [a b device])))
+    (is (= :dao.stream/closed (:dao.stream/outcome (second (boundary/append! closed (configure 3 :a 2))))))
+    (is (= closed (event closed (result [:device] :ok))))
+    (is (= next (event next (result [:canvas :a] :ok))))
+    (is (empty? (:effects out)))
+    (is (= (:ledger s) (:ledger held)))
+    (is (= held (event held close)))
+    (is (= :closed (:status proved)))
+    (is (zero? (:backings (ledger/summary (:ledger proved)))))))
+
+
+(deftest repeated-readbacks-return-to-baseline
+  (let [[base _] (mock/execute (mock/open 1 {:device :device}) (buffer 1 :source))
+        baseline (select-keys (mock/accounting base) [:backings :prospective :in-flight :readbacks])]
+    (reduce (fn [m request]
+              (let [[next trace] (mock/execute m (readback request 1))]
+                (is (= baseline (select-keys (mock/accounting next) (keys baseline))))
+                (is (= 1 (count (filter #(= :dao.nao.wgpu/readback-ready (:dao.nao.wgpu/event %))
+                                        (mapcat :facts trace)))))
+                next))
+            base [2 3 4])))
+
+
+(deftest isolated-epoch-continues-its-cleanup-after-reopen
+  (let [s (put-done (boundary/open :device 1 surface-options) (configure 1 :a 1) 1)
+        [lost _] (boundary/event s (evidence nil :dao.nao.wgpu/lost nil))
+        reopened (event lost (assoc (evidence nil :dao.nao.wgpu/ready nil) :dao.nao.wgpu/epoch 2))
+        [old-canvas-released cleanup] (boundary/event reopened (assoc (evidence nil :teardown-result nil)
+                                                                      :scope [:canvas :a] :result :ok))
+        [finished _] (boundary/event old-canvas-released (assoc (evidence nil :teardown-result nil)
+                                                                :scope [:device] :result :ok))]
+    (is (= 2 (:epoch old-canvas-released) (:epoch finished)))
+    (is (= (:ledger s) (get-in old-canvas-released [:isolated 1 :ledger])))
+    (is (= {:effect :teardown :epoch 1 :scope [:device]} (first (:effects cleanup))))
+    (is (empty? (:isolated finished)))
+    (is (= (:ledger reopened) (:ledger finished)))))

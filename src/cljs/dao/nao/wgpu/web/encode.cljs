@@ -308,19 +308,17 @@
 
 
 (defn- copy!
-  [env ^js encoder {:keys [op source destination size extent layout]}]
-  (let [src (gpu-object env source)
-        dst (gpu-object env destination)
-        pitch (number (or (:offset layout) 0))
-        src-off (number (get source :offset 0))
-        dst-off (number (get destination :offset 0))
+  [objects ^js encoder {:keys [op source destination size extent layout]}]
+  (let [src (get @objects (:backing source))
+        dst (get @objects (:backing destination))
         extent (clj->js extent)]
     (case op
-      :buffer-to-buffer (.copyBufferToBuffer encoder src src-off dst dst-off (number size))
-      :buffer-to-texture (.copyBufferToTexture encoder (buffer-copy src layout (+ src-off pitch))
+      :buffer-to-buffer (.copyBufferToBuffer encoder src (number (:offset source))
+                                             dst (number (:offset destination)) (number size))
+      :buffer-to-texture (.copyBufferToTexture encoder (buffer-copy src layout (:offset source))
                                                (texture-copy dst destination) extent)
       :texture-to-buffer (.copyTextureToBuffer encoder (texture-copy src source)
-                                               (buffer-copy dst layout (+ dst-off pitch)) extent)
+                                               (buffer-copy dst layout (:offset destination)) extent)
       :texture-to-texture (.copyTextureToTexture encoder (texture-copy src source)
                                                  (texture-copy dst destination) extent))))
 
@@ -348,29 +346,25 @@
                                 [0 []] uploads)
           gpu (or (get @objects key)
                   (let [^js gpu (.createBuffer device #js {:size size :usage 4 :mappedAtCreation true})]
-                    (try
-                      (let [dst (js/Uint8Array. (.getMappedRange gpu))]
-                        (doseq [{:keys [ref offset row-bytes rows pitch extent]} copies]
-                          (let [^js src (base64/decode (:data ref))]
-                            (if pitch
-                              (let [{:keys [bytes-per-row rows-per-image] source-offset :offset} (:layout ref)
-                                    start (number (or source-offset 0))]
-                                (doseq [layer (range (nth extent 2)) row (range rows)]
-                                  (let [i (+ start (* (+ row (* layer rows-per-image)) bytes-per-row))]
-                                    (.set dst (.subarray src i (+ i row-bytes))
-                                          (+ offset (* (+ row (* layer rows)) pitch))))))
-                              (.set dst src offset)))))
-                      (.unmap gpu)
-                      (swap! objects assoc key gpu)
-                      gpu
-                      (catch :default e
-                        (.destroy gpu)
-                        (throw e)))))]
+                    (swap! objects assoc key gpu)
+                    (let [dst (js/Uint8Array. (.getMappedRange gpu))]
+                      (doseq [{:keys [ref offset row-bytes rows pitch extent]} copies]
+                        (let [^js src (base64/decode (:data ref))]
+                          (if pitch
+                            (let [{:keys [bytes-per-row rows-per-image] source-offset :offset} (:layout ref)
+                                  start (number (or source-offset 0))]
+                              (doseq [layer (range (nth extent 2)) row (range rows)]
+                                (let [i (+ start (* (+ row (* layer rows-per-image)) bytes-per-row))]
+                                  (.set dst (.subarray src i (+ i row-bytes))
+                                        (+ offset (* (+ row (* layer rows)) pitch))))))
+                            (.set dst src offset)))))
+                    (.unmap gpu)
+                    gpu))]
       {:buffer gpu :copies copies})))
 
 
 (defn encode-pass!
-  [{:keys [^js device] :as env} surface-view steps {:keys [buffer copies]}]
+  [{:keys [^js device objects] :as env} surface-view steps {:keys [buffer copies]}]
   (let [^js encoder (.createCommandEncoder device)
         target-view #(if (= :surface %) surface-view (view env %))]
     (doseq [{:keys [ref offset length pitch rows extent origin]} copies]
@@ -381,7 +375,7 @@
           (.copyBufferToBuffer encoder buffer offset dst (number (get ref :offset 0)) length))))
     (doseq [{:keys [kind colors depth-stencil ops] :as step} steps]
       (case kind
-        :copy (copy! env encoder step)
+        :copy (copy! objects encoder step)
         :compute (commands! env (.beginComputePass encoder) ops)
         :render (commands! env
                            (.beginRenderPass
@@ -394,12 +388,11 @@
 
 
 (defn encode-readback!
-  [{:keys [^js device] :as env} source staging {:keys [length] :as readback}]
+  [{:keys [^js device objects]} source staging {:keys [length] :as readback}]
   (let [^js encoder (.createCommandEncoder device)
-        gpu (gpu-object env source)]
+        gpu (get @objects (:backing source))]
     (if-let [stride (:dao.nao.wgpu/stride readback)]
-      (let [[x y w h] (:rect source)]
-        (.copyTextureToBuffer encoder (texture-copy gpu (assoc source :origin [x y (get source :layer 0)]))
-                              (buffer-copy staging {:bytes-per-row stride} 0) #js [w h 1]))
-      (.copyBufferToBuffer encoder gpu (number (get source :offset 0)) staging 0 (number length)))
+      (.copyTextureToBuffer encoder (texture-copy gpu source)
+                            (buffer-copy staging {:bytes-per-row stride} 0) (clj->js (:extent source)))
+      (.copyBufferToBuffer encoder gpu (number (:offset source)) staging 0 (number length)))
     (.finish encoder)))

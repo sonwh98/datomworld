@@ -22,13 +22,12 @@
 
 
 (defn- surface-evidence
-  [c evidence result]
-  (let [{:keys [slot generation]} (:dao.nao.wgpu/surface c)]
-    (assoc evidence
-           :dao.nao.wgpu/event :dao.nao.wgpu/presented
-           :dao.nao.wgpu/surface slot :dao.nao.wgpu/generation generation
-           :dao.nao.wgpu/attempt (:dao.nao.wgpu/attempt c)
-           :dao.nao.wgpu/result result :dao.nao.wgpu/milestone :browser-handoff)))
+  [{:keys [slot generation attempt milestone]} evidence result]
+  (assoc evidence
+         :dao.nao.wgpu/event :dao.nao.wgpu/presented
+         :dao.nao.wgpu/surface slot :dao.nao.wgpu/generation generation
+         :dao.nao.wgpu/attempt attempt
+         :dao.nao.wgpu/result result :dao.nao.wgpu/milestone milestone))
 
 
 (defn- surface-context
@@ -58,7 +57,7 @@
 (defn- configure!
   [{:keys [^js device surfaces contexts]} {slot :dao.nao.wgpu/slot action :dao.nao.wgpu/action
                                            extent :dao.nao.wgpu/extent format :dao.nao.wgpu/format
-                                           alpha :dao.nao.wgpu/alpha transfer :dao.nao.wgpu/transfer} issue!]
+                                           alpha :dao.nao.wgpu/alpha transfer :dao.nao.wgpu/transfer} backing issue!]
   (let [^js context (surface-context surfaces slot)]
     (when-not (and context
                    (or (= :detach action)
@@ -69,7 +68,7 @@
       (do (.unconfigure context) (swap! contexts dissoc slot))
       (let [[w h] extent
             ^js canvas (.-canvas context)]
-        (swap! contexts assoc slot context)
+        (swap! contexts assoc slot {:context context :backing backing})
         (when (not= w (.-width canvas)) (set! (.-width canvas) w))
         (when (not= h (.-height canvas)) (set! (.-height canvas) h))
         (.configure context #js {:device device :format (name format)
@@ -104,35 +103,33 @@
 
 
 (defn- execute!
-  [{:keys [^js device contexts boundary objects] :as env} plan
-   {op :dao.nao.wgpu/op request :dao.nao.wgpu/request :as c} issue!]
+  [{:keys [^js device contexts objects] :as env} {:keys [command surface-use] :as plan} issue!]
   (let [^js queue (.-queue device)]
-    (case op
-      :dao.nao.wgpu/resource (resource! env plan c issue!)
-      :dao.nao.wgpu/surface (configure! env c issue!)
+    (case (:dao.nao.wgpu/op command)
+      :dao.nao.wgpu/resource (resource! env plan command issue!)
+      :dao.nao.wgpu/surface (configure! env command (get-in plan [:surface 2 :backing]) issue!)
       :dao.nao.wgpu/program
       (let [key (get-in plan [:program 1 :module])]
         (issue!)
         (when-not (contains? @objects key)
-          (swap! objects assoc key (.createShaderModule device #js {:code (:dao.nao.wgpu/wgsl c)}))))
+          (swap! objects assoc key (.createShaderModule device #js {:code (:dao.nao.wgpu/wgsl command)}))))
       :dao.nao.wgpu/pass
-      (let [slot (get-in c [:dao.nao.wgpu/surface :slot])
-            ^js context (get @contexts slot)
-            config (get-in boundary [:surfaces slot])
-            steps (encode/prepare-pass env config (:dao.nao.wgpu/steps c))
-            uploads (encode/prepare-uploads env (:dao.nao.wgpu/uploads c) (:upload-key plan))
-            commands (encode/encode-pass! env (when slot (current-view! context config)) steps uploads)]
+      (let [slot (:slot surface-use)
+            ^js context (get-in @contexts [slot :context])
+            steps (encode/prepare-pass env surface-use (:steps plan))
+            uploads (encode/prepare-uploads env (:dao.nao.wgpu/uploads command) (:upload-key plan))
+            commands (encode/encode-pass! env (when slot (current-view! context surface-use)) steps uploads)]
         (issue!)
         (.submit queue #js [commands])
         nil)
       :dao.nao.wgpu/readback
-      (let [readback (:readback plan)
+      (let [{:keys [source staging]} (:readback-copy plan)
+            descriptor (:readback plan)
             _ (issue!)
-            backing [:readback request]
-            staging (encode/buffer device (:length readback) #{:copy-dst :map-read})]
-        (swap! objects assoc backing staging)
-        (.submit queue #js [(encode/encode-readback! env (:dao.nao.wgpu/source c) staging readback)])
-        staging))))
+            gpu (encode/buffer device (:length descriptor) #{:copy-dst :map-read})]
+        (swap! objects assoc staging gpu)
+        (.submit queue #js [(encode/encode-readback! env source gpu descriptor)])
+        gpu))))
 
 
 (defn- scopes!
@@ -147,33 +144,37 @@
 
 (defn- readback!
   [^js staging emit! evidence]
-  (let [fail! (fn [_]
-                (emit! (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/readback-failed
-                              :dao.nao.wgpu/reason :internal)))]
-    (-> (.mapAsync staging 1)
-        (.then (fn []
-                 (let [data (try (base64/encode (js/Uint8Array. (.getMappedRange staging)))
-                                 (finally (.unmap staging)))]
-                   (emit! (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/readback-ready
-                                 :dao.nao.wgpu/data data)))))
-        (.catch fail!))))
+  (let [report! (fn [kind fields] (emit! (merge evidence {:dao.nao.wgpu/event kind} fields)))
+        fail! (fn [] (report! :dao.nao.wgpu/readback-failed {:dao.nao.wgpu/reason :internal}))
+        mapping-failed! (fn [_]
+                          (report! :readback-unmapped {})
+                          (fail!))]
+    (try
+      (.then (.mapAsync staging 1)
+             (fn []
+               (let [data (try (base64/encode (js/Uint8Array. (.getMappedRange staging)))
+                               (catch :default _ nil))
+                     unmapped? (try (.unmap staging) true
+                                    (catch :default _ false))]
+                 (report! (if unmapped? :readback-unmapped :readback-unmap-failed) {})
+                 (if (and data unmapped?)
+                   (report! :dao.nao.wgpu/readback-ready {:dao.nao.wgpu/data data})
+                   (fail!))))
+             mapping-failed!)
+      (catch :default e
+        (mapping-failed! e)))))
 
 
 (defn- dispatch!
-  [{:keys [^js device boundary objects] :as env} c emit!]
-  (let [request (:dao.nao.wgpu/request c)
-        plan (get-in boundary [:pending request])
-        sequence (word/add (:last-sequence boundary) word/one)
-        base (correlated boundary request nil)
-        evidence (assoc base :dao.nao.wgpu/sequence sequence)
+  [{:keys [^js device boundary objects] :as env} {:keys [plan correlation]} emit!]
+  (let [{:keys [command surface-use]} plan
+        evidence correlation
+        base (dissoc evidence :dao.nao.wgpu/sequence)
         event! (fn [event data] (emit! (assoc data :dao.nao.wgpu/event event)))
         issued? (volatile! false)
         existing (set (keys @objects))
         {:keys [error validation value]}
-        (scopes! device #(execute! env plan c (fn [] (vreset! issued? true))))
-        reject! (fn [reason detail]
-                  (event! :dao.nao.wgpu/refused
-                          (assoc base :dao.nao.wgpu/reason reason :dao.nao.wgpu/detail detail)))
+        (scopes! device #(execute! env plan (fn [] (vreset! issued? true))))
         completion! (fn []
                       (-> (.onSubmittedWorkDone ^js (.-queue device))
                           (.then (fn []
@@ -182,17 +183,13 @@
                                     (event! :dao.nao.wgpu/lost
                                             (assoc (correlated boundary nil nil) :dao.nao.wgpu/reason :internal))))))]
     (if-not @issued?
-      (do
-        ;; The encoder can cache provisional pipelines before it acquires a canvas.
-        ;; Drop those entries when the reservation is cancelled.
-        (doseq [[key ^js gpu] @objects
-                :when (and (not (contains? existing key)) (fn? (.-destroy gpu)))]
-          (.destroy gpu))
-        (swap! objects select-keys existing)
+      (let [realized (into #{} (remove existing) (keys @objects))]
         (.catch validation (fn [_] nil))
         (if (:outdated? (ex-data error))
-          (event! :surface-outdated (dissoc (surface-evidence c base :outdated) :dao.nao.wgpu/event))
-          (reject! (get (ex-data error) :reason :validation) :dao.nao.wgpu/validation-failed))
+          (event! :surface-outdated (assoc base :surface-use surface-use :realized realized))
+          (event! :dao.nao.wgpu/refused
+                  (assoc base :realized realized :dao.nao.wgpu/reason (get (ex-data error) :reason :validation)
+                         :dao.nao.wgpu/detail :dao.nao.wgpu/validation-failed)))
         (reply :dao.stream/ok))
       (do
         (event! :dao.nao.wgpu/dispatched evidence)
@@ -219,13 +216,13 @@
                                        (cond-> (assoc evidence :dao.nao.wgpu/reason reason
                                                       :dao.nao.wgpu/affected-revisions (:writes plan))
                                          validation-error (assoc :dao.nao.wgpu/detail :dao.nao.wgpu/validation-failed)))
-                               (when (= :dao.nao.wgpu/readback (:dao.nao.wgpu/op c))
+                               (when (= :dao.nao.wgpu/readback (:dao.nao.wgpu/op command))
                                  (event! :dao.nao.wgpu/readback-failed (assoc evidence :dao.nao.wgpu/reason reason))))
                              (do
                                (event! :dao.nao.wgpu/submitted evidence)
                                (when (:presentation plan)
-                                 (emit! (surface-evidence c evidence :ok)))
-                               (when (= :dao.nao.wgpu/readback (:dao.nao.wgpu/op c))
+                                 (emit! (surface-evidence surface-use evidence :ok)))
+                               (when (= :dao.nao.wgpu/readback (:dao.nao.wgpu/op command))
                                  (readback! value emit! evidence))))
                            (completion!))))
                 (.catch (fn [_]
@@ -259,28 +256,53 @@
                                (catch :default _ false))
                   (vreset! facts-open? false)
                   (event! (assoc (correlated @state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed)))))
+            (unconfigure!
+              [slot]
+              (when-let [^js context (get-in @contexts [slot :context])]
+                (.unconfigure context)
+                (swap! contexts dissoc slot)))
             (effect!
-              [{:keys [effect command backing child request]}]
+              [{:keys [effect backing child request epoch scope] :as work}]
               (case effect
                 :dispatch (when (= :ready (:status @state))
-                            (dispatch! {:device @device :surfaces surfaces :contexts contexts :boundary @state :objects objects}
-                                       command event!))
-                :destroy (let [^js gpu (get @objects backing)
-                               result (try
-                                        (when-not child
-                                          (when (and gpu (fn? (.-destroy gpu))) (.destroy gpu))
-                                          (swap! objects dissoc backing))
-                                        :destroyed
-                                        (catch :default _ :destroy-failed))]
-                           (event! (assoc (correlated @state request nil)
-                                          :dao.nao.wgpu/event result :backing backing :child child)))
-                :teardown (do
-                            (doseq [^js context (vals @contexts)]
-                              (.unconfigure context))
-                            (reset! contexts {})
-                            (when-let [^js gpu-device @device] (.destroy gpu-device))
-                            (vreset! device nil)
-                            (reset! objects {}))
+                            (dispatch! {:device @device :surfaces surfaces :contexts contexts
+                                        :boundary @state :objects objects}
+                                       work event!))
+                :destroy (when (= :ready (:status @state))
+                           (let [result (try
+                                          (case (:kind scope)
+                                            :child nil
+                                            :surface (let [slot (second backing)]
+                                                       (when (= backing (get-in @contexts [slot :backing]))
+                                                         (unconfigure! slot)))
+                                            :backing (when-let [^js gpu (get @objects backing)]
+                                                       (when (fn? (.-destroy gpu)) (.destroy gpu))
+                                                       (swap! objects dissoc backing)))
+                                          :destroyed
+                                          (catch :default _ :destroy-failed))]
+                             (event! (assoc (correlated @state request nil)
+                                            :dao.nao.wgpu/epoch (:epoch scope)
+                                            :dao.nao.wgpu/event result :backing backing :child child))))
+                :teardown (let [[kind slot] scope
+                                result (-> (js/Promise.resolve nil)
+                                           (.then (fn []
+                                                    (case kind
+                                                      :canvas (unconfigure! slot)
+                                                      :device (when-let [^js gpu-device @device]
+                                                                (.destroy gpu-device)
+                                                                (.-lost gpu-device)))))
+                                           (.then (fn []
+                                                    (when (= :device kind)
+                                                      (vreset! device nil)
+                                                      (reset! objects {}))
+                                                    :ok)
+                                                  (fn [_] :failed)))]
+                            (.then result
+                                   (fn [outcome]
+                                     (event! (assoc (correlated @state nil nil)
+                                                    :dao.nao.wgpu/epoch epoch
+                                                    :dao.nao.wgpu/event :teardown-result
+                                                    :scope scope :result outcome)))))
                 nil))
             (apply-output!
               [next {:keys [facts effects]}]
@@ -295,7 +317,7 @@
             (event!
               [e]
               (when (or (= :ready (:status @state))
-                        (#{:teardown-proven :dao.nao.wgpu/closed} (:dao.nao.wgpu/event e)))
+                        (#{:teardown-result :dao.nao.wgpu/closed} (:dao.nao.wgpu/event e)))
                 (let [[next out] (boundary/event @state e)]
                   (apply-output! next out))))
             (lost!
@@ -319,10 +341,7 @@
                      (do
                        (vreset! device gpu-device)
                        (.then (.-lost gpu-device)
-                              (fn [^js info]
-                                (lost! (.-message info))
-                                (event! (assoc (correlated initial nil nil)
-                                               :dao.nao.wgpu/event :teardown-proven))))
+                              (fn [^js info] (lost! (.-message info))))
                        (deposit! (assoc (correlated @state nil nil)
                                         :dao.nao.wgpu/event :dao.nao.wgpu/ready
                                         :dao.nao.wgpu/milestone :browser-handoff
