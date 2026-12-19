@@ -29,20 +29,38 @@
     (testing (name event)
       (let [value {:dao.nao.wgpu/device "fixture" :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/event event}
             create! (fixture-constructor value)
-            {:keys [gpu facts cursor] :as opened} (wgpu/open-with! spec wgpu/create-default-facts! create!)
+            shared (:dao.stream/handle (ring/create! {:dao.stream/type ring/transport-type ring/capacity-key 16}))
+            descriptor (:dao.stream/descriptor (stream/descriptor shared))
+            attach! (ring/make-attacher {(:dao.stream/identity descriptor) shared})
+            reader-a (:dao.stream/handle (attach! descriptor))
+            reader-b (:dao.stream/handle (attach! descriptor))
+            override {:writer shared :admission admission}
+            opened (wgpu/open-with! (assoc spec :facts (assoc override :reader reader-a)) nil create!)
+            {:keys [gpu facts cursor]} opened
+            peer-value (assoc value :dao.nao.wgpu/device "peer")
+            peer (wgpu/open-with! (assoc spec :facts (assoc override :reader reader-b))
+                                  nil (fixture-constructor peer-value))
             first-read (stream/next facts cursor)
-            second-read (stream/next facts cursor)
+            peer-read (stream/next (:facts peer) (:cursor peer))
+            second-read (stream/next (:facts peer) cursor)
             ;; Explicit reversed-order control on the same constructor.
             {:keys [writer reader]} (wgpu/create-default-facts!)
             control (create! spec {:writer writer :owned? false})
             minted (:dao.stream/cursor (stream/cursor reader :dao.stream/newest))]
         (is (= :dao.stream/ok (outcome opened)))
+        (is (= :dao.stream/ok (outcome peer)))
+        (is (not (identical? facts (:facts peer))))
         (is (= value (:dao.stream/value first-read)))
+        (is (= peer-value (:dao.stream/value peer-read)))
         (is (= first-read second-read))
         (is (= :dao.stream/blocked (outcome (stream/next reader minted))))
         (when (= event :dao.nao.wgpu/ready)
           (stream/close! gpu)
+          (stream/close! (:gpu peer))
           (stream/close! (:dao.stream/handle control)))
+        (stream/close! reader-a)
+        (stream/close! reader-b)
+        (stream/close! shared)
         (stream/close! writer)))))
 
 (deftest open-failures-preserve-outcomes-and-respect-ownership
@@ -102,7 +120,8 @@
 
 (deftest fresh-mock-identity-and-close-through-tail
   (let [{:keys [gpu facts cursor]} (wgpu/open-gpu! spec)
-        peer (wgpu/open-gpu! (assoc spec :surface :main :surfaces {:main :canvas}))
+        peer (wgpu/open-gpu! (assoc spec :surface :main :surfaces {:main :canvas}
+                                        :budgets {:device-bytes 65536}))
         descriptor (stream/descriptor gpu)
         ready (stream/next facts cursor)]
     (is (= #{:writer :closable} (stream/declared-surfaces gpu)))
@@ -111,6 +130,10 @@
     (is (not= (stream/descriptor facts) (stream/descriptor (:facts peer))))
     (is (= :dao.nao.wgpu/ready (kind ready)))
     (is (= (:dao.stream/identity descriptor) (get-in ready [:dao.stream/value :dao.nao.wgpu/device])))
+    (is (= [536870912 0] (get-in ready [:dao.stream/value :dao.nao.wgpu/budget-bytes])))
+    (is (= [65536 0] (get-in (stream/next (:facts peer) (:cursor peer))
+                            [:dao.stream/value :dao.nao.wgpu/budget-bytes])))
+    (is (= :dao.stream/cursor-mismatch (outcome (stream/next facts (:cursor peer)))))
     (is (= :dao.stream/ok (outcome (stream/append! gpu (buffer-command 256)))))
     (is (= :dao.stream/ok (outcome (stream/close! gpu))))
     (is (= :dao.stream/ok (outcome (stream/close! gpu))))
@@ -143,10 +166,30 @@
       (is (= :dao.stream/gap (outcome gap)))
       (is (= (:dao.stream/cursor (stream/cursor facts :dao.stream/oldest)) (:dao.stream/cursor gap)))
       (is (= :dao.stream/ok (outcome (stream/next facts (:dao.stream/cursor gap))))))
+    ;; An observer's gap does not release custody. The driver owns teardown.
+    (is (= :dao.stream/ok (outcome (stream/append! gpu (buffer-command 256)))))
     (let [tail (:dao.stream/cursor (stream/cursor facts :dao.stream/newest))]
       (is (= :dao.stream/blocked (outcome (stream/next facts tail))))
       (stream/close! gpu)
       (is (= [[:dao.nao.wgpu/closed] :dao.stream/end] (drain facts tail))))))
+
+(deftest oversized-diagnostic-deposits-a-bounded-detail
+  (let [{:keys [reader] :as destination} (wgpu/create-default-facts!)
+        cursor (:dao.stream/cursor (stream/cursor reader :dao.stream/newest))
+        diagnostic {:dao.nao.wgpu/event :dao.nao.wgpu/diagnostic
+                    :dao.nao.wgpu/device "fixture" :dao.nao.wgpu/epoch 1
+                    :dao.nao.wgpu/reason :validation
+                    :dao.nao.wgpu/detail (str/join (repeat 4200 "a"))}]
+    (is (true? (wgpu/deposit! destination diagnostic)))
+    (let [retained (stream/next reader cursor)
+          bounded (assoc diagnostic :dao.nao.wgpu/detail :dao.nao.wgpu/detail-omitted)]
+      ;; The default writer independently enforces the declared diagnostic limit.
+      (is (= :dao.stream/ok (outcome retained)))
+      (is (= bounded (:dao.stream/value retained)))
+      (is (false? (boolean (wgpu/deposit! (assoc-in destination [:admission :max-diagnostic-bytes] 1)
+                                         diagnostic))))
+      (is (= :dao.stream/blocked (outcome (stream/next reader (:dao.stream/cursor retained))))))
+    (stream/close! (:writer destination))))
 
 (deftest default-payload-eviction-and-readback-admission
   (let [{:keys [writer reader]} (wgpu/create-default-facts!)

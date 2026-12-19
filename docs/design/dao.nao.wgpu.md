@@ -494,6 +494,10 @@ Every fact deposited onto the host-composed facts stream carries
 | `:dao.nao.wgpu/lost` | Device lost or unrecoverable epoch error. All prior logical resources and sequences are invalid; a new `:ready` with `epoch' > epoch` signals recovery. |
 | `:dao.nao.wgpu/closed` | The handle is closed to writes. Host retirement requires separate teardown proof. |
 
+If a diagnostic exceeds the facts destination's diagnostic limit, the boundary
+may set `:dao.nao.wgpu/detail` to `:dao.nao.wgpu/detail-omitted`. The bounded
+diagnostic keeps its reason and envelope and must fit the declared limit.
+
 ### 3.2 Whole-command validation
 
 Validate shape, required fields, closed enums, resource references and the transitive dependency

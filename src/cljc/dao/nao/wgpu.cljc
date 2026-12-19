@@ -169,11 +169,13 @@
     (ok? (stream/append! writer fact))
     (catch #?(:cljd Object :cljs :default :default Exception) _ false)))
 
-(defn- deposit! [{:keys [writer admission]} fact]
+(defn ^:no-doc deposit!
+  "Deposit a fact within the destination's declared admission limits."
+  [{:keys [writer admission]} fact]
   (if (fact-size admission fact)
     (write-fact! writer fact)
     (when (= :dao.nao.wgpu/diagnostic (:dao.nao.wgpu/event fact))
-      (let [bounded (dissoc fact :dao.nao.wgpu/detail)]
+      (let [bounded (assoc fact :dao.nao.wgpu/detail :dao.nao.wgpu/detail-omitted)]
         (and (fact-size admission bounded) (write-fact! writer bounded))))))
 
 (defn- finish-mock! [gpu cell destination]
@@ -247,7 +249,7 @@
                :dao.nao.wgpu/device device :dao.nao.wgpu/epoch 1
                :dao.nao.wgpu/limits (:limits selection {})
                :dao.nao.wgpu/features (:features selection #{})
-               :dao.nao.wgpu/budget-bytes (get-in @cell [:boundary :ledger :budgets :device])
+               :dao.nao.wgpu/budget-bytes (get-in (mock/accounting @cell) [:budgets :device])
                :dao.nao.wgpu/milestone :none}]
     (cond
       (nil? (fact-size admission ready)) (stream/outcome-result :dao.stream/invalid-spec)
@@ -275,7 +277,12 @@
             result))))))
 
 (defn open-gpu!
-  "Open a fresh logical GPU and return its writer/closable, facts reader and startup cursor."
+  "Open a fresh logical GPU and return its writer/closable, facts reader and startup cursor.
+
+   This slice compiles in :mock on every target. Wire :webgpu and :wgpu-rs
+   directly to their owning constructors when available on the target.
+   :headless uses the compiled-in real constructor with no surface bindings
+   and keeps :headless in its descriptor."
   [selection]
   (if-not (and (map? selection) (valid-selection? selection))
     (stream/outcome-result :dao.stream/invalid-spec)
