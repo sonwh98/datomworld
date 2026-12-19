@@ -1,0 +1,62 @@
+Completed-GMT: 2026-12-19 12:37:13 GMT
+Completed-Local: 2026-12-19 19:37:13 +0700 (Indochina Time)
+Coding-Agent: codex (gpt-6.2-sol)
+Session-ID: 01a28e4b-fe29-7aa3-b727-52a325395b01
+# Dual-role review of §1.2, `dao.nao.wgpu/open-gpu!`
+
+Reviewed the owner’s 41-line working-tree diff against `HEAD` (`314b1908c`), merged D1 (`195b9287d`), and local D2 tip `dab86b174`. References to WGPU sections use the working copy. The constructor and descriptor are in WGPU §1 items 1–3. WGPU §3 describes inbound facts, and §4’s outcome table covers appends. All findings are from static reads.
+
+## Section A — Lead System Architect
+
+1. **PASS — Cited-source truth.** [DaoStream, Creation and Attachment](../../docs/design/dao.stream.md#creation-and-attachment), lines 405–407, says “Code that knows its transport statically calls the transport's functions directly; no dispatch is involved.” The next sentence forbids an ambient registry and namespace-load registration. A per-runtime `case` on the WGPU selection can call a known constructor in each branch. DaoStream separately permits host-owned lookup tables for dynamic stream types (lines 375–403).
+2. **ISSUE — Specify the reader and the failure boundary.** [DaoStream, Cursors](../../docs/design/dao.stream.md#cursors), lines 506–529, explicitly ratifies `stream/cursor` with `:dao.stream/newest` before creation. §1.2 accepts only a deposit writer in its override, which may lack the reader surface needed to mint. Minting prevents skipping an early deposit by construction. §4.1 still permits eviction and reports gaps. Operational failures as data pass (DaoStream lines 125–136, 332–339 and 522–525). WGPU §4’s append outcomes do not define open results. The three success keys are valid for this local convenience result. A DaoStream `create!` success still requires `:dao.stream/handle`, and its descriptor stays portable. An ordinary independent facts cursor grants no privileged-reader semantics under §1.1 axiom 2.
+
+   **Replace the facts override, ordering and outcome wording with:**
+
+   > A `:facts` override supplies a deposit writer, a reader on the writer’s destination sequence, and that destination’s admission declaration, as `{:writer w :reader r :admission a}`. The host composition declares that both handles address that sequence. Pass the writer and declaration to the boundary. Before calling the selected boundary’s `create!`, call `(stream/cursor r :dao.stream/newest)`. This position includes the first deposit caused by create while retained. Eviction and gap recovery follow §4.1.
+   >
+   > `open-gpu!` returns `:dao.stream/invalid-spec` for a malformed selection or override and `:dao.stream/not-found` for a recognized backend unavailable on this target. Return any non-`ok` result from facts creation, cursor minting, or boundary creation unchanged. A failed facts creation or cursor mint does not start boundary creation. On success return `{:dao.stream/outcome :dao.stream/ok :gpu h :facts r :cursor c}`, where `h` is the writer/closable from `:dao.stream/handle` and `c` is the minted facts cursor. This local result carries live handles. Each interpreter may use its own cursor on `r`. Later acquisition failure arrives as `:dao.nao.wgpu/lost` and closes the GPU logical stream as specified in §1.
+
+3. **ISSUE — Name the owning boundary and make headless selection explicit.** The parent namespace fits §8.1 as local host composition. §1.1 and §6 reserve private seam calls for the owning boundary. The proposed direct delegation is ambiguous on that ownership. `:wgpu-rs` is an established backend descriptor value (§1 item 3 and §1.1). `dao.nao.wgpu.jolt` and `native/jolt-wgpu` are its namespace and crate (§6). Headless is a mode of the browser/native boundary with no bound surfaces (§1.1 and §6).
+
+   **Replace the dispatch bullet and align the §8.1 row with it:**
+
+   > `dao.nao.wgpu` is a host-local composition namespace. Each target’s `open-gpu!` branches on the explicit `:backend` and calls the corresponding owning boundary’s constructor. Real GPU I/O remains in that boundary’s private host seam. There is no registry, registration side effect, or host discovery. `:webgpu` selects the browser implementation, `:wgpu-rs` the Jolt implementation, and `:mock` the command-map interpreter. `:headless` selects the target’s compiled-in browser or native implementation with no bound surfaces and preserves `:headless` in its descriptor. A target with no such implementation returns `:dao.stream/not-found`. A non-headless call that names `:surface` must supply its binding in `:surfaces`. A headless call requires an empty surface map and no `:surface`.
+
+   **§8.1 role cell:** Host-local `open-gpu!` composition (§1.2) with declared facts retention, cursor minting before creation, and direct calls to the selected boundary constructor.
+
+4. **ISSUE — Declare bounds under §4.1.** A bounded evicting default is compatible with §4.1. The draft defines no count, byte or per-fact ceilings and gives no retention declaration. The merged ring counts entries only (`ringbuffer.cljc:113–131`). The D2 fixture’s 256 entries establish no production byte budget. GPU readback residency credit also does not bound retained facts after retirement.
+
+   **Add to the default-stream bullet:**
+
+   > Without a `:facts` override, create a fresh local evicting `:local/wgpu-facts` stream per open, following §4.1. The implementation declares its finite default entry count, retained payload bytes, and maximum fact and diagnostic sizes in one default admission policy. Evict oldest entries to enforce both retention ceilings. Bound diagnostics and cap readback requests before dispatch so every valid fact, including its readback representation and envelope, fits the declaration. The boundary uses the supplied declaration. Consumers requiring a complete history supply a finite generation and drive rotation under §4.1.
+
+   The design currently ratifies no numeric defaults. The edit delegates concrete numeric defaults to the implementation’s published policy and requires each bound to be tested.
+
+5. **ISSUE — Extend §9 gate 1 with a deterministic open-order fixture.** Gate 1 covers surfaces/outcomes/lifecycle, gate 2 covers gaps, and gate 4 covers independent peers. DaoStream mandates the ordering. The reviewed WGPU gates contain no requirement for a reversed-order negative fixture. An injected deposit from inside create tests the causal edge without timing or GPU availability.
+
+   **Append to §9 gate 1:**
+
+   > Exercise `open-gpu!` with a constructor fixture that deposits `ready` (and, in a separate run, `lost`) before returning. The returned cursor must observe that retained fact, and a second reader at the same cursor must observe the same fact. In a reversed-order control, minting `:dao.stream/newest` after that deposit must skip it. Verify that a failed cursor mint leaves the constructor uncalled, that unavailable and malformed selections return the declared outcomes, and that forced default-stream eviction yields a gap under §4.1.
+
+## Section B — Senior Code Reviewer
+
+1. **Runtime feasibility.**
+   - **CLJS, D2 `dab86b174`.** `demo/p2_server.mjs:8–28,61–75` builds the browser bundle, runs the JVM mock fixture producer, serves the page and optionally launches headless Chrome. `shadow-cljs.edn:23–26` points at `src/dev/dao/postgraphics/p2_browser.cljs`. That file calls `web/open-stream` with fixed `:chrome`, manual facts and optional `{:main canvas}` (lines 76–93, 146–156). There is no parent facade at the tip. `p2_trace.cljc:102–117,131–160` uses a 256-entry ring, shares it with the mock in the main run, and scans from `:oldest`. The cursor in `run-gpu!` is for commands. These paths demonstrate manual composition only.
+   - **CLJS adapter changes.** `web.cljs:239–261,306–336,373–381` has a nonblocking raw-handle entry and a `create! [options spec]` outcome wrapper that mints an identity and checks for a facts writer. It ignores selection fields in the spec. `requestAdapter` takes no options currently. `requestDevice` takes already host-shaped `:device-options`. Add mappings for power, feature and limit names, declared admission and slot validation, and backend/descriptor handling. A call with no canvas still identifies as `:webgpu` today. Headless Chrome is a runner setting, and the JVM headless fixture path uses the mock.
+   - **CLJD/Jolt.** D1 has no new Layer-3 native constructor. The existing Jolt `dao.postgraphics.wgpu` binds the predecessor layout ABI, including blocking context creation. CLJD’s Flutter GPU code is also a different layer and API. P3 must supply the Jolt context/decoder, deferred acquisition and fact collector before the native case can open. CLJD has no ratified real WGPU seam in §6. Use the portable mock where supported and return `:dao.stream/not-found` for unimplemented real backends.
+   - **JVM mock, merged D1.** `mock.cljc:11–14,115–152` supplies the command-map interpreter and a writer/closable via `open-stream`. It returns a bare handle, defaults identity to `:mock`, and puts emitted command and close facts in result maps. It deposits no initial `ready`. Implement a composition adapter that mints identity, publishes ready/command/close evidence to the declared writer and applies §4.1 on failed deposits. Preserve the existing mock interpreter entry points and serialize evidence in transition order. D2’s `mock-peer` demonstrates the happy-path bridge only.
+
+2. **Effort and migration.** Against merged D1, budget roughly **210–330 production LOC** for the mock-first implementation. Add the parent `src/cljc/dao/nao/wgpu.cljc` (60–90), add the stream-deposit adapter in/alongside `mock.cljc` (60–90), and add byte-aware facts retention plus reader/admission handling, reusing the ring design (90–150). Existing primitives are `ringbuffer/create!`, `stream/cursor`, `stream/ok-result` and `stream/outcome-result`. Map public budget options explicitly to ledger byte classes and boundary count ceilings. Add roughly 70–110 LOC for §9 fixtures. After D2 lands, estimate another **80–140 LOC** in the facade and `web.cljs` and **40–75 LOC** in `p2_browser.cljs` and `p2_trace.cljc` for harness migration. P3 native work is outside these estimates.
+
+   The D2 migration is a small follow-up with contract changes at the call sites. Keep the explicit shared facts override for the peer run. Check the open outcome, take the browser identity from `stream/descriptor` instead of filtering on `:chrome`, preserve the independent trace reader, and use the returned cursor for startup evidence. A late `:oldest` scan would leave the new ordering unverified. Make room for the terminal’s startup cursor if it is part of that observer’s test. Close handles on every demo exit, including failure, and keep the canvas local. The Node runner can stay as written.
+
+3. **Races, lifetime, multiple opens.** Pre-mint before any constructor call, including a synchronous mock deposit. Close during acquisition must fence appends and dispose of a late-arriving device; D2 already destroys that late browser device (`web.cljs:316–319`). Cached facts keep payloads reachable while their stream is held, even when the caller ignores the returned reader. A bounded ring limits retention; it does not release GPU custody. D2 fixture probes close their writer in `.finally`, while the main browser demo chain has no equivalent close (`p2_browser.cljs:76–93,146–186`).
+
+   **Add to §1.2:**
+
+   > Each successful open creates a fresh logical GPU identity and independent boundary, even if the selected adapter is the same. The host supplies exclusive live surface bindings to each boundary and handles physical sharing explicitly. Opens never pool or reuse boundaries. Caller-supplied facts streams may be shared, with facts correlated by logical GPU identity and epoch.
+   >
+   > The caller closes the returned GPU handle. On close or permanent acquisition failure, the owning boundary releases its default facts writer after final owed deposits and closes the owned facts stream so retained history remains readable through its tail. It leaves caller-supplied facts open. On failure before a GPU handle is returned, the facade closes any default facts stream it allocated. Neither discarding the returned reader nor reaching a facts gap releases GPU custody. Gap handling follows §4.1.
+
+VERDICT: **RATIFIABLE-WITH-EDITS**. The parent facade and cursor-first composition fit the ratified model with the contract and gate edits above.
