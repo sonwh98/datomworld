@@ -5,23 +5,42 @@
 #[path = "../src/lib.rs"]
 mod shim;
 use shim::*;
-use std::sync::Mutex;
-
-// Serialize tests in this binary: the ABI's jolt_wgpu_last_error diagnostic is process-scoped.
-static SERIAL: Mutex<()> = Mutex::new(());
+use std::{
+    ops::RangeInclusive,
+    sync::{Mutex, MutexGuard, OnceLock},
+    time::Duration,
+};
 
 const WEBGPU_FEATURE_FLOAT32_FILTERABLE: u64 = 1 << 12;
 const WEBGPU_FEATURE_FLOAT32_BLENDABLE: u64 = 1 << 13;
 
-struct CtxGuard(i64);
-impl Drop for CtxGuard {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = jolt_wgpu_detach_surface(self.0);
-            let _ = jolt_wgpu_destroy_context(self.0);
-        }
-    }
+// One ABI context per feature set, shared by every test in this binary: a single wgpu
+// Instance + Device + Queue created on first use and never destroyed. NVIDIA 580.196.07
+// intermittently faults `vkCreateDevice` itself (kernel Xid 32/13/31, surfaced by the ABI as
+// -5 "Parent device is lost") once a process starts cycling device lifetimes; per-test
+// contexts paid 8 cycles per run here, and 14 of 40 measured runs on shiva went red. A
+// `wgpu::Device` cannot change `required_features`, so the HDR matrix's FLOAT32_BLENDABLE /
+// FLOAT32_FILTERABLE phases own one more shared context each. `ctx == -4` remembers a feature
+// set the adapter refused. The contexts live in the shim's process-scoped registry until exit:
+// no test thread ever drops a Device, so none can race NVIDIA's `atexit` teardown
+// (gfx-rs/wgpu#8365).
+struct Shared {
+    features: u64,
+    ctx: i64,
+    w: u32,
+    h: u32,
+    attached: bool,
+    // Cleared by `finish`; still set when that holder panicked before getting there.
+    leased: bool,
 }
+static GPUS: OnceLock<Mutex<Vec<Shared>>> = OnceLock::new();
+
+// Retries tolerated per context creation: a lost parent device is retried on a fresh Instance.
+const CREATE_RETRIES: u32 = 3;
+
+// Whole-test lease on the shared contexts: no two GPU tests interleave whatever
+// `--test-threads` says (the ABI's `jolt_wgpu_last_error` diagnostic is process-scoped).
+struct Gpu(MutexGuard<'static, Vec<Shared>>);
 
 fn last_error() -> String {
     unsafe {
@@ -198,28 +217,180 @@ fn push_draw_indexed(
     b.extend(instance_count.to_le_bytes());
 }
 
-unsafe fn create_headless_ctx(features: u64, w: u32, h: u32) -> (CtxGuard, [u8; 37]) {
+fn lost(diagnostic: &str) -> bool {
+    diagnostic.to_ascii_lowercase().contains("device is lost")
+}
+
+// `jolt_wgpu_create_context` on a fresh wgpu Instance. -4 = the adapter refused the feature
+// set. A lost parent device is the driver fault described at `Shared`, not a test result.
+unsafe fn create_context(features: u64) -> i64 {
     let cfg = context_cfg(features);
-    let ctx = jolt_wgpu_create_context(cfg.as_ptr(), cfg.len());
-    assert!(ctx > 0, "create_context failed ({ctx}): {}", last_error());
-    let guard = CtxGuard(ctx);
-    ok(jolt_wgpu_attach_surface(
-        ctx,
-        2,
-        w,
-        h,
-        std::ptr::null(),
-        0,
-    ));
+    let mut retries = 0;
+    loop {
+        let ctx = jolt_wgpu_create_context(cfg.as_ptr(), cfg.len());
+        let diagnostic = last_error();
+        if ctx > 0 || ctx == -4 || !lost(&diagnostic) || retries == CREATE_RETRIES {
+            assert!(
+                ctx > 0 || ctx == -4,
+                "create_context failed ({ctx}): {diagnostic} (after {retries} device-lost retries)"
+            );
+            return ctx;
+        }
+        retries += 1;
+        println!(
+            r#"W0A_NOTE {{"event":"create_context_device_lost","features":{features:#x},"retry":{retries}/{CREATE_RETRIES}}}"#
+        );
+        std::thread::sleep(Duration::from_millis(250 * u64::from(retries)));
+    }
+}
+
+// Wait until every submission retired, then prove the context holds no pending event. `wait`
+// is the shim's `PollType::Wait` drain (capped at 30 s); `Err` carries its diagnostic.
+fn settle(ctx: i64) -> Result<(), String> {
     let mut events = [0u8; 128];
-    let n = jolt_wgpu_poll(ctx, 1, events.as_mut_ptr(), events.len());
-    assert_eq!(n, 27, "expected initial surface_reconfigured record");
+    let rc = unsafe { jolt_wgpu_poll(ctx, 1, events.as_mut_ptr(), events.len()) };
+    if rc < 0 {
+        return Err(last_error());
+    }
+    assert_eq!(
+        rc, 0,
+        "context {ctx} still holds {rc} bytes of events; a test consumes every record it raises"
+    );
+    Ok(())
+}
+
+// Discard whatever a panicked holder left on `ctx`. `None` when its device no longer answers.
+fn drain(ctx: i64) -> Option<i64> {
+    let mut events = [0u8; 128];
+    for _ in 0..1024 {
+        match unsafe { jolt_wgpu_poll(ctx, 1, events.as_mut_ptr(), events.len()) } {
+            0 => return Some(ctx),
+            n if n < 0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn query_caps(ctx: i64) -> [u8; 37] {
     let mut caps = [0u8; 37];
     assert_eq!(
-        jolt_wgpu_query_capabilities(ctx, caps.as_mut_ptr(), caps.len()),
+        unsafe { jolt_wgpu_query_capabilities(ctx, caps.as_mut_ptr(), caps.len()) },
         37
     );
-    (guard, caps)
+    caps
+}
+
+impl Gpu {
+    fn lock() -> Self {
+        Self(
+            GPUS.get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
+    // Headless `w` x `h` surface on the shared context for `features`. The holder ends with
+    // `finish`.
+    fn headless(&mut self, features: u64, w: u32, h: u32) -> i64 {
+        let ctx = self.acquire(features);
+        assert!(ctx > 0, "adapter refused feature set {features:#x} with -4");
+        self.surface(ctx, w, h)
+    }
+
+    // `headless` for an optional feature set: `None` (remembered) when the adapter refuses -4.
+    fn optional(&mut self, features: u64, w: u32, h: u32) -> Option<i64> {
+        let ctx = self.acquire(features);
+        (ctx > 0).then(|| self.surface(ctx, w, h))
+    }
+
+    // Lease the shared context for `features`. One whose device died under the earlier holder
+    // is replaced (the dead context stays in the registry, never destroyed): that holder
+    // already reported the loss, later tests still get a device.
+    fn acquire(&mut self, features: u64) -> i64 {
+        let held = self
+            .0
+            .iter()
+            .find(|s| s.features == features)
+            .map(|s| (s.ctx, s.leased));
+        let ctx = match held {
+            None => None,
+            Some((refused, _)) if refused <= 0 => return refused,
+            // The earlier holder panicked: absorb its leftovers instead of cascading.
+            Some((ctx, true)) => drain(ctx),
+            // A finished holder leaves an idle, event-clean context behind.
+            Some((ctx, false)) => settle(ctx).is_ok().then_some(ctx),
+        };
+        if ctx.is_none() && held.is_some() {
+            println!(
+                r#"W0A_NOTE {{"event":"shared_context_replaced","features":{features:#x}}}"#
+            );
+        }
+        let ctx = match ctx {
+            Some(ctx) => ctx,
+            None => unsafe { create_context(features) },
+        };
+        self.0.retain(|s| s.features != features);
+        self.0.push(Shared {
+            features,
+            ctx,
+            w: 0,
+            h: 0,
+            attached: false,
+            leased: true,
+        });
+        ctx
+    }
+
+    // (Re)attach the headless target at `w` x `h` unless the inherited one already matches, and
+    // consume the surface_reconfigured record the attach raises.
+    fn surface(&mut self, ctx: i64, w: u32, h: u32) -> i64 {
+        let s = self.0.iter().find(|s| s.ctx == ctx).expect("leased context");
+        let same = s.attached && (s.w, s.h) == (w, h);
+        if !same {
+            unsafe {
+                ok(jolt_wgpu_attach_surface(ctx, 2, w, h, std::ptr::null(), 0));
+                let mut events = [0u8; 128];
+                let n = jolt_wgpu_poll(ctx, 1, events.as_mut_ptr(), events.len());
+                assert_eq!(n, 27, "expected initial surface_reconfigured record");
+            }
+        }
+        let s = self
+            .0
+            .iter_mut()
+            .find(|s| s.ctx == ctx)
+            .expect("leased context");
+        s.w = w;
+        s.h = h;
+        s.attached = true;
+        ctx
+    }
+
+    // End of a test on `ctx`: the device drains idle, exactly `expected` of `ids` are released
+    // (a negative check's refused ID was never admitted), and the device drains once more so
+    // the registry retires them before the next holder.
+    fn finish(&mut self, ctx: i64, ids: RangeInclusive<u64>, expected: usize) {
+        settle(ctx).unwrap_or_else(|d| panic!("context {ctx} did not quiesce: {d}"));
+        let mut released = 0;
+        for id in ids.clone() {
+            match unsafe { jolt_wgpu_destroy_resource(ctx, id) } {
+                0 => released += 1,
+                -2 => {}
+                rc => panic!("destroy_resource({id}) failed ({rc}): {}", last_error()),
+            }
+        }
+        assert_eq!(
+            released, expected,
+            "resources released in {ids:?} on context {ctx}"
+        );
+        settle(ctx).unwrap_or_else(|d| panic!("context {ctx} did not settle after cleanup: {d}"));
+        let s = self
+            .0
+            .iter_mut()
+            .find(|s| s.ctx == ctx)
+            .expect("leased context");
+        s.leased = false;
+    }
 }
 
 unsafe fn poll_presented(ctx: i64, expected_req: u64) {
@@ -300,10 +471,9 @@ fn floats_le(values: &[f32]) -> Vec<u8> {
 // ============================================================================
 #[test]
 fn w0a_disjoint_mip_same_texture_passes() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gpu = Gpu::lock();
     unsafe {
-        let (guard, _caps) = create_headless_ctx(0, 64, 64);
-        let ctx = guard.0;
+        let ctx = gpu.headless(0, 64, 64);
 
         // One 16x16 RGBA8_UNORM texture with 3 mip levels (16x16, 8x8, 4x4).
         let tex_id = 1u64;
@@ -441,8 +611,7 @@ struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
                 "zero submission violated for {label}"
             );
         }
-        let mut events = [0u8; 64];
-        assert_eq!(jolt_wgpu_poll(ctx, 0, events.as_mut_ptr(), events.len()), 0);
+        gpu.finish(ctx, 1..=8, 8);
 
         println!(
             r#"W0A_CHECK {{"check":"disjoint_mip_same_texture","status":"pass","cases":5,"disjoint_passes":2,"overlap_rejects":3}}"#
@@ -455,10 +624,9 @@ struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 // ============================================================================
 #[test]
 fn w0a_depth_texture_sampling() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gpu = Gpu::lock();
     unsafe {
-        let (guard, _caps) = create_headless_ctx(0, 64, 64);
-        let ctx = guard.0;
+        let ctx = gpu.headless(0, 64, 64);
 
         // DEPTH24_PLUS texture (format = 5) with RENDER_ATTACHMENT | TEXTURE_BINDING (2 | 4 = 6).
         let depth_tex = 10u64;
@@ -589,6 +757,8 @@ struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
         assert_rgba8_close(px(32, 40), [128, 0, 0, 255], 1, "center z=0.50");
         assert_rgba8_close(px(54, 40), [191, 0, 0, 255], 1, "right z=0.75");
 
+        gpu.finish(ctx, 10..=15, 6);
+
         println!(
             r#"W0A_CHECK {{"check":"depth_texture_sampling","status":"pass","cases":6,"recovered_r":[{},{},{},{},{}]}}"#,
             px(32, 6)[0],
@@ -605,10 +775,10 @@ struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 // ============================================================================
 #[test]
 fn w0a_dynamic_uniform_offsets_two_draws() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gpu = Gpu::lock();
     unsafe {
-        let (guard, caps) = create_headless_ctx(0, 64, 64);
-        let ctx = guard.0;
+        let ctx = gpu.headless(0, 64, 64);
+        let caps = query_caps(ctx);
 
         let min_uniform_align = u32_le(&caps, 17);
         assert!(min_uniform_align >= 32 && min_uniform_align.is_power_of_two());
@@ -704,6 +874,8 @@ struct Snapshot192 {
         assert_rgba8_close(px(14, 32), [230, 51, 26, 255], 1, "draw0 left box");
         assert_rgba8_close(px(50, 32), [26, 204, 230, 255], 1, "draw1 right box");
         assert_rgba8_close(px(32, 32), [10, 20, 30, 255], 1, "untouched center gap");
+
+        gpu.finish(ctx, 20..=21, 2);
 
         println!(
             r#"W0A_CHECK {{"check":"dynamic_uniform_offsets_two_draws","status":"pass","cases":4,"stride":{stride},"draw0":{:?},"draw1":{:?}}}"#,
@@ -821,10 +993,10 @@ fn cpu_shade_lights(
 
 #[test]
 fn w0a_storage_buffer_lights_gt8() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gpu = Gpu::lock();
     unsafe {
-        let (guard, caps) = create_headless_ctx(0, 64, 64);
-        let ctx = guard.0;
+        let ctx = gpu.headless(0, 64, 64);
+        let caps = query_caps(ctx);
         let storage_align = u32_le(&caps, 21) as usize;
         assert!(storage_align >= 32 && storage_align.is_power_of_two());
 
@@ -1040,6 +1212,8 @@ fn w0a_storage_buffer_lights_gt8() {
             );
         }
 
+        gpu.finish(ctx, 30..=37, 8);
+
         println!(
             r#"W0A_CHECK {{"check":"storage_buffer_lights_gt8","status":"pass","lights":12,"samples":5,"max_channel_err":{max_err}}}"#
         );
@@ -1051,10 +1225,9 @@ fn w0a_storage_buffer_lights_gt8() {
 // ============================================================================
 #[test]
 fn w0a_non_srgb_unorm_blending() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gpu = Gpu::lock();
     unsafe {
-        let (guard, _caps) = create_headless_ctx(0, 64, 64);
-        let ctx = guard.0;
+        let ctx = gpu.headless(0, 64, 64);
 
         // Case 1: half-white source (1, 1, 1, 0.5) over opaque black (0, 0, 0, 1) on RGBA8_UNORM.
         const HALF_WHITE_WGSL: &str = r#"
@@ -1139,6 +1312,8 @@ fn w0a_non_srgb_unorm_blending() {
             "alpha src_factor must be One (~128), not SrcAlpha (~64): {c2:?}"
         );
 
+        gpu.finish(ctx, 40..=43, 4);
+
         println!(
             r#"W0A_CHECK {{"check":"non_srgb_unorm_blending","status":"pass","cases":2,"half_white_over_black":{c1:?},"half_red_over_transparent":{c2:?}}}"#
         );
@@ -1150,11 +1325,11 @@ fn w0a_non_srgb_unorm_blending() {
 // ============================================================================
 #[test]
 fn w0a_hdr_format_matrix() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gpu = Gpu::lock();
     unsafe {
         // --- Phase A: default-feature context (no FLOAT32_BLENDABLE / FLOAT32_FILTERABLE) ---
-        let (guard, caps) = create_headless_ctx(0, 16, 16);
-        let ctx = guard.0;
+        let ctx = gpu.headless(0, 16, 16);
+        let caps = query_caps(ctx);
         assert_eq!(u32_le(&caps, 0), 1);
         assert_eq!(u64_le(&caps, 4), 0);
         // Caps rows at bytes 12..17 correspond to formats 1..=5:
@@ -1347,28 +1522,14 @@ struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
             last_error()
         );
         assert_eq!(shim::test_submission_count(ctx), before_filter_refuse);
-        drop(guard);
+        // 57 is the -8 refusal above: 8 live resources among 50..=58.
+        gpu.finish(ctx, 50..=58, 8);
 
         // --- Phase B: Request FLOAT32_BLENDABLE (1 << 13) ---
-        let cfg_b = context_cfg(WEBGPU_FEATURE_FLOAT32_BLENDABLE);
-        let ctx_b = jolt_wgpu_create_context(cfg_b.as_ptr(), cfg_b.len());
-        let f32_blend_status = if ctx_b > 0 {
-            let _gb = CtxGuard(ctx_b);
-            ok(jolt_wgpu_attach_surface(
-                ctx_b,
-                2,
-                16,
-                16,
-                std::ptr::null(),
-                0,
-            ));
-            let mut ev = [0u8; 64];
-            assert_eq!(jolt_wgpu_poll(ctx_b, 1, ev.as_mut_ptr(), ev.len()), 27);
-            let mut caps_b = [0u8; 37];
-            assert_eq!(
-                jolt_wgpu_query_capabilities(ctx_b, caps_b.as_mut_ptr(), caps_b.len()),
-                37
-            );
+        let f32_blend_status = if let Some(ctx_b) =
+            gpu.optional(WEBGPU_FEATURE_FLOAT32_BLENDABLE, 16, 16)
+        {
+            let caps_b = query_caps(ctx_b);
             assert_ne!(u64_le(&caps_b, 4) & WEBGPU_FEATURE_FLOAT32_BLENDABLE, 0);
             assert_eq!(
                 caps_b[15] & 0x03,
@@ -1412,37 +1573,17 @@ struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
                     "FLOAT32_BLENDABLE blend mismatch: actual={blended:?}"
                 );
             }
+            gpu.finish(ctx_b, 1..=3, 3);
             "enabled_and_verified"
         } else {
-            assert_eq!(
-                ctx_b,
-                -4,
-                "unsupported FLOAT32_BLENDABLE must refuse with -4, got {ctx_b} ({})",
-                last_error()
-            );
             "adapter_unsupported_refused_-4"
         };
 
         // --- Phase C: Request FLOAT32_FILTERABLE (1 << 12) ---
-        let cfg_f = context_cfg(WEBGPU_FEATURE_FLOAT32_FILTERABLE);
-        let ctx_f = jolt_wgpu_create_context(cfg_f.as_ptr(), cfg_f.len());
-        let f32_filter_status = if ctx_f > 0 {
-            let _gf = CtxGuard(ctx_f);
-            ok(jolt_wgpu_attach_surface(
-                ctx_f,
-                2,
-                16,
-                16,
-                std::ptr::null(),
-                0,
-            ));
-            let mut ev = [0u8; 64];
-            assert_eq!(jolt_wgpu_poll(ctx_f, 1, ev.as_mut_ptr(), ev.len()), 27);
-            let mut caps_f = [0u8; 37];
-            assert_eq!(
-                jolt_wgpu_query_capabilities(ctx_f, caps_f.as_mut_ptr(), caps_f.len()),
-                37
-            );
+        let f32_filter_status = if let Some(ctx_f) =
+            gpu.optional(WEBGPU_FEATURE_FLOAT32_FILTERABLE, 16, 16)
+        {
+            let caps_f = query_caps(ctx_f);
             assert_ne!(u64_le(&caps_f, 4) & WEBGPU_FEATURE_FLOAT32_FILTERABLE, 0);
             assert_eq!(
                 caps_f[15] & 0x05,
@@ -1491,14 +1632,9 @@ struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
             let out = readback_bytes(ctx_f, 0, 0, 16, 16, 4);
             let px = &out[(8 * 16 + 8) * 4..(8 * 16 + 8) * 4 + 4];
             assert_rgba8_close(px, [223, 80, 8, 255], 1, "FLOAT32_FILTERABLE sample");
+            gpu.finish(ctx_f, 1..=5, 5);
             "enabled_and_verified"
         } else {
-            assert_eq!(
-                ctx_f,
-                -4,
-                "unsupported FLOAT32_FILTERABLE must refuse with -4, got {ctx_f} ({})",
-                last_error()
-            );
             "adapter_unsupported_refused_-4"
         };
 
