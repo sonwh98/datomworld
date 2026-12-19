@@ -6,11 +6,11 @@
 //! submission: one submission crosses once.
 #![allow(clippy::too_many_arguments)]
 use super::decode::{
-    Bind, BindRow, BindingDecl, Kind, Op, Pass, Program, PutBuffer, PutTexture, Readback,
-    RenderStep, Surface, Upload, VertexDecl,
+    Bind, BindRow, BindingDecl, ComputeOp, CopyRef, CopyStep, Kind, Op, Pass, Program, PutBuffer,
+    PutTexture, Readback, RenderStep, Step, Surface, Target, Upload, VertexDecl, View,
 };
 use super::*;
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 
 pub(super) enum Resource {
     Buffer {
@@ -38,12 +38,13 @@ pub(super) struct ProgramObjects {
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct PipelineKey {
     program: u64,
-    color: Option<u8>,
-    depth: Option<u8>,
-    samples: u32,
-    compare: u8,
-    write: u8,
-    blend: u8,
+    vertex: String,
+    fragment: String,
+    colors: Vec<Option<wgpu::ColorTargetState>>,
+    depth: Option<wgpu::DepthStencilState>,
+    primitive: wgpu::PrimitiveState,
+    multisample: wgpu::MultisampleState,
+    constants: Vec<(String, u64)>,
 }
 
 /// A symbolic surface slot bound by `attach_surface` and configured in-band.
@@ -82,15 +83,6 @@ pub(super) struct Mapping {
     pub status: std::result::Result<(), String>,
 }
 
-/// Host callbacks only deposit here. They never enter the context directly.
-#[derive(Default)]
-pub(super) struct Inbox {
-    pub completed: Vec<(u64, u32)>,
-    pub lost: Vec<(u32, String)>,
-    pub mapped: VecDeque<Mapping>,
-    pub errors: Vec<(i32, String)>,
-}
-
 /// An owned snapshot of a texture resource.
 struct TexInfo {
     texture: wgpu::Texture,
@@ -112,10 +104,7 @@ impl TexInfo {
 /// The surface a presenting pass resolved its slot and generation to.
 struct SurfaceTarget {
     texture: wgpu::Texture,
-    code: u8,
     format: wgpu::TextureFormat,
-    width: u32,
-    height: u32,
 }
 
 /// Everything one batch creates. It is merged into the context only on success.
@@ -132,6 +121,8 @@ pub(super) struct Transaction {
     requests: Vec<u64>,
     /// (request, slot, generation, probe hook: fail presentation after acceptance).
     present: Option<(u64, u8, u32, bool)>,
+    frame: Option<wgpu::SurfaceTexture>,
+    window_configs: HashMap<u32, wgpu::SurfaceConfiguration>,
     has_pass: bool,
     has_work: bool,
 }
@@ -148,6 +139,8 @@ impl Transaction {
             readbacks: Vec::new(),
             requests: Vec::new(),
             present: None,
+            frame: None,
+            window_configs: HashMap::new(),
             has_pass: false,
             has_work: false,
         }
@@ -162,8 +155,11 @@ impl Transaction {
 pub(super) fn execute(
     c: &mut Context,
     commands: &[Command],
+    ordered_controls: bool,
 ) -> std::result::Result<(), (u64, Refusal)> {
-    if c.facts.bytes > STALL_PENDING_BYTES {
+    if (c.facts.bytes > STALL_PENDING_BYTES || c.staging > STALL_PENDING_BYTES as u64)
+        && commands.iter().any(|command| command.request != 0)
+    {
         return Err((
             0,
             Refusal::new(
@@ -175,11 +171,15 @@ pub(super) fn execute(
     }
     let mut tx = Transaction::new(c);
     let scope = c.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let oom = c.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let backend = c.device.push_error_scope(wgpu::ErrorFilter::Internal);
     let planned = commands.iter().try_for_each(|command| {
         apply(c, &mut tx, command).map_err(|refusal| (command.request, refusal))
     });
     let finished = planned.map(|()| tx.encoder.take().expect("open encoder").finish());
-    let rejected = pollster::block_on(scope.pop());
+    let internal = pollster::block_on(backend.pop());
+    let memory = pollster::block_on(oom.pop());
+    let rejected = pollster::block_on(scope.pop()).or(internal).or(memory);
     let buffer = match (finished, rejected) {
         (Ok(buffer), None) => buffer,
         (Err(failure), _) => return Err(failure),
@@ -194,8 +194,16 @@ pub(super) fn execute(
             ));
         }
     };
+    if ordered_controls {
+        tx.requests = commands
+            .iter()
+            .filter(|c| c.request != 0)
+            .map(|c| c.request)
+            .collect();
+        tx.has_work |= !tx.requests.is_empty();
+    }
     if !tx.has_work {
-        commit(c, &mut tx);
+        commit(c, &mut tx, !ordered_controls);
         return Ok(());
     }
     let sequence = c.sequence.checked_add(1).ok_or_else(|| {
@@ -204,6 +212,30 @@ pub(super) fn execute(
             Refusal::new(CAPACITY, REASON_CAPACITY, "sequence exhausted"),
         )
     })?;
+    // Only reconfigure a live window after all commands and the encoder have
+    // passed validation. The handler dispatches one window configuration at a time.
+    if !tx.window_configs.is_empty() {
+        if tx.window_configs.len() > 1 || tx.frame.is_some() {
+            return Err((
+                0,
+                Refusal::new(
+                    REFUSED,
+                    REASON_INVALID,
+                    "configure one window separately from acquisition",
+                ),
+            ));
+        }
+        let scope = c.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        for (slot, config) in &tx.window_configs {
+            c.windows[slot].surface.surface.configure(&c.device, config);
+        }
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err((
+                0,
+                Refusal::new(REFUSED, REASON_VALIDATION, error.to_string()),
+            ));
+        }
+    }
     let validation = c.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let memory = c.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let internal = c.device.push_error_scope(wgpu::ErrorFilter::Internal);
@@ -211,24 +243,14 @@ pub(super) fn execute(
     let internal = pollster::block_on(internal.pop());
     let memory = pollster::block_on(memory.pop());
     let validation = pollster::block_on(validation.pop());
-    if let Some(error) = validation {
-        return Err((
-            0,
-            Refusal::new(
-                REFUSED,
-                REASON_VALIDATION,
-                format!("wgpu rejected the submission: {error}"),
-            ),
-        ));
-    }
-    if let Some(error) = internal.or(memory) {
+    if let Some(error) = internal.or(memory).or(validation) {
         let detail = bound(
             &format!("dispatch attempted, acceptance unproven: {error}"),
             DETAIL_CAP,
         );
         c.isolated = Some(detail.clone());
         for &request in &tx.requests {
-            c.facts.push(Fact::text(
+            c.facts.reserved(Fact::text(
                 FACT_ACCEPTANCE_UNKNOWN,
                 request,
                 c.epoch,
@@ -242,9 +264,9 @@ pub(super) fn execute(
     // presentation does next.
     c.sequence = sequence;
     let epoch = c.epoch;
-    commit(c, &mut tx);
+    commit(c, &mut tx, !ordered_controls);
     for &request in &tx.requests {
-        c.facts.push(Fact::new(
+        c.facts.reserved(Fact::new(
             FACT_SUBMITTED,
             request,
             epoch,
@@ -252,15 +274,27 @@ pub(super) fn execute(
         ));
     }
     if let Some((request, slot, generation, fail)) = tx.present {
+        #[cfg(test)]
+        let fail = fail || std::mem::take(&mut c.fail_next_present);
         let mut payload = vec![slot];
         payload.extend(generation.to_le_bytes());
+        let frame = tx.frame.take();
+        let native = frame.is_some();
+        let failed = if let Some(frame) = frame {
+            let scope = c.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let present = catch_unwind(AssertUnwindSafe(|| frame.present()));
+            let validation = pollster::block_on(scope.pop());
+            fail || present.is_err() || validation.is_some()
+        } else {
+            fail
+        };
         payload.extend([
-            if fail { RESULT_FAILED } else { RESULT_OK },
-            MILESTONE_NONE,
-            if fail { REASON_INTERNAL } else { 0 },
+            if failed { RESULT_FAILED } else { RESULT_OK },
+            u8::from(native),
+            if failed { REASON_INTERNAL } else { 0 },
         ]);
         c.facts
-            .push(Fact::new(FACT_PRESENTED, request, epoch, payload));
+            .reserved(Fact::new(FACT_PRESENTED, request, epoch, payload));
     }
     for readback in std::mem::take(&mut tx.readbacks) {
         c.awaiting.push((readback.request, epoch));
@@ -279,12 +313,12 @@ pub(super) fn execute(
     }
     let inbox = c.inbox.clone();
     c.queue
-        .on_submitted_work_done(move || lock(&inbox).completed.push((sequence, epoch)));
+        .on_submitted_work_done(move || lock(&inbox).complete(sequence, epoch));
     drop(tx);
     Ok(())
 }
 
-fn commit(c: &mut Context, tx: &mut Transaction) {
+fn commit(c: &mut Context, tx: &mut Transaction, retain_pipelines: bool) {
     for (id, resource) in std::mem::take(&mut tx.resources) {
         if matches!(resource, Resource::Program(_)) {
             c.pipelines.retain(|key, _| key.program != id);
@@ -295,7 +329,14 @@ fn commit(c: &mut Context, tx: &mut Transaction) {
         c.resources.remove(id);
         c.pipelines.retain(|key, _| key.program != *id);
     }
-    c.pipelines.extend(std::mem::take(&mut tx.pipelines));
+    if retain_pipelines {
+        c.pipelines.extend(std::mem::take(&mut tx.pipelines));
+    }
+    for (slot, config) in std::mem::take(&mut tx.window_configs) {
+        if let Some(window) = c.windows.get_mut(&slot) {
+            window.surface.config = config;
+        }
+    }
     for (slot, state) in std::mem::take(&mut tx.slots) {
         c.slots.insert(slot, state);
     }
@@ -388,6 +429,11 @@ fn apply(c: &mut Context, tx: &mut Transaction, command: &Command) -> VResult<()
             Ok(())
         }
         Kind::Program(p) => apply_program(c, tx, p),
+        Kind::Upload(u) => {
+            apply_upload(c, tx, u)?;
+            tx.requests.push(command.request);
+            Ok(())
+        }
         Kind::Pass(p) => apply_pass(c, tx, command.request, p),
         Kind::Readback(r) => apply_readback(c, tx, command.request, r),
     }
@@ -401,19 +447,14 @@ fn apply_surface(c: &mut Context, tx: &mut Transaction, s: &Surface) -> VResult<
             format!("no surface is attached to slot {}", s.slot),
         )
     })?;
-    let (generation, format) = (current.generation, current.format);
-    if s.action == 2 {
-        tx.slots.insert(
-            u32::from(s.slot),
-            Slot {
-                generation,
-                format,
-                target: None,
-            },
-        );
-        return Ok(());
+    let generation = current.generation;
+    let window = c.windows.get(&u32::from(s.slot));
+    if let Some(window) = window {
+        window
+            .ensure_owner()
+            .map_err(|(_, detail)| Refusal::new(REFUSED, REASON_INVALID, detail))?;
     }
-    if s.generation <= generation {
+    if s.generation <= generation && !(s.action == 2 && s.generation == 0) {
         return refuse(
             REASON_STALE,
             format!(
@@ -421,6 +462,17 @@ fn apply_surface(c: &mut Context, tx: &mut Transaction, s: &Surface) -> VResult<
                 s.generation
             ),
         );
+    }
+    if s.action == 2 {
+        tx.slots.insert(
+            u32::from(s.slot),
+            Slot {
+                generation: s.generation.max(generation),
+                format: 0,
+                target: None,
+            },
+        );
+        return Ok(());
     }
     if s.width == 0 || s.height == 0 {
         return refuse(REASON_INVALID, "surface extent must be nonzero");
@@ -441,6 +493,40 @@ fn apply_surface(c: &mut Context, tx: &mut Transaction, s: &Surface) -> VResult<
             REASON_UNSUPPORTED,
             "surface format is not renderable on enabled device",
         );
+    }
+    if let Some(window) = window {
+        let capabilities = window.surface.surface.get_capabilities(&c.gpu.adapter);
+        if !capabilities.formats.contains(&format) {
+            return refuse(
+                REASON_UNSUPPORTED,
+                "surface does not support the requested format",
+            );
+        }
+        let mut config = window.surface.config.clone();
+        config.alpha_mode = if s.premultiplied {
+            wgpu::CompositeAlphaMode::PreMultiplied
+        } else {
+            wgpu::CompositeAlphaMode::Opaque
+        };
+        if !capabilities.alpha_modes.contains(&config.alpha_mode) {
+            return refuse(
+                REASON_UNSUPPORTED,
+                "surface does not support requested alpha mode",
+            );
+        }
+        config.format = format;
+        config.width = s.width;
+        config.height = s.height;
+        tx.window_configs.insert(u32::from(s.slot), config);
+        tx.slots.insert(
+            u32::from(s.slot),
+            Slot {
+                generation: s.generation,
+                format: s.format,
+                target: None,
+            },
+        );
+        return Ok(());
     }
     let target = c.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("batch surface"),
@@ -532,7 +618,10 @@ fn apply_texture(
     if !c.features.contains(format.required_features()) {
         return refuse(
             REASON_UNSUPPORTED,
-            "texture format requires a feature absent from the enabled device",
+            format!(
+                "texture format requires {:?}",
+                format.required_features() - c.features
+            ),
         );
     }
     let features = format.guaranteed_format_features(c.features);
@@ -563,14 +652,14 @@ fn apply_texture(
         size: wgpu::Extent3d {
             width: t.width,
             height: t.height,
-            depth_or_array_layers: 1,
+            depth_or_array_layers: t.layers,
         },
         mip_level_count: u32::from(t.mips),
         sample_count: u32::from(t.samples),
         dimension: wgpu::TextureDimension::D2,
         format,
         usage,
-        view_formats: &[],
+        view_formats: &t.view_formats,
     });
     tx.resources.push((
         t.id,
@@ -587,9 +676,11 @@ fn apply_texture(
             tx,
             t.id,
             0,
-            [0, 0],
-            [t.width, t.height],
+            [0, 0, 0],
+            [t.width, t.height, t.layers],
             t.bytes_per_row,
+            t.rows_per_image,
+            wgpu::TextureAspect::All,
             &t.data,
         )?;
         // The initial bytes ride the queue: acceptance is reported for them.
@@ -658,6 +749,80 @@ fn apply_program(c: &mut Context, tx: &mut Transaction, p: &Program) -> VResult<
     Ok(())
 }
 
+fn apply_upload(c: &Context, tx: &mut Transaction, upload: &Upload) -> VResult<()> {
+    match upload {
+        Upload::Buffer { id, offset, data } => {
+            let (buffer, usage) = buffer_res(c, tx, *id)?;
+            if usage & BUF_COPY_DST == 0 {
+                return refuse(REASON_UNSUPPORTED, "buffer upload requires copy-dst usage");
+            }
+            if !offset.is_multiple_of(4) || !data.len().is_multiple_of(4) {
+                return refuse(
+                    REASON_INVALID,
+                    "buffer upload offset and length must be multiples of 4",
+                );
+            }
+            if offset
+                .checked_add(data.len() as u64)
+                .is_none_or(|end| end > buffer.size())
+            {
+                return refuse(REASON_INVALID, "buffer upload lies outside the buffer");
+            }
+            if !data.is_empty() {
+                let staging = stage(c, tx, data);
+                tx.encoder().copy_buffer_to_buffer(
+                    &staging,
+                    0,
+                    &buffer,
+                    *offset,
+                    data.len() as u64,
+                );
+            }
+        }
+        Upload::Texture {
+            id,
+            mip,
+            origin: [x, y],
+            extent: [w, h],
+            bytes_per_row,
+            data,
+        } => upload_texture(
+            c,
+            tx,
+            *id,
+            *mip,
+            [*x, *y, 0],
+            [*w, *h, 1],
+            *bytes_per_row,
+            0,
+            wgpu::TextureAspect::All,
+            data,
+        )?,
+        Upload::Image {
+            id,
+            mip,
+            origin,
+            extent,
+            bytes_per_row,
+            rows_per_image,
+            aspect,
+            data,
+        } => upload_texture(
+            c,
+            tx,
+            *id,
+            *mip,
+            *origin,
+            *extent,
+            *bytes_per_row,
+            *rows_per_image,
+            *aspect,
+            data,
+        )?,
+    }
+    Ok(())
+}
+
 fn apply_pass(c: &mut Context, tx: &mut Transaction, request: u64, p: &Pass) -> VResult<()> {
     // Probe hook: prove that the boundary contains a panic.
     if p.panic {
@@ -667,49 +832,13 @@ fn apply_pass(c: &mut Context, tx: &mut Transaction, request: u64, p: &Pass) -> 
         return refuse(REASON_INVALID, "a batch carries at most one pass");
     }
     for upload in &p.uploads {
-        match upload {
-            Upload::Buffer { id, offset, data } => {
-                let (buffer, usage) = buffer_res(c, tx, *id)?;
-                if usage & BUF_COPY_DST == 0 {
-                    return refuse(REASON_UNSUPPORTED, "buffer upload requires copy-dst usage");
-                }
-                if !offset.is_multiple_of(4) || !data.len().is_multiple_of(4) {
-                    return refuse(
-                        REASON_INVALID,
-                        "buffer upload offset and length must be multiples of 4",
-                    );
-                }
-                if offset
-                    .checked_add(data.len() as u64)
-                    .is_none_or(|end| end > buffer.size())
-                {
-                    return refuse(REASON_INVALID, "buffer upload lies outside the buffer");
-                }
-                if !data.is_empty() {
-                    let staging = stage(c, tx, data);
-                    tx.encoder().copy_buffer_to_buffer(
-                        &staging,
-                        0,
-                        &buffer,
-                        *offset,
-                        data.len() as u64,
-                    );
-                }
-            }
-            Upload::Texture {
-                id,
-                mip,
-                origin,
-                extent,
-                bytes_per_row,
-                data,
-            } => upload_texture(c, tx, *id, *mip, *origin, *extent, *bytes_per_row, data)?,
-        }
+        apply_upload(c, tx, upload)?;
     }
     let targets_surface = p
         .steps
         .iter()
-        .any(|step| step.color.as_ref().is_some_and(|target| target.surface));
+        .any(|step| matches!(step, Step::Render(render) if render.colors.iter().any(|color|
+            matches!(color.target, Target::Surface) || matches!(color.resolve, Some(Target::Surface)))));
     let surface = match p.slot {
         Some((slot, generation)) => {
             if !p.present && !targets_surface {
@@ -731,7 +860,11 @@ fn apply_pass(c: &mut Context, tx: &mut Transaction, request: u64, p: &Pass) -> 
         }
     };
     for step in &p.steps {
-        encode_step(c, tx, step, surface.as_ref())?;
+        match step {
+            Step::Render(step) => encode_step(c, tx, step, surface.as_ref())?,
+            Step::Copy(step) => encode_copy(c, tx, step)?,
+            Step::Compute(ops) => encode_compute(c, tx, ops)?,
+        }
     }
     tx.has_pass = true;
     tx.has_work = true;
@@ -745,7 +878,7 @@ fn apply_pass(c: &mut Context, tx: &mut Transaction, request: u64, p: &Pass) -> 
 
 fn resolve_surface(
     c: &Context,
-    tx: &Transaction,
+    tx: &mut Transaction,
     slot_id: u8,
     generation: u32,
 ) -> VResult<SurfaceTarget> {
@@ -765,18 +898,45 @@ fn resolve_surface(
             ),
         );
     }
-    let texture = state
-        .target
-        .clone()
-        .ok_or_else(|| Refusal::new(REFUSED, REASON_STALE, "surface slot is detached"))?;
-    let format = format_of(state.format)?;
-    Ok(SurfaceTarget {
-        width: texture.width(),
-        height: texture.height(),
-        texture,
-        code: state.format,
-        format,
-    })
+    let code = state.format;
+    if code == 0 {
+        return refuse(REASON_STALE, "surface slot is detached");
+    }
+    let format = format_of(code)?;
+    let texture = if let Some(window) = c.windows.get(&u32::from(slot_id)) {
+        window
+            .ensure_owner()
+            .map_err(|(_, detail)| Refusal::new(REFUSED, REASON_INVALID, detail))?;
+        if tx.window_configs.contains_key(&u32::from(slot_id)) {
+            return refuse(
+                REASON_INVALID,
+                "window configure and acquire require separate batches",
+            );
+        }
+        let acquired = window.surface.surface.get_current_texture();
+        if let Some((status, detail)) = surface::acquisition_failure(&acquired) {
+            let (rc, reason) = if matches!(status, -9 | -10) {
+                (OUTDATED, REASON_STALE)
+            } else {
+                (REFUSED, REASON_VALIDATION)
+            };
+            return Err(Refusal::new(rc, reason, detail));
+        }
+        let (wgpu::CurrentSurfaceTexture::Success(frame)
+        | wgpu::CurrentSurfaceTexture::Suboptimal(frame)) = acquired
+        else {
+            unreachable!("acquisition status already classified")
+        };
+        let texture = frame.texture.clone();
+        tx.frame = Some(frame);
+        texture
+    } else {
+        state
+            .target
+            .clone()
+            .ok_or_else(|| Refusal::new(REFUSED, REASON_STALE, "surface slot is detached"))?
+    };
+    Ok(SurfaceTarget { texture, format })
 }
 
 /// Copies a texture subresource in. The caller's rows are repacked into the 256-byte
@@ -787,9 +947,11 @@ fn upload_texture(
     tx: &mut Transaction,
     id: u64,
     mip: u8,
-    origin: [u32; 2],
-    extent: [u32; 2],
+    origin: [u32; 3],
+    extent: [u32; 3],
     bytes_per_row: u32,
+    rows_per_image: u32,
+    aspect: wgpu::TextureAspect,
     data: &[u8],
 ) -> VResult<()> {
     let info = texture_res(c, tx, id)?;
@@ -806,10 +968,13 @@ fn upload_texture(
         return refuse(REASON_INVALID, "invalid mip");
     }
     let (width, height) = info.mip_extent(mip);
-    let [x, y] = origin;
-    let [w, h] = extent;
+    let [x, y, z] = origin;
+    let [w, h, layers] = extent;
     if w == 0
         || h == 0
+        || layers == 0
+        || z.checked_add(layers)
+            .is_none_or(|end| end > info.texture.depth_or_array_layers())
         || x.checked_add(w).is_none_or(|end| end > width)
         || y.checked_add(h).is_none_or(|end| end > height)
     {
@@ -829,16 +994,39 @@ fn upload_texture(
         return refuse(REASON_INVALID, "upload row is narrower than a texture row");
     }
     let rows = u64::from(h.div_ceil(block_h));
-    let needed = (rows - 1) * u64::from(bytes_per_row) + row_bytes;
+    let layer_rows = if rows_per_image == 0 {
+        rows
+    } else {
+        u64::from(rows_per_image)
+    };
+    if layer_rows < rows {
+        return refuse(REASON_INVALID, "upload rows-per-image is too small");
+    }
+    let needed = (u64::from(layers) - 1)
+        .checked_mul(layer_rows)
+        .and_then(|n| n.checked_add(rows - 1))
+        .and_then(|n| n.checked_mul(u64::from(bytes_per_row)))
+        .and_then(|n| n.checked_add(row_bytes))
+        .ok_or_else(|| Refusal::new(REFUSED, REASON_INVALID, "upload size overflow"))?;
     if (data.len() as u64) < needed {
         return refuse(REASON_INVALID, "upload is shorter than its declared layout");
     }
     let stride = row_bytes.div_ceil(256) * 256;
-    let mut packed = vec![0u8; (stride * rows) as usize];
-    for row in 0..rows as usize {
-        let from = row * bytes_per_row as usize;
-        let to = row * stride as usize;
-        packed[to..to + row_bytes as usize].copy_from_slice(&data[from..from + row_bytes as usize]);
+    let packed_size = stride * rows * u64::from(layers);
+    if packed_size > MAX_STAGING_BYTES {
+        return refuse(
+            REASON_CAPACITY,
+            "padded upload exceeds native staging limit",
+        );
+    }
+    let mut packed = vec![0u8; packed_size as usize];
+    for layer in 0..layers as usize {
+        for row in 0..rows as usize {
+            let from = (layer * layer_rows as usize + row) * bytes_per_row as usize;
+            let to = (layer * rows as usize + row) * stride as usize;
+            packed[to..to + row_bytes as usize]
+                .copy_from_slice(&data[from..from + row_bytes as usize]);
+        }
     }
     let staging = stage(c, tx, &packed);
     tx.encoder().copy_buffer_to_texture(
@@ -853,156 +1041,138 @@ fn upload_texture(
         wgpu::TexelCopyTextureInfo {
             texture: &info.texture,
             mip_level: u32::from(mip),
-            origin: wgpu::Origin3d { x, y, z: 0 },
-            aspect: wgpu::TextureAspect::All,
+            origin: wgpu::Origin3d { x, y, z },
+            aspect,
         },
         wgpu::Extent3d {
             width: columns as u32 * block_w,
             height: rows as u32 * block_h,
-            depth_or_array_layers: 1,
+            depth_or_array_layers: layers,
         },
     );
     Ok(())
 }
 
-/// One render step: its attachments, then its ops in order. A sampled subresource may
-/// not overlap one the same step writes.
+fn make_view(texture: &wgpu::Texture, view: View) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        format: view.format,
+        dimension: view.dimension,
+        base_mip_level: view.mip,
+        mip_level_count: Some(view.mips),
+        base_array_layer: view.layer,
+        array_layer_count: Some(view.layers),
+        aspect: view.aspect,
+        ..Default::default()
+    })
+}
+
+fn attachment(
+    c: &Context,
+    tx: &Transaction,
+    target: Target,
+    surface: Option<&SurfaceTarget>,
+) -> VResult<(wgpu::TextureView, wgpu::TextureFormat, u32, [u32; 2])> {
+    match target {
+        Target::Surface => {
+            let surface = surface
+                .ok_or_else(|| Refusal::new(REFUSED, REASON_INVALID, "missing acquired surface"))?;
+            Ok((
+                surface.texture.create_view(&Default::default()),
+                surface.format,
+                1,
+                [surface.texture.width(), surface.texture.height()],
+            ))
+        }
+        Target::Texture(id, view) => {
+            let info = texture_res(c, tx, id)?;
+            if view.mip >= info.mips {
+                return refuse(REASON_INVALID, "attachment mip outside the texture");
+            }
+            Ok((
+                make_view(&info.texture, view),
+                view.format.unwrap_or(info.format),
+                info.samples,
+                [
+                    (info.width >> view.mip).max(1),
+                    (info.height >> view.mip).max(1),
+                ],
+            ))
+        }
+    }
+}
+
 fn encode_step(
     c: &mut Context,
     tx: &mut Transaction,
     step: &RenderStep,
     surface: Option<&SurfaceTarget>,
 ) -> VResult<()> {
-    if step.ops.is_empty() {
-        return refuse(REASON_INVALID, "render step has no ops");
+    let mut samples = None;
+    let mut extent = None;
+    let mut writable = Vec::new();
+    let mut colors = Vec::new();
+    for target in &step.colors {
+        let (view, format, count, dimensions) = attachment(c, tx, target.target, surface)?;
+        samples.get_or_insert(count);
+        extent.get_or_insert(dimensions);
+        let resolve = target
+            .resolve
+            .map(|r| attachment(c, tx, r, surface))
+            .transpose()?;
+        for target in [Some(target.target), target.resolve].into_iter().flatten() {
+            if let Target::Texture(id, view) = target {
+                writable.push((id, view.mip, false));
+            }
+        }
+        colors.push((view, format, resolve, target.ops));
     }
-    let mut views: Vec<wgpu::TextureView> = Vec::new();
-    // (resource, mip, is the depth attachment)
-    let mut writable: Vec<(u64, u32, bool)> = Vec::new();
-    let mut samples = 0u32;
-    let mut color_format = None;
-    let mut depth_format = None;
-    let color = match &step.color {
-        Some(target) => {
-            let (texture, code, format, usage, mips, sample_count) = if target.surface {
-                match surface {
-                    Some(surface) => (
-                        surface.texture.clone(),
-                        surface.code,
-                        surface.format,
-                        TEX_RENDER | TEX_COPY_SRC,
-                        1,
-                        1,
-                    ),
-                    None => {
-                        return refuse(
-                            REASON_INVALID,
-                            "color target is the surface but the pass names no slot",
-                        );
-                    }
-                }
-            } else {
-                let info = texture_res(c, tx, target.id)?;
-                (
-                    info.texture,
-                    info.code,
-                    info.format,
-                    info.usage,
-                    info.mips,
-                    info.samples,
+    let depth = step
+        .depth
+        .as_ref()
+        .map(|target| -> VResult<_> {
+            let (view, format, count, dimensions) =
+                attachment(c, tx, Target::Texture(target.id, target.view), surface)?;
+            samples.get_or_insert(count);
+            extent.get_or_insert(dimensions);
+            if target.depth_ops.is_some() || target.stencil_ops.is_some() {
+                writable.push((target.id, target.view.mip, true));
+            }
+            let stencil = target.stencil_ops.or_else(|| {
+                (target.legacy_stencil_clear && format.has_stencil_aspect()).then_some(
+                    wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: wgpu::StoreOp::Store,
+                    },
                 )
-            };
-            if u32::from(target.mip) >= mips {
-                return refuse(REASON_INVALID, "color target mip is outside the texture");
-            }
-            if usage & TEX_RENDER == 0
-                || !format
-                    .guaranteed_format_features(c.features)
-                    .allowed_usages
-                    .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
-            {
-                return refuse(
-                    REASON_UNSUPPORTED,
-                    "color format is not renderable on enabled device",
-                );
-            }
-            samples = sample_count;
-            views.push(texture.create_view(&wgpu::TextureViewDescriptor {
-                base_mip_level: u32::from(target.mip),
-                mip_level_count: Some(1),
-                ..Default::default()
-            }));
-            writable.push((target.id, u32::from(target.mip), false));
-            color_format = Some(code);
-            let index = views.len() - 1;
-            Some((
-                index,
-                load_color(target.load, target.clear)?,
-                store_op(target.store)?,
-            ))
-        }
-        None => None,
-    };
-    let depth = match &step.depth {
-        Some(target) => {
-            let info = texture_res(c, tx, target.id)?;
-            if !info.format.has_depth_aspect() {
-                return refuse(REASON_INVALID, "a depth attachment must be a depth format");
-            }
-            if info.usage & TEX_RENDER == 0 {
-                return refuse(
-                    REASON_UNSUPPORTED,
-                    "a depth attachment requires render-attachment usage",
-                );
-            }
-            if samples != 0 && info.samples != samples {
-                return refuse(REASON_INVALID, "attachment sample count mismatch");
-            }
-            views.push(info.texture.create_view(&Default::default()));
-            writable.push((target.id, 0, true));
-            depth_format = Some(info.code);
-            let index = views.len() - 1;
-            Some((
-                index,
-                info.format.has_stencil_aspect(),
-                load_depth(target.load, target.clear)?,
-                store_op(target.store)?,
-            ))
-        }
-        None => None,
-    };
-    if color.is_none() && depth.is_none() {
-        return refuse(REASON_INVALID, "render step has no attachments");
-    }
-    let colors: Vec<_> = color
-        .map(|(index, load, store)| {
+            });
+            Ok((view, format, target.depth_ops, stencil))
+        })
+        .transpose()?;
+    let formats: Vec<_> = colors.iter().map(|(_, format, _, _)| *format).collect();
+    let color_attachments: Vec<_> = colors
+        .iter()
+        .map(|(view, _, resolve, ops)| {
             Some(wgpu::RenderPassColorAttachment {
-                view: &views[index],
+                view,
                 depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load, store },
+                resolve_target: resolve.as_ref().map(|(view, _, _, _)| view),
+                ops: *ops,
             })
         })
-        .into_iter()
         .collect();
-    let depth_attachment =
-        depth.map(
-            |(index, stencil, load, store)| wgpu::RenderPassDepthStencilAttachment {
-                view: &views[index],
-                depth_ops: Some(wgpu::Operations { load, store }),
-                stencil_ops: stencil.then_some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0),
-                    store: wgpu::StoreOp::Store,
-                }),
-            },
-        );
-    // The step holds the encoder; the transaction stays free for interned pipelines.
+    let depth_stencil_attachment = depth.as_ref().map(|(view, _, depth_ops, stencil_ops)| {
+        wgpu::RenderPassDepthStencilAttachment {
+            view,
+            depth_ops: *depth_ops,
+            stencil_ops: *stencil_ops,
+        }
+    });
     let mut encoder = tx.encoder.take().expect("open encoder");
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
-            color_attachments: &colors,
-            depth_stencil_attachment: depth_attachment,
+            color_attachments: &color_attachments,
+            depth_stencil_attachment,
             ..Default::default()
         });
         for op in &step.ops {
@@ -1011,9 +1181,10 @@ fn encode_step(
                 tx,
                 &mut pass,
                 op,
-                color_format,
-                depth_format,
-                samples,
+                &formats,
+                depth.as_ref().map(|(_, format, _, _)| *format),
+                samples.unwrap_or(1),
+                extent.unwrap_or([1, 1]),
                 &writable,
             )?;
         }
@@ -1028,9 +1199,10 @@ fn encode_op(
     tx: &mut Transaction,
     pass: &mut wgpu::RenderPass<'_>,
     op: &Op,
-    color_format: Option<u8>,
-    depth_format: Option<u8>,
+    color_formats: &[wgpu::TextureFormat],
+    depth_format: Option<wgpu::TextureFormat>,
     samples: u32,
+    extent: [u32; 2],
     writable: &[(u64, u32, bool)],
 ) -> VResult<()> {
     let program = match resource(c, tx, op.program)? {
@@ -1042,35 +1214,66 @@ fn encode_op(
             )
         }
     };
-    if op.blend != 0 {
-        let Some(code) = color_format else {
-            return refuse(REASON_INVALID, "blend on a step without a color target");
-        };
-        if !format_of(code)?
-            .guaranteed_format_features(c.features)
-            .flags
-            .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
+    let state = op.state.as_ref();
+    let colors = if let Some(colors) = state.and_then(|s| s.colors.as_ref()) {
+        colors.clone()
+    } else {
+        let blend = blend_state(op.blend)?;
+        color_formats
+            .iter()
+            .map(|&format| {
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })
+            })
+            .collect()
+    };
+    for color in colors.iter().flatten() {
+        if color.blend.is_some()
+            && !color
+                .format
+                .guaranteed_format_features(c.features)
+                .flags
+                .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
         {
             return refuse(
                 REASON_UNSUPPORTED,
-                "color format is not blendable on enabled device; missing FLOAT32_BLENDABLE",
+                "color format requires FLOAT32_BLENDABLE",
             );
         }
     }
-    if !op.fs.is_empty() && color_format.is_none() {
-        return refuse(
-            REASON_INVALID,
-            "a fragment entry point needs a color target",
-        );
-    }
+    let depth = match (state, depth_format) {
+        (Some(s), _) => s.depth.clone(),
+        (None, Some(format)) => Some(wgpu::DepthStencilState {
+            format,
+            depth_write_enabled: Some(op.write != 0),
+            depth_compare: Some(compare_function(op.compare)?),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        (None, None) => None,
+    };
     let key = PipelineKey {
         program: op.program,
-        color: color_format,
-        depth: depth_format,
-        samples,
-        compare: op.compare,
-        write: op.write,
-        blend: op.blend,
+        vertex: op.vs.clone(),
+        fragment: op.fs.clone(),
+        colors,
+        depth,
+        primitive: state.map_or_else(Default::default, |s| s.primitive),
+        multisample: state.map_or_else(
+            || wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            |s| s.multisample,
+        ),
+        constants: state
+            .into_iter()
+            .flat_map(|s| s.constants.iter())
+            .map(|(k, v)| (k.clone(), v.to_bits()))
+            .collect(),
     };
     let pipeline = match tx.pipelines.get(&key).or_else(|| c.pipelines.get(&key)) {
         Some(pipeline) => pipeline.clone(),
@@ -1081,8 +1284,19 @@ fn encode_op(
         }
     };
     pass.set_pipeline(&pipeline);
+    if let Some(state) = state {
+        let [x, y, w, h, min, max] =
+            state
+                .viewport
+                .unwrap_or([0.0, 0.0, extent[0] as f32, extent[1] as f32, 0.0, 1.0]);
+        pass.set_viewport(x, y, w, h, min, max);
+        let [x, y, w, h] = state.scissor.unwrap_or([0, 0, extent[0], extent[1]]);
+        pass.set_scissor_rect(x, y, w, h);
+        pass.set_blend_constant(state.blend_constant.unwrap_or(wgpu::Color::TRANSPARENT));
+        pass.set_stencil_reference(state.stencil_reference);
+    }
     for group in 0..program.groups.len() {
-        let (bound, offsets) = bind_group(c, tx, &program, group, op, writable)?;
+        let (bound, offsets) = bind_group(c, tx, &program, group, &op.binds, writable)?;
         pass.set_bind_group(group as u32, &bound, &offsets);
     }
     if op.vertices.len() != program.vertex.len() {
@@ -1173,6 +1387,9 @@ fn stages(bits: u8) -> VResult<wgpu::ShaderStages> {
 }
 
 fn binding_type(decl: &BindingDecl) -> VResult<wgpu::BindingType> {
+    if let Some(ty) = decl.native_type {
+        return Ok(ty);
+    }
     let buffer = |read_only| wgpu::BindingType::Buffer {
         ty: if decl.kind == 1 {
             wgpu::BufferBindingType::Uniform
@@ -1222,11 +1439,10 @@ fn bind_group(
     tx: &Transaction,
     program: &ProgramObjects,
     group: usize,
-    op: &Op,
+    binds: &[BindRow],
     writable: &[(u64, u32, bool)],
 ) -> VResult<(wgpu::BindGroup, Vec<u32>)> {
-    let rows: Vec<&BindRow> = op
-        .binds
+    let rows: Vec<&BindRow> = binds
         .iter()
         .filter(|row| usize::from(row.group) == group)
         .collect();
@@ -1317,6 +1533,43 @@ fn prepare_bind(
     writable: &[(u64, u32, bool)],
     offsets: &mut Vec<u32>,
 ) -> VResult<Prepared> {
+    if let Bind::Reference {
+        id,
+        offset,
+        size,
+        dynamic,
+        view,
+    } = bind
+    {
+        if matches!(decl.kind, 4 | 6) {
+            let info = texture_res(c, tx, *id)?;
+            let mut view = *view;
+            if view.dimension.is_none() {
+                view.dimension = match decl.native_type {
+                    Some(
+                        wgpu::BindingType::Texture { view_dimension, .. }
+                        | wgpu::BindingType::StorageTexture { view_dimension, .. },
+                    ) => Some(view_dimension),
+                    _ => None,
+                };
+            }
+            return Ok(Prepared::View(make_view(&info.texture, view)));
+        }
+        let size = (*size).try_into().map_err(|_| {
+            Refusal::new(
+                REFUSED,
+                REASON_UNSUPPORTED,
+                "native binding range exceeds host limit",
+            )
+        })?;
+        let bind = Bind::Buffer {
+            id: *id,
+            offset: *offset,
+            dynamic: *dynamic,
+            size,
+        };
+        return prepare_bind(c, tx, decl, &bind, writable, offsets);
+    }
     Ok(match (decl.kind, bind) {
         (
             1..=3,
@@ -1444,6 +1697,7 @@ fn prepare_bind(
                 aspect: aspect(*view_aspect)?,
             }))
         }
+        (5, Bind::NativeSampler(desc)) => Prepared::Sampler(c.device.create_sampler(desc)),
         (
             5,
             Bind::Sampler {
@@ -1533,24 +1787,14 @@ fn build_pipeline(
             bind_group_layouts: &layouts,
             immediate_size: 0,
         });
-    let color = match key.color {
-        Some(code) => Some((format_of(code)?, blend_state(key.blend)?)),
-        None => None,
-    };
-    let targets = [color.map(|(format, blend)| wgpu::ColorTargetState {
-        format,
-        blend,
-        write_mask: wgpu::ColorWrites::ALL,
-    })];
-    let depth_stencil = match key.depth {
-        Some(code) => Some(wgpu::DepthStencilState {
-            format: format_of(code)?,
-            depth_write_enabled: Some(key.write != 0),
-            depth_compare: Some(compare_function(key.compare)?),
-            stencil: wgpu::StencilState::default(),
-            bias: Default::default(),
-        }),
-        None => None,
+    let constants: Vec<_> = key
+        .constants
+        .iter()
+        .map(|(k, v)| (k.as_str(), f64::from_bits(*v)))
+        .collect();
+    let compilation_options = || wgpu::PipelineCompilationOptions {
+        constants: &constants,
+        ..Default::default()
     };
     Ok(c.device
         .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1559,23 +1803,20 @@ fn build_pipeline(
             vertex: wgpu::VertexState {
                 module: &program.module,
                 entry_point: Some(op.vs.as_str()),
-                compilation_options: Default::default(),
+                compilation_options: compilation_options(),
                 buffers: &buffers,
             },
-            primitive: Default::default(),
-            depth_stencil,
-            multisample: wgpu::MultisampleState {
-                count: key.samples.max(1),
-                ..Default::default()
-            },
+            primitive: key.primitive,
+            depth_stencil: key.depth.clone(),
+            multisample: key.multisample,
             fragment: if op.fs.is_empty() {
                 None
             } else {
                 Some(wgpu::FragmentState {
                     module: &program.module,
                     entry_point: Some(op.fs.as_str()),
-                    compilation_options: Default::default(),
-                    targets: &targets,
+                    compilation_options: compilation_options(),
+                    targets: &key.colors,
                 })
             },
             multiview_mask: None,
@@ -1592,7 +1833,7 @@ fn blend_state(mode: u8) -> VResult<Option<wgpu::BlendState>> {
     })
 }
 
-fn load_color(code: u8, clear: [f32; 4]) -> VResult<wgpu::LoadOp<wgpu::Color>> {
+pub(super) fn load_color(code: u8, clear: [f32; 4]) -> VResult<wgpu::LoadOp<wgpu::Color>> {
     Ok(match code {
         0 => wgpu::LoadOp::Load,
         1 => wgpu::LoadOp::Clear(wgpu::Color {
@@ -1605,7 +1846,7 @@ fn load_color(code: u8, clear: [f32; 4]) -> VResult<wgpu::LoadOp<wgpu::Color>> {
     })
 }
 
-fn load_depth(code: u8, clear: f32) -> VResult<wgpu::LoadOp<f32>> {
+pub(super) fn load_depth(code: u8, clear: f32) -> VResult<wgpu::LoadOp<f32>> {
     Ok(match code {
         0 => wgpu::LoadOp::Load,
         1 => wgpu::LoadOp::Clear(clear),
@@ -1613,7 +1854,7 @@ fn load_depth(code: u8, clear: f32) -> VResult<wgpu::LoadOp<f32>> {
     })
 }
 
-fn store_op(code: u8) -> VResult<wgpu::StoreOp> {
+pub(super) fn store_op(code: u8) -> VResult<wgpu::StoreOp> {
     Ok(match code {
         1 => wgpu::StoreOp::Store,
         2 => wgpu::StoreOp::Discard,
@@ -1621,7 +1862,7 @@ fn store_op(code: u8) -> VResult<wgpu::StoreOp> {
     })
 }
 
-fn aspect(code: u8) -> VResult<wgpu::TextureAspect> {
+pub(super) fn aspect(code: u8) -> VResult<wgpu::TextureAspect> {
     Ok(match code {
         0 => wgpu::TextureAspect::All,
         1 => wgpu::TextureAspect::DepthOnly,
@@ -1638,7 +1879,7 @@ fn filter(code: u8) -> VResult<wgpu::FilterMode> {
     })
 }
 
-fn address(code: u8) -> VResult<wgpu::AddressMode> {
+pub(super) fn address(code: u8) -> VResult<wgpu::AddressMode> {
     Ok(match code {
         0 => wgpu::AddressMode::ClampToEdge,
         1 => wgpu::AddressMode::Repeat,
@@ -1665,6 +1906,26 @@ fn apply_readback(
     request: u64,
     r: &Readback,
 ) -> VResult<()> {
+    // Check budgets before allocating either kind of staging buffer.
+    let reserved: u64 = tx.readbacks.iter().map(|readback| readback.bytes).sum();
+    let check_staging = |bytes: u64| -> VResult<()> {
+        if bytes + FACT_HEADER as u64 + 29 > MAX_PENDING_BYTES as u64
+            || reserved + bytes > MAX_STAGING_BYTES
+        {
+            return refuse(
+                REASON_CAPACITY,
+                "readback exceeds the delivery or batch staging budget",
+            );
+        }
+        if c.staging + reserved + bytes > MAX_STAGING_BYTES {
+            return Err(Refusal::new(
+                CAPACITY,
+                REASON_CAPACITY,
+                "drain pending readbacks before retrying",
+            ));
+        }
+        Ok(())
+    };
     let pending = if !r.buffer {
         let info = if r.surface {
             let state = slot(c, tx, r.slot).ok_or_else(|| {
@@ -1741,6 +2002,7 @@ fn apply_readback(
         let row_bytes = u64::from(w) * u64::from(texel);
         let stride = row_bytes.div_ceil(256) * 256;
         let bytes = stride * u64::from(h);
+        check_staging(bytes)?;
         let buffer = c.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: bytes,
@@ -1751,7 +2013,7 @@ fn apply_readback(
             wgpu::TexelCopyTextureInfo {
                 texture: &info.texture,
                 mip_level: u32::from(r.mip),
-                origin: wgpu::Origin3d { x, y, z: 0 },
+                origin: wgpu::Origin3d { x, y, z: r.layer },
                 aspect,
             },
             wgpu::TexelCopyBufferInfo {
@@ -1801,6 +2063,7 @@ fn apply_readback(
             return refuse(REASON_INVALID, "buffer readback lies outside the buffer");
         }
         let bytes = u64::from(r.size);
+        check_staging(bytes)?;
         let buffer = c.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: bytes,
@@ -1822,21 +2085,114 @@ fn apply_readback(
             offset: r.offset,
         }
     };
-    // One delivery has to fit the fact budget whole: a readback fact is never dropped.
-    if pending.bytes + FACT_HEADER as u64 > MAX_PENDING_BYTES as u64 {
-        return refuse(
-            REASON_CAPACITY,
-            "readback exceeds the pending-fact budget of one delivery",
-        );
-    }
-    if c.staging + pending.bytes > MAX_STAGING_BYTES {
-        return refuse(
-            REASON_CAPACITY,
-            "readback staging exceeds its budget until delivery settles",
-        );
-    }
     tx.readbacks.push(pending);
     tx.has_work = true;
     tx.requests.push(request);
+    Ok(())
+}
+
+fn encode_copy(c: &Context, tx: &mut Transaction, step: &CopyStep) -> VResult<()> {
+    let [width, height, depth_or_array_layers] = step.extent;
+    let extent = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers,
+    };
+    let src = &step.source;
+    let dst = &step.destination;
+    let view = |texture, r: &CopyRef| -> VResult<_> {
+        Ok(wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: r.mip,
+            origin: r.origin,
+            aspect: aspect(r.aspect)?,
+        })
+    };
+    let buffer = |buffer, r: &CopyRef| -> VResult<_> {
+        let offset = r
+            .offset
+            .checked_add(step.layout.offset)
+            .ok_or_else(|| Refusal::new(REFUSED, REASON_INVALID, "copy layout offset overflow"))?;
+        Ok(wgpu::TexelCopyBufferInfo {
+            buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset,
+                ..step.layout
+            },
+        })
+    };
+    match step.kind {
+        0 => {
+            let (s, _) = buffer_res(c, tx, src.id)?;
+            let (d, _) = buffer_res(c, tx, dst.id)?;
+            tx.encoder()
+                .copy_buffer_to_buffer(&s, src.offset, &d, dst.offset, step.size);
+        }
+        1 => {
+            let (s, _) = buffer_res(c, tx, src.id)?;
+            let d = texture_res(c, tx, dst.id)?;
+            tx.encoder()
+                .copy_buffer_to_texture(buffer(&s, src)?, view(&d.texture, dst)?, extent);
+        }
+        2 => {
+            let s = texture_res(c, tx, src.id)?;
+            let (d, _) = buffer_res(c, tx, dst.id)?;
+            tx.encoder()
+                .copy_texture_to_buffer(view(&s.texture, src)?, buffer(&d, dst)?, extent);
+        }
+        3 => {
+            let s = texture_res(c, tx, src.id)?;
+            let d = texture_res(c, tx, dst.id)?;
+            tx.encoder().copy_texture_to_texture(
+                view(&s.texture, src)?,
+                view(&d.texture, dst)?,
+                extent,
+            );
+        }
+        _ => return malformed("bad-enum", "copy kind"),
+    }
+    Ok(())
+}
+
+fn encode_compute(c: &Context, tx: &mut Transaction, ops: &[ComputeOp]) -> VResult<()> {
+    let mut encoder = tx.encoder.take().expect("open encoder");
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        for op in ops {
+            let Resource::Program(program) = resource(c, tx, op.program)? else {
+                return refuse(REASON_INVALID, "compute operation requires a program");
+            };
+            let layouts: Vec<_> = program.groups.iter().map(Some).collect();
+            let layout = c
+                .device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: None,
+                    bind_group_layouts: &layouts,
+                    immediate_size: 0,
+                });
+            let constants: Vec<_> = op.constants.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+            let pipeline = c
+                .device
+                .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: None,
+                    layout: Some(&layout),
+                    module: &program.module,
+                    entry_point: Some(&op.entry),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &constants,
+                        ..Default::default()
+                    },
+                    cache: None,
+                });
+            pass.set_pipeline(&pipeline);
+            for group in 0..program.groups.len() {
+                let (bound, offsets) = bind_group(c, tx, program, group, &op.binds, &[])?;
+                pass.set_bind_group(group as u32, &bound, &offsets);
+            }
+            let [x, y, z] = op.dispatch;
+            pass.dispatch_workgroups(x, y, z);
+        }
+    }
+    tx.encoder = Some(encoder);
     Ok(())
 }

@@ -1,0 +1,88 @@
+(ns dao.nao.wgpu-batch-check
+  (:require [dao.nao.wgpu :as gpu]
+            [dao.jing :as jing]
+            [dao.stream :as stream]))
+
+
+(def observed (atom []))
+(def facts
+  (reify stream/IDaoStreamWriter
+    (append! [_ fact]
+      (swap! observed conj fact)
+      (stream/outcome-result :dao.stream/ok))))
+
+
+(def device (gpu/open-stream {:identity :batch-check :facts facts :surfaces {:main nil}}))
+(defn evidence [kind] (filterv #(= kind (:dao.nao.wgpu/event %)) @observed))
+
+
+(assert (= 1 (count (evidence :dao.nao.wgpu/ready))) (pr-str @observed))
+(assert (= :dao.stream/ok
+           (:dao.stream/outcome
+             (stream/append! device
+               {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
+                :dao.nao.wgpu/id :buffer :dao.nao.wgpu/kind :buffer
+                :dao.nao.wgpu/size 4 :dao.nao.wgpu/usage #{:copy-dst :copy-src}
+                :dao.nao.wgpu/next-revision [1 0] :dao.nao.wgpu/data "AQIDBA=="})))
+        (pr-str @observed))
+(assert (= :dao.stream/ok
+           (:dao.stream/outcome
+             (stream/append! device
+               {:dao.nao.wgpu/op :dao.nao.wgpu/readback
+                :dao.nao.wgpu/source {:resource :buffer :generation 1 :revision [1 0] :size 4}})))
+        (pr-str @observed))
+(loop [attempt 0]
+  (when (and (< attempt 500) (empty? (evidence :dao.nao.wgpu/readback-ready)))
+    (gpu/poll! device)
+    (Thread/sleep 2)
+    (recur (inc attempt))))
+(assert (= ["AQIDBA=="] (mapv :dao.nao.wgpu/data (evidence :dao.nao.wgpu/readback-ready)))
+        (pr-str @observed))
+(assert (= [[1 0] [2 0]] (mapv :dao.nao.wgpu/sequence (evidence :dao.nao.wgpu/submitted)))
+        (pr-str @observed))
+(defn send-command! [command]
+  (let [receipt (stream/append! device command)]
+    (assert (= :dao.stream/ok (:dao.stream/outcome receipt)) (pr-str [receipt @observed]))
+    (assert (empty? (evidence :dao.nao.wgpu/refused)) (pr-str @observed))))
+
+
+(defn program! [id code]
+  (send-command! {:dao.nao.wgpu/op :dao.nao.wgpu/program :dao.nao.wgpu/id id
+                  :dao.nao.wgpu/wgsl code :dao.nao.wgpu/digest (jing/blake3 code)
+                  :dao.nao.wgpu/bindings [] :dao.nao.wgpu/vertex []}))
+
+
+(program! :gpu/compute "@compute @workgroup_size(1) fn main() {}")
+(send-command! {:dao.nao.wgpu/op :dao.nao.wgpu/pass
+                :dao.nao.wgpu/steps [{:kind :compute
+                                      :ops [{:program :gpu/compute :entry "main" :dispatch [1 1 1]}]}]})
+(program! :gpu/render (str "@vertex fn vs() -> @builtin(position) vec4f {return vec4f(0,0,0,1);}"
+                           "@fragment fn fs() -> @location(0) vec4f {return vec4f(1,0,0,1);}"))
+(send-command! {:dao.nao.wgpu/op :dao.nao.wgpu/surface :dao.nao.wgpu/action :configure
+                :dao.nao.wgpu/slot :main :dao.nao.wgpu/generation 1 :dao.nao.wgpu/extent [4 4]
+                :dao.nao.wgpu/format :rgba8unorm :dao.nao.wgpu/alpha :opaque :dao.nao.wgpu/transfer :srgb})
+(send-command! {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/attempt [:render/frame 1]
+                :dao.nao.wgpu/present? true :dao.nao.wgpu/surface {:slot :main :generation 1}
+                :dao.nao.wgpu/steps [{:kind :render
+                                      :colors [{:target :surface :load :clear :store :store :clear [0 0 0 1]}]
+                                      :ops [{:program :gpu/render :entry {:vertex "vs" :fragment "fs"}
+                                             :draw {:count 3} :dao.nao.wgpu/stencil-reference 0}]}]})
+(assert (= [:ok] (mapv :dao.nao.wgpu/result (evidence :dao.nao.wgpu/presented))) (pr-str @observed))
+(doseq [command [{:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
+                  :dao.nao.wgpu/id :image :dao.nao.wgpu/kind :texture
+                  :dao.nao.wgpu/format :rgba8unorm :dao.nao.wgpu/extent [3 2 1]
+                  :dao.nao.wgpu/usage #{:copy-src :render-attachment}
+                  :dao.nao.wgpu/next-revision [1 0]}
+                 {:dao.nao.wgpu/op :dao.nao.wgpu/readback :dao.nao.wgpu/format :rgba8unorm
+                  :dao.nao.wgpu/source {:resource :image :generation 2 :revision [1 0] :rect [0 0 3 2]}}]]
+  (assert (= :dao.stream/ok (:dao.stream/outcome (stream/append! device command))) (pr-str @observed)))
+(assert (= :dao.stream/ok (:dao.stream/outcome (stream/close! device))))
+(let [image (last (evidence :dao.nao.wgpu/readback-ready))]
+  (assert (= [256 684] [(:dao.nao.wgpu/stride image) (count (:dao.nao.wgpu/data image))]) (pr-str @observed)))
+(assert (= :dao.nao.wgpu/closed (:dao.nao.wgpu/event (peek @observed))) (pr-str @observed))
+(println "P3U2_JOLT_CHECK" (pr-str (mapv :dao.nao.wgpu/event @observed)))
+
+(let [{:keys [gpu facts cursor] :as opened} (gpu/open-gpu! {:backend :headless})]
+  (assert gpu (pr-str opened))
+  (assert (= :dao.nao.wgpu/ready (get-in (stream/next facts cursor) [:dao.stream/value :dao.nao.wgpu/event])))
+  (assert (= :dao.stream/ok (:dao.stream/outcome (stream/close! gpu)))))

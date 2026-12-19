@@ -193,7 +193,7 @@ fn fullscreen(program_id: u64, fs: &'static str, target: u64, clear: [f32; 4]) -
 /// submission sequence lives with the context, so it carries across tests: a refusal or
 /// a control batch in one test cannot advance what the next test observes.
 struct Held {
-    words: [u32; 2],
+    words: [u64; 2],
     ctx: u64,
     leased: bool,
     ready: Option<Ready>,
@@ -314,7 +314,7 @@ impl Lease {
     }
 
     /// Opens a fresh context and stores it under `index`.
-    fn open(guard: MutexGuard<'static, ()>, index: usize, words: [u32; 2]) -> Lease {
+    fn open(guard: MutexGuard<'static, ()>, index: usize, words: [u64; 2]) -> Lease {
         let ctx = open_with_retry(words);
         let mut buffer = vec![0; 4096];
         let (facts, _) = drain(ctx, &mut buffer);
@@ -3002,9 +3002,7 @@ fn abi_pointer_length_and_status_classification() {
         buffer(e, 2, 5, batch::BUF_VERTEX, 64, &[]),
     ]);
     lease.finish(&[5, 6, 7]);
-    println!(
-        "P3U0_CHECK {{\"check\":\"abi_status_classification\",\"status\":\"pass\",\"cases\":13}}"
-    );
+    println!("P3U0_CHECK {{\"check\":\"abi_status_classification\",\"status\":\"pass\"}}");
 }
 
 #[test]
@@ -3204,7 +3202,7 @@ fn abi_capacity_stall_drain_then_retry_the_identical_batch() {
     };
     assert_eq!(
         pending_need,
-        batch::FACT_HEADER + 25 + (12 << 20),
+        batch::FACT_HEADER + 29 + (12 << 20),
         "the pending record is the 12 MiB readback"
     );
     // Admission stalls: no fact is raised. The caller drains, then retries.

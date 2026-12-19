@@ -1,0 +1,11 @@
+(ns dao.nao.wgpu.library
+  (:require [clojure.string :as str]))
+
+
+(def library
+  (or (System/getenv "JOLT_WGPU_BATCH_LIBRARY")
+      (System/getenv "JOLT_WGPU_LIBRARY")
+      (str (System/getProperty "user.dir") "/build/native/"
+           (if (str/includes? (str/lower-case (or (System/getProperty "os.name") "")) "mac")
+             "macos/jolt-wgpu/lib/libjolt_wgpu.dylib"
+             "linux/jolt-wgpu/lib/libjolt_wgpu.so"))))

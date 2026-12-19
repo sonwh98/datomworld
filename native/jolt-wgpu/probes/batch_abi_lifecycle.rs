@@ -35,7 +35,7 @@ fn submit(ctx: u64, records: Vec<Vec<u8>>) -> i64 {
 }
 
 /// Opens a context and reads its `ready` fact.
-fn open(words: [u32; 2]) -> (u64, Ready) {
+fn open(words: [u64; 2]) -> (u64, Ready) {
     let ctx = open_with_retry(words);
     let mut buffer = vec![0; 4096];
     let (facts, _) = drain(ctx, &mut buffer);
@@ -57,10 +57,8 @@ fn descriptor(version: u32, flags: u32, words: [u64; 2]) -> Vec<u8> {
     descriptor
         .u32(version)
         .u32(flags)
-        .u32(words[0] as u32)
-        .u32(words[1] as u32)
-        .u32(0)
-        .u32(0);
+        .pair(words[0])
+        .pair(words[1]);
     descriptor
 }
 
@@ -103,7 +101,7 @@ fn collect_until_closed(ctx: u64, buffer: &mut Vec<u8>) -> Vec<Fact> {
 fn abi_close_settles_fences_and_reopens() {
     assert_eq!(batch::abi_version(), 1);
     let words = feature_words(wgpu::Features::empty());
-    let full_words = [u64::from(words[0]), u64::from(words[1])];
+    let full_words = words;
     // The open descriptor is validated before any device is requested.
     let mut ctx = 0u64;
     let bad_version = descriptor(2, 0, full_words);
@@ -118,7 +116,7 @@ fn abi_close_settles_fences_and_reopens() {
     // A WebGPU-word bit that names no feature; `open` refuses it before touching the
     // adapter. (The native word is nearly full: bit 62 is a real feature this adapter
     // even has, so the bit is found rather than assumed.)
-    let undefined = (0..32)
+    let undefined = (32..64)
         .map(|bit| 1u64 << bit)
         .find(|bit| {
             let mut bits = wgpu::Features::empty().bits();

@@ -18,7 +18,7 @@ cmake -S "$sdl" -B "$stage/sdl-build" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
   -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DCMAKE_BUILD_TYPE=Release > "$stage/sdl-configure.log" 2>&1
 cmake --build "$stage/sdl-build" -j6 > "$stage/sdl-build.log" 2>&1
-ANDROID_NDK_HOME="$ndk" bash native/jolt-wgpu/probes/android/build.sh > "$stage/gpu-build.log" 2>&1
+ANDROID_NDK_HOME="$ndk" bash native/jolt-wgpu/probes/android/build.sh --features legacy-abi > "$stage/gpu-build.log" 2>&1
 mode=${1:-scene}
 flags=()
 if [[ "$mode" == smoke ]]; then flags+=(-DAPP_SMOKE); elif [[ "$mode" != scene ]]; then echo 'usage: build.sh [smoke|scene]' >&2;exit 2; fi

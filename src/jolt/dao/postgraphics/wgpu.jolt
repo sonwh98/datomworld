@@ -11,7 +11,7 @@
 
 (def library
   (or (System/getenv "JOLT_WGPU_LIBRARY")
-      (str (System/getProperty "user.dir") "/build/native/macos/jolt-wgpu/lib/libjolt_wgpu.dylib")))
+      (str (System/getProperty "user.dir") "/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib")))
 
 
 (ffi/load-library library)

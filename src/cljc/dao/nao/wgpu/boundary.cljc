@@ -59,6 +59,31 @@
     :pending {} :queue {} :requests {} :request-order []}))
 
 
+(defn correlation
+  [{:keys [device epoch]} request sequence]
+  (cond-> {:dao.nao.wgpu/device device :dao.nao.wgpu/epoch epoch}
+    request (assoc :dao.nao.wgpu/request request)
+    sequence (assoc :dao.nao.wgpu/sequence sequence)))
+
+
+(defn presentation-evidence
+  [{:keys [slot generation attempt milestone]} evidence result]
+  (assoc evidence
+         :dao.nao.wgpu/event :dao.nao.wgpu/presented
+         :dao.nao.wgpu/surface slot :dao.nao.wgpu/generation generation
+         :dao.nao.wgpu/attempt attempt
+         :dao.nao.wgpu/result result :dao.nao.wgpu/milestone milestone))
+
+
+(defn- ingress-command
+  [state command]
+  (cond-> command
+    (not (contains? command :dao.nao.wgpu/epoch))
+    (assoc :dao.nao.wgpu/epoch (:epoch state))
+    (not (contains? command :dao.nao.wgpu/request))
+    (assoc :dao.nao.wgpu/request (word/add (:last-request state) word/one))))
+
+
 (defn- fact
   [s event request fields]
   (cond-> (assoc fields :dao.nao.wgpu/device (:device s) :dao.nao.wgpu/epoch (:epoch s) :dao.nao.wgpu/event event)
@@ -815,9 +840,7 @@
   [s request plan]
   {:effect :dispatch
    :plan plan
-   :correlation {:dao.nao.wgpu/device (:device s) :dao.nao.wgpu/epoch (:epoch s)
-                 :dao.nao.wgpu/request request
-                 :dao.nao.wgpu/sequence (word/add (:last-sequence s) word/one)}})
+   :correlation (correlation s request (word/add (:last-sequence s) word/one))})
 
 
 (defn- settle-atlas
@@ -1017,6 +1040,31 @@
                     [(remember-refusals (remember s request digest) (:facts out)) out]))))))
         (catch #?(:cljd Object :cljs :default :default Exception) _
           [s (output :dao.stream/invalid-value [] [])])))))
+
+
+(defn append-command!
+  "Shared stream ingress while a host device is opening or available."
+  [s available? value]
+  (cond
+    (= :closed (:status s)) [s (output :dao.stream/closed [] [])]
+    (not (map? value)) [s (output :dao.stream/invalid-value [] [])]
+    :else (let [c (ingress-command s value)]
+            (cond
+              available? (append! s c)
+              (command/valid? c) [s (assoc (output :dao.stream/full [] []) :dao.stream/retry? true)]
+              :else [s (output :dao.stream/invalid-value [] [])]))))
+
+
+(defn destruction-evidence
+  [state {:keys [request scope backing child]} result]
+  (assoc (correlation state request nil) :dao.nao.wgpu/epoch (:epoch scope)
+         :dao.nao.wgpu/event result :backing backing :child child))
+
+
+(defn teardown-evidence
+  [state {:keys [epoch scope]} result]
+  (assoc (correlation state nil nil) :dao.nao.wgpu/epoch epoch
+         :dao.nao.wgpu/event :teardown-result :scope scope :result result))
 
 
 (defn- release-claims

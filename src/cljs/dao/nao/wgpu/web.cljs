@@ -2,9 +2,7 @@
   "Browser-local GPU writer. Device callbacks supply evidence to one boundary
    owner, which deposits facts on the composition's writer."
   (:require [dao.nao.wgpu.boundary :as boundary]
-            [dao.nao.wgpu.command :as command]
             [dao.nao.wgpu.web.encode :as encode]
-            [dao.nao.wgpu.word :as word]
             [dao.stream :as stream]
             [dao.stream.base64 :as base64]))
 
@@ -12,22 +10,6 @@
 (defn- reply
   [outcome]
   {:dao.stream/outcome outcome})
-
-
-(defn- correlated
-  [{:keys [^js device epoch]} request sequence]
-  (cond-> {:dao.nao.wgpu/device device :dao.nao.wgpu/epoch epoch}
-    request (assoc :dao.nao.wgpu/request request)
-    sequence (assoc :dao.nao.wgpu/sequence sequence)))
-
-
-(defn- surface-evidence
-  [{:keys [slot generation attempt milestone]} evidence result]
-  (assoc evidence
-         :dao.nao.wgpu/event :dao.nao.wgpu/presented
-         :dao.nao.wgpu/surface slot :dao.nao.wgpu/generation generation
-         :dao.nao.wgpu/attempt attempt
-         :dao.nao.wgpu/result result :dao.nao.wgpu/milestone milestone))
 
 
 (defn- surface-context
@@ -181,7 +163,7 @@
                                    (event! :dao.nao.wgpu/completed (dissoc evidence :dao.nao.wgpu/request))))
                           (.catch (fn [_]
                                     (event! :dao.nao.wgpu/lost
-                                            (assoc (correlated boundary nil nil) :dao.nao.wgpu/reason :internal))))))]
+                                            (assoc (boundary/correlation boundary nil nil) :dao.nao.wgpu/reason :internal))))))]
     (if-not @issued?
       (let [realized (into #{} (remove existing) (keys @objects))]
         (.catch validation (fn [_] nil))
@@ -198,7 +180,7 @@
             (event! :dao.nao.wgpu/acceptance-unknown (assoc evidence :dao.nao.wgpu/reason :internal))
             (.finally (.catch validation (fn [_] nil))
                       #(event! :dao.nao.wgpu/lost
-                               (assoc (correlated boundary nil nil) :dao.nao.wgpu/reason :internal)))
+                               (assoc (boundary/correlation boundary nil nil) :dao.nao.wgpu/reason :internal)))
             (reply :dao.stream/transport-error))
           (do
             (-> validation
@@ -221,7 +203,7 @@
                              (do
                                (event! :dao.nao.wgpu/submitted evidence)
                                (when (:presentation plan)
-                                 (emit! (surface-evidence surface-use evidence :ok)))
+                                 (emit! (boundary/presentation-evidence surface-use evidence :ok)))
                                (when (= :dao.nao.wgpu/readback (:dao.nao.wgpu/op command))
                                  (readback! value emit! evidence))))
                            (completion!))))
@@ -229,7 +211,7 @@
                           (event! :dao.nao.wgpu/acceptance-unknown
                                   (assoc evidence :dao.nao.wgpu/reason :internal))
                           (event! :dao.nao.wgpu/lost
-                                  (assoc (correlated boundary nil nil) :dao.nao.wgpu/reason :internal)))))
+                                  (assoc (boundary/correlation boundary nil nil) :dao.nao.wgpu/reason :internal)))))
             (reply :dao.stream/ok)))))))
 
 
@@ -255,14 +237,14 @@
                 (when-not (try (= :dao.stream/ok (:dao.stream/outcome (stream/append! facts fact)))
                                (catch :default _ false))
                   (vreset! facts-open? false)
-                  (event! (assoc (correlated @state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed)))))
+                  (event! (assoc (boundary/correlation @state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed)))))
             (unconfigure!
               [slot]
               (when-let [^js context (get-in @contexts [slot :context])]
                 (.unconfigure context)
                 (swap! contexts dissoc slot)))
             (effect!
-              [{:keys [effect backing child request epoch scope] :as work}]
+              [{:keys [effect backing scope] :as work}]
               (case effect
                 :dispatch (when (= :ready (:status @state))
                             (dispatch! {:device @device :surfaces surfaces :contexts contexts
@@ -280,9 +262,7 @@
                                                        (swap! objects dissoc backing)))
                                           :destroyed
                                           (catch :default _ :destroy-failed))]
-                             (event! (assoc (correlated @state request nil)
-                                            :dao.nao.wgpu/epoch (:epoch scope)
-                                            :dao.nao.wgpu/event result :backing backing :child child))))
+                             (event! (boundary/destruction-evidence @state work result))))
                 :teardown (let [[kind slot] scope
                                 result (-> (js/Promise.resolve nil)
                                            (.then (fn []
@@ -299,10 +279,7 @@
                                                   (fn [_] :failed)))]
                             (.then result
                                    (fn [outcome]
-                                     (event! (assoc (correlated @state nil nil)
-                                                    :dao.nao.wgpu/epoch epoch
-                                                    :dao.nao.wgpu/event :teardown-result
-                                                    :scope scope :result outcome)))))
+                                     (event! (boundary/teardown-evidence @state work outcome)))))
                 nil))
             (apply-output!
               [next {:keys [facts effects]}]
@@ -322,7 +299,7 @@
                   (apply-output! next out))))
             (lost!
               [detail]
-              (event! (assoc (correlated @state nil nil)
+              (event! (assoc (boundary/correlation @state nil nil)
                              :dao.nao.wgpu/event :dao.nao.wgpu/lost
                              :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail)))]
       (-> (js/Promise.resolve nil)
@@ -342,7 +319,7 @@
                        (vreset! device gpu-device)
                        (.then (.-lost gpu-device)
                               (fn [^js info] (lost! (.-message info))))
-                       (deposit! (assoc (correlated @state nil nil)
+                       (deposit! (assoc (boundary/correlation @state nil nil)
                                         :dao.nao.wgpu/event :dao.nao.wgpu/ready
                                         :dao.nao.wgpu/milestone :browser-handoff
                                         :dao.nao.wgpu/budget-bytes (get-in @state [:ledger :budgets :device])
@@ -352,7 +329,7 @@
                                                               :max-buffer-size (.-maxBufferSize ^js (.-limits gpu-device))}))))))
           (.catch (fn [^js e]
                     (lost! (.-message e))
-                    (event! (assoc (correlated @state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed)))))
+                    (event! (assoc (boundary/correlation @state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed)))))
       (reify
         stream/IDaoStreamDescriptor
         (descriptor
@@ -364,28 +341,15 @@
 
         (append!
           [_ command]
-          (let [before @state]
-            (cond
-              (= :closed (:status before)) (reply :dao.stream/closed)
-              (not (map? command)) (reply :dao.stream/invalid-value)
-              :else (let [command (cond-> command
-                                    (not (contains? command :dao.nao.wgpu/epoch))
-                                    (assoc :dao.nao.wgpu/epoch (:epoch before))
-                                    (not (contains? command :dao.nao.wgpu/request))
-                                    (assoc :dao.nao.wgpu/request (word/add (:last-request before) word/one)))
-                          [next out] (if @device
-                                       (boundary/append! before command)
-                                       [before (if (command/valid? command)
-                                                 {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
-                                                 (reply :dao.stream/invalid-value))])]
-                      (or (apply-output! next out) (dissoc out :effects :facts))))))
+          (let [[next out] (boundary/append-command! @state @device command)]
+            (or (apply-output! next out) (dissoc out :effects :facts))))
 
 
         stream/IDaoStreamClosable
 
         (close!
           [_]
-          (event! (assoc (correlated @state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed))
+          (event! (assoc (boundary/correlation @state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed))
           (reply :dao.stream/ok))))))
 
 
