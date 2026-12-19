@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 830" width="1120" height="830" role="img" aria-labelledby="title desc">
-  <title id="title">DaoStar Unified App Development: dao.postgraphics (via Yang and dao.nao.wgpu) and dao.html as Peer Views</title>
+  <title id="title">DaoStar Unified App Development: dao.postgraphics and dao.html as Peer Views</title>
   <desc id="desc">Dark-themed architecture diagram showing a single DaoStar application core emitting semantic dao.gui datoms onto dao.stream, with Peer View A lowering dao.gui into the dao.postgraphics Layer 1 semantic visual IR, through yang.postgraphics stream compilers to dao.nao.wgpu thin WebGPU and wgpu terminals (Desktop, Mobile, Browser GPU, Gaming, and VR/XR), and Peer View B lowering the same dao.gui datoms through dao.html and dao.stream.http.server to the Browser DOM.</desc>
 
   <defs>
@@ -46,7 +46,7 @@
 
   <!-- Header -->
   <text class="title" x="48" y="50">DaoStar: Unified App Development Across Peer Terminal Views</text>
-  <text class="subtitle" x="48" y="73">Write one dao.star app against semantic dao.gui datoms on dao.stream · Lower locally via dao.postgraphics + dao.nao.wgpu or dao.html</text>
+  <text class="subtitle" x="48" y="73">Write one dao.star app against semantic dao.gui datoms on dao.stream · Attach dao.postgraphics, dao.html, or both</text>
 
   <!-- ==================== LAYER 0: SINGLE DAO.STAR APP CORE ==================== -->
   <g filter="url(#shadow)">
@@ -98,7 +98,7 @@
     <rect x="48" y="416" width="490" height="12" fill="#182c3b"/>
     <line x1="48" y1="428" x2="538" y2="428" stroke="#2c4a60" stroke-width="1"/>
   </g>
-  <text class="section-tag" x="70" y="416" fill="#67d8d5">PEER VIEW A · VISUAL IR → YANG → WGPU</text>
+  <text class="section-tag" x="70" y="416" fill="#67d8d5">PEER VIEW A · DAO.POSTGRAPHICS (VISUAL IR)</text>
   <rect x="406" y="402" width="116" height="20" rx="10" fill="#0d2e38" stroke="#55c9cb" stroke-width="0.8"/>
   <text class="badge-text" x="464" y="416" text-anchor="middle" fill="#67d8d5">60-120 Hz GPU</text>
 
@@ -112,7 +112,7 @@
 
   <!-- Layer 3 strip: dao.nao.wgpu (WebGPU-as-data + single-writer custodian) -->
   <rect x="70" y="546" width="446" height="54" rx="9" fill="#162235" stroke="#6482ad" stroke-width="1.4"/>
-  <text class="card-mono" x="88" y="568" fill="#67d8d5">dao.nao.wgpu <tspan font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-weight="400" fill="#c5d2e5">(WebGPU-as-data stream + custodian)</tspan></text>
+  <text class="card-mono" x="88" y="568" fill="#67d8d5">dao.nao.wgpu <tspan font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-weight="400" fill="#c5d2e5">(WGPU exposed as a dao.stream + custodian)</tspan></text>
   <text class="small" x="88" y="588" fill="#b8c7dc">Layer 3 generic WGPU commands &amp; WGSL · zero duplicated host shaders</text>
 
   <line x1="293" y1="600" x2="293" y2="620" stroke="#55c9cb" stroke-width="2" marker-end="url(#arr-teal)"/>
@@ -173,7 +173,7 @@
   <!-- Peer-view takeaway note (horizontally aligned with Optional Interop) -->
   <rect x="604" y="702" width="446" height="50" rx="9" fill="#241e15" stroke="#b88435" stroke-width="1.1" stroke-dasharray="4,3"/>
   <text class="small" x="620" y="723" font-weight="600" fill="#fef3c7">Same App Core, Independent Cursors on dao.stream</text>
-  <text class="small" x="620" y="740" fill="#fcd34d">Attach dao.postgraphics + dao.nao.wgpu, dao.html, or both simultaneously</text>
+  <text class="small" x="620" y="740" fill="#fcd34d">Attach dao.postgraphics, dao.html, or both simultaneously</text>
 
   <!-- ==================== LEGEND / FOOTER ==================== -->
   <g transform="translate(48, 792)">

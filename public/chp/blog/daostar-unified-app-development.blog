@@ -8,13 +8,11 @@
         [:code "dao.star"]
         " is now the name of "
         [:code "datom.world"]
-        "'s unified app development architecture, where an HTML terminal ("
+        "'s unified app development architecture, where an HTML view ("
         [:code "dao.html"]
-        ") is simply a peer view alongside the "
+        ") is simply a peer view alongside "
         [:code "dao.postgraphics"]
-        " visual IR and "
-        [:code "dao.nao.wgpu"]
-        " GPU terminals on the exact same "
+        " on the exact same "
         [:code "dao.stream"]
         "."]
        :content
@@ -103,26 +101,28 @@
            [:code "dao.star"]
            ") from its terminals resolves that tension completely. "
            [:code "dao.html"]
-           " and the "
+           " and "
            [:code "dao.postgraphics"]
-           " / "
-           [:code "dao.nao.wgpu"]
-           " pipeline are peer views of the exact same "
+           " are peer views of the exact same "
            [:code "dao.star"]
            " stream:"]
 
           [:ul
            [:li
-            [:strong "Peer View A (" [:code "dao.postgraphics"] " → " [:code "yang.postgraphics.*"] " → " [:code "dao.nao.wgpu"] "): "]
+            [:strong "Peer View A (" [:code "dao.postgraphics"] "): "]
             "Projects "
             [:code "dao.gui"]
             " datoms into "
             [:code "dao.postgraphics"]
             ", a pure Layer 1 semantic visual IR that also represents 3D scenes, PBR materials, timed media, and stereo XR views with zero GPU or host details. Pure "
             [:code "yang.postgraphics.*"]
-            " stream compilers (Layer 2) then lower that visual IR locally into "
+            " stream compilers (Layer 2) then lower that visual IR locally onto "
             [:code "dao.nao.wgpu"]
-            " (Layer 3: a graphics-agnostic WebGPU-as-data stream and single-writer custodian) driving thin, dumb "
+            " (Layer 3: WGPU exposed as a graphics-agnostic "
+            [:code "dao.stream"]
+            " substrate with a single-writer device custodian, parallel to "
+            [:code "dao.stream.http.server"]
+            " on the HTML side) driving thin, dumb "
             [:code "wgpu"]
             " and "
             [:code "navigator.gpu"]
@@ -144,13 +144,11 @@
           [:p
            "The only difference between deploying a "
            [:code "dao.star"]
-           " application as a native GPU app and deploying it as a lightweight HTML web page is which terminal interpreter you attach to the stream. Because "
+           " application as a native GPU app and deploying it as a lightweight HTML web page is which peer view you attach to the stream. Because "
            [:code "dao.stream"]
-           " supports multiple independent cursors without destructive reads, you can even attach the "
+           " supports multiple independent cursors without destructive reads, you can even attach "
            [:code "dao.postgraphics"]
-           " / "
-           [:code "dao.nao.wgpu"]
-           " pipeline and "
+           " and "
            [:code "dao.html"]
            " to the same live application simultaneously."]
 
@@ -330,15 +328,15 @@
            [:code "dao.star"]
            " pushes the same principle across modern application development: express application state, continuations, and UI intent as immutable datoms on "
            [:code "dao.stream"]
-           ", and let every rendering surface ("
+           ", and let every peer view ("
            [:code "dao.postgraphics"]
-           " → "
-           [:code "yang.postgraphics.*"]
-           " → "
+           " lowered onto "
            [:code "dao.nao.wgpu"]
            " for desktop, mobile, browser WebGPU, games, and VR, and "
            [:code "dao.html"]
-           " for the open web DOM) attach as a peer view."]
+           " over "
+           [:code "dao.stream.http.server"]
+           " for the open web DOM) attach independently."]
 
           [:p
            "You no longer learn four stacks to reach four platforms. You build one "
