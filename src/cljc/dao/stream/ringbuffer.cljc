@@ -13,24 +13,51 @@
 
 
 (defn- valid-spec?
-  [spec]
+  [spec {:keys [max-retained-bytes measure cursor-keys]}]
   (and (map? spec)
-       (= transport-type (:dao.stream/type spec))
+       (if cursor-keys
+         (and (keyword? (:dao.stream/type spec))
+              (vector? cursor-keys) (= 2 (count cursor-keys))
+              (every? keyword? cursor-keys) (apply not= cursor-keys))
+         (= transport-type (:dao.stream/type spec)))
        (integer? (get spec capacity-key))
-       (pos? (get spec capacity-key))))
+       (pos? (get spec capacity-key))
+       (or (and (nil? measure) (nil? max-retained-bytes))
+           (and (fn? measure) (integer? max-retained-bytes)
+                (<= 0 max-retained-bytes 9007199254740991)))))
 
 
 (defn- fresh-state
-  [capacity]
-  ;; The logical identity is carried in descriptors and cursors.  It therefore
-  ;; belongs to DaoStream's portable data domain, unlike a host UUID object.
+  [spec {:keys [measure max-retained-bytes cursor-keys]}]
+  ;; The logical identity is carried in descriptors and cursors. It belongs to
+  ;; DaoStream's portable data domain, unlike a host UUID object.
   (atom {:identity (str (random-uuid))
-         :capacity capacity
-         :first 0
-         :tail 0
-         :values {}
-         :closed? false
-         :attachments {}}))
+         :transport-type (:dao.stream/type spec)
+         :capacity (get spec capacity-key)
+         :measure measure :max-retained-bytes max-retained-bytes :cursor-keys cursor-keys
+         :first 0 :tail 0 :values {} :sizes (when measure {}) :retained-bytes 0
+         :closed? false :attachments {}}))
+
+
+(defn- position-cursor
+  [s position]
+  (let [[id-key position-key] (or (:cursor-keys s)
+                                  [:dao.stream.ringbuffer/identity :dao.stream.ringbuffer/position])]
+    {id-key (:identity s) position-key position}))
+
+
+(defn- retain
+  [{:keys [capacity max-retained-bytes tail values sizes retained-bytes]
+    :or {retained-bytes 0} :as s} value size]
+  (let [next-tail (inc tail)
+        remaining (when max-retained-bytes (- max-retained-bytes size))]
+    (loop [oldest (:first s) entries values weights sizes total retained-bytes]
+      (if (or (> (- next-tail oldest) capacity)
+              (and remaining (> total remaining)))
+        (recur (inc oldest) (dissoc entries oldest) (dissoc weights oldest)
+               (- total (get weights oldest 0)))
+        (assoc s :first oldest :tail next-tail :values (assoc entries tail value)
+               :sizes (when weights (assoc weights tail size)) :retained-bytes (+ total size))))))
 
 
 (declare attach!)
@@ -45,7 +72,7 @@
     [_]
     (let [s @state]
       {:dao.stream/outcome :dao.stream/ok
-       :dao.stream/descriptor {:dao.stream/type transport-type
+       :dao.stream/descriptor {:dao.stream/type (get s :transport-type transport-type)
                                :dao.stream/identity (:identity s)}
        :dao.stream/identity (:identity s)}))
 
@@ -60,49 +87,40 @@
         (case anchor
           :dao.stream/oldest (assoc (result :dao.stream/ok)
                                     :dao.stream/cursor
-                                    {:dao.stream.ringbuffer/identity (:identity s)
-                                     :dao.stream.ringbuffer/position (:first s)})
+                                    (position-cursor s (:first s)))
           :dao.stream/newest (assoc (result :dao.stream/ok)
                                     :dao.stream/cursor
-                                    {:dao.stream.ringbuffer/identity (:identity s)
-                                     :dao.stream.ringbuffer/position (:tail s)})
+                                    (position-cursor s (:tail s)))
           (result :dao.stream/invalid-anchor)))))
 
 
   (next
     [_ cursor-value]
-    (let [s @state]
+    (let [s @state
+          cursor-keys (:cursor-keys s)
+          [id-key pos-key] (or cursor-keys
+                               [:dao.stream.ringbuffer/identity :dao.stream.ringbuffer/position])
+          id (get cursor-value id-key)
+          pos (get cursor-value pos-key)]
       (cond
         (not (map? cursor-value)) (result :dao.stream/invalid-cursor)
-        (not (contains? cursor-value :dao.stream.ringbuffer/identity))
-        (result :dao.stream/invalid-cursor)
-        (not= (:identity s) (:dao.stream.ringbuffer/identity cursor-value))
-        (result :dao.stream/cursor-mismatch)
-        (not (integer? (:dao.stream.ringbuffer/position cursor-value)))
-        (result :dao.stream/invalid-cursor)
+        (if cursor-keys
+          (not (and (string? id) (integer? pos) (<= 0 pos 9007199254740991)))
+          (not (contains? cursor-value id-key))) (result :dao.stream/invalid-cursor)
+        (not= (:identity s) id) (result :dao.stream/cursor-mismatch)
+        (not (integer? pos)) (result :dao.stream/invalid-cursor)
         :else
-        (let [pos (:dao.stream.ringbuffer/position cursor-value)
-              frozen (when-not owner? (get-in s [:attachments attachment-id :tail]))
+        (let [frozen (when-not owner? (get-in s [:attachments attachment-id :tail]))
               visible-tail (if (some? frozen) frozen (:tail s))]
           (cond
             (< pos (:first s))
-            (assoc (result :dao.stream/gap)
-                   :dao.stream/cursor
-                   {:dao.stream.ringbuffer/identity (:identity s)
-                    ;; The contract's recovery position is the earliest retained
-                    ;; position, which equals the tail when nothing is retained.
-                    ;; It must never be an evicted position: a frozen attachment
-                    ;; whose visible history is fully evicted would otherwise be
-                    ;; handed its own tail back and re-gap forever.  Recovering
-                    ;; past that tail is correct; the next read answers `end`.
-                    :dao.stream.ringbuffer/position (:first s)})
+            ;; Recover at the earliest retained position, even if the
+            ;; attachment's frozen tail was itself evicted.
+            (assoc (result :dao.stream/gap) :dao.stream/cursor (position-cursor s (:first s)))
             (< pos visible-tail)
-            ;; `:first`, `:tail`, and `:values` are updated as one state value;
-            ;; positions in this interval are always retained by the transport.
             {:dao.stream/outcome :dao.stream/ok
              :dao.stream/value (get (:values s) pos)
-             :dao.stream/cursor {:dao.stream.ringbuffer/identity (:identity s)
-                                 :dao.stream.ringbuffer/position (inc pos)}}
+             :dao.stream/cursor (position-cursor s (inc pos))}
             (or (:closed? s) (some? frozen)) (result :dao.stream/end)
             :else (result :dao.stream/blocked))))))
 
@@ -114,21 +132,20 @@
     ;; Check attachment liveness *inside* the one state transition.  A deref
     ;; before swap! permits an append that began before an attachment close to
     ;; land after it; this form gives append!/close! a single linearization point.
-    (let [out (volatile! nil)]
+    (let [{:keys [measure max-retained-bytes]} @state
+          size (if measure (measure value) 0)
+          valid? (or (nil? measure) (and (integer? size) (<= 0 size max-retained-bytes)))
+          out (volatile! nil)]
       (swap! state
              (fn [s]
-               (if (or (:closed? s)
-                       (and (not owner?)
-                            (not (get-in s [:attachments attachment-id :open?]))))
+               (cond
+                 (or (:closed? s)
+                     (and (not owner?) (not (get-in s [:attachments attachment-id :open?]))))
                  (do (vreset! out (result :dao.stream/closed)) s)
-                 (let [p (:tail s) n (inc p)
-                       first' (max (:first s) (- n (:capacity s)))]
-                   (vreset! out (result :dao.stream/ok))
-                   (-> s (assoc :tail n :first first')
-                       (assoc :values
-                              (assoc (if (> first' (:first s))
-                                       (dissoc (:values s) (:first s))
-                                       (:values s)) p value)))))))
+                 (not valid?)
+                 (do (vreset! out (result :dao.stream/invalid-value)) s)
+                 :else
+                 (do (vreset! out (result :dao.stream/ok)) (retain s value size)))))
       @out))
 
 
@@ -150,14 +167,20 @@
 
 
 (defn create!
-  "Create a ring buffer from a creation specification."
-  [spec]
-  (if-not (valid-spec? spec)
-    (result :dao.stream/invalid-spec)
-    (let [state (fresh-state (get spec capacity-key))]
-      {:dao.stream/outcome :dao.stream/ok
-       :dao.stream/handle (RingHandle. state nil true)
-       :dao.stream/identity (:identity @state)})))
+  "Create a ring buffer from a creation specification.
+   Host options may supply :max-retained-bytes and a pure :measure returning
+   the byte size of a value or nil for an inadmissible value. Eviction honors
+   both ceilings in the same append. A private local transport may specify
+   its descriptor type in spec with :cursor-keys [identity position]. Its
+   cursors use a string identity and a nonnegative safe integer position."
+  ([spec] (create! spec {}))
+  ([spec options]
+   (if-not (valid-spec? spec options)
+     (result :dao.stream/invalid-spec)
+     (let [state (fresh-state spec options)]
+       {:dao.stream/outcome :dao.stream/ok
+        :dao.stream/handle (RingHandle. state nil true)
+        :dao.stream/identity (:identity @state)}))))
 
 
 (defn- resolve-state
@@ -181,7 +204,8 @@
       ;; A resolver is host composition, not a trusted decoder.  Confirm that
       ;; its result actually denotes the descriptor's identity before minting a
       ;; handle; otherwise a mis-keyed directory silently attaches elsewhere.
-      (if (= (:dao.stream/identity descriptor) (:identity @state))
+      (if (and (= transport-type (get @state :transport-type transport-type))
+               (= (:dao.stream/identity descriptor) (:identity @state)))
         (let [id (str (random-uuid))]
           (swap! state assoc-in [:attachments id] {:open? true})
           {:dao.stream/outcome :dao.stream/ok

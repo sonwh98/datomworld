@@ -162,3 +162,22 @@
    transition as admission."
   [epoch options]
   (stream-handle (atom (open epoch options))))
+
+
+(defn- as-word
+  [n]
+  (if (word/pair? n) n (word/from-number n)))
+
+
+(defn create!
+  "Create a fresh mock GPU and deposit ready into the declared facts destination."
+  [{:keys [budgets] :as selection} {:keys [admission] :as facts}]
+  (let [{:keys [device-bytes readback-bytes max-in-flight max-resources]} budgets
+        options (assoc (select-keys selection [:surfaces :imports])
+                       :device (str (random-uuid)) :admission admission
+                       :max-in-flight max-in-flight :max-resources max-resources
+                       :budgets (cond-> {}
+                                  device-bytes (assoc :device (as-word device-bytes))
+                                  readback-bytes (assoc :readback (as-word readback-bytes))))
+        cell (atom (open 1 options))]
+    (boundary/connect! (:boundary @cell) selection (stream-handle cell) facts)))
