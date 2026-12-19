@@ -52,9 +52,16 @@ audit (the D2-audit pattern that caught 31% web divergence pre-merge).
   master) — the jolt handler feeds THIS, not a native fork
 - Current seam: src/jolt/dao/nao/wgpu.jolt + native/jolt-wgpu/src/lib.rs (layout-2, 22 exports)
 - Master plan: docs/design/dao.postgraphics.v11.md lines 427-440 (Native section)
-- wgpu pin: U0 recommends facade "=29.0.4" — apply it IF the U0 review confirms (check
-  collab/dao-postgraphics/17977*reviewer*u0*.findings.md; if not yet present, keep 29.0.0 and
-  note it).
+- wgpu pin: U0 review CONFIRMED the facade-only bump is low-risk but flagged the changelog
+  delta as unverified — re-confirm on crates.io before flipping to "=29.0.4"; if crates.io
+  is unreachable, keep 29.0.0 and note it.
+- U0 review (collab/dao-postgraphics/1797715520000-reviewer-u0-abi-probe.deepseek-v4-pro.findings.md):
+  READY with 1×P2 + 3×P3. MANDATE from finding 1: the REAL ABI payload you define must carry
+  wgpu::Features as two full u64 words in BOTH the `ready` fact and the `open` descriptor —
+  never truncate to u32 low halves (U0's model did; bit 62 is a real feature on the 4070).
+  Findings 2-4 (submitted-fact reservation vs documented best-effort, close busy-vs-invalid
+  status split, probe case-counter accuracy): resolve in the real implementation or document
+  the deliberate choice — state which per finding.
 
 ## Worktree + branch
 Create worktree /Users/sto/workspace/datomworld-p3-u2-seam, branch feat/p3-u2-seam-ffi off
