@@ -80,6 +80,13 @@
                    y - 0.187314090 * cb - 0.468207471 * cr,
                    y + 1.855615369 * cb);
     let a = alpha_at(p);
+    // The opaque path clamps without an explicit transfer because :sdr is
+    // sRGB (IEC 61966-2-1) in the fixture schema: the matrix output is
+    // already display-encoded, so decode->encode round-trips to identity.
+    // The alpha path must do the full linear-light round-trip because
+    // premultiplication only composites correctly in linear light. Do not
+    // give :sdr the literal ITU-R BT.709 OETF meaning here without also
+    // fixing the oracle.
     return vec4(" (if alpha? "output_rgb(linear_rgb(rgb) * a)"
                               "clamp(rgb, vec3(0.0), vec3(1.0))") ", a);
 }
