@@ -241,6 +241,50 @@ rounds to whole seconds). The investigation's earlier unsharded command had
 timed out at 300 s without a summary. These are single-run observations, not
 a median/p95 claim or a replacement for tri-host landing verification.
 
+### Sharded Node lane: `bb test:cljs-sharded`
+
+```sh
+bb test:cljs-sharded                 # Full fast Node lane, 8 node processes
+bb test:cljs-sharded --workers 4     # Explicit worker limit
+CLJS_WORKERS=4 bb test:cljs-sharded  # Chain override (env; 8 is the jupiter ceiling)
+bb test:cljs-sharded --list          # Setup + inventory + plan only, no node shards
+bb -cp src/dev -m cljs-sharded-test  # Runner self-tests
+```
+
+`test:cljs-sharded` is the compile-once/run-many Node lane from the closed
+sharded-CLJS study (1797648577000, design A); the serial `test:cljs` task is
+kept untouched. One shadow-cljs `:test` compile runs with autorun disabled,
+then the compiled bundle's own `--list` inventory is the selection authority
+(shadow's `:ns-regexp` compile filter does not remove previously cached test
+namespaces from the bundle, so the plan partitions the inventory, never
+`test/`). Namespaces are partitioned statically and WHOLE — a namespace is
+never split across shards, keeping its once/each fixtures together — into
+`K = min(workers, inventory)` shards, one `node target/node-tests.js
+--test=...` process per shard, all running concurrently. The 6 MiB V8 stack
+is preserved (`--stack-size=6144` on every invocation plus the `:test`
+build's own re-exec). The lane does not force `DATOM_SLOW_TESTS`: guarded
+bodies print SKIP exactly as in the serial fast lane, and an inherited
+`DATOM_SLOW_TESTS` is scrubbed from the child environments.
+
+Each invocation writes an immutable `target/profile/cljs-sharded-<id>/` with
+the commit, per-stage logs, `inventory.log`, `ns-<shard>.txt` plan files,
+per-shard logs plus GNU-time RSS files, and `summary.edn`. The reconciliation
+gate fails the lane (rc 1) on: any nonzero child exit, any missing final
+`Ran N tests ...` summary, any reported failure or error, any namespace
+coverage deviation from the inventory (dupes, missing, extra), or aggregate
+tests/assertions not matching the serial baseline constant in
+`src/dev/cljs_sharded.clj` (refresh that constant when a serial
+`bb test:cljs` at current master reports different totals — a mismatch is the
+gate's parity alarm). Guard SKIPs and prerequisite-dependent SKIPs are
+recorded, not gated.
+
+Chain adoption notes: this lane is tmux-compatible like the other full lanes,
+and the existing one-lane-per-host slot must be held across the prerequisite
+build, the compile/inventory stages, and every node child (they share the one
+immutable bundle). On jupiter use the study's admission estimate — at least
+`12 GiB + 4 GiB × workers` available memory and load1 at or under 16 at
+start — and reduce the worker count for other tenants.
+
 ### Subsystem-first tests: `bb test:sub`
 
 `bb test:sub <subsystem>...` (src/dev/affected.clj) runs the tests belonging to

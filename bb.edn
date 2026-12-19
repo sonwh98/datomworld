@@ -389,6 +389,12 @@
              :depends [check:node-discovery build:yin-repl-node]
              :task (shell "clj -M:cljs -m shadow.cljs.devtools.cli compile test")}
 
+  test:cljs-sharded
+  {:doc "Node tests, fast, compile-once/run-many: one :test build (autorun off), bundle --list inventory, whole-namespace shards, CLJS_WORKERS node processes (default 8; --workers N overrides); --list plans only"
+   :task (System/exit
+           (:exit (apply shell {:continue true} "bb" "-cp" "src/dev"
+                         "-m" "cljs-sharded" *command-line-args*)))}
+
   test:cljd {:doc "Dart tests, fast: aggregated shards via src/dev/cljd_agg.clj; guarded bodies print SKIP"
              :depends [build:yin-repl-peer]
              :task (shell "bb src/dev/cljd_agg.clj")}
