@@ -458,32 +458,152 @@ mod state_tests {
     fn write_texture_region_validation_rules() {
         use wgpu::TextureFormat as F;
         // Valid RGBA8 sub-rect
-        let ok = validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 4, 8, 16, 12, 16 * 12 * 4);
+        let ok = validate_write_texture_region(
+            false,
+            0,
+            1,
+            F::Rgba8Unorm,
+            1,
+            64,
+            64,
+            4,
+            8,
+            16,
+            12,
+            16 * 12 * 4,
+        );
         assert_eq!(ok.unwrap(), (64, 12, 16, 12, 4));
         // Persistent target -> -7
-        assert_eq!(validate_write_texture_region(true, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 4, 64).unwrap_err().0, -7);
+        assert_eq!(
+            validate_write_texture_region(true, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 4, 64)
+                .unwrap_err()
+                .0,
+            -7
+        );
         // Bad mip -> -7
-        assert_eq!(validate_write_texture_region(false, 1, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 4, 64).unwrap_err().0, -7);
+        assert_eq!(
+            validate_write_texture_region(false, 1, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 4, 64)
+                .unwrap_err()
+                .0,
+            -7
+        );
         // Depth formats -> -8
-        assert_eq!(validate_write_texture_region(false, 0, 1, F::Depth32Float, 1, 64, 64, 0, 0, 4, 4, 64).unwrap_err().0, -8);
-        assert_eq!(validate_write_texture_region(false, 0, 1, F::Depth24PlusStencil8, 1, 64, 64, 0, 0, 4, 4, 64).unwrap_err().0, -8);
+        assert_eq!(
+            validate_write_texture_region(false, 0, 1, F::Depth32Float, 1, 64, 64, 0, 0, 4, 4, 64)
+                .unwrap_err()
+                .0,
+            -8
+        );
+        assert_eq!(
+            validate_write_texture_region(
+                false,
+                0,
+                1,
+                F::Depth24PlusStencil8,
+                1,
+                64,
+                64,
+                0,
+                0,
+                4,
+                4,
+                64
+            )
+            .unwrap_err()
+            .0,
+            -8
+        );
         // Multisample -> -8
-        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 4, 64, 64, 0, 0, 4, 4, 64).unwrap_err().0, -8);
+        assert_eq!(
+            validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 4, 64, 64, 0, 0, 4, 4, 64)
+                .unwrap_err()
+                .0,
+            -8
+        );
         // Zero extent -> -7
-        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 0, 4, 0).unwrap_err().0, -7);
-        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 0, 0).unwrap_err().0, -7);
+        assert_eq!(
+            validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 0, 4, 0)
+                .unwrap_err()
+                .0,
+            -7
+        );
+        assert_eq!(
+            validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 0, 0)
+                .unwrap_err()
+                .0,
+            -7
+        );
         // OOB and u32 overflow -> -7
-        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 60, 0, 8, 4, 128).unwrap_err().0, -7);
-        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, u32::MAX, 0, 4, 4, 64).unwrap_err().0, -7);
+        assert_eq!(
+            validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 60, 0, 8, 4, 128)
+                .unwrap_err()
+                .0,
+            -7
+        );
+        assert_eq!(
+            validate_write_texture_region(
+                false,
+                0,
+                1,
+                F::Rgba8Unorm,
+                1,
+                64,
+                64,
+                u32::MAX,
+                0,
+                4,
+                4,
+                64
+            )
+            .unwrap_err()
+            .0,
+            -7
+        );
         // Length mismatch -> -7
-        assert_eq!(validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 4, 60).unwrap_err().0, -7);
+        assert_eq!(
+            validate_write_texture_region(false, 0, 1, F::Rgba8Unorm, 1, 64, 64, 0, 0, 4, 4, 60)
+                .unwrap_err()
+                .0,
+            -7
+        );
         // Compressed BC7: unaligned origin or interior extent -> -7
-        assert_eq!(validate_write_texture_region(false, 0, 2, F::Bc7RgbaUnorm, 1, 16, 16, 2, 0, 4, 4, 16).unwrap_err().0, -7);
-        assert_eq!(validate_write_texture_region(false, 0, 2, F::Bc7RgbaUnorm, 1, 16, 16, 0, 0, 6, 4, 32).unwrap_err().0, -7);
+        assert_eq!(
+            validate_write_texture_region(false, 0, 2, F::Bc7RgbaUnorm, 1, 16, 16, 2, 0, 4, 4, 16)
+                .unwrap_err()
+                .0,
+            -7
+        );
+        assert_eq!(
+            validate_write_texture_region(false, 0, 2, F::Bc7RgbaUnorm, 1, 16, 16, 0, 0, 6, 4, 32)
+                .unwrap_err()
+                .0,
+            -7
+        );
         // Compressed BC7: aligned valid region -> Ok
-        assert_eq!(validate_write_texture_region(false, 0, 2, F::Bc7RgbaUnorm, 1, 16, 16, 4, 4, 8, 8, 4 * 16).unwrap(), (32, 2, 8, 8, 16));
+        assert_eq!(
+            validate_write_texture_region(
+                false,
+                0,
+                2,
+                F::Bc7RgbaUnorm,
+                1,
+                16,
+                16,
+                4,
+                4,
+                8,
+                8,
+                4 * 16
+            )
+            .unwrap(),
+            (32, 2, 8, 8, 16)
+        );
         // Compressed BC7: edge-clamped sub-block mip (2x2 at mip 3 of 16x16) -> Ok
-        assert_eq!(validate_write_texture_region(false, 3, 4, F::Bc7RgbaUnorm, 1, 16, 16, 0, 0, 2, 2, 16).unwrap(), (16, 1, 4, 4, 16));
+        assert_eq!(
+            validate_write_texture_region(false, 3, 4, F::Bc7RgbaUnorm, 1, 16, 16, 0, 0, 2, 2, 16)
+                .unwrap(),
+            (16, 1, 4, 4, 16)
+        );
     }
 }
 #[cfg(test)]

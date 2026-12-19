@@ -23,13 +23,19 @@ pub(super) struct BatchInbox<M> {
 
 impl<M> Default for BatchInbox<M> {
     fn default() -> Self {
-        Self { completed: None, mapped: VecDeque::new() }
+        Self {
+            completed: None,
+            mapped: VecDeque::new(),
+        }
     }
 }
 
 impl<M> BatchInbox<M> {
     pub fn complete(&mut self, sequence: u64, epoch: u32) {
-        if self.completed.is_none_or(|(previous, _)| previous < sequence) {
+        if self
+            .completed
+            .is_none_or(|(previous, _)| previous < sequence)
+        {
             self.completed = Some((sequence, epoch));
         }
     }
@@ -42,21 +48,39 @@ pub(super) fn error_code(error: &wgpu::Error) -> i32 {
     }
 }
 // Backend callbacks only deposit packed facts. They never enter the ABI/registry.
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 #[derive(Default)]
 pub(super) struct AsyncFacts {
     pub ordinary: Vec<u8>,
     pub completed_watermark: Option<(u64, u64, u32)>,
     pub device_lost: Option<Vec<u8>>,
 }
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 fn header(kind: u16, epoch: u32) -> Vec<u8> {
     let mut b = kind.to_le_bytes().to_vec();
     b.extend(0u64.to_le_bytes());
     b.extend(epoch.to_le_bytes());
     b
 }
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 pub(super) fn encode_completed(req_id: u64, submission_seq: u64, epoch: u32) -> [u8; 23] {
     let mut b = [0u8; 23];
     b[0..2].copy_from_slice(&5u16.to_le_bytes());
@@ -66,7 +90,13 @@ pub(super) fn encode_completed(req_id: u64, submission_seq: u64, epoch: u32) -> 
     b[22] = 0;
     b
 }
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 impl AsyncFacts {
     pub fn error(&mut self, epoch: u32, code: i32, message: &str) {
         let mut end = message.len().min(4096);

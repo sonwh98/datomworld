@@ -2,9 +2,7 @@
   "Browser-local GPU writer. Device callbacks supply evidence to one boundary
    owner, which deposits facts on the composition's writer."
   (:require [dao.nao.wgpu.boundary :as boundary]
-            [dao.nao.wgpu.command :as command]
             [dao.nao.wgpu.web.encode :as encode]
-            [dao.nao.wgpu.word :as word]
             [dao.stream :as stream]
             [dao.stream.base64 :as base64]))
 
@@ -246,7 +244,7 @@
                 (.unconfigure context)
                 (swap! contexts dissoc slot)))
             (effect!
-              [{:keys [effect backing child request epoch scope] :as work}]
+              [{:keys [effect backing scope] :as work}]
               (case effect
                 :dispatch (when (= :ready (:status @state))
                             (dispatch! {:device @device :surfaces surfaces :contexts contexts
@@ -264,9 +262,7 @@
                                                        (swap! objects dissoc backing)))
                                           :destroyed
                                           (catch :default _ :destroy-failed))]
-                             (event! (assoc (boundary/correlation @state request nil)
-                                            :dao.nao.wgpu/epoch (:epoch scope)
-                                            :dao.nao.wgpu/event result :backing backing :child child))))
+                             (event! (boundary/destruction-evidence @state work result))))
                 :teardown (let [[kind slot] scope
                                 result (-> (js/Promise.resolve nil)
                                            (.then (fn []
@@ -283,10 +279,7 @@
                                                   (fn [_] :failed)))]
                             (.then result
                                    (fn [outcome]
-                                     (event! (assoc (boundary/correlation @state nil nil)
-                                                    :dao.nao.wgpu/epoch epoch
-                                                    :dao.nao.wgpu/event :teardown-result
-                                                    :scope scope :result outcome)))))
+                                     (event! (boundary/teardown-evidence @state work outcome)))))
                 nil))
             (apply-output!
               [next {:keys [facts effects]}]
@@ -348,17 +341,8 @@
 
         (append!
           [_ command]
-          (let [before @state]
-            (cond
-              (= :closed (:status before)) (reply :dao.stream/closed)
-              (not (map? command)) (reply :dao.stream/invalid-value)
-              :else (let [command (boundary/ingress-command before command)
-                          [next out] (if @device
-                                       (boundary/append! before command)
-                                       [before (if (command/valid? command)
-                                                 {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
-                                                 (reply :dao.stream/invalid-value))])]
-                      (or (apply-output! next out) (dissoc out :effects :facts))))))
+          (let [[next out] (boundary/append-command! @state @device command)]
+            (or (apply-output! next out) (dissoc out :effects :facts))))
 
 
         stream/IDaoStreamClosable

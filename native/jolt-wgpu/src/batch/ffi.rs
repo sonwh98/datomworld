@@ -8,13 +8,15 @@ pub extern "C" fn jolt_wgpu_abi_version() -> u32 {
 
 #[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]
 pub unsafe extern "C" fn jolt_wgpu_last_error(out: *mut u8, cap: u32) -> i64 {
-    catch_unwind(AssertUnwindSafe(|| unsafe { last_error(out, cap as usize) }))
-        .unwrap_or(PANIC)
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        last_error(out, cap as usize)
+    }))
+    .unwrap_or(PANIC)
 }
 
 #[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]
 pub unsafe extern "C" fn jolt_wgpu_open(desc: *const u8, len: u32, out: *mut u64) -> i64 {
-    unsafe { open_full(desc, len as usize, out) }
+    unsafe { open(desc, len as usize, out) }
 }
 
 #[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]

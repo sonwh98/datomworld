@@ -616,8 +616,10 @@ pub fn parse_ready(fact: &Fact) -> Ready {
     let p = &fact.payload;
     let name_len = u16::from_le_bytes([p[5], p[6]]) as usize;
     let mut at = 7 + name_len;
-    let features = [u64::from_le_bytes(p[at..at + 8].try_into().unwrap()),
-                    u64::from_le_bytes(p[at + 8..at + 16].try_into().unwrap())];
+    let features = [
+        u64::from_le_bytes(p[at..at + 8].try_into().unwrap()),
+        u64::from_le_bytes(p[at + 8..at + 16].try_into().unwrap()),
+    ];
     at += 16;
     let uniform = u32_at(p, at);
     let storage = u32_at(p, at + 4);
@@ -642,7 +644,7 @@ pub fn parse_ready(fact: &Fact) -> Ready {
         storage,
         texture,
         formats,
-        external: p[p.len() - 1],
+        external: p[at + count * 2],
     }
 }
 
@@ -652,15 +654,13 @@ fn lost(diagnostic: &str) -> bool {
 
 /// `open` with the driver tolerance the w0a fix established: a lost parent device at
 /// creation is retried on a fresh instance, bounded and logged.
-pub fn open_with_retry(words: [u32; 2]) -> u64 {
+pub fn open_with_retry(words: [u64; 2]) -> u64 {
     let mut descriptor = Vec::new();
     descriptor
         .u32(batch::ABI_VERSION)
         .u32(0)
-        .u32(words[0])
-        .u32(words[1])
-        .u32(0)
-        .u32(0);
+        .pair(words[0])
+        .pair(words[1]);
     assert_eq!(descriptor.len(), batch::OPEN_DESCRIPTOR);
     let mut retries = 0;
     loop {
@@ -681,10 +681,9 @@ pub fn open_with_retry(words: [u32; 2]) -> u64 {
     }
 }
 
-/// The two 64-bit wgpu feature words' low halves, which is what `open` takes.
-pub fn feature_words(features: wgpu::Features) -> [u32; 2] {
-    let [word0, word1] = features.bits().0;
-    [word0 as u32, word1 as u32]
+/// Both full wgpu feature words.
+pub fn feature_words(features: wgpu::Features) -> [u64; 2] {
+    features.bits().0
 }
 
 pub fn diagnostic() -> String {

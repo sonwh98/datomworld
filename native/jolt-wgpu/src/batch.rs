@@ -5,14 +5,14 @@ use std::collections::VecDeque;
 
 pub(crate) mod decode;
 mod execute;
-mod flat;
 pub(crate) mod ffi;
 #[cfg(test)]
 mod ffi_tests;
+mod flat;
 
-use decode::Command;
 use super::events::{BatchInbox, DeviceSignals};
-use execute::{ Mapping, PipelineKey, Resource, Slot};
+use decode::Command;
+use execute::{Mapping, PipelineKey, Resource, Slot};
 
 pub const ABI_VERSION: u32 = 1;
 pub const OPEN_DESCRIPTOR: usize = 24;
@@ -133,7 +133,7 @@ pub unsafe fn last_error(buf: *mut u8, cap: usize) -> i64 {
     if cap == 0 {
         return text.len() as i64;
     }
-    if buf.is_null() {
+    if range(buf as usize, cap).is_err() {
         return INVALID_ARGUMENT;
     }
     let n = text.len().min(cap - 1);
@@ -510,6 +510,8 @@ pub(crate) struct Context {
     /// Set when a dispatch was attempted and its acceptance stays unproven.
     isolated: Option<String>,
     #[cfg(test)]
+    panic_next_submit: bool,
+    #[cfg(test)]
     fail_next_present: bool,
 }
 
@@ -531,7 +533,10 @@ impl AttachedWindow {
         if self.owner == std::thread::current().id() {
             surface::main_thread()
         } else {
-            fail(INVALID_ARGUMENT, "surface call must run on the attaching thread")
+            fail(
+                INVALID_ARGUMENT,
+                "surface call must run on the attaching thread",
+            )
         }
     }
 }
@@ -637,6 +642,9 @@ fn ready_fact(
         }
     }
     payload.push(external);
+    for word in adapter.features().bits().0 {
+        payload.extend(word.to_le_bytes());
+    }
     Fact::new(FACT_READY, 0, epoch, payload)
 }
 
@@ -660,7 +668,10 @@ fn shared_device(registry: &mut Registry, features: wgpu::Features) -> Result<Ar
             .map_err(|e| (UNAVAILABLE, format!("open: no adapter: {e}")))?;
     let missing = features - adapter.features();
     if !missing.is_empty() {
-        return fail(UNAVAILABLE, format!("open: unsupported features {missing:?}"));
+        return fail(
+            UNAVAILABLE,
+            format!("open: unsupported features {missing:?}"),
+        );
     }
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("jolt-wgpu batch device"),
@@ -672,13 +683,24 @@ fn shared_device(registry: &mut Registry, features: wgpu::Features) -> Result<Ar
     let signals = Arc::new(Mutex::new(DeviceSignals::default()));
     let errors = signals.clone();
     device.on_uncaptured_error(Arc::new(move |error| {
-        lock(&errors).error(events::error_code(&error), bound(&error.to_string(), DETAIL_CAP));
+        lock(&errors).error(
+            events::error_code(&error),
+            bound(&error.to_string(), DETAIL_CAP),
+        );
     }));
     let loss = signals.clone();
     device.set_device_lost_callback(move |reason, detail| {
-        lock(&loss).lost.get_or_insert_with(|| (reason as u32, bound(&detail, DETAIL_CAP)));
+        lock(&loss)
+            .lost
+            .get_or_insert_with(|| (reason as u32, bound(&detail, DETAIL_CAP)));
     });
-    let gpu = Arc::new(SharedDevice { instance, adapter, device, queue, signals });
+    let gpu = Arc::new(SharedDevice {
+        instance,
+        adapter,
+        device,
+        queue,
+        signals,
+    });
     registry.devices.insert(key, gpu.clone());
     Ok(gpu)
 }
@@ -686,7 +708,10 @@ fn shared_device(registry: &mut Registry, features: wgpu::Features) -> Result<Ar
 fn open_context(features: wgpu::Features) -> Result<u64> {
     let mut registry = registry();
     if registry.contexts.len() + registry.retired.len() >= 64 {
-        return fail(CAPACITY, "open: drain closed handles before opening more contexts");
+        return fail(
+            CAPACITY,
+            "open: drain closed handles before opening more contexts",
+        );
     }
     let gpu = shared_device(&mut registry, features)?;
     let limits = gpu.device.limits();
@@ -698,7 +723,13 @@ fn open_context(features: wgpu::Features) -> Result<u64> {
         .next
         .checked_add(1)
         .ok_or_else(|| (UNAVAILABLE, "open: context IDs exhausted".into()))?;
-    let ready = ready_fact(epoch, &gpu.adapter.get_info(), &gpu.adapter, features, &limits);
+    let ready = ready_fact(
+        epoch,
+        &gpu.adapter.get_info(),
+        &gpu.adapter,
+        features,
+        &limits,
+    );
     let mut context = Context {
         epoch,
         device: gpu.device.clone(),
@@ -723,6 +754,8 @@ fn open_context(features: wgpu::Features) -> Result<u64> {
         staging: 0,
         isolated: None,
         #[cfg(test)]
+        panic_next_submit: false,
+        #[cfg(test)]
         fail_next_present: false,
     };
     context.facts.reserved(ready);
@@ -736,7 +769,8 @@ fn range(ptr: usize, len: usize) -> Result<std::ops::Range<usize>> {
     if len != 0 && (ptr == 0 || len > isize::MAX as usize) {
         return fail(INVALID_ARGUMENT, "null pointer or length out of range");
     }
-    let end = ptr.checked_add(len)
+    let end = ptr
+        .checked_add(len)
         .ok_or_else(|| (INVALID_ARGUMENT, "pointer range overflows".into()))?;
     Ok(ptr..end)
 }
@@ -757,8 +791,11 @@ fn requested_features(words: [u64; 2]) -> Result<wgpu::Features> {
         .ok_or_else(|| (INVALID_ARGUMENT, "open: unknown feature bits".into()))
 }
 
-unsafe fn open_full(desc: *const u8, len: usize, out: *mut u64) -> i64 {
+pub unsafe fn open(desc: *const u8, len: usize, out: *mut u64) -> i64 {
     guard(|| {
+        if desc.is_null() {
+            return fail(INVALID_ARGUMENT, "open: null descriptor");
+        }
         disjoint(desc as usize, len, out as usize, 8)?;
         if len != OPEN_DESCRIPTOR {
             return fail(INVALID_ARGUMENT, "open: expected a 24-byte descriptor");
@@ -779,29 +816,6 @@ unsafe fn open_full(desc: *const u8, len: usize, out: *mut u64) -> i64 {
     })
 }
 
-// U0's observational probes still use their original descriptor.
-#[cfg(feature = "test-readback")]
-pub unsafe fn open(desc: *const u8, len: usize, out: *mut u64) -> i64 {
-    if out.is_null() {
-        set_error("open: the context out parameter is null");
-        return INVALID_ARGUMENT;
-    }
-    if len != OPEN_DESCRIPTOR || desc.is_null() {
-        set_error("open: the descriptor must be 24 bytes and nonnull");
-        return INVALID_ARGUMENT;
-    }
-    let mut copy = [0; OPEN_DESCRIPTOR];
-    copy.copy_from_slice(unsafe { std::slice::from_raw_parts(desc, len) });
-    if u64at(&copy, 16) != 0 {
-        set_error("open: nonzero flags or reserved fields");
-        return INVALID_ARGUMENT;
-    }
-    let second = u64::from(u32at(&copy, 12));
-    copy[12..16].fill(0);
-    copy[16..24].copy_from_slice(&second.to_le_bytes());
-    unsafe { open_full(copy.as_ptr(), len, out) }
-}
-
 /// `submit_batch(ctx, batch, len)`. The batch is copied in whole before anything else, so
 /// no caller pointer is retained. The complete batch is decoded and validated before any
 /// effect. A refused batch changes no committed state and submits nothing.
@@ -811,7 +825,9 @@ pub unsafe fn submit_batch(ctx: u64, batch: *const u8, len: usize) -> i64 {
 }
 
 unsafe fn submit(
-    ctx: u64, batch: *const u8, len: usize,
+    ctx: u64,
+    batch: *const u8,
+    len: usize,
     ordered_controls: bool,
     decode: impl FnOnce(&mut Context, &[u8]) -> VResult<Vec<Command>>,
 ) -> i64 {
@@ -864,6 +880,10 @@ unsafe fn submit(
         range(batch as usize, len)?;
         // Copy-in: nothing borrowed from the caller survives this statement.
         let owned = unsafe { std::slice::from_raw_parts(batch, len) }.to_vec();
+        #[cfg(test)]
+        if std::mem::take(&mut c.panic_next_submit) {
+            panic!("injected submit panic");
+        }
         let result = match decode(&mut c, &owned) {
             Ok(commands) => match execute::execute(&mut c, &commands, ordered_controls) {
                 Ok(()) => Ok(OK),
@@ -871,7 +891,9 @@ unsafe fn submit(
             },
             Err(refusal) => refused(&mut c, 0, refusal),
         };
-        let Context { names, resources, .. } = &mut *c;
+        let Context {
+            names, resources, ..
+        } = &mut *c;
         names.reap(resources);
         result
     })
@@ -885,10 +907,16 @@ unsafe fn submit(
 pub unsafe fn poll_facts(ctx: u64, out: *mut u8, cap: usize, written: *mut u32) -> i64 {
     guard(|| {
         if written.is_null() {
-            return fail(INVALID_ARGUMENT, "poll_facts: the written out parameter is null");
+            return fail(
+                INVALID_ARGUMENT,
+                "poll_facts: the written out parameter is null",
+            );
         }
         if cap > u32::MAX as usize || (cap > 0 && out.is_null()) {
-            return fail(INVALID_ARGUMENT, "poll_facts: null output buffer or capacity out of range");
+            return fail(
+                INVALID_ARGUMENT,
+                "poll_facts: null output buffer or capacity out of range",
+            );
         }
         disjoint(out as usize, cap, written as usize, 4)?;
         unsafe { written.write_unaligned(0) };
@@ -946,14 +974,11 @@ pub unsafe fn close(ctx: u64) -> i64 {
             Ok(mutex) => mutex,
             Err(held) => {
                 registry().contexts.insert(ctx, held);
-                return fail(
-                    BUSY,
-                    "close: another call still holds the handle",
-                );
+                return fail(BUSY, "close: another call still holds the handle");
             }
         };
         let mut context = mutex.into_inner().unwrap_or_else(|e| e.into_inner());
-        if context.facts.lost_info().is_none() {
+        {
             if let Err(error) = context.device.poll(wgpu::PollType::Wait {
                 submission_index: None,
                 timeout: Some(CLOSE_SETTLE),
@@ -963,7 +988,7 @@ pub unsafe fn close(ctx: u64) -> i64 {
             collect(&mut context);
         }
         for (request, epoch) in std::mem::take(&mut context.awaiting) {
-            context.facts.push(Fact::text(
+            context.facts.reserved(Fact::text(
                 FACT_READBACK_FAILED,
                 request,
                 epoch,
@@ -1003,8 +1028,8 @@ pub unsafe fn close(ctx: u64) -> i64 {
 }
 
 /// `attach_surface(ctx, blob, blob_len)`. Binds a host-local surface object to a symbolic
-/// slot. The 8-byte blob is `version u32, slot u8, kind u8, reserved u16`. Only kind 1, an
-/// offscreen target, is modelled: window handles stay host-local in the real seam.
+/// slot. The 8-byte blob is `version u32, slot u8, kind u8, reserved u16`. Kind 1 is offscreen.
+/// Kind 2 appends a local window descriptor and requires owner-thread access.
 pub unsafe fn attach_surface(ctx: u64, blob: *const u8, blob_len: usize) -> i64 {
     guard(|| {
         let held = context(ctx)?;
@@ -1015,6 +1040,7 @@ pub unsafe fn attach_surface(ctx: u64, blob: *const u8, blob_len: usize) -> i64 
                 "attach_surface: expected 8 bytes with optional 32 or 40 byte window handle",
             );
         }
+        range(blob as usize, blob_len)?;
         let copy = unsafe { std::slice::from_raw_parts(blob, blob_len) }.to_vec();
         let version = u32at(&copy, 0);
         if version != ABI_VERSION {
@@ -1039,11 +1065,16 @@ pub unsafe fn attach_surface(ctx: u64, blob: *const u8, blob_len: usize) -> i64 
         }
         if kind == 2 {
             surface::main_thread()?;
-            let window = surface::WindowSurface::new(&c.gpu.instance, &c.gpu.adapter, 1, 1, &copy[8..])
-                .map_err(|(_, detail)| (REFUSED, detail))?;
-            c.windows.insert(u32::from(slot), AttachedWindow {
-                owner: std::thread::current().id(), surface: window,
-            });
+            let window =
+                surface::WindowSurface::new(&c.gpu.instance, &c.gpu.adapter, 1, 1, &copy[8..])
+                    .map_err(|(_, detail)| (REFUSED, detail))?;
+            c.windows.insert(
+                u32::from(slot),
+                AttachedWindow {
+                    owner: std::thread::current().id(),
+                    surface: window,
+                },
+            );
         }
         c.slots.insert(
             u32::from(slot),
@@ -1165,7 +1196,7 @@ fn deliver(c: &mut Context, mapping: Mapping) {
 fn lose(c: &mut Context, reason: u32, detail: String) {
     if c.facts.lost(reason, c.epoch, detail) {
         for (request, epoch) in std::mem::take(&mut c.awaiting) {
-            c.facts.push(Fact::text(
+            c.facts.reserved(Fact::text(
                 FACT_READBACK_FAILED,
                 request,
                 epoch,

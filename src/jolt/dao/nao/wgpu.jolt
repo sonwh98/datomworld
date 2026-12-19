@@ -1,6 +1,7 @@
 (ns dao.nao.wgpu
   "Native GPU entry point. The shared composition also works without the native library."
-  (:require [dao.nao.wgpu.device :as device]))
+  (:require [dao.nao.wgpu.device :as device]
+            [dao.nao.wgpu.library :refer [library]]))
 
 
 (def ^:no-doc create-default-facts! device/create-default-facts!)
@@ -27,4 +28,7 @@
 
 
 (defn open-gpu! [selection]
-  (device/open-gpu! selection {:wgpu-rs create-native! :headless create-native!}))
+  (device/open-gpu! selection
+                    (if (.exists (java.io.File. ^String library))
+                      {:wgpu-rs create-native! :headless create-native!}
+                      {})))

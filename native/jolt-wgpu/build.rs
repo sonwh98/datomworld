@@ -10,8 +10,6 @@ fn main() {
         && std::env::var_os("CARGO_FEATURE_TEST_READBACK").is_none()
     {
         let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-        println!(
-            "cargo:rustc-link-arg-cdylib=-Wl,-exported_symbols_list,{manifest}/{exports}"
-        );
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-exported_symbols_list,{manifest}/{exports}");
     }
 }

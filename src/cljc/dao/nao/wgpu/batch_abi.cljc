@@ -146,6 +146,8 @@
                                (uint data (+ at 38 (* i 2)) 1)])
                       (range count))]
     {:dao.nao.wgpu/adapter {:name (utf8 data 7 at) :backend (uint data 4 1)}
+     :dao.nao.wgpu/available-feature-words [(pair data (+ at 38 (* count 2)))
+                                            (pair data (+ at 46 (* count 2)))]
      :dao.nao.wgpu/feature-words [(pair data at) (pair data (+ at 8))]
      :dao.nao.wgpu/limits {:min-uniform-buffer-offset-alignment (uint data (+ at 16) 4)
                           :min-storage-buffer-offset-alignment (uint data (+ at 20) 4)
@@ -190,12 +192,13 @@
                        :dao.nao.wgpu/detail (utf8 payload 3 (+ 3 (uint payload 1 2)))})]
     (case kind
       1 [(event :dao.nao.wgpu/ready (assoc (capability payload)
+                                      :dao.nao.wgpu/features (or (get-in state [:options :features]) #{})
+                                      :dao.nao.wgpu/milestone :none
                                       :dao.nao.wgpu/budget-bytes (get-in state [:ledger :budgets :device])))]
       3 (if (= request word/zero)
           []
           (let [token (assoc token :dao.nao.wgpu/sequence (pair payload 0))]
-            [(assoc token :dao.nao.wgpu/event :dao.nao.wgpu/dispatched)
-             (assoc token :dao.nao.wgpu/event :dao.nao.wgpu/submitted)]))
+            [(assoc token :dao.nao.wgpu/event :dao.nao.wgpu/submitted)]))
       4 [(event :dao.nao.wgpu/acceptance-unknown (reason))]
       6 (let [use (:surface-use p)]
           (if (and use (= (:generation use) (uint payload 1 4))

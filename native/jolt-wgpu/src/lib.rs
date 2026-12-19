@@ -5,15 +5,33 @@ use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
-mod context;
-mod events;
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
-mod replay;
-mod surface;
 #[allow(dead_code)]
 pub(crate) mod batch;
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
+mod context;
+mod events;
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
+mod replay;
+mod surface;
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 use context::*;
 type Result<T> = std::result::Result<T, (i64, String)>;
 fn fail<T>(code: i64, msg: impl Into<String>) -> Result<T> {
@@ -32,7 +50,13 @@ fn u32at(b: &[u8], n: usize) -> u32 {
 fn u64at(b: &[u8], n: usize) -> u64 {
     u64::from_le_bytes(b[n..n + 8].try_into().unwrap())
 }
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 fn f32at(b: &[u8], n: usize) -> f32 {
     f32::from_bits(u32at(b, n))
 }
@@ -42,7 +66,19 @@ fn descriptor(b: &[u8], len: usize) -> Result<()> {
     }
     Ok(())
 }
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 use std::collections::HashSet;
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 include!("legacy.rs");

@@ -99,8 +99,8 @@ pub(super) fn xlib_handles(b: &[u8]) -> Result<(std::ffi::c_ulong, usize)> {
             "expected Xlib Window+Display handle (platform=4) with nonzero handles and zero reserved slot",
         );
     }
-    let window = std::ffi::c_ulong::try_from(window)
-        .map_err(|_| (-7, "Xlib Window XID overflow".into()))?;
+    let window =
+        std::ffi::c_ulong::try_from(window).map_err(|_| (-7, "Xlib Window XID overflow".into()))?;
     let display =
         usize::try_from(display).map_err(|_| (-7, "Xlib Display pointer overflow".into()))?;
     Ok((window, display))
@@ -389,8 +389,8 @@ impl WindowSurface {
         #[cfg(target_os = "windows")]
         {
             let (hwnd, hinstance) = win32_handles(b)?;
-            let hwnd = std::num::NonZeroIsize::new(hwnd)
-                .ok_or_else(|| (-7, "null Win32 HWND".into()))?;
+            let hwnd =
+                std::num::NonZeroIsize::new(hwnd).ok_or_else(|| (-7, "null Win32 HWND".into()))?;
             let mut win_handle = raw_window_handle::Win32WindowHandle::new(hwnd);
             win_handle.hinstance = hinstance.and_then(std::num::NonZeroIsize::new);
             let target = wgpu::SurfaceTargetUnsafe::RawHandle {
@@ -426,12 +426,10 @@ impl WindowSurface {
                 }
                 5 => {
                     let (surface_ptr, display_ptr) = wayland_handles(b)?;
-                    let surface_nn =
-                        std::ptr::NonNull::new(surface_ptr as *mut std::ffi::c_void)
-                            .ok_or_else(|| (-7, "null Wayland surface".into()))?;
-                    let display_nn =
-                        std::ptr::NonNull::new(display_ptr as *mut std::ffi::c_void)
-                            .ok_or_else(|| (-7, "null Wayland display".into()))?;
+                    let surface_nn = std::ptr::NonNull::new(surface_ptr as *mut std::ffi::c_void)
+                        .ok_or_else(|| (-7, "null Wayland surface".into()))?;
+                    let display_nn = std::ptr::NonNull::new(display_ptr as *mut std::ffi::c_void)
+                        .ok_or_else(|| (-7, "null Wayland display".into()))?;
                     wgpu::SurfaceTargetUnsafe::RawHandle {
                         raw_display_handle: Some(raw_window_handle::RawDisplayHandle::Wayland(
                             raw_window_handle::WaylandDisplayHandle::new(display_nn),
@@ -467,7 +465,13 @@ impl WindowSurface {
             )
         }
     }
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+    #[cfg(any(
+        test,
+        target_os = "windows",
+        feature = "legacy-abi",
+        feature = "test-readback",
+        feature = "legacy-headless-readback"
+    ))]
     pub fn format_code(&self) -> u8 {
         match self.config.format {
             wgpu::TextureFormat::Rgba8Unorm => 1,
@@ -479,13 +483,25 @@ impl WindowSurface {
 
 /// Holds the acquired texture through encode/submit, and clears its registry
 /// clone on every error/unwind path before the backend frame is discarded.
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 pub(super) struct AcquiredFrame<'a> {
     pub context: &'a mut Context,
     pub texture: Option<wgpu::SurfaceTexture>,
     pub suboptimal: bool,
 }
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 impl Drop for AcquiredFrame<'_> {
     fn drop(&mut self) {
         if self.texture.is_some() {
@@ -493,7 +509,13 @@ impl Drop for AcquiredFrame<'_> {
         }
     }
 }
-#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
 impl AcquiredFrame<'_> {
     pub fn present(mut self, req: u64) -> Result<i64> {
         if let Some(texture) = self.texture.take() {

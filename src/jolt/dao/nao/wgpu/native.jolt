@@ -1,22 +1,13 @@
 (ns dao.nao.wgpu.native
   "Chez effect handler for the native WGPU command and fact transport."
   (:require [jolt.ffi :as ffi]
-            [clojure.string :as str]
+            [dao.nao.wgpu.library :refer [library]]
             [dao.host.bytes :as bytes]
             [dao.host.text :as text]
             [dao.nao.wgpu.batch-abi :as abi]
             [dao.nao.wgpu.boundary :as boundary]
             [dao.nao.wgpu.word :as word]
             [dao.stream :as stream]))
-
-
-(def library
-  (or (System/getenv "JOLT_WGPU_BATCH_LIBRARY")
-      (System/getenv "JOLT_WGPU_LIBRARY")
-      (str (System/getProperty "user.dir") "/build/native/"
-           (if (str/includes? (str/lower-case (or (System/getProperty "os.name") "")) "mac")
-             "macos/jolt-wgpu/lib/libjolt_wgpu.dylib"
-             "linux/jolt-wgpu/lib/libjolt_wgpu.so"))))
 
 
 (ffi/load-library library)
@@ -108,6 +99,8 @@
         {:keys [context rc detail]} (cond
                                        (nil? words) {:rc -7 :detail (str "Unsupported native features " features)}
                                        (> (count surfaces) 255) {:rc -6 :detail "Too many native surface bindings"}
+                                       (not (every? #(or (nil? %) (bytes/bytes? %)) (vals surfaces)))
+                                       {:rc -1 :detail "Invalid window descriptor"}
                                        :else (open-context words))
         ready (when context (sample-facts context 4096))
         epoch (get-in ready [:records 0 :epoch] 0)
@@ -159,7 +152,8 @@
               [{:keys [plan] :as work}]
               (let [{:keys [rc detail]} (submit @handle (abi/dispatch-bytes @state slots plan))]
                 (cond
-                  (= rc 0) (vreset! blocked nil)
+                  (= rc 0) (do (vreset! blocked nil)
+                               (event! (assoc (:correlation work) :dao.nao.wgpu/event :dao.nao.wgpu/dispatched)))
                   (and (= rc -6) (nil? (:presentation plan))) (vreset! blocked work)
                   :else (do (vreset! blocked nil) (status! work rc detail)))))
             (close-context!
@@ -178,21 +172,20 @@
                             :else (do (records! records) :ok)))))))
                 :ok))
             (effect!
-              [{:keys [effect backing child request scope epoch] :as work}]
+              [{:keys [effect backing scope] :as work}]
               (case effect
                 :dispatch (when (and @handle (= :ready (:status @state))) (dispatch! work))
                 :destroy (let [physical? (and (= :backing (:kind scope)) (number? (first backing)))
                                {:keys [rc]} (if (and @handle physical?)
                                               (submit @handle (abi/destroy-bytes (:epoch scope) backing))
                                               {:rc 0})
-                               evidence (boundary/correlation @state request nil)]
-                           (event! (assoc evidence :dao.nao.wgpu/epoch (:epoch scope)
-                                         :dao.nao.wgpu/event (if (zero? rc) :destroyed :destroy-failed)
-                                         :backing backing :child child)))
-                :teardown (let [outcome (if (= [:device] scope) (close-context!) :ok)]
-                            (event! (assoc (boundary/correlation @state nil nil)
-                                           :dao.nao.wgpu/epoch epoch :dao.nao.wgpu/event :teardown-result
-                                           :scope scope :result outcome)))
+                               result (if (zero? rc) :destroyed :destroy-failed)]
+                           (event! (boundary/destruction-evidence @state work result)))
+                :teardown (let [outcome (case (first scope)
+                                           :device (close-context!)
+                                           :canvas (if (and @handle (neg? (c-detach @handle (get slots (second scope)))))
+                                                     :failed :ok))]
+                            (event! (boundary/teardown-evidence @state work outcome)))
                 nil))
             (turn!
               []
@@ -201,14 +194,17 @@
                 (dispatch! @blocked))
               (when (and @handle (not @facts-open?))
                 (close-context!)))]
-      (if context
+      (cond
+        (nil? context) (status! nil rc detail)
+        (neg? (:rc ready)) (status! nil (:rc ready) (:detail ready))
+        (not= 1 (get-in ready [:records 0 :kind])) (status! nil -4 "Missing ready record")
+        :else
         (do
           (records! (:records ready))
           (doseq [[slot window] surfaces :while (= :ready (:status @state))]
             (let [data (abi/surface-descriptor (get slots slot) window)
                   {:keys [rc detail]} (result (copy-in data (fn [p n] (c-attach context p n))))]
-              (when (neg? rc) (status! nil rc detail)))))
-        (status! nil rc detail))
+              (when (neg? rc) (status! nil rc detail))))))
       (reify
         INativeProgress
         (poll! [_] (turn!))
@@ -220,10 +216,8 @@
           (turn!)
           (cond
             (not @facts-open?) (stream/outcome-result :dao.stream/transport-error)
-            (= :closed (:status @state)) (stream/outcome-result :dao.stream/closed)
-            (not (map? command)) (stream/outcome-result :dao.stream/invalid-value)
             :else
-            (let [[next out] (boundary/append! @state (boundary/ingress-command @state command))]
+            (let [[next out] (boundary/append-command! @state @handle command)]
               (output! next out)
               (progress!)
               (if @facts-open?
@@ -231,8 +225,12 @@
                 (stream/outcome-result :dao.stream/transport-error)))))
         stream/IDaoStreamClosable
         (close! [_]
-          (vreset! blocked nil)
+          (when-let [work @blocked]
+            (vreset! blocked nil)
+            (status! work -6 "Closed while awaiting native capacity"))
           (let [outcome (close-context!)]
+            (when (and (= :ok outcome) (not= :closed (:status @state)))
+              (event! (assoc (boundary/correlation @state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed)))
             (when (:owned? facts) (stream/close! (:writer facts)))
             (stream/outcome-result (if (= :ok outcome)
                                      :dao.stream/ok
@@ -248,8 +246,7 @@
       (stream/ok-result
         {:dao.stream/handle
          (open-stream (merge selection (select-keys budgets [:max-in-flight :max-resources])
-                           {:facts facts :identity (str (random-uuid))
+                           {:facts facts :admission (:admission facts) :identity (str (random-uuid))
                             :budgets (cond-> {}
                                        (:device-bytes budgets) (assoc :device (pair (:device-bytes budgets)))
                                        (:readback-bytes budgets) (assoc :readback (pair (:readback-bytes budgets))))}))}))))
-
