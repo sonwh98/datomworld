@@ -1,0 +1,30 @@
+(ns dao.nao.wgpu
+  "Native GPU entry point. The shared composition also works without the native library."
+  (:require [dao.nao.wgpu.device :as device]))
+
+
+(def ^:no-doc create-default-facts! device/create-default-facts!)
+(def ^:no-doc deposit! device/deposit!)
+(def ^:no-doc open-with! device/open-with!)
+
+
+(defn- native
+  [entry]
+  (require 'dao.nao.wgpu.native)
+  (resolve entry))
+
+
+(defn open-stream [options]
+  ((native 'dao.nao.wgpu.native/open-stream) options))
+
+
+(defn poll! [handle]
+  ((native 'dao.nao.wgpu.native/poll!) handle))
+
+
+(defn- create-native! [selection facts]
+  ((native 'dao.nao.wgpu.native/create!) selection facts))
+
+
+(defn open-gpu! [selection]
+  (device/open-gpu! selection {:wgpu-rs create-native! :headless create-native!}))

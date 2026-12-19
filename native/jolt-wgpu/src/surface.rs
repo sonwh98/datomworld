@@ -4,8 +4,8 @@
 //! `docs/design/dao.postgraphics.wgpu.md` §5.4):
 //! - bytes `0..4`:   `u32 version`  (must be `1`)
 //! - bytes `4..8`:   `u32 platform` (`1` = macOS AppKit `NSView*`, `2` = iOS UIKit `UIView*`,
-//!                                   `3` = Android `ANativeWindow*`, `4` = Xlib, `5` = Wayland,
-//!                                   `6` = Windows Win32 `HWND` + optional `HINSTANCE`)
+//!   `3` = Android `ANativeWindow*`, `4` = Xlib, `5` = Wayland,
+//!   `6` = Windows Win32 `HWND` + optional `HINSTANCE`)
 //! - bytes `8..16`:  `u64 object`   (nonzero native pointer/handle bits)
 //! - bytes `16..24`: `u64 display`  (must be `0` for AppKit/UIKit/Android; optional `HINSTANCE` for Win32)
 //! - bytes `24..32`: `u64 reserved` (must be `0`)
@@ -19,6 +19,7 @@ pub(super) struct WindowSurface {
     // Drop the surface before releasing the retained view/window it was created from.
     pub surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
+    #[allow(dead_code)] // Read only by the isolated layout-2 seam.
     pub lost: bool,
     #[cfg(target_os = "macos")]
     _view: AppKitView,
@@ -466,6 +467,7 @@ impl WindowSurface {
             )
         }
     }
+#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
     pub fn format_code(&self) -> u8 {
         match self.config.format {
             wgpu::TextureFormat::Rgba8Unorm => 1,
@@ -477,11 +479,13 @@ impl WindowSurface {
 
 /// Holds the acquired texture through encode/submit, and clears its registry
 /// clone on every error/unwind path before the backend frame is discarded.
+#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
 pub(super) struct AcquiredFrame<'a> {
     pub context: &'a mut Context,
     pub texture: Option<wgpu::SurfaceTexture>,
     pub suboptimal: bool,
 }
+#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
 impl Drop for AcquiredFrame<'_> {
     fn drop(&mut self) {
         if self.texture.is_some() {
@@ -489,6 +493,7 @@ impl Drop for AcquiredFrame<'_> {
         }
     }
 }
+#[cfg(any(test, target_os = "windows", feature = "legacy-abi", feature = "test-readback", feature = "legacy-headless-readback"))]
 impl AcquiredFrame<'_> {
     pub fn present(mut self, req: u64) -> Result<i64> {
         if let Some(texture) = self.texture.take() {

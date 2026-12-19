@@ -3003,7 +3003,7 @@ fn abi_pointer_length_and_status_classification() {
     ]);
     lease.finish(&[5, 6, 7]);
     println!(
-        "P3U0_CHECK {{\"check\":\"abi_status_classification\",\"status\":\"pass\",\"cases\":13}}"
+        "P3U0_CHECK {{\"check\":\"abi_status_classification\",\"status\":\"pass\"}}"
     );
 }
 
@@ -3204,7 +3204,7 @@ fn abi_capacity_stall_drain_then_retry_the_identical_batch() {
     };
     assert_eq!(
         pending_need,
-        batch::FACT_HEADER + 25 + (12 << 20),
+        batch::FACT_HEADER + 29 + (12 << 20),
         "the pending record is the 12 MiB readback"
     );
     // Admission stalls: no fact is raised. The caller drains, then retries.

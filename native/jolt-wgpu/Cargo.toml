@@ -10,11 +10,13 @@ crate-type = ["staticlib", "cdylib"]
 wgpu = "=29.0.0"
 raw-window-handle = "0.6"
 pollster = "0.4"
+jolt-wgpu-codec = { path = "../jolt-wgpu-codec" }
 naga = { version = "29", features = ["wgsl-in"] }
 
 [features]
 default = []
-layout-2 = []
+layout-2 = ["legacy-abi"]
+legacy-abi = []
 test-readback = []
 legacy-headless-readback = []
 simulator-gates = []

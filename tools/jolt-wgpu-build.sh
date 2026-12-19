@@ -40,18 +40,24 @@ else
   lib_name="libjolt_wgpu.$extension"
   prod_features=()
   test_features=(--features test-readback,test-panic)
-  demo_features=(--features test-readback)
+  demo_features=(--features legacy-abi,test-readback)
 fi
 
 "$watchdog" 300 cargo build --release --locked ${prod_features[@]+"${prod_features[@]}"} --manifest-path "$crate/Cargo.toml"
 mkdir -p "$destination"
 cp "$crate/target/release/libjolt_wgpu.$extension" "$destination/$lib_name"
-# The demo uses a separate feature-gated image; production's 22-symbol ABI is unchanged.
+# The demos still use the feature-gated predecessor image.
 "$watchdog" 300 cargo build --release --locked ${demo_features[@]+"${demo_features[@]}"} --manifest-path "$crate/Cargo.toml"
 mkdir -p "$destination/demo"
 cp "$crate/target/release/libjolt_wgpu.$extension" "$destination/demo/$lib_name"
 # Restore the release target to the production feature set for export checks below.
 "$watchdog" 300 cargo build --release --locked ${prod_features[@]+"${prod_features[@]}"} --manifest-path "$crate/Cargo.toml"
+expected_exports="$crate/exports.darwin"
+abi_symbols=8
+if [[ "$layout2" == true ]]; then
+  expected_exports="$crate/exports-legacy.darwin"
+  abi_symbols=22
+fi
 if [[ "$platform" == linux ]]; then
   # Linux has SURF_HEADLESS; the SDL/AppKit window shim is macOS-only.
   if [[ "$mode" == probe ]]; then
@@ -60,10 +66,10 @@ if [[ "$platform" == linux ]]; then
     expected=$(mktemp)
     trap 'rm -f "$symbols" "$expected"' EXIT
     nm -D --defined-only "$destination/$lib_name" | awk '{print $3}' | LC_ALL=C sort > "$symbols"
-    sed 's/^_//' "$crate/exports.darwin" | LC_ALL=C sort > "$expected"
+    sed 's/^_//' "$expected_exports" | LC_ALL=C sort > "$expected"
     diff -u "$expected" "$symbols"
     echo 'W0A_CHECK {"check":"headless_readback","status":"pass","real_window_tested":false}'
-    echo 'W0A_CHECK {"check":"exports","status":"pass","abi":22,"total":22}'
+    printf 'W0A_CHECK {"check":"exports","status":"pass","abi":%s,"total":%s}\n' "$abi_symbols" "$abi_symbols"
   fi
   exit 0
 fi
@@ -82,12 +88,11 @@ if [[ "$mode" == probe ]]; then
   expected=$(mktemp)
   trap 'rm -f "$symbols" "$expected"' EXIT
   {
-    cat "$crate/exports.darwin"
+    cat "$expected_exports"
     printf '%s\n' ___CLASS_RawWindowMetalLayer ___DROP_FLAG_OFFSET_RawWindowMetalLayer ___IVAR_OFFSET_RawWindowMetalLayer ___REGISTER_CLASS_RawWindowMetalLayer
   } | LC_ALL=C sort > "$expected"
   diff -u "$expected" "$symbols"
   echo 'W0A_CHECK {"check":"window_attach_present_e2e","status":"W2-demo-gated","implemented":["AppKit-retain-attach","acquire-submit-present","resize-depth","suboptimal-reconfigure","outdated-reconfigure","lost-detach-attach"],"real_window_tested":false}'
-  echo 'W0A_CHECK {"check":"exports","status":"pass","abi":22,"runtime":4,"total":26}'
-  echo "Production exports: 22 jolt_wgpu symbols + 4 objc2 runtime globals = 26"
+  printf 'W0A_CHECK {"check":"exports","status":"pass","abi":%s,"runtime":4,"total":%s}\n' "$abi_symbols" "$((abi_symbols + 4))"
   cat "$symbols"
 fi

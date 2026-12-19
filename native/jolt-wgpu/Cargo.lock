@@ -345,11 +345,16 @@ dependencies = [
 name = "jolt-wgpu"
 version = "0.1.0"
 dependencies = [
+ "jolt-wgpu-codec",
  "naga",
  "pollster",
  "raw-window-handle",
  "wgpu",
 ]
+
+[[package]]
+name = "jolt-wgpu-codec"
+version = "0.1.0"
 
 [[package]]
 name = "js-sys"

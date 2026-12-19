@@ -3,6 +3,7 @@
 //! The whole batch is decoded into owned commands before anything is executed. Every
 //! read is confined to its enclosing record, bounds are tested before the associated
 //! body is inspected, and a failed batch yields no partial result.
+#[cfg(feature = "test-readback")]
 use super::*;
 
 pub(crate) const HEADER: usize = 16;
@@ -21,6 +22,7 @@ pub(crate) struct BindingDecl {
     pub visibility: u8,
     pub sample: u8,
     pub dynamic: bool,
+    pub native_type: Option<wgpu::BindingType>,
 }
 
 #[derive(Clone)]
@@ -31,6 +33,16 @@ pub(crate) struct VertexDecl {
 }
 
 pub(crate) enum Upload {
+    Image {
+        id: u64,
+        mip: u8,
+        origin: [u32; 3],
+        extent: [u32; 3],
+        bytes_per_row: u32,
+        rows_per_image: u32,
+        aspect: wgpu::TextureAspect,
+        data: Vec<u8>,
+    },
     Buffer {
         id: u64,
         offset: u64,
@@ -48,6 +60,8 @@ pub(crate) enum Upload {
 
 /// What an op binds under a `[group binding]` slot.
 pub(crate) enum Bind {
+    Reference { id: u64, offset: u64, size: u64, dynamic: u32, view: View },
+    NativeSampler(wgpu::SamplerDescriptor<'static>),
     Buffer {
         id: u64,
         offset: u64,
@@ -76,6 +90,18 @@ pub(crate) struct BindRow {
 }
 
 /// One draw of a render step, with its pipeline state and bindings.
+pub(crate) struct RenderState {
+    pub primitive: wgpu::PrimitiveState,
+    pub colors: Option<Vec<Option<wgpu::ColorTargetState>>>,
+    pub depth: Option<wgpu::DepthStencilState>,
+    pub multisample: wgpu::MultisampleState,
+    pub viewport: Option<[f32; 6]>,
+    pub scissor: Option<[u32; 4]>,
+    pub blend_constant: Option<wgpu::Color>,
+    pub stencil_reference: u32,
+    pub constants: Vec<(String, f64)>,
+}
+
 pub(crate) struct Op {
     pub program: u64,
     pub vs: String,
@@ -83,6 +109,7 @@ pub(crate) struct Op {
     pub compare: u8,
     pub write: u8,
     pub blend: u8,
+    pub state: Option<RenderState>,
     pub index_format: u8,
     pub count: u32,
     pub instances: u32,
@@ -100,25 +127,39 @@ impl Op {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct View {
+    pub mip: u32,
+    pub mips: u32,
+    pub layer: u32,
+    pub layers: u32,
+    pub format: Option<wgpu::TextureFormat>,
+    pub dimension: Option<wgpu::TextureViewDimension>,
+    pub aspect: wgpu::TextureAspect,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Target {
+    Surface,
+    Texture(u64, View),
+}
+
 pub(crate) struct ColorTarget {
-    pub surface: bool,
-    pub id: u64,
-    pub mip: u8,
-    pub load: u8,
-    pub store: u8,
-    pub clear: [f32; 4],
+    pub target: Target,
+    pub resolve: Option<Target>,
+    pub ops: wgpu::Operations<wgpu::Color>,
 }
 
 pub(crate) struct DepthTarget {
     pub id: u64,
-    pub load: u8,
-    pub store: u8,
-    pub clear: f32,
+    pub view: View,
+    pub depth_ops: Option<wgpu::Operations<f32>>,
+    pub stencil_ops: Option<wgpu::Operations<u32>>,
+    pub legacy_stencil_clear: bool,
 }
 
-/// One ordered render step of a pass: at most one color and one depth target.
 pub(crate) struct RenderStep {
-    pub color: Option<ColorTarget>,
+    pub colors: Vec<ColorTarget>,
     pub depth: Option<DepthTarget>,
     pub ops: Vec<Op>,
 }
@@ -144,6 +185,9 @@ pub(crate) struct PutTexture {
     pub format: u8,
     pub width: u32,
     pub height: u32,
+    pub layers: u32,
+    pub view_formats: Vec<wgpu::TextureFormat>,
+    pub rows_per_image: u32,
     pub mips: u8,
     pub samples: u8,
     pub usage: u32,
@@ -164,7 +208,7 @@ pub(crate) struct Pass {
     pub panic: bool,
     pub slot: Option<(u8, u32)>,
     pub uploads: Vec<Upload>,
-    pub steps: Vec<RenderStep>,
+    pub steps: Vec<Step>,
 }
 
 pub(crate) struct Readback {
@@ -176,6 +220,7 @@ pub(crate) struct Readback {
     pub mip: u8,
     pub aspect: u8,
     pub rect: [u32; 4],
+    pub layer: u32,
     pub offset: u64,
     pub size: u32,
     pub format: u8,
@@ -189,8 +234,43 @@ pub(crate) enum Kind {
     Program(Program),
     Pass(Pass),
     Readback(Readback),
+    Upload(Upload),
 }
 
+pub(crate) enum Step {
+    Render(RenderStep),
+    Copy(CopyStep),
+    Compute(Vec<ComputeOp>),
+}
+
+pub(crate) struct CopyRef {
+    pub id: u64,
+    pub offset: u64,
+    pub mip: u32,
+    pub origin: wgpu::Origin3d,
+    pub aspect: u8,
+}
+
+pub(crate) struct CopyStep {
+    pub kind: u8,
+    pub source: CopyRef,
+    pub destination: CopyRef,
+    pub layout: wgpu::TexelCopyBufferLayout,
+    pub size: u64,
+    pub extent: [u32; 3],
+}
+
+pub(crate) struct ComputeOp {
+    pub program: u64,
+    pub entry: String,
+    pub dispatch: [u32; 3],
+    pub binds: Vec<BindRow>,
+    pub constants: Vec<(String, f64)>,
+}
+
+#[cfg(feature = "test-readback")]
+mod model {
+use super::*;
 struct Reader<'a> {
     b: &'a [u8],
     pos: usize,
@@ -396,6 +476,7 @@ fn command(b: &[u8], budget: &mut usize) -> VResult<Command> {
             format: r.within(1..=12, "format")?,
             width: r.u32()?,
             height: r.u32()?,
+            layers: 1, view_formats: Vec::new(), rows_per_image: 0,
             mips: r.within(1..=32, "mip count")?,
             samples: r.one_of(&[1, 4], "sample count")?,
             usage: r.u32()?,
@@ -431,6 +512,7 @@ fn program(r: &mut Reader) -> VResult<Program> {
             visibility: r.within(1..=7, "visibility")?,
             sample: r.within(0..=4, "sample type")?,
             dynamic: r.one_of(&[0, 1], "binding flags")? == 1,
+            native_type: None,
         };
         let sample_ok = match decl.kind {
             4 => true,
@@ -513,7 +595,7 @@ fn pass(r: &mut Reader, budget: &mut usize) -> VResult<Pass> {
     }
     let mut steps = Vec::new();
     for _ in 0..r.count(64)? {
-        steps.push(step(r)?);
+        steps.push(Step::Render(step(r)?));
     }
     Ok(Pass {
         present: flags & 1 != 0,
@@ -546,22 +628,32 @@ fn step(r: &mut Reader) -> VResult<RenderStep> {
             raw_id
         };
         Some(ColorTarget {
-            surface,
-            id,
-            mip,
-            load,
-            store,
-            clear,
+            target: if surface { Target::Surface } else {
+                Target::Texture(id, View { mip: u32::from(mip), mips: 1, layers: 1, ..Default::default() })
+            },
+            resolve: None,
+            ops: wgpu::Operations {
+                load: super::super::execute::load_color(load, clear)?,
+                store: super::super::execute::store_op(store)?,
+            },
         })
     } else {
         None
     };
     let depth = if r.one_of(&[0, 1], "depth target presence")? == 1 {
+        let id = r.id()?;
+        let load = r.one_of(&[0, 1], "load op")?;
+        let store = r.one_of(&[1, 2], "store op")?;
+        let clear = r.f32()?;
         Some(DepthTarget {
-            id: r.id()?,
-            load: r.one_of(&[0, 1], "load op")?,
-            store: r.one_of(&[1, 2], "store op")?,
-            clear: r.f32()?,
+            id,
+            view: View { mips: 1, layers: 1, ..Default::default() },
+            depth_ops: Some(wgpu::Operations {
+                load: super::super::execute::load_depth(load, clear)?,
+                store: super::super::execute::store_op(store)?,
+            }),
+            stencil_ops: None,
+            legacy_stencil_clear: true,
         })
     } else {
         None
@@ -570,7 +662,7 @@ fn step(r: &mut Reader) -> VResult<RenderStep> {
     for _ in 0..r.count(256)? {
         ops.push(op(r)?);
     }
-    Ok(RenderStep { color, depth, ops })
+    Ok(RenderStep { colors: color.into_iter().collect(), depth, ops })
 }
 
 fn op(r: &mut Reader) -> VResult<Op> {
@@ -615,6 +707,7 @@ fn op(r: &mut Reader) -> VResult<Op> {
         compare,
         write,
         blend,
+        state: None,
         index_format,
         count,
         instances,
@@ -702,8 +795,13 @@ fn readback(r: &mut Reader) -> VResult<Readback> {
         mip,
         aspect,
         rect,
+        layer: 0,
         offset,
         size,
         format,
     })
 }
+
+}
+#[cfg(feature = "test-readback")]
+pub(crate) use model::decode;

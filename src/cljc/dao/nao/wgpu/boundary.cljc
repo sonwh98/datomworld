@@ -59,6 +59,31 @@
     :pending {} :queue {} :requests {} :request-order []}))
 
 
+(defn correlation
+  [{:keys [device epoch]} request sequence]
+  (cond-> {:dao.nao.wgpu/device device :dao.nao.wgpu/epoch epoch}
+    request (assoc :dao.nao.wgpu/request request)
+    sequence (assoc :dao.nao.wgpu/sequence sequence)))
+
+
+(defn presentation-evidence
+  [{:keys [slot generation attempt milestone]} evidence result]
+  (assoc evidence
+         :dao.nao.wgpu/event :dao.nao.wgpu/presented
+         :dao.nao.wgpu/surface slot :dao.nao.wgpu/generation generation
+         :dao.nao.wgpu/attempt attempt
+         :dao.nao.wgpu/result result :dao.nao.wgpu/milestone milestone))
+
+
+(defn ingress-command
+  [state command]
+  (cond-> command
+    (not (contains? command :dao.nao.wgpu/epoch))
+    (assoc :dao.nao.wgpu/epoch (:epoch state))
+    (not (contains? command :dao.nao.wgpu/request))
+    (assoc :dao.nao.wgpu/request (word/add (:last-request state) word/one))))
+
+
 (defn- fact
   [s event request fields]
   (cond-> (assoc fields :dao.nao.wgpu/device (:device s) :dao.nao.wgpu/epoch (:epoch s) :dao.nao.wgpu/event event)
@@ -815,9 +840,7 @@
   [s request plan]
   {:effect :dispatch
    :plan plan
-   :correlation {:dao.nao.wgpu/device (:device s) :dao.nao.wgpu/epoch (:epoch s)
-                 :dao.nao.wgpu/request request
-                 :dao.nao.wgpu/sequence (word/add (:last-sequence s) word/one)}})
+   :correlation (correlation s request (word/add (:last-sequence s) word/one))})
 
 
 (defn- settle-atlas

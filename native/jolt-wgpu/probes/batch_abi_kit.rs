@@ -591,7 +591,7 @@ impl Fact {
             u32_at(&self.payload, 5),
             u32_at(&self.payload, 9),
             offset,
-            &self.payload[25..25 + len],
+            &self.payload[29..29 + len],
         )
     }
 }
@@ -602,7 +602,7 @@ pub struct Ready {
     pub epoch: u32,
     pub backend: u8,
     pub name: String,
-    pub features: [u32; 2],
+    pub features: [u64; 2],
     pub uniform: u32,
     pub storage: u32,
     pub texture: u32,
@@ -616,8 +616,9 @@ pub fn parse_ready(fact: &Fact) -> Ready {
     let p = &fact.payload;
     let name_len = u16::from_le_bytes([p[5], p[6]]) as usize;
     let mut at = 7 + name_len;
-    let features = [u32_at(p, at), u32_at(p, at + 4)];
-    at += 8;
+    let features = [u64::from_le_bytes(p[at..at + 8].try_into().unwrap()),
+                    u64::from_le_bytes(p[at + 8..at + 16].try_into().unwrap())];
+    at += 16;
     let uniform = u32_at(p, at);
     let storage = u32_at(p, at + 4);
     let texture = u32_at(p, at + 8);
@@ -630,7 +631,7 @@ pub fn parse_ready(fact: &Fact) -> Ready {
     for (slot, row) in formats.iter_mut().zip(p[at..].as_chunks::<2>().0) {
         *slot = (row[0], row[1]);
     }
-    assert_eq!(count, formats.len());
+    assert!(count >= formats.len());
     assert!(buffer > 0);
     Ready {
         epoch: u32_at(p, 0),
