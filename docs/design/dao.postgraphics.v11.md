@@ -373,11 +373,14 @@ unit. The compiler emits logical commands. The boundary owns interning, residenc
 retirement and same-task presentation. The runtime accepts conforming graphics and independent
 compute producers. A terminal needs the command vocabulary, negotiated capabilities and trusted
 module bytes. It never loads visual definitions or interprets cameras, UI, scenes or the
-semantic origin of a shader. The native capability audit in `dao.nao.wgpu.md` §8 checks all 22
-production exports.
+semantic origin of a shader. Hosts and terminals open a GPU through the reviewed ergonomic
+facade `dao.nao.wgpu/open-gpu!` (`dao.nao.wgpu.md` §1.2): a declarative selection map,
+cursor-before-create ordering, host-local static backend dispatch and non-blocking outcome
+maps, replacing hand-assembled composition. The native capability audit in `dao.nao.wgpu.md` §8
+checks all 22 production exports.
 
 Native wgpu-rs, browser WebGPU and headless execution consume the same admitted operations.
-A remote session negotiates schema, limits, features, surface slots and provider bindings
+A remote session negotiates contract version, limits, features, surface slots and provider bindings
 before compiling. Custody stays on the executing device. Forward logical commands and correlated
 facts, fence reconnects by epoch, and refuse unmet capabilities explicitly.
 
