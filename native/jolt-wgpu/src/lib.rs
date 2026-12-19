@@ -10,6 +10,10 @@ mod context;
 mod events;
 mod replay;
 mod surface;
+// P3 U0 batch-ABI shape model: probe-only until U2 lands the real FFI (§6.1).
+#[cfg(feature = "test-readback")]
+#[allow(dead_code)]
+pub(crate) mod batch;
 use context::*;
 type Result<T> = std::result::Result<T, (i64, String)>;
 fn fail<T>(code: i64, msg: impl Into<String>) -> Result<T> {
