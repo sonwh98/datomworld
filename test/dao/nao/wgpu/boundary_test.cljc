@@ -523,6 +523,74 @@
                               :c {:backings 2 :milestone :native-present-return}}})
 
 
+(deftest aligned-upload-staging-pitch-and-charge
+  (let [buffer {:kind :buffer}
+        texture {:kind :texture :format :rgba8unorm :extent [128 4 3]
+                 :mips 1 :dimension :2d-array}
+        copy {:extent [65 2 2] :origin [1 1 1]
+              :layout {:bytes-per-row 260 :rows-per-image 2}}]
+    (is (= {:length 16 :charge 16}
+           (boundary/aligned-upload buffer {:data "AAAAAAAAAAAAAAAAAAAAAA=="})))
+    (is (= {:length 17 :charge 32}
+           (boundary/aligned-upload buffer {:data "AAAAAAAAAAAAAAAAAAAAAAA="})))
+    (is (= {:pitch 512 :row-bytes 260 :rows 2 :charge 2048
+            :extent [65 2 2] :origin [1 1 1]}
+           (boundary/aligned-upload texture copy)))
+    (is (= {:pitch 256 :row-bytes 256 :rows 2 :charge 1024
+            :extent [64 2 2] :origin [1 1 1]}
+           (boundary/aligned-upload texture (assoc copy :extent [64 2 2]))))))
+
+
+(deftest aligned-upload-staging-option-preserves-command-and-changes-physical-charge
+  (let [s (warm)
+        c {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/epoch 1
+           :dao.nao.wgpu/request [2 0] :dao.nao.wgpu/steps []
+           :dao.nao.wgpu/uploads [{:resource :source :generation 1
+                                   :dao.nao.wgpu/expected-revision [1 0]
+                                   :dao.nao.wgpu/next-revision [2 0]
+                                   :data "AQIDBA=="}]}
+        [packed packed-out] (boundary/append! s c)
+        [aligned aligned-out] (boundary/append! (assoc-in s [:options :aligned-upload-staging?] true) c)
+        packed-plan (get-in packed [:pending [2 0]])
+        aligned-plan (get-in aligned [:pending [2 0]])]
+    (is (= [4 0] (:upload-bytes packed-plan)))
+    (is (= [16 0] (:upload-bytes aligned-plan)))
+    (is (not= (:upload-key packed-plan) (:upload-key aligned-plan)))
+    (is (= {:dao.stream/outcome :dao.stream/ok :facts []
+            :effects [{:effect :dispatch :command (command/normalize c)}]}
+           packed-out aligned-out))))
+
+
+(deftest synchronous-presentation-retries-without-consuming-request-under-budget-pressure
+  (let [source-size [(count demo-wgsl) 0]
+        module (first (ledger/pipeline-bytes :shader-module source-size))
+        pipeline (first (ledger/pipeline-bytes :render-pipeline source-size))
+        options (assoc surface-options :budgets {:device [(+ module pipeline (* 3 65536)) 0]})
+        s (-> (boundary/open :device 1 options)
+              (put-done (configure 1 :a 1) 1)
+              (put-done (program-command 2 :gpu/mesh demo-wgsl []) 2)
+              (put-done (assoc (buffer 3 :source) :dao.nao.wgpu/reconstructible? true
+                               :dao.nao.wgpu/digest (jing/blake3 "seed")) 3)
+              (append (readback 4 1))
+              (accept 4 4))
+        command (render-to 5 :a 1 {})
+        [waiting async] (boundary/append! s command)
+        synchronous (assoc-in s [:options :synchronous-presentation?] true)
+        [same full] (boundary/append! synchronous command)
+        retired (event same (evidence nil :dao.nao.wgpu/completed 4))
+        [reclaim effects] (boundary/append! retired command)
+        [reserved resumed] (boundary/event reclaim (assoc (evidence 5 :destroyed nil)
+                                                          :backing [1 1]))]
+    (is (= :waiting-budget (get-in waiting [:pending [5 0] :status])))
+    (is (= {:dao.stream/outcome :dao.stream/ok :facts [] :effects []} async))
+    (is (identical? synchronous same))
+    (is (= {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true
+            :facts [] :effects []} full))
+    (is (= [1 1] (get-in effects [:effects 0 :backing])))
+    (is (= [5 0] (get-in reserved [:surface-credits :a])))
+    (is (= :dispatch (get-in resumed [:effects 0 :effect])))))
+
+
 (defn- pipeline-keys
   [s]
   (into #{} (filter #(= :pipeline (first %))) (keys (get-in s [:ledger :entries]))))

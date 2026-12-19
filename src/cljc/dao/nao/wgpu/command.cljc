@@ -2,6 +2,7 @@
   "Closed command data and versioned canonical identity for one device ingress."
   (:require [dao.host.bytes :as bytes]
             [dao.host.float :as float]
+            [dao.host.integer :as integer]
             [dao.host.number :as number]
             [dao.host.text :as text]
             [dao.jing :as jing]
@@ -9,15 +10,19 @@
             [dao.nao.wgpu.word :as word]
             [dao.stream.base64 :as base64]))
 
+
 (def version 1)
 (def blob-max (* 32 1024 1024))
 (def wgsl-max (* 1024 1024))
 
 (def operations #{:dao.nao.wgpu/resource :dao.nao.wgpu/program :dao.nao.wgpu/pass :dao.nao.wgpu/readback :dao.nao.wgpu/surface})
+
+
 (def events
   #{:dao.nao.wgpu/ready :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/acceptance-unknown :dao.nao.wgpu/execution-failed
     :dao.nao.wgpu/presented :dao.nao.wgpu/completed :dao.nao.wgpu/readback-ready :dao.nao.wgpu/readback-failed :dao.nao.wgpu/refused
     :dao.nao.wgpu/evicted :dao.nao.wgpu/diagnostic :dao.nao.wgpu/lost :dao.nao.wgpu/closed})
+
 
 (def enums
   {:format #{:rgba8unorm :bgra8unorm :rgba8unorm-srgb :bgra8unorm-srgb :rgba16float
@@ -55,14 +60,17 @@
    :transfer #{:srgb :linear}
    :samples #{1 4}})
 
+
 (defn utf8
   [s]
   (bytes/to-vector (text/utf8-encode s)))
+
 
 (defn- require-field!
   [ok field]
   (when-not ok
     (throw (ex-info "Invalid GPU command field" {:reason :invalid :field field}))))
+
 
 (defn- fields!
   [value required optional]
@@ -74,29 +82,36 @@
       (require-field! (when-let [pred (get optional k)] (pred v)) k)))
   true)
 
+
 (defn- tup
   [n pred]
   #(and (vector? %) (= n (count %)) (every? pred %)))
+
 
 (defn- bounded-vector
   [n pred]
   #(and (vector? %) (<= (count %) n) (every? pred %)))
 
+
 (defn- set-of
   [pred]
   #(and (set? %) (every? pred %)))
+
 
 (defn- map-of
   [kp vp]
   #(and (map? %) (<= (count %) 256) (every? (fn [[k v]] (and (kp k) (vp v))) %)))
 
+
 (defn- positive-u32?
   [x]
   (and (word/u32? x) (pos? x)))
 
+
 (defn- finite?
   [x]
   (and (number? x) (<= -3.4028234663852886e38 x 3.4028234663852886e38)))
+
 
 (defn- logical-id?
   [x]
@@ -105,9 +120,11 @@
       (and (vector? x) (<= 1 (count x) 16)
            (every? #(or (keyword? %) (string? %) (word/u32? %)) x))))
 
+
 (defn- size?
   [x]
   (or (word/pair? x) (word/u32? x)))
+
 
 (defn- data?
   [x]
@@ -115,45 +132,68 @@
       (and (string? x) (<= (count x) (* 4 (quot (+ blob-max 2) 3)))
            (base64/text? x))))
 
+
 (defn- data-text
   [x]
   (let [payload (if (string? x) (base64/decode x) x)]
     (require-field! (<= (bytes/length payload) blob-max) :data)
     (base64/encode payload)))
 
+
 (def hex?
   #(and (string? %) (boolean (re-matches #"[0-9a-f]{64}" %))))
+
 
 (defn- layout?
   [x]
   (fields! x {:bytes-per-row positive-u32? :rows-per-image positive-u32?}
            {:offset word/pair?}))
 
+
 (defn- revision?
   [x]
   (and (word/pair? x) (not (word/zero? x))))
 
+
 (def ^:private write-version
   {:dao.nao.wgpu/expected-revision revision? :dao.nao.wgpu/next-revision revision?})
 
+
 (def ^:private slice-fields
   {:offset word/pair? :size size?})
+
 
 (def ^:private image-fields
   {:mip word/u32? :mips positive-u32? :layer word/u32? :layers positive-u32?
    :origin (tup 3 word/u32?) :extent (tup 3 positive-u32?)
    :dimension (:dimension enums) :format (:format enums) :aspect (:aspect enums)})
 
+
+(def ^:private resource-read-fields
+  {:resource logical-id? :generation positive-u32? :revision revision?})
+
+
+(def ^:private resource-write-fields
+  (merge (dissoc resource-read-fields :revision) write-version))
+
+
+(def ^:private resource-options
+  (merge slice-fields image-fields))
+
+
 (defn- resource-ref?
-  ([x] (resource-ref? x {}))
-  ([x extra]
-   (let [version (if (contains? x :dao.nao.wgpu/next-revision) write-version {:revision revision?})]
-     (fields! x (merge {:resource logical-id? :generation positive-u32?} version)
-              (merge slice-fields image-fields extra)))))
+  ([x] (resource-ref? x resource-options))
+  ([x options]
+   (fields! x (if (contains? x :dao.nao.wgpu/next-revision)
+                resource-write-fields
+                resource-read-fields)
+            options)))
+
 
 (defn- target?
   [x]
   (or (= :surface x) (resource-ref? x)))
+
 
 (defn- sampler?
   [x]
@@ -163,11 +203,17 @@
             :min (:filter enums) :mag (:filter enums) :mipmap (:filter enums)
             :lod-min finite? :lod-max finite? :compare (:compare enums)}))
 
+
+(def ^:private binding-resource-options
+  (assoc resource-options :dynamic-offset word/u32?))
+
+
 (defn- binding-value?
   [x]
   (if (and (map? x) (contains? x :sampler))
     (fields! x {:sampler sampler?} {})
-    (resource-ref? x {:dynamic-offset word/u32?})))
+    (resource-ref? x binding-resource-options)))
+
 
 (defn- binding-options?
   [kind opts]
@@ -182,6 +228,7 @@
     :external (fields! opts {} {})
     false))
 
+
 (defn- binding-declaration?
   [x]
   (and (vector? x) (= 4 (count x))
@@ -190,30 +237,36 @@
               (seq stages) ((set-of (:visibility enums)) stages)
               (binding-options? kind opts)))))
 
+
 (defn- attribute?
   [[location offset format :as x]]
   (and (vector? x) (= 3 (count x)) (word/u32? location)
        (word/u32? offset) ((:vertex-format enums) format)))
+
 
 (defn- vertex?
   [x]
   (fields! x {:stride positive-u32? :step (:step-mode enums)
               :attrs (bounded-vector 32 attribute?)} {}))
 
+
 (defn- blend?
   [x]
   (fields! x {:operation (:blend-op enums) :src-factor (:factor enums)
               :dst-factor (:factor enums)} {}))
+
 
 (defn- stencil-face?
   [x]
   (fields! x {:compare (:compare enums) :fail (:stencil-op enums)
               :depth-fail (:stencil-op enums) :pass (:stencil-op enums)} {}))
 
+
 (defn- target-state?
   [x]
   (fields! x {:format (:format enums)} {:write-mask (set-of (:write-mask enums))
-                                       :blend #(fields! % {:color blend? :alpha blend?} {})}))
+                                        :blend #(fields! % {:color blend? :alpha blend?} {})}))
+
 
 (defn- depth-state?
   [x]
@@ -223,17 +276,20 @@
             :stencil-front stencil-face? :stencil-back stencil-face?
             :stencil-read-mask word/u32? :stencil-write-mask word/u32?}))
 
+
 (defn- pipeline-state?
   [x]
   (fields! x {} {:topology (:topology enums) :cull (:cull enums) :front-face (:front enums)
                  :strip-index-format (:index-format enums) :targets (bounded-vector 8 target-state?)
                  :depth-stencil depth-state?
                  :multisample #(fields! % {:count (:samples enums)}
-                                         {:mask word/u32? :alpha-to-coverage? boolean?})}))
+                                        {:mask word/u32? :alpha-to-coverage? boolean?})}))
+
 
 (defn- entry?
   [s]
   (and (string? s) (<= 1 (count s) 256)))
+
 
 (defn- constant?
   [x]
@@ -246,10 +302,12 @@
                  (constantly false))]
     (fields! x {:type #{:bool :f32 :f16 :i32 :u32} :value value?} {})))
 
+
 (def ^:private operation-fields
   {:bind (map-of (tup 2 word/u32?) binding-value?)
    :constants (map-of entry? constant?)
    :specialization-digest hex?})
+
 
 (defn- draw?
   [x]
@@ -258,26 +316,38 @@
             :first-instance word/u32?
             :base-vertex #(and (integer? %) (<= -2147483648 % 2147483647))}))
 
+
+(def ^:private index-resource-options
+  (assoc resource-options :format (:index-format enums)))
+
+
+(def ^:private render-options
+  (merge operation-fields
+         {:state pipeline-state? :vertices (map-of word/u32? resource-ref?)
+          :index #(resource-ref? % index-resource-options)
+          :viewport (tup 6 finite?) :scissor (tup 4 word/u32?)
+          :blend-constant (tup 4 finite?)}))
+
+
 (defn- render-op?
   [x]
   (fields! x {:program logical-id? :entry #(fields! % {:vertex entry?} {:fragment entry?})
               :draw draw? :dao.nao.wgpu/stencil-reference word/u32?}
-           (merge operation-fields
-                  {:state pipeline-state? :vertices (map-of word/u32? resource-ref?)
-                   :index #(resource-ref? % {:format (:index-format enums)})
-                   :viewport (tup 6 finite?) :scissor (tup 4 word/u32?)
-                   :blend-constant (tup 4 finite?)})))
+           render-options))
+
 
 (defn- compute-op?
   [x]
   (fields! x {:program logical-id? :entry entry? :dispatch (tup 3 positive-u32?)}
            operation-fields))
 
+
 (defn- color?
   [x]
   (and (fields! x {:target target? :load (:load enums) :store (:store enums)}
                 {:clear (tup 4 finite?) :resolve #(or (nil? %) (target? %))})
        (or (not= :clear (:load x)) (contains? x :clear))))
+
 
 (defn- depth-attachment?
   [x]
@@ -288,6 +358,7 @@
        (or (not= :clear (:depth-load x)) (contains? x :depth-clear))
        (or (not= :clear (:stencil-load x)) (contains? x :stencil-clear))))
 
+
 (defn- step?
   [x]
   (case (:kind x)
@@ -295,18 +366,21 @@
                      {:depth-stencil depth-attachment?})
     :compute (fields! x {:kind #{:compute} :ops (bounded-vector 65536 compute-op?)} {})
     :copy (fields! x {:kind #{:copy} :op #{:buffer-to-buffer :buffer-to-texture
-                                          :texture-to-buffer :texture-to-texture}
+                                           :texture-to-buffer :texture-to-texture}
                       :source resource-ref? :destination resource-ref?}
                    {:extent (tup 3 positive-u32?) :layout layout? :size size?})
     false))
+
 
 (defn- upload?
   [x]
   (fields! x (merge {:resource logical-id? :generation positive-u32? :data data?} write-version)
            (merge slice-fields image-fields {:layout layout?})))
 
+
 (def ^:private envelope
   {:dao.nao.wgpu/op operations :dao.nao.wgpu/epoch word/u32? :dao.nao.wgpu/request word/pair?})
+
 
 (defn- resource!
   [c]
@@ -341,37 +415,43 @@
                           {:dao.nao.wgpu/aspect (:aspect enums)})))
       false)))
 
+
+(def ^:private readback-resource-options
+  (assoc resource-options :rect (tup 4 word/u32?)))
+
+
 (defn- body!
   [c]
   (case (:dao.nao.wgpu/op c)
     :dao.nao.wgpu/resource (resource! c)
     :dao.nao.wgpu/program (and (fields! c (merge envelope {:dao.nao.wgpu/id logical-id? :dao.nao.wgpu/digest hex?
-                                               :dao.nao.wgpu/wgsl #(and (string? %) (<= 1 (count %) wgsl-max))
-                                               :dao.nao.wgpu/bindings (bounded-vector 256 binding-declaration?)
-                                               :dao.nao.wgpu/vertex (bounded-vector 16 vertex?)}) {})
-                    (let [source (text/utf8-encode (:dao.nao.wgpu/wgsl c))
-                          slots (map first (:dao.nao.wgpu/bindings c))]
-                      (and (<= (bytes/length source) wgsl-max)
-                           (= (:dao.nao.wgpu/digest c) (jing/blake3-bytes source))
-                           (= (count slots) (count (set slots))))))
+                                                           :dao.nao.wgpu/wgsl #(and (string? %) (<= 1 (count %) wgsl-max))
+                                                           :dao.nao.wgpu/bindings (bounded-vector 256 binding-declaration?)
+                                                           :dao.nao.wgpu/vertex (bounded-vector 16 vertex?)}) {})
+                               (let [source (text/utf8-encode (:dao.nao.wgpu/wgsl c))
+                                     slots (map first (:dao.nao.wgpu/bindings c))]
+                                 (and (<= (bytes/length source) wgsl-max)
+                                      (= (:dao.nao.wgpu/digest c) (jing/blake3-bytes source))
+                                      (= (count slots) (count (set slots))))))
     :dao.nao.wgpu/pass (and (fields! c (assoc envelope :dao.nao.wgpu/steps (bounded-vector 4096 step?))
-                          {:dao.nao.wgpu/attempt logical-id? :dao.nao.wgpu/uploads (bounded-vector 4096 upload?)
-                           :dao.nao.wgpu/present? boolean?
-                           :dao.nao.wgpu/surface #(fields! % {:slot keyword? :generation positive-u32?} {})})
-                (or (not (:dao.nao.wgpu/present? c))
-                    (and (:dao.nao.wgpu/attempt c) (:dao.nao.wgpu/surface c))))
+                                     {:dao.nao.wgpu/attempt logical-id? :dao.nao.wgpu/uploads (bounded-vector 4096 upload?)
+                                      :dao.nao.wgpu/present? boolean?
+                                      :dao.nao.wgpu/surface #(fields! % {:slot keyword? :generation positive-u32?} {})})
+                            (or (not (:dao.nao.wgpu/present? c))
+                                (and (:dao.nao.wgpu/attempt c) (:dao.nao.wgpu/surface c))))
     :dao.nao.wgpu/readback (fields! c (assoc envelope :dao.nao.wgpu/source
-                                 #(resource-ref? % {:rect (tup 4 word/u32?)}))
-                        {:dao.nao.wgpu/format (:readback-format enums)})
+                                             #(resource-ref? % readback-resource-options))
+                                    {:dao.nao.wgpu/format (:readback-format enums)})
     :dao.nao.wgpu/surface (let [required (assoc envelope :dao.nao.wgpu/slot keyword? :dao.nao.wgpu/generation positive-u32?)]
-                 (case (:dao.nao.wgpu/action c)
-                   :configure (fields! c (merge required {:dao.nao.wgpu/action #{:configure}
-                                                           :dao.nao.wgpu/extent (tup 2 positive-u32?)
-                                                           :dao.nao.wgpu/format (:format enums) :dao.nao.wgpu/alpha (:alpha enums)
-                                                           :dao.nao.wgpu/transfer (:transfer enums)}) {})
-                   :detach (fields! c (assoc required :dao.nao.wgpu/action #{:detach}) {})
-                   false))
+                            (case (:dao.nao.wgpu/action c)
+                              :configure (fields! c (merge required {:dao.nao.wgpu/action #{:configure}
+                                                                     :dao.nao.wgpu/extent (tup 2 positive-u32?)
+                                                                     :dao.nao.wgpu/format (:format enums) :dao.nao.wgpu/alpha (:alpha enums)
+                                                                     :dao.nao.wgpu/transfer (:transfer enums)}) {})
+                              :detach (fields! c (assoc required :dao.nao.wgpu/action #{:detach}) {})
+                              false))
     false))
+
 
 (defn normalize
   "Check the closed vocabulary and snapshot any write bytes as padded Base64.
@@ -386,6 +466,7 @@
     (->> (merge {:dao.nao.wgpu/present? false :dao.nao.wgpu/uploads []}))
     (contains? c :dao.nao.wgpu/uploads) (update :dao.nao.wgpu/uploads #(mapv (fn [u] (update u :data data-text)) %))))
 
+
 (defn- canonical-value
   [x]
   (cond
@@ -393,6 +474,7 @@
     (vector? x) (mapv canonical-value x)
     (set? x) (into #{} (map canonical-value) x)
     (or (nil? x) (boolean? x) (string? x) (keyword? x)) x
+    (integer/safe-native? x) x
     (number? x)
     (do (require-field! (finite? x) :number)
         (cond
@@ -402,12 +484,14 @@
           :else (number/float64-of x)))
     :else (do (require-field! false :portable-value) nil)))
 
+
 (defn canonical-bytes
   "Version 1 is canonical Jing CBOR over [version normalized-command].
    Elements are ordered by the codec. Integral safe numbers use CBOR integer
    encoding, including both signs of zero. Other finite numbers use float64."
   [c]
   (cbor/encode [version (canonical-value (normalize c))]))
+
 
 (defn valid?
   [c]

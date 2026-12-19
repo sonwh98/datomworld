@@ -609,43 +609,34 @@
 ;; ==========================================================================
 
 (def ^:private two-32 (bpow two 32))
-(def ^:private c24 (integer/from-native 24))
-(def ^:private c256 (integer/from-native 256))
 (def ^:private c65536 (integer/from-native 65536))
+
+
+(defn- short-head
+  [major-byte n]
+  (cond
+    (< n 24) (bytes/from-vector [(bit-or major-byte n)])
+    (< n 256) (bytes/from-vector [(bit-or major-byte 24) n])
+    :else (bytes/from-vector [(bit-or major-byte 25) (bit-shift-right n 8) (bit-and n 255)])))
 
 
 (defn- write-head
   "Emits canonical shortest header bytes for major type `major` (0..7)
    and argument `n` (a non-negative host integer or host big integer)."
   [major n]
-  (let [major-byte (bit-shift-left (int major) 5)
-        b (if (integer/big-carrier? n) n (integer/promote n))]
-    (cond
-      (neg? (integer/compare-big b c24))
-      (bytes/from-vector [(bit-or major-byte (integer/to-native b))])
-
-      (neg? (integer/compare-big b c256))
-      (bytes/from-vector [(bit-or major-byte 24) (integer/to-native b)])
-
-      (neg? (integer/compare-big b c65536))
-      (let [v (integer/to-native b)]
-        (bytes/from-vector [(bit-or major-byte 25) (bit-shift-right v 8) (bit-and v 255)]))
-
-      (neg? (integer/compare-big b two-32))
-      (let [mb (integer/magnitude-bytes b)
-            pad (- 4 (bytes/length mb))
-            out (bytes/alloc 5)]
-        (bytes/set! out 0 (bit-or major-byte 26))
-        (bytes/copy! mb 0 out (+ 1 pad) (bytes/length mb))
-        out)
-
-      :else
-      (let [mb (integer/magnitude-bytes b)
-            pad (- 8 (bytes/length mb))
-            out (bytes/alloc 9)]
-        (bytes/set! out 0 (bit-or major-byte 27))
-        (bytes/copy! mb 0 out (+ 1 pad) (bytes/length mb))
-        out))))
+  (let [major-byte (bit-shift-left (int major) 5)]
+    (if (and (integer/safe-native? n) (< n 65536))
+      (short-head major-byte n)
+      (let [b (if (integer/big-carrier? n) n (integer/promote n))]
+        (if (neg? (integer/compare-big b c65536))
+          (short-head major-byte (integer/to-native b))
+          (let [width (if (neg? (integer/compare-big b two-32)) 4 8)
+                mb (integer/magnitude-bytes b)
+                len (bytes/length mb)
+                out (bytes/alloc (inc width))]
+            (bytes/set! out 0 (bit-or major-byte (if (= width 4) 26 27)))
+            (bytes/copy! mb 0 out (inc (- width len)) len)
+            out))))))
 
 
 (defn- concat-buffers
@@ -757,46 +748,76 @@
 (declare value-bytes)
 
 
+(defn- cache-fragment
+  "Reuse a fragment only within this encode. Bound retained fragments even
+   for inputs with mostly unique keys. Published bytes are always fresh."
+  [cache k build]
+  (if-let [fragment (get @cache k)]
+    fragment
+    (let [fragment (build)]
+      (when (< (count @cache) 256)
+        (vswap! cache assoc k fragment))
+      fragment)))
+
+
+(defn- distinct-encodings!
+  [ordered dup-class]
+  (loop [members (seq ordered)]
+    (when-let [more (next members)]
+      (when (bytes= (ffirst members) (ffirst more))
+        (refuse dup-class))
+      (recur more))))
+
+
 (defn- sorted-members-bytes
   "Encodes [key value] pairs (value nil for set elements), members at depth d,
    refusing duplicate canonical encodings (dup-class) and portable-equality
    collapses before the collection is built.
    Returns [key-bytes value-bytes-or-nil] pairs in canonical byte order."
-  [pairs set? dup-class d]
+  [pairs set? dup-class d context]
   (let [wired (mapv (fn [[k v]]
-                      (let [kb (value-bytes k d)
-                            vb (when-not set? (value-bytes v d))]
+                      (let [kb (value-bytes k d context)
+                            vb (when-not set? (value-bytes v d context))]
                         [kb vb]))
                     pairs)
-        ordered (sort #(compare-canonical-bytes (first %1) (first %2)) wired)]
-    ;; Equal encodings are adjacent in this order. Keep this check ahead of
-    ;; portable equality so inputs that fail both retain their refusal class.
-    (loop [members (seq ordered)]
-      (when-let [more (next members)]
-        (when (bytes= (ffirst members) (ffirst more))
-          (refuse dup-class))
-        (recur more)))
-    (when (collapse? (map first pairs))
-      (refuse :equality-collapse))
-    ordered))
+        members (mapv first pairs)]
+    (if (every? keyword? members)
+      ;; For keywords the wire contains exactly the two fields used by
+      ;; portable equality. Distinct encodings therefore rule out collapse.
+      (let [indices (cache-fragment
+                      (:keyword-orders context) (mapv (juxt namespace name) members)
+                      (fn []
+                        (let [indices (vec (sort #(compare-canonical-bytes (first (nth wired %1))
+                                                                           (first (nth wired %2)))
+                                                 (range (count wired))))]
+                          (distinct-encodings! (map wired indices) dup-class)
+                          indices)))]
+        (mapv wired indices))
+      (let [ordered (sort #(compare-canonical-bytes (first %1) (first %2)) wired)]
+        ;; Preserve precedence when two different refusal rules apply.
+        (distinct-encodings! ordered dup-class)
+        (when (collapse? members)
+          (refuse :equality-collapse))
+        ordered))))
 
 
 (defn- map-bytes
   "A map at depth d; keys and values one level deeper."
-  [m d]
+  [m d context]
   (deep! d :unsupported-value)
-  (let [ordered (sorted-members-bytes (seq m) false :duplicate-key (inc d))]
-    (concat-buffers (cons (write-head 5 (count ordered)) (mapcat identity ordered)))))
+  (let [ordered (sorted-members-bytes (seq m) false :duplicate-key (inc d) context)]
+    (concat-buffers (into [(write-head 5 (count ordered))] cat ordered))))
 
 
 (defn- set-bytes
   "Tag 258 at depth d over an array at d+1; elements at d+2."
-  [s d]
+  [s d context]
   (deep! (inc d) :unsupported-value)
   (let [ordered (sorted-members-bytes (map (fn [x] [x nil]) s)
                                       true
                                       :duplicate-element
-                                      (+ d 2))
+                                      (+ d 2)
+                                      context)
         heads [(write-head 6 258) (write-head 4 (count ordered))]]
     (concat-buffers (into heads (map first) ordered))))
 
@@ -808,7 +829,7 @@
    levels deeper (tag, [meta value]). Stripped values are validated
    first (ruling A9); a metadata map carrying its own metadata is
    refused (ruling A3)."
-  [x d build]
+  [x d context build]
   (let [m (meta x)]
     (if (nil? m)
       (build d)
@@ -816,12 +837,12 @@
             (refuse :malformed-frame "metadata map carries metadata"))
           (doseq [k reader-position-keys
                   :when (contains? m k)]
-            (value-bytes (get m k) (+ d 3)))
+            (value-bytes (get m k) (+ d 3) context))
           (let [kept (apply dissoc m reader-position-keys)]
             (if (empty? kept)
               (build d)
               (let [name-bytes (host text/utf8-encode "clojure/with-meta")
-                    mb (map-bytes kept (+ d 2))
+                    mb (map-bytes kept (+ d 2) context)
                     vb (build (+ d 2))]
                 (named-frame-bytes name-bytes [(write-head 4 2) mb vb]))))))))
 
@@ -843,25 +864,27 @@
 
 (defn- list-bytes
   "Tag 27 at depth d over [\"dao.jing/list\" items]: items at d+3."
-  [x d]
+  [x d context]
   (deep! (+ d 2) :unsupported-value)
   (let [tag-name-bytes (host text/utf8-encode "dao.jing/list")
-        items (mapv #(value-bytes % (+ d 3)) x)]
+        items (mapv #(value-bytes % (+ d 3) context) x)]
     (named-frame-bytes tag-name-bytes (cons (write-head 4 (count items)) items))))
 
 
 (defn- value-bytes
   "The canonical CBOR bytes of one value whose outermost item sits at depth d,
    or a refusal."
-  [x d]
+  [x d context]
   (cond
     (nil? x) (do (deep! d :unsupported-value) (bytes/from-vector [0xf6]))
     (boolean? x) (do (deep! d :unsupported-value) (bytes/from-vector [(if x 0xf5 0xf4)]))
     (string? x) (do (deep! d :unsupported-value)
                     (let [ub (host text/utf8-encode x)]
                       (concat-buffers [(write-head 3 (bytes/length ub)) ub])))
-    (keyword? x) (identifier-bytes "dao.jing/keyword" x d)
-    (symbol? x) (meta-bytes x d #(identifier-bytes "dao.jing/symbol" x %))
+    (keyword? x) (do (deep! (+ d 3) :unsupported-value)
+                     (cache-fragment (:keywords context) [(namespace x) (name x)]
+                                     #(identifier-bytes "dao.jing/keyword" x d)))
+    (symbol? x) (meta-bytes x d context #(identifier-bytes "dao.jing/symbol" x %))
     (byte-payload? x) (do (deep! d :unsupported-value)
                           (let [len (bytes/length x)
                                 head (write-head 2 len)
@@ -869,15 +892,18 @@
                             (bytes/copy! head 0 out 0 (bytes/length head))
                             (bytes/copy! x 0 out (bytes/length head) len)
                             out))
+    (and (integer/safe-native? x) (<= -65536 x 65535))
+    (do (deep! d :unsupported-value)
+        (if (neg? x) (short-head 32 (- -1 x)) (short-head 0 x)))
     (numeric? x) (number-bytes x d)
     (record? x) (refuse :unsupported-value "record")
-    (map? x) (meta-bytes x d #(map-bytes x %))
-    (vector? x) (meta-bytes x d (fn [d]
-                                  (deep! d :unsupported-value)
-                                  (let [items (mapv #(value-bytes % (inc d)) x)]
-                                    (concat-buffers (cons (write-head 4 (count items)) items)))))
-    (set? x) (meta-bytes x d #(set-bytes x %))
-    (or (list? x) (seq? x)) (meta-bytes x d #(list-bytes x %))
+    (map? x) (meta-bytes x d context #(map-bytes x % context))
+    (vector? x) (meta-bytes x d context (fn [d]
+                                          (deep! d :unsupported-value)
+                                          (let [items (mapv #(value-bytes % (inc d) context) x)]
+                                            (concat-buffers (cons (write-head 4 (count items)) items)))))
+    (set? x) (meta-bytes x d context #(set-bytes x % context))
+    (or (list? x) (seq? x)) (meta-bytes x d context #(list-bytes x % context))
     :else (refuse :unsupported-value (type-name x))))
 
 
@@ -887,7 +913,8 @@
    values, unpaired surrogates, nesting deeper than max-depth, and
    collections whose members collide after normalization."
   [value]
-  (value-bytes value 1))
+  ;; The root keyword fast path cannot expose a fragment used elsewhere.
+  (value-bytes value 1 {:keywords (volatile! {}) :keyword-orders (volatile! {})}))
 
 
 (defn copy-bytes
