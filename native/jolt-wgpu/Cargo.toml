@@ -45,3 +45,8 @@ required-features = ["test-readback"]
 [[bin]]
 name = "p1-shaders-mac-demo"
 path = "probes/p1_mac_demo.rs"
+
+[[test]]
+name = "p3_plane_media"
+path = "probes/p3_plane_media.rs"
+required-features = ["test-readback"]
