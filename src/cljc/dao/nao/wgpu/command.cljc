@@ -453,18 +453,25 @@
     false))
 
 
+(defn defaults
+  "Materialize the defaults shared by canonical identity and the flat transport."
+  [c]
+  (cond-> c
+    (and (= :put (:dao.nao.wgpu/action c)) (= :texture (:dao.nao.wgpu/kind c)))
+    (->> (merge {:dao.nao.wgpu/mips 1 :dao.nao.wgpu/samples 1}))
+    (= :dao.nao.wgpu/pass (:dao.nao.wgpu/op c))
+    (->> (merge {:dao.nao.wgpu/present? false :dao.nao.wgpu/uploads []}))))
+
+
 (defn normalize
   "Check the closed vocabulary and snapshot any write bytes as padded Base64.
    Device-dependent admission is performed against the boundary's state."
   [c]
   (require-field! (and (map? c) (body! c)) :command)
-  (cond-> c
+  (cond-> (defaults c)
     (contains? c :dao.nao.wgpu/data) (update :dao.nao.wgpu/data data-text)
-    (and (= :put (:dao.nao.wgpu/action c)) (= :texture (:dao.nao.wgpu/kind c)))
-    (->> (merge {:dao.nao.wgpu/mips 1 :dao.nao.wgpu/samples 1}))
-    (= :dao.nao.wgpu/pass (:dao.nao.wgpu/op c))
-    (->> (merge {:dao.nao.wgpu/present? false :dao.nao.wgpu/uploads []}))
-    (contains? c :dao.nao.wgpu/uploads) (update :dao.nao.wgpu/uploads #(mapv (fn [u] (update u :data data-text)) %))))
+    (contains? c :dao.nao.wgpu/uploads)
+    (update :dao.nao.wgpu/uploads #(mapv (fn [u] (update u :data data-text)) %))))
 
 
 (defn- canonical-value

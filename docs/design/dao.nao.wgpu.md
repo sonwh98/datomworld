@@ -751,6 +751,7 @@ Version and bounded thread-local last error work before opening a context.
 Use fixed-width C arguments and in-band controls for configure, readback, resource, program
 and pass commands. Define a bounded versioned flat codec with scalar layout and widths,
 enum tables, alignment, blob bounds, counts and per-version limits before native implementation.
+The [P3 flat command batch specification](dao.nao.wgpu.flat-codec.md) pins version 1.
 Both independent portable and Rust decoders must validate the complete batch before effects
 and agree on golden vectors. Checked u64 arithmetic applies in the portable mock and native
 seam. Copy all input before returning, retain no Chez pointers and never unwind across FFI.
