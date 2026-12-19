@@ -1,6 +1,10 @@
 //! Independent reader for docs/design/dao.nao.wgpu.flat-codec.md.
 //! Values borrow the immutable input. The caller owns copying at the FFI seam.
 use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
+
+#[cfg(test)]
+mod schema_parity;
 
 const TABLE: &str = include_str!("../../../src/cljc/dao/nao/wgpu/flat_v1.cljc");
 const MAX_BATCH: usize = 128 << 20;
@@ -40,18 +44,21 @@ pub type Record<'a> = BTreeMap<String, Value<'a>>;
 type Result<T> = std::result::Result<T, Refusal>;
 type Schema = HashMap<&'static str, Vec<&'static str>>;
 
-fn schema() -> Schema {
+fn schema() -> &'static Schema {
+    static SCHEMA: OnceLock<Schema> = OnceLock::new();
     // The table is a multiline string embedded in a portable namespace.
-    TABLE
-        .lines()
-        .skip_while(|line| line.trim() != "\"")
-        .skip(1)
-        .take_while(|line| line.trim() != "\")")
-        .filter_map(|line| {
-            let mut words = line.split_ascii_whitespace();
-            Some((words.next()?, words.collect()))
-        })
-        .collect()
+    SCHEMA.get_or_init(|| {
+        TABLE
+            .lines()
+            .skip_while(|line| line.trim() != "\"")
+            .skip(1)
+            .take_while(|line| line.trim() != "\")")
+            .filter_map(|line| {
+                let mut words = line.split_ascii_whitespace();
+                Some((words.next()?, words.collect()))
+            })
+            .collect()
+    })
 }
 
 fn keyword(token: &str) -> Value<'_> {
@@ -69,12 +76,18 @@ fn field(token: &str) -> String {
     }
 }
 
-fn literal(token: &str) -> Value<'_> {
-    match token {
-        "nil" => Value::Null,
-        "#1" => Value::Unsigned(1),
-        "#4" => Value::Unsigned(4),
-        _ => keyword(token),
+fn literal(token: &str) -> Result<Value<'_>> {
+    if token == "nil" {
+        Ok(Value::Null)
+    } else if let Some(digits) = token.strip_prefix('#') {
+        if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Refusal::Invalid);
+        }
+        Ok(Value::Unsigned(
+            digits.parse().map_err(|_| Refusal::Invalid)?,
+        ))
+    } else {
+        Ok(keyword(token))
     }
 }
 
@@ -263,22 +276,21 @@ impl<'a> Cursor<'a> {
                 }
                 Ok(value)
             }
-            ("literal", [value]) => Ok(literal(value)),
-            ("enum", values) => Ok(literal(self.case(values)?.1)),
+            ("literal", [value]) => literal(value),
+            ("enum", values) => literal(self.case(values)?.1),
             ("set", [enumeration]) => {
                 let ordinals = &schema[enumeration][1..];
                 let bits = self.u32()?;
                 if bits >> ordinals.len() != 0 {
                     return Err(Refusal::BadEnum);
                 }
-                Ok(Value::Set(
-                    ordinals
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| (bits & (1 << i)) != 0)
-                        .map(|(_, token)| literal(token))
-                        .collect(),
-                ))
+                ordinals
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| (bits & (1 << i)) != 0)
+                    .map(|(_, token)| literal(token))
+                    .collect::<Result<_>>()
+                    .map(Value::Set)
             }
             ("text", [low, high]) => self.text(bound(low)?, bound(high)?).map(Value::Text),
             ("tuple", members) => members
@@ -311,7 +323,8 @@ impl<'a> Cursor<'a> {
             }
             ("binding", options) => {
                 let slot = self.read(schema, "slot")?;
-                let (ordinal, kind) = self.case(&schema["binding-kind"][1..])?;
+                let kinds = &schema["binding-kind"][1..];
+                let (ordinal, kind) = self.case(kinds)?;
                 let stages = self.read(schema, "visibility-set")?;
                 let option = options.get(ordinal).ok_or(Refusal::Invalid)?;
                 Ok(Value::Sequence(vec![
@@ -359,7 +372,7 @@ pub fn decode(batch: &[u8]) -> Result<Vec<Record<'_>>> {
     for _ in 0..count {
         let size = outer.uint()?;
         let mut command = Cursor::new(outer.take(size)?);
-        let record = as_record(command.read(&schema, "command")?)?;
+        let record = as_record(command.read(schema, "command")?)?;
         if !command.rest.is_empty() {
             return Err(Refusal::Invalid);
         }

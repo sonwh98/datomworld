@@ -61,6 +61,15 @@ to `dao.nao.wgpu/`. Each row specifies order from left to right.
 - `float` and `half-range` write binary64. The finite absolute value may be at most
   3.4028234663852886e38 or 65504 respectively. Both signs of input zero encode as
   positive zero. A negative-zero bit pattern is invalid on the wire.
+  The portable decoder returns integral values in the inclusive range
+  −9,007,199,254,740,991 to 9,007,199,254,740,991 via `long`, matching command
+  canonicalization. Rust returns `Value::Float(f64)` for every binary64 field.
+
+A scalar string ID uses `id-text` (1–256 UTF-16 code units). A string inside a
+vector ID uses the wider `name-text` (0–1,048,576 UTF-16 code units), subject to
+the 1 MiB UTF-8 byte limit. Logical ID admission places no length bound on
+individual vector string elements. The transport refuses elements beyond its
+limits with `bounds`.
 
 Texture puts always carry mips and samples, defaulting to 1. Passes always carry the
 upload vector and present flag, defaulting to empty and false. An explicit nil resolve
@@ -71,3 +80,4 @@ Both decoders classify malformed input as `truncated` (read beyond declared enve
 `bad-header` (magic, flags or bytes beyond declared batch size), `bad-version`,
 `bad-enum` (case, choice, enum or mask outside its table), `bounds` (limit exceeded)
 or `invalid` (other noncanonical data or leftover bytes inside a declared envelope).
+Unexpected portable codec exceptions propagate without exposing a partial result.

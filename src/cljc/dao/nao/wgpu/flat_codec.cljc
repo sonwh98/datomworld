@@ -375,18 +375,27 @@
                   (if (= i n) (persistent! out)
                       (recur (inc i) (conj! out (read! r element))))))
       :binding (let [slot (read! r :slot)
-                     i (enum-at! r (range (count args)))
-                     kind (nth (rest (get layouts :binding-kind)) i)
+                     kinds (rest (get layouts :binding-kind))
+                     i (enum-at! r (range (count kinds)))
+                     kind (nth kinds i)
                      stages (read! r :visibility-set)]
                  [slot kind stages (read! r (nth args i))])
       (read-scalar! r layout))))
 
 (defn- refusal [error]
-  {:refusal (or (:flat/refusal (ex-data error)) :invalid)})
+  (let [{:keys [flat/refusal dao.host/entry] host-refusal :dao.host/refusal} (ex-data error)]
+    (cond
+      (#{:truncated :bad-header :bad-version :bad-enum :bounds :invalid} refusal)
+      {:refusal refusal}
+      (or (and (= entry 'utf8-decode) (= host-refusal :invalid-utf8))
+          (and (= entry 'utf8-encode) (= host-refusal :unpaired-surrogate)))
+      {:refusal :invalid}
+      :else (throw error))))
 
 (defn encode
   "Encode a vector of admitted command maps. Returns {:bytes owned-array} or
-   {:refusal reason}. Command admission remains the caller's responsibility."
+   {:refusal reason}. Unexpected failures propagate. Command admission remains
+   the caller's responsibility."
   [commands]
   (try
     (require! (vector? commands) :invalid)
@@ -408,7 +417,8 @@
 
 (defn decode
   "Validate the complete wire batch. Returns {:commands [...]} or
-   {:refusal reason}, with no partial command list on refusal."
+   {:refusal reason}, with no partial command list on refusal.
+   Unexpected failures propagate."
   [payload]
   (try
     (require! (bytes/bytes? payload) :invalid)

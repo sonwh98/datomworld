@@ -1,6 +1,7 @@
 (ns dao.nao.wgpu.flat-codec-test
   (:require [clojure.test :refer [deftest is]]
             [dao.host.bytes :as bytes]
+            #?@(:cljd [] :jolt [] :clj [[dao.host.text :as text]])
             [dao.jing :as jing]
             [dao.nao.wgpu.command-test :as commands]
             [dao.nao.wgpu.flat-codec :as codec]
@@ -78,6 +79,20 @@
     (doseq [[file reason] {"truncated" :truncated "bad-version" :bad-version
                            "bad-enum" :bad-enum "blob-bounds" :bounds}]
       (is (= {:refusal reason} (codec/decode (get cases file)))))
+    (doseq [end (range (bytes/length payload))]
+      (is (= {:refusal :truncated} (codec/decode (bytes/slice payload 0 end)))
+          (str "Strict prefix ending at " end)))
+    ;; The one-byte string ID follows its four-byte length at offset 39.
+    (is (= {:refusal :invalid} (codec/decode (changed blob-payload 39 [255]))))
+    #?@(:cljd []
+        :jolt []
+        :clj [(let [bug (ex-info "Injected internal failure" {})]
+                (with-redefs [text/utf8-decode (fn [& _] (throw bug))]
+                  (is (identical? bug (try (codec/decode blob-payload)
+                                          (catch Exception e e)))))
+                (with-redefs [text/utf8-encode (fn [& _] (throw bug))]
+                  (is (identical? bug (try (codec/encode [blob-command])
+                                          (catch Exception e e))))))])
     (is (= {:refusal :bad-header} (codec/decode (changed payload 6 [1]))))
     (is (= {:refusal :bounds} (codec/decode (changed payload 12 [1 16]))))
     (is (= {:refusal :invalid} (codec/decode (changed payload 12 [0]))))))
