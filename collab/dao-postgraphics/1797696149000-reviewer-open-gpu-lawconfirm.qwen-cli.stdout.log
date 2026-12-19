@@ -1,0 +1,29 @@
+Warning: Tool "glob" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+Warning: Tool "read_file" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+# Law-fix confirmation — `open-gpu!` round at `1ae683357`
+
+**Provenance:** worktree reads were permission-denied this session (as in the prior round). Verification is against the verbatim artifact trail in `collab/dao-postgraphics/1797695625000-engineer-open-gpu-lawfix.gpt-6.2-sol.stdout.log`: the complete edit script (item_17), post-edit live `rg` anchor dumps (items_18/58/63), runner outputs (items_50/55/56/59), and commit/push records (`0fe2efc38..1ae683357`, 7 files, +419/−259). No fresh live re-grep was possible; no `-n` run by me (no shell tool exists in this session). 18/20 calls used.
+
+**Item 1 — diagnostic bounding/sentinel → boundary: FIXED.** `fact-size` moved verbatim into `boundary.cljc:61` (public, `[admission fact]`, canonical CBOR sizing vs `max-diagnostic-bytes`/`max-fact-bytes`); `deposit!` at `boundary.cljc:75` owns sentinel substitution + bounded write. Facade `wgpu.cljc:92` is now a pure delegate `(boundary/deposit! facts fact)`.
+
+**Item 2 — admission inequalities + correlation gate → boundary: FIXED.** `valid-admission?` at `boundary.cljc:21` keeps `512 ≤ max-fact-bytes` and `1 ≤ max-diagnostic-bytes ≤ max-fact-bytes`. `fits-correlation?` at `boundary.cljc:804` (envelope constant now core-owned); gate at `boundary.cljc:860` runs in shared ingress *before* normalization/stale/dedup, returns `[s (output :invalid-value [] [])]` (state/facts/effects untouched), parameterized by the supplied `:admission` option — not facade constants. Facade spec gate calls `boundary/valid-admission?`.
+
+**Item 3 — adapter fencing/close sequencing → shared cljc: FIXED.** `finish!`/`release-append!`/`adapter-handle` (`boundary.cljc:99`) + public `connect!` (`boundary.cljc:138`) carry the phase CAS, failed-deposit teardown, and settle-ingress→deposit-owed→close-owned-writer order. The adapter's private pre-dispatch correlation gate was deleted (single gate now in ingress). Web/jolt compose the same `connect!`.
+
+**Item 4 — ready minting/identity init → core: FIXED.** `mock/create!` (`mock.cljc:158`) mints uuid + epoch 1 and delegates to `boundary/connect!`, which mints `:ready` from boundary state via boundary `fact` and validates it against admission; readback clamp moved to `boundary/limit-readback` (`boundary.cljc:31`), charged in `boundary/open`.
+
+**Item 5 — hand-rolled ring → shared transport: FIXED.** Facade `create-default-facts!` (`wgpu.cljc:66`) composes `ring/create!` (`ringbuffer.cljc:165`) with `:measure #(boundary/fact-size …)`, `:max-retained-bytes`, local `:cursor-keys`; thin reify delegates only. `retain` (`ringbuffer.cljc:46`) honors entry + byte ceilings in one transition. Facade `retain`/`facts-cursor`/`mock-options`/`create-mock!` deleted (−222 facade lines).
+
+**Contract tests preserved:** `git diff --exit-code 0fe2efc38 HEAD -- test/dao/nao/wgpu/open_gpu_test.cljc` exit 0 (byte-identical). Verbatim: JVM `Ran 8 tests containing 83 assertions. 0 failures, 0 errors`; Node identical; Jolt `tests 8 assertions 83 pass 83 fail 0 error 0`; Dart `+8: All tests passed!` with 83 counted asserts. Focused lanes 70/615 (JVM/Jolt), 69/599 (Node/Dart) — delta is the `:clj`-only `bounded-concurrent-linearizability-histories` fixture (`ringbuffer_test.cljc:310`).
+
+**No new divergence:** ringbuffer extensions are generic host options (`:measure`, `:max-retained-bytes`, `:cursor-keys`, spec descriptor type) with zero wgpu references; boundary gate is opt-in via `:admission` and declaration-parameterized; no facade-only special-casing entered core. Residual facade surface is §1.2 composition only (spec gate, cursor-before-create, outcome propagation, static dispatch, its own `default-admission` declaration).
+
+**Caveat:** anchors are the engineer's post-edit live `rg` at commit time, not my independent re-read; a fresh-worktree confirm pass should re-grep `wgpu.cljc` for `envelope-bytes|retain|fact-size|fits-correlation|mock-handle` before merge if absolute live-byte proof is required.
+
+VERDICT LAW-CLEAN (mergeable after functional review stands)

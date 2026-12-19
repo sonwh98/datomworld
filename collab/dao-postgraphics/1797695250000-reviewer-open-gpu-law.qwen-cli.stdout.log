@@ -1,0 +1,56 @@
+Warning: Tool "skill" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+Warning: Tool "read_file" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+Warning: Tool "read_file" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+# Design-law conformance review — `dao.nao.wgpu/open-gpu!` facade
+
+**Provenance (honest handback):** direct reads of `/Users/sto/workspace/datomworld-open-gpu/` were permission-deined in this non-interactive run. Facade source was recovered verbatim from the engineer heredoc in `collab/dao-postgraphics/1797685334000-engineer-open-gpu-impl.gpt-6.2-sol.stdout.log` plus the fix-round deltas verified by `1797687434000-reviewer-open-gpu-confirm.qwen4-max.findings.md` (tip `0fe2efc38`, branch `feat/postgraphics-v11-open-gpu`). Line anchors below come from that confirm review; `~` marks lines estimated from the heredoc + fix shift. The test file was not read directly; its 8 fixtures are known via the confirm review. Core APIs were read in the master checkout (fix round touched only docs+facade+test, so core is assumed identical; not byte-verified). No files written, no suites run. 16/25 tool calls used.
+
+## Classification of facade decision points (`src/cljc/dao/nao/wgpu.cljc`)
+
+| Decision point | Lines | Class |
+|---|---|---|
+| `valid-selection?` / `valid-budgets?` spec gate | ~40–90 | COMPOSITION-ONLY (entry spec validation, §1.2) |
+| `valid-facts?` admission inequalities (`envelope-bytes ≤ max-diagnostic ≤ max-fact`) | ~50–60 | DIVERGENT (admission policy, see D2) |
+| `create-default-facts!` ring reify + `retain` + `facts-cursor` | :100–150 | DIVERGENT (redundant transport, see D5); retention *policy* itself is COMPOSITION-ONLY per §1.2 |
+| `fact-size` (canonical CBOR sizing, per-event limit) | ~138, :172–179 | DIVERGENT (admission semantics, see D1) |
+| `mock-options` readback clamp / arg assembly | :155–165 | COMPOSITION-ONLY (§1.2 assigns readback capping to the default-facts policy; formula rides with D1's envelope constant) |
+| `deposit!` diagnostic bounding + sentinel + size gate | :172–179 | DIVERGENT (D1) |
+| `finish-mock!` / `release-append!` close+fence ordering | ~181–198 | DIVERGENT (D3) |
+| `fits-correlation?` + `mock-handle` pre-dispatch gate | ~200–240 | DIVERGENT (D2) |
+| `mock-handle` phase CAS (`full`/`retry?`, closed fencing) | ~206–240 | DIVERGENT (D3) |
+| `create-mock!` device uuid, epoch 1, hand-built `:ready` fact | ~242–258 | DIVERGENT (D4); `mock/accounting` budget read at :252 is SHARED-DELEGATED |
+| `open-with!` cursor-before-create, outcome propagation, failed-create cleanup | :261–277 | COMPOSITION-ONLY (exactly §1.2) |
+| `open-gpu!` static backend dispatch, `not-found` for real backends | :289–291 | COMPOSITION-ONLY (§1.2 host-local static dispatch; mock-first scope disclosed) |
+| Calls into `stream/cursor|append!|close!`, `mock/open|stream-handle|accounting`, `ledger/summary`, `word/*`, `jing/canonical-bytes` | throughout | SHARED-DELEGATED |
+
+## DIVERGENT findings (P3-native failure scenarios)
+
+**D1 — Fact bounding lives in the facade, not the boundary.** `deposit!` (`wgpu.cljc:172–179`) applies the `:dao.nao.wgpu/detail-omitted` sentinel and `fact-size` admission before appending boundary facts. §4.1 says the *boundary* deposits "without interrogating retention"; the confirm review's residual note 1 already flags the ownership ambiguity. When the P3 native adapter deposits facts directly (as §1 requires), it must re-implement bounding/sentinel or an oversized diagnostic yields a non-`ok` deposit → §4.1 device fence on a healthy device. Home: boundary fact collector (`boundary.cljc` `fact`:24 / `publish`:759) or shared admission middleware (§4 "policy gating … composed as middleware").
+
+**D2 — Second admission gate outside the boundary.** `fits-correlation?` (~200–204) refuses commands whose `id/attempt/slot/surface` correlation fields exceed `max-fact-bytes − envelope-bytes`, checked in `mock-handle append!` *before* `stream/append! gpu`. §5.1 inv. 2 makes all-or-nothing admission boundary-owned (`boundary.cljc` `admit-command`:672, `append!`:715). A native boundary that doesn't replicate this rule accepts commands whose refusal/correlation facts cannot fit the declaration → deposit failure → fence. The `envelope-bytes 512` constant and `valid-facts?` inequalities are mock-fact-shape knowledge parked in the facade. Home: `boundary/admit-command`, parameterized by the supplied admission declaration.
+
+**D3 — Boundary adapter semantics implemented mock-only.** `mock-handle`'s phase machine (single-writer CAS, `:full {:retry? true}`, closed fencing), `release-append!` (failed deposit → `transport-error` + teardown), and `finish-mock!` (close GPU → deposit owed facts → close owned writer) implement §4/§4.1/§1.2 close-ownership rules. `mock/stream-handle` (`mock.cljc:115`) deliberately returns `:facts` as data; the facade is today's only adapter, and it is wired into the `:mock` branch. The web/jolt adapters will need the identical fence/owed-deposit/close-order rules — either duplicated per host (law violation) or silently absent. Home: one shared cljc boundary-adapter composition (alongside `boundary.cljc`) that all three backends compose; the facade keeps only stream plumbing/ownership.
+
+**D4 — Ready-fact minting and epoch/identity init in the facade.** `create-mock!` (~242–258) mints the device uuid, fixes epoch 1, and hand-assembles `:ready` (limits/features/budget-bytes/milestone). `boundary/fact` (:24) is private, so each future host constructor must re-derive the ready shape and epoch-binding rule (§4 evidence table) — divergence risk on the exact fact every producer's epoch fence depends on. Home: public ready-fact/initial-state constructor in `boundary.cljc` or `mock.cljc` (e.g. extend `mock/open-stream`:148).
+
+**D5 — Redundant evict-oldest transport.** `create-default-facts!` (:100–150) + `retain` hand-roll cursor/gap/cursor-mismatch/end/blocked + evict-oldest semantics that `dao.stream.ringbuffer` ("Fixed-capacity, evict-oldest DaoStream v2 reference transport", `ringbuffer.cljc:2`, `create!`:152/`attach!`:173) already implements — the tests themselves use it for caller-supplied facts. Two divergent ring implementations is the law's exact prohibition. Byte-retention ceilings and per-fact admission should extend the shared transport or compose as middleware, not fork it.
+
+## Verdict
+
+**LAW-FIXES**
+1. Move `deposit!`/`fact-size` diagnostic bounding + sentinel into boundary fact deposition/shared middleware (`boundary.cljc` `fact`/`publish`), per §4.1.
+2. Move `fits-correlation?` + `envelope-bytes` + `valid-facts?` admission inequalities into `boundary/admit-command` (`boundary.cljc:672`), parameterized by admission.
+3. Extract `mock-handle` phase fencing, `release-append!`, `finish-mock!` into one shared cljc boundary-adapter composition reused by web/jolt, not the `:mock` branch.
+4. Move ready-fact minting + device/epoch init from `create-mock!` into a public `boundary`/`mock` constructor.
+5. Replace the hand-rolled default facts ring with `dao.stream.ringbuffer` (extend byte ceilings/admission as middleware) instead of a second evict-oldest transport.
+
+Caveat: findings are against the artifact-reconstructed facade at `0fe2efc38`; re-verify line anchors against the live worktree before applying fixes, since direct worktree reads were blocked this session.
