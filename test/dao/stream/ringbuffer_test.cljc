@@ -402,3 +402,39 @@
                                              {left-id {:open? true}
                                               right-id {:open? true}}))]
          (is (:linearizable? result) (str history " " result))))))
+
+(deftest byte-ceiling-and-entry-capacity-share-one-recovery-position
+  (let [h (:dao.stream/handle (ring/create! spec {:max-retained-bytes 5
+                                                 :measure #(when (string? %) (count %))}))
+        start (cur h :dao.stream/newest)]
+    (doseq [value ["a" "b" "c"]]
+      (is (= :dao.stream/ok (:dao.stream/outcome (stream/append! h value)))))
+    (let [gap (stream/next h start)]
+      (is (= :dao.stream/gap (:dao.stream/outcome gap)))
+      (is (= "b" (:dao.stream/value (stream/next h (:dao.stream/cursor gap))))))
+    (is (= :dao.stream/ok (:dao.stream/outcome (stream/append! h "12345"))))
+    (let [oldest (cur h :dao.stream/oldest)
+          newest (cur h :dao.stream/newest)]
+      (is (= "12345" (:dao.stream/value (stream/next h oldest))))
+      (doseq [invalid [nil "123456"]]
+        (is (= :dao.stream/invalid-value (:dao.stream/outcome (stream/append! h invalid)))))
+      (is (= oldest (cur h :dao.stream/oldest)))
+      (is (= newest (cur h :dao.stream/newest))))
+    (stream/close! h)
+    (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! h nil))))))
+
+(deftest local-ring-preserves-its-descriptor-and-cursor-format
+  (let [local-type :local/example
+        local-spec (assoc spec :dao.stream/type local-type)
+        h (:dao.stream/handle (ring/create! local-spec {:cursor-keys [local-type :position]}))
+        identity (:dao.stream/identity (stream/descriptor h))
+        cursor (cur h :dao.stream/newest)]
+    (is (= {:dao.stream/type local-type :dao.stream/identity identity}
+           (:dao.stream/descriptor (stream/descriptor h))))
+    (is (= {local-type identity :position 0} cursor))
+    (is (= :dao.stream/invalid-cursor
+           (:dao.stream/outcome (stream/next h (assoc cursor local-type "foreign" :position -1)))))
+    (is (= :dao.stream/cursor-mismatch
+           (:dao.stream/outcome (stream/next h (assoc cursor local-type "foreign")))))
+    (stream/append! h :value)
+    (is (= {local-type identity :position 1} (:dao.stream/cursor (stream/next h cursor))))))

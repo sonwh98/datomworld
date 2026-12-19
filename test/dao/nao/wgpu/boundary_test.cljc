@@ -1,5 +1,6 @@
 (ns dao.nao.wgpu.boundary-test
   (:require [clojure.test :refer [deftest is]]
+            [dao.host.bytes :as bytes]
             [dao.jing :as jing]
             [dao.nao.wgpu.command :as command]
             [dao.nao.wgpu.boundary :as boundary]
@@ -1048,3 +1049,68 @@
         (is (= (:ledger s) (:ledger after)))
         (is (empty? (:pending after)))
         (is (empty? (:effects reply)))))))
+
+(deftest facts-admission-at-boundary-ingress
+  (let [command (buffer 1 :source)
+        admission {:max-fact-bytes 512 :max-diagnostic-bytes 1}
+        correlation-bytes (bytes/length (jing/canonical-bytes
+                                        (select-keys command [:dao.nao.wgpu/id])))
+        invalid {:dao.stream/outcome :dao.stream/invalid-value :facts [] :effects []}]
+    (is (boundary/valid-admission? admission))
+    (doseq [declaration [(assoc admission :max-fact-bytes 511)
+                         (assoc admission :max-diagnostic-bytes 0)
+                         (assoc admission :max-diagnostic-bytes 513)]]
+      (is (not (boundary/valid-admission? declaration)))
+      (let [s (boundary/open :device 1 {:admission declaration})]
+        (is (= [s invalid] (boundary/append! s command)))))
+    (let [limit (+ 512 correlation-bytes)
+          exact (boundary/open :device 1 {:admission (assoc admission :max-fact-bytes limit)})
+          narrow (boundary/open :device 1 {:admission (assoc admission :max-fact-bytes (dec limit))})]
+      (is (= :dispatch (get-in (second (boundary/append! exact command)) [:effects 0 :effect])))
+      (is (= [narrow invalid] (boundary/append! narrow command)))
+      (is (= [narrow invalid] (boundary/append! narrow (assoc command :dao.nao.wgpu/epoch 0)))))))
+
+(deftest bounded-facts-deposit-through-the-boundary
+  (let [published (atom [])
+        writer (reify stream/IDaoStreamWriter
+                 (append! [_ fact]
+                   (swap! published conj fact)
+                   (stream/ok-result)))
+        fact {:dao.nao.wgpu/event :dao.nao.wgpu/diagnostic
+              :dao.nao.wgpu/detail (apply str (repeat 512 "a"))}
+        admission {:max-fact-bytes 512 :max-diagnostic-bytes 256}]
+    (is (true? (boundary/deposit! {:writer writer :admission admission} fact)))
+    (is (= [(assoc fact :dao.nao.wgpu/detail :dao.nao.wgpu/detail-omitted)] @published))
+    (is (not (boundary/deposit! {:writer writer :admission (assoc admission :max-diagnostic-bytes 1)} fact)))
+    (is (= 1 (count @published)))))
+
+(deftest mock-constructor-shares-adapter-custody
+  (let [published (atom [])
+        gpu-ref (atom nil)
+        in-append (atom nil)
+        writer (reify
+                 stream/IDaoStreamWriter
+                 (append! [_ fact]
+                   (let [kind (:dao.nao.wgpu/event fact)]
+                     (swap! published conj kind)
+                     (when (= :dao.nao.wgpu/dispatched kind)
+                       (let [gpu @gpu-ref]
+                         (reset! in-append (stream/append! gpu (buffer 2 :other)))
+                         (stream/close! gpu)))
+                     (stream/ok-result)))
+                 stream/IDaoStreamClosable
+                 (close! [_]
+                   (swap! published conj :writer-closed)
+                   (stream/ok-result)))
+        result (mock/create! {} {:writer writer :owned? true
+                                 :admission {:max-fact-bytes 4096 :max-diagnostic-bytes 1024}})
+        gpu (:dao.stream/handle result)]
+    (reset! gpu-ref gpu)
+    (is (= :dao.stream/ok (:dao.stream/outcome result)))
+    (is (= [:dao.nao.wgpu/ready] @published))
+    (is (= (stream/ok-result) (stream/append! gpu (buffer 1 :source))))
+    (is (= (stream/outcome-result :dao.stream/full {:dao.stream/retry? true}) @in-append))
+    (is (= [:dao.nao.wgpu/ready :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted
+            :dao.nao.wgpu/completed :dao.nao.wgpu/closed :writer-closed]
+           @published))
+    (is (= (stream/outcome-result :dao.stream/closed) (stream/append! gpu (buffer 2 :other))))))

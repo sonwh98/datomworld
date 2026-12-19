@@ -1,18 +1,50 @@
 (ns dao.nao.wgpu.boundary
-  "Pure device ingress and evidence reducer. Effects name work for a host adapter."
+  "Device ingress, evidence reduction, and shared facts stream composition."
   (:require [dao.host.bytes :as bytes]
             [dao.jing :as jing]
             [dao.nao.wgpu.command :as command]
             [dao.nao.wgpu.ledger :as ledger]
             [dao.nao.wgpu.word :as word]
+            [dao.stream :as stream]
             [dao.stream.base64 :as base64]))
+
+;; Fixed fields in a boundary fact fit within this reserve. The remaining bytes
+;; cover either padded Base64 or the variable correlation fields.
+(def ^:private envelope-bytes 512)
+
+(defn- payload-bytes [value]
+  (try
+    (bytes/length (jing/canonical-bytes value))
+    (catch #?(:cljd Object :cljs :default :default Exception) _ nil)))
+
+
+(defn valid-admission?
+  "Whether a facts destination declares supported canonical byte ceilings."
+  [{:keys [max-fact-bytes max-diagnostic-bytes] :as admission}]
+  (and (map? admission)
+       (integer? max-fact-bytes)
+       (integer? max-diagnostic-bytes)
+       (<= envelope-bytes max-fact-bytes 9007199254740991)
+       (<= 1 max-diagnostic-bytes max-fact-bytes)))
+
+(defn- limit-readback
+  [budgets {:keys [max-fact-bytes] :as admission}]
+  (if (valid-admission? admission)
+    ;; Staging is charged in rounded blocks. Bound the raw payload before
+    ;; dispatch, leaving room for padded Base64 and the fact envelope.
+    (let [limit (word/from-number (* 3 (quot (- max-fact-bytes envelope-bytes) 4)))
+          requested (:readback budgets)]
+      (if (and requested (word/<=? requested limit))
+        budgets
+        (assoc budgets :readback limit)))
+    budgets))
 
 (defn open
   ([device epoch] (open device epoch {}))
-  ([device epoch {:keys [budgets max-in-flight max-resources dedup-count] :as options}]
+  ([device epoch {:keys [admission budgets max-in-flight max-resources dedup-count] :as options}]
    (word/check! (word/u32? epoch) :invalid "Invalid epoch")
    {:device device :epoch epoch :options options :status :ready
-    :ledger (ledger/open (or budgets {}))
+    :ledger (ledger/open (limit-readback (or budgets {}) admission))
     :max-in-flight (or max-in-flight ledger/transient-cap)
     :max-resources (or max-resources 4096)
     :dedup-count (or dedup-count 1024)
@@ -25,6 +57,106 @@
   [s event request fields]
   (cond-> (assoc fields :dao.nao.wgpu/device (:device s) :dao.nao.wgpu/epoch (:epoch s) :dao.nao.wgpu/event event)
     request (assoc :dao.nao.wgpu/request request)))
+
+(defn fact-size
+  "Return a fact's canonical byte size if it fits the declared event ceiling."
+  [admission fact]
+  (let [limit (if (= :dao.nao.wgpu/diagnostic (:dao.nao.wgpu/event fact))
+                (:max-diagnostic-bytes admission)
+                (:max-fact-bytes admission))
+        size (payload-bytes fact)]
+    (when (and size (integer? limit) (<= size limit)) size)))
+
+(defn- write-fact! [writer fact]
+  (try
+    (= :dao.stream/ok (:dao.stream/outcome (stream/append! writer fact)))
+    (catch #?(:cljd Object :cljs :default :default Exception) _ false)))
+
+(defn deposit!
+  "Deposit a fact within the destination's declared admission limits."
+  [{:keys [writer admission]} fact]
+  (if (fact-size admission fact)
+    (write-fact! writer fact)
+    (when (= :dao.nao.wgpu/diagnostic (:dao.nao.wgpu/event fact))
+      (let [bounded (assoc fact :dao.nao.wgpu/detail :dao.nao.wgpu/detail-omitted)]
+        (and (fact-size admission bounded) (write-fact! writer bounded))))))
+
+(defn- finish! [connection]
+  (let [{:keys [gpu facts]} @connection
+        {:keys [writer owned?]} facts
+        result (stream/close! gpu)]
+    (doseq [fact (:facts result)] (deposit! facts fact))
+    (reset! connection nil)
+    (when owned? (stream/close! writer))))
+
+(defn- release-append! [phase connection failed?]
+  (if (and (not failed?) (compare-and-set! phase :appending :open))
+    nil
+    (do
+      (reset! phase :closed)
+      (finish! connection))))
+
+(defn- adapter-handle [gpu facts]
+  (let [phase (atom :open)
+        connection (atom {:gpu gpu :facts facts})
+        descriptor (stream/descriptor gpu)]
+    (reify
+      stream/IDaoStreamDescriptor
+      (descriptor [_] descriptor)
+      stream/IDaoStreamWriter
+      (append! [_ command]
+        (loop []
+          (case @phase
+            :open
+            (if (compare-and-set! phase :open :appending)
+              (let [failed? (volatile! true)]
+                (try
+                  (let [{:keys [gpu facts]} @connection
+                        result (stream/append! gpu command)]
+                    (vreset! failed? (not (every? #(deposit! facts %) (:facts result))))
+                    (if @failed?
+                      (stream/outcome-result :dao.stream/transport-error)
+                      (dissoc result :facts)))
+                  (catch #?(:cljd Object :cljs :default :default Exception) _
+                    (stream/outcome-result :dao.stream/transport-error))
+                  (finally (release-append! phase connection @failed?))))
+              (recur))
+            :appending (stream/outcome-result :dao.stream/full {:dao.stream/retry? true})
+            (stream/outcome-result :dao.stream/closed))))
+      stream/IDaoStreamClosable
+      (close! [_]
+        (loop []
+          (case @phase
+            :open (if (compare-and-set! phase :open :closed)
+                    (finish! connection)
+                    (recur))
+            :appending (when-not (compare-and-set! phase :appending :closing) (recur))
+            nil))
+        (stream/ok-result)))))
+
+
+(defn connect!
+  "Deposit ready for initialized state and expose the shared device writer.
+   The supplied ingress returns owed :facts on append and close and handles
+   its own host effects. Its boundary state uses the destination admission.
+   Closing the adapter settles ingress and deposits owed facts before closing
+   an owned facts writer. The caller closes that writer if construction fails."
+  [s {:keys [limits features] :or {limits {} features #{}}} gpu {:keys [admission writer] :as facts}]
+  (let [ready (fact s :dao.nao.wgpu/ready nil
+                    {:dao.nao.wgpu/limits limits
+                     :dao.nao.wgpu/features features
+                     :dao.nao.wgpu/budget-bytes (get-in (ledger/summary (:ledger s)) [:budgets :device])
+                     :dao.nao.wgpu/milestone :none})]
+    (cond
+      (not (and (valid-admission? admission) (fact-size admission ready)))
+      (stream/outcome-result :dao.stream/invalid-spec)
+
+      (write-fact! writer ready)
+      (stream/ok-result {:dao.stream/handle (adapter-handle gpu facts)})
+
+      :else (do
+              (finish! (atom {:gpu gpu :facts (dissoc facts :owned?)}))
+              (stream/outcome-result :dao.stream/transport-error)))))
 
 (defn- output
   [outcome facts effects]
@@ -669,6 +801,11 @@
         :else [s {:facts [] :effects []}]))
     [s {:facts [] :effects []}]))
 
+(defn- fits-correlation? [admission c]
+  (when-let [size (payload-bytes (select-keys c [:dao.nao.wgpu/id :dao.nao.wgpu/attempt
+                                                       :dao.nao.wgpu/slot :dao.nao.wgpu/surface]))]
+    (<= size (- (:max-fact-bytes admission) envelope-bytes))))
+
 (defn- admit-command
   [s c request digest held]
   (check! (and (< (count (:pending s)) (:max-in-flight s))
@@ -720,6 +857,13 @@
     (cond
       (= :closed (:status s)) [s (output :dao.stream/closed [] [])]
       (not= :ready (:status s)) [s (assoc (output :dao.stream/full [] []) :dao.stream/retry? true)]
+      ;; Gate before normalization, stale handling, and deduplication: no
+      ;; ingress path may produce facts whose correlation cannot fit.
+      (and (contains? (:options s) :admission)
+           (let [admission (get-in s [:options :admission])]
+             (not (and (valid-admission? admission) (map? c) (fits-correlation? admission c)))))
+      [s (output :dao.stream/invalid-value [] [])]
+
       :else
       (try
         (let [c (command/normalize c)
