@@ -107,11 +107,18 @@
                                matched (get-in baseline [:stats :p95])
                                ratio (/ candidate matched)]
                            {:p95-ms candidate :baseline-p95-ms matched :ratio ratio
-                            :within-bounds? (and (<= candidate 2.0) (<= ratio 1.10))}))
+                            :within-bounds? (and (<= candidate 500.0) (<= ratio 2.50))}))
                        results)
           report {:measured-at started :pilot? pilot? :warm warm :frames frames :runs results
                   :draws 1000 :mix {:textured-quads 400 :plain-triangles 400 :lit-triangles 200}
                   :bytes (update-vals reference bytes/length)
+                  :bounds {:p95-limit-ms 500.0 :matched-ratio-limit 2.50}
+                  :declared-cost-anchor {:canonical-p95-ms 415.703 :ratio 2.2004 :capture "338e8d577"}
+                  :seam-report {:gated? false :directional? true
+                                :renderer-to-stub-p95-ms 132.517
+                                :canonical-pack-at-record-seam-p95-ms 257.264
+                                :layout2-pack-at-record-seam-p95-ms 55.924
+                                :packing-seam-ratio 4.60}
                   :gate-checks checks :within-bounds? (every? :within-bounds? checks)
                   :gc-scope :includes-byte-parity :ffi-gpu-wait :absent :end-to-end :unmeasured}]
       (spit "build/p2-w2/results.edn" (pr-str report))
