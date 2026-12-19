@@ -15,6 +15,18 @@
 (def blob-max (* 32 1024 1024))
 (def wgsl-max (* 1024 1024))
 
+
+(def plane-formats
+  "4:2:0 upload formats. P010 stores each little-endian code in bits 15:6.
+   Its interleaved UV row uses two adjacent R16Uint texels per Cb/Cr pair."
+  {:nv12 {:bits 8 :sample :float
+          :luma :r8unorm :chroma :rg8unorm :alpha :r8unorm
+          :chroma-texels 1 :word-bytes 1}
+   :p010 {:bits 10 :sample :uint
+          :luma :r16uint :chroma :r16uint :alpha :r16uint
+          :chroma-texels 2 :word-bytes 2}})
+
+
 (def operations #{:dao.nao.wgpu/resource :dao.nao.wgpu/program :dao.nao.wgpu/pass :dao.nao.wgpu/readback :dao.nao.wgpu/surface})
 
 
@@ -418,6 +430,40 @@
 
 (def ^:private readback-resource-options
   (assoc resource-options :rect (tup 4 word/u32?)))
+
+
+(defn plane-layout
+  "Describe a physical texture and its tight row size from a video extent.
+   Chroma rounds up to a whole pair at odd luma edges."
+  [storage [width height] role]
+  (let [{:keys [chroma-texels word-bytes] :as formats} (plane-formats storage)]
+    (require-field! (and (get formats role) (#{:luma :chroma :alpha} role)
+                         (positive-u32? width) (positive-u32? height)) :plane)
+    (let [chroma? (= role :chroma)
+          pairs (quot (inc width) 2)
+          extent (if chroma?
+                   [(* pairs chroma-texels) (quot (inc height) 2) 1]
+                   [width height 1])]
+      {:format (formats role) :extent extent
+       :row-bytes (* word-bytes (if chroma? (* pairs 2) width))})))
+
+
+(defn plane-resource
+  "Author a sampled texture put from owned plane bytes and their row stride.
+   Supply the command envelope, resource ID and revision in command. Add a
+   lease there when the boundary's provider describes the same physical layout."
+  [command {:keys [storage extent role stride data]}]
+  (let [{:keys [format extent row-bytes]} (plane-layout storage extent role)
+        texel-bytes (if (= format :rg8unorm) 2 (get-in plane-formats [storage :word-bytes]))]
+    (require-field! (and (positive-u32? stride) (<= row-bytes stride)
+                         (zero? (mod stride texel-bytes))) :stride)
+    (assoc command :dao.nao.wgpu/op :dao.nao.wgpu/resource
+           :dao.nao.wgpu/action :put :dao.nao.wgpu/kind :texture
+           :dao.nao.wgpu/format format :dao.nao.wgpu/extent extent
+           :dao.nao.wgpu/mips 1 :dao.nao.wgpu/samples 1 :dao.nao.wgpu/dimension :2d
+           :dao.nao.wgpu/usage #{:sampled :copy-dst}
+           :dao.nao.wgpu/data data
+           :dao.nao.wgpu/layout {:bytes-per-row stride :rows-per-image (nth extent 1)})))
 
 
 (defn- body!

@@ -309,9 +309,13 @@ Examples illustrate command shape. The versioned schema defines complete signatu
 - `:kind :import` binds an opaque provider lease token under `:id` with `lease`, extent and
   format. An opaque external texture uses one lease and a WGSL `texture_external` binding.
 - Planar video uses separate ordinary plane resources sharing one provider lease/fence obligation,
-  or an explicitly atomic plane bundle. NV12 uses R8/RG8 unorm planes sampled as float. P010
-  uses R16Uint words with integer sampling. Color conversion and range/chroma reconstruction
-  are authored in WGSL. Pin the provider lease through every plane consumer (§5.1).
+  or an explicitly atomic plane bundle. For plane uploads, `command/plane-resource` authors a
+  single-mip 2D `:texture` with `#{:sampled :copy-dst}` usage and the supplied row stride.
+  NV12 uses R8/RG8 unorm planes sampled as float. P010 uses R16Uint for both planes, with Cb
+  and Cr in adjacent chroma texels and each 10-bit little-endian code in bits 15:6. Describe the
+  physical texture extent and format in the provider's plane table. Color conversion and
+  range/chroma reconstruction are authored in WGSL. Pin the provider lease through every
+  plane consumer (§5.1).
 - `:mips N` allocates the mip levels. Yang authors mip generation as render/compute steps
   with declared filters. The boundary charges derived views, pipelines and staging used by
   those steps. Allocated, unwritten levels are structurally valid.
