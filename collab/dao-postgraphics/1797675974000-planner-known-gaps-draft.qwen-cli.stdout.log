@@ -1,0 +1,46 @@
+Warning: Tool "glob" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+Warning: Tool "read_file" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+All sources gathered (20/20 tool calls). Note: direct worktree reads were permission-blocked; the W2 ESCALATE verdict was recovered verbatim from the main-checkout stdout log's final `agent_message` (push `b7d6c698a`), which quotes the worktree findings. Ledger schema: `| gap | evidence | owner seat | closing slice | severity |`. No edits made (read-only, per brief and plan mode).
+
+**1. W2 dual-bound escalation**
+`| dao.nao.wgpu W2 encode dual-bound gate UNMET after fix round: canonical p95 384–416 ms (was 1,048–1,105) vs ratified p95 ≤2 ms AND ≤1.10× matched baseline; paired ratio 2.07–2.20× (was 4.64–4.74×); wire bytes identical, independent Rust reader matched all 1,000 draws; verdict ESCALATE — benchmark scope or encode architecture needs owner ruling | W2 fix findings collab/dao-postgraphics/1797661549000-engineer-p2-wave-d2-w2-fix.gpt-6.2-sol.findings.md (worktree datomworld-p2-wave-d2, branch feat/postgraphics-v11-p2-wave-d2 @ b7d6c698a); dao.nao.wgpu.md §9 item 6; OQ-5a ratification 1797536356000:511 | dao.postgraphics (W2 bench) + owner | open — owner ratification of revised scope or encode-architecture slice | P2 |`
+Justification: in claimed D2 exit acceptance, so blocking per the Q6 review rule; owner decision explicitly pending.
+DUPLICATE-CHECK: clean (no W2/dual-bound/encode row in ledger; grep verified).
+
+**2. §9 rows 6/8 Jolt admission awaiting quiet-host anchors**
+`| §9 rows 6/8 Jolt Sparse/Game admission BLOCKED: ≤1.10× quiet-host anchor + correctness parity unmeasured; P2-Pre r3 owes 3-run quiet-host re-capture of BOTH anchors (median, spread ≤5%); contended 3.987 ms citable for falsification only; perf seams on master (8aeccf95) make anchors capturable at first idle window | tracker 1797364200000 rows 6/8/24 + 2026-12-18 12:30 event; architect ruling 1797365100000 Q1/Q3; §7.1 landed d1e2553f | P2-Pre seat / dao.postgraphics | open — r3 quiet anchors then §9 admission measured; §7.3 owner fallback only if ≤5% spread unachievable | P2 |`
+Justification: tracker marks both ☐ BLOCKED with named remaining capture; not a perf-track issue (seams landed).
+DUPLICATE-CHECK: clean (no quiet-host/anchor/admission row for postgraphics; ledger "admission" hits are VM/linker-era).
+
+**3. Cross-host native parity deferred to P3 jolt leg**
+`| Cross-host visual parity open by ratification: Unit 2 closes only the Chrome leg of the three §9 workloads (≤2/255 SDR); Chrome↔Jolt-native parity stays open until the P3 dao.nao.wgpu.jolt leg; portable reducer/codec/mock proven only | dao.nao.wgpu.md §9 item 5 (:930-932); ratified OQ-5c (tracker 2026-12-18 10:30); tracker native-boundary row, consensus:124-130 | dao.postgraphics / P3 native seam | P3 dao.nao.wgpu.jolt slice (Rust reader, wgpu-rs 29 ABI, Jolt dispatch probe) | P3 |`
+Justification: explicitly deferred-with-open-gate by owner ratification, not an oversight; ledger has no v11 parity row.
+DUPLICATE-CHECK: clean (v10 rows 593-613 cover other platforms, not this ratified deferral).
+
+**4. Chrome-missing prerequisite in CI lanes — current status verified**
+`| CI CLJS lanes mask a missing-Chrome failure: dao.postgraphics.web.p1-mesh-test/candidate-mesh-browser-readback fails spawn google-chrome ENOENT on jupiter (chain5 perf-gates + chain6 d1-gates) while the chain shell reports rc 0 — Shadow compile-and-autorun does not propagate the browser-test failure; browser legs verified only on the dev machine | sharded-cljs r3 findings 1797648577000-…claude-opus-5-5.findings.md:17,73 (~/ci/logs/{chain5,chain6}-summary.txt); D2 review 1797649296000-…qwen4-max.findings.md:26 (real-Chrome 8/8 byte-identical on dev host, 2026-12-19) | CI lanes / dao.postgraphics web | open — install Chrome on CI hosts or explicitly gate the browser leg, and make the runner fail on a missing prerequisite | P1 |`
+Justification: same class as the ledger's P1 Node-crash-masks-green row; verified current — no Chrome-install record on jupiter since r3, dev-machine Chrome green.
+DUPLICATE-CHECK: clean (no google-chrome/ENOENT/browser-prerequisite row).
+
+**5a. Row 24 non-anchor residuals**
+`| P2-Pre r3 residuals beyond the anchors: §5.3 quiet-host SPEC rule text not yet written; :deadline-misses-schema 2 marker absent from write-results! (schema1 scalar / schema2 map type union per Q5.2 binding) | tracker row 24 (r3 round REMAINING list); erratum Q5.2 | P2-Pre seat | open — lands with the r3 quiet-anchor round | P3 |`
+Justification: tracker ◐ with two named deliverables outstanding; doc/marker hygiene, distinct from the anchor capture in row 2.
+DUPLICATE-CHECK: clean (no deadline-misses row).
+
+**5b. Row 29 absolute perf goal unconfirmed**
+`| Jolt absolute admission perf goal (Sparse <1.5 ms / Game <2.0 ms) unconfirmed on quiet host: BLAKE3 ≤4 KiB fast path + f32le bulk scan + canonical-bytes encoder ON master (8aeccf95) but direction numbers (Sparse 1.35–1.39, Game 1.31 ms) are non-gate per §5.3; closure = absolute bound met on quiet host | tracker row 29 + 2026-12-18 12:30 event; ruling Q2/§6.2.2; owner §7.2 priority-track opening (d1e2553f) | Jolt-perf-track / dao.postgraphics | open — quiet-host absolute-bound confirmation after r3 anchors | P2 |`
+Justification: owner-opened priority track with an explicit unmet closure condition; not in ledger.
+DUPLICATE-CHECK: clean.
+
+**5c. D2 exit-minimal deferrals (owner-trimmed scope)**
+`| Wave D2 trimmed to exit-demo-minimal (owner 2026-12-18 11:22): full Canvas/Flutter peer migration, full custom materials, demo-lag responsiveness fix, and p2_* benchmarks beyond W2+admission DEFERRED to post-sign-off hardening; demo accepted "with known lag" | tracker 2026-12-18 11:22 + 10:25 events; brief 1797567747000 supersedes 1797564473000 | dao.postgraphics / Wave D follow-up | post-P2-sign-off hardening slice, not opened | P3 |`
+Justification: owner-sanctioned open deferrals with no ledger representation; append-only record prevents scope-loss at sign-off.
+DUPLICATE-CHECK: clean (v10 Flutter rows 606-608 are the GPU-enablement class, not this migration deferral).
+
+**Also open in tracker, not proposed as rows** (measurement/doc tasks inside existing gates, not capability gaps): rows 5/7 CLJS absolute admission still ☐ pending measurement vs r5 anchors (D2 admission evidence not yet harvested into the tracker); measured-workload channel sizing (Q5.3 residual); erratum 38-successor prose correction pending in SPEC/pin docs. Wave C P3-2/4/5 hardening is CLOSED (merged dfedabdce) — no row. R10 native-HarfBuzz→P3 keeps blueprint rows 12/14 open; no HarfBuzz ledger row exists, but it is a v11-blueprint gate tracked in the tracker, so I left it to the orchestrator's discretion rather than propose a duplicate surface.

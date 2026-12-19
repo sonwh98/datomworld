@@ -1,0 +1,27 @@
+Audit complete (10 tool calls, read-only). All pattern hits live inside the two freshly rewritten docs; every other scanned surface is clean.
+
+## Residual audit — post-fold WGPU reframing
+
+| file:line | quote (≤10 words) | verdict | fix |
+|---|---|---|---|
+| docs/design/dao.nao.wgpu.md:790 | "predecessor NWGP positional schema had 57 record kinds" | OK-HISTORY | - |
+| docs/design/dao.nao.wgpu.md:807 | "`dao.nao.wgpu.schema` \| **RETIRED ns**" | OK-HISTORY | - |
+| docs/design/dao.nao.wgpu.md:808 | "`dao.nao.wgpu.custodian` \| **RETIRED ns**" | OK-HISTORY | - |
+| docs/design/dao.nao.wgpu.md:828 | "retire positional codec cases and NWGP packet goldens A–F" | OK-HISTORY | - (cutover instruction, §8.2) |
+| docs/design/dao.postgraphics.v11.md:371 | "NWGP wire and external custodian are replaced in place" | OK-HISTORY | - (describes cutover, not live API) |
+| docs/design/dao.postgraphics.v11.md:392 | "See §7 for the historical NWGP ledger entry" | OK-HISTORY | - |
+| docs/design/dao.postgraphics.v11.md:401 | "boundary replaces external `dao.nao.wgpu.custodian/step` in place" | OK-HISTORY | - (replacement plan, §6.2) |
+| docs/design/dao.postgraphics.v11.md:477 | "Replace in place \| NWGP `dao.nao.wgpu.schema` positional codec" | OK-HISTORY | - (§7 transplant/deletion ledger row) |
+
+Clean surfaces (zero hits for all listed patterns):
+- `src/dev/subsystems.edn` — no NWGP/stream.wgpu/schema/custodian/wgpu mention at all (D2 gets no stale registry entry; also no new entry — confirm registration is intended elsewhere).
+- `docs/agents/roles/*.md` — zero hits.
+- `docs/agents/known-gaps.md` — zero pattern hits (its `wgpu` rows concern `native/jolt-wgpu`/postgraphics v10, outside the fold's vocabulary).
+- `docs/design/dao.nao.md` — zero wgpu/NWGP claims.
+- `dao.stream.wgpu` appears only in the stub itself (lines 1, 4 — excluded per brief); no other doc references it.
+- "580-line", "55-opcode", "59 record": zero occurrences anywhere in scope; "57 record" only in the §8 history sentence above.
+
+Summary (3 lines):
+1. Total hits: 8 (all in the two rewritten docs); stub self-references excluded.
+2. Stale count: 0 — every NWGP/schema/custodian mention is explicitly history, retirement, or cutover-plan framing.
+3. Top-3 fixes: none required; only watch-item is subsystems.edn having no `dao.nao.wgpu` entry at all — verify D2 registration lives where intended.

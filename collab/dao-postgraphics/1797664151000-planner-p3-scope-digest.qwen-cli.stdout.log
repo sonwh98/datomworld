@@ -1,0 +1,65 @@
+**Scope:** Raw P3 ("Native proof and retirement") scoping digest from `docs/design/dao.postgraphics.v11.md` (V), `dao.nao.wgpu.md` (W), `dao.nao.md` (N); citations are file:line, read-only, no writes.
+Source 4 caveat: `git log --oneline -25 -- docs/design/dao.nao.wgpu.md` **NOT RUN** — this session has no shell tool; amendment context below is a labeled reflog/snapshot approximation, not per-path history.
+
+## A. P3 WORK INVENTORY
+
+| Item | Source | Depends-on | Est |
+|---|---|---|---|
+| Probe explicit layouts, compute, NV12/P010 vs R8/RG8+R16Uint planes on Metal/Vulkan/D3D12 | V:495, V:360 | P2 terminal + command vocabulary | M |
+| Check Chrome conversion | V:495 | P2 Unit-2 web leg | S |
+| Minimal batch ABI (`abi_version`, `last_error`, `open/close`, `attach/detach_surface`, `submit_batch`, `poll_facts`; copy-in, no-unwind, short-buffer semantics) | W:662–671 | codec pin V:435–436 | L |
+| Bounded versioned flat codec + independent Rust decoder; golden agreement; full-batch validation before effects; checked u64 | V:435–436; W:673–679, 914–915 | P2 canonical command codec | L |
+| New native seam `src/jolt/dao/nao/wgpu.jolt` + `native/jolt-wgpu` (`wgpu-rs =29.0.0`) | V:477; W:652–655, 808 | ABI + codec | L |
+| Rewrite N `lib.rs`/`context.rs`/`replay.rs` internals (generic object tables + replay; keep shell, isolation, readback) | V:480 | seam + ABI | L |
+| Re-target old-seam isolated Rust probe to new ABI | W:686–687 | ABI | S |
+| Replay Yang output in headless/native/Chrome; unchanged executors across §9 workloads | V:495, 510 | P2 composer + fixtures | M |
+| Cross-host parity, P3 `dao.nao.wgpu.jolt` leg (3 workloads, ≤2/255 SDR) | W:847, 921–926; V:522 | seam + replay | M |
+| W2 encode qualification (p95 ≤2 ms AND ≤1.10× matched baseline; independent Rust reader) | V:523; W:927–930 | P0 frozen baseline trace + codec | M |
+| Native boundary dispatch tests (decoders, stale epochs, u64 carry/borrow, destroy rc, readback timeout, loss/prefix saturation, malformed batches, present-after-acceptance failure) | V:520 | ABI + seam | M |
+| 22-export capability coverage audit as release gate | W:860–890, 931–934; V:376 | seam | M |
+| P3 offline fixtures: B pre-parsed glTF EDN+buffers, C predecoded NV12/P010 planes, pinned in Jing manifests | V:527, 474 | none (pin before runs) | M |
+| GUI contract update + flat-op producer removal after parity | V:475 | P2 GUI World emission | M |
+| Verify standalone Canvas/Flutter peer builds before deletion | V:483 | P2 peer migration | S |
+| Model binding P2/P3 leg (CPU+WGSL heat-ramp, velvet scattering, negative fixtures) | V:513 | P2 shared shaders | M |
+| Mac demo re-proof at P3 exit | V:495 | P0 demo + seam | S |
+| Atomic retirement cutover, rebuild, actual LOC delta audit | V:486, 495, 525 | all gates + Owner ratification | M |
+
+Claims P3 must honor (N): "It reuses copied vLLM kernels as subordinate numeric interpreters for explicit tensor effects emitted by Yin continuations" (N:29–31); "kernels do not own sessions, queues, causality, memory policy, or durable inference state" (N:38–39); "`dao.nao` does not own KV-cache bytes. It owns KV-cache meaning" (N:308); hot KV-cache is VRAM state, CPU side "should not carry or mutate raw K/V tensor bytes" (N:260–261). These constrain the ABI/codec/replay items above (no cache-byte ownership or kernel scheduling in the wgpu seam).
+
+## B. OWNER-RATIFICATION ITEMS P3 MUST PRESENT
+
+1. **Flutter Android GPU retirement + workload disposition** — V:484: "Removal requires explicit Owner ratification of Android GPU retirement and the disposition of affected workloads at P3 sign-off." V:495: "explicit Owner ratification of Flutter Android GPU retirement and workload disposition at P3 sign-off." W:855–857: "Baseline retirement stays behind P3 parity, W2, Mac demo, GUI/Canvas migration and owner ratification of Flutter Android GPU retirement and affected workload disposition."
+2. **Scope-contraction investment revisit** (bounds P3 investment) — V:498: "If product scope contracts to baseline rendering, revisit investment after P1 with the Owner."
+3. **Sign-off boundary: Flutter consumer-release evidence excluded** — V:533: "Flutter consumer-release evidence remains outside this roadmap."
+4. **Pre-run pin requiring authority sign-off: HDR tolerances** — V:522: "Pin separate linear HDR tolerances before runs."
+
+## C. RETIREMENT LIST (§7/§9 pre-deletion checklist)
+
+Umbrella gate (V:495): three-workload parity, W2, dispatch, Mac demo, GUI compiler+contract migration, standalone Canvas builds, Owner ratification; "Hold baseline on any failure." Umbrella falsifier (V:525): "Any native `.wgsl`, old decoder reachability, duplicate browser policy, upward event dependency or lost behavioral coverage."
+
+| Surface | Source | Falsification gate |
+|---|---|---|
+| P `lowering.cljc`, `validation.cljc` (untouched through P2) | V:470 | Replacement gates pass at P3 cutover; pure color/dash/segment predicates retained; lost behavioral coverage (V:525) |
+| P `wgpu_renderer.cljc`, `mock_wgpu.cljc` | V:476 | Encode/admission, async prefix, delayed-fact, retirement behavior transplanted into `dao.nao.wgpu.mock` + boundary tests first; 4-runtime custody parity on every migrated §5.1 invariant (W:835–838) |
+| P `wgsl.cljc` (Packed12F trio), W `web/wgsl.cljs`, N `{ui,mesh,mesh_unlit,post,cascades}.wgsl` | V:478 | Single Y `wgpu/shaders/*.cljc` corpus; specialization/entry-point tests migrated; `include_str!` deleted; any native `.wgsl` or per-host fork survives → fail (V:486, 525) |
+| P `binary.cljc`, `src/jolt/dao/postgraphics/wgpu.jolt` | V:479 | Checked-integer, mip-arithmetic, dispatch tests preserved; old decoder reachability → fail (V:525) |
+| W `web/gpu.cljs`, `web/gpu/{device,draw,lifecycle,resources}.cljs`, `web/pipeline.cljs`, `web/wgsl.cljs` | V:482 | Replaced by `yang.postgraphics.wgpu` + thin executor; duplicate browser policy → fail; `web.cljs` shell + `web/{xr,platform_view}.cljs` retained |
+| F `flutter/{gpu,texture}.cljd` (frozen v10 Impeller) | V:484 | Owner ratification (B1); Canvas stays supported; explicit unavailable-GPU requests fail visibly (V:447) |
+| Baseline wire: `:legacy-mock`, Layout-1, Layout-2 kinds 0..23, opcodes 0x15..0x1e | V:486 | No universal `Packed12F`, baked Rust shader, per-host fork or backwards transcoder survives |
+| 21 baseline test files `test/dao/postgraphics/` | V:525 | Each has mapped replacement; lost behavioral coverage → fail |
+| Frozen v10 CLJS build | V:494–495 | Removed together with native wire, GPU path, duplicate shaders only after sign-off; rebuild + LOC audit |
+
+Not P3 residuals: NWGP positional schema/custodian already deleted in P2 Wave D Unit 1 (V:477; merge `195b9287d`). N `lib.rs`/`context.rs`/`replay.rs` shells are kept, internals rewritten (V:480).
+
+## D. OPEN RISKS / AMBIGUITIES (named, not resolved)
+
+1. W:933 "Keep v11's per-runtime admission rows 5–8/24 unchanged" — V §9 table (V:506–525) has 20 gate rows; the "5–8/24" numbering does not map to the current table.
+2. V:495 P3 exit requires "Mac demo" but §9 defines no Mac-demo gate row; its evidence fixture is unnamed (only P0 exit, V:492).
+3. W:840 Unit-1 (P2) deletion precondition invokes "the independent P3 CPU decoder" — a P3 deliverable gates P2; sequencing dependency unresolved in both docs.
+4. V:484 "Keep any peer texture helpers independently" vs wholesale retirement of F `flutter/texture.cljd` — which helpers survive is unspecified.
+5. V:475 "remove flat-op producer after parity" — which parity (Unit-2 Chrome leg vs P3 cross-host leg) is not stated.
+6. V:523 W2's "1.10 × matched baseline p95" — the quiet-host capture rule (V:502) is stated for admission anchors; whether it binds the W2 matched-baseline comparison is unstated.
+7. W:654–655 (18-symbol proposal vs 22 layout-2 exports) vs W:663–664 (8-symbol minimal ABI); V:533 calls native symbol count a "design budget" — no pinned P3 symbol budget exists.
+8. N:308–314 cache-handle/VRAM split and local kernel host/device identity have no corresponding vocabulary in W §8.3's 22-export coverage table (W:866–890); how the P3 seam honors kernel subordination without touching KV-cache bytes is unaddressed in either P3 row.
+
+**Amendment context (approximation — reflog HEAD movements + frozen git snapshot, NOT `git log -- <path>`):** `b9b85b75c` "docs(nao-wgpu): apply unit1 gate ruling correction and refusal-replay gloss" (reflog HEAD:486, ts 1797629349) — the latest W amendment, correcting the Unit-1 gate text at W:835–847; `81c9a5882` merge `feat/postgraphics-v11-nao-wgpu-p2-polish` (HEAD:467, ts 1797351838); `2eea763c0` "docs(archive): dao stream wgpu layer 3 design thread … wave d briefs" (HEAD:476); snapshot: `7273facec` "test(nao-wgpu): allowlist wgpu store-op vocabulary sites in command validator", `195b9287d` Wave D1 atomic cutover merge (JVM 6167/467399, CLJS, CLJD, cargo 21/0 green), `dfedabdce` Wave C P3-hardening merge. Per-file amendment count/order for W could not be verified without shell.
