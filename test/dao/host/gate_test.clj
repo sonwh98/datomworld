@@ -815,7 +815,9 @@
    ;; from a fresh seed copy (never a published value)
    "src/cljc/dao/data/btree.cljc" {:m-entry 33}
    "src/cljc/dao/stream/chunks.cljc" {:m-entry 1}
-   "src/cljc/dao/jing/cbor.cljc" {:m-entry 8}
+   ;; W2 fragment-cache recalibration (collab findings 1797661549000,
+   ;; ruling 1797665655000) reduced the count from eight to six.
+   "src/cljc/dao/jing/cbor.cljc" {:m-entry 6}
    "src/cljc/dao/host/sign.cljc" {:secure-random 1, :m-entry 11}})
 
 

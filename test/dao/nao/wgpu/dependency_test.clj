@@ -51,17 +51,29 @@
       seen)))
 
 
+(defn- device-roots
+  [source extension]
+  (let [root (io/file source)
+        prefix (.toPath root)]
+    (into #{}
+          (comp (filter #(.isFile %))
+                (map #(str (.relativize prefix (.toPath %))))
+                (filter #(str/ends-with? % extension))
+                (map #(symbol (-> (subs % 0 (- (count %) (count extension)))
+                                  (str/replace #"[/\\]" ".")
+                                  (str/replace "_" "-")))))
+          (file-seq (io/file root "dao/nao/wgpu")))))
+
+
 (deftest device-source-import-closure
-  (let [roots (into #{}
-                    (comp (filter #(.isFile %))
-                          (map #(.getName %))
-                          (filter #(str/ends-with? % ".cljc"))
-                          (map #(symbol (str "dao.nao.wgpu." (subs % 0 (- (count %) 5))))))
-                    (file-seq (io/file "src/cljc/dao/nao/wgpu")))]
-    (is (<= 5 (count roots)))
+  (let [portable (device-roots "src/cljc" ".cljc")
+        browser (device-roots "src/cljs" ".cljs")]
+    (is (<= 5 (count portable)))
+    (is (contains? browser 'dao.nao.wgpu.web))
     (doseq [target [:clj :cljs :cljd :jolt]]
       (testing (name target)
-        (let [edges (graph target roots)]
+        (let [roots (if (= target :cljs) (into portable browser) portable)
+              edges (graph target roots)]
           (is (empty? (filter #(re-find #"^(dao\.postgraphics|yang|dao\.gui|yin\.vm|dao\.nao\.(inference|vllm))(\.|$)" (str %))
                               (keys edges))))
           (doseq [root roots]

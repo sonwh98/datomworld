@@ -13,6 +13,7 @@
   ([epoch options]
    {:boundary (boundary/open (get options :device :mock) epoch options)}))
 
+
 (defn accounting
   [{s :boundary}]
   (assoc (ledger/summary (:ledger s))
@@ -23,48 +24,47 @@
          :external-leases (count (:leases s))
          :prefix (:prefix s)))
 
+
 (defn event
   "Deliver a device fact or local evidence entry. Returns [mock emitted-output]."
   [{s :boundary :as mock} value]
   (let [[next output] (boundary/event s value)]
     [(assoc mock :boundary next) output]))
 
+
 (defn- dispatch-facts
-  [s c {:keys [submit complete? readback-data presentation-reason]
-        :or {submit :accept complete? true}}]
-  (let [request (:dao.nao.wgpu/request c)
-        sequence (word/add (:last-sequence s) word/one)
-        correlated {:dao.nao.wgpu/device (:device s) :dao.nao.wgpu/epoch (:epoch s)
-                    :dao.nao.wgpu/request request :dao.nao.wgpu/sequence sequence}
-        evidence #(assoc correlated :dao.nao.wgpu/event %)
+  [{:keys [plan correlation]} {:keys [submit complete? readback-data presentation-reason]
+                               :or {submit :accept complete? true}}]
+  (let [evidence #(assoc correlation :dao.nao.wgpu/event %)
         dispatched (evidence :dao.nao.wgpu/dispatched)
         completion (dissoc (evidence :dao.nao.wgpu/completed) :dao.nao.wgpu/request)
-        readback (get-in s [:pending request :readback])
-        {:keys [slot generation]} (get-in s [:pending request :presentation])
+        readback (:readback plan)
+        {:keys [slot generation attempt milestone]} (:surface-use plan)
         readback-fact (when readback
                         (assoc (evidence :dao.nao.wgpu/readback-ready) :dao.nao.wgpu/data
                                (or readback-data
                                    (base64/encode (bytes/alloc (first (:length readback)))))))]
     (case submit
       :validation-failed [(assoc (dissoc (evidence :dao.nao.wgpu/refused) :dao.nao.wgpu/sequence)
-                                :dao.nao.wgpu/reason :validation
-                                :dao.nao.wgpu/detail :dao.nao.wgpu/validation-failed)]
+                                 :dao.nao.wgpu/reason :validation
+                                 :dao.nao.wgpu/detail :dao.nao.wgpu/validation-failed)]
       :transport-error [dispatched (assoc (evidence :transport-error) :dao.nao.wgpu/reason :internal)]
       :unknown [dispatched (assoc (evidence :dao.nao.wgpu/acceptance-unknown) :dao.nao.wgpu/reason :timeout)]
       :reject (cond-> [dispatched (assoc (evidence :dao.nao.wgpu/execution-failed)
-                                        :dao.nao.wgpu/reason :validation) completion]
+                                         :dao.nao.wgpu/reason :validation) completion]
                 readback (conj (assoc (evidence :dao.nao.wgpu/readback-failed)
-                                     :dao.nao.wgpu/reason :validation)))
+                                      :dao.nao.wgpu/reason :validation)))
       (cond-> [dispatched (evidence :dao.nao.wgpu/submitted)]
-        slot (conj (assoc (evidence :dao.nao.wgpu/presented) :dao.nao.wgpu/surface slot :dao.nao.wgpu/generation generation
-                          :dao.nao.wgpu/attempt (:dao.nao.wgpu/attempt c)
-                          :dao.nao.wgpu/milestone (get-in s [:surfaces slot :milestone] :none)
-                          :dao.nao.wgpu/result (case presentation-reason
-                                                 :outdated :outdated
-                                                 nil :ok
-                                                 :failed)))
+        (:presentation plan) (conj (assoc (evidence :dao.nao.wgpu/presented) :dao.nao.wgpu/surface slot :dao.nao.wgpu/generation generation
+                                          :dao.nao.wgpu/attempt attempt
+                                          :dao.nao.wgpu/milestone (or milestone :none)
+                                          :dao.nao.wgpu/result (case presentation-reason
+                                                                 :outdated :outdated
+                                                                 nil :ok
+                                                                 :failed)))
         complete? (conj completion)
-        (and complete? readback-fact) (conj readback-fact)))))
+        (and complete? readback-fact) (conj (evidence :readback-unmapped) readback-fact)))))
+
 
 (defn execute
   "Append a command, apply the supplied evidence policy and return [mock trace]."
@@ -77,14 +77,14 @@
                      (and (= :transport-error (:submit options))
                           (some #(= :dispatch (:effect %)) (:effects opening)))
                      (assoc :dao.stream/outcome :dao.stream/transport-error))]]
-       (if-let [{:keys [effect command backing child request]} (first work)]
+       (if-let [{:keys [effect backing child request] :as task} (first work)]
          (let [s (:boundary mock)
                facts (case effect
-                       :dispatch (dispatch-facts s command options)
+                       :dispatch (dispatch-facts task options)
                        :destroy [{:dao.nao.wgpu/device (:device s)
                                   :dao.nao.wgpu/epoch (:epoch s)
                                   :dao.nao.wgpu/event (if (get options :destroy-success? true)
-                                                       :destroyed :destroy-failed)
+                                                        :destroyed :destroy-failed)
                                   :dao.nao.wgpu/request request :backing backing :child child}]
                        [])
                [mock effects trace]
@@ -96,6 +96,7 @@
            (recur mock (into (vec (next work)) effects) trace))
          [mock trace])))))
 
+
 (defn replay
   "Consume a finite sequence, returning a fresh trace and final accounting."
   [mock commands]
@@ -105,12 +106,14 @@
                              [mock []] commands)]
     {:mock mock :trace trace :accounting (accounting mock)}))
 
+
 (defn- transit!
   [cell f]
   (loop []
     (let [before @cell
           [after reply] (f before)]
       (if (compare-and-set! cell before after) reply (recur)))))
+
 
 (defn stream-handle
   "Attach a writer to host-owned mock state. Local evidence and ingress share
@@ -120,10 +123,15 @@
         descriptor {:dao.stream/type :dao.stream/wgpu :dao.stream/identity device :dao.nao.wgpu/backend :mock}]
     (reify
       stream/IDaoStreamDescriptor
-      (descriptor [_]
+      (descriptor
+        [_]
         {:dao.stream/outcome :dao.stream/ok :dao.stream/identity device :dao.stream/descriptor descriptor})
+
+
       stream/IDaoStreamWriter
-      (append! [_ command]
+
+      (append!
+        [_ command]
         (if-not (map? command)
           {:dao.stream/outcome :dao.stream/invalid-value}
           (transit! cell
@@ -136,8 +144,12 @@
                                       (assoc :dao.nao.wgpu/epoch (:epoch s)))
                             [next trace] (execute m command)]
                         [next (assoc (first trace) :facts (into [] (mapcat :facts) trace))])))))
+
+
       stream/IDaoStreamClosable
-      (close! [_]
+
+      (close!
+        [_]
         (transit! cell
                   (fn [m]
                     (let [[next reply] (event m {:dao.nao.wgpu/device device :dao.nao.wgpu/epoch (get-in m [:boundary :epoch])

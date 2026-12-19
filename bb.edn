@@ -11,6 +11,19 @@
   {:doc "Run headless wgpu readback/panic probes and verify production exports"
    :task (shell "bash" "tools/jolt-wgpu-build.sh" "probe")}
 
+  bench:p2-w2
+  {:doc "Measure the matched Jolt layout-2 and canonical W2 encode arms and verify their bytes with Rust."
+   :task (shell "bash" "bench/postgraphics/p2_w2.sh")}
+
+  demo:p2-chrome
+  {:doc "Run the Chrome WebGPU stream and fixture checks. --headless writes EDN and PNG evidence."
+   :task (apply shell "node" "demo/p2_server.mjs" *command-line-args*)}
+
+  demo:p2-headless
+  {:doc "Replay the P2 stream and fixture probes and write headless EDN and PNG evidence."
+   :task (shell "clojure" "-Sdeps" "{:aliases {:p2 {:extra-paths [\"src/dev\"]}}}"
+                "-M:p2" "-m" "dao.postgraphics.p2-headless")}
+
   demo:p1-shaders-mac
   {:doc "Live macOS SDL3/Metal window. --frames N limits attempts and cycles through six depth/output pairs on the first six frames. --allow-occluded permits zero presentations with GPU readback. D depth, O output, Space pause, Esc quit."
    :task (apply shell "node" "demo/p1_mac.mjs" *command-line-args*)}

@@ -8,40 +8,63 @@
             [dao.stream :as stream]
             [dao.stream.base64 :as base64]))
 
-(defn buffer [request id]
+
+(defn buffer
+  [request id]
   {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0]
    :dao.nao.wgpu/id id :dao.nao.wgpu/action :put :dao.nao.wgpu/kind :buffer :dao.nao.wgpu/size [256 0]
    :dao.nao.wgpu/next-revision [1 0] :dao.nao.wgpu/usage #{:copy-src :copy-dst}})
 
-(defn release [request]
+
+(defn release
+  [request]
   {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0]
    :dao.nao.wgpu/id :source :dao.nao.wgpu/action :release})
 
-(defn readback [request generation]
+
+(defn readback
+  [request generation]
   {:dao.nao.wgpu/op :dao.nao.wgpu/readback :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0]
    :dao.nao.wgpu/source {:resource :source :generation generation :revision [1 0]
-              :offset [0 0] :size [4 0]}})
+                         :offset [0 0] :size [4 0]}})
 
-(defn evidence [request event sequence]
+
+(defn evidence
+  [request event sequence]
   (cond-> {:dao.nao.wgpu/device :device :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/event event}
     request (assoc :dao.nao.wgpu/request [request 0])
     sequence (assoc :dao.nao.wgpu/sequence [sequence 0])))
 
-(defn append [s c] (first (boundary/append! s c)))
-(defn event [s f] (first (boundary/event s f)))
-(defn accept [s request sequence]
+
+(defn append
+  [s c]
+  (first (boundary/append! s c)))
+
+
+(defn event
+  [s f]
+  (first (boundary/event s f)))
+
+
+(defn accept
+  [s request sequence]
   (-> s
       (event (evidence request :dao.nao.wgpu/dispatched sequence))
       (event (evidence request :dao.nao.wgpu/submitted sequence))))
 
-(defn warm []
+
+(defn warm
+  []
   (-> (boundary/open :device 1)
       (append (buffer 1 :source))
       (accept 1 1)
       (event (evidence nil :dao.nao.wgpu/completed 1))))
 
-(defn- custody [s]
+
+(defn- custody
+  [s]
   (dissoc s :last-request :requests :request-order))
+
 
 (deftest zero-effect-refusals-and-duplicate-disposition
   (let [s (warm)
@@ -53,6 +76,7 @@
     (is (identical? s conflict))
     (is (= (custody s) (custody stale)))
     (is (= :stale (get-in out [:facts 0 :dao.nao.wgpu/reason])))))
+
 
 (deftest early-prefix-and-unknown-acceptance
   (let [s (append (warm) (readback 2 1))
@@ -67,17 +91,33 @@
     (is (= [2 0] (:prefix accepted)))
     (is (get-in accepted [:pending [2 0] :retired?]))))
 
+
+(defn- destroy-readback
+  [s request]
+  (event s (assoc (evidence nil :destroyed nil) :backing [:readback [request 0]])))
+
+
 (deftest readback-staging-outlives-retirement
   (let [s (-> (warm)
               (append (readback 2 1))
               (accept 2 2)
+              (event (evidence 2 :readback-unmapped 2))
               (event (evidence nil :dao.nao.wgpu/completed 2)))
-        before (ledger/summary (:ledger s))
-        [done out] (boundary/event s
-                       (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2) :dao.nao.wgpu/data "AAAAAA=="))]
-    (is (= [65536 0] (get-in before [:prospective :readback])))
+        [awaiting out] (boundary/event s
+                                       (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2)
+                                              :dao.nao.wgpu/data "AAAAAA=="))
+        [destroy] (:effects out)
+        wrong (destroy-readback awaiting 3)
+        done (destroy-readback awaiting 2)]
+    (is (= :destroy (:effect destroy)))
+    (is (= [:readback [2 0]] (:backing destroy)))
+    (is (= :live (get-in s [:ledger :entries [:readback [2 0]] :phase])))
+    (is (= :quarantined-destroy (get-in awaiting [:ledger :entries [:readback [2 0]] :phase])))
+    (is (= awaiting wrong))
     (is (= [0 0] (get-in (ledger/summary (:ledger done)) [:prospective :readback])))
+    (is (= (ledger/summary (:ledger (warm))) (ledger/summary (:ledger done))))
     (is (= [2 0] (get-in out [:facts 0 :dao.nao.wgpu/request])))))
+
 
 (deftest deterministic-eviction-waits-for-confirmation
   (let [s (boundary/open :device 1 {:budgets {:device [131072 0]}})
@@ -91,17 +131,21 @@
         [reclaim eviction] (boundary/append! s (buffer 3 :next))
         destroy (first (:effects eviction))
         [reserved out] (boundary/event reclaim
-                          (assoc (evidence 3 :destroyed nil) :backing (:backing destroy)))]
+                                       (assoc (evidence 3 :destroyed nil) :backing (:backing destroy)))]
     (is (= :old (get-in eviction [:facts 0 :dao.nao.wgpu/id])))
-    (is (= {:effect :destroy :backing [1 1] :request [3 0] :child nil} destroy))
+    (is (= {:effect :destroy :backing [1 1] :request [3 0] :child nil
+            :scope {:epoch 1 :kind :backing}} destroy))
     (is (= 2 (:backings (ledger/summary (:ledger reclaim)))))
     (is (= :dispatch (get-in out [:effects 0 :effect])))
     (is (= 2 (:backings (ledger/summary (:ledger reserved)))))))
 
-(defn put-done [s command sequence]
+
+(defn put-done
+  [s command sequence]
   (let [request (first (:dao.nao.wgpu/request command))]
     (-> s (append command) (accept request sequence)
         (event (evidence nil :dao.nao.wgpu/completed sequence)))))
+
 
 (deftest replacement-pins-the-old-generation
   (let [s (-> (warm) (append (readback 2 1)) (accept 2 2))
@@ -113,6 +157,7 @@
     (is (= :live (get-in s [:ledger :entries [1 1] :phase])))
     (is (= :quarantined-destroy (get-in retired [:ledger :entries [1 1] :phase])))
     (is (= [1 1] (get-in out [:effects 0 :backing])))))
+
 
 (deftest child-destruction-precedes-parent-debit
   (let [s (-> (warm)
@@ -135,6 +180,7 @@
     (is (= [65536 0] (get-in (ledger/summary (:ledger s)) [:prospective :device])))
     (is (zero? (:backings (ledger/summary (:ledger done)))))))
 
+
 (deftest external-lease-returns-once-after-fence-and-destroy
   (let [c {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [1 0]
            :dao.nao.wgpu/id :source :dao.nao.wgpu/action :put :dao.nao.wgpu/kind :import :dao.nao.wgpu/next-revision [1 0]
@@ -154,6 +200,7 @@
     (is (identical? done same-done))
     (is (empty? (:effects replay)))))
 
+
 (deftest gap-fences-the-epoch-and-stale-evidence
   (let [s (-> (warm) (append (readback 2 1)) (accept 2 2))
         [lost out] (boundary/event s (evidence nil :facts-gap nil))
@@ -168,10 +215,13 @@
     (is (= 2 (:backings (ledger/summary (get-in fresh [:isolated 1 :ledger])))))
     (is (empty? (:isolated proved)))))
 
-(defn texture [request id format]
+
+(defn texture
+  [request id format]
   {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0]
    :dao.nao.wgpu/id id :dao.nao.wgpu/action :put :dao.nao.wgpu/kind :texture :dao.nao.wgpu/next-revision [1 0]
    :dao.nao.wgpu/format format :dao.nao.wgpu/extent [3 2 1] :dao.nao.wgpu/usage #{:copy-src :render-attachment}})
+
 
 (deftest correlates-readback-and-execution-failure
   (let [m (mock/open 1 {:device :device})
@@ -192,32 +242,40 @@
     (is (= [1 0] (:prefix (mock/accounting unchanged))))
     (is (= [[2 0] :dao.nao.wgpu/refused :dao.nao.wgpu/validation-failed] ((juxt :dao.nao.wgpu/request :dao.nao.wgpu/event :dao.nao.wgpu/detail) refusal)))))
 
+
 (deftest timeout-cancels-delivery-without-dropping-staging
   (let [s (-> (warm) (append (readback 2 1)) (accept 2 2)
               (event (evidence 2 :readback-cancel nil)))
         s (event s (evidence nil :dao.nao.wgpu/completed 2))
-        [done out] (boundary/event s (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2) :dao.nao.wgpu/data "AAAAAA=="))]
-    (is (= [65536 0] (get-in (ledger/summary (:ledger s)) [:prospective :readback])))
-    (is (= [0 0] (get-in (ledger/summary (:ledger done)) [:prospective :readback])))
+        [held early] (boundary/event s (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2) :dao.nao.wgpu/data "AAAAAA=="))
+        [awaiting out] (boundary/event held (evidence 2 :readback-unmapped 2))]
+    (is (= [65536 0] (get-in (ledger/summary (:ledger held)) [:prospective :readback])))
+    (is (empty? (:effects early)))
+    (is (= :destroy (get-in out [:effects 0 :effect])))
+    (is (= [0 0] (get-in (ledger/summary (:ledger (destroy-readback awaiting 2))) [:prospective :readback])))
     (is (empty? (:facts out)))))
+
 
 (deftest standalone-ledger-estimates
   (is (= [196608 0] (ledger/texture-bytes 512 512 1 10 1 :bc1-rgba-unorm)))
   (is (= [131072 0] (ledger/texture-bytes 64 64 1 1 4 :depth24plus-stencil8)))
   (is (= [327680 0] (ledger/pipeline-bytes :shader-module [1 0]))))
 
+
 (deftest early-readback-is-delivered-once-after-certified-prefix
   (let [s (-> (warm) (append (readback 2 1)) (accept 2 2))
         ready (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2) :dao.nao.wgpu/data "AAAAAA==")
-        [early withheld] (boundary/event s ready)
+        [early withheld] (boundary/event (event s (evidence 2 :readback-unmapped 2)) ready)
         [retired delivered] (boundary/event early (evidence nil :dao.nao.wgpu/completed 2))
         [same duplicate] (boundary/event retired ready)]
     (is (empty? (:facts withheld)))
     (is (= [65536 0] (get-in (ledger/summary (:ledger early)) [:prospective :readback])))
     (is (= [2 0] (get-in delivered [:facts 1 :dao.nao.wgpu/request])))
-    (is (= [0 0] (get-in (ledger/summary (:ledger retired)) [:prospective :readback])))
+    (is (= :destroy (get-in delivered [:effects 0 :effect])))
+    (is (= [0 0] (get-in (ledger/summary (:ledger (destroy-readback retired 2))) [:prospective :readback])))
     (is (identical? same retired))
     (is (empty? (:facts duplicate)))))
+
 
 (deftest stale-dedup-floor-never-reexecutes
   (let [s (boundary/open :device 1 {:dedup-count 1})
@@ -227,6 +285,7 @@
     (is (= [[2 0]] (:request-order same)))
     (is (= :stale (get-in result [:facts 0 :dao.nao.wgpu/reason])))
     (is (empty? (:effects result)))))
+
 
 (deftest sixteen-resources-stay-resident-with-repeated-reads
   (let [commands (mapv #(buffer % (keyword (str "buffer-" %))) (range 1 17))
@@ -245,6 +304,7 @@
     (is (= 16 (get-in a [:accounting :backings])))
     (is (= [1048576 0] (get-in a [:accounting :prospective :device])))))
 
+
 (deftest surfaces-share-device-budget
   (let [config (fn [request slot]
                  {:dao.nao.wgpu/op :dao.nao.wgpu/surface :dao.nao.wgpu/epoch 1
@@ -259,6 +319,7 @@
     (is (= 2 (count (:surfaces s))))
     (is (= (custody s) (custody same)))
     (is (= :capacity (get-in out [:facts 0 :dao.nao.wgpu/reason])))))
+
 
 (deftest lease-count-ceiling-includes-all-resident-imports
   (let [token #(keyword "lease" (str "frame-" %))
@@ -276,6 +337,7 @@
     (is (= 32 (count (:leases full))))
     (is (= [2097152 0] (get-in (ledger/summary (:ledger full)) [:prospective :import])))
     (is (= :capacity (get-in out [:facts 0 :dao.nao.wgpu/reason])))))
+
 
 (deftest atlas-successors-wait-in-order-and-partial-write-isolates
   (let [s (boundary/open :device 1 {:atlas-ids #{:source}})
@@ -303,12 +365,13 @@
     (is (empty? (:effects second-wait)))
     (is (= [5 0] (:last-request same)))
     (is (= :stale (get-in duplicate [:facts 0 :dao.nao.wgpu/reason])))
-    (is (= [3 0] (get-in first-dispatch [:effects 0 :command :dao.nao.wgpu/request])))
-    (is (= [4 0] (get-in second-dispatch [:effects 0 :command :dao.nao.wgpu/request])))
+    (is (= [3 0] (get-in first-dispatch [:effects 0 :correlation :dao.nao.wgpu/request])))
+    (is (= [4 0] (get-in second-dispatch [:effects 0 :correlation :dao.nao.wgpu/request])))
     (is (= [2 0] (get-in s [:backings [1 1] :revision])))
     (is (= :lost (:status lost)))
     (is (get-in lost [:backings [1 1] :unreadable?]))
     (is (= :dao.nao.wgpu/lost (get-in failure [:facts 1 :dao.nao.wgpu/event])))))
+
 
 (deftest budget-admission-resumes-after-certified-retirement
   (let [s (boundary/open :device 1 {:budgets {:device [131072 0]}})
@@ -329,6 +392,7 @@
     (is (identical? reserved same))
     (is (empty? (:effects duplicate)))))
 
+
 (deftest transient-staging-deduplicates-throttles-and-reaps
   (let [start (mock/open 1 {:device :device :max-in-flight 32})
         [warm _] (mock/execute start (buffer 1 :source))
@@ -346,7 +410,7 @@
         aged (reduce
                (fn [m n]
                  (first (mock/execute m {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/epoch 1
-                                          :dao.nao.wgpu/request [n 0] :dao.nao.wgpu/steps []})))
+                                         :dao.nao.wgpu/request [n 0] :dao.nao.wgpu/steps []})))
                retired (range 18 22))]
     (is (= 16 (:in-flight (mock/accounting full))))
     (is (= [65536 0] (get-in (mock/accounting full) [:prospective :transient])))
@@ -355,21 +419,30 @@
     (is (= [65536 0] (get-in (mock/accounting retired) [:prospective :transient])))
     (is (= [0 0] (get-in (mock/accounting aged) [:prospective :transient])))))
 
+
 (def plane-lease :camera/frame)
 
-(defn- plane [request id format]
+
+(defn- plane
+  [request id format]
   (assoc (texture request id format) :dao.nao.wgpu/extent [2 2 1] :dao.nao.wgpu/lease plane-lease
          :dao.nao.wgpu/usage #{:sampled :copy-src}))
 
-(defn- program-command [request id code bindings]
+
+(defn- program-command
+  [request id code bindings]
   {:dao.nao.wgpu/op :dao.nao.wgpu/program :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0]
    :dao.nao.wgpu/id id :dao.nao.wgpu/wgsl code :dao.nao.wgpu/digest (jing/blake3 code) :dao.nao.wgpu/bindings bindings :dao.nao.wgpu/vertex []})
 
-(defn- compute-pass [request program op]
+
+(defn- compute-pass
+  [request program op]
   {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0]
    :dao.nao.wgpu/steps [{:kind :compute :ops [(merge {:program program :entry "main" :dispatch [1 1 1]} op)]}]})
 
-(defn- planar-state []
+
+(defn- planar-state
+  []
   (let [planes {:video/y {:format :r8unorm :extent [2 2 1]}
                 :video/uv {:format :rg8unorm :extent [2 2 1]}}
         code (str "@group(0) @binding(0) var y: texture_2d<f32>;\n"
@@ -378,15 +451,17 @@
         bindings [[[0 0] :texture #{:compute} {:sample :float :dim :2d}]
                   [[0 1] :texture #{:compute} {:sample :float :dim :2d}]]]
     (-> (boundary/open :device 1 {:imports {plane-lease {:bytes [65536 0] :valid? true
-                                                       :fence-required? true :planes planes}}})
+                                                         :fence-required? true :planes planes}}})
         (put-done (plane 1 :video/y :r8unorm) 1)
         (put-done (plane 2 :video/uv :rg8unorm) 2)
         (put-done (program-command 3 :video/convert code bindings) 3))))
+
 
 (def plane-reader
   (compute-pass 4 :video/convert
                 {:bind {[0 0] {:resource :video/y :generation 1 :revision [1 0]}
                         [0 1] {:resource :video/uv :generation 2 :revision [1 0]}}}))
+
 
 (deftest pending-and-unknown-planar-consumers-survive-epoch-loss
   (let [start (planar-state)
@@ -408,12 +483,13 @@
     (is (= #{[1 1] [1 2]} (get-in pending [:leases plane-lease :backings])))
     (is (= (get-in pending [:pending [4 0] :pins]) (get-in unknown [:pending [4 0] :pins])))
     (is (= #{[1 1] [1 2]} (into #{} (filter #(and (integer? (first %)) (= 1 (first %))))
-                                 (get-in pending [:pending [4 0] :pins]))))
+                                (get-in pending [:pending [4 0] :pins]))))
     (is (= [3 0] (:prefix unknown)))
     (is (= :unknown (get-in fresh [:isolated 1 :pending [4 0] :status])))
     (is (empty? (:effects down)))
     (is (= [{:effect :return-lease :lease plane-lease :epoch 1}] (:effects returned)))
     (is (empty? (:effects repeated)))))
+
 
 (deftest planar-lease-remains-until-both-members-retire
   (let [s (-> (planar-state) (append plane-reader) (accept 4 4)
@@ -432,35 +508,112 @@
     (is (empty? (:effects fenced)))
     (is (= 1 (count (filter #(= :bind-group (first (:child %))) trail))))
     (is (= #{[1 1] [1 2]} (into #{} (keep #(when (and (= :destroy (:effect %)) (nil? (:child %)))
-                                                  (:backing %))) trail)))
+                                             (:backing %))) trail)))
     (is (= {:effect :return-lease :lease plane-lease} (last trail)))
     (is (empty? (:leases s)))
     (is (= [0 0] (get-in (ledger/summary (:ledger s)) [:prospective :import])))))
 
-(defn- configure [request slot generation]
+
+(defn- configure
+  [request slot generation]
   {:dao.nao.wgpu/op :dao.nao.wgpu/surface :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0] :dao.nao.wgpu/action :configure
    :dao.nao.wgpu/slot slot :dao.nao.wgpu/generation generation :dao.nao.wgpu/extent [16 16] :dao.nao.wgpu/format :rgba8unorm
    :dao.nao.wgpu/alpha :opaque :dao.nao.wgpu/transfer :srgb})
 
-(defn- render-to [request slot generation op]
+
+(defn- render-to
+  [request slot generation op]
   {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0] :dao.nao.wgpu/attempt [:render/frame request]
    :dao.nao.wgpu/present? true :dao.nao.wgpu/surface {:slot slot :generation generation}
    :dao.nao.wgpu/steps [{:kind :render :colors [{:target :surface :load :clear :store :store :clear [0 0 0 1]}]
-              :ops [(merge {:program :gpu/mesh :entry {:vertex "vs" :fragment "fs"}
-                            :draw {:count 3} :dao.nao.wgpu/stencil-reference 0} op)]}]})
+                         :ops [(merge {:program :gpu/mesh :entry {:vertex "vs" :fragment "fs"}
+                                       :draw {:count 3} :dao.nao.wgpu/stencil-reference 0} op)]}]})
+
 
 (def demo-wgsl
   (str "@vertex fn vs() -> @builtin(position) vec4f {return vec4f(0);}\n"
        "@vertex fn other() -> @builtin(position) vec4f {return vec4f(1);}\n"
        "@fragment fn fs() -> @location(0) vec4f {return vec4f(1);}"))
 
+
 (def surface-options
   {:device :device :surfaces {:a {:backings 2 :milestone :native-present-return}
-                             :b {:backings 2 :milestone :native-present-return}
-                             :c {:backings 2 :milestone :native-present-return}}})
+                              :b {:backings 2 :milestone :native-present-return}
+                              :c {:backings 2 :milestone :native-present-return}}})
 
-(defn- pipeline-keys [s]
+
+(deftest aligned-upload-staging-pitch-and-charge
+  (let [buffer {:kind :buffer}
+        texture {:kind :texture :format :rgba8unorm :extent [128 4 3]
+                 :mips 1 :dimension :2d-array}
+        copy {:extent [65 2 2] :origin [1 1 1]
+              :layout {:bytes-per-row 260 :rows-per-image 2}}]
+    (is (= {:length 16 :charge 16}
+           (boundary/aligned-upload buffer {:data "AAAAAAAAAAAAAAAAAAAAAA=="})))
+    (is (= {:length 17 :charge 32}
+           (boundary/aligned-upload buffer {:data "AAAAAAAAAAAAAAAAAAAAAAA="})))
+    (is (= {:pitch 512 :row-bytes 260 :rows 2 :charge 2048
+            :extent [65 2 2] :origin [1 1 1]}
+           (boundary/aligned-upload texture copy)))
+    (is (= {:pitch 256 :row-bytes 256 :rows 2 :charge 1024
+            :extent [64 2 2] :origin [1 1 1]}
+           (boundary/aligned-upload texture (assoc copy :extent [64 2 2]))))))
+
+
+(deftest aligned-upload-staging-option-preserves-command-and-changes-physical-charge
+  (let [s (warm)
+        c {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/epoch 1
+           :dao.nao.wgpu/request [2 0] :dao.nao.wgpu/steps []
+           :dao.nao.wgpu/uploads [{:resource :source :generation 1
+                                   :dao.nao.wgpu/expected-revision [1 0]
+                                   :dao.nao.wgpu/next-revision [2 0]
+                                   :data "AQIDBA=="}]}
+        [packed packed-out] (boundary/append! s c)
+        [aligned aligned-out] (boundary/append! (assoc-in s [:options :aligned-upload-staging?] true) c)
+        packed-plan (get-in packed [:pending [2 0]])
+        aligned-plan (get-in aligned [:pending [2 0]])]
+    (is (= [4 0] (:upload-bytes packed-plan)))
+    (is (= [16 0] (:upload-bytes aligned-plan)))
+    (is (not= (:upload-key packed-plan) (:upload-key aligned-plan)))
+    (doseq [out [packed-out aligned-out]]
+      (is (= :dao.stream/ok (:dao.stream/outcome out)))
+      (is (= (command/normalize c) (get-in out [:effects 0 :plan :command]))))))
+
+
+(deftest synchronous-presentation-retries-without-consuming-request-under-budget-pressure
+  (let [source-size [(count demo-wgsl) 0]
+        module (first (ledger/pipeline-bytes :shader-module source-size))
+        pipeline (first (ledger/pipeline-bytes :render-pipeline source-size))
+        options (assoc surface-options :budgets {:device [(+ module pipeline (* 3 65536)) 0]})
+        s (-> (boundary/open :device 1 options)
+              (put-done (configure 1 :a 1) 1)
+              (put-done (program-command 2 :gpu/mesh demo-wgsl []) 2)
+              (put-done (assoc (buffer 3 :source) :dao.nao.wgpu/reconstructible? true
+                               :dao.nao.wgpu/digest (jing/blake3 "seed")) 3)
+              (append (readback 4 1))
+              (accept 4 4))
+        command (render-to 5 :a 1 {})
+        [waiting async] (boundary/append! s command)
+        synchronous (assoc-in s [:options :synchronous-presentation?] true)
+        [same full] (boundary/append! synchronous command)
+        retired (event same (evidence nil :dao.nao.wgpu/completed 4))
+        [reclaim effects] (boundary/append! retired command)
+        [reserved resumed] (boundary/event reclaim (assoc (evidence 5 :destroyed nil)
+                                                          :backing [1 1]))]
+    (is (= :waiting-budget (get-in waiting [:pending [5 0] :status])))
+    (is (= {:dao.stream/outcome :dao.stream/ok :facts [] :effects []} async))
+    (is (identical? synchronous same))
+    (is (= {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true
+            :facts [] :effects []} full))
+    (is (= [1 1] (get-in effects [:effects 0 :backing])))
+    (is (= [5 0] (get-in reserved [:surface-credits :a])))
+    (is (= :dispatch (get-in resumed [:effects 0 :effect])))))
+
+
+(defn- pipeline-keys
+  [s]
   (into #{} (filter #(= :pipeline (first %))) (keys (get-in s [:ledger :entries]))))
+
 
 (deftest signatures-include-static-state-and-exclude-dynamic-stencil-reference
   (let [s (-> (boundary/open :device 1 surface-options)
@@ -480,6 +633,7 @@
     (is (= key (key-for (first variants))))
     (is (= 5 (count (set (cons key (map key-for (rest variants)))))))))
 
+
 (deftest presentation-credit-fences-outdated-generation
   (let [s (-> (boundary/open :device 1 surface-options)
               (put-done (configure 1 :a 1) 1)
@@ -489,8 +643,8 @@
         s (-> same (append (render-to 5 :a 1 {})) (accept 5 4))
         [unchanged full] (boundary/append! s (render-to 6 :a 1 {}))
         [s outdated] (boundary/event s (assoc (evidence 5 :dao.nao.wgpu/presented 4)
-                                            :dao.nao.wgpu/attempt [:render/frame 5] :dao.nao.wgpu/surface :a
-                                            :dao.nao.wgpu/generation 1 :dao.nao.wgpu/result :outdated))
+                                              :dao.nao.wgpu/attempt [:render/frame 5] :dao.nao.wgpu/surface :a
+                                              :dao.nao.wgpu/generation 1 :dao.nao.wgpu/result :outdated))
         [no-effect stale] (boundary/append! s (render-to 6 :a 1 {}))
         s (-> no-effect (event (evidence nil :dao.nao.wgpu/completed 4)) (put-done (configure 7 :a 2) 5))]
     (is (identical? same (first (boundary/append! same (configure 4 :c 1)))))
@@ -503,6 +657,7 @@
     (is (= 2 (get-in s [:surfaces :a :generation])))
     (is (= 1 (get-in s [:surfaces :b :generation])))))
 
+
 (deftest settled-acceptance-cannot-be-replaced-by-contradictory-evidence
   (let [s (-> (warm) (append (readback 2 1)) (accept 2 2))]
     (doseq [fault [(evidence 2 :dao.nao.wgpu/submitted 2)
@@ -512,6 +667,7 @@
                    (evidence nil :dao.nao.wgpu/completed 3)]]
       (is (= [s {:facts [] :effects []}] (boundary/event s fault))))))
 
+
 (deftest failed-child-or-backing-cleanup-remains-quarantined
   (let [start (boundary/open :device 1 {:budgets {:device [65536 0]}})
         c (assoc (buffer 1 :source) :dao.nao.wgpu/reconstructible? true :dao.nao.wgpu/digest (jing/blake3 "seed"))
@@ -520,9 +676,9 @@
       (let [start (cond-> start child (assoc-in [:backing-children [1 1]] [child]))
             [waiting out] (boundary/append! start (buffer 2 :next))
             [failure response] (boundary/event waiting (assoc (evidence 2 :destroy-failed nil)
-                                                               :backing [1 1] :child child))
+                                                              :backing [1 1] :child child))
             [same late] (boundary/event failure (assoc (evidence 2 :destroyed nil)
-                                                        :backing [1 1] :child child))]
+                                                       :backing [1 1] :child child))]
         (is (= child (get-in out [:effects 0 :child])))
         (is (= :dao.nao.wgpu/execution-failed (get-in response [:facts 0 :dao.nao.wgpu/event])))
         (is (= :quarantined-destroy (get-in failure [:ledger :entries [1 1] :phase])))
@@ -530,6 +686,7 @@
         (is (nil? (get-in failure [:pending [2 0]])))
         (is (identical? failure same))
         (is (empty? (:effects late)))))))
+
 
 (deftest budget-suspended-pass-pins-transitive-closure
   (let [code "@group(0) @binding(0) var<uniform> value: vec4f; @compute @workgroup_size(1) fn main() {}"
@@ -554,10 +711,11 @@
     (is (= [1 1] (get-in began [:effects 0 :backing])))
     (is (= :dispatch (get-in out [:effects 0 :effect])))))
 
+
 (deftest combined-surface-occupancy-and-pipeline-sublimit
   (let [code "@compute @workgroup_size(1) fn main() {}"
         s (-> (boundary/open :device 1 (assoc surface-options :budgets
-                                             {:device [589824 0] :pipeline [327680 0]}))
+                                              {:device [589824 0] :pipeline [327680 0]}))
               (put-done (configure 1 :a 1) 1)
               (put-done (configure 2 :b 1) 2)
               (put-done (program-command 3 :compute/a code []) 3)
@@ -568,6 +726,7 @@
     (is (= [589824 0] (get-in (ledger/summary (:ledger s)) [:prospective :device])))
     (is (= (custody same) (custody s)))
     (is (= :capacity (get-in declined [:facts 0 :dao.nao.wgpu/reason])))))
+
 
 (defn- pan-scene
   []
@@ -594,6 +753,7 @@
                     (range 16))]
     {:setup (into [(configure 1 :a 1) program] cat pairs) :draws draws}))
 
+
 (deftest thousand-frame-pan-reuses-image-vertex-and-pipeline-backing
   (let [{:keys [setup draws]} (pan-scene)
         warm (:mock (mock/replay (mock/open 1 surface-options) setup))
@@ -608,6 +768,7 @@
     (is (= [35 0] (get-in first-frame [:boundary :ledger :allocation-sequence])))
     (is (= [35 0] (get-in end [:boundary :ledger :allocation-sequence])))
     (is (= (mock/accounting first-frame) (assoc (mock/accounting end) :prefix [35 0])))))
+
 
 (deftest writer-only-ingress-orders-competing-producers-and-retries
   (let [handle (mock/open-stream 1 {:device :device :dedup-count 2 :surfaces (:surfaces surface-options)})
@@ -630,17 +791,22 @@
     (is (empty? (:facts (stream/close! handle))))
     (is (= :dao.stream/closed (:dao.stream/outcome (write draw))))))
 
-(defn- patch-buffer [request revision data]
+
+(defn- patch-buffer
+  [request revision data]
   {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0] :dao.nao.wgpu/action :patch :dao.nao.wgpu/kind :buffer
    :dao.nao.wgpu/id :source :dao.nao.wgpu/generation 1 :dao.nao.wgpu/expected-revision [revision 0]
    :dao.nao.wgpu/next-revision [(inc revision) 0] :dao.nao.wgpu/offset [0 0] :dao.nao.wgpu/data data})
 
-(defn- refused-without-effects [s command]
+
+(defn- refused-without-effects
+  [s command]
   (let [[same reply] (boundary/append! s command)]
     (is (= (custody s) (custody same)))
     (is (empty? (:effects reply)))
     (is (or (= :dao.stream/invalid-value (:dao.stream/outcome reply))
             (= :dao.nao.wgpu/refused (get-in reply [:facts 0 :dao.nao.wgpu/event]))))))
+
 
 (deftest metadata-pitch-attachment-and-stale-version-mutation-matrix
   (let [texture (assoc (texture 1 :source :rgba8unorm) :dao.nao.wgpu/usage #{:sampled :copy-src :copy-dst :render-attachment})
@@ -650,8 +816,8 @@
         target {:resource :source :generation 1 :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0]}
         render {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [3 0]
                 :dao.nao.wgpu/steps [{:kind :render :colors [{:target target :load :clear :clear [0 0 0 0] :store :store}]
-                           :ops [{:program :gpu/mesh :entry {:vertex "vs" :fragment "fs"}
-                                  :dao.nao.wgpu/stencil-reference 1 :draw {:count 3}}]}]}
+                                      :ops [{:program :gpu/mesh :entry {:vertex "vs" :fragment "fs"}
+                                             :dao.nao.wgpu/stencil-reference 1 :draw {:count 3}}]}]}
         patch {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [3 0]
                :dao.nao.wgpu/action :patch :dao.nao.wgpu/id :source :dao.nao.wgpu/kind :texture :dao.nao.wgpu/generation 1
                :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0]
@@ -681,6 +847,7 @@
         (refused-without-effects fresh (assoc old :dao.nao.wgpu/request [5 0])))
       (refused-without-effects fresh (assoc (release 5) :dao.nao.wgpu/generation 1 :dao.nao.wgpu/expected-revision [1 0])))))
 
+
 (deftest storage-writes-check-versions-usage-access-and-failure
   (let [code "@group(0) @binding(0) var out: texture_storage_2d<rgba8unorm, write>; @compute @workgroup_size(1) fn main() {}"
         program (program-command 2 :gpu/store code [[[0 0] :storage-texture #{:compute}
@@ -708,10 +875,11 @@
     (is (get-in failed [:backings [1 1] :unreadable?]))
     (refused-without-effects failed read)
     (let [[rebuild out] (boundary/append! failed (assoc (texture 4 :source :rgba8unorm)
-                                                  :dao.nao.wgpu/generation 1 :dao.nao.wgpu/expected-revision [1 0]
-                                                  :dao.nao.wgpu/next-revision [2 0]))]
+                                                        :dao.nao.wgpu/generation 1 :dao.nao.wgpu/expected-revision [1 0]
+                                                        :dao.nao.wgpu/next-revision [2 0]))]
       (is (not (identical? rebuild failed)))
       (is (= :dispatch (get-in out [:effects 0 :effect]))))))
+
 
 (deftest mock-transport-error-reconciles-or-isolates
   (let [[m _] (mock/execute (mock/open 1 {:device :device}) (buffer 1 :source))
@@ -730,11 +898,14 @@
     (is (= [65536 0] (get-in (ledger/summary (:ledger completed)) [:prospective :transient])))
     (is (zero? (:backings (ledger/summary (:ledger torn)))))))
 
+
 (deftest readback-unmap-and-delivery-failures-hold-staging
   (doseq [[fault confirmation] [[:readback-unmap-failed :readback-unmapped]
                                 [:readback-delivery-failed :readback-delivery-settled]]]
     (let [s (-> (warm) (append (readback 2 1)) (accept 2 2)
-                (event (evidence nil :dao.nao.wgpu/completed 2)) (event (evidence 2 fault 2)))
+                (event (evidence 2 :readback-unmapped 2))
+                (event (evidence nil :dao.nao.wgpu/completed 2))
+                (event (evidence 2 fault 2)))
           fact (assoc (evidence 2 :dao.nao.wgpu/readback-ready 2) :dao.nao.wgpu/data "AAAAAA==")
           [held reply] (boundary/event s fact)
           [same _] (boundary/event held (evidence 2 confirmation 3))
@@ -742,12 +913,18 @@
       (is (empty? (:facts reply)))
       (is (identical? held same))
       (is (= [65536 0] (get-in (ledger/summary (:ledger held)) [:prospective :readback])))
-      (is (= [0 0] (get-in (ledger/summary (:ledger done)) [:prospective :readback])))
+      (is (empty? (:effects reply)))
+      (is (= :destroy (get-in delivered [:effects 0 :effect])))
+      (is (= [65536 0] (get-in (ledger/summary (:ledger done)) [:prospective :readback])))
+      (is (= [0 0] (get-in (ledger/summary (:ledger (destroy-readback done 2))) [:prospective :readback])))
       (is (= :dao.nao.wgpu/readback-ready (get-in delivered [:facts 0 :dao.nao.wgpu/event]))))))
 
-(defn- seeded-buffer [request]
+
+(defn- seeded-buffer
+  [request]
   (assoc (buffer request :source) :dao.nao.wgpu/reconstructible? true
          :dao.nao.wgpu/digest (jing/blake3-bytes (base64/decode "AAAAAA=="))))
+
 
 (deftest mixed-eviction-tie-break-and-exact-restore
   (let [code "@compute @workgroup_size(1) fn main() {}"
@@ -779,6 +956,7 @@
     (is (= [1 0] (get-in s' [:backings [1 1] :revision])))
     (is (= :dispatch (get-in (second (boundary/append! s' (readback 6 1))) [:effects 0 :effect])))))
 
+
 (deftest failed-staging-and-rollover-retain-charges-until-cleanup
   (let [s (-> (warm)
               (assoc-in [:ledger :budgets :transient] [65536 0])
@@ -789,7 +967,7 @@
         [reaped out] (boundary/event s (evidence nil :dao.nao.wgpu/completed 2))
         [clean _] (boundary/event reaped (assoc (evidence nil :destroyed nil) :backing stage))
         s (put-done clean (assoc (buffer 3 :source) :dao.nao.wgpu/generation 1 :dao.nao.wgpu/expected-revision [1 0]
-                                :dao.nao.wgpu/next-revision [2 0]) 3)
+                                 :dao.nao.wgpu/next-revision [2 0]) 3)
         a (assoc (patch-buffer 4 2 "AQIDBA==") :dao.nao.wgpu/generation 2)
         b (assoc (patch-buffer 5 3 "AgMEBQ==") :dao.nao.wgpu/generation 2)
         in-flight (-> s (append a) (accept 4 4))
@@ -815,6 +993,7 @@
     (is (= fresh-key (get-in reap [:effects 0 :backing])))
     (is (= :dispatch (get-in (second (boundary/append! reclaimed (assoc b :dao.nao.wgpu/request [9 0]))) [:effects 0 :effect])))))
 
+
 (deftest atlas-predispatch-refusal-cancels-descendants-before-competing-successors
   (let [s (-> (boundary/open :device 1 {:atlas-ids #{:source}})
               (put-done (buffer 1 :source) 1)
@@ -835,6 +1014,7 @@
     (is (= :dao.stream/full (:dao.stream/outcome duplicate)))
     (is (= [2 0] (get-in done [:backings [1 1] :revision])))))
 
+
 (deftest drain-failure-refuses-waiter-without-certifying-reader
   (let [s (-> (boundary/open :device 1 {:budgets {:device [131072 0]}})
               (put-done (seeded-buffer 1) 1)
@@ -849,13 +1029,15 @@
     (is (nil? (get-in settled [:pending [3 0]])))
     (is (= (:ledger s) (:ledger settled)))))
 
+
 (deftest pending-thirty-second-import-rejection-and-fresh-credit-reuse
   (let [id #(keyword "lease" (str "frame-" %))
         provider {:bytes [65536 0] :valid? true}
         imports (into {} (map #(vector (id %) provider)) (range 1 35))
-        import (fn [request token] {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0]
-                                    :dao.nao.wgpu/id (id token) :dao.nao.wgpu/action :put :dao.nao.wgpu/kind :import :dao.nao.wgpu/next-revision [1 0]
-                                    :dao.nao.wgpu/extent [2 2 1] :dao.nao.wgpu/format :rgba8unorm :dao.nao.wgpu/lease (id token)})
+        import (fn [request token]
+                 {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [request 0]
+                  :dao.nao.wgpu/id (id token) :dao.nao.wgpu/action :put :dao.nao.wgpu/kind :import :dao.nao.wgpu/next-revision [1 0]
+                  :dao.nao.wgpu/extent [2 2 1] :dao.nao.wgpu/format :rgba8unorm :dao.nao.wgpu/lease (id token)})
         s (reduce (fn [s n] (put-done s (import n n) n))
                   (boundary/open :device 1 {:imports imports}) (range 1 32))
         pending (append s (import 32 32))
@@ -873,7 +1055,9 @@
     (is (= 32 (count (:leases restored))))
     (is (contains? (:leases restored) (id 34)))))
 
-(defn render-eviction-trace []
+
+(defn render-eviction-trace
+  []
   (let [[module] (ledger/pipeline-bytes :shader-module [(count demo-wgsl) 0])
         [binary] (ledger/pipeline-bytes :render-pipeline [(count demo-wgsl) 0])
         {:keys [trace accounting]}
@@ -883,6 +1067,7 @@
                       (render-to 5 :a 1 {}) (render-to 6 :b 1 {}) (buffer 7 :pressure)])]
     [trace accounting]))
 
+
 (deftest render-presentation-eviction-trace-golden
   (let [[trace accounting :as replay] (render-eviction-trace)
         facts (mapcat :facts trace)]
@@ -890,6 +1075,7 @@
     (is (= [:source] (mapv :dao.nao.wgpu/id (filter #(= :dao.nao.wgpu/evicted (:dao.nao.wgpu/event %)) facts))))
     (is (= [7 0] (:prefix accounting)))
     (is (= "4a8cead569b5015a50b919b59b0dc9fafb6ea3db54000f2fc9778d92c17e8aff" (jing/blake3-bytes (jing/canonical-bytes replay))))))
+
 
 (deftest failed-program-and-surface-creates-release-only-after-destroy
   (let [start (boundary/open :device 1 surface-options)
@@ -913,25 +1099,28 @@
                 done))
             start commands)))
 
+
 (deftest one-step-refuses-read-plus-write-aliases
   (let [code "@compute @workgroup_size(1) fn main() {}"
         program (program-command 2 :gpu/store code [[[0 0] :read-only-storage #{:compute} {}]
-                                                     [[0 1] :storage #{:compute} {}]])
+                                                    [[0 1] :storage #{:compute} {}]])
         s (-> (boundary/open :device 1 surface-options)
               (put-done (assoc (buffer 1 :source) :dao.nao.wgpu/usage #{:storage}) 1)
               (put-done program 2)
               (put-done (assoc (texture 3 :image :rgba8unorm) :dao.nao.wgpu/usage #{:sampled :storage-binding}) 3)
               (put-done (program-command 4 :gpu/mesh demo-wgsl
-                                        [[[0 0] :texture #{:fragment} {:sample :float :dim :2d}]
-                                         [[0 1] :storage-texture #{:fragment} {:access :write-only :format :rgba8unorm :dim :2d}]]) 4)
+                                         [[[0 0] :texture #{:fragment} {:sample :float :dim :2d}]
+                                          [[0 1] :storage-texture #{:fragment} {:access :write-only :format :rgba8unorm :dim :2d}]]) 4)
               (put-done (configure 5 :a 1) 5))
-        binding (fn [id g] {[0 0] {:resource id :generation g :revision [1 0]}
-                            [0 1] {:resource id :generation g :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0]}})]
+        binding (fn [id g]
+                  {[0 0] {:resource id :generation g :revision [1 0]}
+                   [0 1] {:resource id :generation g :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0]}})]
     (doseq [c [(compute-pass 6 :gpu/store {:bind (binding :source 1)})
                (render-to 6 :a 1 {:bind (binding :image 2)})]]
       (let [[_ out] (boundary/append! s c)]
         (is (= :validation (get-in out [:facts 0 :dao.nao.wgpu/reason])))
         (is (empty? (:effects out)))))))
+
 
 (deftest two-ops-cannot-collapse-the-same-write-revision
   (let [program (program-command 2 :gpu/store "@compute @workgroup_size(1) fn main() {}"
@@ -940,7 +1129,7 @@
               (put-done (assoc (buffer 1 :source) :dao.nao.wgpu/usage #{:storage}) 1)
               (put-done program 2))
         c (compute-pass 3 :gpu/store {:bind {[0 0] {:resource :source :generation 1
-                                                   :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0]}}})
+                                                    :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0]}}})
         [op] (get-in c [:dao.nao.wgpu/steps 0 :ops])
         next (-> op (assoc-in [:bind [0 0] :dao.nao.wgpu/expected-revision] [2 0])
                  (assoc-in [:bind [0 0] :dao.nao.wgpu/next-revision] [3 0]))
@@ -950,6 +1139,7 @@
     (is (empty? (:effects rejected)))
     (is (= :dispatch (get-in out [:effects 0 :effect])))
     (is (= [3 0] (get-in admitted [:pending [3 0] :writes [1 1]])))))
+
 
 (deftest texture-creation-dimension-bounds-view-dimensions
   (let [s (boundary/open :device 1)
@@ -966,14 +1156,15 @@
       (is (= :2d (get-in s [:backings [1 1] :dimension])))
       (is (= :validation (get-in (second (boundary/append! s c)) [:facts 0 :dao.nao.wgpu/reason]))))))
 
+
 (deftest depth-and-stencil-clear-loads-require-their-quantities
   (let [s (put-done (boundary/open :device 1) (texture 1 :source :depth24plus-stencil8) 1)
         c {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [2 0]
            :dao.nao.wgpu/steps [{:kind :render :colors [] :ops []
-                      :depth-stencil {:target {:resource :source :generation 1
-                                               :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0]}
-                                      :depth-load :clear :depth-clear 0.5
-                                      :stencil-load :clear :stencil-clear 1}}]}]
+                                 :depth-stencil {:target {:resource :source :generation 1
+                                                          :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0]}
+                                                 :depth-load :clear :depth-clear 0.5
+                                                 :stencil-load :clear :stencil-clear 1}}]}]
     (is (command/valid? c))
     (is (seq (:effects (second (boundary/append! s c)))))
     (doseq [field [:depth-clear :stencil-clear]]
@@ -983,10 +1174,11 @@
         (is (identical? same s))
         (is (= :dao.stream/invalid-value (:dao.stream/outcome out)))))))
 
-(deftest retired-readback-cancel-and-failure-drop-staging
+
+(deftest retired-readback-cancel-and-failure-schedule-staging-destruction
   (let [reserved (append (warm) (readback 2 1))
         complete (evidence nil :dao.nao.wgpu/completed 2)
-        retired (-> reserved (accept 2 2) (event complete))
+        retired (-> reserved (accept 2 2) (event complete) (event (evidence 2 :readback-unmapped 2)))
         failed (-> reserved (event (evidence 2 :dao.nao.wgpu/dispatched 2))
                    (event (evidence 2 :dao.nao.wgpu/execution-failed 2)) (event complete))
         [cancelled reply] (boundary/event retired (evidence 2 :readback-cancel nil))
@@ -995,8 +1187,10 @@
     (is (= :dao.nao.wgpu/readback-failed (get-in reply [:facts 0 :dao.nao.wgpu/event])))
     (doseq [done [cancelled failed failed-after-retirement late]]
       (is (empty? (:pending done)))
-      (is (= [0 0] (get-in (ledger/summary (:ledger done)) [:prospective :readback]))))
+      (is (= :quarantined-destroy (get-in done [:ledger :entries [:readback [2 0]] :phase])))
+      (is (= [0 0] (get-in (ledger/summary (:ledger (destroy-readback done 2))) [:prospective :readback]))))
     (is (identical? failed late))))
+
 
 (deftest recovering-mock-handle-closes-current-epoch
   (let [cell (atom (mock/open 1 {:device :device}))
@@ -1007,6 +1201,7 @@
     (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! handle (buffer 1 :after)))))
     (is (empty? (:facts (stream/close! handle))))))
 
+
 (deftest refused-request-replays-and-cannot-be-reused
   (let [s (warm)
         bad (readback 2 9)
@@ -1016,7 +1211,7 @@
         command (buffer 3 :corrected)
         [admitted fresh] (boundary/append! rejected command)
         [terminal refused] (boundary/event admitted (assoc (evidence 3 :dao.nao.wgpu/refused nil)
-                                                          :dao.nao.wgpu/reason :validation))
+                                                           :dao.nao.wgpu/reason :validation))
         [same-terminal terminal-replay] (boundary/append! terminal command)]
     (is (= :stale (get-in refusal [:facts 0 :dao.nao.wgpu/reason])))
     (is (= (:ledger s) (:ledger rejected)))
@@ -1031,6 +1226,7 @@
     (is (= (:facts refused) (:facts terminal-replay)))
     (is (empty? (:effects terminal-replay)))))
 
+
 (deftest multisampled-target-refuses-patch-and-inline-upload
   (let [target (assoc (texture 1 :source :rgba8unorm) :dao.nao.wgpu/samples 4 :dao.nao.wgpu/usage #{:copy-dst :render-attachment})
         s (put-done (boundary/open :device 1) target 1)
@@ -1040,11 +1236,166 @@
                :dao.nao.wgpu/layout {:bytes-per-row 4 :rows-per-image 1} :dao.nao.wgpu/data "AAAAAA=="}
         pass {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/epoch 1 :dao.nao.wgpu/request [2 0] :dao.nao.wgpu/steps []
               :dao.nao.wgpu/uploads [(assoc (select-keys patch [:dao.nao.wgpu/expected-revision :dao.nao.wgpu/next-revision])
-                                 :resource :source :generation 1 :extent [1 1 1]
-                                 :layout (:dao.nao.wgpu/layout patch) :data (:dao.nao.wgpu/data patch))]}]
+                                            :resource :source :generation 1 :extent [1 1 1]
+                                            :layout (:dao.nao.wgpu/layout patch) :data (:dao.nao.wgpu/data patch))]}]
     (doseq [c [patch pass]]
       (let [[after reply] (boundary/append! s c)]
         (is (= :validation (get-in reply [:facts 0 :dao.nao.wgpu/reason])))
         (is (= (:ledger s) (:ledger after)))
         (is (empty? (:pending after)))
         (is (empty? (:effects reply)))))))
+
+
+(deftest expired-canvas-before-dispatch-fences-without-queue-acceptance
+  (let [opening (-> (boundary/open :device 1 surface-options)
+                    (put-done (configure 1 :a 1) 1)
+                    (put-done (program-command 2 :gpu/mesh demo-wgsl []) 2))
+        reserved (append opening (render-to 3 :a 1 {}))
+        fact (assoc (evidence 3 :surface-outdated nil)
+                    :surface-use (get-in reserved [:pending [3 0] :surface-use]))
+        [next output] (boundary/event reserved fact)
+        [_ stale] (boundary/append! next (render-to 4 :a 1 {}))]
+    (is (= reserved (event reserved (assoc-in fact [:surface-use :attempt] :attempt/other))))
+    (is (= (:last-sequence opening) (:last-sequence next)))
+    (is (empty? (:surface-credits next)))
+    (is (empty? (:surfaces next)))
+    (is (empty? (:pending next)))
+    (is (= [:dao.nao.wgpu/presented] (mapv :dao.nao.wgpu/event (:facts output))))
+    (is (= :stale (get-in stale [:facts 0 :dao.nao.wgpu/reason])))
+    (is (= 2 (get-in (put-done next (configure 5 :a 2) 3) [:surfaces :a :generation])))))
+
+
+(deftest admitted-copy-contains-resolved-coordinates
+  (let [s (-> (warm)
+              (put-done (assoc (texture 2 :image :rgba8unorm)
+                               :dao.nao.wgpu/extent [8 4 2] :dao.nao.wgpu/mips 2) 2)
+              (put-done (assoc (buffer 3 :destination) :dao.nao.wgpu/size [1024 0]) 3))
+        copy {:kind :copy :op :texture-to-buffer
+              :source {:resource :image :generation 2 :revision [1 0] :mip 1 :layer 1}
+              :destination {:resource :destination :generation 3 :offset [4 0]
+                            :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0]}
+              :layout {:bytes-per-row 256 :rows-per-image 2 :offset [8 0]}}
+        pass {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/epoch 1
+              :dao.nao.wgpu/request [4 0] :dao.nao.wgpu/steps [copy]}
+        [_ out] (boundary/append! s pass)
+        dispatch (first (:effects out))
+        [_ outside] (boundary/append! s (assoc-in pass [:dao.nao.wgpu/steps 0 :destination :offset] [768 0]))]
+    (is (= {:dao.nao.wgpu/device :device :dao.nao.wgpu/epoch 1
+            :dao.nao.wgpu/request [4 0] :dao.nao.wgpu/sequence [4 0]}
+           (:correlation dispatch)))
+    (is (= {:kind :copy :op :texture-to-buffer :extent [4 2 1]
+            :source {:backing [1 2] :origin [0 0 1] :mip 1 :aspect :all}
+            :destination {:backing [1 3] :offset [12 0]}
+            :layout {:bytes-per-row 256 :rows-per-image 2}}
+           (get-in dispatch [:plan :steps 0])))
+    (is (= :validation (get-in outside [:facts 0 :dao.nao.wgpu/reason])))
+    (is (empty? (:effects outside)))))
+
+
+(deftest bind-group-index-is-bounded-before-dispatch
+  (let [s (boundary/open :device 1)
+        program (fn [idx]
+                  (program-command 1 :gpu/sparse demo-wgsl
+                                   [[[idx 0] :uniform #{:vertex} {}]]))]
+    (is (= :dispatch (get-in (second (boundary/append! s (program 3))) [:effects 0 :effect])))
+    (doseq [idx [4 4294967295]]
+      (let [[next out] (boundary/append! s (program idx))]
+        (is (= :validation (get-in out [:facts 0 :dao.nao.wgpu/reason])))
+        (is (empty? (:effects out)))
+        (is (= (:ledger s) (:ledger next)))))))
+
+
+(deftest expired-non-presenting-surface-settles-admission
+  (let [opening (-> (boundary/open :device 1 surface-options)
+                    (put-done (configure 1 :a 1) 1)
+                    (put-done (program-command 2 :gpu/mesh demo-wgsl []) 2))
+        command (assoc (render-to 3 :a 1 {}) :dao.nao.wgpu/present? false)
+        [reserved dispatch] (boundary/append! opening command)
+        token (get-in dispatch [:effects 0 :plan :surface-use])
+        expired (assoc (evidence 3 :surface-outdated nil) :surface-use token)
+        [settled out] (boundary/event reserved expired)]
+    (is (= [1 [:surface :a 1]] ((juxt :generation :backing) token)))
+    (is (empty? (:surface-credits reserved)))
+    (is (= reserved (event reserved (assoc-in expired [:surface-use :generation] 2))))
+    (is (empty? (:pending settled)))
+    (is (empty? (:surfaces settled)))
+    (is (= :dao.nao.wgpu/refused (get-in out [:facts 0 :dao.nao.wgpu/event])))
+    (is (= :outdated (get-in out [:facts 0 :dao.nao.wgpu/detail])))
+    (is (= 2 (get-in (put-done settled (configure 4 :a 2) 3) [:surfaces :a :generation])))))
+
+
+(deftest provisional-destroy-failure-keeps-only-realized-rows-charged
+  (let [s (-> (boundary/open :device 1 surface-options)
+              (put-done (configure 1 :a 1) 1)
+              (put-done (program-command 2 :gpu/mesh demo-wgsl []) 2))
+        pass (render-to 3 :a 1 {})
+        pass (update-in pass [:dao.nao.wgpu/steps 0 :ops]
+                        (fn [[op]] [op (assoc-in op [:entry :vertex] "other")]))
+        [reserved _] (boundary/append! s pass)
+        [pipeline unused] (seq (get-in reserved [:pending [3 0] :new-pipelines]))
+        [rejected out] (boundary/event reserved (assoc (evidence 3 :dao.nao.wgpu/refused nil)
+                                                       :dao.nao.wgpu/reason :validation
+                                                       :realized #{pipeline}))
+        failed (event rejected (assoc (evidence nil :destroy-failed nil) :backing pipeline))
+        [closed _] (boundary/event failed (evidence nil :dao.nao.wgpu/closed nil))]
+    (is (empty? (:pending rejected)))
+    (is (empty? (:surface-credits rejected)))
+    (is (= [:destroy pipeline] ((juxt :effect :backing) (first (:effects out)))))
+    (is (= :dao.nao.wgpu/refused (get-in out [:facts 0 :dao.nao.wgpu/event])))
+    (is (nil? (get-in out [:facts 0 :realized])))
+    (is (= :reserved (get-in reserved [:ledger :entries unused :phase])))
+    (is (nil? (get-in rejected [:ledger :entries unused])))
+    (is (= :quarantined-destroy (get-in failed [:ledger :entries pipeline :phase])))
+    (is (= (:ledger failed) (:ledger closed)))
+    (is (= :dao.stream/closed (:dao.stream/outcome (second (boundary/append! closed pass)))))
+    (is (zero? (:backings (ledger/summary (:ledger (event closed (evidence nil :teardown-proven nil)))))))))
+
+
+(deftest failed-canvas-cleanup-still-attempts-device-teardown
+  (let [s (-> (boundary/open :device 1 surface-options)
+              (put-done (configure 1 :a 1) 1)
+              (put-done (configure 2 :b 1) 2))
+        close (evidence nil :dao.nao.wgpu/closed nil)
+        result (fn [scope outcome] (assoc (evidence nil :teardown-result nil) :scope scope :result outcome))
+        [closed a] (boundary/event s close)
+        [next b] (boundary/event closed (result [:canvas :a] :failed))
+        [last-step device] (boundary/event next (result [:canvas :b] :ok))
+        [held out] (boundary/event last-step (result [:device] :ok))
+        [proved _] (boundary/event held (evidence nil :teardown-proven nil))]
+    (is (= [[:canvas :a] [:canvas :b] [:device]]
+           (mapv #(get-in % [:effects 0 :scope]) [a b device])))
+    (is (= :dao.stream/closed (:dao.stream/outcome (second (boundary/append! closed (configure 3 :a 2))))))
+    (is (= closed (event closed (result [:device] :ok))))
+    (is (= next (event next (result [:canvas :a] :ok))))
+    (is (empty? (:effects out)))
+    (is (= (:ledger s) (:ledger held)))
+    (is (= held (event held close)))
+    (is (= :closed (:status proved)))
+    (is (zero? (:backings (ledger/summary (:ledger proved)))))))
+
+
+(deftest repeated-readbacks-return-to-baseline
+  (let [[base _] (mock/execute (mock/open 1 {:device :device}) (buffer 1 :source))
+        baseline (select-keys (mock/accounting base) [:backings :prospective :in-flight :readbacks])]
+    (reduce (fn [m request]
+              (let [[next trace] (mock/execute m (readback request 1))]
+                (is (= baseline (select-keys (mock/accounting next) (keys baseline))))
+                (is (= 1 (count (filter #(= :dao.nao.wgpu/readback-ready (:dao.nao.wgpu/event %))
+                                        (mapcat :facts trace)))))
+                next))
+            base [2 3 4])))
+
+
+(deftest isolated-epoch-continues-its-cleanup-after-reopen
+  (let [s (put-done (boundary/open :device 1 surface-options) (configure 1 :a 1) 1)
+        [lost _] (boundary/event s (evidence nil :dao.nao.wgpu/lost nil))
+        reopened (event lost (assoc (evidence nil :dao.nao.wgpu/ready nil) :dao.nao.wgpu/epoch 2))
+        [old-canvas-released cleanup] (boundary/event reopened (assoc (evidence nil :teardown-result nil)
+                                                                      :scope [:canvas :a] :result :ok))
+        [finished _] (boundary/event old-canvas-released (assoc (evidence nil :teardown-result nil)
+                                                                :scope [:device] :result :ok))]
+    (is (= 2 (:epoch old-canvas-released) (:epoch finished)))
+    (is (= (:ledger s) (get-in old-canvas-released [:isolated 1 :ledger])))
+    (is (= {:effect :teardown :epoch 1 :scope [:device]} (first (:effects cleanup))))
+    (is (empty? (:isolated finished)))
+    (is (= (:ledger reopened) (:ledger finished)))))
