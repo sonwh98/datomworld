@@ -363,6 +363,30 @@
    "src/cljc/dao/nao/wgpu/command.cljc"
    {["enums" :map] 1
     ["color?" :map] 1}
+   ;; Wave D2 fox render-pass descriptor: `:store` retains the color target
+   ;; for readback.
+   "src/dev/dao/postgraphics/p2_fox.clj"
+   {["commands" :map] 1}
+   ;; Wave D2 demo trace shares a GPU color store-op between its surface
+   ;; and offscreen attachments.
+   "src/dev/dao/postgraphics/p2_trace.cljc"
+   {["trace" :map] 1}
+   ;; Wave D2 stage color descriptors retain the linear intermediate for
+   ;; sampling and the SDR output for readback.
+   "src/dev/dao/postgraphics/p2_stage.clj"
+   {["commands" :map] 1}
+   ;; Wave D2 media trace uses the GPU color store-op on the converted
+   ;; plane output before readback.
+   "src/dev/dao/postgraphics/p2_media.cljc"
+   {["trace" :map] 1}
+   ;; Wave D2 stencil demo uses the GPU color store-op on the text target
+   ;; before readback.
+   "src/dev/dao/postgraphics/p2_stencil.clj"
+   {["commands" :map] 1}
+   ;; Wave D2 browser encoder's descriptor field table maps `:store` to
+   ;; WebGPU's `storeOp`.
+   "src/cljs/dao/nao/wgpu/web/encode.cljs"
+   {["color-attachment" :map] 1}
    ;; a dao.space published-index handle, not a VM store; and the two
    ;; datomic-compat published-read sites (the query value the reader
    ;; returns, and the checked-source realization), whose payloads name
