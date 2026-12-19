@@ -14,5 +14,11 @@ openssl base64 -d -A -in "$out/baseline.b64" -out "$out/baseline.bin"
 openssl base64 -d -A -in "$out/canonical.b64" -out "$out/canonical.cbor"
 "$out/reader" "$out/baseline.bin" "$out/canonical.cbor"
 if [ "${W2_PILOT:-0}" != 1 ]; then
-  bb -e '(when-not (:within-bounds? (clojure.edn/read-string (slurp "build/p2-w2/results.edn"))) (System/exit 1))'
+  if command -v bb >/dev/null 2>&1; then
+    bb -e '(when-not (:within-bounds? (clojure.edn/read-string (slurp "build/p2-w2/results.edn"))) (System/exit 1))'
+  else
+    # Same verdict without an ambient bb: results.edn is one pr-str line and
+    # carries the single :within-bounds? gate flag.
+    grep -q ':within-bounds? true' "$out/results.edn"
+  fi
 fi
