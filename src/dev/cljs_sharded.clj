@@ -39,12 +39,12 @@
 
 
 (def serial-baseline
-  "Matched-baseline parity counts from a serial `bb test:cljs` run on the same
-   commit (jupiter qualification 2026-12-19, branch feat/cljs-sharded-task):
-   5,782 tests, 316,318 assertions, 339 namespaces. Refresh these two numbers
-   whenever a serial run at current master reports different totals — a
-   mismatch is the gate's parity alarm, so the constant must track master,
-   not lag it."
+  "Matched-baseline parity counts from a serial `bb test:cljs` run on jupiter
+   (qualification 2026-12-19, commit af445a25c, wall 12,943 s, rc 0):
+   5,782 tests, 316,318 assertions, 339 namespaces, 1 historical missing-
+   Chrome failure. Refresh these two numbers whenever a serial run at
+   current master reports different totals — a mismatch is the gate's parity
+   alarm, so the constant must track master, not lag it."
   {:tests 5782 :assertions 316318})
 
 
@@ -88,10 +88,10 @@
    evidence; nonzero exit is fatal."
   [rd dir]
   (let [t0 (System/nanoTime)
-        {:keys [exit out]} (p/process ["node" "--stack-size=6144"
-                                       "target/node-tests.js" "--list"]
-                                      {:dir dir :out :string :err :out
-                                       :continue true})
+        {:keys [exit out]} @(p/process ["node" "--stack-size=6144"
+                                        "target/node-tests.js" "--list"]
+                                       {:dir dir :out :string :err :out
+                                        :continue true})
         secs (seconds-since t0)]
     (spit (str rd "/inventory.log") out)
     (println (format "stage inventory rc=%d %.3fs (log %s/inventory.log)" exit secs rd))
