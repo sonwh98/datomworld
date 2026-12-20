@@ -794,6 +794,31 @@ class, and the seam's fact stream carries the corresponding evidence record:
 Until P3, retain the layout-2 ownership, return-code, copy-in and no-unwind disciplines and the
 old-seam isolated Rust probe regression. P3 re-targets that probe to the new ABI.
 
+### 6.5 Post-P3 wgpu upgrade roadmap (post-U7; not a P3 task)
+
+P3 pins `wgpu-rs =29.0.4` (facade; core/hal/types/naga already resolve 29.0.4). The 30/31
+upgrade is a POST-U7 item: it executes only after U7 retirement sign-off, or earlier only on a
+blocking need (a wgpu defect that blocks a gate host, or a required capability) via an
+owner-ratified exception + changelog-delta verification + full gate re-run. Target: 30.0.2 is
+the MINIMUM floor — never 30.0.0/30.0.1 (macOS dyld #10067, Vulkan fence #9855). Preferred: a
+direct jump to 31.0.1+ to amortize the migrations once and gain UNRESTRICTED_BYTES_PER_ROW
+(#10619) for unaligned plane uploads. 31.x is fresh; re-verify the changelog delta at upgrade
+time. Before cutting the PR, confirm #9551's exact diff and #9624's release tag in a local wgpu
+checkout — the research return is web-snippet-verified. Batch-ABI migrations (host-handler
+changes; the portable contract is invariant): presentation `frame.present()` →
+`queue.present(frame)` (#9109; same-task present discipline and the `:presented` fact
+unchanged); WGSL integer I/O requires explicit `@interpolate(flat)` (#9351 — a shared
+Yang-corpus authoring rule, audit the P010 R16Uint media path); the Features split into
+`features_webgpu`/`features_wgpu` is congruent with the seam's existing native-word0 /
+WebGPU-word1 partition (migrate the native accessor; the v1 codec feature field stays
+WebGPU-only — no codec bump for the plane path); `Queue::submit` → `Option<SubmissionIndex>`
+(#10218) maps onto the `:submitted`/`:completed` sequence watermark; probes must not set
+`STRICT_WEBGPU_COMPLIANCE` (it hides NV12/P010/EXTERNAL_TEXTURE — never-assert-absent holds);
+audit 31 Metal defaults (#9922, #10649). UNRESTRICTED_BYTES_PER_ROW relaxes the 256-byte
+row-pitch alignment: a handler-capability optimization for unaligned NV12/P010 plane uploads
+(probe the feature; native padding math only — stride is already explicit in the portable
+vocabulary, so the shared-core law holds).
+
 ## 7. Portable terminal, static stages and cadence
 
 Profile and target-manifest validation belong to Layer 1, in `dao.postgraphics.profile` and
@@ -1052,6 +1077,14 @@ requests, sequences, byte totals and wide offsets, and exact u32 epochs and gene
    bounds, outlier-fraction and 32×32 tile caps on fp16 linear-light capture, with a
    secondary PQ 10-bit encoding gate). No HDR run is a P3 exit; the tiers unblock future
    P4 media-domain runs once the fp16 capture and comparator plumbing lands.
+   Browser-leg maintenance rule (architect disposition of 1797721600002; Chrome 160-162
+   risk LOW): Chrome-for-Testing EXACT builds are pinned in the blocking gate
+   (159.0.8154.112/.113 at the U5 evidence time) with adapter.info/Vulkan-UUID logging, a
+   non-SwiftShader assertion, stable-API/no-shader-f16 guards, depth32float mandatory, and
+   lane baselines keyed by (OS, GPU, driver, CfT version) — the CPU oracle stays the single
+   portable binary64 reference. Stable-pin bumps are deliberate gated PRs; a weekly CfT Beta
+   canary is optional non-blocking hygiene; any Sobel edge masking is post-P3 comparator
+   hardening and must never loosen the strict ≤ 2/255 flat/NV12 interior cap.
 6. **W2 encode (recalibrated declared-cost bound).** On Jolt compare 1,000 draws with
    matched warmed descriptor/payload mix, machine and build against the frozen general
    layout-2 baseline. Both arms run the same warmed admitted plan through the shared
