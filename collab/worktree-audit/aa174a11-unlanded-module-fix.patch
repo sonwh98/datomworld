@@ -1,0 +1,109 @@
+diff --git a/src/cljc/yin/vm/module.cljc b/src/cljc/yin/vm/module.cljc
+index 58e8e86b2..61de4346e 100644
+--- a/src/cljc/yin/vm/module.cljc
++++ b/src/cljc/yin/vm/module.cljc
+@@ -706,7 +706,7 @@
+         reason (cond
+                  (nil? entry) :module-missing
+                  (or (nil? address) (not= address (:address entry))
+-                     (not= address (jing/segment-key manifest))
++                     (not (jing/segment-matches? address manifest))
+                      (not= module (:yin.module/name manifest))) :manifest-mismatch
+                  (not (contains? (:yin.module/exports manifest) export)) :export-undeclared
+                  (not (contains? (:bindings entry) export)) :binding-missing)]
+diff --git a/test/yin/vm/code_entry_test.cljc b/test/yin/vm/code_entry_test.cljc
+index 7ad410764..91630727d 100644
+--- a/test/yin/vm/code_entry_test.cljc
++++ b/test/yin/vm/code_entry_test.cljc
+@@ -1,5 +1,5 @@
+ (ns yin.vm.code-entry-test
+-  (:require [clojure.test :refer [deftest is]]
++  (:require [clojure.test :refer [deftest is testing]]
+             [dao.jing :as jing]
+             [yin.vm.effect :as effect]
+             [yin.vm.module :as module]))
+@@ -34,3 +34,68 @@
+                       (update-in registry [:modules 'eval 'unit] dissoc :bindings)]]
+       (is (= :refused (get-in (module/code-entry-handler (assoc state :modules modified) effect {})
+                               [:value :status]))))))
++
++
++(deftest address-directed-manifest-verification
++  (let [manifest {:yin.module/name 'eval.sha256 :yin.module/exports #{'entry}}
++        sha256-address (jing/segment-key manifest {:algorithm :sha256})
++        registry (module/assoc-module (module/default-registry) 'eval.sha256
++                                      {:manifest manifest :address sha256-address
++                                       :bindings {'entry :sha256-callable}})
++        state {:modules registry}
++        effect {:module 'eval.sha256 :address sha256-address :export 'entry}]
++    (testing "accepts an installed module under an explicit :sha256 manifest address"
++      (is (= :sha256 (jing/segment-algorithm sha256-address)))
++      (is (= {:state state :blocked? false :value :sha256-callable}
++             (module/code-entry-handler state effect {}))))
++    (testing "refuses a tampered manifest under an explicit :sha256 address"
++      (let [tampered (assoc-in registry [:modules 'eval 'sha256 :manifest :extra] true)]
++        (is (= {:status :refused
++                :reason :manifest-mismatch
++                :module 'eval.sha256
++                :export 'entry}
++               (:value (module/code-entry-handler {:modules tampered} effect {}))))))
++    (testing "refuses nil address including against host-module entries with :address nil"
++      (is (= {:status :refused
++              :reason :manifest-mismatch
++              :module 'eval.sha256
++              :export 'entry}
++             (:value (module/code-entry-handler state (assoc effect :address nil) {}))))
++      (let [nil-registry (module/assoc-module (module/default-registry) 'host.niladdr
++                                              {:manifest {:yin.module/name 'host.niladdr
++                                                          :yin.module/exports #{'entry}}
++                                               :address nil
++                                               :bindings {'entry :host-callable}})
++            code-registry (module/register-code-module registry)]
++        (is (= {:status :refused
++                :reason :manifest-mismatch
++                :module 'host.niladdr
++                :export 'entry}
++               (:value (module/code-entry-handler {:modules nil-registry}
++                                                  {:module 'host.niladdr :address nil :export 'entry}
++                                                  {}))))
++        (is (= {:status :refused
++                :reason :manifest-mismatch
++                :module 'code
++                :export 'entry}
++               (:value (module/code-entry-handler {:modules code-registry}
++                                                  {:module 'code :address nil :export 'entry}
++                                                  {}))))))
++    (testing "refuses malformed and unknown-algorithm addresses without throwing"
++      (doseq [bad-addr [:not-a-segment
++                        :segment/md5-0000000000000000000000000000000000000000000000000000000000000000
++                        :segment/sha256-short
++                        "not-a-keyword"
++                        :segment/sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]]
++        (let [bad-registry (module/assoc-module (module/default-registry) 'eval.bad
++                                                {:manifest {:yin.module/name 'eval.bad
++                                                            :yin.module/exports #{'entry}}
++                                                 :address bad-addr
++                                                 :bindings {'entry :bad-callable}})]
++          (is (= {:status :refused
++                  :reason :manifest-mismatch
++                  :module 'eval.bad
++                  :export 'entry}
++                 (:value (module/code-entry-handler {:modules bad-registry}
++                                                    {:module 'eval.bad :address bad-addr :export 'entry}
++                                                    {})))))))))
+diff --git a/test/yin/vm/store_write_audit_test.clj b/test/yin/vm/store_write_audit_test.clj
+index 94d2a31ae..bbda1b2d3 100644
+--- a/test/yin/vm/store_write_audit_test.clj
++++ b/test/yin/vm/store_write_audit_test.clj
+@@ -299,6 +299,11 @@
+    ;; handle in its context; this is not a VM program store write.
+    "src/cljc/yang/php/antlr/siteset.cljc"
+    {["stage" "assoc"] 1}
++   ;; PHP eval publication passes the composition's dao.jing content
++   ;; byte-store handle in its staging context to siteset/stage; this is
++   ;; not a VM program store write.
++   "src/cljc/yang/php/antlr/eval_coordinator.cljc"
++   {["compile-and-publish*!" :map] 1}
+    "src/cljc/yin/vm/engine.cljc"
+    {;; the one program write, and `put-active`, which routes every program
+     ;; write -- definitions, direct store instructions, the :vm/store-put
