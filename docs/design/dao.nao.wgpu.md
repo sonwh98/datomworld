@@ -755,7 +755,11 @@ Version and bounded thread-local last error work before opening a context.
 Use fixed-width C arguments and in-band controls for configure, readback, resource, program
 and pass commands. Define a bounded versioned flat codec with scalar layout and widths,
 enum tables, alignment, blob bounds, counts and per-version limits before native implementation.
-The [P3 flat command batch specification](dao.nao.wgpu.flat-codec.md) pins version 1.
+The [P3 flat command batch specification](dao.nao.wgpu.flat-codec.md) pins version 1. The
+[batch ABI reference](../../native/jolt-wgpu/README.md) pins the seam's fixed-width signatures,
+result-code taxonomy and handle-lifetime rules; this section and that reference agree — where
+they appear to differ, the reference and the shipped `exports.darwin` are authoritative and the
+divergence is a defect to file.
 Both independent portable and Rust decoders must validate the complete batch before effects
 and agree on golden vectors. Checked u64 arithmetic applies in the portable mock and native
 seam. Copy all input before returning, retain no Chez pointers and never unwind across FFI.
@@ -766,8 +770,54 @@ Preserve context isolation, local window/display ownership and affinity through 
 bounded polling and explicit rc-to-fact classification. Short output consumes no fact.
 Keep loss and certified prefixes outside saturable diagnostics. Distinguish definite pre-dispatch
 failure from unknown acceptance. A known submit remains accepted if later presentation fails.
+
+Result codes are normative here. Zero means success; every nonzero result maps to exactly one
+class, and the seam's fact stream carries the corresponding evidence record:
+
+| Code | Class |
+|---|---|
+| −1 | argument — pointer, length or aliasing fault |
+| −2 | invalid context — unknown handle; close of an already-drained context |
+| −3 | closed — submit or poll after close drained the context |
+| −4 | version — batch or descriptor version mismatch |
+| −5 | refused — semantic refusal; the reason rides the fact record |
+| −6 | capacity — stall; only this class is eligible for identical resubmission after draining |
+| −7 | unavailable — an unadvertised feature or capability, named in the diagnostic |
+| −8 | unknown acceptance — queue-call error after copy-in; the epoch is isolated |
+| −9 | lost — device loss latched |
+| −10 | busy — close while another call holds the context; the handle is preserved |
+| −11 | outdated — stale epoch or superseded surface generation |
+| −12 | unsupported — structural refusal (e.g. a forbidden depth-aspect upload) |
+| −13 | hard limit — a bounded resource exhausted |
+| −99 | panic — contained inside the boundary; bounded thread-local diagnostic; the context stays usable |
+
 Until P3, retain the layout-2 ownership, return-code, copy-in and no-unwind disciplines and the
 old-seam isolated Rust probe regression. P3 re-targets that probe to the new ABI.
+
+### 6.5 Post-P3 wgpu upgrade roadmap (post-U7; not a P3 task)
+
+P3 pins `wgpu-rs =29.0.4` (facade; core/hal/types/naga already resolve 29.0.4). The 30/31
+upgrade is a POST-U7 item: it executes only after U7 retirement sign-off, or earlier only on a
+blocking need (a wgpu defect that blocks a gate host, or a required capability) via an
+owner-ratified exception + changelog-delta verification + full gate re-run. Target: 30.0.2 is
+the MINIMUM floor — never 30.0.0/30.0.1 (macOS dyld #10067, Vulkan fence #9855). Preferred: a
+direct jump to 31.0.1+ to amortize the migrations once and gain UNRESTRICTED_BYTES_PER_ROW
+(#10619) for unaligned plane uploads. 31.x is fresh; re-verify the changelog delta at upgrade
+time. Before cutting the PR, confirm #9551's exact diff and #9624's release tag in a local wgpu
+checkout — the research return is web-snippet-verified. Batch-ABI migrations (host-handler
+changes; the portable contract is invariant): presentation `frame.present()` →
+`queue.present(frame)` (#9109; same-task present discipline and the `:presented` fact
+unchanged); WGSL integer I/O requires explicit `@interpolate(flat)` (#9351 — a shared
+Yang-corpus authoring rule, audit the P010 R16Uint media path); the Features split into
+`features_webgpu`/`features_wgpu` is congruent with the seam's existing native-word0 /
+WebGPU-word1 partition (migrate the native accessor; the v1 codec feature field stays
+WebGPU-only — no codec bump for the plane path); `Queue::submit` → `Option<SubmissionIndex>`
+(#10218) maps onto the `:submitted`/`:completed` sequence watermark; probes must not set
+`STRICT_WEBGPU_COMPLIANCE` (it hides NV12/P010/EXTERNAL_TEXTURE — never-assert-absent holds);
+audit 31 Metal defaults (#9922, #10649). UNRESTRICTED_BYTES_PER_ROW relaxes the 256-byte
+row-pitch alignment: a handler-capability optimization for unaligned NV12/P010 plane uploads
+(probe the feature; native padding math only — stride is already explicit in the portable
+vocabulary, so the shared-core law holds).
 
 ## 7. Portable terminal, static stages and cadence
 
@@ -1023,6 +1073,18 @@ requests, sequences, byte totals and wide offsets, and exact u32 epochs and gene
    above 2/255, and a 32×32 tile local-error cap) instead of a zero-outlier max-delta.
    Unit 2 closes the Chrome leg. Cross-host parity stays open until the P3
    `dao.nao.wgpu.jolt` leg.
+   HDR comparisons use the v11 §9 HDR parity tiers (working-unit abs + rel per-channel
+   bounds, outlier-fraction and 32×32 tile caps on fp16 linear-light capture, with a
+   secondary PQ 10-bit encoding gate). No HDR run is a P3 exit; the tiers unblock future
+   P4 media-domain runs once the fp16 capture and comparator plumbing lands.
+   Browser-leg maintenance rule (architect disposition of 1797721600002; Chrome 160-162
+   risk LOW): Chrome-for-Testing EXACT builds are pinned in the blocking gate
+   (159.0.8154.112/.113 at the U5 evidence time) with adapter.info/Vulkan-UUID logging, a
+   non-SwiftShader assertion, stable-API/no-shader-f16 guards, depth32float mandatory, and
+   lane baselines keyed by (OS, GPU, driver, CfT version) — the CPU oracle stays the single
+   portable binary64 reference. Stable-pin bumps are deliberate gated PRs; a weekly CfT Beta
+   canary is optional non-blocking hygiene; any Sobel edge masking is post-P3 comparator
+   hardening and must never loosen the strict ≤ 2/255 flat/NV12 interior cap.
 6. **W2 encode (recalibrated declared-cost bound).** On Jolt compare 1,000 draws with
    matched warmed descriptor/payload mix, machine and build against the frozen general
    layout-2 baseline. Both arms run the same warmed admitted plan through the shared

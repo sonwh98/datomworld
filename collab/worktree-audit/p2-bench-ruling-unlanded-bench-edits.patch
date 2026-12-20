@@ -1,0 +1,512 @@
+diff --git a/bench/postgraphics/SPEC.md b/bench/postgraphics/SPEC.md
+index b0bde3dd0..6c73fcca8 100644
+--- a/bench/postgraphics/SPEC.md
++++ b/bench/postgraphics/SPEC.md
+@@ -1,14 +1,23 @@
+ # P0 baselines — benchmark driver spec (dispatch 1797249683562)
+ 
+-Worktree: `/Users/sto/workspace/datomworld-pg-v11-p0-bench`, git SHA `b663c49f`.
++Worktree: `/Users/sto/workspace/datomworld-pg-v11-p0-bench`, git SHA `b663c49f`
++for the r5 records. The pacing-ruling revision was made in
++`/Users/sto/workspace/datomworld-pg-v11-p2-bench-ruling` at `81c9a588`.
+ Authority: `docs/design/dao.postgraphics.v11.md` §2.1, §8, §9; brief
+ `collab/dao-postgraphics/1797249683562-graphics-engineer-p0-baselines.prompt.md`.
++Revised for the pacing ruling (dispatches `1797352138`, `1797353841000`): Rulings
++1–3 of `collab/dao-postgraphics/1797321046236-architect-p0-pacing-ruling.qwen4-max.findings.md`
++bind every P2 gate comparison. The drivers now re-anchor and tag
++boundary-successor frames, report raw and adjusted deadline misses, and a fresh
++Jolt Sparse UI `:spin` anchor lives under `results/pacing-ruling/`.
+ 
+ Hard rules:
+ - New files ONLY under `bench/postgraphics/` (plus gitignored `build/`, `target/`
+   artifacts produced by existing build tasks). Never modify `src/`, `deps.edn`,
+   `bb.edn`, root `shadow-cljs.edn`, `jolt-toolchain.edn`, or any production file.
+ - No `git commit`, no push, no full `bb test`.
++- A capture round never overwrites an earlier record: set `P0_RESULTS_DIR` to its
++  own directory under `results/`.
+ - Every reported number comes from an actual run; raw samples and logs are kept
+   under `bench/postgraphics/results/`. Unmeasurable metrics are recorded as gaps,
+   never estimated.
+@@ -22,16 +31,36 @@ Hard rules:
+   carries its OWN `bench/postgraphics/deps.edn` + `bench/postgraphics/shadow-cljs.edn`
+   with `:paths ["." "../../src/cljc" "../../src/cljs"]` and the same pins as root
+   (`thheller/shadow-cljs "3.3.5"`, `com.cognitect/transit-cljs "0.8.280"`).
+-  Run from `bench/postgraphics/`: `clj -M:cljs -m shadow.cljs.devtools.cli release <build>`.
++  Run from `bench/postgraphics/`: `clj -M:cljs -m shadow.cljs.devtools.cli release <build>`
++  on the pinned Java 21 (shadow's closure compiler jar needs it).
++  `bench/postgraphics/bench/postgraphics/p0_*.cljc` are symlinks that let the
++  build resolve the `bench.postgraphics.*` namespaces; they carry no logic.
+   npm deps (`@noble/hashes` etc.): root `node_modules/` (created by `bb deps:npm`
+   at repo root if absent); point shadow at it (`:node-modules-dir` or a symlink
+   inside `bench/postgraphics/`). Node runs with `--expose-gc` for forced-GC live
+   bytes; GC stats via `perf_hooks` PerformanceObserver('gc') + `v8.getHeapStatistics`.
+-- Jolt: pinned fork via `bb bootstrap:jolt` (build/tools/jolt), run
+-  `bb jolt <script.jolt>` (= `jolt -Srepro -M:jolt`, classpath src/jolt, src/cljc,
+-  src/clj). BLAKE3 on Jolt needs `bb build:jolt-native` (jolt-crypto wrapper) and
++- Jolt: pinned fork via `bb bootstrap:jolt` (build/tools/jolt), classpath
++  src/jolt, src/cljc, src/clj. A gate capture uses the direct launcher and
++  puts its identity preflight first in the log:
++
++  ```sh
++  . build/tools/jolt-env.sh
++  export JOLT_TARGET=chez
++  {
++    "$JOLT_HOME/bin/jolt" -Srepro -M:jolt -e '(println "jolt-target: chez")'
++    P0_PACING=<spin|sleep> P0_COMMAND='<the same command>' "$JOLT_HOME/bin/jolt" -Srepro -M:jolt <script.jolt>
++  } > <stem>.log 2>&1
++  ```
++
++  `bb jolt <script.jolt>` runs the same child behind the launcher's own
++  fail-closed identity preflight; the pre-r5 records (`sparse-jolt`,
++  `game-jolt`, `game-overlap/game-jolt`) were captured that way. In a worktree
++  whose `mise.toml` is not trusted, the two
++  tasks need `MISE_NO_CONFIG=1`; a delegate never runs `mise trust`.
++  BLAKE3 on Jolt needs `bb build:jolt-native` (jolt-crypto wrapper) and
+   the qualified Homebrew openssl@3 3.6.3; if the provenance gate refuses, STOP
+   and report the exact refusal — do NOT requalify or edit jolt-toolchain.edn.
++  `build:jolt-native` first needs `clj -M:antlr-gen --target cpp`.
+   Jolt drivers are `.jolt` files that `load-file` the portable `.cljc` bench
+   namespaces (relative paths from repo root) and call their entry fn.
+   Reader conditionals: `:jolt` feature is supported; verify empirically.
+@@ -48,6 +77,30 @@ Hard rules:
+   `P0_PACING=sleep` waits the full interval without a busy-spin.
+   10,000 measured frames take about 83 s at the target cadence. Each admission
+   run starts with 200 untimed warm frames.
++- Deadline accounting (Ruling 3). Audits and forced GC run outside the work
++  timer, after a frame. A frame followed by that untimed work is a *boundary
++  frame*. It anchors its successor's deadline on the time the untimed work
++  settled (`(+ (common/now) frame-ms)`), so the successor still gets a whole
++  interval and no catch-up burst. Every other frame keeps
++  `(+ start frame-ms)`, so an overrun still shows in its successor's jitter.
++  The frame after a boundary frame is a *boundary-successor frame*: its row
++  carries `true` in the `:boundary-successor?` column, one slot before
++  `:jitter-ms`. The boundary sets, enumerated from the drivers:
++  - Sparse: an audit every 500 frames (`n = 500..10000`; the forced GC at
++    1,000/5,000/10,000 coincides) gives 20 boundary frames and 19 tagged
++    successors.
++  - Game: the pin digest every 500 frames (`f = 500..10000`), the lazy-digest
++    audit one frame later (`f = 501..9501`) and forced GC at 1,000/5,000/10,000
++    (coinciding with pin digests) give 39 boundary frames and 38 tagged
++    successors.
++  `:deadline-misses` is `{:raw :adjusted :boundary-successor-misses}` with
++  `raw = boundary-successor-misses + adjusted`. `:raw` is the unchanged
++  predicate (`work + jitter > 8.3333 ms`) over every row; `:adjusted` leaves the
++  tagged frames out. No sample is dropped: `:jitter-ms` stays the distribution
++  of all rows, `:boundary-successor-jitter-ms` is the tagged rows' own, and
++  `:boundary-frames` lists the boundary frames by row index.
++  Records captured before the ruling carry a scalar `:deadline-misses` (raw).
++  Their adjusted counts are derived and never rewritten; see "Gate records".
+ - Allocation/GC seams:
+   - CLJS: heapUsed deltas, GC count/pause via perf_hooks, and V8 used heap
+     bytes and Node ArrayBuffer bytes at forced-GC checkpoints.
+@@ -58,12 +111,89 @@ Hard rules:
+ - Percentiles: nearest-rank on sorted samples (p50/p95/p99), plus min/max/mean.
+ - Results: admission drivers write `results/<bench>-<runtime>-<pacing>.edn`
+   with pacing and measurement start time. Set `P0_COMMAND` to the launch command
+-  for the result metadata. The EDN contains sample vectors, phase totals, GC
+-  and allocation stats, verification outcomes, toolchain versions, and the
+-  exact command line. Raw stdout logs live alongside the EDN (`*.log`). Capture
+-  environment metadata with
+-  `sh bench/postgraphics/capture-env.sh` from the repo root. This helper emits
+-  only an allowlisted set of machine and toolchain fields.
++  for the result metadata. `P0_RESULTS_DIR` redirects the record and the
++  environment map it embeds (`env.edn`, or `env-jolt.edn` on Jolt) to another
++  directory. The EDN contains sample vectors, phase totals, GC and allocation
++  stats, verification outcomes, toolchain versions, and the exact command line.
++  Raw stdout logs live alongside the EDN (`*.log`). Capture environment
++  metadata with `sh bench/postgraphics/capture-env.sh` from the repo root. This
++  helper emits only an allowlisted set of machine and toolchain fields.
++- JVM lane: the Sparse driver runs from the repo root on the root classpath
++  plus `.`, which puts `bench/postgraphics/` on the classpath root:
++  `clojure -Sdeps '{:aliases {:p0 {:extra-paths ["."]}}}' -M:p0 -m bench.postgraphics.p0-sparse`
++  (on the pinned Java 21:
++  `"$JAVA21_HOME/bin/java" -cp "$(clj -Sdeps '{:aliases {:p0 {:extra-paths ["."]}}}' -Spath -M:p0)" clojure.main -m bench.postgraphics.p0-sparse`).
++  The JDK class loader does not follow the symlinks above, and the
++  Game driver has no `:clj` scratch, so only Sparse has a JVM record.
++
++## Pacing regime and gate records (Rulings 1 and 2)
++
++- `:spin` work p95 is the only normative input to the §9 admission falsifiers
++  (Sparse UI `≥ 1.5 ms`, Heterogeneous Game `≥ 2.0 ms`), on CLJS and on Jolt.
++- `:sleep` is mandatory on CLJS at P0 and P2 and informational on Jolt: capture
++  it once per gate round when feasible. A `:sleep` percentile never passes or
++  falsifies a gate; it is cadence telemetry for the §9 Cadence row and the
++  deadline-policy pin.
++- Every gate record, per runtime and pacing mode, carries work p50/p95/p99,
++  per-phase totals and percentiles, start-jitter p50/p95/p99/max, raw and
++  adjusted deadline misses, GC collections and pause, an allocation metric,
++  post-GC live bytes at frames 1,000/5,000/10,000, `:pacing`, `:measured-at`,
++  `:command`, warmup 200, frames 10,000, hz 120. Cache misses stay
++  `:unmeasurable`.
++- P2 compares like for like: `:spin` against the P0 `:spin` anchor on the same
++  hardware pin, with the same warmup, fixture and driver sources.
++
++| §9 gate row | Runtime | P0 anchor (`:spin`, normative) | Work p95 | At the P0 bound |
++| --- | --- | --- | --- | --- |
++| Sparse UI admission (< 1.5 ms) | CLJS | `results/sparse-cljs-spin` (r5) | 1.249208 ms | pass |
++| Sparse UI admission (< 1.5 ms) | Jolt | `results/pacing-ruling/sparse-jolt-spin` | 3.987000 ms | falsified |
++| Heterogeneous game admission (< 2.0 ms) | CLJS | `results/game-cljs-spin` (r5) | 1.717708 ms | pass |
++| Heterogeneous game admission (< 2.0 ms) | Jolt | `results/game-jolt-spin` (r5) | 3.566000 ms | falsified |
++
++The pre-r5 `results/sparse-jolt` capture (4.227000 ms p95, no pacing or
++timestamp metadata, launched through `bb jolt`) is superseded by
++`results/pacing-ruling/sparse-jolt-spin` and is not a gate input. Both Jolt
++anchors are over their §9 bounds at P0.
++
++Deadline misses of the r5 records, derived with the accounting above. Their
++files keep the scalar raw counts as captured.
++
++| r5 record | Pacing | Role | raw = boundary-successor + adjusted |
++| --- | --- | --- | --- |
++| `sparse-cljs-spin` | `:spin` | normative | 23 = 19 + 4 |
++| `sparse-cljs-sleep` | `:sleep` | informational | 344 = 19 + 325 |
++| `game-cljs-spin` | `:spin` | normative | 3 = 0 + 3 |
++| `game-cljs-sleep` | `:sleep` | informational | 80 = 7 + 73 |
++| `game-jolt-spin` | `:spin` | normative | 58 = 38 + 20 |
++
++The two CLJS `:sleep` rows do not falsify the admission gates, whatever label
++an earlier report gave them.
++
++Captures under the new accounting (`results/pacing-ruling/`, 2026-12-15 UTC,
++one at a time on a shared host; `round-a/` holds an earlier capture of the
++same set, kept for variance). The r5 anchors above keep their roles.
++
++| Record | Pacing | Role | Work p50 / p95 / p99 (ms) | Start jitter p50 / p95 / max (ms) | raw = boundary-successor + adjusted | Tagged frames' max jitter (ms) |
++| --- | --- | --- | --- | --- | --- | --- |
++| `sparse-jolt-spin` | `:spin` | Jolt Sparse UI P0 anchor | 3.017000 / 3.987000 / 10.757000 | 0.000667 / 0.004667 / 28.494667 | 218 = 0 + 218 | 0.035667 |
++| `sparse-jolt-sleep` | `:sleep` | informational | 3.394000 / 4.199000 / 9.175000 | 1.252667 / 1.360667 / 91.434667 | 210 = 0 + 210 | 2.130667 |
++| `game-jolt-spin` | `:spin` | check against the r5 anchor | 3.453000 / 3.692000 / 4.122000 | 0.000667 / 0.002667 / 21.216667 | 47 = 0 + 47 | 0.003667 |
++| `game-jolt-sleep` | `:sleep` | informational | 4.409000 / 4.780000 / 4.989000 | 1.974667 / 2.334667 / 11.146667 | 61 = 0 + 61 | 4.213667 |
++| `sparse-cljs-spin` | `:spin` | check against the r5 anchor | 0.926125 / 1.391667 / 3.823583 | 0.000584 / 0.003834 / 14.388542 | 62 = 0 + 62 | 0.003833 |
++| `sparse-cljs-sleep` | `:sleep` | informational | 1.194167 / 1.712625 / 4.051167 | 1.899876 / 3.673834 / 17.767667 | 88 = 1 + 87 | 15.675417 |
++| `game-cljs-spin` | `:spin` | check against the r5 anchor | 1.515917 / 1.746166 / 5.735625 | 0.000500 / 0.004417 / 29.278542 | 95 = 1 + 94 | 1.686334 |
++| `game-cljs-sleep` | `:sleep` | informational | 1.823167 / 2.176625 / 6.230583 | 3.242500 / 3.420167 / 18.029667 | 139 = 1 + 138 | 6.047750 |
++| `sparse-clj-spin` | `:spin` | JVM verification lane | 0.604875 / 0.833000 / 2.212750 | 0.001750 / 0.007209 / 11.452751 | 39 = 0 + 39 | 0.007459 |
++
++Before the ruling every Sparse audit successor missed, by 1.2–1.5 s on CLJS and
++3.6–4.9 s on Jolt. Under `:spin` their jitter is now at most 0.036 ms. A tagged
++frame can still start late on its own account, as one did in `game-cljs-spin`
++(1.686 ms); it then counts in `:boundary-successor-misses` and in `:raw`. The
++host was shared while these ran (load averages 2.9–9.2 on 8 cores), so the
++adjusted counts are higher than r5's and the two rounds' work p95 differ by up
++to 16 %. Per-phase totals and percentiles, GC and live bytes are in each
++record, and `results/pacing-ruling/verify.log` recounts every record from its
++raw rows.
+ 
+ ## Bench 1 — sparse UI admission (§9, P2 falsifier: warm p95 ≥ 1.5 ms)
+ 
+@@ -89,9 +219,11 @@ Per measured frame f (10,000):
+ 
+ Outside timing, every 500 frames: full canonical root recomputation from nodes
+ (no cache) must equal the incremental root digest (falsifier: disagreement).
++Each such frame is a boundary frame under the deadline accounting above.
+ Report: warm p50/p95/p99 frame ms, per-phase totals, digest-call counts,
+-allocations/GC, post-GC live bytes, cadence jitter, full-recompute checks,
+-comparison vs the 1.5 ms p95 falsifier.
++allocations/GC, post-GC live bytes, cadence jitter, raw and adjusted deadline
++misses, full-recompute checks,
++comparison vs the 1.5 ms p95 falsifier, evaluated on the `:spin` work p95.
+ 
+ ## Bench 2 — heterogeneous game admission (§9, P2 falsifier: warm p95 ≥ 2.0 ms)
+ 
+@@ -123,11 +255,15 @@ Time each phase + total. Outside timing:
+ - Every 500 frames, store the digest of the published bytes in the pin. After
+   the next motion frame reuses scratch, independently canonicalize and hash the
+   pin’s copied bytes and check the stored digest. Publish one untimed motion
+-  frame to audit the final pin.
++  frame to audit the final pin. The digest-pin frames (`f = 500, 1000, …`) and
++  the audit frames (`f = 501, 1001, …`) are boundary frames under the deadline
++  accounting above; the snapshot-only frames every 100 frames are not (their
++  two seals never reach 1 ms).
+ - Forced GC at frames 1000/5000/10000: post-GC live bytes; report trend
+   (falsifier: unbounded post-GC growth).
+ Report: warm p50/p95/p99 total + per-phase ms, allocations, post-GC live bytes,
+-verification outcomes, comparison vs the 2.0 ms p95 falsifier.
++verification outcomes, raw and adjusted deadline misses,
++comparison vs the 2.0 ms p95 falsifier, evaluated on the `:spin` work p95.
+ 
+ ## Bench 3 — flat W2 packing rehearsal (§9 W2 encode gate, Jolt only)
+ 
+@@ -154,11 +290,35 @@ Apply both §9 bounds to packing p95 (≤ 2 ms and ≤ 1.10× matched baseline).
+ Keep the historical full `encode-frame` results as a separate measurement of
+ record construction, arena work and packing. Both timings are mock-only.
+ 
++**Gap: the separate end-to-end timing is unmeasured.** §9 W2 asks for a
++monotonic clock from the admitted plan through the final contiguous bytes,
++excluding FFI/GPU wait, and to "report GC and separate end-to-end timing".
++Nothing here times that span. `results/w2-packing-jolt` times packing only, on
++a prebuilt record vector. The historical `results/w2-jolt` times the full
++`encode-frame` of the old prototype packer, mock-only, and predates r5, so it
++is not that report either. The W2 gate row stays open on this point until a
++separate end-to-end capture exists.
++
+ ## Lint + verification
+ 
+ `clj -M:kondo --lint bench/postgraphics/p0_common.cljc bench/postgraphics/p0_sparse.cljc bench/postgraphics/p0_game.cljc bench/postgraphics/p0_w2.cljc` (from repo root) must pass on all new
+ `.clj/.cljc/.cljs` (`.jolt` drivers: lint the `.cljc` logic they load; note any
+ kondo config exclusions needed — do not edit `.clj-kondo/` config; if kondo
+ chokes on `.jolt` extension, lint only the cljc/cljs files explicitly).
++`cljstyle check` must pass on the same files.
+ Every command quoted in the final report must have actually run cleanly in this
+ worktree; keep the logs.
++
++A record's deadline split can be recounted from its raw rows:
++
++```clojure
++(let [rows (:samples record)
++      tagged (filter #(nth % (- (count %) 2)) rows)
++      miss? #(> (+ (first %) (peek %)) (/ 1000.0 120))]
++  {:raw (count (filter miss? rows))
++   :boundary-successor-misses (count (filter miss? tagged))})
++```
++
++`:adjusted` is the difference. Records captured before the ruling carry no tag.
++To derive theirs, count these row indexes as tagged: Sparse 500, 1000, …,
++9500; Game 500, 501, 1000, 1001, …, 9500, 9501.
+diff --git a/bench/postgraphics/p0_common.cljc b/bench/postgraphics/p0_common.cljc
+index b7b3e77a2..fe203a94d 100644
+--- a/bench/postgraphics/p0_common.cljc
++++ b/bench/postgraphics/p0_common.cljc
+@@ -75,6 +75,32 @@
+   (count (filter #(> (+ (first %) (peek %)) frame-ms) rows)))
+ 
+ 
++(defn boundary-successor?
++  "A row tagged in the slot before its jitter: the frame follows an untimed
++  audit or forced GC."
++  [row]
++  (nth row (- (count row) 2)))
++
++
++(defn deadline-account
++  "Raw and adjusted deadline misses (pacing ruling 1797321046236, Ruling 3).
++   :raw is deadline-misses, comparable with every record captured before the
++   ruling. :adjusted leaves out boundary-successor frames, which the untimed
++   work before them started late; their rows stay in the samples."
++  [rows]
++  (let [raw (deadline-misses rows)
++        boundary (deadline-misses (filter boundary-successor? rows))]
++    {:raw raw :adjusted (- raw boundary)
++     :boundary-successor-misses boundary}))
++
++
++(defn column-fn
++  "For rows described by `columns`: (fn [k]) answers the vector of that column."
++  [rows columns]
++  (let [index (into {} (map-indexed (fn [i k] [k i])) columns)]
++    (fn [k] (mapv #(nth % (index k)) rows))))
++
++
+ (defn wait-ms!
+   [ms]
+   #?(:cljs (.wait js/Atomics sleeper 0 0 ms)
+@@ -148,13 +174,18 @@
+ 
+ (defn write-results!
+   [bench data]
+-  (let [path (str results-dir bench "-" (name runtime)
++  ;; P0_RESULTS_DIR sends a capture round and the environment map it embeds
++  ;; to its own directory, so it never overwrites an earlier round's record.
++  (let [dir (or (env "P0_RESULTS_DIR") results-dir)
++        path (str dir bench "-" (name runtime)
+                   (when-let [mode (:pacing data)] (str "-" (name mode))) ".edn")
+-        env (str results-dir #?(:jolt "env-jolt.edn" :default "env.edn"))
++        env-path (str dir #?(:jolt "env-jolt.edn" :default "env.edn"))
+         record (assoc data :runtime runtime :cache-misses :unmeasurable
+-                      :environment #?(:cljs (reader/read-string (fs/readFileSync env "utf8"))
+-                                      :jolt (read-string (slurp env))
+-                                      :clj (reader/read-string (slurp env))))]
++                      :environment #?(:cljs (reader/read-string (fs/readFileSync env-path "utf8"))
++                                      :jolt (read-string (slurp env-path))
++                                      :clj (reader/read-string (slurp env-path))))]
+     #?(:cljs (fs/writeFileSync path (pr-str record))
+        :default (spit path (pr-str record)))
+-    (println (pr-str (-> record (dissoc :samples) (update :gc dissoc :events-ms))))))
++    ;; :events-ms exists only in the CLJS GC map; the JVM answers :unmeasured.
++    (println (pr-str (-> record (dissoc :samples)
++                         (update :gc #(if (map? %) (dissoc % :events-ms) %)))))))
+diff --git a/bench/postgraphics/p0_game.cljc b/bench/postgraphics/p0_game.cljc
+index 3d2866915..ac79c8f3c 100644
+--- a/bench/postgraphics/p0_game.cljc
++++ b/bench/postgraphics/p0_game.cljc
+@@ -162,7 +162,8 @@
+ 
+ (defn measure
+   [owner published topology mode]
+-  (loop [f 1 deadline (common/now) samples [] retained [] live {} audits []]
++  (loop [f 1 deadline (common/now) boundary? false samples [] retained [] live {} audits []
++         boundaries []]
+     (if (> f 10000)
+       (do
+         ;; Publish a final untimed motion frame before auditing frame 10000.
+@@ -176,38 +177,49 @@
+           {:samples samples :post-gc-live-bytes live :topology (jing/content-hash topology)
+            :snapshots (count retained) :retention-checks-passed (count retained)
+            :topology-checks-passed f :lazy-vs-full-checks-passed (count audits)
++           :boundary-frames boundaries
+            :digest-ms {:retention (common/stats (keep :digest-ms retained))
+                        :deferred (common/stats audits)}
+            :retained-payload-bytes (* 2 5200 64 (count retained))}))
+       (do
+         (common/pace! mode deadline)
+         (let [start (common/now)
+-              row (conj (frame! owner published 1 f) (- start deadline))
++              row (conj (frame! owner published 1 f) boundary? (- start deadline))
+               current @published
+               _ (verify-topology! topology current)
+-              audits' (if (and (> f 1) (= 1 (mod f 500)))
+-                        (conj audits (audit! (peek retained)))
+-                        audits)
+-              pins (if (zero? (mod f 100))
+-                     (conj retained (retain! current (zero? (mod f 500))))
+-                     retained)
+-              live' (if (contains? #{1000 5000 10000} f)
+-                      (assoc live f (common/force-live!)) live)]
+-          (recur (inc f) (+ start common/frame-ms) (conj samples row)
+-                 pins live' audits'))))))
++              ;; The lazy-digest audit stores a pin's digest, then compares it
++              ;; with a full recomputation one motion frame later.
++              audit? (and (> f 1) (= 1 (mod f 500)))
++              audits' (if audit? (conj audits (audit! (peek retained))) audits)
++              digest? (zero? (mod f 500))
++              pins (if (zero? (mod f 100)) (conj retained (retain! current digest?)) retained)
++              forced-gc? (contains? #{1000 5000 10000} f)
++              live' (if forced-gc? (assoc live f (common/force-live!)) live)
++              boundary?' (or digest? audit? forced-gc?)]
++          ;; Avoid catch-up bursts after untimed audits or overruns: each frame
++          ;; schedules its successor from its own start. A frame followed by
++          ;; untimed audit or forced-GC work ends after its interval has been
++          ;; spent, so it anchors the successor on the time that work settled
++          ;; instead.
++          (recur (inc f) (+ (if boundary?' (common/now) start) common/frame-ms)
++                 boundary?' (conj samples row) pins live' audits'
++                 (if boundary?' (conj boundaries (dec f)) boundaries)))))))
+ 
+ 
+ (defn report
+   [run gc]
+   (let [rows (:samples run)
+-        columns [:work-ms :assembly-ms :validation-ms :seal-ms :publish-ms :jitter-ms]
+-        column (fn [i] (mapv #(nth % i) rows))
+-        stats (zipmap columns (map #(common/stats (column %)) (range 6)))]
++        columns [:work-ms :assembly-ms :validation-ms :seal-ms :publish-ms
++                 :boundary-successor? :jitter-ms]
++        column (common/column-fn rows columns)
++        timed (remove #{:boundary-successor?} columns)
++        total #(reduce + (column %))
++        stats (zipmap timed (map #(common/stats (column %)) timed))]
+     (common/write-results!
+       "game"
+       (merge run stats
+              {:command (common/env "P0_COMMAND")
+-              :deadline-misses (common/deadline-misses rows)
++              :deadline-misses (common/deadline-account rows)
+               :build #?(:cljs {:shadow-cljs "3.3.5" :transit-cljs "0.8.280"
+                                :command "clj -M:cljs -m shadow.cljs.devtools.cli release game"}
+                         :default nil)
+@@ -215,8 +227,11 @@
+               :writes #?(:cljs "Direct typed array stores"
+                          :default "One Chez writer per frame avoids per-float seam calls")
+               :warmup 200 :frames (count rows) :hz 120 :columns columns
+-              :phase-total-ms (zipmap [:assembly :validation :seal :publish]
+-                                      (map #(reduce + (column %)) [1 2 3 4]))
++              :boundary-successor-jitter-ms
++              (common/stats (map peek (filter common/boundary-successor? rows)))
++              :phase-total-ms {:assembly (total :assembly-ms)
++                               :validation (total :validation-ms)
++                               :seal (total :seal-ms) :publish (total :publish-ms)}
+               :gc-scope :includes-checks-and-forced-collections :gc gc
+               :p95-limit-ms 2.0 :falsified (>= (:p95 (:work-ms stats)) 2.0)}))))
+ 
+diff --git a/bench/postgraphics/p0_sparse.cljc b/bench/postgraphics/p0_sparse.cljc
+index c3c24dff9..d45c58b2a 100644
+--- a/bench/postgraphics/p0_sparse.cljc
++++ b/bench/postgraphics/p0_sparse.cljc
+@@ -80,46 +80,59 @@
+ 
+ (defn measure
+   [state mode]
+-  (loop [f 0 deadline (common/now) samples [] checks [] live {}]
++  (loop [f 0 deadline (common/now) boundary? false samples [] checks [] live {} boundaries []]
+     (if (= f 10000)
+-      {:samples samples :checks checks :post-gc-live-bytes live :root (:root @state)}
++      {:samples samples :checks checks :post-gc-live-bytes live :root (:root @state)
++       :boundary-frames boundaries}
+       (do
+         (common/pace! mode deadline)
+         (let [start (common/now)
+-              row (conj (frame! state f) (- start deadline))
++              row (conj (frame! state f) boundary? (- start deadline))
+               n (inc f)
+-              check? (zero? (mod n 500))
+-              checks' (if check? (conj checks (verify! state n)) checks)
+-              live' (if (contains? #{1000 5000 10000} n)
+-                      (assoc live n (common/force-live!)) live)]
+-          ;; Avoid catch-up bursts after untimed audits or overruns.
+-          (recur n (+ start common/frame-ms)
+-                 (conj samples row) checks' live'))))))
++              audit? (zero? (mod n 500))
++              checks' (if audit? (conj checks (verify! state n)) checks)
++              forced-gc? (contains? #{1000 5000 10000} n)
++              live' (if forced-gc? (assoc live n (common/force-live!)) live)
++              boundary?' (or audit? forced-gc?)]
++          ;; Avoid catch-up bursts after untimed audits or overruns: each frame
++          ;; schedules its successor from its own start. A frame followed by an
++          ;; untimed audit or forced GC ends after its interval has been spent,
++          ;; so it anchors the successor on the time that work settled instead.
++          (recur n (+ (if boundary?' (common/now) start) common/frame-ms)
++                 boundary?' (conj samples row) checks' live'
++                 (if boundary?' (conj boundaries f) boundaries)))))))
+ 
+ 
+ (defn report
+   [run gc]
+   (let [rows (:samples run)
+-        column (fn [i] (mapv #(nth % i) rows))
+-        work (common/stats (column 0))
+-        calls (column 5)]
++        columns [:work-ms :assembly-ms :validation-ms :hash-ms :publish-ms :calls
++                 :boundary-successor? :jitter-ms]
++        column (common/column-fn rows columns)
++        total #(reduce + (column %))
++        ;; Every timing column reports its own percentiles (Ruling 1).
++        timed (remove #{:calls :boundary-successor?} columns)
++        stats (zipmap timed (map #(common/stats (column %)) timed))
++        calls (column :calls)]
+     (common/write-results!
+       "sparse"
+-      (assoc run
+-             :command (common/env "P0_COMMAND")
+-             :deadline-misses (common/deadline-misses rows)
+-             :build #?(:cljs {:shadow-cljs "3.3.5" :transit-cljs "0.8.280"
+-                              :command "clj -M:cljs -m shadow.cljs.devtools.cli release sparse"}
+-                       :default nil)
+-             :warmup 200 :frames (count rows) :hz 120
+-             :columns [:work-ms :assembly-ms :validation-ms :hash-ms :publish-ms :calls :jitter-ms]
+-             :work-ms work :jitter-ms (common/stats (column 6))
+-             :phase-total-ms (zipmap [:assembly :validation :hash :publish]
+-                                     (map #(reduce + (column %)) [1 2 3 4]))
+-             :digest-calls {:max (apply max calls) :total (reduce + calls) :cap 15 :passed true}
+-             :full-checks-passed (count (:checks run))
+-             :gc-scope :includes-checks-and-forced-collections :gc gc
+-             :p95-limit-ms 1.5 :falsified (>= (:p95 work) 1.5)))))
++      (merge run stats
++             {:command (common/env "P0_COMMAND")
++              :deadline-misses (common/deadline-account rows)
++              :build #?(:cljs {:shadow-cljs "3.3.5" :transit-cljs "0.8.280"
++                               :command "clj -M:cljs -m shadow.cljs.devtools.cli release sparse"}
++                        :default nil)
++              :warmup 200 :frames (count rows) :hz 120
++              :columns columns
++              :boundary-successor-jitter-ms
++              (common/stats (map peek (filter common/boundary-successor? rows)))
++              :phase-total-ms {:assembly (total :assembly-ms)
++                               :validation (total :validation-ms)
++                               :hash (total :hash-ms) :publish (total :publish-ms)}
++              :digest-calls {:max (apply max calls) :total (reduce + calls) :cap 15 :passed true}
++              :full-checks-passed (count (:checks run))
++              :gc-scope :includes-checks-and-forced-collections :gc gc
++              :p95-limit-ms 1.5 :falsified (>= (:p95 (:work-ms stats)) 1.5)}))))
+ 
+ 
+ (defn -main

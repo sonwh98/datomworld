@@ -1,0 +1,14 @@
+control: byte 25 of the gated frame, the low byte of the request pair, 10 -> 11
+portable transcript lines changed: 1
+rust transcript lines changed: 1
+control transcripts: identical
+--- portable, gated frame against the control
+14c14
+< item num 10
+---
+> item num 11
+--- rust, gated frame against the control
+14c14
+< item num 10
+---
+> item num 11

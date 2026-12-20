@@ -1,0 +1,36 @@
+Completed-GMT: 2026-12-20 03:23:33 GMT
+Completed-Local: 2026-12-20 10:23:33 +07 (Asia/Ho_Chi_Minh; real timeapi.io reading taken mid-round — the fetch cache returned the same reading at report time, so final writes are a few minutes later)
+Coding-Agent: qwen (U6 amendment round, feat/p3-u6-w2-native)
+
+# U6 gate re-scope — four edits applied; commit/push and test runs BLOCKED (no shell in this session)
+
+## What landed (all on `feat/p3-u6-w2-native`, working tree)
+
+1. **Design docs** — `docs/design/dao.nao.wgpu.md` §9.6 item 6 (was lines 1033–1035): the retirement sentence naming "a native encoder fed prepared admitted command objects" is replaced with the re-scope (2 ms → tracked non-gated Jolt-performance-track goal; U6 gate = encode-only span of the shared portable `flat-codec/encode`, no native Rust encoder, decode-only Rust peer as the one sanctioned second implementation; Jolt steady p95 ≤ 1.10× frozen anchor 493.89 ms @ `ba591175e` / Jolt `45fe5194b` / Chez 10.4.1 / shiva, threshold ≈ 543.28 ms, invalidation rule, absolute correctness conjuncts, no folding into W2, both seams green before deletion, ruling cited). `docs/design/dao.postgraphics.v11.md:526` W2 row: the 2 ms sentence replaced with the same re-scope as a one-liner.
+   **Disclosed deviation:** the ruling's closing paragraph promises verbatim apply-ready text, but the 17-line artifact contains none — I checked the artifact, the main checkout's design docs, the gate tracker, and the reviewer findings. The replacements were composed strictly from Ruling 1/2's operative clauses; the orchestrator may re-word. This is recorded in the addendum.
+2. **Harness** — `p3_u6.cljc`: `limit-ms` = `(* 493.89 1.10)` = 543.279; `anchor-ms` / `anchor-ratio` / `anchor-provenance` (commit/jolt/chez/host/ruling) / `:tracked-goal-ms 2.0` frozen into every run record and `summary.edn`; docstrings and `print-report` re-pointed. Verdict structure, quiet-host 5% spread rule, lead lane jolt, exit codes unchanged. `p3_u6.sh` header re-pointed. `SPEC.md` Bench 4 header + MET line: ≤ 1.10× anchor with provenance, 2 ms non-gated tracked goal, JVM falsification-only. Committed `results/p3-u6/*.edn` were **not** rewritten — they remain the honest NOT-MET-against-2ms record; the ruling declares MET-at-anchor on that evidence.
+3. **Reader fix** — chose the real-debug-binary path: `reader()` now runs `target/debug/dwgb` for the debug row (release row unchanged). The addendum **withdraws §8's "release ≈ debug within noise" conclusion** as unsupported (both committed rows were release runs) without rewriting §8.
+4. **Counts** — dated addendum appended to `1797717700000-engineer-p3-u6-w2-native.glm-5.4.findings.md` restoring `store-int!` **207,909** (208/draw) between `reserve!` and `put-int!`, with the code-level reconciliation: `put-int!` = `reserve!` + `store-int!` (flat_codec.cljc:111–114); the +2 are the length backpatch (:492) and frame-length header (:493); cross-check 355,583 − 355,575 = 8 = two 4-byte stores. The addendum also lists all four edits and the verification status.
+
+## Verification — honestly NOT RUN
+
+`run_shell_command` and `monitor` are both **disabled in this session** (registry confirmed), so I could not execute `bash -n`, `cargo build`, the JVM focused lane, `git commit`, or `git push`. Static checks done instead: re-read of every edited region; cljc edits confined to defs/docstrings/map literals/one `println` (4 specifiers, 4 args); `flat-codec-test` doesn't load the bench ns, so I also hand back a direct bench-load check. Handback (repo root):
+
+```bash
+bash -n bench/postgraphics/p3_u6.sh
+(cd native/jolt-wgpu-codec && cargo build --bin dwgb && cargo build --release --bin dwgb)
+clojure -M:test -n dao.nao.wgpu.flat-codec-test
+clojure -Sdeps '{:aliases {:bench {:extra-paths ["." "test"]}}}' -M:bench -e "(require 'bench.postgraphics.p3-u6)"
+git add docs/design/dao.nao.wgpu.md docs/design/dao.postgraphics.v11.md \
+  bench/postgraphics/p3_u6.cljc bench/postgraphics/p3_u6.sh bench/postgraphics/SPEC.md \
+  collab/dao-postgraphics/1797717700000-engineer-p3-u6-w2-native.glm-5.4.findings.md
+git commit -m "fix(p3): u6 gate rescope per architect ruling 1797722400000"
+git push origin feat/p3-u6-w2-native
+```
+
+No master ops performed. Merge conditions (1)–(3) are applied in the working tree pending the orchestrator's verify+commit+push; condition (4) was already satisfied (review persisted at `1797721500000` in the main checkout).
+
+## Residual items flagged in the addendum (outside the dispatched four)
+
+- **PLAN:47** (`1797694210000-architect-p3-planning…findings.md:47`) still carries the old U6 acceptance cell; the ruling directs a disposition note citing 1797722400000 — left to the orchestrator (architect artifact, dispatch scoped four edits).
+- **SPEC.md Bench 3** retains a third instance of the "native encoder fed prepared admitted command objects" wording — flagged for the same amendment pass.

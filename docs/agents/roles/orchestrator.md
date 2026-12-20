@@ -162,6 +162,19 @@ be lost, including collaboration artifacts. Comparing its `collab/` with the
 main tree is a safety check, not a substitute for committing and merging.
 Never run `git checkout --` or `git clean` merely to make removal possible.
 
+### Worktree audit (2026-12-20 owner ruling)
+
+At session start and before each landing batch, the orchestrator runs
+`git worktree list` and classifies every entry: (a) this seat's in-flight
+delegate worktree on its feature branch — keep; (b) work already merged to
+master whose artifacts are preserved — remove after the artifact-loss check
+above; (c) another seat's or track's — report in the session log, never
+remove without explicit owner instruction. Stale entries accumulate because
+nothing else deletes them; the audit exists so the worktree list stays
+readable and every non-master checkout is explainable as either in-flight
+delegate work or a reported leftover. Record the audit result (keep/remove/
+report counts and the stale list) in the session log.
+
 Provenance: the 2026-10-26 cleanup lost P3 oracle fixtures; the 2026-11-03
 worktree-deletion audit (`orchestrator-logs/1793358019`) found lost untracked
 collaboration logs. Folder placement alone does not make a file durable.

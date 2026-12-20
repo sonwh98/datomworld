@@ -1,0 +1,13 @@
+# Gemini Desktop brief — WebGPU/Dawn evolution risk scan for a cross-host parity matrix (web-grounded, cite sources)
+
+Context: a portable GPU rendering system gates its exit on a cross-host parity matrix: the SAME serialized command stream renders through (a) native wgpu-rs 29 (Metal on Apple silicon, Vulkan on RTX 4070/Linux, D3D12/WARP on Windows) and (b) Chrome's WebGPU (Dawn) — and all lanes must stay within tiered per-channel tolerances (SDR, strict ≤2/255 max-delta for flat/NV12 workloads, distributional Mean/p95/p99/tile bounds for 3D/UI). Chrome leg measured at Chrome 159. The system's WGSL uses: piecewise-exact sRGB encode/decode (about to replace WGSL pow everywhere with a bounded polynomial), depth32float attachments, stencil ops (replace/increment-clamp/equal-keep), storage-texture writes, dynamic uniform buffer offsets, textureLoad-based stencil UI, NV12 plane sampling with bilinear chroma reconstruction.
+
+Questions — cite Chrome/Dawn release notes, WebGPU spec change logs (gpuweb PRs), CTS changes, and vendor blogs (2025–2026, emphasize the last 6 months):
+Q1. Which IN-FLIGHT WebGPU/Dawn changes could move pixels or validation behavior in the next 2-3 Chrome stable releases? For each: what changes, does it change EXISTING well-formed renders' pixels (vs only new-feature availability), and does it touch this system's surface (sRGB transfer math, depth formats, stencil, storage textures, uniform offsets, video-plane sampling)?
+Q2. WGSL language evolution: any changes to numeric semantics, precision requirements, or built-in functions (esp. anything touching pow/exp2/log precision floors, f16 mixed-precision, or const-eval) that could shift shader output between Chrome versions?
+Q3. Depth/stencil: any Dawn/Chrome changes to depth32float readback permission, stencil8 handling, or depth-bias defaults?
+Q4. Chrome's GPU scheduler/rasterizer changes (angle, Dawn metal backend changes on macOS, Vulkan validation-layer adoption) — any that historically caused pixel-level reftest churn in Chromium, and does Chromium's own reftest tolerance practice offer numbers this system could adopt for future-proofing?
+Q5. Risk table: for the next 3 Chrome stables, list (change, pixel-risk for this system: none/low/medium/high, mitigation if medium+).
+Q6. Recommend a Chrome-leg maintenance rule: pin Chrome version in the gate? Track which channel? What does Chromium itself do for pixel-golden stability across its own updates?
+
+Output: Q1-Q5 with citations, the risk table, then Q6 as a 3-line recommendation. End with 3 lines: "browser-leg parity risk for the next 3 stables: low/medium/high because [evidence]".

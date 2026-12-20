@@ -1,0 +1,11 @@
+Warning: running headless with --yolo / approval-mode=yolo and no sandbox. All tool calls (shell, write, edit) auto-execute at this process's privilege level. Configure tools.executionSandbox on Linux or a supported legacy sandbox via --sandbox / QWEN_SANDBOX, or set QWEN_CODE_SUPPRESS_YOLO_WARNING=1 to silence this notice.
+Done. Summary:
+
+**Implementation** — `tools/p3-replay.py` selftest, commit `4f6a517a` on `feat/p3-falsifiers` (pushed to origin; no master ops):
+1. **Gamma-curve drift falsifier**: piecewise-sRGB decode → `v^1.05` in linear light → exact sRGB re-encode. Measured max 5, mean 2.5, p99 5 → asserted FAIL on strict/tight/loose with the amendment-named **mean and p99** bounds required among tight's failures. The uniform +3/255 drift case is kept unchanged alongside it.
+2. **NV12 mismatched-chroma-siting falsifier**: synthetic 16×16 NV12 frame decoded twice in-selftest (BT.601 limited range, bilinear chroma upsampling) — left siting vs center siting. Measured max 12 → asserted FAIL at the **Strict tier (≤2/255)** plus tight/loose. No fixture decoder pulled in, per the brief.
+3. Minimal refactor: case tuples now carry their own frame pair and extent so the NV12 case need not use the checkerboard; all five pre-existing cases unchanged in substance.
+
+**Verification (actually run)**: `python3 -m py_compile` clean; `python3 tools/p3-replay.py selftest` → **selftest PASS**, all 7 cases green, exit 0. No fixture manifest exists in the fresh worktree, so the default-tiers path (matching the amendment's tight bounds) was the one exercised; the manifest-driven code path is untouched.
+
+**Findings**: written to `collab/dao-postgraphics/1797721000000-engineer-p3-falsifiers.qwen.findings.md` beside the brief in the main tree, with real clock headers, both expected-FAIL verdict lines quoted, and the ledger note for the U7 retirement audit. Left untracked there for the orchestrator; merge of the branch remains the orchestrator's call.

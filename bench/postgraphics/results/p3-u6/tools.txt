@@ -1,0 +1,13 @@
+date 2026-12-20T01:15:12Z
+commit 3b721e1205b46e4dc74b29b03dc2eacc438e1b35 (feat/p3-u6-w2-native)
+kernel Linux 7.0.0-44-generic x86_64
+model name	: AMD Ryzen Threadripper 2920X 12-Core Processor
+processors 24
+governor schedutil
+java openjdk version "21.0.13.1" 2026-11-17
+java OpenJDK Runtime Environment (build 21.0.13.1+2-1-24.04.1-Ubuntu)
+java OpenJDK 64-Bit Server VM (build 21.0.13.1+2-1-24.04.1-Ubuntu, mixed mode, sharing)
+clojure-cli "1.11.3.1463"
+cargo 1.95.0 (f2d3ce0bd 2026-03-21)
+rustc 1.95.0 (59807616e 2026-04-14)
+jolt 45fe5194b76c25bb94175b9eb3bff122916c82a8 chez 10.4.1
