@@ -1,0 +1,6 @@
+;; Run from repository root with the pinned Jolt/Chez build; bench/postgraphics/p3_u6.sh
+;; sets the toolchain environment. One capture per invocation: U6_RUN selects
+;; the run number, U6_OUT the output directory, U6_PILOT=1 a smoke capture.
+(load-file "bench/postgraphics/p0_common.cljc")
+(load-file "bench/postgraphics/p3_u6.cljc")
+(bench.postgraphics.p3-u6/bench!)

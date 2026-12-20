@@ -158,6 +158,39 @@ admitted command objects / prebuilt records). Keep the packing-seam canonical/la
 ratio and the historical full encode-frame results as separate non-gated measurements of
 pure codec cost and of record construction + arena work. Both timings are mock-only.
 
+## Bench 4 — native flat codec qualification (§9.6, the P3 U6 gate: steady p95 ≤ 2 ms)
+
+`bench/postgraphics/p3_u6.sh` runs the whole qualification on one host: three independent
+captures per lane (`p3_u6.cljc` on the JVM, `p3_u6.jolt` on the pinned Jolt), the frame
+and transcript checks, the Rust reader's rate and the summary. The measured span is the
+production encoder, `dao.nao.wgpu.flat-codec/encode`, from the batch the native seam hands
+it to the owned batch bytes; admission, the seam's lowering and every check are outside
+the timer. The gated workload is one admitted presenting pass with 1,000 draws in the W2
+mix (400 textured quads, 400 solid triangles, 200 lit triangles), admitted by
+`dao.nao.wgpu.boundary` and captured as the argument of `batch-abi/dispatch-bytes`. The
+same mix at 250, 500 and 2,000 draws and the U1 golden command sets are informational.
+
+- Discipline: the gated workload takes 200 warm and 2,000 timed frames per capture, the
+  informational workloads 20 and 100; back to back, monotonic clock, nearest-rank
+  percentiles. Every frame, warm or timed, must equal the reference frame byte for byte.
+- Quiet host: before each capture, 60 s with nothing of the script running and a 1-minute
+  load average at or below 1.0; load and the busiest processes are logged at the start
+  and end. Three captures are admissible only when max/min of their p95 is within 5%
+  (the quiet-host capture rule, architect ruling 1797365100000 Q3/Q4). The anchor is the
+  median p95. MET needs an admissible capture with a median p95 at or below 2 ms; a wider
+  spread never establishes MET and is reported as falsification-only.
+- Parity: one frame per workload across every capture; each frame decoded by the portable
+  decoder and by the independent Rust reader (`cargo run --bin dwgb -- transcript`), whose
+  transcripts v1 must be identical text, as must those of the seven U1 fixtures. A control
+  with one changed byte of the gated frame must change exactly one transcript line on
+  each side.
+- Artifacts under `U6_OUT` (default `build/p3-u6`): `LANE/run-N/run-N.edn` with the raw
+  samples, GC and allocation per workload, the decoded frames, the transcripts, the Rust
+  reader's distribution, `load.txt`, `tools.txt` and `summary.edn`. Published evidence
+  lives under `results/p3-u6/`.
+- Exit status: 0 when the lead lane (`U6_LANE`, default `jolt`) is MET, 2 when it is not,
+  1 for a harness failure, 3 when the host never became idle.
+
 
 ## Lint + verification
 

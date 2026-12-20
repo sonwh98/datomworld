@@ -1,0 +1,18 @@
+file build/p3-u6/parity/w2-1000.bin
+profile release
+bytes 384411
+shape 8
+warm 200
+iterations 2000
+agreeing-decodes 2000
+ns/op p50 11396145 p95 13320229 p99 13472758 min 11187288 max 17979608 mean 11705253.1
+MB/s p50 33.7 p95 28.9
+file build/p3-u6/parity/w2-1000.bin
+profile release
+bytes 384411
+shape 8
+warm 20
+iterations 200
+agreeing-decodes 200
+ns/op p50 11296606 p95 12728035 p99 12931240 min 11108528 max 13807494 mean 11499493.2
+MB/s p50 34.0 p95 30.2
