@@ -424,7 +424,7 @@ and revision requirements live in `dao.nao.wgpu.md` §§5–5.1.
 
 **Browser.** Target roughly 350–450 LOC in `dao.nao.wgpu.web` for a direct `navigator.gpu` executor. Map IDs to objects, realize explicit descriptors, issue encoder calls, submit, observe validation scopes, queue completion and device loss, and publish correlated facts. DOM, media acquisition, XR session and surface bindings live in separate host adapters. Browser presentation evidence must distinguish handoff from scanout. No second LRU, shader selector or scene walker. Report actual LOC in P2. Size alone never blocks release.
 
-**Native.** P3 retains the surface and event shell on `wgpu = "=29.0.0"`. The predecessor
+**Native.** P3 retains the surface and event shell on `wgpu = "=29.0.4"`. The predecessor
 layout-2 seam implements 22 production exports. The versioned minimal batch ABI in
 `dao.nao.wgpu.md` §6 specifies context, length, status and ownership for `submit_batch` and
 `poll_facts`, in-band controls, bounded caller-owned output and copy-in input. One submission
