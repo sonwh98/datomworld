@@ -1,0 +1,103 @@
+pre-idle jvm run 1: 60s idle, load 0.78, 2026-12-20T01:16:12Z
+START jvm run 1 2026-12-20T01:16:12Z load 0.78
+ 7.1  0.7    05:17:26 user     steamwebhelper
+ 5.0  0.4    05:17:13 user     steamwebhelper
+ 4.0  1.5  2-08:59:38 libvirt+ qemu-system-x86
+ 4.0  0.0    11:48:30 sto      htop
+ 3.3  0.6    05:17:28 user     steam
+ 2.1  0.5    05:17:44 user     EpicGamesLaunch
+ 0.8  0.5    05:17:34 user     WebKitWebProces
+END   jvm run 1 2026-12-20T01:20:44Z load 1.65
+ 7.1  0.7    05:21:57 user     steamwebhelper
+ 5.1  0.4    05:21:45 user     steamwebhelper
+ 4.0  1.5  2-09:04:10 libvirt+ qemu-system-x86
+ 4.0  0.0    11:53:01 sto      htop
+ 3.2  0.6    05:22:00 user     steam
+ 2.1  0.5    05:22:15 user     EpicGamesLaunch
+ 0.8  0.5    05:22:06 user     WebKitWebProces
+pre-idle jvm run 2: 60s idle, load 0.99, 2026-12-20T01:21:44Z
+START jvm run 2 2026-12-20T01:21:44Z load 0.99
+ 7.1  0.7    05:22:58 user     steamwebhelper
+ 5.1  0.4    05:22:45 user     steamwebhelper
+ 4.0  1.5  2-09:05:10 libvirt+ qemu-system-x86
+ 4.0  0.0    11:54:01 sto      htop
+ 3.2  0.6    05:23:00 user     steam
+ 2.1  0.5    05:23:15 user     EpicGamesLaunch
+ 0.8  0.6    05:23:06 user     WebKitWebProces
+END   jvm run 2 2026-12-20T01:26:17Z load 1.88
+ 300  0.0       00:00 sto      ps
+ 7.2  0.7    05:27:31 user     steamwebhelper
+ 5.1  0.4    05:27:18 user     steamwebhelper
+ 4.0  1.5  2-09:09:43 libvirt+ qemu-system-x86
+ 4.0  0.0    11:58:35 sto      htop
+ 3.2  0.6    05:27:33 user     steam
+ 2.1  0.5    05:27:48 user     EpicGamesLaunch
+pre-idle jvm run 3: 60s idle, load 0.91, 2026-12-20T01:27:17Z
+START jvm run 3 2026-12-20T01:27:17Z load 0.91
+ 200  0.0       00:00 sto      ps
+ 7.2  0.7    05:28:31 user     steamwebhelper
+ 5.1  0.4    05:28:18 user     steamwebhelper
+ 4.0  1.5  2-09:10:43 libvirt+ qemu-system-x86
+ 4.0  0.0    11:59:35 sto      htop
+ 3.2  0.6    05:28:33 user     steam
+ 2.1  0.5    05:28:48 user     EpicGamesLaunch
+END   jvm run 3 2026-12-20T01:31:56Z load 1.66
+ 7.2  0.7    05:33:10 user     steamwebhelper
+ 5.1  0.4    05:32:57 user     steamwebhelper
+ 4.0  1.5  2-09:15:22 libvirt+ qemu-system-x86
+ 4.0  0.0    12:04:14 sto      htop
+ 3.2  0.6    05:33:13 user     steam
+ 2.1  0.5    05:33:28 user     EpicGamesLaunch
+ 0.8  0.5    05:33:18 user     WebKitWebProces
+pre-idle jolt run 1: 60s idle, load 0.90, 2026-12-20T01:32:56Z
+START jolt run 1 2026-12-20T01:32:56Z load 0.90
+ 7.2  0.7    05:34:10 user     steamwebhelper
+ 5.1  0.4    05:33:57 user     steamwebhelper
+ 4.0  1.5  2-09:16:22 libvirt+ qemu-system-x86
+ 4.0  0.0    12:05:14 sto      htop
+ 3.2  0.6    05:34:13 user     steam
+ 2.1  0.5    05:34:28 user     EpicGamesLaunch
+ 0.8  0.5    05:34:18 user     WebKitWebProces
+END   jolt run 1 2026-12-20T01:55:19Z load 1.26
+ 7.4  0.7    05:56:33 user     steamwebhelper
+ 5.3  0.4    05:56:20 user     steamwebhelper
+ 4.0  0.0    12:27:37 sto      htop
+ 3.9  1.5  2-09:38:45 libvirt+ qemu-system-x86
+ 3.0  0.6    05:56:36 user     steam
+ 2.2  0.5    05:56:51 user     EpicGamesLaunch
+ 0.8  0.6    05:56:41 user     WebKitWebProces
+pre-idle jolt run 2: 60s idle, load 0.72, 2026-12-20T01:56:19Z
+START jolt run 2 2026-12-20T01:56:19Z load 0.72
+ 200  0.0       00:00 sto      ps
+ 7.4  0.7    05:57:33 user     steamwebhelper
+ 5.3  0.4    05:57:20 user     steamwebhelper
+ 4.0  0.0    12:28:37 sto      htop
+ 3.9  1.5  2-09:39:45 libvirt+ qemu-system-x86
+ 3.0  0.6    05:57:36 user     steam
+ 2.2  0.5    05:57:51 user     EpicGamesLaunch
+END   jolt run 2 2026-12-20T02:18:32Z load 1.54
+ 7.6  0.7    06:19:46 user     steamwebhelper
+ 5.4  0.4    06:19:33 user     steamwebhelper
+ 4.0  0.0    12:50:50 sto      htop
+ 3.9  1.5  2-10:01:58 libvirt+ qemu-system-x86
+ 2.9  0.6    06:19:49 user     steam
+ 2.1  0.5    06:20:04 user     EpicGamesLaunch
+ 0.8  0.6    06:19:54 user     WebKitWebProces
+pre-idle jolt run 3: 60s idle, load 0.84, 2026-12-20T02:19:32Z
+START jolt run 3 2026-12-20T02:19:32Z load 0.84
+ 7.6  0.7    06:20:46 user     steamwebhelper
+ 5.4  0.4    06:20:33 user     steamwebhelper
+ 4.0  0.0    12:51:50 sto      htop
+ 3.9  1.5  2-10:02:58 libvirt+ qemu-system-x86
+ 2.9  0.6    06:20:49 user     steam
+ 2.1  0.5    06:21:04 user     EpicGamesLaunch
+ 0.8  0.5    06:20:54 user     WebKitWebProces
+END   jolt run 3 2026-12-20T02:41:42Z load 1.46
+ 300  0.0       00:00 sto      ps
+ 7.7  0.7    06:42:56 user     steamwebhelper
+ 5.5  0.4    06:42:43 user     steamwebhelper
+ 4.1  0.0    13:14:00 sto      htop
+ 3.9  1.5  2-10:25:08 libvirt+ qemu-system-x86
+ 2.8  0.6    06:42:58 user     steam
+ 2.2  0.5    06:43:13 user     EpicGamesLaunch
+pre-idle rust reader: 60s idle, load 0.86, 2026-12-20T02:42:49Z

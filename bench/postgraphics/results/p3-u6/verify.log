@@ -1,0 +1,41 @@
+HEAD 3b721e1205b46e4dc74b29b03dc2eacc438e1b35 branch feat/p3-u6-w2-native 2026-12-19T20:11:24-05:00
+== rustfmt --check
+FMT_RC=0
+== cargo clippy --all-targets -- -D warnings
+    Checking jolt-wgpu-codec v0.1.0 (/home2/sto/ci/datomworld-p3-u6-w2/native/jolt-wgpu-codec)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+CLIPPY_RC=0
+== cargo test
+     Running unittests src/lib.rs (target/debug/deps/jolt_wgpu_codec-a468ba9f2fac9368)
+running 1 test
+test schema_parity::rust_and_portable_layouts_agree ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.35s
+     Running unittests src/bin/dwgb.rs (target/debug/deps/dwgb-62c5510757781fbc)
+running 4 tests
+test tests::text_forms_are_the_portable_decoder_s ... ok
+test tests::names_the_u1_refusals ... ok
+test tests::transcripts_the_u1_blob_fixture ... ok
+test tests::transcripts_the_u1_mixed_fixture ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/goldens.rs (target/debug/deps/goldens-39ab478700bbd565)
+running 2 tests
+test decodes_jvm_goldens ... ok
+test refuses_malformed_batches ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+TEST_RC=0
+== cljstyle check
+CLJSTYLE_RC=0
+== JVM focused tests (encode harness lane)
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/home/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/home/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+Loading initial Timbre config from: :default
+Running tests in #{"test"}
+Testing dao.nao.wgpu.batch-abi-test
+Testing dao.nao.wgpu.command-test
+Testing dao.nao.wgpu.flat-codec-test
+Ran 9 tests containing 1372 assertions.
+0 failures, 0 errors.
+JVM_TEST_RC=0
+END 2026-12-19T20:11:35-05:00
