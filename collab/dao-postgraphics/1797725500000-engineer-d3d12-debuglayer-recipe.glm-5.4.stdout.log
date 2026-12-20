@@ -1,0 +1,29 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+The recipe ran end to end and `ID3D12InfoQueue` activated, so I reported **OPEN ITEM CLOSED (native debug-layer evidence obtained)** — with one caveat you should know first.
+
+**The precondition changed.** Graphics Tools is now installed on kraken. Windows Update installed it at 05:24–05:25 GMT today as part of the December cumulative update (KB5143579, build 26300.10251), after the U4 round. The recipe's real question — whether the app-local `d3d12SDKLayers.dll` works *without* that feature on 26300 — is still unanswered. It cannot be tested on kraken any more, and I did not remove the capability to find out. The decision gate did not fire for that reason, not because the gate is absent.
+
+## What was measured
+
+- **Step 3b (device factory, Agility SDK 1.621.0 staged as `.\D3D12\`):** every call returned `0x00000000 S_OK` — `D3D12GetInterface`, `CreateDeviceFactory(621, ".\D3D12\")`, `GetConfigurationInterface(CLSID_D3D12Debug)` for both `ID3D12Debug` and `ID3D12Debug1`, `CreateDevice`, and `QueryInterface(IID_ID3D12InfoQueue)`. The layers DLL loaded from the app-local directory.
+- **`EnableDebugLayer`:** it returns `void`, so it has no HRESULT to log. The call that carries "SDK component missing" is the one before it.
+- **Deliberate misuses:** three misuses each produced one ERROR message (ids 538, 538, 527); two valid controls produced none. The same held on the inbox runtime and through the exports route.
+- **Missing layers DLL:** with only `D3D12Core.dll` in the SDK directory, `GetConfigurationInterface` returned `0x887A002D DXGI_ERROR_SDK_COMPONENT_MISSING` and the device answered `E_NOINTERFACE` — the U4 symptom. A device created without the debug layer gives `0x80004002 E_NOINTERFACE` exactly as U4 saw.
+- **Step 5, unmodified U4 suite:** 142 / 0 in three configurations (inbox, inbox + `WGPU_DEBUG=1`, Agility 1.621.0). The U4 probe that printed `Err(0x80004002)` five times now prints `Ok(())` five times.
+- **Messages captured:** a separate instrumented copy of the suite drains the InfoQueue at every device close and at process exit. It found 0 CORRUPTION and 0 ERROR in every run: 117 WARNINGs on the inbox layers, 1,089 on 1.621.0, all performance or advisory. An extra GPU-based-validation run (beyond the brief) also passed 142 / 0; it shows the flag was accepted, not that shaders were instrumented.
+
+## Corrections to the brief and research
+
+- U4's failure was not a missing layers DLL or a global-versus-factory mix-up. U4 had both DLLs, and wgpu-hal 29.0.4 already uses the factory-scoped interface. What fits is the feature being absent: wgpu-hal gives up silently when the debug interface is refused, and U4 had no logger.
+- `WGPU_VALIDATION=1` is what turns the layer on; `WGPU_DEBUG=1` only changes shader compile flags.
+- For wgpu the recipe is just: stage both DLLs, set the three `WGPU_DX12_AGILITY_SDK_*` variables, set `WGPU_VALIDATION=1`. The test executables export nothing and need no exports.
+- A Rust binary needs a `.def` file for the exports route; without it the loader ignores the staged SDK.
+- Cargo 1.100.1 puts test executables in `target\debug\build\jolt-wgpu\<hash>\out\`, not `deps\`.
+
+## Delivery and state
+
+- **Findings:** the write to `collab/dao-postgraphics/` was denied, so the file is staged, uncommitted, at the worktree root: `1797725500000-engineer-d3d12-debuglayer-recipe.glm-5.4.findings.md`.
+- **Nothing committed or pushed; no master ops.**
+- **Kraken:** scratch is left under `C:\Users\sto\ci\d3d12-debuglayer\` (probe crates, instrumented tree, logs, about 3.1 GB). A hash-verified `D3D12\` copy sits beside each test executable in the U4 scratch tree; it is inert unless an env var points at it. No processes are left running.
+
+For the Architect: the closure rests on Graphics Tools staying installed on kraken, so that dependency belongs in the ledger. "Agility SDK debug layer without Graphics Tools" can only be settled on a host that lacks the feature.
