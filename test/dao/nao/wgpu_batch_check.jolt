@@ -1,7 +1,27 @@
 (ns dao.nao.wgpu-batch-check
   (:require [dao.nao.wgpu :as gpu]
+            [dao.nao.wgpu.batch-abi :as abi]
+            [dao.nao.wgpu.boundary :as boundary]
             [dao.jing :as jing]
             [dao.stream :as stream]))
+
+
+;; Inject the caught submit status at the transport boundary. Rust exercises
+;; the actual unwind guard in panic_and_busy_are_bounded_statuses.
+(let [[reserved out] (boundary/append-command! (boundary/open :panic-check 1) true
+                       {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
+                        :dao.nao.wgpu/id :buffer :dao.nao.wgpu/kind :buffer
+                        :dao.nao.wgpu/size 4 :dao.nao.wgpu/usage #{:copy-dst}
+                        :dao.nao.wgpu/next-revision [1 0]})
+      work (first (:effects out))
+      events (abi/status-evidence reserved work -99 "injected submit panic")
+      state (reduce (fn [s e] (first (boundary/event s e))) reserved events)
+      late (assoc (:correlation work) :dao.nao.wgpu/event :dao.nao.wgpu/submitted)]
+  (assert (= [:dao.nao.wgpu/dispatched :dao.nao.wgpu/acceptance-unknown]
+             (mapv :dao.nao.wgpu/event events)))
+  (assert (= :ready (:status state)))
+  (assert (= :unknown (get-in state [:pending [1 0] :status])))
+  (assert (= :submitted (get-in (first (boundary/event state late)) [:pending [1 0] :status]))))
 
 
 (def observed (atom []))

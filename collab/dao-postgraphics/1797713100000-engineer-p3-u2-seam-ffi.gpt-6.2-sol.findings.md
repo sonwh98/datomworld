@@ -176,3 +176,21 @@ window presentation, mobile builds, physical device loss and scanout were
 not verified. Native external imports still require a provider and return an
 explicit unsupported result. Explicit power or limit selection currently
 returns not-found. Jolt callers drive progress with poll! between appends.
+
+## 2026-12-20 (+07) — post-merge P3 review follow-up
+
+The production Darwin inventory matches all 12 symbols from `nm -gUj`
+(eight ABI entries and four RawWindowMetalLayer globals). The separate
+predecessor list matches all 22 entries in `exports-legacy.darwin`.
+
+Invalid and closed handles (−2, −3) terminate with closed. Device loss (−9)
+remains distinct from unsupported open (−7). A contained submit panic (−99)
+emits dispatched and acceptance-unknown. The Jolt regression injects that
+status and verifies a ready device, an unknown request and successful later
+submission evidence. Only −8 adds loss to the unknown-acceptance sequence.
+The CLJC header records why hosts share the mapping.
+
+Focused JVM passed 71 tests and 1,934 assertions. Node CLJS passed 72 tests
+and 1,947 assertions with zero compiler warnings. The pinned Chez batch check
+and all 137 darkstar Metal Cargo test executions passed. No Rust changed,
+so Shiva was omitted as requested.

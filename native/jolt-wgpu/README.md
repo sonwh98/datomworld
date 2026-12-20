@@ -65,12 +65,62 @@ For the Chez integration test set `JOLT_WGPU_BATCH_LIBRARY` to the absolute
 library path and run `jolt -Srepro -M:jolt:jolt-test test/dao/nao/wgpu_batch_check.jolt`
 from the repository root. The handler exposes `poll!` for progress between appends.
 
+## Runtime exports
+
+The production Darwin library exposes exactly 12 public symbols. The probe
+checks the eight ABI entries from `exports.darwin` plus four objc2 registration
+globals from raw-window-metal. Darwin ld combines the explicit export list
+with Rust's generated list. No post-link visibility editing is performed.
+
+```text
+_jolt_wgpu_abi_version
+_jolt_wgpu_attach_surface
+_jolt_wgpu_close
+_jolt_wgpu_detach_surface
+_jolt_wgpu_last_error
+_jolt_wgpu_open
+_jolt_wgpu_poll_facts
+_jolt_wgpu_submit_batch
+___CLASS_RawWindowMetalLayer
+___DROP_FLAG_OFFSET_RawWindowMetalLayer
+___IVAR_OFFSET_RawWindowMetalLayer
+___REGISTER_CLASS_RawWindowMetalLayer
+```
+
 ## Predecessor and regression targets
 
 The following W0a instructions describe the isolated predecessor. Its 22
 exports are listed in `exports-legacy.darwin`. Select `legacy-abi` for layout 1
 or `layout-2` for layout 2. The build helper installs the demo image separately.
 The DWG0 reader is restricted to the `test-readback` probes.
+
+The predecessor's 22 ABI entries are listed below. Its Darwin builds also
+include the same four runtime globals.
+
+```text
+_jolt_wgpu_attach_surface
+_jolt_wgpu_create_buffer
+_jolt_wgpu_create_context
+_jolt_wgpu_create_pipeline
+_jolt_wgpu_create_sampler
+_jolt_wgpu_create_texture
+_jolt_wgpu_create_texture_view
+_jolt_wgpu_destroy_context
+_jolt_wgpu_destroy_resource
+_jolt_wgpu_detach_surface
+_jolt_wgpu_device_epoch
+_jolt_wgpu_enable_extensions
+_jolt_wgpu_extension_bits
+_jolt_wgpu_last_error
+_jolt_wgpu_layout_version
+_jolt_wgpu_poll
+_jolt_wgpu_query_capabilities
+_jolt_wgpu_resize
+_jolt_wgpu_submit_frame
+_jolt_wgpu_write_buffer
+_jolt_wgpu_write_texture
+_jolt_wgpu_write_texture_region
+```
 
 Run from this directory (activate `~/.cargo/env` first):
 
@@ -160,11 +210,9 @@ ABI in non-test builds. Neither helper is exported by the production dylib.
 
 ## P3 U0 batch-ABI shape model
 
-`src/batch.rs` (with `batch/decode.rs` and `batch/execute.rs`) models the P3 minimal
-batch ABI of `docs/design/dao.nao.wgpu.md` §6.1 in Rust. It is compiled only with the
-`test-readback` feature and exports no C symbol: the real FFI is U2's work. The eight
-entries are `abi_version`, `last_error`, `open`, `close`, `attach_surface`,
-`detach_surface`, `submit_batch` and `poll_facts`.
+The U0 probes use the feature-gated DWG0 reader in `src/batch/decode.rs`.
+They share the executor with the production DWGB transport. The eight C
+entry points live in `src/batch/ffi.rs`.
 
 - `submit_batch` copies the whole batch in, decodes and validates all of it before any
   effect, and performs at most one queue submission.
@@ -191,42 +239,6 @@ depth-readback path choices. It shares one context per feature set for the whole
 and never closes one, because driver 580.196.07 faults device-lifecycle churn.
 `batch_abi_lifecycle` exercises `close` and reopen in a process of its own. Both print
 machine-readable `P3U0_CHECK {JSON}` lines.
-
-## Runtime exports
-
-Rust's generated Darwin export list also includes four objc2 registration
-globals from wgpu's statically linked raw-window-metal dependency. Darwin ld
-unions its generated list with `exports.darwin`. The probe checks all 26 public
-symbols: all 22 ABI symbols listed in `exports.darwin` plus these four runtime globals, with no other extras. No post-link visibility editing is performed.
-
-```text
-___CLASS_RawWindowMetalLayer
-___DROP_FLAG_OFFSET_RawWindowMetalLayer
-___IVAR_OFFSET_RawWindowMetalLayer
-___REGISTER_CLASS_RawWindowMetalLayer
-_jolt_wgpu_attach_surface
-_jolt_wgpu_create_buffer
-_jolt_wgpu_create_context
-_jolt_wgpu_create_pipeline
-_jolt_wgpu_create_sampler
-_jolt_wgpu_create_texture
-_jolt_wgpu_create_texture_view
-_jolt_wgpu_destroy_context
-_jolt_wgpu_destroy_resource
-_jolt_wgpu_detach_surface
-_jolt_wgpu_device_epoch
-_jolt_wgpu_enable_extensions
-_jolt_wgpu_extension_bits
-_jolt_wgpu_last_error
-_jolt_wgpu_layout_version
-_jolt_wgpu_poll
-_jolt_wgpu_query_capabilities
-_jolt_wgpu_resize
-_jolt_wgpu_submit_frame
-_jolt_wgpu_write_buffer
-_jolt_wgpu_write_texture
-_jolt_wgpu_write_texture_region
-```
 
 ## Initial scaffold acceptance (historical, 2026-11-29, Apple M1 Pro Metal)
 
@@ -333,7 +345,7 @@ checked through submit_frame with no queue submission or presentation fact.
 All 33 non-finite clear/viewport cases reject structurally. There are three
 async error-category cases, two independent-epoch/exhaustion cases, and seven
 view-range/depth-poisoning cases. Invalid context returns -1 with readable
-process diagnostics. Currently `exports.darwin` exports 22 ABI symbols + 4 objc2 runtime globals = 26 (up from the initial 18 ABI + 4 = 22).
+process diagnostics. The predecessor exported 22 ABI symbols + 4 objc2 runtime globals = 26 (up from the initial 18 ABI + 4 = 22).
 
 
 ## W2-pre AppKit attach/present contract
@@ -390,7 +402,7 @@ The 15 test executions cover 8 distinct test functions: the seven unit functions
 also execute inside the integration fixture. All 274 shared structural corpus
 cases remain green (2 accepts / 272 rejects), and all 272 rejects still have zero
 submission. Apple M1 Pro Metal readback remains center `[204,102,51,255]`, corner
-`[26,51,77,255]`, tolerance ±1/255. Production exports are 22 ABI + 4 objc2
+`[26,51,77,255]`, tolerance ±1/255. The predecessor exported 22 ABI + 4 objc2
 runtime globals = 26 (18 + 4 = 22 at initial W2-pre acceptance). Probe output has 23 JSON lines for 16 distinct checks:
 15 passing checks and one explicit W2-demo-gated real-window e2e check. No actual
 NSView, retained-object lifecycle or drawable presentation was tested by these
