@@ -252,9 +252,18 @@ fn sdr_planes_against_cpu_oracle() {
         .expect("Run clojure -M test/dao/postgraphics/p3_plane_probe.clj from the repo root");
     let instance = Instance::new(InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default()))
-        .expect("A real GPU adapter is required for the plane test");
+        .expect("A GPU adapter is required for the plane test");
     let info = adapter.get_info();
-    assert_ne!(info.device_type, DeviceType::Cpu);
+    let warp = std::env::var("JOLT_WGPU_EXPECT_WARP").as_deref() == Ok("1");
+    if warp {
+        assert_eq!(
+            (info.backend, info.device_type, info.vendor, info.device),
+            (Backend::Dx12, DeviceType::Cpu, 0x1414, 0x008c)
+        );
+    } else {
+        assert_ne!(info.device_type, DeviceType::Cpu);
+    }
+    let tolerance = if warp { 1 } else { 2 };
     println!(
         "Adapter: {} / {:?} / {} {}",
         info.name, info.backend, info.driver, info.driver_info
@@ -280,12 +289,12 @@ fn sdr_planes_against_cpu_oracle() {
             let external_delta = external.as_ref().map(|bytes| delta(&actual, bytes));
             println!("{frame:<32} {stage:<8} CPU {worst:?} external {external_delta:?}");
             assert!(
-                worst.into_iter().all(|d| d <= 2),
+                worst.into_iter().all(|d| d <= tolerance),
                 "{frame} {stage} CPU delta {worst:?}"
             );
             if let Some(worst) = external_delta {
                 assert!(
-                    worst.into_iter().all(|d| d <= 2),
+                    worst.into_iter().all(|d| d <= tolerance),
                     "{frame} {stage} external delta {worst:?}"
                 );
             }

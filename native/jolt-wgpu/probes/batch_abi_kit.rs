@@ -603,11 +603,17 @@ pub struct Ready {
     pub backend: u8,
     pub name: String,
     pub features: [u64; 2],
+    pub supported: [u64; 2],
     pub uniform: u32,
     pub storage: u32,
     pub texture: u32,
     pub formats: [(u8, u8); 12],
     pub external: u8,
+}
+
+pub fn supports(words: [u64; 2], feature: wgpu::Features) -> bool {
+    let [lo, hi] = feature_words(feature);
+    words[0] & lo == lo && words[1] & hi == hi
 }
 
 /// Parses the `ready` payload: `epoch, backend, name_len, name, features x2, limits,
@@ -635,11 +641,17 @@ pub fn parse_ready(fact: &Fact) -> Ready {
     }
     assert!(count >= formats.len());
     assert!(buffer > 0);
+    let supported = at + count * 2 + 1;
+    assert_eq!(p.len(), supported + 16);
     Ready {
         epoch: u32_at(p, 0),
         backend: p[4],
         name: String::from_utf8_lossy(&p[7..7 + name_len]).into_owned(),
         features,
+        supported: [
+            u64::from_le_bytes(p[supported..supported + 8].try_into().unwrap()),
+            u64::from_le_bytes(p[supported + 8..].try_into().unwrap()),
+        ],
         uniform,
         storage,
         texture,

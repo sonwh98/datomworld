@@ -662,7 +662,7 @@ fn shared_device(registry: &mut Registry, features: wgpu::Features) -> Result<Ar
             return fail(CAPACITY, "open: too many live feature sets");
         }
     }
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let instance = super::gpu_instance();
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .map_err(|e| (UNAVAILABLE, format!("open: no adapter: {e}")))?;

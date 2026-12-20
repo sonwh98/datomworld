@@ -226,6 +226,29 @@ struct Lease {
 }
 
 impl Lease {
+    fn acquire_optional(feature: wgpu::Features, supported: [u64; 2]) -> Option<Lease> {
+        if supports(supported, feature) {
+            let lease = Lease::acquire(feature);
+            assert_eq!(lease.ready.features, feature_words(feature));
+            return Some(lease);
+        }
+        let [low, high] = feature_words(feature);
+        let mut descriptor = Vec::new();
+        descriptor
+            .u32(batch::ABI_VERSION)
+            .u32(0)
+            .pair(low)
+            .pair(high);
+        let mut ctx = 0;
+        let status = unsafe { batch::open(descriptor.as_ptr(), descriptor.len(), &mut ctx) };
+        let detail = diagnostic();
+        assert_eq!(status, batch::UNAVAILABLE, "{detail}");
+        assert_eq!(ctx, 0);
+        assert!(detail.contains("unsupported features"), "{detail}");
+        println!("P3U4_OPTIONAL_OPEN {status}: {detail}");
+        None
+    }
+
     /// Leases the shared context for a feature set. A holder that panicked leaves its
     /// leftovers behind: they are absorbed here instead of cascading.
     fn acquire(features: wgpu::Features) -> Lease {
@@ -1953,11 +1976,12 @@ fn cap(formats: &[(u8, u8); 12], format: u8) -> u8 {
 fn abi_hdr_format_matrix() {
     const ALL: u8 = batch::CAP_RENDER | batch::CAP_BLEND | batch::CAP_FILTER;
     // --- Phase A: the default-feature context ---
-    let (f16_caps, f32_caps, blend_status, filter_status);
+    let (f16_caps, f32_caps, supported);
     {
         let mut lease = Lease::acquire(wgpu::Features::empty());
         let e = lease.epoch();
         let formats = lease.ready.formats;
+        supported = lease.ready.supported;
         f16_caps = cap(&formats, RGBA16F);
         f32_caps = cap(&formats, RGBA32F);
         assert_eq!(
@@ -2145,11 +2169,10 @@ fn abi_hdr_format_matrix() {
         lease.finish(&[50, 51, 55, 56, 58, 59]);
     }
     // --- Phase B: FLOAT32_BLENDABLE ---
-    {
-        let mut lease = Lease::acquire(wgpu::Features::FLOAT32_BLENDABLE);
-        let e = lease.epoch();
-        let formats = lease.ready.formats;
-        if lease.ready.features[1] & (1 << 13) != 0 {
+    let blend_status = match Lease::acquire_optional(wgpu::Features::FLOAT32_BLENDABLE, supported) {
+        Some(mut lease) => {
+            let e = lease.epoch();
+            let formats = lease.ready.formats;
             assert_eq!(
                 cap(&formats, RGBA32F) & (batch::CAP_RENDER | batch::CAP_BLEND),
                 batch::CAP_RENDER | batch::CAP_BLEND,
@@ -2202,18 +2225,17 @@ fn abi_hdr_format_matrix() {
                     "FLOAT32_BLENDABLE blend mismatch: {blended:?}"
                 );
             }
-            blend_status = "enabled_and_verified";
-        } else {
-            blend_status = "adapter_unsupported";
+            lease.finish(&[1, 2]);
+            "enabled_and_verified"
         }
-        lease.finish(&[1, 2]);
-    }
+        None => "adapter_unsupported",
+    };
     // --- Phase C: FLOAT32_FILTERABLE ---
+    let filter_status = match Lease::acquire_optional(wgpu::Features::FLOAT32_FILTERABLE, supported)
     {
-        let mut lease = Lease::acquire(wgpu::Features::FLOAT32_FILTERABLE);
-        let e = lease.epoch();
-        let formats = lease.ready.formats;
-        if lease.ready.features[1] & (1 << 12) != 0 {
+        Some(mut lease) => {
+            let e = lease.epoch();
+            let formats = lease.ready.formats;
             assert_eq!(
                 cap(&formats, RGBA32F) & (batch::CAP_RENDER | batch::CAP_FILTER),
                 batch::CAP_RENDER | batch::CAP_FILTER,
@@ -2272,12 +2294,11 @@ fn abi_hdr_format_matrix() {
                 1,
                 "FLOAT32_FILTERABLE sample",
             );
-            filter_status = "enabled_and_verified";
-        } else {
-            filter_status = "adapter_unsupported";
+            lease.finish(&[1, 2, 3, 4]);
+            "enabled_and_verified"
         }
-        lease.finish(&[1, 2, 3, 4]);
-    }
+        None => "adapter_unsupported",
+    };
     println!(
         "P3U0_CHECK {{\"check\":\"hdr_format_matrix\",\"status\":\"pass\",\"rgba16f_caps\":{f16_caps},\"rgba32f_default_caps\":{f32_caps},\"float32_blendable\":\"{blend_status}\",\"float32_filterable\":\"{filter_status}\"}}"
     );
@@ -2302,7 +2323,16 @@ fn abi_contexts_are_isolated() {
         16,
         &[],
     )]);
-    let mut second = Lease::acquire(wgpu::Features::FLOAT32_BLENDABLE);
+    let second_features = [
+        wgpu::Features::FLOAT32_BLENDABLE,
+        wgpu::Features::FLOAT32_FILTERABLE,
+        wgpu::Features::DEPTH_CLIP_CONTROL,
+        wgpu::Features::INDIRECT_FIRST_INSTANCE,
+    ]
+    .into_iter()
+    .find(|feature| supports(first.ready.supported, *feature))
+    .expect("context isolation needs a second supported feature set");
+    let mut second = Lease::acquire(second_features);
     let e2 = second.epoch();
     assert_ne!(e1, e2, "each context is its own epoch");
     // The name 500 exists only in the first context's table.
@@ -2458,6 +2488,11 @@ fn max_delta(actual: [u8; 4], expected: [u8; 4]) -> i16 {
 
 #[test]
 fn abi_planes_nv12_and_p010() {
+    let tolerance = if std::env::var("JOLT_WGPU_EXPECT_WARP").as_deref() == Ok("1") {
+        1
+    } else {
+        2
+    };
     let mut lease = Lease::acquire(wgpu::Features::empty());
     let e = lease.epoch();
     let external = lease.ready.external;
@@ -2530,8 +2565,8 @@ fn abi_planes_nv12_and_p010() {
         nv12_where
     );
     assert!(
-        nv12_worst <= 2,
-        "NV12 planes: max channel delta {nv12_worst} exceeds 2/255"
+        nv12_worst <= tolerance,
+        "NV12 planes: max channel delta {nv12_worst} exceeds {tolerance}/255"
     );
     // P010: both planes are R16Uint with 10-bit codes in bits 15:6 and 256-byte padded rows.
     let y_codes: Vec<Vec<u16>> = (0..h)
@@ -2641,8 +2676,8 @@ fn abi_planes_nv12_and_p010() {
         }
     }
     assert!(
-        p010_worst <= 2,
-        "P010 planes: max channel delta {p010_worst} exceeds 2/255"
+        p010_worst <= tolerance,
+        "P010 planes: max channel delta {p010_worst} exceeds {tolerance}/255"
     );
     lease.finish(&[1, 2, 3, 4, 10, 11, 12, 13]);
     println!(

@@ -40,6 +40,13 @@ fn fail<T>(code: i64, msg: impl Into<String>) -> Result<T> {
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
+fn gpu_instance() -> wgpu::Instance {
+    #[cfg(target_os = "windows")]
+    let descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    #[cfg(not(target_os = "windows"))]
+    let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    wgpu::Instance::new(descriptor)
+}
 #[allow(dead_code)] // Shared by the predecessor and ABI fixture readers.
 fn u16at(b: &[u8], n: usize) -> u16 {
     u16::from_le_bytes(b[n..n + 2].try_into().unwrap())

@@ -13,6 +13,9 @@ pollster = "0.4"
 jolt-wgpu-codec = { path = "../jolt-wgpu-codec" }
 naga = { version = "29", features = ["wgsl-in"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12"] }
+
 [features]
 default = []
 layout-2 = ["legacy-abi"]
