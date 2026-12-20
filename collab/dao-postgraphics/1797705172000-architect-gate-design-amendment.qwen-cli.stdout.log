@@ -1,0 +1,160 @@
+Warning: Tool "skill" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+Warning: Tool "web_fetch" requires user approval but cannot execute in non-interactive mode.
+To enable automatic tool execution, use the -y flag (YOLO mode):
+Example: qwen -p 'your prompt' -y
+
+I have everything needed. One important constraint to report up front: **this session has no `write_file`, no shell, and no `exit_plan_mode` tool** (all turned off / not found), and `web_fetch` is confirmation-gated in this non-interactive run. So I cannot save the findings file or obtain a real clock reading. Per the `collab-prompt-dispatch` skill's fallback, the complete report follows as chat text — save it to `collab/dao-postgraphics/1797705172000-architect-gate-design-amendment.qwen4-max.findings.md` (or rename per your convention).
+
+---
+
+```
+Completed-GMT: 2026-12-20 UNKNOWN (no clock source: shell and web_fetch unavailable; date from session context)
+Completed-Local: 2026-12-20 UNKNOWN +07 (Asia/Ho_Chi_Minh)
+Coding-Agent: qwen
+Model: qwen4-max (Qwen Code CLI 0.30.6)
+```
+
+# Architect ruling: cross-backend SDR parity gate amendment
+
+Prompt: `collab/dao-postgraphics/1797705172000-architect-gate-design-amendment.prompt.md`
+Evidence: `collab/dao-postgraphics/1797697445000-gemini-cross-backend-parity.gemini-4-neon.findings.md` (read in full)
+Docs ruled on: `docs/design/dao.nao.wgpu.md` §9 item 5 (lines 1004–1009), `docs/design/dao.postgraphics.v11.md` §9 "Three workloads" row (line 525).
+
+**Verdict: amend.** The zero-outlier `≤2/255` per-channel max-delta is retained for strict probes and same-hardware comparisons, and replaced by a bounded distributional metric (mean + percentile + outlier-fraction + 32×32 tile local cap) for cross-hardware full-workload comparisons. The Gemini findings' option (d) is adopted; options (a), (b)-Sobel-only, (c) are rejected for the reasons in §1 below.
+
+## 0. What the current gate actually says, and where drift lives
+
+- v11 §9 "Three workloads" falsifier: "fixed deterministic SDR sample error above 2/255 per channel against peer and available CPU reference" — a zero-outlier max-delta over full frames of workloads A (nested stencil UI + outlined curved text), B (animated skinned glTF PBR), C (YUV planes + 3D + overlapping UI).
+- wgpu §9.5 mirrors it: "deterministic SDR samples within 2/255 per channel against the peer and available CPU reference".
+- Per the findings (Q1c/d, Q2, Q4), a single spec-compliant subpixel edge flip, 4× MSAA subsample flip (~64/255), or `depth24plus` UNORM24-vs-F32 Z-fight produces 64–255/255 on valid implementations across NVIDIA Vulkan / Apple Metal / D3D12 WARP. Workload A's curved-text outlines are non-axis-aligned edges, so even A is not zero-outlier-safe cross-hardware. The gate as written is unfalsifiable-by-honest-implementations, i.e. it would block P3 sign-off forever.
+- The media fixture already anticipates this: `test/fixtures/postgraphics/v11/p3/video/media/colour-facts.edn` `:tolerances` carries `:sdr-encoded-max-delta 2` with `:proposed true` and "P3 must pin, replace or ratify these before comparing against them." This ruling ratifies 2/255 for the affine chain and pins the tiered metric for composited frames (§4.3).
+
+## 1. Ruling (1): the replacement metric
+
+**Adopt a four-part bounded distributional gate** on the encoded SDR framebuffer, per comparison pair:
+
+Let `d(p) = max(|ΔR|,|ΔG|,|ΔB|)` per pixel in 1/255 units (alpha conventions matched and premultiplied per the existing gate text; outliers counted per pixel, not per channel). Require all of:
+
+1. **Mean** of `d(p)` over all pixels ≤ M.
+2. **Percentile**: p99 ≤ P (B/C additionally p95 ≤ P95).
+3. **Outlier fraction**: pixels with `d(p) > 2/255` ≤ F.
+4. **Local cap**: for every non-overlapping 32×32 tile (edge tiles clipped), tile mean ≤ T and tile outlier fraction ≤ 4F.
+
+| Comparison class | M | p95 | P (p99) | F | T (tile mean) |
+|---|---|---|---|---|---|
+| **Strict probes** (axis-aligned integer-snapped flat fills incl. stencil-composited rects; affine NV12→RGB with matched siting/range/filtering; piecewise-exact sRGB ramps) — all legs, all four backends + CPU | zero-outlier max ≤ 2/255 (unchanged) | — | — | 0 | — |
+| **Same-hardware cross-API-layer** full workloads (e.g. Chrome/Dawn Metal vs wgpu-rs/Naga Metal on M1 Pro) | zero-outlier max ≤ 2/255 (unchanged) | — | — | 0 | — |
+| **A** cross-hardware full workload (and vs CPU reference) | 1/255 | — | 2/255 | 0.5% | 4/255 |
+| **B, C** cross-hardware full workload (and vs CPU reference) | 2/255 | 4/255 | 8/255 | 2% | 8/255 |
+
+The 2/255 threshold survives as the *interior* bound (p99 for A) and as the outlier definition, so the original intent — "no visible interior drift" — is preserved; only the zero-outlier requirement on rasterization/MSAA/Z edges is relaxed, by a counted budget.
+
+**Why these numbers (evidence from the findings):**
+- `wgpu_test` uses `Mean` + `Percentile` with no max-delta gate: `cube` Mean(0.05), `msaa_line` Mean(0.065)+p50≤0.29, `bunnymark` Mean(0.05)+p99≤0.37 (Q3). Our means (1–2/255 ≈ 0.004–0.008) are ~6–16× tighter because our scenes are deterministic and only hardware drift remains; the percentile+outlier structure is the same.
+- WPT/WebRender `fuzzy(maxDifference, totalPixels)` is the two-parameter outlier-budget precedent (e.g. `maxDifference=0-100; totalPixels=0-236` on 800×600 = 0.049%); our F=0.5%/2% is the same shape, scaled for full 3D silhouettes (findings verdict table: ≤0.1–0.5% edge outliers for fills, ≤1–2% for MSAA/PBR).
+- Unreal `maximum_local_error = 0.1` (normalized chunk error) is the local-cap precedent; our tile means 4/255≈0.016 and 8/255≈0.031 are 3–6× tighter, catching missing-draw/color-space/missing-pass regressions that a global mean dilutes. Unity's `AverageCorrectnessThreshold` + `IncorrectPixelsThreshold` split is the same mean+count structure.
+- p95≤4/255, p99≤8/255 for B/C sits inside the findings' measured 3–8+/255 specular/Fresnel/grazing-normal drift band (Q1d) and verdict-table "p95 ≤ 4–8/255".
+
+**Rejected alternatives (findings Q5):**
+- (a) Reference-image-only diff: halves triangle-inequality drift but still 255/255 on one edge flip — does not fix the deadlock. (We do keep the CPU reference as a comparison leg; it gets the same tiers because a CPU rasterizer is a different implementation with different edge rules, not "same silicon".)
+- (b) Sobel edge-ignoring filter (Skia Gold): proven, but needs per-scene edge-threshold tuning and *still* needs a pixel-count cap; the count+tile cap achieves the same protection with zero tuning. Recorded as the fallback if a workload later shows edge-localized churn the caps can't bound.
+- (c) 2×2 downsampled diff: one 255/255 flip still ~64/255 after averaging, and it masks 1-px lines/UI text; no surveyed production suite uses it.
+- Pure global mean without local cap: dilutes small-region regressions — hence part 4 is mandatory, not optional.
+- FLIP ≤0.05 (display-linear): acceptable as a **non-gated directional report** only; not adopted as the gate to avoid a new perceptual-metric dependency and the sRGB-decode-before-FLIP footgun the findings note.
+
+HDR is untouched: "Pin separate linear HDR tolerances before runs" stays; the colour-facts proposed `:hdr-linear-absolute/relative 0.001` still requires P3 ratification.
+
+## 2. Ruling (2): which parity probes switch to `depth32float`
+
+`depth24plus` has no mandated memory representation (24-bit UNORM on WARP/NVIDIA vs 32-bit float on Apple Silicon — findings Q2, gpuweb#652), reversing depth tests on near-coplanar surfaces. `depth32float` is IEEE f32 everywhere.
+
+**Switch to `depth32float`** (already in the admitted vocabulary — `src/cljc/dao/nao/wgpu/command.cljc:24`, wgpu doc §2 format list line 512, `boundary.cljc:93-94,309,453`; no vocabulary change needed):
+- Workload B's depth attachment (depth-tested opaque PBR; the 3D pass needs no stencil).
+- Workload C's 3D-leg depth attachment.
+- The **near-plane probe** (depth precision is the measurand) and **shadow-map passes** (depth-only).
+- The asymmetric-orientation probe wherever it depth-tests 3D geometry.
+
+**Keep `depth24plus-stencil8`:**
+- Workload A's nested-stencil UI and C's overlapping-UI stencil passes. WebGPU has no `depth32float-stencil8`, and `boundary.cljc:456,464` already enforces stencil ⇒ `depth24plus-stencil8`. Stencil edge flips in A are handled by the tiered metric, not by format change.
+- The browser baseline's defaults (`web/pipeline.cljs:60,65`, `web/gpu.cljs:330`) and the XR projection layer (`web/xr.cljs:255`) are unchanged — parity probe fixtures must **explicitly declare** `:depth-format :depth32float` on the non-stencil 3D passes rather than rely on defaults.
+- v11 §5.2's production attachment-sharing rule ("Share compatible depth/stencil (e.g. Depth24PlusStencil8)", line 364) is unchanged; probes declare separate depth resources so the composer's format intersection does not drag the UI's combined format onto the 3D pass.
+
+## 3. Ruling (3): where piecewise exact sRGB replaces `pow()`
+
+**Current state (verified):** the code already uses the correct piecewise IEC 61966-2-1 curve (thresholds 0.0031308/0.04045, slope 12.92, offset 0.055) — there is **no `pow(x, 1/2.2)` anywhere** (grep confirmed). The residual drift is that the *hi branch* still calls WGSL `pow`, which lowers to `exp2(y·log2(x))` with unmandated rounding (findings Q1e/Q2), worst near the dark toe.
+
+**Ruling:** keep the exact linear segment; replace the hi-branch `pow` with a bounded-error polynomial (minimax) for `x^(1/2.4)` on [0.0031308, 1] and `x^2.4` on [0.04045, 1], **max absolute error ≤ 2^-17 (~0.002/255)** — far below the 0.5/255 UNORM quantization step, making encode/decode deterministic across backends before rounding. Sites:
+
+- `src/cljc/yang/postgraphics/wgpu/shaders/source.cljc` — `output-transfer` `:srgb-unorm` branch (line 27) and `srgb-input` (line 34). These are the shared portable shaders; fix here first.
+- `src/cljc/yang/postgraphics/wgpu/shaders/ui.cljc` — `decode_srgb`/`encode_srgb` (lines 81, 84).
+- The future P3 media lowering (`yang.postgraphics.wgpu.media` currently holds only cadence; the conversion steps are pinned in `colour-facts.edn` `:steps`/`:transfers :sdr`) must emit the **same** piecewise function for `transfer-decode` and the `encode-srgb` provider step. The affine steps (`range-expand`, `chroma-reconstruct`, `matrix-convert`) stay as declared — that chain is the strict ≤2/255 NV12→RGB probe.
+- The PBR lowering bundle (`:hash/pbr`, owner `:layer2-lowering-bundle` in the glTF manifest) uses the same output transfer.
+- Prefer `:srgb-target` (hardware `rgba8unorm-srgb` attachment) for final output where the surface allows: hardware LUT drift is 0.5–0.6 ULP (D3D11.3 per findings) ≤ 1/255. The polynomial path serves `:srgb-unorm` plain-UNORM targets and intermediate compute.
+
+**Explicitly out of scope:**
+- The frozen browser baseline `src/cljs/dao/postgraphics/web/wgsl.cljs:158,164,349` keeps `pow` until P3 retirement (P1 froze comparison traces; P2 keeps the baseline buildable). Baseline-vs-portable encode divergence ≤ ~1/255, inside the 2/255 interior bound — no gate conflict. Do not edit the frozen baseline now.
+- Material shading `pow(nh, shininess)` (`mesh.cljc:66`, `wgsl.cljs:223,233`) and PBR specular/Fresnel terms are **not transfer functions**; they cannot be replaced by sRGB piecewise math and are covered by B's distributional tier. There is no WGSL fast-math toggle (Metal `MTLMathMode.relaxed` default, findings Q2) — do not attempt one.
+
+## 4. Ruling (4): apply-ready text
+
+### 4.1 `docs/design/dao.postgraphics.v11.md` §9 — replace the "Three workloads" row (line 525) with:
+
+```markdown
+| Three workloads | Chrome and native render (A) nested stencil UI with outlined curved text, (B) animated skinned glTF PBR, (C) YUV planes plus 3D and overlapping UI. Include asymmetric orientation, near-plane and shadow probes. Parity probes pin `depth32float` for every non-stencil 3D, near-plane and shadow depth attachment; stencil passes keep `depth24plus-stencil8`. sRGB encode/decode uses the exact piecewise IEC 61966-2-1 curve with a bounded-error polynomial hi branch (≤ 2^-17 absolute), never WGSL `pow`. Use the offline bundles below and compare compute against CPU | Any workload-specific terminal change, wrong occlusion/order, or SDR sample error outside the pinned parity tiers below. Pin separate linear HDR tolerances before runs |
+```
+
+### 4.2 New paragraph after the §9 matrix (before or after "**P3 offline fixtures.**"):
+
+```markdown
+**SDR parity tiers.** Let d(p) be the per-pixel max per-channel absolute delta in 1/255 units on the encoded SDR frame, with matched transfer and alpha conventions. Strict probes — axis-aligned integer-snapped flat-color fills (including stencil-composited rects), affine NV12→RGB with matched chroma siting, range and filtering, and piecewise-exact sRGB ramps — and same-hardware cross-API-layer full-workload comparisons require zero outlier pixels: max d(p) ≤ 2/255 on every backend leg and against the CPU reference. Cross-hardware full-workload comparisons (peer and CPU reference) instead require all of: mean d(p) ≤ M; p99 ≤ P; fraction of pixels with d(p) > 2/255 ≤ F; and every non-overlapping 32×32 tile (edge tiles clipped) has tile mean ≤ T and tile outlier fraction ≤ 4F. Workload A: M = 1/255, P = 2/255, F = 0.5%, T = 4/255. Workloads B and C: M = 2/255, p95 ≤ 4/255, P = 8/255, F = 2%, T = 8/255. These tiers replace the zero-outlier max-delta for cross-hardware full frames because spec-compliant subpixel edge flips, 4× MSAA subsample flips and depth-resolve rounding produce 64–255/255 single-pixel deltas on valid implementations (architect ruling 1797705172000, grounded in the cross-backend parity findings 1797697445000). A display-linear FLIP mean ≤ 0.05 may be reported directionally but is not a gate.
+```
+
+### 4.3 `docs/design/dao.nao.wgpu.md` §9 — replace item 5 (lines 1004–1009) with:
+
+```markdown
+5. **Cross-host visual parity.** The v11 §9 workloads are nested stencil UI with outlined
+   curved text, animated skinned glTF PBR and YUV planes plus 3D and overlapping UI. Parity
+   probes pin `depth32float` for non-stencil 3D, near-plane and shadow depth attachments
+   (stencil passes keep `depth24plus-stencil8`) and the exact piecewise sRGB curve with a
+   bounded-error polynomial hi branch, never WGSL `pow`. Dedicated axis-aligned flat-fill
+   and affine NV12→RGB probes, and same-hardware cross-API-layer comparisons, require
+   deterministic SDR samples within 2/255 per channel with zero outlier pixels against the
+   peer and available CPU reference, with matched transfer and alpha conventions under the
+   same portable terminal. Cross-hardware full-workload comparisons use the v11 §9 SDR
+   parity tiers (per-channel mean and percentile bounds, a bounded outlier-pixel fraction
+   above 2/255, and a 32×32 tile local-error cap) instead of a zero-outlier max-delta.
+   Unit 2 closes the Chrome leg. Cross-host parity stays open until the P3
+   `dao.nao.wgpu.jolt` leg.
+```
+
+### 4.4 Consistency follow-ups outside §9 (flagged, not part of the requested row text)
+
+These still say `≤2/255` and must be reconciled in the same amendment commit or the docs contradict themselves:
+
+1. **wgpu §8.2, lines 919–921** — Unit-2 spot-check. Replace "the browser-leg ≤2/255 SDR Chrome spot-check" with "the browser-leg SDR Chrome spot-check at the v11 §9 parity tiers (strict ≤2/255 probes plus tiered full-workload bounds)". The **Unit-1** CPU-oracle NV12/P010 `≤2/255` (lines 914–915) is an affine strict probe — **keep unchanged** (correct per findings Q1e).
+2. **v11 §8 P2 row (line 497)** — "run the three-workload Chrome spot-check at ≤2/255 SDR" → "run the three-workload Chrome spot-check at the §9 SDR parity tiers". The **P1 row's** "CPU-covered readbacks within 2/255" (line 496) covers frozen controlled traces already green — keep unchanged.
+3. **`colour-facts.edn` `:tolerances`** — this ruling **ratifies** `:sdr-encoded-max-delta 2` as the strict-probe bound for the affine chain and pins the §9 tiers for composited C frames. The file is generated ("do not edit"); the ratification and any tier fields land via `tools/p3-fixtures/prepare.clj`. HDR proposed bounds still need P3 ratification.
+
+## 5. Verification
+
+**This dispatch changed no code and ran no gates** — it is a read-only ruling, and this session has no shell (`run_shell_command`/`monitor` absent), so nothing was executed. Verification of the eventual application:
+
+1. **Text application:** after editing both docs, `grep -n "2/255" docs/design/dao.nao.wgpu.md docs/design/dao.postgraphics.v11.md` and reconcile every hit against §4.4 (Unit-1 affine probe and P1 frozen traces keep strict; Unit-2/P2/§9 move to tiers).
+2. **Comparator implementation** (parity harness, P2/P3): implement d(p), mean/percentile/outlier-fraction and the 32×32 tile caps exactly as §4.2; pin the per-workload parameter table in the fixture manifest, not in ad-hoc test constants.
+3. **Falsifier sanity checks** (must be run before the tiers are trusted):
+   - Inject one 255/255 edge pixel into an otherwise identical B frame → tiered gate **passes** (within F), strict probe **fails** — confirms the deadlock is gone and strict probes stay strict.
+   - Blank a 32×32 block (missing draw) → tile mean cap **fails** — confirms local regressions aren't diluted.
+   - Apply a global +3/255 gamma shift → mean/p99 **fails** — confirms interior drift is still caught.
+   - Run the affine NV12→RGB probe with mismatched chroma siting → strict probe **fails** — confirms the probe pins its conventions.
+4. **Legs:** Chrome leg at Unit 2 (`dao.nao.wgpu.web` + portable terminal), native legs at P3 (`dao.nao.wgpu.jolt`); same-hardware M1 Pro Dawn-vs-Naga spot-check keeps zero-outlier ≤2/255 per findings Q4. Suite-scale runs go to shiva/jupiter per owner rulings, not the laptop.
+
+## 6. Honest handback / blockers
+
+- **Findings file not written:** `write_file`/`edit` are turned off in this session and no shell substitute exists; the report is delivered as chat text for the orchestrator to save at `collab/dao-postgraphics/1797705172000-architect-gate-design-amendment.qwen4-max.findings.md`.
+- **Clock UNKNOWN:** no shell and `web_fetch` was confirmation-gated (non-interactive), so the header carries the session-context date with UNKNOWN time rather than a fabricated timestamp. The prompt's `Created-GMT: pending` gives no anchor either.
+- **Skill tool unavailable:** `collab-prompt-dispatch` could not be invoked (confirmation-gated); its SKILL.md was read directly and followed.
+- **Not read:** the sibling `1797705172000-architect-gate-design-amendment.qwen-cli.stdout.log` (a peer seat's output on this same dispatch) was deliberately not opened, to keep this ruling independent.
+- **Open choice for the orchestrator:** the exact polynomial coefficients for the sRGB hi branch (minimax fit, error ≤ 2^-17) are an implementation detail for the shader seat; this ruling pins the error bound and the call sites, not the coefficients. If a workload later shows edge churn beyond F, the recorded fallback is Skia-Gold-style Sobel masking *plus* the count cap, not a looser global mean.

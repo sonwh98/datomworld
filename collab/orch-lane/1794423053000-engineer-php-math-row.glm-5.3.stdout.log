@@ -1,0 +1,18 @@
+[claude-code:unrecognized_model] {"model":"glm-5.3","query_source":"sdk"}
+The task is complete. Summary of the round:
+
+## yang.php P9 math builtins — row closed
+
+**Commits** (branch `yang-php-math-fixes`, pushed): `f82afe44` code+tests, `a954b8b0` row closure + findings. Findings at `collab/orch-lane/1794423053000-engineer-php-math-row.glm-5.3.findings.md`.
+
+**Per-item verdicts** (each verified against php.net docs *and* php-src 8.3 `math.c`/`array.c` before coding):
+
+1. **abs** — the row's premise was partly wrong: PHP 8.3's `abs(PHP_INT_MIN)` returns `float(9.223372036854776E+18)` (`RETURN_DOUBLE(-(double)ZEND_LONG_MIN)`), not a ValueError. Implemented the real 8.3 behavior via `php/int-result`: every int stays int, only `PHP_INT_MIN` crosses to the exact float 2^63 — overflow detection without wrapping, as instructed.
+2. **round** — a faithful `_php_math_round` port: precision (incl. negative), all four modes with 8.3's exact tie behavior, the **pre-round step** (without it `round(5.045, 2)` can't be `5.05`), silent HALF_UP on invalid mode (the ValueError is 8.4+), the 1e15 bail-out, and the `|places| ≥ 23` snprintf/strtod text round-trip.
+3. **min/max** — single array scanned with standard comparison, first-of-equals kept; empty array → ValueError, lone scalar → TypeError, zero args → ArgumentCountError, all with 8.3's exact texts.
+4. **sqrt** — the engine's floats are host doubles but no host sqrt exists in guest reach, and a double Newton provably can't round correctly (its fixed point lands 1 ulp low on √2 — I hit this live). Solved with an **exact integer square root** over the engine's arbitrary-precision integers (power-of-four scaling → exact mantissa integer → integer Newton → nearest-by-squared-distance, ties-to-even): correctly rounded over the whole double range, bit-identical to PHP's C sqrt. √2 prints `1.4142135623730951`.
+5. **sqrt(-1)** → NAN, no warning/exception (confirmed); INF/±0 also per C.
+
+**Evidence**: TDD red-first (40 contract failures), then green — `builtin-surfaces-test` 4 tests/225 assertions, `prelude-test`+`legacy-corpus-test` 34/396, e2e walker fixtures 528, comparison/float-text/pow 47; clj-kondo 0/0 and cljstyle clean. The full `e2e-test` namespace exceeds the local 10-min window (remote-only per rules; no failures before the cutoff).
+
+**Residuals disclosed in findings** (outside the row): missing `PHP_ROUND_*` constants (builtins.cljc is out of file scope — tests use literal 1–4), `php/int-result`'s shared `::float-overflow` keyword exposure past ~1.8e308, string-operand juggling corners.

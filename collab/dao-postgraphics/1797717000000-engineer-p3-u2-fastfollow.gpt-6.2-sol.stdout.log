@@ -1,0 +1,645 @@
+OpenAI Codex v0.177.3
+--------
+workdir: /Users/sto/workspace/datomworld-p3-u2-seam
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2908f-6bb1-7523-89b8-d736d4815bdf
+--------
+user
+POST-MERGE FAST-FOLLOW: your branch merged to master (review READY, 0 blockers). The reviewer raised 4 P3 non-blocking items — resolve them now on feat/p3-u2-seam-ffi (synced to latest master): (1) README.md 'Runtime exports' section 199-228 is stale — rewrite to production = 8 ABI + 4 RawWindowMetalLayer = 12, move the 22-symbol list to the Predecessor section; (2) batch_abi.cljc:106-109 — drop the unreachable (= rc -7) term inside the (#{-2 -3 -9} rc) branch and map -2/-3 to a non-loss terminal (or document why :lost is correct for them); (3) batch_abi.cljc:100-105 — a contained panic (-99, context stays usable) must NOT emit :dao.nao.wgpu/lost forcing a full reopen; emit :dispatched + :acceptance-unknown instead (keep :lost for -8 only), and add a wgpu_batch_check.jolt panic case asserting the intended reducer state; (4) add a one-line header note to batch_abi.cljc justifying shared placement of the status→evidence mapping (byte codec may stay for now). Verify: focused JVM + CLJS suites for the touched namespaces, cargo test on darkstar (local) — shiva NOT required for these cljc/README-only changes unless you touch Rust. Commit fix(p3): u2 fast-follows - review P3 items; push; brief findings addendum to the SAME findings file (append a dated section, do not rewrite prior content).
+codex
+I’ll check the branch and reducer behavior first, then update the status mapping and export docs, add the panic regression, and run the focused suites and Metal tests.
+exec
+/bin/zsh -lc "git status -sb; git log -3 --oneline; git rev-parse origin/master; sed -n '1,7p;93,117p' src/cljc/dao/nao/wgpu/batch_abi.cljc; sed -n '190,239p' native/jolt-wgpu/README.md; head -20 test/dao/nao/wgpu_batch_check.jolt; tail -14 test/dao/nao/wgpu_batch_check.jolt; ls target/p3-u2 |head; rg -n 'Predecessor|exports|22 |26 ' native/jolt-wgpu/README.md" in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 0ms:
+## feat/p3-u2-seam-ffi...origin/feat/p3-u2-seam-ffi [ahead 4]
+5878c951d Merge branch 'feat/p3-u2-seam-ffi': P3 U2 native batch ABI + jolt effect handler (review READY; divergence audit clean; 8-symbol ABI, U1 reader, u64 words, loss injection; Jolt lane unchanged 142/5095)
+a8eb5c7cb docs(collab): p3 u2 delivered - real batch ABI on both hosts, all u0 dispositions resolved, loss injected, divergence reduced
+ab1589ba6 feat(p3): u2 native batch ABI + jolt effect handler rewrite
+5878c951d903d01f8ff6024cec3a970116510cb8
+(ns dao.nao.wgpu.batch-abi
+  "Byte transport for resolved native effects and their evidence."
+  (:require [clojure.walk :as walk]
+            [dao.host.bytes :as bytes]
+            [dao.host.text :as text]
+            [dao.nao.wgpu.boundary :as boundary]
+            [dao.nao.wgpu.flat-codec :as flat]
+
+
+(defn status-evidence
+  [state {:keys [correlation plan]} rc detail]
+  (let [evidence (or correlation (boundary/correlation state nil nil))]
+    (cond
+      (= rc -11) [(assoc evidence :dao.nao.wgpu/event :surface-outdated :surface-use (:surface-use plan))]
+      (#{-99 -8} rc) (cond-> []
+                     correlation (conj (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/dispatched)
+                                       (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/acceptance-unknown
+                                              :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail))
+                     true (conj (assoc (boundary/correlation state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/lost
+                                      :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail)))
+      (or (nil? correlation) (#{-2 -3 -9} rc))
+      [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/lost
+              :dao.nao.wgpu/reason (if (= rc -7) :unsupported :lost)
+              :dao.nao.wgpu/detail detail)]
+      :else
+      [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/refused
+              :dao.nao.wgpu/reason (get {-6 :capacity -7 :unsupported -10 :busy -5 :validation -12 :unsupported -13 :capacity} rc :invalid)
+              :dao.nao.wgpu/detail detail)])))
+
+
+(defn- utf8
+  [data start end]
+depth-readback path choices. It shares one context per feature set for the whole binary
+and never closes one, because driver 580.196.07 faults device-lifecycle churn.
+`batch_abi_lifecycle` exercises `close` and reopen in a process of its own. Both print
+machine-readable `P3U0_CHECK {JSON}` lines.
+
+## Runtime exports
+
+Rust's generated Darwin export list also includes four objc2 registration
+globals from wgpu's statically linked raw-window-metal dependency. Darwin ld
+unions its generated list with `exports.darwin`. The probe checks all 26 public
+symbols: all 22 ABI symbols listed in `exports.darwin` plus these four runtime globals, with no other extras. No post-link visibility editing is performed.
+
+```text
+___CLASS_RawWindowMetalLayer
+___DROP_FLAG_OFFSET_RawWindowMetalLayer
+___IVAR_OFFSET_RawWindowMetalLayer
+___REGISTER_CLASS_RawWindowMetalLayer
+_jolt_wgpu_attach_surface
+_jolt_wgpu_create_buffer
+_jolt_wgpu_create_context
+_jolt_wgpu_create_pipeline
+_jolt_wgpu_create_sampler
+_jolt_wgpu_create_texture
+_jolt_wgpu_create_texture_view
+_jolt_wgpu_destroy_context
+_jolt_wgpu_destroy_resource
+_jolt_wgpu_detach_surface
+_jolt_wgpu_device_epoch
+_jolt_wgpu_enable_extensions
+_jolt_wgpu_extension_bits
+_jolt_wgpu_last_error
+_jolt_wgpu_layout_version
+_jolt_wgpu_poll
+_jolt_wgpu_query_capabilities
+_jolt_wgpu_resize
+_jolt_wgpu_submit_frame
+_jolt_wgpu_write_buffer
+_jolt_wgpu_write_texture
+_jolt_wgpu_write_texture_region
+```
+
+## Initial scaffold acceptance (historical, 2026-11-29, Apple M1 Pro Metal)
+
+All initial-scaffold commands below exited 0. Cargo used the installed 1.100.1 toolchain;
+no SDK or system toolchain changes were needed. GPU runs were outside the
+filesystem sandbox because Metal adapters are hidden inside it.
+
+| Directory | Exact command | Outcome |
+|---|---|---|
+| native/jolt-wgpu | `timeout 300 cargo build --release --locked` | release staticlib + cdylib built |
+(ns dao.nao.wgpu-batch-check
+  (:require [dao.nao.wgpu :as gpu]
+            [dao.jing :as jing]
+            [dao.stream :as stream]))
+
+
+(def observed (atom []))
+(def facts
+  (reify stream/IDaoStreamWriter
+    (append! [_ fact]
+      (swap! observed conj fact)
+      (stream/outcome-result :dao.stream/ok))))
+
+
+(def device (gpu/open-stream {:identity :batch-check :facts facts :surfaces {:main nil}}))
+(defn evidence [kind] (filterv #(= kind (:dao.nao.wgpu/event %)) @observed))
+
+
+(assert (= 1 (count (evidence :dao.nao.wgpu/ready))) (pr-str @observed))
+(assert (= :dao.stream/ok
+                  :dao.nao.wgpu/next-revision [1 0]}
+                 {:dao.nao.wgpu/op :dao.nao.wgpu/readback :dao.nao.wgpu/format :rgba8unorm
+                  :dao.nao.wgpu/source {:resource :image :generation 2 :revision [1 0] :rect [0 0 3 2]}}]]
+  (assert (= :dao.stream/ok (:dao.stream/outcome (stream/append! device command))) (pr-str @observed)))
+(assert (= :dao.stream/ok (:dao.stream/outcome (stream/close! device))))
+(let [image (last (evidence :dao.nao.wgpu/readback-ready))]
+  (assert (= [256 684] [(:dao.nao.wgpu/stride image) (count (:dao.nao.wgpu/data image))]) (pr-str @observed)))
+(assert (= :dao.nao.wgpu/closed (:dao.nao.wgpu/event (peek @observed))) (pr-str @observed))
+(println "P3U2_JOLT_CHECK" (pr-str (mapv :dao.nao.wgpu/event @observed)))
+
+(let [{:keys [gpu facts cursor] :as opened} (gpu/open-gpu! {:backend :headless})]
+  (assert gpu (pr-str opened))
+  (assert (= :dao.nao.wgpu/ready (get-in (stream/next facts cursor) [:dao.stream/value :dao.nao.wgpu/event])))
+  (assert (= :dao.stream/ok (:dao.stream/outcome (stream/close! gpu)))))
+abi.md
+build.log
+check.log
+clippy-tests.log
+clippy.log
+cljs.log
+extra.log
+fixtures.log
+fmt.log
+jolt-eight.log
+3:The default library exports the eight functions in `exports.darwin`. Each name
+68:## Predecessor and regression targets
+71:exports are listed in `exports-legacy.darwin`. Select `legacy-abi` for layout 1
+165:`test-readback` feature and exports no C symbol: the real FFI is U2's work. The eight
+195:## Runtime exports
+199:unions its generated list with `exports.darwin`. The probe checks all 26 public
+200:symbols: all 22 ABI symbols listed in `exports.darwin` plus these four runtime globals, with no other extras. No post-link visibility editing is performed.
+242:| repository root | `timeout 660 bb probe:jolt-wgpu` | test-readback + test-panic tests passed; all 26 exports matched (historical 22 on initial 18-fn ABI) |
+243:| repository root | `nm -gU build/native/macos/jolt-wgpu/lib/libjolt_wgpu.dylib` | 22 ABI + 4 objc2 runtime symbols = 26 (18 ABI + 4 objc2 runtime = 22 on initial scaffold) |
+274:W5 packaging ledger: `exports.linux`, `exports.ios`, and `exports.android` are
+336:process diagnostics. Currently `exports.darwin` exports 22 ABI symbols + 4 objc2 runtime globals = 26 (up from the initial 18 ABI + 4 = 22).
+393:`[26,51,77,255]`, tolerance ±1/255. Production exports are 22 ABI + 4 objc2
+394:runtime globals = 26 (18 + 4 = 22 at initial W2-pre acceptance). Probe output has 23 JSON lines for 16 distinct checks:
+471:| 22 | Cascaded directional shadow receiver. Matrix binding is MVP, model and world-to-view. PCF uses four taps. |
+
+exec
+/bin/zsh -lc "sed -n '158,173p;330,338p;390,396p' native/jolt-wgpu/README.md; sed -n '1333,1359p' src/cljc/dao/nao/wgpu/boundary.cljc; rg -n 'status"'!|:rc ready'"' src/jolt/dao/nao/wgpu/native.jolt; head -18 test/dao/nao/wgpu/flat_codec_test.cljc; cat native/jolt-wgpu/exports.darwin; ls target/p3-plane-media/frames.txt; date -u" in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 0ms:
+submission counter in that fixture; `test-readback` exposes only the readback
+ABI in non-test builds. Neither helper is exported by the production dylib.
+
+## P3 U0 batch-ABI shape model
+
+`src/batch.rs` (with `batch/decode.rs` and `batch/execute.rs`) models the P3 minimal
+batch ABI of `docs/design/dao.nao.wgpu.md` §6.1 in Rust. It is compiled only with the
+`test-readback` feature and exports no C symbol: the real FFI is U2's work. The eight
+entries are `abi_version`, `last_error`, `open`, `close`, `attach_surface`,
+`detach_surface`, `submit_batch` and `poll_facts`.
+
+- `submit_batch` copies the whole batch in, decodes and validates all of it before any
+  effect, and performs at most one queue submission.
+- `poll_facts` makes one non-blocking device poll and copies whole fact records into a
+  caller-owned buffer. A record that does not fit is reported by its required length and
+  is not consumed.
+corpus has exactly 274 cases, including 230 shorter byte prefixes of the
+230-byte all-opcode frame; 2 cases accept and 272 reject. Every reject is also
+checked through submit_frame with no queue submission or presentation fact.
+All 33 non-finite clear/viewport cases reject structurally. There are three
+async error-category cases, two independent-epoch/exhaustion cases, and seven
+view-range/depth-poisoning cases. Invalid context returns -1 with readable
+process diagnostics. Currently `exports.darwin` exports 22 ABI symbols + 4 objc2 runtime globals = 26 (up from the initial 18 ABI + 4 = 22).
+
+
+also execute inside the integration fixture. All 274 shared structural corpus
+cases remain green (2 accepts / 272 rejects), and all 272 rejects still have zero
+submission. Apple M1 Pro Metal readback remains center `[204,102,51,255]`, corner
+`[26,51,77,255]`, tolerance ±1/255. Production exports are 22 ABI + 4 objc2
+runtime globals = 26 (18 + 4 = 22 at initial W2-pre acceptance). Probe output has 23 JSON lines for 16 distinct checks:
+15 passing checks and one explicit W2-demo-gated real-window e2e check. No actual
+NSView, retained-object lifecycle or drawable presentation was tested by these
+                         (update :surfaces dissoc slot))
+                     facts effects])
+                  [s [] []]))
+              :drain-failed
+              (if (= :waiting-budget (:status p))
+                [(update s :pending dissoc request)
+                 [(fact s :dao.nao.wgpu/refused request {:dao.nao.wgpu/reason :capacity})] []]
+                [s [] []])
+              :dao.nao.wgpu/dispatched
+              (if (and (= :reserved (:status p)) (word/pair? sequence)
+                       (= sequence (word/add (:last-sequence s) word/one)))
+                [(-> s (assoc :last-sequence sequence)
+                     (assoc-in [:pending request] (assoc p :sequence sequence :status :dispatched))
+                     (assoc-in [:queue sequence] request)
+                     (update :ledger #(reduce (fn [l [id]] (ledger/issue l id)) % (:rows p)))) [f] []]
+                [s [] []])
+              (:dao.nao.wgpu/acceptance-unknown :transport-error)
+              (if (and correlated? (= :dispatched (:status p)))
+                [(assoc-in s [:pending request :status] :unknown)
+                 [(assoc f :dao.nao.wgpu/event :dao.nao.wgpu/acceptance-unknown)] []] [s [] []])
+              :dao.nao.wgpu/submitted
+              (if (and correlated? (#{:dispatched :unknown} (:status p)))
+                [(-> s (update :ledger #(reduce (fn [l [id]] (ledger/realize l id)) % (:rows p)))
+                     (assoc-in [:pending request :status] :submitted)
+                     (cond-> (:readback p)
+                       (update-in [:pending request :readback-blockers] (fnil conj #{}) :unmap))
+                     (publish request p)) [f] []] [s [] []])
+134:            (status!
+148:                    (status! nil rc detail)
+158:                  :else (do (vreset! blocked nil) (status! work rc detail)))))
+164:                    (do (status! nil rc detail) :failed)
+170:                            (neg? rc) (do (status! nil rc detail) :failed)
+198:        (nil? context) (status! nil rc detail)
+199:        (neg? (:rc ready)) (status! nil (:rc ready) (:detail ready))
+200:        (not= 1 (get-in ready [:records 0 :kind])) (status! nil -4 "Missing ready record")
+207:              (when (neg? rc) (status! nil rc detail))))))
+230:            (status! work -6 "Closed while awaiting native capacity"))
+(ns dao.nao.wgpu.flat-codec-test
+  (:require [clojure.test :refer [deftest is]]
+            [dao.host.bytes :as bytes]
+            #?@(:cljd [] :jolt [] :clj [[dao.host.text :as text]])
+            [dao.jing :as jing]
+            [dao.nao.wgpu.command-test :as commands]
+            [dao.nao.wgpu.flat-codec :as codec]
+            [dao.nao.wgpu.word :as word]))
+
+
+(def carry (word/add [4294967295 0] [1 0]))
+
+
+(def golden
+  (let [{:keys [import program pass readback surface]} commands/golden-commands
+        ref {:resource :texture/out :generation 5 :revision [4 0]}
+        program (assoc program
+                       :dao.nao.wgpu/bindings [[[0 0] :uniform #{:vertex :compute} {:min-size [0 1]}]
+_jolt_wgpu_abi_version
+_jolt_wgpu_attach_surface
+_jolt_wgpu_close
+_jolt_wgpu_detach_surface
+_jolt_wgpu_last_error
+_jolt_wgpu_open
+_jolt_wgpu_poll_facts
+_jolt_wgpu_submit_batch
+target/p3-plane-media/frames.txt
+Sat Dec 19 23:56:37 UTC 2026
+
+exec
+/bin/zsh -lc 'cargo test --offline --locked --manifest-path native/jolt-wgpu/Cargo.toml --features test-readback >target/p3-u2/follow-metal.log 2>&1' in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 2420ms:
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+d=Path('native/jolt-wgpu')
+p=d/'README.md'
+s=p.read_text()
+i=s.index('## Runtime exports')
+j=s.index('## Initial scaffold',i)
+globals=s[s.index('___CLASS_',i):s.index('_jolt_wgpu_attach_surface',i)]
+s=s[:i]+s[j:]
+i=s.index('## Predecessor and regression targets')
+s=s[:i]+'''## Runtime exports
+
+The production Darwin library exposes exactly 12 public symbols. The probe
+checks the eight ABI entries from "'`exports.darwin` plus four objc2 registration
+globals from raw-window-metal. Darwin ld combines the explicit export list
+with Rust'"'s generated list. No post-link visibility editing is performed.
+
+"'```text
+'"'''+(d/'exports.darwin').read_text()+globals+'''"'```
+
+'"'''+s[i:]
+i=s.index('Run from this directory')
+s=s[:i]+'''The predecessor's 22 ABI entries are listed below. Its Darwin builds also
+include the same four runtime globals.
+
+"'```text
+'"'''+(d/'exports-legacy.darwin').read_text()+'''"'```
+
+'"'''+s[i:]
+i=s.index('"'`src/batch.rs` (with'"')
+j=s.index('- "'`submit_batch`'"',i)
+s=s[:i]+'''The U0 probes use the feature-gated DWG0 reader in "'`src/batch/decode.rs`.
+They share the executor with the production DWGB transport. The eight C
+entry points live in `src/batch/ffi.rs`.
+
+'"'''+s[j:]
+s=s.replace('Currently "'`exports.darwin` exports 22 ABI symbols + 4 objc2 runtime globals = 26'"','The predecessor exported 22 ABI symbols + 4 objc2 runtime globals = 26').replace('Production exports are 22 ABI + 4 objc2','The predecessor exported 22 ABI + 4 objc2')
+p.write_text(s)
+p=Path('src/cljc/dao/nao/wgpu/batch_abi.cljc')
+s=p.read_text().replace('(ns dao.nao.wgpu.batch-abi',';; Status mapping lives in CLJC so every host can test the same reducer evidence without loading the native library.\\n(ns dao.nao.wgpu.batch-abi')
+i=s.index('      (#{-99 -8} rc)')
+j=s.index('      :else',i)
+s=s[:i]+'''      (#{-2 -3} rc)
+      [(assoc (boundary/correlation state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed
+              :dao.nao.wgpu/detail detail)]
+
+      ;; A contained panic leaves the context usable. Only -8 isolates the epoch.
+      (#{-99 -8} rc)
+      (cond-> []
+        correlation (conj (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/dispatched)
+                          (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/acceptance-unknown
+                                 :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail))
+        (and (= rc -99) (nil? correlation))
+        (conj (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/diagnostic
+                     :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail))
+        (= rc -8) (conj (assoc (boundary/correlation state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/lost
+                               :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail)))
+
+      (= rc -9)
+      [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/lost
+              :dao.nao.wgpu/reason :lost :dao.nao.wgpu/detail detail)]
+
+      (nil? correlation)
+      [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/lost
+              :dao.nao.wgpu/reason (if (= rc -7) :unsupported :internal)
+              :dao.nao.wgpu/detail detail)]
+
+'''+s[j:]
+p.write_text(s)
+p=Path('test/dao/nao/wgpu_batch_check.jolt')
+s=p.read_text().replace('[dao.nao.wgpu :as gpu]', '[dao.nao.wgpu :as gpu]\\n            [dao.nao.wgpu.batch-abi :as abi]\\n            [dao.nao.wgpu.boundary :as boundary]')
+i=s.index('(def observed')
+s=s[:i]+''';; Inject the caught submit status at the transport boundary. Rust exercises
+;; the actual unwind guard in panic_and_busy_are_bounded_statuses.
+(let [[reserved out] (boundary/append-command"'! (boundary/open :panic-check 1) true
+                       {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
+                        :dao.nao.wgpu/id :buffer :dao.nao.wgpu/kind :buffer
+                        :dao.nao.wgpu/size 4 :dao.nao.wgpu/usage #{:copy-dst}
+                        :dao.nao.wgpu/next-revision [1 0]})
+      work (first (:effects out))
+      events (abi/status-evidence reserved work -99 "injected submit panic")
+      state (reduce (fn [s e] (first (boundary/event s e))) reserved events)
+      late (assoc (:correlation work) :dao.nao.wgpu/event :dao.nao.wgpu/submitted)]
+  (assert (= [:dao.nao.wgpu/dispatched :dao.nao.wgpu/acceptance-unknown]
+             (mapv :dao.nao.wgpu/event events)))
+  (assert (= :ready (:status state)))
+  (assert (= :unknown (get-in state [:pending [1 0] :status])))
+  (assert (= :submitted (get-in (first (boundary/event state late)) [:pending [1 0] :status]))))
+
+
+'"'''+s[i:]
+p.write_text(s)
+PY
+tail -4 target/p3-u2/follow-metal.log; cat src/cljc/dao/nao/wgpu/batch_abi.cljc |head -10; git diff --stat" in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 0ms:
+test w0a_storage_buffer_lights_gt8 ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+;; Status mapping lives in CLJC so every host can test the same reducer evidence without loading the native library.
+(ns dao.nao.wgpu.batch-abi
+  "Byte transport for resolved native effects and their evidence."
+  (:require [clojure.walk :as walk]
+            [dao.host.bytes :as bytes]
+            [dao.host.text :as text]
+            [dao.nao.wgpu.boundary :as boundary]
+            [dao.nao.wgpu.flat-codec :as flat]
+            [dao.nao.wgpu.word :as word]
+            [dao.stream.base64 :as base64]))
+ native/jolt-wgpu/README.md           | 98 ++++++++++++++++++++----------------
+ src/cljc/dao/nao/wgpu/batch_abi.cljc | 32 +++++++++---
+ test/dao/nao/wgpu_batch_check.jolt   | 20 ++++++++
+ 3 files changed, 99 insertions(+), 51 deletions(-)
+
+codex
+The local Metal suite passed. I mapped invalid and closed handles to `:closed`, and a contained submit panic now leaves the request `:unknown` on a `:ready` device. The new Jolt check also verifies that a later submission fact can settle that request.
+exec
+/bin/zsh -lc 'export JOLT_WGPU_BATCH_LIBRARY="$PWD/native/jolt-wgpu/target/debug/libjolt_wgpu.dylib"
+source /Users/sto/workspace/datomworld-pg-v11-p2-bench-ruling/build/tools/jolt-env.sh
+export JOLT_TARGET=chez
+"$JOLT_HOME/bin/jolt" -Srepro -M:jolt:jolt-test test/dao/nao/wgpu_batch_check.jolt >target/p3-u2/follow-smoke.log 2>&1' in /Users/sto/workspace/datomworld-p3-u2-seam
+exec
+/bin/zsh -lc "cat > test/dao/nao/wgpu/batch_abi_test.cljc <<'EOF'
+(ns dao.nao.wgpu.batch-abi-test
+  (:require [clojure.test :refer [deftest is]]
+            [dao.nao.wgpu.batch-abi :as abi]
+            [dao.nao.wgpu.boundary :as boundary]))
+
+
+(deftest native-status-evidence
+  (let [s (boundary/open :device 1)
+        work {:correlation (boundary/correlation s [1 0] [1 0])}
+        events (fn [work rc] (abi/status-evidence s work rc \"detail\"))
+        kinds (fn [rc] (mapv :dao.nao.wgpu/event (events work rc)))
+        unknown [:dao.nao.wgpu/dispatched :dao.nao.wgpu/acceptance-unknown]]
+    (is (= unknown (kinds -99)))
+    (is (= (conj unknown :dao.nao.wgpu/lost) (kinds -8)))
+    (is (= [:dao.nao.wgpu/lost] (kinds -9)))
+    (is (= :dao.nao.wgpu/diagnostic (:dao.nao.wgpu/event (first (events nil -99)))))
+    (doseq [rc [-2 -3]]
+      (is (= [:dao.nao.wgpu/closed] (kinds rc)))
+      (is (= :closed (:status (first (boundary/event s (first (events nil rc))))))))
+    (is (= :unsupported (:dao.nao.wgpu/reason (first (events nil -7)))))
+    (is (= [:dao.nao.wgpu/refused] (kinds -7)))))
+EOF
+git diff --check; tail -3 target/p3-u2/follow-smoke.log | cut -c1-150" in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 0ms:
+ succeeded in 8930ms:
+exec
+/bin/zsh -lc 'set -e
+export JAVA_HOME="$HOME/.local/share/mise/installs/java/temurin-21"
+export PATH="$JAVA_HOME/bin:$PATH"
+clojure -M:cljs -e '"'(require (quote [shadow.cljs.devtools.api :as api])) (api/with-runtime (api/compile* {:build-id :u2-follow :target :node-test :output-to \"target/p3-u2/follow.js\" :ns-regexp \""'^dao.nao.wgpu.(batch-abi|command|boundary|flat-codec|web)-test$" :js-options {:js-package-dirs ["../datomworld/node_modules"]}} {}) :ok)'"' >target/p3-u2/follow-cljs.log 2>&1
+NODE_PATH=\""'$PWD/../datomworld/node_modules" node target/p3-u2/follow.js >>target/p3-u2/follow-cljs.log 2>&1' in /Users/sto/workspace/datomworld-p3-u2-seam
+exec
+/bin/zsh -lc "clojure -M:jolt-test -e \"(require 'clojure.test) (let [suites '[dao.nao.wgpu.batch-abi-test dao.nao.wgpu.command-test dao.nao.wgpu.boundary-test dao.nao.wgpu.flat-codec-test]] (apply require suites) (when-not (clojure.test/successful? (apply clojure.test/run-tests suites)) (System/exit 1)))\" >target/p3-u2/follow-jvm.log 2>&1" in /Users/sto/workspace/datomworld-p3-u2-seam
+exec
+/bin/zsh -lc "tail -c 600 target/p3-u2/follow-smoke.log; rg '"'^test result'"' target/p3-u2/follow-metal.log |awk '{n+="'$4} END {print n}'"'; git status -sb; sed -n '64,101p' native/jolt-wgpu/README.md" in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 0ms:
+eadback-ready :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/presented :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/readback-ready :dao.nao.wgpu/closed]
+137
+## feat/p3-u2-seam-ffi...origin/feat/p3-u2-seam-ffi [ahead 4]
+ M native/jolt-wgpu/README.md
+ M src/cljc/dao/nao/wgpu/batch_abi.cljc
+ M test/dao/nao/wgpu_batch_check.jolt
+?? test/dao/nao/wgpu/batch_abi_test.cljc
+For the Chez integration test set `JOLT_WGPU_BATCH_LIBRARY` to the absolute
+library path and run `jolt -Srepro -M:jolt:jolt-test test/dao/nao/wgpu_batch_check.jolt`
+from the repository root. The handler exposes `poll!` for progress between appends.
+
+## Runtime exports
+
+The production Darwin library exposes exactly 12 public symbols. The probe
+checks the eight ABI entries from `exports.darwin` plus four objc2 registration
+globals from raw-window-metal. Darwin ld combines the explicit export list
+with Rust's generated list. No post-link visibility editing is performed.
+
+```text
+_jolt_wgpu_abi_version
+_jolt_wgpu_attach_surface
+_jolt_wgpu_close
+_jolt_wgpu_detach_surface
+_jolt_wgpu_last_error
+_jolt_wgpu_open
+_jolt_wgpu_poll_facts
+_jolt_wgpu_submit_batch
+___CLASS_RawWindowMetalLayer
+___DROP_FLAG_OFFSET_RawWindowMetalLayer
+___IVAR_OFFSET_RawWindowMetalLayer
+___REGISTER_CLASS_RawWindowMetalLayer
+```
+
+## Predecessor and regression targets
+
+The following W0a instructions describe the isolated predecessor. Its 22
+exports are listed in `exports-legacy.darwin`. Select `legacy-abi` for layout 1
+or `layout-2` for layout 2. The build helper installs the demo image separately.
+The DWG0 reader is restricted to the `test-readback` probes.
+
+The predecessor's 22 ABI entries are listed below. Its Darwin builds also
+include the same four runtime globals.
+
+```text
+_jolt_wgpu_attach_surface
+
+ succeeded in 6872ms:
+exec
+/bin/zsh -lc "tail -5 target/p3-u2/follow-{jvm,cljs}.log |cut -c1-250; python3 - <<'PY'
+from pathlib import Path
+import subprocess
+p=Path(\"native/jolt-wgpu\")
+s=(p/'README.md').read_text()
+def symbols(title):
+ return sorted(s.split('## '+title,1)[1].split('"'```text'"\\n',1)[1].split('"'```'"',1)[0].splitlines())
+prod=symbols('Runtime exports')
+legacy=symbols('Predecessor')
+assert len(prod)==12 and prod==sorted(subprocess.check_output(['nm','-gUj',p/'target/debug/libjolt_wgpu.dylib'],text=True).splitlines())
+assert len(legacy)==22 and legacy==sorted((p/'exports-legacy.darwin').read_text().splitlines())
+print(\"Matched production and predecessor inventories\")
+PY
+date; git diff --check" in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 270ms:
+==> target/p3-u2/follow-jvm.log <==
+
+Testing dao.nao.wgpu.flat-codec-test
+
+Ran 71 tests containing 1934 assertions.
+0 failures, 0 errors.
+
+==> target/p3-u2/follow-cljs.log <==
+Loading initial Timbre config from: :default
+[:u2-follow] Compiling ...
+Matched production and predecessor inventories
+Sun Dec 20 06:57:56 +07 2026
+
+ succeeded in 15992ms:
+exec
+/bin/zsh -lc 'tail -18 target/p3-u2/follow-cljs.log |cut -c1-200; git diff -- src/cljc/dao/nao/wgpu/batch_abi.cljc |tail -34' in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 0ms:
+Loading initial Timbre config from: :default
+[:u2-follow] Compiling ...
+[:u2-follow] Build completed. (81 files, 80 compiled, 0 warnings, 4.35s)
+:ok
+
+Testing dao.nao.wgpu.batch-abi-test
+
+Testing dao.nao.wgpu.boundary-test
+
+Testing dao.nao.wgpu.command-test
+
+Testing dao.nao.wgpu.flat-codec-test
+
+Testing dao.nao.wgpu.web-test
+
+Ran 72 tests containing 1947 assertions.
+0 failures, 0 errors.
+-                                       (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/acceptance-unknown
+-                                              :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail))
+-                     true (conj (assoc (boundary/correlation state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/lost
+-                                      :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail)))
+-      (or (nil? correlation) (#{-2 -3 -9} rc))
++      (#{-2 -3} rc)
++      [(assoc (boundary/correlation state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/closed
++              :dao.nao.wgpu/detail detail)]
++
++      ;; A contained panic leaves the context usable. Only -8 isolates the epoch.
++      (#{-99 -8} rc)
++      (cond-> []
++        correlation (conj (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/dispatched)
++                          (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/acceptance-unknown
++                                 :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail))
++        (and (= rc -99) (nil? correlation))
++        (conj (assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/diagnostic
++                     :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail))
++        (= rc -8) (conj (assoc (boundary/correlation state nil nil) :dao.nao.wgpu/event :dao.nao.wgpu/lost
++                               :dao.nao.wgpu/reason :internal :dao.nao.wgpu/detail detail)))
++
++      (= rc -9)
+       [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/lost
+-              :dao.nao.wgpu/reason (if (= rc -7) :unsupported :lost)
++              :dao.nao.wgpu/reason :lost :dao.nao.wgpu/detail detail)]
++
++      (nil? correlation)
++      [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/lost
++              :dao.nao.wgpu/reason (if (= rc -7) :unsupported :internal)
+               :dao.nao.wgpu/detail detail)]
++
+       :else
+       [(assoc evidence :dao.nao.wgpu/event :dao.nao.wgpu/refused
+               :dao.nao.wgpu/reason (get {-6 :capacity -7 :unsupported -10 :busy -5 :validation -12 :unsupported -13 :capacity} rc :invalid)
+
+exec
+/bin/zsh -lc "cat >> collab/dao-postgraphics/1797713100000-engineer-p3-u2-seam-ffi.gpt-6.2-sol.findings.md <<'EOF'
+
+## 2026-12-20 (+07) — post-merge P3 review follow-up
+
+The production Darwin inventory matches all 12 symbols from "'`nm -gUj`
+(eight ABI entries and four RawWindowMetalLayer globals). The separate
+predecessor list matches all 22 entries in `exports-legacy.darwin`.
+
+Invalid and closed handles (−2, −3) terminate with closed. Device loss (−9)
+remains distinct from unsupported open (−7). A contained submit panic (−99)
+emits dispatched and acceptance-unknown. The Jolt regression injects that
+status and verifies a ready device, an unknown request and successful later
+submission evidence. Only −8 adds loss to the unknown-acceptance sequence.
+The CLJC header records why hosts share the mapping.
+
+Focused JVM passed 71 tests and 1,934 assertions. Node CLJS passed 72 tests
+and 1,947 assertions with zero compiler warnings. The pinned Chez batch check
+and all 137 darkstar Metal Cargo test executions passed. No Rust changed,
+so Shiva was omitted as requested.
+EOF
+git diff --check; git diff --numstat -- collab/dao-postgraphics/1797713100000-engineer-p3-u2-seam-ffi.gpt-6.2-sol.findings.md' in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 0ms:
+18	0	collab/dao-postgraphics/1797713100000-engineer-p3-u2-seam-ffi.gpt-6.2-sol.findings.md
+
+exec
+/bin/zsh -lc 'git add -- native/jolt-wgpu/README.md src/cljc/dao/nao/wgpu/batch_abi.cljc test/dao/nao/wgpu_batch_check.jolt test/dao/nao/wgpu/batch_abi_test.cljc collab/dao-postgraphics/1797713100000-engineer-p3-u2-seam-ffi.gpt-6.2-sol.findings.md && git diff --cached --check && git commit -m "fix(p3): u2 fast-follows - review P3 items"' in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 214ms:
+Running formatters on staged files...
+Formatting complete.
+[feat/p3-u2-seam-ffi 477e8976] fix(p3): u2 fast-follows - review P3 items
+ 5 files changed, 138 insertions(+), 51 deletions(-)
+ create mode 100644 test/dao/nao/wgpu/batch_abi_test.cljc
+
+exec
+/bin/zsh -lc 'git push origin HEAD:refs/heads/feat/p3-u2-seam-ffi' in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 4477ms:
+To github.com:sonwh98/datomworld.git
+   ab1589ba6..477e89766  HEAD -> feat/p3-u2-seam-ffi
+
+exec
+/bin/zsh -lc 'git status -sb; git rev-parse HEAD origin/feat/p3-u2-seam-ffi; git diff --numstat HEAD''^ HEAD -- collab/dao-postgraphics/1797713100000-engineer-p3-u2-seam-ffi.gpt-6.2-sol.findings.md' in /Users/sto/workspace/datomworld-p3-u2-seam
+ succeeded in 0ms:
+## feat/p3-u2-seam-ffi...origin/feat/p3-u2-seam-ffi
+477e8976656d3abe7513f082a49b714e7f1f7150
+477e8976656d3abe7513f082a49b714e7f1f7150
+18	0	collab/dao-postgraphics/1797713100000-engineer-p3-u2-seam-ffi.gpt-6.2-sol.findings.md
+
+codex
+Resolved all four P3 review items and pushed commit `477e89766` to `feat/p3-u2-seam-ffi`.
+
+- Corrected the production and predecessor export inventories.
+- Mapped invalid and closed handles to `:closed`.
+- Preserved context usability after contained panic, with regression coverage for late submission evidence.
+- Documented the shared CLJC status mapping.
+
+| Verification | Result |
+|---|---:|
+| JVM | 71 tests, 1,934 assertions passed |
+| CLJS | 72 tests, 1,947 assertions passed |
+| Jolt integration | Passed |
+| Darkstar Metal | 137 passed |
+
+No Rust changes, so Shiva was skipped as requested.
+
+[Findings addendum](collab/dao-postgraphics/1797713100000-engineer-p3-u2-seam-ffi.gpt-6.2-sol.findings.md) appended without modifying prior content. Working tree clean and synchronized with origin.
+tokens used
+694,334
+Resolved all four P3 review items and pushed commit `477e89766` to `feat/p3-u2-seam-ffi`.
+
+- Corrected the production and predecessor export inventories.
+- Mapped invalid and closed handles to `:closed`.
+- Preserved context usability after contained panic, with regression coverage for late submission evidence.
+- Documented the shared CLJC status mapping.
+
+| Verification | Result |
+|---|---:|
+| JVM | 71 tests, 1,934 assertions passed |
+| CLJS | 72 tests, 1,947 assertions passed |
+| Jolt integration | Passed |
+| Darkstar Metal | 137 passed |
+
+No Rust changes, so Shiva was skipped as requested.
+
+[Findings addendum](collab/dao-postgraphics/1797713100000-engineer-p3-u2-seam-ffi.gpt-6.2-sol.findings.md) appended without modifying prior content. Working tree clean and synchronized with origin.

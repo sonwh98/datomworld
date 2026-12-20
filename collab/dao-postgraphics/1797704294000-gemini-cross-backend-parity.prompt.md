@@ -1,0 +1,11 @@
+# Gemini Desktop brief — cross-backend deterministic rendering parity: reality check (web-grounded)
+Context: a portable GPU rendering system gates its §9 exit on "the same command stream produces pixels within ≤2/255 SDR per channel across four backends: Chrome/Dawn (Metal), wgpu-rs/Naga (Vulkan on NVIDIA 4070), Metal/wgpu-rs (Apple M1 Pro), D3D12/WARP (Windows VM)." The workloads are: flat-color fills, alpha-blended texture quads (bilinear, premultiplied), MSAA 4× resolve, depth-tested 3D PBR with skinning, sRGB encoding, NV12→RGB color conversion, and UI stencil compositing.
+Questions — cite spec sections, issue trackers, published comparisons, CTS results (2023–2026):
+Q1. Is ≤2/255 cross-backend pixel parity achievable for each workload type? For each: realistic tolerance if not 2/255, and the specific backend difference that causes the delta.
+Q2. Where do cross-backend pixel differences CONCENTRATE: blending order/alpha mode, MSAA sample patterns, depth precision (UNORM24 vs F32), sRGB LUT precision, texture filtering, shader transcendental precision, rasterization subpixel snapping, or color-space handling?
+Q3. What tolerances do other cross-backend systems actually use? (wgpu_test, WebGPU CTS, Chrome Skia Gold, WebRender reftests, Unity/Unreal image comparison.) Cite numbers and URLs.
+Q4. Same-GPU/different-API parity vs cross-hardware parity: how much tighter is same-GPU (Metal via Dawn vs Metal via wgpu-rs on M1 Pro), and is ≤2/255 achievable there?
+Q5. Single best change to the gate design: (a) reference-image diff instead of pairwise, (b) per-region tolerances (strict interior/loose edges), (c) quantized/downsampled comparison, (d) distributional metric (Mean + Percentile + local-error cap) — which is most proven and why?
+Output: Q1–Q5 with evidence URLs. End with a verdict table per workload (a)-(e): "≤2/255 achievable yes/no/conditional" + realistic tolerance. 4-line summary: "the parity gate is [realistic/not] because [evidence]".
+## Return artifact (required)
+Save as `collab/dao-postgraphics/${N}-gemini-cross-backend-parity.gemini-4-neon.findings.md` with header: Completed-GMT / Completed-Local / Coding-Agent: gemini-desktop / Model: gemini-4-neon.
