@@ -3,6 +3,9 @@ use super::*;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
+#[cfg(all(windows, feature = "test-readback"))]
+mod warp;
+
 #[derive(Default)]
 struct Crossings {
     submits: u32,
@@ -50,13 +53,24 @@ impl Native {
             words
         );
         let supported = ready.bytes.len() - 16;
+        let supported_words = [
+            u64at(&ready.bytes, supported),
+            u64at(&ready.bytes, supported + 8),
+        ];
         assert_eq!(
-            [
-                u64at(&ready.bytes, supported),
-                u64at(&ready.bytes, supported + 8)
-            ],
+            supported_words,
             lock(&context(ctx).unwrap()).gpu.adapter.features().bits().0
         );
+        if std::env::var("JOLT_WGPU_EXPECT_WARP").as_deref() == Ok("1") {
+            let held = context(ctx).unwrap();
+            let info = lock(&held).gpu.adapter.get_info();
+            assert_eq!(ready.bytes[4], 3);
+            assert_eq!(
+                (info.backend, info.device_type, info.vendor, info.device),
+                (wgpu::Backend::Dx12, wgpu::DeviceType::Cpu, 0x1414, 0x008c)
+            );
+            println!("P3U4_READY enabled={words:016x?} supported={supported_words:016x?}");
+        }
         println!(
             "P3U2_ADAPTER {}",
             std::str::from_utf8(&ready.bytes[7..at]).unwrap()

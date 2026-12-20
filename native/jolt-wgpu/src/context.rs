@@ -194,7 +194,7 @@ impl Context {
         } else {
             wgpu::Features::from_bits(bits).ok_or_else(|| (-4, "unknown feature bits".into()))?
         };
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = super::gpu_instance();
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .map_err(|e| (-3, e.to_string()))?;
