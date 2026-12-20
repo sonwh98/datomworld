@@ -17,7 +17,10 @@
 (def ^:private root "test/fixtures/postgraphics/v11/p3/video")
 
 
-(defn- input
+(defn plane-input
+  "One fixture sample as the headless harness inputs it: both plane uploads,
+   the YUV conversion program and the sample's golden. dao.postgraphics.p3-replay
+   builds the composed workload from the same inputs."
   [path]
   (let [read-bytes #(Files/readAllBytes (.toPath (io/file root %)))
         schema (edn/read-string (slurp (io/file root "media/colour-facts.edn")))
@@ -70,8 +73,8 @@
   (let [history (demo/trace)
         commands (demo/command-log history)
         facts (demo/facts-log)
-        planes [(input "sets/nv12-bt709-sdr-full/f0.sample.edn")
-                (input "sets/p010-bt709-sdr-padded/f0.sample.edn")]
+        planes [(plane-input "sets/nv12-bt709-sdr-full/f0.sample.edn")
+                (plane-input "sets/p010-bt709-sdr-padded/f0.sample.edn")]
         inputs (conj planes (stencil/input) (stage/input planes)
                      (fox/input :walk-tick-7) (fox/input :walk-tick-9))
         out (io/file "build/p2-headless/smoke.edn")]

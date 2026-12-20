@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {spawn, execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {createReadStream, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {arch, hostname, platform, release, tmpdir} from 'node:os';
 import {join} from 'node:path';
 
 // The P2 browser demo. `--headless` runs it without a window and collects the
@@ -14,6 +14,9 @@ import {join} from 'node:path';
 const headless = process.argv.includes('--headless');
 const replayIndex = process.argv.indexOf('--replay');
 const replay = replayIndex < 0 ? null : process.argv[replayIndex + 1];
+// Every replay capture records the machine it ran on; the comparator checks a
+// same-hardware claim against these fingerprints, not against the operator.
+const host = {node: hostname(), machine: arch(), system: platform() + ' ' + release()};
 if (replayIndex >= 0 && (!headless || !replay || replay.startsWith('--'))) {
   throw new Error('--replay requires --headless and the directory containing the emitted U1 batches');
 }
@@ -56,7 +59,7 @@ const server = createServer((req, res) => {
     });
     return;
   }
-  if (replay && /^\/p3-replay\/(manifest\.json|[a-z]\.dwgb)$/.test(req.url)) {
+  if (replay && /^\/p3-replay\/(manifest\.json|[a-z0-9-]+\.dwgb)$/.test(req.url)) {
     const file = createReadStream(join(replay, req.url.split('/').pop()));
     file.on('error', () => res.writeHead(404).end());
     file.on('open', () => {
@@ -106,7 +109,7 @@ if (headless) {
     const {status, edn, artifacts, replay: rows} = JSON.parse(result);
     if (status !== 'ok') throw new Error(edn);
     if (replay) {
-      writeFileSync(join(replay, 'chrome.json'), JSON.stringify(rows));
+      writeFileSync(join(replay, 'chrome.json'), JSON.stringify(rows.map(row => ({...row, host}))));
       console.log(join(replay, 'chrome.json'));
     } else {
       mkdirSync('build/p2-chrome', {recursive: true});

@@ -8,6 +8,14 @@
   portable terminal to the web handler. No host is given a workload of its
   own: a host differs only in the handler that interprets the stream.
 
+  Each workload carries the letter dao.postgraphics.v11.md §9 gives it and is
+  judged under that letter's SDR parity tier: A nested stencil UI under the
+  tight tier, B skinned glTF PBR and C YUV planes with 3D and overlapping UI
+  under the loose tier (architect rulings 1797705172000 and 1797718900000).
+  C is the composition P2 closed in Chrome, built by the same two inputs.
+  The affine NV12 conversion and the depth probes §9 asks of the workloads
+  stay beside them as strict probes; neither is one of the three workloads.
+
   The manifest carries each workload's CPU reference and the class its
   comparisons are judged under. tools/p3-replay.py submits, captures and
   judges from this directory alone. Run from the repository root:
@@ -20,9 +28,12 @@
             [dao.nao.wgpu.command :as command]
             [dao.nao.wgpu.flat-codec :as flat]
             [dao.postgraphics.p2-fox :as fox]
+            [dao.postgraphics.p2-headless :as headless]
             [dao.postgraphics.p2-media :as media]
+            [dao.postgraphics.p2-stage :as stage]
             [dao.postgraphics.p2-stencil :as stencil]
             [dao.postgraphics.p2-trace :as trace]
+            [dao.postgraphics.p3-depth-probes :as probes]
             [dao.stream.base64 :as base64]
             [yang.postgraphics.wgpu.shaders.media :as yang])
   (:import [java.nio.file Files]
@@ -31,14 +42,22 @@
 
 
 (def tiers
-  "Full-frame SDR tiers of the amended §9 (architect ruling 1797705172000),
-   in 1/255 units: [mean p95 p99 outlier-percent tile-mean]. A comparison
-   under a tier keeps its mean and percentiles inside the first three bounds,
-   the fraction of pixels above 2/255 inside the fourth and the mean of every
-   32×32 tile inside the last; one tile may hold at most four times the
-   frame's outlier fraction. The strict class keeps the zero-outlier bound."
-  {:tight [1 2 2 0.5 4]
-   :loose [2 4 8 2 8]})
+  "Full-frame SDR parity tiers of the amended §9, in 1/255 units and keyed by
+   bound. A comparison under a tier keeps the mean and every percentile named
+   under its bound, the percentage of pixels above 2/255 inside
+   :outlier-percent and the mean of every non-overlapping 32x32 tile inside
+   :tile-mean; a tile may hold at most four times the frame's outlier
+   fraction. A's p95 is unbounded, as the ruling leaves it: no p95 exceeds
+   the p99 that already bounds it. The strict class keeps the zero-outlier
+   bound."
+  {:tight {:mean 1 :p99 2 :outlier-percent 0.5 :tile-mean 4}
+   :loose {:mean 2 :p95 4 :p99 8 :outlier-percent 2 :tile-mean 8}})
+
+
+(def parity-tiers
+  "The tier each §9 workload letter is judged under. The manifest pins this
+   mapping beside the tiers; the harness keys its workloads to it."
+  {"A" "tight" "B" "loose" "C" "loose"})
 
 
 (def ^:private video-root "test/fixtures/postgraphics/v11/p3/video")
@@ -62,8 +81,8 @@
 
 
 (defn- nv12
-  "Workload C: one NV12 BT.709 limited-range frame uploaded as R8 and RG8
-   planes and converted by the shared Yang shader. The reference is the
+  "The affine plane probe: one NV12 BT.709 limited-range frame uploaded as R8
+   and RG8 planes and converted by the shared Yang shader. The reference is the
    fixture's binary64 golden; an independent binary64 reading of the uploaded
    codes must agree with it within one code, since the golden rounds half up
    and the fixture matrix is exact where the shader's constants are rounded."
@@ -122,23 +141,43 @@
      :commands commands}))
 
 
+(defn- composed
+  "Workload C as P2 built and closed it in Chrome: the same two plane inputs
+   through the same composition, the CPU composite as its reference. Nothing
+   is rebuilt for a host."
+  []
+  (stage/input
+    [(headless/plane-input "sets/nv12-bt709-sdr-full/f0.sample.edn")
+     (headless/plane-input "sets/p010-bt709-sdr-padded/f0.sample.edn")]))
+
+
 (def ^:private workloads
-  "The unit's programs in replay order. Each names the depth attachments its
-   pass must render against and the class of its cross-hardware full-frame
-   comparisons: :strict keeps the zero-outlier bound, a tier is judged by its
-   distribution."
-  [{:id "a"
-    :title "Skinned glTF fox at walk tick 7: metallic-roughness PBR, depth-tested"
-    :depth #{:depth32float} :tier :tight
-    :build #(fox/input :walk-tick-7)}
-   {:id "b"
-    :title "Nested stencil clips compositing outlined curved text"
-    :depth #{:depth24plus-stencil8} :tier :loose
+  "The gate's programs in replay order, each under the letter §9 gives it and
+   the tier that letter is judged under. Each names the depth attachments its
+   pass must render against. The two probes carry no letter and keep the
+   strict zero-outlier bound."
+  [{:id "a" :v525 "A"
+    :title "Nested stencil UI: outlined curved text clipped by nested stencil"
+    :depth #{:depth24plus-stencil8} :tier :tight
     :build stencil/input}
-   {:id "c"
-    :title "NV12 BT.709 limited-range frame 0 converted to RGB from R8 and RG8 planes"
+   {:id "b" :v525 "B"
+    :title "Animated skinned glTF PBR: fox at walk tick 7, depth-tested"
+    :depth #{:depth32float} :tier :loose
+    :build #(fox/input :walk-tick-7)}
+   {:id "c" :v525 "C"
+    :title (str "YUV planes plus 3D and overlapping UI: NV12 and P010 planes, "
+                "intersecting depth-tested triangles, translucent HUD, sRGB encode")
+    :depth #{:depth32float} :tier :loose
+    :build composed}
+   {:id "nv12-plane"
+    :title "Affine NV12 BT.709 limited-range conversion from R8 and RG8 planes"
     :depth #{} :tier :strict
-    :build nv12}])
+    :build nv12}
+   {:id "depth-probes"
+    :title (str "Depth probes: a triangle crossing the near plane, shapes under an "
+                "off-centre frustum, a shadow map a receiver compares against")
+    :depth #{:depth32float} :tier :strict
+    :build probes/input}])
 
 
 (defn- depth-attachments
@@ -161,7 +200,7 @@
 (defn- emit!
   "Serialize one program, write it, then prove the file is the program: the
    portable decoder must read the bytes back and re-encode them unchanged."
-  [dir {:keys [id title depth tier]} input]
+  [dir {:keys [id v525 title depth tier]} input]
   (let [{:keys [fixture commands]} input
         {:keys [bytes refusal]} (flat/encode commands)
         _ (when refusal
@@ -182,8 +221,9 @@
                      (Arrays/equals disk ^bytes (:bytes (flat/encode decoded))))
         (throw (ex-info "Emitted batch does not survive the portable codec"
                         {:id id :refusal refusal}))))
-    {:id id :title title :extent [w h] :commands (count commands)
+    {:id id :v525 v525 :title title :extent [w h] :commands (count commands)
      :bytes (alength ^bytes bytes) :sha256 (sha-256 bytes)
+     :history (trace/history-address commands)
      :readback-request (first (:dao.nao.wgpu/request readback))
      :depth (vec depth) :tier (name tier)
      :oracle (:golden fixture)
@@ -192,17 +232,17 @@
 
 
 (defn -main
-  "Write a.dwgb, b.dwgb, c.dwgb and manifest.json into the output directory."
+  "Write each workload's DWGB batch and manifest.json into the output directory."
   [& [output]]
   (let [dir (io/file (or output "build/p3-replay"))]
     (.mkdirs dir)
     (let [rows (mapv (fn [workload]
                        (let [row (emit! dir workload ((:build workload)))]
-                         (println (:id row) (:bytes row) "bytes" (:sha256 row)
-                                  (:extent row) (vec (:depth row)) (:tier row))
+                         (println (or (:v525 row) (:id row)) (:id row) (:bytes row) "bytes"
+                                  (:sha256 row) (:extent row) (vec (:depth row)) (:tier row))
                          row))
                      workloads)
-          manifest {:format 1 :outlier-delta 2 :tile 32 :tiers tiers
-                    :workloads rows}]
+          manifest {:format 2 :outlier-delta 2 :tile 32 :tiers tiers
+                    :parity-tiers parity-tiers :workloads rows}]
       (spit (io/file dir "manifest.json") (json/write-str manifest))
       (println (.getPath (io/file dir "manifest.json"))))))

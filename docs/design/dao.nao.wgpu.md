@@ -925,9 +925,9 @@ independent P3 CPU decoder against the encoded SDR goldens at ≤2/255 per chann
 (b) the migrated CPU-oracle raster/material reference suites green on all four runtimes.
 The custody mock is a command-map accounting oracle, not a draw executor; Unit 1 neither
 builds nor requires one. Full three-workload final-pixel parity (A nested-stencil UI,
-B skinned glTF PBR, C video planes + 3D + overlapping UI) is a Unit-2 gate: the browser-leg
-≤2/255 SDR Chrome spot-check (`dao.nao.wgpu.web` + portable `dao.postgraphics.wgpu`
-terminal + P2 exit demo) against the CPU oracle and peer, not a Unit-1 deletion
+B skinned glTF PBR, C video planes + 3D + overlapping UI) is a Unit-2 gate: the browser-leg SDR Chrome spot-check at the v11 §9
+parity tiers (strict ≤2/255 probes plus tiered full-workload bounds) (`dao.nao.wgpu.web` +
+portable `dao.postgraphics.wgpu` terminal + P2 exit demo) against the CPU oracle and peer, not a Unit-1 deletion
 precondition. The cross-host §9 gate stays open until the P3 `dao.nao.wgpu.jolt` leg.
 
 Record the Unit-1 gate in the tracker. Delete the old positional schema/codec, external custodian and
@@ -1011,9 +1011,16 @@ requests, sequences, byte totals and wide offsets, and exact u32 epochs and gene
 4. **Peer interpreters.** An independent terminal and trace observer hold noninterfering
    cursors on the same facts. Require exact attempt correlation and the DaoStar peer demo.
 5. **Cross-host visual parity.** The v11 §9 workloads are nested stencil UI with outlined
-   curved text, animated skinned glTF PBR and YUV planes plus 3D and overlapping UI. Require
-   deterministic SDR samples within 2/255 per channel against the peer and available CPU
-   reference, with matched transfer and alpha conventions under the same portable terminal.
+   curved text, animated skinned glTF PBR and YUV planes plus 3D and overlapping UI. Parity
+   probes pin `depth32float` for non-stencil 3D, near-plane and shadow depth attachments
+   (stencil passes keep `depth24plus-stencil8`) and the exact piecewise sRGB curve with a
+   bounded-error polynomial hi branch, never WGSL `pow`. Dedicated axis-aligned flat-fill
+   and affine NV12→RGB probes, and same-hardware cross-API-layer comparisons, require
+   deterministic SDR samples within 2/255 per channel with zero outlier pixels against the
+   peer and available CPU reference, with matched transfer and alpha conventions under the
+   same portable terminal. Cross-hardware full-workload comparisons use the v11 §9 SDR
+   parity tiers (per-channel mean and percentile bounds, a bounded outlier-pixel fraction
+   above 2/255, and a 32×32 tile local-error cap) instead of a zero-outlier max-delta.
    Unit 2 closes the Chrome leg. Cross-host parity stays open until the P3
    `dao.nao.wgpu.jolt` leg.
 6. **W2 encode (recalibrated declared-cost bound).** On Jolt compare 1,000 draws with

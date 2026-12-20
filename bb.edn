@@ -25,7 +25,7 @@
                 "-M:p2" "-m" "dao.postgraphics.p2-headless")}
 
   demo:p3-replay
-  {:doc "P3 U5: emit the three workload batches and their CPU references (dao.postgraphics.p3-replay) into build/p3-replay or DIR. Capture and judge the lanes with tools/p3-replay.py."
+  {:doc "P3 U5: emit the three §9 workload batches (A nested stencil UI, B skinned glTF PBR, C YUV planes with 3D and overlapping UI), the affine plane and depth probes and their CPU references (dao.postgraphics.p3-replay) into build/p3-replay or DIR. Capture and judge the lanes with tools/p3-replay.py."
    :task (apply shell "clojure" "-Sdeps" "{:aliases {:p2 {:extra-paths [\"src/dev\"]}}}"
                 "-M:p2" "-m" "dao.postgraphics.p3-replay" *command-line-args*)}
 

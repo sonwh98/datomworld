@@ -2,8 +2,9 @@
 """Replay unchanged U1 batches and judge every lane under the amended §9.
 
 dao.postgraphics.p3-replay writes a directory holding manifest.json, one DWGB
-batch per workload and each workload's CPU reference. A lane is one handler
-reading those bytes:
+batch per workload and each workload's CPU reference. The manifest keys every
+workload to the letter dao.postgraphics.v11.md §9 gives it and to that
+letter's SDR parity tier. A lane is one handler reading those bytes:
 
   metal, vulkan  The eight-symbol C ABI of native/jolt-wgpu, driven from this
                  process through ctypes: open, submit_batch, poll_facts and
@@ -15,7 +16,10 @@ reading those bytes:
                  to the web handler.
   jolt           dao.nao.wgpu.jolt on the same library: the native host seam
                  above the C entries (portable decoder, shared boundary,
-                 batch-abi lowering). Evidence for the gate's Jolt leg.
+                 batch-abi lowering), one process per workload.
+
+Every capture row records the host that produced it. A same-hardware
+comparison is checked against those fingerprints, never assumed.
 
   native-one DIR LANE LIBRARY ID   capture one workload and print its row
   native DIR LANE LIBRARY          capture every workload, serialized, into
@@ -23,9 +27,9 @@ reading those bytes:
   jolt DIR LIBRARY [--jolt BIN]    capture every workload through the Jolt
                                    host, one process each, into DIR/jolt.json
   compare DIR                      the verdict table and verdict.json; exit 0
-                                   only when metal, chrome and vulkan are
-                                   present and every cell passes its class
-  selftest                         the comparator's mutation checks
+                                   only when metal, chrome, vulkan and jolt
+                                   are present and every cell passes its class
+  selftest [DIR]                   the comparator's mutation checks
 """
 
 import argparse
@@ -36,6 +40,7 @@ import itertools
 import json
 import math
 import os
+import platform
 import struct
 import subprocess
 import sys
@@ -45,13 +50,18 @@ from pathlib import Path
 FACT_HEADER = struct.Struct("<HHQII")
 READBACK = struct.Struct("<BIIIIQI")
 STRICT = "strict"
+FORMAT = 2
+DEFAULT_TIERS = {"tight": {"mean": 1, "p99": 2, "outlier-percent": 0.5, "tile-mean": 4},
+                 "loose": {"mean": 2, "p95": 4, "p99": 8, "outlier-percent": 2, "tile-mean": 8}}
 OTHER_TIER = {"tight": "loose", "loose": "tight"}
 ROOT = Path(__file__).resolve().parents[1]
 JOLT_DRIVER = "src/dev/dao/postgraphics/p3_jolt.clj"
 # Lane name and the backend tag its native `ready` fact must carry.
 NATIVE_LANES = (("metal", 2), ("vulkan", 1), ("jolt", 2))
-# The execution matrix the gate names; jolt is evidence beside it.
-REQUIRED = ("metal", "chrome", "vulkan")
+# The lanes the gate names: three API layers, then the Jolt host seam over
+# the library the metal lane drove.
+API_LANES = ("metal", "chrome", "vulkan")
+REQUIRED = API_LANES + ("jolt",)
 BACKENDS = dict(NATIVE_LANES)
 
 
@@ -62,7 +72,21 @@ def require(condition, message):
 
 def workloads_of(directory):
     manifest = json.loads((directory / "manifest.json").read_text())
+    require(manifest.get("format") == FORMAT, f"Unsupported manifest format {manifest.get('format')}")
     return manifest, manifest["workloads"]
+
+
+def host():
+    """The machine this process captures on."""
+    return {"node": platform.node(), "machine": platform.machine(), "system": platform.platform()}
+
+
+def host_text(fingerprint):
+    return f"{fingerprint['node']} ({fingerprint['machine']}, {fingerprint['system']})"
+
+
+def same_hardware(left, right):
+    return all(left[key] == right[key] for key in ("node", "machine"))
 
 
 class Native:
@@ -150,7 +174,7 @@ def native_one(directory, library, lane, workload):
     require(submitted == list(range(1, workload["readback-request"] + 1)),
             f"Native replay submitted requests {submitted}")
     return {"id": workload["id"], "extent": [width, height], "adapter": adapter,
-            "sha256": hashlib.sha256(batch).hexdigest(),
+            "host": host(), "sha256": hashlib.sha256(batch).hexdigest(),
             "pixels": base64.b64encode(pixels).decode("ascii")}
 
 
@@ -167,7 +191,7 @@ def jolt(directory, library, binary):
             target.unlink()
         subprocess.run([str(binary), "-Srepro", "-M:jolt:jolt-test", JOLT_DRIVER,
                         str(directory.resolve()), workload["id"]], cwd=ROOT, env=env, check=True)
-        rows.append(json.loads(target.read_text()))
+        rows.append(dict(json.loads(target.read_text()), host=host()))
     (directory / "jolt.json").write_text(json.dumps(rows))
     print(directory / "jolt.json")
 
@@ -208,17 +232,17 @@ def metrics(left, right, extent, outlier, tile, mask=None):
     }
 
 
-def judge(m, cls, outlier):
-    """Judge one comparison under a class: STRICT, or a tier
-    [mean p95 p99 outlier-percent tile-mean]. Returns the failed bounds."""
-    if cls == STRICT:
+def judge(m, bounds, outlier):
+    """Judge one comparison under a class: STRICT, or a tier keyed by bound as
+    the manifest pins it (mean, p95, p99, outlier-percent, tile-mean). A bound
+    the tier does not name is unbounded. Returns the failed bounds."""
+    if bounds == STRICT:
         return [] if m["max"] <= outlier else [f"max {m['max']} > {outlier}"]
-    mean, p95, p99, outliers, tile = cls
+    limits = {"outliers": bounds["outlier-percent"], "tile": bounds["tile-mean"],
+              "tile-outliers": 4 * bounds["outlier-percent"]}
+    limits.update({name: bounds[name] for name in ("mean", "p95", "p99") if name in bounds})
     return [f"{name} {m[name]:.6g} > {limit}"
-            for name, limit in (("mean", mean), ("p95", p95), ("p99", p99),
-                                ("outliers", outliers), ("tile", tile),
-                                ("tile-outliers", 4 * outliers))
-            if m[name] > limit]
+            for name, limit in limits.items() if m[name] > limit]
 
 
 def opaque(pixels, what):
@@ -230,11 +254,16 @@ def load_capture(lane, workload, row, directory):
     """Check one lane's evidence and return its pixels and adapter."""
     adapter = row["adapter"]
     if lane == "chrome":
-        require(adapter.get("vendor") == "apple" and adapter.get("fallback?") is False,
+        # Dawn's Metal backend on an Apple adapter, not the software fallback.
+        require(adapter.get("vendor") == "apple"
+                and str(adapter.get("architecture", "")).startswith("metal")
+                and adapter.get("fallback?") is False,
                 f"chrome/{workload['id']}: not the hardware Metal adapter: {adapter}")
     else:
         require(adapter.get("backend") == BACKENDS[lane],
                 f"{lane}/{workload['id']}: unexpected backend: {adapter}")
+    require(isinstance(row.get("host"), dict) and row["host"].get("node"),
+            f"{lane}/{workload['id']}: the capture names no host")
     digest = hashlib.sha256((directory / f"{workload['id']}.dwgb").read_bytes()).hexdigest()
     require(digest == workload["sha256"] == row["sha256"] and row["extent"] == workload["extent"],
             f"{lane}/{workload['id']}: the stream digest or extent differs from the manifest")
@@ -253,11 +282,23 @@ def adapter_text(lane, adapter):
     return f"{adapter['name']} (backend {adapter['backend']})"
 
 
+def label(workload):
+    """A workload's §9 letter; a probe has none and keeps its name."""
+    return workload.get("v525") or workload["id"]
+
+
 def compare(directory):
     manifest, workloads = workloads_of(directory)
     outlier, tile, tiers = manifest["outlier-delta"], manifest["tile"], manifest["tiers"]
+    parity_tiers = manifest.get("parity-tiers", {})
+    for workload in workloads:
+        if workload.get("v525"):
+            # The contract: a workload is judged under its letter's tier, no other.
+            require(parity_tiers.get(workload["v525"]) == workload["tier"]
+                    and workload["tier"] in tiers,
+                    f"Workload {label(workload)} is not keyed to the manifest's tier table")
     captures, lanes = {}, []
-    for lane in REQUIRED + ("jolt",):
+    for lane in REQUIRED:
         path = directory / f"{lane}.json"
         if not path.exists():
             continue
@@ -268,41 +309,47 @@ def compare(directory):
         captures[lane] = {}
         for workload, row in zip(workloads, rows):
             pixels, adapter = load_capture(lane, workload, row, directory)
-            captures[lane][workload["id"]] = pixels
+            captures[lane][workload["id"]] = (pixels, adapter, row["host"])
+        require(len({(c[2]["node"], c[2]["machine"]) for c in captures[lane].values()}) == 1,
+                f"{lane}: the captures come from more than one host")
     missing = [lane for lane in REQUIRED if lane not in captures]
 
     print("## Lanes\n")
-    print("| Lane | Adapter | Workload | Stream digest (first 16) |")
-    print("|---|---|---|---|")
+    print("| Lane | Host | Adapter | Workload | Stream digest (first 16) |")
+    print("|---|---|---|---|---|")
+    verdict = {"parity-tiers": parity_tiers, "tiers": tiers, "lanes": {}, "rows": []}
     for lane in lanes:
-        for workload, row in zip(workloads, json.loads((directory / f"{lane}.json").read_text())):
-            print(f"| {lane} | {adapter_text(lane, row['adapter'])} | {workload['id']} | "
-                  f"{row['sha256'][:16]} |")
+        captures_of = lambda: captures[lane].values()
+        verdict["lanes"][lane] = {
+            "hosts": sorted({host_text(c[2]) for c in captures_of()}),
+            "adapters": sorted({adapter_text(lane, c[1]) for c in captures_of()})}
+        for workload in workloads:
+            _, adapter, fingerprint = captures[lane][workload["id"]]
+            print(f"| {lane} | {host_text(fingerprint)} | {adapter_text(lane, adapter)} | "
+                  f"{label(workload)} | {workload['sha256'][:16]} |")
 
-    passed, verdict = not missing, {"lanes": {}, "rows": []}
-    for lane in lanes:
-        verdict["lanes"][lane] = sorted({adapter_text(lane, row["adapter"])
-                                         for row in json.loads((directory / f"{lane}.json").read_text())})
     print("\n## Verdicts\n")
     print("| Workload | Pair | Class | Pixels | Max | Mean | p95 | p99 | Outliers % | "
           "Tile mean | Tile outliers % | Verdict | Other tier |")
     print("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|")
+    passed = not missing
 
-    def row(workload, pair, name, cls, left, right, mask=None, alt=None):
+    def row(workload, pair, name, cls, left, right, mask=None, alt=None, admissible=True):
         nonlocal passed
-        id_ = workload["id"]
+        if not admissible:
+            left = right = None
         if left is None or right is None:
-            print(f"| {id_.upper()} | {pair} | {name} | — | — | — | — | — | — | — | — | BLOCKED | — |")
+            print(f"| {label(workload)} | {pair} | {name} | — | — | — | — | — | — | — | — | BLOCKED | — |")
             passed = False
             return
         m = metrics(left, right, workload["extent"], outlier, tile, mask)
         failed = judge(m, cls, outlier)
         other = "" if alt is None else ("PASS" if not judge(m, alt, outlier) else "FAIL")
         passed = passed and not failed
-        verdict["rows"].append({"workload": id_, "pair": pair, "class": name, "metrics": m,
-                                "verdict": "FAIL" if failed else "PASS", "failed": failed,
-                                "other-tier": other or None})
-        print(f"| {id_.upper()} | {pair} | {name} | {m['pixels']} | {m['max']} | {m['mean']:.6f} | "
+        verdict["rows"].append({"workload": label(workload), "pair": pair, "class": name,
+                                "metrics": m, "verdict": "FAIL" if failed else "PASS",
+                                "failed": failed, "other-tier": other or None})
+        print(f"| {label(workload)} | {pair} | {name} | {m['pixels']} | {m['max']} | {m['mean']:.6f} | "
               f"{m['p95']} | {m['p99']} | {m['outliers']:.6f} | {m['tile']:.6f} | "
               f"{m['tile-outliers']:.6f} | {'FAIL ' + '; '.join(failed) if failed else 'PASS'} | {other} |")
 
@@ -311,11 +358,17 @@ def compare(directory):
         strict_probe = tier == STRICT
         tier_cls = STRICT if strict_probe else tiers[tier]
         other_cls = None if strict_probe else tiers[OTHER_TIER[tier]]
-        images = {lane: captures.get(lane, {}).get(id_) for lane in lanes}
+        images = {lane: None if captures.get(lane, {}).get(id_) is None
+                  else captures[lane][id_][0] for lane in lanes}
         oracle = base64.b64decode(workload["oracle"], validate=True)
         opaque(oracle, f"cpu/{id_}")
         mask = (base64.b64decode(workload["oracle-mask"], validate=True)
                 if workload["oracle-mask"] else None)
+
+        def one_gpu(left, right):
+            """Whether both lanes captured this workload on one machine."""
+            a, b = captures.get(left, {}).get(id_), captures.get(right, {}).get(id_)
+            return None if a is None or b is None else same_hardware(a[2], b[2])
 
         def reference(lane, prefix=""):
             """A lane against the CPU reference, under the workload's class."""
@@ -332,30 +385,35 @@ def compare(directory):
                 row(workload, pair, prefix + "Strict deterministic samples", STRICT,
                     images.get(lane), oracle, mask)
 
-        for left, right in itertools.combinations(REQUIRED, 2):
+        for left, right in itertools.combinations(API_LANES, 2):
             pair = f"{left} ↔ {right}"
             if {left, right} == {"metal", "chrome"}:
                 # One GPU, two API layers: Dawn against wgpu on the same silicon.
-                row(workload, pair, "Strict same-hardware cross-API", STRICT, images[left], images[right])
+                row(workload, pair, "Strict same-hardware cross-API", STRICT,
+                    images[left], images[right], admissible=one_gpu(left, right))
             elif strict_probe:
                 row(workload, pair, "Strict probe", STRICT, images[left], images[right])
             else:
                 row(workload, pair, f"Tier {tier} cross-hardware", tier_cls,
                     images[left], images[right], alt=other_cls)
-        for lane in REQUIRED:
+        for lane in API_LANES:
             reference(lane)
-        if "jolt" in captures:
-            # The host seam over the library the ctypes lane drove: one adapter,
-            # one decoder and executor, so no difference is admissible.
-            row(workload, "jolt ↔ metal", "Strict Jolt host seam over one library", STRICT,
-                images["jolt"], images["metal"])
-            reference("jolt", "Jolt host ")
-    verdict["gate"] = "CLOSES" if passed else "OPEN"
+        # The host seam over the library the ctypes lane drove: one adapter,
+        # one decoder and executor, so no difference is admissible.
+        row(workload, "jolt ↔ metal", "Strict Jolt host seam over one library", STRICT,
+            images["jolt"], images["metal"], admissible=one_gpu("jolt", "metal"))
+        reference("jolt", "Jolt host ")
+
+    verdict["matrix"] = "PASS" if passed else "FAIL"
     (directory / "verdict.json").write_text(json.dumps(verdict, indent=1))
     if missing:
         print(f"\nMissing lanes: {', '.join(missing)}")
-    print("\n§9.5 gate CLOSES" if passed else "\n§9.5 gate remains open")
-    return 0 if passed else 1
+    if passed:
+        print("\nEvery replayed cell passes its class. The §9.5 gate closes with conditions only"
+              " beside the OPEN declarations the findings record; nothing here judges them.")
+        return 0
+    print("\n§9.5 gate remains open: failing or blocked cells above.")
+    return 1
 
 
 def selftest(manifest_path):
@@ -364,11 +422,11 @@ def selftest(manifest_path):
         manifest = json.loads(manifest_path.read_text())
         outlier, tile, tiers = manifest["outlier-delta"], manifest["tile"], manifest["tiers"]
     else:
-        outlier, tile, tiers = 2, 32, {"tight": [1, 2, 2, 0.5, 4], "loose": [2, 4, 8, 2, 8]}
+        outlier, tile, tiers = 2, 32, DEFAULT_TIERS
     side = tile * 4
     extent = (side, side)
     base = bytes(channel for y in range(side) for x in range(side)
-                 for channel in ((40, 80, 120, 255) if (x // tile + y // tile) % 2 else (200, 160, 100, 255)))
+                 for channel in ((0, 0, 0, 255) if (x // tile + y // tile) % 2 else (200, 160, 100, 255)))
 
     def mutate(change):
         data = bytearray(base)
@@ -386,25 +444,38 @@ def selftest(manifest_path):
                            + data[4 * side * y:4 * (side * y + 1)] for y in range(side))
 
     def flip_edge(data):
-        at = 4 * (tile * side + tile)     # a corner shared by four rectangles
+        at = 4 * (2 * tile * side + tile)     # a black pixel where four rectangles meet
         data[at:at + 3] = b"\xff\xff\xff"
 
+    def drift(data):
+        for at in range(0, len(data), 4):
+            for k in range(3):
+                data[at + k] = min(255, data[at + k] + 3)
+
+    # Frame, the classes that must fail it, and for a class the bounds that
+    # must be among its failures.
     cases = [
-        ("identical frames", base, False, False, False),
-        ("one 255/255 edge pixel", mutate(flip_edge), True, False, False),
-        ("one blank tile, a missing draw", mutate(blank), True, True, True),
-        ("frame shifted by one pixel", mutate(shift), True, True, True),
+        ("identical frames", base, set(), {}),
+        ("one 255/255 edge pixel", mutate(flip_edge), {"strict"}, {}),
+        ("one blank tile, a missing draw", mutate(blank), {"strict", "tight", "loose"},
+         {"tight": {"tile"}, "loose": {"tile"}}),
+        ("frame shifted by one pixel", mutate(shift), {"strict", "tight", "loose"}, {}),
+        ("uniform +3/255 drift", mutate(drift), {"strict", "tight", "loose"},
+         {"tight": {"mean", "p99"}, "loose": {"mean"}}),
     ]
     failed = 0
-    for name, image, strict_fails, tight_fails, loose_fails in cases:
+    for name, image, fails, bounds in cases:
         m = metrics(base, image, extent, outlier, tile)
-        outcomes = {"strict": bool(judge(m, STRICT, outlier))}
-        outcomes.update({tier: bool(judge(m, cls, outlier)) for tier, cls in tiers.items()})
-        expected = {"strict": strict_fails, "tight": tight_fails, "loose": loose_fails}
-        ok = outcomes == expected
+        judged = {"strict": judge(m, STRICT, outlier)}
+        judged.update({tier: judge(m, cls, outlier) for tier, cls in tiers.items()})
+        ok = {key for key, failed_bounds in judged.items() if failed_bounds} == fails
+        for tier, names in bounds.items():
+            ok = ok and names <= {failed_bound.split()[0] for failed_bound in judged[tier]}
         failed += not ok
-        print(f"{'PASS' if ok else 'FAIL'} {name}: max {m['max']}, outliers {m['outliers']:.4f}%, "
-              f"tile {m['tile']:.4f}; fails {sorted(k for k, v in outcomes.items() if v)}")
+        print(f"{'PASS' if ok else 'FAIL'} {name}: max {m['max']}, mean {m['mean']:.4f}, p99 {m['p99']}, "
+              f"outliers {m['outliers']:.4f}%, tile {m['tile']:.4f}; fails "
+              + "; ".join(f"{tier}: {', '.join(b.split()[0] for b in failed) or '-'}"
+                          for tier, failed in sorted(judged.items())))
     print("selftest PASS" if not failed else "selftest FAIL")
     return 1 if failed else 0
 
