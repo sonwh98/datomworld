@@ -7,7 +7,7 @@
   "Unlit mesh and depth-image visualization. Shares the mesh matrix,
    vertex and texture bindings and omits the lighting storage binding."
   [{:keys [target image] :or {target :linear image :linear}}]
-  (str source/mesh-bindings source/srgb-input (source/mesh-image image)
+  (str source/mesh-bindings source/srgb-functions source/srgb-input (source/mesh-image image)
        (source/output-transfer target)
        "struct Fragment {
     @builtin(position) position: vec4<f32>,

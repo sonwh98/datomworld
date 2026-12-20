@@ -12,7 +12,7 @@
    16-byte vectors followed by 48-byte light records. Transform with a
    WebGPU projection and pair it with its depth compare/clear convention."
   [{:keys [target image] :or {target :linear image :linear}}]
-  (str source/mesh-bindings source/srgb-input (source/mesh-image image)
+  (str source/mesh-bindings source/srgb-functions source/srgb-input (source/mesh-image image)
        (source/output-transfer target)
        "struct Light { color: vec4<f32>, vector: vec4<f32>, kind: vec4<f32>, }
 struct Lighting {
