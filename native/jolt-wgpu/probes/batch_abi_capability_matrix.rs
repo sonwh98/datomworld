@@ -2494,6 +2494,9 @@ fn abi_planes_nv12_and_p010() {
         2
     };
     let mut lease = Lease::acquire(wgpu::Features::empty());
+    if std::env::var("JOLT_WGPU_EXPECT_WARP").as_deref() == Ok("1") {
+        assert_eq!(lease.ready.backend, 3, "JOLT_WGPU_EXPECT_WARP set on a non-DX12 adapter");
+    }
     let e = lease.epoch();
     let external = lease.ready.external;
     let (w, h) = (8usize, 4usize);
