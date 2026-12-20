@@ -755,7 +755,11 @@ Version and bounded thread-local last error work before opening a context.
 Use fixed-width C arguments and in-band controls for configure, readback, resource, program
 and pass commands. Define a bounded versioned flat codec with scalar layout and widths,
 enum tables, alignment, blob bounds, counts and per-version limits before native implementation.
-The [P3 flat command batch specification](dao.nao.wgpu.flat-codec.md) pins version 1.
+The [P3 flat command batch specification](dao.nao.wgpu.flat-codec.md) pins version 1. The
+[batch ABI reference](../../native/jolt-wgpu/README.md) pins the seam's fixed-width signatures,
+result-code taxonomy and handle-lifetime rules; this section and that reference agree — where
+they appear to differ, the reference and the shipped `exports.darwin` are authoritative and the
+divergence is a defect to file.
 Both independent portable and Rust decoders must validate the complete batch before effects
 and agree on golden vectors. Checked u64 arithmetic applies in the portable mock and native
 seam. Copy all input before returning, retain no Chez pointers and never unwind across FFI.
