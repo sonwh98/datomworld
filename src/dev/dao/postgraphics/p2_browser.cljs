@@ -1,6 +1,7 @@
 (ns dao.postgraphics.p2-browser
   (:require [cljs.reader :as reader]
             [dao.jing :as jing]
+            [dao.nao.wgpu.flat-codec :as flat]
             [dao.nao.wgpu.web :as web]
             [dao.postgraphics.p2-media :as media]
             [dao.postgraphics.p2-trace :as demo]
@@ -91,6 +92,48 @@
                              :max-delta (media/compare! fixture pixels) :max-peer-delta peer-delta
                              :samples (or (:samples fixture) (* w h))}})))
         (.finally #(stream/close! gpu)))))
+
+
+(defn- replay-probe!
+  [id]
+  (-> (js/fetch (str "/p3-replay/" id ".dwgb"))
+      (.then (fn [^js response]
+               (when-not (.-ok response)
+                 (throw (ex-info "Missing U1 replay bytes" {:id id})))
+               (.arrayBuffer response)))
+      (.then (fn [buffer]
+               (let [payload (js/Uint8Array. buffer)
+                     {:keys [commands refusal]} (flat/decode payload)
+                     facts (demo/facts-log)]
+                 (when refusal
+                   (throw (ex-info "U1 replay decode failed" {:id id :refusal refusal})))
+                 (let [gpu (web/open-stream {:identity :chrome :facts facts})]
+                   (-> (run-gpu! commands facts gpu)
+                       (.then
+                         (fn [{:dao.nao.wgpu/keys [extent request] :as readback}]
+                           (let [events (demo/all-facts facts)
+                                 adapter (some :dao.nao.wgpu/adapter events)]
+                             (when-not (and adapter
+                                            (= request (:dao.nao.wgpu/request (peek commands)))
+                                            (= (mapv :dao.nao.wgpu/request commands)
+                                               (mapv :dao.nao.wgpu/request
+                                                     (filter #(= :dao.nao.wgpu/submitted (:dao.nao.wgpu/event %))
+                                                             events))))
+                               (throw (ex-info "Incomplete Chrome replay" {:id id :request request})))
+                             (-> (.digest (.-subtle js/crypto) "SHA-256" payload)
+                                 (.then (fn [digest]
+                                          {:id id :extent extent :adapter adapter
+                                           :sha256 (apply str (map #(.slice (str "0" (.toString % 16)) -2)
+                                                                   (array-seq (js/Uint8Array. digest))))
+                                           :pixels (base64/encode (media/pixels readback))}))))))
+                       (.finally #(stream/close! gpu))))))))
+
+
+(defn- run-replay!
+  []
+  (reduce (fn [previous id]
+            (.then previous (fn [rows] (.then (replay-probe! id) #(conj rows %)))))
+          (js/Promise.resolve []) ["a" "b" "c"]))
 
 
 (defn- verify-surface!
@@ -211,16 +254,19 @@
   []
   (let [canvas (.getElementById js/document "preview")
         result (.getElementById js/document "result")
-        finish! (fn [status edn artifacts]
+        finish! (fn [status edn artifacts replay]
                   (set! (.-textContent result) edn)
                   (aset (.-dataset result) "status" status)
                   (when (aget js/window "p2Headless")
                     (js/fetch "/result" #js {:method "POST"
                                              :body (js/JSON.stringify #js {:status status :edn edn
-                                                                           :artifacts (clj->js artifacts)})})))]
-    (-> (run-demo! canvas)
-        (.then (fn [{:keys [report artifacts]}]
-                 (display! artifacts)
-                 (finish! "ok" (pr-str report) artifacts)))
+                                                                           :artifacts (clj->js artifacts)
+                                                                           :replay (clj->js replay)})})))]
+    (-> (if (aget js/window "p3Replay")
+          (.then (run-replay!) (fn [rows] (finish! "ok" "U1 replay complete" [] rows)))
+          (.then (run-demo! canvas)
+                 (fn [{:keys [report artifacts]}]
+                   (display! artifacts)
+                   (finish! "ok" (pr-str report) artifacts nil))))
         (.catch (fn [error]
-                  (finish! "failed" (str error " " (pr-str (ex-data error))) []))))))
+                  (finish! "failed" (str error " " (pr-str (ex-data error))) [] nil))))))

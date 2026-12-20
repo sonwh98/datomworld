@@ -116,7 +116,7 @@
                             :colors [{:target (attachment :demo/text-target 1)
                                       :load :clear :store :store :clear (rgba background)}]
                             :depth-stencil {:target (attachment :demo/stencil 2)
-                                            :depth-load :clear :depth-store :discard :depth-clear 1
+                                            :depth-read-only? true
                                             :stencil-load :clear :stencil-store :discard :stencil-clear 0}
                             :ops [(op :demo/stamp "stamp" :always :replace 1 (first clips))
                                   (op :demo/stamp "stamp" :equal :increment-clamp 1 (second clips))

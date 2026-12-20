@@ -5,13 +5,20 @@ import {createReadStream, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'n
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
+const headless = process.argv.includes('--headless');
+const replayIndex = process.argv.indexOf('--replay');
+const replay = replayIndex < 0 ? null : process.argv[replayIndex + 1];
+if (replayIndex >= 0 && (!headless || !replay || replay.startsWith('--'))) {
+  throw new Error('--replay requires --headless and the directory containing the emitted U1 batches');
+}
 execFileSync('clojure', ['-M:cljs', '-m', 'shadow.cljs.devtools.cli', 'release', 'p2-chrome'],
              {stdio: 'inherit'});
 
-execFileSync('clojure', ['-Sdeps', '{:aliases {:p2 {:extra-paths ["src/dev"]}}}',
-  '-M:p2', '-m', 'dao.postgraphics.p2-headless'], {stdio: 'inherit'});
+if (!replay) {
+  execFileSync('clojure', ['-Sdeps', '{:aliases {:p2 {:extra-paths ["src/dev"]}}}',
+    '-M:p2', '-m', 'dao.postgraphics.p2-headless'], {stdio: 'inherit'});
+}
 
-const headless = process.argv.includes('--headless');
 let receiveReport;
 const report = new Promise(resolve => { receiveReport = resolve; });
 const server = createServer((req, res) => {
@@ -25,7 +32,8 @@ const server = createServer((req, res) => {
       '<h1>Postgraphics P2</h1><canvas id="preview" width="48" height="32"></canvas>' +
       '<main id="artifacts"></main><details><summary>Command and fact evidence</summary>' +
       '<pre id="result">Waiting for WebGPU</pre></details>' +
-      '<script>window.p2Headless=' + headless + '</script><script src="/js/main.js"></script></html>');
+      '<script>window.p2Headless=' + headless + ';window.p3Replay=' + Boolean(replay) +
+      '</script><script src="/js/main.js"></script></html>');
     return;
   }
   if (headless && req.method === 'POST' && req.url === '/result') {
@@ -42,7 +50,16 @@ const server = createServer((req, res) => {
     });
     return;
   }
-  if (req.url === '/media-inputs.edn') {
+  if (replay && /^\/p3-replay\/[abc]\.dwgb$/.test(req.url)) {
+    const file = createReadStream(join(replay, req.url.split('/').pop()));
+    file.on('error', () => res.writeHead(404).end());
+    file.on('open', () => {
+      res.writeHead(200, {'Content-Type': 'application/octet-stream'});
+      file.pipe(res);
+    });
+    return;
+  }
+  if (!replay && req.url === '/media-inputs.edn') {
     res.writeHead(200, {'Content-Type': 'application/edn; charset=utf-8'});
     createReadStream('build/p2-headless/media-inputs.edn').pipe(res);
     return;
@@ -80,15 +97,20 @@ if (headless) {
         timeout = setTimeout(() => reject(new Error('Chrome smoke deadline expired')), 30000);
       })
     ]);
-    const {status, edn, artifacts} = JSON.parse(result);
+    const {status, edn, artifacts, replay: rows} = JSON.parse(result);
     if (status !== 'ok') throw new Error(edn);
-    mkdirSync('build/p2-chrome', {recursive: true});
-    writeFileSync('build/p2-chrome/smoke.edn', edn);
-    for (const [name, data] of artifacts) {
-      if (!/^[a-z\d-]+$/.test(name)) throw new Error('Invalid artifact name');
-      writeFileSync('build/p2-chrome/' + name + '.png', Buffer.from(data, 'base64'));
+    if (replay) {
+      writeFileSync(join(replay, 'chrome.json'), JSON.stringify(rows));
+      console.log(join(replay, 'chrome.json'));
+    } else {
+      mkdirSync('build/p2-chrome', {recursive: true});
+      writeFileSync('build/p2-chrome/smoke.edn', edn);
+      for (const [name, data] of artifacts) {
+        if (!/^[a-z\d-]+$/.test(name)) throw new Error('Invalid artifact name');
+        writeFileSync('build/p2-chrome/' + name + '.png', Buffer.from(data, 'base64'));
+      }
+      console.log('build/p2-chrome/smoke.edn');
     }
-    console.log('build/p2-chrome/smoke.edn');
   } finally {
     clearTimeout(timeout);
     child.kill();
