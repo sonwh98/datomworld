@@ -94,46 +94,78 @@
         (.finally #(stream/close! gpu)))))
 
 
+(defn- sha-256
+  [^js payload]
+  (-> (.digest (.-subtle js/crypto) "SHA-256" payload)
+      (.then (fn [digest]
+               (apply str (map #(.padStart (.toString % 16) 2 "0")
+                               (array-seq (js/Uint8Array. digest))))))))
+
+
+(defn- replay-row!
+  "One capture row: the readback, the adapter that produced it and the digest
+   of the exact bytes the browser consumed, which must be the digest the
+   emitter recorded for this workload."
+  [id emitted payload commands facts readback]
+  (let [{:dao.nao.wgpu/keys [extent request]} readback
+        events (demo/all-facts facts)
+        adapter (some :dao.nao.wgpu/adapter events)
+        submitted (mapv :dao.nao.wgpu/request
+                        (filter #(= :dao.nao.wgpu/submitted (:dao.nao.wgpu/event %)) events))]
+    (when-not (and adapter
+                   (= request (:dao.nao.wgpu/request (peek commands)))
+                   (= (mapv :dao.nao.wgpu/request commands) submitted))
+      (throw (ex-info "Incomplete Chrome replay" {:id id :request request :submitted submitted})))
+    (-> (sha-256 payload)
+        (.then (fn [digest]
+                 (when-not (= digest emitted)
+                   (throw (ex-info "Browser bytes differ from the emitted batch"
+                                   {:id id :emitted emitted :received digest})))
+                 {:id id :extent extent :adapter adapter :sha256 digest
+                  :pixels (base64/encode (media/pixels readback))})))))
+
+
+(defn- replay-batch!
+  "Decode the batch with the portable decoder and hand the same commands to the
+   browser handler through the portable terminal. The stream closes whichever
+   way the replay ends."
+  [id emitted payload]
+  (let [{:keys [commands refusal]} (flat/decode payload)]
+    (when refusal
+      (throw (ex-info "U1 replay decode failed" {:id id :refusal refusal})))
+    (let [facts (demo/facts-log)
+          gpu (web/open-stream {:identity :chrome :facts facts})]
+      (-> (run-gpu! commands facts gpu)
+          (.then (fn [readback] (replay-row! id emitted payload commands facts readback)))
+          (.finally #(stream/close! gpu))))))
+
+
 (defn- replay-probe!
-  [id]
+  "Fetch one emitted U1 batch and replay it."
+  [{:keys [id sha256]}]
   (-> (js/fetch (str "/p3-replay/" id ".dwgb"))
       (.then (fn [^js response]
                (when-not (.-ok response)
                  (throw (ex-info "Missing U1 replay bytes" {:id id})))
                (.arrayBuffer response)))
       (.then (fn [buffer]
-               (let [payload (js/Uint8Array. buffer)
-                     {:keys [commands refusal]} (flat/decode payload)
-                     facts (demo/facts-log)]
-                 (when refusal
-                   (throw (ex-info "U1 replay decode failed" {:id id :refusal refusal})))
-                 (let [gpu (web/open-stream {:identity :chrome :facts facts})]
-                   (-> (run-gpu! commands facts gpu)
-                       (.then
-                         (fn [{:dao.nao.wgpu/keys [extent request] :as readback}]
-                           (let [events (demo/all-facts facts)
-                                 adapter (some :dao.nao.wgpu/adapter events)]
-                             (when-not (and adapter
-                                            (= request (:dao.nao.wgpu/request (peek commands)))
-                                            (= (mapv :dao.nao.wgpu/request commands)
-                                               (mapv :dao.nao.wgpu/request
-                                                     (filter #(= :dao.nao.wgpu/submitted (:dao.nao.wgpu/event %))
-                                                             events))))
-                               (throw (ex-info "Incomplete Chrome replay" {:id id :request request})))
-                             (-> (.digest (.-subtle js/crypto) "SHA-256" payload)
-                                 (.then (fn [digest]
-                                          {:id id :extent extent :adapter adapter
-                                           :sha256 (apply str (map #(.slice (str "0" (.toString % 16)) -2)
-                                                                   (array-seq (js/Uint8Array. digest))))
-                                           :pixels (base64/encode (media/pixels readback))}))))))
-                       (.finally #(stream/close! gpu))))))))
+               (replay-batch! id sha256 (js/Uint8Array. buffer))))))
 
 
 (defn- run-replay!
+  "Replay the emitter's workloads in its order. The manifest names them; the
+   browser holds no workload list of its own."
   []
-  (reduce (fn [previous id]
-            (.then previous (fn [rows] (.then (replay-probe! id) #(conj rows %)))))
-          (js/Promise.resolve []) ["a" "b" "c"]))
+  (-> (js/fetch "/p3-replay/manifest.json")
+      (.then (fn [^js response]
+               (when-not (.-ok response)
+                 (throw (ex-info "Missing replay manifest" {})))
+               (.json response)))
+      (.then (fn [^js manifest]
+               (reduce (fn [previous workload]
+                         (.then previous (fn [rows] (.then (replay-probe! workload) #(conj rows %)))))
+                       (js/Promise.resolve [])
+                       (map #(js->clj % :keywordize-keys true) (array-seq (.-workloads manifest))))))))
 
 
 (defn- verify-surface!

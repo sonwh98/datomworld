@@ -5,6 +5,12 @@ import {createReadStream, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'n
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
+// The P2 browser demo. `--headless` runs it without a window and collects the
+// report. `--headless --replay DIR` replays instead: the page fetches the U1
+// batches and manifest that dao.postgraphics.p3-replay emitted into DIR,
+// replays each through the same browser handler and DIR/chrome.json receives
+// the captures. The emitted bytes are served unchanged; nothing is built or
+// reinterpreted here.
 const headless = process.argv.includes('--headless');
 const replayIndex = process.argv.indexOf('--replay');
 const replay = replayIndex < 0 ? null : process.argv[replayIndex + 1];
@@ -50,7 +56,7 @@ const server = createServer((req, res) => {
     });
     return;
   }
-  if (replay && /^\/p3-replay\/[abc]\.dwgb$/.test(req.url)) {
+  if (replay && /^\/p3-replay\/(manifest\.json|[a-z]\.dwgb)$/.test(req.url)) {
     const file = createReadStream(join(replay, req.url.split('/').pop()));
     file.on('error', () => res.writeHead(404).end());
     file.on('open', () => {

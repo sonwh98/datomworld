@@ -16,13 +16,18 @@
    :task (shell "bash" "bench/postgraphics/p2_w2.sh")}
 
   demo:p2-chrome
-  {:doc "Run the Chrome WebGPU stream and fixture checks. --headless writes EDN and PNG evidence."
+  {:doc "Run the Chrome WebGPU stream and fixture checks. --headless writes EDN and PNG evidence. --headless --replay DIR replays the batches dao.postgraphics.p3-replay emitted into DIR and writes DIR/chrome.json."
    :task (apply shell "node" "demo/p2_server.mjs" *command-line-args*)}
 
   demo:p2-headless
   {:doc "Replay the P2 stream and fixture probes and write headless EDN and PNG evidence."
    :task (shell "clojure" "-Sdeps" "{:aliases {:p2 {:extra-paths [\"src/dev\"]}}}"
                 "-M:p2" "-m" "dao.postgraphics.p2-headless")}
+
+  demo:p3-replay
+  {:doc "P3 U5: emit the three workload batches and their CPU references (dao.postgraphics.p3-replay) into build/p3-replay or DIR. Capture and judge the lanes with tools/p3-replay.py."
+   :task (apply shell "clojure" "-Sdeps" "{:aliases {:p2 {:extra-paths [\"src/dev\"]}}}"
+                "-M:p2" "-m" "dao.postgraphics.p3-replay" *command-line-args*)}
 
   demo:p1-shaders-mac
   {:doc "Live macOS SDL3/Metal window. --frames N limits attempts and cycles through six depth/output pairs on the first six frames. --allow-occluded permits zero presentations with GPU readback. D depth, O output, Space pause, Esc quit."
