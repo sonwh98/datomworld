@@ -379,6 +379,14 @@
    ;; plane output before readback.
    "src/dev/dao/postgraphics/p2_media.cljc"
    {["trace" :map] 1}
+   ;; P3 U5 R2 replay emitter decodes fixture batches into prepared store
+   ;; maps for the four-lane parity harness (dev tool, no engine semantics).
+   "src/dev/dao/postgraphics/p3_replay.clj"
+   {["nv12" :map] 1}
+   ;; P3 U5 R2 depth-probe driver builds the probe input store for the
+   ;; depth32float / shadow falsifier harness (dev tool, no engine semantics).
+   "src/dev/dao/postgraphics/p3_depth_probes.clj"
+   {["input" :map] 1}
    ;; Wave D2 stencil demo uses the GPU color store-op on the text target
    ;; before readback.
    "src/dev/dao/postgraphics/p2_stencil.clj"
