@@ -1,0 +1,35 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+The round is complete and pushed.
+
+## Delivered
+
+**Commit `0b030d633` on `feat/p3-srgb-piecewise`, pushed**, on top of the sync merge `f87726e88`. No master ops. It merges cleanly onto current master `3359ad99a` (`merge-tree`, no conflicts).
+
+| Mandated item | Result |
+|---|---|
+| (a) Piecewise sRGB at the seven call sites, never WGSL `pow` | One shared definition in `shaders/source.cljc`; exact linear segment, polynomial hi branch by Clenshaw's recurrence, constants as exact binary32 decimals |
+| Bound proof | Committed as `test/yang/postgraphics/wgpu/srgb_transfer_test.clj`, integers only, independent of the generator |
+| (b) Shadow reference in light space | Fixed; depth probes max 0 on all four lanes |
+| (c) Colour-facts ratification | SDR bound and tiers, **and the pinned HDR tiers** replacing the proposed pair, through the generator |
+| Four-lane re-replay of B and C | 44 of 44 cells pass; all five CPU oracles byte-identical to U5's |
+| P2's Chrome leg | Re-closed: deltas 0, 0, 0, 1, 2, 1 |
+| Focused suites | JVM 326 tests and Node 815 tests, no failures; kondo clean on this round's files |
+
+**The bound.** Encode is degree 56, decode degree 8. Exact greatest error: **4.452e-6 (0.58 of 2⁻¹⁷)** and **5.892e-7 (0.08)**. The emitted text executed in binary32 over every input of each interval, with and without a contracted multiply-add, stays within 4.98e-6 and 7.4e-7. The generator reproduces both tables coefficient for coefficient, and the exact verifier agrees with it on ten tables, the two shipped among them.
+
+## What I had to deal with on resuming
+
+- **A regression I left behind.** My last edit before the cut-off made the generator refuse every degree: I had dropped the amplitude from its stopping test. Fixed, and the tool now also works at higher degrees (its certificate is relative to binary64 noise).
+- **The sync changed three things this round depends on**, so I redid the affected work on the synced tree rather than carry it over:
+  - the wgpu pin flip meant rebuilding both native libraries and re-running every lane — the captures came back **byte-identical**, so the pin moved no pixel;
+  - the comparator's selftest gained two falsifiers (7 cases pass on both hosts);
+  - the newly pinned HDR tiers, which the design doc itself says belong in the colour facts.
+
+## Things you should know
+
+- **Findings are staged at the worktree root, not in `collab/`.** That path is outside this session's working directories (`cp` there needs approval), so I did not route around it. The file is `1797720100000-engineer-p3-piecewise-srgb.glm-5.4.findings.md` (66 KB) and needs copying to `collab/dao-postgraphics/`. No earlier findings file existed, so it is a complete record in one dated section, not an addendum.
+- **The depth-probe fix is correct but not yet discriminated.** The scene's flat ground means the old and new variables give the same answer at every pixel; the oracle is unchanged. A tilted receiver or second ground height is needed to make it a real falsifier.
+- **Two more places still take WGSL `pow` for the transfer**, off the architect's list: the frozen browser baseline (out of scope by ruling) and the baked legacy `native/jolt-wgpu/src/*.wgsl`. I left both alone; the findings flag them for a ruling.
+- **The shared curves now saturate outside [0, 1].** No covered case changes, but it is a semantic choice worth a reviewer's eye.
+- **Not run:** the Dart lane and the whole-tree lanes.
+- Master moved once more after the sync; that newer commit is docs-only and touches none of these files.
