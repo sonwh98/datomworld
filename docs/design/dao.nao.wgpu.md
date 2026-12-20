@@ -770,6 +770,27 @@ Preserve context isolation, local window/display ownership and affinity through 
 bounded polling and explicit rc-to-fact classification. Short output consumes no fact.
 Keep loss and certified prefixes outside saturable diagnostics. Distinguish definite pre-dispatch
 failure from unknown acceptance. A known submit remains accepted if later presentation fails.
+
+Result codes are normative here. Zero means success; every nonzero result maps to exactly one
+class, and the seam's fact stream carries the corresponding evidence record:
+
+| Code | Class |
+|---|---|
+| −1 | argument — pointer, length or aliasing fault |
+| −2 | invalid context — unknown handle; close of an already-drained context |
+| −3 | closed — submit or poll after close drained the context |
+| −4 | version — batch or descriptor version mismatch |
+| −5 | refused — semantic refusal; the reason rides the fact record |
+| −6 | capacity — stall; only this class is eligible for identical resubmission after draining |
+| −7 | unavailable — an unadvertised feature or capability, named in the diagnostic |
+| −8 | unknown acceptance — queue-call error after copy-in; the epoch is isolated |
+| −9 | lost — device loss latched |
+| −10 | busy — close while another call holds the context; the handle is preserved |
+| −11 | outdated — stale epoch or superseded surface generation |
+| −12 | unsupported — structural refusal (e.g. a forbidden depth-aspect upload) |
+| −13 | hard limit — a bounded resource exhausted |
+| −99 | panic — contained inside the boundary; bounded thread-local diagnostic; the context stays usable |
+
 Until P3, retain the layout-2 ownership, return-code, copy-in and no-unwind disciplines and the
 old-seam isolated Rust probe regression. P3 re-targets that probe to the new ABI.
 
