@@ -15,7 +15,7 @@ Continuation of the codex round that stopped on its usage limit. The preserved W
 
 **§9.5 gate CLOSES.** Three portable programs were emitted once as U1 batches and
 replayed unchanged on four lanes. Every cell of the brief's matrix passes its declared
-class: 21 of 21. A seventh set of rows, the Jolt host seam, passes as well: 7 of 7.
+class: 21 of 21. The rows of a fourth lane, the Jolt host seam, pass as well: 7 of 7.
 Every row judged under a tier also passes under the other tier, so no verdict depends on
 how the workload letters are mapped onto the tiers (§5).
 
@@ -223,9 +223,10 @@ fails strict and passes both tiers; one blank 32×32 tile fails both tiers on ti
 tile outliers and the global bounds; a frame shifted by one pixel fails strict and both
 tiers.
 
-Not completed: the whole Node lane (`bb test:cljs`) was started twice and stopped by me
-before its summary printed; 79 and then more namespaces had printed with no failure at the
-point of stopping. It is not claimed.
+Not completed: the whole Node lane (`bb test:cljs`, 345 namespaces in the bundle) was
+started twice and stopped by me before its summary printed. Each run had printed 79
+namespaces, through `dao.postgraphics.world-test`, with no failure among them. That test
+runs for minutes and I did not wait for the remaining 266. It is not claimed.
 
 ## 7. The WIP: kept, fixed, reverted, changed
 
