@@ -7,7 +7,7 @@ edition = "2021"
 crate-type = ["staticlib", "cdylib"]
 
 [dependencies]
-wgpu = "=29.0.0"
+wgpu = "=29.0.4"
 raw-window-handle = "0.6"
 pollster = "0.4"
 jolt-wgpu-codec = { path = "../jolt-wgpu-codec" }
