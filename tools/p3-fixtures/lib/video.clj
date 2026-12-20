@@ -108,15 +108,82 @@
 
 
 (def tolerances
-  "Proposed, for the Architect to pin before any run. v11 §9:536 fixes the
-   SDR bound; the HDR bounds are its 'separate linear HDR tolerances'."
-  {:proposed true
-   :sdr-encoded-max-delta 2
-   :sdr-encoded-unit "1/255 per channel"
-   :hdr-linear-relative 1e-3
-   :hdr-linear-absolute 1e-3
-   :hdr-linear-unit "working units (1.0 is reference white): pass when the error is below either bound per channel"
-   :note "P3 must pin, replace or ratify these before comparing against them."})
+  "Ratified by the Architect as dao.postgraphics.v11.md §9 states them: the
+   SDR bounds by rulings 1797705172000 and 1797719800000, the HDR bounds by
+   the ruling on the HDR research 1797721600000, delivered 1797722654000.
+
+   SDR, in 1/255 per channel on the encoded frame. :sdr-encoded-max-delta is
+   the bound of every strict probe: the affine NV12 to RGB chain with matched
+   chroma siting, range and filtering, and each axis-aligned fill, at most
+   that delta on every pixel. :sdr-parity-tiers are the bounds a
+   cross-hardware full workload frame is judged under instead: over the
+   per-pixel maximum channel delta, the mean and the percentiles a tier names,
+   the share of pixels above :outlier-delta, and the mean of every
+   non-overlapping tile, a tile holding at most four times that share;
+   :workloads names the tier of each workload of §9. dao.postgraphics.p3-replay
+   reads its table from here.
+
+   HDR, in working units on the scene-referred linear-light frame captured as
+   binary16. A pixel passes when its delta is at most abs + rel * |ref| per
+   channel, ref being the oracle's working-unit value. :hdr-parity-tiers
+   carries the strict-probe bound, the class bounds pinned, the tile rule, the
+   mapping of the §9 workloads, what is not pinned and what any run needs
+   first. These are release criteria, not claims of passing runs: nothing
+   compares against the HDR bounds yet."
+  {:sdr-encoded-max-delta 2
+   :sdr-encoded-unit "1/255 per channel on every pixel of a strict probe"
+   :sdr-parity-tiers
+   {:outlier-delta 2
+    :tile 32
+    :tight {:mean 1 :p99 2 :outlier-percent 0.5 :tile-mean 4}
+    :loose {:mean 2 :p95 4 :p99 8 :outlier-percent 2 :tile-mean 8}
+    :workloads {:a "tight" :b "loose" :c "loose"}}
+   :hdr-parity-tiers
+   {:unit "working units on the scene-referred linear-light frame: 1.0 is reference white, 203 nits"
+    :capture {:format :rgba16float
+              :number "IEEE 754 binary16"
+              :space {:transfer :linear :primaries :bt709 :alpha :premultiplied}
+              :forbidden-unit "1.0 as 10000 nits: binary16 collapses to subnormals below about 0.61 nits"}
+    :pixel-bound "abs + rel * |ref| per channel, ref the oracle's working-unit value"
+    :oracle (str "the declared transfer, PQ or HLG, and the conversion steps in binary64, "
+                 "rounded once to binary16, round to nearest even, before the comparison; "
+                 "the metric in binary32 or wider")
+    :strict {:probes (str "flat fills, clear, copy and blit, and an affine PQ or HLG decode "
+                          "to working units with matched range, chroma siting and primaries")
+             :outlier-percent 0
+             :abs 1e-6
+             :rel 0.001}
+    :tile 32
+    :tile-outlier-factor 4
+    :tiers
+    {:tier-1 {:classes "pointwise shader math, the colour matrix, PQ and HLG encode"
+              :abs 1e-4
+              :rel 0.002
+              :outlier-percent 0}
+     :tier-2 {:classes "textured 3D, filtering, mipmaps, blending"
+              :abs 2e-4
+              :rel 0.005
+              :outlier-percent 0.2
+              :tile-mean 0.002}}
+    :workloads {:a "tier-1" :b "tier-2" :c "tier-2"}
+    :mixed-frame "the most complex operation class governs"
+    :not-pinned (str "tier 3, multipass HDR effects, bloom, iterative and threshold filters "
+                     "and any tone map: no such run until an amendment pins calibrated bounds")
+    :stage (str "pre-tone-map with tone mapping disabled; post-tone-map comparison awaits "
+                "an amendment pinning operator, exposure and peak display nits")
+    :pq-10-bit-output
+    {:when "a run emits PQ delivery"
+     :encode "ST 2084 in binary32, no fast power"
+     :range [0 1023]
+     :full-range true
+     :dithering false
+     :chroma "4:4:4"
+     :exact-content "bit-exact: the greatest absolute code-value delta is 0"
+     :tier-1-2-content {:within-1-code-percent 99.5 :max-dcv 2}
+     :role "an encoding and plumbing check only: linear-light parity remains the release criterion"}
+    :directional-only "HDR-FLIP and ColorVideoVDP or JOD may be reported but are not gates"
+    :requires (str "rgba16float attachment and readback verified per lane, a working-unit "
+                   "comparator and linear binary16 CPU goldens")}})
 
 
 ;; ---------------------------------------------------------------------------

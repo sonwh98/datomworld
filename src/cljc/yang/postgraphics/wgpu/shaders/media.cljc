@@ -65,7 +65,7 @@
                       {:storage storage :matrix matrix :primaries primaries :transfer transfer
                        :range video-range :chroma-siting chroma-siting :alpha alpha})))
     (str (plane-loads sample alpha?)
-         (when alpha? (str source/srgb-input (source/output-transfer :srgb-unorm)))
+         (when alpha? (str source/srgb-functions source/srgb-input (source/output-transfer :srgb-unorm)))
          "fn convert(p: vec2<i32>) -> vec4<f32> {
     let uv = (vec2<f32>(p) - " offset ") * 0.5;
     let origin = vec2<i32>(floor(uv));

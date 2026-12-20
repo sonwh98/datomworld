@@ -17,12 +17,15 @@
   stay beside them as strict probes; neither is one of the three workloads.
 
   The manifest carries each workload's CPU reference and the class its
-  comparisons are judged under. tools/p3-replay.py submits, captures and
-  judges from this directory alone. Run from the repository root:
+  comparisons are judged under. Every program is checked before it is
+  written: its sRGB transfer, if any, is the shared piecewise function and
+  never a power, as the amended §9 asks. tools/p3-replay.py submits, captures
+  and judges from this directory alone. Run from the repository root:
 
     clojure -Sdeps '{:aliases {:p2 {:extra-paths [\"src/dev\"]}}}' -M:p2 -m dao.postgraphics.p3-replay [output]"
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
+            [clojure.string :as str]
             [clojure.java.io :as io]
             [dao.host.bytes :as bytes]
             [dao.nao.wgpu.command :as command]
@@ -35,29 +38,11 @@
             [dao.postgraphics.p2-trace :as trace]
             [dao.postgraphics.p3-depth-probes :as probes]
             [dao.stream.base64 :as base64]
-            [yang.postgraphics.wgpu.shaders.media :as yang])
+            [yang.postgraphics.wgpu.shaders.media :as yang]
+            [yang.postgraphics.wgpu.shaders.source :as transfer])
   (:import [java.nio.file Files]
            [java.security MessageDigest]
            [java.util Arrays]))
-
-
-(def tiers
-  "Full-frame SDR parity tiers of the amended §9, in 1/255 units and keyed by
-   bound. A comparison under a tier keeps the mean and every percentile named
-   under its bound, the percentage of pixels above 2/255 inside
-   :outlier-percent and the mean of every non-overlapping 32x32 tile inside
-   :tile-mean; a tile may hold at most four times the frame's outlier
-   fraction. A's p95 is unbounded, as the ruling leaves it: no p95 exceeds
-   the p99 that already bounds it. The strict class keeps the zero-outlier
-   bound."
-  {:tight {:mean 1 :p99 2 :outlier-percent 0.5 :tile-mean 4}
-   :loose {:mean 2 :p95 4 :p99 8 :outlier-percent 2 :tile-mean 8}})
-
-
-(def parity-tiers
-  "The tier each §9 workload letter is judged under. The manifest pins this
-   mapping beside the tiers; the harness keys its workloads to it."
-  {"A" "tight" "B" "loose" "C" "loose"})
 
 
 (def ^:private video-root "test/fixtures/postgraphics/v11/p3/video")
@@ -78,6 +63,28 @@
   [root {:keys [file byte-offset byte-length]}]
   (Arrays/copyOfRange ^bytes (file-bytes root file) (int byte-offset)
                       (int (+ byte-offset byte-length))))
+
+
+(defn- ratified-tiers
+  "The SDR parity tiers of the amended §9 as the Architect ratified them in
+  the fixture schema, the one table of them: a comparison under a tier keeps
+  the mean and every percentile the tier names, the percentage of pixels
+  above :outlier-delta inside :outlier-percent and the mean of every
+  non-overlapping tile inside :tile-mean, a tile at most four times that
+  share. The strict class, the zero-outlier bound, is not a tier. The
+  manifest carries a copy keyed to the workload letters, and the comparator
+  reads nothing but the manifest."
+  []
+  (let [ratified (:sdr-parity-tiers (:tolerances (read-edn video-root "media/colour-facts.edn")))]
+    (when-not (and (= 2 (:outlier-delta ratified)) (pos? (:tile ratified))
+                   (seq (select-keys ratified [:tight :loose])))
+      (throw (ex-info "The fixture schema ratifies no SDR parity tiers" {:ratified ratified})))
+    {:outlier-delta (:outlier-delta ratified)
+     :tile (:tile ratified)
+     :tiers (select-keys ratified [:tight :loose])
+     :workloads (into {}
+                      (map (fn [[letter tier]] [(str/upper-case (name letter)) (name tier)]))
+                      (:workloads ratified))}))
 
 
 (defn- nv12
@@ -191,6 +198,32 @@
         commands))
 
 
+(def ^:private transfer-power
+  "A power with the sRGB exponent, wherever it appears: a transfer as pow."
+  #"pow\([^;{}]*2\.4")
+
+
+(def ^:private transfer-constants
+  "The constants of the sRGB curve on their own: a branch written by hand."
+  #"(?<![\d.])(?:12\.92|0\.04045|0\.0031308|1\.055)(?!\d)")
+
+
+(defn- transfer-conforms?
+  "Whether one program obeys the amended §9 for its sRGB transfer: no power
+  with the sRGB exponent anywhere, the constants of the curve only inside the
+  shared functions, and those functions carried at most once and, by a program
+  that calls them, exactly once. A tripwire against a transfer written by
+  hand, not a proof of the transfer: that is the bound test's to give."
+  [wgsl]
+  (let [calls? (boolean (re-find #"(?<!fn )srgb_(?:encode|decode)\(" wgsl))
+        functions (count (re-seq (re-pattern (java.util.regex.Pattern/quote transfer/srgb-functions))
+                                 wgsl))]
+    (and (nil? (re-find transfer-power wgsl))
+         (<= functions 1)
+         (or (not calls?) (= 1 functions))
+         (nil? (re-find transfer-constants (str/replace wgsl transfer/srgb-functions ""))))))
+
+
 (defn- sha-256
   [^bytes data]
   (let [digest (.digest (MessageDigest/getInstance "SHA-256") data)]
@@ -209,6 +242,11 @@
         _ (when-not (= depth attachments)
             (throw (ex-info "Workload depth attachments differ from the pinned formats"
                             {:id id :pinned depth :rendered attachments})))
+        _ (doseq [{wgsl :dao.nao.wgpu/wgsl program :dao.nao.wgpu/id :as command} commands
+                  :when (and (= :dao.nao.wgpu/program (:dao.nao.wgpu/op command))
+                             (not (transfer-conforms? wgsl)))]
+            (throw (ex-info "A program takes a power with the sRGB exponent, or transfers outside the shared functions"
+                            {:id id :program program})))
         readback (peek commands)
         [_ _ w h] (get-in readback [:dao.nao.wgpu/source :rect])
         file (io/file dir (str id ".dwgb"))]
@@ -242,7 +280,11 @@
                                   (:sha256 row) (:extent row) (vec (:depth row)) (:tier row))
                          row))
                      workloads)
-          manifest {:format 2 :outlier-delta 2 :tile 32 :tiers tiers
-                    :parity-tiers parity-tiers :workloads rows}]
+          ratified (ratified-tiers)
+          manifest (assoc {:format 2 :workloads rows}
+                          :outlier-delta (:outlier-delta ratified)
+                          :tile (:tile ratified)
+                          :tiers (:tiers ratified)
+                          :parity-tiers (:workloads ratified))]
       (spit (io/file dir "manifest.json") (json/write-str manifest))
       (println (.getPath (io/file dir "manifest.json"))))))

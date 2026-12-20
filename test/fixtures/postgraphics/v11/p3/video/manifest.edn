@@ -324,7 +324,7 @@
            :buffer/p010-bt709-sdr-padded-linear {:address :segment/blake3-a0cc0ee4304f316f0294cc464f6290be9525c5983f2fe6cf558ab7f451280e6b
                                                  :at []
                                                  :file "sets/p010-bt709-sdr-padded/linear.bin"}
-           :hash/media-schema {:address :segment/blake3-cb7467aea7b9b9a9c9d75312bcd4c4359db19031950f2402ff298878cbf4b64c
+           :hash/media-schema {:address :segment/blake3-ef0224a9ce7dfc584cac3c43df56a2c5dce327421359b35fd0787fd7ef8795e0
                                :at []
                                :file "media/colour-facts.edn"}
            :negative/wrong-chroma-siting {:address :segment/blake3-1c037146a1b036778fe67db774fac95a5e32362db724bf8dd0dd543f483f895f
@@ -641,8 +641,8 @@
          :samples [:p010-bt2020-hlg-alpha/f0 :p010-bt2020-hlg-alpha/f1 :p010-bt2020-hlg-alpha/f2]
          :scene :scene/hdr-range
          :storage :p010}]
- :sources {"media/colour-facts.edn" {:address :segment/blake3-cb7467aea7b9b9a9c9d75312bcd4c4359db19031950f2402ff298878cbf4b64c
-                                     :bytes 7937
+ :sources {"media/colour-facts.edn" {:address :segment/blake3-ef0224a9ce7dfc584cac3c43df56a2c5dce327421359b35fd0787fd7ef8795e0
+                                     :bytes 11648
                                      :kind :edn
                                      :purpose "The media contributor's colour schema: every constant the planes and the reference decode rely on"}
            "media/stream.edn" {:address :segment/blake3-57616016a27ee339785c024ff18570bd88b52a15d3eb738b5e8c45f5ce621807
@@ -1280,38 +1280,38 @@
  :tool {:directory "tools/p3-fixtures"
         :entry "tools/p3-fixtures/prepare.clj"
         :files [["tools/p3-fixtures/lib/binr.clj"
-                 :segment/blake3-3ec5901db20052745dca08d3ef91ef3052d07ad6611d58ec6a0269886f318a88]
+                 :segment/blake3-1a0a16a1c03e2a33e93a068a0987d7e88f8157e27146f78a3d24fc91aad71b04]
                 ["tools/p3-fixtures/lib/binw.clj"
-                 :segment/blake3-562a76547f52514210b478754f221882dabc353145cb8c474dbc5e8fe726d053]
+                 :segment/blake3-658ff3e7517367963306dc30db52124da592794c4a1300f5f0dd74005a8b8508]
                 ["tools/p3-fixtures/lib/build.clj"
-                 :segment/blake3-f7d7cf982c916689a3467e715306cad9ba3ddb8572759e63a9e18fb6771f7ea9]
+                 :segment/blake3-03c92cce566275ee6088c9444078131e6751c990b2ceadc751b7abf880d793b9]
                 ["tools/p3-fixtures/lib/build_video.clj"
-                 :segment/blake3-e2202ed115c0ace32b60bd16708d3b57596300c052815bf8a59fe835356d8de1]
+                 :segment/blake3-1eb8b77eeeb90d6284e8f05b1a766a7f82f2bfc57ce2c2fd009ba8be57e73732]
                 ["tools/p3-fixtures/lib/common.clj"
-                 :segment/blake3-516794b93383634322fcefb07de78a221d98aac2eb08313f92eec4397a76cd2c]
+                 :segment/blake3-78aa604f386529dc9c9854c4e8ded1dce4a15017eb5a1f95184d6e8ce38513aa]
                 ["tools/p3-fixtures/lib/fox.clj"
-                 :segment/blake3-82c48fddc31304aab66661ee4e69a8f5090422562bbccac9df2b722ce95f4215]
+                 :segment/blake3-3629cafe5c80013f2f25ccd975965d89db1f8f05bc466d1c89b120d5279f6bd4]
                 ["tools/p3-fixtures/lib/gltf.clj"
-                 :segment/blake3-c51fccc982d758419dee61109d45540c6903c18628b0c220c3976a2be6d80eb8]
+                 :segment/blake3-75cd4f848a8c4e1c84e886cd9ce2bdb745aaa269b2900d0a4463ea4503ffe804]
                 ["tools/p3-fixtures/lib/golden.clj"
-                 :segment/blake3-cc968139fb9efc080361885ba8354cc32f3406e21d6b5fa864168f89e752b259]
+                 :segment/blake3-9fec64755c3f36f4ae4d5ed13eb5e6ef1319d89307d1bb84f75ad8538aac28c4]
                 ["tools/p3-fixtures/lib/semantic.clj"
-                 :segment/blake3-7fe7183d0c21de592ba39397c05c4b16c04037bf1b81e1a52080188dc3c36b30]
+                 :segment/blake3-fc8a3f395b3657ed8c8d5e0ae5cc27b624a6de473fbcc5126d4c5ea33f2a4915]
                 ["tools/p3-fixtures/lib/verify.clj"
-                 :segment/blake3-e9c914d7a54bfabe4b823692063e96eccfabd4554516430612fd6e809dc5583e]
+                 :segment/blake3-aa84465adae8f28f859236c52633362eee997c1ed8ca8efbd94022bd0c66aeee]
                 ["tools/p3-fixtures/lib/verify_gltf.clj"
-                 :segment/blake3-42925d6c18e648da0dfd6a67c0ca7e88188c3fe3fc53da991bda32f8b0808e5f]
+                 :segment/blake3-08ec2b049cd2f7e4e901c68111e47edce14e9661afec77631ada797f24b5da16]
                 ["tools/p3-fixtures/lib/verify_video.clj"
-                 :segment/blake3-221d5aa0e634d26df23c2fac6efa9cd951b8b0b4169ecf3e2585af8360969a0e]
+                 :segment/blake3-8c3579103e7e720c7450e7bb946112552199589ea662341538a7335e0af68d21]
                 ["tools/p3-fixtures/lib/video.clj"
-                 :segment/blake3-2bf1b01e027a0ffad169f91eed0193f31d84bda0a415a6936691467f940e66cc]
+                 :segment/blake3-39b7f18c0ed73d8a025ee5d96376317c5ce27bd5e8337c224658b7a45f85c3f8]
                 ["tools/p3-fixtures/prepare.clj"
                  :segment/blake3-472b98f797f4acb164b4a63d5c829f54221173271e9e815e1f969147737a904d]
                 ["tools/p3-fixtures/validate.clj"
-                 :segment/blake3-643f1c85b087a21527731a231d7f8e672aa54d38df62b86040117de6ce54b6c0]]
-        :revision :segment/blake3-5312dee86af43027d375879fa1bd3a8e3a787c158fb1845a0cbbcd38134426ca
+                 :segment/blake3-513dcb1240e69660d46913562d3f431db522f87c396f8c8be305ab11abc42c86]]
+        :revision :segment/blake3-49da01f64959f786f6c653c62014f5efc2dfce1010fa81dfb25c1ce65d39efd0
         :validator "tools/p3-fixtures/validate.clj"}
- :totals {:bytes 2518362 :files 146}
- :unresolved {:media-tolerances {:owner :architect
-                                 :reason "video/tolerances are proposals: §9:536 pins the SDR bound; the separate linear HDR tolerances must be pinned or replaced before any run compares against them"}}
+ :totals {:bytes 2522073 :files 146}
+ :unresolved {:hdr-tier-3 {:owner :architect
+                           :reason "tier 3 of the HDR parity tiers of media/colour-facts.edn, multipass HDR effects, bloom, iterative and threshold filters and any tone map, is not pinned: no such run until an amendment pins calibrated bounds (v11 §9)"}}
  :workload "C"}

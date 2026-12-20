@@ -18,7 +18,8 @@
    applies only to tone map entry points, with linear intermediates."
   [{:keys [target depth-mode] :or {target :linear depth-mode :standard}}]
   (let [clear (:clear (depth/convention depth-mode))]
-    (str (source/output-transfer target)
+    (str (when (= :srgb-unorm target) source/srgb-functions)
+         (source/output-transfer target)
          "const DEPTH_CLEAR = " (if (zero? clear) "0.0" "1.0") ";\n"
          "// Fullscreen passes. All source coordinates are explicit and texture loads clamp at edges.
 struct Parameters {

@@ -6,7 +6,8 @@
             [dao.nao.wgpu.mock :as mock]
             [dao.postgraphics.p2-media :as media]
             [dao.postgraphics.p2-trace :as trace]
-            [dao.stream.base64 :as base64]))
+            [dao.stream.base64 :as base64]
+            [yang.postgraphics.wgpu.shaders.source :as transfer]))
 
 
 (def width (* 2 media/width))
@@ -52,16 +53,14 @@
 
 
 (defn- linear-plane-program
+  "The plane conversion of one viewport, shifted, and then the decode of its
+  encoded RGB through the transfer every shader shares."
   [program id x]
   (let [source (-> (:dao.nao.wgpu/wgsl program)
                    (str/replace "let p = vec2i(pos.xy);" (str "let p = vec2i(pos.xy) - vec2i(" x ",0);"))
-                   (str/replace "return vec4f(dot(" "return vec4f(linear(vec3f(dot(")
-                   (str/replace "yuv), 1.0);" "yuv))), 1.0);"))
-        transfer "fn linear(x:vec3f) -> vec3f {
-                    let c = clamp(x,vec3f(0),vec3f(1));
-                    return select(pow((c + 0.055)/1.055,vec3f(2.4)),c/12.92,c<=vec3f(0.04045));
-                  }"]
-    (trace/program id (str source transfer) (:dao.nao.wgpu/bindings program) [])))
+                   (str/replace "return vec4f(dot(" "return vec4f(srgb_decode(vec3f(dot(")
+                   (str/replace "yuv), 1.0);" "yuv))), 1.0);"))]
+    (trace/program id (str source transfer/srgb-functions) (:dao.nao.wgpu/bindings program) [])))
 
 
 (defn- geometry-program
@@ -79,12 +78,11 @@
 (defn- transfer-program
   []
   (trace/program :stage/encode
-                 (str trace/vertex-shader
+                 (str transfer/srgb-functions trace/vertex-shader
                       "@group(0) @binding(0) var working:texture_2d<f32>;
                        @fragment fn fs(@builtin(position) pos:vec4f) -> @location(0) vec4f {
                          let c = clamp(textureLoad(working,vec2i(pos.xy),0).rgb,vec3f(0),vec3f(1));
-                         let srgb = select(1.055*pow(c,vec3f(1.0/2.4))-0.055,12.92*c,c<=vec3f(0.0031308));
-                         return vec4f(srgb, 1.0);
+                         return vec4f(srgb_encode(c), 1.0);
                        }")
                  [[[0 0] :texture #{:fragment} {:sample :unfilterable-float :dim :2d}]] []))
 

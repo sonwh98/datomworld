@@ -17,7 +17,7 @@
    and color texture samples are linear. Use a linear or sRGB attachment
    for blending. Stencil passes use fs_stencil with color/depth writes masked."
   [{:keys [target premultiply?] :or {target :linear premultiply? true}}]
-  (str (source/output-transfer target)
+  (str source/srgb-functions (source/output-transfer target)
        "const UI_PREMULTIPLY = " (if premultiply? "true" "false") ";\n"
        "// Packed12F: local position, atlas UV, unused normal, vertex color.
 struct Parameters {
@@ -77,12 +77,6 @@ fn clipped(f: Fragment) -> f32 {
     let mask = coverage(rounded_distance(f.local, p.clip_rect, p.clip_radii));
     return select(1.0, mask, p.effects.z != 0.0);
 }
-fn decode_srgb(rgb: vec3<f32>) -> vec3<f32> {
-    return select(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), rgb > vec3(0.04045));
-}
-fn encode_srgb(rgb: vec3<f32>) -> vec3<f32> {
-    return select(rgb * 12.92, 1.055 * pow(max(rgb, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, rgb > vec3(0.0031308));
-}
 fn gradient(point: vec2<f32>, paint: u32, solid: vec4<f32>) -> vec4<f32> {
     let delta = point - paints.entries[paint].geometry.xy;
     let axis = paints.entries[paint].geometry.zw - paints.entries[paint].geometry.xy;
@@ -109,7 +103,7 @@ fn gradient(point: vec2<f32>, paint: u32, solid: vec4<f32>) -> vec4<f32> {
             if paints.entries[paint].mode.z == 1u {
                 return color;
             }
-            return vec4(decode_srgb(mix(encode_srgb(previous.color.rgb), encode_srgb(next.color.rgb), amount)), color.a);
+            return vec4(srgb_decode(mix(srgb_encode(previous.color.rgb), srgb_encode(next.color.rgb), amount)), color.a);
         }
         previous = next;
     }

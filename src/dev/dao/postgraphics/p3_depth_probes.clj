@@ -394,9 +394,12 @@
 
 
 (defn- shadowed?
-  "Whether the shadow map shadows a ground pixel centre at a light depth."
-  [shadow-map vx i j z]
-  (let [[u v] (ground-light light-projection vx i j)
+  "Whether the shadow map shadows a ground pixel centre. The reference and
+  the shader both compare the light-space depth of that centre with what the
+  map stored there, less the bias: the camera-space depth of the receiver
+  says nothing about how far it is from the light."
+  [shadow-map vx i j]
+  (let [[u v light-z] (ground-light light-projection vx i j)
         tx (* (+ 0.5 (* 0.5 u)) shadow-side)
         ty (* (- 0.5 (* 0.5 v)) shadow-side)
         ix (int (Math/floor tx))
@@ -406,10 +409,10 @@
       (throw (ex-info "A ground pixel centre samples the shadow map near a boundary"
                       {:pixel [i j] :texel [tx ty]})))
     (let [stored (aget ^doubles shadow-map (+ ix (* shadow-side iy)))
-          d (- z bias stored)]
+          d (- light-z bias stored)]
       (when (< (Math/abs d) depth-margin)
         (throw (ex-info "A shadow decision rests on less than the depth margin"
-                        {:pixel [i j] :depth z :stored stored})))
+                        {:pixel [i j] :depth light-z :stored stored})))
       (pos? d))))
 
 
@@ -460,7 +463,7 @@
         _ (draw frustum-camera [cw 0 cw ch] :frustum-near (quads frustum-near) nil)
         _ (draw frustum-camera [cw 0 cw ch] :frustum-far (quads frustum-far) nil)
         _ (draw ground-camera [(* 2 cw) 0 cw ch] :ground [[ground nil]]
-                (fn [i j z _] (if (shadowed? (:depth light) (* 2 cw) i j z) umbra lit)))
+                (fn [i j _ _] (if (shadowed? (:depth light) (* 2 cw) i j) umbra lit)))
         _ (draw ground-camera [(* 2 cw) 0 cw ch] :occluder (quads [occluder occluder-codes]) nil)
         listing (vec (apply concat (triangles occluder)))
         programs [(flat-program :probe/near-back near-camera (first near-back) (second near-back))

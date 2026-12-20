@@ -1,7 +1,8 @@
 (ns dao.postgraphics.p2-fox
   "The glTF fox body at pinned animation ticks. WebGPU skins source positions
-   and normals and evaluates metallic-roughness lighting. The independent
-   expected pose uses the offline skin golden."
+   and normals and evaluates metallic-roughness lighting, then encodes through
+   the transfer every shader shares. The independent expected pose uses the
+   offline skin golden and the exact curve in binary64."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [dao.host.bytes :as bytes]
@@ -9,7 +10,8 @@
             [dao.postgraphics.p2-media :as media]
             [dao.postgraphics.p2-trace :as trace]
             [dao.stream.base64 :as base64]
-            [yang.postgraphics.wgpu.scene :as scene])
+            [yang.postgraphics.wgpu.scene :as scene]
+            [yang.postgraphics.wgpu.shaders.source :as transfer])
   (:import [java.nio ByteBuffer ByteOrder]
            [java.nio.file Files]
            [java.util Arrays]))
@@ -72,8 +74,8 @@
 (defn- shader
   [morph]
   (let [[xs ys zs tx ty tz] projection]
-    (str
-      "struct Joint { pose:mat4x4f, normal:mat4x4f };
+    (str transfer/srgb-functions
+         "struct Joint { pose:mat4x4f, normal:mat4x4f };
        @group(0) @binding(0) var<storage,read> joints:array<Joint>;
        @group(0) @binding(1) var base:texture_2d<f32>;
        @group(0) @binding(2) var orm:texture_2d<f32>;
@@ -111,7 +113,7 @@
          let albedo=textureLoad(base,texel,0);
          if (albedo.a<0.5) {discard;}
          let c=clamp(ggx(normalize(i.n),albedo.rgb,textureLoad(orm,texel,0).rgb),vec3f(0),vec3f(1));
-         return vec4f(select(1.055*pow(c,vec3f(1.0/2.4))-0.055,12.92*c,c<=vec3f(0.0031308)),1);
+         return vec4f(srgb_encode(c),1);
        }")))
 
 

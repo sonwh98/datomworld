@@ -298,9 +298,10 @@
                    "media/colour-facts.edn"
                    "The media contributor's colour schema: every constant the planes and the reference decode rely on"
                    (header "The media contributor's schema (§3.3): the working space, primaries, matrices,"
-                           "transfers, ranges, chroma siting, storage layouts, the conversion step order and"
-                           "the proposed tolerances. The validator reads its constants from this file alone."
-                           "docs/design/dao.postgraphics.v11.md §3.3, §9:536.")
+                           "transfers, ranges, chroma siting, storage layouts, the conversion step order and the"
+                           "ratified SDR and HDR parity tolerances. The validator reads its constants from"
+                           "this file alone."
+                           "docs/design/dao.postgraphics.v11.md §3.3, §9.")
                    (video/colour-facts)
                    {:hash/media-schema []}))
 
@@ -487,9 +488,9 @@
             :files (common/tool-inventory)}
      :addressing build/addressing
      :aliases (:aliases sink)
-     :unresolved {:media-tolerances
+     :unresolved {:hdr-tier-3
                   {:owner :architect
-                   :reason "video/tolerances are proposals: §9:536 pins the SDR bound; the separate linear HDR tolerances must be pinned or replaced before any run compares against them"}}
+                   :reason "tier 3 of the HDR parity tiers of media/colour-facts.edn, multipass HDR effects, bloom, iterative and threshold filters and any tone map, is not pinned: no such run until an amendment pins calibrated bounds (v11 §9)"}}
      :sources (:sources sink)
      :sets (sets-summary)
      :switch-pairs (switch-document)

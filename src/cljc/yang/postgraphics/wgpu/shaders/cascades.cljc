@@ -11,7 +11,8 @@
   [{:keys [target depth-mode] :or {target :linear depth-mode :standard}}]
   ;; Reject unknown modes before specializing the comparison and bias.
   (depth/convention depth-mode)
-  (str (source/output-transfer target)
+  (str (when (= :srgb-unorm target) source/srgb-functions)
+       (source/output-transfer target)
        "const REVERSE_DEPTH = " (if (= :reverse depth-mode) "true" "false") ";\n"
        "struct Matrices {
     mvp: mat4x4<f32>,
