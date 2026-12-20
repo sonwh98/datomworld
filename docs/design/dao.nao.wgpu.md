@@ -1048,6 +1048,10 @@ requests, sequences, byte totals and wide offsets, and exact u32 epochs and gene
    above 2/255, and a 32×32 tile local-error cap) instead of a zero-outlier max-delta.
    Unit 2 closes the Chrome leg. Cross-host parity stays open until the P3
    `dao.nao.wgpu.jolt` leg.
+   HDR comparisons use the v11 §9 HDR parity tiers (working-unit abs + rel per-channel
+   bounds, outlier-fraction and 32×32 tile caps on fp16 linear-light capture, with a
+   secondary PQ 10-bit encoding gate). No HDR run is a P3 exit; the tiers unblock future
+   P4 media-domain runs once the fp16 capture and comparator plumbing lands.
 6. **W2 encode (recalibrated declared-cost bound).** On Jolt compare 1,000 draws with
    matched warmed descriptor/payload mix, machine and build against the frozen general
    layout-2 baseline. Both arms run the same warmed admitted plan through the shared
