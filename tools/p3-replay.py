@@ -417,7 +417,8 @@ def compare(directory):
 
 
 def selftest(manifest_path):
-    """Mutation checks of the comparator on a synthetic axis-aligned frame."""
+    """Mutation checks of the comparator on synthetic frames: the axis-aligned
+    checkerboard plus the amendment's gamma-drift and chroma-siting falsifiers."""
     if manifest_path and manifest_path.exists():
         manifest = json.loads(manifest_path.read_text())
         outlier, tile, tiers = manifest["outlier-delta"], manifest["tile"], manifest["tiers"]
@@ -452,20 +453,74 @@ def selftest(manifest_path):
             for k in range(3):
                 data[at + k] = min(255, data[at + k] + 3)
 
-    # Frame, the classes that must fail it, and for a class the bounds that
-    # must be among its failures.
+    def srgb_linear(value):
+        c = value / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    def linear_srgb(c):
+        c = min(1.0, max(0.0, c))
+        s = 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+        return round(s * 255)
+
+    def gamma(data):
+        # A monotone gamma-curve drift, not the uniform offset above: v^1.05
+        # in linear light, re-encoded to sRGB.
+        for at in range(0, len(data), 4):
+            for k in range(3):
+                data[at + k] = linear_srgb(srgb_linear(data[at + k]) ** 1.05)
+
+    def nv12_rgb(siting):
+        """Decode a synthetic 16x16 NV12 frame (BT.601 limited range, bilinear
+        chroma upsampling). "left" co-sites each chroma sample with the even
+        luma column; "center" places it between the two columns. Both sitings
+        center chroma vertically between the two rows."""
+        width = 16
+        cw = width // 2
+        y_plane = bytes([128]) * (width * width)
+        chroma = [(48 + 24 * i, 64 + 16 * j) for j in range(cw) for i in range(cw)]
+
+        def bilinear(channel, cx, cy):
+            x0, y0 = math.floor(cx), math.floor(cy)
+            fx, fy = cx - x0, cy - y0
+
+            def at(i, j):
+                return chroma[min(cw - 1, max(0, j)) * cw + min(cw - 1, max(0, i))][channel]
+
+            return (at(x0, y0) * (1 - fx) * (1 - fy) + at(x0 + 1, y0) * fx * (1 - fy)
+                    + at(x0, y0 + 1) * (1 - fx) * fy + at(x0 + 1, y0 + 1) * fx * fy)
+
+        out = bytearray()
+        for y in range(width):
+            for x in range(width):
+                cx = x / 2 if siting == "left" else (x - 0.5) / 2
+                cy = (y - 0.5) / 2
+                u, v = bilinear(0, cx, cy), bilinear(1, cx, cy)
+                luma = 1.164383 * (y_plane[y * width + x] - 16)
+                r = luma + 1.596027 * (v - 128)
+                g = luma - 0.391762 * (u - 128) - 0.812968 * (v - 128)
+                b = luma + 2.017232 * (u - 128)
+                out.extend(min(255, max(0, round(c))) for c in (r, g, b))
+                out.append(255)
+        return bytes(out)
+
+    # Frame pair and extent, the classes that must fail it, and for a class
+    # the bounds that must be among its failures.
     cases = [
-        ("identical frames", base, set(), {}),
-        ("one 255/255 edge pixel", mutate(flip_edge), {"strict"}, {}),
-        ("one blank tile, a missing draw", mutate(blank), {"strict", "tight", "loose"},
+        ("identical frames", base, base, extent, set(), {}),
+        ("one 255/255 edge pixel", base, mutate(flip_edge), extent, {"strict"}, {}),
+        ("one blank tile, a missing draw", base, mutate(blank), extent, {"strict", "tight", "loose"},
          {"tight": {"tile"}, "loose": {"tile"}}),
-        ("frame shifted by one pixel", mutate(shift), {"strict", "tight", "loose"}, {}),
-        ("uniform +3/255 drift", mutate(drift), {"strict", "tight", "loose"},
+        ("frame shifted by one pixel", base, mutate(shift), extent, {"strict", "tight", "loose"}, {}),
+        ("uniform +3/255 drift", base, mutate(drift), extent, {"strict", "tight", "loose"},
          {"tight": {"mean", "p99"}, "loose": {"mean"}}),
+        ("gamma-curve drift, v^1.05 in linear light", base, mutate(gamma), extent,
+         {"strict", "tight", "loose"}, {"tight": {"mean", "p99"}, "loose": {"mean"}}),
+        ("NV12 mismatched chroma siting, left vs center", nv12_rgb("left"), nv12_rgb("center"),
+         (16, 16), {"strict", "tight", "loose"}, {"strict": {"max"}}),
     ]
     failed = 0
-    for name, image, fails, bounds in cases:
-        m = metrics(base, image, extent, outlier, tile)
+    for name, left, right, frame_extent, fails, bounds in cases:
+        m = metrics(left, right, frame_extent, outlier, tile)
         judged = {"strict": judge(m, STRICT, outlier)}
         judged.update({tier: judge(m, cls, outlier) for tier, cls in tiers.items()})
         ok = {key for key, failed_bounds in judged.items() if failed_bounds} == fails
