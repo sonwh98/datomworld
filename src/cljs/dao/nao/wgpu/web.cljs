@@ -323,7 +323,10 @@
                                         :dao.nao.wgpu/event :dao.nao.wgpu/ready
                                         :dao.nao.wgpu/milestone :browser-handoff
                                         :dao.nao.wgpu/budget-bytes (get-in @state [:ledger :budgets :device])
-                                        :dao.nao.wgpu/adapter {:vendor (.-vendor info) :architecture (.-architecture info)}
+                                        :dao.nao.wgpu/adapter {:vendor (.-vendor info) :architecture (.-architecture info)
+                                                               :device (aget info "device")
+                                                               :description (aget info "description")
+                                                               :fallback? (aget info "isFallbackAdapter")}
                                         :dao.nao.wgpu/features (vec (js/Array.from (.-features gpu-device)))
                                         :dao.nao.wgpu/limits {:max-texture-dimension-2d (.-maxTextureDimension2D ^js (.-limits gpu-device))
                                                               :max-buffer-size (.-maxBufferSize ^js (.-limits gpu-device))}))))))
