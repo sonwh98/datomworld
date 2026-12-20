@@ -360,3 +360,413 @@ Copy `DIR/vulkan.json` back beside the other captures, then `compare`.
 Evidence. darkstar: `build/p3-replay/` in the worktree (batches, manifest, four capture
 files, `verdict.json`; git-ignored). shiva: `~/ci/p3-u5-tIm6cr/` (`final2/`). Logs of every
 command above are under `/tmp/p3-u5/logs/` on darkstar, which does not survive a reboot.
+
+
+---
+
+# ADDENDUM 2026-12-20 — U5 R2: composed workload C, canonical §9 tier mapping, depth probes, amendment application
+
+Completed-GMT: 2026-12-20 02:19:02 GMT
+Completed-Local: 2026-12-20 09:19:02 +0700
+Coding-Agent: glm-startplan-subagent
+Model: GLM-5.4
+
+Branch `feat/p3-u5-replay-parity`, fast-forwarded to `origin/master` `caa1e32f5` before any edit.
+Commit `d797e90cd` carries the harness, the probes and the two design documents; the commit after
+it carries this addendum. No master operation.
+
+The 362 lines above this heading are the turn-1 record, untouched (sha256
+`b800af9b8092350bc1294385285722a64a2882ab3497450b8c3b05bf6297520c`). Where this addendum disagrees with them it supersedes them: the record's letters
+were inverted (its "A" was the skinned fox, its "B" the stencil UI) and its workload C was the
+affine plane probe, not V:525's composed workload.
+
+## 1. Disposition
+
+**§9.5 gate CLOSES WITH CONDITIONS — conditions met.**
+
+| Condition (architect adjudication 1797718900000) | Status | Where |
+|---|---|---|
+| (1) `yuv-3d-hud` replayed unchanged on metal, chrome, vulkan and jolt under the loose tier against the CPU composite golden | MET | §4 |
+| (2) Canonical tier mapping pinned to V:525 identity in manifest and contract; amendment text applied to V:525 and to W §9 item 5 | MET | §3, §8 |
+| (3) V:525's asymmetric-orientation, near-plane and shadow probes and the D3D12 workload-parity leg explicitly replayed or declared OPEN | MET: the three probes are replayed and exact on all four lanes (§6); the D3D12 leg and four further items are declared OPEN (§9) | §6, §9 |
+
+That is the engineer's statement on the evidence below. Accepting the gate, the reading of
+"asymmetric orientation" in §6 and the OPEN list belongs to the Architect.
+
+## 2. What changed
+
+| File | Change |
+|---|---|
+| `src/dev/dao/postgraphics/p3_replay.clj` | Workloads re-keyed to the V:525 letters; workload C is `stage/input` over `p2-headless/plane-input` of the same two fixture samples P2 uses; tiers keyed by bound with A's p95 absent; `parity-tiers` mapping and per-row `v525` and `history` in manifest format 2 |
+| `src/dev/dao/postgraphics/p3_depth_probes.clj` | New. One program holding the near-plane, off-centre-frustum and shadow probes, with its CPU reference |
+| `src/dev/dao/postgraphics/p2_headless.clj` | `input` made public as `plane-input` so the emitter builds C from P2's own input builder; two call sites renamed, no behaviour change |
+| `tools/p3-replay.py` | Keyed tiers; jolt is a required lane; chrome architecture asserted; host fingerprint on every capture and checked for same-hardware rows; V:525 letters in the tables; selftest gained the uniform +3/255 drift case |
+| `demo/p2_server.mjs` | Replay route accepts multi-letter batch names; stamps the host on Chrome captures |
+| `bb.edn` | `demo:p3-replay` doc names the workloads and probes |
+| `docs/design/dao.postgraphics.v11.md`, `docs/design/dao.nao.wgpu.md` | Amendment 1797705172000 §4.1, §4.2, §4.3 and the two §4.4 doc rows applied verbatim (§8) |
+
+`git diff caa1e32f5 d797e90cd -- native src/cljc src/jolt src/cljs test` is empty: the portable
+core, the Rust crate, the Jolt sources and the fixtures are untouched. Each program is still
+emitted once and consumed as the same bytes by every host.
+
+## 3. Canonical mapping
+
+The manifest (format 2) carries `parity-tiers {"A" "tight", "B" "loose", "C" "loose"}` and each
+row its letter and tier; `compare` refuses a lettered row whose tier is not its letter's.
+
+| §9 letter | Program | Content | Depth attachment | Tier | Bounds, 1/255 units |
+|---|---|---|---|---|---|
+| A | `a.dwgb` | Nested stencil UI with outlined curved text | `depth24plus-stencil8` | tight | mean 1, p99 2, outliers 0.5%, tile mean 4; p95 unbounded |
+| B | `b.dwgb` | Animated skinned glTF PBR, fox at walk tick 7 | `depth32float` | loose | mean 2, p95 4, p99 8, outliers 2%, tile mean 8 |
+| C | `c.dwgb` | YUV planes plus 3D and overlapping UI (`yuv-3d-hud`) | `depth32float` | loose | as B |
+| none | `nv12-plane.dwgb` | Affine NV12 to RGB, a strict probe and not a workload | none | strict | zero outliers, max 2 |
+| none | `depth-probes.dwgb` | Near-plane, off-centre-frustum and shadow probes, strict | `depth32float` | strict | zero outliers, max 2 |
+
+The emitter still refuses a program whose depth attachments differ from the pinned ones.
+
+| Program | Bytes | Commands | Extent | sha256 | History address |
+|---|---:|---:|---|---|---|
+| A | 265607 | 7 | 80x44 | `36ed7f151efcccd097127641004c223e3232036c2a9925df6c1e8f50697f5d11` | `blake3-5ddbec91b9107de1bc0e57fdc3438f2c0ef88ed4c3a87616729a41acd4a9338d` |
+| B | 161582 | 11 | 128x80 | `585b31d49c943fcc04b04cb073694247e27f0898f4135b5ef43f8ef7d6c20581` | `blake3-8b714b4e32c0f55a10a0492e27da061c230962565c38004d681da460468bb416` |
+| C | 24281 | 14 | 128x36 | `6b61961d1ea3b2c025e249dd16cf64b493478c87c8309ef1b791d92419d344f5` | `blake3-2747ab7d95f05aabe14ebb039ca70dbf59e3667cb0318b255cf001206e281da9` |
+| nv12-plane | 6522 | 6 | 64x36 | `d2e3648b0e4af4328625fe6993346c225e72b6ab16b360f08aa2b8b0b71fe576` | `blake3-37005bfd08dc95a71dae1f24bbd18ffb7c5d522a87bc02a3e574fe2bb38f96bc` |
+| depth-probes | 6777 | 12 | 192x36 | `1ef049de326c071ecd2dda180b380960ad23b7798df80c5204723b7e82f8b275` | `blake3-cb05e8fad4d3b85e4c7b838e455b3d14430d238b4b03938a912aa116d0f6cab3` |
+
+`a`, `b` and `nv12-plane` are byte-identical to turn 1's `b`, `a` and `c`: the same three programs
+under their canonical letters. `c` and `depth-probes` are new to the replay matrix.
+
+## 4. Composed workload C, unchanged
+
+C is built exactly as P2's harness builds it: `stage/input` over `plane-input` of
+`sets/nv12-bt709-sdr-full/f0.sample.edn` and `sets/p010-bt709-sdr-padded/f0.sample.edn`. Its CPU
+reference is that call's `:fixture :golden`, the composite of `p2_stage.clj:155-173`.
+
+Proof it is P2's program: the manifest's history address of each workload equals the history P2
+recorded for it, in the headless smoke and in the Chrome smoke, both regenerated this round by
+`bb demo:p2-headless` and `bb demo:p2-chrome --headless` (exit 0 each):
+
+| Workload | P2 sample | History address, P2 headless, P2 Chrome and this manifest |
+|---|---|---|
+| A | `:nested-stencil/curved-text` | `blake3-5ddbec91b9107de1bc0e57fdc3438f2c0ef88ed4c3a87616729a41acd4a9338d` |
+| B | `:fox-body/walk-tick-7` | `blake3-8b714b4e32c0f55a10a0492e27da061c230962565c38004d681da460468bb416` |
+| C | `:yuv-3d-hud/sdr` | `blake3-2747ab7d95f05aabe14ebb039ca70dbf59e3667cb0318b255cf001206e281da9` |
+
+P2's Chrome smoke this round reports `:yuv-3d-hud/sdr` at max-delta 1 against the golden, as at
+its exit.
+
+### Composed-C verdict table
+
+The required cells are the four "against CPU reference" rows under the loose tier (mean 2, p95 4,
+p99 8, outliers 2%, tile mean 8). All eight pass; the four reference rows also pass the tight tier.
+
+```text
+| Workload | Pair | Class | Pixels | Max | Mean | p95 | p99 | Outliers % | Tile mean | Tile outliers % | Verdict | Other tier |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| C | metal ↔ chrome | Strict same-hardware cross-API | 4608 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| C | metal ↔ vulkan | Tier loose cross-hardware | 4608 | 1 | 0.047309 | 0 | 1 | 0.000000 | 0.218750 | 0.000000 | PASS | PASS |
+| C | chrome ↔ vulkan | Tier loose cross-hardware | 4608 | 1 | 0.047309 | 0 | 1 | 0.000000 | 0.218750 | 0.000000 | PASS | PASS |
+| C | metal ↔ CPU | Tier loose against CPU reference | 4608 | 1 | 0.046224 | 0 | 1 | 0.000000 | 0.125000 | 0.000000 | PASS | PASS |
+| C | chrome ↔ CPU | Tier loose against CPU reference | 4608 | 1 | 0.046224 | 0 | 1 | 0.000000 | 0.125000 | 0.000000 | PASS | PASS |
+| C | vulkan ↔ CPU | Tier loose against CPU reference | 4608 | 1 | 0.092231 | 1 | 1 | 0.000000 | 0.250000 | 0.000000 | PASS | PASS |
+| C | jolt ↔ metal | Strict Jolt host seam over one library | 4608 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| C | jolt ↔ CPU | Jolt host Tier loose against CPU reference | 4608 | 1 | 0.046224 | 0 | 1 | 0.000000 | 0.125000 | 0.000000 | PASS | PASS |
+```
+
+On metal, chrome and jolt 213 of 4608 pixels differ from the golden by 1/255 and none by more; on
+vulkan 425 do. No pixel exceeds 2/255 on any lane, so occlusion and order are the reference's on
+every host: the near triangle wins over the far one, both over the two planes, the translucent HUD
+over all three.
+
+## 5. Whole matrix
+
+`python3 tools/p3-replay.py build/p3-replay compare`: exit 0, 44 rows, 44 PASS, 0 FAIL, 0 BLOCKED
+(A 8, B 12, C 8, `nv12-plane` 8, `depth-probes` 8). Stream digests equal the manifest on every
+lane and host. Captures of metal, chrome and jolt are pixel-identical for all five programs; the
+vulkan capture is pixel-identical for A, `nv12-plane` and `depth-probes` and differs by 1/255 on
+single pixels for B and C.
+
+| Lane | Host fingerprint | Adapter |
+|---|---|---|
+| metal | darkstar (arm64, macOS-26.7.3-arm64-arm-64bit) | Apple M1 Pro / Metal /   (backend 2) |
+| chrome | darkstar (arm64, darwin 25.6.0) | apple / metal-3 /  /  / fallback False |
+| vulkan | shiva (x86_64, Linux-7.0.0-44-generic-x86_64-with-glibc2.39) | NVIDIA GeForce RTX 4070 SUPER / Vulkan / NVIDIA 580.196.07 (backend 1) |
+| jolt | darkstar (arm64, macOS-26.7.3-arm64-arm-64bit) | Apple M1 Pro / Metal /   (backend 2) |
+
+The strict same-hardware row (metal against chrome) and the strict Jolt-seam row were admitted
+because their captures' fingerprints agree on node and machine; the comparator blocks both rows
+when they do not.
+
+```text
+| Workload | Pair | Class | Pixels | Max | Mean | p95 | p99 | Outliers % | Tile mean | Tile outliers % | Verdict | Other tier |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| A | metal ↔ chrome | Strict same-hardware cross-API | 3520 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| A | metal ↔ vulkan | Tier tight cross-hardware | 3520 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS | PASS |
+| A | chrome ↔ vulkan | Tier tight cross-hardware | 3520 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS | PASS |
+| A | metal ↔ CPU | Tier tight against CPU reference | 3520 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS | PASS |
+| A | chrome ↔ CPU | Tier tight against CPU reference | 3520 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS | PASS |
+| A | vulkan ↔ CPU | Tier tight against CPU reference | 3520 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS | PASS |
+| A | jolt ↔ metal | Strict Jolt host seam over one library | 3520 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| A | jolt ↔ CPU | Jolt host Tier tight against CPU reference | 3520 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS | PASS |
+| B | metal ↔ chrome | Strict same-hardware cross-API | 10240 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| B | metal ↔ vulkan | Tier loose cross-hardware | 10240 | 1 | 0.038770 | 0 | 1 | 0.000000 | 0.138672 | 0.000000 | PASS | PASS |
+| B | chrome ↔ vulkan | Tier loose cross-hardware | 10240 | 1 | 0.038770 | 0 | 1 | 0.000000 | 0.138672 | 0.000000 | PASS | PASS |
+| B | metal ↔ CPU | Tier loose against CPU reference | 10240 | 161 | 0.027344 | 0 | 0 | 0.058594 | 0.200195 | 0.292969 | PASS | PASS |
+| B | metal ↔ CPU | Strict deterministic samples | 1411 | 2 | 0.053154 | 1 | 1 | 0.000000 | 0.075000 | 0.000000 | PASS |  |
+| B | chrome ↔ CPU | Tier loose against CPU reference | 10240 | 161 | 0.027344 | 0 | 0 | 0.058594 | 0.200195 | 0.292969 | PASS | PASS |
+| B | chrome ↔ CPU | Strict deterministic samples | 1411 | 2 | 0.053154 | 1 | 1 | 0.000000 | 0.075000 | 0.000000 | PASS |  |
+| B | vulkan ↔ CPU | Tier loose against CPU reference | 10240 | 161 | 0.057227 | 0 | 1 | 0.058594 | 0.306641 | 0.292969 | PASS | PASS |
+| B | vulkan ↔ CPU | Strict deterministic samples | 1411 | 2 | 0.236003 | 1 | 1 | 0.000000 | 0.318182 | 0.000000 | PASS |  |
+| B | jolt ↔ metal | Strict Jolt host seam over one library | 10240 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| B | jolt ↔ CPU | Jolt host Tier loose against CPU reference | 10240 | 161 | 0.027344 | 0 | 0 | 0.058594 | 0.200195 | 0.292969 | PASS | PASS |
+| B | jolt ↔ CPU | Jolt host Strict deterministic samples | 1411 | 2 | 0.053154 | 1 | 1 | 0.000000 | 0.075000 | 0.000000 | PASS |  |
+| C | metal ↔ chrome | Strict same-hardware cross-API | 4608 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| C | metal ↔ vulkan | Tier loose cross-hardware | 4608 | 1 | 0.047309 | 0 | 1 | 0.000000 | 0.218750 | 0.000000 | PASS | PASS |
+| C | chrome ↔ vulkan | Tier loose cross-hardware | 4608 | 1 | 0.047309 | 0 | 1 | 0.000000 | 0.218750 | 0.000000 | PASS | PASS |
+| C | metal ↔ CPU | Tier loose against CPU reference | 4608 | 1 | 0.046224 | 0 | 1 | 0.000000 | 0.125000 | 0.000000 | PASS | PASS |
+| C | chrome ↔ CPU | Tier loose against CPU reference | 4608 | 1 | 0.046224 | 0 | 1 | 0.000000 | 0.125000 | 0.000000 | PASS | PASS |
+| C | vulkan ↔ CPU | Tier loose against CPU reference | 4608 | 1 | 0.092231 | 1 | 1 | 0.000000 | 0.250000 | 0.000000 | PASS | PASS |
+| C | jolt ↔ metal | Strict Jolt host seam over one library | 4608 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| C | jolt ↔ CPU | Jolt host Tier loose against CPU reference | 4608 | 1 | 0.046224 | 0 | 1 | 0.000000 | 0.125000 | 0.000000 | PASS | PASS |
+| nv12-plane | metal ↔ chrome | Strict same-hardware cross-API | 2304 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| nv12-plane | metal ↔ vulkan | Strict probe | 2304 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| nv12-plane | chrome ↔ vulkan | Strict probe | 2304 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| nv12-plane | metal ↔ CPU | Strict probe against CPU reference | 2304 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| nv12-plane | chrome ↔ CPU | Strict probe against CPU reference | 2304 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| nv12-plane | vulkan ↔ CPU | Strict probe against CPU reference | 2304 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| nv12-plane | jolt ↔ metal | Strict Jolt host seam over one library | 2304 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| nv12-plane | jolt ↔ CPU | Jolt host Strict probe against CPU reference | 2304 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| depth-probes | metal ↔ chrome | Strict same-hardware cross-API | 6912 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| depth-probes | metal ↔ vulkan | Strict probe | 6912 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| depth-probes | chrome ↔ vulkan | Strict probe | 6912 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| depth-probes | metal ↔ CPU | Strict probe against CPU reference | 6912 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| depth-probes | chrome ↔ CPU | Strict probe against CPU reference | 6912 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| depth-probes | vulkan ↔ CPU | Strict probe against CPU reference | 6912 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| depth-probes | jolt ↔ metal | Strict Jolt host seam over one library | 6912 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+| depth-probes | jolt ↔ CPU | Jolt host Strict probe against CPU reference | 6912 | 0 | 0.000000 | 0 | 0 | 0.000000 | 0.000000 | 0.000000 | PASS |  |
+```
+
+## 6. The depth probes
+
+V:525 asks the three workloads to "include asymmetric orientation, near-plane and shadow
+probes". No such probe existed anywhere in the repository (`grep -ri "near-plane\|asymmetric"` over
+`src`, `test` and `tools` finds no probe), so there was nothing to replay; one program was written
+for them. It renders three viewports of 64x36 into one 192x36 `rgba8unorm` frame, all depth
+attachments `depth32float`, flat colour only:
+
+- **Near plane.** A triangle in a plane that crosses the near plane of a perspective camera
+  (near 1, far 20); the half behind the near plane is clipped by the host and the cut is a visible
+  edge. A second triangle at eye depth 4 is drawn first and is depth-tested against.
+- **Asymmetric orientation.** Two rotated squares under an off-centre frustum
+  (l -0.3, r 0.7, b -0.2, t 0.8, near 0.5, far 12). The nearer square is drawn first; the farther
+  one, drawn second, must fail the depth test where they overlap.
+- **Shadow.** An orthographic light over the camera's shoulder renders a rotated square into a
+  32x32 `depth32float` map in the first pass step; the second step samples it with `textureLoad`
+  on a `texture_depth_2d` and compares against a constant bias. The occluder itself is then drawn
+  over the ground.
+
+The reference rasterizes the same triangles in binary64 and throws at emit if any pixel centre's
+coverage rests within 1e-3 pixel of an edge, if any depth decision rests within 1e-5 of clip
+depth, or if any receiver centre rests within 1e-3 texel of a shadow-map boundary. The light frame
+is aligned so a texel is two pixels on two, offset by a quarter. A scene that fails a margin is
+refused rather than tolerated; the first near-plane triangle tried was refused exactly so (an edge
+through a pixel centre) and reshaped.
+
+The CPU reference, one character per 2x2 pixels (`F` near-plane triangle, `B` far triangle,
+`n` and `f` the squares, `O` occluder, `S` umbra, space lit ground, `.` clear):
+
+```text
+.........BBBBBBBFFFFFFFFFF......................................                                
+.........BBBBBBBFFFFFFFFFF......................................                                
+........BBBBBBBBFFFFFFFFFFF........................fffff........                                
+........BBBBBBBBFFFFFFFFFFF................nn...fffffffff.......                  OO    SSS     
+........BBBBBBBBFFFFFFFFFFFF...............nnnnnnnnnffffff......               OOOOOOSSSSSSS    
+........BBBBBBBBFFFFFFFFFFFF..............nnnnnnnnnnffffff......            OOOOOOOOOSSSSSSS    
+.......BBBBBBBBBFFFFFFFFFFFFF.............nnnnnnnnnnfff.........           OOOOOOOOOOSSSSSSS    
+.......BBBBBBBBBFFFFFFFFFFFFFF...........nnnnnnnnnn.............           OOOOOOOOOOOSSSSSSS   
+.......BBBBBBBBBFFFFFFFFFFFFFF...........nnnnnnnnnn.............            OOOOOOOOOOSSSSSSS   
+......BBBBBBBBBBFFFFFFFFFFFFFFF.................nn..............            OOOOOOOOOOSSSSSSS   
+......BBBBBBBBBBFFFFFFFFFFFFFFF.................................             OOOOOOOOOOSSSSSSS  
+......BBBBBBBBBBFFFFFFFFFFFFFFFF................................             OOOOOOOOOOSSSSSSS  
+......BBBBBBBBBBFFFFFFFFFFFFFFFF................................             OOOOOOOOSSSSSS     
+.....BBBBBBBBBBBFFFFFFFFFFFFFFFF................................              OOOO   SSSS       
+.....BBBBBBBBBBBFFFFFFFFFFFFFFFF................................              OO     S          
+.....BBBBBBBBBBBFFFFFFFFFFFFFFFF................................                                
+....BBBBBBBBBBBBFFFFFFFFFFFFFFFF................................                                
+................FFFFFFFFFFFFFFFF................................
+```
+
+Result: 6912 pixels, max 0, on metal, chrome, vulkan and jolt against the reference and in every
+pair — the same eight zero rows `nv12-plane` has in §5. The reference holds 2642 clear, 1646 lit,
+1014 `F`, 625 `B`, 370 `O`, 288 `S`, 208 `n` and 119 `f` pixels.
+
+**Reading, for the Architect.** §9 does not define "asymmetric orientation". It is read here as an
+off-centre frustum. The probes and their reference were written by the agent reporting them and
+are unreviewed.
+
+## 7. The reviewer's four P3s (1797717766000)
+
+| P3 | Resolution |
+|---|---|
+| P3-1, tight tier carried a p95 bound the ruling leaves blank | Tiers are keyed by bound and tight names no p95; the manifest is `{:mean 1 :p99 2 :outlier-percent 0.5 :tile-mean 4}`. No verdict changes |
+| P3-2, chrome check asserted vendor and fallback but not the architecture; prose overstated | `load_capture` now requires vendor `apple`, an architecture beginning `metal` (observed `metal-3`) and `fallback?` false. The prose in §5 states exactly that |
+| P3-3, selftest lacked the amendment's +3/255 drift falsifier | Case "uniform +3/255 drift" added: tight fails on mean and p99, loose on mean. The edge-pixel case is now a true 255/255 flip (it was 155) |
+| P3-4, captures carried no host identity | Every capture row carries `{node, machine, system}`. `compare` refuses a row without one, a lane whose rows come from more than one host, and blocks a same-hardware row whose fingerprints differ |
+
+## 8. Amendment application
+
+Applied verbatim from ruling 1797705172000:
+
+- §4.1: the "Three workloads" row of `dao.postgraphics.v11.md` §9 replaced in full.
+- §4.2: the "SDR parity tiers" paragraph inserted after the §9 matrix, before "P3 offline fixtures".
+- §4.3: `dao.nao.wgpu.md` §9 item 5 replaced in full.
+- §4.4 item 1: W §8.2 Unit-2 spot-check now reads "the browser-leg SDR Chrome spot-check at the v11
+  §9 parity tiers (strict ≤2/255 probes plus tiered full-workload bounds)". The Unit-1 NV12/P010
+  bound is unchanged.
+- §4.4 item 2: V §8 P2 row now reads "at the §9 SDR parity tiers". The P1 row is unchanged.
+
+`grep -n "2/255"` over both documents, every hit reconciled:
+
+| Hit | Disposition |
+|---|---|
+| v11:496, P1 row "CPU-covered readbacks within 2/255" | Frozen controlled traces; kept per §4.4 |
+| v11:530, "SDR parity tiers" paragraph | The §4.2 text |
+| wgpu:924, Unit-1 NV12/P010 at ≤2/255 | Affine strict probe; kept per §4.4 |
+| wgpu:929, Unit-2 spot-check | The §4.4 item 1 text |
+| wgpu:1019, 1023, §9 item 5 | The §4.3 text |
+
+§4.4 item 3 is not applied; see OPEN 2.
+
+## 9. OPEN declarations
+
+Nothing below is claimed as done.
+
+1. **D3D12 workload-parity leg — OPEN**, pending a kraken replay decision. No D3D12 host is in
+   this brief. U4's 142/0 is probe correctness, not a three-workload replay. A replay needs one
+   lane-specific datum added to the tool (`("d3d12", 3)` in `NATIVE_LANES`, the backend tag the
+   ready fact must carry), the emitted directory and the tool on kraken, `native` against the U4
+   library, and the capture copied back. Written here, unrun.
+2. **`colour-facts.edn` `:tolerances` ratification (amendment §4.4 item 3) — OPEN.** The file is
+   generated ("do not edit"); ratifying means changing `tolerances` in
+   `tools/p3-fixtures/lib/video.clj`, regenerating every offline fixture through
+   `tools/p3-fixtures/prepare.clj` and re-pinning `manifest.edn` `:sources`. No code reads
+   `:tolerances` at runtime, so nothing executes its stale `:proposed true`.
+3. **The composed workload's sRGB transfer — OPEN, and it contradicts the row just applied.** The
+   applied V:525 row requires the exact piecewise IEC 61966-2-1 curve with a bounded-error
+   polynomial hi branch, "never WGSL `pow`". The program condition (1) requires replayed unchanged
+   uses WGSL `pow` in both directions (`p2_stage.clj:54-64` and `79-89`). The 1/255 deltas in §4
+   are consistent with that rounding. Conforming C changes P2's program and its CPU golden and
+   needs P2's Chrome leg re-closed; it is a separate change and was not made here.
+4. **"Asymmetric orientation" reading — OPEN.** Off-centre frustum is this harness's reading (§6).
+5. **Probe coverage limits.** The shadow probe uses an unfiltered `textureLoad` and a constant
+   bias: no comparison sampler, no percentage-closer filtering, one light, one cascade. The
+   near-plane probe does not approach the far plane. No probe uses MSAA.
+
+## 10. Verification
+
+| Step | Command | Result |
+|---|---|---|
+| Emit | `bb demo:p3-replay build/p3-replay` | exit 0; five batches, manifest `d61963eb978c4353…` |
+| Metal lane | `python3 tools/p3-replay.py build/p3-replay native metal native/jolt-wgpu/target/release/libjolt_wgpu.dylib` | exit 0 |
+| Chrome lane | `bb demo:p2-chrome --headless --replay build/p3-replay` | exit 0; build 87 files, 0 compiled, 0 warnings |
+| Jolt lane | `python3 tools/p3-replay.py build/p3-replay jolt <dylib> --jolt "$JOLT_HOME/bin/jolt"` | exit 0; one Jolt process per workload |
+| Vulkan lane | `python3 tools/p3-replay.py r2 native vulkan native/jolt-wgpu/target/release/libjolt_wgpu.so` on shiva, `PATH="$HOME/.cargo/bin:$PATH"`, same tool and batch digests copied over | exit 0; `journalctl -k -b 0` lines matching `NVRM\|Xid`: 37 before, 37 after |
+| Comparator | `python3 tools/p3-replay.py build/p3-replay compare` | exit 0; 44 rows, 44 PASS |
+| Comparator selftest | `python3 tools/p3-replay.py build/p3-replay selftest` | exit 0 on darkstar (Python 3.9.6) and on shiva (3.12.3) |
+| Lint | `clj-kondo --config-dir <main>/.clj-kondo --lint` on the four touched Clojure files; `cljstyle check` on the same | 0 errors, 0 warnings; clean |
+| Syntax | `python3 -m py_compile`, `ast.parse(feature_version=(3, 9))`, `node --check demo/p2_server.mjs` | clean |
+| P2 regression | `bb demo:p2-headless`, `bb demo:p2-chrome --headless` | exit 0 each; fixture probes at max delta 0, 0, 0, 1, 2, 1 against their references |
+| Emission stability | re-emit after the lint fixes, compare sha256 of manifest and batches | identical |
+
+Selftest, darkstar, verbatim:
+
+```text
+PASS identical frames: max 0, mean 0.0000, p99 0, outliers 0.0000%, tile 0.0000; fails loose: -; strict: -; tight: -
+PASS one 255/255 edge pixel: max 255, mean 0.0156, p99 0, outliers 0.0061%, tile 0.2490; fails loose: -; strict: max; tight: -
+PASS one blank tile, a missing draw: max 200, mean 12.5000, p99 200, outliers 6.2500%, tile 200.0000; fails loose: outliers, tile, tile-outliers, mean, p95, p99; strict: max; tight: outliers, tile, tile-outliers, mean, p99
+PASS frame shifted by one pixel: max 200, mean 6.2500, p99 200, outliers 3.1250%, tile 6.2500; fails loose: outliers, mean, p99; strict: max; tight: outliers, tile, tile-outliers, mean, p99
+PASS uniform +3/255 drift: max 3, mean 3.0000, p99 3, outliers 100.0000%, tile 3.0000; fails loose: outliers, tile-outliers, mean; strict: max; tight: outliers, tile-outliers, mean, p99
+selftest PASS
+selftest exit 0
+```
+
+Not run in R2: the JVM, Node and Dart test lanes (no portable-core change; see §12), Rust
+rustfmt and clippy (no Rust change), the `test:cljs` replay namespaces.
+
+## 11. Environment
+
+- The Clojure CLI 1.12.4.1602 takes `java` from `PATH` ahead of `JAVA_HOME`. The shell's default
+  is OpenJDK 17 and the first Chrome attempt failed with
+  `java.lang.UnsupportedClassVersionError: com/google/javascript/jscomp/CompilerOptions has been compiled by a more recent version of the Java Runtime (class file version 65.0), this version of the Java Runtime only recognizes class file versions up to 61.0`.
+  Every run reported here used OpenJDK 21.0.2 first on `PATH`.
+- The worktree's `mise.toml` is untrusted there; `bb`, `clojure`, `clj-kondo` and `cljstyle` were
+  called by their installed paths. `mise trust` was not run.
+- The batch ABI carries one pass per batch: `submit_batch` refused the probes' first form with
+  `Native ABI status -5: a batch carries at most one pass`. The shadow step and the main step now
+  share one pass command, as the workloads do.
+
+## 12. Peer-honesty appendix
+
+What this evidence does not show:
+
+- Nothing about D3D12, HDR, MSAA, comparison-sampler shadows, FLIP, or a rotated or pre-transformed
+  surface.
+- "Cross-hardware" is metal and chrome on one Apple GPU against vulkan on one NVIDIA GPU. The
+  strict metal-chrome row is one machine, two API layers.
+- The Jolt lane is the host seam over the same Rust library the ctypes lane drives. It proves the
+  Jolt lowering of these five batches, not an independent executor.
+- The CPU references are P2's and U3's; the fox reference has edge and tie pixels, which is why B
+  carries both a tiered full-frame row and a strict row over 1411 masked samples.
+- The depth probes' reference and program come from the same hand, in the round that reports them.
+  The margins make the reference exact by construction; the design is unreviewed.
+- The selftest covers three of the amendment's four falsifiers (edge pixel, blank tile, drift) and
+  the drift is uniform, not gamma-curved. The fourth, the affine NV12 probe under mismatched chroma
+  siting, needs the fixture decoder and is not implemented in this harness.
+- A, B and `nv12-plane` are the turn-1 programs. Their numbers are the same measurements re-run,
+  not new evidence.
+- shiva's kernel log showed no new `NVRM` or `Xid` lines across the Vulkan run.
+
+## 13. Evidence and digests
+
+darkstar: `build/p3-replay/` in the worktree (git-ignored), copied to `/tmp/p3-u5/r2/final-run/`.
+shiva: `~/ci/p3-u5-tIm6cr/r2/`. Logs: `/tmp/p3-u5/logs/r2-*.log` on darkstar, which does not
+survive a reboot.
+
+| Artifact | sha256 |
+|---|---|
+| `manifest.json` | `d61963eb978c4353e593cdaff0af8626fc0b9fabe32472413cf2c75fa49e07c3` |
+| `metal.json` | `5c933f53ceaf38a93b440debab45c6454ac78b651cacaa35903d77e84dabccb3` |
+| `chrome.json` | `1622cce579a646182d5dc0f7fa195bb0bcdf65d62a120e9418ffb5aba2b2b59e` |
+| `vulkan.json` | `0255133f581a7627aa3af383e5aac2afba0b887430fe5164131bf690b1c119d6` |
+| `jolt.json` | `0c578002fc7971aad98185e47b05144a2881002d5c09b0535f44de933ca63cf0` |
+| `verdict.json` | `9be4417bba78f9429b69e0e4245779cfe41143c73dbe69b52e84e3e92bd3d643` |
+
+| Source or binary | sha256 |
+|---|---|
+| `tools/p3-replay.py` | `533e9ec22088b6d2948dcbbc4b8f5d79db956d7a488d3035de1a4a3a77230d54` |
+| `demo/p2_server.mjs` | `c984ce4e4e715de17f8170b5864ed1121dbc3448c3e8ba05e069ed3e4994b0ed` |
+| `src/dev/dao/postgraphics/p3_replay.clj` | `5ca3593d3597d02d9abb90f09d3a835db0a2efb7ebc4a2e3f0ef1ef083e1ec9a` |
+| `src/dev/dao/postgraphics/p3_depth_probes.clj` | `d1f62f1cb9b2dc3cae9f5aa3054d80f67c58925326d2c0306e59578f545cbde6` |
+| `src/dev/dao/postgraphics/p2_headless.clj` | `0f8113de628171d0cfa281a9a23b951b7c97931637d78336d224532b6e898f1f` |
+| `native/jolt-wgpu/target/release/libjolt_wgpu.dylib` | `979ff252d282d520e84a6594f2fe1eea651bb48e51ec7fe98fbf48e6903920f4` |
+
+| `libjolt_wgpu.so` on shiva | `5f34877630446254899b653d04f63d6ba7f893f1151bf0cae517da921f7fbd1c` |
+
+Recipe, darkstar, from the worktree root with OpenJDK 21 first on `PATH`:
+
+```sh
+bb demo:p3-replay build/p3-replay
+python3 tools/p3-replay.py build/p3-replay native metal native/jolt-wgpu/target/release/libjolt_wgpu.dylib
+bb demo:p2-chrome --headless --replay build/p3-replay
+python3 tools/p3-replay.py build/p3-replay jolt native/jolt-wgpu/target/release/libjolt_wgpu.dylib --jolt "$JOLT_HOME/bin/jolt"
+python3 tools/p3-replay.py build/p3-replay selftest
+```
+
+shiva, with the manifest, the five batches and `tools/p3-replay.py` copied into `r2/`:
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+python3 tools/p3-replay.py r2 native vulkan native/jolt-wgpu/target/release/libjolt_wgpu.so
+python3 tools/p3-replay.py r2 selftest
+```
+
+Copy `r2/vulkan.json` back beside the other captures, then `compare`.
