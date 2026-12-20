@@ -158,7 +158,7 @@ admitted command objects / prebuilt records). Keep the packing-seam canonical/la
 ratio and the historical full encode-frame results as separate non-gated measurements of
 pure codec cost and of record construction + arena work. Both timings are mock-only.
 
-## Bench 4 — native flat codec qualification (§9.6, the P3 U6 gate: steady p95 ≤ 2 ms)
+## Bench 4 — native flat codec qualification (§9.6, the P3 U6 gate: Jolt steady p95 ≤ 1.10× the frozen quiet-host anchor)
 
 `bench/postgraphics/p3_u6.sh` runs the whole qualification on one host: three independent
 captures per lane (`p3_u6.cljc` on the JVM, `p3_u6.jolt` on the pinned Jolt), the frame
@@ -176,9 +176,16 @@ same mix at 250, 500 and 2,000 draws and the U1 golden command sets are informat
 - Quiet host: before each capture, 60 s with nothing of the script running and a 1-minute
   load average at or below 1.0; load and the busiest processes are logged at the start
   and end. Three captures are admissible only when max/min of their p95 is within 5%
-  (the quiet-host capture rule, architect ruling 1797365100000 Q3/Q4). The anchor is the
-  median p95. MET needs an admissible capture with a median p95 at or below 2 ms; a wider
-  spread never establishes MET and is reported as falsification-only.
+  (the quiet-host capture rule, architect ruling 1797365100000 Q3/Q4). The capture's
+  reference is its median p95. MET needs an admissible Jolt capture with a median p95 at
+  or below 1.10× the frozen anchor; a wider spread never establishes MET and is reported
+  as falsification-only. The bound is
+  1.10× the frozen quiet-host U6 anchor: median p95 493.89 ms at `ba591175e` / Jolt
+  `45fe5194b` / Chez 10.4.1 / shiva (threshold ≈ 543.28 ms), invalidated by any
+  encoder/layout/workload/host/build change (architect ruling 1797722400000). The retired
+  2 ms absolute is reported as a non-gated tracked cross-runtime performance goal
+  (`:tracked-goal-ms 2.0`, Jolt performance track). The Jolt lead lane carries the gate;
+  the JVM lane is falsification-only (no JVM baseline established).
 - Parity: one frame per workload across every capture; each frame decoded by the portable
   decoder and by the independent Rust reader (`cargo run --bin dwgb -- transcript`), whose
   transcripts v1 must be identical text, as must those of the seven U1 fixtures. A control

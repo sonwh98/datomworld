@@ -459,3 +459,122 @@ relaunch, which started from a clean output directory and waited its own idle mi
 On darkstar, in the worktree: `clj -M:kondo --lint bench/postgraphics/p3_u6.cljc`;
 `clojure -M:test -n dao.nao.wgpu.flat-codec-test`; and the call-count probe that wrote
 `encoder-work.txt`.
+
+## Addendum — 2026-12-20: gate re-scope per architect ruling 1797722400000
+
+Appended by the amendment round (qwen CLI) on `feat/p3-u6-w2-native`, 2026-12-20
+~03:24 GMT / 10:24 +07. Prior content is untouched; this section corrects and extends
+it. Authority: `1797722400000-architect-u6-gate-rescope.qwen4-max.findings.md` (in the
+main checkout's `collab/dao-postgraphics/`; the ruling postdates this worktree's cut).
+Ruling 1 re-scopes the U6 perf conjunct to Jolt steady p95 ≤ 1.10× the frozen quiet-host
+anchor (median 493.89 ms @ `ba591175e` / Jolt `45fe5194b` / Chez 10.4.1 / shiva, three
+captures spread 1.65%, threshold ≈ 543.28 ms), correctness conjuncts absolute and
+unchanged; 2 ms survives as a non-gated tracked goal of the Jolt performance track.
+Ruling 3 declares the gate MET-at-anchor on the §1/§4 evidence (declared-cost
+establishment, teeth prospective) and lists four merge conditions. Caveats riding the
+anchor, per the ruling: synthetic shape-match (admissible for a self-anchor, not a
+frozen-P2-trace measurement) and JVM lane falsification-only (no JVM baseline).
+
+### A. The four edits applied
+
+1. **Design docs.** `docs/design/dao.nao.wgpu.md` §9.6 item 6: the retirement sentence
+   naming "a native encoder fed prepared admitted command objects" is replaced — the
+   2 ms absolute is retired to a tracked, non-gated cross-runtime goal; the U6 gate
+   bounds the encode-only span of the shared portable `dao.nao.wgpu.flat-codec/encode`
+   (production encoder on every runtime; no native Rust encoder exists; the one
+   sanctioned second implementation is the decode-only Rust verification peer) at
+   ≤ 1.10× the frozen anchor with provenance and the invalidation rule; correctness
+   conjuncts absolute; no folding into the W2 full-path bound; both seams green before
+   baseline deletion; ruling cited. `docs/design/dao.postgraphics.v11.md:526` (W2 encode
+   row): the "2 ms absolute is re-owned by the P3 native codec gate" sentence is replaced
+   with the same re-scope as a one-liner. **Deviation disclosed:** the ruling's closing
+   paragraph promises apply-ready verbatim amendment text, but the 17-line ruling
+   artifact contains none (checked the artifact, the main checkout's design docs, the
+   gate tracker and the reviewer findings). The replacement sentences were composed
+   strictly from Ruling 1/2's operative clauses; the orchestrator may re-word them.
+2. **Harness bound.** `bench/postgraphics/p3_u6.cljc`: `limit-ms` is now
+   `(* anchor-ms anchor-ratio)` = 493.89 × 1.10 = 543.279 ms; new `anchor-ms`,
+   `anchor-ratio`, `tracked-goal-ms 2.0` and `anchor-provenance`
+   (`{:commit "ba591175e" :jolt "45fe5194b" :chez "10.4.1" :host "shiva"
+   :ruling 1797722400000}`) are frozen into every run record (`bench!`) and into
+   `summary.edn` (`summary!`); the ns/gate docstrings and `print-report` re-point from
+   the 2 ms absolute to the 1.10× anchor bound with the 2 ms goal printed non-gated.
+   Verdict structure (`:met`/`:inconclusive`/`:not-met`/`:incomplete`), the quiet-host
+   5% spread rule, the lead lane (jolt) and the exit codes are unchanged.
+   `bench/postgraphics/p3_u6.sh`: header comment re-pointed. `bench/postgraphics/SPEC.md`
+   Bench 4: header and MET line now read Jolt steady p95 ≤ 1.10× the frozen anchor
+   (493.89 ms, provenance, threshold ≈ 543.28 ms, invalidation rule), 2 ms reported as
+   `:tracked-goal-ms 2.0` non-gated, JVM lane falsification-only. The committed
+   `results/p3-u6/run-*.edn` and `summary.edn` still carry `:limit-ms 2.0` and the
+   `:not-met` verdicts: they are the honest historical record against the retired bound
+   and were NOT rewritten; a fresh qualification run regenerates them under the new
+   bound. Under the re-scoped bound the ruling declares this evidence MET-at-anchor.
+3. **Reader build/exec fix (reviewer P2, §8).** Chose the real-debug-binary path:
+   `p3_u6.sh` `reader()` now executes `target/debug/dwgb` (`reader_debug`, built by the
+   existing `cargo build --bin dwgb`) for the debug row; the release row is unchanged.
+   Consequently §8's "Release and debug are the same within noise" conclusion is
+   WITHDRAWN as unsupported — both committed `reader.txt` rows are release measurements
+   (the debug row was a second release run). No replacement reader-perf claim is made;
+   a fresh run produces a genuine debug row. The §8 table itself is left as the
+   historical record, with this correction governing its interpretation.
+4. **Counts (reviewer P3, §6).** Restored below; prior content not rewritten.
+
+### B. Counts correction — `store-int!` restored to the encoder-work discussion
+
+§6's call-count table omitted `store-int!`; `results/p3-u6/encoder-work.txt` lists it at
+line 9 of the tallies. The restored row, in tally order between `reserve!` and
+`put-int!`:
+
+| Per frame (1,000 draws, 384,411 bytes) | Count | Per draw |
+|---|---:|---:|
+| `store-int!` little-endian integer stores | 207,909 | 208 |
+
+`store-int!` is the raw width-byte store loop (`src/cljc/dao/nao/wgpu/flat_codec.cljc:103`);
+`put-int!` is `reserve!` + `store-int!` (:111–114). The 2-call difference from `put-int!`
+(207,907) is the two direct header stores per gated frame: the per-command length
+backpatch (:492, one command) and the frame total-length word at offset 8 (:493).
+Cross-check: `bytes/set!` 355,583 − `:put-int-bytes` 355,575 = 8 = those two 4-byte
+stores. §6's weight ordering and conclusions are unchanged.
+
+### C. Verification status — honest handback
+
+This session had **no shell** (`run_shell_command` and `monitor` both disabled), so none
+of the commanded runs could execute here. NOT RUN, with the exact handback commands
+below: the script syntax check (no `.py` was touched; `bash -n` is the applicable check
+for `p3_u6.sh`), `cargo build` of the reader binaries (real-debug-binary path), the JVM
+focused lane, and the commit/push. Static checks performed instead: re-read of every
+edited region; the cljc edits are confined to def constants, docstrings, map literals
+and one `println` (4 format specifiers, 4 args) — no structural change to the gate
+arithmetic; `dao.nao.wgpu.flat-codec-test` does not depend on the bench namespace (the
+dependency runs bench → goldens), so the focused lane checks the encoder against master,
+and a direct bench-load check is handed back as well.
+
+```bash
+# from the repo root on feat/p3-u6-w2-native
+bash -n bench/postgraphics/p3_u6.sh
+(cd native/jolt-wgpu-codec && cargo build --bin dwgb && cargo build --release --bin dwgb)
+clojure -M:test -n dao.nao.wgpu.flat-codec-test
+clojure -Sdeps '{:aliases {:bench {:extra-paths ["." "test"]}}}' -M:bench \
+  -e "(require 'bench.postgraphics.p3-u6)"
+git add docs/design/dao.nao.wgpu.md docs/design/dao.postgraphics.v11.md \
+  bench/postgraphics/p3_u6.cljc bench/postgraphics/p3_u6.sh bench/postgraphics/SPEC.md \
+  collab/dao-postgraphics/1797717700000-engineer-p3-u6-w2-native.glm-5.4.findings.md
+git commit -m "fix(p3): u6 gate rescope per architect ruling 1797722400000"
+git push origin feat/p3-u6-w2-native
+```
+
+### D. Residual items for the orchestrator (outside the dispatched four edits)
+
+- **PLAN:47 disposition note.** The ruling's closing paragraph directs a disposition
+  note citing 1797722400000 on the U6 acceptance cell of
+  `1797694210000-architect-p3-planning.qwen4-max.findings.md:47`, which still reads
+  "2 ms absolute re-owned … native encoder fed prepared admitted command objects /
+  steady p95 ≤2 ms". Not edited here: it is an architect artifact and the dispatch
+  scoped four edits; left to the orchestrator.
+- **SPEC.md Bench 3 residual.** The Bench 3 paragraph still says the packing-only
+  discipline "is retained as the P3 native-codec gate (native encoder fed prepared
+  admitted command objects / prebuilt records)" — a third instance of the retired
+  native-encoder wording, not named by merge condition (1); flagged for the same
+  amendment pass.
+- **Merge condition (4)** (review findings persisted to collab) is already satisfied in
+  the main checkout: `1797721500000-reviewer-u6-w2.deepseek-v4-pro.findings.md`.

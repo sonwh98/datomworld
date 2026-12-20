@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# P3 U6: native flat-command codec qualification (W2's 2 ms absolute bound).
+# P3 U6: native flat-command codec qualification (the U6 gate: Jolt steady
+# p95 <= 1.10x the frozen quiet-host anchor; architect ruling 1797722400000).
 #
 # Run from the repository root on the capture host, with bash, a JDK, the
 # Clojure CLI and cargo on PATH:
@@ -43,6 +44,7 @@ results=${U6_RESULTS:-bench/postgraphics/results/p3-u6}
 runs=${U6_RUNS:-3}
 crate=native/jolt-wgpu-codec
 reader="$root/$crate/target/release/dwgb"
+reader_debug="$root/$crate/target/debug/dwgb"
 fixtures=test/fixtures/postgraphics/v11/p3-u1
 workloads="w2-1000 w2-250 w2-500 w2-2000 u1-mixed u1-blob u1-empty"
 lanes=""
@@ -215,7 +217,9 @@ reader() {
   if [ "$pilot" = 1 ]; then warm=5; iters=50; fi
   wait_for_idle "rust reader"
   "$reader" bench "$out/parity/w2-1000.bin" --warm "$warm" --iters "$iters" > "$out/reader-release.txt"
-  "$reader" bench "$out/parity/w2-1000.bin" --warm 20 --iters 200 > "$out/reader-debug.txt"
+  # cargo build --bin dwgb (no --release) above produces the debug binary;
+  # the debug row must execute it, not the release reader.
+  "$reader_debug" bench "$out/parity/w2-1000.bin" --warm 20 --iters 200 > "$out/reader-debug.txt"
   cat "$out/reader-release.txt" "$out/reader-debug.txt"
 }
 

@@ -1,11 +1,13 @@
 (ns bench.postgraphics.p3-u6
   "P3 U6: qualification of the native flat command codec.
 
-  W2's 2 ms absolute bound is owned by the P3 native codec gate
-  (docs/design/dao.nao.wgpu.md §9.6). The measured span is the production
-  encoder, `dao.nao.wgpu.flat-codec/encode`, from the batch the native seam
-  hands it to the owned contiguous batch bytes. Admission, the seam's
-  lowering, hashing and every parity check stay outside the timer.
+  The P3 U6 gate (docs/design/dao.nao.wgpu.md §9.6, architect ruling
+  1797722400000) is a no-regression bound: Jolt steady p95 ≤ 1.10 × the
+  frozen quiet-host U6 anchor. The retired 2 ms absolute is reported as a
+  non-gated tracked goal. The measured span is the production encoder,
+  `dao.nao.wgpu.flat-codec/encode`, from the batch the native seam hands it
+  to the owned contiguous batch bytes. Admission, the seam's lowering,
+  hashing and every parity check stay outside the timer.
 
   Workloads, each a prepared batch:
 
@@ -34,7 +36,7 @@
   * `summary!` (JVM): read every capture under `U6_OUT`, check that all
     captures of a workload produced one frame, compare each portable
     transcript with the Rust reader's, and apply the quiet-host capture rule
-    and the 2 ms bound.
+    and the 1.10 × frozen-anchor bound.
 
   Transcript v1 is a line form of decoded records that the portable decoder
   and the independent Rust reader (`cargo run --bin dwgb -- transcript`)
@@ -67,7 +69,15 @@
                                [clojure.string :as str]])))
 
 
-(def limit-ms 2.0)
+(def anchor-ms 493.89)
+(def anchor-ratio 1.10)
+(def limit-ms (* anchor-ms anchor-ratio))
+(def tracked-goal-ms 2.0)
+(def anchor-provenance
+  "The frozen quiet-host U6 anchor's provenance (architect ruling 1797722400000).
+  Any encoder/layout/workload/host/build change invalidates the anchor."
+  {:commit "ba591175e" :jolt "45fe5194b" :chez "10.4.1" :host "shiva"
+   :ruling 1797722400000})
 (def runs 3)
 (def gated :w2-1000)
 (def draws 1000)
@@ -618,7 +628,9 @@
       (write-text! (str out "/frames/" (name workload) ".b64")
                    (base64/encode (:bytes (prepared workload)))))
     (let [record {:runtime common/runtime :run run :pilot? pilot? :measured-at started
-                  :limit-ms limit-ms :draws draws
+                  :limit-ms limit-ms :anchor-ms anchor-ms :anchor-ratio anchor-ratio
+                  :anchor-provenance anchor-provenance :tracked-goal-ms tracked-goal-ms
+                  :draws draws
                   :mix (draw-counts draws) :order order :host (host)
                   :workloads (into {} (map (fn [row] [(:name row) row]) rows))}]
       (write-text! (str out "/run-" run ".edn") (pr-str record))
@@ -707,9 +719,10 @@
 
 #?(:jolt nil :clj
    (defn gate
-     "Apply the quiet-host capture rule and the bound to the per-run p95 of
-     the gated workload on one runtime. The anchor is the median p95. The
-     capture is admissible as a regression baseline only when max/min is
+     "Apply the quiet-host capture rule and the re-scoped bound (median p95
+     ≤ 1.10 × the frozen quiet-host U6 anchor) to the per-run p95 of the
+     gated workload on one runtime. The capture's reference is its median
+     p95; it is admissible as a regression baseline only when max/min is
      within 5%; a wider spread never establishes MET."
      [p95s]
      (if (not= runs (count p95s))
@@ -784,6 +797,8 @@
      [report]
      (println (str "U6 native codec qualification, lead lane " (name (:lane report)) ": "
                    (name (:verdict report))))
+     (println (format "  bound ≤ %.2f ms (%.2f × frozen anchor %.2f ms); tracked goal %.1f ms, non-gated"
+                      limit-ms anchor-ratio anchor-ms tracked-goal-ms))
      (doseq [[runtime {:keys [gate]}] (:runtimes report)]
        (let [{:keys [verdict median-p95 spread admissible?]} gate]
          (if (= :incomplete verdict)
@@ -828,7 +843,9 @@
            parity (parity-agreement (str out "/parity"))
            report {:lane lane
                    :verdict (get-in gates [lane :gate :verdict] :not-measured)
-                   :limit-ms limit-ms :runs runs :gated gated :draws draws
+                   :limit-ms limit-ms :anchor-ms anchor-ms :anchor-ratio anchor-ratio
+                   :anchor-provenance anchor-provenance :tracked-goal-ms tracked-goal-ms
+                   :runs runs :gated gated :draws draws
                    :mix (draw-counts draws) :order order
                    :frames frames
                    :runtimes gates

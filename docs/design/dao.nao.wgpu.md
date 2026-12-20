@@ -1030,9 +1030,18 @@ requests, sequences, byte totals and wide offsets, and exact u32 epochs and gene
    500 ms ceilings are calibrated to the declared cost of the ratified declarative wire on
    the frozen trace and host (anchor: canonical p95 415.703 ms, ratio 2.2004× at
    `338e8d577`); they are host-local regression ceilings, not portable budgets and not a
-   cadence budget. The original 2 ms absolute is retired to the P3 native codec gate
-   (native encoder fed prepared admitted command objects). Baseline deletion stays behind
-   P3 parity per §8.2.
+   cadence budget. The original 2 ms absolute is retired to a tracked, non-gated
+   cross-runtime performance goal owned by the Jolt performance track; the P3 U6 gate
+   bounds the encode-only span of the shared portable encoder
+   `dao.nao.wgpu.flat-codec/encode` (the production encoder on every runtime — no native
+   Rust encoder exists; the one sanctioned second implementation is the decode-only Rust
+   verification peer) at a Jolt steady-state p95 ≤ 1.10 × the frozen quiet-host U6 anchor
+   (median 493.89 ms at `ba591175e`, Jolt `45fe5194b`, Chez 10.4.1, shiva; threshold
+   ≈ 543.28 ms), invalidated by any encoder/layout/workload/host/build change, with the
+   correctness conjuncts absolute and unchanged. U6 does not fold into the W2 full-path
+   bound above: different spans, different codecs; both seams green before baseline
+   deletion (architect ruling 1797722400000). Baseline deletion stays behind P3 parity
+   per §8.2.
 7. **Native capability coverage.** Require every §8.3 equivalent. Test dispatch, loss/prefix
    saturation, stale epoch and generation, present failure after acceptance and staged readback.
    Keep v11's per-runtime admission rows 5–8/24 unchanged. A skipped runtime or backend leaves
