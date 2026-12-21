@@ -1,0 +1,119 @@
+{
+ "manifest-sha256": "4e245eb1aef479ac019fd58687a9bc7e7d477bc6af38ccc9553d39bac02378a5",
+ "rows": [
+  {
+   "workload": "A",
+   "pair": "warp \u2194 CPU",
+   "scope": "WARP-scoped",
+   "comparison_class": "tight",
+   "metrics": {
+    "pixels": 3520,
+    "max": 0,
+    "mean": 0.0,
+    "p95": 0,
+    "p99": 0,
+    "outliers": 0.0,
+    "tile": 0.0,
+    "tile-outliers": 0.0
+   },
+   "verdict": "PASS",
+   "failed": [],
+   "sha256": "36ed7f151efcccd097127641004c223e3232036c2a9925df6c1e8f50697f5d11"
+  },
+  {
+   "workload": "B",
+   "pair": "warp \u2194 CPU",
+   "scope": "WARP-scoped",
+   "comparison_class": "loose",
+   "metrics": {
+    "pixels": 10240,
+    "max": 161,
+    "mean": 0.0220703125,
+    "p95": 0,
+    "p99": 0,
+    "outliers": 0.05859375,
+    "tile": 0.171875,
+    "tile-outliers": 0.29296875
+   },
+   "verdict": "PASS",
+   "failed": [],
+   "sha256": "4ca575040c5d033166a2e79869087cec08c57e21b39221aa3f722add75a12d02"
+  },
+  {
+   "workload": "B",
+   "pair": "warp \u2194 CPU",
+   "scope": "WARP-scoped",
+   "comparison_class": "strict deterministic samples",
+   "metrics": {
+    "pixels": 1411,
+    "max": 2,
+    "mean": 0.023387668320340185,
+    "p95": 0,
+    "p99": 1,
+    "outliers": 0.0,
+    "tile": 0.07272727272727272,
+    "tile-outliers": 0.0
+   },
+   "verdict": "PASS",
+   "failed": [],
+   "sha256": "4ca575040c5d033166a2e79869087cec08c57e21b39221aa3f722add75a12d02"
+  },
+  {
+   "workload": "C",
+   "pair": "warp \u2194 CPU",
+   "scope": "WARP-scoped",
+   "comparison_class": "loose",
+   "metrics": {
+    "pixels": 4608,
+    "max": 1,
+    "mean": 0.054036458333333336,
+    "p95": 1,
+    "p99": 1,
+    "outliers": 0.0,
+    "tile": 0.125,
+    "tile-outliers": 0.0
+   },
+   "verdict": "PASS",
+   "failed": [],
+   "sha256": "780f3d18f9525990932d9e9c35b224a246c4047aa1c7c7c7258eff0b8a1fb3c3"
+  },
+  {
+   "workload": "nv12-plane",
+   "pair": "warp \u2194 CPU",
+   "scope": "WARP-scoped",
+   "comparison_class": "strict",
+   "metrics": {
+    "pixels": 2304,
+    "max": 0,
+    "mean": 0.0,
+    "p95": 0,
+    "p99": 0,
+    "outliers": 0.0,
+    "tile": 0.0,
+    "tile-outliers": 0.0
+   },
+   "verdict": "PASS",
+   "failed": [],
+   "sha256": "d2e3648b0e4af4328625fe6993346c225e72b6ab16b360f08aa2b8b0b71fe576"
+  },
+  {
+   "workload": "depth-probes",
+   "pair": "warp \u2194 CPU",
+   "scope": "WARP-scoped",
+   "comparison_class": "strict",
+   "metrics": {
+    "pixels": 6912,
+    "max": 0,
+    "mean": 0.0,
+    "p95": 0,
+    "p99": 0,
+    "outliers": 0.0,
+    "tile": 0.0,
+    "tile-outliers": 0.0
+   },
+   "verdict": "PASS",
+   "failed": [],
+   "sha256": "1ef049de326c071ecd2dda180b380960ad23b7798df80c5204723b7e82f8b275"
+  }
+ ]
+}
