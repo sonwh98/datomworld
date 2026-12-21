@@ -314,7 +314,7 @@
                            (let [n (checked (c-poll (ctx-id ctx) (if w? 1 0) p capacity))]
                              (if (> n capacity) n (ffi/read-array p n)))))]
           (if (number? snapshot)
-            (recur snapshot false)
+            (recur snapshot (boolean false))
             (let [events (binary/decode-poll snapshot layout)]
               (if (seq slot-map)
                 (mapv (fn [ev]
