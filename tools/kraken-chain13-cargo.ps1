@@ -11,7 +11,7 @@ $ErrorActionPreference = "Continue"
 $B = "C:\Users\sto\ci\logs"
 $S = "$B\chain13-cargo-summary.txt"
 New-Item -ItemType Directory -Force -Path "$B\chain13-cargo" | Out-Null
-function Mark($m) { Add-Content -Path $S -Value "$m $(Get-Date -AsUTC -Format 'yyyy-MM-ddTHH:mm:ssZ')" }
+function Mark($m) { Add-Content -Path $S -Value "$m $((Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"))" }
 Remove-Item "$B\chain13-cargo.done" -ErrorAction SilentlyContinue
 
 $WANT = (git ls-remote https://github.com/sonwh98/datomworld.git refs/heads/master | Select-Object -First 1).Split("`t")[0]
