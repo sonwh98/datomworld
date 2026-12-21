@@ -1,0 +1,6 @@
+device_serial=emulator-5554
+ro.kernel.qemu=1
+ro.build.version.sdk=36
+ro.product.model=sdk_gphone64_arm64
+ro.hardware=ranchu
+flutter_pin=flutter = { version = "3.47.8", platforms = """

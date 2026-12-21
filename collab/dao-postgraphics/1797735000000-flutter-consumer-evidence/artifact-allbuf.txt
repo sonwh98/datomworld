@@ -1,0 +1,243 @@
+--------- beginning of system
+12-22 02:34:37.085  9173  9203 W ActivityTaskManager: callingPackage for (uid=2000, pid=32229) has no WPC
+--------- beginning of main
+12-22 02:34:37.086  9173  9203 V GrammaticalInflectionUtils: AttributionSource: android.content.AttributionSource@43389b29 does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+12-22 02:34:37.087  9173  9203 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ALLOW_USER_ASPECT_RATIO_OVERRIDE
+12-22 02:34:37.087  9173  9203 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ALLOW_USER_ASPECT_RATIO_FULLSCREEN_OVERRIDE
+12-22 02:34:37.087  9173  9203 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ALLOW_RESIZEABLE_ACTIVITY_OVERRIDES
+12-22 02:34:37.087  9173  9203 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ALLOW_MIN_ASPECT_RATIO_OVERRIDE
+--------- beginning of events
+12-22 02:34:37.088  9173  9203 I wm_task_created: 51
+12-22 02:34:37.089  9173  9203 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ALLOW_ORIENTATION_OVERRIDE
+12-22 02:34:37.090  9173  9203 I wm_task_moved: [51,51,0,1,8]
+12-22 02:34:37.090  9173  9203 I wm_task_to_front: [0,51,0]
+12-22 02:34:37.090  9173  9203 I wm_create_task: [0,51,51,0]
+12-22 02:34:37.090  9173  9203 I wm_create_activity: [0,3812861,51,datomworld.demo/.MainActivity,NULL,NULL,NULL,268435456]
+12-22 02:34:37.090  9173  9203 I wm_task_moved: [51,51,0,1,8]
+12-22 02:34:37.090  9173  9203 I wm_pause_activity: [0,68309439,com.google.android.apps.nexuslauncher/.NexusLauncherActivity,userLeaving=true,pauseBackTasks]
+12-22 02:34:37.093  9173 10290 D CompatChangeReporter: Compat change id reported: 377864165; UID 10216; state: ENABLED
+12-22 02:34:37.093  9173  9203 I ActivityTaskManager: START u0 {flg=0x10000000 xflg=0x5 cmp=datomworld.demo/.MainActivity} with LAUNCH_SINGLE_TOP from uid 2000 (BAL_ALLOW_PERMISSION) result code=0
+12-22 02:34:37.094 26050 26050 I wm_on_top_resumed_lost_called: [68309439,com.google.android.apps.nexuslauncher.NexusLauncherActivity,topStateChangedWhenResumed]
+12-22 02:34:37.094  9422  9460 V WindowManagerShell: Transition requested (#124): android.os.BinderProxy@ab62a9f TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=51 effectiveUid=10216 displayId=0 isRunning=true baseIntent=Intent { flg=0x10000000 cmp=datomworld.demo/.MainActivity } baseActivity=ComponentInfo{datomworld.demo/datomworld.demo.MainActivity} topActivity=ComponentInfo{datomworld.demo/datomworld.demo.MainActivity} origActivity=null realActivity=ComponentInfo{datomworld.demo/datomworld.demo.MainActivity} numActivities=1 lastActiveTime=44141544 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@686c7ec} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 0 - 0, 0) topActivityInfo=ActivityInfo{4d537b5 datomworld.demo.MainActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isTopActivityNoDisplay=false isSleeping=false locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=Rect(243, 507 - 837, 1587) capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=-9 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false eligibleForLetterboxEducation= false isLetterboxEducationEnabled= true isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 0 - 1080, 2160) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null cameraCompatTaskInfo=CameraCompatTaskInfo { freeformCameraCompatMode=inactive}} topActivityMainWindowFrame=null}, pipChange = null, remoteTransition = null, displayChange = null, flags = 0, debugId = 124 }
+12-22 02:34:37.094  9422  9460 D ShellSplitScreen: logExit: no-op, mLoggerSessionId is null
+12-22 02:34:37.095 26050 26050 W SplitSelectStateCtor: Missing session instanceIds
+12-22 02:34:37.095 26050 26050 D StatsLog: LAUNCHER_SPLIT_SELECTION_EXIT_INTERRUPTED
+12-22 02:34:37.095 26050 26050 I wm_on_paused_called: [68309439,com.google.android.apps.nexuslauncher.NexusLauncherActivity,performPause,0]
+12-22 02:34:37.095  9173  9195 I am_uid_running: 10216
+12-22 02:34:37.096  9173  9195 V GrammaticalInflectionUtils: AttributionSource: android.content.AttributionSource@43389b29 does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+12-22 02:34:37.097  9173 10228 I AppsFilter: interaction: PackageSetting{baaf7c7 world.datom.earthmoon/10215} -> PackageSetting{393b43e datomworld.demo/10216} BLOCKED
+12-22 02:34:37.097  9173 10228 I AppsFilter: interaction: PackageSetting{ff76d1d world.datom/10214} -> PackageSetting{393b43e datomworld.demo/10216} BLOCKED
+12-22 02:34:37.098  9173 10228 I wm_add_to_stopping: [0,68309439,com.google.android.apps.nexuslauncher/.NexusLauncherActivity,makeInvisible]
+12-22 02:34:37.098  9422  9460 D WindowManagerShell: setLauncherKeepClearAreaHeight: visible=false, height=480
+12-22 02:34:37.098  9173  9192 I sysui_multi_action: [757,803,799,window_time_0,802,28]
+12-22 02:34:37.102  9422  9550 W HWUI    : Image decoding logging dropped!
+12-22 02:34:37.105   513   513 I BpBinder: onLastStrongRef automatically unlinking death recipients: 
+12-22 02:34:37.113  9173  9377 D BackgroundInstallControlService: Package event received: 0
+12-22 02:34:37.114  9130  9130 D Zygote  : Forked child process 32232
+12-22 02:34:37.115  9173  9207 I am_proc_start: [0,32232,10216,datomworld.demo,next-top-activity,{datomworld.demo/datomworld.demo.MainActivity}]
+12-22 02:34:37.115  9173  9207 I ActivityManager: Start proc 32232:datomworld.demo/u0a216 for next-top-activity {datomworld.demo/datomworld.demo.MainActivity}
+12-22 02:34:37.115  9132 11588 W IPCThreadState: Sending oneway calls to frozen process.
+12-22 02:34:37.115  9132 11588 W IPCThreadState: Sending oneway calls to frozen process.
+12-22 02:34:37.115  9132 11588 W IPCThreadState: Sending oneway calls to frozen process.
+12-22 02:34:37.117  9173  9207 I ActivityManager: ProcessObserver broadcast disabled
+12-22 02:34:37.126  9173  9272 I input_focus: [Focus leaving 4a5ceb1 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity,reason=NO_WINDOW]
+12-22 02:34:37.127 32232 32232 I datomworld.demo: Late-enabling -Xcheck:jni
+12-22 02:34:37.136  9422  9540 I viewroot_draw_event: [VRI[demo],reportDrawFinished seqId=0]
+12-22 02:34:37.145  9173  9192 V WindowManager: Sent Transition (#124) createdAt=12-22 02:34:37.087 via request=TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=51 effectiveUid=10216 displayId=0 isRunning=true baseIntent=Intent { flg=0x10000000 cmp=datomworld.demo/.MainActivity } baseActivity=ComponentInfo{datomworld.demo/datomworld.demo.MainActivity} topActivity=ComponentInfo{datomworld.demo/datomworld.demo.MainActivity} origActivity=null realActivity=ComponentInfo{datomworld.demo/datomworld.demo.MainActivity} numActivities=1 lastActiveTime=44141544 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{5e9c669 Task{176daf2 #51 type=standard I=datomworld.demo/.MainActivity}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 0 - 0, 0) topActivityInfo=ActivityInfo{d33a8ee datomworld.demo.MainActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isTopActivityNoDisplay=false isSleeping=false locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=Rect(243, 507 - 837, 1587) capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=-9 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false eligibleForLetterboxEducation= false isLetterboxEducationEnabled= true isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 0 - 1080, 2160) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null cameraCompatTaskInfo=CameraCompatTaskInfo { freeformCameraCompatMode=inactive}} topActivityMainWindowFrame=null}, pipChange = null, remoteTransition = null, displayChange = null, flags = 0, debugId = 124 }
+12-22 02:34:37.145  9173  9192 V WindowManager:     startWCT=WindowContainerTransaction { changes= {} hops= [] errorCallbackToken=null taskFragmentOrganizer=null }
+12-22 02:34:37.145  9173  9192 V WindowManager:     info={id=124 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[
+12-22 02:34:37.145  9173  9192 V WindowManager:         {WCT{RemoteToken{5e9c669 Task{176daf2 #51 type=standard I=datomworld.demo/.MainActivity}}} m=OPEN f=NONE leash=Surface(name=Task=51)/@0x21e533 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0 taskParent=-1},
+12-22 02:34:37.145  9173  9192 V WindowManager:         {WCT{RemoteToken{9b3bcb7 Task{96aa114 #1 type=home}}} m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0xd23cb3a sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0 taskParent=-1},
+12-22 02:34:37.145  9173  9192 V WindowManager:         {m=TO_BACK f=IS_WALLPAPER leash=Surface(name=WallpaperWindowToken{4662635 showWhenLocked=false})/@0xf1265 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0}
+12-22 02:34:37.145  9173  9192 V WindowManager:     ]}
+12-22 02:34:37.146  9422 26741 V WindowManagerShell: onTransitionReady(transaction=39397735011378)
+12-22 02:34:37.146  9422  9460 V WindowManagerShell: onTransitionReady (#124) android.os.BinderProxy@ab62a9f: {id=124 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[
+12-22 02:34:37.146  9422  9460 V WindowManagerShell:         {m=OPEN f=NONE leash=Surface(name=Task=51)/@0xe40f252 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0 taskParent=-1},
+12-22 02:34:37.146  9422  9460 V WindowManagerShell:         {m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0x8e85923 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0 taskParent=-1},
+12-22 02:34:37.146  9422  9460 V WindowManagerShell:         {m=TO_BACK f=IS_WALLPAPER leash=Surface(name=WallpaperWindowToken{4662635 showWhenLocked=false})/@0xa28ce20 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0}
+12-22 02:34:37.146  9422  9460 V WindowManagerShell:     ]}
+12-22 02:34:37.146  9422  9460 V WindowManagerShell: Playing animation for (#124) android.os.BinderProxy@ab62a9f@0
+12-22 02:34:37.147  9422  9460 V ShellRecents: RecentsTransitionHandler.startAnimation: no controller found
+12-22 02:34:37.147  9422  9460 V WindowManagerShell: Transition doesn't have explicit remote, search filters for match for {id=124 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[{m=OPEN f=NONE leash=Surface(name=Task=51)/@0xe40f252 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0 taskParent=-1},{m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0x8e85923 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0 taskParent=-1},{m=TO_BACK f=IS_WALLPAPER leash=Surface(name=WallpaperWindowToken{4662635 showWhenLocked=false})/@0xa28ce20 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0}]}
+12-22 02:34:37.147  9422  9460 V WindowManagerShell:  Checking filter Pair{{types=[] flags=0x0] notFlags=0x0 checks=[{atype=undefined independent=true modes=[CLOSE,TO_BACK] flags=IN_TASK_WITH_EMBEDDED_ACTIVITY mustBeTask=false order=ANY topActivity=null launchCookie=null taskFragmentToken=android.os.BinderProxy@5a37a4d windowingMode=undefined}]} RemoteTransition { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@a6cb902, appThread = android.app.IApplicationThread$Stub$Proxy@a359213, debugName = overlayBackTransition }}
+12-22 02:34:37.147  9422  9460 V WindowManagerShell:  Checking filter Pair{{types=[] flags=0x0] notFlags=0x0 checks=[{atype=dream independent=true modes=[OPEN,TO_FRONT] flags=NONE mustBeTask=false order=ANY topActivity=null launchCookie=null windowingMode=undefined},{atype=home independent=true modes=[CLOSE,TO_BACK] flags=NONE mustBeTask=false order=ANY topActivity=null launchCookie=null windowingMode=undefined}]} RemoteTransition { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@9032c50, appThread = android.app.IApplicationThread$Stub$Proxy@3ba6e49, debugName = LauncherToDream }}
+12-22 02:34:37.147  9422  9460 V WindowManagerShell:  Checking filter Pair{{types=[] flags=0x0] notFlags=0x100 checks=[{atype=home independent=true modes=[OPEN,TO_FRONT] flags=NONE mustBeTask=false order=TOP topActivity=ComponentInfo{com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity} launchCookie=null windowingMode=undefined},{atype=standard independent=true modes=[CLOSE,TO_BACK] flags=NONE mustBeTask=false order=ANY topActivity=null launchCookie=null windowingMode=undefined},{NOT atype=undefined independent=true modes=[] flags=NONE mustBeTask=true order=ANY topActivity=null launchCookie=null customAnim=true windowingMode=undefined}]} RemoteTransition { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@971634e, appThread = android.app.IApplicationThread$Stub$Proxy@ddd3c6f, debugName = QuickstepLaunchHome }}
+12-22 02:34:37.148  9422  9460 V WindowManagerShell:  Delegate animation for (#124) to null
+12-22 02:34:37.149  9422  9460 V WindowManagerShell: start default transition animation, info = {id=124 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[{m=OPEN f=NONE leash=Surface(name=Task=51)/@0xe40f252 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0 taskParent=-1},{m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0x8e85923 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0 taskParent=-1},{m=TO_BACK f=IS_WALLPAPER leash=Surface(name=WallpaperWindowToken{4662635 showWhenLocked=false})/@0xa28ce20 sb=Rect(0, 0 - 1080, 2160) eb=Rect(0, 0 - 1080, 2160) epz=Point(1080, 2160) d=0}]}
+12-22 02:34:37.149  9422  9460 V WindowManagerShell: loadAnimation: anim=android.view.animation.AnimationSet@2dd647f animAttr=0x13 type=OPEN isEntrance=false
+12-22 02:34:37.149  9422  9460 V WindowManagerShell: loadAnimation: anim=android.view.animation.AnimationSet@61cac4c animAttr=0x12 type=OPEN isEntrance=true
+12-22 02:34:37.150  9422  9460 V WindowManagerShell:  animated by com.android.wm.shell.transition.DefaultTransitionHandler@3442c19
+12-22 02:34:37.166 32232 32232 I datomworld.demo: Using CollectorTypeCMC GC.
+12-22 02:34:37.174   521   555 I adbd    : jdwp connection from 32232
+12-22 02:34:37.185 32232 32232 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-22 02:34:37.237  9173 10290 I am_proc_bound: [0,32232,datomworld.demo]
+12-22 02:34:37.241  9173  9377 D BackgroundInstallControlService: Package event received: 0
+12-22 02:34:37.241  9173 10290 I am_uid_active: 10216
+12-22 02:34:37.257 32232 32232 D nativeloader: Load libstats_jni.so using APEX ns com_android_os_statsd for caller /apex/com.android.os.statsd/javalib/framework-statsd.jar: ok
+12-22 02:34:37.278 32232 32232 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.extensions.jar
+12-22 02:34:37.278 32232 32232 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.sidecar.jar
+12-22 02:34:37.407 32232 32232 D nativeloader: Configuring clns-9 for other apk /data/app/~~idCyczDULW4at3gwUjEwGQ==/datomworld.demo-Exn138RtCby3P1e9qZ3qbg==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~idCyczDULW4at3gwUjEwGQ==/datomworld.demo-Exn138RtCby3P1e9qZ3qbg==/lib/arm64:/data/app/~~idCyczDULW4at3gwUjEwGQ==/datomworld.demo-Exn138RtCby3P1e9qZ3qbg==/base.apk!/lib/arm64-v8a, permitted_path=/data:/mnt/expand:/data/user/0/datomworld.demo
+12-22 02:34:37.418 32232 32232 I datomworld.demo: AssetManager2(0xb4000076c8761138) locale list changing from [] to [en-US]
+12-22 02:34:37.430 32232 32232 V GraphicsEnvironment: Currently set values for:
+12-22 02:34:37.430 32232 32232 V GraphicsEnvironment:   angle_gl_driver_selection_pkgs=[]
+12-22 02:34:37.430 32232 32232 V GraphicsEnvironment:   angle_gl_driver_selection_values=[]
+12-22 02:34:37.430 32232 32232 V GraphicsEnvironment: datomworld.demo is not listed in per-application setting
+12-22 02:34:37.431 32232 32232 V GraphicsEnvironment: ANGLE allowlist from config: com.dreamgames.royalmatch com.dts.freefiremax com.dxx.firenow com.gramgames.mergedragons com.ludo.king com.mojang.minecraftpe com.my.defense com.nintendo.zaka com.os.airforce com.playrix.fishdomdd.gplay io.teslatech.callbreak jp.konami.prospia net.peakgames.toonblast
+12-22 02:34:37.431 32232 32232 V GraphicsEnvironment: datomworld.demo is not listed in ANGLE allowlist or settings, returning default
+12-22 02:34:37.431 32232 32232 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+12-22 02:34:37.442  9422  9460 V WindowManagerShell: Transition animation finished (aborted=false), notifying core (#124) android.os.BinderProxy@ab62a9f@0
+12-22 02:34:37.443  9173  9192 V WindowManager: Finish Transition (#124): created at 12-22 02:34:37.087 collect-started=0.053ms request-sent=5.897ms started=7.444ms ready=56.393ms sent=57.616ms commit=9.783ms finished=355.585ms
+12-22 02:34:37.445 26050 26050 D VRI[NexusLauncherActivity]: visibilityChanged oldVisibility=true newVisibility=false
+12-22 02:34:37.445  9422  9460 V WindowManagerShell: Track 0 became idle
+12-22 02:34:37.446  9422  9460 V WindowManagerShell: All active transition animations finished
+12-22 02:34:37.454 26050 26050 D NexusLauncherModelDelegate: notifySmartspaceEvent: SmartspaceTargetEvent{mSmartspaceTarget=null, mSmartspaceActionId='null', mEventType=7}
+12-22 02:34:37.454  9173  9196 I wm_wallpaper_surface: [0,0,Window{4a5ceb1 u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}]
+12-22 02:34:37.457  9173  9584 I wm_restart_activity: [0,3812861,51,datomworld.demo/.MainActivity]
+12-22 02:34:37.457  9173  9584 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ENABLE_FAKE_FOCUS
+12-22 02:34:37.458  9173  9584 I wm_set_resumed_activity: [0,datomworld.demo/.MainActivity,realStartActivityLocked - onActivityStateChanged]
+12-22 02:34:37.461  9173  9377 D BackgroundInstallControlService: Package event received: 0
+12-22 02:34:37.461  9173  9377 D BackgroundInstallControlService: Package event received: 0
+12-22 02:34:37.461 32232 32247 I DisplayManager: Choreographer implicitly registered for the refresh rate.
+12-22 02:34:37.462 26050 26050 I viewroot_draw_event: [VRI[NexusLauncherActivity],Not drawing due to not visible. Reason=!mAppVisible && !mForceDecorViewVisibility]
+12-22 02:34:37.464 32232 32232 I datomworld.demo: AssetManager2(0xb4000076c8759758) locale list changing from [] to [en-US]
+12-22 02:34:37.474 32232 32232 E ashmem  : Pinning is deprecated since Android Q. Please use trim or other methods.
+12-22 02:34:37.494 32232 32249 D FlutterJNI: Beginning load of flutter...
+12-22 02:34:37.495 32232 32250 I ResourceExtractor: Found extracted resources res_timestamp-1-1797881088193
+12-22 02:34:37.496 32232 32247 I EGL_emulation: Opening libGLESv1_CM_emulation.so
+12-22 02:34:37.496 32232 32247 I EGL_emulation: Opening libGLESv2_emulation.so
+12-22 02:34:37.504 32232 32247 W HWUI    : Failed to choose config with EGL_SWAP_BEHAVIOR_PRESERVED, retrying without...
+12-22 02:34:37.505 32232 32247 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+12-22 02:34:37.512 32232 32249 D nativeloader: Load /data/app/~~idCyczDULW4at3gwUjEwGQ==/datomworld.demo-Exn138RtCby3P1e9qZ3qbg==/base.apk!/lib/arm64-v8a/libflutter.so using class loader ns clns-9 (caller=/data/app/~~idCyczDULW4at3gwUjEwGQ==/datomworld.demo-Exn138RtCby3P1e9qZ3qbg==/base.apk): ok
+12-22 02:34:37.514 32232 32249 D FlutterJNI: flutter (null) was loaded normally!
+12-22 02:34:37.519  9173 10228 D FileUtils: Rounded bytes from 2070470656 to 4000000000
+12-22 02:34:37.520 32232 32251 D skia    : [SkFontMgr Android Parser] '/product/etc/fonts_customization.xml' could not be opened
+12-22 02:34:37.529 32232 32232 I datomworld.demo: AssetManager2(0xb4000076c8760e18) locale list changing from [] to [en-US]
+12-22 02:34:37.533 32232 32232 I auditd  : type=1400 audit(0.0:483): avc:  denied  { read } for  comm="datomworld.demo" name="max_map_count" dev="proc" ino=310718 scontext=u:r:untrusted_app:s0:c216,c256,c512,c768 tcontext=u:object_r:proc_max_map_count:s0 tclass=file permissive=0 app=datomworld.demo
+12-22 02:34:37.533 32232 32232 W datomworld.demo: type=1400 audit(0.0:483): avc:  denied  { read } for  name="max_map_count" dev="proc" ino=310718 scontext=u:r:untrusted_app:s0:c216,c256,c512,c768 tcontext=u:object_r:proc_max_map_count:s0 tclass=file permissive=0 app=datomworld.demo
+12-22 02:34:37.558 32232 32232 D DesktopModeFlags: Toggle override initialized to: OVERRIDE_UNSET
+12-22 02:34:37.590 32232 32252 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_gl_impeller.cc(104)] Using the Impeller rendering backend (OpenGLES).
+12-22 02:34:37.714 32232 32258 I flutter : The Dart VM service is listening on http://127.0.0.1:42999/m_KdH3FGgqM=/
+12-22 02:34:38.057 32232 32232 I BLE Peripheral state : unauthorized
+12-22 02:34:38.061 32232 32232 D [FBP-Android]: [FBP] onAttachedToEngine
+12-22 02:34:38.063 32232 32232 D [FBP-Android]: [FBP] onAttachedToActivity
+12-22 02:34:38.098 32232 32232 I datomworld.demo: hiddenapi: Accessing hidden method Landroid/view/accessibility/AccessibilityNodeInfo;->getSourceNodeId()J (runtime_flags=0, domain=platform, api=unsupported,test-api) from Lio/flutter/view/AccessibilityViewEmbedder$ReflectionAccessors; (domain=app) using reflection: allowed
+12-22 02:34:38.098 32232 32232 I datomworld.demo: hiddenapi: Accessing hidden method Landroid/view/accessibility/AccessibilityRecord;->getSourceNodeId()J (runtime_flags=0, domain=platform, api=unsupported) from Lio/flutter/view/AccessibilityViewEmbedder$ReflectionAccessors; (domain=app) using reflection: allowed
+12-22 02:34:38.098 32232 32232 I datomworld.demo: hiddenapi: Accessing hidden field Landroid/view/accessibility/AccessibilityNodeInfo;->mChildNodeIds:Landroid/util/LongArray; (runtime_flags=0, domain=platform, api=unsupported) from Lio/flutter/view/AccessibilityViewEmbedder$ReflectionAccessors; (domain=app) using reflection: allowed
+12-22 02:34:38.098 32232 32232 I datomworld.demo: hiddenapi: Accessing hidden method Landroid/util/LongArray;->get(I)J (runtime_flags=0, domain=platform, api=unsupported) from Lio/flutter/view/AccessibilityViewEmbedder$ReflectionAccessors; (domain=app) using reflection: allowed
+12-22 02:34:38.104 32232 32232 D AccessibilityBridge: Setting not found: accessibility_display_inversion_enabled, using default: 0
+12-22 02:34:38.125 32232 32232 D FlutterRenderer: Width is zero. 0,0
+12-22 02:34:38.131 32232 32232 D CompatChangeReporter: Compat change id reported: 377864165; UID 10216; state: ENABLED
+12-22 02:34:38.136 32232 32232 I wm_on_create_called: [3812861,datomworld.demo.MainActivity,performCreate,656]
+12-22 02:34:38.137 32232 32232 I wm_on_start_called: [3812861,datomworld.demo.MainActivity,handleStartActivity,0]
+12-22 02:34:38.139 32232 32232 I BLE Peripheral state : unauthorized
+12-22 02:34:38.140 32232 32232 I wm_on_resume_called: [3812861,datomworld.demo.MainActivity,RESUME_ACTIVITY,2]
+12-22 02:34:38.151 32232 32232 W HWUI    : Unknown dataspace 0
+12-22 02:34:39.180 32232 32232 I wm_on_top_resumed_gained_called: [3812861,datomworld.demo.MainActivity,topStateChangedWhenResumed]
+12-22 02:34:39.185 32232 32232 I Choreographer: Skipped 59 frames!  The application may be doing too much work on its main thread.
+12-22 02:34:39.188  9173 10290 D CoreBackPreview: Window{5b6cefe u0 datomworld.demo/datomworld.demo.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@34d0975, mPriority=-1, mIsAnimationCallback=false, mOverrideBehavior=0}
+12-22 02:34:39.194 32232 32232 I WindowExtensionsImpl: Initializing Window Extensions, vendor API level=9, activity embedding enabled=true
+12-22 02:34:39.203 32232 32237 I datomworld.demo: Compiler allocated 5111KB to compile void android.view.ViewRootImpl.performTraversals()
+12-22 02:34:39.213 32232 32232 D FlutterRenderer: Width is zero. 0,0
+12-22 02:34:39.221  9173  9196 I input_focus: [Focus request 5b6cefe datomworld.demo/datomworld.demo.MainActivity,reason=UpdateInputWindows]
+12-22 02:34:39.234 32232 32232 D FlutterJNI: Sending viewport metrics to the engine.
+12-22 02:34:39.245 32232 32232 I surfaceview_layout: [SV[199017766 MainActivity],4,1080,2160,-2,layout,1,0,1]
+12-22 02:34:39.248 32232 32232 I surfaceview_callback: [SV[199017766 MainActivity],surfaceCreated]
+12-22 02:34:39.275  9173 10038 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
+12-22 02:34:39.946 32232 32232 I surfaceview_callback: [SV[199017766 MainActivity],surfaceChanged -- format=4 w=1080 h=2160]
+12-22 02:34:39.947 32232 32232 I surfaceview_callback: [SV[199017766 MainActivity],surfaceRedrawNeeded]
+12-22 02:34:39.948 32232 32232 I viewroot_draw_event: [VRI[MainActivity],Canceling draw. cancelDueToPreDrawListener=true cancelDueToSync=false]
+12-22 02:34:40.005 32232 32232 I Choreographer: Skipped 47 frames!  The application may be doing too much work on its main thread.
+12-22 02:34:40.012 32232 32232 D FlutterJNI: Sending viewport metrics to the engine.
+12-22 02:34:40.020 32232 32232 D WindowLayoutComponentImpl: Register WindowLayoutInfoListener on Context=datomworld.demo.MainActivity@275b567, of which baseContext=android.app.ContextImpl@c68eb9
+12-22 02:34:40.026 32232 32232 D FlutterJNI: Sending viewport metrics to the engine.
+12-22 02:34:40.041 32232 32232 I surfaceview_callback: [SV[199017766 MainActivity],surfaceRedrawNeeded implemented]
+12-22 02:34:40.065 32232 32232 I viewroot_draw_event: [VRI[MainActivity],Draw frame after cancel]
+12-22 02:34:40.094 32232 32232 I viewroot_draw_event: [VRI[MainActivity],reportDrawFinished seqId=0]
+12-22 02:34:40.110  9173 10228 I wm_stop_activity: [0,68309439,com.google.android.apps.nexuslauncher/.NexusLauncherActivity]
+12-22 02:34:40.114 26050 26050 D BaseDepthController: setSurface:
+12-22 02:34:40.114 26050 26050 D BaseDepthController: 	mWaitingOnSurfaceValidity: false
+12-22 02:34:40.114 26050 26050 D BaseDepthController: 	mBaseSurface: null
+12-22 02:34:40.114 26050 26050 D BaseDepthController: mSurface is null and mCurrentBlur is: 0
+12-22 02:34:40.115  9422  9502 I jank_cuj_events_begin_request: [39,1797881680114885000,44144566588131,44144566588256,]
+12-22 02:34:40.119  9173  9192 I sysui_multi_action: [319,61,321,58,322,3013,325,44141,757,761,758,7,759,1,806,datomworld.demo,871,datomworld.demo.MainActivity,904,com.android.shell,905,0,945,153,1320,12,1321,1]
+12-22 02:34:40.120  9173  9192 I wm_activity_launch_time: [0,3812861,datomworld.demo/.MainActivity,3013]
+12-22 02:34:40.120  9173  9192 I ActivityTaskManager: Displayed datomworld.demo/.MainActivity for user 0: +3s13ms
+12-22 02:34:40.121  9173  9192 I ActivityTaskManager: Fully drawn datomworld.demo/.MainActivity: +3s13ms
+12-22 02:34:40.121  9173  9192 I sysui_multi_action: [324,0,757,1090,758,12,806,datomworld.demo,871,datomworld.demo.MainActivity,1091,3013]
+12-22 02:34:40.124 26050 26050 D StateManager: goToState - fromState: Normal, toState: Normal, partial trace:
+12-22 02:34:40.124 26050 26050 D StateManager: 	at com.android.launcher3.statemanager.StateManager.moveToRestState(go/retraceme 72a59688580715d19f0e415c69e80376c2f062d1648c80db6730905005a27c20:4)
+12-22 02:34:40.124 26050 26050 D StateManager: 	at com.android.launcher3.statemanager.StateManager.moveToRestState(go/retraceme 72a59688580715d19f0e415c69e80376c2f062d1648c80db6730905005a27c20:1)
+12-22 02:34:40.124 26050 26050 D StateManager: 	at com.android.launcher3.statemanager.StatefulActivity.onStop(go/retraceme 72a59688580715d19f0e415c69e80376c2f062d1648c80db6730905005a27c20:34)
+12-22 02:34:40.125  9173  9272 I input_focus: [Focus entering 5b6cefe datomworld.demo/datomworld.demo.MainActivity,reason=Window became focusable. Previous reason: NOT_VISIBLE]
+12-22 02:34:40.126 26050 26050 D StatsLog: LAUNCHER_ONSTOP
+12-22 02:34:40.127 26050 26138 D GmsPlayProvider: Forcefully shut down the binder channel
+12-22 02:34:40.127 26050 26050 I wm_on_stop_called: [68309439,com.google.android.apps.nexuslauncher.NexusLauncherActivity,STOP_ACTIVITY_ITEM,14]
+12-22 02:34:40.128 26050 26050 D StatsLog: LAUNCHER_GOOGLE_SEARCH_RESTORE_LIST_SIZE_AFTER_ACTIVITY_RESTART
+12-22 02:34:40.140  9173  9280 I ImeTracker: datomworld.demo:74369eb3: onRequestHide at ORIGIN_SERVER reason HIDE_UNSPECIFIED_WINDOW fromUser false
+12-22 02:34:40.150 32232 32232 D InsetsController: hide(ime(), fromIme=false)
+12-22 02:34:40.151 32232 32232 I ImeTracker: datomworld.demo:74369eb3: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+12-22 02:34:40.154  9870  9870 I SubtypeOperator: SubtypeOperator$1.onUnbindInput():64 
+12-22 02:34:40.155  9173  9377 D BackgroundInstallControlService: Package event received: 0
+12-22 02:34:40.157  9870  9870 I SubtypeOperator: SubtypeOperator$1.onBindInput():53 
+12-22 02:34:40.158  9870  9870 I GoogleInputMethodService: GoogleInputMethodService.onFinishInput():2530 
+12-22 02:34:40.159  9870  9870 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1658 onStartInput(EditorInfo{EditorInfo{packageName=datomworld.demo, inputType=0, inputTypeString=NULL, enableLearning=false, autoCorrection=false, autoComplete=false, imeOptions=0, privateImeOptions=null, actionName=UNSPECIFIED, actionLabel=null, initialSelStart=-1, initialSelEnd=-1, initialCapsMode=0, label=null, fieldId=0, fieldName=null, extras=null, hintText=null, hintLocales=[], initialToolType=0}}, false)
+12-22 02:34:40.159  9870  9870 W LatinInputMethodServiceBase: LatinInputMethodServiceBase.updateInputViewCoverNavigation():352 Null input view, cannot update padding!
+12-22 02:34:40.160  9870 31571 I Module  : DeviceLockedStatusModuleProvider$Module.updateDeviceLockedStatusInternal():119 repeatCheckTimes = 0, locked = false
+12-22 02:34:40.161  9173 10290 I ImeTracker: system_server:6bdd0bf1: onRequestHide at ORIGIN_SERVER reason IME_REQUESTED_CHANGED_LISTENER fromUser false
+12-22 02:34:40.162  9173  9195 I ImeTracker: system_server:6bdd0bf1: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-22 02:34:40.162  9870 31568 I Module  : DeviceLockedStatusModuleProvider$Module.updateDeviceLockedStatusInternal():119 repeatCheckTimes = 1, locked = false
+12-22 02:34:40.475  9132 11588 W IPCThreadState: Sending oneway calls to frozen process.
+12-22 02:34:40.475  9132 11588 W IPCThreadState: Sending oneway calls to frozen process.
+12-22 02:34:40.475  9132 11588 W IPCThreadState: Sending oneway calls to frozen process.
+12-22 02:34:40.477  9422  9502 I jank_cuj_events_end_request: [39,1797881680476919000,44144928620381,44144928620506]
+12-22 02:34:40.480  9422  9540 I viewroot_draw_event: [VRI[demo],Not drawing due to not visible. Reason=View.GONE]
+12-22 02:34:43.445 32232 32268 D ProfileInstaller: Installing profile for datomworld.demo
+12-22 02:34:44.689  9173  9205 W IPCThreadState: Sending oneway calls to frozen process.
+12-22 02:34:44.689  9173  9205 W IPCThreadState: Sending oneway calls to frozen process.
+12-22 02:34:44.831  9173  9229 I commit_sys_config_file: [package-user-0,11]
+--------- beginning of radio
+12-22 02:34:45.604  9537  9664 D RILJ    : [UNSL]< UNSOL_CELL_INFO_LIST [CellInfoNr:{ mRegistered=YES mTimeStamp=44150055625800ns mCellConnectionStatus=1 CellIdentityNr:{ mPci = 555 mTac = 8514 mNrArfcn = 9000 mBands = [41] mMcc = 310 mMnc = 260 mNci = 100500 mAlphaLong = T-Mobile mAlphaShort = TMOBILE mAdditionalPlmns = {310260} } CellSignalStrengthNr:{ csiRsrp = 2147483647 csiRsrq = 2147483647 csiCqiTableIndex = 2147483647 csiCqiReport = [] ssRsrp = -88 ssRsrq = 2147483647 ssSinr = 2147483647 level = 2 parametersUseForLevel = 1 timingAdvance = 2147483647 } }] [PHONE0]
+12-22 02:34:45.605  9537  9742 D SatelliteController: iisInCarrierRoamingNbIotNtn: satellite is disabled
+12-22 02:34:45.606  9173  9584 W IPCThreadState: Sending oneway calls to frozen process.
+12-22 02:34:45.611  9537  9537 D LocaleTracker-0: processCellInfo: cell info=[CellInfoNr:{ mRegistered=YES mTimeStamp=44150055625800ns mCellConnectionStatus=1 CellIdentityNr:{ mPci = 555 mTac = 8514 mNrArfcn = 9000 mBands = [41] mMcc = 310 mMnc = 260 mNci = 100500 mAlphaLong = T-Mobile mAlphaShort = TMOBILE mAdditionalPlmns = {310260} } CellSignalStrengthNr:{ csiRsrp = 2147483647 csiRsrq = 2147483647 csiCqiTableIndex = 2147483647 csiCqiReport = [] ssRsrp = -88 ssRsrq = 2147483647 ssSinr = 2147483647 level = 2 parametersUseForLevel = 1 timingAdvance = 2147483647 } }]
+12-22 02:34:45.611  9537  9537 D LocaleTracker-0: updateLocale: countryIso = us, countryIsoDebugInfo = OperatorNumeric(310260): MccTable.geoCountryCodeForMccMnc("MccMnc{mcc='310', mnc='260'}")
+12-22 02:34:45.611  9537  9537 D LocaleTracker-0: updateLocale: timeZoneCountryIso = us, timeZoneCountryIsoDebugInfo = OperatorNumeric(310260): MccTable.geoCountryCodeForMccMnc("MccMnc{mcc='310', mnc='260'}")
+12-22 02:34:45.611  9537  9537 D NitzStateMachineImpl: handleCountryDetected: countryIsoCode=us, mLatestNitzSignal=NitzSignal{mReceiptElapsedMillis=PT3H4M8.393S, mNitzData=NitzData{mOriginalString=26/12/21:10:23:04+28:0:Asia!Ho_Chi_Minh, mZoneOffset=25200000, mDstOffset=0, mCurrentTimeMillis=1797848584000, mEmulatorHostTimeZone=libcore.util.ZoneInfo[mDstSavings=0,mUseDst=false,mDelegate=[id="Asia/Ho_Chi_Minh",mRawOffset=25200000,mEarliestRawOffset=25590000,transitions=9]]}, mAgeMillis=0}
+12-22 02:34:47.162  9173  9272 I input_interaction: Interaction with: 5b6cefe datomworld.demo/datomworld.demo.MainActivity, PointerEventDispatcher0, 
+12-22 02:34:47.165 26050 26050 D TaskbarManager: dispatchTouchEvent:  displayId=0 isDefaultDisplay=true
+12-22 02:34:47.546  9173 10228 W AS.PlaybackActivityMon: No piid assigned for invalid/internal port id 15
+12-22 02:34:47.841  9324  9333 D AudioFlinger: mixer(0xb400007806a99770) throttle end: throttle time(34)
+12-22 02:34:48.107 32232 32232 I Choreographer: Skipped 49 frames!  The application may be doing too much work on its main thread.
+12-22 02:34:48.244 32232 32232 I flutter : Flutter selected :software for :auto {:gpu/phase :pre-submit, :capability :flutter-gpu, :event :wgpu/unsupported, :status :unavailable, :reason :emulator, :dao.postgraphics/reason :wgpu/unsupported, :code -8}
+12-22 02:34:48.557  9173  9257 I system_server: AssetManager2(0xb4000076c8753678) locale list changing from [] to [en-US]
+12-22 02:34:48.572  9173  9377 D BackgroundInstallControlService: Package event received: 0
+12-22 02:34:49.258  9173 10290 D CoreBackPreview: Window{5b6cefe u0 datomworld.demo/datomworld.demo.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@6bfe136, mPriority=0, mIsAnimationCallback=true, mOverrideBehavior=0}
+12-22 02:34:50.887  9137 23468 D android.hardware.audio@7.1-impl.ranchu: threadLoop: entering standby, frames: 5161472
+12-22 02:34:50.887  9137 23468 D android.hardware.audio@7.1-impl.ranchu: ~TinyalsaSink: joining consumeThread
+12-22 02:34:50.895  9137 32276 D android.hardware.audio@7.1-impl.ranchu: consumeThread: exiting
+12-22 02:34:50.895  9137 23468 D android.hardware.audio@7.1-impl.ranchu: ~TinyalsaSink: stopping PCM stream
+12-22 02:34:53.126  9485  9653 D ApfFilter: (wlan0): Ignoring RA RA fe80::2 -> ff02::1 1800s fec0::/64 86400s/14400s  which matches RA fe80::2 -> ff02::1 1800s fec0::/64 86400s/14400s 
+12-22 02:34:55.612  9537  9742 D SatelliteController: iisInCarrierRoamingNbIotNtn: satellite is disabled
+12-22 02:34:55.612  9537  9664 D RILJ    : [UNSL]< UNSOL_CELL_INFO_LIST [CellInfoNr:{ mRegistered=YES mTimeStamp=44160061702680ns mCellConnectionStatus=1 CellIdentityNr:{ mPci = 555 mTac = 8514 mNrArfcn = 9000 mBands = [41] mMcc = 310 mMnc = 260 mNci = 100500 mAlphaLong = T-Mobile mAlphaShort = TMOBILE mAdditionalPlmns = {310260} } CellSignalStrengthNr:{ csiRsrp = 2147483647 csiRsrq = 2147483647 csiCqiTableIndex = 2147483647 csiCqiReport = [] ssRsrp = -92 ssRsrq = 2147483647 ssSinr = 2147483647 level = 1 parametersUseForLevel = 1 timingAdvance = 2147483647 } }] [PHONE0]
+12-22 02:34:55.620  9173 10206 W IPCThreadState: Sending oneway calls to frozen process.
+12-22 02:34:55.642  9537  9537 D DN-101-C: ConnectedState: onBandwidthUpdated: downlinkBandwidthKbps=-1, uplinkBandwidthKbps=-1
+12-22 02:34:55.642  9537  9537 D DN-101-C: ConnectedState: updateNetworkCapabilities: dsri=android.telephony.DataSpecificRegistrationInfo :{ maxDataCalls = 16 isDcNrRestricted = false isNrAvailable = true isEnDcAvailable = false mLteAttachResultType = 0 mLteAttachExtraInfo = 0 LteVopsSupportInfo :  mVopsSupport = 3 mEmcBearerSupport = 3 }
+12-22 02:34:55.644  9537  9537 D DN-101-C: ConnectedState: updateNetworkCapabilities: Capabilities not changed.
+12-22 02:34:55.644  9537  9537 D LocaleTracker-0: processCellInfo: cell info=[CellInfoNr:{ mRegistered=YES mTimeStamp=44160061702680ns mCellConnectionStatus=1 CellIdentityNr:{ mPci = 555 mTac = 8514 mNrArfcn = 9000 mBands = [41] mMcc = 310 mMnc = 260 mNci = 100500 mAlphaLong = T-Mobile mAlphaShort = TMOBILE mAdditionalPlmns = {310260} } CellSignalStrengthNr:{ csiRsrp = 2147483647 csiRsrq = 2147483647 csiCqiTableIndex = 2147483647 csiCqiReport = [] ssRsrp = -92 ssRsrq = 2147483647 ssSinr = 2147483647 level = 1 parametersUseForLevel = 1 timingAdvance = 2147483647 } }]
+12-22 02:34:55.644  9537  9537 D LocaleTracker-0: updateLocale: countryIso = us, countryIsoDebugInfo = OperatorNumeric(310260): MccTable.geoCountryCodeForMccMnc("MccMnc{mcc='310', mnc='260'}")
+12-22 02:34:55.644  9537  9537 D LocaleTracker-0: updateLocale: timeZoneCountryIso = us, timeZoneCountryIsoDebugInfo = OperatorNumeric(310260): MccTable.geoCountryCodeForMccMnc("MccMnc{mcc='310', mnc='260'}")
+12-22 02:34:55.644  9537  9537 D NitzStateMachineImpl: handleCountryDetected: countryIsoCode=us, mLatestNitzSignal=NitzSignal{mReceiptElapsedMillis=PT3H4M8.393S, mNitzData=NitzData{mOriginalString=26/12/21:10:23:04+28:0:Asia!Ho_Chi_Minh, mZoneOffset=25200000, mDstOffset=0, mCurrentTimeMillis=1797848584000, mEmulatorHostTimeZone=libcore.util.ZoneInfo[mDstSavings=0,mUseDst=false,mDelegate=[id="Asia/Ho_Chi_Minh",mRawOffset=25200000,mEarliestRawOffset=25590000,transitions=9]]}, mAgeMillis=0}
+12-22 02:35:02.870 32284 32284 W screencap: Thread Pool max thread count is 0. Cannot cache binder as linkToDeath cannot be implemented. serviceName: SurfaceFlingerAIDL
+12-22 02:35:02.871 32284 32284 W BpBinder: Linking to death on android.gui.ISurfaceComposer but there are no threads (yet?) listening to incoming transactions. See ProcessState::startThreadPool and ProcessState::setThreadPoolMaxThreadCount. Generally you should setup the binder threadpool before other initialization steps.
+12-22 02:35:02.873 32284 32284 W ProcessState: Extra binder thread started, but 0 threads requested. Do not use *startThreadPool when zero threads are requested.
+12-22 02:35:02.881   513  1150 E HwcComposer: getLuts failed Status(-8, EX_SERVICE_SPECIFIC): '8: '
+12-22 02:35:02.881   513  1150 E HWComposer: getLuts: getLuts failed for display 4619827259835644672: UNSUPPORTED (8)
+12-22 02:35:03.073  9173 10206 I ActivityManager: Broadcasting: Intent { act=android.intent.action.MEDIA_SCANNER_SCAN_FILE dat=file:///... flg=0x400000 }
+12-22 02:35:03.076  9173 10206 I ActivityManager: Enqueued broadcast Intent { act=android.intent.action.MEDIA_SCANNER_SCAN_FILE dat=file:///... flg=0x400000 }: 0
+12-22 02:35:03.083  9173  9377 D BackgroundInstallControlService: Package event received: 0
+12-22 02:35:03.086  9173  9580 W JobInfo : Job 'com.google.android.providers.media.module/com.android.providers.media.MediaService#-300' has a deadline with no functional constraints. The deadline won't improve job execution latency. Consider removing the deadline.
+12-22 02:35:03.094  9173  9192 I ActivityManager: Broadcast completed: result=0
+12-22 02:35:03.101  9950 10319 I MediaProvider: Begin Intent { act=android.intent.action.MEDIA_SCANNER_SCAN_FILE dat=file:///... flg=0x1400010 cmp=com.google.android.providers.media.module/com.android.providers.media.MediaService }
+12-22 02:35:03.129  9950 10319 I MediaProvider: End Intent { act=android.intent.action.MEDIA_SCANNER_SCAN_FILE dat=file:///... flg=0x1400010 cmp=com.google.android.providers.media.module/com.android.providers.media.MediaService }
+12-22 02:35:03.179  9690 32002 I NetworkScheduler.Stats: (REDACTED) Task %s/%s started execution. cause:%s exec_start_elapsed_seconds: %s
+12-22 02:35:03.182  9690 32002 I NetworkScheduler.Stats: (REDACTED) Task %s/%s finished executing. cause:%s result: %s elapsed_millis: %s uptime_millis: %s exec_start_elapsed_seconds: %s

@@ -1,0 +1,30 @@
+
+=== cljd compile (datomworld.demo.main) ===
+
+=== flutter pub get ===
+
+=== flutter build apk --debug ===
+
+=== device: emulator-5554 ===
+
+=== install + launch ===
+Performing Streamed Install
+Success
+Starting: Intent { cmp=datomworld.demo/.MainActivity }
+
+=== feature 1: dao.gui Prototype ===
+button not found: dao.gui Prototype
+
+=== feature 2: Glowing Artifact Demo ===
+button not found: Glowing Artifact Demo
+
+=== feature 3: Solar System Demo ===
+button not found: Solar System Demo
+
+=== feature 4: Earth and Moon Demo ===
+button not found: Earth and Moon Demo
+
+=== feature 5: Voxel Demo ===
+button not found: Voxel Demo
+
+=== DONE — evidence in /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797735000000-flutter-consumer-evidence ===
