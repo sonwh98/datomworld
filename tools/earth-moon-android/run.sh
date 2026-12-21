@@ -68,7 +68,7 @@ fi
 a shell 'test -s /data/local/tmp/w5e-lib/libncursesw.so.6.5 && test -s /data/local/tmp/w5e-lib/libuuid.so && test -s /data/local/tmp/w5e-lib/libiconv.so && test -s /data/local/tmp/w5e-lib/libandroid-posix-semaphore.so && ln -sf libncursesw.so.6.5 /data/local/tmp/w5e-lib/libncursesw.so.6 && chmod 755 /data/local/tmp/w5e-jolt' || fail 4 'Missing bundled Android Jolt libraries; set ANDROID_JOLT_LIBS'
 sync_file "${ANDROID_WGPU_LIBRARY:-/tmp/w5e-demo-target/aarch64-linux-android/release/libjolt_wgpu.so}" /data/local/tmp/w5e-cdylib/libjolt_wgpu.so
 # Sync the portable/Jolt sources individually by digest, including on a fresh device.
-while IFS= read -r source; do sync_file "$source" "$remote/$source"; done < <(find src/jolt src/cljc src/clj -type f)
+while IFS= read -r source <&3; do sync_file "$source" "$remote/$source"; done 3< <(find src/jolt src/cljc src/clj -type f)
 sync_file tools/earth-moon-android/render.clj "$remote/render.clj"
 stage=build/demo/earth-moon-android
 mkdir -p "$stage"
