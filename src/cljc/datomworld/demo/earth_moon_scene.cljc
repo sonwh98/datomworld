@@ -29,6 +29,13 @@
      :cljd (math/sin x)))
 
 
+(defn- floor
+  [x]
+  #?(:clj (Math/floor x)
+     :cljs (js/Math.floor x)
+     :cljd (.floorToDouble (double x))))
+
+
 (defn- rotate-x
   [[x y z] a]
   (let [c (cos a) s (sin a)] [x (- (* y c) (* z s)) (+ (* y s) (* z c))]))
@@ -111,6 +118,53 @@
 (def ^:private earth-rings (ring-mesh 2.6 3.8 96))
 
 
+(def ^:private base-camera-position [0.0 2.8 11.0])
+(def ^:private base-camera-pitch -0.24)
+
+(def orbit-pitch-limit
+  "Greatest camera elevation, in radians, an orbit may reach. The rig orbits about
+   the world origin, so the limit keeps the camera clear of looking straight down
+   the pole and of the ring plane's edge-on singularity."
+  1.2)
+
+
+(defn normalize-orbit
+  "Canonical form of an orbit {:yaw :pitch} in radians: yaw wrapped into
+   [-pi, pi) (a yaw already in range is returned unchanged) and pitch clamped to
+   +/- orbit-pitch-limit. nil is the zero orbit."
+  [orbit]
+  (let [yaw (double (get orbit :yaw 0.0))
+        t (+ yaw pi)
+        yaw (if (< (- pi) yaw pi)
+              yaw
+              (- (- t (* 2.0 pi (floor (/ t (* 2.0 pi))))) pi))]
+    {:yaw yaw
+     :pitch (max (- orbit-pitch-limit)
+                 (min orbit-pitch-limit (double (get orbit :pitch 0.0))))}))
+
+
+(defn orbit-camera
+  "Camera op fields for an orbit of the demo's base camera rig about the world
+   origin. The orbit turns the whole rig (position and aim together) by
+   Rot_Y(yaw) * Rot_X(-pitch): yaw turns it around +Y, and pitch is the camera's
+   elevation (positive raises it), clamped to orbit-pitch-limit. Because the turn
+   is rigid the scene stays framed exactly as the base camera frames it; the
+   directional light is not turned, so orbiting reveals the night side. nil, or a
+   zero orbit, returns the literal base camera fields, so frames without an orbit
+   are unchanged."
+  [orbit]
+  (let [{:keys [yaw pitch]} (normalize-orbit orbit)]
+    (if (and (zero? yaw) (zero? pitch))
+      {:camera3d/position base-camera-position
+       :camera3d/rotation [base-camera-pitch 0.0 0.0]}
+      ;; The camera op composes T(position) * Rz * Ry * Rx, so
+      ;; Rot_Y(yaw) * Rot_X(base pitch - pitch) is the base rig turned rigidly,
+      ;; and the position is the base position turned the same way.
+      (let [[x y z] (rotate-y (rotate-x base-camera-position (- pitch)) yaw)]
+        {:camera3d/position [x y z]
+         :camera3d/rotation [(- base-camera-pitch pitch) yaw 0.0]}))))
+
+
 (defn- transformed-mesh
   [{:keys [radius translate rotate]} op]
   [{:op/kind :transform/push
@@ -128,21 +182,24 @@
    re-packing vertices on the CPU each frame. The optional textures map passes
    opaque per-host texture handles (e.g. Flutter GPU textures) through to the
    mesh ops as :texture/source. When called without textures, the meshes render
-   with their :fill color."
+   with their :fill color. The optional :camera/orbit ({:yaw :pitch}, radians)
+   orbits the base camera rig about the origin (see orbit-camera); without it the
+   camera op is exactly the demo's base camera."
   ([seconds] (frame-from-seconds seconds nil))
-  ([seconds {:keys [earth-tex moon-tex ring-tex]}]
+  ([seconds {:keys [earth-tex moon-tex ring-tex camera/orbit]}]
    (let [orbit-a (* seconds 0.82)
          moon-pos [(* 4.7 (cos orbit-a)) (* 0.42 (sin orbit-a))
                    (* 2.0 (sin orbit-a))]
          moon-behind-earth? (neg? (nth moon-pos 2))
          base-frame [{:op/kind :frame/clear, :color [0.015 0.018 0.04 1.0]}
-                     {:op/kind :camera3d/set,
-                      :camera3d/projection :perspective,
-                      :camera3d/fov 48.0,
-                      :camera3d/near 0.1,
-                      :camera3d/far 80.0,
-                      :camera3d/position [0.0 2.8 11.0],
-                      :camera3d/rotation [-0.24 0.0 0.0]}
+                     (cond-> {:op/kind :camera3d/set,
+                              :camera3d/projection :perspective,
+                              :camera3d/fov 48.0,
+                              :camera3d/near 0.1,
+                              :camera3d/far 80.0,
+                              :camera3d/position [0.0 2.8 11.0],
+                              :camera3d/rotation [-0.24 0.0 0.0]}
+                       orbit (merge (orbit-camera orbit)))
                      {:op/kind :state/depth-test, :enabled true}
                      {:op/kind :state/depth-write, :enabled true}
                      {:op/kind :state/lighting-enable, :enabled true}

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher icon: the Earth/Moon demo as static launcher art (an earth, its
+     ring, and the moon). Everything drawn at runtime comes from the program. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- ring, behind the earth -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M50,56 m-34,0 a34,12 -25 1 0 68,0 a34,12 -25 1 0 -68,0"
+        android:strokeColor="#D9C89A"
+        android:strokeWidth="1.6" />
+    <!-- earth -->
+    <path
+        android:fillColor="#4C9BE8"
+        android:pathData="M30,56 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0" />
+    <path
+        android:fillColor="#7CCB8C"
+        android:pathData="M36,47 c4,-4 10,-4 12,0 c2,4 -2,8 -6,8 c-5,0 -10,-4 -6,-8 z" />
+    <path
+        android:fillColor="#7CCB8C"
+        android:pathData="M44,63 c5,-2 12,0 12,5 c0,4 -6,7 -11,5 c-5,-2 -6,-8 -1,-10 z" />
+    <!-- moon -->
+    <path
+        android:fillColor="#C9C6BE"
+        android:pathData="M71,36 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+    <path
+        android:fillColor="#B3B0A8"
+        android:pathData="M78,34 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0" />
+</vector>
