@@ -1,15 +1,18 @@
 (ns datomworld.demo.earth-moon-input
   "Portable dao.gui.event playback controller for the Earth/Moon demo.
-   Shared across JVM, Web, Flutter, and Jolt (macOS/Windows):
+   Shared across JVM, Web, Flutter, and Jolt (macOS/Windows/Android):
    - Horizontal drag (:dao.gui.event/pan) scrubs simulated time forwards/backwards
+   - With {:drag-action :orbit} a drag instead turns the orbit :camera (yaw on
+     horizontal drag, clamped pitch on vertical drag); time keeps animating
    - Tap/click (:dao.gui.event/tap) or Space toggles play/pause
    - Left/Right arrows play backwards/forwards; Up/Down adjust speed (0.25x..4x)
-   - R resets to t=0, 1.0x forward, playing"
+   - R resets to t=0, 1.0x forward, playing, camera back at the base orbit"
   (:require [clojure.string :as string]
             [dao.gui.event :as event]
             [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb]
-            [datomworld.demo.earth-moon-scene :as scene]))
+            [datomworld.demo.earth-moon-scene :as scene])
+  #?(:cljd (:require ["dart:math" :as math])))
 
 
 (def surface-node ::earth-moon-surface)
@@ -17,8 +20,19 @@
 (def profile-id 1)
 (def queue-limit 64)
 (def scrub-seconds-per-width 12.0)
+(def orbit-radians-per-width
+  "Orbit turn, in radians, for a drag across the whole logical viewport width."
+  #?(:clj Math/PI
+     :cljs js/Math.PI
+     :cljd math/pi))
 (def min-rate 0.25)
 (def max-rate 4.0)
+
+
+(def drag-actions
+  "What a one-contact drag does: :scrub (the default) scrubs simulated time;
+   :orbit turns the camera rig around the scene and leaves time animating."
+  #{:scrub :orbit})
 
 (def ^:private focus-command
   {:subscription/op :focus/set
@@ -30,7 +44,8 @@
   {:seconds 0.0
    :rate 1.0
    :animating? true
-   :scrubbing? false})
+   :scrubbing? false
+   :camera {:yaw 0.0 :pitch 0.0}})
 
 
 (def profile-thresholds
@@ -250,18 +265,22 @@
 
 
 (defn initial
-  [metrics]
-  (let [vp (viewport metrics)
-        st {:metrics metrics
-            :ids {:generation-id 1 :coordinate-space-id 1 :frame-id 1}
-            :runtime-seq 0
-            :time-us -1
-            :key-seq -1
-            :pointer-seq -1
-            :pending []
-            :contacts #{}
-            :playback initial-playback}]
-    (enqueue-values st (boot-values (:ids st) vp))))
+  ([metrics] (initial metrics nil))
+  ([metrics {:keys [drag-action] :or {drag-action :scrub}}]
+   (when-not (contains? drag-actions drag-action)
+     (throw (ex-info "earth-moon: unknown drag action" {:drag-action drag-action})))
+   (let [vp (viewport metrics)
+         st {:metrics metrics
+             :ids {:generation-id 1 :coordinate-space-id 1 :frame-id 1}
+             :runtime-seq 0
+             :time-us -1
+             :key-seq -1
+             :pointer-seq -1
+             :pending []
+             :contacts #{}
+             :drag-action drag-action
+             :playback initial-playback}]
+     (enqueue-values st (boot-values (:ids st) vp)))))
 
 
 (defn presented
@@ -351,29 +370,54 @@
     st))
 
 
+(defn apply-orbit-delta
+  "Turn the orbit camera by one :pan payload :delta, a per-packet increment in
+   logical pixels. The scene follows the pointer the way a globe does: dragging
+   right turns the rig so its face moves right (camera yaw decreases), and
+   dragging up tips its top away (camera elevation decreases)."
+  [camera {:keys [x y]} viewport-width]
+  (let [k (/ orbit-radians-per-width (max 1.0 (double (or viewport-width 800.0))))]
+    (scene/normalize-orbit
+     {:yaw (- (double (get camera :yaw 0.0)) (* (double (or x 0.0)) k))
+      :pitch (- (double (get camera :pitch 0.0)) (* (double (or y 0.0)) k))})))
+
+
 (defn reduce-gesture
   "Apply a dao.gui.event gesture to playback state:
-   - :pan scrubs :seconds forwards (dx > 0) or backwards (dx < 0)
+   - :pan scrubs :seconds forwards (dx > 0) or backwards (dx < 0) under the
+     default :scrub drag action; under :orbit it turns the :camera instead and
+     leaves :seconds and :scrubbing? alone
    - :tap toggles :animating?"
-  [playback gesture viewport-width]
-  (let [w (max 1.0 (double (or viewport-width 800.0)))]
-    (case (:gesture/kind gesture)
-      :pan
-      (case (:phase gesture)
-        (:start :update)
-        (let [dx (double (or (get-in gesture [:payload :delta :x]) 0.0))
-              dsec (* dx (/ scrub-seconds-per-width w))]
-          (-> playback
-              (assoc :scrubbing? true)
-              (update :seconds + dsec)))
-        (:end :cancel)
-        (assoc playback :scrubbing? false)
-        playback)
-      :tap
-      (if (= :recognized (:phase gesture))
-        (update playback :animating? not)
-        playback)
-      playback)))
+  ([playback gesture viewport-width]
+   (reduce-gesture playback gesture viewport-width :scrub))
+  ([playback gesture viewport-width drag-action]
+   (case (:gesture/kind gesture)
+     :pan
+     (case drag-action
+       :orbit
+       (case (:phase gesture)
+         (:start :update)
+         (update playback :camera apply-orbit-delta (get-in gesture [:payload :delta])
+                 viewport-width)
+         playback)
+       :scrub
+       (let [w (max 1.0 (double (or viewport-width 800.0)))]
+         (case (:phase gesture)
+           (:start :update)
+           (let [dx (double (or (get-in gesture [:payload :delta :x]) 0.0))
+                 dsec (* dx (/ scrub-seconds-per-width w))]
+             (-> playback
+                 (assoc :scrubbing? true)
+                 (update :seconds + dsec)))
+           (:end :cancel)
+           (assoc playback :scrubbing? false)
+           playback))
+       (throw (ex-info "earth-moon: unknown drag action" {:drag-action drag-action})))
+     :tap
+     (if (= :recognized (:phase gesture))
+       (update playback :animating? not)
+       playback)
+     playback)))
 
 
 (defn reduce-keyboard
@@ -437,7 +481,8 @@
                 evt (:event value)
                 st (if (= k :dispatch)
                      (case (:event/kind evt)
-                       :gesture (update st :playback reduce-gesture evt w)
+                       :gesture (update st :playback reduce-gesture evt w
+                                        (:drag-action st :scrub))
                        :keyboard (update st :playback reduce-keyboard evt)
                        st)
                      st)]

@@ -37,15 +37,18 @@
 
 
 (defn- lowered-frame
-  "The demo's t=0 lowered frame with every texture source realized."
-  []
-  (lower/lower-frame (scene/frame-from-seconds 0.0
-                                               {:earth-tex :earth
-                                                :moon-tex :moon
-                                                :ring-tex :ring})
-                     {:viewport-width 800
-                      :viewport-height 600
-                      :resource-cache (realized-cache)}))
+  "The demo's t=0 lowered frame with every texture source realized. opts add
+   scene options, e.g. {:camera/orbit {:yaw :pitch}}."
+  ([] (lowered-frame nil))
+  ([opts]
+   (lower/lower-frame (scene/frame-from-seconds 0.0
+                                               (merge {:earth-tex :earth
+                                                       :moon-tex :moon
+                                                       :ring-tex :ring}
+                                                      opts))
+                      {:viewport-width 800
+                       :viewport-height 600
+                       :resource-cache (realized-cache)})))
 
 
 (defn- fake-resources
@@ -61,8 +64,9 @@
 
 
 (defn- encode-frame
-  [req]
-  (let [lowered (lowered-frame)
+  ([req] (encode-frame req nil))
+  ([req opts]
+   (let [lowered (lowered-frame opts)
         draws (vec (mapcat :draws (:passes lowered)))
         arenas (mac/arenas config draws caps)
         resources (fake-resources draws)
@@ -74,7 +78,7 @@
         commands (mac/commands config req lowered resources pipelines 10 11
                                (:slices arenas))]
     {:commands commands :arenas arenas :draws draws :resources resources
-     :lowered lowered}))
+     :lowered lowered})))
 
 
 (deftest procedural-textures-are-deterministic-and-opaque
@@ -277,3 +281,43 @@
                    (catch #?(:cljd Object :cljs :default :clj Exception) e e))]
     (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
     (is (re-find #"earth-moon/commands.*scissor.*:w" (ex-message error)))))
+
+
+(defn- camera-op
+  [frame]
+  (some #(when (= :camera3d/set (:op/kind %)) %) frame))
+
+
+(deftest orbit-camera-turns-the-whole-rig-about-the-origin
+  (let [origin-in-camera (fn [op] (subvec (m/camera-view-matrix op) 12 15))
+        base-origin (origin-in-camera (camera-op (scene/frame-from-seconds 0.0)))
+        near? (fn [a b] (< (* (- a b) (- a b)) 1e-18))]
+    (is (neg? (nth base-origin 2)) "the scene sits in front of the base camera")
+    (doseq [[yaw pitch] [[0.0 0.3]
+                         [0.0 (- scene/orbit-pitch-limit)]
+                         [(/ m/PI 2) 0.0]
+                         [(- (/ m/PI 2)) 0.7]
+                         [m/PI 0.0]
+                         [-2.5 scene/orbit-pitch-limit]]]
+      (let [op (camera-op (scene/frame-from-seconds
+                           0.0 {:camera/orbit {:yaw yaw :pitch pitch}}))]
+        ;; A rigid turn about the origin maps the origin to itself, so the view
+        ;; matrix must place it exactly where the base camera's view does.
+        (is (every? true? (map near? base-origin (origin-in-camera op)))
+            (str "orbit " [yaw pitch] " keeps the scene where the base camera frames it"))))))
+
+
+(deftest orbit-frame-encodes-through-the-demo-pipeline
+  (let [base (encode-frame 7)
+        zero (encode-frame 7 {:camera/orbit {:yaw 0.0 :pitch 0.0}})
+        turned (encode-frame 7 {:camera/orbit {:yaw 1.0 :pitch 0.3}})
+        uniforms-of (fn [{:keys [arenas]}] (:uniform-bytes arenas))
+        ops-of (fn [{:keys [commands]}] (mapv :op (:records (b/decode-commands commands))))]
+    (is (bytes/equal? (:commands base) (:commands zero))
+        "a zero orbit encodes byte-identically to the frame without one")
+    (is (bytes/equal? (uniforms-of base) (uniforms-of zero))
+        "a zero orbit leaves the per-draw transforms untouched")
+    (is (not (bytes/equal? (uniforms-of base) (uniforms-of turned)))
+        "a real orbit changes the per-draw transforms")
+    (is (= (ops-of base) (ops-of turned))
+        "a real orbit issues the same passes, draws and bindings in the same order")))
