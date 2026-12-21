@@ -261,7 +261,7 @@
           initial-metrics (if shell ((:metrics shell)) {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
           state (atom {:metrics initial-metrics
                        :next-res 1 :next-req 1 :format format :resources {} :buffers {} :pipelines {} :mesh-cache {}})
-          gui (atom (-> (em-input/initial initial-metrics) em-input/open-runtime! em-input/pump!))
+          gui (atom (-> (em-input/initial initial-metrics {:drag-action :orbit}) em-input/open-runtime! em-input/pump!))
           button-masks (atom {})
           _ (when shell
               (swap! state assoc :poll-window!
@@ -319,7 +319,9 @@
                                 (terminal/put-frame!
                                   runner/frame-stream
                                   (scene/frame-from-seconds (get-in @gui [:playback :seconds])
-                                                            (runner/current-textures))))))
+                                                            (assoc (runner/current-textures)
+                                                                   :camera/orbit (scene/normalize-orbit
+                                                                                   (get-in @gui [:playback :camera]))))))))
                         binding (step! binding)
                         remaining (- 16 (- (sdl/ticks) tick))]
                     (if (= :exit (:last-outcome binding))
