@@ -342,6 +342,13 @@ clj -M:cljs -m shadow.cljs.devtools.cli release <build-id>  # production release
 
 # ClojureDart
 clj -M:clojuredart:cljd compile
+bb build:demo-cljd     # Flutter demo compile (datomworld.demo.main = all five
+                       # demos; args select namespaces). Clean-checkout safe:
+                       # depends on gen:antlr. A raw cljd compile in a FRESH
+                       # worktree needs `bb gen:antlr` first — see
+                       # "Scratch-clone first-run gaps" item 4.
+clj -M:clojuredart:dbg <ns>   # diagnostic compile: prints the full exception
+                       # chain a plain cljd compile hides behind "Faulty form"
 
 # Linting
 clj -M:kondo --lint <path>
@@ -763,6 +770,28 @@ first lane:
    `dart-gate-shape-fix` conversion) and the PHP ticks directive parse
    (5ae34f5c's missing `:cljd` branch crashed the cljd compile of
    `yang.php.antlr.lower`; fixed 795f8d85).
+4. **Raw `clj -M:clojuredart:cljd compile datomworld.demo.*` in a fresh
+   worktree** — the demos' `yin.repl.flutter` closure (via
+   `yin.repl.frontends` → `yang.python.antlr.parser`) requires the
+   generated Dart recognizers `lib/antlr/python3/Python3Lexer.dart` and
+   `Python3Parser.dart`. `/lib/` is gitignored, so a fresh worktree has
+   none of them until `bb gen:antlr` runs. The failure signature is a
+   "Faulty form" with NO exception message while "compiling namespace
+   yin.repl.flutter": the root is `Can't find Dart lib:
+   package:datomworld_cljd/antlr/python3/…`, which
+   `cljd.build/print-exception` hides behind the blaming titles whenever
+   an emit-stack wrapper is present (measured 2026-12-22 on the
+   feat/flutter-ratification-packet worktree; master passed only because
+   its `lib/antlr/python3/` was warm). `rm -rf .clojuredart` and
+   `flutter pub get` do NOT help — the missing files are generated
+   sources, not compiler cache or pub state. Demos without
+   `yin.repl.flutter` in their closure (earth-moon, voxel, artifact)
+   compile fine, which makes the failure look namespace-specific.
+   Recipe: `bb gen:antlr` before the raw compile, or use
+   `bb build:demo-cljd` (depends on gen:antlr). Diagnose any
+   message-less cljd failure with `clj -M:clojuredart:dbg <ns>`
+   (src/dev/debug_cljd.clj): it prints the full cause chain and probes
+   the generated-libs resolution first.
 
 ### Merge verification: run the suite from a fresh clone, not the authoring worktree
 

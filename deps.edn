@@ -126,7 +126,9 @@
                                  ;; oracle backend: Datomic Local, in-process,
                                  ;; run in docker/oracle (dev-scope only)
                                  com.datomic/local {:mvn/version "1.0.301"}}}
-           :dbg {:extra-paths ["test"]
+           ;; Diagnostic cljd compile (src/dev/debug_cljd.clj): prints the full
+           ;; exception chain a plain cljd compile hides behind "Faulty form".
+           :dbg {:extra-paths ["src/dev"]
                  :main-opts ["-m" "debug-cljd"]
                  :cljd/opts {:kind :flutter :main datomworld.demo.main}}
            :cljd-yin-repl {:main-opts ["-m" "yin.repl.runner"]}
