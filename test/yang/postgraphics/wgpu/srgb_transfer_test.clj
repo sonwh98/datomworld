@@ -410,7 +410,7 @@
                               {:name name :at x :z z}))))
         lowest (apply min (map second coefficients))
         squares (reduce-kv (fn [total k [c p]]
-                             (+ total (* c (power (BigInteger/valueOf (long k)) 2)
+                             (+ total (* (abs c) (power (BigInteger/valueOf (long k)) 2)
                                          (pow2 (- p lowest)))))
                            BigInteger/ZERO coefficients)
         of-series (if (pos? lowest)
