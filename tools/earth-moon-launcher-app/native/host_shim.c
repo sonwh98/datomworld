@@ -52,8 +52,9 @@
 #define ATTACH_RETRY_MS 500
 #define RELAY_PROGRAM "demo/earth_moon_android.jolt"
 /* The SurfaceView contract: surfaceDestroyed must not return while the window
- * is still in use. The render thread normally releases it in milliseconds; the
- * bound only keeps a wedged GPU from freezing the UI thread for good. */
+ * is still in use. The render thread normally releases it in milliseconds; if
+ * a wedged GPU outlasts the bound, the process aborts rather than return and
+ * let the framework free a surface the swapchain may still present to. */
 #define RELEASE_WAIT_MS 10000
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -62,10 +63,11 @@ static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
 /* Argument slots of each ABI function, from the same table as the dispatch. */
 static const struct {
     int8_t in;
+    int8_t in_len;
     int8_t out;
     int8_t out_cap;
 } relay_slots[] = {
-#define RELAY_SLOTS(id, name, in, in_len, out, out_cap, call) {in, out, out_cap},
+#define RELAY_SLOTS(id, name, in, in_len, out, out_cap, call) {in, in_len, out, out_cap},
     RELAY_ABI_FUNCS(RELAY_SLOTS)
 #undef RELAY_SLOTS
 };
@@ -395,6 +397,17 @@ static int serve_client(int fd) {
         in = S.in_buf;
     }
 
+    /* The call's length argument must describe exactly the bytes delivered:
+     * the real library builds its input slice from that slot, so a client
+     * claiming more than it sent would read past the payload. The legitimate
+     * stub always frames the two equal. */
+    if (fn < RELAY_ABI_COUNT && relay_slots[fn].in >= 0 &&
+        a[relay_slots[fn].in_len] != (uint64_t)in_len) {
+        set_shim_error("relay: payload length does not match the length argument");
+        rc = -1;
+        goto respond;
+    }
+
     /* Every request, host calls included, first brings the real surface in step
      * with the live window, so facts never lag behind what the next GPU call
      * would do. */
@@ -617,8 +630,21 @@ static void *render_main(void *argument) {
                 LOGW("refusing a second relay client");
                 close(accepted);
             } else {
-                client = accepted;
-                LOGI("program connected");
+                struct ucred cred;
+                socklen_t cred_len = sizeof cred;
+                if (getsockopt(accepted, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0 ||
+                    cred.pid != S.child) {
+                    LOGW("refusing a relay client that is not the jolt child");
+                    close(accepted);
+                } else {
+                    client = accepted;
+                    /* The child connects once; closing the listener ends any
+                     * unauthenticated reconnection after it dies. */
+                    close(S.listen_fd);
+                    S.listen_fd = -1;
+                    unlink(S.sock_path);
+                    LOGI("program connected");
+                }
             }
         }
         if (idx_client >= 0 && fds[idx_client].revents != 0) {
@@ -750,6 +776,11 @@ static int start(const char *home, const char *lib_dir, int32_t dpi_milli) {
     strcpy(addr.sun_path, S.sock_path);
     rc = bind(S.listen_fd, (struct sockaddr *)&addr, sizeof addr);
     if (rc == 0) {
+        /* Owner-only, independent of the process umask: this socket is the
+         * child's door to the GPU. */
+        rc = chmod(S.sock_path, 0600);
+    }
+    if (rc == 0) {
         rc = listen(S.listen_fd, 1);
     }
     if (rc != 0) {
@@ -775,6 +806,13 @@ static int start(const char *home, const char *lib_dir, int32_t dpi_milli) {
     S.child = spawn_child();
     if (S.child < 0) {
         LOGE("could not start the program");
+        /* Stop the half-started shim on the render thread instead of leaving
+         * it waiting for a child that will never connect. */
+        pthread_mutex_lock(&g_mu);
+        S.stopping = 1;
+        S.release_request++;
+        pthread_mutex_unlock(&g_mu);
+        wake_render();
         return -1;
     }
     LOGI("started (home %s, libs %s, dpi %d/1000)", home, lib_dir, (int)S.dpi_milli);
@@ -839,7 +877,10 @@ JNIEXPORT void JNICALL Java_world_datom_earthmoon_Native_surfaceCreated(
  * window, as the SurfaceView contract requires before the surface goes away.
  * Android tears the surface down after onDestroy, so the render thread may
  * already be gone; then a window it never adopted is released right here (no
- * swapchain was ever bound to it, so a plain reference drop is all it takes). */
+ * swapchain was ever bound to it, so a plain reference drop is all it takes).
+ * A release that outlasts the bound aborts the process: an ABI-respecting
+ * detach can only run on the attaching thread, so returning would let the
+ * framework free a window the swapchain may still own. */
 JNIEXPORT void JNICALL Java_world_datom_earthmoon_Native_surfaceDestroyed(
     JNIEnv *env, jclass type) {
     struct timespec deadline;
@@ -879,7 +920,8 @@ JNIEXPORT void JNICALL Java_world_datom_earthmoon_Native_surfaceDestroyed(
         ANativeWindow_release(orphan);
     }
     if (timed_out) {
-        LOGE("surface release did not complete within %d ms", RELEASE_WAIT_MS);
+        LOGE("surface release did not complete within %d ms; aborting", RELEASE_WAIT_MS);
+        abort();
     }
 }
 
