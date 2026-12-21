@@ -97,3 +97,32 @@ done
 pull_status=skipped
 [[ "$pull" == no ]] || pull_status=ok
 echo "EARTH_MOON_ANDROID frames=$frames tick=$tick textures=$textures readback=PASS device-pull=$pull_status"
+# Visual output: convert the pulled 800x600 RGBA frames to PNG and open the first
+# one, so a run ends with the actual pixels WGPU rendered on Android on screen.
+if [[ "$pull" == yes ]]; then
+  python3 - "$stage" "$tick" "$frames" << 'PYEOF' || fail 7 "Frame PNG conversion failed"
+import os, struct, sys, zlib
+stage, tick, frames = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+W, H = 800, 600
+def png(path, w, h, rgba):
+    def chunk(tag, data):
+        c = tag + data
+        return struct.pack('>I', len(data)) + c + struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+    raw = b''.join(b'\x00' + rgba[y*w*4:(y+1)*w*4] for y in range(h))
+    with open(path, 'wb') as f:
+        f.write(b'\x89PNG\r\n\x1a\n'
+                + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0))
+                + chunk(b'IDAT', zlib.compress(raw, 6))
+                + chunk(b'IEND', b''))
+first = None
+for i in range(frames):
+    src = f'{stage}/earth-moon-gpu-tick{tick+i}.rgba'
+    dst = f'{stage}/earth-moon-gpu-tick{tick+i}.png'
+    if os.path.exists(src) and os.path.getsize(src) == W*H*4:
+        png(dst, W, H, open(src, 'rb').read())
+        first = first or dst
+        print(f'PNG {dst}')
+if first and sys.platform == 'darwin':
+    os.system(f'open {first!r}')
+PYEOF
+fi
