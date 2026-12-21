@@ -32,7 +32,8 @@ comparison is checked against those fingerprints, never assumed.
   compare DIR                      the verdict table and verdict.json; exit 0
                                    only when metal, chrome, vulkan, jolt and warp
                                    are present and every cell passes its class
-  selftest [DIR]                   the comparator's mutation checks
+  selftest [DIR]                   the comparator's mutation checks, then gate
+                                   G1's Sobel M1-M9 suite on synthetic frames
 """
 
 import argparse
@@ -451,9 +452,387 @@ def compare(directory):
     return 1
 
 
+# Sobel edge masking is not adopted. Gate G1-G5 (architect disposition of
+# 1797723000002, collab/dao-postgraphics) fixes its shape and leaves its
+# constants to the adoption calibration, so these are the selftest's scaffold
+# for that calibration and nothing else reads them. A 3x3 Sobel step answers
+# four times its height: t-edge 64 sees a 16/255 step, sixteen times the
+# gradient the M7 ramp produces. The edge tier is the loose tier's mean and
+# tile bounds four to eight times over, its area a fifth of the frame, lax on
+# purpose: a mutant it kills stays killed under any tighter calibration. The
+# suite prints what each mutant measures against it.
+SOBEL_SCAFFOLD = {"t-edge": 64, "edge tier": {"mean": 16, "outlier-percent": 8,
+                                              "tile-mean": 32, "area-percent": 20}}
+
+
+def sobel(planes, extent):
+    """The 3x3 Sobel gradient |Gx| + |Gy| of every pixel, the greatest over
+    the planes: one row-major bytes plane per channel, in its own units. A
+    frame-border pixel has no full neighbourhood and answers 0."""
+    width, height = extent
+    gradient = [0] * (width * height)
+    for plane in planes:
+        rows = [plane[at:at + width] for at in range(0, len(plane), width)]
+        across = [[0] + [row[x + 1] - row[x - 1] for x in range(1, width - 1)] + [0] for row in rows]
+        for y in range(1, height - 1):
+            above, here, below = across[y - 1], across[y], across[y + 1]
+            down = [rows[y + 1][x] - rows[y - 1][x] for x in range(width)]
+            side = [0] + [down[x - 1] + 2 * down[x] + down[x + 1] for x in range(1, width - 1)] + [0]
+            at = y * width
+            gradient[at:at + width] = [max(gradient[at + x], abs(above[x] + 2 * here[x] + below[x])
+                                           + abs(side[x])) for x in range(width)]
+    return gradient
+
+
+def dilate(flags, extent, radius=1):
+    """flags widened by radius pixels in every direction, a square element
+    clipped at the frame."""
+    width, height = extent
+    span, wide = 2 * radius + 1, width + 2 * radius
+    grown = bytearray((height + 2 * radius) * wide)
+    for pixel, flag in enumerate(flags):
+        if flag:
+            x, y = pixel % width + radius, pixel // width + radius
+            for row in range(y - radius, y + radius + 1):
+                grown[row * wide + x - radius:row * wide + x + radius + 1] = b"\x01" * span
+    return [bool(grown[(y + radius) * wide + x + radius])
+            for y in range(height) for x in range(width)]
+
+
+def edge_population(planes, extent, t_edge, radius=1):
+    """The edge population M of gate G2 from one frame's planes:
+    M = dilate(G >= T_edge, radius), True where a pixel is edge."""
+    return dilate([g >= t_edge for g in sobel(planes, extent)], extent, radius)
+
+
+def sobel_mutations(outlier, tile, tiers):
+    """Gate G1's M1-M9 suite: nine synthetic defect classes, each required to
+    fail for the reason its row names under the two-population model. The
+    interior population keeps the pinned classes verbatim and the edge
+    population answers to its own tier; a flat or NV12 frame is judged whole
+    (G4), NV12 per plane. A mutant must also land in the population its row
+    names and be swallowed by the derivation that row forbids, so no kill is
+    vacuous. Returns the number of failed checks."""
+    t_edge, edge_tier = SOBEL_SCAFFOLD["t-edge"], SOBEL_SCAFFOLD["edge tier"]
+    classes = {"strict": STRICT, **tiers}
+    side = 128
+    size = (side, side)
+    black, white, red, green, pale = ((0, 0, 0), (255, 255, 255), (255, 0, 0), (0, 255, 0),
+                                      (200, 200, 200))
+
+    def frame(extent, pixel):
+        """An opaque frame; pixel(x, y) answers an RGB triple."""
+        return bytes(channel for y in range(extent[1]) for x in range(extent[0])
+                     for channel in (*pixel(x, y), 255))
+
+    def channels_of(image):
+        return [image[k::4] for k in range(3)]
+
+    def edges(image, extent, threshold=t_edge, radius=1):
+        return edge_population(channels_of(image), extent, threshold, radius)
+
+    def gray_frame(plane):
+        """One 8-bit plane as an opaque frame, for the comparator's metrics."""
+        return bytes(value for sample in plane for value in (sample, sample, sample, 255))
+
+    def nv12_decode(y_plane, u_plane, v_plane, extent):
+        """NV12 to RGB, BT.601 limited range, each chroma sample filling its
+        2x2 luma block."""
+        width, half = extent[0], extent[0] // 2
+        out = bytearray()
+        for y in range(extent[1]):
+            for x in range(width):
+                at = (y // 2) * half + x // 2
+                luma = 1.164383 * (y_plane[y * width + x] - 16)
+                u, v = u_plane[at] - 128, v_plane[at] - 128
+                out.extend(min(255, max(0, round(c))) for c in (
+                    luma + 1.596027 * v, luma - 0.391762 * u - 0.812968 * v, luma + 2.017232 * u))
+                out.append(255)
+        return bytes(out)
+
+    def case(name, reference, candidate, extent, lands=None, fails=None, passes=(), clean=None,
+             hidden=(), planes=(), whole=False, facts=(), edge=None, note=""):
+        """One mutant against its reference. lands names the population every
+        changed pixel must be in (edge, interior or both) and turns the
+        two-population model on. fails and clean name bounds per (image,
+        population, class): the mutant is killed when a class fails on at
+        least one of its named bounds, and must not fail on a clean one."""
+        return {"name": name, "reference": reference, "candidate": candidate, "extent": extent,
+                "masked": lands is not None, "lands": lands, "fails": fails or {}, "passes": set(passes),
+                "clean": clean or {}, "hidden": list(hidden), "planes": list(planes), "whole": whole,
+                "facts": list(facts), "edge": edge, "note": note}
+
+    # A 200/255 bar from the frame's top to its bottom on black, pale so a
+    # delta has room either way. Its vertical edges answer at columns 29-30
+    # and 93-94, so the reference population is columns 28-31 and 92-95 and
+    # every tile column between is flat interior. M3 moves the bar one and
+    # two pixels right: either way every changed pixel stays inside that
+    # population, so the interior cannot see the shift and the edge tier
+    # must. M6 lifts a 3x32 patch of it by 3 and 4, three to five pixels from
+    # the left edge column and inside tile (1, 1), which holds no edge pixel;
+    # M8 noises tile (1, 2).
+    bar = lambda x, y: pale if 30 <= x <= 93 else black
+    bar_frame = frame(size, bar)
+    bar_edge = edges(bar_frame, size)
+    shifted = [frame(size, lambda x, y, d=d: pale if 30 + d <= x <= 93 + d else black) for d in (1, 2)]
+    leaks = [frame(size, lambda x, y, d=d: (200 + d,) * 3 if 33 <= x <= 35 and 32 <= y <= 63
+                   else bar(x, y)) for d in (3, 4)]
+
+    def noisy(x, y):
+        # +-30/255 impulses of one sign on sixteen 2x2 clumps: 6.25% of tile
+        # (1, 2). Clumped because at t-edge 64 an isolated impulse answers 60
+        # and would swell no candidate mask at all.
+        cell = ((x - 32) // 2, (y - 64) // 2)
+        if 32 <= x <= 63 and 64 <= y <= 95 and (5 * cell[0] + 13 * cell[1]) % 16 == 0:
+            return (230 if sum(cell) % 2 else 170,) * 3
+        return bar(x, y)
+
+    noisy_frame = frame(size, noisy)
+    noisy_edge = edges(noisy_frame, size)
+
+    # M1 recolours red to green on every reference Sobel edge pixel of a
+    # square's boundary, one pixel outside it and one inside. M2 erases a
+    # one-pixel stem.
+    square = lambda x, y: red if 32 <= x <= 95 and 32 <= y <= 95 else black
+    square_frame = frame(size, square)
+    ring = sobel(channels_of(square_frame), size)
+    recoloured = frame(size, lambda x, y: green if ring[y * side + x] >= t_edge else square(x, y))
+    stem = lambda x, y: white if x == 64 and 16 <= y <= 111 else black
+    stem_frame = frame(size, stem)
+    dropped = frame(size, lambda x, y: black)
+
+    # The M7 ramp: 64 to 96 over 256 px, quantized into 4/255 and 8/255 bands.
+    # A threshold at the ramp's own gradient, 4, is what M7 forbids.
+    ramp_size = (256, 64)
+    ramp_frame = frame(ramp_size, lambda x, y: (64 + round(x / 8),) * 3)
+    banded = [frame(ramp_size, lambda x, y, step=step: (64 + step * (x // (8 * step)),) * 3)
+              for step in (4, 8)]
+    ramp_gradient = sobel(channels_of(ramp_frame), ramp_size)
+    ramp_count = ramp_size[0] * ramp_size[1]
+    low_edge = dilate([g >= 4 for g in ramp_gradient], ramp_size)
+
+    # The M9 frame at 1080p: black left of column 960, white right of it, and
+    # a 16px red square either in the flat interior or across that edge. The
+    # rows are built once; a frame this size is spliced, not painted per pixel.
+    wide = (1920, 1080)
+    split_row = bytes(black + (255,)) * 960 + bytes(white + (255,)) * 960
+    wide_frame = split_row * wide[1]
+    wide_edge = edges(wide_frame, wide)
+
+    def stray(x0):
+        """The split frame with a 16px red square at column x0, rows 520-535."""
+        out = bytearray(wide_frame)
+        for y in range(520, 536):
+            at = 4 * (y * wide[0] + x0)
+            out[at:at + 64] = bytes(red + (255,)) * 16
+        return bytes(out)
+
+    strays = [stray(400), stray(952)]
+
+    # NV12 frames: Y full resolution, U and V at half. M4 is isoluminant, its
+    # chroma alternating red and cyan per sample; the mutant trades U for V on
+    # a 2x2 block of samples, a 4x4 luma block. M5 is a sharp black-to-white
+    # luma edge on neutral chroma; the mutant bleeds 40/255 of U and V for one
+    # sample column, two luma pixels, either side of the luma edge.
+    half = side // 2
+    chroma_size = (half, half)
+    y_flat = bytes([128]) * (side * side)
+    uv = [((16, 240), (240, 16))[(i + j) % 2] for j in range(half) for i in range(half)]
+    traded = list(uv)
+    for j in (8, 9):
+        for i in (8, 9):
+            traded[j * half + i] = uv[j * half + i][::-1]
+
+    def planes_of(samples):
+        return bytes(u for u, _ in samples), bytes(v for _, v in samples)
+
+    y_edge = bytes(16 if x < 64 else 235 for y in range(side) for x in range(side))
+    neutral = bytes([128]) * (half * half)
+    bleed = [(88, 168) if i in (31, 32) else (128, 128) for j in range(half) for i in range(half)]
+    nv12 = [(y_flat, planes_of(uv), planes_of(traded)), (y_edge, (neutral, neutral), planes_of(bleed))]
+    nv12_rgb = [[nv12_decode(y_plane, u, v, size) for u, v in pairs]
+                for y_plane, *pairs in nv12]
+
+    def plane_pairs(index):
+        """One never-masked comparison per NV12 plane (G4), Y at full size."""
+        y_plane, reference, candidate = nv12[index]
+        return [("Y", gray_frame(y_plane), gray_frame(y_plane), size, "unmasked", None)] + [
+            (name, gray_frame(reference[k]), gray_frame(candidate[k]),
+             chroma_size, "unmasked", None) for name, k in (("U", 0), ("V", 1))]
+
+    clean_interior = {("RGB", "interior", cls) for cls in classes}
+    # M1-M3: the defect lies wholly in the edge population, so the interior is
+    # clean and binary exclusion, which drops that population, would hide it.
+    exclusion_hides = {"passes": clean_interior, "note": "binary exclusion would hide it"}
+    # M6-M8: a flat frame, judged whole (G4) and, should a mask ever be laid
+    # on it, by the strict cap its interior keeps.
+    strict_leak = {("RGB", "interior", "strict"): {"max"}, ("RGB", "unmasked", "strict"): {"max"}}
+    edge_clean = {"passes": {("RGB", "edge", "edge tier")}, "whole": True}
+    chroma_strict = {(name, "unmasked", "strict"): {"max"} for name in ("U", "V", "RGB")}
+    # M1-M3 and M9: the bound or bounds each row names as the kill, in the
+    # edge tier's own vocabulary. M9's tile caps fail under every pinned tier
+    # while each frame-wide bound the tier names still holds.
+    edge_mean_or_tile = {("RGB", "edge", "edge tier"): {"mean", "tile"}}
+    tiles = {("RGB", "interior", tier): {"tile", "tile-outliers"} for tier in tiers}
+    frame_wide = {("RGB", "interior", tier): {name for name in bound if name != "tile-mean"}
+                  - {"outlier-percent"} | {"outliers"} for tier, bound in tiers.items()}
+    wide_dilation = edges(bar_frame, size, radius=5)
+    ramp_edge = edges(ramp_frame, ramp_size)
+    ramp_facts = [(f"t-edge {t_edge} masks none of the ramp", not any(ramp_edge)),
+                  (f"a t-edge at the ramp's own gradient of 4 would mask {sum(low_edge)}"
+                   f" of {ramp_count} pixels", sum(low_edge) * 2 == ramp_count)]
+    mutations = [
+        case("M1 edge_interior_color_swap", square_frame, recoloured, size, "edge",
+             fails=edge_mean_or_tile, edge=edges(square_frame, size), **exclusion_hides),
+        case("M2 thin_stroke_drop", stem_frame, dropped, size, "edge",
+             fails={("RGB", "edge", "edge tier"): {"tile"}},
+             edge=edges(stem_frame, size), **exclusion_hides),
+        case("M3 geom_shift_1px", bar_frame, shifted[0], size, "edge",
+             fails=edge_mean_or_tile, edge=bar_edge, **exclusion_hides),
+        case("M3 geom_shift_2px", bar_frame, shifted[1], size, "edge",
+             fails=edge_mean_or_tile, edge=bar_edge, **exclusion_hides),
+        case("M4 nv12_chroma_only_edge", *nv12_rgb[0], size, whole=True, fails=chroma_strict,
+             passes={("Y", "unmasked", "strict")} | {("RGB", "unmasked", tier) for tier in tiers},
+             planes=plane_pairs(0),
+             hidden=[("Sobel mask on the decoded frame", edges(nv12_rgb[0][0], size))],
+             facts=[("luma Sobel is blind: the Y plane answers no gradient",
+                     not any(sobel([y_flat], size)))],
+             note="every pinned tier would pass the decoded frame: the strict cap is its only kill"),
+        case("M5 nv12_chroma_bleed_at_luma_edge", *nv12_rgb[1], size, whole=True, fails=chroma_strict,
+             passes={("Y", "unmasked", "strict")}, planes=plane_pairs(1),
+             hidden=[("luma-edge mask", edge_population([y_edge], size, t_edge))]),
+        case("M6 flat_interior_leakage +3/255", bar_frame, leaks[0], size, "interior",
+             fails=strict_leak, edge=bar_edge, hidden=[("dilation radius of 5", wide_dilation)],
+             **edge_clean),
+        case("M6 flat_interior_leakage +4/255", bar_frame, leaks[1], size, "interior",
+             fails=strict_leak, edge=bar_edge, hidden=[("dilation radius of 5", wide_dilation)],
+             **edge_clean),
+        case("M7 low_contrast_gradient_banding 4/255", ramp_frame, banded[0], ramp_size, "interior",
+             fails=strict_leak, edge=ramp_edge, facts=ramp_facts, **edge_clean),
+        case("M7 low_contrast_gradient_banding 8/255", ramp_frame, banded[1], ramp_size, "interior",
+             fails=strict_leak, edge=ramp_edge, facts=ramp_facts, **edge_clean),
+        case("M8 mask_coverage_runaway_noise", bar_frame, noisy_frame, size, "interior",
+             fails=strict_leak, edge=bar_edge,
+             passes={("RGB", "edge", "edge tier"), ("RGB", "unmasked", "loose")}, whole=True,
+             hidden=[("candidate-only mask", noisy_edge),
+                     ("ungated union mask", [a or b for a, b in zip(bar_edge, noisy_edge)])],
+             facts=[(f"the noise grows the candidate's own edge population to "
+                     f"{sum(noisy_edge) / sum(bar_edge):.1f} times the reference's", True)],
+             note="the loose tier would pass it: the strict cap is what keeps it visible"),
+        case("M9 single_tile_defect_dilution, interior square", wide_frame, strays[0], wide,
+             "interior", fails=tiles, clean=frame_wide, edge=wide_edge,
+             note="frame-wide mean and outlier share pass: only the tile caps see it"),
+        case("M9 single_tile_defect_dilution, square across the edge", wide_frame, strays[1], wide,
+             "both", fails={**tiles, ("RGB", "edge", "edge tier"): {"tile"}}, clean=frame_wide,
+             edge=wide_edge, note="the tile caps see it in both populations"),
+    ]
+
+    # The model stands on its gradient: on a probe with no pattern to it, the
+    # separable pass must answer the kernels written out.
+    probe_size = (9, 7)
+    probe = frame(probe_size, lambda x, y: ((x * 71 + y * 13) % 256, (3 * x * y + y) % 256,
+                                            (x + 2 * y) ** 2 % 256))
+    kernels = (((-1, 0, 1), (-2, 0, 2), (-1, 0, 1)), ((-1, -2, -1), (0, 0, 0), (1, 2, 1)))
+
+    def convolved(plane, kernel):
+        return [0 if x in (0, probe_size[0] - 1) or y in (0, probe_size[1] - 1) else sum(
+            kernel[j][i] * plane[(y + j - 1) * probe_size[0] + x + i - 1] for j in range(3) for i in range(3))
+            for y in range(probe_size[1]) for x in range(probe_size[0])]
+
+    answers = [[convolved(plane, kernel) for kernel in kernels] for plane in channels_of(probe)]
+    expected = [max(sum(abs(answer[at]) for answer in plane) for plane in answers)
+                for at in range(probe_size[0] * probe_size[1])]
+    gradient_holds = sobel(channels_of(probe), probe_size) == expected
+    print(f"{'PASS' if gradient_holds else 'FAIL'} Sobel gradient answers the 3x3 kernels on a 9x7 probe")
+
+    killed = 0
+    for mutant in mutations:
+        reference, candidate, extent = mutant["reference"], mutant["candidate"], mutant["extent"]
+        changed = [p for p in range(extent[0] * extent[1])
+                   if reference[4 * p:4 * p + 3] != candidate[4 * p:4 * p + 3]]
+        edge = None
+        if mutant["masked"]:
+            edge = mutant["edge"] if mutant["edge"] is not None else edges(reference, extent)
+        judged, measured = {}, {}
+        pairs = [("RGB", reference, candidate, extent, "unmasked", None)] if mutant["whole"] else []
+        if edge is not None:
+            pairs.append(("RGB", reference, candidate, extent, "interior", [not e for e in edge]))
+            if any(edge):
+                pairs.append(("RGB", reference, candidate, extent, "edge", edge))
+            else:
+                # An empty population holds no pixel to measure and fails nothing.
+                judged["RGB", "edge", "edge tier"] = []
+        pairs += mutant["planes"]
+        for name, left, right, extent_of, population, mask in pairs:
+            m = metrics(left, right, extent_of, outlier, tile, mask)
+            measured[name, population] = m
+            if population == "edge":
+                coverage = 100 * sum(mask) / len(mask)
+                judged[name, population, "edge tier"] = judge(m, edge_tier, outlier) + (
+                    [] if coverage <= edge_tier["area-percent"]
+                    else [f"area {coverage:.6g} > {edge_tier['area-percent']}"])
+            else:
+                judged.update({(name, population, cls): judge(m, bound, outlier)
+                               for cls, bound in classes.items()})
+
+        # The mutant's row, check by check; it is killed when every one holds.
+        checks = []
+
+        def expect(good, text):
+            checks.append((good, text))
+
+        def names_of(key):
+            return {failed.split()[0] for failed in judged.get(key, [])}
+
+        def measured_of(bounds, key):
+            m = measured.get(key[:2], {})
+            return ", ".join(f"{name} {m[name]:.6g}" if name in m else name for name in sorted(bounds))
+
+        expect(changed, f"{len(changed)} px changed")
+        if edge is not None:
+            on_edge = sum(1 for p in changed if edge[p])
+            area = f"the edge population is {100 * sum(edge) / len(edge):.4g}% of the frame"
+            if mutant["lands"] == "edge":
+                expect(on_edge == len(changed), f"every changed pixel in the edge population ({area})")
+            elif mutant["lands"] == "interior":
+                expect(on_edge == 0, f"no changed pixel in the edge population ({area})")
+            else:
+                expect(0 < on_edge < len(changed), f"{on_edge} changed pixels in the edge population and "
+                                                  f"{len(changed) - on_edge} outside it ({area})")
+        for key, bounds in mutant["fails"].items():
+            killed_by = bounds & names_of(key)
+            if killed_by:
+                held = f" (holds {measured_of(bounds - killed_by, key)})" if bounds - killed_by else ""
+                expect(True, f"{'/'.join(key)} fails {measured_of(killed_by, key)}{held}")
+            else:
+                expect(False, f"{'/'.join(key)} fails none of {measured_of(bounds, key)}")
+        if mutant["passes"]:
+            expect(all(not judged.get(key) for key in mutant["passes"]),
+                   ", ".join("/".join(key) for key in sorted(mutant["passes"])) + " pass")
+        for key, bounds in mutant["clean"].items():
+            expect(not bounds & names_of(key),
+                   f"{'/'.join(key)} keeps {measured_of(bounds, key)} within its bounds")
+        for label, population in mutant["hidden"]:
+            article = "an" if label[0] in "aeiou" else "a"
+            expect(all(population[p] for p in changed),
+                   f"{article} {label} would swallow every changed pixel")
+        for text, good in mutant["facts"]:
+            expect(good, text)
+        ok = all(good for good, _ in checks)
+        killed += ok
+        print(f"{'PASS' if ok else 'FAIL'} {mutant['name']}, {'' if ok else 'NOT '}killed as required: "
+              + "; ".join(text if good else "UNMET " + text for good, text in checks
+                          + ([(True, mutant["note"])] if ok and mutant["note"] else [])))
+    print(f"M1-M9 mutation suite: {killed} of {len(mutations)} mutants in "
+          f"{len({mutant['name'].split()[0] for mutant in mutations})} classes fail as the table requires "
+          f"(t-edge {t_edge}, edge tier {edge_tier})")
+    return len(mutations) - killed + (not gradient_holds)
+
+
 def selftest(manifest_path):
     """Mutation checks of the comparator on synthetic frames: the axis-aligned
-    checkerboard plus the amendment's gamma-drift and chroma-siting falsifiers."""
+    checkerboard plus the amendment's gamma-drift and chroma-siting falsifiers,
+    then gate G1's Sobel M1-M9 suite."""
     if manifest_path and manifest_path.exists():
         manifest = json.loads(manifest_path.read_text())
         outlier, tile, tiers = manifest["outlier-delta"], manifest["tile"], manifest["tiers"]
@@ -566,6 +945,7 @@ def selftest(manifest_path):
               f"outliers {m['outliers']:.4f}%, tile {m['tile']:.4f}; fails "
               + "; ".join(f"{tier}: {', '.join(b.split()[0] for b in failed) or '-'}"
                           for tier, failed in sorted(judged.items())))
+    failed += sobel_mutations(outlier, tile, tiers)
     print("selftest PASS" if not failed else "selftest FAIL")
     return 1 if failed else 0
 
