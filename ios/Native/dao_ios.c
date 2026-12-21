@@ -53,6 +53,9 @@ static double g_gesture_dx, g_gesture_dy, g_gesture_seconds;
 // The controller's orbit camera as last relayed by the driver.
 static double g_camera_yaw, g_camera_pitch;
 static int g_exit_valid = 0, g_exit_code = -1;
+// The host asks the loop to end at its next tick. A bounded test run ends by
+// what it has observed instead of by a frame count it cannot time in advance.
+static int32_t g_stop_requested;
 
 static double monotonic_ms(void) {
     return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000.0;
@@ -124,6 +127,9 @@ void dao_ios_record_exit(int code) {
     g_exit_code = code;
     g_exit_valid = 1;
 }
+
+void dao_ios_request_stop(void) { g_stop_requested = 1; }
+int32_t dao_ios_stop_requested(void) { return g_stop_requested; }
 
 // ---- portable program -> host -----------------------------------------------
 

@@ -1,0 +1,20 @@
+DAO_IOS_ACTIVITY state=1
+DAO_IOS_ACTIVITY state=1
+DAO_IOS_SURFACE state=1 pixels=1206x2622 scale=3.000 epoch=1
+DAO_IOS_SURFACE state=1 pixels=1206x2622 scale=3.000 epoch=2
+DAO_IOS_BOOT root=/Users/sto/Library/Developer/CoreSimulator/Devices/CE148143-6605-4730-BD87-7245E99776E6/data/Containers/Bundle/Application/539337BF-9FE2-4B42-8CEB-CC48315FF224/DatomWorld.app
+EARTH_MOON_IOS_MACHINE tpb64l #t runtime-up-ms=155260
+LAYOUT PASS actual=1 library=/Users/sto/Library/Developer/CoreSimulator/Devices/CE148143-6605-4730-BD87-7245E99776E6/data/Containers/Bundle/Application/539337BF-9FE2-4B42-8CEB-CC48315FF224/DatomWorld.app/DatomWorld
+SURFACE UIKit extent=1206x2622 scale=3.0 format=2 epoch=2
+CAPS {:version 1, :enabled-features [0 0], :compression/features #{}, :formats {1 {:renderable? true, :blendable? true, :filterable? true}, 2 {:renderable? true, :blendable? true, :filterable? true}, 3 {:renderable? true, :blendable? true, :filterable? true}, 4 {:renderable? true, :blendable? false, :filterable? false}, 5 {:renderable? true, :blendable? false, :filterable? false}}, :min_uniform_buffer_offset_alignment 64, :min_storage_buffer_offset_alignment 64, :max_texture_dimension_2d 8192, :max_storage_buffer_binding_size 268435456, :max_bind_groups 8}
+procedural textures (no staged RGBA assets)
+EARTH_MOON_IOS_READY drag=orbit textures=procedural
+EARTH_MOON_IOS_FRAME frames=0 seconds=2.0371022075414656E-5 camera={:yaw 0.0, :pitch 0.0} skipped=0
+DAO_IOS_ACTIVITY state=1
+DAO_IOS_SURFACE state=1 pixels=1206x2622 scale=3.000 epoch=3
+SURFACE UIKit extent=1206x2622 scale=3.0 format=2 epoch=3
+EARTH_MOON_IOS_FRAME frames=30 seconds=8.987228725596516 camera={:yaw 0.0, :pitch 0.0} skipped=0
+EARTH_MOON_IOS_FRAME frames=60 seconds=17.981899142070116 camera={:yaw 0.0, :pitch 0.0} skipped=0
+EARTH_MOON_IOS_FRAME frames=90 seconds=27.014214737827334 camera={:yaw 0.0, :pitch 0.0} skipped=0
+EARTH_MOON_IOS_FRAME frames=120 seconds=36.05992205569223 camera={:yaw 0.0, :pitch 0.0} skipped=0
+EARTH_MOON_IOS_FRAME frames=150 seconds=45.13021699949876 camera={:yaw 0.0, :pitch 0.0} skipped=0

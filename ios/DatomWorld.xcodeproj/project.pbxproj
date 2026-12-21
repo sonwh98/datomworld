@@ -12,6 +12,7 @@
 		AAAA00000000000000000003 /* Resources */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Resources; sourceTree = "<group>"; };
 		AAAA00000000000000000004 /* Tests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Tests; sourceTree = "<group>"; };
 		AAAA00000000000000000005 /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = UITests; sourceTree = "<group>"; };
+		AAAA00000000000000000006 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup */
 
 /* Begin PBXFrameworksBuildPhase */
@@ -29,6 +30,7 @@
 				AAAA00000000000000000003 /* Resources */,
 				AAAA00000000000000000004 /* Tests */,
 				AAAA00000000000000000005 /* UITests */,
+				AAAA00000000000000000006 /* Shared */,
 				CCCC00000000000000000003 /* Support */,
 				CCCC00000000000000000002 /* Products */,
 			);
@@ -75,6 +77,7 @@
 				AAAA00000000000000000001 /* App */,
 				AAAA00000000000000000002 /* Native */,
 				AAAA00000000000000000003 /* Resources */,
+				AAAA00000000000000000006 /* Shared */,
 			);
 			name = DatomWorld;
 			packageProductDependencies = ();
@@ -101,7 +104,10 @@
 			buildPhases = (BBBB00000000000000000009 /* Sources */, BBBB00000000000000000003 /* Frameworks */,);
 			buildRules = ();
 			dependencies = (999900000000000000000003 /* PBXTargetDependency */,);
-			fileSystemSynchronizedGroups = (AAAA00000000000000000005 /* UITests */,);
+			fileSystemSynchronizedGroups = (
+				AAAA00000000000000000005 /* UITests */,
+				AAAA00000000000000000006 /* Shared */,
+			);
 			name = DatomWorldUITests;
 			packageProductDependencies = ();
 			productName = DatomWorldUITests;

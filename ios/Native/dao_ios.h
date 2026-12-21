@@ -73,6 +73,10 @@ void dao_ios_clear_surface(void);
 // DAO_IOS_ACTIVE / DAO_IOS_BACKGROUND.
 void dao_ios_set_activity(int32_t state);
 
+// Ask a running loop to end at its next tick with status 0, the same way a
+// --frames budget ends it. Loop ownership is the host's.
+void dao_ios_request_stop(void);
+
 // Enter the archive-linked Chez + Jolt runtime on the calling thread, which
 // must be the main thread (the UIKit surface ABI requires it), and run the
 // driver in argv. Returns the driver's exit status after the loop ends: a
@@ -101,6 +105,7 @@ void dao_ios_camera(double *yaw, double *pitch);
 /// Pops the oldest raw fact (observation/tests). False when the queue is empty.
 bool dao_ios_pop_fact(dao_ios_pointer_fact *out);
 int64_t dao_ios_exit_code(void);      // last dao_ios_run result
+int32_t dao_ios_stop_requested(void); // 1 once dao_ios_request_stop was called
 
 #ifdef __cplusplus
 }

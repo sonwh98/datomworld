@@ -106,7 +106,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     @objc func tickStatus() {
         let presented = dao_ios_presented_count()
         controller?.setBootLabelHidden(presented > 0 || dao_ios_exit_code() >= 0)
-        controller?.renderView.statusElement.accessibilityValue = RenderStatus.encode(
+        let line = RenderStatus.encode(
             presented: presented,
             seconds: dao_ios_last_seconds(),
             activity: HostBoundary.activity,
@@ -115,6 +115,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             exitCode: dao_ios_exit_code(),
             yaw: HostBoundary.camera.yaw,
             pitch: HostBoundary.camera.pitch)
+        controller?.renderView.statusElement.accessibilityValue = line
+        // The same line as a file: readable while the accessibility element is
+        // not (RenderStatusFile).
+        RenderStatusFile.write(line)
     }
 
 }

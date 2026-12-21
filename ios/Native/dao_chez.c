@@ -59,6 +59,7 @@ void dao_ios_register_symbols(void) {
     REGISTER(dao_ios_note_camera);
     REGISTER(dao_ios_note_gesture);
     REGISTER(dao_ios_finish);
+    REGISTER(dao_ios_stop_requested);
 }
 
 static int fail(const char *what, int code) {
@@ -107,6 +108,14 @@ int dao_ios_run(int argc, const char **argv) {
     setenv("JOLT_CACHE_DIR", (override && *override) ? override : cache, 1);
     // iOS apps cannot spawn processes; compile any cache miss in-process.
     setenv("JOLT_AOT_ASYNC", "0", 1);
+    // The runtime enables its tail-frame history tracing unless told otherwise
+    // (host/chez/compile-eval.ss jolt-trace-init-from-env!): the emitter adds a
+    // per-function history push to every function compiled in the run. That is
+    // a backtrace diagnostic, not something an app wants in its frame path, so
+    // it is off here; its absence is also what names the AOT cache generation
+    // the app loads (warm.sh goes through this same dao_ios_run, so it warms
+    // the generation the app then loads).
+    setenv("JOLT_TRACE", "0", 1);
     // Chez finds petite.boot / scheme.boot next to the executable already; this
     // makes the lookup explicit for the bundle root.
     setenv("SCHEMEHEAPDIRS", root, 1);

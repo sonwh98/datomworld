@@ -46,6 +46,10 @@ void dao_ios_note_camera(double yaw, double pitch);
 void dao_ios_note_gesture(const char *kind, const char *phase, double dx, double dy,
                           double seconds);
 
+// 1 once the host asked the loop to end (dao_ios_request_stop): the driver
+// ends its loop at the next tick, as it does for a --frames budget.
+int32_t dao_ios_stop_requested(void);
+
 // The driver's outcome, recorded instead of a thrown error: an uncaught error
 // would reach the Jolt CLI's handler, which exits the process, and inside an
 // app that must not happen. 0 = the loop ended as asked (a --frames budget);

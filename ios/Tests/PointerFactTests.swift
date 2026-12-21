@@ -56,8 +56,11 @@ final class PointerFactTests: XCTestCase {
         XCTAssertEqual(RenderLoopArguments.afterMarker(["EarthMoon", "--", "--frames", "3", "x"]),
                        ["--frames", "3", "x"])
         XCTAssertEqual(RenderLoopArguments.afterMarker(["EarthMoon", "--"]), [])
-        XCTAssertEqual(RenderLoopArguments.argv(["--frames", "30"]).dropLast(1),
+        // The Jolt CLI's own arguments, the driver, then the passthrough intact.
+        XCTAssertEqual(RenderLoopArguments.argv(["--frames", "30"]).prefix(4),
                        ["jolt", "-Srepro", "-M:jolt", "earth_moon_ios.jolt"])
+        XCTAssertEqual(RenderLoopArguments.argv(["--frames", "30", "x"]).dropFirst(4), ["--frames", "30", "x"])
+        XCTAssertEqual(RenderLoopArguments.argv([]), ["jolt", "-Srepro", "-M:jolt", "earth_moon_ios.jolt"])
     }
 
     func testStatusEncodingIsParseable() {

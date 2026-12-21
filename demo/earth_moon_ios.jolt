@@ -14,11 +14,12 @@
                  -> wgpu.jolt -> the batch ABI    (WGPU: every pixel)
 
   No camera, scene or gesture math lives here or in Swift. What a drag does is
-  earth-moon-input's decision: under master's shared core the default drag
-  action is :scrub (a drag scrubs simulated time through the pan recognizer).
-  The {:drag-action :orbit} opt-in is a shared-core change that is not on this
-  branch; when it lands, the only change here is the argument to
-  em-input/initial in ready-gui."
+  earth-moon-input's decision, opted into with ONE argument: the controller is
+  opened with {:drag-action :orbit}, so the pan recognizer's delta turns the
+  controller's own orbit {:yaw :pitch} camera (pitch clamped by the shared
+  scene) while simulated time keeps advancing. The frame publish then passes
+  that camera as :camera/orbit to earth-moon-scene's frame-from-seconds. Both
+  are master's shared core, consumed as-is: nothing here forks them."
   (:require [dao.postgraphics.wgpu :as gpu]
             [dao.postgraphics.binary :as binary]
             [dao.postgraphics.lowering :as lower]
@@ -45,6 +46,7 @@
 (ffi/defcfn c-now-ms "dao_ios_now_ms" [] :double)
 (ffi/defcfn c-pump "dao_ios_pump" [:double] :void)
 (ffi/defcfn c-note-presented "dao_ios_note_presented" [:double] :void)
+(ffi/defcfn c-stop-requested "dao_ios_stop_requested" [] :int32)
 (ffi/defcfn c-note-tick "dao_ios_note_tick" [:double] :void)
 (ffi/defcfn c-note-camera "dao_ios_note_camera" [:double :double] :void)
 (ffi/defcfn c-note-gesture "dao_ios_note_gesture" [:string :string :double :double :double] :void)
@@ -180,7 +182,7 @@
    the gesture events dao.gui.event delivered this tick, logged with the
    payload the recognizer computed. Nothing is derived here; the stream is
    re-read, not consumed (earth-moon-input owns the consuming cursor)."
-  [gui cursor-before seconds]
+  [gui cursor-before seconds camera]
   (let [h (get-in @gui [:runtime :outputs :dispatch])]
     (when h
       (loop [cur cursor-before]
@@ -189,18 +191,30 @@
             :dao.stream/ok
             (let [evt (:event (:dao.stream/value r))]
               (when (and (= :gesture (:event/kind evt)) (get-in evt [:payload :delta]))
+                ;; The recognizer's own delta, and the controller's camera
+                ;; after consuming it (this tick's publish follows).
                 (c-note-gesture (name (:gesture/kind evt)) (name (:phase evt))
                                 (double (get-in evt [:payload :delta :x] 0.0))
                                 (double (get-in evt [:payload :delta :y] 0.0))
-                                (double seconds)))
+                                (double seconds))
+                (log! (str "EARTH_MOON_IOS_GESTURE kind=" (name (:gesture/kind evt))
+                           " phase=" (name (:phase evt))
+                           " delta=" (pr-str (get-in evt [:payload :delta]))
+                           " seconds=" seconds
+                           " camera=" (pr-str (get-in @gui [:playback :camera])))))
               (recur (:dao.stream/cursor r)))
             nil))))))
 
+;; What a one-finger drag does: the controller's :orbit opt-in. A drag turns
+;; the camera rig (yaw on horizontal, clamped pitch on vertical drag) and time
+;; keeps animating. :scrub (the shared default) would instead scrub time.
+(def drag-action :orbit)
+
 (defn- ready-gui
-  "Open the portable controller on the dao.gui.event runtime. The drag action
-   is the controller's default (master's shared core: :scrub)."
+  "Open the portable controller on the dao.gui.event runtime with the drag
+   action above. The controller owns the orbit camera under :playback :camera."
   [m]
-  (-> (em-input/initial m) em-input/open-runtime! em-input/pump!))
+  (-> (em-input/initial m {:drag-action drag-action}) em-input/open-runtime! em-input/pump!))
 
 ;; ---------------------------------------------------------------------------
 ;; Textures
@@ -429,15 +443,18 @@
                                     :async? true
                                     :present-frame! #(present-frame! ctx state cache caps %)})
             start (c-now-ms)]
-        (log! (str "EARTH_MOON_IOS_READY drag=" (name (get @gui :drag-action :scrub))
+        (log! (str "EARTH_MOON_IOS_READY drag=" (name drag-action)
                    " textures=" (:texture-mode @state)))
         (loop [binding binding n 0 prev-tick (c-now-ms)]
-          (if (and frames (= n frames))
+          ;; Two ways the loop ends, both orderly: the --frames budget, or the
+          ;; host asking it to stop (loop ownership is the host's).
+          (if (or (and frames (= n frames)) (pos? (c-stop-requested)))
             (let [elapsed (- (c-now-ms) start)]
               (log! (str "EARTH_MOON_IOS frames=" n
                          " skipped=" (get @state :skipped-frames 0)
                          " elapsed-ms=" elapsed
                          " avg-present-ms=" (if (pos? n) (/ (double elapsed) n) "n/a")
+                         " stop-requested=" (c-stop-requested)
                          " textures=" (:texture-mode @state)))
               n)
             (let [tick (c-now-ms)
@@ -463,17 +480,20 @@
                       _ (drain-pointer-facts! gui)
                       _ (swap! gui update :playback em-input/advance-playback (- tick prev-tick))
                       seconds (get-in @gui [:playback :seconds])
+                      camera (get-in @gui [:playback :camera])
                       _ (swap! state assoc :seconds seconds)
                       _ (terminal/put-frame!
                           runner/frame-stream
-                          (scene/frame-from-seconds seconds (runner/current-textures)))
+                          (scene/frame-from-seconds
+                            seconds
+                            ;; The controller's orbit, exactly as it holds it.
+                            (assoc (runner/current-textures) :camera/orbit camera)))
                       binding (step! binding)
-                      _ (note-gestures! gui cursor seconds)
-                      camera (get-in @gui [:playback :camera])
+                      _ (note-gestures! gui cursor seconds camera)
                       _ (c-note-tick (double tick))
                       ;; The controller's own camera (the portable program's
-                      ;; state), relayed for the host's evidence: on master's
-                      ;; shared core before the orbit opt-in, absent (0, 0).
+                      ;; state), relayed for the host's evidence: the pitch
+                      ;; clamp is read from here, not inferred from pixels.
                       _ (c-note-camera (double (get camera :yaw 0.0))
                                        (double (get camera :pitch 0.0)))
                       _ (when (zero? (mod n 30))
