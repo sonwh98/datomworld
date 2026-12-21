@@ -9,7 +9,7 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
-MANIFEST = ROOT / "tools/u7-retirement-manifest.json"
+MANIFEST = "tools/u7-retirement-manifest.json"
 DELETE = {"delete", "owner-delete", "test-delete"}
 KEEP = {"rewrite", "test-migrate", "test-keep"}
 NATIVE = "native/jolt-wgpu/"
@@ -38,8 +38,8 @@ def loc(commit, path):
     return data.count(b"\n") + int(bool(data) and not data.endswith(b"\n"))
 
 
-def load_manifest():
-    manifest = json.loads(MANIFEST.read_text())
+def load_manifest(commit):
+    manifest = json.loads(blob(commit, MANIFEST).decode())
     files = {}
     for action, path, evidence in manifest["files"]:
         parts = PurePosixPath(path)
@@ -52,6 +52,11 @@ def load_manifest():
                   if path.startswith("test/dao/postgraphics/")}
     if tests != historical or len(tests) != 21:
         raise ValueError("manifest test rows differ from the historical 21-file inventory")
+    for source, target in manifest.get("test_replacements", {}).items():
+        if (files.get(source) != "test-migrate" or not isinstance(target, str)
+                or not target.startswith("test/") or target == source
+                or files.get(target) in DELETE):
+            raise ValueError(f"invalid test replacement: {source} -> {target}")
     return manifest, files
 
 
@@ -100,40 +105,38 @@ def dry_run(commit, files):
         print(f"{action}: {counts[action]} files, {totals[action]} LOC, {binaries[action]} binary")
     projected_files = sum(counts[action] for action in DELETE)
     projected_loc = sum(totals[action] for action in DELETE)
-    print(f"Projected gross deletion: {projected_files} files, {projected_loc} LOC")
+    projected_binary = sum(binaries[action] for action in DELETE)
+    print(f"Projected gross deletion: {projected_files} files, {projected_loc} LOC, {projected_binary} binary")
     print("Execution requires owner ratification. Dry run only. Zero files changed.")
 
 
-def audit(before, after, after_paths, files):
+def audit(before, after, before_paths, after_paths, files, replacements):
     remaining = {path for path in after_paths if files.get(path) in DELETE
                  or (path.startswith(NATIVE) and path.endswith(".wgsl"))}
-    missing = {path for path, action in files.items() if action in KEEP and path not in after_paths}
+    required = {replacements.get(path, path) for path, action in files.items() if action in KEEP}
+    missing = required - after_paths
     if remaining or missing:
         problems = [f"retirement path still present: {path}" for path in sorted(remaining)]
         problems += [f"rewrite or coverage path missing: {path}" for path in sorted(missing)]
         raise ValueError("\n".join(problems))
 
     # Compare the isolated retirement range, including rewritten and newly added files.
-    records = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-                  "--numstat", "-z", before, after, "--").split(b"\0")[:-1]
-    added = removed = before_loc = binary = 0
-    before_paths = tree(before)
-    for record in records:
-        insertions, deletions, name = record.split(b"\t", 2)
-        if insertions == b"-":
+    changed = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                  "--name-only", "-z", before, after, "--").decode().split("\0")[:-1]
+    before_loc = after_loc = binary = 0
+    for path in changed:
+        old = loc(before, path) if path in before_paths else 0
+        new = loc(after, path) if path in after_paths else 0
+        before_loc += old or 0
+        after_loc += new or 0
+        if old is None or new is None:
             binary += 1
-        else:
-            path = name.decode()
-            if path in before_paths:
-                before_loc += loc(before, path) or 0
-            added += int(insertions)
-            removed += int(deletions)
-    gross = sum(loc(before, path) or 0 for path, action in files.items() if action in DELETE)
+    deleted = [loc(before, path) for path, action in files.items() if action in DELETE]
+    gross = sum(count or 0 for count in deleted)
     print(f"Audited commits: {before} -> {after}")
-    print(f"Manifest deletions: {sum(action in DELETE for action in files.values())} files, {gross} LOC")
-    net = added - removed
-    print(f"Changed-file LOC: {before_loc} before, {before_loc + net} after")
-    print(f"Actual whole-range LOC: +{added} -{removed} = {net:+d} net ({binary} binary changes)")
+    print(f"Manifest deletions: {len(deleted)} files, {gross} LOC, {deleted.count(None)} binary")
+    print(f"Changed-file LOC: {before_loc} before, {after_loc} after")
+    print(f"Actual whole-range LOC: {after_loc - before_loc:+d} net ({binary} binary changes)")
     print("Pow ledger deletion paths absent. Native jolt-wgpu WGSL inventory empty.")
 
 
@@ -143,18 +146,27 @@ def main():
     modes.add_argument("--dry-run", nargs="?", const="HEAD", metavar="BASELINE")
     modes.add_argument("--audit", nargs=2, metavar=("BEFORE", "AFTER"))
     args = parser.parse_args()
-    manifest, files = load_manifest()
     before = revision(args.dry_run if args.audit is None else args.audit[0])
-    verify_baseline(before, tree(before), manifest, files)
-    if args.audit is None:
-        dry_run(before, files)
+    after = revision(args.audit[1]) if args.audit else None
+    if after:
+        try:
+            git("merge-base", "--is-ancestor", before, after)
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 1:
+                raise
+            raise ValueError("BEFORE must be an ancestor of AFTER") from None
+    manifest, files = load_manifest(after or before)
+    before_paths = tree(before)
+    verify_baseline(before, before_paths, manifest, files)
+    if after:
+        audit(before, after, before_paths, tree(after), files, manifest.get("test_replacements", {}))
     else:
-        after = revision(args.audit[1])
-        audit(before, after, tree(after), files)
+        dry_run(before, files)
+
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, subprocess.CalledProcessError) as error:
+    except (UnicodeDecodeError, ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"U7 audit failed: {error}") from None
