@@ -77,7 +77,7 @@ class MainActivity : Activity() {
             var entry = zip.nextEntry
             while (entry != null) {
                 val target = File(home, entry.name)
-                require(target.canonicalPath.startsWith(root)) { "Earth/Moon: bad zip entry ${entry.name}" }
+                require(target.canonicalPath.startsWith(root + File.separator)) { "Earth/Moon: bad zip entry ${entry.name}" }
                 if (entry.isDirectory) {
                     target.mkdirs()
                 } else {
