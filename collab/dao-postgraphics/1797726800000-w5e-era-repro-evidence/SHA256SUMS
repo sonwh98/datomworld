@@ -1,0 +1,23 @@
+# sha256 of every file in this evidence directory (generated 2026-12-21T08:25:36Z)
+# .rgba = raw 800x600x4 readbacks pulled from emulator-5554; *.derived.png = converted on the host from the .rgba beside it
+2a32647ba0be5cb811e7194ef2d2c3dee8fb128d3c26f9ff75070793892cc756  ./logs/cargo-w5e-era-readback-build.log
+2269bb663fc8462512695b059e2209e32046ab91e8d98292a56a9d57942ed8e4  ./logs/demo-run-1.log
+6600263c9066d9c75784551f192986d26a3f88c21b2019a820b47fb71ca4f6ea  ./logs/demo-run-2.log
+b4265421d502cd8029e06b1c031792bbd049231a98dc402763bd844e4bad954c  ./logs/demo-run-3-w5e-era.log
+dd6406b9cbbfeffa46a6804135d9a183be722676b367025a55de99b45c9ff273  ./logs/demo-run-4-w5e-era.log
+a6a87d080ae753bf00c030a30bd3e0cc6bb5a6cf4f043b7eff07557eda326006  ./logs/demo-run-5-w5e-era-real.log
+1c8b5276e1a1844fbefcd8551aa984f67b16bc912cfc8813373604afe4d4dc30  ./logs/w5e-demo-target.build.attempt1-mise-toolchain-no-android-std.log
+3040abd76f48a304db1bebaa894583990a87511a887cdc425cb6763c1ebd834d  ./logs/w5e-demo-target.build.attempt2-test-readback-only-8symbol-batch-abi.log
+7f74344bb9dd64e1781d70ade91cd99a5d03d166650c457d181be75b903e2629  ./logs/w5e-demo-target.build.log
+11df2519a141752c1fb8ffcda1edb6b06ddec4108e074e16d66aa98fa38be4f1  ./procedural-textures/earth-moon-gpu-tick0.derived.png
+2d57d84abee8abac4b10e2e387497d2b47fe87aad175e958a2b2a726621cbe5e  ./procedural-textures/earth-moon-gpu-tick0.rgba
+1e0f21b68f79446adb74ff1250182bbe23cbfc27201ec804859bd87f1b2eba05  ./procedural-textures/earth-moon-gpu-tick1.derived.png
+33da63234f0b103ad12c8dacfeefcb5c28e6771bd47595f2adb1857a110e952e  ./procedural-textures/earth-moon-gpu-tick1.rgba
+a06b48e491ecd3bf0584c4f16501a08243df027f3029f1095af4726942fd90d3  ./procedural-textures/earth-moon-gpu-tick2.derived.png
+7bb7cbda1322b5dfe6a2172c8b73b709ad4ecff143513cb58c1cb2353f8d5671  ./procedural-textures/earth-moon-gpu-tick2.rgba
+848c617e20c34cde100e57f6de988c4a7185f8a58d78c0a9a3923706d71d73c7  ./real-textures/earth-moon-gpu-tick0.derived.png
+2f5e77000e4302a94324e5f6febac64632bad95d2a268a0f732dfff6cea0751e  ./real-textures/earth-moon-gpu-tick0.rgba
+aea9f157054f583c7c93070242c11ec96ea231962d7ef37d9dd47da79ce84a8e  ./real-textures/earth-moon-gpu-tick1.derived.png
+cfaa576709fcbc39bcbf7dde15ece9caab2b96bfcfd4837045cd9f78a8802462  ./real-textures/earth-moon-gpu-tick1.rgba
+14c22a1f961904f36bd5795780c7976d65200143b7b41353c9f2bed5995db5c7  ./real-textures/earth-moon-gpu-tick2.derived.png
+65a5042b851828ea193fcb9557bddab349139d9d98b9b4c8f381b2da491468a0  ./real-textures/earth-moon-gpu-tick2.rgba

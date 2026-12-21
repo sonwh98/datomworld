@@ -1,0 +1,25 @@
+START 2026-12-21T07:41:48Z
+HEAD=c8acc3de2a62bfa4826a86d81572bf31811b1cb3
+dirty_files_under_native/jolt-wgpu=0
+--- toolchain (repo-selected via mise) ---
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+rustc 1.100.1 (20ddd0171 2026-11-25)
+--- build ---
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling cfg-if v1.0.5
+   Compiling cfg_aliases v0.2.2
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling libc v0.2.191
+error[E0463]: can't find crate for `core`
+  |
+  = note: the `aarch64-linux-android` target may not be installed
+  = help: consider downloading the target with `rustup target add aarch64-linux-android`
+
+For more information about this error, try `rustc --explain E0463`.
+error: could not compile `cfg-if` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+BUILD_RC=101
+END 2026-12-21T07:41:50Z

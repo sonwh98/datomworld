@@ -1,0 +1,48 @@
+START 2026-12-21T08:23:25Z tree=afba5e6d1 (git archive export) script=tools/earth-moon-android/run.sh@afba5e6d1 textures=real (build/assets copied from the main checkout, see hashes above in findings)
+CMD: ANDROID_WGPU_LIBRARY=/tmp/w5e-demo-target-w5e/aarch64-linux-android/release/libjolt_wgpu.so bash tools/earth-moon-android/run.sh --tick 0 --frames 3
+EMULATOR ready device=emulator-5554
+PHASE encode tick=0
+LAYOUT PASS actual= 1
+W5E_E3_ENCODE commands-bytes= 580  commands-chk= 375539707  draws= 3  kinds= [:earth :moon :ring]
+W5E_E3_ENCODE manifest-chars= 2339
+W5E_E3_ENCODE wrote frame-manifest.edn frame-commands.hex
+PHASE render tick=0
+LAYOUT PASS actual= 1
+W5E_E3_ATTACH facts= [{:event :wgpu/surface-reconfigured, :surface-epoch 1, :width 800, :height 600, :surface-format 1, :req/id 0, :device-epoch 1}]
+W5E_E3_FILE_MATCH commands-bytes= 580  commands-chk= 375539707
+W5E_E3_SUBMIT facts= [{:event :wgpu/frame-presented, :req/id 1, :device-epoch 1}]
+EARTH_MOON_READBACK tick= 0  lit= [17.648106904231625 27.97327394209354 49.363028953229396]  shadow= [1.5217391304347827 6.978260869565218 19.934782608695652]  hemisphere= PASS  texture-tint= PASS
+W5E_E3_READBACK bytes= 1920000  chk= 3484880798
+/data/local/tmp/w5e-e3/out/earth-moon-gpu-tick0.rgba: 1 file pulled, 0 skipped. 121.9 MB/s (1920000 bytes in 0.015s)
+2f5e77000e4302a94324e5f6febac64632bad95d2a268a0f732dfff6cea0751e  build/demo/earth-moon-android/earth-moon-gpu-tick0.rgba
+PHASE encode tick=1
+LAYOUT PASS actual= 1
+W5E_E3_ENCODE commands-bytes= 580  commands-chk= 375539707  draws= 3  kinds= [:earth :moon :ring]
+W5E_E3_ENCODE manifest-chars= 2339
+W5E_E3_ENCODE wrote frame-manifest.edn frame-commands.hex
+PHASE render tick=1
+LAYOUT PASS actual= 1
+W5E_E3_ATTACH facts= [{:event :wgpu/surface-reconfigured, :surface-epoch 1, :width 800, :height 600, :surface-format 1, :req/id 0, :device-epoch 1}]
+W5E_E3_FILE_MATCH commands-bytes= 580  commands-chk= 375539707
+W5E_E3_SUBMIT facts= [{:event :wgpu/frame-presented, :req/id 1, :device-epoch 1}]
+EARTH_MOON_READBACK tick= 1  lit= [17.988839285714285 28.316964285714285 49.973214285714285]  shadow= [1.3777777777777778 7.311111111111111 21.133333333333333]  hemisphere= PASS  texture-tint= PASS
+W5E_E3_READBACK bytes= 1920000  chk= 1270494778
+/data/local/tmp/w5e-e3/out/earth-moon-gpu-tick1.rgba: 1 file pulled, 0 skipped. 144.8 MB/s (1920000 bytes in 0.013s)
+cfaa576709fcbc39bcbf7dde15ece9caab2b96bfcfd4837045cd9f78a8802462  build/demo/earth-moon-android/earth-moon-gpu-tick1.rgba
+PHASE encode tick=2
+LAYOUT PASS actual= 1
+W5E_E3_ENCODE commands-bytes= 580  commands-chk= 375539707  draws= 3  kinds= [:earth :moon :ring]
+W5E_E3_ENCODE manifest-chars= 2338
+W5E_E3_ENCODE wrote frame-manifest.edn frame-commands.hex
+PHASE render tick=2
+LAYOUT PASS actual= 1
+W5E_E3_ATTACH facts= [{:event :wgpu/surface-reconfigured, :surface-epoch 1, :width 800, :height 600, :surface-format 1, :req/id 0, :device-epoch 1}]
+W5E_E3_FILE_MATCH commands-bytes= 580  commands-chk= 375539707
+W5E_E3_SUBMIT facts= [{:event :wgpu/frame-presented, :req/id 1, :device-epoch 1}]
+EARTH_MOON_READBACK tick= 2  lit= [17.933333333333334 28.12 49.84222222222222]  shadow= [1.32 7.9 22.9]  hemisphere= PASS  texture-tint= PASS
+W5E_E3_READBACK bytes= 1920000  chk= 2995150499
+/data/local/tmp/w5e-e3/out/earth-moon-gpu-tick2.rgba: 1 file pulled, 0 skipped. 165.4 MB/s (1920000 bytes in 0.011s)
+65a5042b851828ea193fcb9557bddab349139d9d98b9b4c8f381b2da491468a0  build/demo/earth-moon-android/earth-moon-gpu-tick2.rgba
+EARTH_MOON_ANDROID frames=3 tick=0 textures=real readback=PASS device-pull=ok
+DEMO_RC=0
+END 2026-12-21T08:23:32Z

@@ -1,0 +1,28 @@
+START 2026-12-21T08:17:59Z tree=afba5e6d1 (git archive export, W5-E commit) script=tools/earth-moon-android/run.sh@afba5e6d1
+CMD (equivalent of bb demo:earth-moon-android in that tree): bash tools/earth-moon-android/run.sh --tick 0 --frames 3
+ENV overrides: ANDROID_JOLT=<unset> ANDROID_JOLT_LIBS=<unset> ANDROID_WGPU_LIBRARY=<unset> ANDROID_SERIAL=<unset>
+NOTE run 3: W5-E-era sources hand-provisioned on device (340/340 digests equal); jolt v0.8.32 + Termux libs + readback cdylib rebuilt from master 389d1dcb3
+EMULATOR ready device=emulator-5554
+PUSH tools/earth-moon-android/render.clj -> /data/local/tmp/w5e-e3/render.clj
+tools/earth-moon-android/render.clj: 1 file pushed, 0 skipped. 104.8 MB/s (10139 bytes in 0.000s)
+PHASE encode tick=0
+LAYOUT PASS actual= 1
+W5E_E3_ENCODE commands-bytes= 580  commands-chk= 1230933231  draws= 3  kinds= [:earth :moon :ring]
+W5E_E3_ENCODE manifest-chars= 2333
+W5E_E3_ENCODE wrote frame-manifest.edn frame-commands.hex
+PHASE render tick=0
+LAYOUT PASS actual= 1
+W5E_E3_ATTACH facts= [{:event :wgpu/surface-reconfigured, :surface-epoch 1, :width 800, :height 600, :surface-format 1, :req/id 0, :device-epoch 1}]
+W5E_E3_FILE_MATCH commands-bytes= 580  commands-chk= 1230933231
+W5E_E3_SUBMIT facts= [{:event :wgpu/frame-presented, :req/id 1, :device-epoch 1}]
+EARTH_MOON_READBACK tick= 0  lit= [0.36525612472160357 2.138084632516704 15.044543429844097]  shadow= [46.84782608695652 64.47826086956522 89.19565217391305]  hemisphere= FAIL  texture-tint= PASS
+Unhandled exception: earth/moon pixel oracle failed
+  ex-data: {:code -7}
+  at ./render.clj:234:1
+  trace:
+    dao.postgraphics.binary/malformed! (./src/cljc/dao/postgraphics/binary.cljc:13)
+    dao.postgraphics.binary/check! (./src/cljc/dao/postgraphics/binary.cljc:18)
+    user/render! (./render.clj:225)
+EARTH_MOON_ANDROID ERROR: render failure at tick=0
+DEMO_RC=5
+END 2026-12-21T08:18:05Z

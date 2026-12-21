@@ -1,0 +1,8 @@
+START 2026-12-21T07:47:26Z
+HEAD=c8acc3de2a62bfa4826a86d81572bf31811b1cb3 dirty_under_native/jolt-wgpu=0
+toolchain: rustup default=stable-aarch64-apple-darwin (default) rustc 1.100.1 (20ddd0171 2026-11-25)
+--- build: repo demo feature set (tools/jolt-wgpu-build.sh demo_features) ---
+   Compiling jolt-wgpu v0.1.0 (/Users/sto/workspace/datomworld/native/jolt-wgpu)
+    Finished `release` profile [optimized] target(s) in 4.08s
+BUILD_RC=0
+END 2026-12-21T07:47:30Z

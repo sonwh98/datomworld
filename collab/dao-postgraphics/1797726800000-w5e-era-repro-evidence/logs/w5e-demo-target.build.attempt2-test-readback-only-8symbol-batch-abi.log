@@ -1,0 +1,620 @@
+START 2026-12-21T07:44:17Z
+HEAD=c8acc3de2a62bfa4826a86d81572bf31811b1cb3
+dirty_files_under_native/jolt-wgpu=0
+--- toolchain: rustup stable (NOT mise exec; mise pins rust 1.100.1 whose sysroot lacks aarch64-linux-android std) ---
+RUSTUP_TOOLCHAIN=unset rustup_default=stable-aarch64-apple-darwin (default)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+rustc 1.100.1 (20ddd0171 2026-11-25)
+sysroot=/Users/sto/.rustup/toolchains/stable-aarch64-apple-darwin
+android_std_dirs=2
+--- build ---
+   Compiling proc-macro2 v1.0.107
+   Compiling cfg-if v1.0.5
+   Compiling bitflags v2.13.2
+   Compiling quote v1.0.47
+   Compiling num-traits v0.2.19
+   Compiling libm v0.2.16
+   Compiling log v0.4.35
+   Compiling libc v0.2.191
+   Compiling libloading v0.8.9
+   Compiling equivalent v1.0.3
+   Compiling zerocopy v0.8.66
+   Compiling thiserror v2.0.21
+   Compiling allocator-api2 v0.2.22
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.16.1
+   Compiling naga v29.0.4
+   Compiling pkg-config v0.3.34
+   Compiling ash v0.38.0+1.3.281
+   Compiling unicode-width v0.2.3
+   Compiling parking_lot_core v0.9.12
+   Compiling bit-vec v0.9.1
+   Compiling once_cell v1.21.4
+   Compiling hashbrown v0.17.2
+   Compiling syn v2.0.119
+   Compiling syn v3.0.10
+   Compiling jni-sys v0.3.1
+   Compiling indexmap v2.14.2
+   Compiling bit-set v0.9.1
+   Compiling wayland-sys v0.31.11
+   Compiling codespan-reporting v0.13.1
+   Compiling thiserror-impl v2.0.21
+   Compiling bytemuck_derive v1.12.1
+   Compiling spirv v0.4.0+sdk-1.4.341.0
+   Compiling zerocopy-derive v0.8.66
+   Compiling jni-sys-macros v0.4.1
+   Compiling bytemuck v1.25.2
+   Compiling jni-sys v0.4.1
+   Compiling foldhash v0.1.5
+   Compiling smallvec v1.16.6
+   Compiling raw-window-handle v0.6.2
+   Compiling khronos-egl v6.0.0
+   Compiling arrayvec v0.7.9
+   Compiling scopeguard v1.2.0
+   Compiling rustc-hash v1.1.0
+   Compiling unicode-ident v1.0.27
+   Compiling hexf-parse v0.2.1
+   Compiling lock_api v0.4.14
+   Compiling hashbrown v0.15.5
+   Compiling dlib v0.5.3
+   Compiling gpu-descriptor-types v0.2.0
+   Compiling wgpu-hal v29.0.4
+   Compiling presser v0.3.1
+   Compiling gpu-descriptor v0.3.2
+   Compiling parking_lot v0.12.5
+   Compiling wgpu-types v29.0.4
+   Compiling ordered-float v5.5.1
+   Compiling android_system_properties v0.1.6
+   Compiling ndk-sys v0.6.0+11769913
+   Compiling renderdoc-sys v1.1.0
+   Compiling glow v0.17.0
+   Compiling profiling v1.0.18
+   Compiling wgpu-core v29.0.4
+   Compiling litrs v1.1.0
+   Compiling document-features v0.2.12
+   Compiling wgpu v29.0.4
+   Compiling static_assertions v1.1.0
+   Compiling jolt-wgpu v0.1.0 (/Users/sto/workspace/datomworld/native/jolt-wgpu)
+   Compiling jolt-wgpu-codec v0.1.0 (/Users/sto/workspace/datomworld/native/jolt-wgpu-codec)
+   Compiling pollster v0.4.0
+   Compiling half v2.7.1
+   Compiling gpu-allocator v0.28.0
+   Compiling wgpu-naga-bridge v29.0.4
+   Compiling wgpu-core-deps-windows-linux-android v29.0.4
+warning: function `f32at` is never used
+  --> probes/../src/lib.rs:67:4
+   |
+67 | fn f32at(b: &[u8], n: usize) -> f32 {
+   |    ^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: static `ERROR` is never used
+ --> probes/../src/legacy.rs:2:8
+  |
+2 | static ERROR: Mutex<String> = Mutex::new(String::new());
+  |        ^^^^^
+
+warning: static `STATE` is never used
+ --> probes/../src/legacy.rs:3:8
+  |
+3 | static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+  |        ^^^^^
+
+warning: struct `State` is never constructed
+ --> probes/../src/legacy.rs:5:8
+  |
+5 | struct State {
+  |        ^^^^^
+
+warning: method `next_handles` is never used
+  --> probes/../src/legacy.rs:11:8
+   |
+10 | impl State {
+   | ---------- method in this implementation
+11 |     fn next_handles(&self) -> Result<(i64, u32)> {
+   |        ^^^^^^^^^^^^
+
+warning: function `state` is never used
+  --> probes/../src/legacy.rs:23:4
+   |
+23 | fn state() -> MutexGuard<'static, State> {
+   |    ^^^^^
+
+warning: function `boundary` is never used
+  --> probes/../src/legacy.rs:26:4
+   |
+26 | fn boundary(f: impl FnOnce() -> Result<i64>) -> i64 {
+   |    ^^^^^^^^
+
+warning: function `with_ctx` is never used
+  --> probes/../src/legacy.rs:43:4
+   |
+43 | fn with_ctx(id: i64, f: impl FnOnce(&mut Context) -> Result<i64>) -> Result<i64> {
+   |    ^^^^^^^^
+
+warning: function `bytes` is never used
+  --> probes/../src/legacy.rs:49:11
+   |
+49 | unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8]> {
+   |           ^^^^^
+
+warning: function `output` is never used
+  --> probes/../src/legacy.rs:58:11
+   |
+58 | unsafe fn output(ptr: *mut u8, cap: usize, data: &[u8]) -> Result<i64> {
+   |           ^^^^^^
+
+warning: constant `EXT_WRITE_TEXTURE_REGION` is never used
+  --> probes/../src/legacy.rs:76:18
+   |
+76 | pub(crate) const EXT_WRITE_TEXTURE_REGION: u64 = 1 << 0;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `EXT_GPU_COMPLETION_EVENTS` is never used
+  --> probes/../src/legacy.rs:77:18
+   |
+77 | pub(crate) const EXT_GPU_COMPLETION_EVENTS: u64 = 1 << 1;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `EXT_DEVICE_EPOCH_QUERY` is never used
+  --> probes/../src/legacy.rs:78:18
+   |
+78 | pub(crate) const EXT_DEVICE_EPOCH_QUERY: u64 = 1 << 2;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE` is never used
+  --> probes/../src/legacy.rs:79:18
+   |
+79 | pub(crate) const EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE: u64 = 1 << 3;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SUPPORTED_EXTENSIONS` is never used
+  --> probes/../src/legacy.rs:80:18
+   |
+80 | pub(crate) const SUPPORTED_EXTENSIONS: u64 = EXT_WRITE_TEXTURE_REGION
+   |                  ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `jolt_wgpu_layout_version` is never used
+  --> probes/../src/legacy.rs:86:19
+   |
+86 | pub extern "C" fn jolt_wgpu_layout_version() -> u32 {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `jolt_wgpu_extension_bits` is never used
+  --> probes/../src/legacy.rs:95:19
+   |
+95 | pub extern "C" fn jolt_wgpu_extension_bits() -> u64 {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `jolt_wgpu_enable_extensions` is never used
+  --> probes/../src/legacy.rs:99:6
+   |
+99 | abi!(jolt_wgpu_enable_extensions(ctx:i64,mask:u64) {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_device_epoch` is never used
+   --> probes/../src/legacy.rs:113:19
+    |
+113 | pub extern "C" fn jolt_wgpu_device_epoch(ctx: i64) -> u32 {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `jolt_wgpu_last_error` is never used
+   --> probes/../src/legacy.rs:117:6
+    |
+117 | abi!(jolt_wgpu_last_error(buf:*mut u8,cap:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_create_context` is never used
+   --> probes/../src/legacy.rs:124:6
+    |
+124 | abi!(jolt_wgpu_create_context(cfg:*const u8,cfg_len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_destroy_context` is never used
+   --> probes/../src/legacy.rs:135:6
+    |
+135 | abi!(jolt_wgpu_destroy_context(ctx:i64) { with_ctx(ctx,|c| {c.ensure_window_thread()?;Ok(0)})?; if state().contexts.remove(&ctx).is...
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_attach_surface` is never used
+   --> probes/../src/legacy.rs:136:6
+    |
+136 | abi!(jolt_wgpu_attach_surface(ctx:i64,kind:u32,width:u32,height:u32,handle:*const u8,handle_len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_detach_surface` is never used
+   --> probes/../src/legacy.rs:155:6
+    |
+155 | abi!(jolt_wgpu_detach_surface(ctx:i64) { with_ctx(ctx,|c| c.detach()) });
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_resize` is never used
+   --> probes/../src/legacy.rs:156:6
+    |
+156 | abi!(jolt_wgpu_resize(ctx:i64,width:u32,height:u32) { with_ctx(ctx,|c| { if !c.attached() { return fail(-11,"no surface attached");...
+    |      ^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_query_capabilities` is never used
+   --> probes/../src/legacy.rs:157:6
+    |
+157 | abi!(jolt_wgpu_query_capabilities(ctx:i64,buf:*mut u8,cap:usize) { with_ctx(ctx,|c| unsafe { output(buf,cap,&c.caps()) }) });
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_create_buffer` is never used
+   --> probes/../src/legacy.rs:158:6
+    |
+158 | abi!(jolt_wgpu_create_buffer(ctx:i64,res_id:u64,usage:u32,size:u64) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_create_texture` is never used
+   --> probes/../src/legacy.rs:169:6
+    |
+169 | abi!(jolt_wgpu_create_texture(ctx:i64,res_id:u64,desc:*const u8,desc_len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_create_texture_view` is never used
+   --> probes/../src/legacy.rs:219:6
+    |
+219 | abi!(jolt_wgpu_create_texture_view(ctx:i64,view_id:u64,texture_id:u64,desc:*const u8,desc_len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_create_sampler` is never used
+   --> probes/../src/legacy.rs:234:6
+    |
+234 | abi!(jolt_wgpu_create_sampler(ctx:i64,res_id:u64,desc:*const u8,desc_len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_create_pipeline` is never used
+   --> probes/../src/legacy.rs:244:6
+    |
+244 | abi!(jolt_wgpu_create_pipeline(ctx:i64,res_id:u64,cfg:*const u8,cfg_len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_write_buffer` is never used
+   --> probes/../src/legacy.rs:278:6
+    |
+278 | abi!(jolt_wgpu_write_buffer(ctx:i64,res_id:u64,offset:u64,data:*const u8,len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_write_texture` is never used
+   --> probes/../src/legacy.rs:286:6
+    |
+286 | abi!(jolt_wgpu_write_texture(ctx:i64,res_id:u64,mip:u32,data:*const u8,len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `validate_write_texture_region` is never used
+   --> probes/../src/legacy.rs:307:4
+    |
+307 | fn validate_write_texture_region(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `jolt_wgpu_write_texture_region` is never used
+   --> probes/../src/legacy.rs:353:6
+    |
+353 | abi!(jolt_wgpu_write_texture_region(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,data:*const u8,len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_destroy_resource` is never used
+   --> probes/../src/legacy.rs:384:6
+    |
+384 | abi!(jolt_wgpu_destroy_resource(ctx:i64,res_id:u64) {with_ctx(ctx,|c| {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_submit_frame` is never used
+   --> probes/../src/legacy.rs:398:6
+    |
+398 | abi!(jolt_wgpu_submit_frame(ctx:i64,cmd:*const u8,cmd_len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_poll` is never used
+   --> probes/../src/legacy.rs:402:6
+    |
+402 | abi!(jolt_wgpu_poll(ctx:i64,wait:u32,buf:*mut u8,cap:usize) {
+    |      ^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_test_readback` is never used
+   --> probes/../src/legacy.rs:425:6
+    |
+425 | abi!(jolt_wgpu_test_readback(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,buf:*mut u8,cap:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: enum `Resource` is never used
+ --> probes/../src/context.rs:2:17
+  |
+2 | pub(super) enum Resource {
+  |                 ^^^^^^^^
+
+warning: struct `SurfaceSlot` is never constructed
+  --> probes/../src/context.rs:24:8
+   |
+24 | struct SurfaceSlot {
+   |        ^^^^^^^^^^^
+
+warning: struct `Context` is never constructed
+  --> probes/../src/context.rs:30:19
+   |
+30 | pub(super) struct Context {
+   |                   ^^^^^^^
+
+warning: function `format` is never used
+  --> probes/../src/context.rs:56:15
+   |
+56 | pub(super) fn format(code: u16) -> Result<wgpu::TextureFormat> {
+   |               ^^^^^^
+
+warning: function `post_bindings` is never used
+  --> probes/../src/context.rs:87:15
+   |
+87 | pub(super) fn post_bindings(kind: u32) -> &'static [u32] {
+   |               ^^^^^^^^^^^^^
+
+warning: function `blend_2d` is never used
+  --> probes/../src/context.rs:98:4
+   |
+98 | fn blend_2d(mode: u8) -> Option<wgpu::BlendState> {
+   |    ^^^^^^^^
+
+warning: function `stencil` is never used
+   --> probes/../src/context.rs:135:4
+    |
+135 | fn stencil(mode: u8) -> wgpu::StencilState {
+    |    ^^^^^^^
+
+warning: function `packed_vertex_inputs` is never used
+   --> probes/../src/context.rs:157:4
+    |
+157 | fn packed_vertex_inputs(module: &naga::Module) -> bool {
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `COMPRESSION_FEATURES` is never used
+   --> probes/../src/context.rs:173:7
+    |
+173 | const COMPRESSION_FEATURES: [(u64, wgpu::Features); 3] = [
+    |       ^^^^^^^^^^^^^^^^^^^^
+
+warning: multiple associated items are never used
+    --> probes/../src/context.rs:180:12
+     |
+ 179 | impl Context {
+     | ------------ associated items in this implementation
+ 180 |     pub fn new(features: u64, epoch: u32, layout: u32, texture_budget: u64) -> Result<Self> {
+     |            ^^^
+...
+ 259 |     pub fn check(scope: wgpu::ErrorScopeGuard, code: i64) -> Result<()> {
+     |            ^^^^^
+...
+ 265 |     pub fn admit(&mut self, id: u64) -> Result<()> {
+     |            ^^^^^
+...
+ 274 |     pub fn resource(&self, id: u64) -> Result<&Resource> {
+     |            ^^^^^^^^
+...
+ 301 |     pub fn buffer(&self, id: u64) -> Result<&wgpu::Buffer> {
+     |            ^^^^^^
+...
+ 307 |     pub fn texture(&self, id: u64) -> Result<&wgpu::Texture> {
+     |            ^^^^^^^
+...
+ 313 |     pub fn pipeline_ref(&self, id: u64) -> Result<&wgpu::RenderPipeline> {
+     |            ^^^^^^^^^^^^
+...
+ 319 |     pub fn view(&self, id: i64, depth: bool) -> Result<Option<(wgpu::TextureView, (u32, u32))>> {
+     |            ^^^^
+...
+ 340 |     pub fn record(&mut self, kind: u16, req: u64) {
+     |            ^^^^^^
+...
+ 345 |     pub fn attached(&self) -> bool {
+     |            ^^^^^^^^
+...
+ 348 |     pub fn ensure_window_thread(&self) -> Result<()> {
+     |            ^^^^^^^^^^^^^^^^^^^^
+...
+ 354 |     pub fn detach(&mut self) -> Result<i64> {
+     |            ^^^^^^
+...
+ 361 |     fn extent_check(&self, w: u32, h: u32) -> Result<()> {
+     |        ^^^^^^^^^^^^
+...
+ 372 |     fn depth_for(&self, w: u32, h: u32) -> Option<wgpu::Texture> {
+     |        ^^^^^^^^^
+...
+ 391 |     fn configured(&mut self, w: u32, h: u32, format: u8) {
+     |        ^^^^^^^^^^
+...
+ 401 |     pub fn with_surface(
+     |            ^^^^^^^^^^^^
+...
+ 433 |     fn swap_surface(&mut self, slot: &mut SurfaceSlot) {
+     |        ^^^^^^^^^^^^
+...
+ 440 |     pub fn record_presented(&mut self, req: u64) {
+     |            ^^^^^^^^^^^^^^^^
+...
+ 448 |     pub fn resize(&mut self, w: u32, h: u32) -> Result<i64> {
+     |            ^^^^^^
+...
+ 456 |     pub fn attach(&mut self, kind: u32, w: u32, h: u32, handle: &[u8]) -> Result<i64> {
+     |            ^^^^^^
+...
+ 495 |     fn configure_window(&mut self, w: u32, h: u32) -> Result<i64> {
+     |        ^^^^^^^^^^^^^^^^
+...
+ 521 |     pub fn reconfigure_window(&mut self) -> Result<i64> {
+     |            ^^^^^^^^^^^^^^^^^^
+...
+ 530 |     fn configure_headless(&mut self, w: u32, h: u32, new_epoch: bool) -> Result<i64> {
+     |        ^^^^^^^^^^^^^^^^^^
+...
+ 566 |     pub fn acquire(&mut self) -> Result<surface::AcquiredFrame<'_>> {
+     |            ^^^^^^^
+...
+ 608 |     fn surface_format(&self) -> Result<u16> {
+     |        ^^^^^^^^^^^^^^
+...
+ 617 |     pub fn check_samples(&self, format: wgpu::TextureFormat, count: u32) -> Result<()> {
+     |            ^^^^^^^^^^^^^
+...
+ 632 |     pub fn caps(&self) -> Vec<u8> {
+     |            ^^^^
+...
+ 699 |     pub fn pipeline(&mut self, id: u64, b: &[u8], source: &str) -> Result<i64> {
+     |            ^^^^^^^^
+...
+1019 |     pub fn readback(
+     |            ^^^^^^^^
+
+warning: struct `AsyncFacts` is never constructed
+  --> probes/../src/events.rs:59:19
+   |
+59 | pub(super) struct AsyncFacts {
+   |                   ^^^^^^^^^^
+
+warning: function `header` is never used
+  --> probes/../src/events.rs:71:4
+   |
+71 | fn header(kind: u16, epoch: u32) -> Vec<u8> {
+   |    ^^^^^^
+
+warning: function `encode_completed` is never used
+  --> probes/../src/events.rs:84:15
+   |
+84 | pub(super) fn encode_completed(req_id: u64, submission_seq: u64, epoch: u32) -> [u8; 23] {
+   |               ^^^^^^^^^^^^^^^^
+
+warning: methods `error`, `completed`, and `lost` are never used
+   --> probes/../src/events.rs:101:12
+    |
+100 | impl AsyncFacts {
+    | --------------- methods in this implementation
+101 |     pub fn error(&mut self, epoch: u32, code: i32, message: &str) {
+    |            ^^^^^
+...
+114 |     pub fn completed(&mut self, req_id: u64, submission_seq: u64, epoch: u32) {
+    |            ^^^^^^^^^
+...
+125 |     pub fn lost(&mut self, epoch: u32, reason: u32) {
+    |            ^^^^
+
+warning: struct `Frame` is never constructed
+ --> probes/../src/replay.rs:3:19
+  |
+3 | pub(super) struct Frame<'a> {
+  |                   ^^^^^
+
+warning: struct `Segment` is never constructed
+  --> probes/../src/replay.rs:10:8
+   |
+10 | struct Segment<'a> {
+   |        ^^^^^^^
+
+warning: function `domain` is never used
+  --> probes/../src/replay.rs:17:4
+   |
+17 | fn domain(id: u64) -> Result<()> {
+   |    ^^^^^^
+
+warning: function `decode` is never used
+  --> probes/../src/replay.rs:23:15
+   |
+23 | pub(super) fn decode(b: &[u8]) -> Result<Frame<'_>> {
+   |               ^^^^^^
+
+warning: function `store` is never used
+   --> probes/../src/replay.rs:215:4
+    |
+215 | fn store(v: u8) -> wgpu::StoreOp {
+    |    ^^^^^
+
+warning: function `submit` is never used
+   --> probes/../src/replay.rs:222:15
+    |
+222 | pub(super) fn submit(c: &mut Context, f: &Frame<'_>) -> Result<i64> {
+    |               ^^^^^^
+
+warning: function `copy_subresource` is never used
+   --> probes/../src/replay.rs:604:4
+    |
+604 | fn copy_subresource(c: &Context, id: u64) -> Result<(&wgpu::Texture, u64, u32)> {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `encode_copies` is never used
+   --> probes/../src/replay.rs:626:4
+    |
+626 | fn encode_copies(
+    |    ^^^^^^^^^^^^^
+
+warning: function `encode` is never used
+   --> probes/../src/replay.rs:682:4
+    |
+682 | fn encode(
+    |    ^^^^^^
+
+warning: method `format_code` is never used
+   --> probes/../src/surface.rs:475:12
+    |
+296 | impl WindowSurface {
+    | ------------------ method in this implementation
+...
+475 |     pub fn format_code(&self) -> u8 {
+    |            ^^^^^^^^^^^
+
+warning: struct `AcquiredFrame` is never constructed
+   --> probes/../src/surface.rs:493:19
+    |
+493 | pub(super) struct AcquiredFrame<'a> {
+    |                   ^^^^^^^^^^^^^
+
+warning: method `present` is never used
+   --> probes/../src/surface.rs:520:12
+    |
+519 | impl AcquiredFrame<'_> {
+    | ---------------------- method in this implementation
+520 |     pub fn present(mut self, req: u64) -> Result<i64> {
+    |            ^^^^^^^
+
+warning: `jolt-wgpu` (bin "win32-wgpu-demo") generated 65 warnings
+    Finished `release` profile [optimized] target(s) in 30.73s
+BUILD_RC=0
+END 2026-12-21T07:44:48Z

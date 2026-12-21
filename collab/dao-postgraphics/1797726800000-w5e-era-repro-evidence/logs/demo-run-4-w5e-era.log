@@ -1,0 +1,52 @@
+START 2026-12-21T08:21:04Z tree=afba5e6d1 (git archive export, W5-E commit) script=tools/earth-moon-android/run.sh@afba5e6d1
+CMD: ANDROID_WGPU_LIBRARY=/tmp/w5e-demo-target-w5e/aarch64-linux-android/release/libjolt_wgpu.so bash tools/earth-moon-android/run.sh --tick 0 --frames 3
+ENV overrides: ANDROID_JOLT=<unset> ANDROID_JOLT_LIBS=<unset> ANDROID_WGPU_LIBRARY=/tmp/w5e-demo-target-w5e/aarch64-linux-android/release/libjolt_wgpu.so (era-matched readback image, sha256 83f20d9a...) ANDROID_SERIAL=<unset>
+NOTE run 4: W5-E-era sources hand-provisioned on device (340/340 digests equal); jolt v0.8.32 + Termux libs
+EMULATOR ready device=emulator-5554
+PUSH /tmp/w5e-demo-target-w5e/aarch64-linux-android/release/libjolt_wgpu.so -> /data/local/tmp/w5e-cdylib/libjolt_wgpu.so
+/tmp/w5e-demo-target-w5e/aarch64-linux-android/release/libjolt_wgpu.so: 1 file pushed, 0 skipped. 186.6 MB/s (8049880 bytes in 0.041s)
+PHASE encode tick=0
+LAYOUT PASS actual= 1
+W5E_E3_ENCODE commands-bytes= 580  commands-chk= 375539707  draws= 3  kinds= [:earth :moon :ring]
+W5E_E3_ENCODE manifest-chars= 2334
+W5E_E3_ENCODE wrote frame-manifest.edn frame-commands.hex
+PHASE render tick=0
+LAYOUT PASS actual= 1
+W5E_E3_ATTACH facts= [{:event :wgpu/surface-reconfigured, :surface-epoch 1, :width 800, :height 600, :surface-format 1, :req/id 0, :device-epoch 1}]
+W5E_E3_FILE_MATCH commands-bytes= 580  commands-chk= 375539707
+W5E_E3_SUBMIT facts= [{:event :wgpu/frame-presented, :req/id 1, :device-epoch 1}]
+EARTH_MOON_READBACK tick= 0  lit= [18.042316258351892 70.64810690423162 125.4543429844098]  shadow= [0.5217391304347826 2.217391304347826 14.73913043478261]  hemisphere= PASS  texture-tint= PASS
+W5E_E3_READBACK bytes= 1920000  chk= 2932152473
+/data/local/tmp/w5e-e3/out/earth-moon-gpu-tick0.rgba: 1 file pulled, 0 skipped. 124.8 MB/s (1920000 bytes in 0.015s)
+2d57d84abee8abac4b10e2e387497d2b47fe87aad175e958a2b2a726621cbe5e  build/demo/earth-moon-android/earth-moon-gpu-tick0.rgba
+PHASE encode tick=1
+LAYOUT PASS actual= 1
+W5E_E3_ENCODE commands-bytes= 580  commands-chk= 375539707  draws= 3  kinds= [:earth :moon :ring]
+W5E_E3_ENCODE manifest-chars= 2334
+W5E_E3_ENCODE wrote frame-manifest.edn frame-commands.hex
+PHASE render tick=1
+LAYOUT PASS actual= 1
+W5E_E3_ATTACH facts= [{:event :wgpu/surface-reconfigured, :surface-epoch 1, :width 800, :height 600, :surface-format 1, :req/id 0, :device-epoch 1}]
+W5E_E3_FILE_MATCH commands-bytes= 580  commands-chk= 375539707
+W5E_E3_SUBMIT facts= [{:event :wgpu/frame-presented, :req/id 1, :device-epoch 1}]
+EARTH_MOON_READBACK tick= 1  lit= [18.279017857142858 70.63616071428571 125.64285714285714]  shadow= [0.26666666666666666 1.9777777777777779 14.977777777777778]  hemisphere= PASS  texture-tint= PASS
+W5E_E3_READBACK bytes= 1920000  chk= 1001475408
+/data/local/tmp/w5e-e3/out/earth-moon-gpu-tick1.rgba: 1 file pulled, 0 skipped. 111.2 MB/s (1920000 bytes in 0.016s)
+33da63234f0b103ad12c8dacfeefcb5c28e6771bd47595f2adb1857a110e952e  build/demo/earth-moon-android/earth-moon-gpu-tick1.rgba
+PHASE encode tick=2
+LAYOUT PASS actual= 1
+W5E_E3_ENCODE commands-bytes= 580  commands-chk= 375539707  draws= 3  kinds= [:earth :moon :ring]
+W5E_E3_ENCODE manifest-chars= 2333
+W5E_E3_ENCODE wrote frame-manifest.edn frame-commands.hex
+PHASE render tick=2
+LAYOUT PASS actual= 1
+W5E_E3_ATTACH facts= [{:event :wgpu/surface-reconfigured, :surface-epoch 1, :width 800, :height 600, :surface-format 1, :req/id 0, :device-epoch 1}]
+W5E_E3_FILE_MATCH commands-bytes= 580  commands-chk= 375539707
+W5E_E3_SUBMIT facts= [{:event :wgpu/frame-presented, :req/id 1, :device-epoch 1}]
+EARTH_MOON_READBACK tick= 2  lit= [18.40222222222222 70.44222222222223 125.31555555555556]  shadow= [0.08 1.66 17.46]  hemisphere= PASS  texture-tint= PASS
+W5E_E3_READBACK bytes= 1920000  chk= 7134174
+/data/local/tmp/w5e-e3/out/earth-moon-gpu-tick2.rgba: 1 file pulled, 0 skipped. 150.8 MB/s (1920000 bytes in 0.012s)
+7bb7cbda1322b5dfe6a2172c8b73b709ad4ecff143513cb58c1cb2353f8d5671  build/demo/earth-moon-android/earth-moon-gpu-tick2.rgba
+EARTH_MOON_ANDROID frames=3 tick=0 textures=procedural readback=PASS device-pull=ok
+DEMO_RC=0
+END 2026-12-21T08:21:12Z

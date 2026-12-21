@@ -1,0 +1,25 @@
+START 2026-12-21T07:49:31Z HEAD=c8acc3de2 branch=master
+CMD: mise exec -- bb demo:earth-moon-android --tick 0 --frames 3
+ENV overrides: ANDROID_JOLT=<unset> ANDROID_JOLT_LIBS=<unset> ANDROID_WGPU_LIBRARY=<unset> ANDROID_SERIAL=<unset> ADB=<unset>
+EMULATOR ready device=emulator-5554
+PUSH /tmp/w5e-demo-target/aarch64-linux-android/release/libjolt_wgpu.so -> /data/local/tmp/w5e-cdylib/libjolt_wgpu.so
+/tmp/w5e-demo-target/aarch64-linux-android/release/libjolt_wgpu.so: 1 file pushed, 0 skipped. 412.8 MB/s (8224120 bytes in 0.019s)
+PUSH src/jolt/yang/antlr/cst.jolt -> /data/local/tmp/w5e-e3/src/jolt/yang/antlr/cst.jolt
+src/jolt/yang/antlr/cst.jolt: 1 file pushed, 0 skipped. 147.1 MB/s (18483 bytes in 0.000s)
+PUSH tools/earth-moon-android/render.clj -> /data/local/tmp/w5e-e3/render.clj
+tools/earth-moon-android/render.clj: 1 file pushed, 0 skipped. 79.4 MB/s (10165 bytes in 0.000s)
+PUSH build/demo/earth-moon-android/classpath.edn -> /data/local/tmp/w5e-e3/deps.edn
+build/demo/earth-moon-android/classpath.edn: 1 file pushed, 0 skipped. 0.4 MB/s (43 bytes in 0.000s)
+PUSH build/assets/earth_1024.rgba -> /data/local/tmp/w5e-e3/assets/earth_1024.rgba
+build/assets/earth_1024.rgba: 1 file pushed, 0 skipped. 426.0 MB/s (2097152 bytes in 0.005s)
+PUSH build/assets/moon_512.rgba -> /data/local/tmp/w5e-e3/assets/moon_512.rgba
+build/assets/moon_512.rgba: 1 file pushed, 0 skipped. 263.8 MB/s (524288 bytes in 0.002s)
+PHASE encode tick=0
+Unhandled exception (FileNotFoundException): Could not locate dao/host/bytes.jolt (or .clj/.cljc) on the source roots
+  at ./render.clj:1:1
+  trace:
+    for-each
+    ns-require+use
+EARTH_MOON_ANDROID ERROR: encode failure at tick=0
+DEMO_RC=5
+END 2026-12-21T07:49:33Z

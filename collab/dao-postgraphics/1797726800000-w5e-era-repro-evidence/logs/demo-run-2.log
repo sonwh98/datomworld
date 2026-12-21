@@ -1,0 +1,16 @@
+START 2026-12-21T07:57:59Z HEAD=389d1dcb3 branch=master
+CMD: mise exec -- bb demo:earth-moon-android --tick 0 --frames 3
+ENV overrides: ANDROID_JOLT=<unset> ANDROID_JOLT_LIBS=<unset> ANDROID_WGPU_LIBRARY=<unset> ANDROID_SERIAL=<unset> ADB=<unset>
+NOTE run 2: sources hand-provisioned on device (409/409 digests verified) because run.sh line 71 cannot sync a fresh device
+EMULATOR ready device=emulator-5554
+PHASE encode tick=0
+error[analyze/invalid-recur]:  recur arg for primitive local: w? is not matching primitive, had: java.lang.Boolean, needed: boolean
+  --> ./src/jolt/dao/postgraphics/wgpu.jolt:317:13
+     |
+ 315 |                              (if (> n capacity) n (ffi/read-array p n)))))]
+ 316 |           (if (number? snapshot)
+ 317 |             (recur snapshot false)
+     |             ^^^^^^^^^^^^^^^^^^^^^^
+EARTH_MOON_ANDROID ERROR: encode failure at tick=0
+DEMO_RC=5
+END 2026-12-21T07:58:22Z
