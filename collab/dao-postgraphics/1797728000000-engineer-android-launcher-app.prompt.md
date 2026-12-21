@@ -14,8 +14,18 @@ Implementers:
 
 A regular Android app: launcher icon in the app drawer, tapping it launches fullscreen, the earth-moon WGPU animation renders LIVE ON SCREEN (not offscreen readback), and drag gestures rotate the earth-moon system (camera orbit).
 
-## THE LAW (binding)
-"make sure there isnt redundant divergent implementations for the same features/functionalities" — the earth-moon SCENE must remain the portable cljc program (the same one the §9.5 gates verified). On Android it runs via jolt-on-device interpreting the program (your staged v0.8.32 + Termux libs — reuse them), driving the batch-ABI cdylib. A hand-built Kotlin/Dart renderer of the scene is FORBIDDEN. Host-side additions allowed: the Android window descriptor for attach_surface (ANativeWindow) and the gesture→input-event plumbing (input is data, like §7's observation ports).
+## THE LAW (binding — owner directive 2026-12-21, verbatim: "Kotlin should only be used to implement algebraic effects at the host boundary / the rendering should be completely done in WGPU")
+
+Division of labor — every line of the app must fit one of these two columns:
+
+| Kotlin (host effects ONLY) | WGPU (ALL rendering) |
+|---|---|
+| Activity lifecycle, launcher icon, fullscreen SurfaceView | Every pixel of the earth-moon scene, every frame |
+| Surface creation/handoff: SurfaceView Surface → ANativeWindow → attach_surface | Swapchain present to that ANativeWindow each frame |
+| Touch-fact delivery: MotionEvents → normalized :input/pointer packets (raw facts only) | Camera/scene response computed by the portable program from those facts |
+| App process/JNI threading, jolt + cdylib loading | All shader execution, all draw calls, all state |
+
+FORBIDDEN anywhere in the app: Skia/dart:ui/Canvas scene drawing, Kotlin-side camera or scene math, GPU-less compositing of scene content, software blits of rendered frames to the display (the readback oracle stays offscreen-only; on-screen pixels come from wgpu present). The scene is the portable cljc earth-moon program via jolt-on-device → batch ABI; a hand-built Kotlin/Dart renderer of the scene is FORBIDDEN. Host-side additions allowed: the Android window descriptor for attach_surface (ANativeWindow) and the gesture→input-event plumbing (input is data, like §7's observation ports).
 
 ## Architecture (v1 — decided from your own survey + artifacts)
 - Kotlin app: single launcher Activity (icon in the app drawer), fullscreen SurfaceView.
