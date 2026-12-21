@@ -93,3 +93,10 @@ Run `cargo test --release --features test-readback,test-panic` for the batch
 capability matrix, headless pixel readback, context lifecycle and FFI checks.
 The production build exposes the eight entry points in `exports.darwin`.
 The test image also accepts fixture records through the Rust test adapter.
+
+## Batch feature words
+
+Word 1 retains the v1 WebGPU bit positions by mapping flags by name.
+The implicit wgpu 31 core feature stays off the wire. Native word 0
+reserves bits 44 and 45. Enabling bit 63 on supporting devices permits
+compact upload rows. Other devices keep 256-byte row alignment.

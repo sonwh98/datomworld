@@ -517,7 +517,7 @@ fn ready_fact(
     let name = bound(&name, DETAIL_CAP);
     payload.extend((name.len() as u16).to_le_bytes());
     payload.extend(name.as_bytes());
-    let [word0, word1] = features.bits().0;
+    let [word0, word1] = feature_words(features);
     payload.extend(word0.to_le_bytes());
     payload.extend(word1.to_le_bytes());
     payload.extend(limits.min_uniform_buffer_offset_alignment.to_le_bytes());
@@ -560,7 +560,7 @@ fn ready_fact(
         }
     }
     payload.push(external);
-    for word in adapter.features().bits().0 {
+    for word in feature_words(adapter.features()) {
         payload.extend(word.to_le_bytes());
     }
     Fact::new(FACT_READY, 0, epoch, payload)
@@ -670,11 +670,12 @@ fn open_context(features: wgpu::Features) -> Result<u64> {
         inbox: Arc::new(Mutex::new(BatchInbox::default())),
         awaiting: Vec::new(),
         staging: 0,
-        isolated: None,
         #[cfg(test)]
         panic_next_submit: false,
         #[cfg(test)]
         fail_next_present: false,
+        #[cfg(test)]
+        destroy_next_staging: false,
     };
     context.facts.reserved(ready);
     registry.epoch = epoch;
@@ -702,11 +703,57 @@ fn disjoint(input: usize, len: usize, output: usize, width: usize) -> Result<()>
     Ok(())
 }
 
-fn requested_features(words: [u64; 2]) -> Result<wgpu::Features> {
-    let mut bits = wgpu::Features::empty().bits();
-    bits.0 = words;
-    wgpu::Features::from_bits(bits)
-        .ok_or_else(|| (INVALID_ARGUMENT, "open: unknown feature bits".into()))
+// ABI v1 fixes the WebGPU word in v29 order. v31 inserted CORE_FEATURES_AND_LIMITS
+// before DEPTH_CLIP_CONTROL and enables it implicitly on capable devices.
+const WEBGPU_V1: [wgpu::Features; 18] = [
+    wgpu::Features::DEPTH_CLIP_CONTROL,
+    wgpu::Features::DEPTH32FLOAT_STENCIL8,
+    wgpu::Features::TEXTURE_COMPRESSION_BC,
+    wgpu::Features::TEXTURE_COMPRESSION_BC_SLICED_3D,
+    wgpu::Features::TEXTURE_COMPRESSION_ETC2,
+    wgpu::Features::TEXTURE_COMPRESSION_ASTC,
+    wgpu::Features::TEXTURE_COMPRESSION_ASTC_SLICED_3D,
+    wgpu::Features::TIMESTAMP_QUERY,
+    wgpu::Features::INDIRECT_FIRST_INSTANCE,
+    wgpu::Features::SHADER_F16,
+    wgpu::Features::RG11B10UFLOAT_RENDERABLE,
+    wgpu::Features::BGRA8UNORM_STORAGE,
+    wgpu::Features::FLOAT32_FILTERABLE,
+    wgpu::Features::FLOAT32_BLENDABLE,
+    wgpu::Features::DUAL_SOURCE_BLENDING,
+    wgpu::Features::CLIP_DISTANCES,
+    wgpu::Features::IMMEDIATES,
+    wgpu::Features::PRIMITIVE_INDEX,
+];
+
+// v31 reused the retired Vulkan display timing and Win32 external memory bits.
+const RETIRED_NATIVE: u64 = (1 << 44) | (1 << 45);
+
+pub(crate) fn feature_words(features: wgpu::Features) -> [u64; 2] {
+    let mut web = 0;
+    for (bit, flag) in WEBGPU_V1.iter().enumerate() {
+        if features.contains(*flag) {
+            web |= 1 << bit;
+        }
+    }
+    [features.features_wgpu.bits() & !RETIRED_NATIVE, web]
+}
+
+pub(super) fn requested_features([native, web]: [u64; 2]) -> Result<wgpu::Features> {
+    let unknown = || (INVALID_ARGUMENT, "open: unknown feature bits".to_string());
+    if native & RETIRED_NATIVE != 0 || web >> WEBGPU_V1.len() != 0 {
+        return Err(unknown());
+    }
+    let mut features = wgpu::Features::from_parts(
+        wgpu::FeaturesWGPU::from_bits(native).ok_or_else(unknown)?,
+        wgpu::FeaturesWebGPU::empty(),
+    );
+    for (bit, flag) in WEBGPU_V1.iter().enumerate() {
+        if web & (1 << bit) != 0 {
+            features |= *flag;
+        }
+    }
+    Ok(features)
 }
 
 pub unsafe fn open(desc: *const u8, len: usize, out: *mut u64) -> i64 {
@@ -757,12 +804,6 @@ unsafe fn submit(
             return fail(
                 LOST,
                 format!("submit_batch: device is lost ({reason}): {detail}"),
-            );
-        }
-        if let Some(detail) = &c.isolated {
-            return fail(
-                ACCEPTANCE_UNKNOWN,
-                format!("submit_batch: an earlier dispatch has unknown acceptance; the epoch is isolated: {detail}"),
             );
         }
         let refused = |c: &mut Context, request: u64, refusal: Refusal| {
@@ -1068,16 +1109,24 @@ fn deliver(c: &mut Context, mapping: Mapping) {
     let delivered = if !awaited {
         None
     } else {
-        match &mapping.status {
+        match mapping
+            .status
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|()| {
+                readback
+                    .buffer
+                    .get_mapped_range(..)
+                    .map_err(|e| e.to_string())
+            }) {
             Err(detail) => Some(Fact::text(
                 FACT_READBACK_FAILED,
                 readback.request,
                 mapping.epoch,
                 REASON_INTERNAL,
-                detail,
+                &detail,
             )),
-            Ok(()) => {
-                let view = readback.buffer.get_mapped_range(..);
+            Ok(view) => {
                 let stride = readback.stride as usize;
                 let row = readback.row_bytes as usize;
                 let mut bytes = Vec::with_capacity(row * readback.rows as usize);

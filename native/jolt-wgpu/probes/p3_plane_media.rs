@@ -9,6 +9,7 @@ fn texture(
     usage: TextureUsages,
 ) -> Texture {
     device.create_texture(&TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: None,
         size,
         mip_level_count: 1,
@@ -215,7 +216,9 @@ fn convert(
         },
         size,
     );
-    let index = queue.submit([encoder.finish()]);
+    let index = queue
+        .submit([encoder.finish()])
+        .expect("native submission rejected");
     let (tx, rx) = mpsc::channel();
     let readback = buffer.slice(..);
     readback.map_async(MapMode::Read, move |result| tx.send(result).unwrap());
@@ -229,6 +232,7 @@ fn convert(
     rx.recv_timeout(timeout).unwrap().unwrap();
     let rgba = readback
         .get_mapped_range()
+        .unwrap()
         .chunks_exact(stride as usize)
         .flat_map(|padded| padded[..row as usize].iter().copied())
         .collect();
@@ -250,10 +254,22 @@ fn sdr_planes_against_cpu_oracle() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/p3-plane-media");
     let frames = fs::read_to_string(root.join("frames.txt"))
         .expect("Run clojure -M test/dao/postgraphics/p3_plane_probe.clj from the repo root");
-    let instance = Instance::new(InstanceDescriptor::new_without_display_handle_from_env());
+    let mut descriptor = InstanceDescriptor::new_without_display_handle_from_env();
+    descriptor
+        .flags
+        .remove(InstanceFlags::STRICT_WEBGPU_COMPLIANCE);
+    let instance = Instance::new(descriptor);
     let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default()))
         .expect("A GPU adapter is required for the plane test");
     let info = adapter.get_info();
+    println!(
+        "Media capabilities: {:?}",
+        adapter.features()
+            & (Features::TEXTURE_FORMAT_NV12
+                | Features::TEXTURE_FORMAT_P010
+                | Features::EXTERNAL_TEXTURE
+                | Features::UNRESTRICTED_BYTES_PER_ROW)
+    );
     let warp = std::env::var("JOLT_WGPU_EXPECT_WARP").as_deref() == Ok("1");
     if warp {
         assert_eq!(

@@ -2486,14 +2486,27 @@ fn max_delta(actual: [u8; 4], expected: [u8; 4]) -> i16 {
 
 #[test]
 fn abi_planes_nv12_and_p010() {
+    let lease = Lease::acquire(wgpu::Features::empty());
+    let supported = lease.ready.supported;
+    check_planes(lease);
+    if let Some(lease) =
+        Lease::acquire_optional(wgpu::Features::UNRESTRICTED_BYTES_PER_ROW, supported)
+    {
+        check_planes(lease);
+    }
+}
+
+fn check_planes(mut lease: Lease) {
     let tolerance = if std::env::var("JOLT_WGPU_EXPECT_WARP").as_deref() == Ok("1") {
         1
     } else {
         2
     };
-    let mut lease = Lease::acquire(wgpu::Features::empty());
     if std::env::var("JOLT_WGPU_EXPECT_WARP").as_deref() == Ok("1") {
-        assert_eq!(lease.ready.backend, 3, "JOLT_WGPU_EXPECT_WARP set on a non-DX12 adapter");
+        assert_eq!(
+            lease.ready.backend, 3,
+            "JOLT_WGPU_EXPECT_WARP set on a non-DX12 adapter"
+        );
     }
     let e = lease.epoch();
     let external = lease.ready.external;

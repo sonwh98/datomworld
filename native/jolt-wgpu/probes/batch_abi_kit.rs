@@ -693,9 +693,9 @@ pub fn open_with_retry(words: [u64; 2]) -> u64 {
     }
 }
 
-/// Both full wgpu feature words.
+/// Both ABI v1 feature words.
 pub fn feature_words(features: wgpu::Features) -> [u64; 2] {
-    features.bits().0
+    batch::feature_words(features)
 }
 
 pub fn diagnostic() -> String {

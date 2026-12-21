@@ -59,7 +59,7 @@ impl Native {
         ];
         assert_eq!(
             supported_words,
-            lock(&context(ctx).unwrap()).gpu.adapter.features().bits().0
+            feature_words(lock(&context(ctx).unwrap()).gpu.adapter.features())
         );
         if std::env::var("JOLT_WGPU_EXPECT_WARP").as_deref() == Ok("1") {
             let held = context(ctx).unwrap();
@@ -383,12 +383,7 @@ fn full_feature_words_and_nonaliasing() {
         unsafe { ffi::jolt_wgpu_submit_batch(native.ctx, null(), 1) },
         INVALID_ARGUMENT
     );
-    let available = lock(&context(native.ctx).unwrap())
-        .gpu
-        .adapter
-        .features()
-        .bits()
-        .0;
+    let available = feature_words(lock(&context(native.ctx).unwrap()).gpu.adapter.features());
     let mut high = [
         available[0] & !u64::from(u32::MAX),
         available[1] & !u64::from(u32::MAX),
@@ -465,4 +460,50 @@ fn upload_only_and_failed_tail_are_transactional() {
     assert_eq!((accepted[0].request, u64at(&accepted[0].bytes, 0)), (1, 1));
     assert_eq!(facts.iter().filter(|f| f.kind == FACT_REFUSED).count(), 2);
     assert_eq!(facts[facts.len() - 2].kind, FACT_COMPLETED);
+}
+
+#[test]
+fn v1_feature_positions_survive_wgpu_31() {
+    use wgpu::Features as F;
+    for (words, flag) in [
+        ([1 << 29, 0], F::TEXTURE_FORMAT_NV12),
+        ([1 << 30, 0], F::TEXTURE_FORMAT_P010),
+        ([1 << 31, 0], F::EXTERNAL_TEXTURE),
+        ([1 << 63, 0], F::UNRESTRICTED_BYTES_PER_ROW),
+        ([0, 1], F::DEPTH_CLIP_CONTROL),
+        ([0, 4], F::TEXTURE_COMPRESSION_BC),
+        ([0, 512], F::SHADER_F16),
+        ([0, 4096], F::FLOAT32_FILTERABLE),
+        ([0, 8192], F::FLOAT32_BLENDABLE),
+    ] {
+        assert_eq!(requested_features(words).unwrap(), flag);
+        assert_eq!(feature_words(flag | F::CORE_FEATURES_AND_LIMITS), words);
+    }
+    assert!(requested_features([1 << 44, 0]).is_err());
+    assert!(requested_features([1 << 45, 0]).is_err());
+    assert!(requested_features([0, 1 << 18]).is_err());
+}
+
+#[test]
+fn rejected_submission_leaves_no_watermark_or_readback() {
+    let mut native = Native::open([0, 0]);
+    let commands = batch(&[
+        put(native.epoch, 1, b"staged", 4, Some(&[1, 2, 3, 4])),
+        readback(native.epoch, 2, b"staged", 4),
+    ]);
+    lock(&context(native.ctx).unwrap()).destroy_next_staging = true;
+    assert_eq!(native.submit(commands.clone()), REFUSED, "{}", error_text());
+    let facts = native.poll(4096).2;
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].kind, FACT_REFUSED);
+    {
+        let held = context(native.ctx).unwrap();
+        let c = lock(&held);
+        assert_eq!(c.sequence, 0);
+        assert!(c.awaiting.is_empty());
+    }
+    assert_eq!(native.submit(commands), OK, "{}", error_text());
+    let facts = native.close("retry-after-submit-rejection");
+    assert_eq!(facts.iter().filter(|f| f.kind == FACT_SUBMITTED).count(), 2);
+    assert_eq!(facts.iter().filter(|f| f.kind == FACT_COMPLETED).count(), 1);
 }

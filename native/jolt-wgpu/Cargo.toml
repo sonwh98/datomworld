@@ -7,11 +7,11 @@ edition = "2021"
 crate-type = ["staticlib", "cdylib"]
 
 [dependencies]
-wgpu = "=29.0.4"
+wgpu = "=31.0.1"
 raw-window-handle = "0.6"
 pollster = "0.4"
 jolt-wgpu-codec = { path = "../jolt-wgpu-codec" }
-naga = { version = "29", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.62", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12"] }

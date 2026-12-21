@@ -239,26 +239,19 @@ pub(super) fn execute(
     let validation = c.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let memory = c.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let internal = c.device.push_error_scope(wgpu::ErrorFilter::Internal);
-    c.queue.submit([buffer]);
+    #[cfg(test)]
+    if std::mem::take(&mut c.destroy_next_staging) {
+        tx.staging[0].destroy();
+    }
+    let submission = c.queue.submit([buffer]);
     let internal = pollster::block_on(internal.pop());
     let memory = pollster::block_on(memory.pop());
     let validation = pollster::block_on(validation.pop());
-    if let Some(error) = internal.or(memory).or(validation) {
-        let detail = bound(
-            &format!("dispatch attempted, acceptance unproven: {error}"),
-            DETAIL_CAP,
-        );
-        c.isolated = Some(detail.clone());
-        for &request in &tx.requests {
-            c.facts.reserved(Fact::text(
-                FACT_ACCEPTANCE_UNKNOWN,
-                request,
-                c.epoch,
-                REASON_INTERNAL,
-                &detail,
-            ));
-        }
-        return Err((0, Refusal::new(ACCEPTANCE_UNKNOWN, REASON_INTERNAL, detail)));
+    let error = internal.or(memory).or(validation);
+    // On native, None proves the driver never received this batch.
+    if submission.is_none() {
+        let detail = error.map_or_else(|| "native submission rejected".into(), |e| e.to_string());
+        return Err((0, Refusal::new(REFUSED, REASON_VALIDATION, detail)));
     }
     // The submission index is known: acceptance is irrevocable from here on, whatever
     // presentation does next.
@@ -282,7 +275,7 @@ pub(super) fn execute(
         let native = frame.is_some();
         let failed = if let Some(frame) = frame {
             let scope = c.device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let present = catch_unwind(AssertUnwindSafe(|| frame.present()));
+            let present = catch_unwind(AssertUnwindSafe(|| c.queue.present(frame)));
             let validation = pollster::block_on(scope.pop());
             fail || present.is_err() || validation.is_some()
         } else {
@@ -314,6 +307,17 @@ pub(super) fn execute(
     let inbox = c.inbox.clone();
     c.queue
         .on_submitted_work_done(move || lock(&inbox).complete(sequence, epoch));
+    // wgpu-core may report a maintenance error after a successful submit.
+    // Some(index) still proves acceptance. Keep the diagnostic on this context.
+    if let Some(error) = error {
+        c.facts.push(Fact::text(
+            FACT_DIAGNOSTIC,
+            0,
+            epoch,
+            REASON_INTERNAL,
+            &format!("post-submit error: {error}"),
+        ));
+    }
     drop(tx);
     Ok(())
 }
@@ -394,18 +398,21 @@ fn slot<'a>(c: &'a Context, tx: &'a Transaction, slot: u8) -> Option<&'a Slot> {
 }
 
 /// A mapped-at-creation staging buffer holding a copy of the caller's bytes.
-fn stage(c: &Context, tx: &mut Transaction, bytes: &[u8]) -> wgpu::Buffer {
+fn stage(c: &Context, tx: &mut Transaction, bytes: &[u8]) -> VResult<wgpu::Buffer> {
     let buffer = c.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: bytes.len() as u64,
         usage: wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: true,
     });
-    buffer.get_mapped_range_mut(..).copy_from_slice(bytes);
+    buffer
+        .get_mapped_range_mut(..)
+        .map_err(|e| Refusal::new(REFUSED, REASON_INTERNAL, e.to_string()))?
+        .copy_from_slice(bytes);
     buffer.unmap();
     tx.staging.push(buffer.clone());
     tx.has_work = true;
-    buffer
+    Ok(buffer)
 }
 
 fn apply(c: &mut Context, tx: &mut Transaction, command: &Command) -> VResult<()> {
@@ -529,6 +536,7 @@ fn apply_surface(c: &mut Context, tx: &mut Transaction, s: &Surface) -> VResult<
         return Ok(());
     }
     let target = c.device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("batch surface"),
         size: wgpu::Extent3d {
             width: s.width,
@@ -574,7 +582,7 @@ fn apply_buffer(c: &mut Context, tx: &mut Transaction, request: u64, b: &PutBuff
         mapped_at_creation: false,
     });
     if !b.data.is_empty() {
-        let staging = stage(c, tx, &b.data);
+        let staging = stage(c, tx, &b.data)?;
         tx.encoder()
             .copy_buffer_to_buffer(&staging, 0, &buffer, 0, b.data.len() as u64);
         // The initial bytes ride the queue: acceptance is reported for them.
@@ -648,6 +656,7 @@ fn apply_texture(
         );
     }
     let texture = c.device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: None,
         size: wgpu::Extent3d {
             width: t.width,
@@ -769,7 +778,7 @@ fn apply_upload(c: &Context, tx: &mut Transaction, upload: &Upload) -> VResult<(
                 return refuse(REASON_INVALID, "buffer upload lies outside the buffer");
             }
             if !data.is_empty() {
-                let staging = stage(c, tx, data);
+                let staging = stage(c, tx, data)?;
                 tx.encoder().copy_buffer_to_buffer(
                     &staging,
                     0,
@@ -939,8 +948,7 @@ fn resolve_surface(
     Ok(SurfaceTarget { texture, format })
 }
 
-/// Copies a texture subresource in. The caller's rows are repacked into the 256-byte
-/// staging stride the copy requires.
+/// Repack caller rows for the device's buffer-to-texture copy alignment.
 #[allow(clippy::too_many_arguments)]
 fn upload_texture(
     c: &Context,
@@ -1011,7 +1019,17 @@ fn upload_texture(
     if (data.len() as u64) < needed {
         return refuse(REASON_INVALID, "upload is shorter than its declared layout");
     }
-    let stride = row_bytes.div_ceil(256) * 256;
+    // Whole blocks satisfy unrestricted pitch. Keep mapped staging sizes
+    // aligned even for odd R8 rows.
+    let alignment = if c
+        .features
+        .contains(wgpu::Features::UNRESTRICTED_BYTES_PER_ROW)
+    {
+        wgpu::COPY_BUFFER_ALIGNMENT
+    } else {
+        u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+    };
+    let stride = row_bytes.next_multiple_of(alignment);
     let packed_size = stride * rows * u64::from(layers);
     if packed_size > MAX_STAGING_BYTES {
         return refuse(
@@ -1028,7 +1046,7 @@ fn upload_texture(
                 .copy_from_slice(&data[from..from + row_bytes as usize]);
         }
     }
-    let staging = stage(c, tx, &packed);
+    let staging = stage(c, tx, &packed)?;
     tx.encoder().copy_buffer_to_texture(
         wgpu::TexelCopyBufferInfo {
             buffer: &staging,
@@ -1686,6 +1704,7 @@ fn prepare_bind(
                 );
             }
             Prepared::View(info.texture.create_view(&wgpu::TextureViewDescriptor {
+                swizzle: Default::default(),
                 label: None,
                 format: None,
                 usage: None,
@@ -1765,7 +1784,7 @@ fn build_pipeline(
                 .collect::<VResult<_>>()
         })
         .collect::<VResult<_>>()?;
-    let buffers: Vec<wgpu::VertexBufferLayout> = program
+    let buffers: Vec<Option<wgpu::VertexBufferLayout>> = program
         .vertex
         .iter()
         .zip(&attributes)
@@ -1778,6 +1797,7 @@ fn build_pipeline(
             },
             attributes,
         })
+        .map(Some)
         .collect();
     let layouts: Vec<Option<&wgpu::BindGroupLayout>> = program.groups.iter().map(Some).collect();
     let layout = c
