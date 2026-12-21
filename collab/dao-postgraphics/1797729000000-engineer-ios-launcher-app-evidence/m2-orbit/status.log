@@ -1,0 +1,25 @@
+2026-12-21T20:12:56Z capture 01-launcher-home-screen-icon.png bytes=2799952
+2026-12-21T20:15:47Z icon tap to 40 presented frames: 170.9s (poll granularity 0.25s)
+2026-12-21T20:15:49Z capture 02-zero-drag-before.png bytes=801819
+2026-12-21T20:15:49Z zero-drag before presented=44 seconds=12.559 pushed=0 yaw=0.000 pitch=0.000
+2026-12-21T20:15:53Z capture 03-zero-drag-after.png bytes=869899
+2026-12-21T20:15:53Z zero-drag after presented=61 seconds=17.679 pushed=0 yaw=0.000 pitch=0.000
+2026-12-21T20:15:56Z capture 04-yaw-drag-mid.png bytes=1313016
+2026-12-21T20:15:58Z mid yaw drag presented=73 seconds=21.430 pushed=71 yaw=-0.768 pitch=0.000
+2026-12-21T20:15:58Z yaw drag synthesis 4.87s
+2026-12-21T20:16:00Z capture 05-yaw-drag-after.png bytes=1104229
+2026-12-21T20:16:00Z yaw drag after presented=84 seconds=25.302 pushed=194 yaw=-2.118 pitch=0.000
+2026-12-21T20:16:03Z capture 06-pitch-drag-up-mid.png bytes=998522
+2026-12-21T20:16:05Z mid pitch drag up presented=95 seconds=28.702 pushed=265 yaw=-2.118 pitch=-0.474
+2026-12-21T20:16:05Z pitch drag up synthesis 4.81s
+2026-12-21T20:16:06Z capture 07-pitch-drag-up-after.png bytes=610906
+2026-12-21T20:16:06Z pitch drag up after presented=105 seconds=32.257 pushed=368 yaw=-2.118 pitch=-1.200
+2026-12-21T20:16:11Z capture 08-pitch-drag-up-further-held.png bytes=651261
+2026-12-21T20:16:11Z pitch drag further up presented=123 seconds=38.079 pushed=483 yaw=-2.118 pitch=-1.200
+2026-12-21T20:16:14Z capture 09-pitch-drag-down-mid.png bytes=884134
+2026-12-21T20:16:17Z mid pitch drag down presented=134 seconds=41.474 pushed=556 yaw=-2.118 pitch=-0.635
+2026-12-21T20:16:17Z pitch drag down synthesis 5.86s
+2026-12-21T20:16:18Z capture 10-pitch-drag-down-after.png bytes=901869
+2026-12-21T20:16:18Z pitch drag down after presented=147 seconds=46.205 pushed=721 yaw=-2.118 pitch=1.200
+2026-12-21T20:16:22Z capture 11-zero-drag-after.png bytes=918281
+2026-12-21T20:16:22Z zero-drag final presented=163 seconds=50.983 pushed=721 yaw=-2.118 pitch=1.200

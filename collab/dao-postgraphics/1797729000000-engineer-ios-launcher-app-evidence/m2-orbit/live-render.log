@@ -1,0 +1,6 @@
+LIVE_RENDER status=0 presented=103 elapsed=186.89724802970886s pushed=1129 dropped=1 gestures=96 last='pan end' logical=402x874 scale=3.0
+LIVE_CAMERA before          yaw=0.000000 pitch=0.000000 seconds=6.070 wall=1797884705.32
+LIVE_CAMERA afterHorizontal yaw=-1.727876 pitch=0.000000 seconds=10.278 wall=1797884709.03
+LIVE_CAMERA afterUp         yaw=-1.727876 pitch=-1.200000 seconds=13.753 wall=1797884712.09
+LIVE_CAMERA afterUpAgain    yaw=-1.727876 pitch=-1.200000 seconds=16.639 wall=1797884714.63
+LIVE_CAMERA afterDown       yaw=-1.727876 pitch=1.200000 seconds=20.041 wall=1797884717.63
