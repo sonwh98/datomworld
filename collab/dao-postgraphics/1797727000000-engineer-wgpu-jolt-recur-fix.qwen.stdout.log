@@ -1,0 +1,46 @@
+(node:32366) [SIMPLE_GIT_UNLISTED_CONFIG] Warning: simple-git: configuration key "log.showsignature" is not in the list of known-safe keys. Add it to the allowConfig option to keep using it, it will be blocked by default in the next major version.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ACP write error: Error: write EPIPE
+    at afterWriteDispatched (node:internal/stream_base_commons:159:15)
+    at writeGeneric (node:internal/stream_base_commons:150:3)
+    at Socket._writeGeneric (node:net:1025:11)
+    at Socket._write (node:net:1037:8)
+    at writeOrBuffer (node:internal/streams/writable:569:12)
+    at _write (node:internal/streams/writable:498:10)
+    at Writable.write (node:internal/streams/writable:507:10)
+    at Object.write (node:internal/webstreams/adapters:234:65)
+    at node:internal/webstreams/util:175:29
+    at writableStreamDefaultControllerProcessWrite (node:internal/webstreams/writablestream:1132:5) {
+  errno: -32,
+  code: 'EPIPE',
+  syscall: 'write'
+}
+Done to the limit of this seat's execution capability. Summary:
+
+## Fix (applied, verified)
+`src/jolt/dao/postgraphics/wgpu.jolt:317` — `(recur snapshot false)` → `(recur snapshot (boolean false))`. Chosen over dropping `boolean` from the binding because it **preserves the primitive-inference intent**: `w? (boolean wait?)` is inferred a primitive boolean local, and the wrapped recur arg keeps it unboxed across the capacity-retry loop.
+
+## Verification (jolt used: repo-pinned host build `45fe5194` at `datomworld/build/tools/jolt/bin/jolt`, mise Chez 10.4.1 — not the Android ELF in /tmp)
+| Gate | Result |
+|---|---|
+| Minimal trigger | BAD shape rc=1 `invalid-recur` reproduced; **FIXED shape rc=0 `:done`**; control rc=0 |
+| Fixed file loads | `(require 'dao.postgraphics.wgpu)` rc=0, no analyzer errors (the batch-check lane doesn't require this ns, so this explicit load is the leg that exercises it) |
+| JVM lane | `clojure -M:test -n dao.nao.wgpu.dependency-test` — **44 assertions, 0 failures, 0 errors** |
+| Regression-commit proof | At `403b45d72` (via `git archive` scratch): red before, green after the identical one-liner, exactly one substitution |
+| Jolt batch check | **Environmentally blocked** — see below |
+
+## Blockers (reported honestly, not worked around)
+This session has **no shell** (`run_shell_command`/`monitor` turned off; claude-code adapter not installed). Gates ran through the codex executor lane, whose OS sandbox blocks two things:
+1. **G3 batch check**: GPU access — Metal reports "no adapters". I resolved the two real environment issues first (symlinked the gitignored crypto wrapper; found the main tree's dylibs are stale legacy-ABI builds and **rebuilt the production batch-ABI dylib from worktree sources**, nm-verified, sha256 `8fee218e…`). The check then fails at device open, before any recur path. Owner command is in the findings.
+2. **Commit + push**: `git add` → `fatal: Unable to create '…/.git/worktrees/datomworld-fix-recur/index.lock': Operation not permitted`. No commit/push was possible; no escape attempted.
+
+## Delivered
+- Findings: `collab/dao-postgraphics/1797727000000-engineer-wgpu-jolt-recur-fix.qwen.findings.md` (in the worktree, uncommitted) — full verbatim gate outputs, fix rationale, setup notes, handback commands.
+- Handback to complete delivery (fix is already applied in the worktree):
+```sh
+cd /Users/sto/workspace/datomworld-fix-recur
+git add src/jolt/dao/postgraphics/wgpu.jolt
+git commit -m "fix(p3): jolt invalid-recur in wgpu.jolt recur (red since 403b45d72)"
+git push -u origin fix/jolt-invalid-recur
+```
+Per the fix-branch merge bar, the previously-failing analyzer check is proven green (G1/G2/G5); G3 remains the one integration confirmation needing an interactive (unsandboxed) session. No master ops were performed.

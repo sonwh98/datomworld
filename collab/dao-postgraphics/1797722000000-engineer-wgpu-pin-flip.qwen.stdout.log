@@ -1,0 +1,31 @@
+ACP write error: Error: write EPIPE
+    at afterWriteDispatched (node:internal/stream_base_commons:159:15)
+    at writeGeneric (node:internal/stream_base_commons:150:3)
+    at Socket._writeGeneric (node:net:1025:11)
+    at Socket._write (node:net:1037:8)
+    at writeOrBuffer (node:internal/streams/writable:569:12)
+    at _write (node:internal/streams/writable:498:10)
+    at Writable.write (node:internal/streams/writable:507:10)
+    at Object.write (node:internal/webstreams/adapters:234:65)
+    at node:internal/webstreams/util:175:29
+    at writableStreamDefaultControllerProcessWrite (node:internal/webstreams/writablestream:1132:5) {
+  errno: -32,
+  code: 'EPIPE',
+  syscall: 'write'
+}
+The dispatch is resolved as far as this session's permissions allow. Final state:
+
+## Outcome: pin flip staged and compile-verified; Metal gate blocked by session sandbox — **no commit, no push**
+
+**Landed (uncommitted, in worktree `datomworld-p3-pin294` @ `feat/p3-wgpu-pin-294`):**
+- `native/jolt-wgpu/Cargo.toml`: `wgpu = "=29.0.0"` → `"=29.0.4"`
+- `native/jolt-wgpu/Cargo.lock`: **facade-only diff** — version 29.0.0→29.0.4, checksum `78f9f386…` → `76e8840e…` (independently cross-checked against the crates.io API: not yanked, MSRV 1.87). All nine 29.0.x crates now aligned. Updated via `cargo update --offline` (online attempt hit the sandbox's DNS denial; the 29.0.4 `.crate` was already cached).
+- `docs/design/dao.postgraphics.v11.md:427`: pin string updated (it was stated there). Historical 29.0.0 references in other design docs left untouched per scope.
+
+**Verification evidence (codex lane, cargo/rustc 1.100.1):**
+- Fixture exporter rc 0 (13 SDR frames); **all test targets compile** under the flipped facade.
+- Full `--no-fail-fast` sweep: **80 passed / 57 failed = 137**, per-target shape exactly the U2/chain11 baseline (22,0,0,22,40,23,1,1,28). **57/57 failures are the identical environmental "metal found no adapters"**; zero other-cause failures; all 20 distinct pure-logic tests pass.
+
+**Blocker:** this session is `auto-edit` with shell tools disabled; the codex adapter maps `auto-edit → workspace-write` Seatbelt, which denies network and IOKit/GPU — Metal enumeration returns empty on this M1 Pro. Not a pin regression (enumeration lives in wgpu-hal, already 29.0.4 pre-flip), but the required **137/0 Metal gate did not run green**, so the dispatch's commit condition was not met.
+
+**Handback:** findings written to `collab/dao-postgraphics/1797722000000-engineer-wgpu-pin-flip.qwen.findings.md` (real stamps 04:14:23 GMT / 11:14:23 +07, full counts table, verbatim lock diff, diagnosis, and copy-pasteable commands). To land it: run the gate + commit + push from a full-access terminal on darkstar, or re-dispatch this brief in a yolo/full-access session — the commands are in the findings. No master ops performed; no further wakeup scheduled (the blocker is the session's approval mode, not time).
