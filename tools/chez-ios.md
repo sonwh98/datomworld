@@ -581,6 +581,21 @@ timeout 120s ./configure --cross --as-is --machine=tpb64l --os=tarm64ios \
 timeout 600s make
 ```
 
+Two further corrections were measured in the 2026-12-21 rebuild (engineer-bootstrap
+round; encoded in `tools/earth-moon-ios-app/toolchain.sh`):
+
+1. **Do NOT pass `--force` on a fresh tree.** Configure defines it as "disable use
+   of pb to (re)build boot files" — on a fresh checkout there is no
+   `boot/tpb64l/petite.boot`, so `--force` fails immediately with "missing input
+   file". The first configure (above) must run without it; `--force` is only for
+   reconfiguring after boot files exist.
+2. **Pass the cross CC/CFLAGS as configure ARGUMENTS, not exported env.** The
+   cross build runs a nested `./configure --nomakefile --pb` that must produce a
+   HOST-runnable bootstrap; inherited simulator CFLAGS make dyld refuse to run
+   that bootstrap ("DYLD_ROOT_PATH not set for simulator program"). Keep
+   simulator flags in the target `CFLAGS`/`LDFLAGS` only, and let the nested
+   host bootstrap build with the host compiler.
+
 That first target link failed with undefined `_iconv`, `_iconv_open`, and
 `_iconv_close`. The corrected target configuration and rebuild were:
 
