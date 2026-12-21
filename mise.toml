@@ -41,7 +41,7 @@ guile = "3.0.11"
 cmake = "4.4.4"
 rust = "1.100.1"
 android-sdk = "latest"
-flutter = { version = "3.47.8", platforms = """
+flutter = { version = "3.52.0-0.2.pre", platforms = """
 [linux-x64]
 url = "https://storage.googleapis.com/flutter_infra_release/releases/beta/linux/flutter_linux_{{ version }}-beta.tar.xz"
 
