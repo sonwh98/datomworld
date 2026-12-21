@@ -400,6 +400,18 @@
    :depends [deps:npm gen:antlr]
    :task (shell "clj -M:cljs -m shadow.cljs.devtools.cli release demo")}
 
+  build:demo-cljd
+  {:doc "Compile the ClojureDart Flutter demo (default datomworld.demo.main, all five demos; args select namespaces)"
+   ;; The demos' yin.repl.flutter closure requires the generated Dart
+   ;; recognizers in lib/antlr/python3 (gitignored /lib/), so a clean
+   ;; checkout generates them before compiling, as build:demo does for
+   ;; the JavaScript ones. Without them the cljd compile fails with a
+   ;; message-less "Faulty form" (cljd.build hides the root cause);
+   ;; diagnose such failures with clj -M:clojuredart:dbg <ns>.
+   :depends [gen:antlr]
+   :task (apply shell "clojure" "-M:clojuredart:cljd" "compile"
+                (or (seq *command-line-args*) ["datomworld.demo.main"]))}
+
   ;; Fast default lanes: no ^:slow test, no dao.test-slow/guard body.
   test:clj {:doc "JVM tests, fast: skips ^:slow ones; the DHT process test needs the Node REPL build"
             :depends [build:yin-repl-node gen:antlr]
