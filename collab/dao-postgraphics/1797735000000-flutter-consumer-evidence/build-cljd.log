@@ -31,7 +31,7 @@ Try `flutter pub outdated` for more information.
 
 === Compiling cljd.core to Dart 3 ===
 
-=== Compiling to Dart... === @02:09:04
+=== Compiling to Dart... === @02:22:49
   datomworld.demo.main
 DYNAMIC WARNING: can't resolve member []= on target type dynamic of library dart:core  (no source location)
 🤔 INFO: Useless ^:const, please remove or use ^{:const :required} to assert.  (no source location)
@@ -55,8 +55,20 @@ DYNAMIC WARNING: can't resolve member value on target type dynamic of library da
 DYNAMIC WARNING: can't resolve member value on target type dynamic of library dart:core  at line: 254, column: 15, file: dao/stream/cbor/cljd.cljd
 DYNAMIC WARNING: can't resolve member value on target type dynamic of library dart:core  at line: 261, column: 22, file: dao/stream/cbor/cljd.cljd
 DYNAMIC WARNING: can't resolve member bytes on target type dynamic of library dart:core  at line: 275, column: 27, file: dao/stream/cbor/cljd.cljd
-Compilation error - Keep calm and fix bugs! 👑
-compiling namespace datomworld.demo.main
-=== compiling namespace datomworld.demo.dao-gui ===
-=== Faulty form ===
-  (ns datomworld.demo.main (:require ["package:flutter/material.dart" :as m] [datomworld.demo.dao-gui :as dao-gui-demo] [datomworld.demo.artifact :as artifact-demo] [datomworld.demo.earth-moon :as earth-moon-demo] [datomworld.demo.solar-system :as solar-system-demo] [datomworld.demo.voxel :as voxel-demo]))
+DYNAMIC WARNING: can't resolve member toList on target type dynamic of library dart:core  at line: 34, column: 13, file: yang/antlr/cst.cljd
+DYNAMIC WARNING: can't resolve member decisionToState on target type dynamic of library dart:core  at line: 35, column: 16, file: yang/antlr/cst.cljd
+DYNAMIC WARNING: can't resolve member []= on target type dynamic of library dart:core  (no source location)
+DYNAMIC WARNING: can't resolve member interpreter on target type dynamic of library dart:core  at line: 64, column: 3, file: yang/antlr/cst.cljd
+DYNAMIC WARNING: can't resolve member interpreter on target type dynamic of library dart:core  at line: 70, column: 3, file: yang/antlr/cst.cljd
+DYNAMIC WARNING: can't resolve member runes on target type dynamic of library dart:core  at line: 38, column: 46, file: dao/gui/event/text.cljc
+DYNAMIC WARNING: can't resolve member length on target type dynamic of library dart:core  at line: 38, column: 36, file: dao/gui/event/text.cljc
+DYNAMIC WARNING: can't resolve member kind on target type dynamic of library dart:core  at line: 178, column: 19, file: datomworld/demo/artifact.cljd
+DYNAMIC WARNING: can't resolve member pointer on target type dynamic of library dart:core  at line: 186, column: 12, file: datomworld/demo/artifact.cljd
+DYNAMIC WARNING: can't resolve member localPosition on target type dynamic of library dart:core  at line: 191, column: 13, file: datomworld/demo/artifact.cljd
+DYNAMIC WARNING: can't resolve member buttons on target type dynamic of library dart:core  at line: 203, column: 36, file: datomworld/demo/artifact.cljd
+DYNAMIC WARNING: can't resolve member pressure on target type dynamic of library dart:core  at line: 205, column: 37, file: datomworld/demo/artifact.cljd
+DYNAMIC WARNING: can't resolve member dx on target type dynamic of library dart:core  at line: 208, column: 42, file: datomworld/demo/artifact.cljd
+DYNAMIC WARNING: can't resolve member dy on target type dynamic of library dart:core  at line: 208, column: 57, file: datomworld/demo/artifact.cljd
+DYNAMIC WARNING: can't resolve member timeStamp on target type dynamic of library dart:core  at line: 207, column: 55, file: datomworld/demo/artifact.cljd
+DYNAMIC WARNING: can't resolve member inMicroseconds on target type dynamic of library dart:core  at line: 207, column: 37, file: datomworld/demo/artifact.cljd
+Compilation succeeded - Bravissimo! 👏 @02:23:12
