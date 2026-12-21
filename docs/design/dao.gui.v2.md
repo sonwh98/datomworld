@@ -1,12 +1,13 @@
 # Design: `dao.gui` v2 — Unified App, Web & Game UI Compiler
 
-Status: **design/plan** (2026-12-02). Evolves [dao.gui.md](./dao.gui.md) from a v1 Flutter/tap-only immediate-mode core into a Flutter-, GTK+-, Qt-, and Game-UI-class compiler targeting `dao.postgraphics` v4/v6/v7 and `dao.gui.event` v1/v2.
+Status: **design/plan** (2026-12-02; peer-view alignment note added 2026-12-21). Evolves [dao.gui.md](./dao.gui.md) from a v1 Flutter/tap-only immediate-mode core into a Flutter-, GTK+-, Qt-, and Game-UI-class semantic UI layer consumed by peer views ([`dao.postgraphics.v11.md`](./dao.postgraphics.v11.md) for GPU/spatial/software rendering and [`dao.html.md`](./dao.html.md) for browser DOM/SSE rendering) alongside `dao.gui.event` v1/v2.
 
 Authorities, in precedence order:
 - [datom.world.md](./datom.world.md) & [datom.world.abi.md](./datom.world.abi.md): one stream, many interpretations (Axiom 2); derive, don't persist; no hidden mutable state; custody at stream boundaries.
 - [dao.gui.md](./dao.gui.md): pure immediate-mode compile function, `dao.db` canonical state, separated `:gui/id` vs `:node-id`, layered `{:flow :overlay}` contributions, total diagnostics.
 - [dao.gui.event.md](./dao.gui.event.md) & [dao.gui.event.v2.md](./dao.gui.event.v2.md): gesture arenas, keyboard focus, wheel/IME/gamepad/spatial-focus, and foreign-surface input forwarding.
-- [dao.postgraphics.v6.md](./dao.postgraphics.v6.md) & [dao.postgraphics.v7.md](./dao.postgraphics.v7.md): `:draw/glyph-run`, `:draw/rrect`, `:draw/box-shadow`, `:clip/push-rrect`/`:clip/push-path`, `:viewport/push`, affine/3D `:meta/region`, persistent targets, and `:foreign-surface`.
+- [dao.postgraphics.v11.md](./dao.postgraphics.v11.md) (superseding v4/v6/v7): Layer 1 universal semantic visual IR (`dao.postgraphics`) lowered via `yang.postgraphics.*` onto `dao.nao.wgpu` (and software/a11y peers).
+- [dao.html.md](./dao.html.md): Peer View B lowering semantic `dao.gui` datoms directly into HTML5/ARIA + Datastar SSE over `dao.stream.http.server`.
 
 ---
 
@@ -29,9 +30,9 @@ V2 preserves 100% of v1's purity, determinism, and `dao.db` state model. Accessi
 
 ---
 
-## 2. Syncing with `dao.gui.event` and `dao.postgraphics` Terminals
+## 2. Syncing with `dao.gui.event`, `dao.postgraphics` (v11), and `dao.html` Peer Views
 
-- **Terminal-agnostic target:** `dao.gui` v2 compiles strictly to `dao.postgraphics` (v4/v6/v7), targeting native `wgpu`/SDL3, browser WebGPU, Flutter, and headless mock terminals identically.
+- **Peer-view architecture (2026-12-21 alignment):** Under the unified `dao.star` architecture, `dao.gui` datoms on `dao.stream` are observed by two peer views: (a) **`dao.postgraphics`** (`dao.postgraphics.v11.md`, Peer View A, where `dao.gui.compiler` performs measured layout and emits semantic Layer 1 `dao.postgraphics` World lowered through `yang.postgraphics.*` onto thin `dao.nao.wgpu` / software terminals), and (b) **`dao.html`** (`dao.html.md`, Peer View B, lowering the same semantic `dao.gui` datoms directly into HTML5/ARIA + Datastar SSE over `dao.stream.http.server`). The flat-op GPU lowering rules in the sections below (including `:target/push`, `:target/load`, and persistent-target revisions in §3.3 and §6) describe the **retained v6/v7 implementation profile**; under `dao.postgraphics.v11.md` §2.2, physical render targets and persistent-target revisions are owned strictly below Layer 1 by `yang.postgraphics.*` and `dao.nao.wgpu`. The existing v6/v7 flat-op producer is preserved intact until the `dao.postgraphics.v11.md` migration gates pass.
 - **Full gesture & policy lowering:** Lowers `:gui/gestures`, `:gui/touch-action`, `:on-tap` (as shorthand), `:on-wheel`, `:on-hover`, `:on-key`, `:on-text`, and `:gui/focusable` directly into canonical `:meta/region` metadata per `dao.gui.event.md` and `dao.gui.event.v2.md`.
 - **User-driven `:gui/scroll`:** `:gui/scroll` lowers pan/fling recognizers (`:dao.gui.event/pan` + cooperative `:dao.gui.event/fling`) and wheel subscriptions alongside its clip/translate bracket, updating scroll offsets in `dao.db` / ephemeral widget state keyed by `:gui/id`.
 - **Relaxing translate-only ancestry:** Riding on `dao.postgraphics.v6.md` (G3/G4), clips, overlays, and interactive `:meta/region`s are valid under **any valid 2D affine transform** (scale, rotation, shear) and under `:gui/world-3d` diegetic mounts. `:dao.gui/translate-only-violation` is retired for v6-capable targets (retained only when compiling in v1–v4 compatibility profile).

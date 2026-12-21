@@ -1,6 +1,8 @@
 # dao.star Mode 2
 
-Status: Implemented (Slices 0–2 landed in 67ac2601). Subordinate to [datom.world](datom.world.md), [dao.star](dao.star.md), [accepted UCF v1](yin.vm.universal-continuation-format.md), [dao.jing](dao.jing.md), [remote streams](dao.stream.remote.md) and [dao.lease](dao.lease.md). Each slice has its own executable acceptance boundary. The owner confirmed notice-only SSE and WebSocket content retrieval on 2026-12-04.
+Status: Implemented (Slices 0–2 landed in 67ac2601). Subordinate to [datom.world](datom.world.md), [dao.star](dao.star.md) (historical Mode 1/2 provenance), [dao.html](dao.html.md) (HTML/DOM peer view), [accepted UCF v1](yin.vm.universal-continuation-format.md), [dao.jing](dao.jing.md), [remote streams](dao.stream.remote.md) and [dao.lease](dao.lease.md). Each slice has its own executable acceptance boundary. The owner confirmed notice-only SSE and WebSocket content retrieval on 2026-12-04.
+
+> **Unified `dao.star` alignment note (2026-12-21):** Mode 2 defines mobile `yin.vm` continuation custody and handoff for `dao.star` applications. While Slices 0–2 below exercise the browser DOM/Datastar projection (now specified as the [`dao.html`](./dao.html.md) peer view), Mode 2 continuation handoff is an execution-placement capability of `dao.star` and is not exclusive to `dao.html` — the same UCF handoff mechanism composes with [`dao.postgraphics`](./dao.postgraphics.v11.md) browser/native peers.
 
 ## Slice 0 — project and park in one browser
 

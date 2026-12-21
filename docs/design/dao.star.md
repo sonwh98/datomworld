@@ -1,11 +1,21 @@
-# dao.star: Hypermedia Web Applications in datom.world
+# dao.star: Hypermedia Web Applications in datom.world (Deprecated Framing)
 
-Status: design; Mode 1 ratified by owner ruling (2026-10-24). Mode 1 is
+> **Status: Deprecated architectural framing (2026-12-21).**
+>
+> Under the unified architecture published in [`daostar-unified-app-development.blog`](../../public/chp/blog/daostar-unified-app-development.blog), **`dao.star`** is now the name of `datom.world`'s **unified application development architecture** across desktop, mobile, web, gaming, and VR (a single terminal-agnostic `yin.vm` application core publishing semantic `dao.gui` datoms onto `dao.stream`).
+>
+> The HTML/DOM + Datastar SSE web-terminal interpreter previously described here as `dao.star` has been separated into its own peer-view specification: **[`docs/design/dao.html.md`](./dao.html.md)** (Peer View B of `dao.gui` over `dao.stream.http.server`, parallel to `dao.postgraphics` → `yang.postgraphics.*` → `dao.nao.wgpu` as Peer View A).
+>
+> This document is retained intact as historical provenance for the ratified Mode 1 session/lineage/lease proofs (2026-10-07, 2026-10-24, 2026-10-27) and Mode 2 UCF handoff carrier rulings (2026-12-04, [`dao.star.mode2.md`](./dao.star.mode2.md)). For new work targeting the HTML/SSE browser terminal, treat [`dao.html.md`](./dao.html.md) as authoritative.
+
+---
+
+Original status: design; Mode 1 ratified by owner ruling (2026-10-24). Mode 1 is
 specified and buildable on [`dao.stream.http.md`](./dao.stream.http.md) and
 [`dao.lease.md`](./dao.lease.md).
 Mode 2 is proposed over fenced custody, accepted in UCF v1 on 2026-12-04 (commit `7bddccd3`), specified in
 [`yin.vm.universal-continuation-format.md`](./yin.vm.universal-continuation-format.md)
-and composed as specified in [Mode 2](dao.star.mode2.md). The published framing is
+and composed as specified in [Mode 2](dao.star.mode2.md). The original published framing is
 [`daostar-vs-datastar-vs-electric-clojure.blog`](../../public/chp/blog/daostar-vs-datastar-vs-electric-clojure.blog).
 
 ## Core Philosophy

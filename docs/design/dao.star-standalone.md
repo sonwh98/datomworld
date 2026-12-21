@@ -1,14 +1,14 @@
-# dao.star Standalone: Mode 1 Multi-Worker Composition & Single-Binary Jolt Packaging
+# dao.star Standalone (`dao.html` Mode 1): Multi-Worker Composition & Single-Binary Jolt Packaging
 
-Status: Proposed.
+Status: Proposed (peer-view alignment note added 2026-12-21).
 
-Subordinate to [`datom.world.md`](./datom.world.md), [`dao.star.md`](./dao.star.md), [`dao.stream.http.md`](./dao.stream.http.md), and [`dao.stream.http.server.md`](./dao.stream.http.server.md).
+Subordinate to [`datom.world.md`](./datom.world.md), [`dao.html.md`](./dao.html.md) (superseding the HTML-only framing in [`dao.star.md`](./dao.star.md)), [`dao.stream.http.md`](./dao.stream.http.md), and [`dao.stream.http.server.md`](./dao.stream.http.server.md).
 
 ## Overview
 
-`dao.star-standalone` specifies how to compose and package a standalone `dao.star` Mode 1 web application over the portable HTTP/1.1 + SSE server defined in [`dao.stream.http.server.md`](./dao.stream.http.server.md), with a single-binary Jolt (Chez Scheme) executable target requiring **zero external runtime dependencies** (no JVM, no Node.js, no V8, no libuv, no third-party C HTTP parser, and no external asset directories).
+`dao.star-standalone` specifies how to compose and package a standalone `dao.star` application attached to the [`dao.html`](./dao.html.md) Mode 1 HTML/SSE peer view over the portable HTTP/1.1 + SSE server defined in [`dao.stream.http.server.md`](./dao.stream.http.server.md), with a single-binary Jolt (Chez Scheme) executable target requiring **zero external runtime dependencies** (no JVM, no Node.js, no V8, no libuv, no third-party C HTTP parser, and no external asset directories).
 
-All HTTP/1.1 wire parsing (`dao.stream.http.wire`), cross-host raw-TCP effect edges (`dao.stream.http.{jolt,nio,node,dart}`), backpressure, and response framing are owned by [`dao.stream.http.server.md`](./dao.stream.http.server.md). This document owns the **`dao.star`-specific** profile, multi-incarnation Mode 1 composition, and Jolt single-binary + Universal AST packaging.
+All HTTP/1.1 wire parsing (`dao.stream.http.wire`), cross-host raw-TCP effect edges (`dao.stream.http.{jolt,nio,node,dart}`), backpressure, and response framing are owned by [`dao.stream.http.server.md`](./dao.stream.http.server.md). This document owns the **`dao.html` / `dao.star` Mode 1** HTTP wire profile, multi-incarnation composition, and Jolt single-binary + Universal AST packaging.
 
 ---
 

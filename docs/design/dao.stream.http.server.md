@@ -10,7 +10,7 @@ This document specifies a zero-dependency, application-agnostic HTTP/1.1 and Ser
 
 All HTTP/1.1 wire parsing, RFC 9112 framing validation, and response encoding live in one pure, portable `.cljc` module (`dao.stream.http.wire`, planned at `src/cljc/dao/stream/http/wire.cljc`), mirroring `dao.stream.ws.upgrade` and `dao.stream.ws.rfc6455`. **Host differences exist strictly at the thin raw-TCP host effect boundary** (`dao.stream.http.<host>`), which owns non-blocking sockets, bounded write buffers, and event-loop/thread scheduling. Browsers have no TCP listener (`dao.stream.http.md`, *No privileged node*), though `dao.stream.http.wire` itself remains portable across all four hosts.
 
-Because the server knows nothing about any application protocol above `dao.stream.http`, it can run standalone for REST/JSON/EDN APIs, static/embedded assets, webhooks, health endpoints, custom streaming feeds, or as the HTTP edge for [`dao.star-standalone`](./dao.star-standalone.md).
+Because the server knows nothing about any application protocol above `dao.stream.http`, it can run standalone for REST/JSON/EDN APIs, static/embedded assets, webhooks, health endpoints, custom streaming feeds, or as the HTTP/SSE stream substrate for [`dao.html`](./dao.html.md) (including [`dao.star-standalone`](./dao.star-standalone.md)).
 
 Out of scope at the wire edge: HTTP/2, HTTP/3, TLS termination, general reverse-proxying, streamed request-body uploads, and nested callback middleware stacks.
 
@@ -26,7 +26,7 @@ The server preserves a strict three-tier separation where **only the raw-TCP hos
 |  - Pipeline interpreters (auth, routing, CORS, rate limiting)     |
 |  - Optional composition-owned exchange judge per incarnation      |
 |  - Peer observers (logging, metrics, audit, dao.space.index)      |
-|  - Application handlers (e.g., dao.star, APIs, static assets)     |
+|  - Peer views & handlers (e.g., dao.html, APIs, static assets)    |
 +-------------------------------------------------------------------+
          ^ ingress stream                     | egress stream
          | (:http/request, :http/ended, :http/closed)      | (:http/head, :http/chunk, :http/end)
@@ -155,4 +155,4 @@ Because coupling is strictly append-only data on streams, these stages remain in
 2. Each listening host effect edge (`dao.stream.http.jolt`, `dao.stream.http.nio`, `dao.stream.http.node`, `dao.stream.http.dart`) passes the shared `dao.stream.http` boundary contract (accept, bounded body/headers/wire limits, `:head!`, `:write!`, `:end!`, `:close!`, and `:http/closed` on definitive peer disconnect—socket error, failed write, or exchange lease lapse—while preserving the response path on clean FIN for half-closed requests).
 3. On each host effect edge (and both macOS and Linux for Jolt), exercise fragmented and pipelined input (including a same-buffer suffix), malformed framing, a complete body with `Expect: 100-continue`, an unsupported expectation refused with `417` before body arrival, wire limits, a half-closed `GET` receiving its full response, empty writes, length mismatches, partial drains, slow readers, and shutdown. Verify ordered ingress and one core terminal per accepted exchange on healthy media, including failed writes and failure after end.
 4. On Jolt, reuse an fd with stale readiness pending, check balanced owner allocation/release counts for descriptors, registrations, and buffers after startup failure, rejection, and repeated shutdown, and force GC on another thread while an idle worker remains parked.
-5. Verify a standalone non-`dao.star` HTTP composition (with at least one pipeline gate interpreter and one independent peer observer) runs identically on JVM, Node.js, Dart, and Jolt.
+5. Verify a standalone non-`dao.html` HTTP composition (with at least one pipeline gate interpreter and one independent peer observer) runs identically on JVM, Node.js, Dart, and Jolt.
