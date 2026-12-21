@@ -1,0 +1,28 @@
+IOS_RUN simulator=CE148143-6605-4730-BD87-7245E99776E6 runtime=
+IOS_RUN installed=2 app=/Users/sto/workspace/datomworld-ios-app/build/ios-app/DerivedData/Build/Products/Debug-iphonesimulator/DatomWorld.app
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: DC1CDC8D-5018-4893-A498-378352308AFE (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/sto/workspace/datomworld-ios-app/build/demo/earth-moon-ios-app/01-home-screen-launcher-icon.png
+SHOT 01-home-screen-launcher-icon.png
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: DC1CDC8D-5018-4893-A498-378352308AFE (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/sto/workspace/datomworld-ios-app/build/demo/earth-moon-ios-app/02-launch-boot.png
+SHOT 02-launch-boot.png (+4s)
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: DC1CDC8D-5018-4893-A498-378352308AFE (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/sto/workspace/datomworld-ios-app/build/demo/earth-moon-ios-app/03-live-first-frames.png
+SHOT 03-live-first-frames.png
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: DC1CDC8D-5018-4893-A498-378352308AFE (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/sto/workspace/datomworld-ios-app/build/demo/earth-moon-ios-app/04-live-later.png
+SHOT 04-live-later.png (+4s)
+IOS_SCREEN_ORACLE PASS 03-live-first-frames.png extent=1206x2622 colored=885168/3162132 (27.99%) portrait=upright stamp=71776874
+IOS_SCREEN_ORACLE PASS 04-live-later.png extent=1206x2622 colored=908371/3162132 (28.73%) portrait=upright stamp=6e32f00c
+HEARTBEAT first: EARTH_MOON_IOS_FRAME frames=30 seconds=8.787968243198096 camera=nil skipped=0
+HEARTBEAT later: EARTH_MOON_IOS_FRAME frames=60 seconds=18.065002368137232 camera=nil skipped=0
+EARTH_MOON_IOS_MACHINE tpb64l #t runtime-up-ms=160243
+EARTH_MOON_IOS_READY drag=scrub textures=procedural
+SURFACE UIKit extent=1206x2622 scale=3.0 format=2 epoch=2
+IOS_RUN seconds_to_30_frames=175.6
+IOS_RUN PASS simulator=CE148143-6605-4730-BD87-7245E99776E6 screenshots=/Users/sto/workspace/datomworld-ios-app/build/demo/earth-moon-ios-app
+RUN_SCRIPT_EXIT=0

@@ -1,0 +1,22 @@
+DAO_IOS_ACTIVITY state=1
+DAO_IOS_ACTIVITY state=1
+DAO_IOS_SURFACE state=1 pixels=1206x2622 scale=3.000 epoch=1
+DAO_IOS_SURFACE state=1 pixels=1206x2622 scale=3.000 epoch=2
+DAO_IOS_BOOT root=/Users/sto/Library/Developer/CoreSimulator/Devices/CE148143-6605-4730-BD87-7245E99776E6/data/Containers/Bundle/Application/04542C47-FCAD-487E-A8EB-21499EEF6BD9/DatomWorld.app
+EARTH_MOON_IOS_MACHINE tpb64l #t runtime-up-ms=160243
+LAYOUT PASS actual=1 library=/Users/sto/Library/Developer/CoreSimulator/Devices/CE148143-6605-4730-BD87-7245E99776E6/data/Containers/Bundle/Application/04542C47-FCAD-487E-A8EB-21499EEF6BD9/DatomWorld.app/DatomWorld
+SURFACE UIKit extent=1206x2622 scale=3.0 format=2 epoch=2
+CAPS {:version 1, :enabled-features [0 0], :compression/features #{}, :formats {1 {:renderable? true, :blendable? true, :filterable? true}, 2 {:renderable? true, :blendable? true, :filterable? true}, 3 {:renderable? true, :blendable? true, :filterable? true}, 4 {:renderable? true, :blendable? false, :filterable? false}, 5 {:renderable? true, :blendable? false, :filterable? false}}, :min_uniform_buffer_offset_alignment 64, :min_storage_buffer_offset_alignment 64, :max_texture_dimension_2d 8192, :max_storage_buffer_binding_size 268435456, :max_bind_groups 8}
+procedural textures (no staged RGBA assets)
+EARTH_MOON_IOS_READY drag=scrub textures=procedural
+EARTH_MOON_IOS_FRAME frames=0 seconds=1.4180012047290802E-6 camera=nil skipped=0
+DAO_IOS_ACTIVITY state=1
+DAO_IOS_SURFACE state=1 pixels=1206x2622 scale=3.000 epoch=3
+SURFACE UIKit extent=1206x2622 scale=3.0 format=2 epoch=3
+EARTH_MOON_IOS_FRAME frames=30 seconds=8.787968243198096 camera=nil skipped=0
+EARTH_MOON_IOS_FRAME frames=60 seconds=18.065002368137232 camera=nil skipped=0
+EARTH_MOON_IOS_FRAME frames=90 seconds=27.361527750746898 camera=nil skipped=0
+EARTH_MOON_IOS_FRAME frames=120 seconds=36.48594575751275 camera=nil skipped=0
+EARTH_MOON_IOS_FRAME frames=150 seconds=45.565936865631485 camera=nil skipped=0
+EARTH_MOON_IOS_FRAME frames=180 seconds=54.67147334226296 camera=nil skipped=0
+EARTH_MOON_IOS_FRAME frames=210 seconds=63.79843788013682 camera=nil skipped=0

@@ -1,0 +1,16 @@
+DAO_IOS_BOOT root=/Users/sto/workspace/datomworld-ios-app/build/ios-app-probe/run
+[jolt.deps] Specified aliases are undeclared and are not being used: [:jolt]
+PROBE_MACHINE #object[:object 0x39335777]
+PROBE_LIBRARY "/Users/sto/workspace/datomworld-ios-app/build/ios-app-probe/run/scheme"
+PROBE_LAYOUT 1
+PROBE_FOREIGN jolt_wgpu_create_context true
+PROBE_FOREIGN jolt_wgpu_submit_frame true
+PROBE_FOREIGN jolt_wgpu_test_readback true
+PROBE_FOREIGN dao_ios_now_ms true
+PROBE_FOREIGN dao_ios_pointer_pop true
+PROBE_CONTEXT 1
+PROBE_CAPS {:version 1, :enabled-features [0 0], :compression/features #{}, :formats {1 {:renderable? true, :blendable? true, :filterable? true}, 2 {:renderable? true, :blendable? true, :filterable? true}, 3 {:renderable? true, :blendable? true, :filterable? true}, 4 {:renderable? true, :blendable? false, :filterable? false}, 5 {:renderable? true, :blendable? false, :filterable? false}}, :min_uniform_buffer_offset_alignment 64, :min_storage_buffer_offset_alignment 64, :max_texture_dimension_2d 8192, :max_storage_buffer_binding_size 268435456, :max_bind_groups 8}
+PROBE_HEADLESS_ATTACH [{:event :wgpu/surface-reconfigured, :surface-epoch 1, :width 64, :height 64, :surface-format 1, :req/id 0, :device-epoch 1}]
+PROBE_ELAPSED_MS 174
+PROBE_PASS
+DAO_IOS_EXIT code=0 presented=0 pushed=0 dropped=0
