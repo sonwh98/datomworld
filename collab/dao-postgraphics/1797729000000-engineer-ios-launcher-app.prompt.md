@@ -34,7 +34,7 @@ FORBIDDEN: SwiftUI/SpriteKit scene drawing outside the portable program, Swift-s
 ## Architecture
 - iOS app (Swift/UIKit, launcher icon, single fullscreen view hosting a CAMetalLayer).
 - The native render side: the proven Chez+jolt+Rust simulator archive executes the earth-moon program on-device (in-sim), presenting to the CAMetalLayer per frame — mirroring the Android child-process/relay shape with the iOS equivalents (or the direct archive-link shape already proven in the Dec-1 gates — your choice; state it).
-- Gestures: UIKit touches → :input/pointer facts → the portable dao.gui.event pan recognizer → orbit camera (mirror earth_moon_input.cljc's {:drag-action :orbit} opt-in shape — that shared-core change is MERGED on master; consume it, don't fork).
+- Gestures: UIKit touches → :input/pointer facts → the portable dao.gui.event pan recognizer → orbit camera (mirror earth_moon_input.cljc's {:drag-action :orbit} opt-in shape — that shared-core change is MERGED on master; consume it, don't fork). OWNER LAW ADDITION (2026-12-21): the iOS demo MUST use dao.gui.event for the gesture — the Swift/UIKit layer delivers only the raw normalized :input/pointer facts (touch identity, phase, position, time); no Swift-side gesture recognition, no UIKit gesture recognizers for the rotation interaction. If the iOS delivery path needs an extra fact field (e.g. force/pressure), deliver it as an additional fact field — still raw facts, still interpreted portably by dao.gui.event.
 
 ## Worktree + build
 Worktree PRE-CREATED at /Users/sto/workspace/datomworld-ios-app, branch feat/ios-launcher-app off origin/master current tip. NO master ops. Build/test with xcodebuild against the iOS 26.2 simulator (Xcode 27.2 present).
