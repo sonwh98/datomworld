@@ -12,14 +12,18 @@ Implementers:
 ## OWNER DIRECTIVE (verbatim intent)
 An iOS equivalent of the Android earth-moon demo: a launcher icon on the iOS simulator's home screen, tapping it launches fullscreen, the earth-moon WGPU animation renders LIVE on screen, and drag gestures rotate the earth-moon system.
 
-## THE LAW (binding — mirrors the Android launcher brief)
+## THE LAW (binding — owner directive 2026-12-21, verbatim: "the iOS native code is only responsible for executing host boundary algebraic effects like the android version / the rendering should be completely done in WGPU")
+
+Division of labor — every line of the app must fit one of these two columns:
+
 | Swift (host effects ONLY) | WGPU (ALL rendering) |
 |---|---|
 | App/scene lifecycle, launcher icon, fullscreen Metal view (CAMetalLayer) | Every pixel of the earth-moon scene, every frame |
 | CAMetalLayer handoff into the native render path | Swapchain/present to that layer each frame |
 | Touch-fact delivery: UITouch events → normalized :input/pointer packets (raw facts only) | Camera/scene response computed by the portable program from those facts |
+| Archive loading, render-thread ownership | All shader execution, all draw calls, all state |
 
-FORBIDDEN: SwiftUI/Metal-shader scene drawing outside the portable program, Swift-side camera math, CPU blits of rendered frames to the display. The scene is the portable cljc earth-moon program; a hand-built Swift renderer is FORBIDDEN.
+FORBIDDEN: SwiftUI/SpriteKit scene drawing outside the portable program, Swift-side camera or scene math, CPU blits of rendered frames to the display, software rendering of scene content. The scene is the portable cljc earth-moon program; a hand-built Swift renderer is FORBIDDEN.
 
 ## PROVEN GROUND (read first — do not re-derive)
 - tools/chez-ios.md: threaded Chez 10.4.1 (`tpb64l`) + arm64 Simulator libffi were linked with the Rust Simulator archive and EXECUTED in an iOS 26.2 simulator (2026-12-01 gates green). Unproven (your work): UIKit presentation, lifecycle, GPU path on the sim.
