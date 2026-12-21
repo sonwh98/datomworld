@@ -1,0 +1,2 @@
+12-22 02:34:37.590 32232 32252 I flutter : [IMPORTANT:flutter/shell/platform/android/android_context_gl_impeller.cc(104)] Using the Impeller rendering backend (OpenGLES).
+12-22 02:34:48.244 32232 32232 I flutter : Flutter selected :software for :auto {:gpu/phase :pre-submit, :capability :flutter-gpu, :event :wgpu/unsupported, :status :unavailable, :reason :emulator, :dao.postgraphics/reason :wgpu/unsupported, :code -8}
