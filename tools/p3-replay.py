@@ -17,6 +17,9 @@ letter's SDR parity tier. A lane is one handler reading those bytes:
   jolt           dao.nao.wgpu.jolt on the same library: the native host seam
                  above the C entries (portable decoder, shared boundary,
                  batch-abi lowering), one process per workload.
+  warp           `tools/kraken-d3d12-validation.ps1` writes warp.json via the
+                 native batch ABI on Kraken. Each serialized replay captures
+                 both the readback and the device's D3D12 InfoQueue counts.
 
 Every capture row records the host that produced it. A same-hardware
 comparison is checked against those fingerprints, never assumed.
@@ -27,7 +30,7 @@ comparison is checked against those fingerprints, never assumed.
   jolt DIR LIBRARY [--jolt BIN]    capture every workload through the Jolt
                                    host, one process each, into DIR/jolt.json
   compare DIR                      the verdict table and verdict.json; exit 0
-                                   only when metal, chrome, vulkan and jolt
+                                   only when metal, chrome, vulkan, jolt and warp
                                    are present and every cell passes its class
   selftest [DIR]                   the comparator's mutation checks
 """
@@ -57,12 +60,12 @@ OTHER_TIER = {"tight": "loose", "loose": "tight"}
 ROOT = Path(__file__).resolve().parents[1]
 JOLT_DRIVER = "src/dev/dao/postgraphics/p3_jolt.clj"
 # Lane name and the backend tag its native `ready` fact must carry.
-NATIVE_LANES = (("metal", 2), ("vulkan", 1), ("jolt", 2))
-# The lanes the gate names: three API layers, then the Jolt host seam over
-# the library the metal lane drove.
+NATIVE_LANES = (("metal", 2), ("vulkan", 1), ("jolt", 2), ("warp", 3))
+# The WARP lane is scoped to correctness against the CPU reference.
 API_LANES = ("metal", "chrome", "vulkan")
-REQUIRED = API_LANES + ("jolt",)
+REQUIRED = API_LANES + ("jolt", "warp")
 BACKENDS = dict(NATIVE_LANES)
+QUEUE_SEVERITIES = ("corruption", "error", "warning", "info", "message")
 
 
 def require(condition, message):
@@ -274,6 +277,21 @@ def load_capture(lane, workload, row, directory):
     return pixels, adapter
 
 
+def warp_queue(workload, row):
+    """Validate evidence from the D3D12 device that executed this batch."""
+    what = f"warp/{workload['id']}"
+    require(row["adapter"]["name"].startswith("Microsoft Basic Render Driver / Dx12 / "),
+            f"{what}: unexpected WARP adapter: {row['adapter']}")
+    queue = row.get("info-queue", {})
+    require(queue.get("state") in ("ACTIVE", "DISABLED"), f"{what}: no InfoQueue state")
+    if queue["state"] == "ACTIVE":
+        require(all(type(queue.get(key)) is int and queue[key] >= 0
+                    for key in ("stored", "discarded", *QUEUE_SEVERITIES))
+                and queue["stored"] == sum(queue[key] for key in QUEUE_SEVERITIES),
+                f"{what}: inconsistent D3D12 InfoQueue counts")
+    return queue
+
+
 def adapter_text(lane, adapter):
     if lane == "chrome":
         fields = " / ".join(str(adapter.get(key, ""))
@@ -297,7 +315,7 @@ def compare(directory):
             require(parity_tiers.get(workload["v525"]) == workload["tier"]
                     and workload["tier"] in tiers,
                     f"Workload {label(workload)} is not keyed to the manifest's tier table")
-    captures, lanes = {}, []
+    captures, lanes, warp_queues = {}, [], {}
     for lane in REQUIRED:
         path = directory / f"{lane}.json"
         if not path.exists():
@@ -310,6 +328,8 @@ def compare(directory):
         for workload, row in zip(workloads, rows):
             pixels, adapter = load_capture(lane, workload, row, directory)
             captures[lane][workload["id"]] = (pixels, adapter, row["host"])
+            if lane == "warp":
+                warp_queues[workload["id"]] = warp_queue(workload, row)
         require(len({(c[2]["node"], c[2]["machine"]) for c in captures[lane].values()}) == 1,
                 f"{lane}: the captures come from more than one host")
     missing = [lane for lane in REQUIRED if lane not in captures]
@@ -327,6 +347,15 @@ def compare(directory):
             _, adapter, fingerprint = captures[lane][workload["id"]]
             print(f"| {lane} | {host_text(fingerprint)} | {adapter_text(lane, adapter)} | "
                   f"{label(workload)} | {workload['sha256'][:16]} |")
+    if warp_queues:
+        verdict["lanes"]["warp"]["info-queues"] = warp_queues
+        print("\n## WARP D3D12 InfoQueue\n")
+        print("| Workload | State | Stored | Discarded | Corruption | Error | Warning | Info | Message |")
+        print("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+        for workload in workloads:
+            queue = warp_queues[workload["id"]]
+            counts = (str(queue.get(key, "—")) for key in ("stored", "discarded", *QUEUE_SEVERITIES))
+            print(f"| {label(workload)} | {queue['state']} | {' | '.join(counts)} |")
 
     print("\n## Verdicts\n")
     print("| Workload | Pair | Class | Pixels | Max | Mean | p95 | p99 | Outliers % | "
@@ -336,9 +365,12 @@ def compare(directory):
 
     def row(workload, pair, name, cls, left, right, mask=None, alt=None, admissible=True):
         nonlocal passed
+        cell = {"workload": label(workload), "pair": pair, "class": name,
+                "stream-sha256": workload["sha256"]}
         if not admissible:
             left = right = None
         if left is None or right is None:
+            verdict["rows"].append(dict(cell, verdict="BLOCKED"))
             print(f"| {label(workload)} | {pair} | {name} | — | — | — | — | — | — | — | — | BLOCKED | — |")
             passed = False
             return
@@ -346,8 +378,7 @@ def compare(directory):
         failed = judge(m, cls, outlier)
         other = "" if alt is None else ("PASS" if not judge(m, alt, outlier) else "FAIL")
         passed = passed and not failed
-        verdict["rows"].append({"workload": label(workload), "pair": pair, "class": name,
-                                "metrics": m, "verdict": "FAIL" if failed else "PASS",
+        verdict["rows"].append({**cell, "metrics": m, "verdict": "FAIL" if failed else "PASS",
                                 "failed": failed, "other-tier": other or None})
         print(f"| {label(workload)} | {pair} | {name} | {m['pixels']} | {m['max']} | {m['mean']:.6f} | "
               f"{m['p95']} | {m['p99']} | {m['outliers']:.6f} | {m['tile']:.6f} | "
@@ -370,20 +401,20 @@ def compare(directory):
             a, b = captures.get(left, {}).get(id_), captures.get(right, {}).get(id_)
             return None if a is None or b is None else same_hardware(a[2], b[2])
 
-        def reference(lane, prefix=""):
+        def reference(lane, prefix="", admissible=True):
             """A lane against the CPU reference, under the workload's class."""
             pair = f"{lane} ↔ CPU"
             if strict_probe:
                 row(workload, pair, prefix + "Strict probe against CPU reference", STRICT,
-                    images.get(lane), oracle)
+                    images.get(lane), oracle, admissible=admissible)
                 return
             row(workload, pair, prefix + f"Tier {tier} against CPU reference", tier_cls,
-                images.get(lane), oracle, alt=other_cls)
+                images.get(lane), oracle, alt=other_cls, admissible=admissible)
             if mask is not None:
                 # The deterministic interior samples the CPU rasterizer and
                 # every GPU agree on: triangle edges and texel ties excluded.
                 row(workload, pair, prefix + "Strict deterministic samples", STRICT,
-                    images.get(lane), oracle, mask)
+                    images.get(lane), oracle, mask, admissible=admissible)
 
         for left, right in itertools.combinations(API_LANES, 2):
             pair = f"{left} ↔ {right}"
@@ -403,6 +434,10 @@ def compare(directory):
         row(workload, "jolt ↔ metal", "Strict Jolt host seam over one library", STRICT,
             images["jolt"], images["metal"], admissible=one_gpu("jolt", "metal"))
         reference("jolt", "Jolt host ")
+        queue = warp_queues.get(id_, {})
+        validated = (queue.get("state") == "ACTIVE"
+                     and not any(queue[key] for key in ("discarded", "corruption", "error")))
+        reference("warp", "WARP-scoped ", admissible=validated)
 
     verdict["matrix"] = "PASS" if passed else "FAIL"
     (directory / "verdict.json").write_text(json.dumps(verdict, indent=1))
