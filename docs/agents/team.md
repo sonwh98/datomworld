@@ -65,16 +65,13 @@ The Orchestrator routes work using these cost profiles. Flat subscriptions are p
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
 | codex           | Flat: ChatGPT Plus ($20/mo)            | Strict rate limits. Available for any role (architecture, implementation, review, QA).                      |
 |                 |                                        | All codex models (astra, sol, terra, luna) draw ONE shared pool: a cut darkens every seat at once, so       |
-|                 |                                        | sequence codex dispatches rather than fanning them out. Independent parallel capacity is codex | kimi | glm.|
+|                 |                                        | sequence codex dispatches rather than fanning them out. Independent parallel capacity is codex | glm.|
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
 | deepseek        | Metered: Pay-by-token                  | Flash: $0.14/M in, $0.28/M out. Pro: $0.435/M in, $0.87/M out.                                              |
 |                 |                                        | Off-peak (10:00-01:00, 04:00-06:00 UTC & wknds) is 50% cheaper.                                             |
 |                 |                                        | Cache hits are ~50x cheaper. Reserve for necessary work.                                                    |
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
 | glm             | Flat: Pro yearly plan ($672/yr)        | Peak hours: weekdays 14:00-18:00 UTC+8. Schedule large jobs off-peak (50% rate).                            |
-+-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
-| kimi            | Flat: Kimi membership (Plus+)          | Invoke only through the dedicated `kimi` CLI. Monthly quotas apply.                                         |
-|                 |                                        | Pro unlocks Highspeed and 1M context for K3.x.                                                              |
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
 | muse            | Meta login / `META_API_KEY`            | Invoke via `muse` CLI; headless form is `muse exec`. Models:                                                |
 |                 |                                        | `muse-wonder-1.0` (flagship) and `muse-spark-1.3` (fast lane).                                              |
@@ -167,27 +164,6 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 |                             | reasoning. **Best for:** Complex implementation, code review,      | high-volume tasks (use Luna/Flash).                                 |
 |                             | debugging, and everyday multi-step agentic workflows.              |                                                                     |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `kimi-for-coding-highspeed` | K2.7 Code Highspeed; 5-6x faster output with 256K context.         | Uses about 3x quota; fixed thinking; Pro tier required. **Avoid     |
-|                             | **Best for:** Latency-sensitive routine coding and iteration.      | for:** 1M-context work or tasks needing adjustable reasoning.       |
-+-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `k3.1-pro`                  | Latest 3T-class flagship; 1M context, image/video input, and       | Higher resource use than K3 256K; thinking is mandatory; 1M         |
-|                             | strongest long-horizon agentic coding. **Best for:** Hardest       | context requires Pro. **Avoid for:** Routine Clojure or latency-    |
-|                             | implementation, large refactors, architecture, deep review, and    | sensitive loops; use K3 256K or Highspeed instead. Also avoid       |
-|                             | difficult multi-file Clojure, compiler, VM, and invariant work.    | clients that cannot keep thinking enabled.                          |
-+-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `k3.1-pro-highspeed`        | Same K3.1 Pro capabilities with 2-3x faster output and 1M          | About 2x quota usage; Pro tier; accelerates model output, not       |
-|                             | context. **Best for:** Responsive complex coding, long-horizon     | tools. **Avoid for:** Quota-sensitive or tool-bound work where      |
-|                             | agents, and iterative difficult debugging.                         | regular K3.1 Pro has the same quality at lower quota cost.          |
-+-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `k3`                        | Previous 2.8T flagship; 1M context, image/video input, adjustable  | Superseded by K3.1 Pro; 1M uses about 2x the quota of K3 256K       |
-|                             | thinking. **Best for:** Large-codebase analysis, multi-file        | and requires Pro. **Avoid for:** Hardest tasks when K3.1 Pro is     |
-|                             | refactors, and long-document processing.                           | available, or small jobs that fit K3 256K.                          |
-+-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `k3-256k`                   | Same K3 results within 256K at about half the 1M-context quota.    | 256K limit; image input only, no video. **Avoid for:** Vast         |
-|                             | Most quota-efficient Clojure choice; use low thinking for routine  | contexts, long documents, video, or difficult multi-file Clojure,   |
-|                             | REPL fixes, features, and small/medium refactors. **Best for:**    | compiler, VM, and invariant work; use K3.1 Pro for those instead.   |
-|                             | routine coding, code completion, Q&A, and small edits.             |                                                                     |
-+-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
 | `muse-wonder-1.0`           | Flagship Muse (Meta) model; the model behind the Muse              | Heavier and slower than Spark. **Avoid for:** High-volume trivial   |
 |                             | orchestrator seat in this repo: long-horizon agentic coding,       | edits, extraction, or latency-sensitive loops; use                  |
 |                             | multi-file implementation, and deep cross-checking.                | `muse-spark-1.3` instead.                                           |
@@ -206,7 +182,7 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
 | `qwen3.8-max`               | Previous Qwen flagship, probed on the Model Studio Token Plan      | The laptop's configured Token Plan returned 401 on 2026-12-12;      |
 |                             | 2026-11-04. **Best for:** implementation and review rounds on      | probe before use. Capability not benchmarked from this fleet;       |
-|                             | the Token Plan route, pending in-repo evaluation.                  | treat early dispatches as candidates for the standing kimi          |
+|                             | the Token Plan route, pending in-repo evaluation.                  | treat early dispatches with the standing cross-family review gate         |
 |                             |                                                                    | quality gate. **Avoid for:** long-context jobs (context size        |
 |                             |                                                                    | not probe-verified).                                                |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
@@ -249,8 +225,7 @@ cost align with the task.
 Every change must be reviewed by a model from a **different family** to ensure
 independent defect discovery. Never silently substitute a same-family reviewer.
 The families represented in the Model Strengths table are: **Claude**,
-**DeepSeek**, **Gemini**, **GLM**, **GPT**, **Kimi**,
-**Muse** (Meta), and **Qwen** (Alibaba). Family, not CLI, decides
+**DeepSeek**, **Gemini**, **GLM**, **GPT**, **Muse** (Meta), and **Qwen** (Alibaba). Family, not CLI, decides
 independence: the `qwen` lane's `deepseek-v4-pro` is a **DeepSeek**
 author for review purposes, and Qwen-authored work (including anything
 by this interactive seat) must be reviewed by a different family.
@@ -263,10 +238,10 @@ the [`Lead Engineering Orchestrator`](./roles/orchestrator.md).
 **Reviewer bench and parallel-lane scheduling** (2026-10-26 owner ruling,
 after the jolt lane's throughput review):
 
-- **The standing reviewer bench** is wider than the implementation bench:
-  `kimi` (flat membership, native Kimi models only) joins the families above
-  as a standing review destination. The independence rule is unchanged: the
-  reviewer must be a different model family from the author.
+- **The standing reviewer bench** is the families above. The independence
+  rule is unchanged: the reviewer must be a different model family from the
+  author. (Kimi was removed from the bench 2026-12-21: membership stopped
+  by owner.)
 - **Parallel-lane scheduling**: when slice N lands on its branch, slice N+1's
   implementation dispatches immediately and slice N's review runs
   concurrently. Gate: review N must complete **before slice N+1 merges** — a
