@@ -1,0 +1,544 @@
+#:blog{:title "Drawing a Triangle with dao.nao.wgpu: WGPU as a DaoStream Across macOS, Linux, Windows, Android, and iOS"
+       :date #inst "2026-12-18T11:38:00.000-00:00"
+       :abstract
+       [:p
+        "Most GPU tutorials start by wiring your application directly to a host graphics API: callbacks, native handles, per-platform window glue, and mutable command encoders. In "
+        [:code "datom.world"]
+        ", "
+        [:code "dao.nao.wgpu"]
+        " reframes WebGPU as a "
+        [:a {:href "/dao-stream.chp"} "dao.stream"]
+        ". This tutorial walks step by step through drawing a shaded triangle by appending plain-data commands to a GPU stream and reading immutable facts from a cursor, showing how the exact same portable program runs on Jolt across macOS, Linux, Windows, Android, and iOS."]
+       :content
+       [:section.blog-article
+        [:div.section-inner
+         [:article
+          :$blog-title
+          :$blog-date
+
+          [:h2 "Why treat a GPU as a stream?"]
+
+          [:p
+           "Every graphics programmer knows the \"hello triangle\" rite of passage. Before you see three colored vertices on screen, you usually write hundreds of lines of platform-specific setup: Metal layers on macOS and iOS, Vulkan surfaces on Linux and Android, Direct3D 12 swapchains on Windows, plus async callbacks for device loss, validation scopes, and queue completion. Even when a library like "
+           [:code "wgpu"]
+           " abstracts the GPU backend, your application still owns live native pointers, mutable encoders, and inverted callback control flow."]
+
+          [:p
+           [:code "dao.nao.wgpu"]
+           " takes a different stance, grounded in the first two axioms of "
+           [:a {:href "/blog/the-tao-architecture.blog"} "the Tao Architecture"]
+           ": "
+           [:strong "everything is a stream"]
+           ", and "
+           [:strong "interpretation creates semantics"]
+           ". A GPU device is an external IO boundary. It mutates hardware state, runs asynchronously in another execution domain, and fails for world-dependent reasons (device loss, outdated swapchains, VRAM limits). Instead of exposing imperative FFI methods to portable code, "
+           [:code "dao.nao.wgpu"]
+           " exposes WGPU as a "
+           [:a {:href "/dao-stream.chp"} "dao.stream"]
+           ":"]
+
+          [:ul
+           [:li
+            [:strong "Outbound commands: "]
+            "Your program appends plain-data EDN maps ("
+            [:code ":dao.nao.wgpu/surface"]
+            ", "
+            [:code ":dao.nao.wgpu/resource"]
+            ", "
+            [:code ":dao.nao.wgpu/program"]
+            ", "
+            [:code ":dao.nao.wgpu/pass"]
+            ") to a write-only GPU stream handle using "
+            [:code "dao.stream/append!"]
+            ". Every append returns immediately with a plain-data outcome map (such as ok, full, closed, or invalid-value), never blocking and never throwing exceptions for operational conditions."]
+           [:li
+            [:strong "Inbound facts: "]
+            "A GPU retains no readable command history, so the GPU handle declares only "
+            [:code "#{:writer :closable}"]
+            " (no reader surface). All asynchronous GPU outcomes (readiness, validation acceptance, presentation, completion watermarks, diagnostics, device loss) are deposited by the host seam onto a separate "
+            [:strong "facts stream"]
+            " that your program observes with an ordinary, non-destructive "
+            [:code "dao.stream/next"]
+            " cursor."]
+           [:li
+            [:strong "Zero callbacks in portable code: "]
+            "Native callbacks stay trapped inside the thin host boundary. Above the stream, your triangle program is pure, sequential data flow that never sees an "
+            [:code "NSView"]
+            ", "
+            [:code "HWND"]
+            ", "
+            [:code "wl_surface"]
+            ", "
+            [:code "ANativeWindow"]
+            ", or "
+            [:code "UIView"]
+            "."]]
+
+          [:p
+           "Because the triangle program speaks only "
+           [:code "dao.stream"]
+           " values, it has zero dependencies on "
+           [:code "dao.postgraphics"]
+           ", "
+           [:code "yang"]
+           ", or "
+           [:code "yin.vm"]
+           ". It runs unchanged against Jolt's native "
+           [:code "wgpu-rs"]
+           " seam on macOS, Linux, Windows, Android, and iOS, and it also runs against the browser WebGPU seam, a headless readback seam, or a pure deterministic mock interpreter in unit tests."]
+
+          [:h2 "1. The stream topology"]
+
+          [:p
+           "Before writing a single command, look at the two streams that connect your portable triangle code to the host GPU:"]
+
+          [:figure {:style "margin: 2rem auto; text-align: center;"}
+           [:a {:href "/assets/dao-nao-wgpu-triangle-stream.svg"
+                :style "display: block;"
+                :aria-label "Open the dao.nao.wgpu stream topology diagram at full size"}
+            [:img {:src "/assets/dao-nao-wgpu-triangle-stream.svg"
+                   :alt "dao.nao.wgpu stream topology: portable tutorial.triangle Clojure code appends plain-data commands to an opaque write-only GPU handle backed by a host-composed Jolt seam (dao.nao.wgpu.jolt, native/jolt-wgpu with wgpu-rs, and SDL3) across macOS, Linux, Windows, Android, and iOS, while hardware facts flow back onto :local/wgpu-facts for non-destructive cursor reads by both the triangle driver and peer observers."
+                   :width 1120
+                   :height 680
+                   :loading "lazy"
+                   :style "display: block; width: 100%; max-width: 1120px; height: auto; margin: 0 auto;"}]]
+           [:figcaption "The dao.nao.wgpu stream topology: portable Clojure code appends commands to an opaque GPU handle and observes hardware facts through non-destructive cursors on :local/wgpu-facts, while the host-composed Jolt seam isolates all five native platforms underneath. Select the diagram to view it at full size."]]
+
+          [:p
+           "Notice two crucial details in that diagram. First, "
+           [:code "dao.stream"]
+           " separates a "
+           [:strong "handle"]
+           " from a "
+           [:strong "descriptor"]
+           ". The "
+           [:strong "GPU handle"]
+           " returned by "
+           [:code "create!"]
+           " is not a map: it is an opaque, host-local value (a "
+           [:code "deftype"]
+           " or "
+           [:code "reify"]
+           " implementing the "
+           [:code "IDaoStreamDescriptor"]
+           ", "
+           [:code "IDaoStreamWriter"]
+           ", and "
+           [:code "IDaoStreamClosable"]
+           " protocols) that wraps the live host boundary state and receives your "
+           [:code "append!"]
+           " and "
+           [:code "close!"]
+           " calls. Calling "
+           [:code "(dao.stream/descriptor gpu-handle)"]
+           " projects that live handle into a plain, serializable "
+           [:strong "portable descriptor"]
+           " map that names the stream with no OS pointers or window handles:"]
+
+          [:pre [:code "{:dao.stream/type       :dao.stream/wgpu\n :dao.stream/identity   :gpu/main\n :dao.nao.wgpu/backend  :wgpu-rs}"]]
+
+          [:p
+           "Second, the host composes the transport entry up front by closing over the non-portable resources inside that opaque handle: the "
+           [:code ":facts"]
+           " writer handle, a "
+           [:code ":surfaces"]
+           " map binding symbolic slot keywords (such as "
+           [:code ":main"]
+           ") to the live OS window surface, and explicit VRAM and in-flight "
+           [:code ":budgets"]
+           ". Portable code only ever refers to "
+           [:code ":main"]
+           "."]
+
+          [:h2 "2. Open a GPU stream with dao.nao.wgpu/open-gpu!"]
+
+          [:p
+           "Opening a GPU stream should feel like opening a file by name: you describe the device you want with plain metadata, without wiring internal dispatch tables or transport plumbing. "
+           [:code "dao.nao.wgpu/open-gpu!"]
+           " takes a metadata map describing your desired GPU (power preference, backend, symbolic surface slot, and optional required features), sets up the "
+           [:code ":local/wgpu-facts"]
+           " stream, mints a "
+           [:code ":dao.stream/newest"]
+           " cursor "
+           [:em "before"]
+           " opening the GPU so you never miss the initial "
+           [:code ":dao.nao.wgpu/ready"]
+           " fact, and returns the live "
+           [:code ":gpu"]
+           " handle, "
+           [:code ":facts"]
+           " handle, and initial "
+           [:code ":cursor"]
+           ":"]
+
+          [:pre [:code "(ns tutorial.triangle\n  (:require [dao.nao.wgpu :as wgpu]\n            [dao.stream :as stream]))\n\n;; Describe the GPU you want, just like opening a file by name\n(def gpu-session\n  (wgpu/open-gpu! {:power   :high-performance\n                   :surface :main\n                   :backend :wgpu-rs}))\n\n;; Returns immediately:\n;; {:gpu    <opaque GPU handle, #{:writer :closable}>\n;;  :facts  <facts stream handle, #{:reader :writer :closable}>\n;;  :cursor <initial cursor on :facts>}"]]
+
+          [:p
+           "Nothing blocked. Even on a slow mobile GPU or a remote bridge, "
+           [:code "wgpu/open-gpu!"]
+           " returns at once while adapter and device acquisition run asynchronously at the host boundary. If you append a draw command before the device is ready, "
+           [:code "dao.stream/append!"]
+           " simply answers "
+           [:code "{:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}"]
+           " without executing anything. (Advanced host compositions can also pass explicit "
+           [:code ":facts"]
+           ", "
+           [:code ":surfaces"]
+           ", or "
+           [:code ":budgets"]
+           " keys when wiring custom boundaries.)"]
+
+          [:h2 "3. Wait for :dao.nao.wgpu/ready using non-blocking polling"]
+
+          [:p
+           "Every command you append to a "
+           [:code "dao.nao.wgpu"]
+           " stream must carry three envelope keys: "
+           [:code ":dao.nao.wgpu/op"]
+           ", "
+           [:code ":dao.nao.wgpu/epoch"]
+           " (an exact 32-bit unsigned integer matching the active device epoch), and "
+           [:code ":dao.nao.wgpu/request"]
+           " (a checked 64-bit unsigned "
+           [:code "[lo hi]"]
+           " pair so request numbers are exact on every runtime, including JavaScript)."]
+
+          [:p
+           "To learn the active epoch, device limits, and presentation milestone, advance your facts cursor with "
+           [:code "stream/next"]
+           " on each host tick until you observe "
+           [:code ":dao.nao.wgpu/ready"]
+           ":"]
+
+          [:pre [:code "(defn poll-facts\n  \"Drain all currently available facts without blocking.\"\n  [facts-handle cursor]\n  (loop [c cursor\n         acc []]\n    (let [res (stream/next facts-handle c)]\n      (case (:dao.stream/outcome res)\n        :dao.stream/ok      (recur (:dao.stream/cursor res)\n                                   (conj acc (:dao.stream/value res)))\n        :dao.stream/blocked {:cursor c :facts acc}\n        :dao.stream/end     {:cursor c :facts acc :closed? true}\n        :dao.stream/gap     {:cursor (:dao.stream/cursor res) :facts acc :gap? true}\n        {:cursor c :facts acc :error res}))))"]]
+
+          [:p
+           "When the host boundary finishes acquiring the adapter and device, it deposits a fact like this onto "
+           [:code ":local/wgpu-facts"]
+           ":"]
+
+          [:pre [:code "{:dao.nao.wgpu/device       :gpu/main\n :dao.nao.wgpu/epoch        1\n :dao.nao.wgpu/event        :dao.nao.wgpu/ready\n :dao.nao.wgpu/limits       {:max-texture-dimension-2d 8192}\n :dao.nao.wgpu/features     #{}\n :dao.nao.wgpu/budget-bytes [536870912 0]\n :dao.nao.wgpu/milestone    :native-present-return}"]]
+
+          [:p
+           "Now you hold "
+           [:code "epoch = 1"]
+           ". If the GPU is ever lost later (for example, a driver reset on Windows or a backgrounded app on Android), the boundary deposits "
+           [:code ":dao.nao.wgpu/lost"]
+           " followed by a fresh "
+           [:code ":dao.nao.wgpu/ready"]
+           " with "
+           [:code "epoch = 2"]
+           ", and your producer rebuilds cleanly from its retained data."]
+
+          [:h2 "4. Configure the surface, upload vertices, and register WGSL"]
+
+          [:p
+           "Drawing a triangle requires three setup commands before the render pass: configuring the symbolic surface slot, uploading a 60-byte vertex buffer, and registering the WGSL shader program. All three are plain EDN maps appended to the same GPU stream."]
+
+          [:h3 "4.1 Configure the surface (:dao.nao.wgpu/surface)"]
+
+          [:p
+           "Tell the boundary to configure slot "
+           [:code ":main"]
+           " at the current physical pixel dimensions and generation "
+           [:code "1"]
+           ":"]
+
+          [:pre [:code "(defn configure-surface-cmd [epoch req-lo gen width height]\n  {:dao.nao.wgpu/op         :dao.nao.wgpu/surface\n   :dao.nao.wgpu/epoch      epoch\n   :dao.nao.wgpu/request    [req-lo 0]\n   :dao.nao.wgpu/slot       :main\n   :dao.nao.wgpu/action     :configure\n   :dao.nao.wgpu/generation gen\n   :dao.nao.wgpu/extent     [width height]\n   :dao.nao.wgpu/format     :bgra8unorm\n   :dao.nao.wgpu/alpha      :opaque\n   :dao.nao.wgpu/transfer   :srgb})"]]
+
+          [:p
+           "The "
+           [:code ":generation"]
+           " counter strictly increases whenever the window resizes or a mobile surface is recreated. Any late pass targeting an older generation is refused cleanly before dispatch."]
+
+          [:h3 "4.2 Allocate the triangle vertex buffer (:dao.nao.wgpu/resource)"]
+
+          [:p
+           "Our triangle has three vertices. Each vertex packs a 2D clip-space position "
+           [:code "(x, y)"]
+           " and an RGB color "
+           [:code "(r, g, b)"]
+           " as five 32-bit little-endian IEEE floats (20 bytes per vertex, 60 bytes total):"]
+
+          [:ul
+           [:li "Top vertex: " [:code "[0.0 0.5]"] " in coral red " [:code "[1.0 0.25 0.2]"]]
+           [:li "Bottom-left vertex: " [:code "[-0.5 -0.5]"] " in emerald " [:code "[0.2 0.9 0.45]"]]
+           [:li "Bottom-right vertex: " [:code "[0.5 -0.5]"] " in sky blue " [:code "[0.2 0.55 1.0]"]]]
+
+          [:p
+           "In "
+           [:code "dao.nao.wgpu"]
+           ", resources use symbolic logical IDs (like "
+           [:code ":mesh/triangle-verts"]
+           ") and explicit revision pairs ("
+           [:code ":dao.nao.wgpu/next-revision [1 0]"]
+           "). The boundary handles physical GPU allocation, VRAM budget accounting, and safe retirement automatically. Binary payloads accept immutable host bytes in process or standard padded Base64 across serialization boundaries:"]
+
+          [:pre [:code "(def triangle-vertices\n  ;; Three vertices: [x y r g b] as float32\n  [ 0.0   0.5   1.0 0.25 0.2\n   -0.5  -0.5   0.2 0.9  0.45\n    0.5  -0.5   0.2 0.55 1.0])\n\n(defn vertex-buffer-cmd [epoch req-lo vertex-bytes]\n  {:dao.nao.wgpu/op            :dao.nao.wgpu/resource\n   :dao.nao.wgpu/epoch         epoch\n   :dao.nao.wgpu/request       [req-lo 0]\n   :dao.nao.wgpu/id            :mesh/triangle-verts\n   :dao.nao.wgpu/action        :put\n   :dao.nao.wgpu/next-revision [1 0]\n   :dao.nao.wgpu/kind          :buffer\n   :dao.nao.wgpu/usage         #{:vertex :copy-dst}\n   :dao.nao.wgpu/size          60\n   :dao.nao.wgpu/data          vertex-bytes})"]]
+
+          [:h3 "4.3 Register the WGSL shader (:dao.nao.wgpu/program)"]
+
+          [:p
+           "Next, register the WGSL source along with its BLAKE3 UTF-8 digest and explicit binding and vertex layouts. Notice that "
+           [:code "dao.nao.wgpu"]
+           " forbids WebGPU's implicit "
+           [:code "layout: \"auto\""]
+           ": explicit declarations keep cross-host validation and pipeline caching 100% deterministic. You never emit a separate \"create pipeline\" command; the boundary compiles the module once per epoch/digest and interns the "
+           [:code "RenderPipeline"]
+           " lazily on first use."]
+
+          [:pre [:code "(def triangle-wgsl\n  \"struct VsIn {\n     @location(0) pos: vec2<f32>,\n     @location(1) color: vec3<f32>,\n   };\n\n   struct VsOut {\n     @builtin(position) clip_pos: vec4<f32>,\n     @location(0) color: vec3<f32>,\n   };\n\n   @vertex\n   fn vs_main(in: VsIn) -> VsOut {\n     var out: VsOut;\n     out.clip_pos = vec4<f32>(in.pos, 0.0, 1.0);\n     out.color = in.color;\n     return out;\n   }\n\n   @fragment\n   fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n     return vec4<f32>(in.color, 1.0);\n   }\")\n\n(defn program-cmd [epoch req-lo wgsl-blake3-hex]\n  {:dao.nao.wgpu/op       :dao.nao.wgpu/program\n   :dao.nao.wgpu/epoch    epoch\n   :dao.nao.wgpu/request  [req-lo 0]\n   :dao.nao.wgpu/id       :prog/triangle\n   :dao.nao.wgpu/digest   wgsl-blake3-hex\n   :dao.nao.wgpu/wgsl     triangle-wgsl\n   :dao.nao.wgpu/bindings []\n   :dao.nao.wgpu/vertex   [{:stride 20\n                            :step   :vertex\n                            :attrs  [[0 0 :float32x2]\n                                     [1 8 :float32x3]]}]})"]]
+
+          [:h2 "5. Submit the render pass and present (:dao.nao.wgpu/pass)"]
+
+          [:p
+           "A "
+           [:code ":dao.nao.wgpu/pass"]
+           " command is one atomic queue submission. It declares an ordered "
+           [:code ":dao.nao.wgpu/steps"]
+           " vector, an opaque "
+           [:code ":dao.nao.wgpu/attempt"]
+           " correlation token, the target surface slot and generation, and "
+           [:code ":dao.nao.wgpu/present? true"]
+           ". Inside a single synchronous "
+           [:code "append!"]
+           ", the host boundary validates the whole command, acquires the current swapchain texture, encodes the render pass, submits it to queue 0, and presents it immediately without ever leaking the acquired texture handle out of that task."]
+
+          [:pre [:code "(defn draw-triangle-pass\n  [epoch req-lo attempt-id gen width height]\n  {:dao.nao.wgpu/op       :dao.nao.wgpu/pass\n   :dao.nao.wgpu/epoch    epoch\n   :dao.nao.wgpu/request  [req-lo 0]\n   :dao.nao.wgpu/attempt  attempt-id\n   :dao.nao.wgpu/surface  {:slot :main :generation gen}\n   :dao.nao.wgpu/uploads  []\n   :dao.nao.wgpu/steps\n   [{:kind   :render\n     :colors [{:target  :surface\n               :load    :clear\n               :clear   [0.05 0.07 0.12 1.0]\n               :store   :store\n               :resolve nil}]\n     :ops\n     [{:program   :prog/triangle\n       :entry     {:vertex \"vs_main\" :fragment \"fs_main\"}\n       :state     {:topology :triangle-list :cull :none}\n       :bind      {}\n       :vertices  {0 {:resource   :mesh/triangle-verts\n                      :generation 1\n                      :revision   [1 0]\n                      :offset     [0 0]\n                      :size       60}}\n       :dao.nao.wgpu/stencil-reference 0\n       :viewport  [0 0 width height 0 1]\n       :scissor   [0 0 width height]\n       :draw      {:indexed?       false\n                   :count          3\n                   :instances      1\n                   :first          0\n                   :base-vertex    0\n                   :first-instance 0}}]}]\n   :dao.nao.wgpu/present? true})"]]
+
+          [:p
+           "Look closely at the vertex binding: "
+           [:code "{:resource :mesh/triangle-verts :generation 1 :revision [1 0] ...}"]
+           ". Naming the exact generation and committed revision enforces pin-through-completion discipline. Even if you later replace or release "
+           [:code ":mesh/triangle-verts"]
+           ", the boundary keeps the old backing pinned until the GPU certifies completion through this pass's sequence watermark."]
+
+          [:h2 "6. Putting the portable driver loop together"]
+
+          [:p
+           "Because "
+           [:code "dao.stream/append!"]
+           " and "
+           [:code "dao.stream/next"]
+           " never block, your triangle program is a pure step function driven by the host shell's frame tick (such as "
+           [:code "SDL_AppIterate"]
+           " on Jolt). On each tick, it drains facts, advances its state machine, and appends pending commands, retaining any command if "
+           [:code "append!"]
+           " returns "
+           [:code ":dao.stream/full"]
+           ":"]
+
+          [:pre [:code "(defn append-or-retain!\n  \"Append cmd; return :ok on acceptance or :retry on transient back-pressure.\"\n  [gpu-handle cmd]\n  (let [res (stream/append! gpu-handle cmd)]\n    (case (:dao.stream/outcome res)\n      :dao.stream/ok   :ok\n      :dao.stream/full :retry\n      (throw (ex-info \"Unexpected GPU append outcome\" {:cmd cmd :res res})))))
+
+(defn step-triangle!\n  \"Advance the triangle producer by one non-blocking tick.\"\n  [{:keys [gpu facts cursor phase epoch gen width height\n           vertex-bytes wgsl-digest req-lo frame-n] :as state}]\n  (let [{:keys [cursor facts]} (poll-facts facts cursor)\n        state (reduce\n                (fn [s fact]\n                  (case (:dao.nao.wgpu/event fact)\n                    :dao.nao.wgpu/ready\n                    (assoc s :phase :setup\n                             :epoch (:dao.nao.wgpu/epoch fact)\n                             :gen   1)\n\n                    :dao.nao.wgpu/presented\n                    (if (= :outdated (:dao.nao.wgpu/result fact))\n                      (-> s (update :gen inc) (assoc :phase :reconfigure))\n                      s)\n\n                    :dao.nao.wgpu/lost\n                    (assoc s :phase :awaiting-ready)\n\n                    s))\n                (assoc state :cursor cursor)\n                facts)]\n    (case (:phase state)\n      :awaiting-ready\n      state\n\n      :setup\n      (let [cmds [(configure-surface-cmd (:epoch state) 1 (:gen state) width height)\n                  (vertex-buffer-cmd (:epoch state) 2 vertex-bytes)\n                  (program-cmd (:epoch state) 3 wgsl-digest)]]\n        (if (every? #(= :ok (append-or-retain! gpu %)) cmds)\n          (assoc state :phase :running :req-lo 4)\n          state))\n\n      :reconfigure\n      (let [cmd (configure-surface-cmd (:epoch state) (:req-lo state)\n                                       (:gen state) width height)]\n        (if (= :ok (append-or-retain! gpu cmd))\n          (-> state (update :req-lo inc) (assoc :phase :running))\n          state))\n\n      :running\n      (let [cmd (draw-triangle-pass (:epoch state) (:req-lo state)\n                                    [:attempt (:frame-n state)]\n                                    (:gen state) width height)]\n        (if (= :ok (append-or-retain! gpu cmd))\n          (-> state (update :req-lo inc) (update :frame-n inc))\n          state)))))"]]
+
+          [:p
+           "As frames run, your cursor on "
+           [:code ":local/wgpu-facts"]
+           " observes the full, causal lifecycle of every triangle frame as plain data:"]
+
+          [:ol
+           [:li
+            [:code ":dao.nao.wgpu/dispatched"]
+            " (provisional queue sequence assigned before validation settles)."]
+           [:li
+            [:code ":dao.nao.wgpu/submitted"]
+            " (irrevocable acceptance after request-scoped validation)."]
+           [:li
+            [:code ":dao.nao.wgpu/presented"]
+            " (correlated with "
+            [:code ":attempt [:attempt 0]"]
+            ", "
+            [:code ":surface :main"]
+            ", "
+            [:code ":generation 1"]
+            ", and "
+            [:code ":result :ok"]
+            ")."]
+           [:li
+            [:code ":dao.nao.wgpu/completed"]
+            " (monotonic sequence prefix certifying GPU retirement)."]]
+
+          [:p
+           "When the user closes the window, call "
+           [:code "(stream/close! gpu)"]
+           ". Close is idempotent, fences any further appends with "
+           [:code ":dao.stream/closed"]
+           ", tears down the boundary's owned GPU resources cleanly, and deposits "
+           [:code ":dao.nao.wgpu/closed"]
+           " onto the facts stream."]
+
+          [:h2 "7. Running the exact same code across Jolt on all five platforms"]
+
+          [:p
+           "Nothing in "
+           [:code "tutorial.triangle"]
+           " mentions macOS, Linux, Windows, Android, or iOS. All platform variation is isolated inside the thin host shell that opens the SDL3 window, hands the native surface handle to "
+           [:code "native/jolt-wgpu"]
+           " (wrapping Rust "
+           [:code "wgpu =29.0.0"]
+           "), and backs "
+           [:code "dao.nao.wgpu/open-gpu!"]
+           " with the local "
+           [:code ":main"]
+           " surface."]
+
+          [:p
+           "Across every Jolt target, the host shell obeys the same two rules: "
+           [:strong "SDL3 (" [:code "3.4.x"] ") owns the window and event loop"]
+           " via "
+           [:code "SDL_EnterAppMainCallbacks"]
+           " (so "
+           [:code "SDL_AppEvent"]
+           " only pushes raw observations into a staging queue and never calls back into Chez Scheme), and "
+           [:strong "a single step owner inside " [:code "SDL_AppIterate"]]
+           " drains native GPU facts onto "
+           [:code ":local/wgpu-facts"]
+           " and calls "
+           [:code "step-triangle!"]
+           ". Beneath that shared shell, each platform supplies its own native library artifact, GPU backend, and OS surface handle inside the host-composed "
+           [:code ":surfaces"]
+           " map:"]
+
+          [:table
+           [:thead
+            [:tr
+             [:th "Platform"]
+             [:th "Rust Target & Artifact"]
+             [:th "wgpu Backend"]
+             [:th "Host Surface (:main)"]
+             [:th "Jolt FFI Loading"]]]
+           [:tbody
+            [:tr
+             [:td [:strong "macOS"]]
+             [:td [:code "aarch64-apple-darwin"] " / " [:code "x86_64-apple-darwin"] " (" [:code "libjolt_wgpu.dylib"] ")"]
+             [:td "Metal"]
+             [:td "AppKit " [:code "NSView*"] " / " [:code "CAMetalLayer"] " (main thread)"]
+             [:td [:code "ffi/load-library"] " on dynamic library"]]
+            [:tr
+             [:td [:strong "Linux"]]
+             [:td [:code "x86_64-unknown-linux-gnu"] " / " [:code "aarch64-unknown-linux-gnu"] " (" [:code "libjolt_wgpu.so"] ")"]
+             [:td "Vulkan"]
+             [:td "Wayland (" [:code "wl_surface*"] ", " [:code "wl_display*"] ") or X11 (" [:code "Window"] ", " [:code "Display*"] ")"]
+             [:td [:code "ffi/load-library"] " on shared object"]]
+            [:tr
+             [:td [:strong "Windows"]]
+             [:td [:code "x86_64-pc-windows-msvc"] " / " [:code "aarch64-pc-windows-msvc"] " (" [:code "jolt_wgpu.dll"] ")"]
+             [:td "Direct3D 12 (or Vulkan)"]
+             [:td "Win32 " [:code "HWND"] " / " [:code "HINSTANCE"]]
+             [:td [:code "ffi/load-library"] " on DLL"]]
+            [:tr
+             [:td [:strong "Android"]]
+             [:td [:code "aarch64-linux-android"] " (" [:code "libjolt_wgpu.so"] ")"]
+             [:td "Vulkan (GLES fallback)"]
+             [:td "Retained " [:code "ANativeWindow*"] " (recreated on suspend/resume)"]
+             [:td [:code "ffi/load-library"] " from app JNI lib dir"]]
+            [:tr
+             [:td [:strong "iOS"]]
+             [:td [:code "aarch64-apple-ios"] " (" [:code "libjolt_wgpu.a"] " staticlib)"]
+             [:td "Metal"]
+             [:td "UIKit " [:code "UIView*"] " / " [:code "CAMetalLayer"]]
+             [:td [:code "Sforeign_symbol"] " in " [:code "SDL_AppInit"] " + " [:code "(ffi/load-library nil)"]]]]]
+
+          [:p
+           "Pay special attention to the two mobile platforms, because they prove why the stream boundary pays off:"]
+
+          [:ul
+           [:li
+            [:strong "iOS static linking: "]
+            "iOS forbids dynamic loading of unsigned third-party dylibs at runtime. Instead of changing how your triangle code calls WGPU, the iOS SDL3 shell links "
+            [:code "libjolt_wgpu.a"]
+            " statically, registers the native C-ABI symbols with Chez Scheme via "
+            [:code "Sforeign_symbol"]
+            " inside "
+            [:code "SDL_AppInit"]
+            ", and loads symbols from the process itself with "
+            [:code "(ffi/load-library nil)"]
+            ". The portable triangle code never knows."]
+           [:li
+            [:strong "Android surface churn: "]
+            "When an Android app moves to the background, the OS destroys the "
+            [:code "ANativeWindow"]
+            " and creates a new one when the user returns. The host shell detaches the old surface and updates the "
+            [:code ":main"]
+            " binding, while the stream reports "
+            [:code ":outdated"]
+            " (or a surface lifecycle event). Your triangle producer simply bumps "
+            [:code ":generation"]
+            " and appends a fresh "
+            [:code ":dao.nao.wgpu/surface"]
+            " "
+            [:code ":configure"]
+            " command. No dangling pointers, no manual swapchain teardown in app code."]]
+
+          [:h2 "8. What you get for free when WGPU is a DaoStream"]
+
+          [:p
+           "If the only benefit were drawing a triangle on five operating systems, a conventional Rust or C++ wrapper around "
+           [:code "wgpu"]
+           " would get you there too. Treating WGPU as a "
+           [:code "dao.stream"]
+           " unlocks three capabilities that imperative APIs cannot match without extra layers:"]
+
+          [:ol
+           [:li
+            [:strong "Zero-GPU unit testing with :mock: "]
+            "Pass "
+            [:code ":backend :mock"]
+            " to "
+            [:code "(wgpu/open-gpu! {:backend :mock})"]
+            ". The exact same "
+            [:code "step-triangle!"]
+            " code runs deterministically on JVM, ClojureScript, Dart, and Jolt with zero GPU hardware, verifying VRAM residency, revision pinning, outdated-surface recovery, and device-lost rebuilds under injected fault schedules."]
+           [:li
+            [:strong "Non-interfering peer observers: "]
+            "Because "
+            [:code "dao.stream"]
+            " reads are non-destructive, you can attach a second cursor to "
+            [:code ":local/wgpu-facts"]
+            " (or tap the outbound command stream) to log every frame, record traces for deterministic replay, or drive a live performance overlay without wrapping or slowing down the hot path."]
+           [:li
+            [:strong "Headless readback and remote forwarding: "]
+            "Omit "
+            [:code ":surfaces"]
+            " and append a "
+            [:code ":dao.nao.wgpu/readback"]
+            " command to render offscreen in CI and assert exact pixel bytes, or bridge the same stream across "
+            [:code "dao.stream.remote"]
+            " so a thin device drives a remote GPU using the identical command vocabulary."]]
+
+          [:h2 "9. Current status in the repository"]
+
+          [:p
+           "In "
+           [:a {:href "https://github.com/sonwh98/datomworld"} "datomworld"]
+           ", the declarative "
+           [:code "dao.nao.wgpu"]
+           " stream contract is ratified in "
+           [:code "docs/design/dao.nao.wgpu.md"]
+           ", superseding the earlier positional bytecode and external custodian stack. Today, "
+           [:code "native/jolt-wgpu"]
+           " builds and probes against real Metal hardware on macOS and headless/Vulkan on Linux, compiles for "
+           [:code "aarch64-linux-android"]
+           ", and is transitioning from its layout-2 C-ABI seam to the minimal P3 batch ABI ("
+           [:code "abi_version"]
+           ", "
+           [:code "last_error"]
+           ", "
+           [:code "open"]
+           ", "
+           [:code "close"]
+           ", "
+           [:code "attach_surface"]
+           ", "
+           [:code "detach_surface"]
+           ", "
+           [:code "submit_batch"]
+           ", and "
+           [:code "poll_facts"]
+           "). The iOS staticlib/UIKit and Windows D3D12/Win32 host legs plug into that exact same seam as their platform qualification gates close."]
+
+          [:p
+           "That is the whole promise of WGPU as a "
+           [:code "dao.stream"]
+           ": one portable data vocabulary for your shaders, buffers, and render passes; one non-blocking cursor model for every hardware fact; and five native Jolt platforms (plus the browser) reduced to interchangeable host seams underneath."]]]]}

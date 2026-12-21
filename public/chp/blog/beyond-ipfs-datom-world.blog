@@ -1,0 +1,376 @@
+#:blog{:title "Beyond IPFS: Content-Addressed Networks from Four Axioms"
+       :date #inst "2026-12-21T03:40:00.000-00:00"
+       :abstract
+       [:p
+        "IPFS proved that content addressing breaks location coupling, then froze routing, codecs, swarming, and mutable naming into one protocol stack. Applying Datom.World's four axioms to dao.jing, dao.space, and dao.lease dissolves every IPFS capability into decoupled interpreters, replaces package managers like pip with content-addressed Yin.VM code in dao.jing, and moves past data shipping to governed mobile computation."]
+       :content
+       [:section.blog-article
+        [:div.section-inner
+         [:article
+          :$blog-title
+          :$blog-date
+
+          [:p
+           "IPFS got the most important idea in distributed storage right: address data by what it is, not where it lives. Replacing URLs with cryptographic hashes breaks the coupling between content and servers. A block verified against its hash can come from anywhere, whether a neighbor's laptop, a local cache, or a peer across the ocean, without trusting the messenger."]
+
+          [:p
+           "Yet when you look closely at IPFS as a system, it is surprisingly monolithic. To make content addressing usable on the open internet, IPFS bundles together a specific hash-and-codec format (IPLD), a specific file chunker (UnixFS), a specific block-exchange protocol (Bitswap), a specific routing table (Kademlia DHT), a specific mutable naming scheme (IPNS), and a specific peer-to-peer networking stack ("
+           [:code "libp2p"]
+           "). Every one of those pieces solves a real problem. Together, they freeze a particular set of interpretations into the protocol layer."]
+
+          [:p
+           "Datom.World starts from a different place. Instead of designing a distributed filesystem, it starts from four axioms:"]
+
+          [:ol
+           [:li
+            [:strong "Everything is a Stream (" [:a {:href "/dao-stream.chp"} "dao.stream"] "). "]
+            "All I/O, messages, logs, and state transitions are append-only, payload-agnostic streams."]
+           [:li
+            [:strong "Interpretation Creates Semantics. "]
+            "Data is pure syntax. Meaning emerges only when decoupled interpreters observe streams and project structure onto them."]
+           [:li
+            [:strong "Code and State are Datoms. "]
+            "Programs and data share one uniform, queryable representation."]
+           [:li
+            [:strong "Everything is a Continuation. "]
+            "Computation itself is a serializable value that can pause, migrate, and resume anywhere."]]
+
+          [:p
+           "When you apply those four axioms to "
+           [:a {:href "/dao-jing.chp"} "dao.jing"]
+           ", "
+           [:a {:href "/dao-space.chp"} "dao.space"]
+           ", and "
+           [:a {:href "/dao-lease.chp"} "dao.lease"]
+           ", something striking happens. You do not need a bespoke protocol stack to build an IPFS-like network. Every major capability of IPFS falls out as a composable interpreter over the same small waist, and then the axioms carry you somewhere IPFS cannot follow without becoming a different system."]
+
+          [:h2 "1. Dissolving IPFS into interpreters"]
+
+          [:p
+           "At first glance, "
+           [:code "dao.jing"]
+           ", "
+           [:code "dao.space"]
+           ", and "
+           [:code "dao.lease"]
+           " look far smaller than IPFS. "
+           [:code "dao.jing"]
+           " refuses to do peer discovery, routing, or mutable naming. "
+           [:code "dao.space"]
+           " queries over explicitly supplied sources. "
+           [:code "dao.lease"]
+           " does not enforce access control or cryptographic proofs."]
+
+          [:p
+           "If you judge them as static services, those look like gaps. Under Axiom 2 (Interpretation Creates Semantics), they are the whole point. A system in Datom.World is not a daemon with features bolted on. It is an emergent property of interpreters sharing pure data."]
+
+          [:table
+           [:thead
+            [:tr
+             [:th "IPFS layer"]
+             [:th "What IPFS bundles"]
+             [:th "Datom.World composition"]]]
+           [:tbody
+            [:tr
+             [:td "IPLD & UnixFS"]
+             [:td "Multicodec-in-CID addresses and chunked file DAGs"]
+             [:td "Opaque bytes in dao.jing; graph structure and decoders as datoms in dao.space"]]
+            [:tr
+             [:td "Kademlia DHT & IPNI"]
+             [:td "Global provider routing with fixed re-provide TTLs"]
+             [:td "Provider datoms on dao.stream, indexed in dao.space, bounded by dao.lease"]]
+            [:tr
+             [:td "Bitswap"]
+             [:td "Dedicated block-exchange wantlist protocol"]
+             [:td "Wantlist datoms in dao.space; segment bytes returned over dao.stream and verified by dao.jing"]]
+            [:tr
+             [:td "IPNS"]
+             [:td "Signed mutable pointer records over the DHT"]
+             [:td "Immutable signed head-assertion datoms projected by a verifying interpreter"]]
+            [:tr
+             [:td "Pinning & proofs"]
+             [:td "Pinning APIs and external persistence markets"]
+             [:td "dao.lease contracts fed by challenge and proof audit datoms"]]
+            [:tr
+             [:td "libp2p"]
+             [:td "Integrated peer transport, relay, and NAT traversal"]
+             [:td "Transport edge beneath dao.stream (HTTP Upgrade like WebSocket, or DRDS/UDP); signaling and relay reservations as datoms"]]]]
+
+          [:h3 "Storage as pure syntax: dao.jing vs. IPLD"]
+
+          [:p
+           [:a {:href "/dao-jing.chp"} "dao.jing"]
+           " (the Chinese character for a well) holds opaque bytes under content-derived addresses ("
+           [:code ":segment/sha256-..."]
+           ") behind a plain-data handle: "
+           [:code ":put-content-fn"]
+           ", "
+           [:code ":get-content-fn"]
+           ", and "
+           [:code ":close-fn"]
+           ". It has no mutable roots, no arbitrary keys, and no idea what a datom, a file, or a Merkle link is. Because the contract is nothing more than putting and getting opaque bytes by hash, any storage substrate can sit behind it: a local SSD, a home NAS, Amazon S3, Google Drive, or even IPFS."]
+
+          [:p
+           "IPLD takes the opposite stance. It embeds a multicodec inside every CID so that storage addresses themselves declare how to parse the bytes they point to. That buys uniform path traversal across known formats, at the cost of coupling syntax to semantics and requiring a global codec registry."]
+
+          [:p
+           "In Datom.World, "
+           [:code "dao.jing"]
+           " stays deliberately blind. A UnixFS-style chunk tree for a 50 GB video, a Git commit graph, or a B-tree index segment is just opaque bytes in "
+           [:code "dao.jing"]
+           " whose internal links and offsets are described by datoms in "
+           [:code "dao.space"]
+           " and traversed by an interpreter. Change the chunking strategy or invent a new graph format, and storage never notices."]
+
+          [:h3 "Discovery and routing as stigmergy"]
+
+          [:p
+           "IPFS uses a Kademlia DHT (and IPNI indexers) so a node holding only a CID can discover which peers currently store that block."]
+
+          [:p
+           "Under Axiom 1 and Axiom 2, a DHT is not a separate architectural species. A provider record is simply an immutable fact, such as "
+           [:code "[peer :provider/has segment-addr]"]
+           ", appended to a "
+           [:code "dao.stream"]
+           ". Routing tables and provider indexes are "
+           [:code "dao.space"]
+           " projections (or metric-space indexes materialized into "
+           [:code "dao.jing"]
+           ") built by interpreters observing those streams. Discovery becomes stigmergic: peers leave traces in a shared environment, and routing interpreters match associatively over them."]
+
+          [:p
+           "Networking plumbing sits cleanly beneath "
+           [:code "dao.stream"]
+           " as a transport edge, rather than being welded into the storage or query layer. "
+           [:code "libp2p"]
+           " had to build AutoNAT, Circuit Relay v2, DCUtR hole-punching, and AutoTLS because IPFS assumed every laptop behind a home NAT must serve blocks peer-to-peer without a public HTTPS endpoint. A Datom.World node exposes public HTTP/HTTPS (for example through "
+           [:code "dao.stream.http.server"]
+           " behind TLS/443). Any client behind a NAT, cellular CGNAT, or corporate firewall simply dials outbound over HTTPS "
+           [:code "Upgrade"]
+           " (just like WebSocket), node-to-node links connect directly over HTTPS "
+           [:code "Upgrade"]
+           " or stateless datagram streams such as "
+           [:a {:href "/blog/why-udp-not-tcp.blog"} "DRDS"]
+           ", and two NAT-bound edge devices coordinate stigmergically through any public node they share without suffering IPFS's relay-bandwidth collapse, because continuations move to the data instead of swarming raw gigabytes through relays."]
+
+          [:h3 "Swarming without a bespoke wire protocol"]
+
+          [:p
+           "Bitswap lets an IPFS node broadcast a wantlist and pull chunks from many peers in parallel, verifying each block on arrival."]
+
+          [:p
+           "In Datom.World, a wantlist is a stream of "
+           [:code ":want"]
+           " datoms in "
+           [:code "dao.space"]
+           ". Any peer whose local "
+           [:code "dao.jing"]
+           " holds a matching address can emit the opaque segment onto a "
+           [:code "dao.stream"]
+           ". The requester's "
+           [:code "dao.jing"]
+           " verifies the bytes against the content address on "
+           [:code "materialize!"]
+           ", idempotently and without trusting which peer or transport delivered the segment. Multi-peer swarming is just multiple interpreters answering the same "
+           [:code ":want"]
+           " trace."]
+
+          [:h3 "Mutability as read-side interpretation"]
+
+          [:p
+           "IPNS solves the mutable-pointer problem by signing a versioned record linking a public key to a CID and propagating it over the DHT."]
+
+          [:p
+           "Notice that IPNS is not actually mutable storage. It is an immutable, cryptographically signed fact ("
+           [:code "[pubkey :head target-addr seq sig]"]
+           ") paired with a rule that picks the highest valid sequence number. "
+           [:code "dao.jing"]
+           " forbids mutable roots precisely because mutability is an interpretation, not a storage property. Append signed head-assertion datoms to a "
+           [:code "dao.stream"]
+           ", let a signature-verifying interpreter project the latest valid head in "
+           [:code "dao.space"]
+           ", and you get IPNS while keeping the entire history intact for time-travel queries and auditability."]
+
+          [:h3 "Clock-free pinning and storage liveness"]
+
+          [:p
+           "IPFS relies on wall-clock TTLs for DHT provider records (re-announcing roughly every day) and external pinning APIs, or Filecoin's proof markets, to keep data alive on remote hosts."]
+
+          [:p
+           [:a {:href "/dao-lease.chp"} "dao.lease"]
+           " replaces ad-hoc timers with a principled, clock-free liveness model. A lease is evaluated by a local judge embedded in the resource possessor using monotonic durations, never absolute wall-clock timestamps, and reclaims cleanly by ordered cause ("
+           [:code ":release"]
+           ", cap, "
+           [:code ":policy"]
+           ", or silence). Model a pinning agreement as a "
+           [:code "dao.lease"]
+           ", emit periodic storage-audit challenges and Merkle proofs as datoms on a stream, and let a verifier interpreter feed missing or invalid proofs directly into the judge's "
+           [:code ":policy"]
+           " or silence reclaim."]
+
+          [:h2 "2. Going beyond IPFS"]
+
+          [:p
+           "Reconstructing IPFS from four axioms is a good sanity check, because it shows the primitives are expressive enough without bloating the core. The real payoff is what happens when you stop treating content-addressed networks as filesystems and start treating them as computational media."]
+
+          [:h3 "Associative queries inside content, not just opaque blobs"]
+
+          [:p
+           "IPFS is strong at answering one question: give me the bytes for hash "
+           [:code "Qm..."]
+           ". It has no native way to answer: across every peer in this group, find every function that calls "
+           [:code "foo"]
+           ", or every open task whose dependencies are already satisfied. To do that on IPFS, you either download entire DAGs to your machine or stand up a centralized indexer, quietly re-introducing the centralization you left behind."]
+
+          [:p
+           "Because "
+           [:a {:href "/dao-space.chp"} "dao.space"]
+           " decentralizes Datomic's transactor, storage, and query boundaries, every writer indexes its own "
+           [:code "dao.stream"]
+           " into covered B-tree segments materialized in "
+           [:code "dao.jing"]
+           ", and every reader pulls only the segments it needs to run associative Datalog queries in-process. You do not merely fetch files by hash. You query live, structured truth across independent writers without a central database or coordinator."]
+
+          [:h3 "Code in dao.jing: no global codec registry, and no pip"]
+
+          [:p
+           "Because Code and State are Datoms (Axiom 3), "
+           [:a {:href "/yin.chp"} "Yin.VM"]
+           " code is not a separate artifact living in a filesystem or a package repository. Both Universal AST datoms and lowered executable images are stored in "
+           [:code "dao.jing"]
+           " as immutable, content-addressed data and queried through "
+           [:code "dao.space"]
+           " alongside the data they operate on."]
+
+          [:p
+           "That removes an entire layer of software infrastructure that modern ecosystems take for granted: package managers and dependency installers such as "
+           [:code "pip"]
+           ", "
+           [:code "npm"]
+           ", or local "
+           [:code "venv"]
+           " trees. When dependencies live distributedly in "
+           [:code "dao.jing"]
+           " by content hash, there is no central registry to mirror, no mutable local environment to install before code can run, and no diamond-dependency conflict. Two modules depending on different versions simply reference different content hashes. When execution encounters code not yet cached locally, the continuation parks and a linker process requests the hash over "
+           [:code "dao.stream"]
+           ", verifies the received bytes against their "
+           [:code "dao.jing"]
+           " address, and resumes."]
+
+          [:p
+           "The same property eliminates IPFS's global multicodec registry. In IPFS, if you invent a new data structure, every peer needs out-of-band software updates and a registered codec to read it. In Datom.World, the interpreter (the decoder, validator, or query projection) is just more content-addressed data in "
+           [:code "dao.jing"]
+           " and "
+           [:code "dao.space"]
+           ". Data does not wait on a standards committee to become legible."]
+
+          [:h3 "Computation moves, data stays"]
+
+          [:p
+           "This is the deepest break with IPFS."]
+
+          [:p
+           "IPFS is fundamentally a data-shipping architecture. If a 100 GB dataset lives on a peer and you want a 2 KB aggregate from it, IPFS optimizes how fast you can swarm blocks over the wire to your CPU. Even when you only want to check a predicate, you still have to pull the bytes across the network, which also means the data owner has to hand you a raw copy they can never take back."]
+
+          [:p
+           "Axiom 4 (Everything is a Continuation) flips the direction of travel. With "
+           [:a {:href "/yin.chp"} "Yin.VM"]
+           ", a running computation is a serializable continuation. Paired with "
+           [:a {:href "/shibi.chp"} "Shibi"]
+           " (fuel-metered capability tokens) and "
+           [:code "dao.lease"]
+           " (bounded execution tenure), you do not have to move the 100 GB to your laptop. You ship the paused continuation to the host holding the "
+           [:code "dao.jing"]
+           " segments, execute it under strict resource and capability confinement, and stream back only the resulting datoms."]
+
+          [:p
+           "IPFS lets you share immutable data without trusting a server. Datom.World lets you "
+           [:strong "share governed computation, not data"]
+           ", preserving privacy, cutting bandwidth by orders of magnitude, and turning a passive content-addressed storage network into a live, distributed computer."]
+
+          [:h2 "3. Honest boundaries"]
+
+          [:p
+           "Applying the axioms dissolves the semantic gap with IPFS, not the laws of physics or the realities of the open internet. Three things still live outside "
+           [:code "{dao.jing, dao.space, dao.lease}"]
+           " by necessity:"]
+
+          [:ul.bulleted
+           [:li
+            [:strong "Adversarial, anonymous peers. "]
+            [:code "dao.lease"]
+            " deliberately rests its safety on possession and fencing rather than authenticated facts. Running an open, permissionless public swarm among untrusted strangers still requires cryptographic identity, Sybil resistance, and verifiable storage proofs in the interpreters above "
+            [:code "dao.stream"]
+            " (and confinement via "
+            [:code "Shibi"]
+            ")."]
+           [:li
+            [:strong "Physical packet delivery. "]
+            "Unifying I/O into "
+            [:code "dao.stream"]
+            " still requires a concrete host transport adapter at the network edge, though publicly reachable HTTP/HTTPS nodes keep that adapter thin. Outbound HTTPS "
+            [:code "Upgrade"]
+            " (like WebSocket over TLS/443 on "
+            [:code "dao.stream.http.server"]
+            ") crosses corporate firewalls, proxies, and cellular CGNAT with valid browser-trusted TLS already in place, eliminating "
+            [:code "libp2p"]
+            "'s NAT-traversal stack. Because "
+            [:code "dao.stream"]
+            " is append-only with explicit reader cursors, a dropped connection on a flaky mobile link does not lose session state: the peer simply reconnects, upgrades, and resumes from its last cursor."]
+           [:li
+            [:strong "Public swarm vs. sovereign hardware. "]
+            "IPFS's public Amino DHT has contracted to a few thousand active peers, with major gateways and pinning providers shutting down or pivoting as unincentivized public hosting proved commercially fragile. That exposes why a global volunteer swarm is a weak foundation for everyday infrastructure. Datom.World does not need a public swarm of strangers to be useful: its natural home is sovereign hardware you already control, distributing your data and code across your own machines while giving your AI agents governed, queryable access to it. And because "
+            [:code "dao.jing"]
+            " is just a three-function handle ("
+            [:code ":put-content-fn"]
+            ", "
+            [:code ":get-content-fn"]
+            ", "
+            [:code ":close-fn"]
+            ") over opaque, content-addressed bytes, you can back it with anything you want (local disks, Amazon S3, Google Drive, or even IPFS itself) without vendor lock-in: the backend only ever sees opaque blobs, never your schemas, queries, or execution semantics."]]
+
+          [:h2 "The shift"]
+
+          [:p
+           "IPFS asked: how do we build a decentralized filesystem where content is addressed by hash?"]
+
+          [:p
+           "Datom.World asks a more general question: what is the smallest set of axioms from which storage, querying, coordination, and mobile computation all emerge?"]
+
+          [:p
+           "When storage is a dumb content-addressed well ("
+           [:code "dao.jing"]
+           "), coordination is associative queries over append-only streams ("
+           [:code "dao.space"]
+           "), liveness is clock-free local judgment ("
+           [:code "dao.lease"]
+           "), and computation itself can migrate as a confined continuation ("
+           [:code "Yin.VM"]
+           " and "
+           [:code "Shibi"]
+           "), an IPFS-like network stops being a special-purpose system you have to build and maintain. It becomes just one projection, one small region, inside a much larger space of distributed computation."]
+
+          [:p [:strong "Related reading:"]]
+          [:ul.bulleted
+           [:li
+            [:a {:href "/blog/the-tao-architecture.blog"} "The Tao Architecture: Turning Every Device Into One Global Computer"]]
+           [:li
+            [:a {:href "/blog/evolution-of-immutable-storage.blog"} "The Evolution of Immutable Storage: From Datomic to dao.jing"]]
+           [:li
+            [:a {:href "/blog/daospace-distributed-database-immutable-streams.blog"} "DaoSpace: A Distributed Database Built on Immutable Streams"]]
+           [:li
+            [:a {:href "/blog/multi-agent-collaboration-with-tuple-spaces.blog"} "Multi-agent Collaboration with Tuple Spaces"]]
+           [:li
+            [:a {:href "/blog/computation-moves-data-stays.blog"} "Computation Moves, Data Stays"]]
+           [:li
+            [:a {:href "/blog/why-udp-not-tcp.blog"} "Why TCP Is Too Semantic for Datom.world"]]
+           [:li
+            [:a {:href "/blog/yin-vm-vs-unison.blog"} "Named Source, Canonical Identity: yin.vm and Unison's Different Paths"]]
+           [:li
+            [:a {:href "/dao-jing.chp"} "DaoJing"]
+            ", "
+            [:a {:href "/dao-space.chp"} "DaoSpace"]
+            ", "
+            [:a {:href "/dao-lease.chp"} "DaoLease"]
+            ", and "
+            [:a {:href "/shibi.chp"} "Shibi"]]]]]]}

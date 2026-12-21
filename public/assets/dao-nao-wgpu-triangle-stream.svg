@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 680" width="1120" height="680" role="img" aria-labelledby="title desc">
+  <title id="title">dao.nao.wgpu Stream Topology Across Jolt Platforms</title>
+  <desc id="desc">Dark-themed architecture diagram showing portable tutorial.triangle Clojure code appending plain-data GPU commands to an opaque write-only dao.stream/wgpu handle, a host-composed Jolt seam (dao.nao.wgpu.jolt, native/jolt-wgpu with wgpu-rs, and SDL3) running across macOS, Linux, Windows, Android, and iOS, and depositing immutable GPU facts onto :local/wgpu-facts for non-destructive cursor observation by both the triangle driver and independent peer observers.</desc>
+
+  <defs>
+    <style>
+      .bg { fill: #0d1727; }
+      .title { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 22px; font-weight: 700; fill: #f3f6ff; }
+      .subtitle { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; font-weight: 400; fill: #c5d2e5; }
+      .section-tag { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+      .card-title { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 15px; font-weight: 700; fill: #f3f6ff; }
+      .card-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; font-weight: 600; }
+      .body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; fill: #c5d2e5; }
+      .small { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 11px; fill: #b8c7dc; }
+      .tiny { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10.5px; fill: #91a4bd; }
+      .arrow-label { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; font-weight: 600; }
+      .plat-title { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; font-weight: 700; fill: #f3f6ff; }
+      .plat-meta { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10.5px; fill: #a7bed6; }
+    </style>
+
+    <filter id="shadow" x="-6%" y="-6%" width="112%" height="116%">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#020617" flood-opacity="0.45"/>
+    </filter>
+
+    <linearGradient id="factsGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0b2833"/>
+      <stop offset="100%" stop-color="#103642"/>
+    </linearGradient>
+
+    <linearGradient id="triGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#ff4033"/>
+      <stop offset="55%" stop-color="#33e673"/>
+      <stop offset="100%" stop-color="#338cff"/>
+    </linearGradient>
+
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#70b8e1"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#55c9cb"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#e5a94c"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect class="bg" x="0" y="0" width="1120" height="680" rx="20"/>
+
+  <!-- Header -->
+  <text class="title" x="48" y="46">dao.nao.wgpu: WGPU as a DaoStream Across Five Jolt Platforms</text>
+  <text class="subtitle" x="48" y="68">Commands flow out via append! on a write-only GPU handle · Hardware facts flow back via non-destructive cursors on :local/wgpu-facts</text>
+
+  <!-- ==================== TOP: PORTABLE TRIANGLE CODE ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="180" y="90" width="760" height="106" rx="14" fill="#182c3b" stroke="#70b8e1" stroke-width="1.5"/>
+    <rect x="180" y="90" width="760" height="6" rx="3" fill="#70b8e1"/>
+  </g>
+  <text class="section-tag" x="204" y="118" fill="#70b8e1">PORTABLE APPLICATION (.CLJC) · ZERO OS POINTERS · ZERO CALLBACKS</text>
+  <text class="card-title" x="204" y="142">Triangle Producer (<tspan class="card-mono" fill="#c2a3ff">tutorial.triangle</tspan>)</text>
+  <text class="body" x="204" y="164">Appends plain-data EDN commands (:surface, :resource, :program, :pass) and steps on host ticks.</text>
+  <text class="small" x="204" y="183">No NSView, HWND, wl_surface, ANativeWindow, or UIView · Works unchanged across Jolt, WebGPU, headless, and :mock</text>
+
+  <!-- Arrows between Top Card and Middle Row -->
+  <line x1="340" y1="196" x2="340" y2="249" stroke="#70b8e1" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+  <text class="arrow-label" x="328" y="220" text-anchor="end" fill="#70b8e1">dao.stream/append!</text>
+  <text class="tiny" x="328" y="236" text-anchor="end">commands out (non-blocking)</text>
+
+  <line x1="728" y1="255" x2="728" y2="202" stroke="#55c9cb" stroke-width="2.2" stroke-dasharray="5,4" marker-end="url(#arr-teal)"/>
+  <text class="arrow-label" x="740" y="220" fill="#55c9cb">dao.stream/next</text>
+  <text class="tiny" x="740" y="236">immutable cursor reads</text>
+
+  <!-- ==================== MIDDLE LEFT: GPU HANDLE ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="48" y="256" width="480" height="136" rx="14" fill="#132234" stroke="#70b8e1" stroke-width="1.5"/>
+    <rect x="48" y="256" width="480" height="6" rx="3" fill="#70b8e1"/>
+  </g>
+  <text class="section-tag" x="70" y="284" fill="#70b8e1">GPU COMMAND STREAM HANDLE · #{:writer :closable}</text>
+  <text class="card-title" x="70" y="307">Opaque Host-Local Handle (<tspan class="card-mono" fill="#70b8e1">deftype / reify</tspan>)</text>
+  <text class="body" x="70" y="328">Implements IDaoStreamDescriptor, IDaoStreamWriter, IDaoStreamClosable.</text>
+  <text class="small" x="70" y="348">No :reader surface (GPU keeps no readable command log).</text>
+  <text class="tiny" x="70" y="372">(dao.stream/descriptor h) -> {:dao.stream/type :dao.stream/wgpu :dao.nao.wgpu/backend :wgpu-rs}</text>
+
+  <!-- ==================== MIDDLE CENTER: FACTS STREAM ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="556" y="256" width="332" height="136" rx="14" fill="url(#factsGrad)" stroke="#55c9cb" stroke-width="1.5"/>
+    <rect x="556" y="256" width="332" height="6" rx="3" fill="#55c9cb"/>
+  </g>
+  <text class="section-tag" x="576" y="284" fill="#55c9cb">FACTS STREAM · #{:reader :writer :closable}</text>
+  <text class="card-title" x="576" y="307"><tspan class="card-mono" fill="#67d8d5">:local/wgpu-facts</tspan></text>
+  <text class="body" x="576" y="328">Retained append-only log of GPU outcomes:</text>
+  <text class="tiny" x="576" y="349">:ready · :dispatched · :submitted · :presented</text>
+  <text class="tiny" x="576" y="368">:completed · :refused · :diagnostic · :lost · :closed</text>
+
+  <!-- Arrow from Facts Stream to Peer Observers -->
+  <line x1="888" y1="324" x2="914" y2="324" stroke="#55c9cb" stroke-width="2" stroke-dasharray="4,3" marker-end="url(#arr-teal)"/>
+
+  <!-- ==================== MIDDLE RIGHT: PEER OBSERVERS ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="920" y="256" width="152" height="136" rx="14" fill="#182235" stroke="#c2a3ff" stroke-width="1.4" stroke-dasharray="5,4"/>
+  </g>
+  <text class="section-tag" x="936" y="284" fill="#c2a3ff">PEER CURSORS</text>
+  <text class="card-title" x="936" y="307">Observers</text>
+  <text class="small" x="936" y="329">Trace logger</text>
+  <text class="small" x="936" y="347">Frame profiler</text>
+  <text class="small" x="936" y="365">Replay / oracle</text>
+  <text class="tiny" x="936" y="382">Zero interference</text>
+
+  <!-- Arrows between Middle Row and Bottom Host Seam -->
+  <line x1="288" y1="392" x2="288" y2="445" stroke="#70b8e1" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+  <text class="arrow-label" x="276" y="423" text-anchor="end" fill="#70b8e1">validate · encode · submit · present</text>
+
+  <line x1="728" y1="451" x2="728" y2="398" stroke="#e5a94c" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <text class="arrow-label" x="740" y="423" fill="#e5a94c">deposit facts (no callbacks above)</text>
+
+  <!-- ==================== BOTTOM: HOST-COMPOSED JOLT SEAM + 5 PLATFORMS ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="48" y="452" width="1024" height="186" rx="14" fill="#1b1a18" stroke="#e5a94c" stroke-width="1.5"/>
+    <rect x="48" y="452" width="1024" height="6" rx="3" fill="#e5a94c"/>
+  </g>
+  <text class="section-tag" x="72" y="480" fill="#e5a94c">HOST-COMPOSED JOLT SEAM · NATIVE BOUNDARY</text>
+  <text class="card-title" x="72" y="503"><tspan class="card-mono" fill="#f3c677">dao.nao.wgpu.jolt</tspan> -&gt; <tspan class="card-mono" fill="#f3c677">native/jolt-wgpu</tspan> (Rust <tspan class="card-mono" fill="#f3c677">wgpu =29.0.0</tspan>) + SDL3 3.4.x</text>
+  <text class="body" x="72" y="525">Closes over :surfaces {:main &lt;OS surface&gt;}, :facts writer, and VRAM budgets · Single step owner in SDL_AppIterate</text>
+
+  <!-- Mini Rendered Triangle Preview -->
+  <rect x="944" y="468" width="104" height="68" rx="8" fill="#0d121f" stroke="#475569" stroke-width="1"/>
+  <polygon points="996,478 966,524 1026,524" fill="url(#triGrad)"/>
+  <text class="tiny" x="996" y="533" text-anchor="middle" fill="#94a3b8">:main output</text>
+
+  <!-- Five Native Platform Cards -->
+  <rect x="72" y="548" width="184" height="72" rx="10" fill="#141e2e" stroke="#46607d" stroke-width="1.2"/>
+  <text class="plat-title" x="86" y="569">macOS</text>
+  <text class="plat-meta" x="86" y="587">Metal · NSView*</text>
+  <text class="plat-meta" x="86" y="605">libjolt_wgpu.dylib</text>
+
+  <rect x="270" y="548" width="184" height="72" rx="10" fill="#141e2e" stroke="#46607d" stroke-width="1.2"/>
+  <text class="plat-title" x="284" y="569">Linux</text>
+  <text class="plat-meta" x="284" y="587">Vulkan · wl_surface / X11</text>
+  <text class="plat-meta" x="284" y="605">libjolt_wgpu.so</text>
+
+  <rect x="468" y="548" width="184" height="72" rx="10" fill="#141e2e" stroke="#46607d" stroke-width="1.2"/>
+  <text class="plat-title" x="482" y="569">Windows</text>
+  <text class="plat-meta" x="482" y="587">D3D12 · HWND</text>
+  <text class="plat-meta" x="482" y="605">jolt_wgpu.dll</text>
+
+  <rect x="666" y="548" width="184" height="72" rx="10" fill="#141e2e" stroke="#46607d" stroke-width="1.2"/>
+  <text class="plat-title" x="680" y="569">Android</text>
+  <text class="plat-meta" x="680" y="587">Vulkan · ANativeWindow*</text>
+  <text class="plat-meta" x="680" y="605">libjolt_wgpu.so</text>
+
+  <rect x="864" y="548" width="184" height="72" rx="10" fill="#141e2e" stroke="#46607d" stroke-width="1.2"/>
+  <text class="plat-title" x="878" y="569">iOS</text>
+  <text class="plat-meta" x="878" y="587">Metal · UIView*</text>
+  <text class="plat-meta" x="878" y="605">libjolt_wgpu.a (static)</text>
+
+  <!-- Footer Legend -->
+  <line x1="48" y1="660" x2="76" y2="660" stroke="#70b8e1" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+  <text class="small" x="86" y="664">Outbound commands (append!)</text>
+
+  <line x1="290" y1="660" x2="318" y2="660" stroke="#e5a94c" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <text class="small" x="328" y="664">Host boundary fact deposits</text>
+
+  <line x1="528" y1="660" x2="556" y2="660" stroke="#55c9cb" stroke-width="2.2" stroke-dasharray="5,4" marker-end="url(#arr-teal)"/>
+  <text class="small" x="566" y="664">Non-destructive cursor observation (next)</text>
+</svg>

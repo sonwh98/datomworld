@@ -1,0 +1,255 @@
+#:blog{:title "AWS Reimagined on Datom.World: What Five Cloud Service Families Could Share"
+       :date #inst "2026-12-20T03:40:00.000-00:00"
+       :abstract
+       [:p
+        "An order needs to reach every sales report and exactly one shipping desk. What would it take to build both on the same stream? A tour of five AWS service families shows where Datom.World can share infrastructure and where each application still needs its own guarantees."]
+       :content
+       [:section.blog-article
+        [:div.section-inner
+         [:article
+          :$blog-title
+          :$blog-date
+
+          [:p
+           "At 9 a.m. a customer orders a bicycle. The sales dashboard should count it immediately. The warehouse needs to reserve the last blue frame. Shipping has to wait for a manager to approve the discount, which might take three days. Next month, an auditor will want to know who approved it."]
+
+          [:p
+           "On AWS, a team might record the order in DynamoDB, fan out events through EventBridge, put warehouse work on SQS, and coordinate approval in Step Functions. Each choice buys a useful guarantee. It also gives the team another place to decide what identifies the order, what to retry, and how to tell whether a handoff succeeded. In "
+           [:a {:href "/blog/architecture.blog"} "The Trillion-Dollar Glitch"]
+           ", we called this pattern structural decoherence: splitting one entity into independent definitions across layers and paying a permanent translation tax to keep them aligned. Cloud infrastructure repeats that same decoherence one layer up, turning each boundary into a separate managed service."]
+
+          [:p
+           "Looking across AWS's overwhelming, confusing menagerie of more than 200 services, each with its own API, billing model, consistency rules and IAM dialect, I keep coming back to a question from "
+           [:a {:href "/blog/the-tao-architecture.blog"} "the Tao Architecture"]
+           ". How many of those decisions could we make once by enforcing a shared substrate at the execution layer and letting independent programs read the same facts?"]
+
+          [:h2 "1. What five cloud service families could share"]
+
+          [:p
+           "In Datom.World, "
+           [:a {:href "/dao-stream.chp"} "dao.stream"]
+           " carries values without assigning them meaning. For persistent facts we use immutable datoms, "
+           [:code "[e a v t m]"]
+           ", recording an entity, attribute, value, transaction and metadata reference. An interpreter gives those facts meaning. A sales report can count orders while a warehouse process looks for work. Neither needs to call the other."]
+
+          [:p
+           "The table sketches a cloud built around that separation. Some pieces exist today. Others, including the SQL and authorization designs, describe work still to do."]
+
+          [:table
+           [:thead
+            [:tr
+             [:th "Service family"]
+             [:th "AWS examples"]
+             [:th "What becomes shared"]
+             [:th "What still requires engineering"]]]
+           [:tbody
+            [:tr
+             [:td "Compute and orchestration"]
+             [:td "Lambda, Step Functions, ECS"]
+             [:td "Yin.VM execution state and stream effects"]
+             [:td "Scheduling, wake-up, recovery and isolation"]]
+            [:tr
+             [:td "Messaging and ingress"]
+             [:td "SQS, SNS, Kinesis, API Gateway"]
+             [:td "Stream operations and portable descriptors"]
+             [:td "Routing, flow control, work assignment and delivery"]]
+            [:tr
+             [:td "Storage and queries"]
+             [:td "S3, DynamoDB, RDS, Redshift"]
+             [:td "Content-addressed storage and source facts"]
+             [:td "Indexes, consistency, replication and recovery"]]
+            [:tr
+             [:td "Authorization and spending"]
+             [:td "IAM, STS, AWS Budgets"]
+             [:td "Facts about grants, usage and limits"]
+             [:td "Verification, revocation, pricing and enforcement"]]
+            [:tr
+             [:td "Operations and audit"]
+             [:td "CloudTrail, X-Ray, CloudFormation"]
+             [:td "Queryable observations and desired state"]
+             [:td "Instrumentation, causal links and reconciliation"]]]]
+
+          [:h2 "2. Waiting three days for approval"]
+
+          [:p
+           "AWS already lets a developer express this wait in code. "
+           [:a {:href "https://docs.aws.amazon.com/lambda/latest/dg/foundation-progmodel.html"} "Lambda Durable Functions"]
+           " support workflows lasting up to a year, including waits for external callbacks. During a "
+           [:a {:href "https://docs.aws.amazon.com/durable-execution/sdk-reference/operations/wait/"} "checkpointed wait"]
+           ", the invocation exits and the wait consumes no Lambda execution time."]
+
+          [:p
+           "The difference is how the suspended computation is represented. Replay-based durable runtimes re-execute user code from the start against a journal of checkpointed step results, which requires deterministic code and ties execution to a specific host runtime. "
+           [:a {:href "/yin.chp"} "Yin.VM"]
+           " instead captures control, environment, store and continuation directly as inspectable data. At a stream effect boundary, a workflow suspends with an explicit record of what it needs next. For our order, that means an approval event carrying the right order and request identifiers."]
+
+          [:p
+           "To survive a restart, the workflow owner must durably save the continuation and its observation position. A running observer must watch for the approval or a timeout and arrange resumption. If approval arrives while the checkpoint is being written, recovery must still find it. That requires a retained event history or another durable record of the decision."]
+
+          [:p
+           "Could the workflow resume on another machine? Because "
+           [:a {:href "/yang.chp"} "Yang"]
+           " projects source code into a canonical Universal AST ("
+           [:code "uAST"]
+           ") of datoms, the AST datoms travel as the portable payload alongside the continuation. A destination does not need a matching container image or CPU architecture: it can interpret the datoms directly or recompile them for its own local backend. A portable stream descriptor travels over a stream as well, telling the destination how to attach to the existing approval stream and resume observation from the saved cursor, provided the history is still available."]
+
+          [:p
+           "The destination also needs compatible execution semantics, access to the referenced data and permission to act. A host-local function that performs direct I/O ties the computation to its host. One way to keep the workflow portable is to put that operation behind a peer process and exchange requests and results through streams."]
+
+          [:h2 "3. Two readers, one bicycle"]
+
+          [:p
+           "Step back to 9 a.m. The bicycle order enters at the network edge, where "
+           [:code "dao.stream.http.server"]
+           " handles HTTP/1.1 and server-sent events with explicit parser and response state for each connection (WebSockets use their own transport). The edge owns connection lifetimes and backpressure and appends the order onto "
+           [:code "dao.stream"]
+           ", leaving the rest of the workflow free of socket details."]
+
+          [:p
+           "Once the order is on the stream, give the sales dashboard and the auditor independent cursors and both can read it safely. Now give two warehouse workers independent cursors. Both can read the order too. If each treats a read as permission to ship, the customer may get two bicycles."]
+
+          [:p
+           [:strong "A cursor records where a reader has looked. It says nothing about who owns the work."]]
+
+          [:p
+           "A work queue needs a protocol above the stream. For example, a coordinator could serialize claims for each order, grant one worker a time-limited assignment and record completion. If the worker disappears, the coordinator can reassign the order. The shipping service must still recognize a repeated request if the first worker bought a label and crashed before recording the receipt."]
+
+          [:p
+           "The distinction matters at every handoff. A successful "
+           [:code "append!"]
+           " means the writer accepted a value. It guarantees neither immediate local readability nor remote delivery. If a caller needs proof that a carrier accepted a shipment, the protocol must define a receipt, how to correlate it with the request and what to do if it never arrives."]
+
+          [:p
+           "Readers can also fall behind. With bounded retention, a cursor pointing into evicted history returns a gap. A dashboard might rebuild from a published snapshot. A shipping worker should check the durable shipment record before trying again. The same stream outcome calls for different decisions."]
+
+          [:h3 "Many views of the same order"]
+
+          [:p
+           [:a {:href "/dao-jing.chp"} "dao.jing"]
+           " stores opaque bytes by content address. The index interpreter for "
+           [:a {:href "/dao-space.chp"} "dao.space"]
+           " observes datoms and publishes indexes that a separate query interpreter can read. The proposed "
+           [:code "dao.sql"]
+           " design would let another observer build tables or columns from those same datoms for SQL users."]
+
+          [:p
+           "That lets a team add a report without changing the checkout process. The report owner still has to map facts into columns, backfill history and tell readers how current the view is. A dashboard showing one blue frame left may lag behind the warehouse. It cannot authorize a reservation."]
+
+          [:h3 "Yesterday's inventory and tomorrow's recovery"]
+
+          [:p
+           "The transaction ID "
+           [:code "t"]
+           " increases within one physical stream. The metadata reference "
+           [:code "m"]
+           " can lead to provenance facts. Transaction 42 in sales has no inherent time relationship to transaction 42 in shipping. To reconstruct yesterday's inventory, we need retained history, a mapping from wall time to transactions and a consistent choice of positions across the relevant streams. In Datom.World, a bounded stream closed at a chosen position is the stable database value, so historical queries use the same query interface as live ones."]
+
+          [:p
+           "To reconstruct it after losing a region, we also need surviving copies. Replication must move the data, verify it and track which history the destination can recover. A historical query is useful only if the facts it needs are still available."]
+
+          [:h2 "4. Who can approve a discount, and who pays?"]
+
+          [:p
+           "Suppose a manager can approve discounts up to $100 until Friday. The proposed "
+           [:a {:href "/shibi.chp"} "Shibi"]
+           " capability architecture represents grants, restrictions and revocations as queryable facts rather than opaque bearer blobs passed out-of-band. An authorization interpreter evaluates the manager's request against those capability facts at the point of enforcement. Delegation adds facts narrowing the authority available to another person."]
+
+          [:p
+           "A metering interpreter could use the same grants together with usage facts to calculate spending. "
+           [:a {:href "/dao-lease.chp"} "dao.lease"]
+           " supplies a separate mechanism for a grant that lapses unless renewed. The Shibi design is still preliminary, and a hard spending limit requires an enforcement protocol."]
+
+          [:p
+           "Imagine two workers each see $10 remaining and each requests an $8 operation. Both decisions look valid in isolation. A provider promising a strict ceiling must reserve funds before committing the work, for example through a single budget owner or by dividing the allowance into disjoint shares."]
+
+          [:p
+           "Yin.VM fuel limits how much execution a scheduler gives a computation in one turn. When the slice ends, the computation can remain active. Charging for storage, bandwidth or a carrier request requires separate pricing and enforcement at the boundaries where those costs arise."]
+
+          [:h2 "5. What the auditor can actually see"]
+
+          [:p
+           "A month later, the auditor asks why the bicycle shipped at a discount. A useful answer connects the order, the approval request, the grant used to authorize it, the manager's decision and the shipping receipt. Each participant must emit the relevant evidence with explicit links, and someone must retain it. A missing receipt leaves an unanswered question."]
+
+          [:p
+           "Once those facts are indexed, a Datalog query can reconstruct the chain. An operator could use "
+           [:a {:href "/blog/daostar-unified-app-development.blog"} "dao.star"]
+           " to present it as an order timeline. A security reviewer could query the same history for every approval made under a particular grant."]
+
+          [:p
+           "Infrastructure management follows a similar pattern. A query can identify a mismatch between the desired replica count and the latest observations. A reconciliation process must decide whether to act, emit a request and observe the result. Keeping those steps separate gives the operator a way to explain why a replica was started."]
+
+          [:h2 "6. Could the cloud become a market for spare capacity?"]
+
+          [:p
+           "Imagine the shop normally runs on a local server. During a holiday rush it leases remote compute to rebuild its sales projections. The provider needs access to the relevant blocks and a compatible interpreter. The warehouse can keep ownership of reservations at home."]
+
+          [:p
+           "Moving a live workflow is harder. Before the new owner takes over, the two hosts must agree on who may issue effects, account for outstanding requests and prevent the old owner from acting on stale authority. For a large order history, it may be cheaper to move the computation to the data."]
+
+          [:p
+           "Today, leaving a cloud provider usually means rewriting around a different control plane and paying punitive egress fees. If providers support compatible execution and stream-attachment contracts, switching stops being an architectural rewrite and becomes a straightforward cost calculation across latency, energy, isolation, transfer costs and reliability. Whether moving pays still depends on how much state and authority must travel with the work."]
+
+          [:h2 "7. Is there anything AWS does that Datom.World cannot?"]
+
+          [:p
+           "If this shared substrate covers so much of the AWS catalog, are there services that simply cannot be rebuilt on Datom.World? Architecturally, no. The apparent exceptions dissolve once you separate the distributed OS from the hardware beneath it and place each concern on the right side of the stream."]
+
+          [:p
+           [:strong "Hardware is what the OS runs on. "]
+           "Services such as CloudHSM, Nitro Enclaves, Direct Connect or Ground Station are not architectural limits. Asking a distributed OS to replace tamper-evident silicon, fiber or radio spectrum is like asking Linux to replace a network card. Datom.World nodes run on whatever host is available: a smartphone, desktop, laptop, GPU cluster, a KVM virtual machine on AWS or any commercial cloud provider, or even a web browser, exposing local devices through stream boundaries."]
+
+          [:p
+           [:strong "Mutable and legacy workloads live behind effect boundaries. "]
+           "GPU or RDMA collectives, real-time media relays and unmodified POSIX or Windows binaries do not break the model. With "
+           [:a {:href "/blog/io-monad-dao-stream.blog"} "dao.stream as a monadic and algebraic effect boundary"]
+           ", pure Yin.VM continuations emit effect descriptions while host-side handlers run the mutable or legacy work and append results back. Mutation stays quarantined inside the handler, so the engineering choice is simply where to draw the boundary."]
+
+          [:p
+           [:strong "Compliance, licensing and closed-IP services are interpreters over the same facts. "]
+           "Regulatory attestations (AWS Artifact), residency rules, commercial licensing (Marketplace) and hosted closed-weight models (Bedrock) build on top of immutable history, Shibi grants and dao.lease contracts, with private weights running inside attested effect handlers."]
+
+          [:p
+           "What remains outside the architecture is operational and economic: Amazon's balance sheet of pre-built data centers, undersea fiber and custom silicon; a single legal counterparty willing to sign SLAs and absorb liability; and twenty years of hardening edge cases across hostile tenants. Those are properties of the operators who run hardware and services on top of the OS, not limits of the OS itself."]
+
+          [:h2 "8. Where the complexity goes"]
+
+          [:ul.bulleted
+           [:li
+            [:strong "Coordination. "]
+            "Two disconnected warehouses cannot both promise the last blue frame. Give one location authority over it, divide stock in advance or coordinate before confirming the sale."]
+           [:li
+            [:strong "Delivery and recovery. "]
+            "Every consumer needs a policy for slow readers, gaps and reconnection. Every irreversible effect needs a plan for the case where the work succeeded and the acknowledgement was lost."]
+           [:li
+            [:strong "Performance. "]
+            "An interactive order lookup and a year of sales analytics benefit from different indexes, layouts and execution strategies. Sharing facts still leaves room for specialized engines."]
+           [:li
+            [:strong "Isolation and cost. "]
+            "A provider has to isolate tenants, schedule scarce hardware fairly and account for every resource it promises to cap. Portable computation still runs on physical machines."]]
+
+          [:h2 "The test for a simpler cloud"]
+
+          [:p
+           "Suppose the shop adds a fraud investigation team tomorrow. Can it give them authorized access to the retained order history, let them build a new view and leave checkout and shipping untouched? If so, the team has gained a service without adding another integration to the order path."]
+
+          [:p
+           "Now suppose the team wants to stop a shipment. That changes who may act and when. The shipping protocol has to recognize a hold and decide what happens if it races with dispatch. That is exactly where I want the architecture to make me do more work."]
+
+          [:p [:strong "Related reading:"]]
+          [:ul.bulleted
+           [:li
+            [:a {:href "/blog/the-tao-architecture.blog"} "The Tao Architecture: Turning Every Device Into One Global Computer"]]
+           [:li
+            [:a {:href "/blog/datom-world-vs-gke.blog"} "Snapshot the Continuation, Not the VM: datom.world vs GKE's Agent Substrate"]]
+           [:li
+            [:a {:href "/blog/daospace-distributed-database-immutable-streams.blog"} "DaoSpace: A Distributed Database Built on Immutable Streams"]]
+           [:li
+            [:a {:href "/blog/daostar-unified-app-development.blog"} "DaoStar: Unified App Development Across Desktop, Mobile, Web, Gaming, and VR"]]
+           [:li
+            [:a {:href "/blog/computation-moves-data-stays.blog"} "Computation Moves, Data Stays"]]
+           [:li
+            [:a {:href "/shibi.chp"} "Shibi"]
+            ", "
+            [:a {:href "/dao-stream.chp"} "DaoStream"]
+            ", and "
+            [:a {:href "/yin.chp"} "Yin VM"]]]]]]}
