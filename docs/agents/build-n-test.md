@@ -475,6 +475,32 @@ reached over SSH as `sto`. Both Linux hosts use key authentication and have
 | `jupiter.stigmergy.systems` | Linux x86_64, 48 cores / 62 GB | Server snapshot (rechecked 2026-10-29): java 21, clojure 1.12.4.1602, node 25.6.1, babashka, cljstyle, zprint, flutter 3.47.8 (the stale hand-symlinked 3.41.9 was replaced via `mise install flutter@3.47.8` after it failed to compile `dart:ui`-using cljd namespaces; if the Dart lane dies in the cljd compile, check `mise ls flutter` first). mise was moved off the apt package to the official user-local install (`~/.local/bin/mise`, 2026.11.2, owner action 2026-11-07) so both hosts share shiva's layout; toolchains in `~/.local/share/mise/installs/` were untouched. Tri-host quick tier verified green on 2026-10-29 (see Measured times). |
 | `kraken.datom.world` | Windows 11 (`10.0.26300`, `AMD64`, 8 logical CPUs (rechecked 2026-12-11; earlier listed as 2), admin `sto`, OpenSSH + PowerShell) | Verified snapshot (2026-12-07, Scoop + `mise 2026.12.4` in `C:\Users\sto\.config\mise\config.toml`, repo cloned at `C:\Users\sto\workspace\datomworld`): `git 2.56.1.windows.2` (`mingit`), `java 21.0.13.1+2.0.LTS` (+ `17.0.21.1+2`), `clojure 1.12.4.1602` (native `clojure.exe`/`clj.exe` shim forwarding `args_os` verbatim to `bb clojure`, replacing `mise`'s `.cmd`/PowerShell wrapper which split `-M:...` and broke on `|`), `babashka 1.13.225`, `cljstyle 0.17.642`, `node 25.6.1` (`npm 11.9.0`), `flutter 3.47.8` (`dart 3.13.7`), `cmake 4.4.4`, `rust 1.100.1`, `android-sdk 24.0`, **Visual Studio Build Tools 2022** (`Microsoft.VisualStudio.Workload.VCTools --includeRecommended`, MSVC + Windows SDK), **threaded Chez Scheme 10.4.1 (`ta6nt`)** (`C:\Users\sto\AppData\Local\mise\installs\chezscheme\10.4.1\ta6nt\bin\ta6nt\scheme.exe`, `(threaded?)` = `#t`), and **Gambit Scheme 4.9.8 (`x86_64-pc-visualc`)** (`C:\Users\sto\AppData\Local\mise\installs\gambit\4.9.8\bin\{gsi.exe,gsc.exe}`, built natively with MSVC; `GAMBCDIR=C:\Users\sto\AppData\Local\mise\installs\gambit\4.9.8` and `GAMBOPT=search=~~userlib,search=~~lib` set in User env). User `PATH` includes Scoop shims, MinGit, `mise` shims, `.cargo\bin`, Chez `ta6nt\bin\ta6nt`, and Gambit `4.9.8\bin`. `build\tools\jolt` is cloned at pinned SHA `45fe5194` (all 7 submodules verified) with `build\tools\jolt-env.sh`. Verified green (2026-12-07) on JVM (`dao.postgraphics.lowering-test`), JS (`bb test:sub:cljs dao.postgraphics`, 16 ns / 323 tests), Dart (`cljd_agg.clj --only dao.postgraphics.lowering-test`, 40/40), Rust/D3D12 (`cargo test -p jolt-wgpu --locked --features test-readback,test-panic`, 51/51), and again at v10 `3932e691` (2026-12-11, fresh clone under `C:\Users\sto\ci` with `core.autocrlf=false` and `mise trust` first): the default profile 67/67 and `--features layout-2,test-readback,test-panic` 67/67, both on the Microsoft Basic Render Driver (software; the host has no GPU), Jolt on Chez (`scheme.exe --script host\chez\cli.ss -Srepro -M:jolt -e "(require 'dao.gui.event)"`), and Jolt on Gambit (`gsi.exe host\gambit\{kernel-test.ss,eval-test.ss,source-loader-test.ss}`, all 0 failures). Dedicated to Windows build/test verification (not part of the Linux `shiva`/`jupiter` peer-dispatch pool or nightly cron pair). Note: `zprint` (formatting-only) and `guile` are unavailable on Windows via `mise`. |
 
+### Kraken D3D12 correctness replay
+
+Use the existing U5 replay directory with `manifest.json` and the original
+`.dwgb` streams. On Kraken, set `$agilityBin` to the x64 bin directory of the
+Agility SDK 1.621.0 NuGet package and `$dxcBin` to the Windows SDK x64 directory
+containing `dxcompiler.dll` and `dxil.dll`. Windows Graphics Tools
+(`Tools.Graphics.DirectX`) is required for native validation.
+
+```powershell
+.\tools\kraken-d3d12-validation.ps1 $agilityBin $dxcBin --replay .\replay
+```
+
+The launcher stages both Agility DLLs beside the test executable and defaults to
+`--validate`. Each workload opens a fresh process, submits its original stream
+through the batch ABI and records the adapter, readback and native InfoQueue
+counts in `replay\warp.json`. To run an existing test executable with the same
+staging and validation, pass its path in place of `--replay .\replay`. The
+`--no-validate` flag can produce a diagnostic capture. Its WARP verdicts are
+blocked until the replay is captured with validation active.
+
+Put `warp.json` alongside the original U5 manifest, streams and Metal, Chrome,
+Vulkan and Jolt captures. Run `python3 tools/p3-replay.py REPLAY_DIR compare`.
+The WARP cells are judged against the CPU golden with the existing §9 bounds.
+They apply to software D3D12 correctness and are excluded from W2 and admission
+anchors.
+
 ### Peer dispatch (Linux): check the loads, route to the lower-loaded host
 
 shiva and jupiter are **peers**, not a primary and a spare (owner ruling

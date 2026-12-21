@@ -220,3 +220,128 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     staging.unmap();
     println!("P3U4_INTEGER R16Uint/R32Uint {expected:08x?}");
 }
+
+#[test]
+#[ignore = "driven by tools/kraken-d3d12-validation.ps1 in a fresh WARP process"]
+fn replay_batch() {
+    use super::*;
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue;
+
+    assert_eq!(std::env::var("JOLT_WGPU_EXPECT_WARP").as_deref(), Ok("1"));
+    let batch = std::fs::read(std::env::var_os("P3_WARP_BATCH").unwrap()).unwrap();
+    let output = std::env::var_os("P3_WARP_READBACK").unwrap();
+    let mut native = Native::open([0, 0]);
+    assert_eq!(native.epoch, 1);
+
+    let validation = std::env::var("WGPU_VALIDATION").as_deref() == Ok("1");
+    let info_queue = validation.then(|| {
+        let held = context(native.ctx).unwrap();
+        let context = lock(&held);
+        let hal = unsafe { context.device.as_hal::<wgpu::hal::api::Dx12>() }.unwrap();
+        hal.raw_device()
+            .cast::<ID3D12InfoQueue>()
+            .expect("The replay device must expose ID3D12InfoQueue with validation enabled")
+    });
+
+    let submitted = native.submit(batch);
+    let is_terminal = |f: &Output| {
+        matches!(
+            f.kind,
+            FACT_READBACK_READY
+                | FACT_ACCEPTANCE_UNKNOWN
+                | FACT_READBACK_FAILED
+                | FACT_REFUSED
+                | FACT_DIAGNOSTIC
+                | FACT_LOST
+        )
+    };
+    let mut facts = if submitted == OK {
+        native.until(1 << 20, |facts| facts.iter().any(is_terminal))
+    } else {
+        let error = error_text();
+        native.close("warp replay");
+        if let Some(queue) = &info_queue {
+            report_info_queue(queue);
+        }
+        panic!("WARP batch submission failed: {error}");
+    };
+    facts.extend(native.close("warp replay"));
+    if let Some(queue) = &info_queue {
+        report_info_queue(queue);
+    } else {
+        println!(r#"P3_WARP_INFOQUEUE {{"state":"DISABLED"}}"#);
+    }
+
+    let terminal: Vec<_> = facts.iter().filter(|f| is_terminal(f)).collect();
+    for fact in &terminal {
+        assert_eq!(
+            fact.kind,
+            FACT_READBACK_READY,
+            "ABI fact {} for request {}: {:?}",
+            fact.kind,
+            fact.request,
+            String::from_utf8_lossy(&fact.bytes)
+        );
+    }
+    assert_eq!(terminal.len(), 1);
+    let readback = terminal[0];
+    let submitted: Vec<_> = facts
+        .iter()
+        .filter(|f| f.kind == FACT_SUBMITTED)
+        .map(|f| f.request)
+        .collect();
+    assert!(submitted.into_iter().eq(1..=readback.request));
+
+    let mut record = readback.request.to_le_bytes().to_vec();
+    record.extend_from_slice(&readback.bytes);
+    std::fs::write(output, record).unwrap();
+}
+
+fn report_info_queue(queue: &windows::Win32::Graphics::Direct3D12::ID3D12InfoQueue) {
+    use std::mem::{size_of, MaybeUninit};
+    use windows::Win32::Graphics::Direct3D12::*;
+
+    // Keep the COM interface through ABI close so the count includes messages
+    // from releasing the replay's resources, queue and wgpu device.
+    let stored = unsafe { queue.GetNumStoredMessages() };
+    let discarded = unsafe { queue.GetNumMessagesDiscardedByMessageCountLimit() };
+    let retrievable = unsafe { queue.GetNumStoredMessagesAllowedByRetrievalFilter() };
+    let mut severity = [0u64; 5];
+    for index in 0..retrievable {
+        let mut size = 0;
+        unsafe { queue.GetMessage(index, None, &mut size) }.unwrap();
+        assert!(size >= size_of::<D3D12_MESSAGE>());
+        let mut storage = Vec::<MaybeUninit<D3D12_MESSAGE>>::with_capacity(
+            size.div_ceil(size_of::<D3D12_MESSAGE>()),
+        );
+        let message = storage.as_mut_ptr().cast::<D3D12_MESSAGE>();
+        unsafe { queue.GetMessage(index, Some(message), &mut size) }.unwrap();
+        let message = unsafe { &*message };
+        severity[message.Severity.0 as usize] += 1;
+        if matches!(
+            message.Severity,
+            D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR
+        ) {
+            let description = if message.pDescription.is_null() {
+                &[]
+            } else {
+                unsafe {
+                    std::slice::from_raw_parts(message.pDescription, message.DescriptionByteLength)
+                }
+            };
+            eprintln!(
+                "D3D12 {:?} {:?}: {}",
+                message.Severity,
+                message.ID,
+                String::from_utf8_lossy(description)
+            );
+        }
+    }
+    let [corruption, error, warning, info, message] = severity;
+    println!(
+        "P3_WARP_INFOQUEUE {{\"state\":\"ACTIVE\",\"stored\":{stored},\"discarded\":{discarded},\"corruption\":{corruption},\"error\":{error},\"warning\":{warning},\"info\":{info},\"message\":{message}}}"
+    );
+    assert_eq!(stored, retrievable, "InfoQueue retrieval filtered messages");
+    assert_eq!((discarded, corruption, error), (0, 0, 0));
+}
