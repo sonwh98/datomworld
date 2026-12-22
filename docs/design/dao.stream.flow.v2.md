@@ -15,6 +15,19 @@ The DSL IS the pipe. The `(-> ...)` form behaves like the threading macro over s
 stage's output feeds the next. v2 adds no new wiring concept; it adds the execution of an
 existing one.
 
+The whole DSL in one line — this is a complete program:
+
+```clojure
+(flow/run {:input [1 2 3] :pipe [(partial * 2) inc]})
+;; => {::flow/disposition :complete :out [3 5 7]}
+```
+
+`[1 2 3]` flows through `(partial * 2)` then `inc`, exactly as `echo 1 2 3 | times2 | inc`
+would in a shell: `run` creates the streams, writes the input (close = EOF), pumps to
+settlement, and returns the collected output with its disposition. Any unary function is a
+stage (A9); stateful stages take the reducer form (§6.1). That is the entire DSL — everything
+else in this spec is laws about what `run` does inside.
+
 ## 2. The three layers
 
 Each layer exists only where the previous one's simplicity runs out.
