@@ -1,0 +1,122 @@
+# DaoStream Flow v2 — The Pipe Spec
+
+Status: DRAFT for Architect ratification. Author: orchestrator seat, recording an owner-driven
+design session (2026-12-22). Supersedes nothing in v1 (`dao.stream.flow.md`, `flow.cljc` v1
+contract frozen); v2 is a layer and a set of laws over v1. Implementation follows ratification.
+
+## 1. Purpose
+
+Unix pipes are the ergonomics target: `a | b | c`. v1 has the pipe *syntax* (the inert
+`(-> streams-and-callables ...)` topology) but lacks the *shell* — the component that creates
+the pipes, connects them, and blocks until completion. v2 specifies that shell as **`flow/run`**
+and codifies the laws that keep it simple.
+
+The DSL IS the pipe. The `(-> ...)` form behaves like the threading macro over streams: each
+stage's output feeds the next. v2 adds no new wiring concept; it adds the execution of an
+existing one.
+
+## 2. The three layers
+
+Each layer exists only where the previous one's simplicity runs out.
+
+1. **Functions.** An interpreter is a unary stream transformation: conceptually
+   `stream → stream`, implemented as a pure reducer `(state, item) → (state, emits)`.
+   Stages are applied by bare qualified symbol — function application, no declarations.
+2. **Pipes.** The `(-> in stage stage out)` topology over named streams. Adjacent stages share
+   the intervening stream; the same name read by multiple stages gives each an independent
+   cursor (fan-out). This is the DSL; it composes like `->` because it *is* threading.
+3. **Graphs.** Explicit ports at `boot!` for the non-pipe cases (joins, taps, feedback).
+   Deliberately NOT expressible in the pipe surface. Rare by design.
+
+## 3. Law 1 — the unary normal form
+
+**A stage is one stream in, one stream out.** This is not a restriction; it is the normal
+form, by currying: any n-ary computation decomposes into a pipeline of unary functions.
+
+Consequences, binding:
+
+- A "two-input stage" is a partially-applied function awaiting its other argument on another
+  stream. When it fires on completion of its arguments, that is a **join** — a scheduling
+  decision, not a transformation. Joins live at the graph layer, where the waiting is written
+  down. They are forbidden in the pipe surface.
+- A "two-output stage" is one function whose result is a structure: tagged records on the ONE
+  output stream (e.g. `[:artifact …]` / `[:diagnostic …]`). The **split happens where the
+  difference is consumed** — by the consumer's commitment gate, or by an explicit tap at the
+  graph layer. The pipe never splits.
+- Diagnostics are a consumer contract, not a port. The v1 two-port IR remains available at the
+  graph layer; the pipe surface exposes one stream.
+
+## 4. Law 2 — payload agnosticism (inherited, restated)
+
+`run` and pipe know nothing about any payload. No domain keys, no `:on-end` or interpreter-
+specific hooks (v1's hard invariant, restated), no split of "artifact" from "diagnostic" in
+core. Domain verdicts (e.g. wgpu's `:premature-end`, a compiler's error caps) live in
+interpreters and consumers. Boundary effects happen only at the boundary: the final state a
+pipe produces is interpreted as an algebraic effect by the consumer that commits it.
+
+## 5. The consumer commitment gate (a pattern, not core)
+
+Consumers treat emitted records as **provisional** until settlement: commit only when the run's
+disposition is `:complete` (all expected records received, both/all expected record kinds
+settled). A `:partial` disposition (fault, `:producer-fault`) commits nothing. Flow discards
+exception data; interpreters test their own reasons against the reducer. This pattern is
+documented here and in tests; it is implemented by consumers, never by pipe.
+
+## 6. `flow/run` — the shell
+
+```clojure
+(flow/run opts) ; => {:disposition :complete|:partial :reason ... :out [...] :runtime ...}
+```
+
+- **Input**: a collection (written then closed — the `echo hi | wc` act: close IS EOF) or an
+  owned readable. `run` owns the input writer; internal closing of it signals settlement.
+  v1's settlement-stream protocol is `run`'s implementation detail, internalized.
+- **Pipe**: the `(-> ...)` inert list (programmatic construction per the v1 Jolt metadata
+  quirk). Intermediate streams are anonymous and auto-created — declare only boundary streams.
+- **Blocking**: `run` pumps to settlement with bounded internal loops, resuming from
+  `::flow/pending`. A single turn never proves settlement; the bounds are `run`'s problem,
+  not the caller's.
+- **Output**: the single output stream's records, collected (or sunk to a caller writer —
+  one or the other per call, stated in the API).
+- **Faults propagate like SIGPIPE**: a throwing stage settles `:partial` with
+  `::flow/reason :producer-fault`; downstream never commits; `run` returns the disposition
+  and collected prefix.
+- **Incremental mode** is out of scope for `run`: callers who need live stepping use `boot!`/
+  `step!` directly (the daemon form). `run` is the batch form.
+
+## 7. What stays v1
+
+`normalize`, `validate-ir`, `boot!`, `step!`, `close!` are the engine; `pipe`/`run` compose
+them. The two-port IR, feedback refs, durable extensions, and every capability the pipe
+surface deliberately omits remain v1 graph-layer features. If a v2 need cannot be expressed
+through v1's public primitives, implementation stops and reports — that is a v1 gap finding,
+never a license to edit `flow.cljc` inside a consumer round.
+
+## 8. Portability
+
+Four runtimes (CLJ, CLJS, CLJD, Jolt). No `array-map` (undefined in `cljd.core`). Reader
+conditionals in `:cljd` → `:jolt` → `:cljs`/`:default` order when required. No collection
+metadata anywhere (pure inert data; the v1 Jolt EDN-list quirk keeps pipelines programmatic).
+No new transport. No schema change to `:lifecycle` records.
+
+## 9. Non-goals
+
+Multi-input/multi-output in the pipe surface; feedback loops in the pipe surface; incremental
+or interactive `run`; durability or distribution (see `dao.stream.flow.durable.md`); any
+interpreter-specific hook; performance claims (v2 is ergonomics over v1's engine, measured
+separately if ever needed).
+
+## 10. Migration example (the wgpu re-target, for scale)
+
+```clojure
+(flow/defstage yang.postgraphics.wgpu/step)  ; options live at the stage, once (candidate; ratify)
+(flow/run {:input source-items
+           :pipe  (list '-> yang.postgraphics.wgpu/step)
+           :collect true})
+;; consumer: split tagged records, gate on :complete, then commit (the boundary effect:
+;; present to a surface / write a compilation database).
+```
+
+`defstage` (stage options declared at the stage, pipelines use bare names) is a candidate
+ convenience in the same spirit as bare symbols; it composes and keeps the pipeline inert.
+Its inclusion is optional and ratifiable separately from `run`.
