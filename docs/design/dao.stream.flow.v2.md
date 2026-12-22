@@ -19,8 +19,8 @@ existing one.
 
 Each layer exists only where the previous one's simplicity runs out.
 
-1. **Functions.** An interpreter is a unary stream transformation: conceptually
-   `stream → stream`, implemented as a pure reducer `(state, item) → (state, emits)`.
+1. **Functions.** A stage applies an [interpreter](#interpreter) to each value.
+   Flow lifts a plain function into a reducer unless the stage declares its own.
    Stages are applied by bare qualified symbol — function application, no declarations.
 2. **Pipes.** The `(-> in stage stage out)` topology over named streams. Adjacent stages share
    the intervening stream; the same name read by multiple stages gives each an independent
@@ -141,14 +141,21 @@ for the load-bearing source citations.
 
 ### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
 
-An interpreter is any unary function `value -> value'`; returning nil means DROP (filters are
-free). flow wraps it: read item, apply, emit unless nil; throws fault as usual; no state, no
-protocol, no declaration. ANY curried function becomes an interpreter by placement in a pipe.
-This is the DEFAULT interpreter form. The v1 reducer contract `(state, item) -> {state, emit}`
-remains the ESCAPE HATCH for stateful/aggregating/sealed stages (wgpu, compilers with error
-caps) — declared explicitly via its stage map. `pipe` accepts bare functions in the pipe list
-and auto-wraps them (fn-with-:reducer-map or reducer stage maps pass through unwrapped).
-Rationale: the plumbing owns everything (cursors, pumping, backpressure, settlement); the
-function owns nothing — grep doesn't declare it's a filter. Control items (:seal/:complete)
-are visible to reducer stages only; plain-function stages never see them (flow consumes
-control items itself for plain stages).
+#### Interpreter
+
+**An interpreter is a curried function.** Applied to a value it answers a value. A
+partially-applied n-ary function is an interpreter for its remaining argument. Placed in a
+pipe, an interpreter interprets a dao.stream: flow delivers each value of the stream to it
+and publishes the state the pipe reaches at settlement. That final state is interpreted as
+an algebraic effect only at the boundary (never inside flow or pipe). Returning nil drops
+the value (filter form). Stateful or aggregating interpreters take the declared reducer
+form `(state, item) → {state, emit}` as the escape hatch (A9); control items (:seal,
+:complete) are visible only to reducer-form interpreters.
+Instances: `inc` is an interpreter; a partially-applied parser awaiting its input is one;
+the Jolt runtime is one (program → state → input → next state + boundary effects) — the
+runtime executes interpreters; it is not a different concept.
+
+`pipe` wraps bare functions automatically and faults on throws. The v1 forms
+(`fn-with-:reducer-map` or reducer stage maps) pass through unwrapped. Declare a reducer
+for stages such as wgpu or a compiler with an error cap. Flow owns cursors,
+pumping, backpressure and settlement.

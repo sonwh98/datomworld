@@ -65,7 +65,7 @@
 
                     [:p "Datom.world reimagines composition through a functional lens. Instead of stacking static directories, it uses Interpreters to transform dynamic streams."]
 
-                    [:p "An interpreter is a function (itself a continuation) that subscribes to input streams and emits values to an output stream. To create a \"union,\" you don't use a kernel mount; you use a Union Interpreter that merges two streams based on programmable logic (for example, prioritizing user config over system config)."]
+                    [:p "A pipe feeds each value to an interpreter and writes the results to an output stream. To create a \"union,\" you don't use a kernel mount; you use a Union Interpreter that merges two streams based on programmable logic (for example, prioritizing user config over system config)."]
 
                     [:p "This transforms the world from a static hierarchy of files into a reactive directed acyclic graph (DAG) of state. When a fact changes anywhere in the system, it ripples through the interpreter chains instantly."]
 

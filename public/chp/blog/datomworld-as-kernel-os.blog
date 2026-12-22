@@ -5,7 +5,7 @@
        [:p
         "Datom.world erases the kernel/userspace boundary: "
         [:strong "everything is streams and interpreters"]
-        ". Yin.vm continuations handle isolation without memory protection. The OS reduces to a universal append-only fabric where interpreters are the primitive executors, making the rigid split a relic."],
+        ". Yin.vm continuations handle isolation without memory protection. The OS reduces to a universal append-only fabric where Yin.vm runs interpreters, making the rigid split a relic."],
        :content
        [:section.blog-article
         [:div.section-inner
@@ -34,7 +34,7 @@
            [:li "interpretation, and"]
            [:li "continuations moving computation forward"]]
           [:p
-           "This makes Datom.world closer to Plan 9's philosophy than Unix, but even Plan 9 still assumed processes living in user space making system calls into a privileged kernel. Datom.world erases this barrier by reducing the OS to a universal, shared stream fabric and making interpreters—running in Yin.vm—the primitive executors of all computation."]
+           "This makes Datom.world closer to Plan 9's philosophy than Unix, but even Plan 9 still assumed processes living in user space making system calls into a privileged kernel. Datom.world erases this barrier by reducing the OS to a universal, shared stream fabric and letting Yin.vm run interpreters over it."]
           [:h2 "Yin.vm: Isolation Without Userspace"]
           [:p "Traditional OS isolation depends on:"]
           [:ul.bulleted
@@ -237,7 +237,7 @@
           [:p "Under Datom.world:"]
           [:h3 "Processes → Interpreters"]
           [:p
-           "An interpreter is a process, but without the overhead of a traditional process boundary."]
+           "An interpreter plays the role of a process without the overhead of a traditional process boundary."]
           [:h3 "Threads → Concurrent Continuations"]
           [:p
            "Concurrency emerges from multiple continuations reading and writing streams."]
