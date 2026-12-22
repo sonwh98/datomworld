@@ -8,7 +8,7 @@ contract frozen); v2 is a layer and a set of laws over v1. Implementation follow
 
 Unix pipes are the ergonomics target: `a | b | c`. v1 has the pipe *syntax* (the inert
 `(-> streams-and-callables ...)` topology) but lacks the *shell* — the component that creates
-the pipes, connects them, and blocks until completion. v2 specifies that shell as **`flow/run`**
+the pipes, connects them, and blocks until completion. v2 specifies that shell as **`flow/evaluate`**
 and codifies the laws that keep it simple.
 
 The DSL IS the pipe. The `(-> ...)` form behaves like the threading macro over streams: each
@@ -18,7 +18,7 @@ existing one.
 The whole DSL in one line — this is a complete program:
 
 ```clojure
-(flow/run {:input [1 2 3] :pipe [(partial * 2) inc]})
+(flow/evaluate {:input [1 2 3] :pipe [(partial * 2) inc]})
 ;; => {::flow/disposition :complete :out [3 5 7]}
 ```
 
@@ -75,10 +75,10 @@ settled). A `:partial` disposition (fault, `:producer-fault`) commits nothing. F
 exception data; interpreters test their own reasons against the reducer. This pattern is
 documented here and in tests; it is implemented by consumers, never by pipe.
 
-## 6. `flow/run` — the shell
+## 6. `flow/evaluate` — the shell
 
 ```clojure
-(flow/run opts) ; => {:disposition :complete|:partial :reason ... :out [...] :runtime ...}
+(flow/evaluate opts) ; => {:disposition :complete|:partial :reason ... :out [...] :runtime ...}
 ```
 
 - **Input**: a collection (written then closed — the `echo hi | wc` act: close IS EOF) or an
@@ -131,7 +131,7 @@ A stage: a unary reducer (the escape-hatch form — this one accumulates members
 The pipe: the `(-> ...)` form is the pipe; `run` is the shell:
 
 ```clojure
-(flow/run {:input   [:member m1 :member m2 {:kind :seal :count 2}]
+(flow/evaluate {:input   [:member m1 :member m2 {:kind :seal :count 2}]
            :pipe    (list '-> yang.postgraphics.wgpu/transform)
            :collect true})
 ;; =>
@@ -144,7 +144,7 @@ A fault propagates like SIGPIPE — a trailing item after `:seal` settles `:part
 collected prefix is all the consumer sees:
 
 ```clojure
-(flow/run {:input [:member m1 :member m2 {:kind :seal :count 2} :member m3]
+(flow/evaluate {:input [:member m1 :member m2 {:kind :seal :count 2} :member m3]
            :pipe  (list '-> yang.postgraphics.wgpu/transform)
            :collect true})
 ;; =>
@@ -169,7 +169,7 @@ The consumer's commitment gate — the boundary effect, in the consumer (never i
 The same pipe shape, a different domain — pipe cannot tell them apart (§4):
 
 ```clojure
-(flow/run {:input   source-forms
+(flow/evaluate {:input   source-forms
            :pipe    (list '-> yang.compiler/parse yang.compiler/lower yang.compiler/emit)
            :collect true})
 ```
@@ -178,7 +178,7 @@ The plain-function default (A9): bare functions are interpreters — `nil` drops
 items (`:seal`/`:complete`) are consumed by flow itself and never reach them:
 
 ```clojure
-(flow/run {:input [1 2 3 nil-ish-noise]               ; nil-dropping filter form
+(flow/evaluate {:input [1 2 3 nil-ish-noise]               ; nil-dropping filter form
            :pipe  [(partial * 2)]})                   ; any unary function is a stage
 ;; =>
 {::flow/disposition :complete :out [2 4 6]}
@@ -187,7 +187,7 @@ items (`:seal`/`:complete`) are consumed by flow itself and never reach them:
 Mixed pipes — plain functions and reducer stages compose:
 
 ```clojure
-(flow/run {:input  source-items
+(flow/evaluate {:input  source-items
            :pipe   [(partial map?->member) yang.postgraphics.wgpu/transform]
            :collect true})
 ```
@@ -218,7 +218,7 @@ separately if ever needed).
 
 ```clojure
 (flow/defstage yang.postgraphics.wgpu/step)  ; options live at the stage, once (candidate; ratify)
-(flow/run {:input source-items
+(flow/evaluate {:input source-items
            :pipe  (list '-> yang.postgraphics.wgpu/step)
            :collect true})
 ;; consumer: split tagged records, gate on :complete, then commit (the boundary effect:
@@ -233,7 +233,7 @@ Its inclusion is optional and ratifiable separately from `run`.
 
 ## Ratification (Architect ruling 1797917000000 — RATIFIED-WITH-AMENDMENTS; verified against flow.cljc + memory_log.cljc source, not docs)
 
-Verdict: the v2 layer is feasible purely over v1's public primitives; no wall; v1 frozen.
+Verdict: the v2 layer is feasible purely over v1's public primitives; no wall; v1 frozen. (Post-ratification rename: the runner is flow/evaluate — amendment texts below referred to it as flow/run.)
 The following amendments (A1-A8) are folded with their exact ruling text; read the full
 ruling at collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md
 for the load-bearing source citations.
