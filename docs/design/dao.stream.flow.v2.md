@@ -84,6 +84,101 @@ documented here and in tests; it is implemented by consumers, never by pipe.
 - **Incremental mode** is out of scope for `run`: callers who need live stepping use `boot!`/
   `step!` directly (the daemon form). `run` is the batch form.
 
+### 6.1 Worked example
+
+A stage: a unary reducer (the escape-hatch form — this one accumulates members and emits at
+`:seal`, which a plain function cannot express):
+
+```clojure
+;; yang/postgraphics/wgpu.cljc — pure, portable, stream-agnostic
+(defn transform
+  "state + item -> {state, emit}. Plain data in, plain data out."
+  [{:keys [generation members sealed?] :as state} item]
+  (cond
+    (and sealed? (not= :complete (:kind item)))
+    (throw (ex-info "item after seal" {:reason :after-seal}))
+
+    (= :seal (:kind item))
+    (let [artifact (compile-set generation (reverse members))]
+      {::flow/state (assoc state :sealed? true :members [])
+       ::flow/emit  [[:artifact artifact]
+                     [:diagnostic {:generation generation}]]})
+
+    (= :complete (:kind item))
+    (let [artifact (compile-set generation (reverse members))]
+      {::flow/state (assoc state :sealed? true)
+       ::flow/emit  [[:artifact artifact]]})
+
+    :else
+    {::flow/state (-> state
+                      (update :members conj item)
+                      (update :bytes-used + (byte-size item)))}))
+```
+
+The pipe: the `(-> ...)` form is the pipe; `run` is the shell:
+
+```clojure
+(flow/run {:input   [:member m1 :member m2 {:kind :seal :count 2}]
+           :pipe    (list '-> yang.postgraphics.wgpu/transform)
+           :collect true})
+;; =>
+{::flow/disposition :complete
+ :out  [[:artifact #dao.postgraphics/artifact {...}]
+        [:diagnostic {:generation "g-42"}]]}
+```
+
+A fault propagates like SIGPIPE — a trailing item after `:seal` settles `:partial` and the
+collected prefix is all the consumer sees:
+
+```clojure
+(flow/run {:input [:member m1 :member m2 {:kind :seal :count 2} :member m3]
+           :pipe  (list '-> yang.postgraphics.wgpu/transform)
+           :collect true})
+;; =>
+{::flow/disposition :partial
+ ::flow/reason      :producer-fault
+ :out               []}
+```
+
+The consumer's commitment gate — the boundary effect, in the consumer (never in pipe), per §5:
+
+```clojure
+(defn present! [{::flow/keys [disposition] :keys [out]} surface]
+  (when (= :complete disposition)                      ; provisional until settled
+    (let [artifacts (filter #(= :artifact (first %)) out)   ; split where consumed
+          diags     (filter #(= :diagnostic (first %)) out)]
+      (doseq [[_ artifact] artifacts]
+        (gpu/present surface artifact))                ; <- the algebraic effect
+      (doseq [[_ d] diags]
+        (log/diagnostic! d)))))
+```
+
+The same pipe shape, a different domain — pipe cannot tell them apart (§4):
+
+```clojure
+(flow/run {:input   source-forms
+           :pipe    (list '-> yang.compiler/parse yang.compiler/lower yang.compiler/emit)
+           :collect true})
+```
+
+The plain-function default (A9): bare functions are interpreters — `nil` drops, control
+items (`:seal`/`:complete`) are consumed by flow itself and never reach them:
+
+```clojure
+(flow/run {:input [1 2 3 nil-ish-noise]               ; nil-dropping filter form
+           :pipe  [(partial * 2)]})                   ; any unary function is a stage
+;; =>
+{::flow/disposition :complete :out [2 4 6]}
+```
+
+Mixed pipes — plain functions and reducer stages compose:
+
+```clojure
+(flow/run {:input  source-items
+           :pipe   [(partial map?->member) yang.postgraphics.wgpu/transform]
+           :collect true})
+```
+
 ## 7. What stays v1
 
 `normalize`, `validate-ir`, `boot!`, `step!`, `close!` are the engine; `pipe`/`run` compose
