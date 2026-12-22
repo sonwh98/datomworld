@@ -120,3 +120,21 @@ separately if ever needed).
 `defstage` (stage options declared at the stage, pipelines use bare names) is a candidate
  convenience in the same spirit as bare symbols; it composes and keeps the pipeline inert.
 Its inclusion is optional and ratifiable separately from `run`.
+
+---
+
+## Ratification (Architect ruling 1797917000000 — RATIFIED-WITH-AMENDMENTS; verified against flow.cljc + memory_log.cljc source, not docs)
+
+Verdict: the v2 layer is feasible purely over v1's public primitives; no wall; v1 frozen.
+The following amendments (A1-A8) are folded with their exact ruling text; read the full
+ruling at collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md
+for the load-bearing source citations.
+
+- **A1 — pipe surface + auto-wiring (replaces §6 "Pipe")**: a stage-only `(-> stage)` list is NOT a valid v1 pipeline (lowering requires even count ≥4); `run` expands a lone stage into `(-> ingress stage egress)` and creates ingress/egress/lifecycle memory logs itself (memory-log has no `attach!` — sink output is a post-settlement pipe-level copy).
+- **A2 — input-writer ownership (replaces §6 "Input")**: the ingress writer has no `close!` in v1 (flow.cljc:474-491); "close IS EOF" is `run`'s internalized settlement: stop appending, signal the settlement stream `{::flow/stream id :dao.stream/identity (...) ::flow/writer-settled? true}`; flow owner-closes the created log.
+- **A3 — input forms**: collection shorthand (written-then-settled) and owned readable (must be finite/ended — `:end` only when closed, memory_log.cljc:146-147); an infinite readable is refused at run.
+- **A4 — output modes + disposition folding (replaces §6 "Blocking"/"Output")**: collect-or-sink per call; sink delivery is a post-settlement pipe-level copy whose failure folds into the disposition; termination predicate = input settled AND outputs drained; budget exhaustion folds into `:partial` so the consumer gate stays sound; return map pinned: {::flow/disposition, ::flow/reason, :out, ::flow/outcome, :runtime}.
+- **A5 — layer claims corrected (§2/§3)**: v1 has no barrier-join scheduler (multi-input fires per item); fan-out is a v1 multi-pipeline `boot!` capability, not expressible through `run`'s single-pipe form.
+- **A6 — defstage CUT from this spec (replaces §10)**: cannot remove host `:fns` portably (boot! resolves solely through `:fns`; no namespace loading per v1:367-372); the example must use explicit stage maps; §10.1 migration-completeness clause added (adapters re-tag port pairs into one-stream tagged records; `transform` adapts to the reducer contract; `:seal` emits at seal — no end callback; `:premature-end` is the consumer verdict on `:complete` + absent artifact; the gate is single-stream two-kind, superseding the two-stream gate).
+- **A7 — commitment-gate precision (replaces §5)**: single-stream two-kind provisional records; commit requires disposition `:complete` AND the expected record multiset present; `:partial` commits nothing; the two-stream gate from the prior review is superseded.
+- **A8 — migration completeness (§10.1)**: the wgpu adapter round must enumerate: transform→reducer adaptation, port-pair→tagged-record re-tagging, the seal-emission form, the consumer gate rewrite, and the §5.0 doc follow-up.
