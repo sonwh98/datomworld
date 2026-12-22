@@ -272,7 +272,7 @@
      :runtime (:runtime closed)}))
 
 
-(defn run
+(defn evaluate
   "Execute a single linear pipe to settlement (the batch form).
 
    opts:

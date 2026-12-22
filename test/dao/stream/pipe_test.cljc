@@ -76,10 +76,10 @@
 
 (deftest renderer-shaped-consumer-gate
   (let [expected [[:artifact [:a :b]] [:diagnostic {:sealed true}]]
-        happy (pipe/run {:input [:a :b :seal]
-                         :pipe (list '-> render-stage)
-                         :fns {'app/render render-step}
-                         :collect true})]
+        happy (pipe/evaluate {:input [:a :b :seal]
+                              :pipe (list '-> render-stage)
+                              :fns {'app/render render-step}
+                              :collect true})]
     (is (= :complete (::flow/disposition happy)))
     (is (nil? (::flow/reason happy)))
     (is (= ::flow/ok (::flow/outcome happy)))
@@ -88,10 +88,10 @@
     (is (= {:commit expected} (renderer-verdict happy expected))))
   (doseq [input [[:a :seal :b] [:a :seal :seal]]
           :let [expected [[:artifact [:a]] [:diagnostic {:sealed true}]]
-                fault (pipe/run {:input input
-                                 :pipe (list '-> render-stage)
-                                 :fns {'app/render render-step}
-                                 :collect true})]]
+                fault (pipe/evaluate {:input input
+                                      :pipe (list '-> render-stage)
+                                      :fns {'app/render render-step}
+                                      :collect true})]]
     (is (= :partial (::flow/disposition fault)))
     (is (= :producer-fault (::flow/reason fault)))
     (is (= ::flow/ok (::flow/outcome fault)))
@@ -99,10 +99,10 @@
     (is (= {:verdict :rejected} (renderer-verdict fault expected)))
     (is (nil? (commit-gate fault expected))))
   (doseq [input [[:a] []]
-          :let [premature (pipe/run {:input input
-                                     :pipe (list '-> render-stage)
-                                     :fns {'app/render render-step}
-                                     :collect true})]]
+          :let [premature (pipe/evaluate {:input input
+                                          :pipe (list '-> render-stage)
+                                          :fns {'app/render render-step}
+                                          :collect true})]]
     (is (= :complete (::flow/disposition premature)))
     (is (= [] (:out premature)))
     (is (= {:verdict :premature-end}
@@ -138,15 +138,15 @@
   (let [forms [[:def 'x] [:def 'y]]
         expected [[:compiled [:def 'x]] [:diagnostic {:form [:def 'x] :status :ok}]
                   [:compiled [:def 'y]] [:diagnostic {:form [:def 'y] :status :ok}]]
-        happy (pipe/run {:input forms :pipe compiler-pipe :fns (compiler-fns) :collect true})]
+        happy (pipe/evaluate {:input forms :pipe compiler-pipe :fns (compiler-fns) :collect true})]
     (is (= :complete (::flow/disposition happy)))
     (is (nil? (::flow/reason happy)))
     (is (= ::flow/ok (::flow/outcome happy)))
     (is (= expected (:out happy)))
     (is (= expected (commit-gate happy expected))))
   (let [expected [[:compiled [:def 'x]] [:diagnostic {:form [:def 'x] :status :ok}]]
-        fault (pipe/run {:input [[:def 'x] [:bogus]]
-                         :pipe compiler-pipe :fns (compiler-fns) :collect true})]
+        fault (pipe/evaluate {:input [[:def 'x] [:bogus]]
+                              :pipe compiler-pipe :fns (compiler-fns) :collect true})]
     (is (= :partial (::flow/disposition fault)))
     (is (= :producer-fault (::flow/reason fault)))
     (is (= ::flow/ok (::flow/outcome fault)))
@@ -196,10 +196,10 @@
           target (last records)
           sink (full-sink {target {:dao.stream/outcome :dao.stream/full
                                    :dao.stream/retry? true}})
-          result (pipe/run {:input forms
-                            :pipe (list '-> {:fn 'app/emit :result :control})
-                            :fns {'app/emit emit-one}
-                            :sink (:writer sink)})]
+          result (pipe/evaluate {:input forms
+                                 :pipe (list '-> {:fn 'app/emit :result :control})
+                                 :fns {'app/emit emit-one}
+                                 :sink (:writer sink)})]
       (is (= :complete (::flow/disposition result)))
       (is (nil? (::flow/reason result)))
       (is (= ::flow/ok (::flow/outcome result)))
@@ -231,16 +231,16 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest collection-input-shorthand
-  (let [result (pipe/run {:input [1 2 3]
-                          :pipe (list '-> 'app/inc)
-                          :fns {'app/inc inc}
-                          :collect true})]
+  (let [result (pipe/evaluate {:input [1 2 3]
+                               :pipe (list '-> 'app/inc)
+                               :fns {'app/inc inc}
+                               :collect true})]
     (is (= :complete (::flow/disposition result)))
     (is (nil? (::flow/reason result)))
     (is (= [2 3 4] (:out result)))
     (is (= ::flow/ok (::flow/outcome result)))
     (is (map? (:runtime result))))
-  (let [empty (pipe/run {:input [] :pipe (list '-> 'app/inc) :fns {'app/inc inc} :collect true})]
+  (let [empty (pipe/evaluate {:input [] :pipe (list '-> 'app/inc) :fns {'app/inc inc} :collect true})]
     (is (= :complete (::flow/disposition empty)))
     (is (= [] (:out empty)))
     (is (= ::flow/ok (::flow/outcome empty)))))
@@ -266,7 +266,7 @@
                  stream/IDaoStreamClosable
 
                  (close! [_] (swap! closes inc) (stream/close! source)))
-        result (pipe/run {:input reader :pipe (list '-> 'app/inc) :fns {'app/inc inc} :collect true})]
+        result (pipe/evaluate {:input reader :pipe (list '-> 'app/inc) :fns {'app/inc inc} :collect true})]
     (is (= :complete (::flow/disposition result)))
     (is (= [2 3 4] (:out result)))
     (is (= ::flow/ok (::flow/outcome result)))
@@ -278,8 +278,8 @@
   [input]
   (let [calls (atom 0)
         sink (full-sink {})
-        result (pipe/run {:input input :pipe (list '-> (fn [v] (swap! calls inc) v))
-                          :sink (:writer sink)})
+        result (pipe/evaluate {:input input :pipe (list '-> (fn [v] (swap! calls inc) v))
+                               :sink (:writer sink)})
         rt (:runtime result)]
     (is (= :partial (::flow/disposition result)))
     (is (= :interrupted (::flow/reason result)))
@@ -337,14 +337,14 @@
   (let [source (memory-handle)]
     (doseq [v (range 1024)] (stream/append! source v))
     (stream/close! source)
-    (let [result (pipe/run {:input source :pipe (list '-> identity) :collect true})]
+    (let [result (pipe/evaluate {:input source :pipe (list '-> identity) :collect true})]
       (is (= :complete (::flow/disposition result)))
       (is (= (range 1024) (:out result))))))
 
 
 (deftest sink-output-mode-and-failure-folding
   (let [sink (memory-handle)
-        result (pipe/run {:input [1 2] :pipe (list '-> 'app/id) :fns {'app/id identity} :sink sink})]
+        result (pipe/evaluate {:input [1 2] :pipe (list '-> 'app/id) :fns {'app/id identity} :sink sink})]
     (is (= :complete (::flow/disposition result)))
     (is (nil? (::flow/reason result)))
     (is (= [1 2] (:out result)))
@@ -371,7 +371,7 @@
                            :bare {:dao.stream/outcome :dao.stream/full}
                            :exhaust {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
                            :throw (throw (ex-info "sink failed" {}))))))
-          result (pipe/run {:input [1 2 3] :pipe (list '-> identity) :sink refusing})]
+          result (pipe/evaluate {:input [1 2 3] :pipe (list '-> identity) :sink refusing})]
       (is (= :partial (::flow/disposition result)))
       (is (= :sink-fault (::flow/reason result)))
       (is (= [1 2 3] (:out result)))
@@ -382,10 +382,10 @@
 
 
 (deftest three-stage-pipe-shares-anonymous-streams
-  (let [result (pipe/run {:input [1 2 3]
-                          :pipe (list '-> 'app/inc 'app/double 'app/str)
-                          :fns {'app/inc inc 'app/double #(* % 2) 'app/str str}
-                          :collect true})
+  (let [result (pipe/evaluate {:input [1 2 3]
+                               :pipe (list '-> 'app/inc 'app/double 'app/str)
+                               :fns {'app/inc inc 'app/double #(* % 2) 'app/str str}
+                               :collect true})
         streams (:streams (:runtime result))]
     (is (= :complete (::flow/disposition result)))
     (is (= ["4" "6" "8"] (:out result)))
@@ -399,20 +399,20 @@
 (deftest plain-stage-mapping-and-filtering
   (let [seen (atom [])
         record (fn [v] (swap! seen conj v) (inc v))
-        result (pipe/run {:input [1 :seal 2 :complete 3] :pipe (list '-> record) :collect true})]
+        result (pipe/evaluate {:input [1 :seal 2 :complete 3] :pipe (list '-> record) :collect true})]
     (is (= :complete (::flow/disposition result)))
     (is (= [1 2 3] @seen))
     (is (= [2 3 4] (:out result))))
-  (is (= [false 2] (:out (pipe/run {:input [false nil 1 2]
-                                    :pipe (list '-> #(when (not= 1 %) %))
-                                    :collect true}))))
-  (is (= :producer-fault (::flow/reason (pipe/run {:input [:oops] :pipe (list '-> check-form)
-                                                   :collect true})))))
+  (is (= [false 2] (:out (pipe/evaluate {:input [false nil 1 2]
+                                         :pipe (list '-> #(when (not= 1 %) %))
+                                         :collect true}))))
+  (is (= :producer-fault (::flow/reason (pipe/evaluate {:input [:oops] :pipe (list '-> check-form)
+                                                        :collect true})))))
 
 
 (deftest mixed-reducer-and-plain-stages
-  (let [result (pipe/run {:input [:a :seal] :pipe (list '-> render-stage first)
-                          :fns {'app/render render-step} :collect true})]
+  (let [result (pipe/evaluate {:input [:a :seal] :pipe (list '-> render-stage first)
+                               :fns {'app/render render-step} :collect true})]
     (is (= :complete (::flow/disposition result)))
     (is (= [:artifact :diagnostic] (:out result)))))
 
@@ -420,8 +420,8 @@
 (deftest bounded-pump-and-close
   (doseq [[n outcome] [[1200 ::flow/ok] [2200 ::flow/pending]]]
     (let [stage {:fn 'app/count :reducer true :init 0 :max-events-per-tick 1}
-          result (pipe/run {:input (vec (range n)) :pipe (list '-> stage)
-                            :fns {'app/count (fn [state _] (inc state))} :collect true})]
+          result (pipe/evaluate {:input (vec (range n)) :pipe (list '-> stage)
+                                 :fns {'app/count (fn [state _] (inc state))} :collect true})]
       (is (= :partial (::flow/disposition result)))
       (is (= :interrupted (::flow/reason result)))
       (is (= outcome (::flow/outcome result)))
@@ -431,7 +431,7 @@
 
 (defn- rejection-code
   [opts]
-  (try (pipe/run opts) nil
+  (try (pipe/evaluate opts) nil
        (catch #?(:cljd Object :clj Exception :default :default) e (:code (ex-data e)))))
 
 
