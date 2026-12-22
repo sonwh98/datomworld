@@ -138,3 +138,17 @@ for the load-bearing source citations.
 - **A6 — defstage CUT from this spec (replaces §10)**: cannot remove host `:fns` portably (boot! resolves solely through `:fns`; no namespace loading per v1:367-372); the example must use explicit stage maps; §10.1 migration-completeness clause added (adapters re-tag port pairs into one-stream tagged records; `transform` adapts to the reducer contract; `:seal` emits at seal — no end callback; `:premature-end` is the consumer verdict on `:complete` + absent artifact; the gate is single-stream two-kind, superseding the two-stream gate).
 - **A7 — commitment-gate precision (replaces §5)**: single-stream two-kind provisional records; commit requires disposition `:complete` AND the expected record multiset present; `:partial` commits nothing; the two-stream gate from the prior review is superseded.
 - **A8 — migration completeness (§10.1)**: the wgpu adapter round must enumerate: transform→reducer adaptation, port-pair→tagged-record re-tagging, the seal-emission form, the consumer gate rewrite, and the §5.0 doc follow-up.
+
+### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+
+An interpreter is any unary function `value -> value'`; returning nil means DROP (filters are
+free). flow wraps it: read item, apply, emit unless nil; throws fault as usual; no state, no
+protocol, no declaration. ANY curried function becomes an interpreter by placement in a pipe.
+This is the DEFAULT interpreter form. The v1 reducer contract `(state, item) -> {state, emit}`
+remains the ESCAPE HATCH for stateful/aggregating/sealed stages (wgpu, compilers with error
+caps) — declared explicitly via its stage map. `pipe` accepts bare functions in the pipe list
+and auto-wraps them (fn-with-:reducer-map or reducer stage maps pass through unwrapped).
+Rationale: the plumbing owns everything (cursors, pumping, backpressure, settlement); the
+function owns nothing — grep doesn't declare it's a filter. Control items (:seal/:complete)
+are visible to reducer stages only; plain-function stages never see them (flow consumes
+control items itself for plain stages).
