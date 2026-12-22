@@ -2,7 +2,7 @@
   "The v2 pipe shell over dao.stream.flow (docs/design/dao.stream.flow.v2.md,
    RATIFIED-WITH-AMENDMENTS; amendments A1-A9 are binding).
 
-   `run` is the batch form of the unix pipe. It creates the ingress, egress,
+   `evaluate` is the batch form of the unix pipe. It creates the ingress, egress,
    lifecycle and settlement memory logs itself, expands a stage-only
    `(-> stage*)` list into a bootable v1 pipeline with anonymous intermediate
    streams, writes the input, internalizes v1's settlement-stream protocol
@@ -27,7 +27,7 @@
 
 
 (def ^:private max-drain-reads
-  "Bound on owned-readable input draining; exhaustion refuses the run."
+  "Bound on owned-readable input draining; exhaustion refuses the evaluation."
   1024)
 
 
@@ -157,7 +157,7 @@
   "A2: close IS EOF, internalized. Stop appending and signal the settlement
    stream; flow fences the ingress writer and owner-closes the created log.
    A refused input (A3 bound exhaustion) settles with an external fault so
-   flow still settles and owner-closes every topology log; run reports the
+   flow still settles and owner-closes every topology log; evaluate reports the
    refusal as :partial :interrupted."
   [settlement writer fault]
   (stream/append! settlement
