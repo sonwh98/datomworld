@@ -9,11 +9,12 @@
    resolved to different versions on the two hosts.)
 
    Usage:
-     bb src/dev/nightly.clj <clone-dir> <lanes> [parallel] [--now]
+     bb src/dev/nightly.clj <clone-dir> <lanes> [parallel] [--node-par N] [--now]
                                [--pin-publish | --pin-read]
 
      lanes       comma-separated subset of: jvm,node,dart
-     parallel    per-lane parallelism (default: 12)
+     parallel    JVM/Dart parallelism (default: 12)
+     --node-par N  Node workers (default: 16, capped at available CPUs and 24)
 
    Per-clone lanes (2026-11-03, kimi-reviewed): when more than one lane is
    requested, the driver fans the lanes out CONCURRENTLY, each in its own
@@ -674,7 +675,7 @@
 (defn- lane-node
   [clone par out summary]
   (let [rc (run-cmd! clone (str out "/node-shard.log")
-                     ["bb" "src/dev/node_shard.clj" clone (str par)])]
+                     ["mise" "exec" "--" "bb" "src/dev/node_shard.clj" clone (str par)])]
     (spit summary (str "node-shard rc=" rc "\n") :append true)
     (when-not (zero? rc) (throw (ex-info "node sharded lane red" {:rc rc})))))
 
@@ -702,6 +703,12 @@
         clone (or clone (str home "/ci/datomworld"))
         lanes (set (str/split (or lanes "jvm,node,dart") #","))
         par (or (some->> par parse-long) 12)
+        node-par (or (some (fn [[flag value]]
+                             (when (= flag "--node-par")
+                               (or (parse-long (or value ""))
+                                   (throw (ex-info "--node-par requires an integer" {})))))
+                           (partition-all 2 1 flag-args))
+                     16)
         now? (or (contains? flags "--now") (= "1" (System/getenv "NOW")))
         publish? (contains? flags "--pin-publish")
         read-pin? (contains? flags "--pin-read")
@@ -829,7 +836,7 @@
                               "jvm" lane-jvm
                               "node" lane-node
                               "dart" lane-dart)
-                            (clones lane) par out (lane-summary lane))
+                            (clones lane) (if (= lane "node") node-par par) out (lane-summary lane))
                            {:lane lane :lane-rc 0
                             :secs (quot (- (System/currentTimeMillis) t0) 1000)}
                            (catch Throwable e
