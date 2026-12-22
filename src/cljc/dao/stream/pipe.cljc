@@ -1,6 +1,6 @@
 (ns dao.stream.pipe
   "The v2 pipe shell over dao.stream.flow (docs/design/dao.stream.flow.v2.md,
-   RATIFIED-WITH-AMENDMENTS; amendments A1-A8 are binding).
+   RATIFIED-WITH-AMENDMENTS; amendments A1-A9 are binding).
 
    `run` is the batch form of the unix pipe. It creates the ingress, egress,
    lifecycle and settlement memory logs itself, expands a stage-only
@@ -70,10 +70,21 @@
 
 (defn- stage-list?
   [pipe]
-  (and (list? pipe) (= '-> (first pipe)) (<= 2 (count pipe))
+  (and (list? pipe) (nil? (meta pipe)) (= '-> (first pipe)) (<= 2 (count pipe))
        (every? (fn [stage]
-                 (or (and (symbol? stage) (namespace stage)) (map? stage)))
+                 (or (fn? stage) (and (symbol? stage) (namespace stage)) (map? stage)))
                (rest pipe))))
+
+
+(defn- lower-stage
+  "A9: consume control markers here, outside the unary function."
+  [stage]
+  (if (fn? stage)
+    {:reducer true :result :control
+     :fn (fn [state item]
+           (let [v (when-not (contains? #{:seal :complete} item) (stage item))]
+             {::flow/state state ::flow/emit (if (some? v) [v] [])}))}
+    stage))
 
 
 (defn- surface
@@ -88,7 +99,7 @@
         positions (loop [stages (seq stages)
                          acc [(literal/stream-literal :dao.stream.pipe/in)]]
                     (if (seq stages)
-                      (let [acc (conj acc (first stages))]
+                      (let [acc (conj acc (lower-stage (first stages)))]
                         (if (next stages)
                           (recur (next stages)
                                  (conj acc (literal/stream-literal
@@ -115,29 +126,31 @@
 
 
 (defn- drain-input!
-  "A3: drain an owned finite readable into the ingress writer. Answers true
-   only when the source reached :dao.stream/end within bounds. The caller's
-   readable is never written to or closed."
-  [reader writer]
+  "Return the buffered input only on end. The bound counts values, not EOF."
+  [reader]
   (let [minted (stream/cursor reader :dao.stream/oldest)]
-    (when-not (= :dao.stream/ok (:dao.stream/outcome minted))
-      (reject! ::input-cursor-failed {:result minted}))
-    (loop [cursor (:dao.stream/cursor minted) reads 0 polls 0]
-      (let [r (stream/next reader cursor)]
-        (case (:dao.stream/outcome r)
-          :dao.stream/ok
-          (let [append (stream/append! writer (:dao.stream/value r))]
-            (when-not (= :dao.stream/ok (:dao.stream/outcome append))
-              (reject! ::input-write-failed {:result append}))
-            (if (>= (inc reads) max-drain-reads)
-              false
-              (recur (:dao.stream/cursor r) (inc reads) 0)))
-          :dao.stream/end true
-          :dao.stream/blocked
-          (if (>= (inc polls) max-blocked-polls)
-            false
-            (recur cursor reads (inc polls)))
-          false)))))
+    (when (and (stream/valid-outcome? :cursor minted)
+               (= :dao.stream/ok (:dao.stream/outcome minted)))
+      (loop [cursor (:dao.stream/cursor minted) values [] polls 0]
+        (let [r (stream/next reader cursor)]
+          (when (stream/valid-outcome? :next r)
+            (case (:dao.stream/outcome r)
+              :dao.stream/ok
+              (when (< (count values) max-drain-reads)
+                (recur (:dao.stream/cursor r) (conj values (:dao.stream/value r)) 0))
+              :dao.stream/end values
+              :dao.stream/blocked
+              (when (< (inc polls) max-blocked-polls)
+                (recur cursor values (inc polls)))
+              nil)))))))
+
+
+(defn- read-input!
+  "Realize caller input before publishing any prefix, including lazy collections."
+  [input]
+  (try
+    (if (stream/reader? input) (drain-input! input) (vec input))
+    (catch #?(:cljd Object :clj Exception :default :default) _ nil)))
 
 
 (defn- signal!
@@ -175,7 +188,7 @@
         (and (settled? (:runtime result)) (not (:busy? result)))
         [(:runtime result) true]
 
-        (zero? steps) [(:runtime result) false]
+        (<= steps 1) [(:runtime result) false]
 
         :else (recur (:runtime result) (dec steps))))))
 
@@ -196,9 +209,10 @@
   [runtime]
   (loop [rt runtime attempts max-close-attempts]
     (let [result (flow/close! rt)]
-      (if (or (= ::flow/ok (::flow/outcome result)) (zero? attempts))
-        (assoc result :runtime rt)
-        (recur (:runtime result) (dec attempts))))))
+      (cond
+        (= ::flow/ok (::flow/outcome result)) (assoc result :runtime rt)
+        (<= attempts 1) result
+        :else (recur (:runtime result) (dec attempts))))))
 
 
 (defn- deliver!
@@ -227,6 +241,37 @@
           :else r)))))
 
 
+(defn- run-booted!
+  [booted settlement input sink]
+  (let [writer (get-in booted [:boundary :dao.stream.pipe/in :writer])
+        values (read-input! input)
+        ended? (some? values)
+        _ (when ended? (write-collection! writer values))
+        _ (signal! settlement writer (when-not ended? {:code ::input-exhausted}))
+        [rt pumped?] (if ended? (pump (:runtime booted)) [(:runtime booted) false])
+        egress (get-in booted [:boundary :dao.stream.pipe/out])
+        [out drained?] (if ended? (drain-egress egress) [[] false])
+        _ (stream/close! (:reader egress))
+        closed (close-flow! rt)
+        interrupted? (or (not ended?) (not pumped?)
+                         (not= ::flow/ok (::flow/outcome closed)))
+        egress-disposition (get-in rt [:streams :dao.stream.pipe/out :disposition])
+        flow-complete? (= :complete (::flow/disposition egress-disposition))
+        sink-fault (when (and sink (seq out)) (deliver! sink out))
+        complete? (and (not interrupted?) flow-complete? drained? (nil? sink-fault))
+        reason (cond
+                 interrupted? :interrupted
+                 (not flow-complete?) (::flow/reason egress-disposition)
+                 (not drained?) :interrupted
+                 sink-fault :sink-fault
+                 :else nil)]
+    {::flow/disposition (if complete? :complete :partial)
+     ::flow/reason reason
+     :out out
+     ::flow/outcome (::flow/outcome closed)
+     :runtime (:runtime closed)}))
+
+
 (defn run
   "Execute a single linear pipe to settlement (the batch form).
 
@@ -234,8 +279,8 @@
      :input   a finite collection (written then settled) or an owned finite
               readable (must reach :dao.stream/end within bounds; an infinite
               or live/blocked readable is refused as :partial :interrupted)
-     :pipe    a stage-only inert list (list '-> stage*), one or more stages
-              (bare qualified symbols or stage maps), built programmatically
+     :pipe    a stage-only list (list '-> stage*), one or more stages
+              (unary functions, qualified symbols or stage maps), built programmatically
      :fns     qualified symbol to callable bindings for the pipe's stages
      :collect true, or :sink a caller writer — exactly one mode per call
 
@@ -257,44 +302,21 @@
     (reject! ::invalid-output-mode {:collect collect :sink sink}))
   (when-not (or (stream/reader? input) (coll? input))
     (reject! ::invalid-input {:input input}))
-  (let [settlement (memory-handle)
-        lifecycle (memory-handle)
-        normalized (flow/normalize (surface pipe))
-        _ (when-not (= ::flow/ok (::flow/outcome normalized))
-            (reject! ::invalid-pipe {:errors (:errors normalized)}))
-        booted (flow/boot! (:ir normalized)
-                           {:fns fns
-                            :lifecycle lifecycle
-                            :transports {:dao.stream/memory-log (transport-caps)}
-                            :boundary-writers {:dao.stream.pipe/in {:settlement-stream settlement}}})
-        _ (when-not (= ::flow/ok (::flow/outcome booted))
+  (let [normalized (flow/normalize-live (surface pipe))]
+    (when-not (= ::flow/ok (::flow/outcome normalized))
+      (reject! ::invalid-pipe {:errors (:errors normalized)}))
+    (let [settlement (memory-handle)
+          lifecycle (memory-handle)]
+      (try
+        (let [booted (flow/boot! (:ir normalized)
+                                 {:fns (merge fns (:fns normalized))
+                                  :lifecycle lifecycle
+                                  :transports {:dao.stream/memory-log (transport-caps)}
+                                  :boundary-writers {:dao.stream.pipe/in
+                                                     {:settlement-stream settlement}}})]
+          (when-not (= ::flow/ok (::flow/outcome booted))
             (reject! ::boot-failed {:result booted}))
-        writer (get-in booted [:boundary :dao.stream.pipe/in :writer])
-        ended? (if (stream/reader? input)
-                 (drain-input! input writer)
-                 (do (write-collection! writer input) true))
-        _ (signal! settlement writer (when-not ended? {:code ::input-exhausted}))
-        [rt pumped?] (pump (:runtime booted))
-        egress (get-in booted [:boundary :dao.stream.pipe/out])
-        [out drained?] (drain-egress egress)
-        _ (stream/close! (:reader egress))
-        closed (close-flow! rt)
-        _ (stream/close! lifecycle)
-        _ (stream/close! settlement)
-        interrupted? (or (not ended?) (not pumped?)
-                         (not= ::flow/ok (::flow/outcome closed)))
-        egress-disposition (get-in rt [:streams :dao.stream.pipe/out :disposition])
-        flow-complete? (= :complete (::flow/disposition egress-disposition))
-        sink-fault (when (and sink (seq out)) (deliver! sink out))
-        complete? (and (not interrupted?) flow-complete? drained? (nil? sink-fault))
-        reason (cond
-                 interrupted? :interrupted
-                 (not flow-complete?) (::flow/reason egress-disposition)
-                 (not drained?) :interrupted
-                 sink-fault :sink-fault
-                 :else nil)]
-    {::flow/disposition (if complete? :complete :partial)
-     ::flow/reason reason
-     :out out
-     ::flow/outcome (::flow/outcome closed)
-     :runtime (:runtime closed)}))
+          (run-booted! booted settlement input sink))
+        (finally
+          (stream/close! lifecycle)
+          (stream/close! settlement))))))

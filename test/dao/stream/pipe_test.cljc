@@ -30,9 +30,7 @@
    expected record multiset present in :out; any :partial commits nothing."
   [result expected]
   (when (and (= :complete (::flow/disposition result))
-             (let [have (frequencies (:out result))]
-               (every? (fn [[record n]] (<= n (get have record 0)))
-                       (frequencies expected))))
+             (= (frequencies (:out result)) (frequencies expected)))
     (:out result)))
 
 
@@ -86,22 +84,25 @@
     (is (nil? (::flow/reason happy)))
     (is (= ::flow/ok (::flow/outcome happy)))
     (is (= expected (:out happy)))
+    (is (nil? (commit-gate (update happy :out conj (first expected)) expected)))
     (is (= {:commit expected} (renderer-verdict happy expected))))
-  (let [expected [[:artifact [:a]] [:diagnostic {:sealed true}]]
-        fault (pipe/run {:input [:a :seal :b]
-                         :pipe (list '-> render-stage)
-                         :fns {'app/render render-step}
-                         :collect true})]
+  (doseq [input [[:a :seal :b] [:a :seal :seal]]
+          :let [expected [[:artifact [:a]] [:diagnostic {:sealed true}]]
+                fault (pipe/run {:input input
+                                 :pipe (list '-> render-stage)
+                                 :fns {'app/render render-step}
+                                 :collect true})]]
     (is (= :partial (::flow/disposition fault)))
     (is (= :producer-fault (::flow/reason fault)))
     (is (= ::flow/ok (::flow/outcome fault)))
     (is (= expected (:out fault)))
     (is (= {:verdict :rejected} (renderer-verdict fault expected)))
     (is (nil? (commit-gate fault expected))))
-  (let [premature (pipe/run {:input [:a]
-                             :pipe (list '-> render-stage)
-                             :fns {'app/render render-step}
-                             :collect true})]
+  (doseq [input [[:a] []]
+          :let [premature (pipe/run {:input input
+                                     :pipe (list '-> render-stage)
+                                     :fns {'app/render render-step}
+                                     :collect true})]]
     (is (= :complete (::flow/disposition premature)))
     (is (= [] (:out premature)))
     (is (= {:verdict :premature-end}
@@ -154,12 +155,12 @@
 
 
 (defn- full-sink
-  "A sink writer that refuses the first offer of each mapped value with the
+  "A sink writer that refuses the first two offers of each mapped value with the
    mapped result (backpressure fixtures use :dao.stream/retry? true; bare
    :full is terminal — A8d), recording every offer as [value outcome]."
   [refusals]
   (let [handle (memory-handle)
-        pending (atom refusals)
+        remaining (atom (zipmap (keys refusals) (repeat 2)))
         attempts (atom [])]
     {:handle handle
      :attempts attempts
@@ -172,10 +173,11 @@
 
                (append!
                  [_ value]
-                 (if-let [result (get @pending value)]
-                   (do (swap! pending dissoc value)
-                       (swap! attempts conj [value (:dao.stream/outcome result)])
-                       result)
+                 (if (pos? (get @remaining value 0))
+                   (let [result (get refusals value)]
+                     (swap! remaining update value dec)
+                     (swap! attempts conj [value (:dao.stream/outcome result)])
+                     result)
                    (do (swap! attempts conj [value :dao.stream/ok])
                        (stream/append! handle value))))
 
@@ -208,8 +210,9 @@
       ;; Exactly the collected records, each accepted once.
       (is (= records (drain (:handle sink))))
       (is (= (if (= :single scenario)
-               [[target :dao.stream/full] [target :dao.stream/ok]]
+               [[target :dao.stream/full] [target :dao.stream/full] [target :dao.stream/ok]]
                [[(first records) :dao.stream/ok]
+                [target :dao.stream/full]
                 [target :dao.stream/full]
                 [target :dao.stream/ok]])
              @(:attempts sink)))
@@ -271,32 +274,72 @@
     (is (= 0 @closes))))
 
 
-(deftest infinite-readable-is-refused
-  (let [closes (atom 0)
-        source (memory-handle)
-        infinite (reify
-                   stream/IDaoStreamDescriptor
-                   (descriptor [_] (stream/descriptor source))
-
-
-                   stream/IDaoStreamReader
-
-                   (cursor [_ _] {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor 0})
-
-                   (next
-                     [_ cursor]
-                     {:dao.stream/outcome :dao.stream/ok
-                      :dao.stream/value :tick
-                      :dao.stream/cursor (inc cursor)})
-
-
-                   stream/IDaoStreamClosable
-
-                   (close! [_] (swap! closes inc) {:dao.stream/outcome :dao.stream/ok}))
-        result (pipe/run {:input infinite :pipe (list '-> 'app/inc) :fns {'app/inc identity} :collect true})]
+(defn- assert-refused
+  [input]
+  (let [calls (atom 0)
+        sink (full-sink {})
+        result (pipe/run {:input input :pipe (list '-> (fn [v] (swap! calls inc) v))
+                          :sink (:writer sink)})
+        rt (:runtime result)]
     (is (= :partial (::flow/disposition result)))
     (is (= :interrupted (::flow/reason result)))
-    (is (= 0 @closes))))
+    (is (= ::flow/ok (::flow/outcome result)))
+    (is (= [] (:out result)))
+    (is (zero? @calls))
+    (is (empty? @(:attempts sink)))
+    (doseq [handle [(:lifecycle rt) (get-in rt [:streams :dao.stream.pipe/in :settlement-stream])]]
+      (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! handle :probe)))))))
+
+
+(deftest refused-input-never-publishes-a-prefix
+  (let [source (memory-handle)
+        closes (atom 0)
+        fail (fn [] (throw (ex-info "reader failed" {})))]
+    (stream/append! source :prefix)
+    (assert-refused source)
+    (is (= :dao.stream/ok (:dao.stream/outcome (stream/append! source :still-open))))
+    (doseq [mode [:infinite :bad-cursor :throw-cursor :throw-next :missing-value :missing-cursor]]
+      (assert-refused
+        (reify
+          stream/IDaoStreamDescriptor
+          (descriptor [_] (stream/descriptor source))
+
+
+          stream/IDaoStreamReader
+
+          (cursor
+            [_ _]
+            (case mode
+              :bad-cursor {:dao.stream/outcome :dao.stream/transport-error}
+              :throw-cursor (fail)
+              {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor 0}))
+
+          (next
+            [_ cursor]
+            (if (or (= :infinite mode) (= 0 cursor))
+              (case mode
+                :throw-next (fail)
+                :missing-value {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor 1}
+                :missing-cursor {:dao.stream/outcome :dao.stream/ok :dao.stream/value :tick}
+                {:dao.stream/outcome :dao.stream/ok :dao.stream/value :tick
+                 :dao.stream/cursor (inc cursor)})
+              {:dao.stream/outcome :dao.stream/end}))
+
+
+          stream/IDaoStreamClosable
+
+          (close! [_] (swap! closes inc) {:dao.stream/outcome :dao.stream/ok}))))
+    (is (zero? @closes))
+    (assert-refused (cons :prefix (lazy-seq (fail))))))
+
+
+(deftest finite-readable-at-bound
+  (let [source (memory-handle)]
+    (doseq [v (range 1024)] (stream/append! source v))
+    (stream/close! source)
+    (let [result (pipe/run {:input source :pipe (list '-> identity) :collect true})]
+      (is (= :complete (::flow/disposition result)))
+      (is (= (range 1024) (:out result))))))
 
 
 (deftest sink-output-mode-and-failure-folding
@@ -309,20 +352,33 @@
     (is (= ::flow/ok (::flow/outcome result)))
     ;; run never closes the caller's sink.
     (is (= :dao.stream/ok (:dao.stream/outcome (stream/append! sink :after)))))
-  (let [refusing (reify
-                   stream/IDaoStreamDescriptor
-                   (descriptor [_] (stream/descriptor (memory-handle)))
+  (doseq [mode [:bare :exhaust :throw]]
+    (let [accepted (memory-handle)
+          attempts (atom [])
+          refusing (reify
+                     stream/IDaoStreamDescriptor
+                     (descriptor [_] (stream/descriptor accepted))
 
 
-                   stream/IDaoStreamWriter
+                     stream/IDaoStreamWriter
 
-                   (append! [_ _] {:dao.stream/outcome :dao.stream/full}))
-        result (pipe/run {:input [1 2] :pipe (list '-> 'app/id) :fns {'app/id identity} :sink refusing})]
-    (is (= :partial (::flow/disposition result)))
-    (is (= :sink-fault (::flow/reason result)))
-    (is (= [1 2] (:out result)))
-    (is (= ::flow/ok (::flow/outcome result)))
-    (is (nil? (commit-gate result [1 2])))))
+                     (append!
+                       [_ v]
+                       (swap! attempts conj v)
+                       (if (= 1 v)
+                         (stream/append! accepted v)
+                         (case mode
+                           :bare {:dao.stream/outcome :dao.stream/full}
+                           :exhaust {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
+                           :throw (throw (ex-info "sink failed" {}))))))
+          result (pipe/run {:input [1 2 3] :pipe (list '-> identity) :sink refusing})]
+      (is (= :partial (::flow/disposition result)))
+      (is (= :sink-fault (::flow/reason result)))
+      (is (= [1 2 3] (:out result)))
+      (is (= [1] (drain accepted)))
+      (is (= (cons 1 (repeat (if (= :exhaust mode) 65 1) 2)) @attempts))
+      (is (= ::flow/ok (::flow/outcome result)))
+      (is (nil? (commit-gate result [1 2 3]))))))
 
 
 (deftest three-stage-pipe-shares-anonymous-streams
@@ -338,3 +394,68 @@
     (is (= :complete (get-in streams [:dao.stream.flow/anon-1 :disposition ::flow/disposition])))
     (is (= :complete (get-in streams [:dao.stream.pipe/in :disposition ::flow/disposition])))
     (is (= :complete (get-in streams [:dao.stream.pipe/out :disposition ::flow/disposition])))))
+
+
+(deftest plain-stage-mapping-and-filtering
+  (let [seen (atom [])
+        record (fn [v] (swap! seen conj v) (inc v))
+        result (pipe/run {:input [1 :seal 2 :complete 3] :pipe (list '-> record) :collect true})]
+    (is (= :complete (::flow/disposition result)))
+    (is (= [1 2 3] @seen))
+    (is (= [2 3 4] (:out result))))
+  (is (= [false 2] (:out (pipe/run {:input [false nil 1 2]
+                                    :pipe (list '-> #(when (not= 1 %) %))
+                                    :collect true}))))
+  (is (= :producer-fault (::flow/reason (pipe/run {:input [:oops] :pipe (list '-> check-form)
+                                                   :collect true})))))
+
+
+(deftest mixed-reducer-and-plain-stages
+  (let [result (pipe/run {:input [:a :seal] :pipe (list '-> render-stage first)
+                          :fns {'app/render render-step} :collect true})]
+    (is (= :complete (::flow/disposition result)))
+    (is (= [:artifact :diagnostic] (:out result)))))
+
+
+(deftest bounded-pump-and-close
+  (doseq [[n outcome] [[1200 ::flow/ok] [2200 ::flow/pending]]]
+    (let [stage {:fn 'app/count :reducer true :init 0 :max-events-per-tick 1}
+          result (pipe/run {:input (vec (range n)) :pipe (list '-> stage)
+                            :fns {'app/count (fn [state _] (inc state))} :collect true})]
+      (is (= :partial (::flow/disposition result)))
+      (is (= :interrupted (::flow/reason result)))
+      (is (= outcome (::flow/outcome result)))
+      (when (= outcome ::flow/pending)
+        (is (= (+ 1024 (* 16 64)) (:state (first (vals (:interpreters (:runtime result)))))))))))
+
+
+(defn- rejection-code
+  [opts]
+  (try (pipe/run opts) nil
+       (catch #?(:cljd Object :clj Exception :default :default) e (:code (ex-data e)))))
+
+
+(deftest invalid-pipe-options
+  (let [opts {:input [] :pipe (list '-> inc) :collect true}]
+    (doseq [pipeline [(list '->) (list '-> :bad) (with-meta (list '-> inc) {:bad true})
+                      (list '-> (assoc render-stage :init (with-meta {} {:bad true})))]]
+      (is (= ::pipe/invalid-pipe (rejection-code (assoc opts :pipe pipeline)))))
+    (is (= ::pipe/invalid-output-mode (rejection-code (dissoc opts :collect))))
+    (is (= ::pipe/invalid-output-mode (rejection-code (assoc opts :sink (memory-handle)))))
+    (is (= ::pipe/invalid-input (rejection-code (assoc opts :input 1))))
+    (is (= ::pipe/boot-failed (rejection-code (assoc opts :pipe (list '-> 'app/missing)))))))
+
+
+(deftest failed-boot-closes-host-logs
+  (let [boot flow/boot!
+        logs (atom [])]
+    (with-redefs [flow/boot! (fn [ir opts]
+                               (reset! logs [(:lifecycle opts)
+                                             (get-in opts [:boundary-writers :dao.stream.pipe/in
+                                                           :settlement-stream])])
+                               (boot ir opts))]
+      (is (= ::pipe/boot-failed
+             (rejection-code {:input [] :pipe (list '-> 'app/missing) :collect true}))))
+    (is (= 2 (count @logs)))
+    (doseq [handle @logs]
+      (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! handle :probe)))))))
