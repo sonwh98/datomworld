@@ -351,7 +351,7 @@
             [:strong "Personal preference"]
             ": Each developer sees their preferred style"]]
           [:p
-           "The interpreter is "
+           "Your choice of interpreter is "
            [:strong "a setting, not a file edit"]
            ". You're not changing code. You're changing how you view it."]
           [:h3 "Refactoring Tools"]

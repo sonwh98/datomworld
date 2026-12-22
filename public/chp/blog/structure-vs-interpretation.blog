@@ -264,7 +264,7 @@
           [:p [:strong "Dynamic Semantics"]]
           [:p
            "Instead of freezing semantics into schemas, Datom.world makes semantics a runtime phenomenon. "
-           "Interpreters are mobile continuations that can evolve, migrate, and observe streams differently. "
+           "Interpreters running as mobile continuations can evolve, migrate, and observe streams differently. "
            "This supports semantic drift, multiple interpretations, and agent autonomy."]
           [:p
            "Schemas cannot capture everything. Real systems evolve. Semantics drift. AI agents need "

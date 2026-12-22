@@ -42,7 +42,7 @@ The design separates five concepts:
    every handle and descriptor for one stream.
 4. A **portable descriptor** is reachability data used to attach to an existing
    stream; it includes the logical-stream identity but is not that identity.
-5. A **cursor** is immutable interpreter-owned observation state for one
+5. A **cursor** is immutable reader-owned observation state for one
    logical stream.
 
 Creation is not attachment. A descriptor is not a creation specification or an
@@ -75,7 +75,7 @@ consume no handle and produce one.
 - Stream elements are data. DaoStream assigns them no intrinsic meaning.
 - Reading is non-destructive. A reader advances its own cursor, not the stream.
 - Multiple cursors may observe the same retained value independently.
-- Interpreters own cursors and decide when to call `next`.
+- Readers own cursors and decide when to call `next`.
 - A runtime may drive an interpreter, but DaoStream does not require a runtime.
 - Closing a stream changes future availability but does not itself erase
   retained history.
@@ -501,7 +501,7 @@ and its inbound events are deposited onto a stream that does.
 
 ## Cursors
 
-A cursor is an immutable value owned by the interpreter that holds it.
+A cursor is an immutable value owned by the reader that holds it.
 
 - Cursors are minted by the stream: `cursor` on a handle takes an **anchor**
   and returns `:dao.stream/ok` with `:dao.stream/cursor`. The contract
@@ -789,11 +789,10 @@ transition or does not return therefore has no firing condition for
 
 ## Composition
 
-DaoStream defines only streams, cursors, and the operations above. Anything
-that transforms one stream into another is an interpreter — it reads via its
-own cursor and appends to an ordinary output stream — and that lives entirely
-outside this contract, needing no support from it. As in a Unix pipeline, the
-pipe is dumb; the transforming happens in the processes on either end.
+DaoStream defines only streams, cursors, and the operations above. In a
+pipe, Flow reads via its cursor, applies the [interpreter](./dao.stream.flow.v2.md#interpreter)
+and appends emitted values to an ordinary output stream outside this contract.
+As in a Unix pipeline, the stages transform values and the pipe carries them.
 
 A forwarder between streams is a single step (not a callback loop) over the
 transport-agnostic stream algebra. Because the stream never blocks, cadence is

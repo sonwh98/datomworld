@@ -82,7 +82,7 @@
             "Is infinity a property of the substrate or a property of the interpreter?"]]
           [:p "You concluded: infinity belongs to the substrate."]
           [:p
-           "Interpreters are finite rule systems. They may be recursive. But recursion does not create infinity, it presupposes it."]
+           "Here we describe interpreters with finite sets of rules. They may be recursive. But recursion does not create infinity, it presupposes it."]
           [:p "This is a realist position about unbounded structure."]
           [:h2 "8. The Deep Insight"]
           [:p "Unbounded recursion is the fault line."]

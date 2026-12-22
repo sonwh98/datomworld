@@ -560,7 +560,7 @@
           [:p
            "This is not just a better implementation technique. It's a "
            [:strong "different computational model"]
-           ". When programs are datom streams and interpreters are queries, the line between data and code, between structure and execution, between compile-time and run-time "
+           ". When programs are datom streams and queries serve as interpreters, the line between data and code, between structure and execution, between compile-time and run-time "
            [:strong "blurs and recombines"]
            " into something new."]
           [:p
