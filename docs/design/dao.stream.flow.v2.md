@@ -11,31 +11,36 @@ Unix pipes are the ergonomics target: `a | b | c`. v1 has the pipe *syntax* (the
 the pipes, connects them, and blocks until completion. v2 specifies that shell as **`flow/evaluate`**
 and codifies the laws that keep it simple.
 
-The DSL IS the pipe. The `(-> ...)` form behaves like the threading macro over streams: each
-stage's output feeds the next. v2 adds no new wiring concept; it adds the execution of an
-existing one.
+**The DSL is `flow/pipe` — a macro.** Written literally, a `->` form would *evaluate* before
+any runner saw it (`inc` would be applied to a stream keyword; `#(* 2 %)` reader-expands to an
+`fn*` form), so the ergonomic surface is the `flow/pipe` macro (§6.2): it captures the form at
+expansion, turning each stage position into a function value and each keyword into a stream
+reference. Its expansion is the **inert `(-> ...)` topology** — the threading-macro shape over
+streams — which is what the engine lowers. The pipe reads like `|` runs in a shell; the
+`(-> ...)` list is its compiled form, not the user-facing syntax.
 
 **Concept budget (owner law).** v2 may introduce no new concepts. Everything an interpreter
 is or does must reduce to concepts the caller already has: an interpreter is a curried
-function (A9); the pipe is `->` (threading); `evaluate` is function application; settlement
-is `:complete`/`:partial` (exit codes). The reducer contract is the declared escape hatch for
-stateful stages — the same function with its state made explicit, not a new kind of thing.
-Any amendment that would add a concept beyond this set must justify why an existing concept
-cannot express it. (Test: does Rama-style ceremony creep in — module declarations, depot and
-topology types, var bindings, partitioner ops? Reject.)
+function (A9); the pipe is `flow/pipe` (reads like a shell pipeline, expands to `->`
+threading); `evaluate` is function application; settlement is `:complete`/`:partial` (exit
+codes). The reducer contract is the declared escape hatch for stateful stages — the same
+function with its state made explicit, not a new kind of thing. Any amendment that would add
+a concept beyond this set must justify why an existing concept cannot express it. (Test: does
+Rama-style ceremony creep in — module declarations, depot and topology types, var bindings,
+partitioner ops? Reject.)
 
 The whole DSL in one line — this is a complete program:
 
 ```clojure
-(flow/evaluate {:input [1 2 3] :pipe [(partial * 2) inc]})
+(flow/pipe [1 2 3] (partial * 2) inc)
 ;; => {::flow/disposition :complete :out [3 5 7]}
 ```
 
 `[1 2 3]` flows through `(partial * 2)` then `inc`, exactly as `echo 1 2 3 | times2 | inc`
-would in a shell: `run` creates the streams, writes the input (close = EOF), pumps to
+would in a shell: `pipe` creates the streams, writes the input (close = EOF), pumps to
 settlement, and returns the collected output with its disposition. Any unary function is a
 stage (A9); stateful stages take the reducer form (§6.1). That is the entire DSL — everything
-else in this spec is laws about what `run` does inside.
+else in this spec is laws about what `pipe` does inside.
 
 ## 2. The three layers
 
@@ -84,24 +89,29 @@ settled). A `:partial` disposition (fault, `:producer-fault`) commits nothing. F
 exception data; interpreters test their own reasons against the reducer. This pattern is
 documented here and in tests; it is implemented by consumers, never by pipe.
 
-## 6. `flow/evaluate` — the shell
+## 6. `flow/evaluate` — the engine-facing runner
+
+`evaluate` is the FUNCTION form: it takes the already-inert pipe (the expanded `(-> ...)`
+topology, built programmatically or produced by expanding `flow/pipe`) plus its options.
+`flow/pipe` is the macro DSL over it; both share one engine path.
 
 ```clojure
 (flow/evaluate opts) ; => {:disposition :complete|:partial :reason ... :out [...] :runtime ...}
 ```
 
 - **Input**: a collection (written then closed — the `echo hi | wc` act: close IS EOF) or an
-  owned readable. `run` owns the input writer; internal closing of it signals settlement.
-  v1's settlement-stream protocol is `run`'s implementation detail, internalized.
-- **Pipe**: the `(-> ...)` inert list (programmatic construction per the v1 Jolt metadata
-  quirk). Intermediate streams are anonymous and auto-created — declare only boundary streams.
-- **Blocking**: `run` pumps to settlement with bounded internal loops, resuming from
-  `::flow/pending`. A single turn never proves settlement; the bounds are `run`'s problem,
+  owned readable. `evaluate` owns the input writer; internal closing of it signals settlement.
+  v1's settlement-stream protocol is `evaluate`'s implementation detail, internalized.
+- **Pipe**: the `(-> ...)` inert list — the expansion of `flow/pipe` (programmatic construction
+  per the v1 Jolt metadata quirk). Intermediate streams are anonymous and auto-created —
+  declare only boundary streams.
+- **Blocking**: `evaluate` pumps to settlement with bounded internal loops, resuming from
+  `::flow/pending`. A single turn never proves settlement; the bounds are `evaluate`'s problem,
   not the caller's.
 - **Output**: the single output stream's records, collected (or sunk to a caller writer —
   one or the other per call, stated in the API).
 - **Faults propagate like SIGPIPE**: a throwing stage settles `:partial` with
-  `::flow/reason :producer-fault`; downstream never commits; `run` returns the disposition
+  `::flow/reason :producer-fault`; downstream never commits; `evaluate` returns the disposition
   and collected prefix.
 - **Incremental mode** is out of scope for `run`: callers who need live stepping use `boot!`/
   `step!` directly (the daemon form). `run` is the batch form.
