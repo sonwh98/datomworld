@@ -229,6 +229,8 @@ An interpreter is a curried function. Applied to a value it answers a value. A p
 
 Use `(flow/stateful reducer init)` for stateful or aggregating stages. Evaluation passes each item to the explicit reducer with its state. The reducer returns `::engine/state` and may supply `::engine/emit`. Only emitted records are published. Evaluation manages cursors, pumping, backpressure and settlement.
 
+Settled outputs are interpreted as algebraic effects only at the boundary (never inside `flow/pipe` or `flow/evaluate`). Instances: `inc` is an interpreter; a partially-applied parser awaiting its input is one; the Jolt runtime is one (`program → state → input → next state + boundary effects`) — the runtime executes interpreters; it is not a different concept.
+
 ### A10 — finite seqable data converts to a settled dao.stream (owner directive 2026-12-22)
 
 Finite seqables include empty collections and nil. Strings are refused. The caller guarantees finiteness unless a limit is supplied.

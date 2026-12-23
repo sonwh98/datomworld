@@ -789,7 +789,7 @@ transition or does not return therefore has no firing condition for
 
 ## Composition
 
-DaoStream defines only streams, cursors, and the operations above. In a pipeline, Flow reads with its cursor, applies the interpreter and appends emitted values to an ordinary output stream. Streams carry the values between stages.
+DaoStream defines only streams, cursors, and the operations above. In a pipeline, Flow reads with its cursor, applies the [interpreter](./dao.stream.flow.v2.md#interpreter) and appends emitted values to an ordinary output stream. Streams carry the values between stages.
 
 A forwarder between streams is a single step (not a callback loop) over the
 transport-agnostic stream algebra. Because the stream never blocks, cadence is
