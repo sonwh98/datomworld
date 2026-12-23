@@ -254,7 +254,9 @@
 
 (defn transform
   "Emit both provisional records at seal or complete. Keep reading so any
-   trailing item faults the generation."
+   trailing item faults the generation. Consumers commit only a complete
+   artifact/diagnostic pair; a complete stream without an artifact means
+   premature end."
   [{:keys [pins generation members sealed bytes-used] :as state} item]
   (check (not sealed) :after-seal)
   (check (= generation (:generation item)) :generation)
@@ -277,13 +279,6 @@
   [generation pins]
   {:fn transform :reducer true :result :control
    :init {:pins pins :generation generation :members [] :bytes-used 0}})
-
-
-(defn evaluate
-  "Run a declared WGPU pipe. Commit only a complete artifact/diagnostic
-   pair. A complete stream without an artifact means premature end."
-  [options expression]
-  (pipe/evaluate options expression))
 
 
 (defn project
