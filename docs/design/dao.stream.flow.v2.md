@@ -201,6 +201,40 @@ Mixed pipes — plain functions and reducer stages compose:
            :collect true})
 ```
 
+### 6.2 `flow/pipe` — the ergonomics macro (owner-approved 2026-12-22)
+
+`evaluate` is a function, so a literal `(-> :numbers inc #(* 2 %) :results)` argument would
+evaluate before the call (and quoted `#(...)` reader-expands to an `fn*` form, not a value).
+`flow/pipe` is the thin **macro** that captures the form at expansion: keyword positions pass
+through as stream references, every other position is *evaluated at expansion* into a function
+value (`inc` → the var's value, `#(* 2 %)` → a fn), and the constructed inert list is handed
+to the same path `evaluate` uses. One line, exactly like a shell pipeline:
+
+```clojure
+;; input data in the first position — pipe creates the ingress, writes, settles:
+(flow/pipe [1 2 3] inc #(* 2 %) :results)
+
+;; named streams — a keyword resolves to a DECLARED stream when one exists in a supplied
+;; streams map; undeclared names auto-create anonymous memory-logs:
+(flow/pipe :numbers inc #(* 2 %) :results)
+```
+
+**Resolution rule (binding).** A keyword position resolves to a declared stream if the call
+supplies a streams map naming it; otherwise it auto-creates an anonymous memory-log. The FIRST
+position may instead be input *data* (a collection or owned readable) — `pipe` writes it into
+its ingress and settles it (the `echo hi |` act, A2/A3 rules apply unchanged). The LAST
+position is the output: a declared stream name, a sink, or (absent both) collection returned
+with the disposition.
+
+**`|` is unreachable in Clojure** — the reader treats `|` as a symbol-quote delimiter
+(`(a | b | c)` misparses; no user reader macros exist). The Jolt reader (yang-clojure) may
+define `|` natively for `.jolt` pipeline sources as a runtime-specific affordance; the portable
+surface is `flow/pipe`.
+
+`pipe` is sugar over `evaluate` — same engine, same settlement, same laws (§3–§5). It adds
+no concepts (§1 budget): positions are still just functions and stream names.
+
+
 ## 7. What stays v1
 
 `normalize`, `validate-ir`, `boot!`, `step!`, `close!` are the engine; `pipe`/`run` compose
