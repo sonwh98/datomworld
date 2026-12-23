@@ -8,8 +8,7 @@
     [dao.stream :as stream]
     [dao.stream.flow :as flow]
     [dao.stream.memory-log :as log]
-    [dao.stream.pipe :as pipe])
-  #?(:cljs (:require-macros [dao.stream.pipe])))
+    [dao.stream.pipe :as pipe]))
 
 
 (defn- memory-handle
@@ -447,26 +446,29 @@
     (is (= ::pipe/boot-failed (rejection-code (assoc opts :pipe (list '-> 'app/missing)))))))
 
 
-(deftest failed-boot-closes-host-logs
-  (let [boot flow/boot!
-        logs (atom [])]
-    (with-redefs [flow/boot! (fn [ir opts]
-                               (reset! logs [(:lifecycle opts)
-                                             (get-in opts [:boundary-writers :dao.stream.pipe/in
-                                                           :settlement-stream])])
-                               (boot ir opts))]
-      (is (= ::pipe/boot-failed
-             (rejection-code {:input [] :pipe (list '-> 'app/missing) :collect true}))))
-    (is (= 2 (count @logs)))
-    (doseq [handle @logs]
-      (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! handle :probe)))))))
+;; Dart has no with-redefs to observe the internal handles on failed boot.
+#?(:cljd nil
+   :default
+   (deftest failed-boot-closes-host-logs
+     (let [boot flow/boot!
+           logs (atom [])]
+       (with-redefs [flow/boot! (fn [ir opts]
+                                  (reset! logs [(:lifecycle opts)
+                                                (get-in opts [:boundary-writers :dao.stream.pipe/in
+                                                              :settlement-stream])])
+                                  (boot ir opts))]
+         (is (= ::pipe/boot-failed
+                (rejection-code {:input [] :pipe (list '-> 'app/missing) :collect true}))))
+       (is (= 2 (count @logs)))
+       (doseq [handle @logs]
+         (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! handle :probe))))))))
 
 
 (deftest pipe-data-and-unary-stages
   (is (= [4 6 8] (commit-gate (pipe/pipe [1 2 3] inc #(* 2 %) :results) [4 6 8])))
   (is (= [6] (:out (pipe/pipe [1 :seal 2 :complete 3]
-                               #(when (even? %) %)
-                               (partial * 3)))))
+                              #(when (even? %) %)
+                              (partial * 3)))))
   (let [source (memory-handle)]
     (stream/append! source 7)
     (stream/close! source)
@@ -478,7 +480,7 @@
   (is (= [4] (:out (pipe/pipe [1] inc :middle #(* 2 %) :results))))
   (let [sink (memory-handle)
         names {:numbers [1 2] :results sink}
-        result (pipe/pipe {:streams names} :numbers inc :results)]
+        result (pipe/pipe :numbers inc :results :options {:streams names})]
     (is (= :complete (::flow/disposition result)))
     (is (= [2 3] (drain sink)))
     (pipe/pipe [4] inc sink)
@@ -488,8 +490,8 @@
 
 (deftest pipe-mixed-reducer
   (is (= [[:artifact [:a]] [:diagnostic {:sealed true}]]
-         (:out (pipe/pipe {:fns {'app/render render-step}}
-                          [:a :seal] render-stage identity))))
+         (:out (pipe/pipe [:a :seal] render-stage identity
+                          :options {:fns {'app/render render-step}}))))
   (is (= [4 6]
          (:out (pipe/pipe [1 2] inc
                           {:reducer true :result :control
@@ -501,9 +503,11 @@
 #?(:cljd nil
    :clj
    (do
-     (defn- captured-stage [x] (inc x))
+     (defn- captured-stage
+       [x]
+       (inc x))
 
-     (deftest pipe-expansion-captures-values
+     (deftest pipe-call-resolves-values
        (let [original captured-stage]
          (with-redefs [captured-stage dec
                        pipe/evaluate identity]
@@ -512,5 +516,94 @@
              (is (= [1] (:input opts)))
              (is (list? stages))
              (is (= '-> (first stages)))
-             (is (identical? original (second stages)))
+             (is (nil? (meta stages)))
+             (is (not (identical? original (second stages))))
+             (is (identical? dec (second stages)))
              (is (fn? (last stages)))))))))
+
+
+(deftest pipe-readable-boundaries
+  (let [source (memory-handle)
+        sink (memory-handle)
+        opts {:streams {:numbers source :results sink}}
+        refused (pipe/pipe source inc)]
+    (is (= :partial (::flow/disposition refused)))
+    (is (= :interrupted (::flow/reason refused)))
+    (is (= [] (:out refused)))
+    (stream/append! source 7)
+    (stream/close! source)
+    (is (= :complete (::flow/disposition (pipe/pipe :numbers inc :results :options opts))))
+    (is (= [8] (drain sink)))
+    (is (= [8] (:out (pipe/pipe :numbers inc :results
+                                :options {:streams {:numbers source}}))))
+    (stream/close! sink)))
+
+
+(deftest pipe-options-and-data
+  (is (= #{:streams :fns} (set (:out (pipe/pipe {:streams :a :fns :b} key)))))
+  (is (= [] (commit-gate (pipe/pipe :in :out :options {:streams {:in nil}}) [])))
+  (doseq [[opts code] [[{:stream {}} ::pipe/invalid-options]
+                       [{:fns nil} ::pipe/invalid-options]
+                       [{:streams {:mid []}} ::pipe/interior-stream]]]
+    (is (= code (try (pipe/pipe [1] inc :mid inc :options opts) nil
+                     (catch #?(:cljd Object :clj Exception :default :default) e
+                       (:code (ex-data e))))))))
+
+
+(deftest pipe-copy-preserves-records
+  (let [identity 42
+        items [:a :seal nil :complete :b]
+        sink (memory-handle)]
+    (is (= items (:out (pipe/pipe items))))
+    (is (= items (:out (pipe/pipe items :out))))
+    (is (= items (:out (pipe/pipe items :a :b :out))))
+    (is (= :complete (::flow/disposition (pipe/pipe items sink))))
+    (is (= items (drain sink)))
+    (stream/close! sink))
+  (is (= [[:artifact [:a]] [:diagnostic {:sealed true}]]
+         (:out (pipe/pipe [:a :seal] :raw render-stage :out
+                          :options {:fns {'app/render render-step}})))))
+
+
+(deftest pipe-runtime-arguments
+  (let [k 3
+        order (atom [])
+        mark (fn [tag value] (swap! order conj tag) value)
+        sink (memory-handle)]
+    (pipe/pipe (mark :input [1 2]) (mark :stage #(* k %)) (mark :sink sink)
+               :options (mark :options {}))
+    (is (= [:input :stage :sink :options] @order))
+    (is (= [3 6] (drain sink)))
+    (stream/close! sink))
+  (let [opts (pipe/pipe-options [1 2] [inc #(* 2 %) :out] {})]
+    (is (nil? (meta (:pipe opts))))
+    (is (every? fn? (rest (:pipe opts))))
+    (is (= [4 6] (:out (pipe/evaluate opts))))))
+
+
+#?(:cljd nil
+   :clj
+   (do
+     (declare forward-stage)
+     (def ^:dynamic *scale* 1)
+     (defn- scaled
+       [xs]
+       (pipe/pipe xs forward-stage (partial * *scale*)))
+     (defn- forward-stage
+       [x]
+       (inc x))
+
+     (defn- fresh-writer
+       []
+       (pipe/pipe [1] inc (memory-handle)))
+
+     (deftest pipe-runtime-factories
+       (is (= [20 30] (binding [*scale* 10] (:out (scaled [1 2])))))
+       (with-redefs [pipe/evaluate identity]
+         (let [a (:sink (fresh-writer))
+               b (:sink (fresh-writer))]
+           (is (stream/writer? a))
+           (is (stream/writer? b))
+           (is (not (identical? a b)))
+           (stream/close! a)
+           (stream/close! b))))))

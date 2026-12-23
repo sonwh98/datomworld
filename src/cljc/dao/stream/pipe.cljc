@@ -24,7 +24,8 @@
     [dao.stream.flow :as flow]
     [dao.stream.literal :as literal]
     [dao.stream.memory-log :as log]
-    [dao.stream.seq :as streams]))
+    [dao.stream.seq :as streams])
+  #?(:cljs (:require-macros [dao.stream.pipe])))
 
 
 (def ^:private max-drain-reads
@@ -312,59 +313,59 @@
           (stream/close! settlement))))))
 
 
+(def ^:private copy-stage
+  ;; A9 applies only to user-supplied unary functions.
+  {:reducer true :result :control
+   :fn (fn [state item] {::flow/state state ::flow/emit [item]})})
+
+
+(defn ^:no-doc pipe-options
+  "Lower evaluated pipe arguments to the stage-only list accepted by evaluate."
+  [input stages opts]
+  (when-not (and (map? opts) (every? #{:streams :fns} (keys opts))
+                 (map? (get opts :streams {})) (map? (get opts :fns {})))
+    (reject! ::invalid-options {:options opts}))
+  (let [names (:streams opts)
+        end (peek stages)
+        output? (or (keyword? end) (stream/writer? end))
+        sink (if (keyword? end) (get names end) (when output? end))
+        ;; Adjacent stages already share an anonymous log. Only adjacent
+        ;; boundaries need a reducer to move records between them.
+        steps (loop [forms (seq (if output? (pop stages) stages)) boundary? true acc []]
+                (if forms
+                  (let [stage (first forms)]
+                    (if (keyword? stage)
+                      (do
+                        (when (contains? names stage)
+                          (reject! ::interior-stream {:stream stage}))
+                        (recur (next forms) true (cond-> acc boundary? (conj copy-stage))))
+                      (recur (next forms) false (conj acc stage))))
+                  (cond-> acc boundary? (conj copy-stage))))]
+    (merge {:input (if (keyword? input) (or (get names input) []) input)
+            :pipe (apply list '-> steps)
+            :fns (:fns opts)}
+           (if (some? sink) {:sink sink} {:collect true}))))
+
+
 #?(:clj
    (defmacro pipe
-     "Run (pipe input stage*), optionally prefixed by {:streams names :fns fns}.
-      Bind dao.stream.pipe as flow to spell this flow/pipe. For example:
+     "Run (pipe input stage*), optionally ending in :options opts.
+      Bind dao.stream.pipe as flow to spell this flow/pipe.
 
         (pipe [1 2 3] inc #(* 2 %) :results)
-        (pipe {:streams {:in source :out writer}} :in inc :out)
+        (pipe :in inc :out :options {:streams {:in source :out writer}})
 
-      Declare only boundaries. An unnamed or undeclared output collects, an
-      undeclared input starts empty. Interior keywords name the anonymous
-      memory logs evaluate already places between stages. A final writer
-      may also be supplied directly.
+      A leading map is data. Options accept only :streams and :fns maps.
+      Declare only boundaries. Missing or nil input bindings start empty.
+      An unnamed or undeclared output collects. A final writer can also
+      be supplied directly. Interior keywords denote anonymous logs.
 
-      JVM and Jolt source compilation captures closed stage expressions at expansion
-      (including factories like partial). Use trusted forms. Locals and
-      target-compiled forms (CLJS, CLJD, AOT) construct values on the target.
-      Only evaluate invokes stage bodies, with its usual A9 semantics."
+      Arguments are evaluated once in order at call time. Only evaluate
+      invokes stage bodies, with its usual A9 semantics."
      [input & stages]
-     (let [opts? (and (map? input) (or (contains? input :streams) (contains? input :fns)))
-           opts (when opts? input)
-           input (if opts? (first stages) input)
-           stages (if opts? (rest stages) stages)
-           output (when (keyword? (last stages)) (last stages))
-           stages (if output (butlast stages) stages)
-           ;; One interior name denotes the log already shared by the
-           ;; adjacent stages. Two names in succession need a copy stage.
-           stages (loop [forms (seq stages) boundary? true acc []]
-                    (if forms
-                      (let [form (first forms)]
-                        (if (keyword? form)
-                          (recur (next forms) true (cond-> acc boundary? (conj 'identity)))
-                          (recur (next forms) false (conj acc form))))
-                      (cond-> acc boundary? (conj 'identity))))
-           ;; JVM constants cannot encode arbitrary closures (e.g. partial).
-           ;; Keep captured values in a private caller var, never serialize
-           ;; them into another target's code or an AOT class.
-           target? (or (:ns &env) (:nses &env) *compile-files*)
-           capture (fn [form]
-                     (if (or target? (some #(contains? &env %) (tree-seq coll? seq form)))
-                       form
-                       (let [sym (with-meta (gensym "pipe_stage__") {:private true})]
-                         (intern *ns* sym (eval form))
-                         sym)))
-           stages (mapv capture stages)
-           names (gensym "streams")
-           source (if (keyword? input) `(get ~names ~input []) input)
-           sink (when output `(get ~names ~output))]
-       `(let [~names ~(:streams opts)
-              stages# [~@stages]
-              writer?# (and ~(nil? output) (stream/writer? (peek stages#)))
-              sink# (if writer?# (peek stages#) ~sink)
-              steps# (if writer?# (pop stages#) stages#)]
-          (evaluate (merge {:input ~source
-                            :pipe (apply list '~'-> (if (seq steps#) steps# [identity]))
-                            :fns ~(:fns opts)}
-                           (if (some? sink#) {:sink sink#} {:collect true})))))))
+     (let [args (vec stages)
+           options? (= :options (get args (- (count args) 2)))
+           forms (if options? (pop (pop args)) args)]
+       (when (some #{:options} forms)
+         (throw (ex-info "Expected trailing :options opts" {:code ::invalid-options})))
+       `(evaluate (pipe-options ~input [~@forms] ~(if options? (peek args) {}))))))
