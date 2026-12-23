@@ -1,0 +1,1118 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a3ed-aeab-7b41-9ce7-358ee7956b7d
+--------
+user
+ROLE: Lead System Architect per docs/agents/roles/architect.md (read first). CONSISTENCY RE-REVIEW — pass 2.
+
+Subject: docs/design/dao.stream.flow.v2.md on current master, AFTER the application of your prior ruling (docs/design/dao.stream.flow.v2.consistency-ruling.md — INCONSISTENT, corrections applied via merge 508943c1e).
+
+Task:
+1. VERIFY APPLICATION COMPLETENESS: every correction in the ruling's "Section corrections" table (Blockers, Majors, Minors) and every replacement block (Names and calls, Interpreter boundary, Generation example, Consumer gate, Binding and settlement, Precedence, Cross-reference) — is it present in the current spec? Confirm the known blockers are remediated: no input write-back example (:numbers never aliased to the output), no §6.1 generation-example defects, no §6.2 eval/intern remnants, keyed-by-name returns throughout, ::engine/ key spelling in examples, implicit :results documented.
+2. NEW-INCONSISTENCY SCAN: did the merge resolution itself introduce anything contradicting the ruling or the A1-A11 layering? Check §1, §6, §6.1, §6.2, §10, the A-amendment section, and the v11 §5.0 cross-reference.
+3. Verdict: CONSISTENT (sign-off) or list remaining/new defects with exact locations and corrections.
+
+Your only write: docs/design/dao.stream.flow.v2.consistency-ruling-pass2.md. READ-ONLY otherwise. NO commits.
+codex
+I’ll read the architect role first, then check the current spec against each correction and scan the merged sections for contradictions. I’ll write only the pass‑2 ruling.
+exec
+/bin/zsh -lc 'cat docs/agents/roles/architect.md' in /Users/sto/workspace/datomworld
+ succeeded in 1ms:
+---
+description: Lead System Architect role definition for datom.world
+---
+
+# ROLE: Lead System Architect
+
+## Domain Scope
+
+- Foundational axioms, architectural invariants, and design contracts
+- Subsystem boundaries, interpreters, host isolation, and explicit causality
+- Cross-platform architecture, migration strategy, and compatibility boundaries
+- ADR coherence, domain vocabulary, and theoretical grounding where useful
+- Architecture review for high-risk or cross-cutting changes
+- Commit sign-off: the sign-off on completed, review-reconciled work that
+  authorizes the orchestrator to stage, commit, merge, and push it
+  (trivial direct edits are exempt; see
+  [`orchestrator.md`](orchestrator.md#coordination-contract))
+
+This role owns no permanent file list. Each task defines the artifacts it may
+inspect or change and any permitted expansion.
+
+## Core Responsibilities
+
+1. **Protect Invariants**: Strictly enforce the 6 non-negotiable invariants (no hidden global state, no implicit control flow, no raw callbacks, no shared mutable state, no layer collapsing, no assumed graphs).
+2. **Decompose Complexity**: When new requirements emerge, decompose them into append-only streams, explicit interpreters, and immutable datom representations.
+3. **Malleability Governance**: Ensure architecture adheres to bounded complexity, loose coupling, and high cohesion as defined in [`docs/agents/malleability.md`](../malleability.md).
+4. **Lineage Alignment**: Keep designs grounded in Plan 9 / Datomic / Lisp architectural lineage.
+
+## Delegation Prompt Template
+
+```text
+Created-GMT: <YYYY-MM-DD HH:MM:SS GMT>
+Created-Local: <YYYY-MM-DD HH:MM:SS local-timezone-name>
+
+# Task: <Task Name>
+
+Role: Lead System Architect
+
+Implementers:
+- Model: <model-name> | Assigned: <local timestamp> | Status: active | Rationale: <why>
+
+Perform a read-only architecture review of <design-change>.
+
+Read first:
+- docs/design/datom.world.md
+- <target-design-file>
+- <relevant-implementation-boundary>
+- <relevant-contract-tests>
+
+Evaluate foundational invariants, ownership boundaries, explicit state and
+control flow, concurrency and linearization, dynamic extension, host isolation,
+CLJ/CLJS/CLJD portability, migration risk, completion criteria, and design
+contradictions. Distinguish architectural defects from implementation gaps or
+intentionally deferred work. Do not edit files.
+
+Begin the final response exactly with:
+Completed-GMT: <YYYY-MM-DD HH:MM:SS GMT>
+Completed-Local: <YYYY-MM-DD HH:MM:SS local-timezone-name>
+
+Then report: severity | file:line | invariant/evidence | recommended correction.
+Also confirm the requested properties that passed review.
+```
+
+exec
+/bin/zsh -lc "git status -sb; git log -1 --oneline; wc -l docs/design/{datom.world,dao.stream.flow.v2*}.md; rg -n '"'^## '"' docs/design/datom.world.md; cat docs/design/dao.stream.flow.v2.consistency-ruling.md" in /Users/sto/workspace/datomworld
+ succeeded in 29ms:
+## master...origin/master
+ M public/assets/dao-nao-wgpu-triangle-stream.svg
+ M public/chp/blog/dao-nao-wgpu-triangle-tutorial.blog
+ M pubspec.lock
+ m r3-fix-wt
+ M test/yang/call/depth_probe.edn
+?? .jolt/cpcache/k1885010713.edn
+?? .qwen/skills/clojure-paren-balance-without-reader/SKILL.md
+?? .zcode/agents/architect.md
+?? .zcode/agents/engineer-bootstrap.md
+?? .zcode/agents/engineer-startplan.md
+?? .zcode/agents/reviewer-deep.md
+?? .zcode/agents/reviewer.md
+?? .zcode/plans/plan-sess_853b09d6-80cf-4f53-8381-cc52e7496376.md
+?? 1794514249000-engineer-ts-callsite-adoption.qwen3.8-max.findings.md
+?? bench/postgraphics/results/pacing-ruling/README.md
+?? bench/postgraphics/results/pacing-ruling/antlr-gen-cpp.log
+?? bench/postgraphics/results/pacing-ruling/bootstrap-untrusted-mise.log
+?? bench/postgraphics/results/pacing-ruling/bootstrap.log
+?? bench/postgraphics/results/pacing-ruling/cljstyle.log
+?? bench/postgraphics/results/pacing-ruling/env-jolt.edn
+?? bench/postgraphics/results/pacing-ruling/env.edn
+?? bench/postgraphics/results/pacing-ruling/env.log
+?? bench/postgraphics/results/pacing-ruling/game-cljs-sleep.edn
+?? bench/postgraphics/results/pacing-ruling/game-cljs-sleep.log
+?? bench/postgraphics/results/pacing-ruling/game-cljs-spin.edn
+?? bench/postgraphics/results/pacing-ruling/game-cljs-spin.log
+?? bench/postgraphics/results/pacing-ruling/game-jolt-sleep.edn
+?? bench/postgraphics/results/pacing-ruling/game-jolt-sleep.log
+?? bench/postgraphics/results/pacing-ruling/game-jolt-spin.edn
+?? bench/postgraphics/results/pacing-ruling/game-jolt-spin.log
+?? bench/postgraphics/results/pacing-ruling/jolt-hash.log
+?? bench/postgraphics/results/pacing-ruling/jolt-native.log
+?? bench/postgraphics/results/pacing-ruling/jvm-logic-smoke.log
+?? bench/postgraphics/results/pacing-ruling/lint.log
+?? bench/postgraphics/results/pacing-ruling/load.txt
+?? bench/postgraphics/results/pacing-ruling/npm.log
+?? bench/postgraphics/results/pacing-ruling/release-game.log
+?? bench/postgraphics/results/pacing-ruling/release-sparse.log
+?? bench/postgraphics/results/pacing-ruling/round-a/README.md
+?? bench/postgraphics/results/pacing-ruling/round-a/env-jolt.edn
+?? bench/postgraphics/results/pacing-ruling/round-a/env.edn
+?? bench/postgraphics/results/pacing-ruling/round-a/game-cljs-sleep.edn
+?? bench/postgraphics/results/pacing-ruling/round-a/game-cljs-sleep.log
+?? bench/postgraphics/results/pacing-ruling/round-a/game-cljs-spin.edn
+?? bench/postgraphics/results/pacing-ruling/round-a/game-cljs-spin.log
+?? bench/postgraphics/results/pacing-ruling/round-a/game-jolt-spin.edn
+?? bench/postgraphics/results/pacing-ruling/round-a/game-jolt-spin.log
+?? bench/postgraphics/results/pacing-ruling/round-a/load.txt
+?? bench/postgraphics/results/pacing-ruling/round-a/sparse-clj-spin.edn
+?? bench/postgraphics/results/pacing-ruling/round-a/sparse-clj-spin.log
+?? bench/postgraphics/results/pacing-ruling/round-a/sparse-cljs-sleep.edn
+?? bench/postgraphics/results/pacing-ruling/round-a/sparse-cljs-sleep.log
+?? bench/postgraphics/results/pacing-ruling/round-a/sparse-cljs-spin.edn
+?? bench/postgraphics/results/pacing-ruling/round-a/sparse-cljs-spin.log
+?? bench/postgraphics/results/pacing-ruling/round-a/sparse-jolt-sleep.edn
+?? bench/postgraphics/results/pacing-ruling/round-a/sparse-jolt-sleep.log
+?? bench/postgraphics/results/pacing-ruling/round-a/sparse-jolt-spin.edn
+?? bench/postgraphics/results/pacing-ruling/round-a/sparse-jolt-spin.log
+?? bench/postgraphics/results/pacing-ruling/sparse-clj-spin.edn
+?? bench/postgraphics/results/pacing-ruling/sparse-clj-spin.log
+?? bench/postgraphics/results/pacing-ruling/sparse-cljs-sleep.edn
+?? bench/postgraphics/results/pacing-ruling/sparse-cljs-sleep.log
+?? bench/postgraphics/results/pacing-ruling/sparse-cljs-spin.edn
+?? bench/postgraphics/results/pacing-ruling/sparse-cljs-spin.log
+?? bench/postgraphics/results/pacing-ruling/sparse-jolt-sleep.edn
+?? bench/postgraphics/results/pacing-ruling/sparse-jolt-sleep.log
+?? bench/postgraphics/results/pacing-ruling/sparse-jolt-spin.edn
+?? bench/postgraphics/results/pacing-ruling/sparse-jolt-spin.log
+?? bench/postgraphics/results/pacing-ruling/verify.log
+?? collab/dao-postgraphics/1797936000000-architect-flow-v2-consistency-pass2.codex.stdout.log
+?? mem/content.jing
+?? mem/lock
+?? orchestrator-logs/1797239696-glm-5.3-flash-yin-vm-transient-hot-loop-benchmark.md
+?? orchestrator-logs/1797239696-glm-glm-5.3-flash-yin-vm-transient-hot-loop-benchmark.md
+?? orchestrator-logs/1797351782-agy-gemini-4-neon-postgraphics-v11-p1-landing-p2.md
+508943c1e docs(design): merge flow v2 consistency-ruling application — spec body updated to Names-and-calls conventions (::engine keys in examples), A11 surface throughout; ruling archived
+     147 docs/design/datom.world.md
+     120 docs/design/dao.stream.flow.v2.consistency-ruling.md
+     249 docs/design/dao.stream.flow.v2.md
+     516 total
+7:## Core Philosophy
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+141:## Operational & Specialized Guides
+# DaoStream Flow v2 consistency ruling
+
+**INCONSISTENT — withhold sign-off on the text as written.** The two-form design survives review. The opening program writes back to its input, §6.2 still executes the expression, and §6.1 could commit an invalid generation. A11 also promises bindings for which the required capabilities and settlement evidence are absent. The A1–A8 feasibility ruling covers the finite batch engine. It does not establish universal binding of existing handles.
+
+This is a design ruling against [v2](./dao.stream.flow.v2.md) through A11. Keep [v1](./dao.stream.flow.md) frozen. Preserve the historical rulings. The current [shell](../../src/cljc/dao/stream/pipe.cljc#L314) takes one options map and its macro calls the runner (375–408). That is the acknowledged pending migration, excluded from the defect count.
+
+## Section corrections
+
+Locations are inclusive lines in the reviewed v2 file unless another file is named. **Blocker** changes observable behavior or feasibility. **Major** resolves a contract conflict. **Minor** corrects terminology or evidence. The replacement blocks below are part of the corrections.
+
+Where the text admits two readings, this ruling chooses the **wrapped** declarations argument shown in A11's own example and §6, including A10. It keeps the implicit `:results` shown in §6.1. These are resolutions of ambiguity. Do not implement two map dialects. A stream called `:streams` would make them ambiguous.
+
+| Section and lines | Severity and evidence | Exact correction |
+|---|---|---|
+| Header 1–5, ratification 318–323 | Minor. Draft, ratified baseline and pending implementation are conflated. | “DaoStream Flow v2 — Declarative pipelines. A1–A8 ratified with amendments. A9–A11 are owner directives. A11 implementation pending. v1 remains frozen.” Qualify line 320 with “For the A1–A8 batch design”. |
+| §1 14–26, 33–48, §6 119, A11 384–386 | Blocker. Repeated `:numbers` creates feedback and leaves `:results` unexplained. The aliases for the calls and qualified keys cannot both be `flow`. | Use **Names and calls** below. Replace 42–45 with “Evaluation writes the finite input to `:numbers`, signals writer settlement, doubles each value and increments it into `:results`. The owner closes the created ingress after lifecycle publication.” |
+| §1 19–26, 47–52, §§2–5 61–65, 81–91, 99, §6.1 205, 218, 238, A9 339–352 | Minor. The topology, constructor, runtime and carrier are called “pipe” interchangeably. | “Call `flow/pipe` to construct a pipeline expression. The pipeline is the assembled topology. A stream carries records. Only `flow/evaluate` runs the pipeline.” Use “pipeline” for the topology, “pipeline expression” for the value, “evaluate” for the executing subject and “linear surface” for the DSL throughout current prose. Keep the API spelling and historical titles. |
+| §2 58–65, §3 74–77, A5 329 | Major. Bare symbols, fan-out and waiting for all arguments are attributed to the wrong layer. | “A stage supplies a live unary function or declared reducer. Evaluation inserts a shared stream between adjacent stages. Fan-out, taps and feedback require explicit v1 graph wiring. Each multi-input invocation receives one event at a time. A join buffers and matches inputs explicitly in application state. v1 supplies no barrier scheduler.” |
+| §3 78–83, §4 87–91, A9 338–345 | Major. Publishing final state suggests an automatic flush. The value-mode reducer in v1 emits nothing. | “Each stage has one input stream and one output stream. A reducer may emit multiple records on that stream. Evaluation reports published records and settlement. Reducer state stays internal unless explicitly emitted. No end callback runs.” |
+| §4 87–91, §6.1 225–236, A9 340–352, A11 389–391 | Major. Unqualified payload opacity conflicts with A9 filtering. A map with a domain tag differs from a bare keyword. | Use **Interpreter boundary** below. |
+| §5 95–106, §6.1 205–215, A7 331 | Blocker. Disposition alone neither proves domain completeness nor justifies presenting the first artifact. Optional lifecycle publication is outside frozen v1. | Use **Consumer gate** below. Replace 104–106 after “pending” with “v1 requires lifecycle publication for every run. Optional publication remains an unratified v1.1 proposal.” |
+| §6 115–136, §6.2 264–269, A10 357–369, A11 394–400 | Blocker. Two map grammars, ambiguous map data, unspecified endpoint roles and missing evidence for live sources. | Use **Names and calls** and **Binding and settlement** below. Replace A10's non-nil seq test with “Finite seqables include empty collections and nil. Strings are refused. The caller guarantees finiteness unless a limit is supplied.” |
+| §6 137–146, A4 328, A11 398–405 | Blocker. Pending belongs to close. Sink-only collection and the fixed A4 envelope conflict with keyed observation. Retry safety is unstated. | Use **Binding and settlement** and **Precedence** below. |
+| §6 121–128, A11 376–387 | Blocker. A binary reducer is used as unary, then tagged vectors are multiplied by two. | Replace both examples with the named-intermediate example in **Names and calls**. Use the reducer example below for wgpu. |
+| §6.1 150–191 | Blocker. Missing init, flattened member tokens, incomplete self-contained branch, allowed trailing complete, and invented diagnostic shape disagree with v11 §5.0. | Replace the local reducer and success example with **Generation example** below. |
+| §6.1 193–203 | Blocker. Missing named input and erased accepted prefix. | Use the second evaluation in **Generation example**. |
+| §6.1 220–243 | Major. The compiler form already uses A11. The arithmetic form switches map shape. Mixed stages fail to declare reducer state. | Keep 220–223 for unary functions. Use the first example below for 229–231. Replace 241–242 with `(flow/evaluate {:streams {:numbers source-items}} (flow/pipe :numbers prepare-item render :results))` where `prepare-item` preserves generation and terminal maps. |
+| §6.2 245–269, 276–277, A11 389–398 | Blocker. Trailing options revive caller bindings. Construction writes and settles. Strict alternation excludes adjacent functions. | Replace with **Names and calls**. At 256 write “Capture data now. Evaluation creates and settles ingress.” At 259–261 retain the form and prefix the comment with “At evaluation”. |
+| §6.2 271–274 | Minor. JVM Clojure reads `(a \| b \| c)` as five symbols. | “Clojure supplies no built-in infix pipeline semantics for the vertical bar. The portable constructor is `flow/pipe`.” |
+| §7 282–286, §8 290–293, §9 297–300 | Major. Missing live lowering, stale runner and overbroad metadata ban. Durability in declarations exceeds the non-goals if interpreted as recovery. | “Evaluation uses `normalize-live` for live callables, `normalize` for inert documents, and v1 `validate-ir`, `boot!`, `step!`, `close!`. Construct metadata-free lists programmatically. The collection metadata restriction applies to topology and IR, including init. Payloads remain opaque. Incremental evaluation, durable replay and distribution are outside the batch contract.” Retain §7's stop rule and §8's host rules. |
+| §10 304–314, A6 330, A8 332 | Major. Bare transform contradicts the comment. The cut declaration form returns and §10.1 is missing. | Replace the example with the first generation call below. Delete 312–314. Add “§10.1 Migration completeness. Adapt transform to the initialized control reducer. Convert legacy port pairs to tagged records on one stream. Emit both records at seal or self-contained complete. Keep reading to detect trailing input. Apply the exact consumer gate and update Postgraphics v11 §5.0.” |
+| Ratification 320–332, A9 350–353, A11 401–405 | Major. Retiring five keys leaves A4's fixed result, symbol resolution and migration references ambiguous. | Insert **Precedence** before A1 and reference it from A11. |
+| [Postgraphics v11 §5.0](./dao.postgraphics.v11.md#50-selection-and-lossless-static-compilation) 297–315, 317–321 | Major. A9 quote and anchor are correct. The shown frontend manifest pins a lowering profile. The runner sentence describes the merged adapter without A11's expression or result. | Use **Cross-reference** below. Keep the exact gate at 321 and the separately scoped legacy `yang.stage` rules at 323–339. |
+| [DaoStream §Composition](./dao.stream.md#composition) 792–795 | Minor. The carrier is called a pipe. | “In a pipeline, Flow reads with its cursor, applies the interpreter and appends emitted values to an ordinary output stream. Streams carry the values between stages.” |
+
+## Names and calls
+
+Use `[dao.stream.pipe :as flow]` and `[dao.stream.flow :as engine]`. Throughout the examples spell v1 keys with `::engine/`, including disposition, reason, state, emit, outcome and pending. Keep their actual namespace `dao.stream.flow`.
+
+```clojure
+(flow/evaluate {:streams {:numbers [1 2 3]}}
+               (flow/pipe :numbers (partial * 2) inc :results))
+;; => {::engine/disposition :complete :numbers [1 2 3] :results [3 5 7]}
+
+(def p (flow/pipe :numbers (partial * 2) :doubled inc :results))
+(flow/evaluate {:streams {:numbers [1 2 3]}} p)
+;; => {::engine/disposition :complete :numbers [1 2 3]
+;;     :doubled [2 4 6] :results [3 5 7]}
+
+(flow/evaluate (flow/pipe [1 2 3] inc))
+;; => {::engine/disposition :complete :results [2 3 4]}
+```
+
+`flow/pipe` evaluates argument expressions once in order and captures their values. It never invokes stages, realizes a captured sequence, creates streams or runs evaluation. No trailing options. Evaluation accepts `{:streams declarations}` and an expression. With embedded input, omission or `{}` means empty declarations. Start with a name or finite data or ended readable. Follow with one or more stages, optionally naming each output. Insert anonymous logs between adjacent stages. Only the lowered v1 list strictly alternates. A missing final name or direct final writer implies `:results`. Reject collisions, repeated logical streams and reserved v1 names. Resolve undeclared names to fresh memory logs per evaluation. An unbound named ingress starts empty and is settled explicitly. Return each named stream's observed vector, including empty vectors on partial, plus disposition and reason on partial. Omit anonymous logs.
+
+## Interpreter boundary
+
+An interpreter is a curried function. Applied to a value it answers a value. Evaluation lifts plain unary functions. Only a nil return drops an item. A9 reserves exactly the bare values `:seal` and `:complete` in this adapter. It consumes them without invoking the function or forwarding them. Explicit reducers receive every item. Maps such as `{:kind :seal}` are ordinary payloads even upstream of a reducer. Neither the engine nor the adapter inspects domain fields. A caller needing literal keyword transparency must use an explicit reducer. Absolute opacity at the plain adapter would require changing A9.
+
+## Generation example
+
+With verified pins, valid member maps and a matching seal for generation g, use the existing [wgpu implementation](../../src/cljc/yang/postgraphics/wgpu.cljc#L239) as the reducer definition. Here a and d denote its expected artifact and matching diagnostic.
+
+```clojure
+(def render (flow/stateful yang.postgraphics.wgpu/transform
+                           {:generation g :pins pins :members [] :bytes-used 0}))
+(def pipeline (flow/pipe :numbers render :results))
+(flow/evaluate {:streams {:numbers [m1 m2 seal]}} pipeline)
+;; => {::engine/disposition :complete :numbers [m1 m2 seal]
+;;     :results [[:artifact a] [:diagnostic d]]}
+
+(flow/evaluate {:streams {:numbers [m1 m2 seal m3]}} pipeline)
+;; => {::engine/disposition :partial ::engine/reason :producer-fault
+;;     :numbers [m1 m2 seal m3] :results [[:artifact a] [:diagnostic d]]}
+```
+
+A self-contained complete item supplies its own members with no accumulated members. Both terminal forms emit both records. Every subsequent item faults. Accepted publications survive the fault (flow.cljc 867–907, test/dao/stream/pipe_test.cljc 89–100).
+
+## Consumer gate
+
+Settlement describes execution. The consumer separately validates the whole expected multiset before any effect. For wgpu, require exactly one expected artifact and its matching diagnostic, with no extra records. Clean completion without an artifact means `:premature-end`. Partial commits nothing.
+
+```clojure
+(defn verdict [{::engine/keys [disposition] :keys [results]} a d]
+  (cond
+    (not= :complete disposition) :rejected
+    (not-any? #(and (vector? %) (= :artifact (first %))) results) :premature-end
+    (= (frequencies results) (frequencies [[:artifact a] [:diagnostic d]])) :commit
+    :else :rejected))
+```
+
+Only on `:commit` may the consumer publish presentation and diagnostic effects via streams. Direct GPU or logging calls require an explicitly installed local, non-migratable boundary ([host-boundary §2.2](./dao.stream.host-boundary.md#22-statement)). Published mutable storage stays frozen per §2.4.
+
+## Binding and settlement
+
+Resolve handles by declared role before seq conversion. In declarations use a tagged v1 stream literal for creation specs to distinguish them from ordinary map data. Use finite A10 data only at ingress. A leading map is data. Convert during evaluation. An ended, complete-history readable can supply a finite copy. Stop writing the fresh ingress and signal its canonical ID and writer identity on its settlement stream. Closing an A10 source does not settle the new ingress. Never close borrowed handles.
+
+Use supported complete-retention creation specs with compatible boundary roles and explicitly available host capabilities. A named final writer requests post-settlement delivery of the collected vector. Preserve that vector under its name even if delivery fails. It records pipeline output, not a receipt. Treat sink records as provisional. Retry only a known-unaccepted retryable item within bounds. Never replay accepted or uncertain writes. Sink failure makes the result partial with reason `:sink-fault`.
+
+Pump bounded turns until input settlement, terminal stages, lifecycle dispositions and output tail coverage. Idle alone proves nothing. Release forwarding readers and resume `close!` from the runtime returned on pending. Budget exhaustion forces partial with reason `:interrupted`. Preserve responsibility for unfinished teardown and its resources. Never report successful release while pending. Batch evaluation drives nonblocking operations synchronously and cannot wait for callbacks on its own event loop.
+
+## Precedence
+
+A11 controls invocation, binding and results. Earlier runner names, stage-only caller syntax, trailing options, the five retired option keys and A4's fixed output, outcome and runtime fields are historical. A1 expansion, A2 writer settlement, A3 finite inputs, A4 bounded pumping, drainage and sink failure, A5 graph limits, A6 explicit reducer migration, A7 consumer validation, A8 migration coverage, A9 lifting and A10 conversion remain binding. Preserve v1 publication retry and accepted prefixes. Live functions generate host bindings internally. A quoted symbol alone supplies no binding. Use live values or explicit stage maps with live functions. The only active retired-key leak in §§1–10 is `:fns` at 252. Line 101 is marked prior. Line 330 describes v1 host resolution.
+
+## Cross-reference
+
+“The frontend manifest's `:yang.frontend/lowering-profile` pins the lowering profile. The selected local lowering function serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter).” Retain the A9 quotation.
+
+“Under A11 the adapter constructs a pipeline expression with `dao.stream.pipe/pipe`, placing any upstream stages before the initialized wgpu reducer. It passes declarations and that value to `dao.stream.pipe/evaluate`. Consumers inspect the named output and settlement disposition. A final writer receives a provisional copy. The merged adapter still uses the prior calling convention.” Use “a seal item with `:kind :seal` or a self-contained item with `:kind :complete`” at 320. See [current adapter](../../src/cljc/yang/postgraphics/wgpu.cljc#L276).
+
+## §7 feasibility decision
+
+**Pass for the finite linear design.** Keyed results are observations by independent readers. They add no stage ports. Embedded data and fresh logs are per-call construction over existing stream concepts. No new scheduler, graph assumption, global registry or concept-budget exception is needed.
+
+A local JVM probe of [v1](../../src/cljc/dao/stream/flow.cljc#L621) used public live normalization, boot, settlement, stepping, boundary reads and close. With input 1, an intermediate declared egress also read by the next stage yielded 2 after increment and the final egress yielded 4 after doubling. Both reached end and close returned ok. Record admitted ingress separately. This needs no private runtime handle access. The same probe confirmed cycle rejection for reused ingress. Bare unqualified references fail [literal validation](../../src/cljc/dao/stream/literal.cljc#L102). Map caller names injectively to legal qualified IDs and reverse that mapping for results. Keep functions out of IR (flow.cljc 134–183, 401–448, 587–594).
+
+**Stop and report for unrestricted declarations.** A handle alone cannot supply missing reader or writer surfaces, an attachment operation, producer settlement or proof of complete retention. A writer's acceptance need not imply local readability. A closed attachment proves only its own end. A prebuilt memory log has no attach operation. An arbitrary interior handle cannot be promised as the actual topology stream by substituting a copy. A live producer needs explicit settlement evidence and a compatible host binding. A creation spec alone cannot install a transport or backend. See [v1 boot bindings](./dao.stream.flow.md#boot-bindings-and-runtime-records), flow.cljc 535–580, 597–641, 933–955 and [DaoStream surfaces](./dao.stream.md#surfaces). Reject unsupported combinations explicitly pending a binding decision. Escalate any requirement for universal direct binding under §7. Do not edit v1.
+
+The old shell rejects declared interiors (pipe.cljc 288–312) and retries flagged sink transport errors without checking clean failure (224–248). Neither behavior establishes A11 semantics. The latter must respect [Writing](./dao.stream.md#writing) and flow.cljc 747–756. No frozen v1 amendment is required by the corrections above. Verification was source review and focused JVM probes, without a four-runtime A11 implementation test.
+
+exec
+/bin/zsh -lc 'cat docs/design/datom.world.md; nl -ba docs/design/dao.stream.flow.v2.md' in /Users/sto/workspace/datomworld
+ succeeded in 0ms:
+---
+description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+---
+
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+
+## Core Philosophy
+
+Everything is data.
+Interpretation > abstraction.
+Explicit causality > implicit assumptions.
+Restrictions are a feature.
+
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+3. **Code and State are Datoms**: Code (Universal AST) and runtime execution state are structured datoms, enabling syntax independence and structural reflection.
+4. **Everything is a Continuation**: Computation is modeled as serializable, portable continuations that can pause, travel across streams, and resume anywhere.
+
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Tuples and Datoms
+
+Tuples are elements in an open moduli space, graded by dimension $n$. A tuple can be any dimension/size.
+A datom is the canonical persistent tuple `[e a v t m]` (entity, attribute, value, transaction, metadata). Persistent facts are immutable datoms.
+Source scope belongs to the interpreter, never to an appended tuple slot. Queries keep physical sources as separate db-values and express union or joins explicitly.
+
+See [`docs/design/datom.md`](./datom.md) for full specification.
+
+## Streams
+
+`dao.stream` is an I/O monad and the system's portable I/O ABI. Functions consume streams and produce streams.
+Hosts may install arbitrary local functions, including direct I/O; their availability and migration semantics must be explicit.
+Portable behavior cannot assume them; portable side effects appear as stream emissions. Direct-I/O host modules are explicitly local and non-migratable (owner decision, 2026-10-23).
+Streams are values that can be sent through streams.
+Streams carry whatever values the consumer needs: no datom requirement, no privileged payload shape.
+
+A stream has no privileged reader, and its meaning is not in it. Any number
+of interpreters may observe the same medium, and each constructs its own
+semantics from the same batches: a `yin.vm` evaluator observing a program
+stream constructs CESK state and executes it; `dao.space.index` observing
+the very same stream materializes covered indexes, so `dao.space.query/q`
+answers Datalog over the program as it grows. Neither knows the other
+exists. The medium is their only coupling, and each observer's ignorance of
+the other is load-bearing: the evaluator never consults an index to run,
+and the index never evaluates a form to index it. This is how axiom 2
+becomes architecture: one stream, many interpretations, none of them
+the stream's own.
+
+Functions can take anything and return anything.
+Agents are functions, closures, or continuations in `yin.vm` that communicate portably with the outside world through `dao.stream`. Portable agent behavior is specified through stream effects; host-local functions may also perform direct I/O.
+
+See [`docs/design/dao.stream.md`](./dao.stream.md) for full stream specification.
+See [`docs/design/yin.vm.streams-all-the-way-down.md`](./yin.vm.streams-all-the-way-down.md) for VM architecture.
+
+### Host Boundaries
+
+A host boundary is the dao.stream abstraction boundary; implementations do not add contracts.
+[datom.world.abi.md](./datom.world.abi.md) owns the doctrine, owner rulings, taxonomy, floor and custody rules.
+
+## Architectural Commitments
+
+- **`dao.jing` is syntax, agents are semantics**: the content-addressed encoding stays passive and payload-agnostic.
+- **Macros are stream topology**: an evaluator knows nothing about macro expansion; expansion happens on the syntax side of a medium boundary, upstream of any evaluator.
+- **Peer observers, one stream**: a generic evaluator and `dao.space` independently observe the same stream topic, as described under Streams. This is not a claim about any two consumers regardless of what they consume.
+- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+
+## Design Principles
+
+Code quality is measured by malleability: how cheaply can changes adapt without breaking promises?
+Stigmergic coordination emerges from sharing data across streams.
+
+**Systems emerge from interpreters of pure data.** Streams are the
+composition medium; each interpreter gives the same data a perspective
+without collapsing interpretation into execution or owning the truth.
+
+- `dao.space` emerges from `dao.space.index` and `dao.space.query` over
+  ordinary streams.
+- ShiBi capability, metering, and budget emerge from different
+  interpreters over the same tuples; no token object is stored.
+- The four VMs interpret one Universal AST; many syntaxes feed that AST.
+- The semantic AST in `dao.space` is queryable facts projected by the
+  auto-index observer.
+- Client and server are roles in one stigmergic behavior implemented by
+  interpreters, not distinct kinds of nodes.
+
+**Derive, don't persist.** Before adding a tag, slot, or field to any
+canonical content-hashed structure (an AST grammar, a datom schema, a row
+shape), check whether a correctly scoped Datalog query over
+`dao.space.query/q` can already compute the fact. If it can, it belongs as a
+query or projection: new persisted structure migrates every downstream
+consumer and duplicates authority over a fact a query derives fresh. The
+retired `:global` tag in
+[`docs/design/yin.vm.code-as-tuples.md`](./yin.vm.code-as-tuples.md) is the
+case study, including the scoping bug that a naive query introduced.
+
+See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+See [`docs/agents/vocabulary.md`](../agents/vocabulary.md) for domain vocabulary reference (biology, economics, physics, philosophy).
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+     1	# DaoStream Flow v2 — Declarative pipelines
+     2	
+     3	A1–A8 ratified with amendments. A9–A11 are owner directives. A11 implementation pending. v1 remains frozen.
+     4	
+     5	## 1. Purpose
+     6	
+     7	Unix pipelines (`a | b | c`) are the ergonomics target. Call `flow/pipe` to construct a pipeline expression. The pipeline is the assembled topology. A stream carries records. Only `flow/evaluate` runs the pipeline.
+     8	
+     9	**Concept budget (owner law).** v2 may introduce no new concepts. Everything an interpreter
+    10	is or does must reduce to concepts the caller already has: an interpreter is a curried
+    11	function (A9); evaluation lowers the pipeline expression to an inert `(-> ...)` list; `evaluate` is function application; settlement is `:complete`/`:partial` (exit
+    12	codes). The reducer contract is the declared escape hatch for stateful stages — the same
+    13	function with its state made explicit, not a new kind of thing. Any amendment that would add
+    14	a concept beyond this set must justify why an existing concept cannot express it. (Test: does
+    15	Rama-style ceremony creep in — module declarations, depot and topology types, var bindings,
+    16	partitioner ops? Reject.)
+    17	
+    18	**Names and calls**
+    19	
+    20	Use `[dao.stream.pipe :as flow]` and `[dao.stream.flow :as engine]`. Throughout the examples spell v1 keys with `::engine/`, including disposition, reason, state, emit, outcome and pending. Keep their actual namespace `dao.stream.flow`.
+    21	
+    22	```clojure
+    23	(flow/evaluate {:streams {:numbers [1 2 3]}}
+    24	               (flow/pipe :numbers (partial * 2) inc :results))
+    25	;; => {::engine/disposition :complete :numbers [1 2 3] :results [3 5 7]}
+    26	
+    27	(def p (flow/pipe :numbers (partial * 2) :doubled inc :results))
+    28	(flow/evaluate {:streams {:numbers [1 2 3]}} p)
+    29	;; => {::engine/disposition :complete :numbers [1 2 3]
+    30	;;     :doubled [2 4 6] :results [3 5 7]}
+    31	
+    32	(flow/evaluate (flow/pipe [1 2 3] inc))
+    33	;; => {::engine/disposition :complete :results [2 3 4]}
+    34	```
+    35	
+    36	`flow/pipe` evaluates argument expressions once in order and captures their values. It never invokes stages, realizes a captured sequence, creates streams or runs evaluation. No trailing options. Evaluation accepts `{:streams declarations}` and an expression. With embedded input, omission or `{}` means empty declarations. Start with a name or finite data or ended readable. Follow with one or more stages, optionally naming each output. Insert anonymous logs between adjacent stages. Only the lowered v1 list strictly alternates. A missing final name or direct final writer implies `:results`. Reject collisions, repeated logical streams and reserved v1 names. Resolve undeclared names to fresh memory logs per evaluation. An unbound named ingress starts empty and is settled explicitly. Return each named stream's observed vector, including empty vectors on partial, plus disposition and reason on partial. Omit anonymous logs.
+    37	
+    38	Evaluation writes the finite input to `:numbers`, signals writer settlement, doubles each value and increments it into `:results`. The owner closes the created ingress after lifecycle publication.
+    39	
+    40	## 2. The three layers
+    41	
+    42	1. **Functions.** A stage supplies a live unary function or declared reducer.
+    43	2. **Linear surface.** Evaluation inserts a shared stream between adjacent stages.
+    44	3. **Graphs.** Fan-out, taps and feedback require explicit v1 graph wiring. Each multi-input invocation receives one event at a time. A join buffers and matches inputs explicitly in application state. v1 supplies no barrier scheduler.
+    45	
+    46	## 3. Law 1 — the unary normal form
+    47	
+    48	Each stage has one input stream and one output stream. A reducer may emit multiple records on that stream. Evaluation reports published records and settlement. Reducer state stays internal unless explicitly emitted. No end callback runs.
+    49	
+    50	The consumer distinguishes tagged records such as `[:artifact a]` and `[:diagnostic d]` on the same stream. The v1 two-port IR remains available at the graph layer.
+    51	
+    52	## 4. Law 2 — payload agnosticism (inherited, restated)
+    53	
+    54	**Interpreter boundary**
+    55	
+    56	An interpreter is a curried function. Applied to a value it answers a value. Evaluation lifts plain unary functions. Only a nil return drops an item. A9 reserves exactly the bare values `:seal` and `:complete` in this adapter. It consumes them without invoking the function or forwarding them. Explicit reducers receive every item. Maps such as `{:kind :seal}` are ordinary payloads even upstream of a reducer. Neither the engine nor the adapter inspects domain fields. A caller needing literal keyword transparency must use an explicit reducer. Absolute opacity at the plain adapter would require changing A9.
+    57	
+    58	## 5. The consumer commitment gate (a pattern, not core)
+    59	
+    60	Settlement describes execution. The consumer separately validates the whole expected multiset before any effect. For wgpu, require exactly one expected artifact and its matching diagnostic, with no extra records. Clean completion without an artifact means `:premature-end`. Partial commits nothing.
+    61	
+    62	```clojure
+    63	(defn verdict [{::engine/keys [disposition] :keys [results]} a d]
+    64	  (cond
+    65	    (not= :complete disposition) :rejected
+    66	    (not-any? #(and (vector? %) (= :artifact (first %))) results) :premature-end
+    67	    (= (frequencies results) (frequencies [[:artifact a] [:diagnostic d]])) :commit
+    68	    :else :rejected))
+    69	```
+    70	
+    71	Only on `:commit` may the consumer publish presentation and diagnostic effects via streams. Direct GPU or logging calls require an explicitly installed local, non-migratable boundary ([host-boundary §2.2](./dao.stream.host-boundary.md#22-statement)). Published mutable storage stays frozen per §2.4.
+    72	
+    73	The merged `dao.stream.pipe` implements the prior calling convention. The A11 migration is pending. v1 requires lifecycle publication for every run. Optional publication remains an unratified v1.1 proposal.
+    74	
+    75	## 6. `flow/evaluate` and `flow/pipe` (A11 surface)
+    76	
+    77	Use the wrapped declarations argument from §1. The named intermediate remains observable.
+    78	
+    79	```clojure
+    80	(def p (flow/pipe :numbers (partial * 2) :doubled inc :results))
+    81	(flow/evaluate {:streams {:numbers [1 2 3]}} p)
+    82	;; => {::engine/disposition :complete :numbers [1 2 3]
+    83	;;     :doubled [2 4 6] :results [3 5 7]}
+    84	```
+    85	
+    86	**Binding and settlement**
+    87	
+    88	Resolve handles by declared role before seq conversion. In declarations use a tagged v1 stream literal for creation specs to distinguish them from ordinary map data. Use finite A10 data only at ingress. A leading map is data. Convert during evaluation. An ended, complete-history readable can supply a finite copy. Stop writing the fresh ingress and signal its canonical ID and writer identity on its settlement stream. Closing an A10 source does not settle the new ingress. Never close borrowed handles.
+    89	
+    90	Use supported complete-retention creation specs with compatible boundary roles and explicitly available host capabilities. A named final writer requests post-settlement delivery of the collected vector. Preserve that vector under its name even if delivery fails. It records pipeline output, not a receipt. Treat sink records as provisional. Retry only a known-unaccepted retryable item within bounds. Never replay accepted or uncertain writes. Sink failure makes the result partial with reason `:sink-fault`.
+    91	
+    92	Pump bounded turns until input settlement, terminal stages, lifecycle dispositions and output tail coverage. Idle alone proves nothing. Release forwarding readers and resume `close!` from the runtime returned on pending. Budget exhaustion forces partial with reason `:interrupted`. Preserve responsibility for unfinished teardown and its resources. Never report successful release while pending. Batch evaluation drives nonblocking operations synchronously and cannot wait for callbacks on its own event loop.
+    93	
+    94	A direct final writer receives the same provisional delivery under the implicit name `:results`. A throwing stage yields `::engine/disposition :partial` and `::engine/reason :producer-fault`. Consumers retain the accepted prefix for inspection only.
+    95	
+    96	### 6.1 Worked example
+    97	
+    98	With verified pins, valid member maps and a matching seal for generation g, use the existing [wgpu implementation](../../src/cljc/yang/postgraphics/wgpu.cljc#L239) as the reducer definition. Here a and d denote its expected artifact and matching diagnostic.
+    99	
+   100	```clojure
+   101	(def render (flow/stateful yang.postgraphics.wgpu/transform
+   102	                           {:generation g :pins pins :members [] :bytes-used 0}))
+   103	(def pipeline (flow/pipe :numbers render :results))
+   104	(flow/evaluate {:streams {:numbers [m1 m2 seal]}} pipeline)
+   105	;; => {::engine/disposition :complete :numbers [m1 m2 seal]
+   106	;;     :results [[:artifact a] [:diagnostic d]]}
+   107	
+   108	(flow/evaluate {:streams {:numbers [m1 m2 seal m3]}} pipeline)
+   109	;; => {::engine/disposition :partial ::engine/reason :producer-fault
+   110	;;     :numbers [m1 m2 seal m3] :results [[:artifact a] [:diagnostic d]]}
+   111	```
+   112	
+   113	A self-contained complete item supplies its own members with no accumulated members. Both terminal forms emit both records. Every subsequent item faults. Accepted publications survive the fault (flow.cljc 867–907, test/dao/stream/pipe_test.cljc 89–100).
+   114	
+   115	Apply the [consumer gate](#5-the-consumer-commitment-gate-a-pattern-not-core) to both evaluations. Given the expected `a` and `d`, `verdict` returns `:commit` for the first and `:rejected` for the second, despite identical output records.
+   116	
+   117	The same linear surface accepts unary compiler functions (§4).
+   118	
+   119	```clojure
+   120	(flow/evaluate {:streams {:source source-forms}}
+   121	               (flow/pipe :source yang.compiler/parse yang.compiler/lower yang.compiler/emit :out))
+   122	```
+   123	
+   124	The arithmetic stages use the plain adapter (A9).
+   125	
+   126	```clojure
+   127	(flow/evaluate {:streams {:numbers [1 2 3]}}
+   128	               (flow/pipe :numbers (partial * 2) inc :results))
+   129	;; => {::engine/disposition :complete :numbers [1 2 3] :results [3 5 7]}
+   130	```
+   131	
+   132	In a mixed pipeline, `prepare-item` preserves generation and terminal maps for the initialized reducer `render`.
+   133	
+   134	```clojure
+   135	(flow/evaluate {:streams {:numbers source-items}} (flow/pipe :numbers prepare-item render :results))
+   136	```
+   137	
+   138	### 6.2 `flow/pipe` — the pipeline expression (A11 surface)
+   139	
+   140	The macro captures values as specified in §1. Only evaluation resolves names and inserts anonymous logs between adjacent stages.
+   141	
+   142	```clojure
+   143	;; Capture data now. Evaluation creates and settles ingress.
+   144	(flow/pipe [1 2 3] inc #(* 2 %) :results)
+   145	
+   146	;; At evaluation, keywords resolve to declared streams or fresh memory logs.
+   147	(flow/pipe :numbers inc #(* 2 %) :results)
+   148	```
+   149	
+   150	Clojure supplies no built-in infix pipeline semantics for the vertical bar. The portable constructor is `flow/pipe`.
+   151	
+   152	## 7. What stays v1
+   153	
+   154	Evaluation uses `normalize-live` for live callables, `normalize` for inert documents, and v1 `validate-ir`, `boot!`, `step!`, `close!`.
+   155	
+   156	If a v2 need cannot be expressed
+   157	through v1's public primitives, implementation stops and reports — that is a v1 gap finding,
+   158	never a license to edit `flow.cljc` inside a consumer round.
+   159	
+   160	### 7.1 Feasibility decision
+   161	
+   162	**Pass for the finite linear design.** Keyed results are observations by independent readers. They add no stage ports. Embedded data and fresh logs are per-call construction over existing stream concepts. No new scheduler, graph assumption, global registry or concept-budget exception is needed.
+   163	
+   164	A local JVM probe of [v1](../../src/cljc/dao/stream/flow.cljc#L621) used public live normalization, boot, settlement, stepping, boundary reads and close. With input 1, an intermediate declared egress also read by the next stage yielded 2 after increment and the final egress yielded 4 after doubling. Both reached end and close returned ok. Record admitted ingress separately. This needs no private runtime handle access. The same probe confirmed cycle rejection for reused ingress. Bare unqualified references fail [literal validation](../../src/cljc/dao/stream/literal.cljc#L102). Map caller names injectively to legal qualified IDs and reverse that mapping for results. Keep functions out of IR (flow.cljc 134–183, 401–448, 587–594).
+   165	
+   166	**Stop and report for unrestricted declarations.** A handle alone cannot supply missing reader or writer surfaces, an attachment operation, producer settlement or proof of complete retention. A writer's acceptance need not imply local readability. A closed attachment proves only its own end. A prebuilt memory log has no attach operation. An arbitrary interior handle cannot be promised as the actual topology stream by substituting a copy. A live producer needs explicit settlement evidence and a compatible host binding. A creation spec alone cannot install a transport or backend. See [v1 boot bindings](./dao.stream.flow.md#boot-bindings-and-runtime-records), flow.cljc 535–580, 597–641, 933–955 and [DaoStream surfaces](./dao.stream.md#surfaces). Reject unsupported combinations explicitly pending a binding decision. Escalate any requirement for universal direct binding under §7. Do not edit v1.
+   167	
+   168	The old shell rejects declared interiors (pipe.cljc 288–312) and retries flagged sink transport errors without checking clean failure (224–248). Neither behavior establishes A11 semantics. The latter must respect [Writing](./dao.stream.md#writing) and flow.cljc 747–756. No frozen v1 amendment is required by the corrections above. Verification was source review and focused JVM probes, without a four-runtime A11 implementation test.
+   169	
+   170	## 8. Portability
+   171	
+   172	Four runtimes (CLJ, CLJS, CLJD, Jolt). No `array-map` (undefined in `cljd.core`). Reader
+   173	conditionals in `:cljd` → `:jolt` → `:cljs`/`:default` order when required.
+   174	No new transport. No schema change to `:lifecycle` records.
+   175	
+   176	Construct metadata-free lists programmatically. The collection metadata restriction applies to topology and IR, including init. Payloads remain opaque.
+   177	
+   178	## 9. Non-goals
+   179	
+   180	Incremental evaluation, durable replay and distribution are outside the batch contract. The linear surface excludes multiple inputs, multiple outputs, feedback and interpreter-specific hooks. v2 makes no performance claims.
+   181	
+   182	## 10. Migration example (the wgpu re-target, for scale)
+   183	
+   184	With the verified inputs from §6.1, use the initialized reducer.
+   185	
+   186	```clojure
+   187	(def render (flow/stateful yang.postgraphics.wgpu/transform
+   188	                           {:generation g :pins pins :members [] :bytes-used 0}))
+   189	(def pipeline (flow/pipe :numbers render :results))
+   190	(flow/evaluate {:streams {:numbers [m1 m2 seal]}} pipeline)
+   191	;; => {::engine/disposition :complete :numbers [m1 m2 seal]
+   192	;;     :results [[:artifact a] [:diagnostic d]]}
+   193	```
+   194	
+   195	### 10.1 Migration completeness
+   196	
+   197	Adapt transform to the initialized control reducer. Convert legacy port pairs to tagged records on one stream. Emit both records at seal or self-contained complete. Keep reading to detect trailing input. Apply the exact consumer gate and update Postgraphics v11 §5.0.
+   198	
+   199	## Precedence
+   200	
+   201	The following ruling cites line numbers in the reviewed A11 draft, before these corrections.
+   202	
+   203	A11 controls invocation, binding and results. Earlier runner names, stage-only caller syntax, trailing options, the five retired option keys and A4's fixed output, outcome and runtime fields are historical. A1 expansion, A2 writer settlement, A3 finite inputs, A4 bounded pumping, drainage and sink failure, A5 graph limits, A6 explicit reducer migration, A7 consumer validation, A8 migration coverage, A9 lifting and A10 conversion remain binding. Preserve v1 publication retry and accepted prefixes. Live functions generate host bindings internally. A quoted symbol alone supplies no binding. Use live values or explicit stage maps with live functions. The only active retired-key leak in §§1–10 is `:fns` at 252. Line 101 is marked prior. Line 330 describes v1 host resolution.
+   204	
+   205	---
+   206	
+   207	## Ratification (Architect ruling 1797917000000 — RATIFIED-WITH-AMENDMENTS; verified against flow.cljc + memory_log.cljc source, not docs)
+   208	
+   209	For the A1–A8 batch design, the v2 layer is feasible purely over v1’s public primitives. v1 remains frozen. The historical amendments below use the original runner names and namespace alias. See [Precedence](#precedence) for their binding scope.
+   210	
+   211	The following amendments (A1-A8) are folded with their exact ruling text; read the full
+   212	ruling at collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md
+   213	for the load-bearing source citations.
+   214	
+   215	- **A1 — pipe surface + auto-wiring (replaces §6 "Pipe")**: a stage-only `(-> stage)` list is NOT a valid v1 pipeline (lowering requires even count ≥4); `run` expands a lone stage into `(-> ingress stage egress)` and creates ingress/egress/lifecycle memory logs itself (memory-log has no `attach!` — sink output is a post-settlement pipe-level copy).
+   216	- **A2 — input-writer ownership (replaces §6 "Input")**: the ingress writer has no `close!` in v1 (flow.cljc:474-491); "close IS EOF" is `run`'s internalized settlement: stop appending, signal the settlement stream `{::flow/stream id :dao.stream/identity (...) ::flow/writer-settled? true}`; flow owner-closes the created log.
+   217	- **A3 — input forms**: collection shorthand (written-then-settled) and owned readable (must be finite/ended — `:end` only when closed, memory_log.cljc:146-147); an infinite readable is refused at run.
+   218	- **A4 — output modes + disposition folding (replaces §6 "Blocking"/"Output")**: collect-or-sink per call; sink delivery is a post-settlement pipe-level copy whose failure folds into the disposition; termination predicate = input settled AND outputs drained; budget exhaustion folds into `:partial` so the consumer gate stays sound; return map pinned: superseded by A11 keyed returns (Precedence).
+   219	- **A5 — layer claims corrected (§2/§3)**: v1 has no barrier-join scheduler (multi-input fires per item); fan-out is a v1 multi-pipeline `boot!` capability, not expressible through `run`'s single-pipe form.
+   220	- **A6 — defstage CUT from this spec (replaces §10)**: cannot remove host `:fns` portably (boot! resolves solely through `:fns`; no namespace loading per v1:367-372); the example must use explicit stage maps; §10.1 migration-completeness clause added (adapters re-tag port pairs into one-stream tagged records; `transform` adapts to the reducer contract; `:seal` emits at seal — no end callback; `:premature-end` is the consumer verdict on `:complete` + absent artifact; the gate is single-stream two-kind, superseding the two-stream gate).
+   221	- **A7 — commitment-gate precision (replaces §5)**: single-stream two-kind provisional records; commit requires disposition `:complete` AND the expected record multiset present; `:partial` commits nothing; the two-stream gate from the prior review is superseded.
+   222	- **A8 — migration completeness (§10.1)**: the wgpu adapter round must enumerate: transform→reducer adaptation, port-pair→tagged-record re-tagging, the seal-emission form, the consumer gate rewrite, and the §5.0 doc follow-up.
+   223	
+   224	### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+   225	
+   226	#### Interpreter
+   227	
+   228	An interpreter is a curried function. Applied to a value it answers a value. A partially applied function awaiting one argument qualifies. The [interpreter boundary](#4-law-2--payload-agnosticism-inherited-restated) in §4 defines the plain adapter’s nil and reserved-value rules.
+   229	
+   230	Use `(flow/stateful reducer init)` for stateful or aggregating stages. Evaluation passes each item to the explicit reducer with its state. The reducer returns `::engine/state` and may supply `::engine/emit`. Only emitted records are published. Evaluation manages cursors, pumping, backpressure and settlement.
+   231	
+   232	### A10 — finite seqable data converts to a settled dao.stream (owner directive 2026-12-22)
+   233	
+   234	Finite seqables include empty collections and nil. Strings are refused. The caller guarantees finiteness unless a limit is supplied.
+   235	
+   236	The dao.stream constructor `from-seq` appends values in sequence order (map entries for maps), refuses non-seqables other than nil and rejects input exceeding a supplied `:limit`. It signals writer settlement after the last append, including for empty input. Evaluation converts embedded data and ingress data in `{:streams declarations}` under §6. Copying an ended readable requires separate settlement of the fresh ingress.
+   237	
+   238	### A11 — the declarative surface: declarations + pipe expression (owner directive 2026-12-23)
+   239	
+   240	A11 supersedes the prior caller options `:input`, `:pipe`, `:fns`, `:collect` and `:sink`. See [Precedence](#precedence).
+   241	
+   242	```clojure
+   243	(def p (flow/pipe :numbers (partial * 2) :doubled inc :results))
+   244	(flow/evaluate {:streams {:numbers [1 2 3]}} p)
+   245	;; => {::engine/disposition :complete :numbers [1 2 3]
+   246	;;     :doubled [2 4 6] :results [3 5 7]}
+   247	```
+   248	
+   249	Construction captures the pipeline expression (§1, §6.2). Evaluation binds the wrapped declarations, observes every named stream and returns the keyed vectors with settlement (§6). The binding limits in §7.1 apply.
+
+exec
+/bin/zsh -lc "nl -ba docs/design/dao.postgraphics.v11.md | sed -n '293,341p'; nl -ba docs/design/dao.stream.md | sed -n '787,800p'; git diff --stat HEAD"'^1 HEAD; git show HEAD''^1:docs/design/dao.stream.flow.v2.md | sed -n '"'330,410p'; sed -n '239,298p' src/cljc/yang/postgraphics/wgpu.cljc" in /Users/sto/workspace/datomworld
+ succeeded in 0ms:
+   293	## 5. Layer 2 — yang.postgraphics compilers
+   294	
+   295	### 5.0 Selection and lossless static compilation
+   296	
+   297	The manifest’s `:interpreter` pins the lowering function that serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter). In the words of A9, “An interpreter is a curried function. Applied to a value it answers a value.”
+   298	
+   299	Use the immutable [yang.frontend catalog](../../src/cljc/yang/frontend.cljc) for compiler selection. For SPI 1 the grammar package describes the structured visual input schema and entry shapes. No lexer, parser or text round trip is required. The semantic profile in §2.1.1 and the following target manifest have separate identities. Here the target lowering profile points to a verified bundle of generator revisions, specialization policy and contributor exports such as `{:domain :scene :module :hash/scene-compiler :exports {:lower :scene/segments}}`. Verify role and signature against the semantic schema before compiling.
+   300	
+   301	```edn
+   302	{:yang.frontend/id :yang.postgraphics/wgpu
+   303	 :yang.frontend/spi 1 :yang.frontend/revision "1"
+   304	 :yang.frontend/language :dao.postgraphics/visual
+   305	 :yang.frontend/grammar {:yang.grammar/package :hash/visual-schema
+   306	                         :yang.grammar/entries {:world :dao.postgraphics/world
+   307	                                                :view :dao.postgraphics.view/viewer}
+   308	                         :yang.grammar/export-profile :dao.postgraphics/visual}
+   309	 :yang.frontend/options-schema :hash/compiler-options
+   310	 :yang.frontend/lowering-profile :hash/yang-postgraphics-wgpu-lowering
+   311	 :yang.frontend/runtime-profile :hash/nao-wgpu-command-profile
+   312	 :yang.frontend/support-profile :hash/nao-wgpu-support}
+   313	```
+   314	
+   315	Validate portable data with `yang.frontend/validate`. Resolve fixture aliases to verified Jing addresses in production. `install` returns a new catalog keyed by [id revision] or a typed refusal on conflict. Keep local function bindings beside manifests and out of portable data. Pin the catalog and select by ID, revision and required profile pins. Consume `{:status :ok :manifest m :binding b}` locally. Forward refusals such as `{:status :refused :reason :yang.frontend/incompatible :id :yang.postgraphics/wgpu}` with evidence. Never guess an ambiguous revision. Separately verify closure exports and compare support requirements with terminal capabilities. Preserve the manifest address, profile, selected revisions and input/output addresses in derivations.
+   316	
+   317	The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu.cljc) compiles **one lossless input per stage** under the standard [dao.stream.flow settlement rules](./dao.stream.flow.v2.md).
+   318	`yang.postgraphics.wgpu/evaluate` passes a finite collection or ended readable to `dao.stream.pipe/evaluate`, pipes it through optional upstream plain functions or reducers and then the wgpu reducer, and collects output or sends it to a sink.
+   319	
+   320	A `:seal` for accumulated members or a self-contained `:complete` input triggers generation compilation and emits provisional records `[[:artifact a] [:diagnostic d]]`. The reducer keeps reading so any trailing item faults the generation.
+   321	Downstream consumers commit only when the settlement disposition is `:complete` and the record multiset contains exactly one expected artifact and its matching diagnostic, with nothing else. A `:partial` disposition commits nothing, even if both records arrived. On clean `:complete` settlement without an artifact, the consumer reports `:premature-end`.
+   322	
+   323	For stages that still use [yang.stage](../../src/cljc/yang/stage.cljc), keep **one lossless input per stage**. Supply all dependencies as resolved values in a work item or pinned initial state. The transform never reads another port or fetches an address. Its signature is `(transform state value) → [state' [[port value] ...]]`. Example return value after one static work item:
+   324	
+   325	```edn
+   326	[{:compiled 1}
+   327	 [[:yang.postgraphics/artifact {:source :asset/fox :profile :profile/menu
+   328	                                :interpreter :hash/yang-postgraphics-wgpu-lowering
+   329	                                :capabilities :hash/display7 :output :hash/mesh}]
+   330	  [:yang.postgraphics/diagnostic {:status :ok :source :asset/fox}]]]
+   331	```
+   332	
+   333	1. Elaborate schemas, closures and immutable assets from sealed, finite `:complete` generations. Validate versions and the semantic dependency DAG.
+   334	2. Specialize restricted Yin UAST to WGSL per §2.1.2. Lower static meshes, paths, fonts and image definitions. Retain reusable data independently of display cadence.
+   335	3. Compile explicit static render-graph templates, pass constraints and pipeline descriptors. Preserve authored scope edges. Publish a complete artifact set keyed by input, profile, compiler and capability revisions only after all dependencies succeed. Physical pipelines are created by Layer 3.
+   336	
+   337	`yang.stage/open` uses `stream/anchor-oldest`. `step` flushes the outbox first. A full output retains the identical pending value, a blocked read preserves cursor and state, and end closes this input run. An unexpected read outcome including a gap raises a stage error. The driver faults that compilation generation and never publishes partial artifacts. Bound generation size and fan-out because step runs until blocked, full or ended. Run static work outside the display turn. This API has no multi-input join or evicting-gap adoption.
+   338	
+   339	A `yang.stage` transform either emits one atomic artifact-set record for a self-contained dependency-closed item or accumulates a bounded generation in its own state. In the latter case only an explicit in-band data item such as `{:kind :seal :generation 7 :count 12}` triggers validation of membership, count and closure and emission of the single complete record. Reject duplicate seals or trailing members. `yang.stage/step` flushes emissions after each input and transitions directly to `:status :end` on `:dao.stream/end` without calling `transform`. An unsealed pending generation at end is a driver fault, never a commit.
+   340	
+   341	### 5.1 Portable geometry and typography
+   787	transition or does not return therefore has no firing condition for
+   788	`transport-error` and excludes it like any other outcome.
+   789	
+   790	## Composition
+   791	
+   792	DaoStream defines only streams, cursors, and the operations above. In a pipeline, Flow reads with its cursor, applies the interpreter and appends emitted values to an ordinary output stream. Streams carry the values between stages.
+   793	
+   794	A forwarder between streams is a single step (not a callback loop) over the
+   795	transport-agnostic stream algebra. Because the stream never blocks, cadence is
+   796	owned by the composition-supplied driver that repeatedly calls the step,
+   797	yielding execution as needed by the host runtime.
+   798	
+   799	Flow control (a reader pausing a sender) is an interpreter's concern. A pause
+   800	has to be a lease and not a switch to avoid permanently stuck states. Those
+ docs/design/dao.stream.flow.v2.md | 407 ++++++++++++--------------------------
+ docs/design/dao.stream.md         |   5 +-
+ 2 files changed, 126 insertions(+), 286 deletions(-)
+- **A5 — layer claims corrected (§2/§3)**: v1 has no barrier-join scheduler (multi-input fires per item); fan-out is a v1 multi-pipeline `boot!` capability, not expressible through `run`'s single-pipe form.
+- **A6 — defstage CUT from this spec (replaces §10)**: cannot remove host `:fns` portably (boot! resolves solely through `:fns`; no namespace loading per v1:367-372); the example must use explicit stage maps; §10.1 migration-completeness clause added (adapters re-tag port pairs into one-stream tagged records; `transform` adapts to the reducer contract; `:seal` emits at seal — no end callback; `:premature-end` is the consumer verdict on `:complete` + absent artifact; the gate is single-stream two-kind, superseding the two-stream gate).
+- **A7 — commitment-gate precision (replaces §5)**: single-stream two-kind provisional records; commit requires disposition `:complete` AND the expected record multiset present; `:partial` commits nothing; the two-stream gate from the prior review is superseded.
+- **A8 — migration completeness (§10.1)**: the wgpu adapter round must enumerate: transform→reducer adaptation, port-pair→tagged-record re-tagging, the seal-emission form, the consumer gate rewrite, and the §5.0 doc follow-up.
+
+### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+
+#### Interpreter
+
+**An interpreter is a curried function.** Applied to a value it answers a value. A
+partially-applied n-ary function is an interpreter for its remaining argument. Placed in a
+pipe, an interpreter interprets a dao.stream: flow delivers each value of the stream to it
+and publishes the state the pipe reaches at settlement. That final state is interpreted as
+an algebraic effect only at the boundary (never inside flow or pipe). Returning nil drops
+the value (filter form). Stateful or aggregating interpreters take the declared reducer
+form `(state, item) → {state, emit}` as the escape hatch (A9); control items (:seal,
+:complete) are visible only to reducer-form interpreters.
+Instances: `inc` is an interpreter; a partially-applied parser awaiting its input is one;
+the Jolt runtime is one (program → state → input → next state + boundary effects) — the
+runtime executes interpreters; it is not a different concept.
+
+`pipe` wraps bare functions automatically and faults on throws. The v1 forms
+(`fn-with-:reducer-map` or reducer stage maps) pass through unwrapped. Declare a reducer
+for stages such as wgpu or a compiler with an error cap. Flow owns cursors,
+pumping, backpressure and settlement.
+
+### A10 — any seqable value converts to a settled dao.stream (owner directive 2026-12-22)
+
+A constructor (`from-seq`) takes any Clojure seq-able value — vectors, lists, lazy seqs,
+maps (as k/v entry pairs), sets, Java Iterables, anything answering `(seq x)` non-nil — and
+answers a dao.stream containing exactly those values, **already settled** (finite by
+definition: a seq that fully realizes has an end, so the settlement record follows the last
+append immediately — the A2 protocol applied by the constructor itself). `nil` yields an
+empty settled stream. Inapplicable values (non-seqable: numbers, strings-as-scalars unless a
+chars convention is chosen and documented, records without seq semantics) are refused or
+conventioned explicitly in the docstring, never guessed. Infinite/lazy-unbounded seqs: the
+constructor realizes on append, so the CALLER owns finiteness; an optional `:limit` bound
+refuses beyond the cap rather than hanging. `flow/evaluate` {:streams {...}} seqable values and data-first
+`flow/pipe` positions use this constructor for data-form inputs (§6/A11); it lives at the
+dao.stream layer, not flow's —
+data-becomes-stream is a stream fact, not a flow fact.
+
+### A11 — the declarative surface: declarations + pipe expression (owner directive 2026-12-23)
+
+The v2 surface is TWO forms, replacing the earlier `:input`/`:pipe`/`:fns` option-key surface
+(which the merged `dao.stream.pipe` currently implements — rework required to land this):
+
+```clojure
+(def p (flow/pipe :numbers yang.postgraphics.wgpu/transform #(* 2 %) :results))
+;; p is a VALUE — the pipe expression. Nothing runs. Never self-executes.
+
+(flow/evaluate {:streams {:numbers (from-seq [m1 seal])
+                          :results (memory-log)}}
+               p)
+;; binds the declarations to the expression, blocks to settlement, and returns
+;; KEYED BY EVERY NAMED STREAM in the expression plus the disposition:
+;; => {:numbers [...] :results [[:artifact a] [:diagnostic d]]
+;;     ::flow/disposition :complete}
+```
+
+- **`flow/pipe`** is the EXPRESSION. Positions alternate stream names (keywords) and
+  interpreters (any unary function value — `inc`, `#(* 2 %)`, a partial application; nil
+  drops; control items reach only reducer-form stage maps). It constructs the expression
+  value and never evaluates itself. Standalone construction is legal at any time; a data
+  collection may lead the positions, embedding the values as an auto-ingress (A10).
+- **`flow/evaluate`** is the RUNTIME. Its first parameter is the streams map — the
+  DECLARATIONS: each name maps to a creation spec (transport, durability, boundary), a
+  pre-built handle, or a plain seqable value (converted per A10). Names referenced by the
+  pipe resolve against this map; undeclared names auto-create anonymous memory-logs. Missing
+  map (or empty) is legal when the pipe embeds its own data. `evaluate` blocks to settlement
+  and answers a map keyed by EVERY NAMED STREAM in the expression — intermediate values stay
+  debuggable (owner rationale) — plus `::flow/disposition` and `::flow/reason` on partial.
+- Engine semantics of A1–A10 (settlement internalization, bounded pumping, backpressure
+  retry, fault propagation, unary normal form, payload agnosticism, concept budget) remain
+  binding unchanged; this amendment re-specifies only the CALLER SURFACE. The prior
+  `:input`/`:pipe`/`:fns`/`:collect`/`:sink` option keys are RETIRED from the surface and
+  become internal construction details of `evaluate`'s implementation.
+(defn- compile-set
+  [pins members]
+  (let [ids (set (map :id members))]
+    (check (and (= (count ids) (count members)) (every? pins [:source :profile :interpreter :capabilities])) :membership)
+    (loop [todo members artifacts {}]
+      (if (seq todo)
+        (let [ready? #(every? (partial contains? artifacts) (:dependencies %))
+              ready (filterv ready? todo)]
+          (check (seq ready) :closure)
+          (recur (filterv (complement ready?) todo) (into artifacts (map (partial compile-member pins)) ready)))
+        (let [record (assoc pins :artifacts artifacts)]
+          (check (<= (bytes/length (jing/canonical-bytes record)) 67108864) :artifact-size)
+          [[:artifact (assoc record :output (address record))]
+           [:diagnostic {:status :ok :source (:source pins)}]])))))
+
+
+(defn transform
+  "Emit both provisional records at seal or complete. Keep reading so any
+   trailing item faults the generation."
+  [{:keys [pins generation members sealed bytes-used] :as state} item]
+  (check (not sealed) :after-seal)
+  (check (= generation (:generation item)) :generation)
+  (let [total (+ bytes-used (bytes/length (jing/canonical-bytes item)))
+        state (assoc state :bytes-used total)]
+    (check (<= total 67108864) :generation-size)
+    (case (:kind item)
+      :complete (do (check (and (empty? members) (vector? (:members item))
+                                (<= (count (:members item)) 4096)) :membership)
+                    {::flow/state (assoc state :sealed true)
+                     ::flow/emit (compile-set pins (:members item))})
+      :seal (do (check (= (count members) (:count item)) :seal-count)
+                {::flow/state (assoc state :sealed true :members [])
+                 ::flow/emit (compile-set pins members)})
+      (do (check (< (count members) 4096) :generation-size)
+          {::flow/state (update state :members conj item)}))))
+
+
+(defn stage
+  [generation pins]
+  {:fn 'yang.postgraphics.wgpu/transform :reducer true :result :control
+   :init {:pins pins :generation generation :members [] :bytes-used 0}})
+
+
+(defn evaluate
+  "Run a finite collection or ended readable through optional upstream stages
+   and one WGPU reducer. Consumers may commit :out only on ::flow/disposition
+   :complete with exactly one expected [:artifact a] and its [:diagnostic d].
+   Any :partial commits nothing, even with both provisional records present.
+   On :complete without an artifact the consumer reports :premature-end."
+  [{:keys [input generation pins upstream fns sink]}]
+  (pipe/evaluate (merge {:input input
+                         :pipe (apply list '-> (conj (vec upstream) (stage generation pins)))
+                         :fns (assoc fns 'yang.postgraphics.wgpu/transform transform)}
+                        (if sink {:sink sink} {:collect true}))))
+
+
+(defn project
+  "Contributor bindings are selected locally. Pass only semantic inputs and
+   the pinned view to a contributor. The composer owns the device cursor."
+  [world {:keys [selection occurrences lowerers resolved-profile]}]
+
+exec
+/bin/zsh -lc 'git diff HEAD HEAD''^2 -- docs/design/dao.postgraphics.v11.md | head -45; git diff HEAD HEAD''^2 --stat -- docs/design/dao.stream.flow.v2.md; rg -n '"'stateful|defmacro pipe' src/cljc/dao/stream/pipe.cljc; rg -n 'lowering-profile|:interpreter' src/cljc/yang/frontend.cljc; python3 - <<'PY'
+from pathlib import Path
+p=Path('docs/design/dao.stream.flow.v2')
+r=Path(str(p)+'.consistency-ruling.md').read_text()
+v=p.with_suffix('.v2.md').read_text()
+for b in r.split('\\n## ')[2:]:
+ h,body=b.split('\\n',1)
+ print(h,body.strip() in v)
+PY
+date -u; date" in /Users/sto/workspace/datomworld
+ succeeded in 9ms:
+ docs/design/dao.stream.flow.v2.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+73:(defn stateful
+79:  {::stateful-f f ::init init})
+96:    (::stateful-f stage)
+98:     :fn (::stateful-f stage)}
+322:              (unary functions, stateful positions, qualified symbols or stage maps)
+375:   (defmacro pipe
+96:   [:yang.frontend/lowering-profile address?]
+163:                 [:yang.frontend/options-schema :yang.frontend/lowering-profile
+Names and calls True
+Interpreter boundary True
+Generation example True
+Consumer gate True
+Binding and settlement True
+Precedence True
+Cross-reference False
+§7 feasibility decision True
+Wed Dec 23 17:23:40 UTC 2026
+Thu Dec 24 00:23:40 +07 2026
+
+exec
+/bin/zsh -lc 'git diff HEAD''^2 HEAD -- docs/design/dao.stream.flow.v2.md; git log -1 --format='"'%h %p'; rg -n 'feedback|cycle' docs/design/dao.stream.flow.md; nl -ba docs/design/dao.stream.flow.v2.consistency-ruling.md | grep '"'^ *[0-9]*[[:space:]]*|'"' | cut -c1-66" in /Users/sto/workspace/datomworld
+ succeeded in 0ms:
+diff --git a/docs/design/dao.stream.flow.v2.md b/docs/design/dao.stream.flow.v2.md
+index aac5d415c..24feb82a7 100644
+--- a/docs/design/dao.stream.flow.v2.md
++++ b/docs/design/dao.stream.flow.v2.md
+@@ -215,7 +215,7 @@ for the load-bearing source citations.
+ - **A1 — pipe surface + auto-wiring (replaces §6 "Pipe")**: a stage-only `(-> stage)` list is NOT a valid v1 pipeline (lowering requires even count ≥4); `run` expands a lone stage into `(-> ingress stage egress)` and creates ingress/egress/lifecycle memory logs itself (memory-log has no `attach!` — sink output is a post-settlement pipe-level copy).
+ - **A2 — input-writer ownership (replaces §6 "Input")**: the ingress writer has no `close!` in v1 (flow.cljc:474-491); "close IS EOF" is `run`'s internalized settlement: stop appending, signal the settlement stream `{::flow/stream id :dao.stream/identity (...) ::flow/writer-settled? true}`; flow owner-closes the created log.
+ - **A3 — input forms**: collection shorthand (written-then-settled) and owned readable (must be finite/ended — `:end` only when closed, memory_log.cljc:146-147); an infinite readable is refused at run.
+-- **A4 — output modes + disposition folding (replaces §6 "Blocking"/"Output")**: collect-or-sink per call; sink delivery is a post-settlement pipe-level copy whose failure folds into the disposition; termination predicate = input settled AND outputs drained; budget exhaustion folds into `:partial` so the consumer gate stays sound; return map pinned: {::flow/disposition, ::flow/reason, :out, ::flow/outcome, :runtime}.
++- **A4 — output modes + disposition folding (replaces §6 "Blocking"/"Output")**: collect-or-sink per call; sink delivery is a post-settlement pipe-level copy whose failure folds into the disposition; termination predicate = input settled AND outputs drained; budget exhaustion folds into `:partial` so the consumer gate stays sound; return map pinned: superseded by A11 keyed returns (Precedence).
+ - **A5 — layer claims corrected (§2/§3)**: v1 has no barrier-join scheduler (multi-input fires per item); fan-out is a v1 multi-pipeline `boot!` capability, not expressible through `run`'s single-pipe form.
+ - **A6 — defstage CUT from this spec (replaces §10)**: cannot remove host `:fns` portably (boot! resolves solely through `:fns`; no namespace loading per v1:367-372); the example must use explicit stage maps; §10.1 migration-completeness clause added (adapters re-tag port pairs into one-stream tagged records; `transform` adapts to the reducer contract; `:seal` emits at seal — no end callback; `:premature-end` is the consumer verdict on `:complete` + absent artifact; the gate is single-stream two-kind, superseding the two-stream gate).
+ - **A7 — commitment-gate precision (replaces §5)**: single-stream two-kind provisional records; commit requires disposition `:complete` AND the expected record multiset present; `:partial` commits nothing; the two-stream gate from the prior review is superseded.
+508943c1e 851e4e4a3 30d6c5fe7
+53:             :dao.stream.flow/feedback true}
+86:`[:dao.stream/type :dao.stream.journal/backend-id]`) **before** DAG cycle
+100:   still maps both to the same logical stream node for cycle detection **and**
+109:   logical stream IDs before forward-graph acyclicity (excluding `:feedback true`
+111:   undeclared cycle or shared-writer edge hidden behind two descriptors for the
+190:`:max-events-per-tick` and `:max-appends-per-tick`). Limit lifecycle polls
+257:A terminal disposition and proof of tail coverage are both required. Attachment end is handle-relative. After settlement of an ended attachment reattach at the preserved cursor, verify identity and drain to end or fenced tail. Bound attempts and blocked settlement polls independently (defaults 16 and 64). Missing disposition on lifecycle close, identity mismatch or exhausted retries faults the port. Release acquired attachments. Partial records carry `:dao.stream.flow/reason`. The topology owner writes `:evicted` when a reader reports a gap and the producer has not reported a fault. The `:on-partial-upstream` port option accepts `:fault-downstream` (default on complete streams) or `:end-with-warning` (default on evicting streams). Preserve `:upstream-warning` across hops with end-with-warning by default. For `:producer-fault`, `:evicted`, or `:interrupted`, default to fault-downstream on complete streams and end-with-warning on evicting streams. An interpreter continuing with a warning emits partial with reason upstream-warning.
+261:`validate-ir` distinguishes **undeclared accidental cycles** from **explicitly
+262:declared feedback loops**:
+264:- **Forward-graph acyclicity (undeclared cycles rejected):** Every intra-topology
+265:  `:in` edge without `:feedback true` forms the **forward graph** used to
+266:  compute `:interpreter-order` via Kahn's algorithm. Any cycle remaining in the
+267:  forward graph (including alias-hidden cycles over equal `:dao.stream/identity`)
+269:  `:dao.stream.flow/cycle-detected`.
+270:- **Explicit feedback edges (`:dao.stream.flow/feedback true`):** Fixpoint
+272:  solvers) explicitly mark back-edge input ports `:dao.stream.flow/feedback true`
+273:  in surface syntax (lowered to `:feedback true` on the IR `:in` port entry).
+274:  Feedback edges are excluded from forward-graph cycle rejection and Kahn's sort,
+276:- **Quiescent-cycle settlement.** Reject cyclic SCCs with no external input.
+288:- **Host-boundary feedback rule:** When an external host-composed responder
+294:  declares both roles and **rejects any intra-topology path (including feedback inputs) from an
+296:  (`:dao.stream.flow/boundary-feedback-cycle`), making the host-boundary
+297:  exception mechanically checkable without hidden cycles.
+312:The composition supplies an explicit complete-retention `:lifecycle` stream in
+317:appends one idempotent terminal disposition record to `:lifecycle`:
+334:  `:lifecycle` `append!` answers `:dao.stream/ok`, the owner calls `(stream/close! owner-handle)`. Transient
+335:  refusal on `:lifecycle` leaves the owner in `:awaiting-settlement` with the
+342:  the `:lifecycle` record with `:dao.stream.flow/closable? false` so readers
+364:in reverse order. Reserve a complete lifecycle stream distinct from data
+389:| `:lifecycle` | Complete stream with exclusive disposition writer |
+403:arranging end or a verified tail. For a non-closable external source include the fenced newest cursor as `:dao.stream.flow/tail-cursor`; the owner copies it into lifecycle. The topology owner alone publishes lifecycle.
+    13	| Section and lines | Severity and evidence | Exact correct
+    14	|---|---|---|
+    15	| Header 1–5, ratification 318–323 | Minor. Draft, ratified
+    16	| §1 14–26, 33–48, §6 119, A11 384–386 | Blocker. Repeated 
+    17	| §1 19–26, 47–52, §§2–5 61–65, 81–91, 99, §6.1 205, 218, 2
+    18	| §2 58–65, §3 74–77, A5 329 | Major. Bare symbols, fan-out
+    19	| §3 78–83, §4 87–91, A9 338–345 | Major. Publishing final 
+    20	| §4 87–91, §6.1 225–236, A9 340–352, A11 389–391 | Major. 
+    21	| §5 95–106, §6.1 205–215, A7 331 | Blocker. Disposition al
+    22	| §6 115–136, §6.2 264–269, A10 357–369, A11 394–400 | Bloc
+    23	| §6 137–146, A4 328, A11 398–405 | Blocker. Pending belong
+    24	| §6 121–128, A11 376–387 | Blocker. A binary reducer is us
+    25	| §6.1 150–191 | Blocker. Missing init, flattened member to
+    26	| §6.1 193–203 | Blocker. Missing named input and erased ac
+    27	| §6.1 220–243 | Major. The compiler form already uses A11.
+    28	| §6.2 245–269, 276–277, A11 389–398 | Blocker. Trailing op
+    29	| §6.2 271–274 | Minor. JVM Clojure reads `(a \| b \| c)` a
+    30	| §7 282–286, §8 290–293, §9 297–300 | Major. Missing live 
+    31	| §10 304–314, A6 330, A8 332 | Major. Bare transform contr
+    32	| Ratification 320–332, A9 350–353, A11 401–405 | Major. Re
+    33	| [Postgraphics v11 §5.0](./dao.postgraphics.v11.md#50-sele
+    34	| [DaoStream §Composition](./dao.stream.md#composition) 792
+
+codex
+All eight blocker corrections are present in v2. The v11 cross-reference is still unchanged, and the merge edited A4 while retaining a claim that A1–A8 are quoted exactly. I’ll document both findings and distinguish the historical aliases from the active examples.
+exec
+/bin/zsh -lc "cat > docs/design/dao.stream.flow.v2.consistency-ruling-pass2.md <<'EOF'
+# DaoStream Flow v2 consistency ruling, pass 2
+
+**INCONSISTENT — sign-off withheld** on master "'`508943c1e`. All eight blocker corrections passed. The remaining issues are the missing Postgraphics cross-reference and a new attribution error in Ratification. No new behavioral conflict was found in the A1–A11 layering.
+
+## Remaining corrections
+
+**Major | [dao.postgraphics.v11.md §5.0, lines 297–320](./dao.postgraphics.v11.md#L297)**
+
+The merge left §5.0 unchanged from both parents. Apply the [Cross-reference](./dao.stream.flow.v2.consistency-ruling.md#cross-reference) block in three places.
+
+- **297** attributes the lowering function to a manifest `:interpreter` key. The example pins `:yang.frontend/lowering-profile` at 310 and keeps local bindings separate at 315. Replace the first sentence with “The frontend manifest’s `:yang.frontend/lowering-profile` pins the lowering profile. The selected local lowering function serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter).” Keep the A9 quotation.
+- **318** describes only the prior adapter and offers collection or delivery as alternatives. Replace with “Under A11 the adapter constructs a pipeline expression with `dao.stream.pipe/pipe`, placing any upstream stages before the initialized wgpu reducer. It passes declarations and that value to `dao.stream.pipe/evaluate`. Consumers inspect the named output and settlement disposition. A final writer receives a provisional copy. The merged adapter still uses the prior calling convention.” The [current adapter](../../src/cljc/yang/postgraphics/wgpu.cljc#L276) confirms the migration is pending.
+- **320** leaves terminal shapes ambiguous. Replace the opening subject with “A seal item with `:kind :seal` or a self-contained item with `:kind :complete`”. Preserve emission and trailing-item rejection. A9 consumes bare keywords upstream, while the [reducer](../../src/cljc/yang/postgraphics/wgpu.cljc#L255) reads maps. Keep the exact gate at 321 and the distinct legacy `yang.stage` rules at 323–339.
+
+**Minor | [dao.stream.flow.v2.md lines 211–213 and 218](./dao.stream.flow.v2.md#L211)**
+
+Compared with second parent `30d6c5fe7`, the merge changed only A4 in v2. It replaced the fixed return map with “return map pinned: superseded by A11 keyed returns” but retained the claim of exact reproduction. Replace 211–213 with “A1–A8 below reproduce the historical amendments with A4 annotated for A11. See the original ruling at [retain existing path] for source citations.” End 218 with “A11 supersedes collect-or-sink exclusivity and the fixed return map. Writer delivery preserves the named vector (§6).” Keep the original ruling intact.
+
+## Application audit
+
+Rows identify the [pass-1 table](./dao.stream.flow.v2.consistency-ruling.md#section-corrections) by file line. Locations refer to [v2](./dao.stream.flow.v2.md) unless specified. Six replacement blocks occur verbatim, as does the separate §7 feasibility decision. Only **Cross-reference** is absent.
+
+| Row | Severity | Result and current evidence |
+|---|---|---|
+| 15 | Minor | Pass. 1–3, 207–209 distinguish ratification, directives, pending implementation and frozen v1. |
+| 16 | Blocker | Pass. **Names and calls** 18–38. Distinct aliases and endpoints. No example writes back to `:numbers`. |
+| 17 | Minor | Pass. 7–16, 40–56, 117–150, 228–230 distinguish topology, expression, stream and execution. |
+| 18 | Major | Pass. 42–44, 203, 219 require live bindings, explicit graphs and application joins without a barrier. |
+| 19 | Major | Pass. 48–50, 230 allow multiple emissions on one stream. No final state publication or end callback. |
+| 20 | Major | Pass. **Interpreter boundary** 54–56, 132–135, 228–230 distinguish nil, bare controls, domain maps and reducers. |
+| 21 | Blocker | Pass. **Consumer gate** 60–73, 115, 221 require exact records before effects, reject partial, classify premature end and require lifecycle publication. |
+| 22 | Blocker | Pass. 36, 88, 166, 234–236, 249 specify wrapped declarations, embedded input, tagged specs, role checks, finite conversion including nil and empty data, string refusal and binding limits. |
+| 23 | Blocker | Pass. **Binding and settlement** 88–94, 203, 218, 249 preserve keyed observations on sink failure, bound safe retries and pumping, resume pending close and retain teardown responsibility. |
+| 24 | Blocker | Pass. 80–83, 243–246 use unary arithmetic and return the named intermediate. |
+| 25 | Blocker | Pass. **Generation example** 98–113 uses initialized transform, intact member maps, both terminal forms, matching records and trailing rejection. |
+| 26 | Blocker | Pass. 108–115 preserve named input and accepted output on producer fault without committing. |
+| 27 | Major | Pass. 117–136 use wrapped compiler and arithmetic calls and preserve terminal maps before initialized render. |
+| 28 | Blocker | Pass. 36, 138–148, 249 capture once. No eval, intern, trailing options, construction-time ingress or strict caller alternation. |
+| 29 | Minor | Pass. 150 correctly limits the vertical-bar claim to infix semantics. |
+| 30 | Major | Pass. 154–180 separate live and inert lowering, preserve the stop rule and host limits, scope metadata restrictions and exclude replay and distribution. |
+| 31 | Major | Pass in v2. 184–197, 220–222 use initialized render and enumerate migration obligations. The external update remains open under row 33. |
+| 32 | Major | Pass for semantics. **Precedence** 199–203 precedes A1 and is linked at 209 and 240. A11 governs calls, bindings and results. See the minor attribution finding above. |
+| 33 | Major | Incomplete. v11 §5.0 retains the correct anchor, quote, gate and legacy scope but lacks all three edits above. |
+| 34 | Minor | Pass. [DaoStream Composition, 792](./dao.stream.md#L792) identifies streams as carriers. |
+
+## Merge and scope checks
+
+All current result examples use `::engine/` for engine keys and include every named stream. Lines 32–36 and 94 cover implicit `:results` for omitted final names and direct writers. A2 at 216 retains `::flow/` only under the historical alias explicitly scoped at 209. The retired-key line references at 203 refer to the earlier draft per 201. Neither reintroduces caller bindings. A4’s historical wording cannot override §§1 and 6 under Precedence.
+
+This was a document and source review. The pending A11 implementation and four-runtime behavior were outside the verdict. No frozen v1 change is needed.
+EOF
+git status --short -- docs/design; wc -l docs/design/dao.stream.flow.v2.consistency-ruling-pass2.md; date -u; date' in /Users/sto/workspace/datomworld
+ succeeded in 0ms:
+?? docs/design/dao.stream.flow.v2.consistency-ruling-pass2.md
+      50 docs/design/dao.stream.flow.v2.consistency-ruling-pass2.md
+Wed Dec 23 17:24:21 UTC 2026
+Thu Dec 24 00:24:21 +07 2026
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('docs/design/dao.stream.flow.v2.consistency-ruling-pass2.md')
+s=p.read_text().replace('[retain existing path]', '"'`collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md`'"')
+p.write_text(s)
+assert all(f'| {i} |' in p.read_text() for i in range(15,35))
+PY
+date -u; date" in /Users/sto/workspace/datomworld
+ succeeded in 0ms:
+Wed Dec 23 17:24:26 UTC 2026
+Thu Dec 24 00:24:26 +07 2026
+
+codex
+**INCONSISTENT — sign-off withheld.** All eight prior blockers are remediated.
+
+Two defects remain:
+
+- **Major** — Postgraphics v11 §5.0 is missing the prescribed cross-reference corrections.
+- **Minor** — The merge amended A4 while retaining the claim that A1–A8 reproduce the original ruling exactly.
+
+No new behavioral contradictions were found in A1–A11.
+
+[Pass-2 ruling](docs/design/dao.stream.flow.v2.consistency-ruling-pass2.md) includes the complete 20-row audit, exact locations, and corrections.
+
+Only the requested file was written. No commits.
+tokens used
+30,190
+**INCONSISTENT — sign-off withheld.** All eight prior blockers are remediated.
+
+Two defects remain:
+
+- **Major** — Postgraphics v11 §5.0 is missing the prescribed cross-reference corrections.
+- **Minor** — The merge amended A4 while retaining the claim that A1–A8 reproduce the original ruling exactly.
+
+No new behavioral contradictions were found in A1–A11.
+
+[Pass-2 ruling](docs/design/dao.stream.flow.v2.consistency-ruling-pass2.md) includes the complete 20-row audit, exact locations, and corrections.
+
+Only the requested file was written. No commits.
