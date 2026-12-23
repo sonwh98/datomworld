@@ -1423,13 +1423,20 @@
 
 
 (defn- read-input!
-  "Realize caller input before publishing any prefix, including lazy collections."
+  "Realize caller input before publishing any prefix, including lazy
+   collections. From-seq A10 type refusals (::string-input, ::not-seqable)
+   propagate as explicit refusals — invalid ingress must not silently become
+   a :partial :interrupted run (A10)."
   [input]
   (try
     (if (stream/reader? input)
       (drain-input! input max-drain-reads)
       (drain-input! (streams/from-seq input) nil))
-    (catch #?(:cljd Object :clj Exception :default :default) _ nil)))
+    (catch #?(:cljd Object :clj Exception :default :default) e
+      (let [code (some-> (ex-data e) :code)]
+        (if (#{::streams/string-input ::streams/not-seqable} code)
+          (throw e)
+          nil)))))
 
 
 (defn- terminal-stage?
