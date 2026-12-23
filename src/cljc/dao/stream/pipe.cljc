@@ -1,6 +1,6 @@
 (ns dao.stream.pipe
   "The v2 pipe shell over dao.stream.flow (docs/design/dao.stream.flow.v2.md,
-   RATIFIED-WITH-AMENDMENTS; amendments A1-A9 are binding).
+   RATIFIED-WITH-AMENDMENTS; amendments A1-A10 are binding).
 
    `evaluate` is the batch form of the unix pipe. It creates the ingress, egress,
    lifecycle and settlement memory logs itself, expands a stage-only
@@ -70,6 +70,15 @@
    :dao.stream/create log/create!})
 
 
+(defn stateful
+  "Declare a pipe reducer (state, item) -> {::flow/state next-state ::flow/emit records}.
+   The reducer receives control items too. Each evaluation starts at inert init."
+  [f init]
+  (when-not (fn? f)
+    (reject! ::invalid-reducer {:fn f}))
+  {::stateful-f f ::init init})
+
+
 (defn- stage-list?
   [pipe]
   (and (list? pipe) (nil? (meta pipe)) (= '-> (first pipe)) (<= 2 (count pipe))
@@ -81,12 +90,19 @@
 (defn- lower-stage
   "A9: consume control markers here, outside the unary function."
   [stage]
-  (if (fn? stage)
+  (cond
+    ;; normalize-live registers each live :fn under its own generated hop
+    ;; symbol. Only the symbol and inert init enter the normalized IR.
+    (::stateful-f stage)
+    {:reducer true :result :control :init (::init stage)
+     :fn (::stateful-f stage)}
+
+    (fn? stage)
     {:reducer true :result :control
      :fn (fn [state item]
            (let [v (when-not (contains? #{:seal :complete} item) (stage item))]
              {::flow/state state ::flow/emit (if (some? v) [v] [])}))}
-    stage))
+    :else stage))
 
 
 (defn- surface
@@ -263,6 +279,38 @@
      :runtime (:runtime closed)}))
 
 
+(def ^:private copy-stage
+  ;; A9 applies only to user-supplied unary functions.
+  {:reducer true :result :control
+   :fn (fn [state item] {::flow/state state ::flow/emit [item]})})
+
+
+(defn- resolve-streams
+  "Resolve keyword boundaries and insert copies between adjacent streams."
+  [{:keys [input pipe streams sink] :as opts}]
+  (when-not (and (list? pipe) (nil? (meta pipe)) (= '-> (first pipe)))
+    (reject! ::invalid-pipe {:pipe pipe}))
+  (let [stages (vec (rest pipe))
+        end (peek stages)
+        output? (and (nil? sink) (keyword? end))
+        named-sink (when output? (get streams end))
+        ;; Adjacent stages already share an anonymous log. Only adjacent
+        ;; boundaries need a reducer to move records between them.
+        steps (loop [forms (seq (if output? (pop stages) stages)) boundary? true acc []]
+                (if forms
+                  (let [stage (first forms)]
+                    (if (keyword? stage)
+                      (do
+                        (when (contains? streams stage)
+                          (reject! ::interior-stream {:stream stage}))
+                        (recur (next forms) true (cond-> acc boundary? (conj copy-stage))))
+                      (recur (next forms) false (conj acc stage))))
+                  (cond-> acc boundary? (conj copy-stage))))]
+    (cond-> (assoc opts :input (if (keyword? input) (or (get streams input) []) input)
+                   :pipe (apply list '-> steps))
+      (some? named-sink) (assoc :sink named-sink :collect nil))))
+
+
 (defn evaluate
   "Execute a single linear pipe to settlement (the batch form).
 
@@ -271,7 +319,9 @@
               readable (must reach :dao.stream/end within bounds; an infinite
               or live/blocked readable is refused as :partial :interrupted)
      :pipe    a stage-only list (list '-> stage*), one or more stages
-              (unary functions, qualified symbols or stage maps), built programmatically
+              (unary functions, stateful positions, qualified symbols or stage maps)
+     :streams optional boundary bindings. Undeclared names are anonymous.
+              Supply {} to allow copy-only pipelines.
      :fns     qualified symbol to callable bindings for the pipe's stages
      :collect true, or :sink a caller writer — exactly one mode per call
 
@@ -285,66 +335,40 @@
 
    Invalid opts, a non-lowering pipe, or a failed boot throw ex-info; the
    caller's readable and sink are never closed."
-  [{:keys [input pipe fns collect sink]}]
-  (when-not (stage-list? pipe)
-    (reject! ::invalid-pipe {:pipe pipe}))
-  (when-not (or (and (true? collect) (nil? sink))
-                (and (nil? collect) (some? sink) (stream/writer? sink)))
-    (reject! ::invalid-output-mode {:collect collect :sink sink}))
-  (when-not (or (stream/reader? input) (coll? input))
-    (reject! ::invalid-input {:input input}))
-  (let [normalized (flow/normalize-live (surface pipe))]
-    (when-not (= ::flow/ok (::flow/outcome normalized))
-      (reject! ::invalid-pipe {:errors (:errors normalized)}))
-    (let [settlement (memory-handle)
-          lifecycle (memory-handle)]
-      (try
-        (let [booted (flow/boot! (:ir normalized)
-                                 {:fns (merge fns (:fns normalized))
-                                  :lifecycle lifecycle
-                                  :transports {:dao.stream/memory-log (transport-caps)}
-                                  :boundary-writers {:dao.stream.pipe/in
-                                                     {:settlement-stream settlement}}})]
-          (when-not (= ::flow/ok (::flow/outcome booted))
-            (reject! ::boot-failed {:result booted}))
-          (run-booted! booted settlement input sink))
-        (finally
-          (stream/close! lifecycle)
-          (stream/close! settlement))))))
-
-
-(def ^:private copy-stage
-  ;; A9 applies only to user-supplied unary functions.
-  {:reducer true :result :control
-   :fn (fn [state item] {::flow/state state ::flow/emit [item]})})
-
-
-(defn ^:no-doc pipe-options
-  "Lower evaluated pipe arguments to the stage-only list accepted by evaluate."
-  [input stages opts]
-  (when-not (and (map? opts) (every? #{:streams :fns} (keys opts))
-                 (map? (get opts :streams {})) (map? (get opts :fns {})))
+  [{:keys [input pipe] :as opts}]
+  (when (and (contains? opts :streams) (not (map? (:streams opts))))
     (reject! ::invalid-options {:options opts}))
-  (let [names (:streams opts)
-        end (peek stages)
-        output? (or (keyword? end) (stream/writer? end))
-        sink (if (keyword? end) (get names end) (when output? end))
-        ;; Adjacent stages already share an anonymous log. Only adjacent
-        ;; boundaries need a reducer to move records between them.
-        steps (loop [forms (seq (if output? (pop stages) stages)) boundary? true acc []]
-                (if forms
-                  (let [stage (first forms)]
-                    (if (keyword? stage)
-                      (do
-                        (when (contains? names stage)
-                          (reject! ::interior-stream {:stream stage}))
-                        (recur (next forms) true (cond-> acc boundary? (conj copy-stage))))
-                      (recur (next forms) false (conj acc stage))))
-                  (cond-> acc boundary? (conj copy-stage))))]
-    (merge {:input (if (keyword? input) (or (get names input) []) input)
-            :pipe (apply list '-> steps)
-            :fns (:fns opts)}
-           (if (some? sink) {:sink sink} {:collect true}))))
+  (when-not (contains? opts :input)
+    (reject! ::invalid-input {:input nil}))
+  (let [references? (or (contains? opts :streams) (keyword? input)
+                        (and (list? pipe) (some keyword? (rest pipe))
+                             (some (complement keyword?) (rest pipe))))
+        {:keys [input pipe fns collect sink]} (if references? (resolve-streams opts) opts)]
+    (when-not (stage-list? pipe)
+      (reject! ::invalid-pipe {:pipe pipe}))
+    (when-not (or (and (true? collect) (nil? sink))
+                  (and (nil? collect) (some? sink) (stream/writer? sink)))
+      (reject! ::invalid-output-mode {:collect collect :sink sink}))
+    (when-not (or (stream/reader? input) (and (seqable? input) (not (string? input))))
+      (reject! ::invalid-input {:input input}))
+    (let [normalized (flow/normalize-live (surface pipe))]
+      (when-not (= ::flow/ok (::flow/outcome normalized))
+        (reject! ::invalid-pipe {:errors (:errors normalized)}))
+      (let [settlement (memory-handle)
+            lifecycle (memory-handle)]
+        (try
+          (let [booted (flow/boot! (:ir normalized)
+                                   {:fns (merge fns (:fns normalized))
+                                    :lifecycle lifecycle
+                                    :transports {:dao.stream/memory-log (transport-caps)}
+                                    :boundary-writers {:dao.stream.pipe/in
+                                                       {:settlement-stream settlement}}})]
+            (when-not (= ::flow/ok (::flow/outcome booted))
+              (reject! ::boot-failed {:result booted}))
+            (run-booted! booted settlement input sink))
+          (finally
+            (stream/close! lifecycle)
+            (stream/close! settlement)))))))
 
 
 #?(:clj
@@ -368,4 +392,17 @@
            forms (if options? (pop (pop args)) args)]
        (when (some #{:options} forms)
          (throw (ex-info "Expected trailing :options opts" {:code ::invalid-options})))
-       `(evaluate (pipe-options ~input [~@forms] ~(if options? (peek args) {}))))))
+       ;; Emit the same runtime capture on every target, including JVM AOT.
+       `(let [input# ~input
+              stages# [~@forms]
+              opts# ~(if options? (peek args) {})
+              end# (peek stages#)
+              writer?# (stream/writer? end#)]
+          (when-not (and (map? opts#) (every? #{:streams :fns} (keys opts#))
+                         (map? (get opts# :streams {})) (map? (get opts# :fns {})))
+            (throw (ex-info "Invalid pipe options" {:code ::invalid-options :options opts#})))
+          (evaluate (merge {:input input#
+                            :pipe (apply list '~'-> (if writer?# (pop stages#) stages#))
+                            :streams (get opts# :streams {})
+                            :fns (:fns opts#)}
+                           (if writer?# {:sink end#} {:collect true})))))))
