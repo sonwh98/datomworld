@@ -1,4 +1,4 @@
-(ns yang.postgraphics.wgpu
+(ns yang.postgraphics.wgpu-terminal
   "Portable material specialization and finite compilation stages."
   (:require [clojure.string :as str]
             [dao.host.bytes :as bytes]
