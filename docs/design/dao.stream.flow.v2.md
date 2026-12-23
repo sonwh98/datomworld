@@ -320,3 +320,18 @@ runtime executes interpreters; it is not a different concept.
 (`fn-with-:reducer-map` or reducer stage maps) pass through unwrapped. Declare a reducer
 for stages such as wgpu or a compiler with an error cap. Flow owns cursors,
 pumping, backpressure and settlement.
+
+### A10 — any seqable value converts to a settled dao.stream (owner directive 2026-12-22)
+
+A constructor (`from-seq`) takes any Clojure seq-able value — vectors, lists, lazy seqs,
+maps (as k/v entry pairs), sets, Java Iterables, anything answering `(seq x)` non-nil — and
+answers a dao.stream containing exactly those values, **already settled** (finite by
+definition: a seq that fully realizes has an end, so the settlement record follows the last
+append immediately — the A2 protocol applied by the constructor itself). `nil` yields an
+empty settled stream. Inapplicable values (non-seqable: numbers, strings-as-scalars unless a
+chars convention is chosen and documented, records without seq semantics) are refused or
+conventioned explicitly in the docstring, never guessed. Infinite/lazy-unbounded seqs: the
+constructor realizes on append, so the CALLER owns finiteness; an optional `:limit` bound
+refuses beyond the cap rather than hanging. `flow/pipe` and `evaluate` {:input ...} use this
+constructor for data-form inputs (§6.2); it lives at the dao.stream layer, not flow's —
+data-becomes-stream is a stream fact, not a flow fact.
