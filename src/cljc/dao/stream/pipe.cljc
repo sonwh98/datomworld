@@ -23,7 +23,8 @@
     [dao.stream :as stream]
     [dao.stream.flow :as flow]
     [dao.stream.literal :as literal]
-    [dao.stream.memory-log :as log]))
+    [dao.stream.memory-log :as log]
+    [dao.stream.seq :as streams]))
 
 
 (def ^:private max-drain-reads
@@ -127,7 +128,7 @@
 
 (defn- drain-input!
   "Return the buffered input only on end. The bound counts values, not EOF."
-  [reader]
+  [reader limit]
   (let [minted (stream/cursor reader :dao.stream/oldest)]
     (when (and (stream/valid-outcome? :cursor minted)
                (= :dao.stream/ok (:dao.stream/outcome minted)))
@@ -136,7 +137,7 @@
           (when (stream/valid-outcome? :next r)
             (case (:dao.stream/outcome r)
               :dao.stream/ok
-              (when (< (count values) max-drain-reads)
+              (when (or (nil? limit) (< (count values) limit))
                 (recur (:dao.stream/cursor r) (conj values (:dao.stream/value r)) 0))
               :dao.stream/end values
               :dao.stream/blocked
@@ -149,22 +150,10 @@
   "Realize caller input before publishing any prefix, including lazy collections."
   [input]
   (try
-    (if (stream/reader? input) (drain-input! input) (vec input))
+    (if (stream/reader? input)
+      (drain-input! input max-drain-reads)
+      (drain-input! (streams/from-seq input) nil))
     (catch #?(:cljd Object :clj Exception :default :default) _ nil)))
-
-
-(defn- signal!
-  "A2: close IS EOF, internalized. Stop appending and signal the settlement
-   stream; flow fences the ingress writer and owner-closes the created log.
-   A refused input (A3 bound exhaustion) settles with an external fault so
-   flow still settles and owner-closes every topology log; evaluate reports the
-   refusal as :partial :interrupted."
-  [settlement writer fault]
-  (stream/append! settlement
-                  (cond-> {::flow/stream :dao.stream.pipe/in
-                           :dao.stream/identity (:dao.stream/identity (stream/descriptor writer))
-                           ::flow/writer-settled? true}
-                    fault (assoc ::flow/fault fault))))
 
 
 (defn- terminal-stage?
@@ -247,7 +236,8 @@
         values (read-input! input)
         ended? (some? values)
         _ (when ended? (write-collection! writer values))
-        _ (signal! settlement writer (when-not ended? {:code ::input-exhausted}))
+        _ (streams/signal! settlement :dao.stream.pipe/in writer
+                           (when-not ended? {:code ::input-exhausted}))
         [rt pumped?] (if ended? (pump (:runtime booted)) [(:runtime booted) false])
         egress (get-in booted [:boundary :dao.stream.pipe/out])
         [out drained?] (if ended? (drain-egress egress) [[] false])
