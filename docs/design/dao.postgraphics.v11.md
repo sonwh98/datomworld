@@ -294,7 +294,7 @@ Implement the reducer first. In P4 extend [dao.stream.flow](dao.stream.flow.md) 
 
 ### 5.0 Selection and lossless static compilation
 
-The manifest’s `:interpreter` pins the lowering function that serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter).
+The manifest’s `:interpreter` pins the lowering function that serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter). In the words of A9, “An interpreter is a curried function. Applied to a value it answers a value.”
 
 Use the immutable [yang.frontend catalog](../../src/cljc/yang/frontend.cljc) for compiler selection. For SPI 1 the grammar package describes the structured visual input schema and entry shapes. No lexer, parser or text round trip is required. The semantic profile in §2.1.1 and the following target manifest have separate identities. Here the target lowering profile points to a verified bundle of generator revisions, specialization policy and contributor exports such as `{:domain :scene :module :hash/scene-compiler :exports {:lower :scene/segments}}`. Verify role and signature against the semantic schema before compiling.
 
@@ -314,7 +314,13 @@ Use the immutable [yang.frontend catalog](../../src/cljc/yang/frontend.cljc) for
 
 Validate portable data with `yang.frontend/validate`. Resolve fixture aliases to verified Jing addresses in production. `install` returns a new catalog keyed by [id revision] or a typed refusal on conflict. Keep local function bindings beside manifests and out of portable data. Pin the catalog and select by ID, revision and required profile pins. Consume `{:status :ok :manifest m :binding b}` locally. Forward refusals such as `{:status :refused :reason :yang.frontend/incompatible :id :yang.postgraphics/wgpu}` with evidence. Never guess an ambiguous revision. Separately verify closure exports and compare support requirements with terminal capabilities. Preserve the manifest address, profile, selected revisions and input/output addresses in derivations.
 
-Use [yang.stage](../../src/cljc/yang/stage.cljc) for **one lossless input per stage**. Supply all dependencies as resolved values in a work item or pinned initial state. The transform never reads another port or fetches an address. Its signature is `(transform state value) → [state' [[port value] ...]]`. Example return value after one static work item:
+The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu.cljc) compiles **one lossless input per stage** under the standard [dao.stream.flow settlement rules](./dao.stream.flow.v2.md).
+`yang.postgraphics.wgpu/evaluate` passes a finite collection or ended readable to `dao.stream.pipe/evaluate`, pipes it through optional upstream plain functions or reducers and then the wgpu reducer, and collects output or sends it to a sink.
+
+A `:seal` for accumulated members or a self-contained `:complete` input triggers generation compilation and emits provisional records `[[:artifact a] [:diagnostic d]]`. The reducer keeps reading so any trailing item faults the generation.
+Downstream consumers commit only when the settlement disposition is `:complete` and the record multiset contains exactly one expected artifact and its matching diagnostic, with nothing else. A `:partial` disposition commits nothing, even if both records arrived. On clean `:complete` settlement without an artifact, the consumer reports `:premature-end`.
+
+For stages that still use [yang.stage](../../src/cljc/yang/stage.cljc), keep **one lossless input per stage**. Supply all dependencies as resolved values in a work item or pinned initial state. The transform never reads another port or fetches an address. Its signature is `(transform state value) → [state' [[port value] ...]]`. Example return value after one static work item:
 
 ```edn
 [{:compiled 1}
@@ -330,7 +336,7 @@ Use [yang.stage](../../src/cljc/yang/stage.cljc) for **one lossless input per st
 
 `yang.stage/open` uses `stream/anchor-oldest`. `step` flushes the outbox first. A full output retains the identical pending value, a blocked read preserves cursor and state, and end closes this input run. An unexpected read outcome including a gap raises a stage error. The driver faults that compilation generation and never publishes partial artifacts. Bound generation size and fan-out because step runs until blocked, full or ended. Run static work outside the display turn. This API has no multi-input join or evicting-gap adoption.
 
-A transform either emits one atomic artifact-set record for a self-contained dependency-closed item or accumulates a bounded generation in its own state. In the latter case only an explicit in-band data item such as `{:kind :seal :generation 7 :count 12}` triggers validation of membership, count and closure and emission of the single complete record. Reject duplicate seals or trailing members. `yang.stage/step` flushes emissions after each input and transitions directly to `:status :end` on `:dao.stream/end` without calling `transform`. An unsealed pending generation at end is a driver fault, never a commit.
+A `yang.stage` transform either emits one atomic artifact-set record for a self-contained dependency-closed item or accumulates a bounded generation in its own state. In the latter case only an explicit in-band data item such as `{:kind :seal :generation 7 :count 12}` triggers validation of membership, count and closure and emission of the single complete record. Reject duplicate seals or trailing members. `yang.stage/step` flushes emissions after each input and transitions directly to `:status :end` on `:dao.stream/end` without calling `transform`. An unsealed pending generation at end is a driver fault, never a commit.
 
 ### 5.1 Portable geometry and typography
 
