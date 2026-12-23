@@ -1,0 +1,3853 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-stream-pipe
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a3f8-cf7c-7f40-86ee-4f9056486c0b
+--------
+user
+REWORK dao.stream.pipe to the ratified A11 declarative surface. Read first: docs/design/dao.stream.flow.v2.md — amendment A11 at the bottom (binding), plus §6 contract text; src/cljc/dao/stream/flow.cljc; src/cljc/dao/stream/memory_log.cljc; the current src/cljc/dao/stream/pipe.cljc + test/dao/stream/pipe_test.cljc (they implement the RETIRED :input/:pipe/:fns/:collect/:sink option-key surface — rework to A11).
+
+NEW SURFACE:
+1. (flow/pipe positions...) — MACRO producing a pipe-expression VALUE; never self-executes. Positions: stream-name keywords (auto-create anonymous unless bound by evaluate) and interpreter function values (bare fns, partials, anonymous #() fns — captured at expansion as fn values; nil drops; control items :seal/:complete are consumed by flow for plain-fn stages, visible to reducer stage maps only). A data collection leading the positions embeds its values as the auto-ingress (A10 from-seq semantics).
+2. (flow/evaluate {:streams {...}} pipe-expr) — the runtime. The streams map binds names: each value is a creation spec {:dao.stream/type ...} (+ ::flow/boundary), a pre-built handle, or a plain seqable (convert via the A10 from-seq semantics — settled). Names in the pipe expression resolve against this map; undeclared names auto-create anonymous memory-logs; an empty/omitted :streams map is legal for self-contained pipes (data-first). evaluate binds declarations, runs the v1 engine (normalize-live/boot!/bounded step!/settlement/close!), blocks to settlement, and returns a map KEYED BY EVERY NAMED STREAM in the expression (observed records; empty vectors on partial) plus ::flow/disposition and ::flow/reason on partial. Faults settle :partial :producer-fault. Sink mode may be supported later — not in this round unless trivial.
+3. Retired option keys (:input/:pipe/:fns/:collect/:sink) become internal construction details, not caller surface.
+
+TESTS: rewrite test/dao/stream/pipe_test.cljc for the new surface, PRESERVING the coverage: happy :complete (keyed :results), trailing-item :partial :producer-fault with zero commits, consumer-side :premature-end verdict on :complete-with-no-artifact, backpressure retry (bare full terminal vs retry? — host-binding invocation counts, stable cursor, one accepted item), gap fault, 3-stage adjacent sharing, from-seq data input, mixed plain+reducer pipe, empty pipe edge. Keep reducer-form stages (wgpu-style maps) working alongside plain fns.
+
+THEN re-target the consumer: yang.postgraphics.wgpu/evaluate reworked to the A11 form — (wgpu/evaluate {:streams {:numbers source-items}} (flow/pipe :numbers (stage generation pins) :results)) returning the keyed map; update yang.postgraphics.stage-test to the new surface with all prior scenarios (lossless output, trailing-item partial, premature-end consumer verdict, backpressure, gap, closure ordering) — do NOT weaken or drop scenarios.
+
+Self-verify (exact outputs): clojure -M:test -n dao.stream.pipe-test; dao.stream.flow-test; yang.postgraphics.stage-test. Commit on feat/dao-stream-pipe and push. NO master ops. Restore nothing from the stash into your changes.
+codex
+I’ll read A11, §6, and the current engine and tests first. Then I’ll rework the pipe and wgpu APIs, run the three requested suites, and push only the feature branch.
+exec
+/bin/zsh -lc "git status -sb; wc -l docs/design/datom.world.md src/cljc/dao/stream/{flow,memory_log,pipe}.cljc; rg -n '"'^#.*(6'"\\.|A11)|"'^#.*6 '"' docs/design/dao.stream.flow.v2.md; rg -n '"'^#|MUST'"' docs/design/datom.world.md | tail -65; rg --files | grep -E 'postgraphics/(stage_test|wgpu)\\.'" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+## feat/dao-stream-pipe...origin/feat/dao-stream-pipe
+     147 docs/design/datom.world.md
+    1255 src/cljc/dao/stream/flow.cljc
+     199 src/cljc/dao/stream/memory_log.cljc
+     370 src/cljc/dao/stream/pipe.cljc
+    1971 total
+103:## 6. `flow/evaluate` — the engine-facing runner
+130:### 6.1 Worked example
+225:### 6.2 `flow/pipe` — the ergonomics macro (owner-approved 2026-12-22)
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+src/jolt/dao/postgraphics/wgpu.jolt
+src/cljc/yang/postgraphics/wgpu.cljc
+test/yang/postgraphics/stage_test.cljc
+
+exec
+/bin/zsh -lc "sed -n '112,"'$p'"' docs/design/datom.world.md; sed -n '103,129p;225,255p' docs/design/dao.stream.flow.v2.md; tail -45 docs/design/dao.stream.flow.v2.md; cat src/cljc/dao/stream/pipe.cljc" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+## 6. `flow/evaluate` — the engine-facing runner
+
+`evaluate` is the FUNCTION form: it takes the already-inert pipe (the expanded `(-> ...)`
+topology, built programmatically or produced by expanding `flow/pipe`) plus its options.
+`flow/pipe` is the macro DSL over it; both share one engine path.
+
+```clojure
+(flow/evaluate opts) ; => {:disposition :complete|:partial :reason ... :out [...] :runtime ...}
+```
+
+- **Input**: a collection (written then closed — the `echo hi | wc` act: close IS EOF) or an
+  owned readable. `evaluate` owns the input writer; internal closing of it signals settlement.
+  v1's settlement-stream protocol is `evaluate`'s implementation detail, internalized.
+- **Pipe**: the `(-> ...)` inert list — the expansion of `flow/pipe` (programmatic construction
+  per the v1 Jolt metadata quirk). Intermediate streams are anonymous and auto-created —
+  declare only boundary streams.
+- **Blocking**: `evaluate` pumps to settlement with bounded internal loops, resuming from
+  `::flow/pending`. A single turn never proves settlement; the bounds are `evaluate`'s problem,
+  not the caller's.
+- **Output**: the single output stream's records, collected (or sunk to a caller writer —
+  one or the other per call, stated in the API).
+- **Faults propagate like SIGPIPE**: a throwing stage settles `:partial` with
+  `::flow/reason :producer-fault`; downstream never commits; `evaluate` returns the disposition
+  and collected prefix.
+- **Incremental mode** is out of scope for `run`: callers who need live stepping use `boot!`/
+  `step!` directly (the daemon form). `run` is the batch form.
+
+### 6.2 `flow/pipe` — the ergonomics macro (owner-approved 2026-12-22)
+
+`evaluate` is a function, so a literal `(-> :numbers inc #(* 2 %) :results)` argument would
+evaluate before the call (and quoted `#(...)` reader-expands to an `fn*` form, not a value).
+`flow/pipe` is the thin **macro** that captures the form at expansion: keyword positions pass
+through as stream references, every other position is *evaluated at expansion* into a function
+value (`inc` → the var's value, `#(* 2 %)` → a fn), and the constructed inert list is handed
+to the same path `evaluate` uses. One line, exactly like a shell pipeline:
+
+```clojure
+;; input data in the first position — pipe creates the ingress, writes, settles:
+(flow/pipe [1 2 3] inc #(* 2 %) :results)
+
+;; named streams — a keyword resolves to a DECLARED stream when one exists in a supplied
+;; streams map; undeclared names auto-create anonymous memory-logs:
+(flow/pipe :numbers inc #(* 2 %) :results)
+```
+
+**Resolution rule (binding).** A keyword position resolves to a declared stream if the call
+supplies a streams map naming it; otherwise it auto-creates an anonymous memory-log. The FIRST
+position may instead be input *data* (a collection or owned readable) — `pipe` writes it into
+its ingress and settles it (the `echo hi |` act, A2/A3 rules apply unchanged). The LAST
+position is the output: a declared stream name, a sink, or (absent both) collection returned
+with the disposition.
+
+**`|` is unreachable in Clojure** — the reader treats `|` as a symbol-quote delimiter
+(`(a | b | c)` misparses; no user reader macros exist). The Jolt reader (yang-clojure) may
+define `|` natively for `.jolt` pipeline sources as a runtime-specific affordance; the portable
+surface is `flow/pipe`.
+
+`pipe` is sugar over `evaluate` — same engine, same settlement, same laws (§3–§5). It adds
+
+- **A1 — pipe surface + auto-wiring (replaces §6 "Pipe")**: a stage-only `(-> stage)` list is NOT a valid v1 pipeline (lowering requires even count ≥4); `run` expands a lone stage into `(-> ingress stage egress)` and creates ingress/egress/lifecycle memory logs itself (memory-log has no `attach!` — sink output is a post-settlement pipe-level copy).
+- **A2 — input-writer ownership (replaces §6 "Input")**: the ingress writer has no `close!` in v1 (flow.cljc:474-491); "close IS EOF" is `run`'s internalized settlement: stop appending, signal the settlement stream `{::flow/stream id :dao.stream/identity (...) ::flow/writer-settled? true}`; flow owner-closes the created log.
+- **A3 — input forms**: collection shorthand (written-then-settled) and owned readable (must be finite/ended — `:end` only when closed, memory_log.cljc:146-147); an infinite readable is refused at run.
+- **A4 — output modes + disposition folding (replaces §6 "Blocking"/"Output")**: collect-or-sink per call; sink delivery is a post-settlement pipe-level copy whose failure folds into the disposition; termination predicate = input settled AND outputs drained; budget exhaustion folds into `:partial` so the consumer gate stays sound; return map pinned: {::flow/disposition, ::flow/reason, :out, ::flow/outcome, :runtime}.
+- **A5 — layer claims corrected (§2/§3)**: v1 has no barrier-join scheduler (multi-input fires per item); fan-out is a v1 multi-pipeline `boot!` capability, not expressible through `run`'s single-pipe form.
+- **A6 — defstage CUT from this spec (replaces §10)**: cannot remove host `:fns` portably (boot! resolves solely through `:fns`; no namespace loading per v1:367-372); the example must use explicit stage maps; §10.1 migration-completeness clause added (adapters re-tag port pairs into one-stream tagged records; `transform` adapts to the reducer contract; `:seal` emits at seal — no end callback; `:premature-end` is the consumer verdict on `:complete` + absent artifact; the gate is single-stream two-kind, superseding the two-stream gate).
+- **A7 — commitment-gate precision (replaces §5)**: single-stream two-kind provisional records; commit requires disposition `:complete` AND the expected record multiset present; `:partial` commits nothing; the two-stream gate from the prior review is superseded.
+- **A8 — migration completeness (§10.1)**: the wgpu adapter round must enumerate: transform→reducer adaptation, port-pair→tagged-record re-tagging, the seal-emission form, the consumer gate rewrite, and the §5.0 doc follow-up.
+
+### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+
+#### Interpreter
+
+**An interpreter is a curried function.** Applied to a value it answers a value. A
+partially-applied n-ary function is an interpreter for its remaining argument. Placed in a
+pipe, an interpreter interprets a dao.stream: flow delivers each value of the stream to it
+and publishes the state the pipe reaches at settlement. That final state is interpreted as
+an algebraic effect only at the boundary (never inside flow or pipe). Returning nil drops
+the value (filter form). Stateful or aggregating interpreters take the declared reducer
+form `(state, item) → {state, emit}` as the escape hatch (A9); control items (:seal,
+:complete) are visible only to reducer-form interpreters.
+Instances: `inc` is an interpreter; a partially-applied parser awaiting its input is one;
+the Jolt runtime is one (program → state → input → next state + boundary effects) — the
+runtime executes interpreters; it is not a different concept.
+
+`pipe` wraps bare functions automatically and faults on throws. The v1 forms
+(`fn-with-:reducer-map` or reducer stage maps) pass through unwrapped. Declare a reducer
+for stages such as wgpu or a compiler with an error cap. Flow owns cursors,
+pumping, backpressure and settlement.
+
+### A10 — any seqable value converts to a settled dao.stream (owner directive 2026-12-22)
+
+A constructor (`from-seq`) takes any Clojure seq-able value — vectors, lists, lazy seqs,
+maps (as k/v entry pairs), sets, Java Iterables, anything answering `(seq x)` non-nil — and
+answers a dao.stream containing exactly those values, **already settled** (finite by
+definition: a seq that fully realizes has an end, so the settlement record follows the last
+append immediately — the A2 protocol applied by the constructor itself). `nil` yields an
+empty settled stream. Inapplicable values (non-seqable: numbers, strings-as-scalars unless a
+chars convention is chosen and documented, records without seq semantics) are refused or
+conventioned explicitly in the docstring, never guessed. Infinite/lazy-unbounded seqs: the
+constructor realizes on append, so the CALLER owns finiteness; an optional `:limit` bound
+refuses beyond the cap rather than hanging. `flow/pipe` and `evaluate` {:input ...} use this
+constructor for data-form inputs (§6.2); it lives at the dao.stream layer, not flow's —
+data-becomes-stream is a stream fact, not a flow fact.
+(ns dao.stream.pipe
+  "The v2 pipe shell over dao.stream.flow (docs/design/dao.stream.flow.v2.md,
+   RATIFIED-WITH-AMENDMENTS; amendments A1-A9 are binding).
+
+   `evaluate` is the batch form of the unix pipe. It creates the ingress, egress,
+   lifecycle and settlement memory logs itself, expands a stage-only
+   `(-> stage*)` list into a bootable v1 pipeline with anonymous intermediate
+   streams, writes the input, internalizes v1's settlement-stream protocol
+   (the ingress boundary writer has no close!), pumps `step!` to the
+   termination predicate, drains the single egress stream, and closes the
+   flow. Topology-created streams are closed by flow; only the host-owned
+   lifecycle and settlement logs are closed here.
+
+   Collect-or-sink per call. Sink delivery is a post-settlement pipe-level
+   copy (memory-log has no attach!, so the caller's stream is never a
+   topology egress); its failure folds into the returned disposition.
+
+   Pipe knows nothing about payloads or commitment gates: `:out` is
+   provisional, and consumers commit only on `:complete` plus the expected
+   record multiset (A7). Fan-out, joins, feedback and incremental stepping
+   remain boot! territory (A5)."
+  (:require
+    [dao.stream :as stream]
+    [dao.stream.flow :as flow]
+    [dao.stream.literal :as literal]
+    [dao.stream.memory-log :as log]
+    [dao.stream.seq :as streams]))
+
+
+(def ^:private max-drain-reads
+  "Bound on owned-readable input draining; exhaustion refuses the evaluation."
+  1024)
+
+
+(def ^:private max-blocked-polls
+  "Bound on consecutive blocked reads while draining an owned readable."
+  64)
+
+
+(def ^:private max-pump-steps
+  "Bound on the internal step! pump; exhaustion folds into :partial."
+  1024)
+
+
+(def ^:private max-close-attempts
+  "Bound on resuming close! from ::flow/pending."
+  16)
+
+
+(def ^:private max-sink-retries
+  "Bound on retryable sink refusals per record."
+  64)
+
+
+(defn- reject!
+  [code data]
+  (throw (ex-info (str code) (assoc data :code code))))
+
+
+(defn- memory-handle
+  []
+  (:dao.stream/handle (log/create! {:dao.stream/type :dao.stream/memory-log})))
+
+
+(defn- transport-caps
+  []
+  {:retention-classes #{:complete} :clean-failure? true :durable-identity? false
+   :immediately-readable? true :requires-remote-evidence? false
+   :dao.stream/create log/create!})
+
+
+(defn- stage-list?
+  [pipe]
+  (and (list? pipe) (nil? (meta pipe)) (= '-> (first pipe)) (<= 2 (count pipe))
+       (every? (fn [stage]
+                 (or (fn? stage) (and (symbol? stage) (namespace stage)) (map? stage)))
+               (rest pipe))))
+
+
+(defn- lower-stage
+  "A9: consume control markers here, outside the unary function."
+  [stage]
+  (if (fn? stage)
+    {:reducer true :result :control
+     :fn (fn [state item]
+           (let [v (when-not (contains? #{:seal :complete} item) (stage item))]
+             {::flow/state state ::flow/emit (if (some? v) [v] [])}))}
+    stage))
+
+
+(defn- surface
+  "A1: expand the stage-only list into a v1 surface document. Boundary
+   streams are declared; intermediate streams are anonymous inline
+   memory-log creation specs shared by adjacent stages."
+  [pipe]
+  (let [stages (rest pipe)
+        ;; interleave is FORBIDDEN here: clojure.core/interleave returns nil
+        ;; when ANY seq is empty, so a single-stage pipe (no between-stage
+        ;; middles) would drop every stage. Build positions explicitly.
+        positions (loop [stages (seq stages)
+                         acc [(literal/stream-literal :dao.stream.pipe/in)]]
+                    (if (seq stages)
+                      (let [acc (conj acc (lower-stage (first stages)))]
+                        (if (next stages)
+                          (recur (next stages)
+                                 (conj acc (literal/stream-literal
+                                             {:dao.stream/type :dao.stream/memory-log})))
+                          (recur (next stages)
+                                 (conj acc (literal/stream-literal :dao.stream.pipe/out)))))
+                      acc))]
+    {::flow/version 1
+     :streams {:dao.stream.pipe/in (literal/stream-literal
+                                     {:dao.stream/type :dao.stream/memory-log
+                                      ::flow/boundary :ingress})
+               :dao.stream.pipe/out (literal/stream-literal
+                                      {:dao.stream/type :dao.stream/memory-log
+                                       ::flow/boundary :egress})}
+     :interpreters [(apply list '-> positions)]}))
+
+
+(defn- write-collection!
+  [writer input]
+  (doseq [value input]
+    (let [r (stream/append! writer value)]
+      (when-not (= :dao.stream/ok (:dao.stream/outcome r))
+        (reject! ::input-write-failed {:result r})))))
+
+
+(defn- drain-input!
+  "Return the buffered input only on end. The bound counts values, not EOF."
+  [reader limit]
+  (let [minted (stream/cursor reader :dao.stream/oldest)]
+    (when (and (stream/valid-outcome? :cursor minted)
+               (= :dao.stream/ok (:dao.stream/outcome minted)))
+      (loop [cursor (:dao.stream/cursor minted) values [] polls 0]
+        (let [r (stream/next reader cursor)]
+          (when (stream/valid-outcome? :next r)
+            (case (:dao.stream/outcome r)
+              :dao.stream/ok
+              (when (or (nil? limit) (< (count values) limit))
+                (recur (:dao.stream/cursor r) (conj values (:dao.stream/value r)) 0))
+              :dao.stream/end values
+              :dao.stream/blocked
+              (when (< (inc polls) max-blocked-polls)
+                (recur cursor values (inc polls)))
+              nil)))))))
+
+
+(defn- read-input!
+  "Realize caller input before publishing any prefix, including lazy collections."
+  [input]
+  (try
+    (if (stream/reader? input)
+      (drain-input! input max-drain-reads)
+      (drain-input! (streams/from-seq input) nil))
+    (catch #?(:cljd Object :clj Exception :default :default) _ nil)))
+
+
+(defn- terminal-stage?
+  [stage]
+  (contains? #{:ended :faulted} (:status stage)))
+
+
+(defn- settled?
+  "A4 termination predicate: every interpreter terminal and every topology
+   stream carrying a disposition. Idle alone never proves settlement."
+  [rt]
+  (and (every? terminal-stage? (vals (:interpreters rt)))
+       (every? :disposition (vals (:streams rt)))))
+
+
+(defn- pump
+  [runtime]
+  (loop [rt runtime steps max-pump-steps]
+    (let [result (flow/step! rt)]
+      (cond
+        (and (settled? (:runtime result)) (not (:busy? result)))
+        [(:runtime result) true]
+
+        (<= steps 1) [(:runtime result) false]
+
+        :else (recur (:runtime result) (dec steps))))))
+
+
+(defn- drain-egress
+  "A4 collect: drain the boundary reader from its boot-minted oldest cursor
+   to :dao.stream/end (tail coverage). Answers [records reached-end?]."
+  [{:keys [reader cursor]}]
+  (loop [cursor cursor out []]
+    (let [r (stream/next reader cursor)]
+      (case (:dao.stream/outcome r)
+        :dao.stream/ok (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
+        :dao.stream/end [out true]
+        [out false]))))
+
+
+(defn- close-flow!
+  [runtime]
+  (loop [rt runtime attempts max-close-attempts]
+    (let [result (flow/close! rt)]
+      (cond
+        (= ::flow/ok (::flow/outcome result)) (assoc result :runtime rt)
+        (<= attempts 1) result
+        :else (recur (:runtime result) (dec attempts))))))
+
+
+(defn- deliver!
+  "A4 sink: post-settlement pipe-level copy. The cursor latches the accepted
+   prefix; a retryable refusal re-offers the identical unaccepted record and
+   never repeats an accepted one. Answers nil on full delivery, else the
+   terminal failing append result."
+  [sink out]
+  (loop [cursor 0 retries 0]
+    (if (= cursor (count out))
+      nil
+      (let [value (nth out cursor)
+            r (try (stream/append! sink value)
+                   (catch #?(:cljd Object :clj Exception :default :default) _
+                     {:dao.stream/outcome :dao.stream/transport-error}))
+            outcome (:dao.stream/outcome r)]
+        (cond
+          (= :dao.stream/ok outcome) (recur (inc cursor) 0)
+
+          (and (contains? #{:dao.stream/full :dao.stream/refused :dao.stream/transport-error}
+                          outcome)
+               (true? (:dao.stream/retry? r))
+               (< retries max-sink-retries))
+          (recur cursor (inc retries))
+
+          :else r)))))
+
+
+(defn- run-booted!
+  [booted settlement input sink]
+  (let [writer (get-in booted [:boundary :dao.stream.pipe/in :writer])
+        values (read-input! input)
+        ended? (some? values)
+        _ (when ended? (write-collection! writer values))
+        _ (streams/signal! settlement :dao.stream.pipe/in writer
+                           (when-not ended? {:code ::input-exhausted}))
+        [rt pumped?] (if ended? (pump (:runtime booted)) [(:runtime booted) false])
+        egress (get-in booted [:boundary :dao.stream.pipe/out])
+        [out drained?] (if ended? (drain-egress egress) [[] false])
+        _ (stream/close! (:reader egress))
+        closed (close-flow! rt)
+        interrupted? (or (not ended?) (not pumped?)
+                         (not= ::flow/ok (::flow/outcome closed)))
+        egress-disposition (get-in rt [:streams :dao.stream.pipe/out :disposition])
+        flow-complete? (= :complete (::flow/disposition egress-disposition))
+        sink-fault (when (and sink (seq out)) (deliver! sink out))
+        complete? (and (not interrupted?) flow-complete? drained? (nil? sink-fault))
+        reason (cond
+                 interrupted? :interrupted
+                 (not flow-complete?) (::flow/reason egress-disposition)
+                 (not drained?) :interrupted
+                 sink-fault :sink-fault
+                 :else nil)]
+    {::flow/disposition (if complete? :complete :partial)
+     ::flow/reason reason
+     :out out
+     ::flow/outcome (::flow/outcome closed)
+     :runtime (:runtime closed)}))
+
+
+(defn evaluate
+  "Execute a single linear pipe to settlement (the batch form).
+
+   opts:
+     :input   a finite collection (written then settled) or an owned finite
+              readable (must reach :dao.stream/end within bounds; an infinite
+              or live/blocked readable is refused as :partial :interrupted)
+     :pipe    a stage-only list (list '-> stage*), one or more stages
+              (unary functions, qualified symbols or stage maps), built programmatically
+     :fns     qualified symbol to callable bindings for the pipe's stages
+     :collect true, or :sink a caller writer — exactly one mode per call
+
+   Answers {::flow/disposition :complete|:partial
+            ::flow/reason      nil on :complete, else the flow reason or
+                               :sink-fault / :interrupted
+            :out              the single output stream's collected records
+                               (provisional on :partial)
+            ::flow/outcome    the close! outcome
+            :runtime          post-teardown evidence, not resumable}.
+
+   Invalid opts, a non-lowering pipe, or a failed boot throw ex-info; the
+   caller's readable and sink are never closed."
+  [{:keys [input pipe fns collect sink]}]
+  (when-not (stage-list? pipe)
+    (reject! ::invalid-pipe {:pipe pipe}))
+  (when-not (or (and (true? collect) (nil? sink))
+                (and (nil? collect) (some? sink) (stream/writer? sink)))
+    (reject! ::invalid-output-mode {:collect collect :sink sink}))
+  (when-not (or (stream/reader? input) (coll? input))
+    (reject! ::invalid-input {:input input}))
+  (let [normalized (flow/normalize-live (surface pipe))]
+    (when-not (= ::flow/ok (::flow/outcome normalized))
+      (reject! ::invalid-pipe {:errors (:errors normalized)}))
+    (let [settlement (memory-handle)
+          lifecycle (memory-handle)]
+      (try
+        (let [booted (flow/boot! (:ir normalized)
+                                 {:fns (merge fns (:fns normalized))
+                                  :lifecycle lifecycle
+                                  :transports {:dao.stream/memory-log (transport-caps)}
+                                  :boundary-writers {:dao.stream.pipe/in
+                                                     {:settlement-stream settlement}}})]
+          (when-not (= ::flow/ok (::flow/outcome booted))
+            (reject! ::boot-failed {:result booted}))
+          (run-booted! booted settlement input sink))
+        (finally
+          (stream/close! lifecycle)
+          (stream/close! settlement))))))
+
+
+#?(:clj
+   (defmacro pipe
+     "Run (pipe input stage*), optionally prefixed by {:streams names :fns fns}.
+      Bind dao.stream.pipe as flow to spell this flow/pipe. For example:
+
+        (pipe [1 2 3] inc #(* 2 %) :results)
+        (pipe {:streams {:in source :out writer}} :in inc :out)
+
+      Declare only boundaries. An unnamed or undeclared output collects, an
+      undeclared input starts empty. Interior keywords name the anonymous
+      memory logs evaluate already places between stages. A final writer
+      may also be supplied directly.
+
+      JVM and Jolt source compilation captures closed stage expressions at expansion
+      (including factories like partial). Use trusted forms. Locals and
+      target-compiled forms (CLJS, CLJD, AOT) construct values on the target.
+      Only evaluate invokes stage bodies, with its usual A9 semantics."
+     [input & stages]
+     (let [opts? (and (map? input) (or (contains? input :streams) (contains? input :fns)))
+           opts (when opts? input)
+           input (if opts? (first stages) input)
+           stages (if opts? (rest stages) stages)
+           output (when (keyword? (last stages)) (last stages))
+           stages (if output (butlast stages) stages)
+           ;; One interior name denotes the log already shared by the
+           ;; adjacent stages. Two names in succession need a copy stage.
+           stages (loop [forms (seq stages) boundary? true acc []]
+                    (if forms
+                      (let [form (first forms)]
+                        (if (keyword? form)
+                          (recur (next forms) true (cond-> acc boundary? (conj 'identity)))
+                          (recur (next forms) false (conj acc form))))
+                      (cond-> acc boundary? (conj 'identity))))
+           ;; JVM constants cannot encode arbitrary closures (e.g. partial).
+           ;; Keep captured values in a private caller var, never serialize
+           ;; them into another target's code or an AOT class.
+           target? (or (:ns &env) (:nses &env) *compile-files*)
+           capture (fn [form]
+                     (if (or target? (some #(contains? &env %) (tree-seq coll? seq form)))
+                       form
+                       (let [sym (with-meta (gensym "pipe_stage__") {:private true})]
+                         (intern *ns* sym (eval form))
+                         sym)))
+           stages (mapv capture stages)
+           names (gensym "streams")
+           source (if (keyword? input) `(get ~names ~input []) input)
+           sink (when output `(get ~names ~output))]
+       `(let [~names ~(:streams opts)
+              stages# [~@stages]
+              writer?# (and ~(nil? output) (stream/writer? (peek stages#)))
+              sink# (if writer?# (peek stages#) ~sink)
+              steps# (if writer?# (pop stages#) stages#)]
+          (evaluate (merge {:input ~source
+                            :pipe (apply list '~'-> (if (seq steps#) steps# [identity]))
+                            :fns ~(:fns opts)}
+                           (if (some? sink#) {:sink sink#} {:collect true})))))))
+
+exec
+/bin/zsh -lc "rg -n 'defn|boundary|handle|reader|writer|disposition' src/cljc/dao/stream/flow.cljc; cat src/cljc/dao/stream/{memory_log,seq}.cljc; rg -n 'deftest|evaluate|pipe/|flow/pipe|:out|:runtime' test/{dao/stream/pipe,yang/postgraphics/stage}_test.cljc src/cljc/yang/postgraphics/wgpu.cljc" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+11:(defn- reject!
+16:(defn- check!
+21:(defn- inert!
+38:(defn- fields!
+50:(defn- reserved?
+55:(defn- stream-declaration
+63:    (fields! stripped #{::mode ::retention ::boundary} path)
+76:      (contains? stripped ::boundary) (assoc :boundary (::boundary stripped)))))
+79:(defn- payload
+85:(defn- stream-position
+121:(defn- callable?
+127:(defn- bounds!
+134:(defn- parse-stage
+165:(defn- lower-pipeline
+186:(defn- alias-key
+194:(defn- alias-order
+205:(defn- canonicalize
+223:(defn- lower-ports
+239:(defn- graph
+251:(defn- forward-order
+264:(defn- reachable
+274:(defn- components
+284:(defn- stream-ids
+289:(defn- validate-topology!
+300:    (doseq [[id {:keys [mode boundary]}] streams]
+302:                (and (or (contains? ins id) (= boundary :egress))
+303:                     (or (contains? outs id) (= boundary :ingress)))
+306:      (when (= boundary :egress)
+307:        (check! (not-any? #(= :ingress (get-in streams [% :boundary])) (reachable edges id))
+308:                ::boundary-feedback-cycle [:streams id])))
+313:                           (= :ingress (get-in streams [% :boundary]))
+320:(defn- validate-stage!
+362:(defn validate-ir
+370:    (doseq [[id {:keys [aliases envelope retention boundary mode] :as declaration}] (:streams ir)]
+372:        (fields! declaration #{:id :aliases :mode :envelope :retention :boundary} path)
+376:                     (contains? #{nil :ingress :egress} boundary)
+401:(defn- normalize*
+439:(defn normalize
+445:(defn normalize-live
+455:(defn- stream-ok?
+460:(defn- attempt
+467:(defn- cursor!
+468:  [handle anchor path]
+469:  (let [r (stream/cursor handle anchor)]
+474:(defn- boundary-writer
+475:  [handle fenced]
+480:    (descriptor [_] (stream/descriptor handle))
+489:        (stream/append! handle value)))))
+492:(defn- boundary-reader
+493:  [handle released]
+498:    (descriptor [_] (stream/descriptor handle))
+505:      (if @released {:dao.stream/outcome :dao.stream/closed} (stream/cursor handle anchor)))
+509:      (if @released {:dao.stream/outcome :dao.stream/end} (stream/next handle cursor)))
+524:(defn- transport
+529:(defn- internal-streams
+535:(defn- validate-host!
+538:                      [:fns :transports :backends :boundary-writers :lifecycle :run-id :code-versions]) [])
+540:  (doseq [k [:fns :transports :backends :boundary-writers :code-versions]
+549:    (check! (and (stream/reader? lifecycle) (stream/writer? lifecycle)
+553:    (doseq [[sid binding] (:boundary-writers opts)]
+554:      (let [path [:boundary-writers sid]]
+557:                     (stream/reader? (:settlement-stream binding))
+561:                              (nil? (get-in streams [sid :boundary])))))
+562:                ::invalid-boundary-writer path)))
+563:    (doseq [[sid {:keys [mode retention envelope boundary] :as declaration}] streams]
+576:        (when (or (= :ingress boundary)
+580:          (check! (contains? (:boundary-writers opts) sid) ::missing-boundary-writer path)))))
+587:(defn- resolve-stage
+597:(defn- acquire!
+608:        handle (:dao.stream/handle result)]
+609:    (check! (and (stream-ok? result) (some? handle)) ::acquisition-failed path)
+610:    (when (and (not opened?) (stream/closable? handle))
+611:      (swap! acquired conj #(stream/close! handle)))
+612:    (let [d (stream/descriptor handle)
+617:      {:handle handle :identity identity :release release
+621:(defn- bind-stream
+622:  [opts readers writers sid declaration entry]
+623:  (let [{:keys [handle identity]} entry
+624:        {:keys [boundary]} declaration
+625:        {:keys [settlement-stream finite]} (get-in opts [:boundary-writers sid])
+627:        reader? (or (contains? readers sid) (= :egress boundary))
+628:        writer? (or (contains? writers sid) (= :ingress boundary))
+629:        fenced (when (= :ingress boundary) (atom false))
+630:        released (when (= :egress boundary) (atom false))
+631:        tail (when finite (cursor! handle :dao.stream/newest path))]
+632:    (check! (and (or (not reader?) (stream/reader? handle))
+633:                 (or (not writer?) (stream/writer? handle))) ::invalid-handle path)
+635:      fenced (assoc :fenced fenced :boundary-binding {:writer (boundary-writer handle fenced)})
+636:      released (assoc :reader-released released
+637:                      :boundary-binding {:reader (boundary-reader handle released)
+638:                                         :cursor (cursor! handle :dao.stream/oldest path)})
+644:(defn boot!
+668:              readers (stream-ids (vals stages) :in)
+669:              writers (stream-ids (vals stages) :out)
+670:              handles (into {}
+675:                                [id (bind-stream host-opts readers writers id declaration entry)])))
+682:                                                         :cursor (cursor! (get-in handles [stream :handle])
+685:              finite (into {} (keep (fn [[id entry]] (when-let [f (:finite entry)] [id f])) handles))]
+687:                   :runtime {:streams handles :interpreters bound :interpreter-order interpreter-order
+690:                             :control-order (vec (sort alias-order (keys handles))) :control-scan 0}
+691:                   :boundary (into {} (keep (fn [[id entry]]
+692:                                              (when-let [binding (:boundary-binding entry)] [id binding]))
+693:                                            handles))}
+701:(defn- publication
+722:(defn- invoke
+736:(defn- fault-stage
+742:(defn- terminal?
+747:(defn- append-class
+759:(defn- finish-port
+760:  [stage i retention disposition]
+762:        reason (::reason disposition)
+763:        partial? (= :partial (::disposition disposition))]
+776:(defn- fault-port
+783:(defn- reattach
+790:            handle (:dao.stream/handle r)]
+791:        (if (and (stream-ok? r) (stream/reader? handle))
+792:          (if (= identity (:dao.stream/identity (attempt #(stream/descriptor handle))))
+796:                    (assoc-in [:in i :attachment] handle)
+798:            (do (when (stream/closable? handle) (attempt #(stream/close! handle)))
+805:(defn- probe
+807:  (let [{:keys [handle disposition mode retention]} entry
+809:        tail (::tail-cursor disposition)]
+812:      [(finish-port stage i retention disposition) :progress nil]
+813:      (let [r (attempt #(stream/next (or attachment handle) cursor))
+833:          (if (and disposition (>= (get port :drain-polls 0) 64))
+836:               disposition (update-in [:in i :drain-polls] (fnil inc 0)))
+841:            (and (nil? disposition) (:missing-settlement? entry))
+843:            (nil? disposition) [(assoc-in stage [:in i :status] :awaiting-settlement) :idle nil]
+848:            :else [(finish-port stage i retention disposition) :progress nil])
+859:(defn- advance-scan
+867:(defn- run-stage
+893:                    {:keys [handle capabilities]} (get streams sid)
+894:                    r (attempt #(stream/append! handle value))]
+928:(defn- producers
+934:(defn- poll-writer
+946:                     (true? (::writer-settled? v))
+948:                     (or (stream/closable? (:handle entry)) (some? tail))
+958:(defn- partial-reason
+959:  [stages {:keys [signal evicted? disposition]}]
+961:                  (= :partial (::disposition disposition)) (conj (::reason disposition)))]
+971:(defn- ready-to-settle?
+976:(defn- owner-close-pending?
+977:  [{:keys [disposition mode owner-closed?]}]
+978:  (and disposition (= :create mode) (::closable? disposition) (not owner-closed?)))
+981:(defn- terminal-record
+984:        {:keys [handle identity mode signal settlement-stream]} entry]
+993:            closable? (and (not local-attachment?) (stream/closable? handle))
+998:                                         (attempt #(stream/cursor handle :dao.stream/newest)))))]
+1000:          (cond-> {::stream sid :dao.stream/identity identity ::disposition (if reason :partial :complete)
+1005:(defn- settle-stream
+1009:    (let [result (attempt #(stream/close! (:handle entry)))]
+1014:    (or (:disposition entry) (:settlement-fault entry)) [entry nil]
+1017:    (if-let [disposition (or (:candidate-disposition entry) (terminal-record runtime sid entry))]
+1018:      (let [r (attempt #(stream/append! (:lifecycle runtime) disposition))
+1021:          :accepted (settle-stream runtime sid (assoc entry :disposition disposition))
+1022:          :retry [(assoc entry :candidate-disposition disposition) nil]
+1027:(defn- control-pass
+1036:              [entry poll-diagnostic] (poll-writer sid entry)
+1045:(defn- settle-component
+1062:                                                        {::disposition :partial ::reason reason})
+1082:(defn- settle-components
+1105:                                                     (nil? (get-in rt [:streams (:stream port) :disposition]))))
+1107:                                                 (some? (get-in rt [:streams (:stream port) :disposition])))))
+1115:(defn step!
+1132:                                      (when (not= (select-keys entry [:signal :disposition])
+1133:                                                  (select-keys (get-in rt [:streams sid]) [:signal :disposition]))
+1152:                           (and (nil? (:disposition entry))
+1167:                                      (and (:candidate-disposition entry)
+1168:                                           (nil? (:disposition entry))
+1176:(defn- release-entry
+1178:  (let [{:keys [mode handle release released?]} entry
+1180:                 :attach (when (stream/closable? handle) #(stream/close! handle))
+1191:(defn- release-ports
+1206:(defn close!
+1240:        readers? (every? (fn [entry]
+1241:                           (or (nil? (:reader-released entry)) @(:reader-released entry)))
+1244:                           (and (:disposition entry)
+1246:                                    (not (::closable? (:disposition entry)))
+1249:        ready? (and evidence? readers? settled?)
+(ns dao.stream.memory-log
+  "In-memory, unbounded, append-only DaoStream v2 transport: the
+   complete-retention local log.  Process-lifetime, not durable across
+   restart — a restarted process sees a new, empty logical stream with a
+   new identity, except through `restore`, which `dao.stream.journal`
+   uses to keep a persisted identity.  Durability is dao.jing's job, not
+   this transport's.
+
+   Retention is complete, and the absence of eviction is structural:
+   state is one vector dense from position 0, and this namespace contains
+   no expression that removes an element.  `gap` is therefore excluded
+   (`:oldest` is position 0 for the life of the stream), as are `full`
+   (no capacity is declared; the transport is logically unbounded and
+   refuses nothing) and `transport-error` (each operation is one
+   in-memory state transition that either completes and returns or does
+   not return — the contract's line between observable exhaustion and
+   fatal host failure, which lies outside the outcome algebra).
+
+   There are no attachments: every handle is the logical stream's owner,
+   so `cursor` never answers `:dao.stream/closed` and keeps minting after
+   close, and `attach!` is absent rather than excluded.  Values are held
+   by reference and never encoded, so no value is uncarriable.
+
+   Creation specification: `{:dao.stream/type :dao.stream/memory-log}`.
+   The transport owns the `dao.stream.memory-log` namespace and declares
+   nothing in it, so any `:dao.stream.memory-log/…` key is rejected with
+   `:dao.stream/invalid-spec` — most importantly a capacity, which is the
+   knob this transport exists to make impossible.  Any other qualified
+   key is ignored per the open-map rule."
+  (:require [dao.stream :as stream]))
+
+
+(def transport-type :dao.stream/memory-log)
+
+(def ^:private own-namespace "dao.stream.memory-log")
+
+
+(defn- result
+  [outcome]
+  {:dao.stream/outcome outcome})
+
+
+(defn- permitted-key?
+  "The contract: `:dao.stream/type` is the dispatch key, and every other
+   key is qualified (dao.stream.md, *Creation*).  So an unqualified or
+   non-keyword key is a malformed specification rather than a foreign
+   extension the open-map rule would have us ignore.  A key in this
+   transport's own namespace names a knob that does not exist, since that
+   namespace is owned and empty."
+  [k]
+  (and (keyword? k)
+       (or (= :dao.stream/type k)
+           (and (some? (namespace k))
+                (not= own-namespace (namespace k))))))
+
+
+(defn- valid-spec?
+  "A map, typed as this transport, whose every key is permitted.  Foreign
+   qualified keys are ignored per the open-map rule; unqualified,
+   non-keyword, and own-namespace keys are rejected."
+  [spec]
+  (and (map? spec)
+       (= transport-type (:dao.stream/type spec))
+       (every? permitted-key? (keys spec))))
+
+
+(defn- fresh-state
+  []
+  ;; As in the ring buffer, the logical identity is plain data — it
+  ;; travels in descriptors and cursors — never a host UUID object.
+  ;; A vector, dense from 0: positions are never reused and never
+  ;; dropped, and the tail is (count values).
+  (atom {:identity (str (random-uuid))
+         :values []
+         :closed? false}))
+
+
+(deftype MemoryLogHandle
+  [state]
+
+  stream/IDaoStreamDescriptor
+
+  (descriptor
+    [_]
+    (let [s @state]
+      {:dao.stream/outcome :dao.stream/ok
+       :dao.stream/descriptor {:dao.stream/type transport-type
+                               :dao.stream/identity (:identity s)}
+       :dao.stream/identity (:identity s)}))
+
+
+  stream/IDaoStreamReader
+
+  (cursor
+    [_ anchor]
+    (let [s @state]
+      ;; Every handle is the logical stream's owner: there is no
+      ;; attachment to be closed, and an owner keeps minting cursors
+      ;; after close so retained history stays readable.
+      (case anchor
+        ;; Complete retention: :oldest is the origin, before the first
+        ;; append and after close alike.
+        :dao.stream/oldest
+        (assoc (result :dao.stream/ok)
+               :dao.stream/cursor
+               {:dao.stream.memory-log/identity (:identity s)
+                :dao.stream.memory-log/position 0})
+        :dao.stream/newest
+        (assoc (result :dao.stream/ok)
+               :dao.stream/cursor
+               {:dao.stream.memory-log/identity (:identity s)
+                :dao.stream.memory-log/position (count (:values s))})
+        (result :dao.stream/invalid-anchor))))
+
+
+  (next
+    [_ cursor-value]
+    ;; Total: the position is range-checked before any indexed read, so a
+    ;; fabricated negative position answers invalid-cursor instead of
+    ;; reaching nth and throwing on the JVM.  No cursor this stream can
+    ;; mint holds a position above the tail — positions never disappear
+    ;; and the tail never retreats — so an above-tail position is a
+    ;; fabrication, invalid like a negative one.
+    (let [s @state]
+      (cond
+        (not (map? cursor-value)) (result :dao.stream/invalid-cursor)
+        (not (contains? cursor-value :dao.stream.memory-log/identity))
+        (result :dao.stream/invalid-cursor)
+        (not= (:identity s) (:dao.stream.memory-log/identity cursor-value))
+        (result :dao.stream/cursor-mismatch)
+        (not (integer? (:dao.stream.memory-log/position cursor-value)))
+        (result :dao.stream/invalid-cursor)
+        :else
+        (let [pos (:dao.stream.memory-log/position cursor-value)
+              tail (count (:values s))]
+          (cond
+            (or (< pos 0) (> pos tail)) (result :dao.stream/invalid-cursor)
+            ;; Retention is complete: every position below the tail is
+            ;; retained for the life of the logical stream, so this read
+            ;; can never gap.
+            (< pos tail)
+            {:dao.stream/outcome :dao.stream/ok
+             :dao.stream/value (nth (:values s) pos)
+             :dao.stream/cursor {:dao.stream.memory-log/identity (:identity s)
+                                 :dao.stream.memory-log/position (inc pos)}}
+            (:closed? s) (result :dao.stream/end)
+            :else (result :dao.stream/blocked))))))
+
+
+  stream/IDaoStreamWriter
+
+  (append!
+    [_ value]
+    ;; The closed? check lives inside the one state transition: a deref
+    ;; before swap! would let an append that began before a close land
+    ;; after it.  Unbounded means conj is the whole write path — no
+    ;; capacity to consult, no refusal branch, nothing removed.
+    (let [out (volatile! nil)]
+      (swap! state
+             (fn [s]
+               (if (:closed? s)
+                 (do (vreset! out (result :dao.stream/closed)) s)
+                 (do (vreset! out (result :dao.stream/ok))
+                     (update s :values conj value)))))
+      @out))
+
+
+  stream/IDaoStreamClosable
+
+  (close!
+    [_]
+    ;; Owner close of the logical stream: future availability only.  The
+    ;; assoc erases nothing — retained history stays readable, :oldest
+    ;; stays at the origin, and reads at the tail answer end instead of
+    ;; blocked.
+    (swap! state assoc :closed? true)
+    (result :dao.stream/ok)))
+
+
+(defn create!
+  "Create a memory log from a creation specification."
+  [spec]
+  (if-not (valid-spec? spec)
+    (result :dao.stream/invalid-spec)
+    (let [state (fresh-state)]
+      {:dao.stream/outcome :dao.stream/ok
+       :dao.stream/handle (MemoryLogHandle. state)
+       :dao.stream/identity (:identity @state)})))
+
+
+(defn restore
+  "A handle on an open memory log whose identity and history, dense from
+   position 0, a durable owner persisted and now supplies: the visible
+   log under dao.stream.journal.  Not a creation: nothing is validated,
+   and the owner is answerable for both values."
+  [identity values]
+  (MemoryLogHandle. (atom {:identity identity
+                           :values (vec values)
+                           :closed? false})))
+(ns dao.stream.seq
+  "Finite data as settled, replayable memory logs."
+  (:require
+    [dao.stream :as stream]
+    [dao.stream.memory-log :as log]))
+
+
+(defn signal!
+  "Publish the A2 writer settlement on the owner's separate control stream."
+  [settlement sid writer fault]
+  (stream/append! settlement
+                  (cond-> {:dao.stream.flow/stream sid
+                           :dao.stream/identity (:dao.stream/identity (stream/descriptor writer))
+                           :dao.stream.flow/writer-settled? true}
+                    fault (assoc :dao.stream.flow/fault fault))))
+
+
+(defn- memory-handle
+  []
+  (:dao.stream/handle (log/create! {:dao.stream/type log/transport-type})))
+
+
+(defn- settle-owned!
+  "With one producer and no stages, the owner can consume A2 immediately."
+  [writer]
+  (let [settlement (memory-handle)]
+    (try
+      (signal! settlement ::input writer nil)
+      (let [cursor (:dao.stream/cursor (stream/cursor settlement stream/anchor-oldest))
+            record (:dao.stream/value (stream/next settlement cursor))]
+        (when-not (and (= ::input (:dao.stream.flow/stream record))
+                       (= (:dao.stream/identity (stream/descriptor writer))
+                          (:dao.stream/identity record))
+                       (true? (:dao.stream.flow/writer-settled? record)))
+          (throw (ex-info "Missing or invalid writer settlement" {:code ::invalid-settlement})))
+        (stream/close! writer))
+      (finally
+        (stream/close! settlement)))))
+
+
+(defn from-seq
+  "Append a finite seqable in seq order and return a settled memory log.
+   nil is empty. Maps yield entries and sets have only their native seq order.
+   Strings are scalars and refused until a character convention is defined.
+   The caller owns finiteness. :limit n refuses an (n+1)st value instead of
+   truncating. Realization follows append progress, subject to source chunking."
+  [input & {:keys [limit] :as opts}]
+  (when (and (contains? opts :limit) (not (and (integer? limit) (<= 0 limit))))
+    (throw (ex-info "Expected a non-negative integer limit" {:code ::invalid-limit})))
+  (when (string? input)
+    (throw (ex-info "Strings have no character convention" {:code ::string-input})))
+  (when-not (or (nil? input) (seqable? input))
+    (throw (ex-info "Expected a seqable input" {:code ::not-seqable})))
+  (let [writer (memory-handle)]
+    (loop [xs (seq input) n 0]
+      (when xs
+        (when (= n limit)
+          (throw (ex-info "Input exceeds :limit" {:code ::limit-exceeded :limit limit})))
+        (stream/append! writer (first xs))
+        (recur (next xs) (inc n))))
+    (settle-owned! writer)
+    writer))
+src/cljc/yang/postgraphics/wgpu.cljc:184:      (let [output (first (:outputs graph))
+src/cljc/yang/postgraphics/wgpu.cljc:186:        (check (= t (:type output)) :output)
+src/cljc/yang/postgraphics/wgpu.cljc:251:          [[:artifact (assoc record :output (address record))]
+src/cljc/yang/postgraphics/wgpu.cljc:282:(defn evaluate
+src/cljc/yang/postgraphics/wgpu.cljc:284:   and one WGPU reducer. Consumers may commit :out only on ::flow/disposition
+src/cljc/yang/postgraphics/wgpu.cljc:289:  (pipe/evaluate (merge {:input input
+test/yang/postgraphics/stage_test.cljc:2:  (:require [clojure.test :refer [deftest is]]
+test/yang/postgraphics/stage_test.cljc:18:  (gpu/evaluate (merge {:input input :generation 7 :pins pins} options)))
+test/yang/postgraphics/stage_test.cljc:37:(deftest lossless-output
+test/yang/postgraphics/stage_test.cljc:53:          ;; gpu/evaluate installs its own transform, so instrument the stage at the pipe boundary.
+test/yang/postgraphics/stage_test.cljc:54:          result (pipe/evaluate {:input items :pipe (list '-> (gpu/stage 7 pins))
+test/yang/postgraphics/stage_test.cljc:57:          [artifact diagnostic] (:out baseline)]
+test/yang/postgraphics/stage_test.cljc:63:      (is (= (:out baseline) @accepted (:out result) (:commits (consume result)))))))
+test/yang/postgraphics/stage_test.cljc:66:(deftest terminal-full
+test/yang/postgraphics/stage_test.cljc:68:        [artifact diagnostic] (:out baseline)
+test/yang/postgraphics/stage_test.cljc:83:    (is (= (:out baseline) (:out result)))
+test/yang/postgraphics/stage_test.cljc:87:(deftest commit-gate
+test/yang/postgraphics/stage_test.cljc:89:        [artifact diagnostic] (:out result)]
+test/yang/postgraphics/stage_test.cljc:91:      (is (empty? (:commits (consume (assoc result :out out))))))
+test/yang/postgraphics/stage_test.cljc:92:    (is (= :complete (:verdict (consume (assoc result :out [diagnostic artifact])))))
+test/yang/postgraphics/stage_test.cljc:105:(deftest finite-tail
+test/yang/postgraphics/stage_test.cljc:106:  (let [expected (:out (run-pipe [complete]))]
+test/yang/postgraphics/stage_test.cljc:113:        (is (= expected (:out result)))
+test/yang/postgraphics/stage_test.cljc:118:      (is (= [] (:out result)))
+test/yang/postgraphics/stage_test.cljc:131:      (is (= [] (:out result)))
+test/yang/postgraphics/stage_test.cljc:135:(deftest seal-before-close
+test/yang/postgraphics/stage_test.cljc:150:(deftest lossless-gap
+test/yang/postgraphics/stage_test.cljc:172:    (is (= [] (:out result)))
+test/yang/postgraphics/stage_test.cljc:176:(deftest dependency-closure-before-publication
+test/yang/postgraphics/stage_test.cljc:185:    (is (= (gpu/address (dissoc artifact :output)) (:output artifact)))
+test/yang/postgraphics/stage_test.cljc:190:(deftest mixed-plain-and-reducer
+test/yang/postgraphics/stage_test.cljc:197:    (is (= (:out (run-pipe [complete])) (:commits (consume result))))))
+test/dao/stream/pipe_test.cljc:7:    [clojure.test :refer [deftest is]]
+test/dao/stream/pipe_test.cljc:31:   expected record multiset present in :out; any :partial commits nothing."
+test/dao/stream/pipe_test.cljc:34:             (= (frequencies (:out result)) (frequencies expected)))
+test/dao/stream/pipe_test.cljc:35:    (:out result)))
+test/dao/stream/pipe_test.cljc:78:(deftest renderer-shaped-consumer-gate
+test/dao/stream/pipe_test.cljc:80:        happy (pipe/evaluate {:input [:a :b :seal]
+test/dao/stream/pipe_test.cljc:87:    (is (= expected (:out happy)))
+test/dao/stream/pipe_test.cljc:88:    (is (nil? (commit-gate (update happy :out conj (first expected)) expected)))
+test/dao/stream/pipe_test.cljc:92:                fault (pipe/evaluate {:input input
+test/dao/stream/pipe_test.cljc:99:    (is (= expected (:out fault)))
+test/dao/stream/pipe_test.cljc:103:          :let [premature (pipe/evaluate {:input input
+test/dao/stream/pipe_test.cljc:108:    (is (= [] (:out premature)))
+test/dao/stream/pipe_test.cljc:138:(deftest compiler-shaped-check-and-emit
+test/dao/stream/pipe_test.cljc:142:        happy (pipe/evaluate {:input forms :pipe compiler-pipe :fns (compiler-fns) :collect true})]
+test/dao/stream/pipe_test.cljc:146:    (is (= expected (:out happy)))
+test/dao/stream/pipe_test.cljc:149:        fault (pipe/evaluate {:input [[:def 'x] [:bogus]]
+test/dao/stream/pipe_test.cljc:154:    (is (= expected (:out fault)))
+test/dao/stream/pipe_test.cljc:191:(deftest compiler-backpressure-retry-latches-prefix
+test/dao/stream/pipe_test.cljc:200:          result (pipe/evaluate {:input forms
+test/dao/stream/pipe_test.cljc:207:      (is (= records (:out result)))
+test/dao/stream/pipe_test.cljc:234:(deftest collection-input-shorthand
+test/dao/stream/pipe_test.cljc:235:  (let [result (pipe/evaluate {:input [1 2 3]
+test/dao/stream/pipe_test.cljc:241:    (is (= [2 3 4] (:out result)))
+test/dao/stream/pipe_test.cljc:243:    (is (map? (:runtime result))))
+test/dao/stream/pipe_test.cljc:244:  (let [empty (pipe/evaluate {:input [] :pipe (list '-> 'app/inc) :fns {'app/inc inc} :collect true})]
+test/dao/stream/pipe_test.cljc:246:    (is (= [] (:out empty)))
+test/dao/stream/pipe_test.cljc:250:(deftest owned-finite-readable-input
+test/dao/stream/pipe_test.cljc:270:        result (pipe/evaluate {:input reader :pipe (list '-> 'app/inc) :fns {'app/inc inc} :collect true})]
+test/dao/stream/pipe_test.cljc:272:    (is (= [2 3 4] (:out result)))
+test/dao/stream/pipe_test.cljc:282:        result (pipe/evaluate {:input input :pipe (list '-> (fn [v] (swap! calls inc) v))
+test/dao/stream/pipe_test.cljc:284:        rt (:runtime result)]
+test/dao/stream/pipe_test.cljc:288:    (is (= [] (:out result)))
+test/dao/stream/pipe_test.cljc:291:    (doseq [handle [(:lifecycle rt) (get-in rt [:streams :dao.stream.pipe/in :settlement-stream])]]
+test/dao/stream/pipe_test.cljc:295:(deftest refused-input-never-publishes-a-prefix
+test/dao/stream/pipe_test.cljc:337:(deftest finite-readable-at-bound
+test/dao/stream/pipe_test.cljc:341:    (let [result (pipe/evaluate {:input source :pipe (list '-> identity) :collect true})]
+test/dao/stream/pipe_test.cljc:343:      (is (= (range 1024) (:out result))))))
+test/dao/stream/pipe_test.cljc:346:(deftest sink-output-mode-and-failure-folding
+test/dao/stream/pipe_test.cljc:348:        result (pipe/evaluate {:input [1 2] :pipe (list '-> 'app/id) :fns {'app/id identity} :sink sink})]
+test/dao/stream/pipe_test.cljc:351:    (is (= [1 2] (:out result)))
+test/dao/stream/pipe_test.cljc:375:          result (pipe/evaluate {:input [1 2 3] :pipe (list '-> identity) :sink refusing})]
+test/dao/stream/pipe_test.cljc:378:      (is (= [1 2 3] (:out result)))
+test/dao/stream/pipe_test.cljc:385:(deftest three-stage-pipe-shares-anonymous-streams
+test/dao/stream/pipe_test.cljc:386:  (let [result (pipe/evaluate {:input [1 2 3]
+test/dao/stream/pipe_test.cljc:390:        streams (:streams (:runtime result))]
+test/dao/stream/pipe_test.cljc:392:    (is (= ["4" "6" "8"] (:out result)))
+test/dao/stream/pipe_test.cljc:396:    (is (= :complete (get-in streams [:dao.stream.pipe/in :disposition ::flow/disposition])))
+test/dao/stream/pipe_test.cljc:397:    (is (= :complete (get-in streams [:dao.stream.pipe/out :disposition ::flow/disposition])))))
+test/dao/stream/pipe_test.cljc:400:(deftest plain-stage-mapping-and-filtering
+test/dao/stream/pipe_test.cljc:403:        result (pipe/evaluate {:input [1 :seal 2 :complete 3] :pipe (list '-> record) :collect true})]
+test/dao/stream/pipe_test.cljc:406:    (is (= [2 3 4] (:out result))))
+test/dao/stream/pipe_test.cljc:407:  (is (= [false 2] (:out (pipe/evaluate {:input [false nil 1 2]
+test/dao/stream/pipe_test.cljc:410:  (is (= :producer-fault (::flow/reason (pipe/evaluate {:input [:oops] :pipe (list '-> check-form)
+test/dao/stream/pipe_test.cljc:414:(deftest mixed-reducer-and-plain-stages
+test/dao/stream/pipe_test.cljc:415:  (let [result (pipe/evaluate {:input [:a :seal] :pipe (list '-> render-stage first)
+test/dao/stream/pipe_test.cljc:418:    (is (= [:artifact :diagnostic] (:out result)))))
+test/dao/stream/pipe_test.cljc:421:(deftest bounded-pump-and-close
+test/dao/stream/pipe_test.cljc:424:          result (pipe/evaluate {:input (vec (range n)) :pipe (list '-> stage)
+test/dao/stream/pipe_test.cljc:430:        (is (= (+ 1024 (* 16 64)) (:state (first (vals (:interpreters (:runtime result)))))))))))
+test/dao/stream/pipe_test.cljc:435:  (try (pipe/evaluate opts) nil
+test/dao/stream/pipe_test.cljc:439:(deftest invalid-pipe-options
+test/dao/stream/pipe_test.cljc:443:      (is (= ::pipe/invalid-pipe (rejection-code (assoc opts :pipe pipeline)))))
+test/dao/stream/pipe_test.cljc:444:    (is (= ::pipe/invalid-output-mode (rejection-code (dissoc opts :collect))))
+test/dao/stream/pipe_test.cljc:445:    (is (= ::pipe/invalid-output-mode (rejection-code (assoc opts :sink (memory-handle)))))
+test/dao/stream/pipe_test.cljc:446:    (is (= ::pipe/invalid-input (rejection-code (assoc opts :input 1))))
+test/dao/stream/pipe_test.cljc:447:    (is (= ::pipe/boot-failed (rejection-code (assoc opts :pipe (list '-> 'app/missing)))))))
+test/dao/stream/pipe_test.cljc:450:(deftest failed-boot-closes-host-logs
+test/dao/stream/pipe_test.cljc:455:                                             (get-in opts [:boundary-writers :dao.stream.pipe/in
+test/dao/stream/pipe_test.cljc:458:      (is (= ::pipe/boot-failed
+test/dao/stream/pipe_test.cljc:465:(deftest pipe-data-and-unary-stages
+test/dao/stream/pipe_test.cljc:466:  (is (= [4 6 8] (commit-gate (pipe/pipe [1 2 3] inc #(* 2 %) :results) [4 6 8])))
+test/dao/stream/pipe_test.cljc:467:  (is (= [6] (:out (pipe/pipe [1 :seal 2 :complete 3]
+test/dao/stream/pipe_test.cljc:473:    (is (= [8] (:out (pipe/pipe source inc))))))
+test/dao/stream/pipe_test.cljc:476:(deftest pipe-stream-references
+test/dao/stream/pipe_test.cljc:477:  (is (= [] (commit-gate (pipe/pipe :numbers inc :results) [])))
+test/dao/stream/pipe_test.cljc:478:  (is (= [4] (:out (pipe/pipe [1] inc :middle #(* 2 %) :results))))
+test/dao/stream/pipe_test.cljc:481:        result (pipe/pipe {:streams names} :numbers inc :results)]
+test/dao/stream/pipe_test.cljc:484:    (pipe/pipe [4] inc sink)
+test/dao/stream/pipe_test.cljc:489:(deftest pipe-mixed-reducer
+test/dao/stream/pipe_test.cljc:491:         (:out (pipe/pipe {:fns {'app/render render-step}}
+test/dao/stream/pipe_test.cljc:494:         (:out (pipe/pipe [1 2] inc
+test/dao/stream/pipe_test.cljc:498:                          :out)))))
+test/dao/stream/pipe_test.cljc:506:     (deftest pipe-expansion-captures-values
+test/dao/stream/pipe_test.cljc:509:                       pipe/evaluate identity]
+test/dao/stream/pipe_test.cljc:510:           (let [opts (pipe/pipe [1] captured-stage #(throw (ex-info "called" {})))
+
+exec
+/bin/zsh -lc "cat test/yang/postgraphics/stage_test.cljc; tail -40 src/cljc/yang/postgraphics/wgpu.cljc; sed -n '1,78p;110,138p;279,336p;421,430p;500,"'$p'"' test/dao/stream/pipe_test.cljc; sed -n '55,76p;134,185p;587,618p;958,970p' src/cljc/dao/stream/flow.cljc; rg 'A11' docs/design/dao.stream.flow.v2.md; rg 'pipe/evaluate|wgpu/evaluate|gpu/evaluate|pipe/pipe' -l src test" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 15ms:
+(ns yang.postgraphics.stage-test
+  (:require [clojure.test :refer [deftest is]]
+            [dao.stream :as stream]
+            [dao.stream.flow :as flow]
+            [dao.stream.memory-log :as log]
+            [dao.stream.pipe :as pipe]
+            [yang.postgraphics.wgpu :as gpu]))
+
+
+(def pins {:source :root/menu :profile :profile/menu :interpreter :hash/compiler :capabilities :hash/device})
+(def member {:generation 7 :id :mesh :kind :asset :dependencies [] :value [1 2 3]})
+(def seal {:kind :seal :generation 7 :count 1})
+(def complete {:kind :complete :generation 7 :members [member]})
+
+
+(defn- run-pipe
+  [input & [options]]
+  (gpu/evaluate (merge {:input input :generation 7 :pins pins} options)))
+
+
+(defn- consume
+  [{:keys [out] ::flow/keys [disposition]}]
+  (let [tags (frequencies (map first out))]
+    (cond
+      (not= :complete disposition) {:verdict :partial :commits []}
+      (not (contains? tags :artifact)) {:verdict :premature-end :commits []}
+      (= {:artifact 1 :diagnostic 1} tags) {:verdict :complete :commits out}
+      :else {:verdict :invalid-output :commits []})))
+
+
+(defn- reduce-items
+  [items]
+  (reduce (fn [result item] (gpu/transform (::flow/state result) item))
+          {::flow/state (:init (gpu/stage 7 pins))} items))
+
+
+(deftest lossless-output
+  (doseq [items [[complete] [member seal]]]
+    (let [baseline (run-pipe items)
+          calls (atom 0)
+          transform (fn [state item]
+                      (swap! calls inc)
+                      (gpu/transform state item))
+          accepted (atom [])
+          attempts (atom [])
+          sink (reify stream/IDaoStreamWriter
+                 (append!
+                   [_ record]
+                   (swap! attempts conj [(count @accepted) record])
+                   (if (and (= :diagnostic (first record)) (<= (count @attempts) 3))
+                     {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
+                     (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
+          ;; gpu/evaluate installs its own transform, so instrument the stage at the pipe boundary.
+          result (pipe/evaluate {:input items :pipe (list '-> (gpu/stage 7 pins))
+                                 :fns {'yang.postgraphics.wgpu/transform transform}
+                                 :sink sink})
+          [artifact diagnostic] (:out baseline)]
+      (is (= :complete (::flow/disposition baseline) (::flow/disposition result)))
+      (is (= (count items) @calls))
+      (is (= [:artifact :diagnostic] (mapv first @accepted)))
+      (is (= [[0 artifact] [1 diagnostic] [1 diagnostic] [1 diagnostic]] @attempts))
+      (is (every? #(identical? (second @accepted) (second %)) (rest @attempts)))
+      (is (= (:out baseline) @accepted (:out result) (:commits (consume result)))))))
+
+
+(deftest terminal-full
+  (let [baseline (run-pipe [complete])
+        [artifact diagnostic] (:out baseline)
+        accepted (atom [])
+        attempts (atom [])
+        sink (reify stream/IDaoStreamWriter
+               (append!
+                 [_ record]
+                 (swap! attempts conj [(count @accepted) record])
+                 (if (= :diagnostic (first record))
+                   {:dao.stream/outcome :dao.stream/full}
+                   (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
+        result (run-pipe [complete] {:sink sink})]
+    (is (= :partial (::flow/disposition result)))
+    (is (= :sink-fault (::flow/reason result)))
+    (is (= [artifact] @accepted))
+    (is (= [[0 artifact] [1 diagnostic]] @attempts))
+    (is (= (:out baseline) (:out result)))
+    (is (= {:verdict :partial :commits []} (consume result)))))
+
+
+(deftest commit-gate
+  (let [result (run-pipe [complete])
+        [artifact diagnostic] (:out result)]
+    (doseq [out [[artifact] [artifact diagnostic diagnostic] [artifact artifact diagnostic]]]
+      (is (empty? (:commits (consume (assoc result :out out))))))
+    (is (= :complete (:verdict (consume (assoc result :out [diagnostic artifact])))))
+    (is (empty? (:commits (consume (assoc result ::flow/disposition :partial)))))))
+
+
+(defn- fault-reason
+  [items]
+  (try
+    (reduce-items items)
+    nil
+    (catch #?(:cljd Object :cljs :default :default Exception) e
+      (:reason (ex-data e)))))
+
+
+(deftest finite-tail
+  (let [expected (:out (run-pipe [complete]))]
+    (doseq [items [[member seal seal] [member seal member] [member seal complete]
+                   [complete (assoc member :generation 8)]]]
+      (let [result (run-pipe items)]
+        (is (= :after-seal (fault-reason items)))
+        (is (= :partial (::flow/disposition result)))
+        (is (= :producer-fault (::flow/reason result)))
+        (is (= expected (:out result)))
+        (is (= {:verdict :partial :commits []} (consume result))))))
+  (doseq [items [[] [member]]]
+    (let [result (run-pipe items)]
+      (is (= :complete (::flow/disposition result)))
+      (is (= [] (:out result)))
+      (is (= {:verdict :premature-end :commits []} (consume result)))))
+  (doseq [[items reason] [[[member (assoc seal :count 2)] :seal-count]
+                          [[member member (assoc seal :count 2)] :membership]
+                          [[member complete] :membership]
+                          [[(assoc complete :members nil)] :membership]
+                          [[(assoc member :dependencies [:mesh]) seal] :closure]
+                          [[(assoc member :generation 8) seal] :generation]
+                          [[(assoc member :kind :material) seal] :specialization-pins]]]
+    (let [result (run-pipe items)]
+      (is (= reason (fault-reason items)))
+      (is (= :partial (::flow/disposition result)))
+      (is (= :producer-fault (::flow/reason result)))
+      (is (= [] (:out result)))
+      (is (empty? (:commits (consume result)))))))
+
+
+(deftest seal-before-close
+  ;; Batch evaluation buffers a readable until EOF. Observe provisional
+  ;; emission at the reducer and settlement at the batch boundary.
+  (let [input (:dao.stream/handle (log/create! {:dao.stream/type log/transport-type}))
+        provisional (::flow/emit (reduce-items [member seal]))]
+    (doseq [item [member seal]] (stream/append! input item))
+    (is (= [:artifact :diagnostic] (mapv first provisional)))
+    (let [open (run-pipe input)]
+      (is (= :partial (::flow/disposition open)))
+      (is (= :interrupted (::flow/reason open)))
+      (is (empty? (:commits (consume open)))))
+    (stream/close! input)
+    (is (= provisional (:commits (consume (run-pipe input)))))))
+
+
+(deftest lossless-gap
+  (let [anchors (atom [])
+        reads (atom [])
+        gap {:dao.stream/outcome :dao.stream/gap
+             :dao.stream/cursor :after-gap
+             :dao.stream/oldest :dao.stream/oldest}
+        reader (reify stream/IDaoStreamReader
+                 (cursor
+                   [_ anchor]
+                   (swap! anchors conj anchor)
+                   {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor anchor})
+
+                 (next
+                   [_ cursor]
+                   (swap! reads conj cursor)
+                   gap))
+        result (run-pipe reader)]
+    (is (stream/valid-outcome? :next gap))
+    (is (= [:dao.stream/oldest] @anchors))
+    (is (= [:dao.stream/oldest] @reads))
+    (is (= :partial (::flow/disposition result)))
+    (is (= :interrupted (::flow/reason result)))
+    (is (= [] (:out result)))
+    (is (= {:verdict :partial :commits []} (consume result)))))
+
+
+(deftest dependency-closure-before-publication
+  (let [payload {:kind :complete :generation 7
+                 :members [{:id :indices :kind :indices :dependencies [:mesh] :value [0 1 2]} member]}
+        result (run-pipe [payload])
+        [[_ artifact] diagnostic] (:commits (consume result))
+        artifacts (:artifacts artifact)]
+    (is (= :complete (::flow/disposition result)))
+    (is (= [1 2 3] (:mesh artifacts)))
+    (is (= [:diagnostic {:status :ok :source :root/menu}] diagnostic))
+    (is (= (gpu/address (dissoc artifact :output)) (:output artifact)))
+    (is (= [:mesh :indices] (vec (keys artifacts))))
+    (is (= {:count 3 :format :uint16 :bytes [0 0 1 0 2 0 0 0]} (:indices artifacts)))))
+
+
+(deftest mixed-plain-and-reducer
+  (let [seen (atom [])
+        unwrap (fn [item] (swap! seen conj item) (:payload item))
+        input [{:payload member} :seal :complete {:payload seal}]
+        result (run-pipe input {:upstream [unwrap]})]
+    (is (= [{:payload member} {:payload seal}] @seen))
+    (is (= :complete (::flow/disposition result)))
+    (is (= (:out (run-pipe [complete])) (:commits (consume result))))))
+                {::flow/state (assoc state :sealed true :members [])
+                 ::flow/emit (compile-set pins members)})
+      (do (check (< (count members) 4096) :generation-size)
+          {::flow/state (update state :members conj item)}))))
+
+
+(defn stage
+  [generation pins]
+  {:fn 'yang.postgraphics.wgpu/transform :reducer true :result :control
+   :init {:pins pins :generation generation :members [] :bytes-used 0}})
+
+
+(defn evaluate
+  "Run a finite collection or ended readable through optional upstream stages
+   and one WGPU reducer. Consumers may commit :out only on ::flow/disposition
+   :complete with exactly one expected [:artifact a] and its [:diagnostic d].
+   Any :partial commits nothing, even with both provisional records present.
+   On :complete without an artifact the consumer reports :premature-end."
+  [{:keys [input generation pins upstream fns sink]}]
+  (pipe/evaluate (merge {:input input
+                         :pipe (apply list '-> (conj (vec upstream) (stage generation pins)))
+                         :fns (assoc fns 'yang.postgraphics.wgpu/transform transform)}
+                        (if sink {:sink sink} {:collect true}))))
+
+
+(defn project
+  "Contributor bindings are selected locally. Pass only semantic inputs and
+   the pinned view to a contributor. The composer owns the device cursor."
+  [world {:keys [selection occurrences lowerers resolved-profile]}]
+  (if (and (= (:world-addr selection) (:dao.postgraphics/world world))
+           (= (:profile selection) (:dao.postgraphics/profile world))
+           (every? #(contains? lowerers (get-in % [:node :op/kind])) occurrences))
+    (let [parts (mapv (fn [o]
+                        ((get lowerers (get-in o [:node :op/kind]))
+                         o resolved-profile (select-keys selection [:effective-view :profile :artifacts])))
+                      occurrences)]
+      (if (every? #(and (vector? (:segments %)) (vector? (:dependencies %)) (vector? (:fragments %))) parts)
+        {:status :ok :selection selection :contributions parts}
+        {:status :refused :reason :incomplete-contributor}))
+    {:status :refused :reason :missing-lowerer}))
+(ns dao.stream.pipe-test
+  "Two consumer INSTANCES of the one pipe abstraction (A6/A7/A8): a
+   renderer-shaped unary reducer emitting single-stream tagged records (the
+   wgpu pattern, no wgpu code), and a compiler-shaped check/emit pipeline.
+   The commitment gate lives here in the consumers, never in pipe."
+  (:require
+    [clojure.test :refer [deftest is]]
+    [dao.stream :as stream]
+    [dao.stream.flow :as flow]
+    [dao.stream.memory-log :as log]
+    [dao.stream.pipe :as pipe])
+  #?(:cljs (:require-macros [dao.stream.pipe])))
+
+
+(defn- memory-handle
+  []
+  (:dao.stream/handle (log/create! {:dao.stream/type :dao.stream/memory-log})))
+
+
+(defn- drain
+  [handle]
+  (loop [cursor (:dao.stream/cursor (stream/cursor handle :dao.stream/oldest)) out []]
+    (let [r (stream/next handle cursor)]
+      (if (= :dao.stream/ok (:dao.stream/outcome r))
+        (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
+        out))))
+
+
+(defn- commit-gate
+  "A7: single-stream two-kind gate. Commit only on :complete AND the
+   expected record multiset present in :out; any :partial commits nothing."
+  [result expected]
+  (when (and (= :complete (::flow/disposition result))
+             (= (frequencies (:out result)) (frequencies expected)))
+    (:out result)))
+
+
+;; ---------------------------------------------------------------------------
+;; Consumer instance 1: renderer-shaped (the wgpu pattern)
+;; ---------------------------------------------------------------------------
+
+(defn- render-step
+  "Unary reducer (state, item) -> {state, emit}. Members accumulate; the
+   :seal item emits the sealed artifact and its diagnostic as tagged records
+   on the ONE output stream; a trailing item after seal throws (A8b: no end
+   callback exists, so emission happens at seal)."
+  [state item]
+  (cond
+    (= :seal item)
+    (if (:sealed? state)
+      (throw (ex-info "after-seal" {:code :after-seal}))
+      {::flow/state (assoc state :sealed? true)
+       ::flow/emit [[:artifact (:members state)] [:diagnostic {:sealed true}]]})
+
+    (:sealed? state)
+    (throw (ex-info "after-seal" {:code :after-seal}))
+
+    :else
+    {::flow/state (update state :members conj item)}))
+
+
+(def ^:private render-stage
+  {:fn 'app/render :reducer true :init {:members [] :sealed? false} :result :control})
+
+
+(defn- renderer-verdict
+  "The consumer's domain verdicts: commit on the gate; :premature-end is
+   derived from :complete with no sealed artifact, never from a flow fault
+   (A7/A8c); any :partial rejects."
+  [result expected]
+  (if-let [committed (commit-gate result expected)]
+    {:commit committed}
+    (if (= :complete (::flow/disposition result))
+      {:verdict :premature-end}
+      {:verdict :rejected})))
+
+
+(deftest renderer-shaped-consumer-gate
+           (renderer-verdict premature [[:artifact [:a]] [:diagnostic {:sealed true}]])))))
+
+
+;; ---------------------------------------------------------------------------
+;; Consumer instance 2: compiler-shaped (forms -> check -> emit)
+;; ---------------------------------------------------------------------------
+
+(defn- check-form
+  [form]
+  (if (and (vector? form) (= :def (first form)))
+    form
+    (throw (ex-info "bad form" {:code :bad-form}))))
+
+
+(defn- emit-form
+  [form]
+  {::flow/emit [[:compiled form] [:diagnostic {:form form :status :ok}]]})
+
+
+(def ^:private compiler-pipe
+  (list '-> 'app/check {:fn 'app/emit :result :control}))
+
+
+(defn- compiler-fns
+  []
+  {'app/check check-form 'app/emit emit-form})
+
+
+(deftest compiler-shaped-check-and-emit
+  [input]
+  (let [calls (atom 0)
+        sink (full-sink {})
+        result (pipe/evaluate {:input input :pipe (list '-> (fn [v] (swap! calls inc) v))
+                               :sink (:writer sink)})
+        rt (:runtime result)]
+    (is (= :partial (::flow/disposition result)))
+    (is (= :interrupted (::flow/reason result)))
+    (is (= ::flow/ok (::flow/outcome result)))
+    (is (= [] (:out result)))
+    (is (zero? @calls))
+    (is (empty? @(:attempts sink)))
+    (doseq [handle [(:lifecycle rt) (get-in rt [:streams :dao.stream.pipe/in :settlement-stream])]]
+      (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! handle :probe)))))))
+
+
+(deftest refused-input-never-publishes-a-prefix
+  (let [source (memory-handle)
+        closes (atom 0)
+        fail (fn [] (throw (ex-info "reader failed" {})))]
+    (stream/append! source :prefix)
+    (assert-refused source)
+    (is (= :dao.stream/ok (:dao.stream/outcome (stream/append! source :still-open))))
+    (doseq [mode [:infinite :bad-cursor :throw-cursor :throw-next :missing-value :missing-cursor]]
+      (assert-refused
+        (reify
+          stream/IDaoStreamDescriptor
+          (descriptor [_] (stream/descriptor source))
+
+
+          stream/IDaoStreamReader
+
+          (cursor
+            [_ _]
+            (case mode
+              :bad-cursor {:dao.stream/outcome :dao.stream/transport-error}
+              :throw-cursor (fail)
+              {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor 0}))
+
+          (next
+            [_ cursor]
+            (if (or (= :infinite mode) (= 0 cursor))
+              (case mode
+                :throw-next (fail)
+                :missing-value {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor 1}
+                :missing-cursor {:dao.stream/outcome :dao.stream/ok :dao.stream/value :tick}
+                {:dao.stream/outcome :dao.stream/ok :dao.stream/value :tick
+                 :dao.stream/cursor (inc cursor)})
+              {:dao.stream/outcome :dao.stream/end}))
+
+
+          stream/IDaoStreamClosable
+
+          (close! [_] (swap! closes inc) {:dao.stream/outcome :dao.stream/ok}))))
+    (is (zero? @closes))
+    (assert-refused (cons :prefix (lazy-seq (fail))))))
+
+
+(deftest bounded-pump-and-close
+  (doseq [[n outcome] [[1200 ::flow/ok] [2200 ::flow/pending]]]
+    (let [stage {:fn 'app/count :reducer true :init 0 :max-events-per-tick 1}
+          result (pipe/evaluate {:input (vec (range n)) :pipe (list '-> stage)
+                                 :fns {'app/count (fn [state _] (inc state))} :collect true})]
+      (is (= :partial (::flow/disposition result)))
+      (is (= :interrupted (::flow/reason result)))
+      (is (= outcome (::flow/outcome result)))
+      (when (= outcome ::flow/pending)
+        (is (= (+ 1024 (* 16 64)) (:state (first (vals (:interpreters (:runtime result)))))))))))
+
+#?(:cljd nil
+   :clj
+   (do
+     (defn- captured-stage [x] (inc x))
+
+     (deftest pipe-expansion-captures-values
+       (let [original captured-stage]
+         (with-redefs [captured-stage dec
+                       pipe/evaluate identity]
+           (let [opts (pipe/pipe [1] captured-stage #(throw (ex-info "called" {})))
+                 stages (:pipe opts)]
+             (is (= [1] (:input opts)))
+             (is (list? stages))
+             (is (= '-> (first stages)))
+             (is (identical? original (second stages)))
+             (is (fn? (last stages)))))))))
+(defn- stream-declaration
+  [id payload path]
+  (let [{:keys [envelope stripped]}
+        (literal/partition-keys payload {:strip-namespaces #{"dao.stream.flow"}
+                                         :strip-keys #{:dao.stream/anchor}})
+        attachment? (contains? envelope :dao.stream/identity)
+        mode (get stripped ::mode (if attachment? :attach :create))
+        type (:dao.stream/type envelope)]
+    (fields! stripped #{::mode ::retention ::boundary} path)
+    (check! (and (stream/valid-envelope? envelope)
+                 (= attachment? (= :attach mode))
+                 (case mode
+                   :open (and (= :dao.stream/journal type)
+                              (some? (:dao.stream.journal/backend-id envelope)))
+                   (:attach :create) true
+                   false))
+            ::invalid-stream path)
+    (cond-> {:id id :aliases #{id} :mode mode :envelope envelope
+             :retention (get stripped ::retention
+                             (when (#{:dao.stream/memory-log :dao.stream/journal} type)
+                               :complete))}
+      (contains? stripped ::boundary) (assoc :boundary (::boundary stripped)))))
+(defn- parse-stage
+  [value live? p h path]
+  (let [stage (cond
+                (map? value) value
+                (list? value) {:fn (first value) :args (vec (rest value))}
+                :else {:fn value})
+        f (:fn stage)
+        direct? (and live? (callable? f))
+        sym (if direct? (symbol "dao.stream.flow.local" (str "pipe-" p "-hop-" h)) f)
+        defaults (when direct?
+                   (let [m (merge #?(:cljd nil :default (when (var? f) (meta @f))) (meta f))]
+                     (cond-> {}
+                       (contains? m ::reducer) (assoc :reducer (::reducer m))
+                       (and (get stage :reducer (::reducer m)) (contains? m ::init))
+                       (assoc :init (::init m)))))]
+    (fields! stage stage-options path)
+    (check! (and (symbol? sym) (namespace sym) (or direct? (not (reserved? sym))))
+            ::invalid-callable path)
+    (when (contains? stage :id)
+      (check! (and (keyword? (:id stage)) (not (reserved? (:id stage))))
+              ::invalid-id path))
+    (doseq [[k allowed] [[:gap-policy #{:halt :adopt :reconcile}]
+                         [:on-partial-upstream #{:fault-downstream :end-with-warning}]]
+            :when (contains? stage k)]
+      (check! (contains? allowed (get stage k)) ::invalid-policy (conj path k)))
+    [(merge stage-defaults defaults stage
+            {:fn sym :pipeline-index p :hop-index h
+             :id (get stage :id (keyword "dao.stream.flow" (str "pipe-" p "-hop-" h)))})
+     (when direct? {sym f})]))
+
+
+(defn- lower-pipeline
+  [acc live? p pipeline]
+  (let [path [:interpreters p]]
+    (check! (and (list? pipeline) (= '-> (first pipeline))
+                 (even? (count pipeline)) (<= 4 (count pipeline)))
+            ::invalid-pipeline path)
+    (let [[state initial] (stream-position acc (second pipeline) (conj path 1))]
+      (first
+        (reduce (fn [[state inputs] [h [value target]]]
+                  (let [position (+ 2 (* 2 h))
+                        [stage fns] (parse-stage value live? p h (conj path position))
+                        [state outputs] (stream-position state target (conj path (inc position)))
+                        id (:id stage)]
+                    (check! (not (contains? (:interpreters state) id)) ::duplicate-id path)
+                    [(-> state
+                         (assoc-in [:interpreters id] (assoc stage :in inputs :out outputs))
+                         (update :fns merge fns))
+                     outputs]))
+                [state initial] (map-indexed vector (partition 2 (drop 2 pipeline))))))))
+
+
+(defn- resolve-stage
+  [opts stage]
+  (let [f (get-in opts [:fns (:fn stage)])
+        path [:interpreters (:id stage)]]
+    (check! (callable? f) ::missing-callable path)
+    (let [resolved (if (contains? stage :args) (apply f (:args stage)) f)]
+      (check! (callable? resolved) ::invalid-factory path)
+      (assoc stage :call resolved :state (:init stage) :scan 0 :quantum-used 0 :status :active))))
+
+
+(defn- acquire!
+  [opts acquired sid {:keys [mode envelope] :as declaration}]
+  (let [operation (get (transport opts declaration) (mode-op mode))
+        path [:streams sid]
+        opened? (= :open mode)
+        backend (when opened?
+                  ((get-in opts [:backends (:dao.stream.journal/backend-id envelope)])))
+        backend (if-let [wrapped (:dao.stream.journal.file/backend backend)] wrapped backend)
+        release (or (:dao.stream.journal/release! backend) (:dao.stream.journal.file/close! backend))
+        _ (when release (swap! acquired conj release))
+        result (operation (if opened? backend envelope))
+        handle (:dao.stream/handle result)]
+    (check! (and (stream-ok? result) (some? handle)) ::acquisition-failed path)
+    (when (and (not opened?) (stream/closable? handle))
+      (swap! acquired conj #(stream/close! handle)))
+    (let [d (stream/descriptor handle)
+          identity (:dao.stream/identity d)]
+      (check! (and (stream-ok? d) (some? identity)
+                   (or (not= :attach mode) (= (:dao.stream/identity envelope) identity)))
+              ::identity-mismatch path)
+      {:handle handle :identity identity :release release
+       :capabilities (transport opts declaration)})))
+(defn- partial-reason
+  [stages {:keys [signal evicted? disposition]}]
+  (let [reasons (cond-> (set (keep :reason stages))
+                  (= :partial (::disposition disposition)) (conj (::reason disposition)))]
+    (cond
+      (or (some #(= :faulted (:status %)) stages)
+          (some? (::fault signal))
+          (contains? reasons :producer-fault)) :producer-fault
+      (or evicted? (contains? reasons :evicted)) :evicted
+      (contains? reasons :interrupted) :interrupted
+      (contains? reasons :upstream-warning) :upstream-warning)))
+
+
+test/dao/stream/pipe_test.cljc
+test/dao/stream/seq_test.cljc
+test/yang/postgraphics/stage_test.cljc
+src/cljc/yang/postgraphics/wgpu.cljc
+
+exec
+/bin/zsh -lc "head -12 src/cljc/dao/stream/flow.cljc; cat test/dao/stream/seq_test.cljc | tail -44; sed -n '50,55p;85,112p;401,435p;747,759p;981,1004p' src/cljc/dao/stream/flow.cljc; sed -n '157,233p;250,278p;450,464p' test/dao/stream/pipe_test.cljc; rg 'flow/pipe|dao.stream.pipe' docs/design/dao.stream.flow.v2.md; ls src/cljc/dao/stream" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+(ns dao.stream.flow
+  "Portable lowering and process-local execution of DaoStream flows."
+  (:require
+    [clojure.set :as set]
+    [dao.host.bytes :as bytes]
+    [dao.host.text :as text]
+    [dao.stream :as stream]
+    [dao.stream.literal :as literal]))
+
+
+(defn- reject!
+  [code path]
+
+
+#?(:cljd nil
+   :jolt nil
+   :clj
+   (deftest java-iterable
+     (let [input (reify java.lang.Iterable
+                   (iterator [_] (.iterator [1 2 3])))]
+       (is (= [1 2 3] (read-all (streams/from-seq input)))))))
+
+
+(defn- refusal
+  [input & opts]
+  (try
+    (apply streams/from-seq input opts)
+    nil
+    (catch #?(:cljd Object :clj Exception :default :default) e
+      (:code (ex-data e)))))
+
+
+(deftest refusals
+  (is (= ::streams/string-input (refusal "abc")))
+  (is (= ::streams/not-seqable (refusal 42)))
+  (is (= ::streams/invalid-limit (refusal [] :limit nil)))
+  (is (= ::streams/invalid-limit (refusal [] :limit -1)))
+  (is (= ::streams/invalid-limit (refusal [] :limit 1.5))))
+
+
+(deftest bounded-realization
+  (is (= [] (read-all (streams/from-seq nil :limit 0))))
+  (is (= [1 2] (read-all (streams/from-seq [1 2] :limit 2))))
+  (is (= ::streams/limit-exceeded (refusal [1] :limit 0)))
+  (let [seen (atom [])
+        input (map #(do (swap! seen conj %) %) (iterate inc 0))]
+    (is (= ::streams/limit-exceeded (refusal input :limit 2)))
+    (is (= [0 1 2] @seen))))
+
+
+(deftest settled-pipe-input
+  (let [reader (streams/from-seq [1 2 3])
+        result (pipe/evaluate {:input reader :pipe (list '-> inc) :collect true})]
+    (is (= :complete (::flow/disposition result)))
+    (is (= [2 3 4] (:out result)))
+    (is (= [1 2 3] (read-all reader)))))
+(defn- reserved?
+  [id]
+  (contains? #{"dao.stream.flow" "dao.stream.flow.local"} (namespace id)))
+
+
+(defn- stream-declaration
+(defn- stream-position
+  [acc value path]
+  (reduce
+    (fn [[state ports] [index item]]
+      (let [at (conj path index)
+            declaration (payload item at)
+            ref (if (keyword? declaration) declaration (::ref declaration))
+            _ (when (or (keyword? declaration) (and (map? declaration) (contains? declaration ::ref)))
+                (check! (and (keyword? ref) (not (reserved? ref))) ::invalid-reference at))
+            id (or ref (keyword "dao.stream.flow" (str "anon-" (:anonymous state))))
+            port (if (map? declaration)
+                   (select-keys declaration [::port ::feedback ::gap-policy
+                                             ::on-partial-upstream :dao.stream/anchor])
+                   {})
+            state (if ref
+                    (do (when (map? declaration)
+                          (fields! declaration (conj (set (keys port)) ::ref) at))
+                        state)
+                    (-> state
+                        (update :anonymous inc)
+                        (assoc-in [:streams id]
+                                  (stream-declaration id (apply dissoc declaration (keys port)) at))))]
+        [state (conj ports (reduce-kv (fn [p k v] (assoc p (keyword (name k)) v))
+                                      {:stream id} port))]))
+    [acc []] (map-indexed vector (if (vector? value) value [value]))))
+
+
+(def ^:private stage-defaults
+(defn- normalize*
+  [surface live?]
+  (try
+    (inert! surface [] live?)
+    (fields! surface #{::version :streams :interpreters} [])
+    (check! (and (= 1 (::version surface)) (map? (:streams surface))
+                 (vector? (:interpreters surface))) ::invalid-root [])
+    (let [declared (into {}
+                         (for [[id spec] (:streams surface)
+                               :let [path [:streams id]]]
+                           (do (check! (and (keyword? id) (not (reserved? id))) ::invalid-id path)
+                               [id (stream-declaration id (payload spec path) path)])))
+          lowered (reduce (fn [acc [p pipeline]] (lower-pipeline acc live? p pipeline))
+                          {:anonymous 0 :streams declared :interpreters {} :fns {}}
+                          (map-indexed vector (:interpreters surface)))
+          [streams ids errors] (canonicalize (:streams lowered))
+          interpreters (into {}
+                             (for [[id stage] (:interpreters lowered)]
+                               [id (-> stage
+                                       (assoc :in (lower-ports stage :in ids streams)
+                                              :out (lower-ports stage :out ids streams)
+                                              :fan-in-order (get stage :fan-in-order
+                                                                 (if (= 1 (count (:in stage)))
+                                                                   :single :round-robin)))
+                                       (dissoc :gap-policy :on-partial-upstream))]))
+          ir {:version 1 :streams streams :interpreters interpreters
+              :interpreter-order (or (forward-order interpreters) [])}
+          validation (validate-ir ir)
+          errors (into errors (:errors validation))]
+      (if (seq errors)
+        {::outcome ::invalid-surface :errors errors}
+        (cond-> {::outcome ::ok :ir ir} live? (assoc :fns (:fns lowered)))))
+    (catch #?(:cljd Object :clj Exception :default :default) e
+      {::outcome ::invalid-surface :errors [(merge {:code (if (:dao.stream.literal/error (ex-data e)) ::invalid-literal ::invalid-surface)
+                                                    :path (or (:dao.stream.literal/path (ex-data e)) [])}
+(defn- append-class
+  [r clean?]
+  (let [outcome (:dao.stream/outcome r)]
+    (cond
+      (= outcome :dao.stream/ok) :accepted
+      (or (not (contains? stream/outcomes-append outcome))
+          (and (= outcome :dao.stream/transport-error) (not clean?))) :uncertain
+      (and (#{:dao.stream/full :dao.stream/refused :dao.stream/transport-error} outcome)
+           (true? (:dao.stream/retry? r))) :retry
+      :else :terminal)))
+
+
+(defn- finish-port
+(defn- terminal-record
+  [runtime sid entry]
+  (let [stages (producers runtime sid)
+        {:keys [handle identity mode signal settlement-stream]} entry]
+    (when (ready-to-settle? stages entry)
+      (let [stage-faults (keep (fn [stage]
+                                 (when-let [fault (:fault stage)]
+                                   (assoc fault ::producer (:id stage)))) stages)
+            external-fault (::fault signal)
+            faults (cond-> (vec stage-faults) external-fault (conj external-fault))
+            reason (partial-reason stages entry)
+            local-attachment? (and (= mode :attach) (nil? settlement-stream))
+            closable? (and (not local-attachment?) (stream/closable? handle))
+            tail (cond
+                   (and (= mode :attach) (not local-attachment?)) (::tail-cursor signal)
+                   (not closable?) (or (when (:finite entry) (::tail-cursor signal))
+                                       (:dao.stream/cursor
+                                         (attempt #(stream/cursor handle :dao.stream/newest)))))]
+        (when (or closable? tail)
+          (cond-> {::stream sid :dao.stream/identity identity ::disposition (if reason :partial :complete)
+                   ::closable? closable? ::tail-cursor tail ::faults faults}
+            reason (assoc ::reason reason)))))))
+
+
+
+(defn- full-sink
+  "A sink writer that refuses the first two offers of each mapped value with the
+   mapped result (backpressure fixtures use :dao.stream/retry? true; bare
+   :full is terminal — A8d), recording every offer as [value outcome]."
+  [refusals]
+  (let [handle (memory-handle)
+        remaining (atom (zipmap (keys refusals) (repeat 2)))
+        attempts (atom [])]
+    {:handle handle
+     :attempts attempts
+     :writer (reify
+               stream/IDaoStreamDescriptor
+               (descriptor [_] (stream/descriptor handle))
+
+
+               stream/IDaoStreamWriter
+
+               (append!
+                 [_ value]
+                 (if (pos? (get @remaining value 0))
+                   (let [result (get refusals value)]
+                     (swap! remaining update value dec)
+                     (swap! attempts conj [value (:dao.stream/outcome result)])
+                     result)
+                   (do (swap! attempts conj [value :dao.stream/ok])
+                       (stream/append! handle value))))
+
+
+               stream/IDaoStreamClosable
+
+               (close! [_] (stream/close! handle)))}))
+
+
+(deftest compiler-backpressure-retry-latches-prefix
+  (doseq [scenario [:single :prefix]]
+    (let [calls (atom 0)
+          emit-one (fn [form] (swap! calls inc) {::flow/emit [[:compiled form]]})
+          forms (if (= :single scenario) [[:def 'x]] [[:def 'x] [:def 'y]])
+          records (mapv (fn [form] [:compiled form]) forms)
+          target (last records)
+          sink (full-sink {target {:dao.stream/outcome :dao.stream/full
+                                   :dao.stream/retry? true}})
+          result (pipe/evaluate {:input forms
+                                 :pipe (list '-> {:fn 'app/emit :result :control})
+                                 :fns {'app/emit emit-one}
+                                 :sink (:writer sink)})]
+      (is (= :complete (::flow/disposition result)))
+      (is (nil? (::flow/reason result)))
+      (is (= ::flow/ok (::flow/outcome result)))
+      (is (= records (:out result)))
+      ;; Reducer invocation count via the host binding: delivery retry never
+      ;; re-invokes the stage.
+      (is (= (count forms) @calls))
+      ;; Exactly the collected records, each accepted once.
+      (is (= records (drain (:handle sink))))
+      (is (= (if (= :single scenario)
+               [[target :dao.stream/full] [target :dao.stream/full] [target :dao.stream/ok]]
+               [[(first records) :dao.stream/ok]
+                [target :dao.stream/full]
+                [target :dao.stream/full]
+                [target :dao.stream/ok]])
+             @(:attempts sink)))
+      ;; Identical pending emit: the retried offer is the same record.
+      (is (= (first (last @(:attempts sink))) (first (second (reverse @(:attempts sink))))))
+      ;; One accepted item for the refused record; the accepted prefix is
+      ;; never re-offered (stable cursor).
+      (is (= 1 (count (filter #(and (= target (first %)) (= :dao.stream/ok (second %)))
+                              @(:attempts sink)))))
+      (when (= :prefix scenario)
+        (is (= 1 (count (filter #(= (first records) (first %)) @(:attempts sink)))))))))
+
+
+;; ---------------------------------------------------------------------------
+;; Input forms, output modes, topology, teardown
+;; ---------------------------------------------------------------------------
+
+(deftest owned-finite-readable-input
+  (let [source (memory-handle)
+        closes (atom 0)
+        _ (doseq [v [1 2 3]] (stream/append! source v))
+        _ (stream/close! source)
+        reader (reify
+                 stream/IDaoStreamDescriptor
+                 (descriptor [_] (stream/descriptor source))
+
+
+                 stream/IDaoStreamReader
+
+                 (cursor [_ anchor] (stream/cursor source anchor))
+
+                 (next [_ cursor] (stream/next source cursor))
+
+
+                 stream/IDaoStreamClosable
+
+                 (close! [_] (swap! closes inc) (stream/close! source)))
+        result (pipe/evaluate {:input reader :pipe (list '-> 'app/inc) :fns {'app/inc inc} :collect true})]
+    (is (= :complete (::flow/disposition result)))
+    (is (= [2 3 4] (:out result)))
+    (is (= ::flow/ok (::flow/outcome result)))
+    ;; run never writes to or closes the caller's readable.
+    (is (= 0 @closes))))
+
+
+(defn- assert-refused
+(deftest failed-boot-closes-host-logs
+  (let [boot flow/boot!
+        logs (atom [])]
+    (with-redefs [flow/boot! (fn [ir opts]
+                               (reset! logs [(:lifecycle opts)
+                                             (get-in opts [:boundary-writers :dao.stream.pipe/in
+                                                           :settlement-stream])])
+                               (boot ir opts))]
+      (is (= ::pipe/boot-failed
+             (rejection-code {:input [] :pipe (list '-> 'app/missing) :collect true}))))
+    (is (= 2 (count @logs)))
+    (doseq [handle @logs]
+      (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! handle :probe)))))))
+
+
+**The DSL is `flow/pipe` — a macro.** Written literally, a `->` form would *evaluate* before
+`fn*` form), so the ergonomic surface is the `flow/pipe` macro (§6.2): it captures the form at
+function (A9); the pipe is `flow/pipe` (reads like a shell pipeline, expands to `->`
+(flow/pipe [1 2 3] (partial * 2) inc)
+Terminology: **pipe** is the verb (`flow/pipe` — the call); **pipeline** is the noun (the
+(dao.stream.pipe, tests 14/193 green; flow regression 27/211). `flow/pipe` (the §6.2 macro)
+topology, built programmatically or produced by expanding `flow/pipe`) plus its options.
+`flow/pipe` is the macro DSL over it; both share one engine path.
+- **Pipe**: the `(-> ...)` inert list — the expansion of `flow/pipe` (programmatic construction
+### 6.2 `flow/pipe` — the ergonomics macro (owner-approved 2026-12-22)
+`flow/pipe` is the thin **macro** that captures the form at expansion: keyword positions pass
+(flow/pipe [1 2 3] inc #(* 2 %) :results)
+(flow/pipe :numbers inc #(* 2 %) :results)
+surface is `flow/pipe`.
+refuses beyond the cap rather than hanging. `flow/pipe` and `evaluate` {:input ...} use this
+apply.cljc
+base64.cljc
+ble
+ble.cljc
+cbor
+cbor.cljc
+chunks.cljc
+codec.cljc
+datagram.cljc
+flow.cljc
+forward.cljc
+http
+http.cljc
+journal
+journal.cljc
+literal.cljc
+memory_log.cljc
+middleware.cljc
+observe.cljc
+observer.cljc
+pipe.cljc
+remote.cljc
+remote_channel.cljc
+remote_meet.cljc
+remote_pair.cljc
+remote_route.cljc
+ringbuffer.cljc
+rpc.cljc
+seq.cljc
+transit.cljc
+udp
+udp.cljc
+waitset
+waitset.cljc
+ws
+ws.cljc
+ws_project.cljc
+
+exec
+/bin/zsh -lc "git log -3 --oneline; git branch -a | grep pipe; head -12 src/cljc/yang/postgraphics/wgpu.cljc; sed -n '524,581p;705,735p' src/cljc/dao/stream/flow.cljc; which clojure; head -12 test/dao/stream/seq_test.cljc; rg -n 'transport-type|defn create"'!'"' src/cljc/dao/stream/ringbuffer.cljc" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+418015fa1 Verify WGPU gap refusal, sink backpressure and provisional output
+a875e9f8a Merge remote-tracking branch 'origin/feat/pipe-macro' into feat/dao-stream-pipe
+527f005eb Capture linear pipe stages in dao.stream.pipe/pipe over evaluate
+* feat/dao-stream-pipe
++ feat/pipe-macro
+  remotes/origin/feat/dao-stream-pipe
+  remotes/origin/feat/pipe-macro
+(ns yang.postgraphics.wgpu
+  "Portable material specialization and finite compilation stages."
+  (:require [clojure.string :as str]
+            [dao.host.bytes :as bytes]
+            [dao.host.float :as float]
+            [dao.host.hash :as hash]
+            [dao.host.integer :as integer]
+            [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
+            [yang.postgraphics.wgpu.shaders.source :as source]
+            [yang.postgraphics.wgpu.ui :as ui]
+            [yang.postgraphics.wgpu.text :as text]
+(defn- transport
+  [opts declaration]
+  (get-in opts [:transports (get-in declaration [:envelope :dao.stream/type])]))
+
+
+(defn- internal-streams
+  [interpreters component]
+  (let [members (map interpreters component)]
+    (set/intersection (stream-ids members :in) (stream-ids members :out))))
+
+
+(defn- validate-host!
+  [{:keys [streams interpreters]} opts]
+  (fields! opts (into (set (keys budgets))
+                      [:fns :transports :backends :boundary-writers :lifecycle :run-id :code-versions]) [])
+  (bounds! opts [] (keys budgets))
+  (doseq [k [:fns :transports :backends :boundary-writers :code-versions]
+          :when (contains? opts k)]
+    (check! (map? (get opts k)) ::invalid-host [k]))
+  (doseq [[sym f] (:fns opts)]
+    (check! (and (symbol? sym) (namespace sym) (callable? f)) ::invalid-host [:fns sym]))
+  (doseq [[sym version] (:code-versions opts)]
+    (check! (and (symbol? sym) (namespace sym) (some? version)) ::invalid-host [:code-versions sym])
+    (inert! version [:code-versions sym] false))
+  (let [lifecycle (:lifecycle opts)]
+    (check! (and (stream/reader? lifecycle) (stream/writer? lifecycle)
+                 (stream/descriptor? lifecycle)) ::invalid-lifecycle [:lifecycle]))
+  (let [inputs (stream-ids (vals interpreters) :in)
+        outputs (stream-ids (vals interpreters) :out)]
+    (doseq [[sid binding] (:boundary-writers opts)]
+      (let [path [:boundary-writers sid]]
+        (fields! binding #{:finite :settlement-stream} path)
+        (check! (and (contains? streams sid)
+                     (stream/reader? (:settlement-stream binding))
+                     (or (not (contains? binding :finite))
+                         (and (true? (:finite binding)) (= :open (get-in streams [sid :mode]))
+                              (contains? inputs sid) (not (contains? outputs sid))
+                              (nil? (get-in streams [sid :boundary])))))
+                ::invalid-boundary-writer path)))
+    (doseq [[sid {:keys [mode retention envelope boundary] :as declaration}] streams]
+      (let [t (transport opts declaration)
+            path [:streams sid]]
+        (check! (and (callable? (get t (mode-op mode)))
+                     (set? (:retention-classes t))
+                     (every? #(boolean? (get t %))
+                             [:clean-failure? :durable-identity? :immediately-readable?
+                              :requires-remote-evidence?])
+                     (or (nil? retention) (contains? (:retention-classes t) retention)))
+                ::invalid-transport path)
+        (when (= :open mode)
+          (check! (callable? (get-in opts [:backends (:dao.stream.journal/backend-id envelope)]))
+                  ::missing-backend path))
+        (when (or (= :ingress boundary)
+                  (:requires-remote-evidence? t)
+                  (and (contains? inputs sid)
+                       (or (= :open mode) (not (contains? outputs sid)))))
+          (check! (contains? (:boundary-writers opts) sid) ::missing-boundary-writer path)))))
+  (doseq [component (components interpreters)
+     :items (if reducer [] (mapv #(vector (:stream %) value) out))}
+    (let [emits (::emit value)
+          ports (set (map :port out))]
+      (check! (and (map? value) (every? #{::state ::emit ::halt} (keys value)) (= reducer (contains? value ::state))
+                   (contains? #{true false nil} (::halt value))
+                   (or (nil? emits) (vector? emits)
+                       (and (map? emits)
+                            (every? (fn [[port values]]
+                                      (and (contains? ports port) (vector? values))) emits))))
+              ::invalid-control [])
+      {:state (if reducer (::state value) state)
+       :halt (::halt value)
+       :items (vec (for [{:keys [port stream]} out
+                         item (if (map? emits) (get emits port) emits)]
+                     [stream item]))})))
+
+
+(defn- invoke
+  [{:keys [call input reducer state] :as stage} port result]
+  (let [value (:dao.stream/value result)
+        v (if (= :event input) (assoc (select-keys port [:port :stream]) :value value) value)
+        called (try {:value (if reducer (call state v) (call v))}
+                    (catch #?(:cljd Object :clj Exception :default :default) _
+                      {:fault ::callable-exception}))]
+    (if (:fault called)
+      called
+      (try {:publication (publication stage (:value called))}
+           (catch #?(:cljd Object :clj Exception :default :default) _
+             {:fault ::invalid-control})))))
+
+
+/Users/sto/.local/share/mise/installs/clojure/1.12.4.1602/bin/clojure
+(ns dao.stream.seq-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [dao.stream :as stream]
+    [dao.stream.flow :as flow]
+    [dao.stream.pipe :as pipe]
+    [dao.stream.seq :as streams]))
+
+
+(defn- read-all
+  [reader]
+  (loop [cursor (:dao.stream/cursor (stream/cursor reader stream/anchor-oldest))
+6:(def transport-type :dao.stream/ringbuffer)
+22:         (= transport-type (:dao.stream/type spec)))
+35:         :transport-type (:dao.stream/type spec)
+75:       :dao.stream/descriptor {:dao.stream/type (get s :transport-type transport-type)
+169:(defn create!
+200:               (= transport-type (:dao.stream/type descriptor))
+207:      (if (and (= transport-type (get @state :transport-type transport-type))
+
+codex
+The design file on this branch ends at A10. I’ll use your message as the binding A11 contract. I also found a retired API call in `seq_test.cljc` and will migrate it so the A10 integration test keeps running.
+exec
+/bin/zsh -lc "sed -n '805,825p;934,957p' src/cljc/dao/stream/flow.cljc; sed -n '1,38p;165,188p' src/cljc/dao/stream/ringbuffer.cljc; sed -n '130,157p;337,345p' test/dao/stream/pipe_test.cljc; git status -sb" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+(defn- probe
+  [stage i entry]
+  (let [{:keys [handle disposition mode retention]} entry
+        {:keys [cursor gap-policy attachment] :as port} (get-in stage [:in i])
+        tail (::tail-cursor disposition)]
+    (if (and (some? tail) (= cursor tail)
+             (or (not= mode :attach) attachment (not= :awaiting-settlement (:status port))))
+      [(finish-port stage i retention disposition) :progress nil]
+      (let [r (attempt #(stream/next (or attachment handle) cursor))
+            successor (:dao.stream/cursor r)
+            outcome (:dao.stream/outcome r)]
+        (cond
+          (and (= :dao.stream/ok outcome) (stream/valid-outcome? :next r))
+          (let [{:keys [publication fault]} (invoke stage port r)]
+            [(if fault
+               (fault-port stage i fault)
+               (-> stage
+                   (assoc-in [:in i :status] :publishing)
+                   (assoc :pending (assoc publication :input i :cursor successor :accepted 0))))
+             :progress nil])
+
+(defn- poll-writer
+  [sid entry]
+  (let [{:keys [settlement-stream settlement-cursor identity finite signal]} entry]
+    (if (or (nil? settlement-stream) signal (:missing-settlement? entry))
+      [entry nil]
+      (let [r (attempt #(stream/next settlement-stream settlement-cursor))
+            v (:dao.stream/value r)
+            tail (::tail-cursor v)]
+        (case (:dao.stream/outcome r)
+          :dao.stream/ok
+          (let [entry (assoc entry :settlement-cursor (:dao.stream/cursor r))]
+            (if (and (map? v) (= sid (::stream v)) (= identity (:dao.stream/identity v))
+                     (true? (::writer-settled? v))
+                     (or (nil? (::fault v)) (map? (::fault v)))
+                     (or (stream/closable? (:handle entry)) (some? tail))
+                     (or (nil? finite) (= tail (::tail-cursor finite))))
+              (do (when-let [fence (:fenced entry)] (reset! fence true))
+                  [(assoc entry :signal v) nil])
+              [entry {::stream sid ::outcome ::invalid-settlement}]))
+          :dao.stream/blocked [entry nil]
+          [(assoc entry :missing-settlement? true)
+           {::stream sid ::outcome ::missing-settlement}])))))
+
+
+(ns dao.stream.ringbuffer
+  "Fixed-capacity, evict-oldest DaoStream v2 reference transport."
+  (:require [dao.stream :as stream]))
+
+
+(def transport-type :dao.stream/ringbuffer)
+(def capacity-key :dao.stream.ringbuffer/capacity)
+
+
+(defn- result
+  [outcome]
+  {:dao.stream/outcome outcome})
+
+
+(defn- valid-spec?
+  [spec {:keys [max-retained-bytes measure cursor-keys]}]
+  (and (map? spec)
+       (if cursor-keys
+         (and (keyword? (:dao.stream/type spec))
+              (vector? cursor-keys) (= 2 (count cursor-keys))
+              (every? keyword? cursor-keys) (apply not= cursor-keys))
+         (= transport-type (:dao.stream/type spec)))
+       (integer? (get spec capacity-key))
+       (pos? (get spec capacity-key))
+       (or (and (nil? measure) (nil? max-retained-bytes))
+           (and (fn? measure) (integer? max-retained-bytes)
+                (<= 0 max-retained-bytes 9007199254740991)))))
+
+
+(defn- fresh-state
+  [spec {:keys [measure max-retained-bytes cursor-keys]}]
+  ;; The logical identity is carried in descriptors and cursors. It belongs to
+  ;; DaoStream's portable data domain, unlike a host UUID object.
+  (atom {:identity (str (random-uuid))
+         :transport-type (:dao.stream/type spec)
+         :capacity (get spec capacity-key)
+         :measure measure :max-retained-bytes max-retained-bytes :cursor-keys cursor-keys
+         :first 0 :tail 0 :values {} :sizes (when measure {}) :retained-bytes 0
+                 s))))
+    (result :dao.stream/ok)))
+
+
+(defn create!
+  "Create a ring buffer from a creation specification.
+   Host options may supply :max-retained-bytes and a pure :measure returning
+   the byte size of a value or nil for an inadmissible value. Eviction honors
+   both ceilings in the same append. A private local transport may specify
+   its descriptor type in spec with :cursor-keys [identity position]. Its
+   cursors use a string identity and a nonnegative safe integer position."
+  ([spec] (create! spec {}))
+  ([spec options]
+   (if-not (valid-spec? spec options)
+     (result :dao.stream/invalid-spec)
+     (let [state (fresh-state spec options)]
+       {:dao.stream/outcome :dao.stream/ok
+        :dao.stream/handle (RingHandle. state nil true)
+        :dao.stream/identity (:identity @state)}))))
+
+
+(defn- resolve-state
+  [resolver identity]
+  (let [x (if (fn? resolver) (resolver identity) (get resolver identity))]
+  (list '-> 'app/check {:fn 'app/emit :result :control}))
+
+
+(defn- compiler-fns
+  []
+  {'app/check check-form 'app/emit emit-form})
+
+
+(deftest compiler-shaped-check-and-emit
+  (let [forms [[:def 'x] [:def 'y]]
+        expected [[:compiled [:def 'x]] [:diagnostic {:form [:def 'x] :status :ok}]
+                  [:compiled [:def 'y]] [:diagnostic {:form [:def 'y] :status :ok}]]
+        happy (pipe/evaluate {:input forms :pipe compiler-pipe :fns (compiler-fns) :collect true})]
+    (is (= :complete (::flow/disposition happy)))
+    (is (nil? (::flow/reason happy)))
+    (is (= ::flow/ok (::flow/outcome happy)))
+    (is (= expected (:out happy)))
+    (is (= expected (commit-gate happy expected))))
+  (let [expected [[:compiled [:def 'x]] [:diagnostic {:form [:def 'x] :status :ok}]]
+        fault (pipe/evaluate {:input [[:def 'x] [:bogus]]
+                              :pipe compiler-pipe :fns (compiler-fns) :collect true})]
+    (is (= :partial (::flow/disposition fault)))
+    (is (= :producer-fault (::flow/reason fault)))
+    (is (= ::flow/ok (::flow/outcome fault)))
+    (is (= expected (:out fault)))
+    (is (nil? (commit-gate fault expected)))))
+
+
+(deftest finite-readable-at-bound
+  (let [source (memory-handle)]
+    (doseq [v (range 1024)] (stream/append! source v))
+    (stream/close! source)
+    (let [result (pipe/evaluate {:input source :pipe (list '-> identity) :collect true})]
+      (is (= :complete (::flow/disposition result)))
+      (is (= (range 1024) (:out result))))))
+
+
+## feat/dao-stream-pipe...origin/feat/dao-stream-pipe
+
+exec
+/bin/zsh -lc "sed -n '21,38p;370,384p' src/cljc/dao/stream/flow.cljc; sed -n '78,110p' test/dao/stream/pipe_test.cljc; rg 'dao.stream.flow|pipe' src/cljc/yang/postgraphics/wgpu.cljc; git log -1 --oneline -- docs/design/dao.stream.flow.v2.md" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+(defn- inert!
+  [value path live?]
+  (when (coll? value)
+    (check! (nil? (meta value)) ::metadata path))
+  (cond
+    (record? value) (check! live? ::non-inert path)
+    (map? value) (doseq [[k v] value]
+                   (inert! k (conj path k) live?)
+                   (inert! v (conj path k) live?))
+    (or (list? value) (vector? value) (set? value))
+    (doseq [[i v] (map-indexed vector value)]
+      (inert! v (conj path i) live?))
+    :else (check! (or live? (nil? value) (boolean? value) (number? value)
+                      (string? value) (keyword? value) (symbol? value))
+                  ::non-inert path)))
+
+
+(defn- fields!
+    (doseq [[id {:keys [aliases envelope retention boundary mode] :as declaration}] (:streams ir)]
+      (let [path [:streams id]]
+        (fields! declaration #{:id :aliases :mode :envelope :retention :boundary} path)
+        (check! (and (keyword? id) (= id (:id declaration))
+                     (set? aliases) (every? keyword? aliases)
+                     (= id (first (sort alias-order aliases)))
+                     (contains? #{nil :ingress :egress} boundary)
+                     (or (nil? retention) (contains? retention-policy retention))
+                     (not (and (= retention :complete)
+                               (= :dao.stream/ringbuffer (:dao.stream/type envelope)))))
+                ::invalid-stream path)
+        (stream-declaration id (assoc envelope ::mode mode) path)
+        (check! (not-any? #(or (= % :dao.stream/anchor)
+                               (= "dao.stream.flow" (namespace %))) (keys envelope))
+                ::invalid-envelope path)))
+(deftest renderer-shaped-consumer-gate
+  (let [expected [[:artifact [:a :b]] [:diagnostic {:sealed true}]]
+        happy (pipe/evaluate {:input [:a :b :seal]
+                              :pipe (list '-> render-stage)
+                              :fns {'app/render render-step}
+                              :collect true})]
+    (is (= :complete (::flow/disposition happy)))
+    (is (nil? (::flow/reason happy)))
+    (is (= ::flow/ok (::flow/outcome happy)))
+    (is (= expected (:out happy)))
+    (is (nil? (commit-gate (update happy :out conj (first expected)) expected)))
+    (is (= {:commit expected} (renderer-verdict happy expected))))
+  (doseq [input [[:a :seal :b] [:a :seal :seal]]
+          :let [expected [[:artifact [:a]] [:diagnostic {:sealed true}]]
+                fault (pipe/evaluate {:input input
+                                      :pipe (list '-> render-stage)
+                                      :fns {'app/render render-step}
+                                      :collect true})]]
+    (is (= :partial (::flow/disposition fault)))
+    (is (= :producer-fault (::flow/reason fault)))
+    (is (= ::flow/ok (::flow/outcome fault)))
+    (is (= expected (:out fault)))
+    (is (= {:verdict :rejected} (renderer-verdict fault expected)))
+    (is (nil? (commit-gate fault expected))))
+  (doseq [input [[:a] []]
+          :let [premature (pipe/evaluate {:input input
+                                          :pipe (list '-> render-stage)
+                                          :fns {'app/render render-step}
+                                          :collect true})]]
+    (is (= :complete (::flow/disposition premature)))
+    (is (= [] (:out premature)))
+    (is (= {:verdict :premature-end}
+           (renderer-verdict premature [[:artifact [:a]] [:diagnostic {:sealed true}]])))))
+            [dao.stream.flow :as flow]
+            [dao.stream.pipe :as pipe]))
+  (pipe/evaluate (merge {:input input
+                         :pipe (apply list '-> (conj (vec upstream) (stage generation pins)))
+1674db6c8 docs(design): flow v2 — pipe/pipeline terminology pinned (§1); implementation-status note (evaluate live, flow/pipe macro pending; v1.1 optional-publication seam filed)
+
+exec
+/bin/zsh -lc "rg 'retention-policy' src/cljc/dao/stream/flow.cljc; sed -n '112,125p' src/cljc/dao/stream/flow.cljc; cat docs/agents/build-n-test.md | head -25" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+(def ^:private retention-policy
+                        :gap-policy (get stage :gap-policy (retention-policy retention))})]
+                           (contains? retention-policy retention)
+                           (= (retention-policy retention) (:gap-policy port))
+                     (or (nil? retention) (contains? retention-policy retention))
+(def ^:private stage-defaults
+  {:reducer false :input :value :result :value :replay-policy :process-local})
+
+
+(def ^:private stage-options
+  #{:id :fn :args :reducer :init :input :result :replay-policy :fan-in-order
+    :gap-policy :on-partial-upstream :max-events-per-tick :max-appends-per-tick})
+
+
+(defn- callable?
+  [value]
+  (and (ifn? value)
+       (not (or (coll? value) (keyword? value) (symbol? value)))))
+
+---
+description: Build, lint, test commands, TDD guidelines, and bracket debugging for Clojure, ClojureScript, Node.js, and ClojureDart
+---
+
+# BUILD & TEST
+
+## Commands
+
+```sh
+# Tests (Babashka runner)
+bb test              # All three lanes (JVM, Node, Dart), fast default form: no slow tests
+bb test:all          # Every test on every lane, slow ones included (JVM takes 20+ min)
+bb test:slow         # Only the slow tests, on every lane
+# One lane alone: <task>:clj, <task>:cljs, <task>:cljd
+bb test:clj          # JVM, fast: skips ^:slow (bare `clj -M:test` runs them too)
+bb test:cljs         # Node (shadow-cljs :cljs alias), fast: guarded slow bodies print SKIP
+bb test:cljd         # Dart (needs flutter on PATH), fast: guarded slow bodies print SKIP
+bb test:all:clj      # JVM, no filter: `clojure -M:test`
+bb test:all:cljs     # Node with DATOM_SLOW_TESTS=1
+bb test:all:cljd     # Dart with DATOM_SLOW_TESTS=1
+bb test:slow:clj     # JVM: `-i :slow` (long-loops-test, ~14 min)
+bb test:slow:cljs    # Node: only the namespaces that use dao.test-slow/guard, DATOM_SLOW_TESTS=1
+bb test:slow:cljd    # Dart: only those namespaces' generated tests, DATOM_SLOW_TESTS=1
+# Slow tests: tag a deftest ^:slow. The JVM runner then excludes it from `bb test:clj`.
+# Node and Dart have no tag filter, so a .cljc slow test also wraps its body in
+
+exec
+/bin/zsh -lc "rg -A2 'def .*retention-policy' src/cljc/dao/stream/flow.cljc; clojure -M:test -n dao.stream.flow-test" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 2821ms:
+(def ^:private retention-policy
+  {:complete :halt :evicting-snapshot :adopt
+   :evicting-command-with-reconcile :reconcile})
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.flow-test
+
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "cat > /tmp/rework_pipe.py <<'PY'
+from pathlib import Path
+p=Path('src/cljc/dao/stream/pipe.cljc')
+s=p.read_text()
+def part(a,b):return s[s.index(a):s.index(b,s.index(a))]
+p.write_text('''(ns dao.stream.pipe
+  \"A11 linear batch pipes. Alias this namespace as flow for pipe and evaluate.
+   The v1 engine owns scheduling, pending publications and settlement.\"
+'''+part('  (:require','(def "'^:private max-sink'"').replace('[dao.stream.seq','[dao.stream.ringbuffer :as ring]\\n    [dao.stream.seq')+part('(defn- reject"'!'"', '(defn- transport-caps')+'''
+#?(:clj
+   (defmacro pipe
+     \"Build an inert expression. Closed interpreter forms capture their values
+      at macro expansion on the JVM. Locals and cross-compiled forms construct
+      values on the target. Only evaluate pumps the pipe.\"
+     [& positions]
+     (let [target? (or (:ns &env) (:nses &env) *compile-files*)
+           capture (fn [form]
+                     (if (or target? (keyword? form)
+                             (some #(contains? &env %) (tree-seq coll? seq form)))
+                       form
+                       ;; Arbitrary closures cannot be embedded in JVM bytecode.
+                       (let [sym (with-meta (gensym \"pipe_stage__\") {:private true})]
+                         (intern *ns* sym (eval form))
+                         sym)))]
+       "'`(list '"'~'-> ~@(take 1 positions) ~@(mapv capture (rest positions))))))
+
+
+'''+part('(defn- lower-stage','(defn- surface').replace('(if (fn? stage)','(if (and (fn? stage) (not (::flow/reducer (meta stage))))')+'''
+(defn- anonymous-id []
+  (keyword \"dao.stream.pipe\" (str (gensym \"stream\"))))
+
+
+(defn- wire
+  \"Insert exactly one shared log between adjacent interpreters. Adjacent
+   streams copy all values, including reducer control items.\"
+  [source positions]
+  (loop [path [source] xs (seq positions)]
+    (if xs
+      (let [x (first xs)
+            stream? (keyword? (peek path))]
+        (when-not (or (keyword? x) (fn? x) (map? x))
+          (reject"'! ::invalid-pipe {:position x}))
+        (recur (cond-> path
+                 (and stream? (keyword? x)) (conj {:fn identity})
+                 (and (not stream?) (not (keyword? x))) (conj (anonymous-id))
+                 true (conj (lower-stage x)))
+               (next xs)))
+      (cond
+        (= 1 (count path)) (conj path {:fn identity} (anonymous-id))
+        (keyword? (peek path)) path
+        :else (conj path (anonymous-id))))))
+
+
+(defn- spec? [x]
+  (and (map? x) (contains? x :dao.stream/type)))
+
+
+(defn- declaration [id binding boundary]
+  (let [spec (cond
+               (spec? binding) binding
+               (and (not= :ingress boundary) (stream/writer? binding))
+               {:dao.stream/type log/transport-type ::borrowed id}
+               :else {:dao.stream/type log/transport-type})]
+    (when (and (contains? spec ::flow/boundary) (not= boundary (::flow/boundary spec)))
+      (reject! ::invalid-boundary {:stream id}))
+    (literal/stream-literal (cond-> spec boundary (assoc ::flow/boundary boundary)))))
+
+
+(defn- surface [path bindings]
+  {::flow/version 1
+   :streams (into {} (for [id (take-nth 2 path)]
+                       [id (declaration id (get bindings id)
+                                        (cond (= id (first path)) :ingress
+                                              (= id (peek path)) :egress))]))
+   :interpreters [(apply list '"'-> (map #(if (keyword? %) (literal/stream-literal %) %) path))]})
+
+
+(defn- borrow
+  \"Expose a caller-owned log without its close capability. Flow records
+   its tail cursor at settlement and leaves the owner open.\"
+  [handle]
+  (when-not (and (stream/reader? handle) (stream/descriptor? handle))
+    (reject"'! ::invalid-handle {}))
+  {:dao.stream/outcome :dao.stream/ok
+   :dao.stream/handle
+   (reify
+     stream/IDaoStreamDescriptor
+     (descriptor [_] (stream/descriptor handle))
+     stream/IDaoStreamReader
+     (cursor [_ anchor] (stream/cursor handle anchor))
+     (next [_ cursor] (stream/next handle cursor))
+     stream/IDaoStreamWriter
+     (append! [_ value] (stream/append! handle value)))})
+
+
+(defn- transports [bindings]
+  (let [caps {:clean-failure? true :durable-identity? false
+              :immediately-readable? true :requires-remote-evidence? false}]
+    {log/transport-type
+     (assoc caps :retention-classes #{:complete}
+            :dao.stream/create (fn [spec]
+                                 (if-let [id (::borrowed spec)]
+                                   (borrow (get bindings id))
+                                   (log/create! spec))))
+     ring/transport-type
+     (assoc caps :retention-classes #{:evicting-snapshot :evicting-command-with-reconcile}
+            :dao.stream/create ring/create!)}))
+
+
+'"'''+part('(defn- write-collection"'!'"', '(defn- drain-egress').replace(':dao.stream/end values',':dao.stream/end values\\n              :dao.stream/gap ::gap')+part('(defn- close-flow"'!'"', '(defn- deliver"'!'"')+'''
+(defn- observe
+  \"Read from the boot cursor through the settled tail, including borrowed logs.\"
+  [{:keys [handle disposition]} cursor]
+  (loop [cursor cursor out []]
+    (if (and (some? cursor) (= cursor (::flow/tail-cursor disposition)))
+      out
+      (let [r (stream/next handle cursor)]
+        (case (:dao.stream/outcome r)
+          :dao.stream/ok (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
+          :dao.stream/end out
+          nil)))))
+
+
+(defn- run-booted"'! [booted settlement source target names input]
+  (let [runtime (:runtime booted)
+        writer (get-in booted [:boundary source :writer])
+        reader (get-in booted [:boundary target :reader])
+        cursors (into {} (for [id names]
+                           [id (:dao.stream/cursor
+                                (stream/cursor (get-in runtime [:streams id :handle])
+                                               :dao.stream/oldest))]))
+        values (read-input! input)
+        ready? (vector? values)]
+    (try
+      (when ready? (write-collection! writer values))
+      (streams/signal! settlement source writer (when-not ready? {:code ::input-exhausted}))
+      (let [[rt pumped?] (pump runtime)
+            fault (some #(-> % :disposition ::flow/reason) (vals (:streams rt)))
+            records (when (and ready? pumped? (nil? fault))
+                      (into {} (for [[id cursor] cursors]
+                                 [id (observe (get-in rt [:streams id]) cursor)])))
+            _ (stream/close! reader)
+            closed (close-flow! rt)
+            reason (cond
+                     (= ::gap values) :producer-fault
+                     (not ready?) :interrupted
+                     fault fault
+                     (not (and pumped? (= ::flow/ok (::flow/outcome closed)))) :interrupted
+                     (some nil? (vals records)) :producer-fault)]
+        (if reason
+          (assoc (zipmap names (repeat [])) ::flow/disposition :partial ::flow/reason reason)
+          (assoc records ::flow/disposition :complete)))
+      (catch #?(:cljd Object :clj Exception :default :default) _
+        (stream/close! reader)
+        (close-flow! runtime)
+        (assoc (zipmap names (repeat [])) ::flow/disposition :partial ::flow/reason :producer-fault)))))
+
+
+(defn evaluate
+  "Run a pipe expression to settlement. Bind the source to finite seqable
+   data or an ended reader. Stream names can also select creation specs or
+   writable logs. Unbound streams default to memory logs. Only named streams
+   appear in the result and all their vectors are empty on partial."
+  ([expr] (evaluate {} expr))
+  ([{:keys [streams] :as opts} expr]
+   (when-not (and (map? opts) (every? #{:streams} (keys opts))
+                  (or (nil? streams) (map? streams))
+                  (list? expr) (= '"'-> (first expr)))
+     (reject"'! ::invalid-pipe {}))
+   (let [[_ head & positions] expr
+         source (if (keyword? head) head (anonymous-id))
+         input (if (keyword? head) (get streams source) head)
+         names (filterv keyword? (rest expr))
+         path (wire source positions)
+         bindings (select-keys streams names)
+         normalized (flow/normalize-live (surface path bindings))]
+     (when-not (and (= (count names) (count (distinct names)))
+                    (= ::flow/ok (::flow/outcome normalized)))
+       (reject! ::invalid-pipe {:errors (:errors normalized)}))
+     (let [settlement (memory-handle)
+           lifecycle (memory-handle)]
+       (try
+         (let [booted (flow/boot! (:ir normalized)
+                                  {:fns (:fns normalized)
+                                   :lifecycle lifecycle
+                                   :transports (transports bindings)
+                                   :boundary-writers {source {:settlement-stream settlement}}})]
+           (when-not (= ::flow/ok (::flow/outcome booted))
+             (reject! ::boot-failed {:result booted}))
+           (run-booted! booted settlement source (peek path) names
+                        (when-not (and (keyword? head) (spec? input)) input)))
+         (finally
+           (stream/close! lifecycle)
+           (stream/close! settlement)))))))
+'"''')
+PY
+python3 /tmp/rework_pipe.py
+clojure -M -e \"(require '[dao.stream.pipe :as flow]) (prn (flow/evaluate (flow/pipe [1 2] inc :mid inc :results)))\"" in /Users/sto/workspace/datomworld-stream-pipe
+ exited 1 in 2207ms:
+Loading initial Timbre config from: :default
+Execution error (ExceptionInfo) at dao.stream.literal/invalid! (literal.cljc:13).
+Invalid #dao/stream payload: :unqualified-reference at []
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-14344628340085882218.edn
+
+codex
+The v1 flow suite passed. A smoke test caught a naming mismatch because v1 requires qualified stream references. I’ll translate caller names like `:numbers` to private IDs during lowering and map the observations back to the original keys.
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('src/cljc/dao/stream/pipe.cljc')
+s=p.read_text().replace('source (if (keyword? head) head (anonymous-id))','source (if (keyword? head) head (anonymous-id))').replace('         path (wire source positions)\\n         bindings (select-keys streams names)','''         ids (zipmap names (repeatedly anonymous-id))
+         path (mapv #(get ids % %) (wire source positions))
+         source (first path)
+         bindings (into {} (for [[k v] (select-keys streams names)] [(ids k) v]))''').replace('source (peek path) names\\n                        (when-not (and (keyword? head) (spec? input)) input)))','''source (peek path) ids
+                        (when-not (and (keyword? head) (spec? input)) input)))''').replace('target names input]\\n  (let [runtime','target ids input]\\n  (let [names (keys ids)\\n        runtime').replace('(for [id names]\\n                           [id','(for [[k id] ids]\\n                           [k').replace('rt [:streams id]) cursor','rt [:streams (ids id)]) cursor')
+p.write_text(s)
+p=Path('src/cljc/yang/postgraphics/wgpu.cljc')
+s=p.read_text().replace(\":fn 'yang.postgraphics.wgpu/transform\",\":fn transform\")
+p.write_text(s[:s.index('(defn evaluate')]+'''(defn evaluate
+  \"Run a declared WGPU pipe. Commit only a complete artifact/diagnostic
+   pair. A complete stream without an artifact means premature end.\"
+  [options expression]
+  (pipe/evaluate options expression))
+
+
+'''+s[s.index('(defn project\\n'):])
+p=Path('test/dao/stream/seq_test.cljc')
+p.write_text(p.read_text().replace('(pipe/evaluate {:input reader :pipe (list \\'-> inc) :collect true})','(pipe/evaluate (pipe/pipe reader inc :results))').replace('(:out result)','(:results result)'))
+PY
+clojure -M -e \"(require '[dao.stream.pipe :as flow]) (prn (flow/evaluate (flow/pipe [1 2] inc :mid inc :results)))\"" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 1982ms:
+Loading initial Timbre config from: :default
+{:mid [2 3], :results [3 4], :dao.stream.flow/disposition :complete}
+
+exec
+/bin/zsh -lc "cat > /tmp/test_pipe.py <<'PY'
+from pathlib import Path
+import re
+p=Path('test/yang/postgraphics/stage_test.cljc')
+s=p.read_text().replace(':out ',':results ').replace('{:keys [out]','{out :results').replace('  [input & [options]]\\n  (gpu/evaluate (merge {:input input :generation 7 :pins pins} options)))','''  [input]
+  (gpu/evaluate {:streams {:numbers input}}
+                (pipe/pipe :numbers (gpu/stage 7 pins) :results)))
+
+
+(defn- controlled-log [writer]
+  (let [log (:dao.stream/handle (log/create"'! {:dao.stream/type log/transport-type}))]
+    (reify
+      stream/IDaoStreamDescriptor
+      (descriptor [_] (stream/descriptor log))
+      stream/IDaoStreamReader
+      (cursor [_ anchor] (stream/cursor log anchor))
+      (next [_ cursor] (stream/next log cursor))
+      stream/IDaoStreamWriter
+      (append! [_ record]
+        (let [result (stream/append! writer record)]
+          (if (= :dao.stream/ok (:dao.stream/outcome result))
+            (stream/append! log record)
+            result))))))'"''')
+s=s[:s.index('          ;; gpu')]+'''          stage (assoc (gpu/stage 7 pins) :fn transform)
+          result (gpu/evaluate {:streams {:numbers items :results (controlled-log sink)}}
+                               (pipe/pipe :numbers stage :results))
+'''+s[s.index('          [artifact diagnostic]'):]
+s=s.replace('(run-pipe [complete] {:sink sink})','''(gpu/evaluate {:streams {:numbers [complete] :results (controlled-log sink)}}
+                             (pipe/pipe :numbers (gpu/stage 7 pins) :results))''').replace(':sink-fault',':producer-fault').replace('(is (= (:results baseline) (:results result)))','(is (= [] (:numbers result) (:results result)))').replace('(is (= expected (:results result)))','(is (= expected (::flow/emit (reduce-items (butlast items)))))\\n        (is (= [] (:numbers result) (:results result)))').replace(':interrupted (::flow/reason result)',':producer-fault (::flow/reason result)').replace('(run-pipe input {:upstream [unwrap]})','''(gpu/evaluate {:streams {:numbers input}}
+                             (pipe/pipe :numbers unwrap (gpu/stage 7 pins) :results))''')
+p.write_text(s)
+p=Path('test/dao/stream/pipe_test.cljc')
+s=p.read_text()
+def lines(a,b):return ''.join(s.splitlines(True)[a-1:b])
+t=lines(1,128).replace(\"'app/render\",\"render-step\")
+t=re.sub(r'\\(pipe/evaluate \\{:input (.*?)\\n +:pipe .*?true\\}\\)',r'(pipe/evaluate (pipe/pipe \\1 render-stage :results))',t,flags=re.S) if False else re.sub(r'\\(pipe/evaluate \\{:input (["'^'"\\n]+)\\n +:pipe ["'^'"\\n]+\\n +:fns ["'^'"\\n]+\\n +:collect true\\}\\)',r'(pipe/evaluate (pipe/pipe \\1 render-stage :results))',t)
+t+='''(def "'^:private compiler-pipe
+  (pipe/pipe :forms check-form {:fn emit-form :result :control} :results))
+
+
+'"'''+lines(138,190).replace('(pipe/evaluate {:input forms :pipe compiler-pipe :fns (compiler-fns) :collect true})','(pipe/evaluate {:streams {:forms forms}} compiler-pipe)').replace(\"\"\"(pipe/evaluate {:input [[:def 'x] [:bogus]]
+                              :pipe compiler-pipe :fns (compiler-fns) :collect true})\"\"\",\"\"\"(pipe/evaluate {:streams {:forms [[:def 'x] [:bogus]]}} compiler-pipe)\"\"\").replace('               stream/IDaoStreamWriter','''               stream/IDaoStreamReader
+               (cursor [_ anchor] (stream/cursor handle anchor))
+               (next [_ cursor] (stream/next handle cursor))
+
+               stream/IDaoStreamWriter''')
+t+=lines(191,199)+'''          result (pipe/evaluate {:streams {:results (:writer sink)}}
+                                (pipe/pipe forms {:fn emit-one :result :control} :results))]
+'''+lines(204,228)+'''
+
+(deftest bare-full-is-terminal
+  (let [calls (atom 0)
+        stage (fn [v] (swap"'! calls inc) v)
+        output (full-sink {1 {:dao.stream/outcome :dao.stream/full}})
+        result (pipe/evaluate {:streams {:results (:writer output)}}
+                              (pipe/pipe [1] stage :results))]
+    (is (= 1 @calls))
+    (is (= [[1 :dao.stream/full]] @(:attempts output)))
+    (is (= [] (drain (:handle output))))
+    (is (= {::flow/disposition :partial ::flow/reason :producer-fault :results []} result))))
+
+
+'"'''+lines(250,278).replace(\"(pipe/evaluate {:input reader :pipe (list '-> 'app/inc) :fns {'app/inc inc} :collect true})\",\"(pipe/evaluate (pipe/pipe reader inc :results))\")+'''  [input]
+  (let [calls (atom 0)
+        result (pipe/evaluate (pipe/pipe input (fn [v] (swap"'! calls inc) v) :results))]
+    (is (= :partial (::flow/disposition result)))
+    (is (= :interrupted (::flow/reason result)))
+    (is (= [] (:results result)))
+    (is (zero? @calls))))
+
+
+'"'''+lines(295,345).replace(\"(pipe/evaluate {:input source :pipe (list '-> identity) :collect true})\",\"(pipe/evaluate (pipe/pipe source identity :results))\")
+t+= '''
+(deftest gap-fault
+  (let [reader (reify stream/IDaoStreamReader
+                 (cursor [_ _] {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor 0})
+                 (next [_ _] {:dao.stream/outcome :dao.stream/gap
+                              :dao.stream/cursor 1 :dao.stream/oldest 1}))]
+    (is (= {:source [] :results [] ::flow/disposition :partial ::flow/reason :producer-fault}
+           (pipe/evaluate {:streams {:source reader}} (pipe/pipe :source inc :results))))))
+
+
+(deftest named-and-anonymous-streams
+  (let [expression (pipe/pipe :numbers inc :middle (partial * 2) str :results)
+        output (memory-handle)
+        result (pipe/evaluate {:streams {:numbers (range 1 4)
+                                         :middle {:dao.stream/type log/transport-type}
+                                         :results output}}
+                              expression)]
+    (is (= {:numbers [1 2 3] :middle [2 3 4] :results [\"4\" \"6\" \"8\"]
+            ::flow/disposition :complete} result))
+    (is (= (:results result) (drain output)))
+    (is (= :dao.stream/ok (:dao.stream/outcome (stream/append"'! output :still-open))))
+    (is (= {:numbers [] :middle [] :results [] ::flow/disposition :complete}
+           (pipe/evaluate {} expression))))
+  (is (= ["4" "6" "8"] (:results (pipe/evaluate (pipe/pipe [1 2 3] inc #(* 2 %) str :results)))))
+  (is (= [2 3] (:results (pipe/evaluate {:streams {:results {:dao.stream/type log/transport-type
+                                                            ::flow/boundary :egress}}}
+                                        (pipe/pipe [1 2] inc :results))))))
+
+
+(deftest data-and-empty-pipes
+  (is (= {::flow/disposition :complete} (pipe/evaluate (pipe/pipe))))
+  (is (= [] (:results (pipe/evaluate (pipe/pipe [] inc :results)))))
+  (is (= [[:a 1]] (:results (pipe/evaluate (pipe/pipe {:a 1} :results)))))
+  (is (= [2 3 4] (:results (pipe/evaluate (pipe/pipe (range 1 4) inc :results)))))
+  (is (= [false 2] (:results (pipe/evaluate (pipe/pipe [false nil 1 2]
+                                                        #(when (not= 1 %) %) :results))))))
+
+
+(deftest plain-and-reducer-stages
+  (let [seen (atom [])
+        record (fn [v] (swap! seen conj v) (inc v))
+        expression (pipe/pipe [1 :seal 2 :complete 3] record :results)]
+    (is (empty? @seen))
+    (is (= [2 3 4] (:results (pipe/evaluate expression))))
+    (is (= [1 2 3] @seen)))
+  (is (= [:artifact :diagnostic]
+         (:results (pipe/evaluate (pipe/pipe [:a :seal] render-stage first :results)))))
+  (is (= :producer-fault (::flow/reason (pipe/evaluate (pipe/pipe [:oops] check-form :results))))))
+
+
+(deftest bounded-pump-and-close
+  (doseq [n [1200 2200]]
+    (let [calls (atom 0)
+          stage {:fn (fn [state _] (swap! calls inc) (inc state))
+                 :reducer true :init 0 :max-events-per-tick 1}
+          result (pipe/evaluate (pipe/pipe (range n) stage :results))]
+      (is (= :partial (::flow/disposition result)))
+      (is (= :interrupted (::flow/reason result)))
+      (is (= (min n (+ 1024 (* 16 64))) @calls)))))
+
+
+(defn- rejection-code [opts expr]
+  (try (pipe/evaluate opts expr) nil
+       (catch #?(:cljd Object :clj Exception :default :default) e (:code (ex-data e)))))
+
+
+(deftest invalid-pipe-options
+  (is (= ::pipe/invalid-pipe (rejection-code {:input [] :collect true} (pipe/pipe [] inc))))
+  (is (= ::pipe/invalid-pipe (rejection-code {} (pipe/pipe [] 42 :results))))
+  (is (= ::pipe/invalid-pipe (rejection-code {} (pipe/pipe :in inc :in)))))
+
+
+(deftest failed-boot-closes-host-logs
+  (let [boot flow/boot!
+        logs (atom [])]
+    (with-redefs [flow/boot! (fn [ir opts]
+                               (reset! logs [(:lifecycle opts)
+                                             (:settlement-stream (first (vals (:boundary-writers opts))))])
+                               (boot ir opts))]
+      (is (= ::pipe/boot-failed
+             (rejection-code {} (pipe/pipe [] {:fn '"'app/missing} :results)))))
+    (is (= 2 (count @logs)))
+    (doseq [handle @logs]
+      (is (= :dao.stream/closed (:dao.stream/outcome (stream/append"'! handle :probe)))))))
+
+
+#?(:cljd nil
+   :clj
+   (do
+     (defn- captured-stage [x] (inc x))
+
+     (deftest pipe-expansion-captures-values
+       (let [original captured-stage]
+         (with-redefs [captured-stage dec]
+           (let [expr (pipe/pipe [1] captured-stage #(throw (ex-info "called" {})))]
+             (is (identical? original (nth expr 2)))
+             (is (fn? (last expr)))))))))
+'"'''
+t=t.replace(':out ',':results ').replace('(is (= expected (:results fault)))','(is (= [] (:results fault)))')
+t=re.sub(r' +\\(is \\(= ::flow/ok \\(::flow/outcome .*\\n','',t)
+p.write_text(t)
+PY
+python3 /tmp/test_pipe.py; sed -n '102,129p;198,218p;240,252p' test/dao/stream/pipe_test.cljc; clojure -M:test -n dao.stream.pipe-test -n yang.postgraphics.stage-test -n dao.stream.seq-test > /tmp/a11-run.log 2>&1; head -40 /tmp/a11-run.log" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 3443ms:
+;; ---------------------------------------------------------------------------
+;; Consumer instance 2: compiler-shaped (forms -> check -> emit)
+;; ---------------------------------------------------------------------------
+
+(defn- check-form
+  [form]
+  (if (and (vector? form) (= :def (first form)))
+    form
+    (throw (ex-info "bad form" {:code :bad-form}))))
+
+
+(defn- emit-form
+  [form]
+  {::flow/emit [[:compiled form] [:diagnostic {:form form :status :ok}]]})
+
+
+(def ^:private compiler-pipe
+  (pipe/pipe :forms check-form {:fn emit-form :result :control} :results))
+
+
+(deftest compiler-shaped-check-and-emit
+  (let [forms [[:def 'x] [:def 'y]]
+        expected [[:compiled [:def 'x]] [:diagnostic {:form [:def 'x] :status :ok}]
+                  [:compiled [:def 'y]] [:diagnostic {:form [:def 'y] :status :ok}]]
+        happy (pipe/evaluate {:streams {:forms forms}} compiler-pipe)]
+    (is (= :complete (::flow/disposition happy)))
+    (is (nil? (::flow/reason happy)))
+    (is (= expected (:results happy)))
+                [target :dao.stream/full]
+                [target :dao.stream/full]
+                [target :dao.stream/ok]])
+             @(:attempts sink)))
+      ;; Identical pending emit: the retried offer is the same record.
+      (is (= (first (last @(:attempts sink))) (first (second (reverse @(:attempts sink))))))
+      ;; One accepted item for the refused record; the accepted prefix is
+      ;; never re-offered (stable cursor).
+      (is (= 1 (count (filter #(and (= target (first %)) (= :dao.stream/ok (second %)))
+                              @(:attempts sink)))))
+      (when (= :prefix scenario)
+        (is (= 1 (count (filter #(= (first records) (first %)) @(:attempts sink)))))))))
+
+
+
+(deftest bare-full-is-terminal
+  (let [calls (atom 0)
+        stage (fn [v] (swap! calls inc) v)
+        output (full-sink {1 {:dao.stream/outcome :dao.stream/full}})
+        result (pipe/evaluate {:streams {:results (:writer output)}}
+                              (pipe/pipe [1] stage :results))]
+
+
+                 stream/IDaoStreamClosable
+
+                 (close! [_] (swap! closes inc) (stream/close! source)))
+        result (pipe/evaluate (pipe/pipe reader inc :results))]
+    (is (= :complete (::flow/disposition result)))
+    (is (= [2 3 4] (:results result)))
+    ;; run never writes to or closes the caller's readable.
+    (is (= 0 @closes))))
+
+
+(defn- assert-refused
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.pipe-test
+
+Testing dao.stream.seq-test
+
+Testing yang.postgraphics.stage-test
+
+Ran 28 tests containing 290 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "git diff --stat; sed -n '170,191p;251,258p' test/dao/stream/pipe_test.cljc; head -18 /tmp/a11-run.log" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+ src/cljc/dao/stream/pipe.cljc          | 423 ++++++++++++++-------------------
+ src/cljc/yang/postgraphics/wgpu.cljc   |  16 +-
+ test/dao/stream/pipe_test.cljc         | 315 ++++++++----------------
+ test/dao/stream/seq_test.cljc          |   4 +-
+ test/yang/postgraphics/stage_test.cljc |  67 ++++--
+ 5 files changed, 339 insertions(+), 486 deletions(-)
+
+               stream/IDaoStreamClosable
+
+               (close! [_] (stream/close! handle)))}))
+
+
+(deftest compiler-backpressure-retry-latches-prefix
+  (doseq [scenario [:single :prefix]]
+    (let [calls (atom 0)
+          emit-one (fn [form] (swap! calls inc) {::flow/emit [[:compiled form]]})
+          forms (if (= :single scenario) [[:def 'x]] [[:def 'x] [:def 'y]])
+          records (mapv (fn [form] [:compiled form]) forms)
+          target (last records)
+          sink (full-sink {target {:dao.stream/outcome :dao.stream/full
+                                   :dao.stream/retry? true}})
+          result (pipe/evaluate {:streams {:results (:writer sink)}}
+                                (pipe/pipe forms {:fn emit-one :result :control} :results))]
+      (is (= :complete (::flow/disposition result)))
+      (is (nil? (::flow/reason result)))
+      (is (= records (:results result)))
+      ;; Reducer invocation count via the host binding: delivery retry never
+      ;; re-invokes the stage.
+
+(defn- assert-refused
+  [input]
+  (let [calls (atom 0)
+        result (pipe/evaluate (pipe/pipe input (fn [v] (swap! calls inc) v) :results))]
+    (is (= :partial (::flow/disposition result)))
+    (is (= :interrupted (::flow/reason result)))
+    (is (= [] (:results result)))
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.pipe-test
+
+Testing dao.stream.seq-test
+
+Testing yang.postgraphics.stage-test
+
+Ran 28 tests containing 290 assertions.
+0 failures, 0 errors.
+
+codex
+The migrated pipe, seq, and wgpu suites passed together with 290 assertions. Backpressure now runs through the engine’s output stream, and the tests verify retry counts, accepted records, and zero commits on partial results. I’ll check binding edge cases and teardown before the separate verification runs.
+exec
+/bin/zsh -lc "cat src/cljc/dao/stream/pipe.cljc; git diff --check; rg 'gpu/stage|wgpu/stage' test src | head -20" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 28ms:
+(ns dao.stream.pipe
+  "A11 linear batch pipes. Alias this namespace as flow for pipe and evaluate.
+   The v1 engine owns scheduling, pending publications and settlement."
+  (:require
+    [dao.stream :as stream]
+    [dao.stream.flow :as flow]
+    [dao.stream.literal :as literal]
+    [dao.stream.memory-log :as log]
+    [dao.stream.ringbuffer :as ring]
+    [dao.stream.seq :as streams]))
+
+
+(def ^:private max-drain-reads
+  "Bound on owned-readable input draining; exhaustion refuses the evaluation."
+  1024)
+
+
+(def ^:private max-blocked-polls
+  "Bound on consecutive blocked reads while draining an owned readable."
+  64)
+
+
+(def ^:private max-pump-steps
+  "Bound on the internal step! pump; exhaustion folds into :partial."
+  1024)
+
+
+(def ^:private max-close-attempts
+  "Bound on resuming close! from ::flow/pending."
+  16)
+
+
+(defn- reject!
+  [code data]
+  (throw (ex-info (str code) (assoc data :code code))))
+
+
+(defn- memory-handle
+  []
+  (:dao.stream/handle (log/create! {:dao.stream/type :dao.stream/memory-log})))
+
+
+
+#?(:clj
+   (defmacro pipe
+     "Build an inert expression. Closed interpreter forms capture their values
+      at macro expansion on the JVM. Locals and cross-compiled forms construct
+      values on the target. Only evaluate pumps the pipe."
+     [& positions]
+     (let [target? (or (:ns &env) (:nses &env) *compile-files*)
+           capture (fn [form]
+                     (if (or target? (keyword? form)
+                             (some #(contains? &env %) (tree-seq coll? seq form)))
+                       form
+                       ;; Arbitrary closures cannot be embedded in JVM bytecode.
+                       (let [sym (with-meta (gensym "pipe_stage__") {:private true})]
+                         (intern *ns* sym (eval form))
+                         sym)))]
+       `(list '~'-> ~@(take 1 positions) ~@(mapv capture (rest positions))))))
+
+
+(defn- lower-stage
+  "A9: consume control markers here, outside the unary function."
+  [stage]
+  (if (and (fn? stage) (not (::flow/reducer (meta stage))))
+    {:reducer true :result :control
+     :fn (fn [state item]
+           (let [v (when-not (contains? #{:seal :complete} item) (stage item))]
+             {::flow/state state ::flow/emit (if (some? v) [v] [])}))}
+    stage))
+
+
+
+(defn- anonymous-id []
+  (keyword "dao.stream.pipe" (str (gensym "stream"))))
+
+
+(defn- wire
+  "Insert exactly one shared log between adjacent interpreters. Adjacent
+   streams copy all values, including reducer control items."
+  [source positions]
+  (loop [path [source] xs (seq positions)]
+    (if xs
+      (let [x (first xs)
+            stream? (keyword? (peek path))]
+        (when-not (or (keyword? x) (fn? x) (map? x))
+          (reject! ::invalid-pipe {:position x}))
+        (recur (cond-> path
+                 (and stream? (keyword? x)) (conj {:fn identity})
+                 (and (not stream?) (not (keyword? x))) (conj (anonymous-id))
+                 true (conj (lower-stage x)))
+               (next xs)))
+      (cond
+        (= 1 (count path)) (conj path {:fn identity} (anonymous-id))
+        (keyword? (peek path)) path
+        :else (conj path (anonymous-id))))))
+
+
+(defn- spec? [x]
+  (and (map? x) (contains? x :dao.stream/type)))
+
+
+(defn- declaration [id binding boundary]
+  (let [spec (cond
+               (spec? binding) binding
+               (and (not= :ingress boundary) (stream/writer? binding))
+               {:dao.stream/type log/transport-type ::borrowed id}
+               :else {:dao.stream/type log/transport-type})]
+    (when (and (contains? spec ::flow/boundary) (not= boundary (::flow/boundary spec)))
+      (reject! ::invalid-boundary {:stream id}))
+    (literal/stream-literal (cond-> spec boundary (assoc ::flow/boundary boundary)))))
+
+
+(defn- surface [path bindings]
+  {::flow/version 1
+   :streams (into {} (for [id (take-nth 2 path)]
+                       [id (declaration id (get bindings id)
+                                        (cond (= id (first path)) :ingress
+                                              (= id (peek path)) :egress))]))
+   :interpreters [(apply list '-> (map #(if (keyword? %) (literal/stream-literal %) %) path))]})
+
+
+(defn- borrow
+  "Expose a caller-owned log without its close capability. Flow records
+   its tail cursor at settlement and leaves the owner open."
+  [handle]
+  (when-not (and (stream/reader? handle) (stream/descriptor? handle))
+    (reject! ::invalid-handle {}))
+  {:dao.stream/outcome :dao.stream/ok
+   :dao.stream/handle
+   (reify
+     stream/IDaoStreamDescriptor
+     (descriptor [_] (stream/descriptor handle))
+     stream/IDaoStreamReader
+     (cursor [_ anchor] (stream/cursor handle anchor))
+     (next [_ cursor] (stream/next handle cursor))
+     stream/IDaoStreamWriter
+     (append! [_ value] (stream/append! handle value)))})
+
+
+(defn- transports [bindings]
+  (let [caps {:clean-failure? true :durable-identity? false
+              :immediately-readable? true :requires-remote-evidence? false}]
+    {log/transport-type
+     (assoc caps :retention-classes #{:complete}
+            :dao.stream/create (fn [spec]
+                                 (if-let [id (::borrowed spec)]
+                                   (borrow (get bindings id))
+                                   (log/create! spec))))
+     ring/transport-type
+     (assoc caps :retention-classes #{:evicting-snapshot :evicting-command-with-reconcile}
+            :dao.stream/create ring/create!)}))
+
+
+(defn- write-collection!
+  [writer input]
+  (doseq [value input]
+    (let [r (stream/append! writer value)]
+      (when-not (= :dao.stream/ok (:dao.stream/outcome r))
+        (reject! ::input-write-failed {:result r})))))
+
+
+(defn- drain-input!
+  "Return the buffered input only on end. The bound counts values, not EOF."
+  [reader limit]
+  (let [minted (stream/cursor reader :dao.stream/oldest)]
+    (when (and (stream/valid-outcome? :cursor minted)
+               (= :dao.stream/ok (:dao.stream/outcome minted)))
+      (loop [cursor (:dao.stream/cursor minted) values [] polls 0]
+        (let [r (stream/next reader cursor)]
+          (when (stream/valid-outcome? :next r)
+            (case (:dao.stream/outcome r)
+              :dao.stream/ok
+              (when (or (nil? limit) (< (count values) limit))
+                (recur (:dao.stream/cursor r) (conj values (:dao.stream/value r)) 0))
+              :dao.stream/end values
+              :dao.stream/gap ::gap
+              :dao.stream/blocked
+              (when (< (inc polls) max-blocked-polls)
+                (recur cursor values (inc polls)))
+              nil)))))))
+
+
+(defn- read-input!
+  "Realize caller input before publishing any prefix, including lazy collections."
+  [input]
+  (try
+    (if (stream/reader? input)
+      (drain-input! input max-drain-reads)
+      (drain-input! (streams/from-seq input) nil))
+    (catch #?(:cljd Object :clj Exception :default :default) _ nil)))
+
+
+(defn- terminal-stage?
+  [stage]
+  (contains? #{:ended :faulted} (:status stage)))
+
+
+(defn- settled?
+  "A4 termination predicate: every interpreter terminal and every topology
+   stream carrying a disposition. Idle alone never proves settlement."
+  [rt]
+  (and (every? terminal-stage? (vals (:interpreters rt)))
+       (every? :disposition (vals (:streams rt)))))
+
+
+(defn- pump
+  [runtime]
+  (loop [rt runtime steps max-pump-steps]
+    (let [result (flow/step! rt)]
+      (cond
+        (and (settled? (:runtime result)) (not (:busy? result)))
+        [(:runtime result) true]
+
+        (<= steps 1) [(:runtime result) false]
+
+        :else (recur (:runtime result) (dec steps))))))
+
+
+(defn- close-flow!
+  [runtime]
+  (loop [rt runtime attempts max-close-attempts]
+    (let [result (flow/close! rt)]
+      (cond
+        (= ::flow/ok (::flow/outcome result)) (assoc result :runtime rt)
+        (<= attempts 1) result
+        :else (recur (:runtime result) (dec attempts))))))
+
+
+
+(defn- observe
+  "Read from the boot cursor through the settled tail, including borrowed logs."
+  [{:keys [handle disposition]} cursor]
+  (loop [cursor cursor out []]
+    (if (and (some? cursor) (= cursor (::flow/tail-cursor disposition)))
+      out
+      (let [r (stream/next handle cursor)]
+        (case (:dao.stream/outcome r)
+          :dao.stream/ok (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
+          :dao.stream/end out
+          nil)))))
+
+
+(defn- run-booted! [booted settlement source target ids input]
+  (let [names (keys ids)
+        runtime (:runtime booted)
+        writer (get-in booted [:boundary source :writer])
+        reader (get-in booted [:boundary target :reader])
+        cursors (into {} (for [[k id] ids]
+                           [k (:dao.stream/cursor
+                                (stream/cursor (get-in runtime [:streams id :handle])
+                                               :dao.stream/oldest))]))
+        values (read-input! input)
+        ready? (vector? values)]
+    (try
+      (when ready? (write-collection! writer values))
+      (streams/signal! settlement source writer (when-not ready? {:code ::input-exhausted}))
+      (let [[rt pumped?] (pump runtime)
+            fault (some #(-> % :disposition ::flow/reason) (vals (:streams rt)))
+            records (when (and ready? pumped? (nil? fault))
+                      (into {} (for [[id cursor] cursors]
+                                 [id (observe (get-in rt [:streams (ids id)]) cursor)])))
+            _ (stream/close! reader)
+            closed (close-flow! rt)
+            reason (cond
+                     (= ::gap values) :producer-fault
+                     (not ready?) :interrupted
+                     fault fault
+                     (not (and pumped? (= ::flow/ok (::flow/outcome closed)))) :interrupted
+                     (some nil? (vals records)) :producer-fault)]
+        (if reason
+          (assoc (zipmap names (repeat [])) ::flow/disposition :partial ::flow/reason reason)
+          (assoc records ::flow/disposition :complete)))
+      (catch #?(:cljd Object :clj Exception :default :default) _
+        (stream/close! reader)
+        (close-flow! runtime)
+        (assoc (zipmap names (repeat [])) ::flow/disposition :partial ::flow/reason :producer-fault)))))
+
+
+(defn evaluate
+  "Run a pipe expression to settlement. Bind the source to finite seqable
+   data or an ended reader. Stream names can also select creation specs or
+   writable logs. Unbound streams default to memory logs. Only named streams
+   appear in the result and all their vectors are empty on partial."
+  ([expr] (evaluate {} expr))
+  ([{:keys [streams] :as opts} expr]
+   (when-not (and (map? opts) (every? #{:streams} (keys opts))
+                  (or (nil? streams) (map? streams))
+                  (list? expr) (= '-> (first expr)))
+     (reject! ::invalid-pipe {}))
+   (let [[_ head & positions] expr
+         source (if (keyword? head) head (anonymous-id))
+         input (if (keyword? head) (get streams source) head)
+         names (filterv keyword? (rest expr))
+         ids (zipmap names (repeatedly anonymous-id))
+         path (mapv #(get ids % %) (wire source positions))
+         source (first path)
+         bindings (into {} (for [[k v] (select-keys streams names)] [(ids k) v]))
+         normalized (flow/normalize-live (surface path bindings))]
+     (when-not (and (= (count names) (count (distinct names)))
+                    (= ::flow/ok (::flow/outcome normalized)))
+       (reject! ::invalid-pipe {:errors (:errors normalized)}))
+     (let [settlement (memory-handle)
+           lifecycle (memory-handle)]
+       (try
+         (let [booted (flow/boot! (:ir normalized)
+                                  {:fns (:fns normalized)
+                                   :lifecycle lifecycle
+                                   :transports (transports bindings)
+                                   :boundary-writers {source {:settlement-stream settlement}}})]
+           (when-not (= ::flow/ok (::flow/outcome booted))
+             (reject! ::boot-failed {:result booted}))
+           (run-booted! booted settlement source (peek path) ids
+                        (when-not (and (keyword? head) (spec? input)) input)))
+         (finally
+           (stream/close! lifecycle)
+           (stream/close! settlement)))))))
+test/yang/postgraphics/stage_test.cljc:                (pipe/pipe :numbers (gpu/stage 7 pins) :results)))
+test/yang/postgraphics/stage_test.cljc:          {::flow/state (:init (gpu/stage 7 pins))} items))
+test/yang/postgraphics/stage_test.cljc:          stage (assoc (gpu/stage 7 pins) :fn transform)
+test/yang/postgraphics/stage_test.cljc:                             (pipe/pipe :numbers (gpu/stage 7 pins) :results))]
+test/yang/postgraphics/stage_test.cljc:                             (pipe/pipe :numbers unwrap (gpu/stage 7 pins) :results))]
+
+exec
+/bin/zsh -lc "cat > /tmp/refine_pipe.py <<'PY'
+from pathlib import Path
+p=Path('src/cljc/dao/stream/pipe.cljc')
+s=p.read_text().replace('       "'`(list '"\\'~\\'-> ~@(take 1 positions) ~@(mapv capture (rest positions))))))','''       "'`(list '"'~'-> ~@(take 1 positions) ~@(mapv capture (rest positions))))))''')
+s=s.replace('(= ::flow/ok (::flow/outcome result)) (assoc result :runtime rt)','(= ::flow/ok (::flow/outcome result)) result')
+s=s.replace('  (when-not (and (stream/reader? handle) (stream/descriptor? handle))','  (when-not (and (stream/reader? handle) (stream/writer? handle) (stream/descriptor? handle))')
+s=s.replace('               (spec? binding) binding','               (spec? binding) (dissoc binding ::borrowed)')
+a=s.index('(defn- observe')
+b=s.index('(defn evaluate')
+s=s[:a]+'''(defn- observe
+  \"Read from the boot cursor through the settled tail, including borrowed logs.\"
+  [{:keys [handle disposition]} cursor]
+  (let [tail (::flow/tail-cursor disposition)]
+    (loop [cursor cursor out []]
+      (cond
+        (nil? cursor) nil
+        (= cursor tail) out
+        :else
+        (let [r (stream/next handle cursor)]
+          (when (stream/valid-outcome? :next r)
+            (case (:dao.stream/outcome r)
+              :dao.stream/ok (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
+              :dao.stream/end (when-not tail out)
+              nil)))))))
+
+
+(defn- run-booted"'! [booted settlement source target ids input]
+  (let [runtime (:runtime booted)
+        writer (get-in booted [:boundary source :writer])
+        reader (get-in booted [:boundary target :reader])
+        cursors (into {} (for [id (vals ids)]
+                           [id (:dao.stream/cursor
+                                (stream/cursor (get-in runtime [:streams id :handle])
+                                               :dao.stream/oldest))]))
+        values (read-input! input)
+        ready? (vector? values)]
+    (when ready? (write-collection! writer values))
+    (streams/signal! settlement source writer (when-not ready? {:code ::input-exhausted}))
+    (let [[rt pumped?] (pump runtime)
+          fault (some #(-> % :disposition ::flow/reason) (vals (:streams rt)))
+          records (try
+                    (when (and ready? pumped? (nil? fault))
+                      (into {} (for [[name id] ids]
+                                 [name (observe (get-in rt [:streams id]) (cursors id))])))
+                    (catch #?(:cljd Object :clj Exception :default :default) _ nil)
+                    (finally (stream/close! reader)))
+          closed (close-flow! rt)
+          reason (cond
+                   (= ::gap values) :producer-fault
+                   (not ready?) :interrupted
+                   fault fault
+                   (not (and pumped? (= ::flow/ok (::flow/outcome closed)))) :interrupted
+                   (or (nil? records) (some nil? (vals records))) :producer-fault)]
+      (if reason
+        (assoc (zipmap (keys ids) (repeat [])) ::flow/disposition :partial ::flow/reason reason)
+        (assoc records ::flow/disposition :complete)))))
+
+
+(defn- bind-stream [id source value]
+  ;; Seqables are settled even at a downstream position. A producer that
+  ;; tries to append to such a binding sees the normal closed-log fault.
+  (if (or (= id source) (spec? value) (stream/writer? value))
+    value
+    (streams/from-seq value)))
+
+
+'"'''+s[b:]
+s=s.replace('         source (if (keyword? head) head (anonymous-id))\\n','').replace('         path (mapv #(get ids % %) (wire source positions))\\n         source (first path)','''         source (get ids head (anonymous-id))
+         path (wire source (map #(get ids % %) positions))''').replace('(get ids head (anonymous-id))','(if (keyword? head) (ids head) (anonymous-id))').replace('         bindings (into {} (for [[k v] (select-keys streams names)] [(ids k) v]))','''         bindings (into {} (for [[k v] (select-keys streams names)
+                                 :let [id (ids k)]]
+                             [id (bind-stream id source v)]))''').replace('     (when-not (and (= (count names)', '     (when-not (and (not-any? #{::flow/disposition ::flow/reason} names)\\n                    (= (count names)')
+p.write_text(s.replace('\\n\\n\\n\\n','\\n\\n\\n'))
+p=Path('test/dao/stream/pipe_test.cljc')
+s=p.read_text().replace('    (is (= (:results result) (drain output)))','    (is (= (:results result) (drain output)))').replace('  (is (= [] (:results (pipe/evaluate (pipe/pipe [] inc :results)))))','''  (is (= [] (:results (pipe/evaluate (pipe/pipe [] inc :results)))))
+  (is (= {:results [] ::flow/disposition :partial ::flow/reason :producer-fault}
+         (pipe/evaluate {:streams {:results [0]}} (pipe/pipe [1] inc :results))))
+  (is (= {:source [1 2] :results [1 2] ::flow/disposition :complete}
+         (pipe/evaluate {:streams {:source [1 2]}} (pipe/pipe :source :results))))''')
+p.write_text(s.replace('\\n\\n\\n\\n','\\n\\n\\n'))
+p=Path('test/yang/postgraphics/stage_test.cljc')
+s=p.read_text().replace('dao.stream.flow :as flow','dao.stream.flow :as engine').replace('dao.stream.pipe :as pipe','dao.stream.pipe :as flow').replace('::flow/', '::engine/').replace('pipe/pipe','flow/pipe')
+p.write_text(s)
+PY
+python3 /tmp/refine_pipe.py; clojure -M:test -n dao.stream.pipe-test" in /Users/sto/workspace/datomworld-stream-pipe
+ exited 1 in 2279ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+Syntax error compiling at (dao/stream/pipe.cljc:297:36).
+Unable to resolve symbol: source in this context
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-17516457998869839754.edn
+
+exec
+/bin/zsh -lc "git diff --check; git status -sb; head -45 test/yang/postgraphics/stage_test.cljc; rg -n 'reducer|:results' test/dao/stream/pipe_test.cljc | tail -17" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 85ms:
+## feat/dao-stream-pipe...origin/feat/dao-stream-pipe
+ M src/cljc/dao/stream/pipe.cljc
+ M src/cljc/yang/postgraphics/wgpu.cljc
+ M test/dao/stream/pipe_test.cljc
+ M test/dao/stream/seq_test.cljc
+ M test/yang/postgraphics/stage_test.cljc
+(ns yang.postgraphics.stage-test
+  (:require [clojure.test :refer [deftest is]]
+            [dao.stream :as stream]
+            [dao.stream.flow :as engine]
+            [dao.stream.memory-log :as log]
+            [dao.stream.pipe :as flow]
+            [yang.postgraphics.wgpu :as gpu]))
+
+
+(def pins {:source :root/menu :profile :profile/menu :interpreter :hash/compiler :capabilities :hash/device})
+(def member {:generation 7 :id :mesh :kind :asset :dependencies [] :value [1 2 3]})
+(def seal {:kind :seal :generation 7 :count 1})
+(def complete {:kind :complete :generation 7 :members [member]})
+
+
+(defn- run-pipe
+  [input]
+  (gpu/evaluate {:streams {:numbers input}}
+                (flow/pipe :numbers (gpu/stage 7 pins) :results)))
+
+
+(defn- controlled-log [writer]
+  (let [log (:dao.stream/handle (log/create! {:dao.stream/type log/transport-type}))]
+    (reify
+      stream/IDaoStreamDescriptor
+      (descriptor [_] (stream/descriptor log))
+      stream/IDaoStreamReader
+      (cursor [_ anchor] (stream/cursor log anchor))
+      (next [_ cursor] (stream/next log cursor))
+      stream/IDaoStreamWriter
+      (append! [_ record]
+        (let [result (stream/append! writer record)]
+          (if (= :dao.stream/ok (:dao.stream/outcome result))
+            (stream/append! log record)
+            result))))))
+
+
+(defn- consume
+  [{out :results ::engine/keys [disposition]}]
+  (let [tags (frequencies (map first out))]
+    (cond
+      (not= :complete disposition) {:verdict :partial :commits []}
+      (not (contains? tags :artifact)) {:verdict :premature-end :commits []}
+      (= {:artifact 1 :diagnostic 1} tags) {:verdict :complete :commits out}
+      :else {:verdict :invalid-output :commits []})))
+343:  (is (= {:results [] ::flow/disposition :partial ::flow/reason :producer-fault}
+344:         (pipe/evaluate {:streams {:results [0]}} (pipe/pipe [1] inc :results))))
+345:  (is (= {:source [1 2] :results [1 2] ::flow/disposition :complete}
+346:         (pipe/evaluate {:streams {:source [1 2]}} (pipe/pipe :source :results))))
+347:  (is (= [[:a 1]] (:results (pipe/evaluate (pipe/pipe {:a 1} :results)))))
+348:  (is (= [2 3 4] (:results (pipe/evaluate (pipe/pipe (range 1 4) inc :results)))))
+349:  (is (= [false 2] (:results (pipe/evaluate (pipe/pipe [false nil 1 2]
+350:                                                        #(when (not= 1 %) %) :results))))))
+353:(deftest plain-and-reducer-stages
+356:        expression (pipe/pipe [1 :seal 2 :complete 3] record :results)]
+358:    (is (= [2 3 4] (:results (pipe/evaluate expression))))
+361:         (:results (pipe/evaluate (pipe/pipe [:a :seal] render-stage first :results)))))
+362:  (is (= :producer-fault (::flow/reason (pipe/evaluate (pipe/pipe [:oops] check-form :results))))))
+369:                 :reducer true :init 0 :max-events-per-tick 1}
+370:          result (pipe/evaluate (pipe/pipe (range n) stage :results))]
+383:  (is (= ::pipe/invalid-pipe (rejection-code {} (pipe/pipe [] 42 :results))))
+395:             (rejection-code {} (pipe/pipe [] {:fn 'app/missing} :results)))))
+
+exec
+/bin/zsh -lc "sed -i '' 's/(get streams source)/(get streams head)/' src/cljc/dao/stream/pipe.cljc
+clojure -M:test -n dao.stream.pipe-test" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 2730ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.pipe-test
+
+Ran 15 tests containing 123 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "tail -48 src/cljc/dao/stream/pipe.cljc; rg -n 'defn-? (stage|evaluate)|::flow' src/cljc/yang/postgraphics/wgpu.cljc; git diff --numstat" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+(defn- bind-stream [id source value]
+  ;; Seqables are settled even at a downstream position. A producer that
+  ;; tries to append to such a binding sees the normal closed-log fault.
+  (if (or (= id source) (spec? value) (stream/writer? value))
+    value
+    (streams/from-seq value)))
+
+
+(defn evaluate
+  "Run a pipe expression to settlement. Bind the source to finite seqable
+   data or an ended reader. Stream names can also select creation specs or
+   writable logs. Unbound streams default to memory logs. Only named streams
+   appear in the result and all their vectors are empty on partial."
+  ([expr] (evaluate {} expr))
+  ([{:keys [streams] :as opts} expr]
+   (when-not (and (map? opts) (every? #{:streams} (keys opts))
+                  (or (nil? streams) (map? streams))
+                  (list? expr) (= '-> (first expr)))
+     (reject! ::invalid-pipe {}))
+   (let [[_ head & positions] expr
+         input (if (keyword? head) (get streams head) head)
+         names (filterv keyword? (rest expr))
+         ids (zipmap names (repeatedly anonymous-id))
+         source (if (keyword? head) (ids head) (anonymous-id))
+         path (wire source (map #(get ids % %) positions))
+         bindings (into {} (for [[k v] (select-keys streams names)
+                                 :let [id (ids k)]]
+                             [id (bind-stream id source v)]))
+         normalized (flow/normalize-live (surface path bindings))]
+     (when-not (and (not-any? #{::flow/disposition ::flow/reason} names)
+                    (= (count names) (count (distinct names)))
+                    (= ::flow/ok (::flow/outcome normalized)))
+       (reject! ::invalid-pipe {:errors (:errors normalized)}))
+     (let [settlement (memory-handle)
+           lifecycle (memory-handle)]
+       (try
+         (let [booted (flow/boot! (:ir normalized)
+                                  {:fns (:fns normalized)
+                                   :lifecycle lifecycle
+                                   :transports (transports bindings)
+                                   :boundary-writers {source {:settlement-stream settlement}}})]
+           (when-not (= ::flow/ok (::flow/outcome booted))
+             (reject! ::boot-failed {:result booted}))
+           (run-booted! booted settlement source (peek path) ids
+                        (when-not (and (keyword? head) (spec? input)) input)))
+         (finally
+           (stream/close! lifecycle)
+           (stream/close! settlement)))))))
+267:                    {::flow/state (assoc state :sealed true)
+268:                     ::flow/emit (compile-set pins (:members item))})
+270:                {::flow/state (assoc state :sealed true :members [])
+271:                 ::flow/emit (compile-set pins members)})
+273:          {::flow/state (update state :members conj item)}))))
+276:(defn stage
+282:(defn evaluate
+194	240	src/cljc/dao/stream/pipe.cljc
+5	11	src/cljc/yang/postgraphics/wgpu.cljc
+107	212	test/dao/stream/pipe_test.cljc
+2	2	test/dao/stream/seq_test.cljc
+61	42	test/yang/postgraphics/stage_test.cljc
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('test/dao/stream/pipe_test.cljc')
+s=p.read_text().replace('  (is (= [\"4\" \"6\" \"8\"] (:results (pipe/evaluate (pipe/pipe [1 2 3] inc #(* 2 %) str :results)))))','''  (let [boot flow/boot"'!
+        topology (atom nil)]
+    (with-redefs [flow/boot! (fn [ir opts] (reset! topology ir) (boot ir opts))]
+      (is (= ["4" "6" "8"]
+             (:results (pipe/evaluate (pipe/pipe [1 2 3] inc #(* 2 %) str :results))))))
+    (is (= 4 (count (:streams @topology))))
+    (let [stages (map (:interpreters @topology) (:interpreter-order @topology))]
+      (is (= 3 (count stages)))
+      (doseq [[left right] (partition 2 1 stages)]
+        (is (= (get-in left [:out 0 :stream]) (get-in right [:in 0 :stream]))))))'"''').replace('  (is (= [:artifact :diagnostic]\\n','''  (let [stage {:fn (fn [n item] {::flow/state (inc n) ::flow/emit [[n item]]})
+               :init 0 :reducer true :result :control}]
+    (is (= [[0 2] [1 3]]
+           (:results (pipe/evaluate (pipe/pipe [1 2] inc stage :results)))))
+    (is (= [[0 :complete] [1 :seal]]
+           (:results (pipe/evaluate (pipe/pipe [:complete :seal] stage :results))))))
+  (is (= [:artifact :diagnostic]
+''')
+p.write_text(s)
+PY
+git diff --check; clojure -M:test -n dao.stream.pipe-test; clojure -M:test -n dao.stream.flow-test; clojure -M:test -n yang.postgraphics.stage-test; clojure -M:test -n dao.stream.seq-test" in /Users/sto/workspace/datomworld-stream-pipe
+exec
+/bin/zsh -lc 'git diff -- test/yang/postgraphics/stage_test.cljc | tail -102; git status -sb' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+-        [artifact diagnostic] (:out result)]
++        [artifact diagnostic] (:results result)]
+     (doseq [out [[artifact] [artifact diagnostic diagnostic] [artifact artifact diagnostic]]]
+-      (is (empty? (:commits (consume (assoc result :out out))))))
+-    (is (= :complete (:verdict (consume (assoc result :out [diagnostic artifact])))))
+-    (is (empty? (:commits (consume (assoc result ::flow/disposition :partial)))))))
++      (is (empty? (:commits (consume (assoc result :results out))))))
++    (is (= :complete (:verdict (consume (assoc result :results [diagnostic artifact])))))
++    (is (empty? (:commits (consume (assoc result ::engine/disposition :partial)))))))
+ 
+ 
+ (defn- fault-reason
+@@ -103,19 +120,20 @@
+ 
+ 
+ (deftest finite-tail
+-  (let [expected (:out (run-pipe [complete]))]
++  (let [expected (:results (run-pipe [complete]))]
+     (doseq [items [[member seal seal] [member seal member] [member seal complete]
+                    [complete (assoc member :generation 8)]]]
+       (let [result (run-pipe items)]
+         (is (= :after-seal (fault-reason items)))
+-        (is (= :partial (::flow/disposition result)))
+-        (is (= :producer-fault (::flow/reason result)))
+-        (is (= expected (:out result)))
++        (is (= :partial (::engine/disposition result)))
++        (is (= :producer-fault (::engine/reason result)))
++        (is (= expected (::engine/emit (reduce-items (butlast items)))))
++        (is (= [] (:numbers result) (:results result)))
+         (is (= {:verdict :partial :commits []} (consume result))))))
+   (doseq [items [[] [member]]]
+     (let [result (run-pipe items)]
+-      (is (= :complete (::flow/disposition result)))
+-      (is (= [] (:out result)))
++      (is (= :complete (::engine/disposition result)))
++      (is (= [] (:results result)))
+       (is (= {:verdict :premature-end :commits []} (consume result)))))
+   (doseq [[items reason] [[[member (assoc seal :count 2)] :seal-count]
+                           [[member member (assoc seal :count 2)] :membership]
+@@ -126,9 +144,9 @@
+                           [[(assoc member :kind :material) seal] :specialization-pins]]]
+     (let [result (run-pipe items)]
+       (is (= reason (fault-reason items)))
+-      (is (= :partial (::flow/disposition result)))
+-      (is (= :producer-fault (::flow/reason result)))
+-      (is (= [] (:out result)))
++      (is (= :partial (::engine/disposition result)))
++      (is (= :producer-fault (::engine/reason result)))
++      (is (= [] (:results result)))
+       (is (empty? (:commits (consume result)))))))
+ 
+ 
+@@ -136,12 +154,12 @@
+   ;; Batch evaluation buffers a readable until EOF. Observe provisional
+   ;; emission at the reducer and settlement at the batch boundary.
+   (let [input (:dao.stream/handle (log/create! {:dao.stream/type log/transport-type}))
+-        provisional (::flow/emit (reduce-items [member seal]))]
++        provisional (::engine/emit (reduce-items [member seal]))]
+     (doseq [item [member seal]] (stream/append! input item))
+     (is (= [:artifact :diagnostic] (mapv first provisional)))
+     (let [open (run-pipe input)]
+-      (is (= :partial (::flow/disposition open)))
+-      (is (= :interrupted (::flow/reason open)))
++      (is (= :partial (::engine/disposition open)))
++      (is (= :interrupted (::engine/reason open)))
+       (is (empty? (:commits (consume open)))))
+     (stream/close! input)
+     (is (= provisional (:commits (consume (run-pipe input)))))))
+@@ -167,9 +185,9 @@
+     (is (stream/valid-outcome? :next gap))
+     (is (= [:dao.stream/oldest] @anchors))
+     (is (= [:dao.stream/oldest] @reads))
+-    (is (= :partial (::flow/disposition result)))
+-    (is (= :interrupted (::flow/reason result)))
+-    (is (= [] (:out result)))
++    (is (= :partial (::engine/disposition result)))
++    (is (= :producer-fault (::engine/reason result)))
++    (is (= [] (:results result)))
+     (is (= {:verdict :partial :commits []} (consume result)))))
+ 
+ 
+@@ -179,7 +197,7 @@
+         result (run-pipe [payload])
+         [[_ artifact] diagnostic] (:commits (consume result))
+         artifacts (:artifacts artifact)]
+-    (is (= :complete (::flow/disposition result)))
++    (is (= :complete (::engine/disposition result)))
+     (is (= [1 2 3] (:mesh artifacts)))
+     (is (= [:diagnostic {:status :ok :source :root/menu}] diagnostic))
+     (is (= (gpu/address (dissoc artifact :output)) (:output artifact)))
+@@ -191,7 +209,8 @@
+   (let [seen (atom [])
+         unwrap (fn [item] (swap! seen conj item) (:payload item))
+         input [{:payload member} :seal :complete {:payload seal}]
+-        result (run-pipe input {:upstream [unwrap]})]
++        result (gpu/evaluate {:streams {:numbers input}}
++                             (flow/pipe :numbers unwrap (gpu/stage 7 pins) :results))]
+     (is (= [{:payload member} {:payload seal}] @seen))
+-    (is (= :complete (::flow/disposition result)))
+-    (is (= (:out (run-pipe [complete])) (:commits (consume result))))))
++    (is (= :complete (::engine/disposition result)))
++    (is (= (:results (run-pipe [complete])) (:commits (consume result))))))
+## feat/dao-stream-pipe...origin/feat/dao-stream-pipe
+ M src/cljc/dao/stream/pipe.cljc
+ M src/cljc/yang/postgraphics/wgpu.cljc
+ M test/dao/stream/pipe_test.cljc
+ M test/dao/stream/seq_test.cljc
+ M test/yang/postgraphics/stage_test.cljc
+
+ succeeded in 12612ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.pipe-test
+
+Ran 15 tests containing 129 assertions.
+0 failures, 0 errors.
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.flow-test
+
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing yang.postgraphics.stage-test
+
+Ran 8 tests containing 109 assertions.
+0 failures, 0 errors.
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.seq-test
+
+Ran 5 tests containing 60 assertions.
+0 failures, 0 errors.
+
+codex
+All three requested suites passed separately. I’ll strengthen the trailing-item check by recording what the wgpu stage actually published before the fault, then verifying that the returned vectors and consumer commits are empty.
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('test/yang/postgraphics/stage_test.cljc')
+s=p.read_text().replace('''      (let [result (run-pipe items)]
+        (is (= :after-seal''','''      (let [published (atom [])
+            writer (reify stream/IDaoStreamWriter
+                     (append"'! [_ record]
+                       (swap! published conj record)
+                       {:dao.stream/outcome :dao.stream/ok}))
+            result (gpu/evaluate {:streams {:numbers items :results (controlled-log writer)}}
+                                 (flow/pipe :numbers (gpu/stage 7 pins) :results))]
+        (is (= :after-seal'"''').replace('(is (= expected (::engine/emit (reduce-items (butlast items)))))','(is (= expected @published))')
+p.write_text(s)
+PY
+clojure -M:test -n yang.postgraphics.stage-test; git diff --check" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 3720ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing yang.postgraphics.stage-test
+
+Ran 8 tests containing 109 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc 'git add src/cljc/dao/stream/pipe.cljc src/cljc/yang/postgraphics/wgpu.cljc test/dao/stream/pipe_test.cljc test/dao/stream/seq_test.cljc test/yang/postgraphics/stage_test.cljc && git commit -m "Separate declarative pipe expressions from A11 stream evaluation and migrate WGPU" && git push origin HEAD:refs/heads/feat/dao-stream-pipe && git status -sb' in /Users/sto/workspace/datomworld-stream-pipe
+ exited 128 in 62ms:
+Command denied by sandbox
+exec
+/bin/zsh -lc 'git add src/cljc/dao/stream/pipe.cljc src/cljc/yang/postgraphics/wgpu.cljc test/dao/stream/pipe_test.cljc test/dao/stream/seq_test.cljc test/yang/postgraphics/stage_test.cljc && git commit -m "Separate declarative pipe expressions from A11 stream evaluation and migrate WGPU" && git push origin HEAD:refs/heads/feat/dao-stream-pipe && git status -sb' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 6377ms:
+Running formatters on staged files...
+Reformatting source file src/cljc/dao/stream/pipe.cljc
+Reformatting source file test/dao/stream/pipe_test.cljc
+Reformatting source file test/yang/postgraphics/stage_test.cljc
+Formatting complete.
+[feat/dao-stream-pipe 8ab7d30a] Separate declarative pipe expressions from A11 stream evaluation and migrate WGPU
+ 5 files changed, 420 insertions(+), 504 deletions(-)
+To github.com:sonwh98/datomworld.git
+   418015fa1..8ab7d30a5  HEAD -> feat/dao-stream-pipe
+## feat/dao-stream-pipe...origin/feat/dao-stream-pipe
+
+exec
+/bin/zsh -lc 'clojure -M:test -n dao.stream.pipe-test && clojure -M:test -n dao.stream.flow-test && clojure -M:test -n yang.postgraphics.stage-test && git status -sb' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 8670ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.pipe-test
+
+Ran 15 tests containing 129 assertions.
+0 failures, 0 errors.
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.flow-test
+
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing yang.postgraphics.stage-test
+
+Ran 8 tests containing 109 assertions.
+0 failures, 0 errors.
+## feat/dao-stream-pipe...origin/feat/dao-stream-pipe
+
+codex
+Implemented the A11 declarative pipe surface and migrated wgpu. Committed and pushed `8ab7d30a5` to `feat/dao-stream-pipe`.
+
+**Verification after formatting**
+
+```text
+Testing dao.stream.pipe-test
+Ran 15 tests containing 129 assertions.
+0 failures, 0 errors.
+
+Testing dao.stream.flow-test
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+
+Testing yang.postgraphics.stage-test
+Ran 8 tests containing 109 assertions.
+0 failures, 0 errors.
+```
+
+The additional `dao.stream.seq-test` suite passed all 60 assertions.
+
+The checked-out design document ends at A10, so I used your supplied A11 contract as binding. Sink mode remains deferred.
+
+The working tree is clean. No master operations or stash restoration.
+tokens used
+64,617
+Implemented the A11 declarative pipe surface and migrated wgpu. Committed and pushed `8ab7d30a5` to `feat/dao-stream-pipe`.
+
+**Verification after formatting**
+
+```text
+Testing dao.stream.pipe-test
+Ran 15 tests containing 129 assertions.
+0 failures, 0 errors.
+
+Testing dao.stream.flow-test
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+
+Testing yang.postgraphics.stage-test
+Ran 8 tests containing 109 assertions.
+0 failures, 0 errors.
+```
+
+The additional `dao.stream.seq-test` suite passed all 60 assertions.
+
+The checked-out design document ends at A10, so I used your supplied A11 contract as binding. Sink mode remains deferred.
+
+The working tree is clean. No master operations or stash restoration.
