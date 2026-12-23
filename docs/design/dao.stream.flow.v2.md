@@ -42,6 +42,10 @@ settlement, and returns the collected output with its disposition. Any unary fun
 stage (A9); stateful stages take the reducer form (§6.1). That is the entire DSL — everything
 else in this spec is laws about what `pipe` does inside.
 
+Terminology: **pipe** is the verb (`flow/pipe` — the call); **pipeline** is the noun (the
+assembled topology — the expanded `(-> ...)` list, its runtime, its durable form), as in "the
+yin-yang compilation pipeline".
+
 ## 2. The three layers
 
 Each layer exists only where the previous one's simplicity runs out.
@@ -88,6 +92,13 @@ disposition is `:complete` (all expected records received, both/all expected rec
 settled). A `:partial` disposition (fault, `:producer-fault`) commits nothing. Flow discards
 exception data; interpreters test their own reasons against the reducer. This pattern is
 documented here and in tests; it is implemented by consumers, never by pipe.
+
+Implementation-status note (2026-12-23): `evaluate` is implemented and merged
+(dao.stream.pipe, tests 14/193 green; flow regression 27/211). `flow/pipe` (the §6.2 macro)
+is specced but not yet implemented; until it lands, callers construct the inert pipe
+programmatically (`(list '-> ...)`) and call `evaluate`. A filed v1.1 seam: settlement
+*publication* could become optional (trivial topologies where the caller observes the end
+directly skip the lifecycle plumbing) — semantics unchanged either way.
 
 ## 6. `flow/evaluate` — the engine-facing runner
 
