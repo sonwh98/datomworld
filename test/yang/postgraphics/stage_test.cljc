@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest is]]
             [dao.stream :as stream]
             [dao.stream.flow :as engine]
+            [dao.stream.flow :as flow]
             [dao.stream.memory-log :as log]
             [yang.postgraphics.wgpu :as gpu]))
 
