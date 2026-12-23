@@ -1,5 +1,6 @@
 (ns datomworld.demo.earth-moon-mac-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [dao.host.bytes :as bytes]
             [dao.postgraphics.binary :as b]
             [dao.postgraphics.math :as m]
@@ -8,6 +9,18 @@
             [datomworld.demo.earth-moon-mac :as mac]
             [datomworld.demo.earth-moon-scene :as scene])
   #?(:cljd (:import ["dart:typed_data" ByteData])))
+
+
+(deftest frozen-mesh-color-path
+  (doseq [format [1 2 3 4]]
+    (let [wgsl (mac/mesh-shader format)]
+      (is (str/includes? wgsl "return textureSample(image, image_sampler, uv);"))
+      (is (str/includes? wgsl "let base = linear_rgb(texel.rgb * f.color.rgb);"))
+      (is (str/includes? wgsl "pow((c + vec3(0.055)) / 1.055, vec3(2.4))"))
+      (is (str/includes? wgsl "pow(v, vec3(1.0 / 2.4))"))
+      (is (str/includes? wgsl (if (contains? #{1 2} format)
+                                "return srgb_encode(rgb);"
+                                "return rgb;"))))))
 
 
 (def config

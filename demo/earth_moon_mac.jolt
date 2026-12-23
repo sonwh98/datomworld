@@ -50,16 +50,6 @@
 
 (def config {:f32-bits gpu/f32-bits})
 
-;; Mesh kinds 2/3 use the r4 shader, not W3's kind 0/1 shader selector.
-;; Supply WGSL explicitly: cfg-only creation depends on native built-ins.
-(def mesh-shader
-  (slurp (str (System/getProperty "user.dir") "/native/jolt-wgpu/src/mesh.wgsl")))
-
-(defn shader-for-draw [color-format draw]
-  (-> mesh-shader
-      (str/replace "MESH_LIT" (if (:lighting-enabled draw) "true" "false"))
-      (str/replace "OUTPUT_COLOR" (if (contains? #{1 2} color-format) "srgb(result)" "result"))))
-
 (defn mint! [state]
   (let [id (:next-res @state)]
     (binary/check! (binary/id? id) "Resource IDs exhausted")
@@ -118,7 +108,7 @@
     (or (get-in @state [:pipelines cache-key])
         (let [id (mint! state)]
           (gpu/pipeline! ctx id (mac/pipeline-cfg (:format @state) draw)
-                         (shader-for-draw (:format @state) draw))
+                         (mac/mesh-shader (:format @state)))
           (swap! state assoc-in [:pipelines cache-key] id) id))))
 
 (def max-retry-attempts 300)

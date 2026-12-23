@@ -2,12 +2,46 @@
   "Native demo's portable resource realization and ordered binary encoding.
    The Jolt driver loads offline-converted RGBA Earth/Moon assets. Deterministic
    procedural textures remain the fallback; runner rings are always generated."
-  (:require [dao.host.bytes :as bytes]
+  (:require [clojure.string :as str]
+            [dao.host.bytes :as bytes]
             [dao.postgraphics.binary :as b]
             [dao.postgraphics.constructed :as constructed]
             [dao.postgraphics.packing :as packing]
             [dao.postgraphics.math :as m]
-            [datomworld.demo.earth-moon-runner :as runner]))
+            [datomworld.demo.earth-moon-runner :as runner]
+            [yang.postgraphics.wgpu.shaders.mesh :as mesh]
+            [yang.postgraphics.wgpu.shaders.source :as source]))
+
+
+(def ^:private frozen-transfer
+  ;; The r4 demo oracle depends on these powers, including for light and
+  ;; emissive RGB. Keep the §9 polynomial transfer in all shared shaders.
+  "fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + vec3(0.055)) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
+}
+fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
+    let v = clamp(c, vec3(0.0), vec3(1.0));
+    return select(1.055 * pow(v, vec3(1.0 / 2.4)) - vec3(0.055), 12.92 * v, v <= vec3(0.0031308));
+}
+")
+
+
+(defn- substitute
+  [wgsl original replacement]
+  (when-not (str/includes? wgsl original)
+    (throw (ex-info "Yang mesh changed, check the frozen demo shader" {})))
+  (str/replace wgsl original replacement))
+
+
+(defn mesh-shader
+  "Use :linear to sample raw UNORM bytes. The frozen demo multiplies
+   encoded texel and vertex RGB before decoding the product. Only plain
+   UNORM targets need explicit encoding. Lighting is enabled per draw."
+  [color-format]
+  (-> (mesh/emit {:image :linear
+                  :target (if (contains? #{1 2} color-format) :srgb-unorm :linear)})
+      (substitute "texel.rgb * linear_rgb(f.color.rgb)" "linear_rgb(texel.rgb * f.color.rgb)")
+      (substitute source/srgb-functions frozen-transfer)))
 
 
 (defn texture
