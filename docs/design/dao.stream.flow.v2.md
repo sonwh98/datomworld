@@ -346,3 +346,39 @@ constructor realizes on append, so the CALLER owns finiteness; an optional `:lim
 refuses beyond the cap rather than hanging. `flow/pipe` and `evaluate` {:input ...} use this
 constructor for data-form inputs (§6.2); it lives at the dao.stream layer, not flow's —
 data-becomes-stream is a stream fact, not a flow fact.
+
+### A11 — the declarative surface: declarations + pipe expression (owner directive 2026-12-23)
+
+The v2 surface is TWO forms, replacing the earlier `:input`/`:pipe`/`:fns` option-key surface
+(which the merged `dao.stream.pipe` currently implements — rework required to land this):
+
+```clojure
+(def p (flow/pipe :numbers yang.postgraphics.wgpu/transform #(* 2 %) :results))
+;; p is a VALUE — the pipe expression. Nothing runs. Never self-executes.
+
+(flow/evaluate {:streams {:numbers (from-seq [m1 seal])
+                          :results (memory-log)}}
+               p)
+;; binds the declarations to the expression, blocks to settlement, and returns
+;; KEYED BY EVERY NAMED STREAM in the expression plus the disposition:
+;; => {:numbers [...] :results [[:artifact a] [:diagnostic d]]
+;;     ::flow/disposition :complete}
+```
+
+- **`flow/pipe`** is the EXPRESSION. Positions alternate stream names (keywords) and
+  interpreters (any unary function value — `inc`, `#(* 2 %)`, a partial application; nil
+  drops; control items reach only reducer-form stage maps). It constructs the expression
+  value and never evaluates itself. Standalone construction is legal at any time; a data
+  collection may lead the positions, embedding the values as an auto-ingress (A10).
+- **`flow/evaluate`** is the RUNTIME. Its first parameter is the streams map — the
+  DECLARATIONS: each name maps to a creation spec (transport, durability, boundary), a
+  pre-built handle, or a plain seqable value (converted per A10). Names referenced by the
+  pipe resolve against this map; undeclared names auto-create anonymous memory-logs. Missing
+  map (or empty) is legal when the pipe embeds its own data. `evaluate` blocks to settlement
+  and answers a map keyed by EVERY NAMED STREAM in the expression — intermediate values stay
+  debuggable (owner rationale) — plus `::flow/disposition` and `::flow/reason` on partial.
+- Engine semantics of A1–A10 (settlement internalization, bounded pumping, backpressure
+  retry, fault propagation, unary normal form, payload agnosticism, concept budget) remain
+  binding unchanged; this amendment re-specifies only the CALLER SURFACE. The prior
+  `:input`/`:pipe`/`:fns`/`:collect`/`:sink` option keys are RETIRED from the surface and
+  become internal construction details of `evaluate`'s implementation.
