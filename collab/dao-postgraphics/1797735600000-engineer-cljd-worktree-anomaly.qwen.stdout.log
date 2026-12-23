@@ -1,0 +1,50 @@
+Everything is in place and verified statically. The work is complete to the limit of this session's tooling.
+
+Completed-GMT: 2026-12-21 19:46:53 GMT
+Completed-Local: 2026-12-22 02:46:53 +07 (Asia/Ho_Chi_Minh)
+
+## Root cause (found, static evidence conclusive)
+
+A fresh worktree lacks the **generated ANTLR Dart recognizers** `lib/antlr/python3/Python3Lexer.dart` / `Python3Parser.dart` — `/lib/` is gitignored (`.gitignore:5`), and they're produced by `bb gen:antlr`. The failing demos' require chain needs them:
+
+`solar-system`/`dao-gui` → `yin.repl.flutter` → `yin.repl.main` → `yin.repl.frontends` → `yang.python.antlr.parser`, whose `:cljd` branch requires `package:datomworld_cljd/antlr/python3/Python3{Lexer,Parser}.dart` (resolves to the project's own `lib/`).
+
+- Master has them (digests match `antlr/python3/manifest.edn` exactly); the failing worktree has no `lib/antlr/` at all. earth-moon/voxel/artifact don't require `yin.repl.flutter` → green.
+- The compiler throws `Can't find Dart lib: package:datomworld_cljd/antlr/python3/Python3Lexer.dart` (`compiler.cljc:3580`), but **`cljd.build/print-exception`'s emit-stack branch never prints the root message** — the "nil-message throwable" is a printer artifact, not a nil-message exception.
+- Log fingerprint confirms the exact failure point: the worktree dies after the cbor warnings and *before* `yang/antlr/cst.cljd`'s warnings, because `parser.cljc` requires the generated libs before `yang.antlr.cst`.
+- Ruled out: package_config.json (identical), pubspec.yaml (identical), `.clojuredart` (helper rebuilt every run in both — the fork is `sonwh98/`, the build looks up `tensegritics/` sha → nil → `dev` dir recreated), REPL.lock, JVM-side generated classes (not on the cljd path).
+- Brief discrepancy: "dao-gui compiles OK" is contradicted by `dao_gui.cljd:6`, `full.log`, and the worktree's `lib/cljd-out` (no dao-gui/yin/yang files).
+
+## Delivered on `feat/cljd-worktree-anomaly` (no master ops; other checkouts read-only)
+
+1. `bb.edn` — new **`build:demo-cljd`** task, `:depends [gen:antlr]`, compiles `datomworld.demo.main` (all five demos) by default — the repo's established pattern (`build:demo` has the identical fix for the cljs lane).
+2. `docs/agents/build-n-test.md` — "Scratch-clone first-run gaps" item 4 + command-block entries: the recipe, the message-less signature, why cache/pub cleans don't help.
+3. `src/dev/debug_cljd.clj` — instrumented driver (brief step 2): full cause chain (class/message/ex-data/stack per cause) + preflight file/analyzer probes. Paren balance verified by anchored-regex counts (caught and fixed one missing paren).
+4. `deps.edn` — repaired the **dangling `:dbg` alias** (pointed at a nonexistent `debug-cljd` ns) to `src/dev`.
+5. Findings: `collab/dao-postgraphics/1797735600000-engineer-cljd-worktree-anomaly.qwen.findings.md` — full evidence, ruled-out candidates, discrepancies, verification and commit commands.
+
+## Not run — no shell in this session
+
+`run_shell_command` and `monitor` are turned off; per the brief's NOTE, the orchestrator executes. **No compile, test, or git operation was performed by me.** Handback (details in findings §6–7):
+
+```sh
+# 1. confirm the exact root exception (failing worktree, ~1 min):
+cp /Users/sto/workspace/datomworld-cljd-anomaly/src/dev/debug_cljd.clj /Users/sto/workspace/datomworld-flutter-packet/src/dev/
+cd /Users/sto/workspace/datomworld-flutter-packet
+mise exec -- clj -Sdeps '{:aliases {:dbg {:extra-paths ["src/dev"] :main-opts ["-m" "debug-cljd"] :cljd/opts {:kind :flutter :main datomworld.demo.main}}}}' -M:clojuredart:dbg datomworld.demo.solar-system
+
+# 2. commit + push:
+cd /Users/sto/workspace/datomworld-cljd-anomaly
+git add src/dev/debug_cljd.clj deps.edn bb.edn docs/agents/build-n-test.md collab/dao-postgraphics/1797735600000-engineer-cljd-worktree-anomaly.qwen.findings.md
+git commit -m "fix(build): cljd fresh-worktree demo compile — bb build:demo-cljd generates ANTLR Dart recognizers first; :dbg full-chain driver"
+git push -u origin feat/cljd-worktree-anomaly
+
+# 3. verify in a NEW clean worktree (merge bar = previously-failing compile green):
+git worktree add --detach /tmp/cljd-anomaly-verify feat/cljd-worktree-anomaly
+cd /tmp/cljd-anomaly-verify
+mise exec -- clj -M:clojuredart:cljd compile datomworld.demo.solar-system   # negative control: expect message-less Faulty form
+mise exec -- bb build:demo-cljd                                             # expect "Compilation succeeded - All clear!"
+cd /Users/sto/workspace/datomworld-cljd-anomaly && git worktree remove --force /tmp/cljd-anomaly-verify
+```
+
+Note: the brief's `Created-GMT` stamp is ~7 h ahead of the real clock (flagged in the findings per dispatch protocol).

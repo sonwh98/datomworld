@@ -1,0 +1,35 @@
+Completed-GMT: 2026-12-21 19:02:23 GMT
+Completed-Local: 2026-12-22 02:02:23 +0700
+
+## Handback — flutter ratification packet (owner item 1)
+
+**Blocker, stated plainly:** this session had **no shell tool** (`run_shell_command` and `monitor` turned off; a probe subagent confirmed it inherits the restriction). I did **not** route around it. Therefore **no emulator run happened** and **no `git commit`/`push` happened**. The brief's central Verify criterion — *each inventory row backed by an executed run* — is **NOT met**; the runtime half is delivered as a ready-to-run harness with every runtime cell marked PENDING. NO master ops; zero `src/` changes.
+
+**Delivered (3 files, all under `collab/dao-postgraphics/`, uncommitted working tree):**
+- `1797735000000-engineer-flutter-ratification-packet.qwen.findings.md` — the owner-reviewable packet: P1 inventory (P1.0–P1.7), P2 soak plan, signature block, handback commands.
+- `1797735000000-flutter-consumer-evidence/collect-runtime-evidence.sh` — builds the CLJD app, boots `myandroid -gpu host`, taps all 5 menu features, captures per-feature logcat + screencap + uiautomator XML + gfxinfo and the backend-selection markers.
+- `…/1797735000000-flutter-consumer-evidence/README.md` — status + run instructions.
+
+**Key findings (static, file:line cited; runtime confirmation pending):**
+- The menu exposes **exactly 5 features** (`main.cljd:49,70,91,112,133`); all call `pg/postgraphics-widget` with default `:auto` — **there is no per-feature backend toggle**. `postgraphics.cljd` has no menu button; `continuation-handoff` is a CLJS `.cljc`, not an Android entry; `tools/earth-moon-launcher-app` is a separate native app (out of scope).
+- On the emulator the GPU probe refuses (`gpu.cljd:168-176`, `ro.kernel.qemu=1` → `:reason :emulator`), so `:auto` attempts GPU, catches the `:pre-submit` refusal, and selects `:software` — observable via `"Flutter selected :software for :auto …"` (`flutter.cljd:471`). **Provisional classification: all five Canvas-covered; none retained-GPU; no `dart:ui`/`FragmentProgram` migration needed.** The four 3D demos' `flutter_gpu` acceleration is a retired-consumer.
+- **`EnableFlutterGPU=true`** is in the manifest (`AndroidManifest.xml:46-48`): on physical Vulkan the 3D demos run `flutter_gpu`; on GLES-fallback they hit **#196045 zeros** (not a clean fallback). `flutter_gpu` flagged inadmissible.
+- Surviving peer helper: `texture.cljd:23 cpu-texture` (CPU sampler, GPU-free). Canvas peer closure is GPU-free on master (`canvas.cljd:1-6` → texture/packing/raster); the `flutter.cljd:9-13` shell rewrite + post-deletion rebuild is a U7 step.
+- **P2 SDK pin NOT satisfied:** `mise.toml:44` pins **3.47.8**, which predates the Nov-2026 **#195927** fix (3.50 line). P2 requires bumping to ≥3.50.x. Conditional GPU soak **not triggered** (no retained-GPU), contingent on the screencaps.
+- Corrected two errors in the orchestrator draft (dao.gui/artifact are not GPU-free imports; artifact is a 4th GPU 3D consumer).
+
+**Orchestrator next steps (commands in the packet §Handback):**
+```sh
+cd /Users/sto/workspace/datomworld-flutter-packet
+bash collab/dao-postgraphics/1797735000000-flutter-consumer-evidence/collect-runtime-evidence.sh
+# review artifacts, fill P1.3 PENDING cells, then:
+git add collab/dao-postgraphics/1797735000000-engineer-flutter-ratification-packet.qwen.findings.md \
+        collab/dao-postgraphics/1797735000000-flutter-consumer-evidence/
+git commit -m "docs(collab): flutter ratification packet (owner item 1 — P1 inventory + P2 soak plan; runtime half PENDING)"
+git push -u origin feat/flutter-ratification-packet
+```
+The signature block is the **owner's** (P1 accuracy + P2 authorization); U7 stays blocked until signed. The emulator cannot represent the three physical device classes — P2 needs physical devices.
+
+Sources:
+- https://github.com/flutter/flutter/issues/193428
+- https://flutter.dev/blog/whats-new-in-flutter-3-50

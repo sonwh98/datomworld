@@ -1,0 +1,36 @@
+Done to the limit of this session's capabilities. Summary:
+
+## Implemented — all 6 fixes (2 files, uncommitted, on `feat/android-launcher-app` @ `915bd581c`)
+
+| # | Fix | Where |
+|---|-----|-------|
+| P2-1 | Length slot cross-checked vs delivered payload before dispatch; refusal via existing `respond` path. Added `in_len` to `relay_slots`; guarded with `fn < RELAY_ABI_COUNT` (the reviewer's literal snippet would OOB-index the table for host calls 100/101) and compared as `uint64_t` | `host_shim.c` `serve_client` |
+| P2-2 | `abort()` on the 10 s `ETIMEDOUT` (after mutex unlock), both doc comments updated; behavior change disclosed | `host_shim.c` `surfaceDestroyed` |
+| P3-1 | `SO_PEERCRED.pid == S.child` on accept **and** listener closed + socket unlinked after first authenticated accept | `host_shim.c` `render_main` |
+| P3-2 | `chmod(sock_path, 0600)` after bind, failure propagates to existing error path | `host_shim.c` `start` |
+| P3-3 | Spawn failure: `stopping=1` + `release_request++` + `wake_render()` (mirrors `stop()`), render thread tears down the half-started shim | `host_shim.c` `start` |
+| P3-4 | `startsWith(root + File.separator)` | `MainActivity.kt` |
+
+**Static verification actually performed:** full `relay_stub.c` read proves every legitimate frame sets length slot == wire `in_len` (no happy-path refusal); `struct ucred`/`SO_PEERCRED` confirmed in the exact NDK 27 sysroot `build.sh` uses; every edited region re-read in context (goto path, listener lifecycle, no double close/unlink, abort placement).
+
+## Blocker — gates, commit, push NOT executed
+
+This session's runtime **turned off `monitor` and `run_shell_command`** and instructs me to report what I could not do rather than work around it. So: no `cargo test`, no APK build, no JVM run, **no commit, no push** — and I did not indirect through subagents. Two further honest notes: the "mocked launcher checks" relay harness **does not exist** in this tree (searched bb.edn, tools/, probes/, globs), and the established APK path is `build.sh` (which runs `gradle assembleDebug`), not `mise flutter` — the README forbids `mise exec` for this build.
+
+Findings delivered at both resolutions of the named path (identical):
+- `/Users/sto/workspace/datomworld-android-app/collab/dao-postgraphics/1797730400000-engineer-relay-hardening.qwen.findings.md` (ready to commit)
+- `/Users/sto/workspace/datomworld/collab/dao-postgraphics/1797730400000-engineer-relay-hardening.qwen.findings.md` (untracked; no master ops)
+
+They contain per-fix diffs, disclosures, and copy-pasteable commands. The finish line for a shell-enabled seat:
+
+```bash
+cd /Users/sto/workspace/datomworld-android-app
+cargo test --manifest-path native/jolt-wgpu/Cargo.toml --locked --features test-readback
+EARTHMOON_ASSETS=/Users/sto/workspace/datomworld/build/assets bash tools/earth-moon-launcher-app/build.sh build
+clojure -M:test -n datomworld.demo.earth-moon-scene-test -n datomworld.demo.earth-moon-input-test -n datomworld.demo.earth-moon-mac-test
+git add tools/earth-moon-launcher-app/native/host_shim.c \
+        tools/earth-moon-launcher-app/app/src/main/java/world/datom/earthmoon/MainActivity.kt \
+        collab/dao-postgraphics/1797730400000-engineer-relay-hardening.qwen.findings.md
+git commit -m "fix(android): harden the launcher relay per cross-family review"
+git push origin feat/android-launcher-app
+```

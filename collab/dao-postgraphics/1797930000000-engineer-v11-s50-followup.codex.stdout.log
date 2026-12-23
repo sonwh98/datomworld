@@ -1,0 +1,446 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-v11-s50
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a35f-2db9-7a50-b129-d7f8d5b8bf81
+--------
+user
+Read /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.prompt.md and execute it fully in this worktree (branch feat/v11-s50-followup). Docs-only: minimal additive edits to docs/design/dao.postgraphics.v11.md §5.0 only. Commit on the branch and push; write the findings file. NO master ops.
+codex
+I’ll read the follow-up prompt and repository guidance, then verify the branch and working tree before editing §5.0.
+exec
+/bin/zsh -lc "cat /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.prompt.md; git status -sb; rg -n '"'^#'"' docs/design/datom.world.md | tail -65; rg -n '"'^#+ 5'"\\.' docs/design/dao.postgraphics.v11.md" in /Users/sto/workspace/datomworld-v11-s50
+ succeeded in 322ms:
+Created-GMT: 2026-12-23 04:20:00 GMT
+Created-Local: 2026-12-23 11:20:00 +07
+Coding-Agent: codex
+Session-ID: pending
+
+# Task: v11 §5.0 doc follow-up — document the pipe/evaluate-based wgpu stage architecture
+
+Role: Documentation Engineer
+
+## Context (the code landed first; this is its doc follow-up)
+yang.postgraphics.wgpu migrated onto dao.stream.pipe/flow-evaluate — merged 149f0bf21 on
+master (reviews: 1797928200000 wgpu CHANGES-REQUIRED→fixes 418015fa1; 1797928300000 macro
+CHANGES-REQUIRED→redesign fix; design session minutes 1797925000000). The original brief
+(1797914376161) explicitly deferred the v11 §5.0 doc update to this round.
+
+## Work (docs/design/dao.postgraphics.v11.md Section 5.0, lines ~315-331 — MINIMAL, additive)
+1. Update §5.0's description of the wgpu stage architecture: the stage compiles under the
+   standard settlement layer (dao.stream.flow per docs/design/dao.stream.flow.v2.md) —
+   generation compile at :seal/:complete emits tagged [[:artifact a] [:diagnostic d]]
+   provisional records; downstream consumers commit only on :complete disposition with the
+   expected record multiset (:partial commits nothing); :premature-end is the consumer verdict
+   on a clean :complete with no artifact record. Reference the exact interpreter definition
+   (dao.stream.flow.v2.md A9: "an interpreter is a curried function…").
+2. Note the runner contract one-liner: yang.postgraphics.wgpu/evaluate (input, pipe with
+   optional upstream plain-function/reducer stages, collect-or-sink).
+3. Do NOT renumber, do NOT touch other sections, do NOT edit §9, keep every existing gate
+   and tier verbatim. Aim for <20 changed lines.
+4. Also update the §5.0 sentence that still describes the yang.stage :prepared/EOF gate (if
+   present in §5.0's lines) to reflect retirement — v10 frozen-baseline text elsewhere stays
+   untouched.
+
+## Verify
+- git diff shows ONLY §5.0-area changes in dao.postgraphics.v11.md
+- No code files touched
+- grep "prepared" in v11 shows no stale §5.0 references
+
+## Deliver
+Commit on branch feat/v11-s50-followup (worktree /Users/sto/workspace/datomworld-v11-s50,
+create it off origin/master); push; findings -> collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md
+(with the diff quoted). NO master ops.
+## feat/v11-s50-followup...origin/master
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+293:## 5. Layer 2 — yang.postgraphics compilers
+295:### 5.0 Selection and lossless static compilation
+335:### 5.1 Portable geometry and typography
+346:### 5.2 Composition across producers
+
+exec
+/bin/zsh -lc "sed -n '112,170p' docs/design/datom.world.md; sed -n '295,335p' docs/design/dao.postgraphics.v11.md; rg -n 'prepared' docs/design/dao.postgraphics.v11.md; rg -n 'curried function|A9' docs/design/dao.stream.flow.v2.md | head; rg --files | grep '/postgraphics/wgpu\\.clj'; ls -ld collab*; git log -1 --oneline" in /Users/sto/workspace/datomworld-v11-s50
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+### 5.0 Selection and lossless static compilation
+
+The manifest’s `:interpreter` pins the lowering function that serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter).
+
+Use the immutable [yang.frontend catalog](../../src/cljc/yang/frontend.cljc) for compiler selection. For SPI 1 the grammar package describes the structured visual input schema and entry shapes. No lexer, parser or text round trip is required. The semantic profile in §2.1.1 and the following target manifest have separate identities. Here the target lowering profile points to a verified bundle of generator revisions, specialization policy and contributor exports such as `{:domain :scene :module :hash/scene-compiler :exports {:lower :scene/segments}}`. Verify role and signature against the semantic schema before compiling.
+
+```edn
+{:yang.frontend/id :yang.postgraphics/wgpu
+ :yang.frontend/spi 1 :yang.frontend/revision "1"
+ :yang.frontend/language :dao.postgraphics/visual
+ :yang.frontend/grammar {:yang.grammar/package :hash/visual-schema
+                         :yang.grammar/entries {:world :dao.postgraphics/world
+                                                :view :dao.postgraphics.view/viewer}
+                         :yang.grammar/export-profile :dao.postgraphics/visual}
+ :yang.frontend/options-schema :hash/compiler-options
+ :yang.frontend/lowering-profile :hash/yang-postgraphics-wgpu-lowering
+ :yang.frontend/runtime-profile :hash/nao-wgpu-command-profile
+ :yang.frontend/support-profile :hash/nao-wgpu-support}
+```
+
+Validate portable data with `yang.frontend/validate`. Resolve fixture aliases to verified Jing addresses in production. `install` returns a new catalog keyed by [id revision] or a typed refusal on conflict. Keep local function bindings beside manifests and out of portable data. Pin the catalog and select by ID, revision and required profile pins. Consume `{:status :ok :manifest m :binding b}` locally. Forward refusals such as `{:status :refused :reason :yang.frontend/incompatible :id :yang.postgraphics/wgpu}` with evidence. Never guess an ambiguous revision. Separately verify closure exports and compare support requirements with terminal capabilities. Preserve the manifest address, profile, selected revisions and input/output addresses in derivations.
+
+Use [yang.stage](../../src/cljc/yang/stage.cljc) for **one lossless input per stage**. Supply all dependencies as resolved values in a work item or pinned initial state. The transform never reads another port or fetches an address. Its signature is `(transform state value) → [state' [[port value] ...]]`. Example return value after one static work item:
+
+```edn
+[{:compiled 1}
+ [[:yang.postgraphics/artifact {:source :asset/fox :profile :profile/menu
+                                :interpreter :hash/yang-postgraphics-wgpu-lowering
+                                :capabilities :hash/display7 :output :hash/mesh}]
+  [:yang.postgraphics/diagnostic {:status :ok :source :asset/fox}]]]
+```
+
+1. Elaborate schemas, closures and immutable assets from sealed, finite `:complete` generations. Validate versions and the semantic dependency DAG.
+2. Specialize restricted Yin UAST to WGSL per §2.1.2. Lower static meshes, paths, fonts and image definitions. Retain reusable data independently of display cadence.
+3. Compile explicit static render-graph templates, pass constraints and pipeline descriptors. Preserve authored scope edges. Publish a complete artifact set keyed by input, profile, compiler and capability revisions only after all dependencies succeed. Physical pipelines are created by Layer 3.
+
+`yang.stage/open` uses `stream/anchor-oldest`. `step` flushes the outbox first. A full output retains the identical pending value, a blocked read preserves cursor and state, and end closes this input run. An unexpected read outcome including a gap raises a stage error. The driver faults that compilation generation and never publishes partial artifacts. Bound generation size and fan-out because step runs until blocked, full or ended. Run static work outside the display turn. This API has no multi-input join or evicting-gap adoption.
+
+A transform either emits one atomic artifact-set record for a self-contained dependency-closed item or accumulates a bounded generation in its own state. In the latter case only an explicit in-band data item such as `{:kind :seal :generation 7 :count 12}` triggers validation of membership, count and closure and emission of the single complete record. Reject duplicate seals or trailing members. `yang.stage/step` flushes emissions after each input and transitions directly to `:status :end` on `:dao.stream/end` without calling `transform`. An unsealed pending generation at end is a driver fault, never a commit.
+
+### 5.1 Portable geometry and typography
+24:function (A9); the pipe is `flow/pipe` (reads like a shell pipeline, expands to `->`
+42:stage (A9); stateful stages take the reducer form (§6.1). That is the entire DSL — everything
+207:The plain-function default (A9): bare functions are interpreters — `nil` drops, control
+314:### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+318:**An interpreter is a curried function.** Applied to a value it answers a value. A
+324:form `(state, item) → {state, emit}` as the escape hatch (A9); control items (:seal,
+src/cljc/yang/postgraphics/wgpu.cljc
+drwxr-xr-x@ 37 sto  staff  1184 Dec 23 21:47 collab
+fe76b701f docs(collab): v11 §5.0 doc follow-up brief (pipe/evaluate architecture + interpreter definition reference)
+
+exec
+/bin/zsh -lc "sed -n '314,324p' docs/design/dao.stream.flow.v2.md; rg -n 'evaluate|:partial|:premature-end|:artifact |:diagnostic |:seal|:complete|yang.stage' src/cljc/yang/postgraphics/wgpu.cljc | tail -45; ls collab/dao-postgraphics | tail; git check-ignore collab/dao-postgraphics/test.findings.md; ls src/cljc/yang/stage.cljc; git remote -v | head" in /Users/sto/workspace/datomworld-v11-s50
+ succeeded in 0ms:
+### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+
+#### Interpreter
+
+**An interpreter is a curried function.** Applied to a value it answers a value. A
+partially-applied n-ary function is an interpreter for its remaining argument. Placed in a
+pipe, an interpreter interprets a dao.stream: flow delivers each value of the stream to it
+and publishes the state the pipe reaches at settlement. That final state is interpreted as
+an algebraic effect only at the boundary (never inside flow or pipe). Returning nil drops
+the value (filter form). Stateful or aggregating interpreters take the declared reducer
+form `(state, item) → {state, emit}` as the escape hatch (A9); control items (:seal,
+251:          [[:artifact (assoc record :output (address record))]
+252:           [:diagnostic {:status :ok :source (:source pins)}]])))))
+265:      :complete (do (check (and (empty? members) (vector? (:members item))
+267:                    {::flow/state (assoc state :sealed true)
+269:      :seal (do (check (= (count members) (:count item)) :seal-count)
+270:                {::flow/state (assoc state :sealed true :members [])
+282:(defn evaluate
+285:   :complete with exactly one expected [:artifact a] and its [:diagnostic d].
+286:   Any :partial commits nothing, even with both provisional records present.
+287:   On :complete without an artifact the consumer reports :premature-end."
+289:  (pipe/evaluate (merge {:input input
+1797922500000-engineer-interpreter-definition-sweep.gpt-6.2-sol.findings.md
+1797922500000-engineer-interpreter-definition-sweep.prompt.md
+1797924000000-engineer-wgpu-pipe-evaluate.prompt.md
+1797925000000-orchestrator-flow-v2-design-session-summary.md
+1797928200000-reviewer-wgpu-pipe-evaluate.prompt.md
+1797928300000-reviewer-pipe-macro.prompt.md
+1797930000000-engineer-v11-s50-followup.prompt.md
+dao.stream.wgpu.draft-original.md
+daostar-demo-snapshot
+sobel-src
+src/cljc/yang/stage.cljc
+origin	git@github.com:sonwh98/datomworld.git (fetch)
+origin	git@github.com:sonwh98/datomworld.git (push)
+
+exec
+/bin/zsh -lc "sed -n '254,300p' src/cljc/yang/postgraphics/wgpu.cljc; head -15 collab/dao-postgraphics/1797922500000*findings*; git log -4 --oneline; head -18 src/cljc/yang/stage.cljc" in /Users/sto/workspace/datomworld-v11-s50
+ succeeded in 0ms:
+
+(defn transform
+  "Emit both provisional records at seal or complete. Keep reading so any
+   trailing item faults the generation."
+  [{:keys [pins generation members sealed bytes-used] :as state} item]
+  (check (not sealed) :after-seal)
+  (check (= generation (:generation item)) :generation)
+  (let [total (+ bytes-used (bytes/length (jing/canonical-bytes item)))
+        state (assoc state :bytes-used total)]
+    (check (<= total 67108864) :generation-size)
+    (case (:kind item)
+      :complete (do (check (and (empty? members) (vector? (:members item))
+                                (<= (count (:members item)) 4096)) :membership)
+                    {::flow/state (assoc state :sealed true)
+                     ::flow/emit (compile-set pins (:members item))})
+      :seal (do (check (= (count members) (:count item)) :seal-count)
+                {::flow/state (assoc state :sealed true :members [])
+                 ::flow/emit (compile-set pins members)})
+      (do (check (< (count members) 4096) :generation-size)
+          {::flow/state (update state :members conj item)}))))
+
+
+(defn stage
+  [generation pins]
+  {:fn 'yang.postgraphics.wgpu/transform :reducer true :result :control
+   :init {:pins pins :generation generation :members [] :bytes-used 0}})
+
+
+(defn evaluate
+  "Run a finite collection or ended readable through optional upstream stages
+   and one WGPU reducer. Consumers may commit :out only on ::flow/disposition
+   :complete with exactly one expected [:artifact a] and its [:diagnostic d].
+   Any :partial commits nothing, even with both provisional records present.
+   On :complete without an artifact the consumer reports :premature-end."
+  [{:keys [input generation pins upstream fns sink]}]
+  (pipe/evaluate (merge {:input input
+                         :pipe (apply list '-> (conj (vec upstream) (stage generation pins)))
+                         :fns (assoc fns 'yang.postgraphics.wgpu/transform transform)}
+                        (if sink {:sink sink} {:collect true}))))
+
+
+(defn project
+  "Contributor bindings are selected locally. Pass only semantic inputs and
+   the pinned view to a contributor. The composer owns the device cursor."
+  [world {:keys [selection occurrences lowerers resolved-profile]}]
+  (if (and (= (:world-addr selection) (:dao.postgraphics/world world))
+           (= (:profile selection) (:dao.postgraphics/profile world))
+# Interpreter definition sweep
+
+Branch `feat/interpreter-definition` from `2ab3a6d4d`. The [canonical definition](../../docs/design/dao.stream.flow.v2.md#interpreter) appears once under A9.
+
+## Baseline classification
+
+The unit is a matching line, counted once even with multiple mentions. These are estimates by primary sense using file context and wording, with targeted review of potential conflicts and Jolt references. Category D takes precedence over the other senses.
+
+| Sense                                        | Markdown | Blog | CHP | Total |
+|----------------------------------------------|---------:|-----:|----:|------:|
+| A. Stages, observers and domain functions     |      606 |  488 |  27 | 1,121 |
+| B. Runtime and evaluator references           |       74 |   26 |   1 |   101 |
+| C. Contextual, figurative and indirect uses   |      166 |  176 |   4 |   346 |
+| D. Potentially conflicting definitions        |        6 |    8 |   0 |    14 |
+| Total                                        |      852 |  698 |  32 | 1,582 |
+fe76b701f docs(collab): v11 §5.0 doc follow-up brief (pipe/evaluate architecture + interpreter definition reference)
+cfe392db1 docs(collab): tracker — flow v2 design session fully implemented (149f0bf21); both review fixes merged; all gates green
+149f0bf21 merge: flow/pipe macro + wgpu migration onto pipe/evaluate — both reviews' fixes applied and verified
+3a0f9fe04 Merge remote-tracking branch 'origin/feat/dao-stream-pipe' into feat/pipe-macro
+(ns yang.stage
+  "One compiler stage: an interpreter that reads one dao.stream and writes
+   others (docs/design/yang.antlr.md §1.1, §5.4, §6.2). Language-neutral:
+   the Python parser and lowering and the `yang.safepoint` stage all run on
+   it.
+
+   A stage is a value:
+
+     {:in      reader handle
+      :cursor  its read position
+      :outs    {port writer-handle}
+      :outbox  [[port value] ...]   ; staged, not yet appended
+      :state   the transform's own state
+      :status  :blocked | :end | :full | nil}
+
+   `step` flushes the outbox, then reads until the input blocks or ends or an
+   output is full. The transform is a pure function
+   `(transform state value) -> [state' [[port value] ...]]`; it never touches
+
+exec
+/bin/zsh -lc "git log -1 --oneline -- collab/dao-postgraphics/1797922500000*findings*; git ls-files 'collab/dao-postgraphics/*findings*' | wc -l; rg 'dao.stream.(flow|pipe)' src/cljc/yang/postgraphics/wgpu.cljc" in /Users/sto/workspace/datomworld-v11-s50
+ succeeded in 0ms:
+aba35abbe docs(stream): define interpreter under A9 and align stream and site terminology
+     239
+            [dao.stream.flow :as flow]
+            [dao.stream.pipe :as pipe]))
+
+codex
+The wgpu runner matches the brief. §5.0 has no `:prepared` reference, but it still presents `yang.stage` as the default. I’ll scope that example to stages that still use it and document wgpu’s settlement rules separately.
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('docs/design/dao.postgraphics.v11.md')
+s=p.read_text()
+a,b=s.split('### 5.0 ',1)
+b,c=b.split('### 5.1 ',1)
+b=b.replace('[Flow interpreter](./dao.stream.flow.v2.md#interpreter).','[Flow interpreter](./dao.stream.flow.v2.md#interpreter). A9 defines it directly. “An interpreter is a curried function. Applied to a value it answers a value.”')
+b=b.replace('Use [yang.stage](../../src/cljc/yang/stage.cljc) for **one lossless input per stage**.', '''The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu.cljc) compiles **one lossless input per stage** under the standard [dao.stream.flow settlement rules](./dao.stream.flow.v2.md).
+"'`yang.postgraphics.wgpu/evaluate` passes a finite collection or ended readable to `dao.stream.pipe/evaluate`, pipes it through optional upstream plain functions or reducers and then the wgpu reducer, and collects output or sends it to a sink.
+
+A `:seal` for accumulated members or a self-contained `:complete` input triggers generation compilation and emits provisional records `[[:artifact a] [:diagnostic d]]`. The reducer keeps reading so any trailing item faults the generation.
+Downstream consumers commit only when the settlement disposition is `:complete` and the record multiset contains exactly one expected artifact and its matching diagnostic, with nothing else. A `:partial` disposition commits nothing, even if both records arrived. On clean `:complete` settlement without an artifact, the consumer reports `:premature-end`.
+
+For stages that still use [yang.stage](../../src/cljc/yang/stage.cljc), keep **one lossless input per stage**.'"''')
+b=b.replace('A transform either','A "'`yang.stage` transform either'"')
+b=b.replace('A9 defines it directly. “','In the words of A9, “')
+p.write_text(a+'### 5.0 '+b+'### 5.1 '+c)
+PY
+git diff --check && git diff --stat; git diff -U0; grep -in prepared docs/design/dao.postgraphics.v11.md || true" in /Users/sto/workspace/datomworld-v11-s50
+ succeeded in 1543ms:
+ docs/design/dao.postgraphics.v11.md | 12 +++++++++---
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+diff --git a/docs/design/dao.postgraphics.v11.md b/docs/design/dao.postgraphics.v11.md
+index bda12f7cf..ac1ff5327 100644
+--- a/docs/design/dao.postgraphics.v11.md
++++ b/docs/design/dao.postgraphics.v11.md
+@@ -297 +297 @@ Implement the reducer first. In P4 extend [dao.stream.flow](dao.stream.flow.md)
+-The manifest’s `:interpreter` pins the lowering function that serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter).
++The manifest’s `:interpreter` pins the lowering function that serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter). In the words of A9, “An interpreter is a curried function. Applied to a value it answers a value.”
+@@ -317 +317,7 @@ Validate portable data with `yang.frontend/validate`. Resolve fixture aliases to
+-Use [yang.stage](../../src/cljc/yang/stage.cljc) for **one lossless input per stage**. Supply all dependencies as resolved values in a work item or pinned initial state. The transform never reads another port or fetches an address. Its signature is `(transform state value) → [state' [[port value] ...]]`. Example return value after one static work item:
++The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu.cljc) compiles **one lossless input per stage** under the standard [dao.stream.flow settlement rules](./dao.stream.flow.v2.md).
++`yang.postgraphics.wgpu/evaluate` passes a finite collection or ended readable to `dao.stream.pipe/evaluate`, pipes it through optional upstream plain functions or reducers and then the wgpu reducer, and collects output or sends it to a sink.
++
++A `:seal` for accumulated members or a self-contained `:complete` input triggers generation compilation and emits provisional records `[[:artifact a] [:diagnostic d]]`. The reducer keeps reading so any trailing item faults the generation.
++Downstream consumers commit only when the settlement disposition is `:complete` and the record multiset contains exactly one expected artifact and its matching diagnostic, with nothing else. A `:partial` disposition commits nothing, even if both records arrived. On clean `:complete` settlement without an artifact, the consumer reports `:premature-end`.
++
++For stages that still use [yang.stage](../../src/cljc/yang/stage.cljc), keep **one lossless input per stage**. Supply all dependencies as resolved values in a work item or pinned initial state. The transform never reads another port or fetches an address. Its signature is `(transform state value) → [state' [[port value] ...]]`. Example return value after one static work item:
+@@ -333 +339 @@ Use [yang.stage](../../src/cljc/yang/stage.cljc) for **one lossless input per st
+-A transform either emits one atomic artifact-set record for a self-contained dependency-closed item or accumulates a bounded generation in its own state. In the latter case only an explicit in-band data item such as `{:kind :seal :generation 7 :count 12}` triggers validation of membership, count and closure and emission of the single complete record. Reject duplicate seals or trailing members. `yang.stage/step` flushes emissions after each input and transitions directly to `:status :end` on `:dao.stream/end` without calling `transform`. An unsealed pending generation at end is a driver fault, never a commit.
++A `yang.stage` transform either emits one atomic artifact-set record for a self-contained dependency-closed item or accumulates a bounded generation in its own state. In the latter case only an explicit in-band data item such as `{:kind :seal :generation 7 :count 12}` triggers validation of membership, count and closure and emission of the single complete record. Reject duplicate seals or trailing members. `yang.stage/step` flushes emissions after each input and transitions directly to `:status :end` on `:dao.stream/end` without calling `transform`. An unsealed pending generation at end is a driver fault, never a commit.
+
+exec
+/bin/zsh -lc 'set -e
+test "$(git branch --show-current)" = feat/v11-s50-followup
+doc=docs/design/dao.postgraphics.v11.md
+test "$(git diff --name-only)" = "$doc"
+python3 - <<'"'PY'
+import subprocess,pathlib
+p='docs/design/dao.postgraphics.v11.md'
+def outside(s): return s.split('### 5.0 ')[0],s.split('### 5.1 ')[1]
+assert outside(subprocess.check_output(['git','show','HEAD:'+p]).decode())==outside(pathlib.Path(p).read_text())
+PY
+git commit -m 'docs(postgraphics): describe wgpu compilation and Flow settlement in v11 §5.0' -- \""'$doc"
+f=collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md
+{
+echo '"'# v11 §5.0 wgpu settlement follow-up'
+echo
+echo \"Design commit "'`$(git rev-parse --short HEAD)` on `feat/v11-s50-followup` changes only §5.0 (9 additions, 3 deletions)."
+echo
+echo '"'Checked the runner, provisional records and consumer verdicts against "'`yang.postgraphics.wgpu` and the quotation against Flow v2 A9. The v11 file contained no `prepared` matches before or after the edit. The existing EOF example now explicitly applies to `yang.stage` transforms.'"'
+echo
+echo 'The text before §5.0 and from §5.1 onward compared byte-for-byte equal, including §9 and all gates and tiers. "'`git diff --check` passed. No code changed or runtime tests ran.'"'
+echo
+echo '## Design diff'
+echo
+echo '"'```diff'"'
+git diff -U0 HEAD"'^ HEAD -- "$doc"
+echo '"'"'```'"'
+} > \""'$f"
+git add -- "$f"
+git diff --cached --check
+git commit -m '"'docs(collab): record v11 §5.0 verification and diff' -- \""'$f"
+git push -u origin HEAD:refs/heads/feat/v11-s50-followup' in /Users/sto/workspace/datomworld-v11-s50
+ exited 128 in 336ms:
+fatal: Unable to create '/Users/sto/workspace/datomworld/.git/worktrees/datomworld-v11-s50/index.lock': Operation not permitted
+
+exec
+/bin/zsh -lc "git commit -m 'docs(postgraphics): describe wgpu compilation and Flow settlement in v11 §5.0' -- docs/design/dao.postgraphics.v11.md" in /Users/sto/workspace/datomworld-v11-s50
+ succeeded in 288ms:
+[feat/v11-s50-followup 5ae3a1b6] docs(postgraphics): describe wgpu compilation and Flow settlement in v11 §5.0
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+
+exec
+/bin/zsh -lc "{
+cat <<'EOF'
+# v11 §5.0 wgpu settlement follow-up
+
+Design commit "'`5ae3a1b6` on `feat/v11-s50-followup` changes only §5.0 (9 additions, 3 deletions).
+
+Checked the runner, provisional records and consumer verdicts against `yang.postgraphics.wgpu` and the quotation against Flow v2 A9. The v11 file contained no `prepared` matches before or after the edit. The EOF example now explicitly applies to `yang.stage` transforms.
+
+The text before §5.0 and from §5.1 onward compared byte-for-byte equal, including §9 and all gates and tiers. `git diff --check` passed. No code changed or runtime tests ran.
+
+## Design diff
+
+```diff
+EOF
+git diff -U0 HEAD''^ HEAD -- docs/design/dao.postgraphics.v11.md
+echo '"'"'```'"'
+} > collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md
+git status -sb" in /Users/sto/workspace/datomworld-v11-s50
+ succeeded in 0ms:
+## feat/v11-s50-followup...origin/master [ahead 1]
+?? collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md
+
+exec
+/bin/zsh -lc "git add -- collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md && git diff --cached --check && git commit -m 'docs(collab): record v11 §5.0 verification and diff' -- collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md && git push -u origin HEAD:refs/heads/feat/v11-s50-followup && git status -sb" in /Users/sto/workspace/datomworld-v11-s50
+ succeeded in 5532ms:
+[feat/v11-s50-followup 71b0d26f] docs(collab): record v11 §5.0 verification and diff
+ 1 file changed, 31 insertions(+)
+ create mode 100644 collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md
+remote: 
+remote: Create a pull request for 'feat/v11-s50-followup' on GitHub by visiting:        
+remote:      https://github.com/sonwh98/datomworld/pull/new/feat/v11-s50-followup        
+remote: 
+To github.com:sonwh98/datomworld.git
+ * [new branch]          HEAD -> feat/v11-s50-followup
+branch 'feat/v11-s50-followup' set up to track 'origin/feat/v11-s50-followup'.
+## feat/v11-s50-followup...origin/feat/v11-s50-followup
+
+codex
+Completed and pushed `feat/v11-s50-followup`.
+
+- `5ae3a1b6` — Updated §5.0 only, with 9 additions and 3 deletions.
+- `71b0d26f` — Added [findings with the quoted diff](collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md).
+
+Verified that §9, all gates and tiers, and every other section remain unchanged. No stale `prepared` references were found. `git diff --check` passed.
+
+Working tree is clean. No code changes or master operations.
+tokens used
+14,285
+Completed and pushed `feat/v11-s50-followup`.
+
+- `5ae3a1b6` — Updated §5.0 only, with 9 additions and 3 deletions.
+- `71b0d26f` — Added [findings with the quoted diff](collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md).
+
+Verified that §9, all gates and tiers, and every other section remain unchanged. No stale `prepared` references were found. `git diff --check` passed.
+
+Working tree is clean. No code changes or master operations.

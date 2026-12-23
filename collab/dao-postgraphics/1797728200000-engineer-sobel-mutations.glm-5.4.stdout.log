@@ -1,0 +1,21 @@
+[claude-code:unrecognized_model] {"model":"glm-5.4","query_source":"sdk"}
+The M1–M9 suite is in the `tools/p3-replay.py` selftest and green: 13 mutants over the nine classes, 13 fail as their row requires, `selftest PASS`, exit 0. It is committed and pushed as `156668871` on `feat/sobel-mutation-suite`; master was not touched.
+
+**The findings file is not at the named path.** The write to `collab/dao-postgraphics/` in the main checkout was refused. It is staged, untracked, at the worktree root as `1797728200000-engineer-sobel-mutations.glm-5.4.findings.md` and needs copying to `/Users/sto/workspace/datomworld/collab/dao-postgraphics/`.
+
+- **Rebase:** master moved 26 commits during the round, one of them changing `tools/p3-replay.py` for the WARP lane. I rebased the single commit onto master `23aae43a0`; the rebase was conflict-free and everything was re-run on the rebased file.
+- **Diff:** `tools/p3-replay.py` only, 382 lines added and 2 docstring lines reworded. `compare()` and `src/` are untouched, and the seven earlier selftest cases print byte-identical lines.
+- **Checks run:** default tiers and a manifest with the pinned tiers give the same output; `py_compile` and a 3.9-grammar parse are clean on Python 3.9.6.
+- **Not run:** the selftest under Python 3.12 on shiva, and `compare` on a replay directory (the worktree has none).
+- **Runtime:** the selftest went from under a second to about 11 s, almost all of it the M9 frame at 1080p.
+
+Three things to know before review:
+
+- **Scaffold, not a pin.** Judging the edge population needs a `t-edge` and an edge tier, which the gate leaves unpinned. The selftest carries its own scaffold for them (`SOBEL_SCAFFOLD`: `t-edge` 64, edge mean 16, outliers 8%, tile mean 32, area 20%). Nothing outside the selftest reads it.
+- **The interior cannot see a shift of 2px or less.** Under the gate's mask (reference-only Sobel, 1px dilation), a bar moved by 1, 2 or (2,2) px leaves zero changed pixels outside the edge population; a 3px move is the first the interior sees. So M3, including the "unconditional" 2px kill, is carried by the edge tier alone, and no shift guardrail is modelled. The suite goes red if a calibration admits it.
+- **The brief's spec pointer is wrong.** The recommended specification and the M1–M9 table are in `1797723000002-gemini-desktop-sobel-comparator`, not in `1797724100002-gemini-desktop-skia-sobel-internals`, which only holds the Skia retrieval status. I implemented from the former. The brief also lists mask-coverage and InfoQueue checks in the selftest; those live in `compare()` on master, and neither was changed.
+
+Two results from the evidence that bear on adoption:
+
+- **Strict cap is the sole kill for some mutants.** M4's decoded frame passes the tight and loose tiers, and M8 passes the loose tier. Only the `max <= 2` cap fails them, which is evidence for G5.
+- **M8's noise is clumped.** An isolated ±30 impulse answers 60 on the Sobel, below `t-edge` 64, so the noise is sixteen 2×2 clumps (still 6.25% of one tile) so that candidate and union masks demonstrably swallow it.

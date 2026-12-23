@@ -1,0 +1,1718 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-pipe-macro
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a341-b00f-7b61-b5df-416072024733
+--------
+user
+Read docs/design/dao.stream.flow.v2.md §6.2 (flow/pipe — the ergonomics macro, owner-approved) and implement it in this worktree (branch feat/pipe-macro).
+
+Contract per §6.2: flow/pipe is a MACRO capturing the form at expansion — `(flow/pipe input stage*)` where the FIRST position may be input data (collection/owned readable — written into an auto-created ingress then settled, A2/A3) or a keyword stream reference (resolves to a declared streams map if supplied, else anonymous memory-log auto-created), keywords elsewhere are stream refs (declared-or-anonymous), every other position is EVALUATED AT EXPANSION into a function value (symbols resolve to var values, #(...) forms evaluate to fn values) and wrapped per A9 (nil drops, control items consumed by pipe). Expansion emits a call to the existing pipe/evaluate function with the constructed inert list — pipe/evaluate stays the engine; the macro is sugar ONLY.
+
+Files: implement in src/cljc/dao/stream/pipe.cljc (macro section alongside evaluate) + extend test/dao/stream/pipe_test.cljc with macro tests (fn-value capture, anonymous-fn #() capture, input-data first position, keyword-stream auto-create, mixed with reducer stage maps, expansion inertness — no evaluation of stage bodies at call site). DO NOT modify flow.cljc. Keep pipe/evaluate behavior identical (its tests must stay 14/193).
+
+Jolt/multi-runtime: verify whether Jolt's compiler expands cljc macros for this usage (check how other cljc macros are consumed on the jolt target, e.g. dao.stream.literal's macros or yang.clojure's macros); if macros cannot expand on the jolt target, document the limitation in the macro's docstring (jolt callers use pipe/evaluate programmatically) and keep the macro for clj/cljs/cljd. Report what you verified.
+
+Self-verify: clojure -M:test -n dao.stream.pipe-test (existing 14/193 + new macro tests green), dao.stream.flow-test 27/211. Commit on feat/pipe-macro and push. NO master ops.
+codex
+I’ll check the design, the existing evaluator, and how each runtime loads macros before editing the two requested files.
+exec
+/bin/zsh -lc "git status -sb; rg -n '"'^#|macro|commit'"' docs/design/datom.world.md | head -100; rg -n '6.2|A9|flow/pipe' docs/design/dao.stream.flow.v2.md; cat src/cljc/dao/stream/pipe.cljc" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 32ms:
+## feat/pipe-macro...origin/master
+2:description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+76:- **Macros are stream topology**: an evaluator knows nothing about macro expansion; expansion happens on the syntax side of a medium boundary, upstream of any evaluator.
+78:- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+14:**The DSL is `flow/pipe` — a macro.** Written literally, a `->` form would *evaluate* before
+16:`fn*` form), so the ergonomic surface is the `flow/pipe` macro (§6.2): it captures the form at
+24:function (A9); the pipe is `flow/pipe` (reads like a shell pipeline, expands to `->`
+35:(flow/pipe [1 2 3] (partial * 2) inc)
+42:stage (A9); stateful stages take the reducer form (§6.1). That is the entire DSL — everything
+45:Terminology: **pipe** is the verb (`flow/pipe` — the call); **pipeline** is the noun (the
+97:(dao.stream.pipe, tests 14/193 green; flow regression 27/211). `flow/pipe` (the §6.2 macro)
+106:topology, built programmatically or produced by expanding `flow/pipe`) plus its options.
+107:`flow/pipe` is the macro DSL over it; both share one engine path.
+116:- **Pipe**: the `(-> ...)` inert list — the expansion of `flow/pipe` (programmatic construction
+207:The plain-function default (A9): bare functions are interpreters — `nil` drops, control
+225:### 6.2 `flow/pipe` — the ergonomics macro (owner-approved 2026-12-22)
+229:`flow/pipe` is the thin **macro** that captures the form at expansion: keyword positions pass
+236:(flow/pipe [1 2 3] inc #(* 2 %) :results)
+240:(flow/pipe :numbers inc #(* 2 %) :results)
+253:surface is `flow/pipe`.
+314:### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+324:form `(state, item) → {state, emit}` as the escape hatch (A9); control items (:seal,
+346:refuses beyond the cap rather than hanging. `flow/pipe` and `evaluate` {:input ...} use this
+347:constructor for data-form inputs (§6.2); it lives at the dao.stream layer, not flow's —
+(ns dao.stream.pipe
+  "The v2 pipe shell over dao.stream.flow (docs/design/dao.stream.flow.v2.md,
+   RATIFIED-WITH-AMENDMENTS; amendments A1-A9 are binding).
+
+   `evaluate` is the batch form of the unix pipe. It creates the ingress, egress,
+   lifecycle and settlement memory logs itself, expands a stage-only
+   `(-> stage*)` list into a bootable v1 pipeline with anonymous intermediate
+   streams, writes the input, internalizes v1's settlement-stream protocol
+   (the ingress boundary writer has no close!), pumps `step!` to the
+   termination predicate, drains the single egress stream, and closes the
+   flow. Topology-created streams are closed by flow; only the host-owned
+   lifecycle and settlement logs are closed here.
+
+   Collect-or-sink per call. Sink delivery is a post-settlement pipe-level
+   copy (memory-log has no attach!, so the caller's stream is never a
+   topology egress); its failure folds into the returned disposition.
+
+   Pipe knows nothing about payloads or commitment gates: `:out` is
+   provisional, and consumers commit only on `:complete` plus the expected
+   record multiset (A7). Fan-out, joins, feedback and incremental stepping
+   remain boot! territory (A5)."
+  (:require
+    [dao.stream :as stream]
+    [dao.stream.flow :as flow]
+    [dao.stream.literal :as literal]
+    [dao.stream.memory-log :as log]
+    [dao.stream.seq :as streams]))
+
+
+(def ^:private max-drain-reads
+  "Bound on owned-readable input draining; exhaustion refuses the evaluation."
+  1024)
+
+
+(def ^:private max-blocked-polls
+  "Bound on consecutive blocked reads while draining an owned readable."
+  64)
+
+
+(def ^:private max-pump-steps
+  "Bound on the internal step! pump; exhaustion folds into :partial."
+  1024)
+
+
+(def ^:private max-close-attempts
+  "Bound on resuming close! from ::flow/pending."
+  16)
+
+
+(def ^:private max-sink-retries
+  "Bound on retryable sink refusals per record."
+  64)
+
+
+(defn- reject!
+  [code data]
+  (throw (ex-info (str code) (assoc data :code code))))
+
+
+(defn- memory-handle
+  []
+  (:dao.stream/handle (log/create! {:dao.stream/type :dao.stream/memory-log})))
+
+
+(defn- transport-caps
+  []
+  {:retention-classes #{:complete} :clean-failure? true :durable-identity? false
+   :immediately-readable? true :requires-remote-evidence? false
+   :dao.stream/create log/create!})
+
+
+(defn- stage-list?
+  [pipe]
+  (and (list? pipe) (nil? (meta pipe)) (= '-> (first pipe)) (<= 2 (count pipe))
+       (every? (fn [stage]
+                 (or (fn? stage) (and (symbol? stage) (namespace stage)) (map? stage)))
+               (rest pipe))))
+
+
+(defn- lower-stage
+  "A9: consume control markers here, outside the unary function."
+  [stage]
+  (if (fn? stage)
+    {:reducer true :result :control
+     :fn (fn [state item]
+           (let [v (when-not (contains? #{:seal :complete} item) (stage item))]
+             {::flow/state state ::flow/emit (if (some? v) [v] [])}))}
+    stage))
+
+
+(defn- surface
+  "A1: expand the stage-only list into a v1 surface document. Boundary
+   streams are declared; intermediate streams are anonymous inline
+   memory-log creation specs shared by adjacent stages."
+  [pipe]
+  (let [stages (rest pipe)
+        ;; interleave is FORBIDDEN here: clojure.core/interleave returns nil
+        ;; when ANY seq is empty, so a single-stage pipe (no between-stage
+        ;; middles) would drop every stage. Build positions explicitly.
+        positions (loop [stages (seq stages)
+                         acc [(literal/stream-literal :dao.stream.pipe/in)]]
+                    (if (seq stages)
+                      (let [acc (conj acc (lower-stage (first stages)))]
+                        (if (next stages)
+                          (recur (next stages)
+                                 (conj acc (literal/stream-literal
+                                             {:dao.stream/type :dao.stream/memory-log})))
+                          (recur (next stages)
+                                 (conj acc (literal/stream-literal :dao.stream.pipe/out)))))
+                      acc))]
+    {::flow/version 1
+     :streams {:dao.stream.pipe/in (literal/stream-literal
+                                     {:dao.stream/type :dao.stream/memory-log
+                                      ::flow/boundary :ingress})
+               :dao.stream.pipe/out (literal/stream-literal
+                                      {:dao.stream/type :dao.stream/memory-log
+                                       ::flow/boundary :egress})}
+     :interpreters [(apply list '-> positions)]}))
+
+
+(defn- write-collection!
+  [writer input]
+  (doseq [value input]
+    (let [r (stream/append! writer value)]
+      (when-not (= :dao.stream/ok (:dao.stream/outcome r))
+        (reject! ::input-write-failed {:result r})))))
+
+
+(defn- drain-input!
+  "Return the buffered input only on end. The bound counts values, not EOF."
+  [reader limit]
+  (let [minted (stream/cursor reader :dao.stream/oldest)]
+    (when (and (stream/valid-outcome? :cursor minted)
+               (= :dao.stream/ok (:dao.stream/outcome minted)))
+      (loop [cursor (:dao.stream/cursor minted) values [] polls 0]
+        (let [r (stream/next reader cursor)]
+          (when (stream/valid-outcome? :next r)
+            (case (:dao.stream/outcome r)
+              :dao.stream/ok
+              (when (or (nil? limit) (< (count values) limit))
+                (recur (:dao.stream/cursor r) (conj values (:dao.stream/value r)) 0))
+              :dao.stream/end values
+              :dao.stream/blocked
+              (when (< (inc polls) max-blocked-polls)
+                (recur cursor values (inc polls)))
+              nil)))))))
+
+
+(defn- read-input!
+  "Realize caller input before publishing any prefix, including lazy collections."
+  [input]
+  (try
+    (if (stream/reader? input)
+      (drain-input! input max-drain-reads)
+      (drain-input! (streams/from-seq input) nil))
+    (catch #?(:cljd Object :clj Exception :default :default) _ nil)))
+
+
+(defn- terminal-stage?
+  [stage]
+  (contains? #{:ended :faulted} (:status stage)))
+
+
+(defn- settled?
+  "A4 termination predicate: every interpreter terminal and every topology
+   stream carrying a disposition. Idle alone never proves settlement."
+  [rt]
+  (and (every? terminal-stage? (vals (:interpreters rt)))
+       (every? :disposition (vals (:streams rt)))))
+
+
+(defn- pump
+  [runtime]
+  (loop [rt runtime steps max-pump-steps]
+    (let [result (flow/step! rt)]
+      (cond
+        (and (settled? (:runtime result)) (not (:busy? result)))
+        [(:runtime result) true]
+
+        (<= steps 1) [(:runtime result) false]
+
+        :else (recur (:runtime result) (dec steps))))))
+
+
+(defn- drain-egress
+  "A4 collect: drain the boundary reader from its boot-minted oldest cursor
+   to :dao.stream/end (tail coverage). Answers [records reached-end?]."
+  [{:keys [reader cursor]}]
+  (loop [cursor cursor out []]
+    (let [r (stream/next reader cursor)]
+      (case (:dao.stream/outcome r)
+        :dao.stream/ok (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
+        :dao.stream/end [out true]
+        [out false]))))
+
+
+(defn- close-flow!
+  [runtime]
+  (loop [rt runtime attempts max-close-attempts]
+    (let [result (flow/close! rt)]
+      (cond
+        (= ::flow/ok (::flow/outcome result)) (assoc result :runtime rt)
+        (<= attempts 1) result
+        :else (recur (:runtime result) (dec attempts))))))
+
+
+(defn- deliver!
+  "A4 sink: post-settlement pipe-level copy. The cursor latches the accepted
+   prefix; a retryable refusal re-offers the identical unaccepted record and
+   never repeats an accepted one. Answers nil on full delivery, else the
+   terminal failing append result."
+  [sink out]
+  (loop [cursor 0 retries 0]
+    (if (= cursor (count out))
+      nil
+      (let [value (nth out cursor)
+            r (try (stream/append! sink value)
+                   (catch #?(:cljd Object :clj Exception :default :default) _
+                     {:dao.stream/outcome :dao.stream/transport-error}))
+            outcome (:dao.stream/outcome r)]
+        (cond
+          (= :dao.stream/ok outcome) (recur (inc cursor) 0)
+
+          (and (contains? #{:dao.stream/full :dao.stream/refused :dao.stream/transport-error}
+                          outcome)
+               (true? (:dao.stream/retry? r))
+               (< retries max-sink-retries))
+          (recur cursor (inc retries))
+
+          :else r)))))
+
+
+(defn- run-booted!
+  [booted settlement input sink]
+  (let [writer (get-in booted [:boundary :dao.stream.pipe/in :writer])
+        values (read-input! input)
+        ended? (some? values)
+        _ (when ended? (write-collection! writer values))
+        _ (streams/signal! settlement :dao.stream.pipe/in writer
+                           (when-not ended? {:code ::input-exhausted}))
+        [rt pumped?] (if ended? (pump (:runtime booted)) [(:runtime booted) false])
+        egress (get-in booted [:boundary :dao.stream.pipe/out])
+        [out drained?] (if ended? (drain-egress egress) [[] false])
+        _ (stream/close! (:reader egress))
+        closed (close-flow! rt)
+        interrupted? (or (not ended?) (not pumped?)
+                         (not= ::flow/ok (::flow/outcome closed)))
+        egress-disposition (get-in rt [:streams :dao.stream.pipe/out :disposition])
+        flow-complete? (= :complete (::flow/disposition egress-disposition))
+        sink-fault (when (and sink (seq out)) (deliver! sink out))
+        complete? (and (not interrupted?) flow-complete? drained? (nil? sink-fault))
+        reason (cond
+                 interrupted? :interrupted
+                 (not flow-complete?) (::flow/reason egress-disposition)
+                 (not drained?) :interrupted
+                 sink-fault :sink-fault
+                 :else nil)]
+    {::flow/disposition (if complete? :complete :partial)
+     ::flow/reason reason
+     :out out
+     ::flow/outcome (::flow/outcome closed)
+     :runtime (:runtime closed)}))
+
+
+(defn evaluate
+  "Execute a single linear pipe to settlement (the batch form).
+
+   opts:
+     :input   a finite collection (written then settled) or an owned finite
+              readable (must reach :dao.stream/end within bounds; an infinite
+              or live/blocked readable is refused as :partial :interrupted)
+     :pipe    a stage-only list (list '-> stage*), one or more stages
+              (unary functions, qualified symbols or stage maps), built programmatically
+     :fns     qualified symbol to callable bindings for the pipe's stages
+     :collect true, or :sink a caller writer — exactly one mode per call
+
+   Answers {::flow/disposition :complete|:partial
+            ::flow/reason      nil on :complete, else the flow reason or
+                               :sink-fault / :interrupted
+            :out              the single output stream's collected records
+                               (provisional on :partial)
+            ::flow/outcome    the close! outcome
+            :runtime          post-teardown evidence, not resumable}.
+
+   Invalid opts, a non-lowering pipe, or a failed boot throw ex-info; the
+   caller's readable and sink are never closed."
+  [{:keys [input pipe fns collect sink]}]
+  (when-not (stage-list? pipe)
+    (reject! ::invalid-pipe {:pipe pipe}))
+  (when-not (or (and (true? collect) (nil? sink))
+                (and (nil? collect) (some? sink) (stream/writer? sink)))
+    (reject! ::invalid-output-mode {:collect collect :sink sink}))
+  (when-not (or (stream/reader? input) (coll? input))
+    (reject! ::invalid-input {:input input}))
+  (let [normalized (flow/normalize-live (surface pipe))]
+    (when-not (= ::flow/ok (::flow/outcome normalized))
+      (reject! ::invalid-pipe {:errors (:errors normalized)}))
+    (let [settlement (memory-handle)
+          lifecycle (memory-handle)]
+      (try
+        (let [booted (flow/boot! (:ir normalized)
+                                 {:fns (merge fns (:fns normalized))
+                                  :lifecycle lifecycle
+                                  :transports {:dao.stream/memory-log (transport-caps)}
+                                  :boundary-writers {:dao.stream.pipe/in
+                                                     {:settlement-stream settlement}}})]
+          (when-not (= ::flow/ok (::flow/outcome booted))
+            (reject! ::boot-failed {:result booted}))
+          (run-booted! booted settlement input sink))
+        (finally
+          (stream/close! lifecycle)
+          (stream/close! settlement))))))
+
+exec
+/bin/zsh -lc "sed -n '112,155p' docs/design/datom.world.md; sed -n '225,254p;273,324p' docs/design/dao.stream.flow.v2.md; head -100 test/dao/stream/pipe_test.cljc; rg -n 'defmacro|macro' src/cljc/{dao/stream/literal,yang/clojure}.cljc; rg -il 'defmacro|macroexpand' src |grep jolt |head -30; which clojure" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+### 6.2 `flow/pipe` — the ergonomics macro (owner-approved 2026-12-22)
+
+`evaluate` is a function, so a literal `(-> :numbers inc #(* 2 %) :results)` argument would
+evaluate before the call (and quoted `#(...)` reader-expands to an `fn*` form, not a value).
+`flow/pipe` is the thin **macro** that captures the form at expansion: keyword positions pass
+through as stream references, every other position is *evaluated at expansion* into a function
+value (`inc` → the var's value, `#(* 2 %)` → a fn), and the constructed inert list is handed
+to the same path `evaluate` uses. One line, exactly like a shell pipeline:
+
+```clojure
+;; input data in the first position — pipe creates the ingress, writes, settles:
+(flow/pipe [1 2 3] inc #(* 2 %) :results)
+
+;; named streams — a keyword resolves to a DECLARED stream when one exists in a supplied
+;; streams map; undeclared names auto-create anonymous memory-logs:
+(flow/pipe :numbers inc #(* 2 %) :results)
+```
+
+**Resolution rule (binding).** A keyword position resolves to a declared stream if the call
+supplies a streams map naming it; otherwise it auto-creates an anonymous memory-log. The FIRST
+position may instead be input *data* (a collection or owned readable) — `pipe` writes it into
+its ingress and settles it (the `echo hi |` act, A2/A3 rules apply unchanged). The LAST
+position is the output: a declared stream name, a sink, or (absent both) collection returned
+with the disposition.
+
+**`|` is unreachable in Clojure** — the reader treats `|` as a symbol-quote delimiter
+(`(a | b | c)` misparses; no user reader macros exist). The Jolt reader (yang-clojure) may
+define `|` natively for `.jolt` pipeline sources as a runtime-specific affordance; the portable
+surface is `flow/pipe`.
+
+
+## 9. Non-goals
+
+Multi-input/multi-output in the pipe surface; feedback loops in the pipe surface; incremental
+or interactive `run`; durability or distribution (see `dao.stream.flow.durable.md`); any
+interpreter-specific hook; performance claims (v2 is ergonomics over v1's engine, measured
+separately if ever needed).
+
+## 10. Migration example (the wgpu re-target, for scale)
+
+```clojure
+(flow/defstage yang.postgraphics.wgpu/step)  ; options live at the stage, once (candidate; ratify)
+(flow/evaluate {:input source-items
+           :pipe  (list '-> yang.postgraphics.wgpu/step)
+           :collect true})
+;; consumer: split tagged records, gate on :complete, then commit (the boundary effect:
+;; present to a surface / write a compilation database).
+```
+
+`defstage` (stage options declared at the stage, pipelines use bare names) is a candidate
+ convenience in the same spirit as bare symbols; it composes and keeps the pipeline inert.
+Its inclusion is optional and ratifiable separately from `run`.
+
+---
+
+## Ratification (Architect ruling 1797917000000 — RATIFIED-WITH-AMENDMENTS; verified against flow.cljc + memory_log.cljc source, not docs)
+
+Verdict: the v2 layer is feasible purely over v1's public primitives; no wall; v1 frozen. (Post-ratification rename: the runner is flow/evaluate — amendment texts below referred to it as flow/run.)
+The following amendments (A1-A8) are folded with their exact ruling text; read the full
+ruling at collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md
+for the load-bearing source citations.
+
+- **A1 — pipe surface + auto-wiring (replaces §6 "Pipe")**: a stage-only `(-> stage)` list is NOT a valid v1 pipeline (lowering requires even count ≥4); `run` expands a lone stage into `(-> ingress stage egress)` and creates ingress/egress/lifecycle memory logs itself (memory-log has no `attach!` — sink output is a post-settlement pipe-level copy).
+- **A2 — input-writer ownership (replaces §6 "Input")**: the ingress writer has no `close!` in v1 (flow.cljc:474-491); "close IS EOF" is `run`'s internalized settlement: stop appending, signal the settlement stream `{::flow/stream id :dao.stream/identity (...) ::flow/writer-settled? true}`; flow owner-closes the created log.
+- **A3 — input forms**: collection shorthand (written-then-settled) and owned readable (must be finite/ended — `:end` only when closed, memory_log.cljc:146-147); an infinite readable is refused at run.
+- **A4 — output modes + disposition folding (replaces §6 "Blocking"/"Output")**: collect-or-sink per call; sink delivery is a post-settlement pipe-level copy whose failure folds into the disposition; termination predicate = input settled AND outputs drained; budget exhaustion folds into `:partial` so the consumer gate stays sound; return map pinned: {::flow/disposition, ::flow/reason, :out, ::flow/outcome, :runtime}.
+- **A5 — layer claims corrected (§2/§3)**: v1 has no barrier-join scheduler (multi-input fires per item); fan-out is a v1 multi-pipeline `boot!` capability, not expressible through `run`'s single-pipe form.
+- **A6 — defstage CUT from this spec (replaces §10)**: cannot remove host `:fns` portably (boot! resolves solely through `:fns`; no namespace loading per v1:367-372); the example must use explicit stage maps; §10.1 migration-completeness clause added (adapters re-tag port pairs into one-stream tagged records; `transform` adapts to the reducer contract; `:seal` emits at seal — no end callback; `:premature-end` is the consumer verdict on `:complete` + absent artifact; the gate is single-stream two-kind, superseding the two-stream gate).
+- **A7 — commitment-gate precision (replaces §5)**: single-stream two-kind provisional records; commit requires disposition `:complete` AND the expected record multiset present; `:partial` commits nothing; the two-stream gate from the prior review is superseded.
+- **A8 — migration completeness (§10.1)**: the wgpu adapter round must enumerate: transform→reducer adaptation, port-pair→tagged-record re-tagging, the seal-emission form, the consumer gate rewrite, and the §5.0 doc follow-up.
+
+### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+
+#### Interpreter
+
+**An interpreter is a curried function.** Applied to a value it answers a value. A
+partially-applied n-ary function is an interpreter for its remaining argument. Placed in a
+pipe, an interpreter interprets a dao.stream: flow delivers each value of the stream to it
+and publishes the state the pipe reaches at settlement. That final state is interpreted as
+an algebraic effect only at the boundary (never inside flow or pipe). Returning nil drops
+the value (filter form). Stateful or aggregating interpreters take the declared reducer
+form `(state, item) → {state, emit}` as the escape hatch (A9); control items (:seal,
+(ns dao.stream.pipe-test
+  "Two consumer INSTANCES of the one pipe abstraction (A6/A7/A8): a
+   renderer-shaped unary reducer emitting single-stream tagged records (the
+   wgpu pattern, no wgpu code), and a compiler-shaped check/emit pipeline.
+   The commitment gate lives here in the consumers, never in pipe."
+  (:require
+    [clojure.test :refer [deftest is]]
+    [dao.stream :as stream]
+    [dao.stream.flow :as flow]
+    [dao.stream.memory-log :as log]
+    [dao.stream.pipe :as pipe]))
+
+
+(defn- memory-handle
+  []
+  (:dao.stream/handle (log/create! {:dao.stream/type :dao.stream/memory-log})))
+
+
+(defn- drain
+  [handle]
+  (loop [cursor (:dao.stream/cursor (stream/cursor handle :dao.stream/oldest)) out []]
+    (let [r (stream/next handle cursor)]
+      (if (= :dao.stream/ok (:dao.stream/outcome r))
+        (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
+        out))))
+
+
+(defn- commit-gate
+  "A7: single-stream two-kind gate. Commit only on :complete AND the
+   expected record multiset present in :out; any :partial commits nothing."
+  [result expected]
+  (when (and (= :complete (::flow/disposition result))
+             (= (frequencies (:out result)) (frequencies expected)))
+    (:out result)))
+
+
+;; ---------------------------------------------------------------------------
+;; Consumer instance 1: renderer-shaped (the wgpu pattern)
+;; ---------------------------------------------------------------------------
+
+(defn- render-step
+  "Unary reducer (state, item) -> {state, emit}. Members accumulate; the
+   :seal item emits the sealed artifact and its diagnostic as tagged records
+   on the ONE output stream; a trailing item after seal throws (A8b: no end
+   callback exists, so emission happens at seal)."
+  [state item]
+  (cond
+    (= :seal item)
+    (if (:sealed? state)
+      (throw (ex-info "after-seal" {:code :after-seal}))
+      {::flow/state (assoc state :sealed? true)
+       ::flow/emit [[:artifact (:members state)] [:diagnostic {:sealed true}]]})
+
+    (:sealed? state)
+    (throw (ex-info "after-seal" {:code :after-seal}))
+
+    :else
+    {::flow/state (update state :members conj item)}))
+
+
+(def ^:private render-stage
+  {:fn 'app/render :reducer true :init {:members [] :sealed? false} :result :control})
+
+
+(defn- renderer-verdict
+  "The consumer's domain verdicts: commit on the gate; :premature-end is
+   derived from :complete with no sealed artifact, never from a flow fault
+   (A7/A8c); any :partial rejects."
+  [result expected]
+  (if-let [committed (commit-gate result expected)]
+    {:commit committed}
+    (if (= :complete (::flow/disposition result))
+      {:verdict :premature-end}
+      {:verdict :rejected})))
+
+
+(deftest renderer-shaped-consumer-gate
+  (let [expected [[:artifact [:a :b]] [:diagnostic {:sealed true}]]
+        happy (pipe/evaluate {:input [:a :b :seal]
+                              :pipe (list '-> render-stage)
+                              :fns {'app/render render-step}
+                              :collect true})]
+    (is (= :complete (::flow/disposition happy)))
+    (is (nil? (::flow/reason happy)))
+    (is (= ::flow/ok (::flow/outcome happy)))
+    (is (= expected (:out happy)))
+    (is (nil? (commit-gate (update happy :out conj (first expected)) expected)))
+    (is (= {:commit expected} (renderer-verdict happy expected))))
+  (doseq [input [[:a :seal :b] [:a :seal :seal]]
+          :let [expected [[:artifact [:a]] [:diagnostic {:sealed true}]]
+                fault (pipe/evaluate {:input input
+                                      :pipe (list '-> render-stage)
+                                      :fns {'app/render render-step}
+                                      :collect true})]]
+    (is (= :partial (::flow/disposition fault)))
+    (is (= :producer-fault (::flow/reason fault)))
+    (is (= ::flow/ok (::flow/outcome fault)))
+    (is (= expected (:out fault)))
+    (is (= {:verdict :rejected} (renderer-verdict fault expected)))
+    (is (nil? (commit-gate fault expected))))
+src/cljc/yang/clojure.cljc:14:  - Macro definitions (defmacro)
+src/cljc/yang/clojure.cljc:16:  Macro support (docs/design/yin.vm.macro.md §10.2):
+src/cljc/yang/clojure.cljc:17:  - defmacro is a special form that lowers to ordinary (yin/def name (fn ...))
+src/cljc/yang/clojure.cljc:18:    syntax. The lambda node carries `:macro? true`, a frontend-internal fact
+src/cljc/yang/clojure.cljc:20:    the canonical lambda row has no macro slot.
+src/cljc/yang/clojure.cljc:21:  - A macro call is an ordinary application. The frontend does no macro
+src/cljc/yang/clojure.cljc:23:  - compile-program threads a compile-time macro-env naming the defmacros
+src/cljc/yang/clojure.cljc:24:    seen so far, only so the native defn lowering yields to a user defn macro.
+src/cljc/yang/clojure.cljc:347:  [form tail? env macro-env]
+src/cljc/yang/clojure.cljc:353:        compile-child #(compile-form % false env macro-env)
+src/cljc/yang/clojure.cljc:391:(def initial-macro-env
+src/cljc/yang/clojure.cljc:392:  "Compile-time map of macro names known before any defmacro: none. The
+src/cljc/yang/clojure.cljc:397:(defn- shadow-macro-env
+src/cljc/yang/clojure.cljc:398:  "Remove shadowed names from the macro environment."
+src/cljc/yang/clojure.cljc:399:  [macro-env names]
+src/cljc/yang/clojure.cljc:400:  (apply dissoc macro-env names))
+src/cljc/yang/clojure.cljc:427:                    (contains? #{'quote 'fn 'loop 'defn 'defn- 'defmacro} head) false
+src/cljc/yang/clojure.cljc:711:   defmacro named defn is in scope. Several arities need the argument-vector
+src/cljc/yang/clojure.cljc:714:  [operator operands env tail? macro-env]
+src/cljc/yang/clojure.cljc:717:                 (compile-av-fn arities env false macro-env fn-name)
+src/cljc/yang/clojure.cljc:722:                       (compile-fn params body env false macro-env))))
+src/cljc/yang/clojure.cljc:733:(defn- check-macro-params!
+src/cljc/yang/clojure.cljc:734:  "Every macro parameter is a plain symbol outside the reserved prefix; an
+src/cljc/yang/clojure.cljc:740:      (reject! "defmacro parameters must be plain symbols" {:params params})))
+src/cljc/yang/clojure.cljc:743:      (reject! "& needs exactly one binder in defmacro parameters" {:params params}))))
+src/cljc/yang/clojure.cljc:746:(defn- compile-defmacro
+src/cljc/yang/clojure.cljc:747:  "Lower (defmacro name doc? attr-map? [params] body*) to ordinary
+src/cljc/yang/clojure.cljc:748:   (yin/def name (fn ...)) syntax. The lambda is flagged `:macro?` for the
+src/cljc/yang/clojure.cljc:749:   encoder's declaration row (yin.vm.macro.md §10.2); projection drops the
+src/cljc/yang/clojure.cljc:751:  [operands env tail? macro-env]
+src/cljc/yang/clojure.cljc:752:  (let [{fn-name :name, :keys [doc attrs more]} (parse-head 'defmacro operands)
+src/cljc/yang/clojure.cljc:755:            (reject! "defmacro needs a parameter vector" {:name fn-name}))
+src/cljc/yang/clojure.cljc:756:        _ (check-macro-params! params)
+src/cljc/yang/clojure.cljc:762:                                                       env false macro-env)
+src/cljc/yang/clojure.cljc:763:                                       :macro? true)]}
+src/cljc/yang/clojure.cljc:775:       (contains? #{'fn 'if 'let 'quote 'do 'def 'dao.stream.apply/call 'defmacro 'loop 'recur} (first form))))
+src/cljc/yang/clojure.cljc:793:  ([sym value env tail?] (compile-def sym value env tail? initial-macro-env))
+src/cljc/yang/clojure.cljc:794:  ([sym value env tail? macro-env]
+src/cljc/yang/clojure.cljc:799:                       (compile-form value false env macro-env)]}
+src/cljc/yang/clojure.cljc:810:  ([params body env tail?] (compile-lambda params body env tail? initial-macro-env))
+src/cljc/yang/clojure.cljc:811:  ([params body env tail? macro-env]
+src/cljc/yang/clojure.cljc:812:   (let [new-macro-env (shadow-macro-env macro-env params)
+src/cljc/yang/clojure.cljc:816:                                     new-macro-env)]
+src/cljc/yang/clojure.cljc:825:  [params body-forms env tail? macro-env]
+src/cljc/yang/clojure.cljc:833:                      env tail? macro-env)
+src/cljc/yang/clojure.cljc:837:                        env tail? macro-env)))))
+src/cljc/yang/clojure.cljc:862:;; program's own macro names stay ordinary applications: the expander
+src/cljc/yang/clojure.cljc:906:(defn- macro-call?
+src/cljc/yang/clojure.cljc:907:  [env macro-env sym]
+src/cljc/yang/clojure.cljc:910:       (or (contains? macro-env sym)
+src/cljc/yang/clojure.cljc:911:           (contains? (:macros (::convention env)) sym))))
+src/cljc/yang/clojure.cljc:928:;; of that prefix. A macro call is opaque to the pass: the expander owns it.
+src/cljc/yang/clojure.cljc:1056:   rewritten to their portable forms. `env`/`macro-env`/`params` are kept for
+src/cljc/yang/clojure.cljc:1058:  [_env _macro-env _params body-forms]
+src/cljc/yang/clojure.cljc:1092:  [env macro-env params body-forms]
+src/cljc/yang/clojure.cljc:1096:               (lower-function-body env macro-env params body-forms)
+src/cljc/yang/clojure.cljc:1158:  ([arities env tail? macro-env] (compile-av-fn arities env tail? macro-env nil nil))
+src/cljc/yang/clojure.cljc:1159:  ([arities env tail? macro-env fn-name] (compile-av-fn arities env tail? macro-env fn-name nil))
+src/cljc/yang/clojure.cljc:1160:  ([arities env tail? macro-env fn-name source]
+src/cljc/yang/clojure.cljc:1164:                          :form (av-let env macro-env params body)})
+src/cljc/yang/clojure.cljc:1170:                              false macro-env)
+src/cljc/yang/clojure.cljc:1209:  [sym env tail? macro-env]
+src/cljc/yang/clojure.cljc:1214:                                   (lower-function-body env macro-env [] [call])
+src/cljc/yang/clojure.cljc:1217:    (compile-lambda [av-sym] (av-dispatch env sym nil arities) env tail? macro-env)))
+src/cljc/yang/clojure.cljc:1238:  [operator arguments-ast env tail? macro-env]
+src/cljc/yang/clojure.cljc:1239:  (let [callee (compile-form operator false env macro-env)]
+src/cljc/yang/clojure.cljc:1260:  [operands env tail? macro-env]
+src/cljc/yang/clojure.cljc:1271:                                      false env macro-env)
+src/cljc/yang/clojure.cljc:1272:                        env tail? macro-env)))
+src/cljc/yang/clojure.cljc:1276:  [operator operands env tail? macro-env]
+src/cljc/yang/clojure.cljc:1278:    (apply-call? env operator) (compile-apply operands env tail? macro-env)
+src/cljc/yang/clojure.cljc:1288:        (let [coll (compile-form (first operands) false env macro-env)
+src/cljc/yang/clojure.cljc:1293:                         (map #(compile-form % false env macro-env))
+src/cljc/yang/clojure.cljc:1303:                   (map #(compile-form % false env macro-env) operands))
+src/cljc/yang/clojure.cljc:1312:          compile-operand #(compile-form % false env macro-env)]
+src/cljc/yang/clojure.cljc:1336:                               (let [ast (compile-form operand false env macro-env)]
+src/cljc/yang/clojure.cljc:1348:             :operands (mapv #(compile-form % false env macro-env) operands)}
+src/cljc/yang/clojure.cljc:1353:    (compile-guest-call operator (compile-form (vec operands) false env macro-env)
+src/cljc/yang/clojure.cljc:1354:                        env tail? macro-env)))
+src/cljc/yang/clojure.cljc:1367:  ([operator operands env tail?] (compile-application operator operands env tail? initial-macro-env))
+src/cljc/yang/clojure.cljc:1368:  ([operator operands env tail? macro-env]
+src/cljc/yang/clojure.cljc:1369:   (if (and (::convention env) (not (macro-call? env macro-env operator)))
+src/cljc/yang/clojure.cljc:1370:     (compile-av-application operator operands env tail? macro-env)
+src/cljc/yang/clojure.cljc:1371:     (let [compiled-operator (compile-form operator false env macro-env)
+src/cljc/yang/clojure.cljc:1372:           compiled-operands (mapv #(compile-form % false env macro-env) operands)]
+src/cljc/yang/clojure.cljc:1386:  ([op operands env tail?] (compile-dao-stream-apply-call op operands env tail? initial-macro-env))
+src/cljc/yang/clojure.cljc:1387:  ([op operands env tail? macro-env]
+src/cljc/yang/clojure.cljc:1390:   (let [compiled-operands (mapv #(compile-form % false env macro-env) operands)]
+src/cljc/yang/clojure.cljc:1409:   (compile-if test consequent alternate true env tail? initial-macro-env))
+src/cljc/yang/clojure.cljc:1411:   (compile-if test consequent alternate alt-present? env tail? initial-macro-env))
+src/cljc/yang/clojure.cljc:1412:  ([test consequent alternate alt-present? env tail? macro-env]
+src/cljc/yang/clojure.cljc:1414:            :test (compile-form test false env macro-env),
+src/cljc/yang/clojure.cljc:1415:            :consequent (compile-form consequent tail? env macro-env),
+src/cljc/yang/clojure.cljc:1417:                         (compile-form alternate tail? env macro-env)
+src/cljc/yang/clojure.cljc:1432:  ([bindings body env tail?] (compile-let bindings body env tail? initial-macro-env))
+src/cljc/yang/clojure.cljc:1433:  ([bindings body env tail? macro-env]
+src/cljc/yang/clojure.cljc:1434:   (compile-let-simple (expand-bindings bindings env) body env tail? macro-env)))
+src/cljc/yang/clojure.cljc:1439:  [bindings body env tail? macro-env]
+src/cljc/yang/clojure.cljc:1443:      (body tail? env macro-env)
+src/cljc/yang/clojure.cljc:1444:      (compile-form body tail? env macro-env))
+src/cljc/yang/clojure.cljc:1446:          compiled-value (compile-form binding-value false env macro-env)
+src/cljc/yang/clojure.cljc:1447:          new-macro-env (shadow-macro-env macro-env [binding-name])
+src/cljc/yang/clojure.cljc:1450:                                            tail? new-macro-env)]
+src/cljc/yang/clojure.cljc:1466:  ([exprs env tail?] (compile-do exprs env tail? initial-macro-env))
+src/cljc/yang/clojure.cljc:1467:  ([exprs env tail? macro-env]
+src/cljc/yang/clojure.cljc:1471:       (compile-form (first exprs) tail? env macro-env)
+src/cljc/yang/clojure.cljc:1473:             compiled-first (compile-form first-expr false env macro-env)
+src/cljc/yang/clojure.cljc:1474:             compiled-rest (compile-do rest-exprs env tail? macro-env)]
+src/cljc/yang/clojure.cljc:1511:  [operands env tail? macro-env fn-loop?]
+src/cljc/yang/clojure.cljc:1534:          build (fn [tail? env macro-env]
+src/cljc/yang/clojure.cljc:1547:                                        (shadow-macro-env macro-env params))}]
+src/cljc/yang/clojure.cljc:1559:      (compile-let-simple outer build env tail? macro-env))))
+src/cljc/yang/clojure.cljc:1563:  [operands env tail? macro-env]
+src/cljc/yang/clojure.cljc:1575:                     (map #(compile-form % false env macro-env))
+src/cljc/yang/clojure.cljc:1584:;; These are compiler forms, not runtime macros: each rewrites to if/let/do
+src/cljc/yang/clojure.cljc:1724:  [form tail? env macro-env]
+src/cljc/yang/clojure.cljc:1725:  (compile-form form tail? (deeper env) macro-env))
+src/cljc/yang/clojure.cljc:1751:  macro-env: compile-time map of defmacro names in scope. A macro call is an
+src/cljc/yang/clojure.cljc:1752:  ordinary application; macro-env only stops the native defn lowering."
+src/cljc/yang/clojure.cljc:1753:  [form tail? env macro-env top?]
+src/cljc/yang/clojure.cljc:1760:      (compile-constructed-collection form tail? env macro-env))
+src/cljc/yang/clojure.cljc:1770:                         (compile-call-descriptor (compile-adapter form env false macro-env) tail?)
+src/cljc/yang/clojure.cljc:1771:                         (compile-adapter form env tail? macro-env))
+src/cljc/yang/clojure.cljc:1780:          (compile-dao-stream-apply-call op args env tail? macro-env))
+src/cljc/yang/clojure.cljc:1781:        ;; Native defn fallback: used only when no defmacro defn is in scope
+src/cljc/yang/clojure.cljc:1784:             (not (contains? macro-env operator)))
+src/cljc/yang/clojure.cljc:1786:            (compile-defn operator operands env tail? macro-env))
+src/cljc/yang/clojure.cljc:1793:               (compile-av-fn (fn-arities operands) env tail? macro-env nil (source-meta form))
+src/cljc/yang/clojure.cljc:1795:                 (compile-fn params body env tail? macro-env)))
+src/cljc/yang/clojure.cljc:1801:                                        env false macro-env))
+src/cljc/yang/clojure.cljc:1804:               (compile-if test consequent alternate (> (count operands) 2) env tail? macro-env))
+src/cljc/yang/clojure.cljc:1808:                (compile-let bindings body-expr env tail? macro-env))
+src/cljc/yang/clojure.cljc:1810:          do (compile-do operands env tail? macro-env)
+src/cljc/yang/clojure.cljc:1811:          loop (compile-loop operands env tail? macro-env (::fn-loop (meta form)))
+src/cljc/yang/clojure.cljc:1814:                                       env tail? macro-env)
+src/cljc/yang/clojure.cljc:1815:          recur (compile-recur operands env tail? macro-env)
+src/cljc/yang/clojure.cljc:1818:                           tail? env macro-env)
+src/cljc/yang/clojure.cljc:1825:                (= 1 (count operands)) (compile-form (first operands) tail? env macro-env)
+src/cljc/yang/clojure.cljc:1829:                                         tail? env macro-env)))
+src/cljc/yang/clojure.cljc:1835:                (= 1 (count operands)) (compile-form (first operands) tail? env macro-env)
+src/cljc/yang/clojure.cljc:1839:                                         tail? env macro-env)))
+src/cljc/yang/clojure.cljc:1845:                (compile-def sym value env tail? macro-env))
+src/cljc/yang/clojure.cljc:1846:          ;; Macro definition: (defmacro name params & body)
+src/cljc/yang/clojure.cljc:1847:          defmacro (do (check-top-level! env top? operator)
+src/cljc/yang/clojure.cljc:1848:                       (compile-defmacro operands env tail? macro-env))
+src/cljc/yang/clojure.cljc:1850:          (compile-application operator operands env tail? macro-env))))
+src/cljc/yang/clojure.cljc:1859:  [form tail? env macro-env]
+src/cljc/yang/clojure.cljc:1860:  (let [ast (compile-form* form tail? (dissoc env ::top-level) macro-env
+src/cljc/yang/clojure.cljc:1874:  ([form] (compile-form form false {} initial-macro-env))
+src/cljc/yang/clojure.cljc:1875:  ([form env] (compile-form form false env initial-macro-env))
+src/cljc/yang/clojure.cljc:1876:  ([form tail? env] (compile-form form tail? env initial-macro-env))
+src/cljc/yang/clojure.cljc:1877:  ([form tail? env macro-env]
+src/cljc/yang/clojure.cljc:1879:     (compile-form-1 form tail? env macro-env)
+src/cljc/yang/clojure.cljc:1881:       (annotate-call-sites (compile-form-1 form tail? env macro-env))))))
+src/cljc/yang/clojure.cljc:1887:  [forms macros]
+src/cljc/yang/clojure.cljc:1888:  (when-not (or (seq macros)
+src/cljc/yang/clojure.cljc:1889:                (some #(and (seq? %) (= 'defmacro (first %))) forms))
+src/cljc/yang/clojure.cljc:1904:   native path. `{:convention :arg-vector, :native #{symbol}, :macros
+src/cljc/yang/clojure.cljc:1908:   counts), `:macros` the expander-side
+src/cljc/yang/clojure.cljc:1909:   macro names whose calls must stay ordinary applications. The program's
+src/cljc/yang/clojure.cljc:1918:        (when-let [hit (seq (filter control-heads (:macros opts)))]
+src/cljc/yang/clojure.cljc:1919:          (reject! "A :macros entry names a compiler form" {:macros (vec hit)}))
+src/cljc/yang/clojure.cljc:1923:                                               (contains? #{'def 'defn 'defn- 'defmacro} (first f))
+src/cljc/yang/clojure.cljc:1943:                                 :macros (set (:macros opts))}
+src/cljc/yang/clojure.cljc:1946:                                    ::defns (program-defns forms (:macros opts))))))))
+src/cljc/yang/clojure.cljc:1979:  [env macro-env form]
+src/cljc/yang/clojure.cljc:1980:  (if (and (seq? form) (contains? #{'def 'defn 'defn- 'defmacro} (first form)))
+src/cljc/yang/clojure.cljc:1982:    (lower-function-body env macro-env [] [form])))
+src/cljc/yang/clojure.cljc:2009:   Top-level defmacros are lowered to ordinary (yin/def name (fn ...)) syntax
+src/cljc/yang/clojure.cljc:2010:   with :macro? true on the lambda; the encoder turns that flag into a
+src/cljc/yang/clojure.cljc:2027:               [forms macro-env]
+src/cljc/yang/clojure.cljc:2031:                                    (outcomes? env) (lower-top-form env macro-env))
+src/cljc/yang/clojure.cljc:2034:                     ;; defmacro: ordinary (yin/def name (fn ...)) syntax whose
+src/cljc/yang/clojure.cljc:2037:                     (and (seq? head) (= 'defmacro (first head)))
+src/cljc/yang/clojure.cljc:2038:                     (let [defined (compile-defmacro (rest head) env false macro-env)]
+src/cljc/yang/clojure.cljc:2042:                                                     (assoc macro-env
+src/cljc/yang/clojure.cljc:2047:                     ;; def: sequence with current macro-env
+src/cljc/yang/clojure.cljc:2051:                                   (lower-function-body env macro-env [] [value])
+src/cljc/yang/clojure.cljc:2055:                                           :body (go rest-forms macro-env)}
+src/cljc/yang/clojure.cljc:2056:                                :operands [(discard-result (compile-def name value env false macro-env))]}
+src/cljc/yang/clojure.cljc:2060:                     (compile-form head tail? (assoc env ::top-level true) macro-env)
+src/cljc/yang/clojure.cljc:2065:                                         :body (go rest-forms macro-env)}
+src/cljc/yang/clojure.cljc:2068:                                                         (assoc env ::top-level true) macro-env))]}
+src/cljc/yang/clojure.cljc:2071:         (cond->> (go forms initial-macro-env)
+src/cljc/yang/clojure.cljc:2159:  '#{def defn defn- defmacro})
+src/cljc/yang/clojure.cljc:2187:   of each def/defn/defn-/defmacro head."
+src/cljc/yang/clojure.cljc:2220:   macro definitions keep their store shape: a macro is not a runtime
+src/cljc/yang/clojure.cljc:2268:         macros (into #{}
+src/cljc/yang/clojure.cljc:2269:                      (comp (filter #(and (seq? %) (= 'defmacro (first %))))
+src/cljc/yang/clojure.cljc:2272:         names (reduce disj (into projected (top-level-names source)) macros)]
+/opt/homebrew/bin/clojure
+
+exec
+/bin/zsh -lc "rg -n 'defmacro ' src/cljc |head -20; rg -n 'streams|:pipe' docs/design/dao.stream.flow.v2.md | head -25; head -35 docs/agents/build-n-test.md; clojure -M:test -n dao.stream.pipe-test" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 4265ms:
+src/cljc/dao/await.cljc:149:   (defmacro go
+src/cljc/yang/clojure.cljc:17:  - defmacro is a special form that lowers to ordinary (yin/def name (fn ...))
+src/cljc/yang/clojure.cljc:711:   defmacro named defn is in scope. Several arities need the argument-vector
+src/cljc/yang/clojure.cljc:740:      (reject! "defmacro parameters must be plain symbols" {:params params})))
+src/cljc/yang/clojure.cljc:743:      (reject! "& needs exactly one binder in defmacro parameters" {:params params}))))
+src/cljc/yang/clojure.cljc:747:  "Lower (defmacro name doc? attr-map? [params] body*) to ordinary
+src/cljc/yang/clojure.cljc:752:  (let [{fn-name :name, :keys [doc attrs more]} (parse-head 'defmacro operands)
+src/cljc/yang/clojure.cljc:755:            (reject! "defmacro needs a parameter vector" {:name fn-name}))
+src/cljc/yang/clojure.cljc:775:       (contains? #{'fn 'if 'let 'quote 'do 'def 'dao.stream.apply/call 'defmacro 'loop 'recur} (first form))))
+src/cljc/yang/clojure.cljc:1751:  macro-env: compile-time map of defmacro names in scope. A macro call is an
+src/cljc/yang/clojure.cljc:1781:        ;; Native defn fallback: used only when no defmacro defn is in scope
+src/cljc/yang/clojure.cljc:1846:          ;; Macro definition: (defmacro name params & body)
+src/cljc/yang/clojure.cljc:1847:          defmacro (do (check-top-level! env top? operator)
+src/cljc/yang/clojure.cljc:1848:                       (compile-defmacro operands env tail? macro-env))
+src/cljc/yang/clojure.cljc:1889:                (some #(and (seq? %) (= 'defmacro (first %))) forms))
+src/cljc/yang/clojure.cljc:2037:                     (and (seq? head) (= 'defmacro (first head)))
+src/cljc/yang/clojure.cljc:2038:                     (let [defined (compile-defmacro (rest head) env false macro-env)]
+src/cljc/yang/clojure.cljc:2187:   of each def/defn/defn-/defmacro head."
+src/cljc/yang/clojure.cljc:2269:                      (comp (filter #(and (seq? %) (= 'defmacro (first %))))
+src/cljc/yang/clojure/reader.cljc:742:     defmacro defmethod defmulti defn defn- defonce defprotocol defrecord
+10:`(-> streams-and-callables ...)` topology) but lacks the *shell* — the component that creates
+19:streams — which is what the engine lowers. The pipe reads like `|` runs in a shell; the
+40:would in a shell: `pipe` creates the streams, writes the input (close = EOF), pumps to
+56:2. **Pipes.** The `(-> in stage stage out)` topology over named streams. Adjacent stages share
+117:  per the v1 Jolt metadata quirk). Intermediate streams are anonymous and auto-created —
+118:  declare only boundary streams.
+165:           :pipe    (list '-> yang.postgraphics.wgpu/transform)
+178:           :pipe  (list '-> yang.postgraphics.wgpu/transform)
+203:           :pipe    (list '-> yang.compiler/parse yang.compiler/lower yang.compiler/emit)
+212:           :pipe  [(partial * 2)]})                   ; any unary function is a stage
+221:           :pipe   [(partial map?->member) yang.postgraphics.wgpu/transform]
+238:;; named streams — a keyword resolves to a DECLARED stream when one exists in a supplied
+239:;; streams map; undeclared names auto-create anonymous memory-logs:
+244:supplies a streams map naming it; otherwise it auto-creates an anonymous memory-log. The FIRST
+286:           :pipe  (list '-> yang.postgraphics.wgpu/step)
+---
+description: Build, lint, test commands, TDD guidelines, and bracket debugging for Clojure, ClojureScript, Node.js, and ClojureDart
+---
+
+# BUILD & TEST
+
+## Commands
+
+```sh
+# Tests (Babashka runner)
+bb test              # All three lanes (JVM, Node, Dart), fast default form: no slow tests
+bb test:all          # Every test on every lane, slow ones included (JVM takes 20+ min)
+bb test:slow         # Only the slow tests, on every lane
+# One lane alone: <task>:clj, <task>:cljs, <task>:cljd
+bb test:clj          # JVM, fast: skips ^:slow (bare `clj -M:test` runs them too)
+bb test:cljs         # Node (shadow-cljs :cljs alias), fast: guarded slow bodies print SKIP
+bb test:cljd         # Dart (needs flutter on PATH), fast: guarded slow bodies print SKIP
+bb test:all:clj      # JVM, no filter: `clojure -M:test`
+bb test:all:cljs     # Node with DATOM_SLOW_TESTS=1
+bb test:all:cljd     # Dart with DATOM_SLOW_TESTS=1
+bb test:slow:clj     # JVM: `-i :slow` (long-loops-test, ~14 min)
+bb test:slow:cljs    # Node: only the namespaces that use dao.test-slow/guard, DATOM_SLOW_TESTS=1
+bb test:slow:cljd    # Dart: only those namespaces' generated tests, DATOM_SLOW_TESTS=1
+# Slow tests: tag a deftest ^:slow. The JVM runner then excludes it from `bb test:clj`.
+# Node and Dart have no tag filter, so a .cljc slow test also wraps its body in
+# (dao.test-slow/guard "name" (fn [] ...)); it prints SKIP unless DATOM_SLOW_TESTS=1.
+# Node and Dart select slow tests by NAMESPACE (derived by grepping `slow/guard`
+# under test/), so the non-slow tests inside those namespaces also run there.
+# On Node, shadow also runs the test namespaces those nine require (about
+# seven more, e.g. lower-portable-test); on Dart only the nine namespaces run.
+# Run test:slow / test:all before a big merge or a commit that touches many parts.
+# Run one Dart lane at a time per machine (the limit is cores and the Flutter cache,
+# not subsystems). On the many-core remote hosts see "Remote test servers" below for
+# which lanes may overlap.
+#
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.pipe-test
+
+Ran 14 tests containing 193 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "sed -n '139,175p' src/cljc/dao/await.cljc; head -25 src/cljc/dao/await.cljc; rg 'dao.await :as' test |head; clojure -M -e \"(let [f (partial * 2)] (println ((eval (list 'quote f)) 3)))\"" in /Users/sto/workspace/datomworld-pipe-macro
+ exited 1 in 3170ms:
+  ([forms env]
+   (let [{:keys [ast datoms]} (get-compiled forms)]
+     {:type :dao.await/process,
+      :ast ast,
+      :datoms datoms,
+      :env (or env {}),
+      :forms (vec forms)})))
+
+
+#?(:clj
+   (defmacro go
+     "Compile body forms into a Yin-backed process descriptor.
+
+      An optional first form {:env {'sym val ...}} captures host lexical values.
+      The macro itself does not analyze free variables — V1 requires the
+      explicit env path per the design doc to avoid silently compiling wrong
+      programs. The :env values are evaluated at the host call site; the body
+      forms are passed unevaluated to yang.clojure.
+
+      Example:
+        (let [in some-stream out other-stream]
+          (await/go {:env {'in in 'out out}}
+            (let [c (await/cursor in) x (await/<! c)]
+              (await/>! out x))))"
+     [& body]
+     (let [[opts forms] (if (and (map? (first body))
+                                 (contains? (first body) :env))
+                          [(first body) (rest body)]
+                          [{} body])]
+       `(go* '~(vec forms) ~(:env opts)))))
+
+
+;; =============================================================================
+;; Runtime: prepare env, drive the VM
+;; =============================================================================
+
+(defn- host-stream?
+(ns dao.await
+  "Async-style syntax for sequential stream programs that run entirely on
+   yin.vm and dao.stream.
+
+   See docs/design/dao.await.md for the full design. This is v1's surface,
+   ported; what changed is everything underneath it:
+
+   - The module registry is a value. v1 registered 'await and 'dao.await
+     into a global at go* time; here `registry` builds the same bindings as
+     an ordinary yin.vm.module registry value that `run` supplies to the
+     VM. Nothing registers itself at load time.
+   - Resumption is polling. v1's `resume` spliced the :woke vector a v1
+     append returned into the ready queue. No v2 transport is waitable and
+     v2 appends wake nothing, so `resume` simply re-runs the VM: the
+     scheduler polls each parked entry against its transport and continues
+     the continuations the poll resolves.
+   - Cursors are opaque and outcomes are closed sets, so a blocked read
+     answers `blocked`, a full write answers `full`, and a read parked on a
+     stream that closes resumes to `end` (nil) from its own next poll.
+
+   V2 surface (as v1):
+     (await/go body...)
+     (await/go {:env {'sym val ...}} body...)
+     (await/cursor stream)
+     (await/<! cursor)
+test/yin/vm/linker_require_test.cljc:            [dao.await :as await]
+test/dao/await_test.cljc:            [dao.await :as await]
+test/dao/star/driver_test.clj:            [dao.await :as await]
+test/dao/star/r2_test.clj:            [dao.await :as await]
+test/dao/star/browser_test.cljs:            [dao.await :as await]
+Loading initial Timbre config from: :default
+Execution error (IllegalArgumentException) at user$eval4424/<clinit> (REPL:1).
+No matching ctor found for class clojure.core$partial$fn__5929
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-4117502054032594860.edn
+
+exec
+/bin/zsh -lc "rg -n 'go |macro|cljd' test/dao/await_test.cljc |head -20; rg '(:cljd|:ns).*&env|&env.*(:ns|cljd)|cljd.compiler' src |head -25; sed -n '111,120p' docs/design/dao.stream.flow.v2.md; rg 'defn (writer\\?|reader\\?)' src/cljc/dao/stream.cljc -A8; ls ~/.gitlibs/libs/ |head" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 0ms:
+13:  #?(:cljs (:require-macros [dao.await])))
+42:  (testing "go yields a :dao.await/process map with ast + datoms"
+43:    (let [proc (await/go 42)]
+52:    (let [proc (await/go 1 2 3)
+58:  (testing "let bindings work inside a go body"
+59:    (let [proc (await/go (let [x 7 y 8] (+ x y)))
+72:          proc (await/go {:env {'s s}} (let [c (await/cursor s)] (await/<! c)))
+81:          proc (await/go {:env {'out out}} (await/>! out :hello))
+90:  (testing "a go body can read, transform, and write"
+114:          proc (await/go {:env {'s s}} (let [c (await/cursor s)] (await/<! c)))
+123:          proc (await/go {:env {'s s}} (let [c (await/cursor s)] (await/<! c)))
+136:          proc (await/go {:env {'s s}} (let [c (await/cursor s)] (await/<! c)))
+147:          proc (await/go {:env {'s s}} (let [c (await/cursor s)] (await/<! c)))
+167:          proc (await/go {:env {'s s}} (await/>! s :payload))
+185:          proc (await/go {:env {'my-val my-val}} my-val)
+207:          proc (await/go {:env {'s s}} (await/cursor s))]
+223:          proc (await/go {:env {'s s}} (await/cursor s))
+238:          proc (await/go {:env {'s s}}
+253:    (let [proc (await/go (+ 1 2))
+258:      (let [proc2 (await/go (+ 1 2))]
+src/dev/affected.clj:                       "(a JVM test runs the cljd compiler)"))
+src/dev/affected.clj:                       "(a JVM test runs the cljd compiler)"))
+src/dev/debug_cljd.clj:            [cljd.compiler :as compiler]
+src/cljc/yang/core/defquoted.cljc:  (if (find-ns 'cljd.compiler)
+```
+
+- **Input**: a collection (written then closed — the `echo hi | wc` act: close IS EOF) or an
+  owned readable. `evaluate` owns the input writer; internal closing of it signals settlement.
+  v1's settlement-stream protocol is `evaluate`'s implementation detail, internalized.
+- **Pipe**: the `(-> ...)` inert list — the expansion of `flow/pipe` (programmatic construction
+  per the v1 Jolt metadata quirk). Intermediate streams are anonymous and auto-created —
+  declare only boundary streams.
+- **Blocking**: `evaluate` pumps to settlement with bounded internal loops, resuming from
+  `::flow/pending`. A single turn never proves settlement; the bounds are `evaluate`'s problem,
+(defn reader?
+  "True if handle implements the reader surface (IDaoStreamReader)."
+  [handle]
+  (satisfies? IDaoStreamReader handle))
+
+
+(defn writer?
+  "True if handle implements the writer surface (IDaoStreamWriter)."
+  [handle]
+  (satisfies? IDaoStreamWriter handle))
+
+
+(defn closable?
+  "True if handle implements the closable surface (IDaoStreamClosable)."
+  [handle]
+datomworld
+io.github.clojure
+io.github.cognitect-labs
+latte-kernel
+sonwh98
+tensegritics
+
+exec
+/bin/zsh -lc "cat src/cljc/yang/core/defquoted.cljc |head -80; rg -n 'macroexpand-1|:locals ' ~/.gitlibs/libs/tensegritics/*/*/clj/src/cljd/compiler.cljc |head; rg -n 'jolt|:features' src/cljc/yang/clojure/reader.cljc |head; rg 'defmacro|:features' src/cljc/yin/vm/linker* | head" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 0ms:
+(ns yang.core.defquoted
+  "AOT-safe definition of quoted prelude data.")
+
+#?(:clj
+   (defmacro defquoted
+  [name doc form]
+  (if (find-ns 'cljd.compiler)
+    (list 'def name doc (list 'edn/read-string (pr-str (second form))))
+    (list 'def name doc form))))
+/Users/sto/.gitlibs/libs/tensegritics/clojuredart/4275d105b14e7389510a74c6603cc11e58c2a269/clj/src/cljd/compiler.cljc:10:  (:refer-clojure :exclude [macroexpand macroexpand-1 munge compile read])
+/Users/sto/.gitlibs/libs/tensegritics/clojuredart/4275d105b14e7389510a74c6603cc11e58c2a269/clj/src/cljd/compiler.cljc:1408:(defn macroexpand-1 [env form]
+/Users/sto/.gitlibs/libs/tensegritics/clojuredart/4275d105b14e7389510a74c6603cc11e58c2a269/clj/src/cljd/compiler.cljc:1464:  (let [ex (macroexpand-1 env form)]
+/Users/sto/.gitlibs/libs/tensegritics/clojuredart/4275d105b14e7389510a74c6603cc11e58c2a269/clj/src/cljd/compiler.cljc:1468:  (let [ex (->> form (macroexpand-1 env) (inline-expand-1 env))]
+/Users/sto/.gitlibs/libs/tensegritics/clojuredart/0cbd5408906ccea0c50e0eb264b273d3a2c64a30/clj/src/cljd/compiler.cljc:10:  (:refer-clojure :exclude [macroexpand macroexpand-1 munge compile read])
+/Users/sto/.gitlibs/libs/tensegritics/clojuredart/0cbd5408906ccea0c50e0eb264b273d3a2c64a30/clj/src/cljd/compiler.cljc:1408:(defn macroexpand-1 [env form]
+/Users/sto/.gitlibs/libs/tensegritics/clojuredart/0cbd5408906ccea0c50e0eb264b273d3a2c64a30/clj/src/cljd/compiler.cljc:1464:  (let [ex (macroexpand-1 env form)]
+/Users/sto/.gitlibs/libs/tensegritics/clojuredart/0cbd5408906ccea0c50e0eb264b273d3a2c64a30/clj/src/cljd/compiler.cljc:1468:  (let [ex (->> form (macroexpand-1 env) (inline-expand-1 env))]
+/Users/sto/.gitlibs/libs/tensegritics/clojuredart/81b5c03a55cf52b21dc0be8ccfa4827b9889f488/clj/src/cljd/compiler.cljc:10:  (:refer-clojure :exclude [macroexpand macroexpand-1 munge compile read])
+/Users/sto/.gitlibs/libs/tensegritics/clojuredart/81b5c03a55cf52b21dc0be8ccfa4827b9889f488/clj/src/cljd/compiler.cljc:1392:(defn macroexpand-1 [env form]
+
+exec
+/bin/zsh -lc "sed -n '1410,1447p' ~/.gitlibs/libs/tensegritics/clojuredart/427*/clj/src/cljd/compiler.cljc; rg -n 'features.*:jolt|:jolt.*features|#\\?\\(:jolt' src |head -15; rg 'dao.stream.pipe' -l |head -20" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 1036ms:
+    (if-let [[f & args] (and (seq? form) (symbol? (first form)) form)]
+      (let [f-name (name f)
+            [f-type f-v] (resolve-symbol f env)
+            macro-fn (case f-type
+                       :def (case (:type f-v) ; TODO rename :type into :kind
+                              :class (fn [form _ & _] (with-meta (cons 'new form) (meta form)))
+                              (some-> f-v :meta :macro-host-fn (blame-macro f)))
+                       :dart (case (:kind f-v)
+                               :class (fn [form _ & _] (with-meta (cons 'new form) (meta form)))
+                               nil)
+                       nil)]
+        (cond
+          (env f) form
+          (or (= 'cljd.core/defprotocol f) (= 'defprotocol f)) (apply expand-defprotocol args)
+          (or (= 'cljd.core/extend-type f) (= 'extend-type f)) (apply expand-extend-type args)
+
+          (or (= 'cljd.core/defmulti f) (= 'defmulti f)) (apply expand-defmulti args)
+          (or (= 'cljd.core/defmethod f) (= 'defmethod f)) (apply expand-defmethod args)
+          (= '. f) form
+          macro-fn
+          (apply macro-fn form (make-&env env)
+            (next form))
+          (.endsWith f-name ".")
+          (with-meta
+            (list* 'new
+              (with-meta (symbol (namespace f) (subs f-name 0 (dec (count f-name)))) (meta f))
+              args)
+            (meta form))
+          (.startsWith f-name ".")
+          (if (and (.startsWith f-name ".-") (.endsWith f-name "!"))
+            (with-meta
+              (list* 'set! (list (with-meta (symbol (subs f-name 0 (dec (count f-name)))) (meta f))
+                             (first args))
+                (next args))
+              (meta form))
+            (with-meta
+              (list* '. (first args) (with-meta (symbol (subs f-name 1)) (meta f)) (next args))
+              (meta form)))
+src/dev/jolt_json_shim_check.cljc:55:  #?(:jolt (is (= 'clojure.data.json/read-str
+src/dev/jolt_json_shim_check.cljc:84:  #?(:jolt (is (= "\"a\\u007fb\"" (json/write-str "a\u007fb"))
+src/jolt/README.md:9:Small representation differences go in `#?(:jolt ...)` branches of the shared
+src/cljc/dao/data/btree.cljc:1237:                            #?(:jolt (array-map :address address)
+src/cljc/dao/data/btree.cljc:1384:            #?(:jolt (applyTo [this args]
+src/cljc/dao/data/btree.cljc:1406:            #?(:jolt (toArray [this] (to-array (seq this)))
+src/cljc/dao/space/dht.cljc:139:  #?(:jolt datagram.host/bind!
+src/cljc/dao/space/dht.cljc:148:  #?(:jolt (posix.random/rand-bytes n)
+src/cljc/dao/jing/file.cljc:166:  #?(:jolt (posix-file/open path)
+src/cljc/dao/jing/file.cljc:187:  #?(:jolt (posix-file/length f)
+src/cljc/dao/jing/file.cljc:196:  #?(:jolt (posix-file/read-s32be f offset)
+src/cljc/dao/jing/file.cljc:211:  #?(:jolt (posix-file/read-bytes f offset len)
+src/cljc/dao/jing/file.cljc:225:  #?(:jolt (posix-file/truncate! f offset)
+src/cljc/dao/jing/file.cljc:234:  #?(:jolt (posix-file/append-frame! f frame)
+src/cljc/dao/jing/file.cljc:259:  #?(:jolt (posix-file/sync! f)
+src/cljc/dao/stream/pipe.cljc
+test/dao/stream/pipe_test.cljc
+test/dao/stream/seq_test.cljc
+docs/design/dao.stream.flow.v2.md
+collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md
+collab/dao-postgraphics/1797924000000-engineer-wgpu-pipe-evaluate.prompt.md
+collab/dao-postgraphics/1797364200000-orchestrator-p2-gate-tracker.md
+collab/dao-postgraphics/1797916800000-engineer-dao-stream-pipe.prompt.md
+collab/dao-postgraphics/1797925000000-orchestrator-flow-v2-design-session-summary.md
+collab/dao-postgraphics/1797921000000-reviewer-dao-stream-pipe.prompt.md
+
+exec
+/bin/zsh -lc "head -35 src/jolt/README.md; rg -n 'defmacro|macroexpand' src/jolt |head -20; rg -n 'defn-? make-&env' ~/.gitlibs/libs/tensegritics/clojuredart/427*/clj/src/cljd/compiler.cljc -A10; rg 'jolt' deps.edn |head -15; which jolt" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 0ms:
+# src/jolt
+
+The jolt host source root (docs/design/yin.repl-jolt-implementation.md §4.1-4.2).
+The `:jolt` alias in `deps.edn` puts it before `src/cljc`, so a namespace here
+overrides the portable one on jolt only.
+
+Only complete, narrow host implementations live here, as `.jolt` files with the
+same public surface and contract tests as the portable namespace they replace.
+Small representation differences go in `#?(:jolt ...)` branches of the shared
+`.cljc` source instead (`:cljd` first, then `:jolt`, then `:clj`/`:default`),
+except where the owner has ruled otherwise: the `dao.host.*` profile takes no
+`:jolt` arm in its shared files, and jolt supplies whole-file overrides here
+(J1). Never a copy of `yin.repl`, `yin.vm.engine` or `dao.jing.cbor`.
+
+`dao.host.*` is the portable profile only: a `src/cljc/dao/host/*.cljc`
+namespace plus its per-host overrides, each entry stated by law, kind and
+oracle (docs/design/dao.stream.host-boundary.md §4.2, table A). `dao.posix.*`
+is jolt-only descriptor plumbing over a project-owned native wrapper: it has
+no `.cljc` counterpart and no profile entry, and it is reached only from
+`:jolt` arms, never from a `:default` arm. A jolt-only native facade never
+takes a `dao.host` name; J4b's lock and filesystem entries join
+`dao.posix.file` or a sibling under `dao.posix`.
+
+The `.jolt` extension keeps these files out of JVM, ClojureScript and Dart
+tooling (clj-kondo does not lint them as `.cljc`); `.cljstyle` lists `jolt`
+among its extensions so the formatter still checks them.
+
+Contents (J0c–J4d):
+- `dao/host/{integer,bytes,text,float,number}.jolt`: the primitive profile
+  (docs/design/dao.stream.host-boundary.md §4.2, table A) over Chez's exact
+  integers, flonums, strings and jolt byte arrays.
+  `bb test:jolt-text-perf` guards that `text`'s code-unit walks stay linear.
+- `clojure/data/json.jolt`: the subset of `clojure.data.json` the test
+  fixtures call, because the library itself does not load on jolt.
+- `yang/antlr/cst.jolt` (J0c round 2): the native-library facade over the
+1404:(defn make-&env [env]
+1405-  (assoc env :nses (assoc @nses :current-ns *current-ns*)
+1406-    :closed-overs #(cljd-closed-overs % env)))
+1407-
+1408-(defn macroexpand-1 [env form]
+1409-  (->
+1410-    (if-let [[f & args] (and (seq? form) (symbol? (first form)) form)]
+1411-      (let [f-name (name f)
+1412-            [f-type f-v] (resolve-symbol f env)
+1413-            macro-fn (case f-type
+1414-                       :def (case (:type f-v) ; TODO rename :type into :kind
+           ;; jolt host configuration (docs/design/yin.repl-jolt-implementation.md
+           ;; §4.2-4.3), run through build/tools/jolt/bin/jolt -Srepro -M:jolt.
+           ;; src/jolt precedes src/cljc so a host override wins; src/clj is
+           ;; are selected away by :jolt reader branches, never loaded). No
+           ;; dependency coordinate is fetched until a jolt-loaded namespace
+           :jolt {:replace-paths ["src/jolt" "src/cljc" "src/clj"]
+           :jolt-yin-repl {:main-opts ["-m" "yin.shell.main"]}
+           ;; composed after :jolt (-M:jolt:jolt-test): the oracle tests and
+           ;; src/dev (src/dev/jolt_test_runner.clj and its sentinel)
+           :jolt-test {:extra-paths ["test" "src/dev"]}
+           ;; DIAGNOSTIC only (-M:jolt:jolt-diag:jolt-test): a jolt stand-in
+           ;; precede test (src/dev/jolt_diag/dao/jing/cbor_fixtures.cljc);
+           ;; jolt puts :extra-paths roots first, in alias order (-Spath)
+           :jolt-diag {:extra-paths ["src/dev/jolt_diag"]}
+/opt/homebrew/bin/jolt
+
+exec
+/bin/zsh -lc "ls build/tools/jolt/bin; jolt -Srepro -M:jolt -e \"(require '[dao.stream.pipe :as p]) (println (macroexpand-1 '(when true 1))) (println (fn? (eval 'inc)))\"" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 1192ms:
+ls: build/tools/jolt/bin: No such file or directory
+(if true (do 1))
+true
+
+codex
+The existing pipe suite passed all 14 tests and 193 assertions. `evaluate` already handles settlement, control items, and nil drops. I’ll keep those paths unchanged and use the design’s boundary-only rule for stream declarations. I’m also probing the installed Jolt compiler directly.
+exec
+/bin/zsh -lc "jolt -Srepro -M:jolt -e \"(println #?(:jolt :jolt :clj :clj)) (defmacro cap [x] (list 'quote (eval x))) (println ((cap #(* 2 %)) 3)) (println ((cap inc) 1))\"" in /Users/sto/workspace/datomworld-pipe-macro
+ exited 1 in 176ms:
+:jolt
+Unhandled exception: emit-quoted: unsupported quoted form #object[clojure.lang.AFunction$fn__0 0x53075d44 "clojure.lang.AFunction$fn__0@53075d44"]
+  ex-data: {}
+  at 1:79
+  trace:
+    emit*
+    emit
+    jfn$jolt.backend-scheme$emit-invoke$2
+    emit-invoke-maybe-clone
+    emit
+    na-chunk-map-first
+    map-seq
+    seq->list
+    emit-invoke-maybe-clone
+    emit
+
+exec
+/bin/zsh -lc "jolt -Srepro -M:jolt -e \"(defmacro cap [x] (let [s (gensym \\\"stage\\\")] (intern *ns* s (eval x)) s)) (println ((cap #(* 2 %)) 3))\"; jolt -Srepro -M:jolt -e \"(require '[dao.await :as a]) (println (macroexpand-1 '(a/go 1)))\"" in /Users/sto/workspace/datomworld-pipe-macro
+ exited 1 in 424ms:
+6
+Unhandled exception: jolt.ffi/load-library: cannot load /Users/sto/workspace/datomworld-pipe-macro/build/native/darwin-arm64/jolt-crypto/lib/libjolt_crypto.dylib
+  ex-data: {:candidates [/Users/sto/workspace/datomworld-pipe-macro/build/native/darwin-arm64/jolt-crypto/lib/libjolt_crypto.dylib]}
+  at ./src/jolt/dao/host/hash.jolt:82:1
+  trace:
+    ffi-load-library
+    aot-compile-and-cache
+    ldr-load-body
+    for-each
+    loader-require
+    aot-compile-and-cache
+    ldr-load-body
+    for-each
+    loader-require
+    aot-compile-and-cache
+    ldr-load-body
+    for-each
+    loader-require
+    aot-compile-and-cache
+    ldr-load-body
+    loader-require
+
+exec
+/bin/zsh -lc "jolt -Srepro -M:jolt -e \"(println #?(:clj :clj :default :other)) (defmacro cap [x] (println &env *ns* *compile-files*) x) (println (cap 42))\"; rg -n 'defn.*from-seq' src/cljc/dao/stream/seq.cljc" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 128ms:
+:clj
+{} user false
+42
+41:(defn from-seq
+
+exec
+/bin/zsh -lc "cat >> src/cljc/dao/stream/pipe.cljc <<'EOF'
+
+
+#?(:clj
+   (defmacro pipe
+     \"Run (pipe input stage*), optionally prefixed by {:streams names :fns fns}.
+      Bind dao.stream.pipe as flow to spell this flow/pipe. For example:
+
+        (pipe [1 2 3] inc #(* 2 %) :results)
+        (pipe {:streams {:in source :out writer}} :in inc :out)
+
+      Declare only boundaries. An unnamed or undeclared output collects, an
+      undeclared input starts empty. Interior keywords name the anonymous
+      memory logs evaluate already places between stages. A final writer
+      may also be supplied directly.
+
+      JVM source compilation captures closed stage expressions at expansion
+      (including factories like partial). Use trusted forms. Locals and
+      target-compiled forms (CLJS, CLJD, AOT) construct values on the target.
+      Only evaluate invokes stage bodies, with its usual A9 semantics.\"
+     [input & stages]
+     (let [opts? (and (map? input) (contains? input :streams))
+           opts (when opts? input)
+           input (if opts? (first stages) input)
+           stages (if opts? (rest stages) stages)
+           output (when (keyword? (last stages)) (last stages))
+           stages (if output (butlast stages) stages)
+           ;; One interior name denotes the log already shared by the
+           ;; adjacent stages. Two names in succession need a copy stage.
+           stages (loop [forms (seq stages) boundary? true acc []]
+                    (if forms
+                      (let [form (first forms)]
+                        (if (keyword? form)
+                          (recur (next forms) true (cond-> acc boundary? (conj 'identity)))
+                          (recur (next forms) false (conj acc form))))
+                      (cond-> acc boundary? (conj 'identity))))
+           ;; JVM constants cannot encode arbitrary closures (e.g. partial).
+           ;; Keep captured values in a private caller var, never serialize
+           ;; them into another target's code or an AOT class.
+           target? (or (:ns &env) (:nses &env) *compile-files*)
+           capture (fn [form]
+                     (if (or target? (some #(contains? &env %) (tree-seq coll? seq form)))
+                       form
+                       (let [sym (with-meta (gensym \"pipe_stage__\") {:private true})]
+                         (intern *ns* sym (eval form))
+                         sym)))
+           stages (mapv capture stages)
+           names (gensym \"streams\")
+           source (if (keyword? input) "'`(get ~names ~input []) input)
+           sink (when output `(get ~names ~output))]
+       `(let [~names ~(:streams opts)
+              stages# [~@stages]
+              writer?# (and ~(nil? output) (stream/writer? (peek stages#)))
+              sink# (if writer?# (peek stages#) ~sink)
+              steps# (if writer?# (pop stages#) stages#)]
+          (evaluate (merge {:input ~source
+                            :pipe (apply list '"'-> (if (seq steps#) steps# [identity]))
+                            :fns ~(:fns opts)}
+                           (if (some? sink#) {:sink sink#} {:collect true})))))))
+EOF
+jolt -Srepro -M:jolt -e \"(require '[dao.stream.pipe :as p]) (println (macroexpand-1 '(p/pipe [1] inc))) (println (:out (p/pipe [1] inc #(* 2 %))))\"" in /Users/sto/workspace/datomworld-pipe-macro
+ exited 1 in 1184ms:
+(clojure.core/let [streams455 nil stages__3__auto [pipe_stage__454] writer?__4__auto (clojure.core/and true (dao.stream/writer? (clojure.core/peek stages__3__auto))) sink__1__auto (if writer?__4__auto (clojure.core/peek stages__3__auto) nil) steps__2__auto (if writer?__4__auto (clojure.core/pop stages__3__auto) stages__3__auto)] (dao.stream.pipe/evaluate (clojure.core/merge {:input [1], :pipe (clojure.core/apply clojure.core/list (quote clojure.core/->) (if (clojure.core/seq steps__2__auto) steps__2__auto [clojure.core/identity])), :fns nil} (if (clojure.core/some? sink__1__auto) {:sink sink__1__auto} {:collect true}))))
+Unhandled exception: :dao.stream.pipe/invalid-pipe
+  ex-data: {:pipe (clojure.core/-> #object[clojure.core$inc 0x53075d44 "clojure.core$inc@53075d44"] #object[user$pipe_stage__457 0xc61fa2f4 "user$pipe_stage__457@c61fa2f4"]), :code :dao.stream.pipe/invalid-pipe}
+  at 1:80
+  trace:
+    dao.stream.pipe/reject! (./src/cljc/dao/stream/pipe.cljc:57)
+    dao.stream.pipe/evaluate (./src/cljc/dao/stream/pipe.cljc:289)
+
+exec
+/bin/zsh -lc "sed -i '' \"s/apply list '-> (if/apply list '~'-> (if/\" src/cljc/dao/stream/pipe.cljc
+jolt -Srepro -M:jolt -e \"(require '[dao.stream.pipe :as p]) (println (:out (p/pipe [1] inc #(* 2 %))))\"; clojure -M -e \"(require '[dao.stream.pipe :as p]) (println (:out (p/pipe [1] inc #(* 2 %) (partial * 2))))\"" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 3270ms:
+[4]
+Loading initial Timbre config from: :default
+[8]
+
+exec
+/bin/zsh -lc "sed -i '' 's/\\[dao.stream.pipe :as pipe\\]))/[dao.stream.pipe :as pipe])\\n  #?(:cljs (:require-macros [dao.stream.pipe])))/' test/dao/stream/pipe_test.cljc
+cat >> test/dao/stream/pipe_test.cljc <<'EOF'
+
+
+(deftest pipe-data-and-unary-stages
+  (is (= [4 6 8] (commit-gate (pipe/pipe [1 2 3] inc #(* 2 %) :results) [4 6 8])))
+  (is (= [6] (:out (pipe/pipe [1 :seal 2 :complete 3]
+                               #(when (even? %) %)
+                               (partial * 3)))))
+  (let [source (memory-handle)]
+    (stream/append"'! source 7)
+    (stream/close! source)
+    (is (= [8] (:out (pipe/pipe source inc))))))
+
+
+(deftest pipe-stream-references
+  (is (= [] (commit-gate (pipe/pipe :numbers inc :results) [])))
+  (is (= [4] (:out (pipe/pipe [1] inc :middle #(* 2 %) :results))))
+  (let [sink (memory-handle)
+        names {:numbers [1 2] :results sink}
+        result (pipe/pipe {:streams names} :numbers inc :results)]
+    (is (= :complete (::flow/disposition result)))
+    (is (= [2 3] (drain sink)))
+    (pipe/pipe [4] inc sink)
+    (is (= [2 3 5] (drain sink)))
+    (stream/close! sink)))
+
+
+(deftest pipe-mixed-reducer
+  (is (= [4 6]
+         (:out (pipe/pipe [1 2] inc
+                          {:reducer true :result :control
+                           :fn (fn [state item]
+                                 {::flow/state state ::flow/emit [(* 2 item)]})}
+                          :out)))))
+
+
+#?(:clj
+   (do
+     (defn- captured-stage [x] (inc x))
+
+     (deftest pipe-expansion-captures-values
+       (let [original captured-stage]
+         (with-redefs [captured-stage dec
+                       pipe/evaluate identity]
+           (let [opts (pipe/pipe [1] captured-stage #(throw (ex-info "called" {})))
+                 stages (:pipe opts)]
+             (is (= [1] (:input opts)))
+             (is (list? stages))
+             (is (= '"'-> (first stages)))
+             (is (identical? original (second stages)))
+             (is (fn? (last stages)))))))))
+EOF
+clojure -M:test -n dao.stream.pipe-test & clojure -M:test -n dao.stream.flow-test & wait" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 2720ms:
+zsh:54: nice(5) failed: operation not permitted
+zsh:54: nice(5) failed: operation not permitted
+Loading initial Timbre config from: :default
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Running tests in #{"test"}
+
+Testing dao.stream.pipe-test
+
+Testing dao.stream.flow-test
+
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+
+Ran 18 tests containing 207 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "jolt -Srepro -M:jolt:jolt-test -e \"(require '[dao.stream.pipe-test] '[clojure.test :as t]) (t/run-tests 'dao.stream.pipe-test)\"" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 1970ms:
+
+Ran 18 tests. 207 assertions passed, 0 failures, 0 errors.
+{:type :summary, :test 18, :pass 207, :fail 0, :error 0}
+
+exec
+/bin/zsh -lc "jolt -Srepro -M:jolt:jolt-test -e \"(require '[dao.stream.pipe-test] '[clojure.test :as t]) (t/run-tests 'dao.stream.pipe-test)\"" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 1852ms:
+
+Ran 18 tests. 207 assertions passed, 0 failures, 0 errors.
+{:type :summary, :test 18, :pass 207, :fail 0, :error 0}
+
+codex
+Jolt expanded the macro and ran all 18 pipe tests twice, including the test that redefines a stage after capture. Both JVM suites also passed. I’ll make one more pass over the expansion and stream declarations before committing.
+exec
+/bin/zsh -lc "git diff --stat; git remote -v; rg -n '(:clj |:cljd |:clj\\})' ~/.gitlibs/libs/tensegritics/clojuredart/427*/clj/src/cljd/compiler.cljc | grep -E 'features|host'|head; which clj-kondo; rg -n 'pipe|await' bin/run-cljd-tests.sh |head; cat .cljstyle |head" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 38ms:
+ src/cljc/dao/stream/pipe.cljc  | 58 ++++++++++++++++++++++++++++++++++++++++++
+ test/dao/stream/pipe_test.cljc | 53 +++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 110 insertions(+), 1 deletion(-)
+origin	git@github.com:sonwh98/datomworld.git (fetch)
+origin	git@github.com:sonwh98/datomworld.git (push)
+4951:                               :features #{:cljd :cljd/clj-host :clj}} in)]
+clj-kondo not found
+rg: bin/run-cljd-tests.sh: IO error for operation on bin/run-cljd-tests.sh: No such file or directory (os error 2)
+;; :namespaces is disabled project-wide. It rewrites ns forms, which is
+;; unsafe on this multi-platform codebase in two distinct ways:
+;; 1. ClojureDart uses string-prefixed :import forms (e.g.
+;;    (:import ["dart:core" BigInt DateTime])); the rule rewrites these
+;;    into JVM-style forms, which the cljd compiler then fails to resolve.
+;; 2. .cljc files that guard a JVM-only :import/:require clause with
+;;    #?(:cljd nil :clj ...) rely on :cljd appearing FIRST (the cljd
+;;    host-eval pass also matches :clj, so first-match-wins order is
+;;    load-bearing — see the reader-conditional trap in project memory).
+;;    The rule reorders reader-conditional branches alphabetically
+
+exec
+/bin/zsh -lc "tail -60 src/cljc/dao/stream/pipe.cljc; rg -n 'defmacro|:clj' ~/.gitlibs/libs/tensegritics/clojuredart/427*/clj/src/cljd/compiler.cljc |grep -E 'defmacro|:features'|tail -12" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 0ms:
+          (stream/close! lifecycle)
+          (stream/close! settlement))))))
+
+
+#?(:clj
+   (defmacro pipe
+     "Run (pipe input stage*), optionally prefixed by {:streams names :fns fns}.
+      Bind dao.stream.pipe as flow to spell this flow/pipe. For example:
+
+        (pipe [1 2 3] inc #(* 2 %) :results)
+        (pipe {:streams {:in source :out writer}} :in inc :out)
+
+      Declare only boundaries. An unnamed or undeclared output collects, an
+      undeclared input starts empty. Interior keywords name the anonymous
+      memory logs evaluate already places between stages. A final writer
+      may also be supplied directly.
+
+      JVM source compilation captures closed stage expressions at expansion
+      (including factories like partial). Use trusted forms. Locals and
+      target-compiled forms (CLJS, CLJD, AOT) construct values on the target.
+      Only evaluate invokes stage bodies, with its usual A9 semantics."
+     [input & stages]
+     (let [opts? (and (map? input) (contains? input :streams))
+           opts (when opts? input)
+           input (if opts? (first stages) input)
+           stages (if opts? (rest stages) stages)
+           output (when (keyword? (last stages)) (last stages))
+           stages (if output (butlast stages) stages)
+           ;; One interior name denotes the log already shared by the
+           ;; adjacent stages. Two names in succession need a copy stage.
+           stages (loop [forms (seq stages) boundary? true acc []]
+                    (if forms
+                      (let [form (first forms)]
+                        (if (keyword? form)
+                          (recur (next forms) true (cond-> acc boundary? (conj 'identity)))
+                          (recur (next forms) false (conj acc form))))
+                      (cond-> acc boundary? (conj 'identity))))
+           ;; JVM constants cannot encode arbitrary closures (e.g. partial).
+           ;; Keep captured values in a private caller var, never serialize
+           ;; them into another target's code or an AOT class.
+           target? (or (:ns &env) (:nses &env) *compile-files*)
+           capture (fn [form]
+                     (if (or target? (some #(contains? &env %) (tree-seq coll? seq form)))
+                       form
+                       (let [sym (with-meta (gensym "pipe_stage__") {:private true})]
+                         (intern *ns* sym (eval form))
+                         sym)))
+           stages (mapv capture stages)
+           names (gensym "streams")
+           source (if (keyword? input) `(get ~names ~input []) input)
+           sink (when output `(get ~names ~output))]
+       `(let [~names ~(:streams opts)
+              stages# [~@stages]
+              writer?# (and ~(nil? output) (stream/writer? (peek stages#)))
+              sink# (if writer?# (peek stages#) ~sink)
+              steps# (if writer?# (pop stages#) stages#)]
+          (evaluate (merge {:input ~source
+                            :pipe (apply list '~'-> (if (seq steps#) steps# [identity]))
+                            :fns ~(:fns opts)}
+                           (if (some? sink#) {:sink sink#} {:collect true})))))))
+19:(defmacro ^:private blaming [msg & body]
+25:(defmacro ^:private warp->> [& forms]
+173:(defmacro with-dart-str [& body]
+179:(defmacro with-dart-code [slug & body]
+1541:(defmacro ^:private with-lifted
+1551:(defmacro ^:private with-once
+4459:(defmacro ^:private with-source-map [source-info & body]
+4923:(defmacro with-cljd-reader [& body]
+4934:             (let [form (read {:eof in :read-cond :allow :features #{:cljd}} in)]
+4951:                               :features #{:cljd :cljd/clj-host :clj}} in)]
+5041:(defmacro with-dump-modified-files
+5367:        (emit-test '(defmacro ddd [name [& fields] & b] 2) {}))
+
+exec
+/bin/zsh -lc "rg -n 'defn.*(expand|macro)|:macro-host-fn' ~/.gitlibs/libs/tensegritics/clojuredart/427*/clj/src/cljd/compiler.cljc |tail -15; git status -sb" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 51ms:
+880:(defn expand-protocol-impl [{:keys [name impl iface iext]
+911:(defn expand-method-impl
+1161:(defn- expand-defprotocol [proto & methods]
+1236:(defn- expand-defmulti [mm-name & options]
+1274:(defn expand-extend-type [type & specs]
+1306:(defn expand-defmethod [mm-name dispatch-val & fn-tail]
+1351:(defn inline-expand-1 [env form]
+1397:(defn- blame-macro [f sym]
+1408:(defn macroexpand-1 [env form]
+1416:                              (some-> f-v :meta :macro-host-fn (blame-macro f)))
+1463:(defn macroexpand [env form]
+1467:(defn macroexpand-and-inline [env form]
+2795:                                         :macro-host-fn macro-host-fn}))))]
+2804:                        [:inline :inline-arities :inline-pred :macro-host-fn :bootstrap-def])]
+3398:              (:macro (meta sym)) (vary-meta assoc :macro-host-fn expr)
+## feat/pipe-macro...origin/master
+ M src/cljc/dao/stream/pipe.cljc
+ M test/dao/stream/pipe_test.cljc
+?? .jolt/cpcache/k2086372387.edn
+?? .jolt/cpcache/k487085758.edn
+
+exec
+/bin/zsh -lc "sed -n '4927,4975p' ~/.gitlibs/libs/tensegritics/clojuredart/427*/clj/src/cljd/compiler.cljc; git ls-files .jolt |head; head -c 120 .jolt/cpcache/k2086372387.edn" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 0ms:
+
+(defn load-input [in]
+  #?(:clj
+     (with-cljd-reader
+       (let [in (clojure.lang.LineNumberingPushbackReader. in)]
+         (binding [dynamic-warning on-dynamic-warn]
+           (loop []
+             (let [form (read {:eof in :read-cond :allow :features #{:cljd}} in)]
+               (when-not (identical? form in)
+                 (try
+                   (binding [*locals-gen* {}] (emit form {}))
+                   (catch Exception e
+                     (throw (if (::emit-stack (ex-data e))
+                              e
+                              (ex-info "Compilation error." {:form form} e)))))
+                 (recur)))))))))
+
+(defn host-load-input [in]
+  #?(:clj
+     (with-cljd-reader
+       (let [in (clojure.lang.LineNumberingPushbackReader. in)]
+         (binding [dynamic-warning on-dynamic-warn]
+           (loop []
+             (let [form (read {:eof in :read-cond :allow
+                               :features #{:cljd :cljd/clj-host :clj}} in)]
+               (when-not (identical? form in)
+                 (binding [*locals-gen* {}] (host-eval form))
+                 (recur)))))))))
+
+(defn- rename-lib [{:keys [libs dart-aliases] :as nses} from to]
+  (let [{:keys [ns dart-alias] :as m} (libs from)
+        nses (assoc nses
+               :libs (-> libs (dissoc from) (assoc to m))
+               :dart-aliases (assoc dart-aliases dart-alias to))]
+    (into nses (keep (fn [[ns ns-map]]
+                       (when (symbol? ns)
+                         (let [{:keys [clj-aliases imports lib contribs]} ns-map
+                               imports (-> imports (dissoc from) (assoc to (imports from)))
+                               clj-aliases (into {}
+                                             (map (fn [[alias lib]]
+                                                    [alias (if (= lib from) to lib)]))
+                                             clj-aliases)
+                               contribs (if (get contribs from) (-> contribs (dissoc from) (assoc to to)) contribs)]
+                           [ns (assoc ns-map :lib (if (= lib from) to lib)
+                                 :imports imports :clj-aliases clj-aliases
+                                 :contribs contribs)])))) nses)))
+
+(defn compile-input [in]
+  (binding [*host-eval* false]
+.jolt/cpcache/k270626430.edn
+{:material "10526:{:deps {org.clojure/core.async {:mvn/version \"1.8.741\"}\n        org.clojure/tools.reader {:mvn/vers
+exec
+/bin/zsh -lc "sed -i '' 's/JVM source compilation/JVM and Jolt source compilation/;s/opts? (and (map? input) (contains? input :streams))/opts? (and (map? input) (or (contains? input :streams) (contains? input :fns)))/' src/cljc/dao/stream/pipe.cljc
+sed -i '' 's/"'^#?(:clj$/#?(:cljd nil'"\\n   :clj/' test/dao/stream/pipe_test.cljc
+git diff --check; tail -32 test/dao/stream/pipe_test.cljc" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 0ms:
+    (is (= :complete (::flow/disposition result)))
+    (is (= [2 3] (drain sink)))
+    (pipe/pipe [4] inc sink)
+    (is (= [2 3 5] (drain sink)))
+    (stream/close! sink)))
+
+
+(deftest pipe-mixed-reducer
+  (is (= [4 6]
+         (:out (pipe/pipe [1 2] inc
+                          {:reducer true :result :control
+                           :fn (fn [state item]
+                                 {::flow/state state ::flow/emit [(* 2 item)]})}
+                          :out)))))
+
+
+#?(:cljd nil
+   :clj
+   (do
+     (defn- captured-stage [x] (inc x))
+
+     (deftest pipe-expansion-captures-values
+       (let [original captured-stage]
+         (with-redefs [captured-stage dec
+                       pipe/evaluate identity]
+           (let [opts (pipe/pipe [1] captured-stage #(throw (ex-info "called" {})))
+                 stages (:pipe opts)]
+             (is (= [1] (:input opts)))
+             (is (list? stages))
+             (is (= '-> (first stages)))
+             (is (identical? original (second stages)))
+             (is (fn? (last stages)))))))))
+
+apply patch
+patch: completed
+/Users/sto/workspace/datomworld-pipe-macro/test/dao/stream/pipe_test.cljc
+diff --git a/test/dao/stream/pipe_test.cljc b/test/dao/stream/pipe_test.cljc
+index 2ab9d272925c0462e58db6e4f49e2b82827960cc..e394b41addf4b909e575b096aef73f0de00e6f57
+--- a/test/dao/stream/pipe_test.cljc
++++ b/test/dao/stream/pipe_test.cljc
+@@ -487,6 +487,9 @@
+ 
+ 
+ (deftest pipe-mixed-reducer
++  (is (= [[:artifact [:a]] [:diagnostic {:sealed true}]]
++         (:out (pipe/pipe {:fns {'app/render render-step}}
++                          [:a :seal] render-stage identity))))
+   (is (= [4 6]
+          (:out (pipe/pipe [1 2] inc
+                           {:reducer true :result :control
+
+exec
+/bin/zsh -lc "clojure -M:test -n dao.stream.pipe-test & clojure -M:test -n dao.stream.flow-test & jolt -Srepro -M:jolt:jolt-test -e \"(require '[dao.stream.pipe-test] '[clojure.test :as t]) (t/run-tests 'dao.stream.pipe-test)\"; wait" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 2820ms:
+zsh:1: nice(5) failed: operation not permitted
+zsh:1: nice(5) failed: operation not permitted
+Loading initial Timbre config from: :default
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Running tests in #{"test"}
+
+Ran 18 tests. 208 assertions passed, 0 failures, 0 errors.
+{:type :summary, :test 18, :pass 208, :fail 0, :error 0}
+
+Testing dao.stream.pipe-test
+
+Testing dao.stream.flow-test
+
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+
+Ran 18 tests containing 208 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc 'cache_dir=$(mktemp -d /private/tmp/pipe-jolt.XXXXXX) && mv .jolt/cpcache/k2086372387.edn .jolt/cpcache/k487085758.edn "$cache_dir"; git diff --check && git add src/cljc/dao/stream/pipe.cljc test/dao/stream/pipe_test.cljc && git commit -m '"'Capture linear pipe stages in dao.stream.pipe/pipe over evaluate'" in /Users/sto/workspace/datomworld-pipe-macro
+ exited 128 in 2ms:
+fatal: Unable to create '/Users/sto/workspace/datomworld/.git/worktrees/datomworld-pipe-macro/index.lock': Operation not permitted
+
+exec
+/bin/zsh -lc "git add src/cljc/dao/stream/pipe.cljc test/dao/stream/pipe_test.cljc && git commit -m 'Capture linear pipe stages in dao.stream.pipe/pipe over evaluate' && git push -u origin HEAD:refs/heads/feat/pipe-macro" in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 5490ms:
+Running formatters on staged files...
+Formatting complete.
+[feat/pipe-macro 527f005e] Capture linear pipe stages in dao.stream.pipe/pipe over evaluate
+ 2 files changed, 114 insertions(+), 1 deletion(-)
+remote: 
+remote: Create a pull request for 'feat/pipe-macro' on GitHub by visiting:        
+remote:      https://github.com/sonwh98/datomworld/pull/new/feat/pipe-macro        
+remote: 
+To github.com:sonwh98/datomworld.git
+ * [new branch]          HEAD -> feat/pipe-macro
+branch 'feat/pipe-macro' set up to track 'origin/feat/pipe-macro'.
+
+exec
+/bin/zsh -lc 'git status -sb; git show --check --oneline HEAD' in /Users/sto/workspace/datomworld-pipe-macro
+ succeeded in 0ms:
+## feat/pipe-macro...origin/feat/pipe-macro
+527f005eb Capture linear pipe stages in dao.stream.pipe/pipe over evaluate
+
+codex
+Implemented and pushed `dao.stream.pipe/pipe` on `feat/pipe-macro` in commit `527f005eb`.
+
+`pipe/evaluate` remains unchanged, and `flow.cljc` was untouched.
+
+| Verification | Tests | Assertions | Result |
+|---|---:|---:|---|
+| JVM pipe baseline | 14 | 193 | Pass |
+| JVM pipe with macro tests | 18 | 208 | Pass |
+| JVM flow regression | 27 | 211 | Pass |
+| Jolt pipe with macro tests | 18 | 208 | Pass |
+
+**Jolt supports the macro.** I verified expansion and execution directly.
+
+Two implementation details worth noting:
+- Stream declarations use an optional leading `{:streams names}` map, with declarations limited to boundaries.
+- JVM and Jolt capture closed stage expressions at expansion. CLJS, CLJD, and AOT construct function values on their target runtime. I did not run the CLJS or CLJD suites.
+
+The worktree is clean and tracks `origin/feat/pipe-macro`. No master operations were performed.
+tokens used
+38,084
+Implemented and pushed `dao.stream.pipe/pipe` on `feat/pipe-macro` in commit `527f005eb`.
+
+`pipe/evaluate` remains unchanged, and `flow.cljc` was untouched.
+
+| Verification | Tests | Assertions | Result |
+|---|---:|---:|---|
+| JVM pipe baseline | 14 | 193 | Pass |
+| JVM pipe with macro tests | 18 | 208 | Pass |
+| JVM flow regression | 27 | 211 | Pass |
+| Jolt pipe with macro tests | 18 | 208 | Pass |
+
+**Jolt supports the macro.** I verified expansion and execution directly.
+
+Two implementation details worth noting:
+- Stream declarations use an optional leading `{:streams names}` map, with declarations limited to boundaries.
+- JVM and Jolt capture closed stage expressions at expansion. CLJS, CLJD, and AOT construct function values on their target runtime. I did not run the CLJS or CLJD suites.
+
+The worktree is clean and tracks `origin/feat/pipe-macro`. No master operations were performed.

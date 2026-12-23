@@ -1,0 +1,1595 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-interp-def
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a29ce1-74fc-7183-be85-f2a5a4a7f7a9
+--------
+user
+Read /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797922500000-engineer-interpreter-definition-sweep.prompt.md and execute it fully in this worktree (branch feat/interpreter-definition). Docs-only sweep per the brief; minimal diffs; commit on the branch and push; write the findings file. NO master ops.
+codex
+I’ll check the branch and working tree, then read the brief and project rules before editing.
+exec
+/bin/zsh -lc "git status -sb; cat /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797922500000-engineer-interpreter-definition-sweep.prompt.md; wc -l docs/design/datom.world.md; rg -n '"'^#'"' docs/design/datom.world.md | head -75" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 223ms:
+## feat/interpreter-definition...origin/master
+Created-GMT: 2026-12-22 07:40:00 GMT
+Created-Local: 2026-12-22 14:40:00 +07
+Coding-Agent: codex
+Session-ID: pending
+
+# Task: Define "interpreter" exactly and align every use across docs/ + public/ (.md, .blog, .chp)
+
+Role: Documentation Engineer
+
+## Owner directive
+"Interpreter" is mentioned across all design docs and site content but never defined exactly. We now HAVE the exact definition (ratified spec A9 + owner statement). Sweep and align.
+
+## THE EXACT DEFINITION (canonical text — add to docs/design/dao.stream.flow.v2.md near A9, and cross-reference it from docs/design/dao.stream.md and AGENTS.md/datom.world.md if a glossary exists)
+
+> **An interpreter is a curried function.** Applied to a value it answers a value. A
+> partially-applied n-ary function is an interpreter for its remaining argument. Placed in a
+> pipe, an interpreter interprets a dao.stream: flow delivers each value of the stream to it
+> and publishes the state the pipe reaches at settlement. That final state is interpreted as
+> an algebraic effect only at the boundary (never inside flow or pipe). Returning nil drops
+> the value (filter form). Stateful or aggregating interpreters take the declared reducer
+> form `(state, item) → {state, emit}` as the escape hatch (A9); control items (:seal,
+> :complete) are visible only to reducer-form interpreters.
+> Instances: `inc` is an interpreter; a partially-applied parser awaiting its input is one;
+> the Jolt runtime is one (program → state → input → next state + boundary effects) — the
+> runtime executes interpreters; it is not a different concept.
+
+## Sweep rules (204 files / ~1582 occurrences under docs/ and public/ with --include="*.md" --include="*.blog" --include="*.chp")
+1. Grep every occurrence; classify: (a) pipeline-stage sense → align to the definition (usually no change needed if consistent); (b) the Jolt RUNTIME sense ("the interpreter executes the program") → keep the term but, where the surrounding sentence is ambiguous, disambiguate as "the Jolt interpreter (the runtime)" on first use per file — it IS an instance of the definition, so do NOT rename it; (c) loose/vague uses ("interpreter-specific", "interpreter boundary") → fine as-is (they refer to the definition now that one exists); (d) places that READ as defining interpreter differently → correct to the canonical definition or rephrase to avoid the collision.
+2. Add the canonical definition ONCE (flow.v2.md) + short cross-references (one sentence + link) at: docs/design/dao.stream.md, docs/design/dao.postgraphics.v11.md §5.0 area (if it uses the term), AGENTS.md glossary if present. Do NOT paste the full definition everywhere.
+3. Do NOT rewrite history, do NOT rename jolt, do NOT mass-replace words. The sweep is definitional alignment, not terminology replacement. Minimal diffs: aim for <60 changed lines total outside the definition insertion.
+4. .blog/.chp files: same rules; these are website content — keep voice, don't restructure.
+
+## Verify
+- grep -ric "interpreter" before/after counts reported
+- The definition appears exactly once in full (flow.v2.md) + short cross-refs
+- git diff --stat (aim small); no code files touched
+
+## Deliver
+Commit on branch feat/interpreter-definition (worktree /Users/sto/workspace/datomworld-interp-def, create it); push; findings -> collab/dao-postgraphics/1797922500000-engineer-interpreter-definition-sweep.gpt-6.2-sol.findings.md (the classification table summary: counts per sense, files touched, notable fixes). NO master ops.
+     147 docs/design/datom.world.md
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+
+exec
+/bin/zsh -lc "cat docs/design/datom.world.md; cat AGENTS.md; rg -in 'A9|interpreter' docs/design/dao.stream.flow.v2.md | head -30; rg -in '5\\.0|interpreter' docs/design/dao.postgraphics.v11.md | head -15; head -30 docs/design/dao.stream.md; git check-ignore -v collab/dao-postgraphics/test.md; ls -ld collab; git remote -v" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 0ms:
+---
+description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+---
+
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+
+## Core Philosophy
+
+Everything is data.
+Interpretation > abstraction.
+Explicit causality > implicit assumptions.
+Restrictions are a feature.
+
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+3. **Code and State are Datoms**: Code (Universal AST) and runtime execution state are structured datoms, enabling syntax independence and structural reflection.
+4. **Everything is a Continuation**: Computation is modeled as serializable, portable continuations that can pause, travel across streams, and resume anywhere.
+
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Tuples and Datoms
+
+Tuples are elements in an open moduli space, graded by dimension $n$. A tuple can be any dimension/size.
+A datom is the canonical persistent tuple `[e a v t m]` (entity, attribute, value, transaction, metadata). Persistent facts are immutable datoms.
+Source scope belongs to the interpreter, never to an appended tuple slot. Queries keep physical sources as separate db-values and express union or joins explicitly.
+
+See [`docs/design/datom.md`](./datom.md) for full specification.
+
+## Streams
+
+`dao.stream` is an I/O monad and the system's portable I/O ABI. Functions consume streams and produce streams.
+Hosts may install arbitrary local functions, including direct I/O; their availability and migration semantics must be explicit.
+Portable behavior cannot assume them; portable side effects appear as stream emissions. Direct-I/O host modules are explicitly local and non-migratable (owner decision, 2026-10-23).
+Streams are values that can be sent through streams.
+Streams carry whatever values the consumer needs: no datom requirement, no privileged payload shape.
+
+A stream has no privileged reader, and its meaning is not in it. Any number
+of interpreters may observe the same medium, and each constructs its own
+semantics from the same batches: a `yin.vm` evaluator observing a program
+stream constructs CESK state and executes it; `dao.space.index` observing
+the very same stream materializes covered indexes, so `dao.space.query/q`
+answers Datalog over the program as it grows. Neither knows the other
+exists. The medium is their only coupling, and each observer's ignorance of
+the other is load-bearing: the evaluator never consults an index to run,
+and the index never evaluates a form to index it. This is how axiom 2
+becomes architecture: one stream, many interpretations, none of them
+the stream's own.
+
+Functions can take anything and return anything.
+Agents are functions, closures, or continuations in `yin.vm` that communicate portably with the outside world through `dao.stream`. Portable agent behavior is specified through stream effects; host-local functions may also perform direct I/O.
+
+See [`docs/design/dao.stream.md`](./dao.stream.md) for full stream specification.
+See [`docs/design/yin.vm.streams-all-the-way-down.md`](./yin.vm.streams-all-the-way-down.md) for VM architecture.
+
+### Host Boundaries
+
+A host boundary is the dao.stream abstraction boundary; implementations do not add contracts.
+[datom.world.abi.md](./datom.world.abi.md) owns the doctrine, owner rulings, taxonomy, floor and custody rules.
+
+## Architectural Commitments
+
+- **`dao.jing` is syntax, agents are semantics**: the content-addressed encoding stays passive and payload-agnostic.
+- **Macros are stream topology**: an evaluator knows nothing about macro expansion; expansion happens on the syntax side of a medium boundary, upstream of any evaluator.
+- **Peer observers, one stream**: a generic evaluator and `dao.space` independently observe the same stream topic, as described under Streams. This is not a claim about any two consumers regardless of what they consume.
+- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+
+## Design Principles
+
+Code quality is measured by malleability: how cheaply can changes adapt without breaking promises?
+Stigmergic coordination emerges from sharing data across streams.
+
+**Systems emerge from interpreters of pure data.** Streams are the
+composition medium; each interpreter gives the same data a perspective
+without collapsing interpretation into execution or owning the truth.
+
+- `dao.space` emerges from `dao.space.index` and `dao.space.query` over
+  ordinary streams.
+- ShiBi capability, metering, and budget emerge from different
+  interpreters over the same tuples; no token object is stored.
+- The four VMs interpret one Universal AST; many syntaxes feed that AST.
+- The semantic AST in `dao.space` is queryable facts projected by the
+  auto-index observer.
+- Client and server are roles in one stigmergic behavior implemented by
+  interpreters, not distinct kinds of nodes.
+
+**Derive, don't persist.** Before adding a tag, slot, or field to any
+canonical content-hashed structure (an AST grammar, a datom schema, a row
+shape), check whether a correctly scoped Datalog query over
+`dao.space.query/q` can already compute the fact. If it can, it belongs as a
+query or projection: new persisted structure migrates every downstream
+consumer and duplicates authority over a fact a query derives fresh. The
+retired `:global` tag in
+[`docs/design/yin.vm.code-as-tuples.md`](./yin.vm.code-as-tuples.md) is the
+case study, including the scoping bug that a naive query introduced.
+
+See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+See [`docs/agents/vocabulary.md`](../agents/vocabulary.md) for domain vocabulary reference (biology, economics, physics, philosophy).
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+# ==============================================================================
+# datom.world – Development Rules & Architectural Foundations
+# ==============================================================================
+
+See [`docs/design/datom.world.md`](./docs/design/datom.world.md) for master architecture, core philosophy, foundational axioms, non-negotiable invariants, code style, development workflow, and operational guides (testing, team roles, agent delegation, website formats).
+22:1. **Functions.** An interpreter is a unary stream transformation: conceptually
+51:`run` and pipe know nothing about any payload. No domain keys, no `:on-end` or interpreter-
+54:interpreters and consumers. Boundary effects happen only at the boundary: the final state a
+62:exception data; interpreters test their own reasons against the reducer. This pattern is
+106:interpreter-specific hook; performance claims (v2 is ergonomics over v1's engine, measured
+142:### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+144:An interpreter is any unary function `value -> value'`; returning nil means DROP (filters are
+146:protocol, no declaration. ANY curried function becomes an interpreter by placement in a pipe.
+147:This is the DEFAULT interpreter form. The v1 reducer contract `(state, item) -> {state, emit}`
+56:The following EDN uses readable aliases such as `:asset/fox` and `:hash/ui` for immutable addresses in a fixture manifest. Resolve and verify them before admission. Examples are fragments, with referenced assets and installed definitions supplied by the enclosing closure. Maps are convenient projections of datoms `[e a v t m]`. An optional `dao.space` index observer projects canonical Jing roots on demand. Scope entities as `[root-addr node-id]`, for example `[[:root/menu :card] :children [[:root/menu :panel] [:root/menu :label] [:root/menu :action]] 71 {:origin :src/card}]`. Children are one ordered vector of scoped references. Nested style and skin maps remain atomic values unless the schema declares reference attributes, target root and cardinality. Source scope belongs to the interpreter.
+71:Each node has `:id` and a qualified `:op/kind`. Structural children are ordered, local references resolve uniquely, and instances refer to immutable prototypes with explicit overrides. Derive occurrence identity from root, ordered instance path and node ID. Reject cycles in composition, skin ancestry and same-tick evaluation. Temporal inputs must already resolve to immutable revisions. A profile declares units, numeric precision, working color space, defaults, extension schemas, invariants, exports and a transitive `:requires` DAG. Verify hashes, dependencies and compatible exports before use. Conflicting bindings require an explicit alias or selection. Install a new namespace by supplying a verified descriptor and interpreter binding. Core never switches on a closed domain list. Data referencing code confers no execution authority.
+196:### 3.2.1 External physics interpreter (`dao.engine`)
+250:           :interpreter :hash/contrast-v2 :profile :profile/contrast
+252: :derivation {:source :root/menu :interpreter :hash/contrast-v2
+258:This is snapshot-branch control data, independent of concrete Flow syntax. Verify identity, acquire an independent cursor and pin the interpreter revision, resolved closure, inputs and capabilities at a frame boundary. Read one snapshot, adjust foreground and background pairs, retain node IDs and publish a new root with its derivation. Preserve a mapping for any split, merged or omitted occurrence. If the contrast target is impossible, report the affected nodes. Detach fences the last admitted frame, settles or faults pending outputs, releases only owned attachments and leaves other cursors unchanged. Reattach from a verified checkpoint or adopt a new complete snapshot.
+264:Use the same contract for theme/DPI rewriting (remeasure when metrics change), frustum/LOD selection (record camera, thresholds and excluded instances), morph/pose evaluation (tick and track revisions), projecting UI onto a surface and expanding stereo views (pose and eye mappings), and wireframe/bounds overlays (noninteractive additions). Viewer-specific transformations produce observation-local projections and never mutate or republish the shared World. A culler cannot remove shadow contributors still needed by another view. Derived outputs include `:source`, `:interpreter`, `:profile`, `:capabilities` and `:output` plus all varying input pins. A sink substitutes a plan, export, observation or receipt address for the output root.
+268:* Canvas2D, Flutter Canvas and the CPU pixel oracle consume Layer 1 independently through their own interpreters. SVG/PDF export preserves paths and typography where representable. glTF export preserves scene instancing, skins and supported materials. Each reports unsupported nodes and fidelity loss, including unresolved live samples. None decodes GPU commands.
+275:A peer **Spatial Query / Raycast** interpreter (`dao.postgraphics.query`) consumes the pinned World, effective observation and presentation identity. Intersect bounds then posed, morphed and skinned triangles per instance, honoring masks, sidedness and scene occlusion of eye-pass panels. Return occurrence, instance, distance, barycentrics and panel coordinates. Follow [v9 strata](dao.postgraphics.v9.md): compositor layers descending by layer order then submission index, then the eye-pass stratum. First stratum with a hit wins. Within it minimize distance rounded half-even to 1e−6 m, then prefer highest effective-z/precedence and canonical node-ID print order. An optional GPU ID-buffer sink uses §6.4 asynchronous readback. Discard stale results and preserve the same tie and occlusion rules.
+295:### 5.0 Selection and lossless static compilation
+320:                                :interpreter :hash/yang-postgraphics-wgpu-lowering
+# DaoStream Design
+
+Status: agreed design target. This document is the DaoStream contract. It does
+not redesign Yin.VM. Yin.VM is a downstream consumer and will be addressed only
+after this contract is implemented and tested.
+
+## Purpose
+
+This contract derives from the foundational axioms and non-negotiable
+invariants of [`datom.world.md`](./datom.world.md). Two axioms bear on it
+directly, named here once so the sections below can cite rather than restate
+them:
+
+1. **Everything is a Stream** — all IO and data flow through append-only
+   streams.
+2. **Interpretation Creates Semantics** — data is syntax; semantics emerge
+   only through interpretation. One truth, many perspectives.
+
+DaoStream is the passive substrate for IO in datom.world — passive because
+interpretation and execution must not collapse into one layer. Axiom 1 is
+what makes this the layer every host boundary crosses. A stream carries
+values and decides nothing about them:
+
+- **What the values mean** is not its business — Axiom 2. An element
+  judged, filtered, or typed at this layer destroys the perspectives nobody
+  has taken yet.
+- **Which interpreter observes them** is not recorded — a registry of who
+  is listening would be hidden global state.
+- **When an interpreter runs** is not its decision — "do not introduce
+  callbacks; every callback is an event on a stream", seen from the stream's
+drwxr-xr-x@ 37 sto  staff  1184 Dec 22 15:32 collab
+origin	git@github.com:sonwh98/datomworld.git (fetch)
+origin	git@github.com:sonwh98/datomworld.git (push)
+
+exec
+/bin/zsh -lc "sed -n '20,34p;142,170p' docs/design/dao.stream.flow.v2.md; sed -n '295,302p' docs/design/dao.postgraphics.v11.md; ls collab/dao-postgraphics | tail; grep -ric --include='*.md' --include='*.blog' --include='*.chp' interpreter docs public | awk -F: '"'$NF{n++;s+=$NF}END{print n,s}'"'; rg --no-ignore -i -g '*.md' -g '*.blog' -g '*.chp' -n interpreter docs public > /tmp/interp-def-before; cut -d: -f1 /tmp/interp-def-before | sort | uniq -c | sed -E 's@["'^ ]*/@@g'"' | paste - - -; rg -i 'interpreter' docs/agents/vocabulary.md" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 220ms:
+Each layer exists only where the previous one's simplicity runs out.
+
+1. **Functions.** An interpreter is a unary stream transformation: conceptually
+   `stream → stream`, implemented as a pure reducer `(state, item) → (state, emits)`.
+   Stages are applied by bare qualified symbol — function application, no declarations.
+2. **Pipes.** The `(-> in stage stage out)` topology over named streams. Adjacent stages share
+   the intervening stream; the same name read by multiple stages gives each an independent
+   cursor (fan-out). This is the DSL; it composes like `->` because it *is* threading.
+3. **Graphs.** Explicit ports at `boot!` for the non-pipe cases (joins, taps, feedback).
+   Deliberately NOT expressible in the pipe surface. Rare by design.
+
+## 3. Law 1 — the unary normal form
+
+**A stage is one stream in, one stream out.** This is not a restriction; it is the normal
+form, by currying: any n-ary computation decomposes into a pipeline of unary functions.
+### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+
+An interpreter is any unary function `value -> value'`; returning nil means DROP (filters are
+free). flow wraps it: read item, apply, emit unless nil; throws fault as usual; no state, no
+protocol, no declaration. ANY curried function becomes an interpreter by placement in a pipe.
+This is the DEFAULT interpreter form. The v1 reducer contract `(state, item) -> {state, emit}`
+remains the ESCAPE HATCH for stateful/aggregating/sealed stages (wgpu, compilers with error
+caps) — declared explicitly via its stage map. `pipe` accepts bare functions in the pipe list
+and auto-wraps them (fn-with-:reducer-map or reducer stage maps pass through unwrapped).
+Rationale: the plumbing owns everything (cursors, pumping, backpressure, settlement); the
+function owns nothing — grep doesn't declare it's a filter. Control items (:seal/:complete)
+are visible to reducer stages only; plain-function stages never see them (flow consumes
+control items itself for plain stages).
+### 5.0 Selection and lossless static compilation
+
+Use the immutable [yang.frontend catalog](../../src/cljc/yang/frontend.cljc) for compiler selection. For SPI 1 the grammar package describes the structured visual input schema and entry shapes. No lexer, parser or text round trip is required. The semantic profile in §2.1.1 and the following target manifest have separate identities. Here the target lowering profile points to a verified bundle of generator revisions, specialization policy and contributor exports such as `{:domain :scene :module :hash/scene-compiler :exports {:lower :scene/segments}}`. Verify role and signature against the semantic schema before compiling.
+
+```edn
+{:yang.frontend/id :yang.postgraphics/wgpu
+ :yang.frontend/spi 1 :yang.frontend/revision "1"
+ :yang.frontend/language :dao.postgraphics/visual
+1797914376161-stream-engineer-wgpu-dao-stream-flow.prompt.md
+1797914376161-stream-engineer-wgpu-dao-stream-flow.spec-review.codex.stdout.log
+1797914376161-stream-engineer-wgpu-dao-stream-flow.spec-review.gpt-6.2-sol.findings.md
+1797916800000-engineer-dao-stream-pipe.prompt.md
+1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md
+1797921000000-reviewer-dao-stream-pipe.prompt.md
+1797922500000-engineer-interpreter-definition-sweep.prompt.md
+dao.stream.wgpu.draft-original.md
+daostar-demo-snapshot
+sobel-src
+204 1582
+   4 advanced-concepts.md	   3 architecture.md	   1 build-n-test.md
+   2 architect.md	   1 vm-engineer.md	   1 vocabulary.md
+   2 bootstrap.md	   2 cesk-space-optimization.md	   3 dao.space.stigmergy.md
+   3 0001-dao-space-as-storage-boundary.md	   3 0002-share-governed-computation-not-data.md	   8 0003-dao-space-is-the-event-medium.md
+   9 0004-external-effects-are-interpreted-stream-deposits.md	   1 agent.tzu.dao.stream.md	   8 dao.agent.mcp.server.md
+   1 dao.agent.schema.md	   2 dao.await.md	   6 dao.field.md
+  14 dao.flow.md	   7 dao.gui.event.md	   2 dao.gui.event.v2.md
+   3 dao.gui.v2.md	   3 dao.html.md	   1 dao.jing.cbor.md
+   1 dao.jing.dht.md	   6 dao.jing.md	   5 dao.jing.remote.implementation-plan.md
+   5 dao.lease.implementation-plan.md	   3 dao.lease.md	   4 dao.lease.rationale.md
+  24 dao.nao.md	  13 dao.nao.wgpu.md	   1 dao.postgraphics.md
+   3 dao.postgraphics.terminal.md	   1 dao.postgraphics.v10.md	  10 dao.postgraphics.v11.md
+   4 dao.postgraphics.v5.md	   2 dao.postgraphics.v7.md	   6 dao.postgraphics.w3.md
+   5 dao.postgraphics.wgpu.md	  13 dao.shibi.md	  21 dao.space.discrete-to-continuous.md
+   3 dao.space.geometry-for-llm.md	   6 dao.space.index.as-observer.md	   1 dao.space.index.md
+   1 dao.space.locality.md	  28 dao.space.md	   7 dao.space.metaphors.md
+   3 dao.space.query.datomic-compat.md	   8 dao.space.query.md	  11 dao.space.schema.datomic.md
+  19 dao.space.schema.md	   7 dao.space.security.md	   1 dao.space.transactor.md
+  36 dao.space.v0.md	   3 dao.sql.md	   1 dao.star-standalone.md
+   8 dao.star.md	   1 dao.stream.apply.md	   8 dao.stream.ble.md
+  19 dao.stream.browser.md	   8 dao.stream.datagram.md	  21 dao.stream.flow.durable.md
+  15 dao.stream.flow.md	   9 dao.stream.flow.v2.md	   3 dao.stream.host-effects.md
+   6 dao.stream.http.md	   6 dao.stream.http.server.md	   6 dao.stream.http.upgrade.md
+  26 dao.stream.md	   5 dao.stream.middleware.md	   4 dao.stream.remote.implementation-plan.md
+  10 dao.stream.remote.md	  10 dao.stream.waitset.implementation-plan.md	   9 dao.stream.ws.md
+   1 dao.wasm.md	  10 dao.wordpress.md	   6 daostream-udp-design.md
+   8 datom.md	   5 datom.world.abi.md	   8 datom.world.md
+   3 jolt.host.ffi.md	   1 vm-telemetry-design.md	  29 yang.antlr.md
+   1 yang.php.md	   2 yang.preludes.md	  20 yang.scheme.md
+   6 yang.tao.md	   3 yang.typescript.md	  10 yang.wasm.md
+   1 yin.repl-jolt-implementation.md	   9 yin.repl.dht-composition.md	   1 yin.vm.code-as-tuples.implementation-plan.md
+   3 yin.vm.code-as-tuples.md	   1 yin.vm.debruijn-projection.md	  11 yin.vm.debruijn.register.md
+   3 yin.vm.debruijn.stack.md	  30 yin.vm.debruijn.targets.md	  11 yin.vm.engine.md
+   2 yin.vm.linker.dht.head.md	  42 yin.vm.linker.dht.md	  18 yin.vm.linker.md
+   1 yin.vm.streams-all-the-way-down.md	   1 yin.vm.telemetry.implementation-plan.md	   1 yin.vm.ucf-transport-tuples.md
+   2 yin.vm.universal-continuation-format.md	   2 yin.vm.v2.divergence-register.md	   1 agent-smith.md
+   1 meerkat.md	   5 mpi.md	   1 sqllite.md
+  64 orchestrator-log.md	   1 thetao.md	   1 yang.python-vs-cpython.md
+   5 a-tale-of-six-engines.blog	   6 agent-smith-hippocampus.blog	   3 ai-data-crisis.blog
+  36 architecture.blog	   5 ast-datom-streams-bytecode-performance.blog	   7 aws-reimagined-on-datom-world.blog
+   8 beyond-ffi-yin-vm-datom-streaming.blog	  13 beyond-ipfs-datom-world.blog	   8 beyond-pi-calculus.blog
+   1 blockchain-trilemma-bounded-observation.blog	   6 code-entropy-evolution.blog	   8 computation-dimensional-expansion-compression.blog
+   1 computation-moves-data-stays.blog	   1 containing-agent-smith.blog	   2 cuda-n-rocM.blog
+   1 dao-nao-wgpu-triangle-tutorial.blog	   7 dao.space-vs-xtdb.blog	   4 daospace-distributed-database-immutable-streams.blog
+  12 daospace-moduli-space-of-databases.blog	   3 daostar-unified-app-development.blog	   2 daostar-vs-datastar-vs-electric-clojure.blog
+   2 daostream-network-layers.blog	  15 data-lake-in-the-moduli-space.blog	  24 datalog-on-an-n-tuple-tuple-space.blog
+   1 datom-representation-performance.blog	   3 datom-world-vs-gke.blog	   3 datoms-as-spacetime-events.blog
+  23 datomworld-as-kernel-os.blog	  22 datomworld-moduli-space-of-databases.blog	   5 datomworld-vs-rama.blog
+   1 debruijn-register-vm-vs-stack-vm-benchmarks.blog	  16 dimensional-gradients-recursive-interpreters.blog	   2 dynamic-types-jvm-and-type-blind-evaluator.blog
+   1 evolution-of-immutable-storage.blog	   8 federated-gpu-computing.blog	   1 fractal-borders-without-nations.blog
+   9 from-hilbert-space-to-godel.blog	   2 hygienic-parallel-transport-universal-continuation-format.blog	   3 ide-on-datomworld.blog
+   8 io-monad-dao-stream.blog	  10 large-cardinals-reflection-pi-calculus-complexity.blog	   9 leibnitz-datomworld.blog
+  26 many-syntaxes-one-ast.blog	  27 maxwells-demon-economic-value.blog	   7 messaging-as-a-noun.blog
+   3 multi-agent-collaboration-with-tuple-spaces.blog	   1 muse-ai-agent-on-datom-world.blog	   1 osgi-cordiverse-datomworld.blog
+   6 path-integral-history-and-datom-streams.blog	   5 php-security-by-architecture.blog	  10 plan9-9p-daostream.blog
+   5 plan9-datomworld.blog	   1 postgraphics-on-yang.blog	   8 power-of-restriction-datom-tuple.blog
+   9 process-calculus-causal-categories-datom-interpreters.blog	  13 python-without-foreign-functions.blog	   6 rdf-vs-datoms.blog
+   2 russian-dolls-yin-vm-llm-symmetry.blog	  20 semantics-structure-interpretation.blog	   2 sharing-data-without-losing-control.blog
+   2 shibi-as-money.blog	  17 stream-vs-interface-architecture.blog	  42 structure-vs-interpretation.blog
+  14 tao-kernel.blog	   1 the-cesk-machine-control-environment-store-continuation.blog	  23 the-tao-architecture.blog
+   3 the-way-of-babashka.blog	   1 trilemma-thermodynamics-maxwells-demon.blog	   9 unification-of-jit-and-gc.blog
+  32 unitarity-and-communication-limits.blog	   5 use-cases-datom-world.blog	   6 why-object-databases-failed.blog
+  32 why-udp-not-tcp.blog	   1 yang-python-vs-cpython.blog	  13 yin-dart.blog
+   7 yin-vm-daospace-architecture.blog	   2 yin-vm-rust-kernel.blog	   3 yin-vm-symmetry.blog
+   2 yin-vm-vs-unison.blog	   4 yin-vm-yang-and-types.blog	   4 yin-yang-gambit-ribbit.blog
+  16 yin-yang.blog	   2 dao-jing.chp	   2 dao-lease.chp
+   7 dao-space.chp	   7 datomworld.chp	   5 faq.chp
+   3 post-graphics.chp	   4 shibi.chp	   2 yin.chp
+- **Value**: Worth in exchange. How useful data is to an interpreter.
+
+exec
+/bin/zsh -lc "rg -io '.{0,46}interpreter(s)?[ *"'`":,()—=-]+(is |are |means |must |takes |has |as |maps |:=|≡|= |: |— |consumes |executes |runs |just |'"\\().{0,83}' /tmp/interp-def-before | head -110; rg -io '.{0,30}(jolt.{0,48}interpreter|interpreter.{0,48}jolt).{0,25}' /tmp/interp-def-before | head -40; cat docs/design/dao.stream.flow.v2.md | sed -n '34,51p;110,142p'; head -7 collab/dao-postgraphics/*7000000*findings*" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 0ms:
+an to transition Yin.vm from a host-dependent interpreter (running in Clojure/ClojureScript) to a fully self-hosted, self-compiling environmen
+al Multi-Host** architecture. The host-native interpreters (CLJ, CLJS, CLJD, Jank) remain first-class, permanent components of the ecosystem. 
+ace.stigmergy.md:198:agent submits a governed interpreter (a `yin.vm` AST) under a capability token, it runs
+er via dao.stream member logs and are read by interpreters — a coordination medium whose contents are that catalog.** Structurally it is the acc
+eads range over all member logs at once; an **interpreter** is the read-side projection that folds those logs into a queryable view — its material
+.md:62:leaving at runtime), and are read by **interpreters** (`1..m`) — `dao.space/q` and
+s/design/dao.space.v0.md:70:slices/indexes by interpreters (consistent with "interpretation is external"). The
+ign/dao.space.v0.md:455:content) plus one per interpreter (alpha-equivalence, "same customer", a coarser
+eam accepts anything and leaves validation to interpreters (see *Typed
+dao.stream.flow.v2.md:22:1. **Functions.** An interpreter is a unary stream transformation: conceptually
+docs/design/dao.stream.flow.v2.md:144:An interpreter is any unary function `value -> value'`; returning nil means DROP (filters are
+ng.antlr.md:4422:correlation identity; a host interpreter consumes that stream, performs
+tton on any pointer up or cancel instead. The interpreter is unchanged; the fix would mirror process-up and may touch fixtures. Committed on a n
+medium written by a separately composed index interpreter (fable's "seam passes" claim was disputed by the gate and is NOT carried forward); c
+ternal deps ride an IO monad = `dao.stream` + interpreters, (2) C FFI rides the same model, (3) "draft it". Verified the documentation gap first
+adio-down observably-gone); the flooding mesh interpreter (CBOR frames origin/seq/ttl, bounded dedup 4096, relay-minus-source, ttl clamped to 
+behavior unchanged), checked-datoms-st cursor interpreter (constant-stack, threads state, :tree-step per transition, :node-read + one read-ste
+code-performance.blog:17:           "Bytecode interpreters are fast. AST interpreters are slow. This is considered a fundamental trade-off in lang
+       ". When programs are datom streams and interpreters are queries, the line between data and code, between structure and execution, between c
+4:that feeds it); a Datalog query is one such interpreter (`:query`). `dao.flow`
+cs/design/dao.flow.md:41:             read by interpreters — Datalog queries are one interpreter)
+atom.world's broader moduli space of database interpreters (see
+docs/design/dao.space.md:93:  in-process, per-interpreter — Datomic's Peer model, as a library rather than a
+/design/dao.space.md:308:  submits a governed interpreter (a `yin.vm` AST) wrapped in a capability; it runs in a
+en a design looks decoupled but is not. If an interpreter must be *handed* a particular
+docs/design/dao.space.md:603:whichever interpreter is asking whether "two claims" is a conflict to break or two valid
+.upgrade.md:26:|  Application & Protocol Gate Interpreters (Portable .cljc,        |
+om-hilbert-space-to-godel.blog:85:           "Interpreters are finite rule systems. They may be recursive. But recursion does not create infinity,
+lue.blog:118:            "But differ in their interpreters (continuations, agents, models)"]
+rges not from the datoms themselves, but from interpreters (agents) that sort, filter, correlate, and act on datoms."]
+demon-economic-value.blog:266:          [:h3 "Interpreters as Apps and AI Agents"]
+mplementation-plan.md:283:runtime driving the interpreters" (*What it costs*), and the *Composition*
+title "From pi-Calculus to Causal Categories: Interpreters as Functors"
+es-datom-interpreters.blog:51:          [:h2 "Interpreters as Functors"]
+ "Category language captures this cleanly: an interpreter is functor-like, preserving enough source structure while mapping into a target semant
+blog/architecture.blog:212:             [:td "Interpreter (query, transducer, continuation)"]]
+itecture.blog:218:             [:td "Multiple interpreters (DaoSpace, frontend, backend, analytics)"]]
+log/architecture.blog:224:           "When an interpreter consumes the datom stream, it is performing a measurement. The interpreter transforms "
+.blog:671:           " function. You write an interpreter (perhaps using Datalog rules or transducers) that transforms a stream of "
+pecifically) | Non-commutativity of different interpreters (two equivalence relations that cannot be simultaneously applied) |
+e-to-continuous.md:153:### Step 4 — Different interpreters = different representations
+e |psi> in ell-squared(E) is fixed; different interpreters are different
+ce.discrete-to-continuous.md:364:Incompatible interpreters (non-commuting subalgebras) cannot be simultaneously
+use-cases-datom-world.blog:191:          [:p "Interpreters are slow; bytecode is fast but loses semantic information."]
+putation-not-data.md:20:- Capabilities govern interpreters (using a Shibi / `:yin/capability` Macaroon-style design with attenuatable, revocabl
+ed syntax; conforming evaluators and lowering interpreters must preserve its specified execution semantics for the constructs they support. "
+docs/design/dao.stream.flow.durable.md:183:interpreter (under `:single`, `:round-robin`, `:declaration-order`, or
+ering, its own failure semantics, and its own interpreters — the same
+      "From pi-Calculus to Causal Categories: Interpreters as Functors"]]]]]]}
+ream.http.md:13:(events in) and a host effect interpreter (effects out) over two ordinary
+log:50:           "Remove the structure → the interpreter has nothing to interpret."]
+log:220:             "datom (structure/yin) ⇄ interpreter (interpretation/yang) = meaning"]]]
+:Correcting that raises the real question. If interpreters must find traces without knowing
+ntion, its own addressing, and its own set of interpreters — duplicating
+vent-medium.md:95:its own addressing, its own interpreters — that this ADR exists to forbid.
+docs/design/dao.stream.datagram.md:197:Two interpreters are specified today and may share a socket, which is what
+a.datomic.md:12:is a boolean. A compatibility interpreter must translate between those models.
+.space.schema.datomic.md:177:This metadata-op interpreter is a prerequisite. Preserving `m >= 16` rows as
+cs/design/dao.space.schema.datomic.md:212:The interpreter must distinguish an attribute entity from an arbitrary entity
+duces to a universal append-only fabric where interpreters are the primitive executors, making the rigid split a relic."],
+orld-as-kernel-os.blog:29:           [:li "An interpreter is the only way meaning is extracted"]]
+tomworld-as-kernel-os.blog:240:           "An interpreter is a process, but without the overhead of a traditional process boundary."]
+/design/yin.vm.debruijn.targets.md:657:3. The interpreter is the runtime path, so its speed is not Direction
+ruijn.targets.md:715:   untouched, since that interpreter is a test oracle, not a fourth
+docs/design/yin.vm.debruijn.targets.md:804:interpreter are the same data. The driver is the T1 `run` loop with
+/yin.vm.debruijn.targets.md:980:The reference interpreter executes every kit image on all three lanes
+986:deterministically on all three lanes; the interpreter has B0 parity
+md:1253:1a. Whether the T0 reference register interpreter (test-only, under
+atomworld.blog:68:                    [:p "An interpreter is a function (itself a continuation) that subscribes to input streams and emits value
+       " It runs a dynamically typed bytecode interpreter (GDScript) traversing a pointer-linked C++ scene graph, drowning in cache misses, dy
+pared statements**: named plans cached by the interpreter (the SQL
+esign/dao.wordpress.md:225:config), so the fs interpreter is thin: a directory namespace plus
+e-library and hygienic syntax-rules expansion interpreter (compile-time and runtime), three-tier hybrid scm prelude, dual R7RS/Clojure-core pr
+ign/yang.scheme.md:26:  ▼  1. Portable reader interpreter (yang.scheme.reader, .cljc — no ANTLR required)
+29:  ▼  2. Hygienic macro-expansion & library interpreter (yang.scheme.expand + yang.scheme.library)
+scheme.md:30:        - independent dao.stream interpreter (reused identically at compile time and runtime)
+yang.scheme.md:38:  ▼  3. Core Scheme lowerer interpreter (yang.scheme.lower, parameterized by :yang.semantics/descriptor)
+e intake `dao.stream` expander/lowerer/linker interpreter (subject to ShiBi authority where enforced), which enforces the same `:max-depth`, `
+lement `yang.scheme.expand` as a `dao.stream` interpreter (scope-set algorithm, `define-syntax`, `let-syntax`, `letrec-syntax`, custom ellipse
+gh the same `dao.stream` `yang.scheme.expand` interpreter (failing closed at lowering time with `:yang.semantics/unsupported-capability` when 
+xpand` is already an independent `dao.stream` interpreter (§5.3), procedural transformers can be added later as bounded round-trips onto an ef
+interpreter** of the command stream. A **mock interpreter** (`dao.nao.wgpu.mock`) constructs
+cannot directly mutate the outside world, the interpreter must live " [:em "outside"] " the language as a privileged host environment. The pure pr
+docs/design/dao.agent.mcp.server.md:44:  | interpreter (tool dispatch)| <----- | ingress cursor   |
+docs/design/dao.agent.mcp.server.md:415:The interpreter is one function:
+vs-interface-architecture.blog:88:           "Interpreters are the Maxwell's Demons observing the stream (see "
+       [:li [:strong "Adaptation:"] " Another interpreter (or the same one) reads those pattern datoms and emits new datoms that update the or
+e.metaphors.md:24:As the $d_5$ pulses hit the Interpreter (the lens), they are projected onto one focal plane. Note the direction: a lens *sel
+docs/design/dao.space.metaphors.md:29:Each interpreter is a different lens, so the same pulses yield many distinct classical images at once (
+ands each reader its medium and cursor. Every interpreter takes its own
+ |                          | remain separate interpreters (§1, §7.2).   |
+      "From pi-Calculus to Causal Categories: Interpreters as Functors"]]
+cs/design/yang.typescript.md:1269:- **The job interpreter** (`yang.antlr.md` 8.7): a microtask-queue cell and a
+`src/cljd/dao/postgraphics/`), and native GPU interpreter (`native/jolt-wgpu/`)
+ted nodes share one structural invariant, and interpreters are free to evolve semantics without changing stored data. Restriction was not a compro
+s/design/dao.nao.md:470:-> approved retrieval interpreter executes it
+docs/design/dao.nao.md:573:7. The kernel interpreter executes the batch with copied vLLM kernels.
+istered codec to read it. In Datom.World, the interpreter (the decoder, validator, or query projection) is just more content-addressed data in
+docs/design/dao.space.schema.md:132:The interpreter is two clients, one per boundary: the **schema transactor**
+docs/design/dao.space.schema.md:616:The interpreter is four moving parts — schema representation conventions
+docs/design/dao.space.schema.md:620:schema interpreter is two clients of dao.space, not a fork of it:
+gn/yin.vm.linker.dht.md:1966:| `yin.vm.linker.interpreter` (from `yin.repl.link`) | pair minting, `composition`, `authority`, `serve`, `run-des
+cs/design/yin.vm.linker.dht.md:1986:names the interpreter as a downstream consumer, changes in AL-1.
+md:2262:  is no privileged node: the external interpreter is a peer of the
+docs/design/yin.vm.linker.dht.md:2492:    interpreter (none in process); require `pym.m`; the initial drive
+────────────────────────────┐ │\n│  │  Yin.vm Interpreter (CESK Machine)            │ │\n│  │  ┌─────────────────────────────────────────┐  │ 
+          "One codebase, three platforms. The interpreter runs wherever Clojure runs. "
+age consumes them. It does not follow that an interpreter must be written in a different implementation language. Self-hosting alone is not layer 
+docs/design/dao.field.md:25:database interpreters** (see [DaoSpace Is One Point](dao.space.md#daospace-is-one-point)):
+ong place. I treated variation among possible interpreters as variation inside DaoSpace itself."]
+erformance risks; retain Chez interpreter uncertainty as one lane, not all Jolt |
+de gate is specifically macOS Jolt, with static uploads cached; W5 reports mobile interpreter packing with no threshol
+.wgpu.md:181:  `:wgpu-rs` the Jolt implementation, and `:mock` the command-map interpreter.
+stgraphics/`), and native GPU interpreter (`native/jolt-wgpu/`)
+docs/design/yin.repl-jolt-implementation.md:1188:The parser interpreter composes over in-memory 
+WGSL Transport Choice & `wgpu.jolt` Effect Interpreter (Resolving B2)
+, Renderer Integration, `wgpu.jolt` Effect Interpreter & Native `VertexBufferLa
+.vm.debruijn.register.md:1257:interpreter compiled in-instance (jolt's portable runtime on Ga
+sm instance: the whole yin.vm interpreter (jolt's portable runtime on Ga
+form, by currying: any n-ary computation decomposes into a pipeline of unary functions.
+
+Consequences, binding:
+
+- A "two-input stage" is a partially-applied function awaiting its other argument on another
+  stream. When it fires on completion of its arguments, that is a **join** — a scheduling
+  decision, not a transformation. Joins live at the graph layer, where the waiting is written
+  down. They are forbidden in the pipe surface.
+- A "two-output stage" is one function whose result is a structure: tagged records on the ONE
+  output stream (e.g. `[:artifact …]` / `[:diagnostic …]`). The **split happens where the
+  difference is consumed** — by the consumer's commitment gate, or by an explicit tap at the
+  graph layer. The pipe never splits.
+- Diagnostics are a consumer contract, not a port. The v1 two-port IR remains available at the
+  graph layer; the pipe surface exposes one stream.
+
+## 4. Law 2 — payload agnosticism (inherited, restated)
+
+`run` and pipe know nothing about any payload. No domain keys, no `:on-end` or interpreter-
+
+```clojure
+(flow/defstage yang.postgraphics.wgpu/step)  ; options live at the stage, once (candidate; ratify)
+(flow/run {:input source-items
+           :pipe  (list '-> yang.postgraphics.wgpu/step)
+           :collect true})
+;; consumer: split tagged records, gate on :complete, then commit (the boundary effect:
+;; present to a surface / write a compilation database).
+```
+
+`defstage` (stage options declared at the stage, pipelines use bare names) is a candidate
+ convenience in the same spirit as bare symbols; it composes and keeps the pipeline inert.
+Its inclusion is optional and ratifiable separately from `run`.
+
+---
+
+## Ratification (Architect ruling 1797917000000 — RATIFIED-WITH-AMENDMENTS; verified against flow.cljc + memory_log.cljc source, not docs)
+
+Verdict: the v2 layer is feasible purely over v1's public primitives; no wall; v1 frozen.
+The following amendments (A1-A8) are folded with their exact ruling text; read the full
+ruling at collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md
+for the load-bearing source citations.
+
+- **A1 — pipe surface + auto-wiring (replaces §6 "Pipe")**: a stage-only `(-> stage)` list is NOT a valid v1 pipeline (lowering requires even count ≥4); `run` expands a lone stage into `(-> ingress stage egress)` and creates ingress/egress/lifecycle memory logs itself (memory-log has no `attach!` — sink output is a post-settlement pipe-level copy).
+- **A2 — input-writer ownership (replaces §6 "Input")**: the ingress writer has no `close!` in v1 (flow.cljc:474-491); "close IS EOF" is `run`'s internalized settlement: stop appending, signal the settlement stream `{::flow/stream id :dao.stream/identity (...) ::flow/writer-settled? true}`; flow owner-closes the created log.
+- **A3 — input forms**: collection shorthand (written-then-settled) and owned readable (must be finite/ended — `:end` only when closed, memory_log.cljc:146-147); an infinite readable is refused at run.
+- **A4 — output modes + disposition folding (replaces §6 "Blocking"/"Output")**: collect-or-sink per call; sink delivery is a post-settlement pipe-level copy whose failure folds into the disposition; termination predicate = input settled AND outputs drained; budget exhaustion folds into `:partial` so the consumer gate stays sound; return map pinned: {::flow/disposition, ::flow/reason, :out, ::flow/outcome, :runtime}.
+- **A5 — layer claims corrected (§2/§3)**: v1 has no barrier-join scheduler (multi-input fires per item); fan-out is a v1 multi-pipeline `boot!` capability, not expressible through `run`'s single-pipe form.
+- **A6 — defstage CUT from this spec (replaces §10)**: cannot remove host `:fns` portably (boot! resolves solely through `:fns`; no namespace loading per v1:367-372); the example must use explicit stage maps; §10.1 migration-completeness clause added (adapters re-tag port pairs into one-stream tagged records; `transform` adapts to the reducer contract; `:seal` emits at seal — no end callback; `:premature-end` is the consumer verdict on `:complete` + absent artifact; the gate is single-stream two-kind, superseding the two-stream gate).
+- **A7 — commitment-gate precision (replaces §5)**: single-stream two-kind provisional records; commit requires disposition `:complete` AND the expected record multiset present; `:partial` commits nothing; the two-stream gate from the prior review is superseded.
+- **A8 — migration completeness (§10.1)**: the wgpu adapter round must enumerate: transform→reducer adaptation, port-pair→tagged-record re-tagging, the seal-emission form, the consumer gate rewrite, and the §5.0 doc follow-up.
+
+### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+==> collab/dao-postgraphics/1797727000000-engineer-wgpu-jolt-recur-fix.qwen.findings.md <==
+Completed-GMT: 2026-12-21 08:33:03 GMT
+Completed-Local: 2026-12-21 15:33:03 +07
+
+# P3 fix — jolt invalid-recur in dao/postgraphics/wgpu.jolt (qwen seat)
+
+Brief: `collab/dao-postgraphics/1797727000000-engineer-wgpu-jolt-recur-fix.prompt.md`
+Worktree: `/Users/sto/workspace/datomworld-fix-recur`, branch `fix/jolt-invalid-recur` (off origin/master `389d1dcb3`). NO master ops performed.
+
+==> collab/dao-postgraphics/1797737000000-reviewer-ios-launcher-app.gemini-4-neon-high.findings.md <==
+Completed-GMT: 2026-12-21 20:36:57 GMT
+Completed-Local: 2026-12-22 03:36:57 +0700 (Indochina Time)
+Coding-Agent: agy
+Model: Gemini Neon (High) (independent cross-family reviewer; GLM-5.4 author)
+
+# Cross-family review — iOS launcher app (`origin/feat/ios-launcher-app` @ `faca0ad19`)
+
+
+==> collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md <==
+Completed-GMT: 2026-12-22 07:58:43 GMT
+Completed-Local: 2026-12-22 14:58:43 +0700
+Coding-Agent: zcode
+Model: qwen4-max
+Session-ID: 1797917000000-architect-flow-v2-pipe-spec-ruling
+
+# VERDICT: RATIFIED-WITH-AMENDMENTS
+
+exec
+/bin/zsh -lc "rg -i 'interpreter' /tmp/interp-def-before | rg -i '(interpreter.{0,12}(is\\b|are\\b|≡|:=)|means an interpreter|define.{0,12}interpreter|interpreter.{0,20}→|interpreter.{0,20}function|what is an interpreter|interpreter: )' | cut -c1-185 | tail -52; rg -i 'interpreter' public/*/*.chp | cut -c1-140; rg -i 'interpreter' docs/design/dao.stream.flow.md; rg -i 'interpreter' docs/design/dao.stream.md" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 0ms:
+docs/design/dao.space.schema.md:132:The interpreter is two clients, one per boundary: the **schema transactor**
+docs/design/dao.space.schema.md:204:**The `:db/*` meta-properties are interpreter axioms — this grounds
+docs/design/dao.space.schema.md:616:The interpreter is four moving parts — schema representation conventions
+docs/design/dao.space.schema.md:620:schema interpreter is two clients of dao.space, not a fork of it:
+docs/design/yin.vm.linker.dht.md:2262:  is no privileged node: the external interpreter is a peer of the
+public/chp/blog/yin-dart.blog:49:           "interprets datom ASTs. The interpreter code is fixed and AOT-compiled. The datom ASTs are dynamic, "
+docs/design/yang.wasm.md:324:continued by the owning interpreter from the same state. Add wasm→Rust interpreter and wasm→CLJS
+public/chp/blog/daospace-moduli-space-of-databases.blog:103:           "The previous framing promoted traversal into a more general core and proposed compiling intent into Specter-like 
+public/chp/blog/why-udp-not-tcp.blog:576:            "Causality lives in the datom. Semantics live in the interpreter. Transport is just transport."]]
+docs/design/yin.vm.engine.md:815:boundary. Wasm adds wasm→Rust-interpreter and wasm→CLJS-interpreter fallback
+docs/design/dao.space.geometry-for-llm.md:217:| Multiple attention heads | Multiple interpreters | Heads are learned projections, not algebraic subalgebras |
+public/chp/blog/yin-yang.blog:30:          [:p "A stream can have several independent observers. One interpreter might prepare code for a register VM, another derive a different lowerin
+public/chp/blog/yin-yang.blog:47:          [:p "DaoStream offers a practical analogue through portable descriptors. An interpreter can send a descriptor over an existing stream. A recip
+public/chp/blog/datomworld-vs-rama.blog:62:          [:p "It is also worth noting that Datom.world is not mathematically forced into pure pull. Thanks to the second axiom (" [:em "Inter
+docs/design/datom.md:16:A query is an interpreter: it decides what a tuple means, and no tuple carries an interpretation marker.
+docs/design/dao.lease.rationale.md:393:**Declaration.** The runtime that drives the judging interpreter is easy to omit
+docs/design/dao.shibi.md:30:are fixed and which ShiBi must not change. The fit to two interpreters is
+docs/design/dao.shibi.md:40:- **Its query interpreter is `verify`**, and `verify` is the required
+public/chp/blog/datom-world-vs-gke.blog:21:                   "Yin VM is a CESK machine: control, environment, store, kontinuation. Suspending an agent means persisting exactly those, a
+public/chp/blog/datom-world-vs-gke.blog:34:                    "GKE needs gVisor because it runs arbitrary native code. When an agent is a Yin VM closure whose only exit is stream effec
+public/chp/blog/dao.space-vs-xtdb.blog:88:           [:li [:strong "Governance and Capabilities:"] " Security tokens specifying which interpreters are authorized to process the datom."]
+public/chp/blog/datomworld-moduli-space-of-databases.blog:151:           "This is how Datom.world remains extensible without becoming vague: the space of interpreters is open, while eve
+docs/design/dao.stream.ble.md:21:                 └─ dao.stream.ble.mesh   flooding interpreter: origin, seq, TTL, dedup
+docs/design/dao.stream.ble.md:304:`dao.stream.datagram.md` 6: on a radio other interpreters share, the mesh
+docs/design/dao.stream.md:29:- **When an interpreter runs** is not its decision — "do not introduce
+docs/design/dao.stream.md:439:than on a transport it detected. Such an interpreter is composed for a
+docs/design/dao.stream.md:968:   > another interpreter is written against.
+docs/design/dao.postgraphics.terminal.md:8:It defines the interpreter responsibilities that every terminal must implement
+docs/design/yin.repl.dht-composition.md:605:publication interpreter: the memory composition acknowledges local
+docs/design/dao.space.index.as-observer.md:76:| `dao.space.query/snapshot` | the read side's one v2 interpreter: mint `:oldest`, loop `observe/step` into a relation, stop at `blocked`/`
+docs/design/dao.stream.remote.md:862:interpreter is `verify`, a query over that value with the request as
+public/chp/blog/why-object-databases-failed.blog:203:           "Datom.world assumes distribution from the start. Streams are append-only. Interpreters are mobile. There's no central ru
+public/chp/blog/dimensional-gradients-recursive-interpreters.blog:28:           "But the moment an interpreter observes this stream, "
+public/chp/blog/data-lake-in-the-moduli-space.blog:164:            "                dao.stream (append-only event log)\n                     │\n                     │ [Representation In
+public/chp/blog/ide-on-datomworld.blog:152:           " argued that \u201cwhen the form of data is fixed, the meaning of the data becomes fluid,\u201d and its later correction sharpened
+docs/design/yin.vm.debruijn.register.md:105:interpreters ... same wave function, different measurements"). The same
+docs/design/yin.vm.debruijn.register.md:1430:Missing artifacts use its own register interpreter. This is runtime linkage,
+public/chp/blog/yin-vm-daospace-architecture.blog:65:           "In traditional systems, the compiler or interpreter is a "
+public/chp/blog/unitarity-and-communication-limits.blog:97:            [:strong "Define Interpreters"]
+public/chp/blog/code-entropy-evolution.blog:606:           " that the analytics interpreter is reading. "
+public/chp/blog/beyond-pi-calculus.blog:301:          [:h2 "Why Interpreters Make This Possible"]
+docs/design/datom.world.abi.md:130:transport's private stream or into a medium many interpreters read. This keeps
+docs/design/datom.world.abi.md:138:(axiom 2): an event that is noise to one interpreter is signal to another that
+public/chp/blog/structure-vs-interpretation.blog:163:           "If interpreters are always required, how do they originate? This seems circular: "
+public/chp/blog/structure-vs-interpretation.blog:250:           "External interpreters solve this. Each team runs its own agent that observes the stream and "
+public/chp/blog/structure-vs-interpretation.blog:261:           " (each agent's interpreter). This is what Datom.world enables."]
+public/chp/blog/structure-vs-interpretation.blog:267:           "Interpreters are mobile continuations that can evolve, migrate, and observe streams differently. "
+public/chp/blog/many-syntaxes-one-ast.blog:354:           "The interpreter is "
+public/chp/blog/many-syntaxes-one-ast.blog:450:           "This separation is key. The AST is stable and canonical. Interpreters are pluggable and specialized. Users pick the right tool
+public/chp/blog/many-syntaxes-one-ast.blog:479:           ". The stream is stable. The interpreters are pluggable. And meaning is preserved across all views."]
+docs/design/yin.vm.linker.md:182:it and is never the interface another interpreter is written against.
+docs/design/yin.vm.linker.md:1111:**link-pair interpreter**, `yin.vm.linker.interpreter`. It is linker
+public/chp/dao-space.chp:          [:li [:strong "Query (read): the " [:code "dao.space.query"] " library"] " any interpreter embeds. Pure a
+public/chp/dao-space.chp:          "DaoJing is more neutral still: it can materialize the opaque payloads of DaoSpace or any other database 
+public/chp/dao-space.chp:          "A downstream interpreter may apply an explicit winner rule using a genuinely comparable value or another
+public/chp/dao-space.chp:           [:p "Explicit current and history datom views accept an as-of bound within one source's transaction orde
+public/chp/dao-space.chp:          "Streams carry uncommitted byte syntax, while external interpreters materialize those bytes into tuples, 
+public/chp/dao-space.chp:          "DaoField is a metric sibling selected by distance; graph, document, columnar, or temporal interpreters d
+public/chp/dao-space.chp:          " to see the interpreters that inhabit the space."]]])}
+public/chp/dao-jing.chp:          "DaoJing is pure syntax. It holds " [:em "form"] ", never " [:em "meaning"] ". What a payload denotes, whe
+public/chp/dao-jing.chp:          "The physical store is deliberately dumb. It does not pattern-match, calculate metric proximity, or run Da
+public/chp/datomworld.chp:          "Instead of a single processor mutating a flat memory space across a shared bus, participating devices c
+public/chp/datomworld.chp:           [:p [:strong "Semantics only emerge through interpretation"] ". Data is just syntax; semantics are crea
+public/chp/datomworld.chp:           [:p "At system scale this becomes a design rule: a " [:strong "system is an emergent property of interp
+public/chp/datomworld.chp:           [:p "This enables semantic evolution (new interpreters do not break old ones), multiple perspectives (d
+public/chp/datomworld.chp:           [:p.learn-more "Learn more: " [:a {:href "/blog/structure-vs-interpretation.blog"} "Structure vs Interp
+public/chp/datomworld.chp:          "Any software, whether it is an operating system, a compiler, a database, a GPU calculation, a 3D game, 
+public/chp/datomworld.chp:          "Where the old web is limited to HTML, Datom.World interpreters can visualize the same datom streams as 
+public/chp/dao-lease.chp:          "so a lease can be stored, replayed, and read by an interpreter that does not exist yet."]
+public/chp/dao-lease.chp:          "interpreters of the same stream, is the subject of "
+public/chp/post-graphics.chp:          "Where PostScript is a stack-based source language parsed and executed by an interpreter, PostGraphic
+public/chp/post-graphics.chp:          "In that sense, the stack is not LLM versus renderer. It is LLM as interpreter, PostGraphics as bytec
+public/chp/post-graphics.chp:          "PostGraphics is an interpreter, not an engine. It does not own your scene graph, your authoring laye
+public/chp/faq.chp:             "Third, while Datomic queries its fixed datom shape, Datom.World allows n-dimensional tuples and keeps their
+public/chp/faq.chp:             "Datoms flow through DaoStreams. Interpreters consume streams and materialize what they need. "
+public/chp/faq.chp:             "A DaoStream is closer to a retained, cursor-addressable pi-calculus channel: it keeps the pi-calculus's top
+public/chp/faq.chp:             [:a {:href "/blog/process-calculus-causal-categories-datom-interpreters.blog"} "Process Calculus, Causal Cat
+public/chp/faq.chp:             "That EAVTM/four-VM design is retired; Register and Stack are gone. Today the Semantic VM executes a decoded
+public/chp/shibi.chp:            [:td "Datom.World allows interpreters to interpret the same datom stream in context-specific ways — one tru
+public/chp/shibi.chp:         [:h4 "Interpreters All the Way Down"]
+public/chp/shibi.chp:          "The same token can mean different things to different interpreters:"]
+public/chp/shibi.chp:          ". Shibi provides the substrate—purpose-specific utility tokens—and interpreters provide the semantics. "
+public/chp/yin.chp:          [:li [:strong "Eval as VM"] " : stepping eval drives the machine with no hidden interpreter."]
+public/chp/yin.chp:          "There is no hidden interpreter. Invoking "
+ :interpreters
+canonical stream and interpreter maps keyed by ID, and `:interpreter-order`.
+- Each interpreter carries its ID, qualified `:fn`, options, and ordered
+5. All interpreter `:in` and `:out` references are rewritten to canonical
+   edges), `:interpreter-order` computation, and close-authority checks. An
+order (retain the pipeline and hop indices in each interpreter record).
+Each `step!` visits each interpreter once in forward order. Host callables
+Read and append budgets apply per interpreter per step. The stage option is `:fan-in-order`. Single-input stages use `:single`. Multi-input stages default to
+A terminal disposition and proof of tail coverage are both required. Attachment end is handle-relative. After settlement of an ended attachment reattach at the preserved cursor, verify identity and drain to end or fenced tail. Bound attempts and blocked settlement polls independently (defaults 16 and 64). Missing disposition on lifecycle close, identity mismatch or exhausted retries faults the port. Release acquired attachments. Partial records carry `:dao.stream.flow/reason`. The topology owner writes `:evicted` when a reader reports a gap and the producer has not reported a fault. The `:on-partial-upstream` port option accepts `:fault-downstream` (default on complete streams) or `:end-with-warning` (default on evicting streams). Preserve `:upstream-warning` across hops with end-with-warning by default. For `:producer-fault`, `:evicted`, or `:interrupted`, default to fault-downstream on complete streams and end-with-warning on evicting streams. An interpreter continuing with a warning emits partial with reason upstream-warning.
+  compute `:interpreter-order` via Kahn's algorithm. Any cycle remaining in the
+producer (an in-topology interpreter or a `:boundary :ingress` binding in
+interpreter or `:boundary :egress`), so no created stream settles vacuously on
+| `step!` | `[runtime]` | `{:runtime <rt'> :busy? <bool> :diagnostics [...]}` | (Faults surface on runtime interpreter/port state and `:diagnostics`) |
+| Root | `:version :streams :interpreters :interpreter-order` |
+| Interpreter | `:id :fn :pipeline-index :hop-index`, effective stage options and ordered ports |
+- **Which interpreter observes them** is not recorded — a registry of who
+- **When an interpreter runs** is not its decision — "do not introduce
+5. A **cursor** is immutable interpreter-owned observation state for one
+- Interpreters own cursors and decide when to call `next`.
+- A runtime may drive an interpreter, but DaoStream does not require a runtime.
+cadence belongs to the runtime driving the interpreters, and a readiness
+concern of the interpreter or the runtime driving it, not of the stream.
+interpreter uses only that declared surface, and attaching to what it already
+  first is a fact for an interpreter to record.
+later, which is an ordinary interpreter over streams, not an operation here.
+An interpreter may still use one, on the same terms as any other thing a
+than on a transport it detected. Such an interpreter is composed for a
+A cursor is an immutable value owned by the interpreter that holds it.
+  same logical stream accepts it, so a cursor handed to another interpreter
+  works with that interpreter's own handle. A cursor is plain data and
+  re-read retained history, or hand a cursor to another interpreter. What a
+a merge interpreter, a one-log-per-writer discipline — is interpretation,
+nothing: an interpreter replaying a log may treat a gap as fatal; a live
+interpreter that derives state by replaying a log from its beginning is wrong,
+that transforms one stream into another is an interpreter — it reads via its
+Flow control (a reader pausing a sender) is an interpreter's concern. A pause
+interpreter publishes. The contract nevertheless binds only its own seven
+**What breaks.** Any interpreter that must reach content it does not hold
+   > The IO model is inherited. An interpreter's portable interface is
+   > another interpreter is written against.
+   interpreter's boundary adapter onto its own medium, plus a cache readers may
+
+exec
+/bin/zsh -lc "rg -i -o '.{0,35}(an interpreter is|interpreters are (a |the |[a-z]+ (that|continuations|rule|executors))|an \\*\\*interpreter\\*\\* is|interpreter.{0,5}(≡|:=|=>|→)|interpreter is \").{0,140}' /tmp/interp-def-before; sed -n '94,106p' public/chp/blog/unitarity-and-communication-limits.blog; sed -n '351,360p' public/chp/blog/many-syntaxes-one-ast.blog; rg -in -C2 'an interpreter is a function|an interpreter is a process|interpreters are the primitive' public/chp/blog; rg -in -C2 'that transforms one stream' docs/design/dao.stream.md; rg -i 'jolt' docs/design/yin.vm.debruijn.register.md | head; rg -n 'interpreter' docs/design/yin.vm.debruijn.register.md | head; rg -l -i 'jolt' "'$(cut -d: -f1 /tmp/interp-def-before | sort -u) | head -60' in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 0ms:
+ange over all member logs at once; an **interpreter** is the read-side projection that folds those logs into a queryable view — its materialization of a stream is a **slice**: the stream quotiente
+am.flow.v2.md:22:1. **Functions.** An interpreter is a unary stream transformation: conceptually
+s/design/dao.stream.flow.v2.md:144:An interpreter is any unary function `value -> value'`; returning nil means DROP (filters are
+space-to-godel.blog:85:           "Interpreters are finite rule systems. They may be recursive. But recursion does not create infinity, it presupposes it."]
+ry language captures this cleanly: an interpreter is functor-like, preserving enough source structure while mapping into a target semantic domain."]
+s flattened. It's just \"Data In → Interpreter → Data Out\". This removes the cyclomatic complexity "
+      [:h2 "The Pattern: Streams → Interpreters → Composability"]
+ion.blog:48:           "Remove the interpreter → the structure is just data."
+universal append-only fabric where interpreters are the primitive executors, making the rigid split a relic."],
+kernel-os.blog:29:           [:li "An interpreter is the only way meaning is extracted"]]
+-as-kernel-os.blog:240:           "An interpreter is a process, but without the overhead of a traditional process boundary."]
+d.blog:68:                    [:p "An interpreter is a function (itself a continuation) that subscribes to input streams and emits values to an output stream. To create a \"union,\" you don't 
+e-architecture.blog:88:           "Interpreters are the Maxwell's Demons observing the stream (see "
+n on a transport it detected. Such an interpreter is composed for a
+nterpretation.blog:267:           "Interpreters are mobile continuations that can evolve, migrate, and observe streams differently. "
+s-one-ast.blog:354:           "The interpreter is "
+            [:strong "Start with the Stream"]
+            " — All datoms are appended in causal order"]
+           [:li
+            [:strong "Define Interpreters"]
+            " — Each agent observes only a local segment of the stream"]
+           [:li
+            [:strong "Enforce Causality"]
+            " — Events form a partial order (Lamport-like clocks in "
+            [:a {:href "/dao-stream.chp"} "DaoStream"]
+            ")"]
+           [:li
+            [:strong "Preserve Reversibility"]
+            " — Global reconstruction must not produce paradoxes"]]
+            [:strong "Personal preference"]
+            ": Each developer sees their preferred style"]]
+          [:p
+           "The interpreter is "
+           [:strong "a setting, not a file edit"]
+           ". You're not changing code. You're changing how you view it."]
+          [:h3 "Refactoring Tools"]
+          [:p
+           "Refactoring tools operate on the AST, not text. \"Extract method\" moves an AST subtree. \"Rename variable\" updates datoms. The syntax rendering updates reactively based on the active interpreter."]
+          [:h2 "The Deeper Principle: Streams and Interpreters"]
+public/chp/blog/datomworld-as-kernel-os.blog-6-        "Datom.world erases the kernel/userspace boundary: "
+public/chp/blog/datomworld-as-kernel-os.blog-7-        [:strong "everything is streams and interpreters"]
+public/chp/blog/datomworld-as-kernel-os.blog:8:        ". Yin.vm continuations handle isolation without memory protection. The OS reduces to a universal append-only fabric where interpreters are the primitive executors, making the rigid split a relic."],
+public/chp/blog/datomworld-as-kernel-os.blog-9-       :content
+public/chp/blog/datomworld-as-kernel-os.blog-10-       [:section.blog-article
+--
+public/chp/blog/datomworld-as-kernel-os.blog-238-          [:h3 "Processes → Interpreters"]
+public/chp/blog/datomworld-as-kernel-os.blog-239-          [:p
+public/chp/blog/datomworld-as-kernel-os.blog:240:           "An interpreter is a process, but without the overhead of a traditional process boundary."]
+public/chp/blog/datomworld-as-kernel-os.blog-241-          [:h3 "Threads → Concurrent Continuations"]
+public/chp/blog/datomworld-as-kernel-os.blog-242-          [:p
+--
+public/chp/blog/plan9-datomworld.blog-66-                    [:p "Datom.world reimagines composition through a functional lens. Instead of stacking static directories, it uses Interpreters to transform dynamic streams."]
+public/chp/blog/plan9-datomworld.blog-67-
+public/chp/blog/plan9-datomworld.blog:68:                    [:p "An interpreter is a function (itself a continuation) that subscribes to input streams and emits values to an output stream. To create a \"union,\" you don't use a kernel mount; you use a Union Interpreter that merges two streams based on programmable logic (for example, prioritizing user config over system config)."]
+public/chp/blog/plan9-datomworld.blog-69-
+public/chp/blog/plan9-datomworld.blog-70-                    [:p "This transforms the world from a static hierarchy of files into a reactive directed acyclic graph (DAG) of state. When a fact changes anywhere in the system, it ripples through the interpreter chains instantly."]
+791-
+792-DaoStream defines only streams, cursors, and the operations above. Anything
+793:that transforms one stream into another is an interpreter — it reads via its
+794-own cursor and appends to an ordinary output stream — and that lives entirely
+795-outside this contract, needing no support from it. As in a Unix pipeline, the
+jolt is now a first-class host for yin.vm, superseding the Rust engine's
+compiled to wasm via jolt's portable Clojure runtime — written in Scheme,
+interpreter compiled in-instance (jolt's portable runtime on Gambit → C → wasm). The
+105:interpreters ... same wave function, different measurements"). The same
+116:independent, swappable interpreter rather than a hardcoded single
+1059:    interpreter consumes these constructors and produces the same values,
+1074:interpreter, which the old gate needed only because the kernel was not yet
+1257:interpreter compiled in-instance (jolt's portable runtime on Gambit → C → wasm). The
+1430:Missing artifacts use its own register interpreter. This is runtime linkage,
+1446:the in-instance register interpreter at any materialized boundary.
+1453:conformance method (oracle export discipline, the CLJS/Rust-interpreter/wasm/LLVM
+1515:and run inside wasm; require their interpreter dispatcher to pass the same pure
+1688:cost and end-to-end time against the same in-instance register interpreter.
+docs/agents/architecture.md
+docs/agents/build-n-test.md
+docs/design/dao.gui.v2.md
+docs/design/dao.gui.event.v2.md
+docs/design/dao.html.md
+docs/design/dao.nao.wgpu.md
+docs/design/dao.postgraphics.v7.md
+docs/design/dao.postgraphics.w3.md
+docs/design/dao.postgraphics.v5.md
+docs/design/dao.postgraphics.v10.md
+docs/design/dao.postgraphics.v11.md
+docs/design/dao.postgraphics.wgpu.md
+docs/design/dao.space.query.datomic-compat.md
+docs/design/dao.stream.flow.md
+docs/design/dao.star-standalone.md
+docs/design/dao.stream.flow.v2.md
+docs/design/dao.stream.browser.md
+docs/design/dao.stream.http.md
+docs/design/dao.stream.host-effects.md
+docs/design/datom.world.abi.md
+docs/design/dao.stream.http.upgrade.md
+docs/design/dao.stream.http.server.md
+docs/design/dao.stream.ws.md
+docs/design/yang.preludes.md
+docs/design/dao.wasm.md
+docs/design/dao.stream.waitset.implementation-plan.md
+docs/design/yin.vm.debruijn.register.md
+docs/design/yang.scheme.md
+docs/design/jolt.host.ffi.md
+docs/design/yin.repl-jolt-implementation.md
+docs/design/yang.wasm.md
+docs/design/yin.repl.dht-composition.md
+docs/design/yin.vm.engine.md
+docs/design/yin.vm.debruijn.targets.md
+public/chp/blog/daostar-unified-app-development.blog
+public/chp/blog/dao-nao-wgpu-triangle-tutorial.blog
+docs/orchestrator-log.md
+
+exec
+/bin/zsh -lc "rg -i 'interpreter' docs/design/{jolt.host.ffi,yin.vm.engine,dao.wasm,dao.postgraphics.v10}.md public/chp/blog/daostar-unified-app-development.blog | cut -c1-170; rg -i 'an \\*\\*interpreter|interpreters are queries|interpreter.{0,3}(=|≡) ' /tmp/interp-def-before | cut -c1-260; sed -n '785,801p' docs/design/dao.stream.md; rg -i 'interpreter' public/chp/blog/from-hilbert-space-to-godel.blog; rg -i 'interpreter' docs/design/yin.vm.debruijn.targets.md | head -12; head -20 docs/agents/format.md; git ls-files collab/dao-postgraphics/*7000000*findings* | tail -2" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 0ms:
+public/chp/blog/daostar-unified-app-development.blog:           "Once the application core speaks only semantic datoms and every rendering surface is a peer terminal inte
+public/chp/blog/daostar-unified-app-development.blog:            [:strong "Pipeline interpreters: "]
+public/chp/blog/daostar-unified-app-development.blog:            " capabilities), rate limiting, CORS headers, and routing run as explicit stream interpreters between ing
+docs/design/dao.wasm.md:| **B. Gambit C Backend → Wasm ([yang.wasm.md](./yang.wasm.md))** | Browser, Node, Wasmtime, or Wasmer | Whole `yin.vm` + Jolt portable runtime co
+docs/design/dao.postgraphics.v10.md:**Scope:** Portable core (`src/cljc/dao/postgraphics/`), host-boundary algebraic-effect handlers (`src/jolt/dao/postgraphics/`, `src/c
+docs/design/yin.vm.engine.md:Owner framing, 2026-11-17 (the Gambit route): the engine is the whole yin.vm interpreter
+docs/design/yin.vm.engine.md:lanes are the CLJS oracle and the in-instance interpreter under Node/Wasmtime/Wasmer.
+docs/design/yin.vm.engine.md:implementations and bridge interpreters;
+docs/design/yin.vm.engine.md:“One transition implementation, two dispatchers” applies to the Rust interpreter,
+docs/design/yin.vm.engine.md:4. On correlated response, terminal response-loss handling runs first, then `call-result` unwraps success/error, parked `call-id` is removed,
+docs/design/yin.vm.engine.md:or dropped artifact falls back to the in-instance register interpreter at any
+docs/design/yin.vm.engine.md:exported from R4 and extended for wasm lowering, wasm implementation of dao.stream, and runtime conformance, not a second reference interpret
+docs/design/yin.vm.engine.md:fabricate a wasm-only reference interpreter. Record the actual reference
+docs/design/yin.vm.engine.md:Wasmtime and Wasmer**, plus the shared native Rust interpreter and planned LLVM
+docs/design/yin.vm.engine.md:adapter test group without replacing format-level fixtures. The in-instance Rust interpreter and compiled dispatcher both pass each W
+docs/design/yin.vm.engine.md:boundary. Wasm adds wasm→Rust-interpreter and wasm→CLJS-interpreter fallback
+docs/design/jolt.host.ffi.md:**Open C1:** qualification on each actual Chez machine type/platform: full collection finishes while a watchdog-held C call is still active, 
+docs/design/jolt.host.ffi.md:| 12 | §9 W0b line 588 and §10 line 608 | Backend-specific static/GC/host proof gates and performance risks; retain Chez interpreter uncertai
+docs/design/jolt.host.ffi.md:| C1 | Chez per-platform collect-safe/static proof, interpreter machine types | Target-identified forced-GC and heartbeat/static fixtures; mi
+docs/design/dao.space.v0.md:35:Membership is **dynamic**: opening a member log (`ds/open!` through the handle) *is* joining the space; closing it leaves. Every writer owns its **own** log, so writes never contend or need routing — there is no shared write curs
+docs/design/dao.space.v0.md:387:- An **interpreter** defines an equivalence relation `~` on `E`; the **slice**
+public/chp/blog/ast-datom-streams-bytecode-performance.blog:563:           ". When programs are datom streams and interpreters are queries, the line between data and code, between structure and execution, between compile-time and run-time "
+docs/design/dao.space.md:592:Resolving the race, if resolution is wanted at all, is entirely an **interpreter-level policy
+docs/design/dao.space.discrete-to-continuous.md:153:### Step 4 — Different interpreters = different representations
+docs/design/dao.space.transactor.md:23:A transactor is an **interpreter over a stream, not a stream**
+public/chp/blog/many-syntaxes-one-ast.blog:478:            "streams + interpreters = flexibility without chaos"]
+altogether. Neither is ever converted into the eviction of acknowledged
+history. A transport whose every operation either completes its state
+transition or does not return therefore has no firing condition for
+`transport-error` and excludes it like any other outcome.
+
+## Composition
+
+DaoStream defines only streams, cursors, and the operations above. Anything
+that transforms one stream into another is an interpreter — it reads via its
+own cursor and appends to an ordinary output stream — and that lives entirely
+outside this contract, needing no support from it. As in a Unix pipeline, the
+pipe is dumb; the transforming happens in the processes on either end.
+
+A forwarder between streams is a single step (not a callback loop) over the
+transport-agnostic stream algebra. Because the stream never blocks, cadence is
+owned by the composition-supplied driver that repeatedly calls the step,
+yielding execution as needed by the host runtime.
+        "A note on the path from Hilbert spaces to infinity: structure versus semantics, incompleteness, unbounded recursion, and the ontological split between substrate and interpreter."],
+           [:li "The inner product is one interpreter among many."]
+            "Hilbert structure is one geometric interpreter over a vector domain."]]
+           "Meaning is in the invariant relation between structure and interpreter."]
+            "Is infinity a property of the substrate or a property of the interpreter?"]]
+           "Interpreters are finite rule systems. They may be recursive. But recursion does not create infinity, it presupposes it."]
+            "Hilbert space -> interpreter"
+            "Interpreter -> semantics"
+            "Infinity -> substrate vs interpreter"]]
+Direction B, Ribbit-style host: write one thin interpreter per target
+cheaper than an interpreter, because the target language supplies the two
+reference register interpreter the register design's R3 already
+envisages for its benchmark harness; section 7 makes that interpreter
+   interpreter, dispatch is the cost, and it dominates most in the slow
+3. The interpreter is the runtime path, so its speed is not Direction
+   reference register interpreter R3 already plans, exported by T0 as
+   untouched, since that interpreter is a test oracle, not a fourth
+   evaluator for consumers. If the owner declines the interpreter, the
+    | Python         | B only    | Interpreter in Python is the Ribbit     |
+interpreter are the same data. The driver is the T1 `run` loop with
+interpreter without conversion.
+---
+description: File and content format rules for datom.world — .chp/.blog EDN+Hiccup files, tables in .md files, and git commit message format
+---
+
+# FORMATS
+
+`.chp` and `.blog` files are EDN files with Hiccup markup.
+
+## Structure for .blog files
+
+```clojure
+#:blog{:title "Title Here"
+       :date #inst "YYYY-MM-DDTHH:MM:SS.000-00:00"
+       :abstract [:p "Abstract with hiccup markup..."]
+       :content [:section.blog-article
+                 [:div.section-inner
+                  [:article
+                   :$blog-title
+                   :$blog-date
+                   ;; Hiccup content here
+collab/dao-postgraphics/1797737000000-reviewer-ios-launcher-app.gemini-4-neon-high.findings.md
+collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md
+
+codex
+The baseline is 1,582 matching lines in 204 files. I found two places in Flow v2 that conflict with A9, plus a few blog passages that describe every interpreter as a process, continuation, or subscriber. I’ll narrow those claims and keep the historical and VM-specific wording intact.
+exec
+/bin/zsh -lc "tail -33 docs/agents/format.md; rg -n 'interpreter' docs/design/dao.stream.md | head; rg -i 'interpreter' /tmp/interp-def-before | rg -i 'jolt|gambit' | cut -c1-135; rg -i -o '.{0,45}(interpreter(s)? (can only|always|by definition|must be|=|:|is a|are a)|is an interpreter\\b).{0,65}' /tmp/interp-def-before | tail -36; which bb; date -u" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 0ms:
+| Column widths     | Columns that fit at their natural width stay unwrapped; wide columns      |
+|                   | share the remaining budget proportionally to their content                |
++-------------------+---------------------------------------------------------------------------+
+| Wrapping          | Long cell content word-wraps onto continuation lines that carry only the  |
+|                   | wrapped column; other columns are blank on continuation lines; an         |
+|                   | unbreakable token longer than its column hard-breaks at the column edge   |
++-------------------+---------------------------------------------------------------------------+
+
+The example table above is itself in the format: `docs/agents/team.md` and
+`docs/design/yin.vm.universal-continuation-format.md` are the reference
+instances (the previous second instance, the v3 `yin.vm.semantic.md`, was
+deleted at the 2026-10-15 cutover and its replacement carries no border
+tables).
+
+## Git commit messages
+
+This is a repository-wide convention, not specific to any one role. Commit
+subjects use:
+
+```text
+<type>[(<scope>)]: <lowercase imperative summary>
+```
+
+`type` is one of `docs|feat|fix|refactor|perf|test|build|chore`. An optional
+body explains non-obvious behavior or invariants; omit it when the subject
+line is self-explanatory. Use no trailing period on the subject line. Merge
+commits are exempt from this format. Never add `Co-Authored-By`, including
+LLM attribution, to any commit in this repository.
+
+Whether and when a commit is *allowed* to happen (review requirements,
+authorization, undoing an unauthorized commit) is role-specific policy, not
+format — see [`roles/orchestrator.md`](roles/orchestrator.md)'s Coordination
+contract for the orchestrator's own gating rules.
+27:- **Which interpreter observes them** is not recorded — a registry of who
+29:- **When an interpreter runs** is not its decision — "do not introduce
+45:5. A **cursor** is immutable interpreter-owned observation state for one
+79:- A runtime may drive an interpreter, but DaoStream does not require a runtime.
+201:cadence belongs to the runtime driving the interpreters, and a readiness
+208:concern of the interpreter or the runtime driving it, not of the stream.
+245:interpreter uses only that declared surface, and attaching to what it already
+289:  first is a fact for an interpreter to record.
+363:later, which is an ordinary interpreter over streams, not an operation here.
+433:An interpreter may still use one, on the same terms as any other thing a
+docs/design/jolt.host.ffi.md:186:**Open C1:** qualification on each actual Chez machine type/platform: full collection finishes while a
+docs/design/jolt.host.ffi.md:263:| 12 | §9 W0b line 588 and §10 line 608 | Backend-specific static/GC/host proof gates and performance 
+docs/design/jolt.host.ffi.md:296:| C1 | Chez per-platform collect-safe/static proof, interpreter machine types | Target-identified forc
+docs/orchestrator-log.md:14216:  compiled to C (Gambit) and then to wasm — the whole-interpreter-in-guest architecture, not
+docs/orchestrator-log.md:14250:  Gambit") with a normative framing note — engine = whole interpreter in-instance (no host
+docs/design/dao.postgraphics.v5.md:446:No benchmark was run for this design. R4 W2's ≤2 ms steady-state encode gate is specifically mac
+public/chp/blog/yin-yang-gambit-ribbit.blog:42:             [:td "Stream‑based physics: the datom stream is the wave function; interpre
+public/chp/blog/yin-yang-gambit-ribbit.blog:76:             [:td "Scheme source → RVM bytecode (compact, specialized). The compiler (" 
+public/chp/blog/yin-yang-gambit-ribbit.blog:101:             [:td "Single‑threaded interpreter. No built‑in concurrency; relies on host
+public/chp/blog/yin-yang-gambit-ribbit.blog:181:            " when footprint and host‑language reach matter most: educational tools, em
+docs/design/dao.postgraphics.wgpu.md:608:- **iOS interpreter-mode Chez**: the exact machine-type names (`tpb64l`/`pb64l` class) are unc
+docs/design/dao.nao.wgpu.md:181:  `:wgpu-rs` the Jolt implementation, and `:mock` the command-map interpreter.
+docs/design/dao.postgraphics.v10.md:4:**Scope:** Portable core (`src/cljc/dao/postgraphics/`), host-boundary algebraic-effect handlers 
+docs/design/dao.wasm.md:60:| **B. Gambit C Backend → Wasm ([yang.wasm.md](./yang.wasm.md))** | Browser, Node, Wasmtime, or Wasmer | Who
+docs/design/yin.vm.engine.md:377:Owner framing, 2026-11-17 (the Gambit route): the engine is the whole yin.vm interpreter
+docs/design/yin.repl-jolt-implementation.md:1188:The parser interpreter composes over in-memory source/CST streams with canonical
+docs/design/dao.postgraphics.w3.md:29:- `src/jolt/dao/postgraphics/wgpu.jolt` provides the 18 `defcfn` FFI bindings and thin copy-in he
+docs/design/dao.postgraphics.w3.md:48:| `dao.postgraphics.wgpu` | `src/jolt/dao/postgraphics/wgpu.jolt` | **amend** | Add `execute-effe
+docs/design/dao.postgraphics.w3.md:437:### 4.2 WGSL Transport Choice & `wgpu.jolt` Effect Interpreter (Resolving B2)
+docs/design/dao.postgraphics.w3.md:682:4. **Slice W3-c — WGSL Shaders, Renderer Integration, `wgpu.jolt` Effect Interpreter & Native `V
+docs/design/dao.stream.http.server.md:158:5. Verify a standalone non-`dao.html` HTTP composition (with at least one pipeline gate inter
+docs/design/yin.vm.debruijn.register.md:1257:interpreter compiled in-instance (jolt's portable runtime on Gambit → C → wasm). The
+docs/design/datom.world.abi.md:61:wasm instance: the whole yin.vm interpreter (jolt's portable runtime on Gambit → C → wasm) and its st
+-to-continuous.md:153:### Step 4 — Different interpreters = different representations
+ao.stream.datagram.md:32:NATs. Each of those is an interpreter above it.
+space.schema.datomic.md:177:This metadata-op interpreter is a prerequisite. Preserving `m >= 16` rows as
+    [:h2 "Everything Is a Stream, Everything Is an Interpreter"]
+omworld-as-kernel-os.blog:240:           "An interpreter is a process, but without the overhead of a traditional process bound
+uijn.targets.md:715:   untouched, since that interpreter is a test oracle, not a fourth
+tomworld.blog:68:                    [:p "An interpreter is a function (itself a continuation) that subscribes to input stream
+docs/design/dao.space.metaphors.md:29:Each interpreter is a different lens, so the same pulses yield many distinct classical
+.md:469:rising gap rate, shrink when quiet — is an interpreter reading its own
+log:160:           "Who waits, and how long, is an interpreter or runtime decision made " [:em "above"] " the stream. The subst
+d:2262:  is no privileged node: the external interpreter is a peer of the
+ge consumes them. It does not follow that an interpreter must be written in a different implementation language. Self-hosting alo
+-and-types.blog:112:          [:h2 "Checking Is an Interpreter with Authority"]
+ary consequences of the substrate. If the VM is an interpreter over streams, then migration is just re-pointing that interprete
+middleware.md:81:drops elements does not: it is an interpreter that forwards into a new
+ t, m; variable‑length bytes for a, v). This is an interpreter‑level optimization; the transport stays generic.
+docs/design/datom.md:16:A query is an interpreter: it decides what a tuple means, and no tuple carries an interpre
+.vm.debruijn-projection.md:28:The projection is an interpreter over plain AST datoms. It does not execute
+lities:"] " Security tokens specifying which interpreters are authorized to process the datom."]
+sign/dao.postgraphics.v11.md:250:           :interpreter :hash/contrast-v2 :profile :profile/contrast
+v11.md:252: :derivation {:source :root/menu :interpreter :hash/contrast-v2
+.v11.md:320:                                :interpreter :hash/yang-postgraphics-wgpu-lowering
+ probability- or frontier-based relay policy is an interpreter change,
+eam.flow.md:378:| Root | `:version :streams :interpreters :interpreter-order` |
+:793:that transforms one stream into another is an interpreter — it reads via its
+803:Flow control (a reader pausing a sender) is an interpreter's concern. A pause
+.blog:310:           "Because the dispatcher is an interpreter, you gain several \"superpowers\" that traditional FFI lacks:"]
+ng.blog:355:           "Since the Dispatcher is an interpreter, the \"language\" it speaks is the "
+a-crisis.blog:83:          [:h3 "2. Software is an Interpreter, Not a Silo"]
+    "In traditional systems, the compiler or interpreter is a "
+m-daospace-architecture.blog:80:           " is an interpreter that subscribes to the datom stream and continuously builds effi
+its.blog:26:            [:strong "Everything is an Interpreter"]
+on-limits.blog:400:              "Each agent is an interpreter with limited bandwidth to the global stream"]]
+am. Everything is a continuation. Everything is an interpreter."]
+re-vs-interpretation.blog:163:           "If interpreters are always required, how do they originate? This seems circular: "
+axes-one-ast.blog:478:            "streams + interpreters = flexibility without chaos"]
+bb not found
+Tue Dec 22 08:33:21 UTC 2026
+
+exec
+/bin/zsh -lc "sed -n '72,84p' docs/design/dao.stream.md; sed -n '78,89p' public/chp/blog/from-hilbert-space-to-godel.blog; rg -i 'interpreter' public/chp/blog/datomworld-as-kernel-os.blog | head -14; rg 'interpreter' docs/design/dao.space.md | head; ls ~/.m2/repository/org/clojure/clojure/*/*.jar | tail -2; git rev-parse --short HEAD" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 0ms:
+
+## Invariants
+
+- Stream elements are data. DaoStream assigns them no intrinsic meaning.
+- Reading is non-destructive. A reader advances its own cursor, not the stream.
+- Multiple cursors may observe the same retained value independently.
+- Interpreters own cursors and decide when to call `next`.
+- A runtime may drive an interpreter, but DaoStream does not require a runtime.
+- Closing a stream changes future availability but does not itself erase
+  retained history.
+- Retention may be bounded. A cursor over evicted history receives a gap
+  outcome as data; the reader decides what missing data means.
+- All expected operational outcomes are data, not exceptions or callbacks.
+          [:h2 "7. The Core Ontological Fork"]
+          [:p "The real question became:"]
+          [:p
+           [:em
+            "Is infinity a property of the substrate or a property of the interpreter?"]]
+          [:p "You concluded: infinity belongs to the substrate."]
+          [:p
+           "Interpreters are finite rule systems. They may be recursive. But recursion does not create infinity, it presupposes it."]
+          [:p "This is a realist position about unbounded structure."]
+          [:h2 "8. The Deep Insight"]
+          [:p "Unbounded recursion is the fault line."]
+          [:p "If a system supports:"]
+       "Datom.World as an Operating System: A Kernel Built From Streams, Interpreters, and Yin.vm Isolation",
+        [:strong "everything is streams and interpreters"]
+        ". Yin.vm continuations handle isolation without memory protection. The OS reduces to a universal append-only fabric where interpreters are the primitive executors, making the rigid split a relic."],
+           "But as systems grow more distributed, virtualized, and interpreter-driven, the rigid kernel/userspace split starts to feel like a relic. Datom.world takes a different approach—one where the boundary becomes fluid, and where streams and continuations replace global state as the core abstraction."]
+          [:h2 "Everything Is a Stream, Everything Is an Interpreter"]
+           [:li "An interpreter is the only way meaning is extracted"]]
+           "This makes Datom.world closer to Plan 9's philosophy than Unix, but even Plan 9 still assumed processes living in user space making system calls into a privileged kernel. Datom.world erases this barrier by reducing the OS to a universal, shared stream fabric and making interpreters—running in Yin.vm—the primitive executors of all computation."]
+           [:li "it can be forced by another interpreter"]]
+            "interpreters whose streams have special semantics, or"]
+            "interpreters that sit at low-level paths (e.g. device paths), or"]
+            "interpreters executed in a more trusted environment (e.g. physical hardware, firmware, or a constrained container)"]]
+           "Yin.vm does not need a syscall table because every subsystem—device drivers, services, apps—is just an interpreter over streams."]
+           [:strong "It's an operating system for interpreters."]
+           "These paths are simply streams with special interpreters attached."]
+Datom.world's broader moduli space of database interpreters (see
+  are useful *local read ergonomics* over an interpreter's own materialized views, but they sit
+- **Query (read)** — **the [`dao.space.query`](#the-query-library) library any interpreter
+  in-process, per-interpreter — Datomic's Peer model, as a library rather than a
+Because the tuple space lives in the interpreter, DaoSpace accepts immutable
+Pattern matching and Datalog are a **library** (`dao.space.query`) that any interpreter
+Datom interpreters expose one physical d5 source through `(query/current
+interpreter `f`.
+- **Controlled (push-interpreter-to-data / confined):** when fine-grained per-datom control
+  submits a governed interpreter (a `yin.vm` AST) wrapped in a capability; it runs in a
+/Users/sto/.m2/repository/org/clojure/clojure/1.12.4/clojure-1.12.4.jar
+/Users/sto/.m2/repository/org/clojure/clojure/1.12.5/clojure-1.12.5.jar
+2ab3a6d4d
+
+exec
+/bin/zsh -lc "cat >/tmp/interp-sweep.py <<'PY'
+from pathlib import Path
+d=Path('docs/design')
+b=Path('public/chp/blog')
+brief=next(Path('collab/dao-postgraphics').glob('1797922500000*.prompt.md')).read_text()
+definition=brief.split('\\n> **An interpreter')[1].split('\\n\\n')[0]
+definition='**An interpreter'+definition.replace('\\n> ','\\n')
+def edit(p,a,z):
+ s=p.read_text()
+ assert s.count(a)==1,a
+ p.write_text(s.replace(a,z))
+p=d/'dao.stream.flow.v2.md'
+edit(p,'''An interpreter is a unary stream transformation: conceptually
+   "'`stream → stream`, implemented as a pure reducer `(state, item) → (state, emits)`.'"''','''A stage applies an [interpreter](#interpreter) to each value.
+   Flow lifts a plain function into a reducer unless the stage declares its own.''')
+s=p.read_text()
+edit(p,s[s.index('An interpreter is any unary'):],'''#### Interpreter
+
+'''+definition+'''
+
+"'`pipe` wraps bare functions automatically and faults on throws. Functions with a
+`:reducer-map` and reducer stage maps pass through unwrapped. Declare a reducer
+for stages such as wgpu or a compiler with an error cap. Flow owns cursors,
+pumping, backpressure and settlement.
+'"''')
+p=d/'dao.stream.md'
+edit(p,'- Interpreters own cursors and decide when to call "'`next`.'"','- Readers own cursors and decide when to call "'`next`.'"')
+s=p.read_text()
+edit(p,s[s.index('Anything\\nthat transforms'):s.index('As in a Unix pipeline')],'''In a
+pipe, Flow reads via its cursor, applies the [interpreter](./dao.stream.flow.v2.md#interpreter)
+and appends emitted values to an ordinary output stream outside this contract.
+''')
+p=d/'dao.postgraphics.v11.md'
+edit(p,'### 5.0 Selection and lossless static compilation\\n','''### 5.0 Selection and lossless static compilation
+
+The manifest’s "'`:interpreter` identifies the lowering function described by [Flow v2, A9](./dao.stream.flow.v2.md#interpreter).
+'"'''.replace('the lowering function described by','the lowering function in the sense of'))
+edit(b/'plan9-datomworld.blog','An interpreter is a function (itself a continuation) that subscribes to input streams and emits values to an output stream.','A pipe feeds each value to an interpreter and writes the results to an output stream.')
+edit(b/'structure-vs-interpretation.blog','Interpreters are mobile continuations that','Interpreters running as mobile continuations')
+edit(b/'from-hilbert-space-to-godel.blog','Interpreters are finite rule systems.','Here we describe interpreters with finite sets of rules.')
+edit(b/'many-syntaxes-one-ast.blog','\"The interpreter is \"',' \"Your choice of interpreter is \"'.strip())
+edit(b/'ast-datom-streams-bytecode-performance.blog','and interpreters are queries','and queries serve as interpreters')
+p=b/'datomworld-as-kernel-os.blog'
+edit(p,'where interpreters are the primitive executors','where Yin.vm runs interpreters')
+edit(p,'making interpreters—running in Yin.vm—the primitive executors of all computation','letting Yin.vm run interpreters over it')
+edit(p,'An interpreter is a process, but without','An interpreter plays the role of a process without')
+PY
+python3 /tmp/interp-sweep.py; git diff --stat; git diff --check; rg -n 'Interpreters running' public/chp/blog/structure-vs-interpretation.blog; git diff docs/design/dao.stream.md; rg 'interpreter' docs/design/dao.postgraphics.v11.md | tail -2; which java" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 2408ms:
+ docs/design/dao.postgraphics.v11.md                |  2 ++
+ docs/design/dao.stream.flow.v2.md                  | 33 +++++++++++++---------
+ docs/design/dao.stream.md                          | 10 +++----
+ .../ast-datom-streams-bytecode-performance.blog    |  2 +-
+ public/chp/blog/datomworld-as-kernel-os.blog       |  6 ++--
+ public/chp/blog/from-hilbert-space-to-godel.blog   |  2 +-
+ public/chp/blog/many-syntaxes-one-ast.blog         |  2 +-
+ public/chp/blog/plan9-datomworld.blog              |  2 +-
+ public/chp/blog/structure-vs-interpretation.blog   |  2 +-
+ 9 files changed, 35 insertions(+), 26 deletions(-)
+267:           "Interpreters running as mobile continuations can evolve, migrate, and observe streams differently. "
+diff --git a/docs/design/dao.stream.md b/docs/design/dao.stream.md
+index 1252ff063..6cf8e3d68 100644
+--- a/docs/design/dao.stream.md
++++ b/docs/design/dao.stream.md
+@@ -75,7 +75,7 @@ consume no handle and produce one.
+ - Stream elements are data. DaoStream assigns them no intrinsic meaning.
+ - Reading is non-destructive. A reader advances its own cursor, not the stream.
+ - Multiple cursors may observe the same retained value independently.
+-- Interpreters own cursors and decide when to call `next`.
++- Readers own cursors and decide when to call `next`.
+ - A runtime may drive an interpreter, but DaoStream does not require a runtime.
+ - Closing a stream changes future availability but does not itself erase
+   retained history.
+@@ -789,10 +789,10 @@ transition or does not return therefore has no firing condition for
+ 
+ ## Composition
+ 
+-DaoStream defines only streams, cursors, and the operations above. Anything
+-that transforms one stream into another is an interpreter — it reads via its
+-own cursor and appends to an ordinary output stream — and that lives entirely
+-outside this contract, needing no support from it. As in a Unix pipeline, the
++DaoStream defines only streams, cursors, and the operations above. In a
++pipe, Flow reads via its cursor, applies the [interpreter](./dao.stream.flow.v2.md#interpreter)
++and appends emitted values to an ordinary output stream outside this contract.
++As in a Unix pipeline, the
+ pipe is dumb; the transforming happens in the processes on either end.
+ 
+ A forwarder between streams is a single step (not a callback loop) over the
+The manifest’s `:interpreter` identifies the lowering function in the sense of [Flow v2, A9](./dao.stream.flow.v2.md#interpreter).
+                                :interpreter :hash/yang-postgraphics-wgpu-lowering
+/opt/homebrew/opt/openjdk@17/bin/java
+
+exec
+/bin/zsh -lc "rg -n 'reducer-map|defn pipe' src/cljc/dao/stream/*.cljc | head; tail -21 docs/design/dao.stream.flow.v2.md; rg -n 'interpreter' docs/design/dao.stream.md | head -11; cat >/tmp/interp-count.py <<'PY'
+from collections import Counter
+import re
+counts=Counter()
+for row in open('/tmp/interp-def-before'):
+ f,n,s=row.rstrip().split(':',2)
+ name=f.split('/')[-1]
+ s=s.lower()
+ k='a'
+ if re.search(r'interpreter[- ](specific|owned|level|dependent|boundary|policy|scope|identity|revision|implementation|binding)|per.interpreter|:interpreter|interpreter-order|interpreter\\.clj|interpreter[s]?\\.blog|interpreter[s]?\\b.{0,5}(own|decide|responsib)|scope belongs|interpretation creates|interpreter.s (own|concern)|interpreters? (can|may) |interpreter[ -]mode',s) or 'orchestrator-log' in f or 'metaphor' in f or re.search('maxwell|hilbert|large-cardinal|unitarity|dimensional-gradients|leibnitz|path-integral|discrete-to-continuous|geometry-for-llm',name): k='c'
+ if re.search('debruijn.(targets|register|stack)|yin.vm.engine|yang.wasm|jolt.host.ffi|yin-dart|six-engines|bytecode-performance|yin-yang-gambit',name) or re.search(r'(register|bytecode|rust|python|ast|reference|scheme|cesk|yin.vm|wasm|cljs|in-instance|host-native|chez|tree.walking|vm) (\\w+ )?interpreter\\b|interpreter.{0,15}(executes the program|dispatch|machine type|cesk|aot.compiled)',s): k='runtime'
+ if re.search('an interpreter is (a unary|any unary|a process|a function)|interpreters are (mobile continuations|finite rule systems|queries|the primitive executors)|primitive executors of all|that transforms one stream into another|"'^. interpreters own cursors|''^ +"the interpreter is "'"',s):k='d'
+ counts[name.split('.')[-1],k]+=1
+ if k=='d':print(name,n)
+print(counts)
+PY
+python3 /tmp/interp-count.py; java -cp \""'$(find ~/.m2/repository/org/clojure/{clojure,spec.alpha,core.specs.alpha} -name '"'*.jar' | paste -sd ':' -)\" clojure.main -e '(require (quote clojure.edn)) (doseq [f *command-line-args*] (assert (map? (clojure.edn/read-string (slurp f)))) (println f))' -- "'$(git diff --name-only -- public)' in /Users/sto/workspace/datomworld-interp-def
+ exited 1 in 1020ms:
+
+### A9 — plain unary functions are interpreters by default (owner directive 2026-12-22)
+
+#### Interpreter
+
+**An interpreter is a curried function.** Applied to a value it answers a value. A
+partially-applied n-ary function is an interpreter for its remaining argument. Placed in a
+pipe, an interpreter interprets a dao.stream: flow delivers each value of the stream to it
+and publishes the state the pipe reaches at settlement. That final state is interpreted as
+an algebraic effect only at the boundary (never inside flow or pipe). Returning nil drops
+the value (filter form). Stateful or aggregating interpreters take the declared reducer
+form `(state, item) → {state, emit}` as the escape hatch (A9); control items (:seal,
+:complete) are visible only to reducer-form interpreters.
+Instances: `inc` is an interpreter; a partially-applied parser awaiting its input is one;
+the Jolt runtime is one (program → state → input → next state + boundary effects) — the
+runtime executes interpreters; it is not a different concept.
+
+`pipe` wraps bare functions automatically and faults on throws. Functions with a
+`:reducer-map` and reducer stage maps pass through unwrapped. Declare a reducer
+for stages such as wgpu or a compiler with an error cap. Flow owns cursors,
+pumping, backpressure and settlement.
+27:- **Which interpreter observes them** is not recorded — a registry of who
+29:- **When an interpreter runs** is not its decision — "do not introduce
+45:5. A **cursor** is immutable interpreter-owned observation state for one
+79:- A runtime may drive an interpreter, but DaoStream does not require a runtime.
+201:cadence belongs to the runtime driving the interpreters, and a readiness
+208:concern of the interpreter or the runtime driving it, not of the stream.
+245:interpreter uses only that declared surface, and attaching to what it already
+289:  first is a fact for an interpreter to record.
+363:later, which is an ordinary interpreter over streams, not an operation here.
+433:An interpreter may still use one, on the same terms as any other thing a
+439:than on a transport it detected. Such an interpreter is composed for a
+dao.stream.flow.v2.md 22
+dao.stream.flow.v2.md 144
+ast-datom-streams-bytecode-performance.blog 563
+from-hilbert-space-to-godel.blog 85
+datomworld-as-kernel-os.blog 8
+datomworld-as-kernel-os.blog 37
+datomworld-as-kernel-os.blog 240
+plan9-datomworld.blog 68
+dao.stream.md 78
+dao.stream.md 793
+structure-vs-interpretation.blog 267
+many-syntaxes-one-ast.blog 354
+Counter({('md', 'a'): 601, ('blog', 'a'): 484, ('blog', 'c'): 176, ('md', 'c'): 167, ('md', 'runtime'): 80, ('blog', 'runtime'): 30, ('chp', 'a'): 27, ('blog', 'd'): 8, ('chp', 'c'): 4, ('md', 'd'): 4, ('chp', 'runtime'): 1})
+public/chp/blog/ast-datom-streams-bytecode-performance.blog
+public/chp/blog/datomworld-as-kernel-os.blog
+public/chp/blog/from-hilbert-space-to-godel.blog
+public/chp/blog/many-syntaxes-one-ast.blog
+public/chp/blog/plan9-datomworld.blog
+public/chp/blog/structure-vs-interpretation.blog
+Execution error (FileNotFoundException) at java.io.FileInputStream/open0 (FileInputStream.java:-2).
+-- (No such file or directory)
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-2886073545909094605.edn
+
+exec
+/bin/zsh -lc "sed \"s/if k=='d':print(name,n)/if k=='runtime':print(name,n,re.search('.{0,20}interpreter.{0,16}',s)[0])/\" /tmp/interp-count.py | python3 | grep -vE 'debruijn|yin.vm.engine' | head -65; rg -n 'reducer-map' collab/dao-postgraphics/*pipe*prompt*; sed -n '42,50p;452,459p' docs/design/dao.stream.md; git status --short" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 614ms:
+faq.chp 320 ains as a reference interpreter. see "
+jolt.host.ffi.md 186  after release. ios interpreter-mode types and 
+jolt.host.ffi.md 263  risks; retain chez interpreter uncertainty as 
+jolt.host.ffi.md 296 -safe/static proof, interpreter machine types |
+orchestrator-log.md 8511 opology (jvm parser interpreter -> cst stream -
+ast-datom-streams-bytecode-performance.blog 17           "bytecode interpreters are fast. ast 
+ast-datom-streams-bytecode-performance.blog 31 raditional bytecode interpreters achieve high p
+ast-datom-streams-bytecode-performance.blog 41            "the interpreter loop directly i
+ast-datom-streams-bytecode-performance.blog 54    "traditional ast interpreters suffer from th
+dao.postgraphics.v5.md 25 r graph, rust scene interpreter, native animati
+cesk-space-optimization.md 57 dinary tree-walking interpreter at ~2x register
+the-tao-architecture.blog 114  by a scalar yin.vm interpreter on a cpu core."
+dao.gui.v2.md 65 nd address ios chez interpreter overhead) witho
+yin-yang-gambit-ribbit.blog 42  the wave function; interpreters project differ
+yin-yang-gambit-ribbit.blog 76 anguage‑specific vm interpreters that execute t
+yin-yang-gambit-ribbit.blog 101 td "single‑threaded interpreter. no built‑in co
+yin-yang-gambit-ribbit.blog 181 hon repl, or prolog interpreter.”"]]
+dao.postgraphics.wgpu.md 548 staticlib | metal | interpreter-mode machine ty
+a-tale-of-six-engines.blog 82 s vm is an isolated interpreter. it receives th
+a-tale-of-six-engines.blog 187 mulation, but as an interpreter of passive rela
+a-tale-of-six-engines.blog 191 ngine was simply an interpreter reading passive
+a-tale-of-six-engines.blog 617 ally typed bytecode interpreter (gdscript) trav
+a-tale-of-six-engines.blog 755 anaged by a routing interpreter that demuxes sp
+yang.scheme.md 38 core scheme lowerer interpreter (yang.scheme.lo
+yang.scheme.md 352  -> yin uast stream interpreter + assignment co
+dao.agent.mcp.server.md 44   | interpreter (tool dispatch)
+yin-dart.blog 44 trong "implement an interpreter that runs on da
+yin-dart.blog 49 ets datom asts. the interpreter code is fixed a
+yin-dart.blog 60 ret everywhere. the interpreter itself leverage
+yin-dart.blog 65 ──┐ │\n│  │  yin.vm interpreter (cesk machine) 
+yin-dart.blog 70       "implementing interpreters with explicit 
+yin-dart.blog 132 e dart code (yin.vm interpreter) stays fixed. o
+yin-dart.blog 158 ast datoms, and the interpreter "
+yin-dart.blog 171  functions that the interpreter calls directly.
+yin-dart.blog 189      │\n│  - yin.vm interpreter                
+yin-dart.blog 207 smtime embed a wasm interpreter in native appli
+yin-dart.blog 262 hree platforms. the interpreter runs wherever c
+yin-dart.blog 282 ] " for writing the interpreter and compiler (p
+yin-dart.blog 309        ". the fixed interpreter provides a stab
+yang.wasm.md 48 engine is the whole interpreter, in-instance.**
+yang.wasm.md 180 t rule for the rust interpreter lane. the wasm 
+yang.wasm.md 286 | one interpreter loop over instr
+yang.wasm.md 287 generated code than interpreter; indirect dispa
+yang.wasm.md 324 inued by the owning interpreter from the same s
+yang.wasm.md 325 interpreter fallback fixtur
+yang.wasm.md 454 ns. the in-instance interpreter reaches those s
+yang.wasm.md 507 same in-instance interpreter; cache preparat
+yang.wasm.md 525 n-instance register interpreter; no compiler or
+yang.wasm.md 549 he same in-instance interpreter; coalesce/struc
+dao.space.security.md 37 rational* in a cesk interpreter (owner-host / t
+dao.space.security.md 45 ationally in a cesk interpreter (owner-host / t
+yin-vm-vs-unison.blog 106 son can host a cesk interpreter over datoms, a 
+dao.postgraphics.w3.md 713 *risk*: chez scheme interpreter mode on ios (w5
+beyond-ffi-yin-vm-datom-streaming.blog 332 h "yin.vm (bytecode interpreter)"]
+datom.world.abi.md 61 e: the whole yin.vm interpreter (jolt's portabl
+Counter({('md', 'a'): 601, ('blog', 'a'): 484, ('blog', 'c'): 176, ('md', 'c'): 167, ('md', 'runtime'): 80, ('blog', 'runtime'): 30, ('chp', 'a'): 27, ('blog', 'd'): 8, ('chp', 'c'): 4, ('md', 'd'): 4, ('chp', 'runtime'): 1})
+   every handle and descriptor for one stream.
+4. A **portable descriptor** is reachability data used to attach to an existing
+   stream; it includes the logical-stream identity but is not that identity.
+5. A **cursor** is immutable interpreter-owned observation state for one
+   logical stream.
+
+Creation is not attachment. A descriptor is not a creation specification or an
+identity. A handle is not portable identity. A cursor is not handle-owned
+state. A cursor is a value and has no identity of its own: a VM that lets
+promise and has no reader surface: its inbound events are deposited by the
+host's adapter onto the stream the host composition wired for that boundary
+— where the reading model applies in full. The log lives beside such a
+transport, composed explicitly by the host, never hidden inside the
+transport. A deposit destination must admit every valid boundary event per
+its declared retention; wiring one that can refuse is a host assembly
+defect. Deposit admission is declared, never interrogated: the contract's
+public surface has no way to ask a handle its retention policy. A constructor
+ M docs/design/dao.postgraphics.v11.md
+ M docs/design/dao.stream.flow.v2.md
+ M docs/design/dao.stream.md
+ M public/chp/blog/ast-datom-streams-bytecode-performance.blog
+ M public/chp/blog/datomworld-as-kernel-os.blog
+ M public/chp/blog/from-hilbert-space-to-godel.blog
+ M public/chp/blog/many-syntaxes-one-ast.blog
+ M public/chp/blog/plan9-datomworld.blog
+ M public/chp/blog/structure-vs-interpretation.blog
+
+codex
+The definition and both cross-references are in place. Neither AGENTS.md nor datom.world.md has a glossary. The Jolt-related passages I checked already distinguish the runtime from hosted evaluators and effect handlers, so I’m leaving those names alone. I’ll verify the site files and counts before committing.
+exec
+/bin/zsh -lc "rg -n 'owned by the interpreter|interpreter-owned|interpreter that holds' docs/design/dao.stream.md; head -35 collab/dao-postgraphics/1797916800000*prompt*; rg -i 'interpreter' docs/design/yin.vm.debruijn.stack.md; rg -i 'interpreter' docs/agents/architecture.md; git diff --numstat" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 217ms:
+45:5. A **cursor** is immutable interpreter-owned observation state for one
+504:A cursor is an immutable value owned by the interpreter that holds it.
+Created-GMT: 2026-12-22 06:20:00 GMT
+Created-Local: 2026-12-22 13:20:00 +07
+Coding-Agent: qwen-cli
+Session-ID: pending
+
+# Task: Implement dao.stream.pipe — the unix-pipe ergonomics layer over dao.stream.flow
+
+Role: DaoStream and Distributed Protocol Engineer (`docs/agents/roles/stream-engineer.md`)
+
+## Purpose (owner directive, verbatim intent)
+
+Unix pipes are the target ergonomics: `a | b | c`. dao.stream.flow has the pipe SYNTAX (the inert `(-> streams-and-callables ...)` topology) but lacks the SHELL — the component that creates the pipes, connects them, and blocks until completion. dao.stream.pipe IS that shell.
+
+The law this layer must obey: flow stays payload-agnostic — pipe knows nothing about any payload (it never interprets domain values). Both compilation pipelines and rendering pipelines are instances of the same abstraction (pure functional transformation whose final state is interpreted as an algebraic effect at the boundary); pipe must serve both WITHOUT knowing either exists. Diagnostics are just a second output port. Domain verdicts (:premature-end etc.) stay in interpreters/consumers.
+
+## Contract to implement (new namespace `dao.stream.pipe`, file `src/cljc/dao/stream/pipe.cljc`)
+
+```clojure
+(pipe/run input-writer-or-readable stage* output-sink-or-nil)
+```
+
+- Blocks until settlement (input writer closed + all outputs drained or faulted). Returns
+  `{:disposition :complete | :partial :reason ... :outputs {:out-0 [...] :out-1 [...] ...} :runtime ...}`.
+- Creates ALL wiring itself: intermediate memory logs, ingress boundary, egress logs, the lifecycle log,
+  boundary-writers map, the full normalize/boot!/step!/close! protocol per the codex spec-review findings
+  (collab/dao-postgraphics/1797914376161...spec-review.gpt-6.2-sol.findings.md — READ IT IN FULL; its
+  topology, retry, and settlement corrections are binding for pipe's internals).
+- Input: the caller passes something readable; pipe owns the writer and CLOSES IT = EOF (the
+  `echo hi | wc` act). Accept the simplest input form that works (a collection to write-then-close,
+  or a writer handle — state your choice).
+- Output: if a sink (writer handle) is provided per port, emits stream there; otherwise collects in
+  memory and returns in :outputs.
+- Fault semantics = flow's own: a stage throwing settles downstream :partial :producer-fault
+  (pipe adds nothing domain-specific).
+- Bounds every internal loop; resumes from ::flow/pending on close!; returns ::flow/ok outcome or
+an interpreter above streams, callbacks are never retained, effects are
+    |                          | remain separate interpreters (§1, §7.2).   |
+unavailable, the linked interpreter parks its explicit continuation and emits a
+  A stream's order is declared by its descriptor or interpreter.
+Eval is the VM: no hidden interpreter, AST execution is explicit.
+Same datoms, multiple interpreters.
+2	0	docs/design/dao.postgraphics.v11.md
+20	13	docs/design/dao.stream.flow.v2.md
+5	5	docs/design/dao.stream.md
+1	1	public/chp/blog/ast-datom-streams-bytecode-performance.blog
+3	3	public/chp/blog/datomworld-as-kernel-os.blog
+1	1	public/chp/blog/from-hilbert-space-to-godel.blog
+1	1	public/chp/blog/many-syntaxes-one-ast.blog
+1	1	public/chp/blog/plan9-datomworld.blog
+1	1	public/chp/blog/structure-vs-interpretation.blog
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('docs/design/dao.stream.md')
+s=p.read_text().replace('immutable interpreter-owned','immutable reader-owned').replace('owned by the interpreter that holds it','owned by the reader that holds it').replace('As in a Unix pipeline, the\\npipe is dumb; the transforming happens in the processes on either end.', 'As in a Unix pipeline, the stages transform values and the pipe carries them.')
+p.write_text(s)
+p=Path('docs/design/dao.postgraphics.v11.md')
+p.write_text(p.read_text().replace('The manifest’s "'`:interpreter` identifies the lowering function in the sense of [Flow v2, A9]'"', 'The manifest’s "'`:interpreter` pins the lowering function that serves as the [Flow interpreter]'"'))
+p=Path('docs/design/dao.stream.flow.v2.md')
+p.write_text(p.read_text().replace('Functions with a\\n"'`:reducer-map` and reducer stage maps pass through unwrapped. Declare a reducer'"','The v1 forms\\n("'`fn-with-:reducer-map` or reducer stage maps) pass through unwrapped. Declare a reducer'"'))
+PY
+sed -i '' '/counts\\[name/i\\
+ if (name,int(n)) in {(\"dao.stream.md\",45),(\"dao.stream.md\",504)}: k=\"d\"\\
+ if (name,int(n)) in {(\"orchestrator-log.md\",8511),(\"dao.postgraphics.v5.md\",25),(\"yin-yang-gambit-ribbit.blog\",42),(\"yang.scheme.md\",38),(\"yang.scheme.md\",352),(\"dao.agent.mcp.server.md\",44),(\"a-tale-of-six-engines.blog\",187),(\"a-tale-of-six-engines.blog\",191),(\"a-tale-of-six-engines.blog\",755),(\"yin.vm.debruijn.register.md\",105),(\"yin.vm.engine.md\",0)}: k=\"a\"
+' /tmp/interp-count.py
+python3 /tmp/interp-count.py; grep -ric --include='*.md' --include='*.blog' --include='*.chp' interpreter docs public | awk -F: '"'$NF{n++;s+=$NF}END{print n,s}'"'; git diff --stat; git diff --check
+java -cp \""'$(find ~/.m2/repository/org/clojure/{clojure,spec.alpha,core.specs.alpha} -name '"'*.jar' | paste -sd ':' -)\" clojure.main -e '(require (quote clojure.edn)) (doseq [f (rest *command-line-args*)] (assert (map? (clojure.edn/read-string (slurp f)))) (println f))' -e nil "'$(git diff --name-only -- public)' in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 2150ms:
+dao.stream.flow.v2.md 22
+dao.stream.flow.v2.md 144
+ast-datom-streams-bytecode-performance.blog 563
+from-hilbert-space-to-godel.blog 85
+datomworld-as-kernel-os.blog 8
+datomworld-as-kernel-os.blog 37
+datomworld-as-kernel-os.blog 240
+plan9-datomworld.blog 68
+dao.stream.md 45
+dao.stream.md 78
+dao.stream.md 504
+dao.stream.md 793
+structure-vs-interpretation.blog 267
+many-syntaxes-one-ast.blog 354
+Counter({('md', 'a'): 606, ('blog', 'a'): 488, ('blog', 'c'): 176, ('md', 'c'): 166, ('md', 'runtime'): 74, ('chp', 'a'): 27, ('blog', 'runtime'): 26, ('blog', 'd'): 8, ('md', 'd'): 6, ('chp', 'c'): 4, ('chp', 'runtime'): 1})
+204 1585
+ docs/design/dao.postgraphics.v11.md                |  2 ++
+ docs/design/dao.stream.flow.v2.md                  | 33 +++++++++++++---------
+ docs/design/dao.stream.md                          | 15 +++++-----
+ .../ast-datom-streams-bytecode-performance.blog    |  2 +-
+ public/chp/blog/datomworld-as-kernel-os.blog       |  6 ++--
+ public/chp/blog/from-hilbert-space-to-godel.blog   |  2 +-
+ public/chp/blog/many-syntaxes-one-ast.blog         |  2 +-
+ public/chp/blog/plan9-datomworld.blog              |  2 +-
+ public/chp/blog/structure-vs-interpretation.blog   |  2 +-
+ 9 files changed, 37 insertions(+), 29 deletions(-)
+public/chp/blog/from-hilbert-space-to-godel.blog
+public/chp/blog/many-syntaxes-one-ast.blog
+public/chp/blog/plan9-datomworld.blog
+public/chp/blog/structure-vs-interpretation.blog
+
+exec
+/bin/zsh -lc 'java -cp "$(find ~/.m2/repository/org/clojure/{clojure,spec.alpha,core.specs.alpha} -name '"'*.jar' | paste -sd ':' -)\" clojure.main -e '(require (quote clojure.edn) (quote clojure.string)) (doseq [f (clojure.string/split-lines (slurp *in*))] (assert (map? (clojure.edn/read-string (slurp f)))) (println f))' < <(git diff --name-only -- public)
+python3 - <<'PY'
+exec(open('/tmp/interp-sweep.py').read().split('def edit')[0])
+files=[p for root in ['docs','public'] for p in Path(root).rglob('*') if p.suffix in ['.blog','.chp','.md'] and p.is_file()]
+assert sum(p.read_text().count(definition) for p in files)==1
+assert (d/'dao.stream.flow.v2.md').read_text().count('#### Interpreter\\n\\n'+definition)==1
+for name in ['dao.stream','dao.postgraphics.v11']:
+ assert (d/(name+'.md')).read_text().count('](./dao.stream.flow.v2.md#interpreter)')==1
+print('verified',len(files))
+PY
+git diff docs/design/dao.stream.flow.v2.md | tail -30; date -u" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 552ms:
+public/chp/blog/ast-datom-streams-bytecode-performance.blog
+public/chp/blog/datomworld-as-kernel-os.blog
+public/chp/blog/from-hilbert-space-to-godel.blog
+public/chp/blog/many-syntaxes-one-ast.blog
+public/chp/blog/plan9-datomworld.blog
+public/chp/blog/structure-vs-interpretation.blog
+verified 335
+ 
+-An interpreter is any unary function `value -> value'`; returning nil means DROP (filters are
+-free). flow wraps it: read item, apply, emit unless nil; throws fault as usual; no state, no
+-protocol, no declaration. ANY curried function becomes an interpreter by placement in a pipe.
+-This is the DEFAULT interpreter form. The v1 reducer contract `(state, item) -> {state, emit}`
+-remains the ESCAPE HATCH for stateful/aggregating/sealed stages (wgpu, compilers with error
+-caps) — declared explicitly via its stage map. `pipe` accepts bare functions in the pipe list
+-and auto-wraps them (fn-with-:reducer-map or reducer stage maps pass through unwrapped).
+-Rationale: the plumbing owns everything (cursors, pumping, backpressure, settlement); the
+-function owns nothing — grep doesn't declare it's a filter. Control items (:seal/:complete)
+-are visible to reducer stages only; plain-function stages never see them (flow consumes
+-control items itself for plain stages).
++#### Interpreter
++
++**An interpreter is a curried function.** Applied to a value it answers a value. A
++partially-applied n-ary function is an interpreter for its remaining argument. Placed in a
++pipe, an interpreter interprets a dao.stream: flow delivers each value of the stream to it
++and publishes the state the pipe reaches at settlement. That final state is interpreted as
++an algebraic effect only at the boundary (never inside flow or pipe). Returning nil drops
++the value (filter form). Stateful or aggregating interpreters take the declared reducer
++form `(state, item) → {state, emit}` as the escape hatch (A9); control items (:seal,
++:complete) are visible only to reducer-form interpreters.
++Instances: `inc` is an interpreter; a partially-applied parser awaiting its input is one;
++the Jolt runtime is one (program → state → input → next state + boundary effects) — the
++runtime executes interpreters; it is not a different concept.
++
++`pipe` wraps bare functions automatically and faults on throws. The v1 forms
++(`fn-with-:reducer-map` or reducer stage maps) pass through unwrapped. Declare a reducer
++for stages such as wgpu or a compiler with an error cap. Flow owns cursors,
++pumping, backpressure and settlement.
+Tue Dec 22 08:34:43 UTC 2026
+
+exec
+/bin/zsh -lc "cat > collab/dao-postgraphics/1797922500000-engineer-interpreter-definition-sweep.gpt-6.2-sol.findings.md <<'EOF'
+# Interpreter definition sweep
+
+Branch "'`feat/interpreter-definition` from `2ab3a6d4d`. The [canonical definition](../../docs/design/dao.stream.flow.v2.md#interpreter) appears once under A9.
+
+## Baseline classification
+
+The unit is a matching line, counted once even with multiple mentions. These are estimates by primary sense using file context and wording, with targeted review of potential conflicts and Jolt references. Category D takes precedence over the other senses.
+
+| Sense                                        | Markdown | Blog | CHP | Total |
+|----------------------------------------------|---------:|-----:|----:|------:|
+| A. Stages, observers and domain functions     |      606 |  488 |  27 | 1,121 |
+| B. Runtime and evaluator references           |       74 |   26 |   1 |   101 |
+| C. Contextual, figurative and indirect uses   |      166 |  176 |   4 |   346 |
+| D. Potentially conflicting definitions        |        6 |    8 |   0 |    14 |
+| Total                                        |      852 |  698 |  32 | 1,582 |
+
+B includes named VMs and comparisons with other engines. No ambiguous Jolt runtime first use surfaced. The Yin VM hosted by Jolt, Chez machine types and GPU effect handlers retain their distinct names. Historical logs and versioned accounts remain intact.
+
+## Changes
+
+- `docs/design/dao.stream.flow.v2.md` distinguishes the function from the stage and preserves automatic wrapping and declared reducers.
+- `docs/design/dao.stream.md` links Composition to A9 and assigns cursor ownership to the reader, which in a pipe is Flow.
+- `docs/design/dao.postgraphics.v11.md` links the §5.0 lowering entry to A9. Neither AGENTS.md nor datom.world.md has a glossary.
+- Under `public/chp/blog/`, `plan9-datomworld.blog` separates delivery from application. `datomworld-as-kernel-os.blog` scopes the process analogy and gives execution to Yin.vm. `structure-vs-interpretation.blog`, `from-hilbert-space-to-godel.blog`, `ast-datom-streams-bytecode-performance.blog` and `many-syntaxes-one-ast.blog` qualify claims about continuations, finite rules, queries and user settings.
+
+## Verification
+
+Summing `grep -ric --include='"'*.md' --include='*.blog' --include='*.chp' interpreter docs public"'` gave 1,582 lines before and 1,585 after, both across 204 matching files. Checked the exact text against the brief across 335 files and verified both links. All six edited blogs parsed as EDN. No CHP or code changes. Content diff excluding this report was 9 files, +37/−29, or 55 changed lines excluding the 11 canonical lines. Whitespace check passed.
+EOF
+git add docs/design/dao.{stream.flow.v2,stream,postgraphics.v11}.md public/chp/blog/{ast-datom-streams-bytecode-performance,datomworld-as-kernel-os,from-hilbert-space-to-godel,many-syntaxes-one-ast,plan9-datomworld,structure-vs-interpretation}.blog collab/dao-postgraphics/1797922500000*findings.md && git diff --cached --check && git commit -m '"'docs(stream): define interpreter under A9 and align stream and site terminology' && git push -u origin feat/interpreter-definition" in /Users/sto/workspace/datomworld-interp-def
+ exited 128 in 62ms:
+Command denied by sandbox
+exec
+/bin/zsh -lc "git add docs/design/dao.{stream.flow.v2,stream,postgraphics.v11}.md public/chp/blog/{ast-datom-streams-bytecode-performance,datomworld-as-kernel-os,from-hilbert-space-to-godel,many-syntaxes-one-ast,plan9-datomworld,structure-vs-interpretation}.blog collab/dao-postgraphics/1797922500000*findings.md && git diff --cached --check && git commit -m 'docs(stream): define interpreter under A9 and align stream and site terminology' && git push -u origin feat/interpreter-definition" in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 5632ms:
+[feat/interpreter-definition aba35abb] docs(stream): define interpreter under A9 and align stream and site terminology
+ 10 files changed, 65 insertions(+), 29 deletions(-)
+ create mode 100644 collab/dao-postgraphics/1797922500000-engineer-interpreter-definition-sweep.gpt-6.2-sol.findings.md
+remote: 
+remote: Create a pull request for 'feat/interpreter-definition' on GitHub by visiting:        
+remote:      https://github.com/sonwh98/datomworld/pull/new/feat/interpreter-definition        
+remote: 
+To github.com:sonwh98/datomworld.git
+ * [new branch]          feat/interpreter-definition -> feat/interpreter-definition
+branch 'feat/interpreter-definition' set up to track 'origin/feat/interpreter-definition'.
+
+exec
+/bin/zsh -lc 'git status -sb; git rev-parse HEAD origin/feat/interpreter-definition' in /Users/sto/workspace/datomworld-interp-def
+ succeeded in 0ms:
+## feat/interpreter-definition...origin/feat/interpreter-definition
+aba35abbe6ebcf78a39efb00e70a91878142a495
+aba35abbe6ebcf78a39efb00e70a91878142a495
+
+codex
+Completed and pushed `feat/interpreter-definition` at `aba35abb`. The working tree is clean.
+
+- Added the exact canonical definition once under A9 and both requested cross-references.
+- Swept 204 matching files. Matching lines increased from 1,582 to 1,585.
+- Changed 55 lines outside the canonical definition, within the requested target.
+- Verified all six edited blogs parse as EDN and whitespace checks pass.
+
+The [findings report](collab/dao-postgraphics/1797922500000-engineer-interpreter-definition-sweep.gpt-6.2-sol.findings.md) includes estimated classifications by sense and notable fixes.
+
+No code changes or master operations.
+tokens used
+43,150
+Completed and pushed `feat/interpreter-definition` at `aba35abb`. The working tree is clean.
+
+- Added the exact canonical definition once under A9 and both requested cross-references.
+- Swept 204 matching files. Matching lines increased from 1,582 to 1,585.
+- Changed 55 lines outside the canonical definition, within the requested target.
+- Verified all six edited blogs parse as EDN and whitespace checks pass.
+
+The [findings report](collab/dao-postgraphics/1797922500000-engineer-interpreter-definition-sweep.gpt-6.2-sol.findings.md) includes estimated classifications by sense and notable fixes.
+
+No code changes or master operations.

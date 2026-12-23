@@ -1,0 +1,2631 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-windows-demo
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a29a7a-f0aa-70a0-bf69-d392244f41e1
+--------
+user
+Read /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.prompt.md and execute it fully in this worktree (branch feat/windows-earth-moon-demo). The remote host is kraken: ssh -4 kraken.datom.world, repo C:/Users/sto/ci/datomworld-d13 (tip-verified, mise-trusted). The proven kraken recipe is in the brief. Commit on the branch, push, write findings. NO master ops.
+codex
+I’ll read the brief and repository rules, verify the branch, then follow the Kraken recipe and record the results.
+exec
+/bin/zsh -lc "cat /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.prompt.md; git status -sb; rg -n '"'^#'"' docs/design/datom.world.md | tail -65" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 184ms:
+Created-GMT: 2026-12-22 10:05:00 GMT
+Coding-Agent: codex
+Session-ID: pending (fresh codex round — quota burn continues)
+
+# Task: Windows earth-moon demo — the portable program running on kraken (D3D12/WARP), with visual evidence
+
+Role: Graphics Systems Engineer (you hold the kraken context from the U4/parity rounds).
+
+## Owner directive
+The earth-moon demo should run on FIVE platforms: android, ios, mac, linux, windows. The first three have launcher apps/runbooks. YOUR job: windows. DEMO RUN round — no new architecture, no shared-core changes.
+
+## Ground truth
+- demo/earth_moon_mac.jolt is the "SDL/Metal/Win32" interpreter driver — the Win32 path is claimed; UNPROVEN on kraken.
+- kraken: Windows 11, no GPU passthrough (Microsoft Basic Render Driver = WARP, software). The wgpu D3D12 stack RUNS on WARP (U4 evidence: 142/0 x3 configs; the parity replay: 6/6 cells on WARP with the debug layer active). The plane-media probe REFUSES software adapters (chain13 attempt 5/6 evidence) — so do NOT include that probe; the DEMO itself may render fine on WARP.
+- Kraken recipe that works (chain13 attempt 5): ssh -4 kraken.datom.world; repo C:\Users\sto\ci\datomworld-d13 (tip-verified); mise trust first; PATH = mise shims + cargo + mingit + scoop shims + java 21 bin + JAVA_HOME; exporter via clojure shim works ("Exported 13 SDR frames"); PowerShell 5.1 (no Get-Date -AsUTC, ASCII-only scripts); wrappers deployed via scp + powershell -ExecutionPolicy Bypass -File.
+
+## Work
+1. Survey: does the Win32/SDL path of the demo driver actually compile/run on kraken (MSVC + Visual Studio Build Tools 2022 present)? Is SDL3 buildable there, or does the jolt Windows demo use a different window shell? Check what demo/earth_moon_mac.jolt's windows branch requires.
+2. IF windowed is impractical on a remote headless-ish server: the offscreen/readback path (Android pattern) with a D3D12/WARP surface: encode → attach offscreen → submit → readback → PNG + pixel oracle. Name it tools/earth-moon-windows/run.sh (bash via git-bash) or a .ps1 — your call, state it.
+3. Run it on kraken: EARTH_MOON evidence — readback tick values, PASS lines, PNG captures, sha256s. Backing capture via PowerShell screen capture only if a real window runs; otherwise the readback PNGs are the visual evidence (state which honestly).
+4. Optional (only if trivial): orbit exercise via injected pointer facts.
+5. Verify: tools/-only changes; nothing in src/.
+
+## Deliver
+Worktree /Users/sto/workspace/datomworld-windows-demo (create, branch feat/windows-earth-moon-demo off origin/master). Scripts + findings -> collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.gpt-6.2-sol.findings.md (evidence paths, sha256s, WARP-scoped honest statement, windowed-vs-offscreen choice). Commit + push the branch. NO master ops.
+## feat/windows-earth-moon-demo...origin/master
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+
+exec
+/bin/zsh -lc "sed -n '112,165p' docs/design/datom.world.md; ls tools | grep earth; head -90 demo/earth_moon_mac.jolt; rg -n 'win32|windows|readback|offscreen' demo/earth_moon_mac.jolt; git remote -v; ssh -4 kraken.datom.world \"cd C:\\Users\\sto\\ci\\datomworld-d13 && dir /b\"" in /Users/sto/workspace/datomworld-windows-demo
+exec
+/bin/zsh -lc "ls -R tools/earth-moon-android | head -70; rg -l 'earth.moon' tools | grep -Ei 'export|windows|android|replay'; ls native/jolt-wgpu; ls tools | grep -Ei 'warp|replay|windows'; git rev-parse HEAD; tail -80 demo/earth_moon_mac.jolt" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+render.clj
+run.sh
+tools/chez-android/live-encode.clj
+tools/chez-android.md
+tools/p1-menu-android/run.sh
+tools/earth-moon-android/run.sh
+tools/earth-moon-android/render.clj
+Cargo.lock
+Cargo.toml
+README.md
+build.rs
+exports-legacy.darwin
+exports.darwin
+probes
+src
+p3-replay.py
+51249975edf69da2ad0b1e88b43a06c994ca4a51
+                              (let [dt-ms (- tick prev-tick)]
+                                (swap! gui update :playback em-input/advance-playback dt-ms)
+                                (terminal/put-frame!
+                                  runner/frame-stream
+                                  (scene/frame-from-seconds (get-in @gui [:playback :seconds])
+                                                            (assoc (runner/current-textures)
+                                                                   :camera/orbit (scene/normalize-orbit
+                                                                                   (get-in @gui [:playback :camera]))))))))
+                        binding (step! binding)
+                        remaining (- 16 (- (sdl/ticks) tick))]
+                    (if (= :exit (:last-outcome binding))
+                      [binding n]
+                      (do (when (pos? remaining) (sdl/delay-ms remaining))
+                          (recur binding (inc n) tick))))))
+              elapsed (- (sdl/ticks) start)]
+          ;; Known tick zero, identical full scene and encoder, fresh offscreen surface.
+          (gpu/checked (gpu/c-detach ctx))
+          (gpu/attach! ctx 2 (get-in @state [:metrics :pixel-width]) (get-in @state [:metrics :pixel-height]) (binary/frozen []))
+          (gpu/poll! ctx true)
+          (swap! state assoc :format 1)
+          (runner/reset-scene! 0)
+          (when-not (= :presented (:last-outcome (step! binding)))
+            (throw (ex-info "Offscreen oracle frame did not present" {})))
+          (let [{:keys [pixel-width pixel-height]} (:metrics @state)
+                pixels (gpu/readback! ctx 0 pixel-width pixel-height)
+                gpu-ppm (str tmp-dir "/earth-moon-gpu-tick0.ppm")
+                cpu-ppm (str tmp-dir "/earth-moon-cpu-tick0.ppm")
+                _ (dump-frame! gpu-ppm pixels pixel-width pixel-height)
+                _ (dump-oracle! (:last-lowered @state) pixel-width pixel-height)
+                _ (println (str "EARTH_MOON_DUMPS gpu=" gpu-ppm " cpu=" cpu-ppm))
+                result (mac/pixel-oracle (:last-lowered @state) pixels pixel-width pixel-height)
+                occluded (get @state :occluded 0)
+                skipped (get @state :skipped-frames 0)
+                presented (- rendered skipped)]
+            (println (str "EARTH_MOON_READBACK tick=0 lit=" (:lit result) " shadow=" (:shadow result)
+                          " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")
+                          " texture-tint=" (if (:texture-tint result) "PASS" "FAIL")))
+            (when-not (:pass? result) (throw (ex-info "Earth/Moon pixel self-check failed" result)))
+            (println (str "EARTH_MOON_MAC frames=" rendered " presented=" presented
+                          " skipped=" skipped " occluded=" occluded
+                          " avg-present-ms="
+                          (if (pos? presented) (double (/ elapsed presented)) "n/a")
+                          " pixel=PASS readback=offscreen-identical-scene hemisphere=PASS"
+                          " texture-tint=PASS textures=" (:texture-mode @state))))
+          (when-not (or auto-close? (nil? frames) (= :exit (:last-outcome binding)))
+            (loop [] (when-not (sdl/exit-requested?) (sdl/delay-ms 16) (recur)))))
+        (finally
+          (try (em-input/teardown! @gui) (catch Exception _ nil))
+          (em-input/close-runtime! @gui)
+          (stream/close! signals)
+          (runner/set-earth-texture! nil) (runner/set-moon-texture! nil) (runner/set-ring-texture! nil))))))
+
+(defn main! [args]
+  (if (some #{"--layout-mismatch"} args)
+    (try (gpu/assert-layout! 2) (throw (ex-info "Mismatch was accepted" {}))
+         (catch Exception e
+           (if (= 2 (:expected (ex-data e)))
+             (println "LAYOUT mismatch REFUSED expected=2 actual=1") (throw e))))
+    (let [frames-arg (second (drop-while #(not= "--frames" %) args))
+          auto-close? (boolean (some #{"--auto-close"} args))
+          frames (cond frames-arg (Long/parseLong frames-arg)
+                       auto-close? 600
+                       :else nil)
+          resize-at (resize/resize-at args)]
+      (when (and frames (not (pos? frames))) (throw (ex-info "--frames must be positive" {})))
+      (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
+      (let [window (sdl/open!)]
+        (try
+          (let [ctx (gpu/create-context! {:raw? true})]
+            (try
+              (let [{:keys [pixel-width pixel-height]} (sdl/metrics window)]
+                (gpu/attach! ctx 1 pixel-width pixel-height (sdl/handle-blob window)))
+              (drive! ctx frames auto-close?
+                      {:metrics #(sdl/metrics window) :drain-input! #(sdl/drain-input! window %)
+                       :resize-window! #(sdl/resize-window! window %1 %2)
+                       :resize-surface! #(gpu/checked (gpu/c-resize ctx (:pixel-width %) (:pixel-height %)))} resize-at)
+              (finally (gpu/checked (gpu/c-destroy-context ctx)))))
+          (finally (sdl/destroy-window window) (sdl/quit)))))))
+
+(main! *command-line-args*)
+
+exec
+/bin/zsh -lc "head -100 tools/earth-moon-android/render.clj; head -65 tools/earth-moon-android/run.sh; ls native/jolt-wgpu/probes; rg -l 'kraken' ../datomworld/collab/dao-postgraphics | tail -15" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+(require (quote [dao.host.bytes :as bytes])
+         (quote [dao.postgraphics.binary :as b])
+         (quote [dao.postgraphics.lowering :as lower])
+         (quote [dao.postgraphics.math :as math])
+         (quote [dao.postgraphics.packing :as packing])
+         (quote [dao.postgraphics.wgpu :as gpu])
+         (quote [datomworld.demo.earth-moon-mac :as mac])
+         (quote [datomworld.demo.earth-moon-scene :as scene])
+         (quote [jolt.ffi :as ffi]))
+
+
+(def tick (parse-long (or (second *command-line-args*) "0")))
+(def real? (= "real" (nth *command-line-args* 2 "procedural")))
+(def width 800)
+(def height 600)
+(def out-dir "/data/local/tmp/w5e-e3/out/")
+(def config {:f32-bits gpu/f32-bits})
+
+
+(defn hex
+  [bs]
+  (let [d "0123456789abcdef" v (bytes/to-vector bs)]
+    (apply str (mapcat (fn [x] [(nth d (quot x 16)) (nth d (rem x 16))]) v))))
+
+
+(def hexval (into {} (map-indexed (fn [i c] [c i]) "0123456789abcdef")))
+
+
+(defn unhex
+  [s]
+  (let [n (quot (count s) 2)]
+    (bytes/from-vector
+      (mapv (fn [i] (+ (* 16 (hexval (nth s (* 2 i)))) (hexval (nth s (inc (* 2 i))))))
+            (range n)))))
+
+
+(defn chk
+  [bs]
+  (reduce (fn [h x] (bit-and (* 16777619 (bit-xor h x)) 0xffffffff)) 2166136261 (bytes/to-vector bs)))
+
+
+(ffi/defcfn c-open "open" [:string :int32 :int32] :int32)
+(ffi/defcfn c-write "write" [:int32 :pointer :size_t] :int64)
+(ffi/defcfn c-close "close" [:int32] :int32)
+
+
+(defn write-file!
+  [path data]
+  (let [fd (c-open path 577 420)]
+    (when (neg? fd) (throw (ex-info "open failed" {:fd fd :path path})))
+    (try
+      (let [n (bytes/length data) dp (ffi/alloc (max n 1))]
+        (try
+          (ffi/write-array dp data)
+          (let [w (c-write fd dp n)]
+            (when (not= w n) (throw (ex-info "short write" {:w w :n n}))))
+          (finally (ffi/free dp))))
+      (finally (c-close fd)))))
+
+
+(defn texture-ids
+  [kinds]
+  (into {} (map-indexed (fn [i k] [k [(+ 1 (* 3 i)) (+ 2 (* 3 i)) (+ 3 (* 3 i))]]) kinds)))
+
+
+(defn draw-ids
+  [i]
+  [(+ 10 (* 2 i)) (+ 11 (* 2 i))])
+
+
+(def uniform-id 100)
+(def light-id 101)
+
+
+(defn pipeline-id
+  [i]
+  (+ 200 i))
+
+
+(ffi/defcfn c-read "read" [:int32 :pointer :size_t] :int64)
+
+
+(defn texture
+  [kind width height]
+  (if (and real? (contains? #{:earth :moon} kind))
+    (let [[name w h] (if (= kind :earth) ["earth_1024.rgba" 1024 512] ["moon_512.rgba" 512 256])
+          n (* w h 4) fd (c-open (str "assets/" name) 0 0) p (ffi/alloc n)]
+      (b/check! (>= fd 0) (str "Missing texture " name))
+      (try
+        (b/check! (= n (c-read fd p n)) (str "Short texture read " name))
+        {:resource/kind :rgba :key kind :width w :height h :data-bytes (ffi/read-array p n)}
+        (finally (c-close fd) (ffi/free p))))
+    (mac/texture kind width height)))
+
+
+(defn texture-cache
+  []
+  (into {} (map (fn [k] [k (texture k 128 64)]) [:earth :moon :ring])))
+
+
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+fail() { echo "EARTH_MOON_ANDROID ERROR: $2" >&2; exit "$1"; }
+tick=0 frames=1 pull=yes
+while (($#)); do
+  case "$1" in
+    --tick|--frames) (($# >= 2)) || fail 2 "Missing value for $1"
+      [[ "$2" =~ ^[0-9]+$ && ${#2} -le 7 ]] || fail 2 "Expected nonnegative integer for $1"
+      if [[ "$1" == --tick ]]; then tick=$((10#$2)); else frames=$((10#$2)); fi; shift 2 ;;
+    --no-pull) pull=no; shift ;;
+    --auto-close) echo 'EMULATOR shared resource; --auto-close leaves it running'; shift ;;
+    --help) echo 'Usage: bb demo:earth-moon-android [--tick N] [--frames N] [--no-pull] [--auto-close]'; exit 0 ;;
+    *) fail 2 "Unknown argument: $1" ;;
+  esac
+done
+((frames > 0)) || fail 2 '--frames must be positive'
+sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}
+[[ -x "$sdk/platform-tools/adb" ]] || sdk=$HOME/Library/Android/sdk
+adb=${ADB:-$sdk/platform-tools/adb}
+[[ -x "$adb" ]] || fail 3 "adb missing: $adb"
+get_devices() { "$adb" devices || fail 3 'adb connection unavailable; check the adb server'; }
+devices=$(get_devices)
+serial=${ANDROID_SERIAL:-$(echo "$devices" | awk '/^emulator-.*[[:space:]]device$/ {print $1; exit}')}
+if [[ -z "$serial" ]]; then
+  echo 'EMULATOR unavailable; auto-start attempt: emulator -avd myandroid -gpu host'
+  [[ -x "$sdk/emulator/emulator" ]] || fail 3 "emulator executable missing: $sdk/emulator/emulator"
+  mkdir -p build/demo/earth-moon-android
+  nohup "$sdk/emulator/emulator" -avd myandroid -gpu host > build/demo/earth-moon-android/emulator.log 2>&1 &
+  for ((i=0;i<120;i++)); do
+    devices=$(get_devices)
+    serial=$(echo "$devices" | awk '/^emulator-.*[[:space:]]device$/ {print $1; exit}')
+    [[ -z "$serial" ]] || break
+    sleep 2
+  done
+fi
+[[ "$serial" == emulator-* ]] || fail 3 'No connected emulator after auto-start; see emulator.log'
+a() { "$adb" -s "$serial" "$@"; }
+a get-state >/dev/null || fail 3 "adb connection missing for $serial"
+booted=no
+for ((i=0;i<120;i++)); do
+  if [[ $(a shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then booted=yes; break; fi
+  sleep 2
+done
+[[ "$booted" == yes ]] || fail 3 'Emulator boot timed out'
+echo "EMULATOR ready device=$serial"
+remote=/data/local/tmp/w5e-e3
+# W5-E artifacts may already be provisioned. Local overrides make fresh devices reproducible.
+sync_file() {
+  local source=$1 dest=$2 local_sha remote_sha
+  if [[ ! -f "$source" ]]; then
+    a shell "test -s '$dest'" || fail 4 "Missing artifact $dest; supply local $source"
+    echo "ARTIFACT existing $dest (no local source)"; return
+  fi
+  local_sha=$(shasum -a 256 "$source" | awk '{print $1}')
+  remote_sha=$(a shell "sha256sum '$dest' 2>/dev/null" | tr -d '\r' | awk '{print $1}' || true)
+  if [[ "$local_sha" != "$remote_sha" ]]; then
+    echo "PUSH $source -> $dest"
+    a shell "mkdir -p '$(dirname "$dest")'" || fail 4 "Cannot create artifact directory"
+    a push "$source" "$dest" || fail 4 "Push failed: $source"
+  fi
+}
+sync_file "${ANDROID_JOLT:-/tmp/w5e-e1/jolt-v0.8.32-aarch64-android/jolt}" /data/local/tmp/w5e-jolt
+libs=${ANDROID_JOLT_LIBS:-/tmp/w5e-e1/lib}
+if [[ -d "$libs" ]]; then
+android
+batch_abi_capability_matrix.rs
+batch_abi_kit.rs
+batch_abi_lifecycle.rs
+fixtures
+headless_readback.rs
+p1_mac_demo.rs
+p1_shared_mesh.rs
+p3_plane_media.rs
+w0a_capability_matrix.rs
+win32_demo.rs
+../datomworld/collab/dao-postgraphics/1797727600000-engineer-kraken-d3d12-parity.gpt-6.2-sol.stdout.log
+../datomworld/collab/dao-postgraphics/1796916810866-graphics-engineer-postgraphics-v10-phase4-minor-fixes.gpt-6.2-sol.stdout.log
+../datomworld/collab/dao-postgraphics/1797725500000-engineer-d3d12-debuglayer-recipe.glm-5.4.findings.md
+../datomworld/collab/dao-postgraphics/1797043543000-graphics-engineer-postgraphics-web-shadow-removal.gpt-6.2-sol.stdout.log
+../datomworld/collab/dao-postgraphics/1797717600000-engineer-p3-u4-warp-correctness.gpt-6.2-sol.stdout.log
+../datomworld/collab/dao-postgraphics/1797701651000-engineer-u1-codec-codex.gpt-6.2-sol.stdout.log
+../datomworld/collab/dao-postgraphics/1797717600000-engineer-p3-u4-kraken-warp.prompt.md
+../datomworld/collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.codex.stdout.log
+../datomworld/collab/dao-postgraphics/1797722000000-engineer-wgpu-pin-flip.qwen.findings.md
+../datomworld/collab/dao-postgraphics/1796958329385-graphics-engineer-postgraphics-v10-merge-review-fixes.gpt-6.2-sol.stdout.log
+../datomworld/collab/dao-postgraphics/1797730000000-engineer-closeout-prep.prompt.md
+../datomworld/collab/dao-postgraphics/1797564472000-engineer-p2-wave-d1-cutover.gpt-6.2-sol.stdout.log
+../datomworld/collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.prompt.md
+../datomworld/collab/dao-postgraphics/1797385000000-engineer-daostar-peer-demo.gpt-6.2-sol.stdout.log
+../datomworld/collab/dao-postgraphics/1797736600000-engineer-wgpu-upgrade-prep.prompt.md
+
+exec
+/bin/zsh -lc "printf %s 'cd C:/Users/sto/ci/datomworld-d13; (Get-Process -Id "'$PID).SessionId; ls ~/.local/share/mise, ~/ci -Name; where.exe jolt; ls native/jolt-wgpu/target/release -Name; ls -Recurse -Filter SDL3.dll | % FullName'"' | iconv -f utf-8 -t utf-16le | base64" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+YwBkACAAQwA6AC8AVQBzAGUAcgBzAC8AcwB0AG8ALwBjAGkALwBkAGEAdABvAG0AdwBvAHIAbABkAC0AZAAxADMAOwAgACgARwBlAHQALQBQAHIAbwBjAGUAcwBzACAALQBJAGQAIAAkAFAASQBEACkALgBTAGUAcwBzAGkAbwBuAEkAZAA7ACAAbABzACAAfgAvAC4AbABvAGMAYQBsAC8AcwBoAGEAcgBlAC8AbQBpAHMAZQAsACAAfgAvAGMAaQAgAC0ATgBhAG0AZQA7ACAAdwBoAGUAcgBlAC4AZQB4AGUAIABqAG8AbAB0ADsAIABsAHMAIABuAGEAdABpAHYAZQAvAGoAbwBsAHQALQB3AGcAcAB1AC8AdABhAHIAZwBlAHQALwByAGUAbABlAGEAcwBlACAALQBOAGEAbQBlADsAIABsAHMAIAAtAFIAZQBjAHUAcgBzAGUAIAAtAEYAaQBsAHQAZQByACAAUwBEAEwAMwAuAGQAbABsACAAfAAgACUAIABGAHUAbABsAE4AYQBtAGUA
+
+exec
+/bin/zsh -lc "ssh -4 -o ConnectTimeout=8 -o BatchMode=yes kraken.datom.world 'powershell -NoProfile -EncodedCommand YwBkACAAQwA6AC8AVQBzAGUAcgBzAC8AcwB0AG8ALwBjAGkALwBkAGEAdABvAG0AdwBvAHIAbABkAC0AZAAxADMAOwAgACgARwBlAHQALQBQAHIAbwBjAGUAcwBzACAALQBJAGQAIAAkAFAASQBEACkALgBTAGUAcwBzAGkAbwBuAEkAZAA7ACAAbABzACAAfgAvAC4AbABvAGMAYQBsAC8AcwBoAGEAcgBlAC8AbQBpAHMAZQAsACAAfgAvAGMAaQAgAC0ATgBhAG0AZQA7ACAAdwBoAGUAcgBlAC4AZQB4AGUAIABqAG8AbAB0ADsAIABsAHMAIABuAGEAdABpAHYAZQAvAGoAbwBsAHQALQB3AGcAcAB1AC8AdABhAHIAZwBlAHQALwByAGUAbABlAGEAcwBlACAALQBOAGEAbQBlADsAIABsAHMAIAAtAFIAZQBjAHUAcgBzAGUAIAAtAEYAaQBsAHQAZQByACAAUwBEAEwAMwAuAGQAbABsACAAfAAgACUAIABGAHUAbABsAE4AYQBtAGUA'" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 5105ms:
+#< CLIXML
+0
+d3d12-debuglayer
+datomworld-d13
+datomworld-v10-wgpu
+logs
+chain13-cargo.ps1
+kraken-final.ps1
+kraken-rerun.ps1
+kraken-rerun4.ps1
+kraken-rerun5.ps1
+ksum.ps1
+INFO: Could not find files for the given pattern(s).
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj><S S="Error">ls : Cannot find path 'C:\Users\sto\.local\share\mise' because it does not exist._x000D__x000A_</S><S S="Error">At line:1 char:70_x000D__x000A_</S><S S="Error">+ ... ocess -Id $PID).SessionId; ls ~/.local/share/mise, ~/ci -Name; where. ..._x000D__x000A_</S><S S="Error">+                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~_x000D__x000A_</S><S S="Error">    + CategoryInfo          : ObjectNotFound: (C:\Users\sto\.local\share\mise:String) [Get-ChildI _x000D__x000A_</S><S S="Error">   tem], ItemNotFoundException_x000D__x000A_</S><S S="Error">    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetChildItemCommand_x000D__x000A_</S><S S="Error"> _x000D__x000A_</S><S S="Error">ls : Cannot find path 'C:\Users\sto\ci\datomworld-d13\native\jolt-wgpu\target\release' because it _x000D__x000A_</S><S S="Error">does not exist._x000D__x000A_</S><S S="Error">At line:1 char:122_x000D__x000A_</S><S S="Error">+ ... ame; where.exe jolt; ls native/jolt-wgpu/target/release -Name; ls -Re ..._x000D__x000A_</S><S S="Error">+                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~_x000D__x000A_</S><S S="Error">    + CategoryInfo          : ObjectNotFound: (C:\Users\sto\ci...\target\release:String) [Get-Chi _x000D__x000A_</S><S S="Error">   ldItem], ItemNotFoundException_x000D__x000A_</S><S S="Error">    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetChildItemCommand_x000D__x000A_</S><S S="Error"> _x000D__x000A_</S></Objs>
+exec
+/bin/zsh -lc "printf %s 'gc ~/ci/kraken-rerun5.ps1 -First 24; cd ~/ci/datomworld-d13; ls -Recurse -Include jolt.exe,jolt_wgpu.dll | % FullName; ls "'$env:LOCALAPPDATA/mise/shims -Name | sls '"'\\''jolt|clojure|python'\\''; where.exe python' | iconv -f utf-8 -t utf-16le | base64" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+ZwBjACAAfgAvAGMAaQAvAGsAcgBhAGsAZQBuAC0AcgBlAHIAdQBuADUALgBwAHMAMQAgAC0ARgBpAHIAcwB0ACAAMgA0ADsAIABjAGQAIAB+AC8AYwBpAC8AZABhAHQAbwBtAHcAbwByAGwAZAAtAGQAMQAzADsAIABsAHMAIAAtAFIAZQBjAHUAcgBzAGUAIAAtAEkAbgBjAGwAdQBkAGUAIABqAG8AbAB0AC4AZQB4AGUALABqAG8AbAB0AF8AdwBnAHAAdQAuAGQAbABsACAAfAAgACUAIABGAHUAbABsAE4AYQBtAGUAOwAgAGwAcwAgACQAZQBuAHYAOgBMAE8AQwBBAEwAQQBQAFAARABBAFQAQQAvAG0AaQBzAGUALwBzAGgAaQBtAHMAIAAtAE4AYQBtAGUAIAB8ACAAcwBsAHMAIAAnAGoAbwBsAHQAfABjAGwAbwBqAHUAcgBlAHwAcAB5AHQAaABvAG4AJwA7ACAAdwBoAGUAcgBlAC4AZQB4AGUAIABwAHkAdABoAG8AbgA=
+
+exec
+/bin/zsh -lc "ssh -4 -o ConnectTimeout=8 -o BatchMode=yes kraken.datom.world 'powershell -NoProfile -EncodedCommand ZwBjACAAfgAvAGMAaQAvAGsAcgBhAGsAZQBuAC0AcgBlAHIAdQBuADUALgBwAHMAMQAgAC0ARgBpAHIAcwB0ACAAMgA0ADsAIABjAGQAIAB+AC8AYwBpAC8AZABhAHQAbwBtAHcAbwByAGwAZAAtAGQAMQAzADsAIABsAHMAIAAtAFIAZQBjAHUAcgBzAGUAIAAtAEkAbgBjAGwAdQBkAGUAIABqAG8AbAB0AC4AZQB4AGUALABqAG8AbAB0AF8AdwBnAHAAdQAuAGQAbABsACAAfAAgACUAIABGAHUAbABsAE4AYQBtAGUAOwAgAGwAcwAgACQAZQBuAHYAOgBMAE8AQwBBAEwAQQBQAFAARABBAFQAQQAvAG0AaQBzAGUALwBzAGgAaQBtAHMAIAAtAE4AYQBtAGUAIAB8ACAAcwBsAHMAIAAnAGoAbwBsAHQAfABjAGwAbwBqAHUAcgBlAHwAcAB5AHQAaABvAG4AJwA7ACAAdwBoAGUAcgBlAC4AZQB4AGUAIABwAHkAdABoAG8AbgA='" in /Users/sto/workspace/datomworld-windows-demo
+exec
+/bin/zsh -lc "tail -136 tools/earth-moon-android/render.clj; rg -l 'pixel-oracle|encode-frame' tools | grep earth; rg -n 'pub .*fn .*context|pub .*fn .*readback|pub .*fn .*attach|pub .*fn .*submit' native/jolt-wgpu/src/lib.rs; cat native/jolt-wgpu/Cargo.toml | head -50; rg -n 'earth-moon.*mac|SDL3.dll' bb.edn" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+  (lower/lower-frame
+    (scene/frame-from-seconds (/ tick 60.0) {:earth-tex :earth :moon-tex :moon :ring-tex :ring})
+    {:viewport-width width :viewport-height height :resource-cache (texture-cache)}))
+
+
+(defn frame-model
+  [caps]
+  (let [lowered (lowered-frame)
+        draws (vec (mapcat :draws (:passes lowered)))
+        kinds (vec (distinct (map (fn [d] (get-in d [:texture :key])) draws)))
+        tids (texture-ids kinds)
+        textures (mapv (fn [k]
+                         (let [r (texture k 128 64) [tid vwid smp] (tids k)]
+                           (assoc r :id tid :view-id vwid :sampler-id smp)))
+                       kinds)
+        meshes (mapv (fn [i]
+                       (let [d (nth draws i) m (mac/mesh-resource config d nil) [vid iid] (draw-ids i)]
+                         (assoc m :i i :kind (get-in d [:texture :key]) :vertex-id vid :index-id iid)))
+                     (range (count draws)))
+        tbyk (into {} (map (fn [t] [(:key t) t]) textures))
+        resources (into {} (map (fn [m]
+                                  (let [t (get tbyk (:kind m))]
+                                    [(:kind m) {:vertex-id (:vertex-id m) :index-id (:index-id m)
+                                                :view-id (:view-id t) :sampler-id (:sampler-id t)
+                                                :index-count (:index-count m)}]))
+                                meshes))
+        arenas (mac/arenas config draws caps)
+        pkeys (vec (distinct (map (fn [d] [(:lighting-enabled d) (:depth-test d) (:depth-write d)]) draws)))
+        pdraws (mapv (fn [k] (first (filter (fn [d] (= k [(:lighting-enabled d) (:depth-test d) (:depth-write d)])) draws))) pkeys)
+        pipelines (mapv (fn [i] {:key (vec (nth pkeys i)) :id (pipeline-id i) :cfg (mac/pipeline-cfg 1 (nth pdraws i))})
+                        (range (count pkeys)))
+        pmap (into {} (map (fn [p] [(:key p) (:id p)]) pipelines))
+        commands (mac/commands config 1 lowered resources pmap uniform-id light-id (:slices arenas))]
+    {:lowered lowered :draws draws :kinds kinds :textures textures :meshes meshes
+     :arenas arenas :pipelines pipelines :commands commands}))
+
+
+(defn manifest-of
+  [frame]
+  (let [a (:arenas frame)]
+    {:width width :height height :req 1
+     :commands-hex (hex (:commands frame))
+     :textures (mapv (fn [t]
+                       {:key (:key t) :id (:id t) :view-id (:view-id t) :sampler-id (:sampler-id t)
+                        :width (:width t) :height (:height t)
+                        :rgba-len (bytes/length (:data-bytes t)) :rgba-chk (chk (:data-bytes t))})
+                     (:textures frame))
+     :draws (mapv (fn [m]
+                    {:i (:i m) :kind (:kind m) :vertex-id (:vertex-id m) :index-id (:index-id m)
+                     :index-count (:index-count m)
+                     :vertex-len (bytes/length (:vertex-bytes m)) :vertex-chk (chk (:vertex-bytes m))
+                     :index-len (bytes/length (:index-bytes m)) :index-chk (chk (:index-bytes m))})
+                  (:meshes frame))
+     :uniform {:id uniform-id :len (bytes/length (:uniform-bytes a)) :chk (chk (:uniform-bytes a))}
+     :light {:id light-id :len (bytes/length (:light-bytes a)) :chk (chk (:light-bytes a))}
+     :slices (:slices a)
+     :pipelines (mapv (fn [p] {:key (:key p) :id (:id p) :cfg-hex (hex (:cfg p))}) (:pipelines frame))}))
+
+
+(defn upload-buffer!
+  [ctx id usage data]
+  (gpu/checked (gpu/c-buffer ctx id usage (bytes/length data)))
+  (gpu/copy-in data (fn [p n] (gpu/checked (gpu/c-write-buffer ctx id 0 p n)))))
+
+
+(defn upload-texture!
+  [ctx t]
+  (gpu/texture! ctx (:id t) (b/encode-descriptor :texture {:width (:width t) :height (:height t) :format 1 :usage 4}))
+  (gpu/copy-in (:data-bytes t) (fn [p n] (gpu/checked (gpu/c-write-texture ctx (:id t) 0 p n))))
+  (gpu/view! ctx (:view-id t) (:id t) (b/encode-descriptor :view {}))
+  (gpu/copy-in (b/encode-descriptor :sampler {:mag-filter 1 :min-filter 1})
+               (fn [p n] (gpu/checked (gpu/c-sampler ctx (:sampler-id t) p n)))))
+
+
+(defn encode!
+  []
+  (let [ctx (gpu/create-context! {:raw? true})
+        caps (try (gpu/capabilities ctx) (finally (gpu/checked (gpu/c-destroy-context ctx))))
+        frame (frame-model caps)
+        manifest (manifest-of frame)]
+    (spit (str out-dir "frame-manifest.edn") (pr-str manifest))
+    (spit (str out-dir "frame-commands.hex") (hex (:commands frame)))
+    (println "W5E_E3_ENCODE commands-bytes=" (bytes/length (:commands frame))
+             " commands-chk=" (chk (:commands frame))
+             " draws=" (count (:draws frame))
+             " kinds=" (pr-str (:kinds frame)))
+    (println "W5E_E3_ENCODE manifest-chars=" (count (pr-str manifest)))
+    (println "W5E_E3_ENCODE wrote frame-manifest.edn frame-commands.hex")))
+
+
+(defn render!
+  []
+  (let [manifest (read-string (slurp (str out-dir "frame-manifest.edn")))
+        commands (unhex (slurp (str out-dir "frame-commands.hex")))
+        ctx (gpu/create-context! {:raw? true})]
+    (try
+      (gpu/attach! ctx 2 width height (b/frozen []))
+      (let [facts (gpu/poll! ctx false)
+            _ (println "W5E_E3_ATTACH facts=" (pr-str facts))
+            caps (gpu/capabilities ctx)
+            frame (frame-model caps)
+            fresh (manifest-of frame)]
+        (b/check! (bytes/equal? commands (:commands frame)) "frame file differs from the re-derived encode")
+        (b/check! (= (dissoc fresh :commands-hex) (dissoc manifest :commands-hex)) "manifest resource checksums mismatch")
+        (println "W5E_E3_FILE_MATCH commands-bytes=" (bytes/length commands) " commands-chk=" (chk commands))
+        (doseq [t (:textures frame)] (upload-texture! ctx t))
+        (doseq [m (:meshes frame)]
+          (upload-buffer! ctx (:vertex-id m) 3 (:vertex-bytes m))
+          (upload-buffer! ctx (:index-id m) 5 (:index-bytes m)))
+        (upload-buffer! ctx uniform-id 9 (:uniform-bytes (:arenas frame)))
+        (upload-buffer! ctx light-id 17 (:light-bytes (:arenas frame)))
+        (doseq [p (:pipelines frame)] (gpu/pipeline! ctx (:id p) (:cfg p) ""))
+        (gpu/submit! ctx commands)
+        (let [facts (gpu/poll! ctx true)
+              _ (println "W5E_E3_SUBMIT facts=" (pr-str facts))
+              presented (some (fn [f] (and (= :wgpu/frame-presented (:event f)) (= 1 (:req/id f)))) facts)
+              pixels (gpu/readback! ctx 0 width height)
+              oracle (mac/pixel-oracle (:lowered frame) pixels width height)]
+          (b/check! presented "missing frame-presented fact")
+          (println "EARTH_MOON_READBACK tick=" tick " lit=" (:lit oracle) " shadow=" (:shadow oracle)
+                   " hemisphere=" (if (:hemisphere oracle) "PASS" "FAIL")
+                   " texture-tint=" (if (:texture-tint oracle) "PASS" "FAIL"))
+          (b/check! (:pass? oracle) "earth/moon pixel oracle failed")
+          (write-file! (str out-dir "earth-moon-gpu-tick" tick ".rgba") pixels)
+          (println "W5E_E3_READBACK bytes=" (bytes/length pixels) " chk=" (chk pixels))))
+      (finally (gpu/checked (gpu/c-destroy-context ctx))))))
+
+
+(println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
+
+
+(let [mode (first *command-line-args*)]
+  (case mode
+    "encode" (encode!)
+    "render" (render!)
+    (println "usage: jolt w5e-e3.clj encode|render")))
+tools/earth-moon-android/render.clj
+[package]
+name = "jolt-wgpu"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+wgpu = "=29.0.4"
+raw-window-handle = "0.6"
+pollster = "0.4"
+jolt-wgpu-codec = { path = "../jolt-wgpu-codec" }
+naga = { version = "29", features = ["wgsl-in"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12"] }
+
+[features]
+default = []
+layout-2 = ["legacy-abi"]
+legacy-abi = []
+test-readback = []
+legacy-headless-readback = []
+simulator-gates = []
+test-panic = []
+
+[[bin]]
+name = "android-gpu-probe"
+path = "probes/android/main.rs"
+
+[[bin]]
+name = "win32-wgpu-demo"
+path = "probes/win32_demo.rs"
+
+[[test]]
+name = "headless_readback"
+path = "probes/headless_readback.rs"
+required-features = ["legacy-headless-readback"]
+
+[[test]]
+name = "w0a_capability_matrix"
+path = "probes/w0a_capability_matrix.rs"
+
+[[test]]
+name = "p1_shared_mesh"
+path = "probes/p1_shared_mesh.rs"
+required-features = ["test-readback"]
+
+# P3 U0: the capability matrix through the batch-ABI shape model (src/batch.rs).
+65:  demo:earth-moon-mac
+70:                        "demo:earth-moon-mac" *command-line-args*)))}
+
+ succeeded in 6105ms:
+#< CLIXML
+$ErrorActionPreference = "Continue"
+$B = "C:\Users\sto\ci\logs"
+$S = "$B\chain13-cargo-summary.txt"
+function Mark($m) { Add-Content -Path $S -Value "$m $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))" }
+Set-Location C:\Users\sto\ci\datomworld-d13
+mise trust C:\Users\sto\ci\datomworld-d13\mise.toml 2>$null | Out-Null
+$env:PATH = "C:\Users\sto\AppData\Local\mise\shims;C:\Users\sto\.cargo\bin;C:\Users\sto\scoop\apps\mingit\current\cmd;C:\Users\sto\scoop\shims;C:\Users\sto\AppData\Local\mise\installs\java\21\bin;" + $env:PATH
+$env:JAVA_HOME = "C:\Users\sto\AppData\Local\mise\installs\java\21"
+if (Test-Path "$B\chain13-cargo\cargo4.log") { Move-Item "$B\chain13-cargo\cargo4.log" "$B\chain13-cargo\cargo.attempt4.log" -Force }
+Mark "d13 cargo START (attempt 5, direct cargo + java on PATH)"
+$env:WGPU_DX12_AGILITY_SDK_PATH = (Resolve-Path .\D3D12 -ErrorAction SilentlyContinue).Path
+$env:WGPU_DX12_AGILITY_SDK_VERSION = "1"
+$env:WGPU_VALIDATION = "1"
+clojure -M test/dao/postgraphics/p3_plane_probe.clj export 2>&1 | Tee-Object -FilePath "$B\chain13-cargo\exporter5.log" | Select-Object -Last 1
+Mark "d13.exporter5_rc=$LASTEXITCODE"
+cargo test --manifest-path native/jolt-wgpu/Cargo.toml --locked --features test-readback,test-panic 2>&1 | Tee-Object -FilePath "$B\chain13-cargo\cargo5.log" | Select-Object -Last 4
+Mark "d13.cargo5_rc=$LASTEXITCODE"
+Mark "d13 COMPLETE5"
+
+clojure-shim.exe
+clojure.exe
+C:\Users\sto\AppData\Local\Microsoft\WindowsApps\python.exe
+
+
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj><Obj S="progress" RefId="1"><TNRef RefId="0" /><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>
+exec
+/bin/zsh -lc "rg -l 'mac/commands|earth-moon-mac :as' test tools; rg 'jna|jolt' deps.edn; head -70 native/jolt-wgpu/probes/p1_shared_mesh.rs; rg -n 'legacy|readback|attach|submit|create_context' native/jolt-wgpu/src/lib.rs | head -40; ls native/jolt-wgpu/src; rg -n 'jolt|SDL' tools/*earth*sh bb.edn | head -25" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+tools/chez-android/live-encode.clj
+tools/earth-moon-android/render.clj
+tools/earth-moon-app/encode.clj
+test/datomworld/demo/window_resize_test.clj
+test/datomworld/demo/earth_moon_mac_test.cljc
+test/datomworld/demo/windowed_skip_test.clj
+           ;; jolt host configuration (docs/design/yin.repl-jolt-implementation.md
+           ;; §4.2-4.3), run through build/tools/jolt/bin/jolt -Srepro -M:jolt.
+           ;; src/jolt precedes src/cljc so a host override wins; src/clj is
+           ;; are selected away by :jolt reader branches, never loaded). No
+           ;; dependency coordinate is fetched until a jolt-loaded namespace
+           :jolt {:replace-paths ["src/jolt" "src/cljc" "src/clj"]
+           :jolt-yin-repl {:main-opts ["-m" "yin.shell.main"]}
+           ;; composed after :jolt (-M:jolt:jolt-test): the oracle tests and
+           ;; src/dev (src/dev/jolt_test_runner.clj and its sentinel)
+           :jolt-test {:extra-paths ["test" "src/dev"]}
+           ;; DIAGNOSTIC only (-M:jolt:jolt-diag:jolt-test): a jolt stand-in
+           ;; precede test (src/dev/jolt_diag/dao/jing/cbor_fixtures.cljc);
+           ;; jolt puts :extra-paths roots first, in alias order (-Spath)
+           :jolt-diag {:extra-paths ["src/dev/jolt_diag"]}
+// Candidate probe uses direct WebGPU objects and the portable export.
+use std::{sync::mpsc, time::Duration};
+use wgpu::{util::DeviceExt, *};
+
+const FIXTURE: &str = include_str!("../../../test/fixtures/postgraphics/p1/mesh.txt");
+fn module(name: &str) -> &'static str {
+    macro_rules! artifact {
+        ($name:literal) => {
+            include_str!(concat!(
+                "../../../test/fixtures/postgraphics/p1/",
+                $name,
+                ".wgsl"
+            ))
+        };
+    }
+    match name {
+        "mesh-manual" => artifact!("mesh-manual"),
+        "mesh-attachment" => artifact!("mesh-attachment"),
+        "mesh-linear" => artifact!("mesh-linear"),
+        "mesh-depth" => artifact!("mesh-depth"),
+        "mesh-unlit" => artifact!("mesh-unlit"),
+        "mesh-unlit-depth" => artifact!("mesh-unlit-depth"),
+        _ => panic!("unknown module {name}"),
+    }
+}
+
+fn mesh_layout(device: &Device, depth: bool, lit: bool) -> PipelineLayout {
+    let binding = |binding, visibility, ty| BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty,
+        count: None,
+    };
+    let block = |ty| BindingType::Buffer {
+        ty,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let group = |entries: &[BindGroupLayoutEntry]| {
+        device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: None,
+            entries,
+        })
+    };
+    let matrices = group(&[binding(
+        0,
+        ShaderStages::VERTEX,
+        block(BufferBindingType::Uniform),
+    )]);
+    let material = group(&[
+        binding(
+            0,
+            ShaderStages::FRAGMENT,
+            BindingType::Texture {
+                sample_type: if depth {
+                    TextureSampleType::Depth
+                } else {
+                    TextureSampleType::Float { filterable: true }
+                },
+                view_dimension: TextureViewDimension::D2,
+                multisampled: false,
+            },
+        ),
+        binding(
+            1,
+            ShaderStages::FRAGMENT,
+            BindingType::Sampler(SamplerBindingType::NonFiltering),
+        ),
+    ]);
+    let lighting = group(&[binding(
+13:    feature = "legacy-abi",
+14:    feature = "test-readback",
+15:    feature = "legacy-headless-readback"
+22:    feature = "legacy-abi",
+23:    feature = "test-readback",
+24:    feature = "legacy-headless-readback"
+31:    feature = "legacy-abi",
+32:    feature = "test-readback",
+33:    feature = "legacy-headless-readback"
+63:    feature = "legacy-abi",
+64:    feature = "test-readback",
+65:    feature = "legacy-headless-readback"
+79:    feature = "legacy-abi",
+80:    feature = "test-readback",
+81:    feature = "legacy-headless-readback"
+87:    feature = "legacy-abi",
+88:    feature = "test-readback",
+89:    feature = "legacy-headless-readback"
+91:include!("legacy.rs");
+batch
+batch.rs
+cascades.wgsl
+context.rs
+events.rs
+legacy.rs
+lib.rs
+mesh.wgsl
+mesh_unlit.wgsl
+post.wgsl
+replay.rs
+surface.rs
+ui.wgsl
+bb.edn:6:  build:jolt-wgpu
+bb.edn:8:   :task (shell "bash" "tools/jolt-wgpu-build.sh" "build")}
+bb.edn:10:  probe:jolt-wgpu
+bb.edn:12:   :task (shell "bash" "tools/jolt-wgpu-build.sh" "probe")}
+bb.edn:33:  {:doc "Live macOS SDL3/Metal window. --frames N limits attempts and cycles through six depth/output pairs on the first six frames. --allow-occluded permits zero presentations with GPU readback. D depth, O output, Space pause, Esc quit."
+bb.edn:41:  {:doc "SDL3 keyboard/pointer via shared voxel input and dao.gui.event. --frames N --auto-close runs the windowed gate; --headless --frames N runs the SURF_HEADLESS scripted gate + readback without SDL; requires build:jolt-wgpu and JOLT_HOME or bootstrap:jolt."
+bb.edn:44:                        "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; if [ -z \"${JOLT_WGPU_LIBRARY:-}\" ]; then case $(uname -s) in Darwin) export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\" ;; *) export JOLT_WGPU_LIBRARY=\"$PWD/build/native/linux/jolt-wgpu/lib/demo/libjolt_wgpu.so\" ;; esac; fi; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/postgraphics_input.jolt \"$@\""
+bb.edn:66:  {:doc "Shared Earth/Moon scene through the Jolt/Metal terminal; --frames N (600), --auto-close. Real textures after assets:earth-moon-rgba, procedural fallback; requires build:jolt-wgpu, build:jolt-native (file wrapper), and JOLT_HOME or bootstrap:jolt."
+bb.edn:69:                        "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/earth_moon_mac.jolt \"$@\""
+bb.edn:73:  {:doc "Shared Earth/Moon scene through Jolt + Win32/D3D12 on Windows; --frames N (600), --auto-close. Pure Babashka (no bash); requires jolt_wgpu.dll, jolt_win32.dll, threaded Chez Scheme, and build/tools/jolt."
+bb.edn:75:          (:exit (apply shell {:continue true} "bb" "src/dev/jolt_win_demo.clj"
+bb.edn:76:                        "demo/earth_moon_mac.jolt" *command-line-args*)))}
+bb.edn:79:  {:doc "Win32/D3D12 keyboard/pointer via shared dao.gui.event on Windows; --frames N, --auto-close, or --headless --frames N. Pure Babashka (no bash); requires jolt_wgpu.dll, jolt_win32.dll (windowed), threaded Chez Scheme, and build/tools/jolt."
+bb.edn:81:          (:exit (apply shell {:continue true} "bb" "src/dev/jolt_win_demo.clj"
+bb.edn:82:                        "demo/postgraphics_input.jolt" *command-line-args*)))}
+bb.edn:85:  {:doc "Live macOS SDL3/wgpu demo; needs build:jolt-wgpu and bootstrap:jolt (or JOLT_HOME). --frames N [--allow-occluded] [--profile]; --layout-mismatch demonstrates refusal."
+bb.edn:88:                        "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/postgraphics_mac.jolt \"$@\""
+bb.edn:106:  autobahn:jolt
+bb.edn:107:  {:doc "J6f Autobahn conformance: starts the testee and the Dockerized pinned suite, waits for the READY barrier, runs harness.py per role, collects results/, and shuts both sides down. Usage: bb autobahn:jolt <role> <agent>"
+bb.edn:108:   :task (apply shell {:continue true} "bash" "tools/jolt-autobahn/launch.sh" *command-line-args*)}
+bb.edn:114:  ;; jolt host lane (experimental, docs/design/yin.repl-jolt-implementation.md)
+bb.edn:115:  bootstrap:jolt
+bb.edn:116:  {:doc "Materialize the jolt-toolchain.edn pins into build/tools/jolt (mise Chez/CMake checked, jolt cloned at the full SHA, never pulled) and write build/tools/jolt-env.sh"
+bb.edn:118:           (:exit (shell {:continue true} "bb" "src/dev/jolt_bootstrap.clj")))}
+bb.edn:120:  test:jolt-bootstrap-neg
+
+exec
+/bin/zsh -lc "head -105 tools/earth-moon-app/encode.clj; head -65 src/dev/jolt_win_demo.clj; rg 'pub .*fn ' native/jolt-wgpu/src/legacy.rs | head -45; rg -n 'adapter|DX12' native/jolt-wgpu/src/context.rs | head -30" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+;; Host-only encoder. Uses the terminal demo's lowering/packing/command path.
+(require '[clojure.java.io :as io] '[dao.host.bytes :as bytes]
+         '[dao.postgraphics.binary :as b] '[dao.postgraphics.lowering :as lower]
+         '[datomworld.demo.earth-moon-mac :as mac]
+         '[datomworld.demo.earth-moon-scene :as scene])
+
+
+;; Recorded frame uniforms use a fixed portrait aspect. main.c attaches the
+;; live pixel extent and letterboxes recorded viewport commands when needed.
+(def width 1080)
+(def height 2160)
+
+
+;; Portrait aspect (0.5 vs mac 4:3) narrows horizontal FOV; pull the camera back
+;; along the same view ray so Earth, ring, and the full Moon orbit stay in frame
+;; upright at native ROTATION_0 without altering scene geometry or lighting.
+(def portrait-camera-scale 2.2)
+(def config {:f32-bits #(bit-and 0xffffffff (Float/floatToIntBits (float %)))})
+
+
+(defn texture-ids
+  [kinds]
+  (into {} (map-indexed (fn [i k] [k [(+ 1 (* 3 i)) (+ 2 (* 3 i)) (+ 3 (* 3 i))]]) kinds)))
+
+
+(defn draw-ids
+  [i]
+  [(+ 10 (* 2 i)) (+ 11 (* 2 i))])
+
+
+(def uniform-id 100)
+(def light-id 101)
+
+
+(defn pipeline-id
+  [i]
+  (+ 200 i))
+
+
+(defn real-textures?
+  []
+  (every? #(.isFile (io/file "build/assets" %)) ["earth_1024.rgba" "moon_512.rgba"]))
+
+
+(defn texture
+  [kind width height]
+  (if (and (real-textures?) (#{:earth :moon} kind))
+    (let [[file w h] (if (= kind :earth) ["earth_1024.rgba" 1024 512] ["moon_512.rgba" 512 256])
+          path (io/file "build/assets" file)]
+      (if (.isFile path)
+        (let [data (java.nio.file.Files/readAllBytes (.toPath path))]
+          (when-not (= (* w h 4) (alength data))
+            (throw (ex-info (str "Invalid RGBA asset: " file) {:bytes (alength data) :expected (* w h 4)})))
+          {:resource/kind :rgba :key kind :width w :height h :data-bytes data})
+        (mac/texture kind width height)))
+    (mac/texture kind width height)))
+
+
+(defn texture-cache
+  []
+  (into {} (map (fn [k] [k (texture k 128 64)]) [:earth :moon :ring])))
+
+
+(defn lowered-frame
+  [tick]
+  (let [ops (mapv (fn [op]
+                    (if (= :camera3d/set (:op/kind op))
+                      (update op :camera3d/position #(mapv (fn [c] (* c portrait-camera-scale)) %))
+                      op))
+                  ;; Portrait ROTATION_0 presents identically to the mac window:
+                  ;; the same scene timeline, no rotation-convention compensation.
+                  (scene/frame-from-seconds (/ tick 60.0) {:earth-tex :earth :moon-tex :moon :ring-tex :ring}))]
+    (lower/lower-frame
+      ops
+      {:viewport-width width :viewport-height height :resource-cache (texture-cache)})))
+
+
+(defn frame-model
+  [caps tick]
+  (let [lowered (lowered-frame tick)
+        draws (vec (mapcat :draws (:passes lowered)))
+        kinds [:earth :moon :ring]
+        tids (texture-ids kinds)
+        textures (mapv (fn [k]
+                         (let [r (texture k 128 64) [tid vwid smp] (tids k)]
+                           (assoc r :id tid :view-id vwid :sampler-id smp)))
+                       kinds)
+        meshes (mapv (fn [i]
+                       (let [d (nth draws i) m (mac/mesh-resource config d nil) [vid iid] (draw-ids i)]
+                         (assoc m :i i :kind (get-in d [:texture :key]) :vertex-id vid :index-id iid)))
+                     (range (count draws)))
+        tbyk (into {} (map (fn [t] [(:key t) t]) textures))
+        resources (into {} (map (fn [m]
+                                  (let [t (get tbyk (:kind m))]
+                                    [(:kind m) {:vertex-id (:vertex-id m) :index-id (:index-id m)
+                                                :view-id (:view-id t) :sampler-id (:sampler-id t)
+                                                :index-count (:index-count m)}]))
+                                meshes))
+        arenas (mac/arenas config draws caps)
+        pkeys (vec (distinct (map (fn [d] [(:lighting-enabled d) (:depth-test d) (:depth-write d)]) draws)))
+        pdraws (mapv (fn [k] (first (filter (fn [d] (= k [(:lighting-enabled d) (:depth-test d) (:depth-write d)])) draws))) pkeys)
+        pipelines (mapv (fn [i] {:key (vec (nth pkeys i)) :id (pipeline-id i) :cfg (mac/pipeline-cfg 0 (nth pdraws i))})
+                        (range (count pkeys)))
+        pmap (into {} (map (fn [p] [(:key p) (:id p)]) pipelines))
+        commands (mac/commands config 1 lowered resources pmap uniform-id light-id (:slices arenas))]
+(ns jolt-win-demo
+  "Babashka launcher for Windows Jolt + D3D12 desktop demos.
+   Avoids bash and POSIX bin/jolt by invoking threaded Chez Scheme directly
+   with JOLT_PWD, JOLT_HOME, JOLT_CHEZ, JOLT_WGPU_LIBRARY, and JOLT_SDL3_LIBRARY."
+  (:require [babashka.fs :as fs]
+            [babashka.process :as p]))
+
+
+(defn- fail!
+  [& parts]
+  (binding [*out* *err*]
+    (println "jolt-win-demo FAILED:" (apply str parts)))
+  (System/exit 1))
+
+
+(defn- find-chez
+  []
+  (or (System/getenv "JOLT_CHEZ")
+      (some-> (fs/which "scheme") str)
+      (when-let [local-app (System/getenv "LOCALAPPDATA")]
+        (let [cand (str (fs/path local-app "mise" "installs" "chezscheme"
+                                 "10.4.1" "ta6nt" "bin" "ta6nt" "scheme.exe"))]
+          (when (fs/exists? cand) cand)))))
+
+
+(defn -main
+  [& args]
+  (when (empty? args)
+    (fail! "usage: bb src/dev/jolt_win_demo.clj <demo-script> [args...]"))
+  (let [[script & demo-args] args
+        repo (str (fs/absolutize "."))
+        script-path (str (fs/absolutize script))
+        jolt-home (or (System/getenv "JOLT_HOME")
+                      (str (fs/path repo "build" "tools" "jolt")))
+        chez (find-chez)
+        wgpu-dll (or (System/getenv "JOLT_WGPU_LIBRARY")
+                     (str (fs/path repo "native" "jolt-wgpu" "target" "release" "jolt_wgpu.dll")))
+        sdl3-dll (or (System/getenv "JOLT_SDL3_LIBRARY")
+                     (str (fs/path repo "build" "native" "windows" "jolt-win32" "jolt_win32.dll")))
+        headless? (boolean (some #{"--headless"} demo-args))]
+    (when-not (fs/exists? script-path)
+      (fail! "demo script not found: " script-path))
+    (when-not (fs/exists? (fs/path jolt-home "host" "chez" "cli.ss"))
+      (fail! "Jolt checkout not found at " jolt-home " (set JOLT_HOME or clone build/tools/jolt)"))
+    (when-not (and chez (fs/exists? chez))
+      (fail! "threaded Chez Scheme (scheme.exe) not found (set JOLT_CHEZ or add scheme.exe to PATH)"))
+    (when-not (fs/exists? wgpu-dll)
+      (fail! "jolt_wgpu.dll not found at " wgpu-dll " (run cargo build --release --locked --features test-readback in native/jolt-wgpu)"))
+    (when (and (not headless?) (not (fs/exists? sdl3-dll)))
+      (fail! "jolt_win32.dll not found at " sdl3-dll " (build native/jolt-win32/win32_shell.c or set JOLT_SDL3_LIBRARY)"))
+    (let [res (apply p/shell
+                     {:dir jolt-home
+                      :continue true
+                      :extra-env {"JOLT_PWD" repo
+                                  "JOLT_HOME" jolt-home
+                                  "JOLT_CHEZ" chez
+                                  "JOLT_AOT_CACHE" "0"
+                                  "JOLT_WGPU_LIBRARY" wgpu-dll
+                                  "JOLT_SDL3_LIBRARY" sdl3-dll}}
+                     chez "--script" (str (fs/path "host" "chez" "cli.ss"))
+                     "-Srepro" "-M:jolt" script-path demo-args)]
+      (System/exit (:exit res)))))
+
+
+(apply -main *command-line-args*)
+        pub unsafe extern "C" fn $name($($arg:$ty),*) -> i64 { boundary(|| $body) }
+pub extern "C" fn jolt_wgpu_layout_version() -> u32 {
+pub extern "C" fn jolt_wgpu_extension_bits() -> u64 {
+pub extern "C" fn jolt_wgpu_device_epoch(ctx: i64) -> u32 {
+pub fn test_adapter_info(ctx: i64) -> wgpu::AdapterInfo {
+pub fn test_submission_count(ctx: i64) -> u64 {
+pub fn test_reject_corpus(ctx: i64) -> usize {
+35:    adapter: wgpu::Adapter,
+198:        let adapter =
+199:            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+201:        if !adapter.features().contains(requested) {
+204:        // Ask for the selected adapter's real limits. wgpu's desktop defaults
+208:        let required_limits = adapter.limits();
+209:        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+227:            let info = adapter.get_info();
+230:            println!("headless adapter: {} ({:?})", info.name, info.backend);
+237:            adapter,
+475:        let mut window = surface::WindowSurface::new(&self.instance, &self.adapter, w, h, handle)?;
+478:            let usage = window.surface.get_capabilities(&self.adapter).usages;
+1013:    pub(super) fn test_adapter_info(&self) -> wgpu::AdapterInfo {
+1014:        self.adapter.get_info()
+
+exec
+/bin/zsh -lc "printf %s 'cd ~/ci/datomworld-d13
+"'$env:JAVA_HOME="$env:LOCALAPPDATA'"\\mise\\installs\\java\\21\"
+"'$env:PATH="$env:LOCALAPPDATA'"\\mise\\shims;"'$HOME'"\\.cargo\\bin;"'$HOME'"\\scoop\\apps\\mingit\\current\\cmd;"'$HOME'"\\scoop\\shims;"'$env:JAVA_HOME'"\\bin;"'$env:PATH"
+git rev-parse HEAD; where.exe scheme; bb demo:earth-moon-windows --frames 1 --auto-close; ls native/jolt-win32 -Name; cargo build --manifest-path native/jolt-wgpu/Cargo.toml --locked --lib --features test-readback'"' | iconv -f utf-8 -t utf-16le | base64" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAGcAaQB0ACAAcgBlAHYALQBwAGEAcgBzAGUAIABIAEUAQQBEADsAIAB3AGgAZQByAGUALgBlAHgAZQAgAHMAYwBoAGUAbQBlADsAIABiAGIAIABkAGUAbQBvADoAZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMAIAAtAC0AZgByAGEAbQBlAHMAIAAxACAALQAtAGEAdQB0AG8ALQBjAGwAbwBzAGUAOwAgAGwAcwAgAG4AYQB0AGkAdgBlAC8AagBvAGwAdAAtAHcAaQBuADMAMgAgAC0ATgBhAG0AZQA7ACAAYwBhAHIAZwBvACAAYgB1AGkAbABkACAALQAtAG0AYQBuAGkAZgBlAHMAdAAtAHAAYQB0AGgAIABuAGEAdABpAHYAZQAvAGoAbwBsAHQALQB3AGcAcAB1AC8AQwBhAHIAZwBvAC4AdABvAG0AbAAgAC0ALQBsAG8AYwBrAGUAZAAgAC0ALQBsAGkAYgAgAC0ALQBmAGUAYQB0AHUAcgBlAHMAIAB0AGUAcwB0AC0AcgBlAGEAZABiAGEAYwBrAA==
+
+exec
+/bin/zsh -lc "ssh -4 -o ConnectTimeout=8 -o BatchMode=yes kraken.datom.world 'powershell -NoProfile -EncodedCommand YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAGcAaQB0ACAAcgBlAHYALQBwAGEAcgBzAGUAIABIAEUAQQBEADsAIAB3AGgAZQByAGUALgBlAHgAZQAgAHMAYwBoAGUAbQBlADsAIABiAGIAIABkAGUAbQBvADoAZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMAIAAtAC0AZgByAGEAbQBlAHMAIAAxACAALQAtAGEAdQB0AG8ALQBjAGwAbwBzAGUAOwAgAGwAcwAgAG4AYQB0AGkAdgBlAC8AagBvAGwAdAAtAHcAaQBuADMAMgAgAC0ATgBhAG0AZQA7ACAAYwBhAHIAZwBvACAAYgB1AGkAbABkACAALQAtAG0AYQBuAGkAZgBlAHMAdAAtAHAAYQB0AGgAIABuAGEAdABpAHYAZQAvAGoAbwBsAHQALQB3AGcAcAB1AC8AQwBhAHIAZwBvAC4AdABvAG0AbAAgAC0ALQBsAG8AYwBrAGUAZAAgAC0ALQBsAGkAYgAgAC0ALQBmAGUAYQB0AHUAcgBlAHMAIAB0AGUAcwB0AC0AcgBlAGEAZABiAGEAYwBrAA=='" in /Users/sto/workspace/datomworld-windows-demo
+exec
+/bin/zsh -lc "sed -n '71,76p' bb.edn; rg 'jolt_wgpu_' native/jolt-wgpu/src/legacy.rs | head -60; sed -n '170,234p' native/jolt-wgpu/src/context.rs; tail -68 tools/earth-moon-app/encode.clj; rg -n 'create-context|c-create|poll"'!|readback!'"' src/jolt/dao/postgraphics/wgpu.*; ls native/jolt-win32" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+
+  demo:earth-moon-win
+  {:doc "Shared Earth/Moon scene through Jolt + Win32/D3D12 on Windows; --frames N (600), --auto-close. Pure Babashka (no bash); requires jolt_wgpu.dll, jolt_win32.dll, threaded Chez Scheme, and build/tools/jolt."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bb" "src/dev/jolt_win_demo.clj"
+                        "demo/earth_moon_mac.jolt" *command-line-args*)))}
+pub extern "C" fn jolt_wgpu_layout_version() -> u32 {
+pub extern "C" fn jolt_wgpu_extension_bits() -> u64 {
+abi!(jolt_wgpu_enable_extensions(ctx:i64,mask:u64) {
+pub extern "C" fn jolt_wgpu_device_epoch(ctx: i64) -> u32 {
+abi!(jolt_wgpu_last_error(buf:*mut u8,cap:usize) {
+abi!(jolt_wgpu_create_context(cfg:*const u8,cfg_len:usize) {
+abi!(jolt_wgpu_destroy_context(ctx:i64) { with_ctx(ctx,|c| {c.ensure_window_thread()?;Ok(0)})?; if state().contexts.remove(&ctx).is_none() { return fail(-1,"invalid context"); } Ok(0) });
+abi!(jolt_wgpu_attach_surface(ctx:i64,kind:u32,width:u32,height:u32,handle:*const u8,handle_len:usize) {
+abi!(jolt_wgpu_detach_surface(ctx:i64) { with_ctx(ctx,|c| c.detach()) });
+abi!(jolt_wgpu_resize(ctx:i64,width:u32,height:u32) { with_ctx(ctx,|c| { if !c.attached() { return fail(-11,"no surface attached"); } c.resize(width,height) }) });
+abi!(jolt_wgpu_query_capabilities(ctx:i64,buf:*mut u8,cap:usize) { with_ctx(ctx,|c| unsafe { output(buf,cap,&c.caps()) }) });
+abi!(jolt_wgpu_create_buffer(ctx:i64,res_id:u64,usage:u32,size:u64) {
+abi!(jolt_wgpu_create_texture(ctx:i64,res_id:u64,desc:*const u8,desc_len:usize) {
+abi!(jolt_wgpu_create_texture_view(ctx:i64,view_id:u64,texture_id:u64,desc:*const u8,desc_len:usize) {
+abi!(jolt_wgpu_create_sampler(ctx:i64,res_id:u64,desc:*const u8,desc_len:usize) {
+abi!(jolt_wgpu_create_pipeline(ctx:i64,res_id:u64,cfg:*const u8,cfg_len:usize) {
+abi!(jolt_wgpu_write_buffer(ctx:i64,res_id:u64,offset:u64,data:*const u8,len:usize) {
+abi!(jolt_wgpu_write_texture(ctx:i64,res_id:u64,mip:u32,data:*const u8,len:usize) {
+abi!(jolt_wgpu_write_texture_region(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,data:*const u8,len:usize) {
+abi!(jolt_wgpu_destroy_resource(ctx:i64,res_id:u64) {with_ctx(ctx,|c| {
+abi!(jolt_wgpu_submit_frame(ctx:i64,cmd:*const u8,cmd_len:usize) {
+abi!(jolt_wgpu_poll(ctx:i64,wait:u32,buf:*mut u8,cap:usize) {
+abi!(jolt_wgpu_test_readback(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,buf:*mut u8,cap:usize) {
+                unsafe { jolt_wgpu_submit_frame(ctx, payload.as_ptr(), payload.len()) },
+    })
+}
+
+const COMPRESSION_FEATURES: [(u64, wgpu::Features); 3] = [
+    (1, wgpu::Features::TEXTURE_COMPRESSION_BC),
+    (2, wgpu::Features::TEXTURE_COMPRESSION_ASTC),
+    (4, wgpu::Features::TEXTURE_COMPRESSION_ETC2),
+];
+
+impl Context {
+    pub fn new(features: u64, epoch: u32, layout: u32, texture_budget: u64) -> Result<Self> {
+        // v1's feature mask is the 64-bit wgpu WebGPU feature set (native extension bits are not on this wire).
+        let mut bits = wgpu::Features::empty().bits();
+        bits.0 = [0, features];
+        let requested = if layout == 2 {
+            if features & !7 != 0 {
+                return fail(-4, "unknown layout-2 feature bits");
+            }
+            COMPRESSION_FEATURES
+                .iter()
+                .filter(|(bit, _)| features & bit != 0)
+                .fold(wgpu::Features::empty(), |enabled, (_, feature)| {
+                    enabled | *feature
+                })
+        } else {
+            wgpu::Features::from_bits(bits).ok_or_else(|| (-4, "unknown feature bits".into()))?
+        };
+        let instance = super::gpu_instance();
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .map_err(|e| (-3, e.to_string()))?;
+        if !adapter.features().contains(requested) {
+            return fail(-4, "requested features unavailable");
+        }
+        // Ask for the selected adapter's real limits. wgpu's desktop defaults
+        // can exceed simulator Metal limits (for example, 16 versus 15
+        // inter-stage shader variables), even when the requested workload is
+        // otherwise supported.
+        let required_limits = adapter.limits();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("jolt-wgpu"),
+            required_features: requested,
+            required_limits,
+            ..Default::default()
+        }))
+        .map_err(|e| (-5, e.to_string()))?;
+        let async_facts = Arc::new(Mutex::new(events::AsyncFacts::default()));
+        let errors = async_facts.clone();
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            lock(&errors).error(epoch, events::error_code(&error), &error.to_string());
+        }));
+        let lost = async_facts.clone();
+        device.set_device_lost_callback(move |reason, _| {
+            lock(&lost).lost(epoch, reason as u32);
+        });
+        #[cfg(test)]
+        {
+            let info = adapter.get_info();
+            #[cfg(target_os = "macos")]
+            assert_eq!(info.backend, wgpu::Backend::Metal);
+            println!("headless adapter: {} ({:?})", info.name, info.backend);
+        }
+        Ok(Self {
+            window: None,
+            surfaces: HashMap::new(),
+        resources (into {} (map (fn [m]
+                                  (let [t (get tbyk (:kind m))]
+                                    [(:kind m) {:vertex-id (:vertex-id m) :index-id (:index-id m)
+                                                :view-id (:view-id t) :sampler-id (:sampler-id t)
+                                                :index-count (:index-count m)}]))
+                                meshes))
+        arenas (mac/arenas config draws caps)
+        pkeys (vec (distinct (map (fn [d] [(:lighting-enabled d) (:depth-test d) (:depth-write d)]) draws)))
+        pdraws (mapv (fn [k] (first (filter (fn [d] (= k [(:lighting-enabled d) (:depth-test d) (:depth-write d)])) draws))) pkeys)
+        pipelines (mapv (fn [i] {:key (vec (nth pkeys i)) :id (pipeline-id i) :cfg (mac/pipeline-cfg 0 (nth pdraws i))})
+                        (range (count pkeys)))
+        pmap (into {} (map (fn [p] [(:key p) (:id p)]) pipelines))
+        commands (mac/commands config 1 lowered resources pmap uniform-id light-id (:slices arenas))]
+    {:lowered lowered :draws draws :kinds kinds :textures textures :meshes meshes
+     :arenas arenas :pipelines pipelines :commands commands}))
+
+
+(def caps
+  {:min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256
+   :max_storage_buffer_binding_size 134217728})
+
+
+(defn record!
+  [out op id arg data]
+  (.write out (byte-array (map unchecked-byte (concat (b/u32 op) (b/i64 id) (b/u32 arg) (b/u32 (bytes/length data))))))
+  (.write out data))
+
+
+(defn write-frame!
+  [path frame init?]
+  (with-open [out (io/output-stream path)]
+    (when init?
+      (doseq [t (:textures frame)]
+        (record! out 3 (:id t) 0 (b/encode-descriptor :texture {:width (:width t) :height (:height t) :format 1 :usage 4}))
+        (record! out 8 (:id t) 0 (:data-bytes t))
+        (record! out 4 (:view-id t) (:id t) (b/encode-descriptor :view {}))
+        (record! out 5 (:sampler-id t) 0 (b/encode-descriptor :sampler {:mag-filter 1 :min-filter 1})))
+      (doseq [m (:meshes frame)]
+        (record! out 1 (:vertex-id m) 3 (:vertex-bytes m))
+        (record! out 1 (:index-id m) 5 (:index-bytes m)))
+      (record! out 1 uniform-id 9 (:uniform-bytes (:arenas frame)))
+      (record! out 1 light-id 17 (:light-bytes (:arenas frame)))
+      (doseq [p (:pipelines frame)] (record! out 6 (:id p) 0 (:cfg p))))
+    (doseq [m (:meshes frame)]
+      (record! out 2 (:vertex-id m) 0 (:vertex-bytes m))
+      (when init? (record! out 2 (:index-id m) 0 (:index-bytes m))))
+    (record! out 2 uniform-id 0 (:uniform-bytes (:arenas frame)))
+    (record! out 2 light-id 0 (:light-bytes (:arenas frame)))
+    (when-not init? (record! out 7 0 0 (:commands frame)))))
+
+
+(let [dir (io/file (or (first *command-line-args*) "build/android-app/assets"))]
+  (.mkdirs dir)
+  (when-not (real-textures?)
+    (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)"))
+  (write-frame! (io/file dir "init.bin") (frame-model caps 0) true)
+  ;; 120 recorded samples at 15 Hz, selected by the live SDL monotonic tick.
+  (dotimes [i 120]
+    (write-frame! (io/file dir (format "frame%03d.bin" i)) (frame-model caps (* i 4)) false)
+    (when (zero? (mod i 20)) (println "ENCODE" i)))
+  (doseq [file ["earth_1024.rgba" "moon_512.rgba"]
+          :let [source (io/file "build/assets" file) target (io/file dir file)]]
+    (if (real-textures?)
+      (java.nio.file.Files/copy (.toPath source) (.toPath target)
+                                (into-array java.nio.file.CopyOption [java.nio.file.StandardCopyOption/REPLACE_EXISTING]))
+      (java.nio.file.Files/deleteIfExists (.toPath target))))
+  (println (str "APP_ENCODE PASS frames=120 viewport=" width "x" height
+                " textures=" (if (real-textures?) "real" "procedural"))))
+38:(ffi/defcfn c-create-context "jolt_wgpu_create_context" [:pointer :size_t] :int64 :blocking)
+176:(defn create-context!
+177:  ([] (create-context! {}))
+181:         raw (copy-in desc #(checked (c-create-context %1 %2)))
+304:(defn poll!
+363:  (let [events (poll! ctx false)
+375:(defn readback!
+426:        :wgpu/poll (poll! ctx (boolean (:wait? e)))
+452:          pre (when control? (correlate-reconfigure! ctx (poll! ctx false) nil))
+472:              post (if (= effect :wgpu/poll) [] (poll! ctx false))]
+477:                       (correlate-reconfigure! ctx (poll! ctx false) nil))
+win32_shell.c
+
+ succeeded in 17227ms:
+#< CLIXML
+ae9cf34f39c224de6d88961fbd16acd99507be9c
+C:\Users\sto\AppData\Local\mise\installs\chezscheme\10.4.1\ta6nt\bin\ta6nt\scheme.exe
+mise WARN  missing: flutter@3.52.0-0.2.pre
+----- Error --------------------------------------------------------------------
+Type:     java.lang.Exception
+Message:  File does not exist: demo:earth-moon-windows
+
+win32_shell.c
+mise WARN  missing: flutter@3.52.0-0.2.pre
+   Compiling jolt-wgpu v0.1.0 (C:\Users\sto\ci\datomworld-d13\native\jolt-wgpu)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.00s
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>
+codex
+The Windows launcher uses `jolt_win32.dll` behind the SDL interface. Kraken’s SSH process runs in session 0, so I’ll use offscreen readback for visual evidence and check the window launcher prerequisites separately.
+exec
+/bin/zsh -lc "cat native/jolt-wgpu/src/lib.rs | head -100; sed -n '176,185p;302,318p;375,389p' src/jolt/dao/postgraphics/wgpu.*; rg -n 'pipeline|pixel-oracle' src/cljc/datomworld/demo/earth_moon_mac.cljc; rg -n 'create_pipeline|cfg_len|shader' native/jolt-wgpu/src/legacy.rs | head -20" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+//! Native GPU transport. The predecessor is compiled only for isolated regression targets.
+#![allow(clippy::missing_safety_doc)]
+use std::{
+    collections::HashMap,
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
+};
+#[allow(dead_code)]
+pub(crate) mod batch;
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
+mod context;
+mod events;
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
+mod replay;
+mod surface;
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
+use context::*;
+type Result<T> = std::result::Result<T, (i64, String)>;
+fn fail<T>(code: i64, msg: impl Into<String>) -> Result<T> {
+    Err((code, msg.into()))
+}
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+fn gpu_instance() -> wgpu::Instance {
+    #[cfg(target_os = "windows")]
+    let descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    #[cfg(not(target_os = "windows"))]
+    let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    wgpu::Instance::new(descriptor)
+}
+#[allow(dead_code)] // Shared by the predecessor and ABI fixture readers.
+fn u16at(b: &[u8], n: usize) -> u16 {
+    u16::from_le_bytes(b[n..n + 2].try_into().unwrap())
+}
+fn u32at(b: &[u8], n: usize) -> u32 {
+    u32::from_le_bytes(b[n..n + 4].try_into().unwrap())
+}
+fn u64at(b: &[u8], n: usize) -> u64 {
+    u64::from_le_bytes(b[n..n + 8].try_into().unwrap())
+}
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
+fn f32at(b: &[u8], n: usize) -> f32 {
+    f32::from_bits(u32at(b, n))
+}
+fn descriptor(b: &[u8], len: usize) -> Result<()> {
+    if b.len() != len || u32at(b, 0) != 1 {
+        return fail(-7, "invalid descriptor size/version");
+    }
+    Ok(())
+}
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
+use std::collections::HashSet;
+#[cfg(any(
+    test,
+    target_os = "windows",
+    feature = "legacy-abi",
+    feature = "test-readback",
+    feature = "legacy-headless-readback"
+))]
+include!("legacy.rs");
+(defn create-context!
+  ([] (create-context! {}))
+  ([opts]
+   (let [profile (if (= 2 loaded-layout) :layout-2 :native-layout-1)
+         desc (binary/encode-descriptor :context (or (:descriptor opts) {}) profile)
+         raw (copy-in desc #(checked (c-create-context %1 %2)))
+         ctx {:ctx raw
+              :layout loaded-layout
+              :profile profile
+              :enabled-extensions (atom 0)
+
+
+(defn poll!
+  "Poll native events. On retry after buffer growth, wait_flag is always 0
+   (v10 §2.5) and bytes are decoded using the context's negotiated layout."
+  [ctx wait?]
+  (locking (or (:dispatch-lock ctx) ctx)
+    (let [layout (ctx-layout ctx)
+          slot-map (when (and (map? ctx) (:slot->surface ctx)) @(:slot->surface ctx))]
+      (loop [capacity 4096 w? (boolean wait?)]
+        (let [snapshot (with-native capacity
+                         (fn [p]
+                           (let [n (checked (c-poll (ctx-id ctx) (if w? 1 0) p capacity))]
+                             (if (> n capacity) n (ffi/read-array p n)))))]
+          (if (number? snapshot)
+            (recur snapshot (boolean false))
+            (let [events (binary/decode-poll snapshot layout)]
+(defn readback!
+  [ctx texture width height]
+  (ffi/defcfn c-readback "jolt_wgpu_test_readback" [:int64 :uint64 :uint32 :uint32 :uint32 :uint32 :uint32 :pointer :size_t] :int64)
+  (let [n (* width height 4)]
+    (with-native n (fn [p] (checked (c-readback (ctx-id ctx) texture 0 0 0 width height p n)) (ffi/read-array p n)))))
+
+
+(defn execute-effect!
+  "Interpret renderer effects at the native boundary. Under layout-1, cfg
+   remains 16 bytes on the stream and this handler appends canonical WGSL.
+   Returns the native result. Use dispatch-effect! for ordered renderer events."
+  [ctx {:keys [effect] :as e}]
+  (locking (or (:dispatch-lock ctx) ctx)
+    (let [layout (ctx-layout ctx)
+          profile (ctx-profile ctx)
+77:  [config req lowered resources pipelines uniform-id light-id slices]
+103:                    (cond-> [{:op :pipeline :pipeline-id (get pipelines [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)])}
+119:(defn pipeline-cfg
+120:  "r4 §5 pipeline cfg for the built-in mesh kinds: 2 MESH_LIT / 3 MESH_UNLIT,
+171:(defn pixel-oracle
+124:abi!(jolt_wgpu_create_context(cfg:*const u8,cfg_len:usize) {
+125:    let b = unsafe { bytes(cfg,cfg_len)? }; if b.len()!=24 || !matches!(u32at(b,0),1|2) { return fail(-7,"invalid context descriptor"); }
+244:abi!(jolt_wgpu_create_pipeline(ctx:i64,res_id:u64,cfg:*const u8,cfg_len:usize) {
+245:    let b=unsafe {bytes(cfg,cfg_len)?};
+
+exec
+/bin/zsh -lc "printf %s 'cd ~/ci/datomworld-d13
+"'$env:JAVA_HOME="$env:LOCALAPPDATA'"\\mise\\installs\\java\\21\"
+"'$env:PATH="$env:LOCALAPPDATA'"\\mise\\shims;"'$HOME'"\\.cargo\\bin;"'$HOME'"\\scoop\\apps\\mingit\\current\\cmd;"'$HOME'"\\scoop\\shims;"'$env:JAVA_HOME'"\\bin;"'$env:PATH"
+git status --short | select -First 10; ls build/tools -Name; ls ~/ci/datomworld-v10-wgpu/build/tools -Name; ls $HOME -Name | sls jolt; ls $env:LOCALAPPDATA/mise/shims -Name | sls '"'\\''bb'\\''; bb demo:earth-moon-win --frames 1 --auto-close; ls ~/.m2/repository/net/java/dev/jna/jna -Name; ls '\\''C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Auxiliary/Build/vcvars64.bat'\\'' -Name' | iconv -f utf-8 -t utf-16le | base64" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAGcAaQB0ACAAcwB0AGEAdAB1AHMAIAAtAC0AcwBoAG8AcgB0ACAAfAAgAHMAZQBsAGUAYwB0ACAALQBGAGkAcgBzAHQAIAAxADAAOwAgAGwAcwAgAGIAdQBpAGwAZAAvAHQAbwBvAGwAcwAgAC0ATgBhAG0AZQA7ACAAbABzACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQB2ADEAMAAtAHcAZwBwAHUALwBiAHUAaQBsAGQALwB0AG8AbwBsAHMAIAAtAE4AYQBtAGUAOwAgAGwAcwAgACQASABPAE0ARQAgAC0ATgBhAG0AZQAgAHwAIABzAGwAcwAgAGoAbwBsAHQAOwAgAGwAcwAgACQAZQBuAHYAOgBMAE8AQwBBAEwAQQBQAFAARABBAFQAQQAvAG0AaQBzAGUALwBzAGgAaQBtAHMAIAAtAE4AYQBtAGUAIAB8ACAAcwBsAHMAIAAnAGIAYgAnADsAIABiAGIAIABkAGUAbQBvADoAZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuACAALQAtAGYAcgBhAG0AZQBzACAAMQAgAC0ALQBhAHUAdABvAC0AYwBsAG8AcwBlADsAIABsAHMAIAB+AC8ALgBtADIALwByAGUAcABvAHMAaQB0AG8AcgB5AC8AbgBlAHQALwBqAGEAdgBhAC8AZABlAHYALwBqAG4AYQAvAGoAbgBhACAALQBOAGEAbQBlADsAIABsAHMAIAAnAEMAOgAvAFAAcgBvAGcAcgBhAG0AIABGAGkAbABlAHMAIAAoAHgAOAA2ACkALwBNAGkAYwByAG8AcwBvAGYAdAAgAFYAaQBzAHUAYQBsACAAUwB0AHUAZABpAG8ALwAyADAAMgAyAC8AQgB1AGkAbABkAFQAbwBvAGwAcwAvAFYAQwAvAEEAdQB4AGkAbABpAGEAcgB5AC8AQgB1AGkAbABkAC8AdgBjAHYAYQByAHMANgA0AC4AYgBhAHQAJwAgAC0ATgBhAG0AZQA=
+
+exec
+/bin/zsh -lc "ssh -4 -o ConnectTimeout=8 -o BatchMode=yes kraken.datom.world 'powershell -NoProfile -EncodedCommand YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAGcAaQB0ACAAcwB0AGEAdAB1AHMAIAAtAC0AcwBoAG8AcgB0ACAAfAAgAHMAZQBsAGUAYwB0ACAALQBGAGkAcgBzAHQAIAAxADAAOwAgAGwAcwAgAGIAdQBpAGwAZAAvAHQAbwBvAGwAcwAgAC0ATgBhAG0AZQA7ACAAbABzACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQB2ADEAMAAtAHcAZwBwAHUALwBiAHUAaQBsAGQALwB0AG8AbwBsAHMAIAAtAE4AYQBtAGUAOwAgAGwAcwAgACQASABPAE0ARQAgAC0ATgBhAG0AZQAgAHwAIABzAGwAcwAgAGoAbwBsAHQAOwAgAGwAcwAgACQAZQBuAHYAOgBMAE8AQwBBAEwAQQBQAFAARABBAFQAQQAvAG0AaQBzAGUALwBzAGgAaQBtAHMAIAAtAE4AYQBtAGUAIAB8ACAAcwBsAHMAIAAnAGIAYgAnADsAIABiAGIAIABkAGUAbQBvADoAZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuACAALQAtAGYAcgBhAG0AZQBzACAAMQAgAC0ALQBhAHUAdABvAC0AYwBsAG8AcwBlADsAIABsAHMAIAB+AC8ALgBtADIALwByAGUAcABvAHMAaQB0AG8AcgB5AC8AbgBlAHQALwBqAGEAdgBhAC8AZABlAHYALwBqAG4AYQAvAGoAbgBhACAALQBOAGEAbQBlADsAIABsAHMAIAAnAEMAOgAvAFAAcgBvAGcAcgBhAG0AIABGAGkAbABlAHMAIAAoAHgAOAA2ACkALwBNAGkAYwByAG8AcwBvAGYAdAAgAFYAaQBzAHUAYQBsACAAUwB0AHUAZABpAG8ALwAyADAAMgAyAC8AQgB1AGkAbABkAFQAbwBvAGwAcwAvAFYAQwAvAEEAdQB4AGkAbABpAGEAcgB5AC8AQgB1AGkAbABkAC8AdgBjAHYAYQByAHMANgA0AC4AYgBhAHQAJwAgAC0ATgBhAG0AZQA='" in /Users/sto/workspace/datomworld-windows-demo
+exec
+/bin/zsh -lc "git diff --stat ae9cf34 HEAD -- src/cljc/dao/postgraphics native/jolt-wgpu src/cljc/datomworld/demo src/jolt; sed -n '119,135p;171,219p' src/cljc/datomworld/demo/earth_moon_mac.cljc; sed -n '244,259p' native/jolt-wgpu/src/legacy.rs; rg -n 'jolt-win32|win32_shell.c' tools docs | head -12; sed -n '88,156p' demo/earth_moon_mac.jolt" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+(defn pipeline-cfg
+  "r4 §5 pipeline cfg for the built-in mesh kinds: 2 MESH_LIT / 3 MESH_UNLIT,
+   depth-state bits 1 = depth test, 2 = depth write. color-format 0 defers to
+   the attached surface format; 1 is the offscreen Rgba8Unorm readback target."
+  [color-format draw]
+  (b/encode-cfg {:kind (if (:lighting-enabled draw) 2 3)
+                 :color-format color-format :depth-attachment 1
+                 :depth-state (+ (if (:depth-test draw) 1 0) (if (:depth-write draw) 2 0))}))
+
+
+(def visible-facing 0.05)
+
+
+;; Tick zero: broad bright side versus a narrow dark crescent on the right.
+;; These windows stay clear of the terminator; the Moon is disjoint.
+(def lit-shade 0.45)
+(def shadow-shade -0.15)
+(defn pixel-oracle
+  "Classify visible earth samples using world normals and the scene direction-to-light
+   convention. Compare means across the two hemispheres."
+  [lowered data width height]
+  (let [samples (map (fn [{:keys [side x y]}]
+                       ;; math/project already maps NDC y-up to top-first rows.
+                       (let [row y
+                             rgb (mapv #(bytes/get data (+ (* 4 (+ x (* row width))) %)) (range 3))]
+                         {:side side :rgb rgb}))
+                     (hemisphere-samples lowered width height))
+        side-mean (fn [side]
+                    (let [pixels (map :rgb (filter #(= side (:side %)) samples)) n (count pixels)]
+                      (b/check! (pos? n) "Oracle hemisphere has no samples")
+                      (mapv #(/ (reduce + (map (fn [rgb] (nth rgb %)) pixels)) (double n)) (range 3))))
+        lit (side-mean :lit) shadow (side-mean :shadow)
+        hemisphere? (> (reduce + lit) (+ 30 (reduce + shadow)))
+        tint? (and (> (nth lit 2) (+ 10 (nth lit 0))) (> (nth shadow 2) (nth shadow 0)))]
+    {:lit lit :shadow shadow :hemisphere hemisphere? :texture-tint tint?
+     :pass? (and hemisphere? tint?)}))
+
+
+(defn viewport-config
+  "Physical framebuffer extent controls both camera aspect and viewport.
+   The optional fallback is for callers that have not attached a surface."
+  [metrics cache]
+  (let [{:keys [pixel-width pixel-height]} (or metrics {:pixel-width 800 :pixel-height 600})]
+    {:viewport-width pixel-width :viewport-height pixel-height :resource-cache cache}))
+abi!(jolt_wgpu_create_pipeline(ctx:i64,res_id:u64,cfg:*const u8,cfg_len:usize) {
+    let b=unsafe {bytes(cfg,cfg_len)?};
+    if b.len()<16 {return fail(-7,"short pipeline config");}
+    let v2=u32at(b,0)==2;
+    let source=if v2 {
+        if b.len()<48 || !matches!(u32at(b,12),1|4) || b[16]>9 || b[17]>3 || (b[17]!=0 && b[9]!=2) ||
+            b[18..24]!=[0;6] || b[28..48]!=[0;20] ||
+            b.len()-48!=u32at(b,24) as usize {
+            return fail(-7,"invalid layout-2 pipeline header");
+        }
+        &b[48..]
+    } else {
+        descriptor(&b[..16],16)?;
+        &b[16..]
+    };
+    let kind=u32at(b,4);
+                                               (= (* width height 4) (bytes/length data)))
+                                          (str "Invalid RGBA asset: " name))
+                           {:resource/kind :rgba :key kind :width width :height height
+                            :data-bytes data})))
+                     [[:earth "earth_1024.rgba" 1024 512]
+                      [:moon "moon_512.rgba" 512 256]])]
+    (if (every? some? assets)
+      (into {} (map (juxt :key identity) assets))
+      (do (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)")
+          {}))))
+
+(defn textures! [ctx state]
+  (let [assets (asset-textures)]
+    (swap! state assoc :texture-mode (if (seq assets) "real" "procedural"))
+    (reduce (fn [cache kind]
+              (let [resource (or (get assets kind) (mac/texture kind 128 64))
+                    texture (mint! state) view (mint! state) sampler (mint! state)]
+                (gpu/texture! ctx texture (binary/encode-descriptor :texture
+                                           {:width (:width resource) :height (:height resource)
+                                            :format 1 :usage 4}))
+                (gpu/copy-in (:data-bytes resource) #(gpu/checked (gpu/c-write-texture ctx texture 0 %1 %2)))
+                (gpu/view! ctx view texture (binary/encode-descriptor :view {}))
+                (gpu/copy-in (binary/encode-descriptor :sampler {:mag-filter 1 :min-filter 1})
+                             #(gpu/checked (gpu/c-sampler ctx sampler %1 %2)))
+                (swap! state assoc-in [:resources kind] {:view-id view :sampler-id sampler})
+                (assoc cache kind resource))) {} [:earth :moon :ring])))
+
+(defn pipeline! [ctx state draw]
+  (let [key [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)]
+        cache-key [(:format @state) key]]
+    (or (get-in @state [:pipelines cache-key])
+        (let [id (mint! state)]
+          (gpu/pipeline! ctx id (mac/pipeline-cfg (:format @state) draw)
+                         (shader-for-draw (:format @state) draw))
+          (swap! state assoc-in [:pipelines cache-key] id) id))))
+
+(def max-retry-attempts 300)
+(def max-consecutive-skips 10000)
+(def retryable-surface-codes #{-10 -12 -13})
+
+(defn submit-present! [ctx state commands req]
+  (loop [attempt 0]
+    (let [failure (try (gpu/submit! ctx commands) nil (catch Exception e e))
+          code (:code (ex-data failure))
+          outcome (if failure
+                    (if (contains? retryable-surface-codes code)
+                      (if (< attempt max-retry-attempts) :retry :skipped)
+                      (throw failure))
+                    :presented)]
+      (case outcome
+        ;; Like the input demo, drain SDL events between acquisition retries.
+        :retry (if (if-let [poll (:poll-window! @state)] (poll) (sdl/exit-requested?))
+                 :exit
+                 (do (sdl/delay-ms 16) (recur (inc attempt))))
+        :skipped
+        (let [consecutive (inc (get @state :consecutive-skips 0))
+              total (inc (get @state :skipped-frames 0))]
+          (when (> consecutive max-consecutive-skips)
+            (throw (ex-info (str "Consecutive skipped-frame cap (" max-consecutive-skips ") exhausted")
+                            {:consecutive-skips consecutive :skipped-frames total :cap max-consecutive-skips})))
+          (swap! state (fn [s]
+                         (cond-> (assoc s :consecutive-skips consecutive :skipped-frames total)
+                           (= -13 code) (update :occluded (fnil inc 0)))))
+          :skipped)
+        :presented
+        (let [events (gpu/poll! ctx true)]
+          (when (some #(contains? #{:wgpu/error :wgpu/device-lost} (:event %)) events)
+            (throw (ex-info "GPU terminal failure" {:events events})))
+          (when-not (some #(and (= :wgpu/frame-presented (:event %)) (= req (:req/id %))) events)
+
+ succeeded in 5483ms:
+#< CLIXML
+
+bb.exe
+mise WARN  missing: flutter@3.52.0-0.2.pre
+jolt-win-demo FAILED: Jolt checkout not found at C:\Users\sto\ci\datomworld-d13\.\build\tools\jolt (set JOLT_HOME or clone build/tools/jolt)
+5.16.0
+vcvars64.bat
+
+
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj><Obj S="progress" RefId="1"><TNRef RefId="0" /><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj><S S="Error">ls : Cannot find path 'C:\Users\sto\ci\datomworld-d13\build\tools' because it does not exist._x000D__x000A_</S><S S="Error">At line:4 char:40_x000D__x000A_</S><S S="Error">+ git status --short | select -First 10; ls build/tools -Name; ls ~/ci/ ..._x000D__x000A_</S><S S="Error">+                                        ~~~~~~~~~~~~~~~~~~~~_x000D__x000A_</S><S S="Error">    + CategoryInfo          : ObjectNotFound: (C:\Users\sto\ci...d13\build\tools:String) [Get-Chi _x000D__x000A_</S><S S="Error">   ldItem], ItemNotFoundException_x000D__x000A_</S><S S="Error">    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetChildItemCommand_x000D__x000A_</S><S S="Error"> _x000D__x000A_</S><S S="Error">ls : Cannot find path 'C:\Users\sto\ci\datomworld-v10-wgpu\build\tools' because it does not exist._x000D__x000A_</S><S S="Error">At line:4 char:62_x000D__x000A_</S><S S="Error">+ ... ld/tools -Name; ls ~/ci/datomworld-v10-wgpu/build/tools -Name; ls $HO ..._x000D__x000A_</S><S S="Error">+                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~_x000D__x000A_</S><S S="Error">    + CategoryInfo          : ObjectNotFound: (C:\Users\sto\ci...gpu\build\tools:String) [Get-Chi _x000D__x000A_</S><S S="Error">   ldItem], ItemNotFoundException_x000D__x000A_</S><S S="Error">    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetChildItemCommand_x000D__x000A_</S><S S="Error"> _x000D__x000A_</S></Objs>
+exec
+/bin/zsh -lc "sed -n '259,279p;315,342p' native/jolt-wgpu/src/legacy.rs; head -22 native/jolt-win32/win32_shell.c; rg -n 'defn (cap|decode-cap|decode-poll|encode-descriptor)' src/cljc/dao/postgraphics/binary.cljc; rg -n 'defn (arenas|mesh-resource)' -A26 src/cljc/datomworld/demo/earth_moon_mac.cljc; rg -n 'fn .*headless|fn .*adapter' native/jolt-wgpu/src/*.rs | head -18; git diff --stat ae9cf34 HEAD | tail" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+    let kind=u32at(b,4);
+    let builtin=v2 && matches!(kind,12..=23);
+    let color=b[8];
+    let depth=b[9];
+    let color_valid=matches!(color,0..=5|255) || (v2 && matches!(color,7|8));
+    let builtin_valid=!builtin || (source.is_empty() && color!=255 && b[11]==0
+        && (kind!=16 || matches!(b[17],2|3))
+        && (!matches!(kind,18..=21) || (depth==0 && u32at(b,12)==1)));
+    if v2 && b[16]!=0 && (color==255 || matches!(kind,6|16|18..=21)) {
+        return fail(-7,"blend mode on non-blending pipeline");
+    }
+    if (kind>6 && !builtin) || !builtin_valid || !color_valid || depth>if v2 {2} else {1}
+        || b[10]>3 || b[11]>1 || (!v2 && b[12..16]!=[0;4]) || (depth==0 && b[10]!=0) {
+        return fail(-7,"invalid pipeline config");
+    }
+    let wgsl=std::str::from_utf8(source).map_err(|e|(-6,e.to_string()))?;
+    if wgsl.is_empty() && !builtin && !matches!(kind,2|3) {return fail(-6,"pipeline cfg must be followed by UTF-8 WGSL (W0a convention)");}
+    with_ctx(ctx,|c| { if v2 && c.layout!=2 { return fail(-7,"layout-2 pipeline on layout-1 context"); } c.pipeline(res_id,b,wgsl) })
+});
+abi!(jolt_wgpu_write_buffer(ctx:i64,res_id:u64,offset:u64,data:*const u8,len:usize) {
+    let b=unsafe {bytes(data,len)?}; with_ctx(ctx,|c| {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    data_len: usize,
+) -> Result<(u32, u32, u32, u32, u32)> {
+    if persistent {
+        return fail(-7, "persistent targets require a revisioned render pass");
+    }
+    if mip >= mip_count {
+        return fail(-7, "invalid mip");
+    }
+    let Some(block_bytes) = format
+        .block_copy_size(None)
+        .filter(|_| !format.is_depth_stencil_format() && sample_count == 1)
+    else {
+        return fail(-8, "depth or multisample upload unsupported");
+    };
+    let (mw, mh) = ((tex_w >> mip).max(1), (tex_h >> mip).max(1));
+    if w == 0
+        || h == 0
+        || x.checked_add(w).is_none_or(|end| end > mw)
+        || y.checked_add(h).is_none_or(|end| end > mh)
+    {
+        return fail(-7, "texture region out of bounds");
+    }
+    let (bw, bh) = format.block_dimensions();
+    if x % bw != 0 || y % bh != 0 || (x + w < mw && w % bw != 0) || (y + h < mh && h % bh != 0) {
+/*
+ * Minimal zero-dependency Win32 window + input shell exporting the exact
+ * SDL 3.4 ABI subset consumed by src/jolt/dao/sdl3/sdl3.jolt and
+ * src/cljc/dao/sdl3/events.cljc (128-byte SDL_Event snapshots).
+ *
+ * Build on Windows x64 (MSVC):
+ *   cl /nologo /O2 /LD win32_shell.c user32.lib kernel32.lib /Fe:jolt_win32.dll
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define EXPORT __declspec(dllexport)
+
+/* SDL3 event type codes matching src/cljc/dao/sdl3/events.cljc */
+#define SDL_EVENT_QUIT                      0x100u /* 256 */
+#define SDL_EVENT_WINDOW_RESIZED            0x206u /* 518 */
+#define SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED 0x207u /* 519 */
+#define SDL_EVENT_WINDOW_FOCUS_GAINED       0x20Eu /* 526 */
+#define SDL_EVENT_WINDOW_FOCUS_LOST         0x20Fu /* 527 */
+339:(defn capabilities-compression-features
+400:(defn encode-descriptor
+472:(defn decode-capabilities
+711:(defn decode-poll
+44:(defn mesh-resource
+45-  "Realize the scene's current CPU-transformed mesh as admitted frozen bytes.
+46-   Index bytes are cached by the host because topology does not change."
+47-  [config draw index-bytes]
+48-  (let [op (:op draw) out (bytes/alloc (* 48 (count (:vertices op))))]
+49-    (packing/pack-vertex-floats!
+50-      op (fn [i value]
+51-           (let [bits (b/f32 config value)]
+52-             (dotimes [j 4] (bytes/set! out (+ (* i 4) j) (nth bits j))))))
+53-    {:resource/kind :mesh :vertex-bytes out
+54-     :index-bytes (or index-bytes (b/frozen (mapcat b/u32 (mapcat identity (:indices op)))))
+55-     :index-count (* 3 (count (:indices op)))}))
+56-
+57-
+58:(defn arenas
+59-  [config draws caps]
+60-  (let [uniform-stride (align-up 192 (:min_uniform_buffer_offset_alignment caps))
+61-        light-alignment (:min_storage_buffer_offset_alignment caps)
+62-        [uniforms lights slices]
+63-        (reduce (fn [[u l slices] draw]
+64-                  (let [payload (b/f32s config (light-floats draw))
+65-                        size (count payload) stride (align-up size light-alignment)]
+66-                    (b/check! (<= size (:max_storage_buffer_binding_size caps)) "Light segment exceeds device limit")
+67-                    [(into u (concat (b/f32s config (packing/packed-vertex-uniforms draw))
+68-                                     (repeat (- uniform-stride 192) 0)))
+69-                     (into l (concat payload (repeat (- stride size) 0)))
+70-                     (conj slices {:uniform-offset (count u) :light-offset (count l)})]))
+71-                [[] [] []] draws)]
+72-    {:uniform-bytes (b/frozen uniforms) :light-bytes (b/frozen lights) :slices slices}))
+73-
+74-
+75-(defn commands
+76-  "Preserve every lower-frame segment and its attachment load/store actions."
+77-  [config req lowered resources pipelines uniform-id light-id slices]
+78-  (let [draw-index (atom -1)]
+79-    (b/encode-commands
+80-      config req
+81-      (mapcat
+82-        (fn [pass]
+83-          (b/check! (= :default (:target pass)) "Demo only admits the default target")
+84-          (let [[r g blue a] (get-in pass [:color :clear-value] [0 0 0 1])]
+native/jolt-wgpu/src/legacy.rs:429:pub fn test_adapter_info(ctx: i64) -> wgpu::AdapterInfo {
+native/jolt-wgpu/src/context.rs:530:    fn configure_headless(&mut self, w: u32, h: u32, new_epoch: bool) -> Result<i64> {
+native/jolt-wgpu/src/context.rs:1013:    pub(super) fn test_adapter_info(&self) -> wgpu::AdapterInfo {
+ .../1797364200000-orchestrator-p2-gate-tracker.md  |  2 ++
+ ...000000-engineer-linux-earth-moon-demo.prompt.md | 25 ++++++++++++++++++++++
+ ...0000-engineer-windows-earth-moon-demo.prompt.md | 25 ++++++++++++++++++++++
+ mise.toml                                          |  2 +-
+ 4 files changed, 53 insertions(+), 1 deletion(-)
+
+exec
+/bin/zsh -lc "printf %s 'cd ~/ci/datomworld-d13
+"'$env:JAVA_HOME="$env:LOCALAPPDATA'"\\mise\\installs\\java\\21\"
+"'$env:PATH="$env:LOCALAPPDATA'"\\mise\\shims;"'$HOME'"\\.cargo\\bin;"'$HOME'"\\scoop\\apps\\mingit\\current\\cmd;"'$HOME'"\\scoop\\shims;"'$env:JAVA_HOME'"\\bin;"'$env:PATH"
+mkdir -Force build/earth-moon-windows | Out-Null
+cd build/earth-moon-windows
+cmd /c '"'\\''call \"C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat\" && cl /nologo /O2 /LD ..\\..\\native\\jolt-win32\\win32_shell.c user32.lib kernel32.lib /Fe:jolt_win32.dll'\\''
+cd ../..
+ls ~/.m2/repository/net/java/dev/jna/jna/5.16.0 -Name
+clojure -M -e \"(println (System/getProperty "'`"java.version`"))"
+$env:WGPU_BACKEND="dx12"
+cargo test --lib --manifest-path native/jolt-wgpu/Cargo.toml --locked --features test-readback,test-panic -- --list | sls '"'\\''context|headless|readback'\\'' | select -First 12' | iconv -f utf-8 -t utf-16le | base64" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAG0AawBkAGkAcgAgAC0ARgBvAHIAYwBlACAAYgB1AGkAbABkAC8AZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMAIAB8ACAATwB1AHQALQBOAHUAbABsAAoAYwBkACAAYgB1AGkAbABkAC8AZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMACgBjAG0AZAAgAC8AYwAgACcAYwBhAGwAbAAgACIAQwA6AFwAUAByAG8AZwByAGEAbQAgAEYAaQBsAGUAcwAgACgAeAA4ADYAKQBcAE0AaQBjAHIAbwBzAG8AZgB0ACAAVgBpAHMAdQBhAGwAIABTAHQAdQBkAGkAbwBcADIAMAAyADIAXABCAHUAaQBsAGQAVABvAG8AbABzAFwAVgBDAFwAQQB1AHgAaQBsAGkAYQByAHkAXABCAHUAaQBsAGQAXAB2AGMAdgBhAHIAcwA2ADQALgBiAGEAdAAiACAAJgAmACAAYwBsACAALwBuAG8AbABvAGcAbwAgAC8ATwAyACAALwBMAEQAIAAuAC4AXAAuAC4AXABuAGEAdABpAHYAZQBcAGoAbwBsAHQALQB3AGkAbgAzADIAXAB3AGkAbgAzADIAXwBzAGgAZQBsAGwALgBjACAAdQBzAGUAcgAzADIALgBsAGkAYgAgAGsAZQByAG4AZQBsADMAMgAuAGwAaQBiACAALwBGAGUAOgBqAG8AbAB0AF8AdwBpAG4AMwAyAC4AZABsAGwAJwAKAGMAZAAgAC4ALgAvAC4ALgAKAGwAcwAgAH4ALwAuAG0AMgAvAHIAZQBwAG8AcwBpAHQAbwByAHkALwBuAGUAdAAvAGoAYQB2AGEALwBkAGUAdgAvAGoAbgBhAC8AagBuAGEALwA1AC4AMQA2AC4AMAAgAC0ATgBhAG0AZQAKAGMAbABvAGoAdQByAGUAIAAtAE0AIAAtAGUAIAAiACgAcAByAGkAbgB0AGwAbgAgACgAUwB5AHMAdABlAG0ALwBnAGUAdABQAHIAbwBwAGUAcgB0AHkAIABgACIAagBhAHYAYQAuAHYAZQByAHMAaQBvAG4AYAAiACkAKQAiAAoAJABlAG4AdgA6AFcARwBQAFUAXwBCAEEAQwBLAEUATgBEAD0AIgBkAHgAMQAyACIACgBjAGEAcgBnAG8AIAB0AGUAcwB0ACAALQAtAGwAaQBiACAALQAtAG0AYQBuAGkAZgBlAHMAdAAtAHAAYQB0AGgAIABuAGEAdABpAHYAZQAvAGoAbwBsAHQALQB3AGcAcAB1AC8AQwBhAHIAZwBvAC4AdABvAG0AbAAgAC0ALQBsAG8AYwBrAGUAZAAgAC0ALQBmAGUAYQB0AHUAcgBlAHMAIAB0AGUAcwB0AC0AcgBlAGEAZABiAGEAYwBrACwAdABlAHMAdAAtAHAAYQBuAGkAYwAgAC0ALQAgAC0ALQBsAGkAcwB0ACAAfAAgAHMAbABzACAAJwBjAG8AbgB0AGUAeAB0AHwAaABlAGEAZABsAGUAcwBzAHwAcgBlAGEAZABiAGEAYwBrACcAIAB8ACAAcwBlAGwAZQBjAHQAIAAtAEYAaQByAHMAdAAgADEAMgA=
+
+exec
+/bin/zsh -lc "ssh -4 -o ConnectTimeout=8 -o BatchMode=yes kraken.datom.world 'powershell -NoProfile -EncodedCommand YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAG0AawBkAGkAcgAgAC0ARgBvAHIAYwBlACAAYgB1AGkAbABkAC8AZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMAIAB8ACAATwB1AHQALQBOAHUAbABsAAoAYwBkACAAYgB1AGkAbABkAC8AZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMACgBjAG0AZAAgAC8AYwAgACcAYwBhAGwAbAAgACIAQwA6AFwAUAByAG8AZwByAGEAbQAgAEYAaQBsAGUAcwAgACgAeAA4ADYAKQBcAE0AaQBjAHIAbwBzAG8AZgB0ACAAVgBpAHMAdQBhAGwAIABTAHQAdQBkAGkAbwBcADIAMAAyADIAXABCAHUAaQBsAGQAVABvAG8AbABzAFwAVgBDAFwAQQB1AHgAaQBsAGkAYQByAHkAXABCAHUAaQBsAGQAXAB2AGMAdgBhAHIAcwA2ADQALgBiAGEAdAAiACAAJgAmACAAYwBsACAALwBuAG8AbABvAGcAbwAgAC8ATwAyACAALwBMAEQAIAAuAC4AXAAuAC4AXABuAGEAdABpAHYAZQBcAGoAbwBsAHQALQB3AGkAbgAzADIAXAB3AGkAbgAzADIAXwBzAGgAZQBsAGwALgBjACAAdQBzAGUAcgAzADIALgBsAGkAYgAgAGsAZQByAG4AZQBsADMAMgAuAGwAaQBiACAALwBGAGUAOgBqAG8AbAB0AF8AdwBpAG4AMwAyAC4AZABsAGwAJwAKAGMAZAAgAC4ALgAvAC4ALgAKAGwAcwAgAH4ALwAuAG0AMgAvAHIAZQBwAG8AcwBpAHQAbwByAHkALwBuAGUAdAAvAGoAYQB2AGEALwBkAGUAdgAvAGoAbgBhAC8AagBuAGEALwA1AC4AMQA2AC4AMAAgAC0ATgBhAG0AZQAKAGMAbABvAGoAdQByAGUAIAAtAE0AIAAtAGUAIAAiACgAcAByAGkAbgB0AGwAbgAgACgAUwB5AHMAdABlAG0ALwBnAGUAdABQAHIAbwBwAGUAcgB0AHkAIABgACIAagBhAHYAYQAuAHYAZQByAHMAaQBvAG4AYAAiACkAKQAiAAoAJABlAG4AdgA6AFcARwBQAFUAXwBCAEEAQwBLAEUATgBEAD0AIgBkAHgAMQAyACIACgBjAGEAcgBnAG8AIAB0AGUAcwB0ACAALQAtAGwAaQBiACAALQAtAG0AYQBuAGkAZgBlAHMAdAAtAHAAYQB0AGgAIABuAGEAdABpAHYAZQAvAGoAbwBsAHQALQB3AGcAcAB1AC8AQwBhAHIAZwBvAC4AdABvAG0AbAAgAC0ALQBsAG8AYwBrAGUAZAAgAC0ALQBmAGUAYQB0AHUAcgBlAHMAIAB0AGUAcwB0AC0AcgBlAGEAZABiAGEAYwBrACwAdABlAHMAdAAtAHAAYQBuAGkAYwAgAC0ALQAgAC0ALQBsAGkAcwB0ACAAfAAgAHMAbABzACAAJwBjAG8AbgB0AGUAeAB0AHwAaABlAGEAZABsAGUAcwBzAHwAcgBlAGEAZABiAGEAYwBrACcAIAB8ACAAcwBlAGwAZQBjAHQAIAAtAEYAaQByAHMAdAAgADEAMgA='" in /Users/sto/workspace/datomworld-windows-demo
+exec
+/bin/zsh -lc "sed -n '472,491p;711,721p' src/cljc/dao/postgraphics/binary.cljc; sed -n '395,432p' native/jolt-wgpu/src/legacy.rs; rg 'defn capabilities' -A12 src/jolt/dao/postgraphics/wgpu.*; rg -n 'wgsl.is_empty|MESH_LIT' native/jolt-wgpu/src/context.rs; ls -l ~/.m2/repository/net/java/dev/jna/jna/*/*.jar | tail -3; ls -d native/jolt-wgpu/target/*" in /Users/sto/workspace/datomworld-windows-demo
+ exited 1 in 0ms:
+(defn decode-capabilities
+  [b]
+  (check! (>= (bytes/length b) 4) "Truncated capabilities")
+  (let [ver (read-uint b 0 4)]
+    (check! (contains? #{1 2} ver) "Unknown version")
+    (size! b (if (= 2 ver) 72 37))
+    (let [base (merge {:version ver
+                       :enabled-features [(read-uint b 4 4) (read-uint b 8 4)]
+                       :compression/features (compression-bits->features (read-uint b 4 4))
+                       :formats (into {} (for [i (range 1 6) :let [v (bytes/get b (+ 11 i))]]
+                                           (do (check! (<= v 7) "Unknown capability bits")
+                                               [i {:renderable? (odd? v) :blendable? (odd? (quot v 2)) :filterable? (odd? (quot v 4))}])))}
+                      (into {} (map-indexed (fn [i k] [k (read-uint b (+ 17 (* i 4)) 4)])
+                                            [:min_uniform_buffer_offset_alignment :min_storage_buffer_offset_alignment :max_texture_dimension_2d :max_storage_buffer_binding_size :max_bind_groups])))]
+      (if (= 1 ver)
+        base
+        (let [budget-u64 (read-u64-pair b 56)
+              residency-u64 (read-u64-pair b 64)]
+          (assoc base
+                 :format-capabilities
+(defn decode-poll
+  "Decode tightly packed poll facts, including strict UTF-8 error messages.
+   1-arg defaults to layout 1 for legacy callers; 2-arg takes layout (1|2 or profile)."
+  ([b] (decode-poll b 1))
+  ([b layout]
+   (let [v2? (= 2 (profile-layout layout))]
+     (loop [o 0 out []]
+       (if (= o (bytes/length b))
+         out
+         (let [k (read-uint b o 2)
+               req (read-uint b (+ o 2) 8)
+    if res_id != texture_id { c.poisoned.remove(&res_id); }
+    Ok(0)
+})});
+abi!(jolt_wgpu_submit_frame(ctx:i64,cmd:*const u8,cmd_len:usize) {
+    let b=unsafe {bytes(cmd,cmd_len)?}; let frame=replay::decode(b)?;
+    with_ctx(ctx,|c|c.with_surface(frame.surface_slot,false,|c|replay::submit(c,&frame)))
+});
+abi!(jolt_wgpu_poll(ctx:i64,wait:u32,buf:*mut u8,cap:usize) {
+    if wait>1 {return fail(-1,"invalid wait flag");}
+    with_ctx(ctx,|c| {
+        c.device.poll(if wait==1 {wgpu::PollType::Wait {submission_index:None,timeout:Some(std::time::Duration::from_secs(30))}} else {wgpu::PollType::Poll}).map_err(|e|(-5,e.to_string()))?;
+        // Test-only hook used by the iOS Simulator harness to hold the real
+        // collect-safe poll entry open after its Metal wait has returned.
+        #[cfg(feature="simulator-gates")]
+        unsafe { chez_test_poll_hold(); }
+        let mut facts=lock(&c.async_facts);
+        let mut snapshot=c.events.clone();snapshot.extend(&facts.ordinary);
+        if let Some((req_id,seq,epoch))=facts.completed_watermark {
+            snapshot.extend(events::encode_completed(req_id,seq,epoch));
+        }
+        if let Some(lost)=&facts.device_lost {snapshot.extend(lost);}
+        let n=snapshot.len(); let result=unsafe {output(buf,cap,&snapshot)?};
+        if cap>=n {c.events.clear();facts.ordinary.clear();facts.completed_watermark=None;facts.device_lost=None;} Ok(result)
+    })
+});
+#[cfg(feature = "simulator-gates")]
+unsafe extern "C" {
+    fn chez_test_poll_hold();
+}
+#[cfg(any(test, feature = "test-readback"))]
+abi!(jolt_wgpu_test_readback(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,buf:*mut u8,cap:usize) {
+    with_ctx(ctx,|c|c.readback(res_id,mip,x,y,w,h,buf,cap))
+});
+#[cfg(test)]
+pub fn test_adapter_info(ctx: i64) -> wgpu::AdapterInfo {
+    state().contexts[&ctx].test_adapter_info()
+}
+
+(defn capabilities
+  [ctx]
+  (let [layout (ctx-layout ctx)
+        raw-caps (loop [capacity (if (= 2 layout) 72 37)]
+                   (let [snapshot (with-native capacity
+                                    (fn [p]
+                                      (let [n (checked (c-caps (ctx-id ctx) p capacity))]
+                                        (if (> n capacity) n (ffi/read-array p n)))))]
+                     (if (number? snapshot)
+                       (recur snapshot)
+                       (binary/decode-capabilities snapshot))))
+        ext (if (and (map? ctx) (:enabled-extensions ctx)) @(:enabled-extensions ctx) 0)
+        l2? (= 2 layout)]
+738:                include_str!("mesh.wgsl").replace("MESH_LIT", "true")
+-rw-r--r--@ 1 sto  staff  2003058 Jan  5  2026 /Users/sto/.m2/repository/net/java/dev/jna/jna/5.16.0/jna-5.16.0.jar
+zsh:1: no matches found: native/jolt-wgpu/target/*
+
+exec
+/bin/zsh -lc "sed -n '725,753p' native/jolt-wgpu/src/context.rs; rg -n 'fn readback|Ok\\(' native/jolt-wgpu/src/context.rs | tail -16; sed -n '100,137p' native/jolt-wgpu/src/legacy.rs; git status -sb; head -35 src/cljc/datomworld/demo/earth_moon_mac.cljc" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 213ms:
+            20 => Some("fs_taa_init"),
+            21 => Some("fs_taa"),
+            22 => Some("fs_shadowed"),
+            _ => None,
+        };
+        let builtin;
+        let source = if builtin_mesh {
+            let target = if b[8] == 0 {
+                self.surface_format()?
+            } else {
+                b[8] as u16
+            };
+            builtin = if kind == 2 {
+                include_str!("mesh.wgsl").replace("MESH_LIT", "true")
+            } else {
+                include_str!("mesh_unlit.wgsl").to_owned()
+            }
+                .replace(
+                    "OUTPUT_COLOR",
+                    if matches!(target, 1 | 2) {
+                        "srgb(result)"
+                    } else {
+                        "result"
+                    },
+                );
+            builtin.as_str()
+        } else if ui.is_some() {
+            builtin = include_str!("ui.wgsl")
+                .replace("UI_PREMULTIPLY", if b[16] >= 2 { "true" } else { "false" });
+336:            Resource::View { view, extent, .. } => Ok(Some((view.clone(), *extent))),
+352:        Ok(())
+359:        Ok(0)
+370:        Ok(())
+428:            Ok(result) => result,
+493:        Ok(0)
+519:        Ok(0)
+564:        Ok(0)
+602:        Ok(surface::AcquiredFrame {
+610:            Ok(window.format_code() as u16)
+612:            Ok(1)
+629:        Ok(())
+1010:        Ok(0)
+1019:    pub fn readback(
+1060:            return Ok(needed as i64);
+1123:        Ok(needed as i64)
+    if mask & !SUPPORTED_EXTENSIONS != 0 {
+        return fail(-4, "unsupported extension bits");
+    }
+    with_ctx(ctx, |c| {
+        if c.submissions > 0 {
+            return fail(-7, "extensions cannot be enabled after first submission");
+        }
+        c.enabled_extensions = mask;
+        Ok(0)
+    })
+});
+
+#[cfg_attr(feature = "legacy-abi", unsafe(no_mangle))]
+pub extern "C" fn jolt_wgpu_device_epoch(ctx: i64) -> u32 {
+    let s = state();
+    s.contexts.get(&ctx).map_or(0, |c| c.epoch)
+}
+abi!(jolt_wgpu_last_error(buf:*mut u8,cap:usize) {
+    let e = lock(&ERROR);
+    if cap > 0 { if buf.is_null() { return Ok(-1); } // Preserve the diagnostic being queried.
+        let n = e.len().min(cap-1);
+        unsafe { std::ptr::copy_nonoverlapping(e.as_ptr(),buf,n); *buf.add(n)=0; }
+    } Ok(e.len() as i64)
+});
+abi!(jolt_wgpu_create_context(cfg:*const u8,cfg_len:usize) {
+    let b = unsafe { bytes(cfg,cfg_len)? }; if b.len()!=24 || !matches!(u32at(b,0),1|2) { return fail(-7,"invalid context descriptor"); }
+    let layout=u32at(b,0);
+    #[cfg(feature="test-panic")]
+    if u32at(b,4)==0x50414e49 { panic!("injected ABI panic"); }
+    if u32at(b,4)!=0 || (layout==1 && u64at(b,16)!=0) { return fail(-7,"nonzero context reserved fields"); }
+    let mut s=state();
+    let (next,epoch)=s.next_handles()?;
+    let ctx=Context::new(u64at(b,8), epoch, layout, u64at(b,16))?;
+    s.next=next; s.device_epoch=epoch; s.contexts.insert(next,ctx); Ok(next)
+});
+abi!(jolt_wgpu_destroy_context(ctx:i64) { with_ctx(ctx,|c| {c.ensure_window_thread()?;Ok(0)})?; if state().contexts.remove(&ctx).is_none() { return fail(-1,"invalid context"); } Ok(0) });
+abi!(jolt_wgpu_attach_surface(ctx:i64,kind:u32,width:u32,height:u32,handle:*const u8,handle_len:usize) {
+    let b=unsafe { bytes(handle,handle_len)? };
+## feat/windows-earth-moon-demo...origin/master
+(ns datomworld.demo.earth-moon-mac
+  "Native demo's portable resource realization and ordered binary encoding.
+   The Jolt driver loads offline-converted RGBA Earth/Moon assets. Deterministic
+   procedural textures remain the fallback; runner rings are always generated."
+  (:require [dao.host.bytes :as bytes]
+            [dao.postgraphics.binary :as b]
+            [dao.postgraphics.constructed :as constructed]
+            [dao.postgraphics.packing :as packing]
+            [dao.postgraphics.math :as m]
+            [datomworld.demo.earth-moon-runner :as runner]))
+
+
+(defn texture
+  [kind width height]
+  (let [pixels (for [y (range height) x (range width)
+                     :let [u (/ x width) v (/ y height)
+                           noise (mod (+ (* x 37) (* y 73) (* x y 11)) 31)]]
+                 (case kind
+                   :earth (if (> (+ (* 0.4 (m/msin (* v 37)))
+                                    (* 0.3 (m/mcos (+ (* u 31) (* v 13))))
+                                    (/ noise 100.0)) 0.25)
+                            [30 (+ 105 noise) 55 255]
+                            [18 (+ 65 noise) (+ 185 noise) 255])
+                   :moon (let [c (+ 105 noise (if (< (mod (+ (* x 13) (* y 7)) 43) 7) -45 15))]
+                           [c c c 255])
+                   :ring (let [d (runner/ring-darkness v)]
+                           [(int (* 224 d)) (int (* 195 d)) (int (* 144 d)) 255])))]
+    {:resource/kind :rgba :key kind :width width :height height
+     :data-bytes (b/frozen (mapcat identity pixels))}))
+
+
+(defn align-up
+  [n alignment]
+  (* alignment (quot (+ n (dec alignment)) alignment)))
+
+
+ succeeded in 16576ms:
+#< CLIXML
+**********************************************************************
+** Visual Studio 2022 Developer Command Prompt v17.14.45
+** Copyright (c) 2025 Microsoft Corporation
+**********************************************************************
+[vcvarsall.bat] Environment initialized for: 'x64'
+win32_shell.c
+   Creating library jolt_win32.lib and object jolt_win32.exp
+jna-5.16.0.jar
+jna-5.16.0.jar.sha1
+jna-5.16.0.pom
+jna-5.16.0.pom.sha1
+_remote.repositories
+mise WARN  missing: flutter@3.52.0-0.2.pre
+Loading initial Timbre config from: :default
+Syntax error (ClassNotFoundException) compiling at (REPL:1:10).
+java.version
+
+Full report at:
+C:\Users\sto\AppData\Local\Temp\clojure-13739212092758707443.edn
+mise WARN  missing: flutter@3.52.0-0.2.pre
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running unittests src\lib.rs (native\jolt-wgpu\target\debug\build\jolt-wgpu/bb0e59ec2e90b9f1\out\jolt_wgpu-bb0e59ec2e90b9f1.exe)
+
+context::vertex_input_tests::location_inputs_select_packed12f_and_builtin_probes_stay_bufferless: 
+test
+context::vertex_input_tests::ui_shader_validates: test
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj><Obj S="progress" RefId="1"><TNRef RefId="0" /><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>
+
+
+exec
+/bin/zsh -lc "head -38 native/jolt-wgpu/probes/headless_readback.rs; rg '"'^fn '"' native/jolt-wgpu/probes/headless_readback.rs | head -20; head -35 native/jolt-wgpu/src/legacy.rs; cat native/jolt-wgpu/build.rs | head -50; rg 'defn encode-descriptor' -A10 src/cljc/dao/postgraphics/binary.cljc" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+// Include the shim to keep the production crate-types exactly staticlib + cdylib.
+// cfg(test) enables the same readback implementation as feature test-readback.
+#[path = "../src/lib.rs"]
+mod shim;
+use shim::*;
+fn context_cfg() -> Vec<u8> {
+    let mut b = 1u32.to_le_bytes().to_vec();
+    b.resize(24, 0);
+    b
+}
+fn error() -> String {
+    unsafe {
+        let n = jolt_wgpu_last_error(std::ptr::null_mut(), 0);
+        let mut b = vec![0; n as usize + 1];
+        jolt_wgpu_last_error(b.as_mut_ptr(), b.len());
+        String::from_utf8_lossy(&b[..n as usize]).into_owned()
+    }
+}
+fn check(name: &str, cases: usize) {
+    println!("W0A_CHECK {{\"check\":\"{name}\",\"status\":\"pass\",\"cases\":{cases}}}");
+}
+fn ok(rc: i64) {
+    assert_eq!(rc, 0, "{}", error());
+}
+fn header(req: u64) -> Vec<u8> {
+    let mut b = 1u32.to_le_bytes().to_vec();
+    b.extend(req.to_le_bytes());
+    b
+}
+fn pass(b: &mut Vec<u8>, color: [f32; 4]) {
+    b.extend(1u16.to_le_bytes());
+    b.extend(0i64.to_le_bytes());
+    b.extend((-1i64).to_le_bytes());
+    b.extend([1, 0, 1, 0]);
+    for n in color {
+        b.extend(n.to_le_bytes());
+    }
+    b.extend(1f32.to_le_bytes());
+fn context_cfg() -> Vec<u8> {
+fn error() -> String {
+fn check(name: &str, cases: usize) {
+fn ok(rc: i64) {
+fn header(req: u64) -> Vec<u8> {
+fn pass(b: &mut Vec<u8>, color: [f32; 4]) {
+fn abi_and_headless_readback() {
+// Layout-2 and earlier entry points for the isolated predecessor targets.
+static ERROR: Mutex<String> = Mutex::new(String::new());
+static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+#[derive(Default)]
+struct State {
+    next: i64,
+    device_epoch: u32,
+    contexts: HashMap<i64, Context>,
+}
+impl State {
+    fn next_handles(&self) -> Result<(i64, u32)> {
+        let id = self
+            .next
+            .checked_add(1)
+            .ok_or_else(|| (-5, "context IDs exhausted".into()))?;
+        let epoch = self
+            .device_epoch
+            .checked_add(1)
+            .ok_or_else(|| (-5, "device epochs exhausted".into()))?;
+        Ok((id, epoch))
+    }
+}
+fn state() -> MutexGuard<'static, State> {
+    lock(STATE.get_or_init(|| Mutex::new(State::default())))
+}
+fn boundary(f: impl FnOnce() -> Result<i64>) -> i64 {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(Ok(v)) => v,
+        Ok(Err((code, msg))) => {
+            *lock(&ERROR) = msg;
+            code
+        }
+        Err(p) => {
+            *lock(&ERROR) = p
+                .downcast_ref::<&str>()
+fn main() {
+    println!("cargo:rerun-if-changed=exports.darwin");
+    println!("cargo:rerun-if-changed=exports-legacy.darwin");
+    let exports = if std::env::var_os("CARGO_FEATURE_LEGACY_ABI").is_some() {
+        "exports-legacy.darwin"
+    } else {
+        "exports.darwin"
+    };
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+        && std::env::var_os("CARGO_FEATURE_TEST_READBACK").is_none()
+    {
+        let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-exported_symbols_list,{manifest}/{exports}");
+    }
+}
+(defn encode-descriptor
+  ([kind values] (encode-descriptor kind values :legacy-mock))
+  ([kind values profile]
+   (let [layout (descriptor-layout-for kind profile)]
+     (check! (seq layout) "Unknown descriptor")
+     (frozen (mapcat (fn [[k n default]]
+                       (let [v (get values k default)]
+                         (if (= n 8) (u64-pair v) (uint n v))))
+                     layout)))))
+
+
+
+exec
+/bin/zsh -lc "printf %s 'cd ~/ci/datomworld-d13
+"'$env:JAVA_HOME="$env:LOCALAPPDATA'"\\mise\\installs\\java\\21\"
+"'$env:PATH="$env:LOCALAPPDATA'"\\mise\\shims;"'$HOME'"\\.cargo\\bin;"'$HOME'"\\scoop\\apps\\mingit\\current\\cmd;"'$HOME'"\\scoop\\shims;"'$env:JAVA_HOME'"\\bin;"'$env:PATH"
+$env:WGPU_BACKEND="dx12"
+cargo build --manifest-path native/jolt-wgpu/Cargo.toml --locked --lib --features legacy-abi,test-readback
+cargo test --manifest-path native/jolt-wgpu/Cargo.toml --locked --features legacy-headless-readback --test headless_readback abi_and_headless_readback -- --nocapture | select -First 15
+'"' | iconv -f utf-8 -t utf-16le | base64" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKACQAZQBuAHYAOgBXAEcAUABVAF8AQgBBAEMASwBFAE4ARAA9ACIAZAB4ADEAMgAiAAoAYwBhAHIAZwBvACAAYgB1AGkAbABkACAALQAtAG0AYQBuAGkAZgBlAHMAdAAtAHAAYQB0AGgAIABuAGEAdABpAHYAZQAvAGoAbwBsAHQALQB3AGcAcAB1AC8AQwBhAHIAZwBvAC4AdABvAG0AbAAgAC0ALQBsAG8AYwBrAGUAZAAgAC0ALQBsAGkAYgAgAC0ALQBmAGUAYQB0AHUAcgBlAHMAIABsAGUAZwBhAGMAeQAtAGEAYgBpACwAdABlAHMAdAAtAHIAZQBhAGQAYgBhAGMAawAKAGMAYQByAGcAbwAgAHQAZQBzAHQAIAAtAC0AbQBhAG4AaQBmAGUAcwB0AC0AcABhAHQAaAAgAG4AYQB0AGkAdgBlAC8AagBvAGwAdAAtAHcAZwBwAHUALwBDAGEAcgBnAG8ALgB0AG8AbQBsACAALQAtAGwAbwBjAGsAZQBkACAALQAtAGYAZQBhAHQAdQByAGUAcwAgAGwAZQBnAGEAYwB5AC0AaABlAGEAZABsAGUAcwBzAC0AcgBlAGEAZABiAGEAYwBrACAALQAtAHQAZQBzAHQAIABoAGUAYQBkAGwAZQBzAHMAXwByAGUAYQBkAGIAYQBjAGsAIABhAGIAaQBfAGEAbgBkAF8AaABlAGEAZABsAGUAcwBzAF8AcgBlAGEAZABiAGEAYwBrACAALQAtACAALQAtAG4AbwBjAGEAcAB0AHUAcgBlACAAfAAgAHMAZQBsAGUAYwB0ACAALQBGAGkAcgBzAHQAIAAxADUACgA=
+
+exec
+/bin/zsh -lc "ssh -4 -o ConnectTimeout=8 -o BatchMode=yes kraken.datom.world 'powershell -NoProfile -EncodedCommand YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKACQAZQBuAHYAOgBXAEcAUABVAF8AQgBBAEMASwBFAE4ARAA9ACIAZAB4ADEAMgAiAAoAYwBhAHIAZwBvACAAYgB1AGkAbABkACAALQAtAG0AYQBuAGkAZgBlAHMAdAAtAHAAYQB0AGgAIABuAGEAdABpAHYAZQAvAGoAbwBsAHQALQB3AGcAcAB1AC8AQwBhAHIAZwBvAC4AdABvAG0AbAAgAC0ALQBsAG8AYwBrAGUAZAAgAC0ALQBsAGkAYgAgAC0ALQBmAGUAYQB0AHUAcgBlAHMAIABsAGUAZwBhAGMAeQAtAGEAYgBpACwAdABlAHMAdAAtAHIAZQBhAGQAYgBhAGMAawAKAGMAYQByAGcAbwAgAHQAZQBzAHQAIAAtAC0AbQBhAG4AaQBmAGUAcwB0AC0AcABhAHQAaAAgAG4AYQB0AGkAdgBlAC8AagBvAGwAdAAtAHcAZwBwAHUALwBDAGEAcgBnAG8ALgB0AG8AbQBsACAALQAtAGwAbwBjAGsAZQBkACAALQAtAGYAZQBhAHQAdQByAGUAcwAgAGwAZQBnAGEAYwB5AC0AaABlAGEAZABsAGUAcwBzAC0AcgBlAGEAZABiAGEAYwBrACAALQAtAHQAZQBzAHQAIABoAGUAYQBkAGwAZQBzAHMAXwByAGUAYQBkAGIAYQBjAGsAIABhAGIAaQBfAGEAbgBkAF8AaABlAGEAZABsAGUAcwBzAF8AcgBlAGEAZABiAGEAYwBrACAALQAtACAALQAtAG4AbwBjAGEAcAB0AHUAcgBlACAAfAAgAHMAZQBsAGUAYwB0ACAALQBGAGkAcgBzAHQAIAAxADUACgA='" in /Users/sto/workspace/datomworld-windows-demo
+codex
+MSVC built the Win32 shell successfully. The launcher stopped because Kraken lacks the Jolt checkout. I’ll run the shared Clojure scene, encoder, and pixel oracle on the JVM, using JNA to call the repository’s native wgpu DLL. The remote and local revisions have identical rendering sources.
+exec
+/bin/zsh -lc "mkdir -p tools/earth-moon-windows
+cat > tools/earth-moon-windows/run.ps1 <<'EOF'
+# Windows x64, PowerShell 5.1. Run from a trusted checkout with Cargo and Clojure CLI.
+"'$ErrorActionPreference = '"'Stop'
+Set-Location \""'$PSScriptRoot/../.."
+$env:WGPU_BACKEND = '"'dx12'
+cargo build --manifest-path native/jolt-wgpu/Cargo.toml --locked --lib --features legacy-abi,test-readback
+if ("'$LASTEXITCODE) { throw "wgpu build failed" }
+$dll = (Resolve-Path native/jolt-wgpu/target/debug/jolt_wgpu.dll).Path
+# Preserve literal EDN quotes through Windows PowerShell'"'s native argument parser.
+clojure -Sdeps '{:deps {net.java.dev.jna/jna {:mvn/version \\\"5.16.0\\\"}}}' -M tools/earth-moon-windows/render.clj "'$dll
+if ($LASTEXITCODE) { throw "Earth/Moon failed" }
+Get-FileHash build/earth-moon-windows/tick0.png,build/earth-moon-windows/tick120.png | ForEach-Object {
+    Write-Output "$($_.Hash)  $($_.Path)"
+}
+EOF
+cat > tools/earth-moon-windows/render.clj <<'"'EOF'
+;; Windows x64 layout-1 ABI. JNA longs carry handles and size_t, ints carry u32.
+(require '[clojure.java.io :as io]
+         '[dao.postgraphics.binary :as b]
+         '[dao.postgraphics.lowering :as lower]
+         '[datomworld.demo.earth-moon-mac :as mac]
+         '[datomworld.demo.earth-moon-scene :as scene])
+(import '[com.sun.jna NativeLibrary Native]
+        '[java.awt.image BufferedImage]
+        '[javax.imageio ImageIO])
+
+(def dll (NativeLibrary/getInstance (first *command-line-args*)))
+(def width 800)
+(def height 600)
+(def config {:f32-bits #(bit-and 0xffffffff (Float/floatToIntBits (float %)))})
+(def out (io/file \"build/earth-moon-windows\"))
+
+(defn call"'! [op & args]
+  (let [f (.getFunction dll (str "jolt_wgpu_" op))
+        rc (.invokeLong f (object-array args))]
+    (when (neg? rc)
+      (let [msg (byte-array 4096)]
+        (.invokeLong (.getFunction dll "jolt_wgpu_last_error") (object-array [msg 4096]))
+        (throw (ex-info (Native/toString msg) {:op op :code rc}))))
+    rc))
+
+(defn send-bytes! [op data & args]
+  (apply call! op (concat args [data (long (alength ''^bytes data))])))
+
+(defn buffer! [ctx id usage data]
+  (call! "create_buffer" ctx id (int usage) (long (alength ''^bytes data)))
+  (send-bytes! "write_buffer" data ctx id 0)
+  id)
+
+(defn save! [tick ''^bytes pixels]
+  (let [image (BufferedImage. width height BufferedImage/TYPE_4BYTE_ABGR)
+        file (io/file out (str "tick" tick ".png"))]
+    ;; setDataElements takes logical RGBA bands, independent of backing order.
+    (.setDataElements (.getRaster image) 0 0 width height pixels)
+    (b/check! (ImageIO/write image "png" file) "Missing PNG writer")))
+
+(defn render! [ctx tick]
+  (let [caps (byte-array 37)
+        _ (call! "query_capabilities" ctx caps 37)
+        cache (into {} (for [k [:earth :moon :ring]] [k (mac/texture k 128 64)]))
+        ops (scene/frame-from-seconds (/ tick 60.0)
+                                      {:earth-tex :earth :moon-tex :moon :ring-tex :ring})
+        lowered (lower/lower-frame ops (mac/viewport-config {:pixel-width width :pixel-height height} cache))
+        draws (vec (mapcat :draws (:passes lowered)))
+        {:keys [uniform-bytes light-bytes slices]} (mac/arenas config draws (b/decode-capabilities caps))
+        ids (atom 0)
+        mint #(swap! ids inc)
+        resources
+        (into {}
+              (for [draw draws
+                    :let [k (get-in draw [:texture :key])
+                          tex (mint) view (mint) sampler (mint)
+                          mesh (mac/mesh-resource config draw nil)]]
+                (send-bytes! "create_texture"
+                             (b/encode-descriptor :texture {:width 128 :height 64 :format 1 :usage 4}) ctx tex)
+                (send-bytes! "write_texture" (:data-bytes (cache k)) ctx tex (int 0))
+                (send-bytes! "create_texture_view" (b/encode-descriptor :view {}) ctx view tex)
+                (send-bytes! "create_sampler" (b/encode-descriptor :sampler {:mag-filter 1 :min-filter 1}) ctx sampler)
+                [k {:view-id view :sampler-id sampler :index-count (:index-count mesh)
+                    :vertex-id (buffer! ctx (mint) 3 (:vertex-bytes mesh))
+                    :index-id (buffer! ctx (mint) 5 (:index-bytes mesh))}]))
+        pipelines (into {} (for [draw draws :let [id (mint)]]
+                             (send-bytes! "create_pipeline" (mac/pipeline-cfg 1 draw) ctx id)
+                             [[(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)] id]))
+        commands (mac/commands config 1 lowered resources pipelines
+                               (buffer! ctx (mint) 9 uniform-bytes)
+                               (buffer! ctx (mint) 17 light-bytes) slices)
+        events (byte-array 65536)
+        pixels (byte-array (* width height 4))]
+    (send-bytes! "submit_frame" commands ctx)
+    (let [n (call! "poll" ctx (int 1) events 65536)
+          _ (b/check! (<= n 65536) "Poll overflow")
+          facts (b/decode-poll (java.util.Arrays/copyOf events (int n)))]
+      (b/check! (and (some #(and (= :wgpu/frame-presented (:event %)) (= 1 (:req/id %))) facts)
+                     (not-any? #(#{:wgpu/error :wgpu/device-lost} (:event %)) facts))
+                (str "Unexpected poll " facts)))
+    (b/check! (= (alength pixels)
+                 (call! "test_readback" ctx 0 (int 0) (int 0) (int 0) (int width) (int height)
+                        pixels (long (alength pixels)))) "Short readback")
+    (let [{:keys [lit shadow pass?]} (mac/pixel-oracle lowered pixels width height)]
+      (println (str "EARTH_MOON_READBACK tick=" tick " lit=" lit " shadow=" shadow))
+      (b/check! pass? "Earth/Moon pixel oracle failed")
+      (save! tick pixels)
+      (println (str "EARTH_MOON_WINDOWS tick=" tick " presented=PASS hemisphere=PASS texture-tint=PASS pixel=PASS"))
+      pixels)))
+
+(.mkdirs out)
+(defn capture! [tick]
+  (let [ctx (send-bytes! "create_context" (b/encode-descriptor :context {} :native-layout-1))]
+    (try
+      (call! "attach_surface" ctx (int 2) (int width) (int height) nil 0)
+      (render! ctx tick)
+      (finally (call! "destroy_context" ctx)))))
+
+(b/check! (not (java.util.Arrays/equals ''^bytes (capture! 0) ''^bytes (capture! 120))) "Identical frames")
+(println "EARTH_MOON_WINDOWS motion=PASS frames=2 readback=offscreen textures=procedural")
+EOF' in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+ exited 1 in 37461ms:
+#< CLIXML
+mise WARN  missing: flutter@3.52.0-0.2.pre
+   Compiling jolt-wgpu v0.1.0 (C:\Users\sto\ci\datomworld-d13\native\jolt-wgpu)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.49s
+mise WARN  missing: flutter@3.52.0-0.2.pre
+   Compiling jolt-wgpu v0.1.0 (C:\Users\sto\ci\datomworld-d13\native\jolt-wgpu)
+warning: constant `EXT_WRITE_TEXTURE_REGION` is never used
+  --> probes\..\src\legacy.rs:76:18
+   |
+76 | pub(crate) const EXT_WRITE_TEXTURE_REGION: u64 = 1 << 0;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `EXT_DEVICE_EPOCH_QUERY` is never used
+  --> probes\..\src\legacy.rs:78:18
+   |
+78 | pub(crate) const EXT_DEVICE_EPOCH_QUERY: u64 = 1 << 2;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SUPPORTED_EXTENSIONS` is never used
+  --> probes\..\src\legacy.rs:80:18
+   |
+80 | pub(crate) const SUPPORTED_EXTENSIONS: u64 = EXT_WRITE_TEXTURE_REGION
+   |                  ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `jolt_wgpu_layout_version` is never used
+  --> probes\..\src\legacy.rs:86:19
+   |
+86 | pub extern "C" fn jolt_wgpu_layout_version() -> u32 {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `jolt_wgpu_extension_bits` is never used
+  --> probes\..\src\legacy.rs:95:19
+   |
+95 | pub extern "C" fn jolt_wgpu_extension_bits() -> u64 {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `jolt_wgpu_enable_extensions` is never used
+  --> probes\..\src\legacy.rs:99:6
+   |
+99 | abi!(jolt_wgpu_enable_extensions(ctx:i64,mask:u64) {
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_device_epoch` is never used
+   --> probes\..\src\legacy.rs:113:19
+    |
+113 | pub extern "C" fn jolt_wgpu_device_epoch(ctx: i64) -> u32 {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `jolt_wgpu_query_capabilities` is never used
+   --> probes\..\src\legacy.rs:157:6
+    |
+157 | abi!(jolt_wgpu_query_capabilities(ctx:i64,buf:*mut u8,cap:usize) { with_ctx(ctx,|c| unsafe { output(buf,cap,&c.caps()) }) });
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `validate_write_texture_region` is never used
+   --> probes\..\src\legacy.rs:307:4
+    |
+307 | fn validate_write_texture_region(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `jolt_wgpu_write_texture_region` is never used
+   --> probes\..\src\legacy.rs:353:6
+    |
+353 | abi!(jolt_wgpu_write_texture_region(ctx:i64,res_id:u64,mip:u32,x:u32,y:u32,w:u32,h:u32,data:*const u8,len:usize) {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: function `jolt_wgpu_destroy_resource` is never used
+   --> probes\..\src\legacy.rs:384:6
+    |
+384 | abi!(jolt_wgpu_destroy_resource(ctx:i64,res_id:u64) {with_ctx(ctx,|c| {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this warning originates in the macro `abi` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: method `caps` is never used
+   --> probes\..\src\context.rs:632:12
+    |
+179 | impl Context {
+    | ------------ method in this implementation
+...
+632 |     pub fn caps(&self) -> Vec<u8> {
+    |            ^^^^
+
+warning: `jolt-wgpu` (bin "win32-wgpu-demo") generated 12 warnings
+warning: `jolt-wgpu` (test "headless_readback") generated 7 warnings (7 duplicates)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.54s
+     Running probes\headless_readback.rs (native\jolt-wgpu\target\debug\build\jolt-wgpu/2cbd2e3d65b185fd\out\headless_readback-2cbd2e3d65b185fd.exe)
+
+running 1 test
+W0A_CHECK {"check":"layout_and_diagnostics","status":"pass","cases":4}
+headless adapter: Microsoft Basic Render Driver (Dx12)
+W0A_CHECK {"check":"validator_zero_submission","status":"pass","cases":272}
+center [204, 102, 51, 255], corner [26, 51, 76, 255]; tolerance ±1/255
+W0A_CHECK {"check":"ordered_pass_readback_pixels","status":"pass","cases":2}
+W0A_CHECK {"check":"dynamic_uniform_offset","status":"pass","cases":1}
+W0A_CHECK {"check":"view_ranges_and_depth_poisoning","status":"pass","cases":7}
+MESH_READBACK lit=[113, 130, 221, 255] shadow=[2, 19, 68, 255] hemisphere=PASS texture-tint=PASS
+W0A_CHECK {"check":"lit_textured_indexed_sphere","status":"pass","cases":2}
+W0A_CHECK {"check":"resources_and_resize","status":"pass","cases":1}
+headless adapter: Microsoft Basic Render Driver (Dx12)
+W0A_CHECK {"check":"distinct_mip_view_readback","status":"pass","cases":2}
+headless adapter: Microsoft Basic Render Driver (Dx12)
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj><Obj S="progress" RefId="1"><TNRef RefId="0" /><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>
+exec
+/bin/zsh -lc 'scp -4 -r tools/earth-moon-windows kraken.datom.world:ci/datomworld-d13/tools/' in /Users/sto/workspace/datomworld-windows-demo
+exec
+/bin/zsh -lc "git status -sb; cat tools/earth-moon-windows/run.ps1; rg -n 'fn bytes' -A9 native/jolt-wgpu/src/legacy.rs; rg -n 'defn (frozen|encode-cfg)' src/cljc/dao/postgraphics/binary.cljc -A6" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 283ms:
+## feat/windows-earth-moon-demo...origin/master
+?? tools/earth-moon-windows/render.clj
+?? tools/earth-moon-windows/run.ps1
+# Windows x64, PowerShell 5.1. Run from a trusted checkout with Cargo and Clojure CLI.
+$ErrorActionPreference = 'Stop'
+Set-Location "$PSScriptRoot/../.."
+$env:WGPU_BACKEND = 'dx12'
+cargo build --manifest-path native/jolt-wgpu/Cargo.toml --locked --lib --features legacy-abi,test-readback
+if ($LASTEXITCODE) { throw "wgpu build failed" }
+$dll = (Resolve-Path native/jolt-wgpu/target/debug/jolt_wgpu.dll).Path
+# Preserve literal EDN quotes through Windows PowerShell's native argument parser.
+clojure -Sdeps '{:deps {net.java.dev.jna/jna {:mvn/version \"5.16.0\"}}}' -M tools/earth-moon-windows/render.clj $dll
+if ($LASTEXITCODE) { throw "Earth/Moon failed" }
+Get-FileHash build/earth-moon-windows/tick0.png,build/earth-moon-windows/tick120.png | ForEach-Object {
+    Write-Output "$($_.Hash)  $($_.Path)"
+}
+49:unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8]> {
+50-    if len == 0 {
+51-        return Ok(&[]);
+52-    }
+53-    if ptr.is_null() || len > isize::MAX as usize {
+54-        return fail(-1, "invalid input pointer/length");
+55-    }
+56-    Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
+57-}
+58-unsafe fn output(ptr: *mut u8, cap: usize, data: &[u8]) -> Result<i64> {
+102:(defn frozen
+103-  [xs]
+104-  (bytes/from-vector (vec xs)))
+105-
+106-
+107-(defn floats
+108-  [config xs]
+--
+216:(defn encode-cfg
+217-  ([cfg] (encode-cfg cfg :legacy-mock))
+218-  ([cfg profile]
+219-   (if (= 2 (profile-layout profile))
+220-     (encode-cfg-v2 cfg)
+221-     (encode-cfg-v1 cfg (or profile :legacy-mock)))))
+222-
+
+codex
+Kraken’s headless test identified the Microsoft Basic Render Driver on DX12. I’m checking the demo at ticks 0 and 120 for successful presentation, hemisphere lighting, texture tint, and a change between frames.
+ succeeded in 7795ms:
+exec
+/bin/zsh -lc "printf %s 'cd ~/ci/datomworld-d13
+"'$env:JAVA_HOME="$env:LOCALAPPDATA'"\\mise\\installs\\java\\21\"
+"'$env:PATH="$env:LOCALAPPDATA'"\\mise\\shims;"'$HOME'"\\.cargo\\bin;"'$HOME'"\\scoop\\apps\\mingit\\current\\cmd;"'$HOME'"\\scoop\\shims;"'$env:JAVA_HOME'"\\bin;"'$env:PATH"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/earth-moon-windows/run.ps1'"' | iconv -f utf-8 -t utf-16le | base64" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAHAAbwB3AGUAcgBzAGgAZQBsAGwAIAAtAE4AbwBQAHIAbwBmAGkAbABlACAALQBFAHgAZQBjAHUAdABpAG8AbgBQAG8AbABpAGMAeQAgAEIAeQBwAGEAcwBzACAALQBGAGkAbABlACAAdABvAG8AbABzAC8AZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMALwByAHUAbgAuAHAAcwAxAA==
+
+exec
+/bin/zsh -lc "ssh -4 -o ConnectTimeout=8 -o BatchMode=yes kraken.datom.world 'powershell -NoProfile -EncodedCommand YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAHAAbwB3AGUAcgBzAGgAZQBsAGwAIAAtAE4AbwBQAHIAbwBmAGkAbABlACAALQBFAHgAZQBjAHUAdABpAG8AbgBQAG8AbABpAGMAeQAgAEIAeQBwAGEAcwBzACAALQBGAGkAbABlACAAdABvAG8AbABzAC8AZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMALwByAHUAbgAuAHAAcwAxAA=='" in /Users/sto/workspace/datomworld-windows-demo
+ exited 1 in 18964ms:
+#< CLIXML
+mise WARN  missing: flutter@3.52.0-0.2.pre
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s
+mise WARN  missing: flutter@3.52.0-0.2.pre
+Loading initial Timbre config from: :default
+Syntax error (ArityException) compiling at (C:\Users\sto\ci\datomworld-d13\tools\earth-moon-windows\render.clj:54:15).
+Wrong number of args (6) passed to: clojure.core/for
+
+Full report at:
+C:\Users\sto\AppData\Local\Temp\clojure-18252657696215256643.edn
+Earth/Moon failed
+At C:\Users\sto\ci\datomworld-d13\tools\earth-moon-windows\run.ps1:10 char:22
++ if ($LASTEXITCODE) { throw "Earth/Moon failed" }
++                      ~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Earth/Moon failed:String) [], RuntimeException
+    + FullyQualifiedErrorId : Earth/Moon failed
+ 
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>
+exec
+/bin/zsh -lc "python3 - <<'PY'
+p='tools/earth-moon-windows/render.clj'
+s=open(p).read().replace('(for [draw draws\\n                    :let [','(for [draw draws]\\n                (let [').replace('draw nil)]]','draw nil)]').replace('mesh))}]))','mesh))}])))').replace('(for [draw draws :let [id (mint)]]','(for [draw draws]\\n                             (let [id (mint)]').replace('draw)] id]))','draw)] id])))')
+open(p,'w').write(s)
+PY" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+exec
+/bin/zsh -lc 'scp -4 -r tools/earth-moon-windows kraken.datom.world:ci/datomworld-d13/tools/' in /Users/sto/workspace/datomworld-windows-demo
+exec
+/bin/zsh -lc "which clojure bb cljfmt; sed -n '48,80p' tools/earth-moon-windows/render.clj; git check-ignore -v collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.gpt-6.2-sol.findings.md; rg 'defn (from-vector|alloc)' src/clj*/dao/host/bytes.* -A5; ls -a | grep clj" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+/opt/homebrew/bin/clojure
+bb not found
+cljfmt not found
+        draws (vec (mapcat :draws (:passes lowered)))
+        {:keys [uniform-bytes light-bytes slices]} (mac/arenas config draws (b/decode-capabilities caps))
+        ids (atom 0)
+        mint #(swap! ids inc)
+        resources
+        (into {}
+              (for [draw draws]
+                (let [k (get-in draw [:texture :key])
+                          tex (mint) view (mint) sampler (mint)
+                          mesh (mac/mesh-resource config draw nil)]
+                (send-bytes! "create_texture"
+                             (b/encode-descriptor :texture {:width 128 :height 64 :format 1 :usage 4}) ctx tex)
+                (send-bytes! "write_texture" (:data-bytes (cache k)) ctx tex (int 0))
+                (send-bytes! "create_texture_view" (b/encode-descriptor :view {}) ctx view tex)
+                (send-bytes! "create_sampler" (b/encode-descriptor :sampler {:mag-filter 1 :min-filter 1}) ctx sampler)
+                [k {:view-id view :sampler-id sampler :index-count (:index-count mesh)
+                    :vertex-id (buffer! ctx (mint) 3 (:vertex-bytes mesh))
+                    :index-id (buffer! ctx (mint) 5 (:index-bytes mesh))}])))
+        pipelines (into {} (for [draw draws]
+                             (let [id (mint)]
+                             (send-bytes! "create_pipeline" (mac/pipeline-cfg 1 draw) ctx id)
+                             [[(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)] id])))
+        commands (mac/commands config 1 lowered resources pipelines
+                               (buffer! ctx (mint) 9 uniform-bytes)
+                               (buffer! ctx (mint) 17 light-bytes) slices)
+        events (byte-array 65536)
+        pixels (byte-array (* width height 4))]
+    (send-bytes! "submit_frame" commands ctx)
+    (let [n (call! "poll" ctx (int 1) events 65536)
+          _ (b/check! (<= n 65536) "Poll overflow")
+          facts (b/decode-poll (java.util.Arrays/copyOf events (int n)))]
+      (b/check! (and (some #(and (= :wgpu/frame-presented (:event %)) (= 1 (:req/id %))) facts)
+                     (not-any? #(#{:wgpu/error :wgpu/device-lost} (:event %)) facts))
+(defn alloc
+  "P, fresh. A new host byte array of `n` zero bytes, `n` a native
+   integer from 0."
+  [n]
+  (when-not (and (native-int? n) (<= 0 n))
+    (refuse 'alloc :out-of-range (str n " is not a length")))
+--
+(defn from-vector
+  "P, fresh. A new host byte array of `xs`, a vector of native integers
+   0 to 255; any other element is refused `:out-of-range` before
+   anything is built."
+  [xs]
+  (when-not (vector? xs)
+.cljstyle
+config.clj
+demo_yang.clj
+shadow-cljs.edn
+
+exec
+/bin/zsh -lc "which cljstyle; ls ~/.local/share/mise/shims | grep clj; sed -n '69,102p' native/jolt-wgpu/src/legacy.rs; git status -sb" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 193ms:
+cljstyle not found
+clj
+clj-kondo
+cljstyle
+}
+macro_rules! abi {
+    ($name:ident($($arg:ident:$ty:ty),*) $body:block) => {
+        #[cfg_attr(feature = "legacy-abi", unsafe(no_mangle))]
+        pub unsafe extern "C" fn $name($($arg:$ty),*) -> i64 { boundary(|| $body) }
+    };
+}
+pub(crate) const EXT_WRITE_TEXTURE_REGION: u64 = 1 << 0;
+pub(crate) const EXT_GPU_COMPLETION_EVENTS: u64 = 1 << 1;
+pub(crate) const EXT_DEVICE_EPOCH_QUERY: u64 = 1 << 2;
+pub(crate) const EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE: u64 = 1 << 3;
+pub(crate) const SUPPORTED_EXTENSIONS: u64 = EXT_WRITE_TEXTURE_REGION
+    | EXT_GPU_COMPLETION_EVENTS
+    | EXT_DEVICE_EPOCH_QUERY
+    | EXT_IRREVOCABLE_SUBMIT_ACCEPTANCE;
+
+#[cfg_attr(feature = "legacy-abi", unsafe(no_mangle))]
+pub extern "C" fn jolt_wgpu_layout_version() -> u32 {
+    if cfg!(feature = "layout-2") {
+        2
+    } else {
+        1
+    }
+}
+
+#[cfg_attr(feature = "legacy-abi", unsafe(no_mangle))]
+pub extern "C" fn jolt_wgpu_extension_bits() -> u64 {
+    SUPPORTED_EXTENSIONS
+}
+
+abi!(jolt_wgpu_enable_extensions(ctx:i64,mask:u64) {
+    if mask & !SUPPORTED_EXTENSIONS != 0 {
+        return fail(-4, "unsupported extension bits");
+    }
+## feat/windows-earth-moon-demo...origin/master
+?? tools/earth-moon-windows/render.clj
+?? tools/earth-moon-windows/run.ps1
+
+ succeeded in 9302ms:
+exec
+/bin/zsh -lc "printf %s 'cd ~/ci/datomworld-d13
+"'$env:JAVA_HOME="$env:LOCALAPPDATA'"\\mise\\installs\\java\\21\"
+"'$env:PATH="$env:LOCALAPPDATA'"\\mise\\shims;"'$HOME'"\\.cargo\\bin;"'$HOME'"\\scoop\\apps\\mingit\\current\\cmd;"'$HOME'"\\scoop\\shims;"'$env:JAVA_HOME'"\\bin;"'$env:PATH"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/earth-moon-windows/run.ps1'"' | iconv -f utf-8 -t utf-16le | base64" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAHAAbwB3AGUAcgBzAGgAZQBsAGwAIAAtAE4AbwBQAHIAbwBmAGkAbABlACAALQBFAHgAZQBjAHUAdABpAG8AbgBQAG8AbABpAGMAeQAgAEIAeQBwAGEAcwBzACAALQBGAGkAbABlACAAdABvAG8AbABzAC8AZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMALwByAHUAbgAuAHAAcwAxAA==
+
+exec
+/bin/zsh -lc "ssh -4 -o ConnectTimeout=8 -o BatchMode=yes kraken.datom.world 'powershell -NoProfile -EncodedCommand YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAHAAbwB3AGUAcgBzAGgAZQBsAGwAIAAtAE4AbwBQAHIAbwBmAGkAbABlACAALQBFAHgAZQBjAHUAdABpAG8AbgBQAG8AbABpAGMAeQAgAEIAeQBwAGEAcwBzACAALQBGAGkAbABlACAAdABvAG8AbABzAC8AZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMALwByAHUAbgAuAHAAcwAxAA=='" in /Users/sto/workspace/datomworld-windows-demo
+exec
+/bin/zsh -lc '~/.local/share/mise/shims/cljstyle fix tools/earth-moon-windows/render.clj; ~/.local/share/mise/shims/clj-kondo --lint tools/earth-moon-windows/render.clj' in /Users/sto/workspace/datomworld-windows-demo
+ exited 1 in 0ms:
+mise ERROR error parsing config file: ~/workspace/datomworld-windows-demo/mise.toml
+mise ERROR Config files in ~/workspace/datomworld-windows-demo/mise.toml are not trusted.
+Trust them with `mise trust`. See https://mise.jdx.dev/cli/trust.html for more information.
+mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information
+mise ERROR error parsing config file: ~/workspace/datomworld-windows-demo/mise.toml
+mise ERROR Config files in ~/workspace/datomworld-windows-demo/mise.toml are not trusted.
+Trust them with `mise trust`. See https://mise.jdx.dev/cli/trust.html for more information.
+mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information
+
+exec
+/bin/zsh -lc 'find ~/.local/share/mise/installs -name cljstyle -o -name clj-kondo | head -14' in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 7085ms:
+/Users/sto/.local/share/mise/installs/cljstyle
+/Users/sto/.local/share/mise/installs/cljstyle/0.17.642/cljstyle
+/Users/sto/.local/share/mise/installs/clj-kondo
+/Users/sto/.local/share/mise/installs/clj-kondo/2026.08.04/clj-kondo
+
+ succeeded in 16988ms:
+#< CLIXML
+mise WARN  missing: flutter@3.52.0-0.2.pre
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s
+mise WARN  missing: flutter@3.52.0-0.2.pre
+Loading initial Timbre config from: :default
+EARTH_MOON_READBACK tick=0 lit=[29.171492204899778 77.19153674832963 129.51670378619153] shadow=[0.5217391304347826 2.217391304347826 14.73913043478261]
+EARTH_MOON_WINDOWS tick=0 presented=PASS hemisphere=PASS texture-tint=PASS pixel=PASS
+EARTH_MOON_READBACK tick=120 lit=[24.19209809264305 73.4141689373297 127.94141689373296] shadow=[0.4444444444444444 2.074074074074074 15.703703703703704]
+EARTH_MOON_WINDOWS tick=120 presented=PASS hemisphere=PASS texture-tint=PASS pixel=PASS
+EARTH_MOON_WINDOWS motion=PASS frames=2 readback=offscreen textures=procedural
+71B539457864287A6B7CB7D2A0D8673E32F4FCC452ADC9C209DE9239F4AE709C  C:\Users\sto\ci\datomworld-d13\build\earth-moon-windows\tick0.png
+3D471FEDBBAB7CC2C1FAA3BBFADAF5754ECB19C9840D64DBA5F07F52BFC547E1  C:\Users\sto\ci\datomworld-d13\build\earth-moon-windows\tick120.png
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>
+exec
+/bin/zsh -lc "mkdir -p build/earth-moon-windows; scp -4 'kraken.datom.world:ci/datomworld-d13/build/earth-moon-windows/tick*.png' build/earth-moon-windows/ && shasum -a 256 build/earth-moon-windows/*.png" in /Users/sto/workspace/datomworld-windows-demo
+exec
+/bin/zsh -lc "~/.local/share/mise/installs/cljstyle/0.17.642/cljstyle fix tools/earth-moon-windows/render.clj; ~/.local/share/mise/installs/clj-kondo/2026.08.04/clj-kondo --lint tools/earth-moon-windows/render.clj; sed -n '58,91p' tools/earth-moon-windows/render.clj; git status -sb" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 507ms:
+Reformatting source file tools/earth-moon-windows/render.clj
+Corrected formatting of 1 files
+linting took 82ms, errors: 0, warnings: 0
+        ops (scene/frame-from-seconds (/ tick 60.0)
+                                      {:earth-tex :earth :moon-tex :moon :ring-tex :ring})
+        lowered (lower/lower-frame ops (mac/viewport-config {:pixel-width width :pixel-height height} cache))
+        draws (vec (mapcat :draws (:passes lowered)))
+        {:keys [uniform-bytes light-bytes slices]} (mac/arenas config draws (b/decode-capabilities caps))
+        ids (atom 0)
+        mint #(swap! ids inc)
+        resources
+        (into {}
+              (for [draw draws]
+                (let [k (get-in draw [:texture :key])
+                      tex (mint) view (mint) sampler (mint)
+                      mesh (mac/mesh-resource config draw nil)]
+                  (send-bytes! "create_texture"
+                               (b/encode-descriptor :texture {:width 128 :height 64 :format 1 :usage 4}) ctx tex)
+                  (send-bytes! "write_texture" (:data-bytes (cache k)) ctx tex (int 0))
+                  (send-bytes! "create_texture_view" (b/encode-descriptor :view {}) ctx view tex)
+                  (send-bytes! "create_sampler" (b/encode-descriptor :sampler {:mag-filter 1 :min-filter 1}) ctx sampler)
+                  [k {:view-id view :sampler-id sampler :index-count (:index-count mesh)
+                      :vertex-id (buffer! ctx (mint) 3 (:vertex-bytes mesh))
+                      :index-id (buffer! ctx (mint) 5 (:index-bytes mesh))}])))
+        pipelines (into {} (for [draw draws]
+                             (let [id (mint)]
+                               (send-bytes! "create_pipeline" (mac/pipeline-cfg 1 draw) ctx id)
+                               [[(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)] id])))
+        commands (mac/commands config 1 lowered resources pipelines
+                               (buffer! ctx (mint) 9 uniform-bytes)
+                               (buffer! ctx (mint) 17 light-bytes) slices)
+        events (byte-array 65536)
+        pixels (byte-array (* width height 4))]
+    (send-bytes! "submit_frame" commands ctx)
+    (let [n (call! "poll" ctx (int 1) events 65536)
+          _ (b/check! (<= n 65536) "Poll overflow")
+          facts (b/decode-poll (java.util.Arrays/copyOf events (int n)))]
+## feat/windows-earth-moon-demo...origin/master
+?? tools/earth-moon-windows/render.clj
+?? tools/earth-moon-windows/run.ps1
+
+exec
+/bin/zsh -lc 'scp -4 -r tools/earth-moon-windows kraken.datom.world:ci/datomworld-d13/tools/' in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 11331ms:
+71b539457864287a6b7cb7d2a0d8673e32f4fcc452adc9c209de9239f4ae709c  build/earth-moon-windows/tick0.png
+3d471fedbbab7cc2c1faa3bbfadaf5754ecb19c9840d64dba5f07f52bfc547e1  build/earth-moon-windows/tick120.png
+
+ succeeded in 8692ms:
+exec
+/bin/zsh -lc "printf %s 'cd ~/ci/datomworld-d13
+"'$env:JAVA_HOME="$env:LOCALAPPDATA'"\\mise\\installs\\java\\21\"
+"'$env:PATH="$env:LOCALAPPDATA'"\\mise\\shims;"'$HOME'"\\.cargo\\bin;"'$HOME'"\\scoop\\apps\\mingit\\current\\cmd;"'$HOME'"\\scoop\\shims;"'$env:JAVA_HOME'"\\bin;"'$env:PATH"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/earth-moon-windows/run.ps1'"' | iconv -f utf-8 -t utf-16le | base64" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 0ms:
+YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAHAAbwB3AGUAcgBzAGgAZQBsAGwAIAAtAE4AbwBQAHIAbwBmAGkAbABlACAALQBFAHgAZQBjAHUAdABpAG8AbgBQAG8AbABpAGMAeQAgAEIAeQBwAGEAcwBzACAALQBGAGkAbABlACAAdABvAG8AbABzAC8AZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMALwByAHUAbgAuAHAAcwAxAA==
+
+exec
+/bin/zsh -lc "ssh -4 -o ConnectTimeout=8 -o BatchMode=yes kraken.datom.world 'powershell -NoProfile -EncodedCommand YwBkACAAfgAvAGMAaQAvAGQAYQB0AG8AbQB3AG8AcgBsAGQALQBkADEAMwAKACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQA9ACIAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBAFwAbQBpAHMAZQBcAGkAbgBzAHQAYQBsAGwAcwBcAGoAYQB2AGEAXAAyADEAIgAKACQAZQBuAHYAOgBQAEEAVABIAD0AIgAkAGUAbgB2ADoATABPAEMAQQBMAEEAUABQAEQAQQBUAEEAXABtAGkAcwBlAFwAcwBoAGkAbQBzADsAJABIAE8ATQBFAFwALgBjAGEAcgBnAG8AXABiAGkAbgA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAGEAcABwAHMAXABtAGkAbgBnAGkAdABcAGMAdQByAHIAZQBuAHQAXABjAG0AZAA7ACQASABPAE0ARQBcAHMAYwBvAG8AcABcAHMAaABpAG0AcwA7ACQAZQBuAHYAOgBKAEEAVgBBAF8ASABPAE0ARQBcAGIAaQBuADsAJABlAG4AdgA6AFAAQQBUAEgAIgAKAHAAbwB3AGUAcgBzAGgAZQBsAGwAIAAtAE4AbwBQAHIAbwBmAGkAbABlACAALQBFAHgAZQBjAHUAdABpAG8AbgBQAG8AbABpAGMAeQAgAEIAeQBwAGEAcwBzACAALQBGAGkAbABlACAAdABvAG8AbABzAC8AZQBhAHIAdABoAC0AbQBvAG8AbgAtAHcAaQBuAGQAbwB3AHMALwByAHUAbgAuAHAAcwAxAA=='" in /Users/sto/workspace/datomworld-windows-demo
+codex
+Both frames passed the pixel oracle, and the downloaded PNGs match Kraken’s SHA-256 hashes. I inspected both images. The Moon moves from the right of Earth to cross its face at tick 120. I’m rerunning the formatted scripts to check reproducibility before pushing.
+ succeeded in 16524ms:
+#< CLIXML
+mise WARN  missing: flutter@3.52.0-0.2.pre
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.32s
+mise WARN  missing: flutter@3.52.0-0.2.pre
+Loading initial Timbre config from: :default
+EARTH_MOON_READBACK tick=0 lit=[29.171492204899778 77.19153674832963 129.51670378619153] shadow=[0.5217391304347826 2.217391304347826 14.73913043478261]
+EARTH_MOON_WINDOWS tick=0 presented=PASS hemisphere=PASS texture-tint=PASS pixel=PASS
+EARTH_MOON_READBACK tick=120 lit=[24.19209809264305 73.4141689373297 127.94141689373296] shadow=[0.4444444444444444 2.074074074074074 15.703703703703704]
+EARTH_MOON_WINDOWS tick=120 presented=PASS hemisphere=PASS texture-tint=PASS pixel=PASS
+EARTH_MOON_WINDOWS motion=PASS frames=2 readback=offscreen textures=procedural
+71B539457864287A6B7CB7D2A0D8673E32F4FCC452ADC9C209DE9239F4AE709C  C:\Users\sto\ci\datomworld-d13\build\earth-moon-windows\tick0.png
+3D471FEDBBAB7CC2C1FAA3BBFADAF5754ECB19C9840D64DBA5F07F52BFC547E1  C:\Users\sto\ci\datomworld-d13\build\earth-moon-windows\tick120.png
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>
+exec
+/bin/zsh -lc "cat > collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.gpt-6.2-sol.findings.md <<'EOF'
+# Earth/Moon on Kraken, 2026-12-22
+
+**PASS for offscreen Windows D3D12/WARP.** The shared scene ran at 800 x 600 with procedural textures at ticks 0 and 120 (0 and 2 seconds). In the first PNG the Moon sits to the right of Earth. In the second it passes in front of Earth. Both show the ring. These are native surface readbacks. No desktop screenshot, interactive orbit, window presentation, hardware GPU or performance claim.
+
+## Window survey
+
+The driver calls the SDL API. On Windows, "'`src/dev/jolt_win_demo.clj` binds that API to `jolt_win32.dll`, a Win32 implementation of the required SDL3 subset. No SDL build is needed. VS 2022 x64 compiled and linked `native/jolt-win32/win32_shell.c` with the command in its header. Threaded Chez 10.4.1 is installed. `bb demo:earth-moon-win --frames 1 --auto-close` stopped at the missing `build/tools/jolt` checkout. SSH runs in session 0. The Jolt window path remains unverified. For a future desktop run the wgpu build needs `legacy-abi` to export the layout-1 functions as well as `test-readback`.
+
+## Reproduce
+
+Kraken ran in `C:/Users/sto/ci/datomworld-d13` at ae9cf34f39c224de6d88961fbd16acd99507be9c with the tools directory copied by SCP. Compared with branch base 51249975edf69da2ad0b1e88b43a06c994ca4a51, only collab files and mise.toml differed. No rendering source changes.
+
+PowerShell 5.1 on the trusted checkout, with mise, Cargo MSVC, Java 21 and Clojure CLI installed:
+
+```powershell
+cd ~/ci/datomworld-d13
+$env:JAVA_HOME="$env:LOCALAPPDATA'"\\mise\\installs\\java\\21\"
+"'$env:PATH="$env:LOCALAPPDATA'"\\mise\\shims;"'$HOME'"\\.cargo\\bin;"'$HOME'"\\scoop\\apps\\mingit\\current\\cmd;"'$HOME'"\\scoop\\shims;"'$env:JAVA_HOME'"\\bin;"'$env:PATH"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/earth-moon-windows/run.ps1
+```
+
+The script selects DX12 and builds the locked debug DLL. JVM Clojure uses JNA 5.16.0 for the native boundary. Each tick gets a fresh layout-1 context and kind-2 surface. The shared scene, lowering, mesh packing, arenas and commands use actual device limits and built-in mesh pipelines. The runner checks the presentation fact for request 1, rejects GPU errors and device loss, reads RGBA, applies the shared pixel oracle and writes PNG. Motion checks that the two pixel arrays differ.
+
+Adapter evidence came from the separate headless test using the same context selection with WGPU_BACKEND=dx12. The DLL does not report the adapter name directly.
+
+```text
+cargo test --manifest-path native/jolt-wgpu/Cargo.toml --locked --features legacy-headless-readback --test headless_readback abi_and_headless_readback -- --nocapture
+headless adapter: Microsoft Basic Render Driver (Dx12)
+```
+
+## Demo evidence
+
+```text
+EARTH_MOON_READBACK tick=0 lit=[29.171492204899778 77.19153674832963 129.51670378619153] shadow=[0.5217391304347826 2.217391304347826 14.73913043478261]
+EARTH_MOON_WINDOWS tick=0 presented=PASS hemisphere=PASS texture-tint=PASS pixel=PASS
+EARTH_MOON_READBACK tick=120 lit=[24.19209809264305 73.4141689373297 127.94141689373296] shadow=[0.4444444444444444 2.074074074074074 15.703703703703704]
+EARTH_MOON_WINDOWS tick=120 presented=PASS hemisphere=PASS texture-tint=PASS pixel=PASS
+EARTH_MOON_WINDOWS motion=PASS frames=2 readback=offscreen textures=procedural
+```
+
+PNG paths relative to both the Kraken checkout and the local Windows demo worktree. SHA-256 verified after SCP. Captures stay in ignored build output.
+
+```text
+71b539457864287a6b7cb7d2a0d8673e32f4fcc452adc9c209de9239f4ae709c  build/earth-moon-windows/tick0.png
+3d471fedbbab7cc2c1faa3bbfadaf5754ecb19c9840d64dba5f07f52bfc547e1  build/earth-moon-windows/tick120.png
+```
+EOF
+git status -sb; git diff --name-only ae9cf34 HEAD' in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 125ms:
+## feat/windows-earth-moon-demo...origin/master
+?? collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.gpt-6.2-sol.findings.md
+?? tools/earth-moon-windows/render.clj
+?? tools/earth-moon-windows/run.ps1
+collab/dao-postgraphics/1797364200000-orchestrator-p2-gate-tracker.md
+collab/dao-postgraphics/1797738000000-engineer-linux-earth-moon-demo.prompt.md
+collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.prompt.md
+mise.toml
+
+exec
+/bin/zsh -lc "echo '
+The formatted runner reproduced both hashes on a second Kraken run. Local clj-kondo reported zero errors and warnings.' >> collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.gpt-6.2-sol.findings.md
+git add tools/earth-moon-windows collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.gpt-6.2-sol.findings.md && git diff --cached --check && git diff --cached --stat && git commit -m 'Run portable Earth/Moon offscreen on Windows DX12 and verify WARP readbacks'" in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 361ms:
+ ...windows-earth-moon-demo.gpt-6.2-sol.findings.md |  48 +++++++++
+ tools/earth-moon-windows/render.clj                | 119 +++++++++++++++++++++
+ tools/earth-moon-windows/run.ps1                   |  13 +++
+ 3 files changed, 180 insertions(+)
+Running formatters on staged files...
+Formatting complete.
+[feat/windows-earth-moon-demo 05779526] Run portable Earth/Moon offscreen on Windows DX12 and verify WARP readbacks
+ 3 files changed, 180 insertions(+)
+ create mode 100644 collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.gpt-6.2-sol.findings.md
+ create mode 100644 tools/earth-moon-windows/render.clj
+ create mode 100644 tools/earth-moon-windows/run.ps1
+
+exec
+/bin/zsh -lc 'git push -u origin feat/windows-earth-moon-demo && git status -sb && git log -1 --oneline' in /Users/sto/workspace/datomworld-windows-demo
+ succeeded in 9524ms:
+remote: 
+remote: Create a pull request for 'feat/windows-earth-moon-demo' on GitHub by visiting:        
+remote:      https://github.com/sonwh98/datomworld/pull/new/feat/windows-earth-moon-demo        
+remote: 
+To github.com:sonwh98/datomworld.git
+ * [new branch]          feat/windows-earth-moon-demo -> feat/windows-earth-moon-demo
+branch 'feat/windows-earth-moon-demo' set up to track 'origin/feat/windows-earth-moon-demo'.
+## feat/windows-earth-moon-demo...origin/feat/windows-earth-moon-demo
+057795269 Run portable Earth/Moon offscreen on Windows DX12 and verify WARP readbacks
+
+codex
+**PASS — Windows Earth/Moon rendered on Kraken using D3D12/WARP.**
+
+- Both ticks passed presentation, hemisphere lighting, texture tint, and pixel checks.
+- Two runs produced identical SHA-256 hashes for each capture.
+- MSVC compiled the Win32 shell. The windowed Jolt launcher remains unverified because Kraken lacks the Jolt checkout. Visual evidence comes from offscreen readback.
+
+**Captures:** [Tick 0](build/earth-moon-windows/tick0.png) · [Tick 120](build/earth-moon-windows/tick120.png)
+
+[Findings and reproduction instructions](collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.gpt-6.2-sol.findings.md)
+
+Committed and pushed `057795269` to `feat/windows-earth-moon-demo`. Working tree clean. No `src/` changes or master operations.
+tokens used
+55,877
+**PASS — Windows Earth/Moon rendered on Kraken using D3D12/WARP.**
+
+- Both ticks passed presentation, hemisphere lighting, texture tint, and pixel checks.
+- Two runs produced identical SHA-256 hashes for each capture.
+- MSVC compiled the Win32 shell. The windowed Jolt launcher remains unverified because Kraken lacks the Jolt checkout. Visual evidence comes from offscreen readback.
+
+**Captures:** [Tick 0](build/earth-moon-windows/tick0.png) · [Tick 120](build/earth-moon-windows/tick120.png)
+
+[Findings and reproduction instructions](collab/dao-postgraphics/1797738100000-engineer-windows-earth-moon-demo.gpt-6.2-sol.findings.md)
+
+Committed and pushed `057795269` to `feat/windows-earth-moon-demo`. Working tree clean. No `src/` changes or master operations.

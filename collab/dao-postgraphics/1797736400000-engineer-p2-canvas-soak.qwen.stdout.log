@@ -1,0 +1,33 @@
+Both fixes applied. The dispatch is now fully executed to the extent this session's tools allow. Final state:
+
+**Deliverables (7 files, uncommitted on `feat/p2-canvas-soak` @ `6f8c820d8`):**
+- `tools/p2-soak/README.md`, `enumerate-devices.sh`, `soak-canvas-peer.sh`, `CHECKLIST.md`
+- `collab/dao-postgraphics/1797736400000-p2-soak-evidence/README.md`, `sdk-pin-resolution.md`
+- `collab/dao-postgraphics/1797736400000-engineer-p2-canvas-soak.qwen.findings.md` (report, real-clock headers)
+
+**Load-bearing finding — the brief's SDK premise is false.** Verified live via web fetch: #195927 merged to master only (2026-11-10, `031636eb…`), cherry-pick explicitly declined 2026-12-02; GitHub compare shows the fix is an ancestor of **beta 3.52.0-0.2.pre** (`ahead`, `behind_by 0`) but **not** of 3.50.3 stable (`diverged`). So pin 3.47.8 ❌, all 3.50.x ❌ (the packet's "≥3.50.x" remedy was insufficient), verified container = 3.52.0-0.2.pre ✅. The tracker's "(Flutter 3.47.8 pin ≥ #195927)" parenthetical contradicts the signed packet; the owner's verbatim was only "I sign P1." and the pin signature field is blank. The soak script refuses unfixed pins unless loudly forced.
+
+**Honest execution status:** this session has no shell (`run_shell_command`/`monitor` turned off), so zero adb/device/build/commit/push actions ran. All three physical classes are **EXECUTION-PENDING-HARDWARE**; the harness + checklist are the deliverable, with exact handback commands (pin bump as owner-signed act, census/calibrate/soak per class, and `git add`/`commit`/`push -u origin feat/p2-canvas-soak`) in findings §5. No master ops. Scripts were statically audited (two `set -e`/`pipefail` bugs found and fixed), not executed — stated plainly in the report.
+
+Completed-GMT: 2026-12-21 19:55:10 GMT
+Completed-Local: 2026-12-22 02:55:10 +0700
+
+## What was delivered
+
+**`tools/p2-soak/`** — the executable soak harness:
+- `enumerate-devices.sh` — read-only adb census, heuristic class assignment (vulkan / mali-gles / powervr / emulator-excluded).
+- `soak-canvas-peer.sh` — per class × 5 features: cold launch, slow HOME→5s→relaunch, 20 fast <700ms pause/resume cycles, scroll/drag leg, ≥10min sustained load with 60s gfxinfo/meminfo/thermal samples; logcat `-b all`, screencaps, marker greps (ANR, abandoned BufferQueue, `osup_sync_object_wait`, `:software` selection), run-summary with non-zero exit on hard markers.
+- `CHECKLIST.md` — per-class pass/fail rows with evidence-file map; no fabricated numeric gates.
+- `README.md` — prerequisites, variants, honesty boundaries.
+
+**Key design decision:** on physical hardware `:auto` selects `:gpu` (probe succeeds), so the shipped app would soak the *retired-consumer* path, not the Canvas peer. The default `canvas` variant builds in a disposable `git archive HEAD` copy with `EnableFlutterGPU` flipped true→false — probe refuses, all five features run the Canvas peer, production tree untouched. Optional `shipped` variant documents the #196045 Mali-GLES zero hazard as EXPECTED-HAZARD. Menu scroll is N/A by construction (centered `Column`); solar-system drag is N/A (no pointer handlers); taps are pixel-calibrated from the P1 screencap because uiautomator cannot see Flutter widgets.
+
+**`collab/dao-postgraphics/1797736400000-p2-soak-evidence/`** — `sdk-pin-resolution.md` (the verified ancestry/manifest chain, corrections to brief/tracker/packet, owner options A/B/C with A recommended) + index README. No runtime artifacts fabricated.
+
+**Findings doc** — full report with real-clock headers, STATUS read-first, per-criterion verify status, and copy-pasteable handback.
+
+## Blockers (reported, not routed around)
+
+- **No shell** → no device enumeration, no soak execution, no build, **no commit/push**. The branch commit+push commands are handed back in findings §5.2 exactly as prior no-shell rounds did; the orchestrator executes them.
+- **SDK precondition open**: owner must bump the pin to 3.52.0-0.2.pre (one-line `mise.toml` change + CLJD compile gate on Dart 3.15 + signature field) or accept the risk in writing before any soak run counts for P2.0.
+- **Hardware**: orchestrator owns ≤1 physical device; classes without hardware stay EXECUTION-PENDING-HARDWARE (FTL `austin`, the #193428 repro device, suggested for class b).

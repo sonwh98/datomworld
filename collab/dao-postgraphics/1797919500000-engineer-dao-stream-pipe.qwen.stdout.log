@@ -1,0 +1,73 @@
+Completed-GMT: 2026-12-22 08:11:57 GMT
+Completed-Local: 2026-12-22 15:11:57 +07
+
+# dao.stream.pipe — implementation handback (RATIFIED v2, A1–A8)
+
+## Verification limit — read first
+
+**No test gate was executed.** This session has no `run_shell_command` and no `monitor` (both turned off; confirmed via tool registry), and subagents inherit the same empty tool set, so `clojure -M:test`, shadow-cljs, `bb`, and jolt are all unreachable from here. Everything below is implementation + static verification by reading/regex, **not** compiled-green. Copy-pasteable gates for a seat with a shell are at the end. The brief's clock stamps are consistent with the real clock (brief 07:05 GMT, ruling 07:58 GMT, completion 08:11 GMT — no drift to note).
+
+## Deliverables (only these two files created; nothing committed, nothing pushed)
+
+- `src/cljc/dao/stream/pipe.cljc` — 292 lines, new namespace `dao.stream.pipe`, one public entry point `run`.
+- `test/dao/stream/pipe_test.cljc` — 322 lines, 8 deftests.
+
+`flow.cljc`, `memory_log.cljc`, and everything else are untouched (no v1 gap found — the ruling's feasibility verdict held during implementation). No registration edits were needed: shadow's `:node-test` build and `src/dev/cljd_agg.clj` auto-discover `*_test` namespaces; the Jolt runner takes explicit NS args.
+
+## Amendment mapping (implementation)
+
+- **A1**: `run` accepts only a stage-only inert list `(list '-> stage*)` (≥1 stage; bare qualified symbols or stage maps). It synthesizes declared boundary streams `:dao.stream.pipe/in` (`:ingress`) / `:dao.stream.pipe/out` (`:egress`) and anonymous inline memory-log specs between adjacent stages (`:dao.stream.flow/anon-<k>`), then `flow/normalize` → `flow/boot!`. It creates ingress/egress/lifecycle/settlement logs itself; no `attach!` anywhere.
+- **A2**: input settlement internalized exactly as ruled: append via the boot-provided boundary writer, then signal `{::flow/stream :dao.stream.pipe/in :dao.stream/identity (from writer descriptor) ::flow/writer-settled? true}`. `run` never calls `stream/close!` on a topology stream; flow fences and owner-closes. Only lifecycle + settlement logs are closed by `run`, after `close!`.
+- **A3**: collection shorthand (written-then-settled) or owned readable drained bounded (1024 reads / 64 blocked polls) into the created ingress; the caller's readable is never written or closed. Non-`:end` within bounds → refusal: `:partial :interrupted`.
+- **A4**: collect-or-sink enforced (exactly one per call, else `ex-info`). Termination predicate = every interpreter terminal AND every topology stream carries a disposition AND `:busy?` false; bounded pump (1024 steps), `close!` resumed from `::flow/pending` (≤16 attempts). Sink = post-settlement copy with latched accepted-prefix cursor, identical re-offer on `:dao.stream/retry? true` (≤64 retries/record), terminal failure folds `:sink-fault`. Return map pinned: `{::flow/disposition ::flow/reason :out ::flow/outcome :runtime}`; `:runtime` is post-teardown evidence.
+- **A5/A7**: single pipe only; pipe contains zero payload/domain keys and zero commitment-gate logic — the gate lives in the test consumers.
+- **A6/A8**: no `defstage`, no wgpu code; explicit `:fns` required; tests carry the wgpu consumer *shape* (seal-emission, after-seal throw, single-stream two-kind gate, `:premature-end` as consumer verdict, `:dao.stream/retry? true` backpressure fixture).
+
+## Tests (two consumer instances, one abstraction)
+
+1. `renderer-shaped-consumer-gate` — unary reducer `(state, item) → {state, emit}`, tagged `[[:artifact …] [:diagnostic …]]` on one stream; happy `:complete` + multiset gate commits; trailing-item-after-seal → `:partial :producer-fault`, zero commit, provisional prefix asserted; member-only input → `:complete` + consumer-derived `:premature-end`.
+2. `compiler-shaped-check-and-emit` — forms → check (throws) → emit; happy collects both kinds; bad form → `:partial :producer-fault`, zero commit.
+3. `compiler-backpressure-retry-latches-prefix` — full-emitting sink with `:dao.stream/retry? true`, two scenarios (single record; two-record prefix). Asserts: identical pending emit across the retry, one accepted item, exactly the collected records in the sink (no duplicate delivery), accepted prefix never re-offered (stable cursor), and reducer invocation count via a host-binding atom (1 or 2 — delivery retry never re-invokes the stage).
+4. `collection-input-shorthand` (incl. empty input), `owned-finite-readable-input` (source never closed by `run`), `infinite-readable-is-refused` (`:partial :interrupted`, source never closed), `sink-output-mode-and-failure-folding` (sink never closed; terminal sink refusal → `:partial :sink-fault` with `::flow/outcome` still `::flow/ok`; gate commits nothing), `three-stage-pipe-shares-anonymous-streams` (anon-0/anon-1 dispositions `:complete`). `::flow/ok` close outcome asserted on every happy/fault path.
+
+## Static verification performed (in lieu of compilation)
+
+- **Paren balance**: every deep closer in both files verified by anchored regex with N/N+1 negative controls (10 tails in pipe.cljc, 8 in the test file) — all exact, e.g. `pipe/out)]))]}))` matches at 2 trailing parens, not 3.
+- **API conformance by reading**: `normalize`/`boot!`/`step!`/`close!` signatures and outcome keys checked against `flow.cljc` in full; surface construction mirrors the proven `flow_test.cljc` boot pattern (declared boundary literals + keyword refs in pipeline, inline anon intermediates, `:boundary-writers` settlement binding, complete-retention lifecycle).
+- **Portability**: no `array-map`, no collection metadata, no `with-meta`/`meta` (grep-verified); pipelines built programmatically (Jolt quirk); the only reader conditional is the `catch #?(:cljd Object :clj Exception :default :default)` form copied from flow.cljc; `frequencies`/`interleave`/`repeatedly`/`reverse` all confirmed in existing portable code.
+- **Sweeps**: no dangling references (new ns; only the two files reference `dao.stream.pipe`), no dead requires, dependency direction pipe → flow only.
+- **Defect found and fixed during self-review**: the retry test's "prefix never re-offered" assertion originally counted both offers of the single record in the `:single` scenario (would have failed 2≠1); now scoped to the `:prefix` scenario where it expresses the latched-prefix invariant.
+
+## Decisions made (non-interactive; surface for orchestrator)
+
+1. `::flow/reason` is always present, `nil` on `:complete` (A4's "nil on :complete" reading of the brief's "(on partial)").
+2. Input refusal signals settlement **with an external fault** (`::flow/fault {:code ::input-exhausted}`) so flow still settles and owner-closes every topology log and `close!` reaches `::flow/ok`; `run` still reports `:partial :interrupted` per A3. Without this, `close!` would wedge at `::pending` (no evidence) and leak open topology logs.
+3. Invalid opts / non-lowering pipe / failed boot throw `ex-info` (loud refusal; the spec pins no error map for these).
+4. "Stable cursor / identical pending emit / one accepted item" are asserted via the sink wrapper's offer log (the pipe's latched copy state is internal); the two-record scenario additionally proves the accepted prefix is never re-offered.
+
+## Gates to run (seat with a shell) — not executed here
+
+```bash
+cd /Users/sto/workspace/datomworld-stream-pipe
+clojure -M:test -n dao.stream.pipe-test
+clojure -M:test -n dao.stream.flow-test        # zero unintended impact
+npx shadow-cljs compile test && node target/node-tests.js --test=dao.stream.pipe-test
+bb src/dev/cljd_agg.clj --only dao.stream.pipe-test
+git status -s
+git diff --stat
+```
+
+Lane status individually: **CLJ** configured, not run (no shell). **CLJS** configured (`:test` node-test build), not run. **CLJD** configured (`cljd_agg.clj` auto-discovers the new ns), not run. **Jolt** unavailable in this checkout regardless of shell — `build/tools/jolt/bin/jolt` is absent (only the root `jolt-toolchain.edn` pin exists); if fetched: `"$JOLT_HOME/bin/jolt" -Srepro -M:jolt:jolt-test src/dev/jolt_test_runner.clj dao.stream.pipe-test`.
+
+To move the change to a remote CI clone (new files are untracked, so `git diff` alone won't carry them — copy the files):
+
+```bash
+scp src/cljc/dao/stream/pipe.cljc shiva:<clone>/src/cljc/dao/stream/pipe.cljc
+scp test/dao/stream/pipe_test.cljc shiva:<clone>/test/dao/stream/pipe_test.cljc
+```
+
+## Git state (read from `.git`, since `git status`/`git diff --stat` could not run)
+
+Worktree `/Users/sto/workspace/datomworld-stream-pipe` is on `ref: refs/heads/feat/dao-stream-pipe` (verified via `.git/worktrees/datomworld-stream-pipe/HEAD`). Session writes were exactly the two new files above (292 + 322 inserted lines, 0 deletions elsewhere); expected `git status -s`: `?? src/cljc/dao/stream/pipe.cljc` and `?? test/dao/stream/pipe_test.cljc`. Nothing staged, committed, or pushed; `collab/` untouched.
+
+**Residual risk**: runtime behavior (settlement timing, pump bounds, retry latching) is reasoned from source and the proven flow_test patterns but unexecuted; if a gate fails, reproduce with only the failing test (`clojure -M:test -n dao.stream.pipe-test -v dao.stream.pipe-test/<var>`) per the owner ruling.

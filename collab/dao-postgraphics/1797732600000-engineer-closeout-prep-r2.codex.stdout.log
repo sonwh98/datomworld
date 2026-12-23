@@ -1,0 +1,1379 @@
+Reading additional input from stdin...
+OpenAI Codex v0.177.3
+--------
+workdir: /Users/sto/workspace/datomworld-closeout-prep
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a299e4-07c9-7793-a1ce-509a342890ee
+--------
+user
+Read /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797732600000-engineer-closeout-prep-r2.prompt.md and execute it fully in this worktree (branch feat/p3-closeout-prep). The reviewer findings to fix against are at /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797731200000-reviewer-p3-closeout-prep.gemini-4-neon-high.findings.md. Commit, push, write findings. NO master ops. PREP only — delete nothing.
+codex
+I’ll read the prompt, reviewer findings, and project rules, then verify the branch before making any changes.
+exec
+/bin/zsh -lc "git status -sb; cat /Users/sto/workspace/datomworld/collab/dao-postgraphics/{1797732600000-engineer-closeout-prep-r2.prompt,1797731200000-reviewer-p3-closeout-prep.gemini-4-neon-high.findings}.md; wc -l docs/design/datom.world.md; rg '"'^#'"' docs/design/datom.world.md | tail -65" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 0ms:
+## feat/p3-closeout-prep...origin/feat/p3-closeout-prep
+Created-GMT: 2026-12-22 01:05:00 GMT
+Coding-Agent: codex
+Session-ID: pending (fresh codex round — r2 of 1797730000000)
+
+# Task: P3 close-out prep R2 — apply the reviewer's fixes to the U7 retirement manifest + LOC-audit tooling (still BUILD ONLY)
+
+Role: Systems Engineer (same lane as round 1797730000000).
+Worktree /Users/sto/workspace/datomworld-closeout-prep, branch feat/p3-closeout-prep (your r1 delivery, 197771aa0, is the tip).
+
+## Read-first
+- Review findings (authoritative): /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797731200000-reviewer-p3-closeout-prep.gemini-4-neon-high.findings.md
+- Your r1 findings: collab/dao-postgraphics/1797730000000-engineer-closeout-prep.gpt-6.2-sol.findings.md (in your worktree)
+
+## Fix list (reviewer-prescribed)
+1. **P1-1**: add the six surviving hard-break files to the manifest's rewrite class (batch_abi_capability_matrix.rs include_str! of mesh.wgsl; math.cljc, path.cljc, raster.cljc, constructed.cljc, dao/sdl3/events.cljc — each requires/loads a delete target).
+2. **P1-2**: re-classify test/dao/postgraphics/math_test.cljc and packing_test.cljc — they test surviving dao.postgraphics namespaces and must NOT be test-delete; align with your own test-keep rationale on raster_test.cljc.
+3. **P2-3**: list the unlisted Rust legacy-abi cfg sites (ffi.rs, events.rs, surface.rs, probes/headless_readback.rs) and any non-baseline test/demo callers of deleted namespaces.
+4. **P2-1 (audit script)**: unify binary detection, read the manifest from the audited commit (not the working tree), add an ancestry check.
+5. **P2-2 (audit script)**: KEEP verification requires original-path presence for all 15 test-migrate files.
+6. **P3 nits**: correct the v30.0.1 macOS PR to #9819; note #9351 affects surviving execute.rs; GLSL simple_mesh.frag pow-site footnote (already owner-delete).
+
+## Constraints
+- STILL PREP ONLY: nothing deleted, no retirement executed. Manifest + script + findings updates only.
+- Re-run the dry-run after the fixes; report the new dry-run numbers (file counts + LOC) and state the delta vs r1 (33 files / 13,474 LOC).
+
+## Deliver
+Commit(s) on feat/p3-closeout-prep; push; findings -> collab/dao-postgraphics/1797732600000-engineer-closeout-prep-r2.gpt-6.2-sol.findings.md (header + per-fix summary + new dry-run output). NO master ops.
+Completed-GMT: 2026-12-21 18:35:00 GMT
+Completed-Local: 2026-12-22 01:35:00 +0700
+Coding-Agent: agy
+Model: Gemini 4 Neon (High)
+
+# Cross-family review — `feat/p3-closeout-prep` (`197771aa0`)
+
+**Verdict: CHANGES-REQUIRED** — **0 P0**, **2 P1**, **3 P2**, **4 P3**.
+
+Gating integrity is intact (strictly additive PREP-only round; zero baseline files touched), the local `wgpu` checkout verification is high-quality and independently confirmed, and the WGSL `pow`-site ledger is exact. However, two P1 defects in `tools/u7-retirement-manifest.json` (and the findings manifest table) block U7 readiness: (1) six surviving files — including the P3 batch-ABI test `native/jolt-wgpu/probes/batch_abi_capability_matrix.rs:1693` and core Layer-1/CPU-oracle/SDL3 modules — directly depend on manifest `delete` targets (`mesh.wgsl`, `validation.cljc`, `binary.cljc`) while omitted from `rewrite`; and (2) `test/dao/postgraphics/{math,packing}_test.cljc` are marked `test-delete` even though `src/cljc/dao/postgraphics/{math,packing}.cljc` survive and the cited Yang tests do not exercise the `dao.postgraphics` implementations.
+
+---
+
+## Independent verification executed
+
+- **Git / gating**: inspected `git diff --name-status origin/master...origin/feat/p3-closeout-prep` and `git show --stat 197771aa0` (parent `56a7bbc49`, 3 collab-doc commits behind `origin/master` `ad37048fc`).
+- **Manifest & references**: programmatically verified all 66 entries in `tools/u7-retirement-manifest.json` against `56a7bbc49`, `origin/master`, `2da7f24a0` (historical 21 tests), the markdown table in `1797730000000-engineer-closeout-prep.gpt-6.2-sol.findings.md`, all 16 cited collab/design files + line anchors, all 16 cited replacement tests, and repo-wide `git grep` of callers of every deleted namespace and legacy WGSL/ABI symbol.
+- **LOC-audit script**: executed `tools/u7-retirement-audit.py` in an isolated read-only temp harness against `56a7bbc49` and `origin/master` (`--dry-run`, no args, bad ref), and built a synthetic git repo in `/tmp` to exercise `--audit BEFORE AFTER` (including unterminated EOF lines, late-offset NUL bytes past 8 KiB, `test-migrate` deletion, and reversed commit arguments).
+- **wgpu checkout**: independently verified commits, tags, diffs, and source in `/tmp/wgpu-check` (`v31.0.1` + `v29.0.0`–`v29.0.4`, `v30.0.0`–`v30.0.2`, `v31.0.0`–`v31.0.1`).
+- **Pow ledger**: ran repo-wide `git grep` for `pow(` across `src/cljs/dao/postgraphics/`, `src/cljc/dao/postgraphics/`, `src/cljc/yang/postgraphics/`, `native/jolt-wgpu/`, `src/shaders/`, `src/cljd/dao/postgraphics/`, and `src/jolt/dao/postgraphics/`.
+
+---
+
+## Checklist summary
+
+| # | Area | Status | Notes |
+|---|---|---|---|
+| 1 | **Gating integrity (CRITICAL)** | **PASS** | 3 added files only (`A`); 0 baseline files modified/moved/deleted/disabled; script is strictly read-only; PREP-only & V:498 owner-ratification gating stated in findings and `--dry-run`. |
+| 2 | **Manifest correctness** | **FAIL (2 P1, 1 P2)** | All 66 paths, 21 historical tests, and 16 cited docs/tests exist and match the findings table 1:1, but 6 surviving hard-break callers are omitted from `rewrite` (**P1-1**) and `math_test.cljc`/`packing_test.cljc` overclaim `test-delete` (**P1-2**). |
+| 3 | **LOC-audit script** | **NEEDS HARDENING (2 P2, 1 P3)** | Dry-run reproduces exact published counts (`33 files, 13474 LOC`, `1 binary` across `owner-delete`). `--audit` mixes `loc()` and `git diff --numstat` binary detection, reads manifest from uncommitted working tree, and lacks ancestry validation (**P2-1**); `test-migrate` path-presence coupling (**P2-2**). |
+| 4 | **wgpu checkout verification** | **PASS (2 P3 nits)** | `#9551` (v30.0.0, 0 matches in v29.0.0–v29.0.4) and `#9624` (v31.0.0, excluded from v30.x) confirmed; §6.5 corrections (`#9361`, `#9321` vs `#9351`, `Features` split in v25, `Queue::submit` in v31 `#10218`, and `STRICT_WEBGPU_COMPLIANCE` `EXEMPT_FEATURES` contradiction) all independently confirmed. |
+| 5 | **Pow-site ledger** | **PASS (1 P3 nit)** | Every line number and sRGB expression in `web/wgsl.cljs` and `native/jolt-wgpu/src/{ui,mesh,mesh_unlit}.wgsl` matches `origin/master` verbatim; 0 missed WGSL sRGB `pow` calls; all 4 files are `delete` in the manifest. |
+
+---
+
+## Severity-ranked findings
+
+### P0 — Blockers
+None. Gating integrity is preserved.
+
+### P1 — Must fix before U7 sign-off / merge
+
+#### P1-1 · Manifest omits six surviving files that hard-break compilation/runtime when `delete` targets (`mesh.wgsl`, `validation.cljc`, `binary.cljc`) are removed
+Executing the manifest's `delete` set without rewriting the following surviving files breaks the P3 batch-ABI test suite, Layer-1 core modules, the retained CPU oracle, SDL3 input decoding, and both Canvas peers:
+
+1. **`native/jolt-wgpu/probes/batch_abi_capability_matrix.rs:1693`** — executes `include_str!("../src/mesh.wgsl")` inside a **surviving P3 batch-ABI test** (`[[test]] name = "batch_abi_capability_matrix"` in `native/jolt-wgpu/Cargo.toml`). Deleting `native/jolt-wgpu/src/mesh.wgsl` immediately breaks `cargo test` for the P3 batch-ABI capability matrix. It is neither in the manifest's `rewrite` list nor named in "Cutover integration checks" (which refers only to "native predecessor probes").
+2. **`src/cljc/dao/postgraphics/math.cljc:7`** — `:require`s `[dao.postgraphics.validation :refer [EPSILON reject! finite-number?]]`. `dao.postgraphics.math` is a surviving module imported by 43 files, including Layer-1 `geometry.cljc`, `query.cljc`, `uast.cljc`, `view.cljc`, `dao.gui.{compiler,event.xr,foreign_surface}`, and both Canvas peers.
+3. **`src/cljc/dao/postgraphics/path.cljc:6`** and **`src/cljc/dao/postgraphics/raster.cljc:9`** — both `:require` `dao.postgraphics.validation`. `raster.cljc` is explicitly kept per v11 §7 as the CPU oracle; `path.cljc` is kept/split and imported by `web/canvas.cljs`.
+4. **`src/cljc/dao/postgraphics/constructed.cljc:3-4`** — `:require`s both `dao.postgraphics.binary` (`binary/command-layouts`) and `dao.postgraphics.validation`, and is required by `src/cljc/dao/postgraphics/packing.cljc:8` (which is required by surviving `web/canvas.cljs:11` and `flutter/canvas.cljd:5`). `constructed.cljc` is absent from the manifest altogether (neither `delete` nor `rewrite`; note also `test/dao/postgraphics/constructed_audit_test.clj`).
+5. **`src/cljc/dao/sdl3/events.cljc:3`** — `:require`s `dao.postgraphics.binary` (`read-uint`, `read-i32`, `read-f32`). The manifest puts `src/jolt/dao/sdl3/sdl3.jolt` in `rewrite` but omits `src/cljc/dao/sdl3/events.cljc`.
+
+**Fix:** Add these surviving callers to `rewrite` in `tools/u7-retirement-manifest.json` and the findings table (or explicitly move `constructed.cljc`/`packing.cljc` to `delete` only if Canvas peers are simultaneously rewritten off them, and record `batch_abi_capability_matrix.rs` as a mandatory `rewrite` to load a shared Yang/fixture shader instead of `../src/mesh.wgsl`).
+
+#### P1-2 · Overclaimed `test-delete` disposition for `test/dao/postgraphics/math_test.cljc` and `test/dao/postgraphics/packing_test.cljc` (V:528 coverage gap)
+The manifest marks `test/dao/postgraphics/math_test.cljc` and `test/dao/postgraphics/packing_test.cljc` as `test-delete`, citing `test/yang/postgraphics/wgpu/math_test.cljc` (49 matching `deftest`s) and `test/yang/postgraphics/wgpu/packing_test.cljc` (11+ matching `deftest`s).
+
+However, inspection confirms:
+- `test/yang/postgraphics/wgpu/math_test.cljc` imports only `yang.postgraphics.wgpu.scene` (an independent implementation copy); it does not load or test `dao.postgraphics.math`.
+- `test/yang/postgraphics/wgpu/packing_test.cljc` imports only `yang.postgraphics.wgpu.{scene,packing}`; it does not load or test `dao.postgraphics.packing`.
+- Meanwhile, `src/cljc/dao/postgraphics/math.cljc` **survives** (43 callers across Layer-1, `dao.gui`, and Canvas peers) and `src/cljc/dao/postgraphics/packing.cljc` **survives** (`web/canvas.cljs`, `flutter/canvas.cljd`).
+
+Compare with `test/dao/postgraphics/raster_test.cljc`, which the manifest correctly classifies as **`test-keep`** for the exact same reason: *"Yang raster_test.cljc has corresponding named checks... Retain direct coverage of the surviving dao raster implementation."* Deleting `math_test.cljc` and `packing_test.cljc` leaves surviving `dao.postgraphics` code without direct unit coverage, contradicting V:528's zero-lost-coverage requirement.
+
+**Fix:** Reclassify `test/dao/postgraphics/math_test.cljc` as `test-keep` (or `test-migrate` gated on deduplicating `dao.postgraphics.math` onto `yang`), and reclassify `test/dao/postgraphics/packing_test.cljc` as `test-keep`/`test-migrate` unless `src/cljc/dao/postgraphics/packing.cljc` itself is retired in the same cutover.
+
+---
+
+### P2 — Should fix for defensible execution-time audit and completeness
+
+#### P2-1 · `tools/u7-retirement-audit.py`: `audit()` mixes `loc()` and `git diff --numstat` binary detection, reads manifest from the working tree, and skips ancestry verification
+1. **Inconsistent binary/LOC accounting (`tools/u7-retirement-audit.py:113-131`)**: `before_loc` is summed via `loc(before, path)` (which flags binary if `b"\0"` appears *anywhere* in the blob), while `added`/`removed` come from `git diff --numstat` (which sniffs only the first 8,000 bytes and obeys `.gitattributes`), and `after` is inferred as `before_loc + net`. In a synthetic test with a NUL byte past offset 8,000, `git diff --numstat` reported text line deltas while `loc()` returned `None` (`0`), corrupting `before_loc` and `before_loc + net` (which can even go negative on deletion); text↔binary flips are similarly dropped from `before_loc`/`removed`. Compute `before_loc`, `after_loc`, and `net` directly from `loc(before, path)` and `loc(after, path)` over the changed paths (via `git diff --name-only -z --no-renames`) so all reported totals share one exact definition.
+2. **Working-tree manifest coupling (`tools/u7-retirement-audit.py:39`)**: `load_manifest()` always reads `ROOT / "tools/u7-retirement-manifest.json"` from the uncommitted working tree rather than from the audited commit (e.g., `blob(after, ...)` or an explicit `--manifest` flag). Running `--audit BEFORE AFTER` from another branch or a dirty worktree can validate committed trees against a mismatched manifest.
+3. **Missing ancestry check**: `audit()` does not assert `git merge-base --is-ancestor BEFORE AFTER`. Reversed arguments fail only incidentally via `verify_baseline`; two unrelated commits satisfying path presence/absence would produce a bogus whole-range LOC delta.
+
+#### P2-2 · `KEEP` enforces original-path presence on all 15 `test-migrate` files during `--audit`
+`KEEP = {"rewrite", "test-migrate", "test-keep"}` causes `audit()` to fail (`rewrite or coverage path missing`) if a `test-migrate` file (e.g., `lowering_test.cljc`, `wgpu_renderer_test.cljc`, `web/gpu_test.cljs`) has its surviving assertions transplanted into `test/yang/...` or `test/dao/nao/...` and the legacy-named file is deleted. The findings document that the operator must rewrite the manifest disposition when moving a test out of its original path; however, mutating `u7-retirement-manifest.json` inside the cutover commit mixes manifest edits into `Actual whole-range LOC` and shifts `Manifest deletions` relative to the pre-ratification projection. Supporting an explicit replacement-path field (or excluding manifest metadata edits / documenting a two-field `test-moved` disposition) would make post-ratification execution cleaner.
+
+#### P2-3 · Unlisted Rust `legacy-abi` cfg sites and non-baseline test/demo callers of deleted namespaces
+- `native/jolt-wgpu/Cargo.toml` is in `rewrite` ("Remove predecessor features and migrate dependent probe targets"), but `native/jolt-wgpu/src/{batch/ffi.rs,events.rs,surface.rs}` still contain `#[cfg(... feature = "legacy-abi" ...)]` / `feature = "legacy-headless-readback"` gates (which will trigger `unexpected_cfgs` once those features are removed), `native/jolt-wgpu/probes/headless_readback.rs` requires `legacy-headless-readback` and calls legacy FFI symbols, and `native/jolt-wgpu/README.md:93` documents `exports-legacy.darwin`.
+- Outside the 21 baseline tests, additional live callers import manifest `delete`/`owner-delete` namespaces: `test/dao/gui/interaction_test.cljc` (`lowering`), `test/dao/host/number_jolt_test.jolt` (`validation`), `test/datomworld/demo/{earth_moon_mac_test.cljc,window_resize_test.clj,windowed_skip_test.clj}` (`binary`, `lowering`, `wgpu-renderer`), `src/cljd/datomworld/demo/{earth_moon,solar_system,voxel}.cljd` (`flutter.gpu`), `src/dev/jolt_j2_lane.clj` (deleted test runner lists), and `bench/postgraphics/{p0_w2,p2_w2,p0_game,p0_sparse}.cljc`. Enumerating these in "Cutover integration checks" (or `rewrite`) closes the remaining cutover blind spots.
+
+---
+
+### P3 — Nits
+
+- **P3-1 · `v30.0.1` macOS color-space PR attribution (`findings.md` Version floor row)**: Findings state *"The v30.0.1 notes already include the Vulkan acquire-fence fix `#9855` and dynamic loading for the macOS startup failure `#10067`."* In `/tmp/wgpu-check`, `v30.0.1`'s `CHANGELOG.md` and commits (`5e1084c3e` / `93e009760`) cite **`#9819`** (`fix(metal): Resolve some color space constants dynamically (#9819)`). `#10067` does not appear in the `wgpu` repository's `CHANGELOG.md` or git log (carried over unverified from §6.5). Update the row to cite `#9819` (noting `#10067` as the unverified §6.5 issue reference).
+- **P3-2 · `#9351` (`VertexState::buffers` optional slots) native call site**: Findings correctly disentangle `#9321` (`@interpolate(flat)`) from `#9351` (optional vertex buffer slots), and note the extra v31.0.0 descriptor-literal fields below the table, but do not note that surviving `native/jolt-wgpu/src/batch/execute.rs:1803` constructs `wgpu::VertexState` directly and will require `Some(...)` wrapping for `buffers` in the v30+ upgrade PR.
+- **P3-3 · Binary count omitted from summary lines & `UnicodeDecodeError` handling (`tools/u7-retirement-audit.py:87,128,158`)**: `Projected gross deletion: 33 files, 13474 LOC` and `Manifest deletions: 33 files, 13474 LOC` include the 1 binary file (`assets/shaders/simple_mesh.shaderbundle`, 0 LOC) without printing `, 1 binary` (unlike the per-disposition lines directly above). Also catch `UnicodeDecodeError` alongside `(ValueError, subprocess.CalledProcessError)` in `main()`.
+- **P3-4 · GLSL sRGB `pow` footnote**: `src/shaders/simple_mesh.frag:23,29` (GLSL, not WGSL) also contains sRGB `pow(..., 2.4)` / `pow(..., 1.0/2.4)`. It is legitimately out of scope of the WGSL pow ledger (`1797723800000`) and already classified `owner-delete` in the manifest; a one-line footnote ensures it is not overlooked if Flutter GPU is ever retained.
+
+---
+
+## Verified wgpu checkout table audit (Item 4 details)
+
+All primary claims in the findings' wgpu section were independently verified in `/tmp/wgpu-check`:
+
+- **`#9551` (`d73c7560b4`)**: confirmed first in `v30.0.0` (`8bf3e5ff4`), present in `v30.0.0`–`v30.0.2` and `v31.0.0`–`v31.0.1`, **0 backport matches** across `v29.0.0`–`v29.0.4`. Exact 7-file diff and directional planar→single-plane behavior (`planar_split_ok`, `Texture::with_plane_slice`, `plane_slice_override`, SRV/UAV/RTV plane slices) confirmed.
+- **`#9624` (`0a8aefdad0`)**: confirmed first in `v31.0.0` (`a2491cfa2`) and `v31.0.1` (`c1581b33f`), **excluded from all `v30.*` tags** — materially resolves the prior web-snippet uncertainty. Exact 7-file diff confirmed.
+- **§6.5 contradictions/corrections confirmed**:
+  - `frame.present()` → `queue.present(frame)`: **`#9361`** (not `#9109`), v30.0.0; `present_with_damage` `#10152` in v31.0.0.
+  - WGSL integer I/O `@interpolate(flat)`: **`#9321`** (not `#9351`), v30.0.0; `#9351` is optional vertex buffer slots.
+  - `Features` split (`features_wgpu`/`features_webgpu`): landed in v25.0.0 (`#6905`, `#7086`), already present in datomworld's pinned `v29.0.4` (`native/jolt-wgpu/Cargo.toml:10`).
+  - `Queue::submit` → `Option<SubmissionIndex>`: v31.0.0 (`#10218`); v30.0.2 still returns `SubmissionIndex`.
+  - `STRICT_WEBGPU_COMPLIANCE` (`#9586`, v30.0.0): **contradicts §6.5's claim** that the flag masks NV12/P010/EXTERNAL_TEXTURE — both `v30.0.2` and `v31.0.1` mask with `all_webgpu_mask() | limits::EXEMPT_FEATURES`, where `EXEMPT_FEATURES` explicitly retains `EXTERNAL_TEXTURE`, `TEXTURE_FORMAT_NV12`, `TEXTURE_FORMAT_P010`, and `TEXTURE_FORMAT_16BIT_NORM` (`wgpu-core/src/limits.rs:247-250`). Still rightly kept off for native capability probes due to adapter rejection and native limit zeroing.
+  - Metal alpha mode (`#9922`), Metal sampler array limit (`#10649`, 1024 → 996 on `Apple7 || Mac2` in `wgpu-hal/src/metal/adapter.rs:923`), `UNRESTRICTED_BYTES_PER_ROW` (`#10619`), v30.0.2 `#10175`, v31.0.0 descriptor/feature notes (`default_queue`, `swizzle`, `texture_binding_view_dimension`, `parking_lot` removal), and v31.0.1 `wgpu-sync` fix (`#11247`) all confirmed.
+     147 docs/design/datom.world.md
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+## Core Philosophy
+### Foundational Axioms
+## Non-Negotiable Invariants
+## Tuples and Datoms
+## Streams
+### Host Boundaries
+## Architectural Commitments
+## Design Principles
+## Code Style
+## Development Workflow
+### Problem Decomposition
+## Operational & Specialized Guides
+
+exec
+/bin/zsh -lc 'cat docs/design/datom.world.md tools/u7-retirement-audit.py; f=$(echo collab/dao-postgraphics/1797730000000*findings.md); head -25 "$f"; rg '"'"'^#|10067|9351|migrate.*path'"' \""'$f"; head -25 tools/u7-retirement-manifest.json; git log -1 --oneline' in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 0ms:
+---
+description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+---
+
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+
+## Core Philosophy
+
+Everything is data.
+Interpretation > abstraction.
+Explicit causality > implicit assumptions.
+Restrictions are a feature.
+
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+3. **Code and State are Datoms**: Code (Universal AST) and runtime execution state are structured datoms, enabling syntax independence and structural reflection.
+4. **Everything is a Continuation**: Computation is modeled as serializable, portable continuations that can pause, travel across streams, and resume anywhere.
+
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Tuples and Datoms
+
+Tuples are elements in an open moduli space, graded by dimension $n$. A tuple can be any dimension/size.
+A datom is the canonical persistent tuple `[e a v t m]` (entity, attribute, value, transaction, metadata). Persistent facts are immutable datoms.
+Source scope belongs to the interpreter, never to an appended tuple slot. Queries keep physical sources as separate db-values and express union or joins explicitly.
+
+See [`docs/design/datom.md`](./datom.md) for full specification.
+
+## Streams
+
+`dao.stream` is an I/O monad and the system's portable I/O ABI. Functions consume streams and produce streams.
+Hosts may install arbitrary local functions, including direct I/O; their availability and migration semantics must be explicit.
+Portable behavior cannot assume them; portable side effects appear as stream emissions. Direct-I/O host modules are explicitly local and non-migratable (owner decision, 2026-10-23).
+Streams are values that can be sent through streams.
+Streams carry whatever values the consumer needs: no datom requirement, no privileged payload shape.
+
+A stream has no privileged reader, and its meaning is not in it. Any number
+of interpreters may observe the same medium, and each constructs its own
+semantics from the same batches: a `yin.vm` evaluator observing a program
+stream constructs CESK state and executes it; `dao.space.index` observing
+the very same stream materializes covered indexes, so `dao.space.query/q`
+answers Datalog over the program as it grows. Neither knows the other
+exists. The medium is their only coupling, and each observer's ignorance of
+the other is load-bearing: the evaluator never consults an index to run,
+and the index never evaluates a form to index it. This is how axiom 2
+becomes architecture: one stream, many interpretations, none of them
+the stream's own.
+
+Functions can take anything and return anything.
+Agents are functions, closures, or continuations in `yin.vm` that communicate portably with the outside world through `dao.stream`. Portable agent behavior is specified through stream effects; host-local functions may also perform direct I/O.
+
+See [`docs/design/dao.stream.md`](./dao.stream.md) for full stream specification.
+See [`docs/design/yin.vm.streams-all-the-way-down.md`](./yin.vm.streams-all-the-way-down.md) for VM architecture.
+
+### Host Boundaries
+
+A host boundary is the dao.stream abstraction boundary; implementations do not add contracts.
+[datom.world.abi.md](./datom.world.abi.md) owns the doctrine, owner rulings, taxonomy, floor and custody rules.
+
+## Architectural Commitments
+
+- **`dao.jing` is syntax, agents are semantics**: the content-addressed encoding stays passive and payload-agnostic.
+- **Macros are stream topology**: an evaluator knows nothing about macro expansion; expansion happens on the syntax side of a medium boundary, upstream of any evaluator.
+- **Peer observers, one stream**: a generic evaluator and `dao.space` independently observe the same stream topic, as described under Streams. This is not a claim about any two consumers regardless of what they consume.
+- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+
+## Design Principles
+
+Code quality is measured by malleability: how cheaply can changes adapt without breaking promises?
+Stigmergic coordination emerges from sharing data across streams.
+
+**Systems emerge from interpreters of pure data.** Streams are the
+composition medium; each interpreter gives the same data a perspective
+without collapsing interpretation into execution or owning the truth.
+
+- `dao.space` emerges from `dao.space.index` and `dao.space.query` over
+  ordinary streams.
+- ShiBi capability, metering, and budget emerge from different
+  interpreters over the same tuples; no token object is stored.
+- The four VMs interpret one Universal AST; many syntaxes feed that AST.
+- The semantic AST in `dao.space` is queryable facts projected by the
+  auto-index observer.
+- Client and server are roles in one stigmergic behavior implemented by
+  interpreters, not distinct kinds of nodes.
+
+**Derive, don't persist.** Before adding a tag, slot, or field to any
+canonical content-hashed structure (an AST grammar, a datom schema, a row
+shape), check whether a correctly scoped Datalog query over
+`dao.space.query/q` can already compute the fact. If it can, it belongs as a
+query or projection: new persisted structure migrates every downstream
+consumer and duplicates authority over a fact a query derives fresh. The
+retired `:global` tag in
+[`docs/design/yin.vm.code-as-tuples.md`](./yin.vm.code-as-tuples.md) is the
+case study, including the scoping bug that a naive query introduced.
+
+See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+See [`docs/agents/vocabulary.md`](../agents/vocabulary.md) for domain vocabulary reference (biology, economics, physics, philosophy).
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+#!/usr/bin/env python3
+"""Read-only U7 inventory and LOC audit. Execution requires owner ratification."""
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parent.parent
+MANIFEST = ROOT / "tools/u7-retirement-manifest.json"
+DELETE = {"delete", "owner-delete", "test-delete"}
+KEEP = {"rewrite", "test-migrate", "test-keep"}
+NATIVE = "native/jolt-wgpu/"
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", ROOT, *args])
+
+
+def revision(ref):
+    return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
+
+
+def tree(commit):
+    return set(git("ls-tree", "-r", "--name-only", "-z", commit).decode().split("\0")[:-1])
+
+
+def blob(commit, path):
+    return git("cat-file", "blob", f"{commit}:{path}")
+
+
+def loc(commit, path):
+    data = blob(commit, path)
+    if b"\0" in data:
+        return None
+    return data.count(b"\n") + int(bool(data) and not data.endswith(b"\n"))
+
+
+def load_manifest():
+    manifest = json.loads(MANIFEST.read_text())
+    files = {}
+    for action, path, evidence in manifest["files"]:
+        parts = PurePosixPath(path)
+        if (action not in DELETE | KEEP or path in files or parts.is_absolute()
+                or ".." in parts.parts or str(parts) != path or not evidence):
+            raise ValueError(f"invalid manifest row: {action} {path}")
+        files[path] = action
+    tests = {path for path, action in files.items() if action.startswith("test-")}
+    historical = {path for path in tree(manifest["baseline_test_inventory"])
+                  if path.startswith("test/dao/postgraphics/")}
+    if tests != historical or len(tests) != 21:
+        raise ValueError("manifest test rows differ from the historical 21-file inventory")
+    return manifest, files
+
+
+def verify_baseline(commit, paths, manifest, files):
+    missing = files.keys() - paths
+    if missing:
+        raise ValueError(f"missing baseline paths: {', '.join(sorted(missing))}")
+    baked = {path for path in paths if path.startswith(NATIVE) and path.endswith(".wgsl")}
+    listed = {path for path in files if path.startswith(NATIVE) and path.endswith(".wgsl")
+              and files[path] in DELETE}
+    if baked != listed:
+        raise ValueError(f"native WGSL inventory differs: {', '.join(sorted(baked ^ listed))}")
+
+    for site in manifest["pow_sites"]:
+        for entry in site["files"]:
+            path, expected = entry
+            if files.get(path) != "delete":
+                raise ValueError(f"pow ledger path must be a deletion: {path}")
+            lines = blob(commit, path).decode().splitlines()
+            actual = [number for number, line in enumerate(lines, 1)
+                      if re.search(r"\bpow\s*\(", line)]
+            if actual != expected:
+                raise ValueError(f"pow ledger drift for {path}: expected {expected}, found {actual}")
+            # Check that the recorded sites still contain the same pow expressions.
+            for number, expression in site["transfers"].get(path, []):
+                if number not in actual or expression not in lines[number - 1]:
+                    raise ValueError(f"sRGB pow expression drift for {path}:{number}")
+        print(f"Pow ledger verified at baseline: {site['class']}")
+
+
+def dry_run(commit, files):
+    counts = Counter()
+    totals = Counter()
+    binaries = Counter()
+    print(f"Would delete after cutover gates (baseline {commit}):")
+    for path, action in files.items():
+        count = loc(commit, path)
+        counts[action] += 1
+        if count is None:
+            binaries[action] += 1
+        else:
+            totals[action] += count
+        if action in DELETE:
+            print(f"{action:12} {str(count) if count is not None else 'binary':>6}  {path}")
+    for action in sorted(counts):
+        print(f"{action}: {counts[action]} files, {totals[action]} LOC, {binaries[action]} binary")
+    projected_files = sum(counts[action] for action in DELETE)
+    projected_loc = sum(totals[action] for action in DELETE)
+    print(f"Projected gross deletion: {projected_files} files, {projected_loc} LOC")
+    print("Execution requires owner ratification. Dry run only. Zero files changed.")
+
+
+def audit(before, after, after_paths, files):
+    remaining = {path for path in after_paths if files.get(path) in DELETE
+                 or (path.startswith(NATIVE) and path.endswith(".wgsl"))}
+    missing = {path for path, action in files.items() if action in KEEP and path not in after_paths}
+    if remaining or missing:
+        problems = [f"retirement path still present: {path}" for path in sorted(remaining)]
+        problems += [f"rewrite or coverage path missing: {path}" for path in sorted(missing)]
+        raise ValueError("\n".join(problems))
+
+    # Compare the isolated retirement range, including rewritten and newly added files.
+    records = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                  "--numstat", "-z", before, after, "--").split(b"\0")[:-1]
+    added = removed = before_loc = binary = 0
+    before_paths = tree(before)
+    for record in records:
+        insertions, deletions, name = record.split(b"\t", 2)
+        if insertions == b"-":
+            binary += 1
+        else:
+            path = name.decode()
+            if path in before_paths:
+                before_loc += loc(before, path) or 0
+            added += int(insertions)
+            removed += int(deletions)
+    gross = sum(loc(before, path) or 0 for path, action in files.items() if action in DELETE)
+    print(f"Audited commits: {before} -> {after}")
+    print(f"Manifest deletions: {sum(action in DELETE for action in files.values())} files, {gross} LOC")
+    net = added - removed
+    print(f"Changed-file LOC: {before_loc} before, {before_loc + net} after")
+    print(f"Actual whole-range LOC: +{added} -{removed} = {net:+d} net ({binary} binary changes)")
+    print("Pow ledger deletion paths absent. Native jolt-wgpu WGSL inventory empty.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--dry-run", nargs="?", const="HEAD", metavar="BASELINE")
+    modes.add_argument("--audit", nargs=2, metavar=("BEFORE", "AFTER"))
+    args = parser.parse_args()
+    manifest, files = load_manifest()
+    before = revision(args.dry_run if args.audit is None else args.audit[0])
+    verify_baseline(before, tree(before), manifest, files)
+    if args.audit is None:
+        dry_run(before, files)
+    else:
+        after = revision(args.audit[1])
+        audit(before, after, tree(after), files)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, subprocess.CalledProcessError) as error:
+        raise SystemExit(f"U7 audit failed: {error}") from None
+Completed-GMT: 2026-12-21 18:22:06 GMT
+Completed-Local: 2026-12-22 01:22:06 +0700
+Coding-Agent: codex
+Model: gpt-6.2-sol
+
+# P3 close-out engineering
+
+**PREP only. Execution requires owner ratification per [V:498][u7].** The Mac demo, signed Flutter workload disposition and remaining umbrella-gate conditions still apply. This round changed no baseline files and ran no retirement. Base `56a7bbc49d9a23ae9f7005bb99a9a4b18b90ca5e` was the fetched `origin/master` tip. All changes are on `feat/p3-closeout-prep`.
+
+## wgpu upgrade precondition
+
+Cloned [gfx-rs/wgpu](https://github.com/gfx-rs/wgpu) into `/tmp/wgpu-check` and checked out `v31.0.1`. Used `git show` for the exact patches, `git tag --contains` for release ancestry, and `git grep` on each v29.0.0–v29.0.4 tree for the #9551 code changes so a cherry-pick with a different SHA would be detectable. Compared the tagged changelogs and corresponding API/core/HAL source. These are source and release checks. The datomworld wgpu pin remains `=29.0.4`.
+
+| Upstream change | First released tag and containment | Checkout-verified finding |
+| --- | --- | --- |
+| [#9551](https://github.com/gfx-rs/wgpu/commit/d73c7560b4be124e4ae27fd8c6147a51a6591714) · DX12 multi-planar copies | **v30.0.0** (`8bf3e5ff4`). Present in v30.0.0–v30.0.2 and v31.0.0–v31.0.1. No backport signature in v29.0.0–v29.0.4. | Core admits one NV12/P010 source plane into a matching single-plane destination and bounds-checks source origin and extents in plane texels. DX12 fixes both buffer-texture directions and selects the correct plane subresource for copies and views. |
+| [#9624](https://github.com/gfx-rs/wgpu/commit/0a8aefdad0423ee8f4f758a2707bd114be73437f) · Metal NV12/P010 | **v31.0.0** (`a2491cfa2`), also in v31.0.1 (`c1581b33f`). The v30 tags exclude the change. | Metal advertises NV12/P010 and represents the planes as separate Metal textures. The patch touches `CHANGELOG.md`, `wgpu-types/src/features.rs` and `wgpu-hal/src/metal/{adapter,command,device,mod,surface}.rs`. |
+
+### Exact #9551 diff
+
+| Changed file | Change |
+| --- | --- |
+| `CHANGELOG.md` | Describes plane extraction, DX12 plane wrapping and buffer-copy/view fixes. |
+| `tests/tests/wgpu-gpu/planar_texture/mod.rs` | Adds an NV12 test that uploads unequal patterns to both planes, copies into `R8Unorm` and `Rg8Unorm` textures, and checks byte-identical readback. The new round trip uses NV12. The core rule also handles P010. |
+| `wgpu-core/src/command/transfer.rs` | Adds the planar-to-single-plane compatibility branch to `copy_texture_to_texture`, checks plane width and height against source origin and copy size, permits the chosen source aspect and keeps the full destination-aspect requirement. |
+# P3 close-out engineering
+## wgpu upgrade precondition
+### Exact #9551 diff
+### §6.5 migration checklist
+| WGSL integer I/O | **30.0.0, [#9321](https://github.com/gfx-rs/wgpu/pull/9321).** Add explicit `@interpolate(flat)` to inter-stage integer varyings. Apply the rule at stage boundaries. Audit the stage interfaces of the shared P010 shaders that sample `R16Uint`. [#9351](https://github.com/gfx-rs/wgpu/pull/9351) is the separate v30 change to optional vertex buffer slots. |
+| Version floor | Keep **30.0.2** as the roadmap floor. The [v30.0.1 notes](https://github.com/gfx-rs/wgpu/releases/tag/v30.0.1) already include the Vulkan acquire-fence fix [#9855](https://github.com/gfx-rs/wgpu/issues/9855) and dynamic loading for the macOS startup failure [#10067](https://github.com/gfx-rs/wgpu/issues/10067). The [v30.0.2 notes](https://github.com/gfx-rs/wgpu/releases/tag/v30.0.2) add the required HDR/P3 color-space indirection fix [#10175](https://github.com/gfx-rs/wgpu/pull/10175). Prefer **31.0.1+** per the roadmap. The [31.0.1 patch](https://github.com/gfx-rs/wgpu/releases/tag/v31.0.1) fixes dependency resolution for `wgpu-sync`. |
+## U7 file manifest
+### Evidence referenced by the manifest
+`delete`, `owner-delete` and `test-delete` are the gross deletion projection. `rewrite`, `test-migrate` and `test-keep` identify files that carry surviving behavior. A test moved out of its original path requires updating its manifest disposition with the verified replacement. The [§7 transplant ledger][transplant] and the [atomic coverage rule][cutover] govern the cutover.
+| `test/dao/postgraphics/lowering_test.cljc` | test-migrate | A/B/C · World/profile admission, composer and shared boundary cover candidate paths. Migrate pure predicates and independently map XR, TAA, SSAO, MSAA and validation refusal cases. |
+### Cutover integration checks
+### Pow ledger
+### LOC audit and dry run
+{
+  "baseline_test_inventory": "2da7f24a0",
+  "files": [
+    ["delete", "src/cljs/dao/postgraphics/web/gpu.cljs", "B/A · Candidate command dispatch and workload A/B/C replay. Transplant remaining peer-facing behavior with web/gpu_test.cljs."],
+    ["delete", "src/cljs/dao/postgraphics/web/gpu/device.cljs", "B/D · Web device attach and loss through the thin executor and shared boundary."],
+    ["delete", "src/cljs/dao/postgraphics/web/gpu/draw.cljs", "B/A · Shared ordered pass emission, workload A stencil and B/C depth and overlays."],
+    ["delete", "src/cljs/dao/postgraphics/web/gpu/lifecycle.cljs", "B/D · Shared accepted, presented and retired states, with epoch recovery."],
+    ["delete", "src/cljs/dao/postgraphics/web/gpu/resources.cljs", "C/B · Shared custody, transients, atlas and residency budgets."],
+    ["delete", "src/cljs/dao/postgraphics/web/pipeline.cljs", "B/A/S · Explicit pipeline descriptors and shared A/B/C specializations."],
+    ["delete", "src/cljs/dao/postgraphics/web/wgsl.cljs", "S/A · Shared corpus and re-pinned sRGB replay. Browser entry in pow ledger."],
+    ["delete", "src/cljc/dao/postgraphics/wgsl.cljc", "S/A · Packed12F built-ins give way to shared UI, text and workload A shaders."],
+    ["delete", "src/cljc/dao/postgraphics/binary.cljc", "N/W · Flat v1 bytes and independent Rust reader replace the legacy descriptors, ops and poll formats."],
+    ["delete", "src/cljc/dao/postgraphics/wgpu_renderer.cljc", "C/B/A · Shared compile, custody and pass sequencing. Reconcile the renderer test coverage before removal."],
+    ["delete", "src/cljc/dao/postgraphics/mock_wgpu.cljc", "C · Command-map mock admission, delayed facts and certified retirement."],
+    ["delete", "src/cljc/dao/postgraphics/lowering.cljc", "B/A/P · World admission and Yang compilation cover the candidate. Port any remaining peer calls and retire flat lowering atomically."],
+    ["delete", "src/cljc/dao/postgraphics/validation.cljc", "B/C · Layer-1 admission plus physical validation at the shared boundary. Preserve pure predicates and coverage mapped in lowering_test.cljc."],
+    ["delete", "src/jolt/dao/postgraphics/wgpu.jolt", "N/W · dao.nao.wgpu batch FFI, dispatch and flat-v1 transport. Migrate SDL and launcher consumers."],
+    ["delete", "native/jolt-wgpu/src/legacy.rs", "N · Batch exports and lifecycle, readback and ownership checks. Migrate remaining legacy callers."],
+    ["delete", "native/jolt-wgpu/exports-legacy.darwin", "N · Audited batch export list in exports.darwin. Mac demo is still a cutover gate."],
+    ["delete", "native/jolt-wgpu/src/ui.wgsl", "S/A · Shared UI shader, stencil and outlined text in workload A. Native pow ledger."],
+    ["delete", "native/jolt-wgpu/src/mesh.wgsl", "S/A · Shared lit mesh, animated PBR in B and the 3D layer in C. Native pow ledger."],
+    ["delete", "native/jolt-wgpu/src/mesh_unlit.wgsl", "S/A · Shared unlit and depth variants, P1 shared mesh and parity depth probes. Native pow ledger."],
+    ["delete", "native/jolt-wgpu/src/post.wgsl", "S/A · Shared post corpus and transfer/depth probes. Retain independent CSM/SSAO/TAA oracle tests where parity fixtures lack those cases."],
+    ["delete", "native/jolt-wgpu/src/cascades.wgsl", "S/A · Shared cascades and shadow/depth probes. Retain separate cascade regression coverage."],
+    ["owner-delete", "src/cljd/dao/postgraphics/flutter/gpu.cljd", "P · Canvas build and peer honesty evidence. P1–P3 and owner workload disposition required for Android GPU removal."],
+197771aa0 Prepare P3 U7 audit and verify wgpu upgrade preconditions
+
+exec
+/bin/zsh -lc "sed -n '26,70p' tools/u7-retirement-manifest.json; tail -46 collab/dao-postgraphics/1797730000000*findings.md; sed -n '1800,1813p' native/jolt-wgpu/src/batch/execute.rs; git grep -lE 'dao\\.postgraphics\\.(binary|validation|lowering|wgpu-renderer|wgsl|mock-wgpu|wgpu|web\\.(gpu|pipeline|wgsl)|flutter\\.gpu)\\b|legacy-(abi|headless-readback)|exports-legacy' -- ':"'!collab'"' ':"'!docs'"' ':"'!tools/u7*'"' | grep -v 'dao/postgraphics/'" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 11066ms:
+    ["owner-delete", "src/shaders/simple_mesh.frag", "P · Flutter GPU-only fragment shader. Same signed inventory and Canvas disposition as flutter/gpu.cljd."],
+    ["owner-delete", "src/shaders/simple_mesh.vert", "P · Flutter GPU-only vertex shader. Same signed inventory and Canvas disposition as flutter/gpu.cljd."],
+    ["owner-delete", "src/shaders/simple_mesh.shaderbundle.json", "P · Flutter GPU-only shaderbundle recipe, subject to signed workload disposition."],
+    ["owner-delete", "assets/shaders/simple_mesh.shaderbundle", "P · Flutter GPU-only compiled bundle, subject to signed workload disposition."],
+    ["owner-delete", "assets/shaders/simple_mesh.shaderbundle.sha256", "P · Stamp for the Flutter GPU-only bundle, subject to signed workload disposition."],
+    ["owner-delete", "bin/compile-shaders.sh", "P · Flutter GPU-only bundle build script, subject to signed workload disposition."],
+    ["rewrite", "src/cljs/dao/postgraphics/web.cljs", "B/P · Keep browser shell, replace legacy GPU dispatch and wire Canvas to the supported software projection."],
+    ["rewrite", "src/cljs/dao/postgraphics/web/canvas.cljs", "P · Keep the Canvas peer and paint-3d!, remove frozen renderer/lowering dependencies."],
+    ["rewrite", "src/cljd/dao/postgraphics/flutter.cljd", "P · Keep backend honesty and Canvas shell while removing Flutter GPU entry points and legacy lowering references."],
+    ["rewrite", "src/cljd/dao/postgraphics/flutter/canvas.cljd", "P · Keep Canvas paint and software preflight coverage."],
+    ["rewrite", "src/cljd/dao/postgraphics/flutter/texture.cljd", "P · Preserve peer CPU texture and sampler helpers. Remove only GPU-owned branches identified by the signed inventory."],
+    ["rewrite", "pubspec.yaml", "P · Remove Flutter GPU dependency and shaderbundle registration when the GPU-only assets are retired."],
+    ["rewrite", "pubspec.lock", "P · Regenerate the pinned Flutter dependency lock as part of the standalone peer rebuild."],
+    ["rewrite", "android/app/src/main/AndroidManifest.xml", "P · Remove the Flutter GPU opt-in after the owner workload disposition and Canvas soak."],
+    ["rewrite", "src/jolt/dao/sdl3/sdl3.jolt", "N · Keep SDL host surface ownership and move the frozen Jolt ABI caller to the batch seam before the Mac demo and standalone rebuild."],
+    ["rewrite", "src/cljc/dao/gui/compiler.cljc", "B/P · P2 World emission and GUI Canvas evidence. Remove the flat-op producer at cutover with the GUI contract change."],
+    ["rewrite", "docs/design/dao.gui.v2.md", "B/P · Adopt the World-emission GUI contract at cutover."],
+    ["rewrite", "src/cljc/dao/postgraphics/terminal.cljc", "B/C · Keep cursor and presentation ownership. Reconcile legacy terminal tests during migration."],
+    ["rewrite", "native/jolt-wgpu/src/lib.rs", "N · Remove legacy cfg/include and wire helpers that have no batch callers."],
+    ["rewrite", "native/jolt-wgpu/src/context.rs", "N/S · Preserve isolation and readback behavior while removing baked shader includes and pipeline selection."],
+    ["rewrite", "native/jolt-wgpu/src/replay.rs", "N · Replace Layout-1/2 decoder and replay per §7, using the generic object tables and batch replay."],
+    ["rewrite", "native/jolt-wgpu/Cargo.toml", "N · Remove predecessor features and migrate dependent probe targets."],
+    ["rewrite", "native/jolt-wgpu/build.rs", "N · Keep batch export generation and remove the legacy export path."],
+    ["test-delete", "test/dao/postgraphics/binary_test.cljc", "N/W · Replace legacy wire round trips with flat_codec_test.cljc, command and batch ABI validation, and the independent Rust reader. Obsolete byte vectors can stay historical."],
+    ["test-migrate", "test/dao/postgraphics/flutter_cljd_test.cljd", "P/A · Canvas near-plane, normal transform, custom camera and text-baseline checks exercise surviving code. Keep or transplant these cases."],
+    ["test-migrate", "test/dao/postgraphics/flutter_test.cljd", "P · Retire Impeller and shaderbundle cases after ratification. Keep explicit-backend refusal, atomic fallback, clear, and last-image Canvas checks."],
+    ["test-migrate", "test/dao/postgraphics/font_test.cljc", "G/A · Yang text_test.cljc carries glyph metrics, shear and halo. Preserve the distinct nonfinite-ascent validation until equivalent coverage is proven."],
+    ["test-migrate", "test/dao/postgraphics/lowering_ordered_segments_test.cljc", "A/B · Composer authored-order and sealed-target hazard tests cover ordering. Preserve clear/camera transitions and empty depth clear cases pending a target-by-target mapping."],
+    ["test-migrate", "test/dao/postgraphics/lowering_test.cljc", "A/B/C · World/profile admission, composer and shared boundary cover candidate paths. Migrate pure predicates and independently map XR, TAA, SSAO, MSAA and validation refusal cases."],
+    ["test-delete", "test/dao/postgraphics/math_test.cljc", "G · Yang math_test.cljc carries the named projection, normal, clip and camera cases. Confirm the surviving code paths under the Geometry gate."],
+    ["test-delete", "test/dao/postgraphics/packing_test.cljc", "G/N · Yang packing_test.cljc carries the named packing/index/default cases plus transfer alignment. Native batch checks exercise the wire boundary."],
+    ["test-migrate", "test/dao/postgraphics/path_test.cljc", "G/A · Yang ui_test.cljc covers winding, AA, geometry, dashes and stencil. Keep the checked construction contract until separately mapped."],
+    ["test-keep", "test/dao/postgraphics/raster_test.cljc", "G/A · §7 retains the CPU oracle. Yang raster_test.cljc has corresponding named checks, including CSM/SSAO and TAA. Retain direct coverage of the surviving dao raster implementation."],
+    ["test-migrate", "test/dao/postgraphics/terminal_async_accounting_test.cljc", "C/B · Shared boundary and portable terminal cover acceptance and presentation; preserve deadlines, pressure and retry/recovery cases exercised by the old terminal."],
+    ["test-migrate", "test/dao/postgraphics/terminal_test.cljc", "B/C · Portable terminal correlates generation/presentation. Keep cursor mint/rebind, transport-error, gap, end and close cases for the surviving driver."],
+    ["test-migrate", "test/dao/postgraphics/v3_compliance_repro_test.cljd", "P/G · Preserve direct Flutter Canvas text compliance. §9.5 A proves GPU text parity."],
+    ["test-migrate", "test/dao/postgraphics/w3_integration_test.cljc", "A/B/C · Yang UI, boundary and workload A carry portable drawing/custody; move standalone image-through-terminal and bitmap recovery coverage, including helpers imported from wgpu_renderer_test.cljc."],
+    ["test-migrate", "test/dao/postgraphics/w3_oracle_test.cljc", "G/A · Yang UI plus strict workload A transfer refs. Preserve independent bytecode, t45, bilinear and anisotropic oracles where the candidate only exercises full images."],
+    ["test-migrate", "test/dao/postgraphics/web/canvas_test.cljs", "P · Retain browser Canvas paint, clipping and whole-frame refusal tests while migrating away from v10 lowering."],
+    ["test-migrate", "test/dao/postgraphics/web/gpu_test.cljs", "B/A/D · dao.nao.wgpu web tests and parity cover dispatch, generation and several GPU capabilities. Move surviving feature/refusal coverage, including XR, compressed/external textures, before dropping old entry points."],
+    ["test-migrate", "test/dao/postgraphics/web_test.cljs", "P/B/C · Keep Canvas fallback, XR, iframe, host events and terminal lifecycle behavior in surviving shell tests."],
+    ["test-delete", "test/dao/postgraphics/wgpu_dispatch_check.jolt", "N · test/dao/nao/wgpu_batch_check.jolt replaces the dispatch smoke on the batch FFI. Migrate demo bindings and rerun the native dispatch gate."],
+    ["test-migrate", "test/dao/postgraphics/wgpu_renderer_test.cljc", "C/A/N · Boundary atlas/cache/eviction and batch lifecycle tests plus replay. Audit each still-supported XR, external texture, MSAA and target lifecycle assertion before retirement."],
+    ["test-delete", "test/dao/postgraphics/wgsl_test.cljc", "S/A · p1_shaders_test.cljc and p1_mesh_test.cljs exercise shared-source specialization and entry points, with rendered replay in A/B/C."]
+  ],
+
+### LOC audit and dry run
+
+[tools/u7-retirement-audit.py](../../tools/u7-retirement-audit.py) uses committed trees. LOC counts physical text lines, including comments, blanks and an unterminated last line. Binary files are counted independently. After the authorized cutover commits, run the audit on the isolated range so additions and rewrites enter the actual net result.
+
+```sh
+tools/u7-retirement-audit.py --dry-run
+tools/u7-retirement-audit.py --audit <pre-cutover-commit> <post-cutover-commit>
+```
+
+Dry-run output at `56a7bbc49` follows. The command prints each of the 33 projected deletion paths with its LOC before this summary.
+
+```text
+Pow ledger verified at baseline: frozen browser baseline (exempt until retirement)
+Pow ledger verified at baseline: baked legacy native WGSL (deletion-class)
+delete: 21 files, 11635 LOC, 0 binary
+owner-delete: 7 files, 745 LOC, 1 binary
+rewrite: 17 files, 7837 LOC, 0 binary
+test-delete: 5 files, 1094 LOC, 0 binary
+test-keep: 1 files, 1261 LOC, 0 binary
+test-migrate: 15 files, 10759 LOC, 0 binary
+Projected gross deletion: 33 files, 13474 LOC
+Execution requires owner ratification. Dry run only. Zero files changed.
+```
+
+The audit is read-only. A synthetic Git tree comparison passed with text addition, rewrite and deletion, an unterminated last line and one binary deletion. The audit rejected a synthetic after tree that still contained a retirement path. V:528's actual delta and post-cutover builds are due when the cutover runs.
+
+[u7]: ../../docs/design/dao.postgraphics.v11.md#L498
+[audit]: ../../docs/design/dao.postgraphics.v11.md#L528
+[transplant]: ../../docs/design/dao.postgraphics.v11.md#7-transplant-and-deletion-ledger
+[cutover]: ../../docs/design/dao.nao.wgpu.md#82-coverage-before-deletion
+[parity]: ../../docs/design/dao.nao.wgpu.md#9-verification-and-acceptance
+[u5]: 1797719800000-architect-u5-gate-acceptance.qwen4-max.findings.md
+[srgb]: 1797723800000-reviewer-piecewise.deepseek-v4-pro.findings.md
+[falsifiers]: 1797721000000-engineer-p3-falsifiers.qwen.findings.md
+[warp]: 1797727600000-engineer-kraken-d3d12-parity.gpt-6.2-sol.findings.md
+[d1]: 1797592661000-engineer-p2-wave-d1-final.gpt-6.2-sol.findings.md
+[d2]: 1797649296000-reviewer-p2-wave-d2.qwen4-max.findings.md
+[u2]: 1797716210000-reviewer-u2-seam-ffi.deepseek-v4-pro.findings.md
+[chain]: 1797364200000-orchestrator-p2-gate-tracker.md#L168
+[flutter]: 1797725200000-architect-three-return-disposition.qwen4-max.findings.md
+[inventory]: 1797726500000-orchestrator-p1-consumer-inventory-draft.md
+[p1]: 1797335321018-reviewer-p1-shared-shaders-r3.qwen4-max.findings.md
+[w2]: 1797665655000-architect-w2-ruling.qwen4-max.findings.md
+[u6]: 1797722400000-architect-u6-gate-rescope.qwen4-max.findings.md
+[mac]: 1797726000000-orchestrator-p3-mac-demo-runbook.md
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &program.module,
+                entry_point: Some(op.vs.as_str()),
+                compilation_options: compilation_options(),
+                buffers: &buffers,
+            },
+            primitive: key.primitive,
+            depth_stencil: key.depth.clone(),
+            multisample: key.multisample,
+            fragment: if op.fs.is_empty() {
+                None
+native/jolt-wgpu/Cargo.toml
+native/jolt-wgpu/README.md
+native/jolt-wgpu/build.rs
+native/jolt-wgpu/src/batch/ffi.rs
+native/jolt-wgpu/src/events.rs
+native/jolt-wgpu/src/legacy.rs
+native/jolt-wgpu/src/lib.rs
+native/jolt-wgpu/src/surface.rs
+tools/earth-moon-app/build.sh
+tools/earth-moon-ios/build.sh
+tools/earth-moon-launcher-app/build.sh
+tools/earth-moon-launcher-app/native/jolt_wgpu_abi.h
+tools/jolt-wgpu-build.sh
+
+exec
+/bin/zsh -lc "rg -n 'dao\\.postgraphics\\.(binary|validation|lowering|wgpu-renderer|wgsl|mock-wgpu|wgpu|web\\.(gpu|pipeline|wgsl)|flutter\\.gpu)\\b|legacy-(abi|headless-readback)|exports-legacy' src test bench native/jolt-wgpu bin -g '"'!**/dao/postgraphics/**'"' | cut -c1-125 | head -90; sed -n '47,66p;134,153p' collab/dao-postgraphics/1797730000000*findings.md" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 0ms:
+native/jolt-wgpu/build.rs:3:    println!("cargo:rerun-if-changed=exports-legacy.darwin");
+native/jolt-wgpu/build.rs:5:        "exports-legacy.darwin"
+native/jolt-wgpu/src/events.rs:54:    feature = "legacy-abi",
+native/jolt-wgpu/src/events.rs:56:    feature = "legacy-headless-readback"
+native/jolt-wgpu/src/events.rs:67:    feature = "legacy-abi",
+native/jolt-wgpu/src/events.rs:69:    feature = "legacy-headless-readback"
+native/jolt-wgpu/src/events.rs:80:    feature = "legacy-abi",
+native/jolt-wgpu/src/events.rs:82:    feature = "legacy-headless-readback"
+native/jolt-wgpu/src/events.rs:96:    feature = "legacy-abi",
+native/jolt-wgpu/src/events.rs:98:    feature = "legacy-headless-readback"
+native/jolt-wgpu/README.md:93:exports are listed in `exports-legacy.darwin`. Select `legacy-abi` for layout 1
+native/jolt-wgpu/src/batch/ffi.rs:4:#[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]
+native/jolt-wgpu/src/batch/ffi.rs:9:#[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]
+native/jolt-wgpu/src/batch/ffi.rs:17:#[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]
+native/jolt-wgpu/src/batch/ffi.rs:22:#[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]
+native/jolt-wgpu/src/batch/ffi.rs:27:#[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]
+native/jolt-wgpu/src/batch/ffi.rs:32:#[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]
+native/jolt-wgpu/src/batch/ffi.rs:37:#[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]
+native/jolt-wgpu/src/batch/ffi.rs:42:#[cfg_attr(not(feature = "legacy-abi"), unsafe(no_mangle))]
+native/jolt-wgpu/Cargo.toml:21:layout-2 = ["legacy-abi"]
+native/jolt-wgpu/Cargo.toml:22:legacy-abi = []
+native/jolt-wgpu/Cargo.toml:24:legacy-headless-readback = []
+native/jolt-wgpu/Cargo.toml:39:required-features = ["legacy-headless-readback"]
+native/jolt-wgpu/src/legacy.rs:72:        #[cfg_attr(feature = "legacy-abi", unsafe(no_mangle))]
+native/jolt-wgpu/src/legacy.rs:85:#[cfg_attr(feature = "legacy-abi", unsafe(no_mangle))]
+native/jolt-wgpu/src/legacy.rs:94:#[cfg_attr(feature = "legacy-abi", unsafe(no_mangle))]
+native/jolt-wgpu/src/legacy.rs:112:#[cfg_attr(feature = "legacy-abi", unsafe(no_mangle))]
+native/jolt-wgpu/src/lib.rs:13:    feature = "legacy-abi",
+native/jolt-wgpu/src/lib.rs:15:    feature = "legacy-headless-readback"
+native/jolt-wgpu/src/lib.rs:22:    feature = "legacy-abi",
+native/jolt-wgpu/src/lib.rs:24:    feature = "legacy-headless-readback"
+native/jolt-wgpu/src/lib.rs:31:    feature = "legacy-abi",
+native/jolt-wgpu/src/lib.rs:33:    feature = "legacy-headless-readback"
+native/jolt-wgpu/src/lib.rs:63:    feature = "legacy-abi",
+native/jolt-wgpu/src/lib.rs:65:    feature = "legacy-headless-readback"
+native/jolt-wgpu/src/lib.rs:79:    feature = "legacy-abi",
+native/jolt-wgpu/src/lib.rs:81:    feature = "legacy-headless-readback"
+native/jolt-wgpu/src/lib.rs:87:    feature = "legacy-abi",
+native/jolt-wgpu/src/lib.rs:89:    feature = "legacy-headless-readback"
+bench/postgraphics/SPEC.md:83:3. Validate: `dao.postgraphics.validation/finite-number?` + range on every
+native/jolt-wgpu/src/surface.rs:4://! `docs/design/dao.postgraphics.wgpu.md` §5.4):
+native/jolt-wgpu/src/surface.rs:471:        feature = "legacy-abi",
+native/jolt-wgpu/src/surface.rs:473:        feature = "legacy-headless-readback"
+native/jolt-wgpu/src/surface.rs:489:    feature = "legacy-abi",
+native/jolt-wgpu/src/surface.rs:491:    feature = "legacy-headless-readback"
+native/jolt-wgpu/src/surface.rs:501:    feature = "legacy-abi",
+native/jolt-wgpu/src/surface.rs:503:    feature = "legacy-headless-readback"
+native/jolt-wgpu/src/surface.rs:515:    feature = "legacy-abi",
+native/jolt-wgpu/src/surface.rs:517:    feature = "legacy-headless-readback"
+native/jolt-wgpu/probes/w0a_capability_matrix.rs:1:// Pre-freeze W0a native capability fixture matrix (docs/design/dao.postgr
+bench/postgraphics/p0_game.cljc:5:    [dao.postgraphics.validation :as validation]
+bench/postgraphics/p2_w2.cljc:11:            [dao.postgraphics.binary :as binary]
+bench/postgraphics/p2_w2.cljc:12:            [dao.postgraphics.wgpu-renderer :as renderer]
+bench/postgraphics/p0_w2.cljc:4:            [dao.postgraphics.binary :as b]
+bench/postgraphics/p0_w2.cljc:5:            [dao.postgraphics.lowering :as lower]
+bench/postgraphics/p0_w2.cljc:6:            [dao.postgraphics.mock-wgpu :as mock]
+bench/postgraphics/p0_w2.cljc:7:            [dao.postgraphics.wgpu-renderer :as renderer]
+bench/postgraphics/p0_sparse.cljc:5:    [dao.postgraphics.validation :as validation]))
+src/cljs/datomworld/demo/solar_system.cljs:100:                  :font-size "12px"}} "dao.postgraphics.web.gpu"]
+src/cljs/datomworld/demo/solar_system.cljs:140:         [:code "dao.postgraphics.web.gpu/submit-webgpu!"] "."]
+test/dao/gui/interaction_test.cljc:9:            [dao.postgraphics.lowering :as lowering]))
+src/dev/jolt_j2_lane.clj:144:   "dao.postgraphics.wgsl-test" "dao.postgraphics.math-test"
+src/dev/jolt_j2_lane.clj:145:   "dao.postgraphics.p1-shaders-test" "dao.postgraphics.binary-test"
+src/dev/jolt_j2_lane.clj:146:   "dao.postgraphics.lowering-test" "dao.postgraphics.lowering-ordered-segments-test"
+src/dev/jolt_j2_lane.clj:149:   "dao.postgraphics.wgpu-renderer-test" "dao.postgraphics.w3-integration-test"
+src/dev/jolt_j2_lane.clj:159:         (for [ns ["dao.postgraphics.web-test" "dao.postgraphics.web.gpu-test" "dao.postgraphics
+test/dao/host/number_jolt_test.jolt:5:    [dao.postgraphics.validation :as validation]
+src/jolt/dao/sdl3/sdl3.jolt:5:    [dao.postgraphics.binary :as binary]
+src/jolt/dao/sdl3/sdl3.jolt:6:    [dao.postgraphics.wgpu :as gpu]
+src/cljd/datomworld/demo/solar_system.cljd:6:            [dao.postgraphics.flutter.gpu :as pg-gpu]
+src/cljc/datomworld/demo/earth_moon_mac.cljc:6:            [dao.postgraphics.binary :as b]
+src/cljd/datomworld/demo/earth_moon.cljd:9:            [dao.postgraphics.flutter.gpu :as pg-gpu]
+src/cljd/datomworld/demo/voxel.cljd:8:            [dao.postgraphics.flutter.gpu :as pg-gpu]
+src/cljc/dao/sdl3/events.cljc:3:  (:require [dao.postgraphics.binary :as binary]))
+src/cljc/dao/gui/compiler.cljc:14:    [dao.postgraphics.validation :as pgv]
+test/datomworld/demo/window_resize_test.clj:3:            [dao.postgraphics.binary :as b]
+test/datomworld/demo/window_resize_test.clj:7:            [dao.postgraphics.lowering :as lower]
+test/datomworld/demo/window_resize_test.clj:8:            [dao.postgraphics.wgpu-renderer :as renderer]
+test/datomworld/demo/earth_moon_mac_test.cljc:4:            [dao.postgraphics.binary :as b]
+test/datomworld/demo/earth_moon_mac_test.cljc:7:            [dao.postgraphics.lowering :as lower]
+test/datomworld/demo/windowed_skip_test.clj:5:            [dao.postgraphics.binary]
+test/datomworld/demo/windowed_skip_test.clj:6:            [dao.postgraphics.lowering :as lower]
+test/datomworld/demo/windowed_skip_test.clj:8:            [dao.postgraphics.wgpu-renderer :as renderer]
+test/datomworld/demo/windowed_skip_test.clj:75:                              'lower 'dao.postgraphics.lowering
+test/datomworld/demo/windowed_skip_test.clj:77:                              'renderer 'dao.postgraphics.wgpu-renderer
+test/datomworld/demo/windowed_skip_test.clj:79:                              'binary 'dao.postgraphics.binary
+The [v31.0.0 notes](https://github.com/gfx-rs/wgpu/releases/tag/v31.0.0) also add `DeviceDescriptor::default_queue`, texture view `swizzle`, and `TextureDescriptor::texture_binding_view_dimension`. Check explicit descriptor literals and drop native mapped buffer views before unmap/destroy/poll/submit/configure as described in those notes. The obsolete `parking_lot` Cargo feature also drops in 31. These are upgrade-PR checks alongside the requested §6.5 rows.
+
+## U7 file manifest
+
+The machine-readable [manifest and pow ledger](../../tools/u7-retirement-manifest.json) drives the audit. The 21 baseline test paths come from `git ls-tree -r --name-only 2da7f24a0 -- test/dao/postgraphics/`, the commit that introduced v11. [V:528][audit] requires mapping the tests with zero lost behavioral coverage. Five files are whole-file deletion candidates after their gates. Fifteen contain assertions to preserve or transplant and one directly tests the retained CPU oracle. Some mapped gate results cover only a subset of an old suite. Those rows give the surviving coverage obligation.
+
+### Evidence referenced by the manifest
+
+- **A** · [§9.5][parity] workloads A/B/C and strict probes. [U5 acceptance][u5], [piecewise replay review][srgb], [falsifiers][falsifiers] and [Kraken D3D12/WARP 6/6][warp]. The piecewise run reproduced 44/44 four-lane cells. WARP certifies correctness for the sign-off streams.
+- **B** · v11 §9 Terminal portability, Compiler boundaries, Composition and Cadence. [D2 browser review][d2], the shared `test/yang/postgraphics/wgpu/composer_test.cljc`, `test/dao/nao/wgpu/web_test.cljs` and portable `test/dao/postgraphics/wgpu/terminal_test.cljc`.
+- **C** · v11 §9 Cache and custody, Atlas and transients. [D1 four-runtime coverage map][d1] and `test/dao/nao/wgpu/boundary_test.cljc`.
+- **D** · v11 §9 Terminal portability and [W §9.1–4][parity] stream/lifecycle checks. [U2 seam acceptance evidence][u2] and [chain12 tracker][chain].
+- **G** · v11 §9 Geometry. [D1 migrated raster/geometry evidence][d1] and `test/yang/postgraphics/wgpu/{ui,text,math,packing,raster}_test.cljc`.
+- **N** · v11 §9 Native boundary, [U2 seam review][u2] and [chain12][chain]. The surviving targets include `test/dao/nao/wgpu_batch_check.jolt`, `test/dao/nao/wgpu/{flat_codec,batch_abi}_test.cljc` and `native/jolt-wgpu/src/batch/ffi_tests.rs`.
+- **P** · v11 §9 Peer honesty and [V:498][u7] GUI/Canvas prerequisites. [P2 peer/migration disposition in the tracker][chain], `test/dao/gui/compiler_test.clj` and [architect P1–P3 Flutter packet][flutter]. Signed runtime inventory, pinned-SDK Canvas soak and the surviving-tree audit remain cutover requirements. The [consumer inventory][inventory] is a draft.
+- **S** · v11 §8 P1 shared-source gate, [P1 review][p1], `test/dao/postgraphics/p1_shaders_test.cljc` and `test/dao/postgraphics/web/p1_mesh_test.cljs`. Add the [piecewise re-pin][srgb] for shared transfer claims.
+- **W** · v11 §9 W2 ([ratified full-path bounds][w2]) and [U6 flat-v1 encode gate][u6]. Both measurements retain their own scoped baselines.
+
+`delete`, `owner-delete` and `test-delete` are the gross deletion projection. `rewrite`, `test-migrate` and `test-keep` identify files that carry surviving behavior. A test moved out of its original path requires updating its manifest disposition with the verified replacement. The [§7 transplant ledger][transplant] and the [atomic coverage rule][cutover] govern the cutover.
+
+| `test/dao/postgraphics/wgsl_test.cljc` | test-delete | S/A · p1_shaders_test.cljc and p1_mesh_test.cljs exercise shared-source specialization and entry points, with rendered replay in A/B/C. |
+
+### Cutover integration checks
+
+The current browser and Flutter shells still import the frozen renderer or lowering in places. Verify the actual browser and Jolt dependency graphs after removing them. Use the P2 candidate and standalone build results as pre-cutover evidence. Re-run both peers against the surviving tree.
+
+The current legacy native seam has live callers outside the 21-file baseline, including `src/jolt/dao/sdl3/sdl3.jolt`, `demo/postgraphics_mac.jolt`, `demo/earth_moon_{android,mac}.jolt`, Android and iOS launcher build/FFI sources under `tools/earth-moon-*`, and native predecessor probes. Migrate retained consumers to the batch seam or record their approved disposition before removing exports. In particular, the newly landed Android launcher still builds with `legacy-abi,test-readback` and ships a relay header for that ABI. The GUI flat-op removal and build/test-target updates belong to the same atomic cutover. Keep the Mac demo as a gate using its [runbook][mac]. Rebuild both standalone Canvas peers and check the peer honesty and terminal/native gates again. Verify there is no old decoder reachability, duplicate browser policy, upward event dependency or lost behavioral coverage per V:528.
+
+### Pow ledger
+
+The [piecewise review][srgb] identifies two classes. The script checks the baseline line locations and sRGB expressions and requires each ledger path to be a manifest deletion. The after audit checks that all those paths and all native `.wgsl` under `native/jolt-wgpu/` are absent. The portable shader-source and replay checks remain part of V:528.
+
+| Class | Checked sRGB calls | Other pow expressions in those files |
+| --- | --- | --- |
+| Frozen browser baseline, exempt until retirement | `src/cljs/dao/postgraphics/web/wgsl.cljs:158,164,349` | Specular lighting at 223 and 233. |
+| Baked legacy native WGSL, deletion-class | `native/jolt-wgpu/src/ui.wgsl:60,63`, `native/jolt-wgpu/src/mesh.wgsl:11,12`, `native/jolt-wgpu/src/mesh_unlit.wgsl:8,9` | Specular lighting in `mesh.wgsl:38`. |
+
+### LOC audit and dry run
+
+[tools/u7-retirement-audit.py](../../tools/u7-retirement-audit.py) uses committed trees. LOC counts physical text lines, including comments, blanks and an unterminated last line. Binary files are counted independently. After the authorized cutover commits, run the audit on the isolated range so additions and rewrites enter the actual net result.
+
+exec
+/bin/zsh -lc "rg -l 'dao\\.postgraphics\\.(binary|validation|lowering|wgpu-renderer|wgsl|mock-wgpu|wgpu\\b|web\\.(gpu|pipeline|wgsl)|flutter\\.gpu)' demo test/dao/postgraphics src/*/dao/postgraphics | sort; rg 'buffers|VertexBufferLayout' native/jolt-wgpu/src/batch/execute.rs | head; rg 'pow' src/shaders/simple_mesh.frag; git ls-files 'demo/*.jolt' | head -40; git -C /tmp/wgpu-check show v30.0.1:CHANGELOG.md | grep 9819 | head; date -u" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 0ms:
+demo/earth_moon_android.jolt
+demo/earth_moon_mac.jolt
+demo/postgraphics_input.cljc
+demo/postgraphics_input.jolt
+demo/postgraphics_input_check.cljc
+demo/postgraphics_mac.jolt
+src/cljc/dao/postgraphics/binary.cljc
+src/cljc/dao/postgraphics/constructed.cljc
+src/cljc/dao/postgraphics/lowering.cljc
+src/cljc/dao/postgraphics/math.cljc
+src/cljc/dao/postgraphics/mock_wgpu.cljc
+src/cljc/dao/postgraphics/path.cljc
+src/cljc/dao/postgraphics/raster.cljc
+src/cljc/dao/postgraphics/terminal.cljc
+src/cljc/dao/postgraphics/validation.cljc
+src/cljc/dao/postgraphics/wgpu/terminal.cljc
+src/cljc/dao/postgraphics/wgpu_renderer.cljc
+src/cljc/dao/postgraphics/wgsl.cljc
+src/cljd/dao/postgraphics/flutter.cljd
+src/cljd/dao/postgraphics/flutter/gpu.cljd
+src/cljs/dao/postgraphics/web.cljs
+src/cljs/dao/postgraphics/web/canvas.cljs
+src/cljs/dao/postgraphics/web/gpu.cljs
+src/cljs/dao/postgraphics/web/gpu/device.cljs
+src/cljs/dao/postgraphics/web/gpu/draw.cljs
+src/cljs/dao/postgraphics/web/gpu/lifecycle.cljs
+src/cljs/dao/postgraphics/web/gpu/resources.cljs
+src/cljs/dao/postgraphics/web/pipeline.cljs
+src/cljs/dao/postgraphics/web/wgsl.cljs
+src/dev/dao/postgraphics/p2_browser.cljs
+src/dev/dao/postgraphics/p2_trace.cljc
+src/jolt/dao/postgraphics/wgpu.jolt
+test/dao/postgraphics/binary_test.cljc
+test/dao/postgraphics/flutter_cljd_test.cljd
+test/dao/postgraphics/flutter_test.cljd
+test/dao/postgraphics/font_test.cljc
+test/dao/postgraphics/lowering_ordered_segments_test.cljc
+test/dao/postgraphics/lowering_test.cljc
+test/dao/postgraphics/math_test.cljc
+test/dao/postgraphics/path_test.cljc
+test/dao/postgraphics/terminal_async_accounting_test.cljc
+test/dao/postgraphics/w3_integration_test.cljc
+test/dao/postgraphics/w3_oracle_test.cljc
+test/dao/postgraphics/web/canvas_test.cljs
+test/dao/postgraphics/web/gpu_test.cljs
+test/dao/postgraphics/web_test.cljs
+test/dao/postgraphics/wgpu/terminal_test.cljc
+test/dao/postgraphics/wgpu_dispatch_check.jolt
+test/dao/postgraphics/wgpu_renderer_test.cljc
+test/dao/postgraphics/wgsl_test.cljc
+    let buffers: Vec<wgpu::VertexBufferLayout> = program
+        .map(|(vertex, attributes)| wgpu::VertexBufferLayout {
+                buffers: &buffers,
+    vec3 hi = pow((c + vec3(0.055)) / 1.055, vec3(2.4));
+    vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - vec3(0.055);
+            float sp = pow(nh, shininess);
+            float sp = pow(nh, shininess);
+demo/earth_moon_android.jolt
+demo/earth_moon_mac.jolt
+demo/postgraphics_input.jolt
+demo/postgraphics_mac.jolt
+- Resolve metal color space constants dynamically. By @andyleiserson in [#9819](https://github.com/gfx-rs/wgpu/issues/9819).
+Mon Dec 21 18:37:13 UTC 2026
+
+exec
+/bin/zsh -lc "rg -n 'dao\\.postgraphics\\.(binary|validation|lowering|wgpu-renderer|wgsl|mock-wgpu|wgpu\\b|web\\.(gpu|pipeline|wgsl)|flutter\\.gpu)' demo src/dev/dao/postgraphics test/dao/postgraphics/math_test.cljc | head -40; git status -sb; rg 'legacy|wgpu_' native/jolt-wgpu/probes/headless_readback.rs | head; rg 'dao.postgraphics.(binary|validation|lowering|wgpu-renderer|wgsl|mock-wgpu|wgpu\\b|web\\.(gpu|pipeline|wgsl)|flutter\\.gpu)' -l -g '*.{clj,cljc,cljd,cljs,jolt,edn}' |grep -vE '"'^(src|bench|test|demo|collab|docs)/'"' | head -40" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 9ms:
+test/dao/postgraphics/math_test.cljc:4:            [dao.postgraphics.validation :as v]))
+demo/postgraphics_mac.jolt:5:  (:require [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
+demo/postgraphics_mac.jolt:6:            [dao.postgraphics.binary :as binary]
+demo/postgraphics_mac.jolt:7:            [dao.postgraphics.lowering :as lower]
+demo/postgraphics_mac.jolt:8:            [dao.postgraphics.wgpu-renderer :as renderer]
+demo/postgraphics_input.jolt:6:    [dao.postgraphics.binary :as binary]
+demo/postgraphics_input.jolt:7:    [dao.postgraphics.wgpu :as gpu]
+src/dev/dao/postgraphics/p2_browser.cljs:8:            [dao.postgraphics.wgpu.terminal :as terminal]
+demo/earth_moon_mac.jolt:4:            [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
+demo/earth_moon_mac.jolt:5:            [dao.postgraphics.binary :as binary] [dao.postgraphics.lowering :as lower]
+src/dev/dao/postgraphics/p2_trace.cljc:7:            [dao.postgraphics.wgpu.terminal :as terminal]
+demo/postgraphics_input_check.cljc:6:  (:require [dao.postgraphics.binary :as binary]
+demo/postgraphics_input_check.cljc:9:            [dao.postgraphics.lowering :as lower]
+demo/postgraphics_input_check.cljc:10:            [dao.postgraphics.wgpu-renderer :as renderer]
+demo/earth_moon_android.jolt:8:   - dao.postgraphics.wgpu is loaded from libjolt_wgpu_relay.so, which frames
+demo/earth_moon_android.jolt:19:            [dao.postgraphics.wgpu :as gpu]
+demo/earth_moon_android.jolt:20:            [dao.postgraphics.binary :as binary]
+demo/earth_moon_android.jolt:21:            [dao.postgraphics.lowering :as lower]
+demo/postgraphics_input.cljc:11:            [dao.postgraphics.binary :as binary]
+## feat/p3-closeout-prep...origin/feat/p3-closeout-prep
+        let n = jolt_wgpu_last_error(std::ptr::null_mut(), 0);
+        jolt_wgpu_last_error(b.as_mut_ptr(), b.len());
+            jolt_wgpu_layout_version(),
+        assert_eq!(jolt_wgpu_create_context(cfg.as_ptr(), 3), -7);
+        let full = jolt_wgpu_last_error(tiny.as_mut_ptr(), tiny.len());
+        assert_eq!(jolt_wgpu_last_error(std::ptr::null_mut(), 8), -1);
+        assert_eq!(jolt_wgpu_destroy_context(-123), -1);
+            assert_eq!(jolt_wgpu_create_context(p.as_ptr(), p.len()), -99);
+        let ctx = jolt_wgpu_create_context(cfg.as_ptr(), cfg.len());
+                    jolt_wgpu_destroy_context(self.0);
+tools/earth-moon-app/encode.clj
+tools/earth-moon-android/render.clj
+tools/chez-android/live-encode.clj
+
+exec
+/bin/zsh -lc "rg 'LOC|audit' /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797730000000*prompt*; rg -n 'dao.postgraphics' tools/{earth-moon-app/encode,earth-moon-android/render,chez-android/live-encode}.clj | head -25; rg 'v/' test/dao/postgraphics/math_test.cljc | head; sed -n '528p' docs/design/dao.postgraphics.v11.md" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 0ms:
+## Item 2 — U7 retirement manifest + LOC-audit tooling (BUILD ONLY — DO NOT EXECUTE THE RETIREMENT)
+- The LOC-audit script: before/after LOC accounting per V:528 ("audit actual LOC delta") — a script that computes the delta when the deletion runs.
+- The in-repo pow-site ledger: the two flagged remaining WGSL pow sites (frozen browser baseline — exempt until retirement; baked legacy native .wgsl — deletion-class) cross-checked against the manifest so the retirement audit re-verifies them at deletion time.
+- DO NOT delete anything. DO NOT run the retirement. Build the manifest + script + a dry-run mode that lists what WOULD be deleted with LOC counts.
+— include: the checkout-verified #9551/#9624 table, the 30→31 changelog confirmation table, the retirement manifest (file-by-file with evidence pointers), the LOC-audit script path + its dry-run output (file counts + LOC totals, nothing deleted), and the explicit "execution requires owner ratification" statement.
+tools/chez-android/live-encode.clj:2:         (quote [dao.postgraphics.binary :as b])
+tools/chez-android/live-encode.clj:3:         (quote [dao.postgraphics.lowering :as lower])
+tools/chez-android/live-encode.clj:4:         (quote [dao.postgraphics.math :as math])
+tools/chez-android/live-encode.clj:5:         (quote [dao.postgraphics.packing :as packing])
+tools/chez-android/live-encode.clj:6:         (quote [dao.postgraphics.wgpu :as gpu])
+tools/earth-moon-app/encode.clj:3:         '[dao.postgraphics.binary :as b] '[dao.postgraphics.lowering :as lower]
+tools/earth-moon-android/render.clj:2:         (quote [dao.postgraphics.binary :as b])
+tools/earth-moon-android/render.clj:3:         (quote [dao.postgraphics.lowering :as lower])
+tools/earth-moon-android/render.clj:4:         (quote [dao.postgraphics.math :as math])
+tools/earth-moon-android/render.clj:5:         (quote [dao.postgraphics.packing :as packing])
+tools/earth-moon-android/render.clj:6:         (quote [dao.postgraphics.wgpu :as gpu])
+  (let [eps v/EPSILON]
+(def line-inside [0.5 0.0 2.0 (* 2.0 v/EPSILON)])
+(def tri-inside-a [0.0 0.0 1.0 (* 2.0 v/EPSILON)])
+(def tri-inside-b [0.0 0.5 1.5 (* 3.0 v/EPSILON)])
+      (is (some #(and (> (nth % 3) v/EPSILON) (approx= v/EPSILON (nth % 3))) clipped-line))))
+      (is (some #(and (> (nth % 3) v/EPSILON) (approx= v/EPSILON (nth % 3))) (mapcat seq tris))))))
+          ;; to the screen-space barycentric, then interpolate uv/w over 1/w.
+| Retirement audit | Inspect native shader inventory, browser and Jolt dependency graphs, all 21 baseline test files under `test/dao/postgraphics/` and their mapped replacements | Any native `.wgsl`, old decoder reachability, duplicate browser policy, upward event dependency or lost behavioral coverage |
+
+codex
+I confirmed all six missing dependencies and found more callers in the demo and Android tooling. I’ll list those in the cutover checks. For the 15 migrating tests, the audit will require the original path by default and accept a move only when the committed manifest names a replacement that exists.
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+import json
+p=Path('tools/u7-retirement-manifest.json')
+s=p.read_text()
+rows={
+'native/jolt-wgpu/probes/batch_abi_capability_matrix.rs':'N/S · Replace the mesh.wgsl include at line 1693 with a shared Yang shader or fixture and retain the batch capability test.',
+'src/cljc/dao/postgraphics/math.cljc':'G · Preserve EPSILON, reject"'! and finite-number? behavior when moving validation helpers. Retain direct geometry coverage.'"',
+'src/cljc/dao/postgraphics/path.cljc':'G/P · Move validation dependencies while preserving checked path construction for Canvas.',
+'src/cljc/dao/postgraphics/raster.cljc':'G/A · Move validation dependencies and keep the independent §7 CPU oracle.',
+'src/cljc/dao/postgraphics/constructed.cljc':'G/P · Replace binary/command-layouts and validation dependencies. Preserve checked construction for packing and both Canvas peers. Run constructed_audit_test.clj.',
+'src/cljc/dao/sdl3/events.cljc':'N · Decouple read-uint, read-i32 and read-f32 from the retired binary namespace while preserving SDL input decoding.',
+'native/jolt-wgpu/src/batch/ffi.rs':'N · Replace legacy-abi export guards and verify the surviving batch symbols.',
+'native/jolt-wgpu/src/events.rs':'N · Reconcile legacy-abi and legacy-headless-readback cfgs with surviving event tests.',
+'native/jolt-wgpu/src/surface.rs':'N · Reconcile legacy-abi and legacy-headless-readback cfgs with surviving surface tests.',
+'native/jolt-wgpu/probes/headless_readback.rs':'N/A · Port legacy FFI checks and readback coverage together with the Cargo legacy-headless-readback target gate.',
+'native/jolt-wgpu/README.md':'N · Update the legacy-abi and exports-legacy.darwin instructions at line 93 for batch exports.'}
+s=s.replace('    [\"rewrite\", \"src/cljs/dao/postgraphics/web.cljs\"', ''.join('    '+json.dumps(['rewrite',k,v],ensure_ascii=False)+',\\n' for k,v in rows.items())+'    [\"rewrite\", \"src/cljs/dao/postgraphics/web.cljs\"')
+for name,reason in [('math','G · Keep direct dao.postgraphics.math coverage and move the validation/EPSILON reference with the implementation. Yang scene tests exercise separate code.'),('packing','G/P · Keep direct dao.postgraphics.packing coverage for both Canvas peers. Yang packing tests exercise separate code.')]:
+ old=next(l for l in s.splitlines() if 'postgraphics/'+name+'_test.cljc\"' in l)
+ s=s.replace(old,'    '+json.dumps(['test-keep','test/dao/postgraphics/'+name+'_test.cljc',reason],ensure_ascii=False)+',')
+p.write_text(s.replace('  \"files\": [','  \"test_replacements\": {},\\n  \"files\": ['))
+PY
+python3 - <<'PY'
+from pathlib import Path
+p=Path('tools/u7-retirement-audit.py')
+s=p.read_text().replace('MANIFEST = ROOT / ', 'MANIFEST = ').replace('def load_manifest():','def load_manifest(commit):').replace('MANIFEST.read_text()', 'blob(commit, MANIFEST).decode()')
+s=s.replace('    return manifest, files','''    for source, target in manifest.get(\"test_replacements\", {}).items():
+        if (files.get(source) "'!= "test-migrate" or not isinstance(target, str)
+                or not target.startswith("test/") or target == source
+                or files.get(target) in DELETE):
+            raise ValueError(f"invalid test replacement: {source} -> {target}")
+    return manifest, files'"''')
+s=s.replace('    print(f\"Projected gross deletion: {projected_files} files, {projected_loc} LOC\")','''    projected_binary = sum(binaries[action] for action in DELETE)
+    print(f\"Projected gross deletion: {projected_files} files, {projected_loc} LOC, {projected_binary} binary\")''')
+s=s.replace('def audit(before, after, after_paths, files):','def audit(before, after, before_paths, after_paths, files, replacements):').replace('    missing = {path for path, action in files.items() if action in KEEP and path not in after_paths}', '''    required = {replacements.get(path, path) for path, action in files.items() if action in KEEP}
+    missing = required - after_paths''')
+i=s.index('    records =');j=s.index('    print(\"Pow ledger deletion',i)
+s=s[:i]+'''    changed = git(\"diff\", \"--no-ext-diff\", \"--no-textconv\", \"--no-renames\",
+                  \"--name-only\", \"-z\", before, after, \"--\").decode().split(\"\\\\0\")[:-1]
+    before_loc = after_loc = binary = 0
+    for path in changed:
+        old = loc(before, path) if path in before_paths else 0
+        new = loc(after, path) if path in after_paths else 0
+        before_loc += old or 0
+        after_loc += new or 0
+        if old is None or new is None:
+            binary += 1
+    deleted = [loc(before, path) for path, action in files.items() if action in DELETE]
+    gross = sum(count or 0 for count in deleted)
+    print(f\"Audited commits: {before} -> {after}\")
+    print(f\"Manifest deletions: {len(deleted)} files, {gross} LOC, {deleted.count(None)} binary\")
+    print(f\"Changed-file LOC: {before_loc} before, {after_loc} after\")
+    print(f\"Actual whole-range LOC: {after_loc - before_loc:+d} net ({binary} binary changes)\")
+'''+s[j:]
+i=s.index('    manifest, files = load_manifest()');j=s.index('\\n\\nif __name__',i)
+s=s[:i]+'''    before = revision(args.dry_run if args.audit is None else args.audit[0])
+    after = revision(args.audit[1]) if args.audit else None
+    if after:
+        try:
+            git(\"merge-base\", \"--is-ancestor\", before, after)
+        except subprocess.CalledProcessError as error:
+            if error.returncode "'!= 1:
+                raise
+            raise ValueError("BEFORE must be an ancestor of AFTER") from None
+    manifest, files = load_manifest(after or before)
+    before_paths = tree(before)
+    verify_baseline(before, before_paths, manifest, files)
+    if after:
+        audit(before, after, before_paths, tree(after), files, manifest.get("test_replacements", {}))
+    else:
+        dry_run(before, files)
+'"\\n'''+s[j:]
+p.write_text(s.replace('except (ValueError, subprocess','except (UnicodeDecodeError, ValueError, subprocess'))
+PY
+git diff --check; git diff --stat; git add tools/u7-retirement-{audit.py,manifest.json} && git commit -m 'Preserve DAO test coverage and audit U7 against committed trees'" in /Users/sto/workspace/datomworld-closeout-prep
+ exited 128 in 69ms:
+ tools/u7-retirement-audit.py      | 74 +++++++++++++++++++++++----------------
+ tools/u7-retirement-manifest.json | 22 +++++++++---
+ 2 files changed, 61 insertions(+), 35 deletions(-)
+fatal: Unable to create '/Users/sto/workspace/datomworld/.git/worktrees/datomworld-closeout-prep/index.lock': Operation not permitted
+
+exec
+/bin/zsh -lc "git diff tools/u7-retirement-manifest.json | grep '"'^[-+] '"'" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 0ms:
++  "test_replacements": {},
++    ["rewrite", "native/jolt-wgpu/probes/batch_abi_capability_matrix.rs", "N/S · Replace the mesh.wgsl include at line 1693 with a shared Yang shader or fixture and retain the batch capability test."],
++    ["rewrite", "src/cljc/dao/postgraphics/math.cljc", "G · Preserve EPSILON, reject! and finite-number? behavior when moving validation helpers. Retain direct geometry coverage."],
++    ["rewrite", "src/cljc/dao/postgraphics/path.cljc", "G/P · Move validation dependencies while preserving checked path construction for Canvas."],
++    ["rewrite", "src/cljc/dao/postgraphics/raster.cljc", "G/A · Move validation dependencies and keep the independent §7 CPU oracle."],
++    ["rewrite", "src/cljc/dao/postgraphics/constructed.cljc", "G/P · Replace binary/command-layouts and validation dependencies. Preserve checked construction for packing and both Canvas peers. Run constructed_audit_test.clj."],
++    ["rewrite", "src/cljc/dao/sdl3/events.cljc", "N · Decouple read-uint, read-i32 and read-f32 from the retired binary namespace while preserving SDL input decoding."],
++    ["rewrite", "native/jolt-wgpu/src/batch/ffi.rs", "N · Replace legacy-abi export guards and verify the surviving batch symbols."],
++    ["rewrite", "native/jolt-wgpu/src/events.rs", "N · Reconcile legacy-abi and legacy-headless-readback cfgs with surviving event tests."],
++    ["rewrite", "native/jolt-wgpu/src/surface.rs", "N · Reconcile legacy-abi and legacy-headless-readback cfgs with surviving surface tests."],
++    ["rewrite", "native/jolt-wgpu/probes/headless_readback.rs", "N/A · Port legacy FFI checks and readback coverage together with the Cargo legacy-headless-readback target gate."],
++    ["rewrite", "native/jolt-wgpu/README.md", "N · Update the legacy-abi and exports-legacy.darwin instructions at line 93 for batch exports."],
+-    ["test-delete", "test/dao/postgraphics/math_test.cljc", "G · Yang math_test.cljc carries the named projection, normal, clip and camera cases. Confirm the surviving code paths under the Geometry gate."],
+-    ["test-delete", "test/dao/postgraphics/packing_test.cljc", "G/N · Yang packing_test.cljc carries the named packing/index/default cases plus transfer alignment. Native batch checks exercise the wire boundary."],
++    ["test-keep", "test/dao/postgraphics/math_test.cljc", "G · Keep direct dao.postgraphics.math coverage and move the validation/EPSILON reference with the implementation. Yang scene tests exercise separate code."],
++    ["test-keep", "test/dao/postgraphics/packing_test.cljc", "G/P · Keep direct dao.postgraphics.packing coverage for both Canvas peers. Yang packing tests exercise separate code."],
+-      "files": [["src/cljs/dao/postgraphics/web/wgsl.cljs", [158, 164, 223, 233, 349]]],
++      "test_replacements": {},
++  "files": [["src/cljs/dao/postgraphics/web/wgsl.cljs", [158, 164, 223, 233, 349]]],
+-      "files": [["native/jolt-wgpu/src/ui.wgsl", [60, 63]], ["native/jolt-wgpu/src/mesh.wgsl", [11, 12, 38]], ["native/jolt-wgpu/src/mesh_unlit.wgsl", [8, 9]]],
++      "test_replacements": {},
++  "files": [["native/jolt-wgpu/src/ui.wgsl", [60, 63]], ["native/jolt-wgpu/src/mesh.wgsl", [11, 12, 38]], ["native/jolt-wgpu/src/mesh_unlit.wgsl", [8, 9]]],
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('tools/u7-retirement-manifest.json')
+p.write_text(p.read_text().replace('      \"test_replacements\": {},\\n  \"files\":','      \"files\":'))
+PY" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 0ms:
+exec
+/bin/zsh -lc "git add tools/u7-retirement-audit.py tools/u7-retirement-manifest.json && git commit -m 'Preserve DAO test coverage and audit U7 against committed trees'" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 0ms:
+[feat/p3-closeout-prep bf1ce7b0] Preserve DAO test coverage and audit U7 against committed trees
+ 2 files changed, 57 insertions(+), 33 deletions(-)
+
+exec
+/bin/zsh -lc 'tools/u7-retirement-audit.py --dry-run | tail -9; tools/u7-retirement-audit.py --audit HEAD HEAD''^; git status -sb; git rev-parse HEAD; rg '"'dao.postgraphics.(binary|validation|lowering|wgpu-renderer|wgsl|mock-wgpu|wgpu\\b|web\\.(gpu|pipeline|wgsl)|flutter\\.gpu)' -l -g '*.{clj,cljc,cljd,cljs,jolt,edn}' test | grep -v 'test/dao/postgraphics/'" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 1478ms:
+test-delete      18  test/dao/postgraphics/wgsl_test.cljc
+delete: 21 files, 11635 LOC, 0 binary
+owner-delete: 7 files, 745 LOC, 1 binary
+rewrite: 28 files, 18144 LOC, 0 binary
+test-delete: 3 files, 366 LOC, 0 binary
+test-keep: 3 files, 1989 LOC, 0 binary
+test-migrate: 15 files, 10759 LOC, 0 binary
+Projected gross deletion: 31 files, 12746 LOC, 1 binary
+Execution requires owner ratification. Dry run only. Zero files changed.
+U7 audit failed: BEFORE must be an ancestor of AFTER
+## feat/p3-closeout-prep...origin/feat/p3-closeout-prep [ahead 1]
+bf1ce7b0ab72582e3b75acb81e3ef041d735ec2c
+test/datomworld/demo/window_resize_test.clj
+test/datomworld/demo/earth_moon_mac_test.cljc
+test/datomworld/demo/windowed_skip_test.clj
+test/yin/vm/store_write_audit_test.clj
+test/dao/host/number_jolt_test.jolt
+test/dao/gui/interaction_test.cljc
+
+codex
+The dry run now projects 31 files and 12,746 LOC, including one binary. Keeping the math and packing tests accounts for the full decrease of 2 files and 728 LOC. I’ll check the audit against synthetic Git snapshots for binary transitions, moved tests, and mismatched commit ranges.
+exec
+/bin/zsh -lc "rg -n 'postgraphics' test/yin/vm/store_write_audit_test.clj | head; rg -n 'legacy-abi|legacy-headless-readback|exports-legacy' tools -g '"'!u7*'"' | cut -c1-135 | head -30; git diff HEAD"'^ HEAD -- tools/u7-retirement-audit.py | tail -90' in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 0ms:
+332:   ;; W5 postgraphics landing: segment constructs the lowering state map;
+334:   "src/cljc/dao/postgraphics/lowering.cljc"
+342:   ;; dao.postgraphics.world, which carries no yin.vm dependency at all
+344:   ;; test/yang/postgraphics/dependency_test.clj).
+345:   "src/cljc/dao/postgraphics/world.cljc"
+356:   "src/cljc/dao/postgraphics/uast.cljc"
+368:   "src/dev/dao/postgraphics/p2_fox.clj"
+372:   "src/dev/dao/postgraphics/p2_trace.cljc"
+376:   "src/dev/dao/postgraphics/p2_stage.clj"
+380:   "src/dev/dao/postgraphics/p2_media.cljc"
+tools/jolt-wgpu-build.sh:43:  demo_features=(--features legacy-abi,test-readback)
+tools/jolt-wgpu-build.sh:58:  expected_exports="$crate/exports-legacy.darwin"
+tools/earth-moon-ios/build.sh:19:(cd native/jolt-wgpu && timeout 600s cargo +1.100.1 rustc --lib --crate-type staticlib --features lega
+tools/earth-moon-launcher-app/build.sh:16:#   EARTHMOON_CDYLIB     a prebuilt legacy-abi,test-readback libjolt_wgpu.so;
+tools/earth-moon-launcher-app/build.sh:83:say "jolt-wgpu cdylib (legacy-abi,test-readback: 23 exports)"
+tools/earth-moon-launcher-app/build.sh:89:        bash native/jolt-wgpu/probes/android/build.sh --features legacy-abi,test-readback)
+tools/earth-moon-app/build.sh:21:ANDROID_NDK_HOME="$ndk" bash native/jolt-wgpu/probes/android/build.sh --features legacy-abi > "$stage/
+tools/earth-moon-launcher-app/native/jolt_wgpu_abi.h:4: * `legacy-abi`), which is the source of truth; relay_protocol.h carries the
++    projected_binary = sum(binaries[action] for action in DELETE)
++    print(f"Projected gross deletion: {projected_files} files, {projected_loc} LOC, {projected_binary} binary")
+     print("Execution requires owner ratification. Dry run only. Zero files changed.")
+ 
+ 
+-def audit(before, after, after_paths, files):
++def audit(before, after, before_paths, after_paths, files, replacements):
+     remaining = {path for path in after_paths if files.get(path) in DELETE
+                  or (path.startswith(NATIVE) and path.endswith(".wgsl"))}
+-    missing = {path for path, action in files.items() if action in KEEP and path not in after_paths}
++    required = {replacements.get(path, path) for path, action in files.items() if action in KEEP}
++    missing = required - after_paths
+     if remaining or missing:
+         problems = [f"retirement path still present: {path}" for path in sorted(remaining)]
+         problems += [f"rewrite or coverage path missing: {path}" for path in sorted(missing)]
+         raise ValueError("\n".join(problems))
+ 
+     # Compare the isolated retirement range, including rewritten and newly added files.
+-    records = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+-                  "--numstat", "-z", before, after, "--").split(b"\0")[:-1]
+-    added = removed = before_loc = binary = 0
+-    before_paths = tree(before)
+-    for record in records:
+-        insertions, deletions, name = record.split(b"\t", 2)
+-        if insertions == b"-":
++    changed = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
++                  "--name-only", "-z", before, after, "--").decode().split("\0")[:-1]
++    before_loc = after_loc = binary = 0
++    for path in changed:
++        old = loc(before, path) if path in before_paths else 0
++        new = loc(after, path) if path in after_paths else 0
++        before_loc += old or 0
++        after_loc += new or 0
++        if old is None or new is None:
+             binary += 1
+-        else:
+-            path = name.decode()
+-            if path in before_paths:
+-                before_loc += loc(before, path) or 0
+-            added += int(insertions)
+-            removed += int(deletions)
+-    gross = sum(loc(before, path) or 0 for path, action in files.items() if action in DELETE)
++    deleted = [loc(before, path) for path, action in files.items() if action in DELETE]
++    gross = sum(count or 0 for count in deleted)
+     print(f"Audited commits: {before} -> {after}")
+-    print(f"Manifest deletions: {sum(action in DELETE for action in files.values())} files, {gross} LOC")
+-    net = added - removed
+-    print(f"Changed-file LOC: {before_loc} before, {before_loc + net} after")
+-    print(f"Actual whole-range LOC: +{added} -{removed} = {net:+d} net ({binary} binary changes)")
++    print(f"Manifest deletions: {len(deleted)} files, {gross} LOC, {deleted.count(None)} binary")
++    print(f"Changed-file LOC: {before_loc} before, {after_loc} after")
++    print(f"Actual whole-range LOC: {after_loc - before_loc:+d} net ({binary} binary changes)")
+     print("Pow ledger deletion paths absent. Native jolt-wgpu WGSL inventory empty.")
+ 
+ 
+@@ -143,18 +146,27 @@ def main():
+     modes.add_argument("--dry-run", nargs="?", const="HEAD", metavar="BASELINE")
+     modes.add_argument("--audit", nargs=2, metavar=("BEFORE", "AFTER"))
+     args = parser.parse_args()
+-    manifest, files = load_manifest()
+     before = revision(args.dry_run if args.audit is None else args.audit[0])
+-    verify_baseline(before, tree(before), manifest, files)
+-    if args.audit is None:
+-        dry_run(before, files)
++    after = revision(args.audit[1]) if args.audit else None
++    if after:
++        try:
++            git("merge-base", "--is-ancestor", before, after)
++        except subprocess.CalledProcessError as error:
++            if error.returncode != 1:
++                raise
++            raise ValueError("BEFORE must be an ancestor of AFTER") from None
++    manifest, files = load_manifest(after or before)
++    before_paths = tree(before)
++    verify_baseline(before, before_paths, manifest, files)
++    if after:
++        audit(before, after, before_paths, tree(after), files, manifest.get("test_replacements", {}))
+     else:
+-        after = revision(args.audit[1])
+-        audit(before, after, tree(after), files)
++        dry_run(before, files)
++
+ 
+ 
+ if __name__ == "__main__":
+     try:
+         main()
+-    except (ValueError, subprocess.CalledProcessError) as error:
++    except (UnicodeDecodeError, ValueError, subprocess.CalledProcessError) as error:
+         raise SystemExit(f"U7 audit failed: {error}") from None
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+import os,subprocess as sp,tempfile,json
+from pathlib import Path
+d=Path(tempfile.mkdtemp())
+(d/'tools').mkdir()
+script=Path('tools/u7-retirement-audit.py')
+(d/script).write_bytes(script.read_bytes())
+man='tools/u7-retirement-manifest.json'
+(d/man).write_text('dirty')
+def git(*args,data=None):
+ return sp.check_output(['git',*args],cwd=d,input=data).decode().strip()
+git('init','-q','-b','fixture')
+def snapshot(files,parent=None):
+ os.environ['GIT_INDEX_FILE']=str(d/('index'+str(len(list(d.iterdir())))))
+ rows=''
+ for name,value in files.items():
+  oid=git('hash-object','-w','--stdin',data=value)
+  rows+=f'100644 {oid}\\t{name}\\n'
+ git('update-index','--index-info',data=rows.encode())
+ return git('commit-tree',git('write-tree'),'-m','fixture',*(['-p',parent] if parent else []))
+tests={f'test/dao/postgraphics/{i}.cljc':b'test' for i in range(21)}
+src=next(iter(tests))
+hist=snapshot(tests)
+def manifest(mapping):
+ return json.dumps(dict(baseline_test_inventory=hist,pow_sites=[],test_replacements=mapping,files=[['test-migrate' if k==src else 'test-keep',k,'fixture'] for k in tests]+[['delete','late','fixture']])).encode()
+binary=b'x'*9000+b'\\0'
+base=snapshot({**tests,man:manifest({}),'late':binary,'flip':b'1\\n2','rev':binary},hist)
+after={**{k:v for k,v in tests.items() if k"'!=src},man:manifest({src:'"'test/new.cljc'}),'flip':binary,'rev':b'1\\n2\\n3','test/new.cljc':b'test'}
+end=snapshot(after,base)
+def check(a,b,expected,ok=False):
+ r=sp.run(['python3',script,'--audit',a,b],cwd=d,capture_output=True,text=True)
+ out=r.stdout+r.stderr
+ assert (r.returncode==0)==ok and all(x in out for x in expected),out
+ print(out.strip().splitlines()[-2:] if ok else out.strip().splitlines()[-1])
+check(base,end,['4 before, 5 after','+1 net (3 binary changes)','1 files, 0 LOC, 1 binary'],True)
+check(base,snapshot({**after,man:manifest({})},base),[src])
+check(base,snapshot({**after,man:manifest({src:'test/missing'})},base),['missing: test/missing'])
+check(base,snapshot({**after,'late':binary},base),['still present: late'])
+check(base,snapshot(after),['ancestor'])
+check(end,base,['ancestor'])
+check(base,snapshot({**after,man:b'\\xff'},base),['U7 audit failed'])
+PY
+tools/u7-retirement-audit.py --dry-run 197771aa0 | tail -2; git status -sb" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 6014ms:
+['Actual whole-range LOC: +1 net (3 binary changes)', 'Pow ledger deletion paths absent. Native jolt-wgpu WGSL inventory empty.']
+U7 audit failed: rewrite or coverage path missing: test/dao/postgraphics/0.cljc
+U7 audit failed: rewrite or coverage path missing: test/missing
+U7 audit failed: retirement path still present: late
+U7 audit failed: BEFORE must be an ancestor of AFTER
+U7 audit failed: BEFORE must be an ancestor of AFTER
+U7 audit failed: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+Projected gross deletion: 33 files, 13474 LOC, 1 binary
+Execution requires owner ratification. Dry run only. Zero files changed.
+## feat/p3-closeout-prep...origin/feat/p3-closeout-prep [ahead 1]
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from datetime import datetime,timezone
+from pathlib import Path
+import json,subprocess
+out=subprocess.check_output(['tools/u7-retirement-audit.py','--dry-run'],text=True)
+now=datetime.now(timezone.utc)
+rows=json.loads(Path('tools/u7-retirement-manifest.json').read_text())['files']
+prior=json.loads(subprocess.check_output(['git','show','197771aa0:tools/u7-retirement-manifest.json']))['files']
+table='\\n'.join(f'| "'`{p}` | {a} | {e} |'"' for a,p,e in rows if [a,p,e] not in prior)
+assert len(table.splitlines())==13 and len(rows)==77
+p=Path('collab/dao-postgraphics/1797732600000-engineer-closeout-prep-r2.gpt-6.2-sol.findings.md')
+p.write_text(f\"\"\"Completed-GMT: {now:%Y-%m-%d %H:%M:%S} GMT
+Completed-Local: {now.astimezone():%Y-%m-%d %H:%M:%S %z}
+Coding-Agent: codex
+Model: gpt-6.2-sol
+
+# P3 close-out prep R2
+
+**PREP only. Execution requires owner ratification under [V:498](../../docs/design/dao.postgraphics.v11.md#L498).** No retirement ran and no files were deleted. The Mac demo, signed Flutter workload disposition, Canvas soak, standalone rebuilds and remaining umbrella gates still apply. Tooling commit "'`bf1ce7b0` on `feat/p3-closeout-prep` addresses review `1797731200000`. This report supersedes the affected rows and projection in [R1](1797730000000-engineer-closeout-prep.gpt-6.2-sol.findings.md), which retains the evidence key and original run.
+
+**Projected gross deletion falls from 33 files / 13,474 LOC to 31 files / 12,746 LOC** including one binary in both runs. The difference is 2 files and 728 LOC of retained DAO unit tests. The 11 new rewrite rows add 10,307 LOC to the rewrite inventory only. Actual net LOC and behavioral verification under [V:528](../../docs/design/dao.postgraphics.v11.md#L528) remain due at cutover.
+
+## Manifest changes
+
+P1-1 adds six surviving callers. P1-2 keeps direct math and packing coverage alongside raster. The 21 historical tests now comprise 3 deletion candidates, 15 migrations and 3 retained suites. P2-3 adds four native source/probe rows and the export documentation. The table gives every changed row in the [77-path manifest](../../tools/u7-retirement-manifest.json).
+
+| Path | Disposition | Evidence and cutover obligation |
+| --- | --- | --- |
+{table}
+
+### P2-3 integration checks beyond the historical inventory
+
+These checks carry forward R1'"'s peer, launcher, probe and dependency-graph gates. They add no projected deletions. Migrate dependencies and re-run the affected workloads or record an approved disposition at cutover.
+
+| Callers | Required check |
+| --- | --- |
+| "'`test/dao/gui/interaction_test.cljc`, `test/dao/host/number_jolt_test.jolt` | Replace lowering and validation imports respectively. Preserve interaction and numeric rejection assertions. |
+| `test/datomworld/demo/{{earth_moon_mac_test.cljc,window_resize_test.clj,windowed_skip_test.clj}}`, `src/cljc/datomworld/demo/earth_moon_mac.cljc` | Migrate binary, lowering and renderer references including quoted namespace bindings in the skip test. |
+| `src/cljd/datomworld/demo/{{earth_moon,solar_system,voxel}}.cljd` | Resolve Flutter GPU imports under the signed inventory and verify Canvas behavior. Refresh the GPU labels in `src/cljs/datomworld/demo/solar_system.cljs`. |
+| `demo/{{earth_moon_android,earth_moon_mac,postgraphics_mac,postgraphics_input}}.jolt`, `demo/{{postgraphics_input,postgraphics_input_check}}.cljc` | Rewire native dispatch, binary input and rendering. Check both input decoding and demo replay. |
+| `src/dev/jolt_j2_lane.clj`, `test/yin/vm/store_write_audit_test.clj` | Reconcile runner lists with surviving suites and review the lowering path in the store-write allowlist. |
+| `bench/postgraphics/{{p0_w2,p2_w2,p0_game,p0_sparse}}.cljc` | Map binary, lowering, mock and renderer benchmarks and both validation consumers. Preserve historical measurement scope. |
+| `tools/earth-moon-app/encode.clj`, `tools/earth-moon-android/render.clj`, `tools/chez-android/live-encode.clj` | Migrate binary, lowering and Jolt GPU references before rebuilding encoders. |
+| `tools/jolt-wgpu-build.sh`, `tools/earth-moon-{{app,ios,launcher-app}}/build.sh`, `tools/earth-moon-launcher-app/native/jolt_wgpu_abi.h` | Synchronize feature flags, relay ABI and export checks with Cargo and the surviving batch exports. |
+
+## Audit behavior and verification
+
+- **P2-1 and P3-3.** [The audit](../../tools/u7-retirement-audit.py) reads the manifest from the dry-run revision or audit AFTER commit. Dry-run revisions must contain the manifest. BEFORE must be an ancestor of AFTER. For every changed path with rename detection disabled, both committed blobs are counted independently. Any NUL anywhere marks a binary, which contributes zero LOC. Missing paths contribute zero. Text includes blank lines and an unterminated final line. Net is AFTER minus BEFORE across the entire range, including any metadata changes. Both gross summaries include binary counts. Invalid UTF-8 produces a controlled error.
+- **P2-2.** All 15 migrations currently require original paths. For an approved transplant, record the original path as a key in `test_replacements` and its verified destination test path as the value before the isolated range so metadata edits stay outside the measurement. The source remains `test-migrate`. Only that class allows substitution. AFTER must contain the declared destination. Path checks cannot establish assertion equivalence, which still needs independent coverage review.
+- **Checks.** A dry run at `197771aa0` reproduced R1. Synthetic Git snapshots with a dirty working manifest passed with a mapped test move, a NUL after 9,000 bytes, both binary/text transitions and unterminated lines (4 LOC before, 5 after, +1 net, 3 binary changes). Unmapped moves, missing destinations, a surviving deletion target, reversed and unrelated ranges and invalid UTF-8 all failed as expected. No project cutover was simulated against the live tree.
+
+## Upgrade and transfer corrections
+
+- **P3-1.** The local `v30.0.1:CHANGELOG.md` credits [#9819](https://github.com/gfx-rs/wgpu/pull/9819) for resolving Metal color-space constants dynamically. §6.5'"'s #10067 remains an unverified issue reference.
+- **P3-2.** For [#9351](https://github.com/gfx-rs/wgpu/pull/9351) in v30+, surviving "'`native/jolt-wgpu/src/batch/execute.rs:1803–1807` passes `&buffers` to `VertexState`. Build optional layout slots and wrap each populated layout in `Some(...)` during the upgrade. The pin is unchanged.
+- **P3-4.** Outside the WGSL ledger, GLSL `src/shaders/simple_mesh.frag:23,29` uses sRGB powers 2.4 and 1/2.4. It remains `owner-delete`. Review both transfers if Flutter GPU survives.
+
+## Committed dry run
+
+```text
+$ tools/u7-retirement-audit.py --dry-run bf1ce7b0
+{out.rstrip()}
+```
+""")
+PY
+head -4 collab/dao-postgraphics/1797732600000*; git status --short; git remote -v | head -2' in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 1837ms:
+Completed-GMT: 2026-12-21 18:39:30 GMT
+Completed-Local: 2026-12-22 01:39:30 +0700
+Coding-Agent: codex
+Model: gpt-6.2-sol
+?? collab/dao-postgraphics/1797732600000-engineer-closeout-prep-r2.gpt-6.2-sol.findings.md
+origin	git@github.com:sonwh98/datomworld.git (fetch)
+origin	git@github.com:sonwh98/datomworld.git (push)
+
+codex
+The synthetic checks passed, including rejection of reversed and unrelated commits, missing test replacements, and a surviving deletion target. I’ve written the findings and will push the two commits to `feat/p3-closeout-prep`, then verify the remote tip.
+exec
+/bin/zsh -lc "git add collab/dao-postgraphics/1797732600000-engineer-closeout-prep-r2.gpt-6.2-sol.findings.md && git diff --cached --check && git commit -m 'Record R2 U7 dependency checks and revised dry-run projection' && git push origin HEAD:refs/heads/feat/p3-closeout-prep && git ls-remote origin refs/heads/feat/p3-closeout-prep" in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 8561ms:
+[feat/p3-closeout-prep 7aa0cf3d] Record R2 U7 dependency checks and revised dry-run projection
+ 1 file changed, 105 insertions(+)
+ create mode 100644 collab/dao-postgraphics/1797732600000-engineer-closeout-prep-r2.gpt-6.2-sol.findings.md
+To github.com:sonwh98/datomworld.git
+   197771aa0..7aa0cf3dc  HEAD -> feat/p3-closeout-prep
+7aa0cf3dc1d0be94005a7b0ff447b2a19901093e	refs/heads/feat/p3-closeout-prep
+
+exec
+/bin/zsh -lc 'git status -sb; git diff --name-status 197771aa0 HEAD; git diff --check 197771aa0 HEAD; tools/u7-retirement-audit.py --dry-run | tail -2' in /Users/sto/workspace/datomworld-closeout-prep
+ succeeded in 1437ms:
+## feat/p3-closeout-prep...origin/feat/p3-closeout-prep
+A	collab/dao-postgraphics/1797732600000-engineer-closeout-prep-r2.gpt-6.2-sol.findings.md
+M	tools/u7-retirement-audit.py
+M	tools/u7-retirement-manifest.json
+Projected gross deletion: 31 files, 12746 LOC, 1 binary
+Execution requires owner ratification. Dry run only. Zero files changed.
+
+codex
+Completed R2 and pushed to `feat/p3-closeout-prep`. All reviewer findings addressed.
+
+- Added 11 rewrite entries and retained direct math and packing test coverage.
+- Hardened the audit and verified it against synthetic Git snapshots.
+- Updated the upgrade corrections and cutover dependency inventory.
+
+**Dry-run results**
+
+| | R1 | R2 | Delta |
+|---|---:|---:|---:|
+| Projected files | 33 | 31 | −2 |
+| Projected LOC | 13,474 | 12,746 | −728 |
+
+Commits `bf1ce7b0` and `7aa0cf3d` pushed and verified. Working tree clean.
+
+[Read the R2 findings](collab/dao-postgraphics/1797732600000-engineer-closeout-prep-r2.gpt-6.2-sol.findings.md)
+
+**PREP only.** Nothing deleted, no retirement executed, no master operations. Owner ratification remains required.
+tokens used
+41,010
+Completed R2 and pushed to `feat/p3-closeout-prep`. All reviewer findings addressed.
+
+- Added 11 rewrite entries and retained direct math and packing test coverage.
+- Hardened the audit and verified it against synthetic Git snapshots.
+- Updated the upgrade corrections and cutover dependency inventory.
+
+**Dry-run results**
+
+| | R1 | R2 | Delta |
+|---|---:|---:|---:|
+| Projected files | 33 | 31 | −2 |
+| Projected LOC | 13,474 | 12,746 | −728 |
+
+Commits `bf1ce7b0` and `7aa0cf3d` pushed and verified. Working tree clean.
+
+[Read the R2 findings](collab/dao-postgraphics/1797732600000-engineer-closeout-prep-r2.gpt-6.2-sol.findings.md)
+
+**PREP only.** Nothing deleted, no retirement executed, no master operations. Owner ratification remains required.

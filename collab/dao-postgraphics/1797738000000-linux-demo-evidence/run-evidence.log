@@ -1,0 +1,12 @@
+mise WARN  missing: flutter@3.52.0-0.2.pre
+RUN-RC=0
+PHASE encode tick=0
+EARTH_MOON_LINUX_ENCODE commands-bytes= 580  commands-chk= 1230933231  draws= 3  kinds= [:earth :moon :ring]
+EARTH_MOON_LINUX_ENCODE manifest-chars= 2333
+EARTH_MOON_LINUX_ENCODE wrote frame-manifest.edn frame-commands.hex
+PHASE render tick=0
+EARTH_MOON_LINUX_ATTACH facts= [{:event :wgpu/surface-reconfigured, :surface-epoch 1, :width 800, :height 600, :surface-format 1, :req/id 0, :device-epoch 1}]
+EARTH_MOON_LINUX_FILE_MATCH commands-bytes= 580  commands-chk= 1230933231
+EARTH_MOON_LINUX_SUBMIT facts= [{:event :wgpu/frame-presented, :req/id 1, :device-epoch 1}]
+EARTH_MOON_READBACK tick= 0  lit= [29.13140311804009 77.15367483296214 129.46547884187083]  shadow= [0.5217391304347826 2.152173913043478 14.717391304347826]  hemisphere= PASS  texture-tint= PASS
+EARTH_MOON_LINUX_READBACK bytes= 1920000  chk= 1658920712

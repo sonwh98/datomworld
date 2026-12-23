@@ -1,0 +1,24 @@
+The deliverables are complete to the extent this seat can execute. Final state check of the worktree surface was already verified by the executor (exactly the three intended files plus the findings file now). Summary:
+
+## Done
+
+**Survey (brief step 1)** — the honest path is **offscreen, not windowed**:
+- `dao.sdl3` (`src/jolt/dao/sdl3/sdl3.jolt`) is macOS AppKit + Win32 only — no X11/Wayland shim exists, so a windowed Linux run would need new architecture (forbidden this round).
+- The Linux offscreen path is real: `tools/jolt-wgpu-build.sh` builds a Linux headless demo `.so` (`legacy-abi,test-readback`); `context.rs` attach kind 2 = `SURF_HEADLESS` (empty handle); `demo/postgraphics_input.jolt --headless` already uses it; the Android `render.clj` proves the encode → attach → submit → readback → oracle shape on the same feature set.
+
+**Delivered glue** (tools-only + task glue; no `src/` or test changes):
+- `tools/earth-moon-linux/render.clj` — `encode|render|orbit`, byte-compatible manifest/checksums with Android; orbit leg injects the **test-anchored drag** from `earth_moon_input_test.cljc` through the shared `em-input` controller (expected yaw −π/8, pitch 0; oracle asserted on base frames, informational under orbit).
+- `tools/earth-moon-linux/run.sh` — `--tick/--frames/--orbit`, DISPLAY survey, per-frame sha256, PNG conversion, orbit-pixels-distinct gate.
+- `bb.edn` — `demo:earth-moon-linux` task (92 tasks, parses).
+
+**Verified locally under the pinned jolt** (codex executor lane, 6/6): `bash -n` ✓, Python converter syntax ✓, bb.edn parse ✓, full require-chain/analyzer load → `LAYOUT PASS actual= 1` ✓, CPU-only orbit probe → `ORBIT_PROBE camera= {:yaw -0.3926990816987242, :pitch 0.0} … PASS` ✓, worktree surface exactly as intended ✓.
+
+## Blocked (honest handback, per the brief's no-shell clause)
+
+This session has no shell (`run_shell_command`/`monitor` off). The codex executor's sandbox denied **ssh/DNS** (`Could not resolve hostname shiva.stigmergy.systems: -65563`) and **shared-.git writes** (`index.lock: Operation not permitted`); the `claude-code` adapter is not installed (`ENOENT`). No workaround attempted. Therefore:
+- **The shiva GPU run did not happen** — no EARTH_MOON readback lines, PNGs, or frame sha256s exist yet, and none are claimed.
+- **Commit + push did not happen** — the three files are applied in the worktree (exec bit set), uncommitted.
+
+## Deliverable
+
+`collab/dao-postgraphics/1797738000000-engineer-linux-earth-moon-demo.qwen.findings.md` (artifact) — real clock headers, survey evidence, verbatim verification outputs, execution-path disclosure, the honest windowed-vs-offscreen statement, and copy-pasteable handback: **(A)** commit/push commands, **(B)** scp-based shiva run (zero git-state change in the shared `d13` clone) with build-if-missing steps and detach/poll pattern, **(C)** evidence retrieval + expected acceptance lines. No master ops anywhere.
