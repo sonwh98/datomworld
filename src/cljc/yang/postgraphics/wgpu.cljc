@@ -11,7 +11,8 @@
             [yang.postgraphics.wgpu.ui :as ui]
             [yang.postgraphics.wgpu.text :as text]
             [yang.postgraphics.wgpu.packing :as packing]
-            [yang.stage :as stage]))
+            [dao.stream.flow :as flow]
+            [dao.stream.pipe :as pipe]))
 
 
 (defn- check
@@ -247,13 +248,13 @@
           (recur (filterv (complement ready?) todo) (into artifacts (map (partial compile-member pins)) ready)))
         (let [record (assoc pins :artifacts artifacts)]
           (check (<= (bytes/length (jing/canonical-bytes record)) 67108864) :artifact-size)
-          [[:yang.postgraphics/artifact (assoc record :output (address record))]
-           [:yang.postgraphics/diagnostic {:status :ok :source (:source pins)}]])))))
+          [[:artifact (assoc record :output (address record))]
+           [:diagnostic {:status :ok :source (:source pins)}]])))))
 
 
 (defn transform
-  "One finite generation per run. A seal prepares output, held privately
-   until the physical tail proves no later member or duplicate seal."
+  "Emit both provisional records at seal or complete. Keep reading so any
+   trailing item faults the generation."
   [{:keys [pins generation members sealed bytes-used] :as state} item]
   (check (not sealed) :after-seal)
   (check (= generation (:generation item)) :generation)
@@ -263,32 +264,32 @@
     (case (:kind item)
       :complete (do (check (and (empty? members) (vector? (:members item))
                                 (<= (count (:members item)) 4096)) :membership)
-                    [(assoc state :sealed true) (compile-set pins (:members item))])
+                    {::flow/state (assoc state :sealed true)
+                     ::flow/emit (compile-set pins (:members item))})
       :seal (do (check (= (count members) (:count item)) :seal-count)
-                [(assoc state :sealed true :prepared (compile-set pins members) :members []) []])
+                {::flow/state (assoc state :sealed true :members [])
+                 ::flow/emit (compile-set pins members)})
       (do (check (< (count members) 4096) :generation-size)
-          [(update state :members conj item) []]))))
+          {::flow/state (update state :members conj item)}))))
 
 
-(defn open-stage
-  [in outs generation pins]
-  (stage/open in outs {:pins pins :generation generation :members [] :bytes-used 0}))
+(defn stage
+  [generation pins]
+  {:fn 'yang.postgraphics.wgpu/transform :reducer true :result :control
+   :init {:pins pins :generation generation :members [] :bytes-used 0}})
 
 
-(defn advance
-  [run]
-  (if (#{:fault :end} (:status run))
-    run
-    (try
-      (let [next-run (stage/step run transform)
-            {:keys [sealed prepared]} (:state next-run)]
-        (cond
-          (not= :end (:status next-run)) next-run
-          (not sealed) (assoc next-run :status :fault :reason :premature-end)
-          prepared (stage/step (-> next-run (assoc :outbox prepared) (update :state dissoc :prepared)) transform)
-          :else next-run))
-      (catch #?(:cljd Object :cljs :default :default Exception) e
-        (assoc run :status :fault :reason (or (:reason (ex-data e)) (:outcome (ex-data e)) :compile))))))
+(defn evaluate
+  "Run a finite collection or ended readable through optional upstream stages
+   and one WGPU reducer. Consumers may commit :out only on ::flow/disposition
+   :complete with exactly one expected [:artifact a] and its [:diagnostic d].
+   Any :partial commits nothing, even with both provisional records present.
+   On :complete without an artifact the consumer reports :premature-end."
+  [{:keys [input generation pins upstream fns sink]}]
+  (pipe/evaluate (merge {:input input
+                         :pipe (apply list '-> (conj (vec upstream) (stage generation pins)))
+                         :fns (assoc fns 'yang.postgraphics.wgpu/transform transform)}
+                        (if sink {:sink sink} {:collect true}))))
 
 
 (defn project
