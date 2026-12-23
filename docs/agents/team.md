@@ -237,6 +237,12 @@ Routine review applies only when independent; architectural or security review
 is mandatory when the role or risk requires it. For operational procedures, see
 the [`Lead Engineering Orchestrator`](./roles/orchestrator.md).
 
+**Quality measure — malleability** ([`malleability.md`](./malleability.md)): every role's
+output is judged by evolutionary fitness — bounded complexity (2–5 public entry points per
+namespace), high cohesion / loose coupling (measured via `clj ./bin/analyze-deps.clj`), and
+public/private hygiene (`defn-` unless externally called). The Architect governs it
+(`roles/architect.md`) and the Reviewer verifies it (`roles/reviewer.md`).
+
 **Reviewer bench and parallel-lane scheduling** (2026-10-26 owner ruling,
 after the jolt lane's throughput review):
 
