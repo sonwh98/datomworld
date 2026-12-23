@@ -7,7 +7,9 @@
    diagnostic. Sizes are canonical CBOR bytes, including the fact envelope.
    An override declares :max-fact-bytes and :max-diagnostic-bytes using the
    same units. The caller owns that stream's retention and any rotation."
-  (:require [dao.nao.wgpu.word :as word]))
+  (:require [dao.nao.wgpu.boundary :as boundary]
+            [dao.nao.wgpu.word :as word]
+            [dao.stream :as stream]))
 
 
 (defn- ok?
