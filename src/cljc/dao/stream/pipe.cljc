@@ -310,3 +310,61 @@
         (finally
           (stream/close! lifecycle)
           (stream/close! settlement))))))
+
+
+#?(:clj
+   (defmacro pipe
+     "Run (pipe input stage*), optionally prefixed by {:streams names :fns fns}.
+      Bind dao.stream.pipe as flow to spell this flow/pipe. For example:
+
+        (pipe [1 2 3] inc #(* 2 %) :results)
+        (pipe {:streams {:in source :out writer}} :in inc :out)
+
+      Declare only boundaries. An unnamed or undeclared output collects, an
+      undeclared input starts empty. Interior keywords name the anonymous
+      memory logs evaluate already places between stages. A final writer
+      may also be supplied directly.
+
+      JVM and Jolt source compilation captures closed stage expressions at expansion
+      (including factories like partial). Use trusted forms. Locals and
+      target-compiled forms (CLJS, CLJD, AOT) construct values on the target.
+      Only evaluate invokes stage bodies, with its usual A9 semantics."
+     [input & stages]
+     (let [opts? (and (map? input) (or (contains? input :streams) (contains? input :fns)))
+           opts (when opts? input)
+           input (if opts? (first stages) input)
+           stages (if opts? (rest stages) stages)
+           output (when (keyword? (last stages)) (last stages))
+           stages (if output (butlast stages) stages)
+           ;; One interior name denotes the log already shared by the
+           ;; adjacent stages. Two names in succession need a copy stage.
+           stages (loop [forms (seq stages) boundary? true acc []]
+                    (if forms
+                      (let [form (first forms)]
+                        (if (keyword? form)
+                          (recur (next forms) true (cond-> acc boundary? (conj 'identity)))
+                          (recur (next forms) false (conj acc form))))
+                      (cond-> acc boundary? (conj 'identity))))
+           ;; JVM constants cannot encode arbitrary closures (e.g. partial).
+           ;; Keep captured values in a private caller var, never serialize
+           ;; them into another target's code or an AOT class.
+           target? (or (:ns &env) (:nses &env) *compile-files*)
+           capture (fn [form]
+                     (if (or target? (some #(contains? &env %) (tree-seq coll? seq form)))
+                       form
+                       (let [sym (with-meta (gensym "pipe_stage__") {:private true})]
+                         (intern *ns* sym (eval form))
+                         sym)))
+           stages (mapv capture stages)
+           names (gensym "streams")
+           source (if (keyword? input) `(get ~names ~input []) input)
+           sink (when output `(get ~names ~output))]
+       `(let [~names ~(:streams opts)
+              stages# [~@stages]
+              writer?# (and ~(nil? output) (stream/writer? (peek stages#)))
+              sink# (if writer?# (peek stages#) ~sink)
+              steps# (if writer?# (pop stages#) stages#)]
+          (evaluate (merge {:input ~source
+                            :pipe (apply list '~'-> (if (seq steps#) steps# [identity]))
+                            :fns ~(:fns opts)}
+                           (if (some? sink#) {:sink sink#} {:collect true})))))))

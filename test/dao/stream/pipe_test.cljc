@@ -8,7 +8,8 @@
     [dao.stream :as stream]
     [dao.stream.flow :as flow]
     [dao.stream.memory-log :as log]
-    [dao.stream.pipe :as pipe]))
+    [dao.stream.pipe :as pipe])
+  #?(:cljs (:require-macros [dao.stream.pipe])))
 
 
 (defn- memory-handle
@@ -459,3 +460,57 @@
     (is (= 2 (count @logs)))
     (doseq [handle @logs]
       (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! handle :probe)))))))
+
+
+(deftest pipe-data-and-unary-stages
+  (is (= [4 6 8] (commit-gate (pipe/pipe [1 2 3] inc #(* 2 %) :results) [4 6 8])))
+  (is (= [6] (:out (pipe/pipe [1 :seal 2 :complete 3]
+                               #(when (even? %) %)
+                               (partial * 3)))))
+  (let [source (memory-handle)]
+    (stream/append! source 7)
+    (stream/close! source)
+    (is (= [8] (:out (pipe/pipe source inc))))))
+
+
+(deftest pipe-stream-references
+  (is (= [] (commit-gate (pipe/pipe :numbers inc :results) [])))
+  (is (= [4] (:out (pipe/pipe [1] inc :middle #(* 2 %) :results))))
+  (let [sink (memory-handle)
+        names {:numbers [1 2] :results sink}
+        result (pipe/pipe {:streams names} :numbers inc :results)]
+    (is (= :complete (::flow/disposition result)))
+    (is (= [2 3] (drain sink)))
+    (pipe/pipe [4] inc sink)
+    (is (= [2 3 5] (drain sink)))
+    (stream/close! sink)))
+
+
+(deftest pipe-mixed-reducer
+  (is (= [[:artifact [:a]] [:diagnostic {:sealed true}]]
+         (:out (pipe/pipe {:fns {'app/render render-step}}
+                          [:a :seal] render-stage identity))))
+  (is (= [4 6]
+         (:out (pipe/pipe [1 2] inc
+                          {:reducer true :result :control
+                           :fn (fn [state item]
+                                 {::flow/state state ::flow/emit [(* 2 item)]})}
+                          :out)))))
+
+
+#?(:cljd nil
+   :clj
+   (do
+     (defn- captured-stage [x] (inc x))
+
+     (deftest pipe-expansion-captures-values
+       (let [original captured-stage]
+         (with-redefs [captured-stage dec
+                       pipe/evaluate identity]
+           (let [opts (pipe/pipe [1] captured-stage #(throw (ex-info "called" {})))
+                 stages (:pipe opts)]
+             (is (= [1] (:input opts)))
+             (is (list? stages))
+             (is (= '-> (first stages)))
+             (is (identical? original (second stages)))
+             (is (fn? (last stages)))))))))
