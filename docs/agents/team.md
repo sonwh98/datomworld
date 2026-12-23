@@ -44,6 +44,8 @@ templates — adjust scope and rigor in the brief per flavor, not the file.
 
 ## Available Subscriptions & Cost Constraints
 
+**Active roster (owner directive 2026-12-23): codex, qwen code cli, and agy models only — for all roles.** GLM, DeepSeek and Muse are out of the routing pool; Claude remains cancelled. The Model Strengths table below is retained as capability reference for the active families.
+
 The Orchestrator routes work using these cost profiles. Flat subscriptions are preferred; metered models are reserved for tasks explicitly requiring them.
 
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
@@ -69,7 +71,7 @@ The Orchestrator routes work using these cost profiles. Flat subscriptions are p
 |                 |                                        | wrong); monitor the shared pool for cuts instead of serializing dispatches. Independent parallel         |
 |                 |                                        | capacity is codex | glm.|
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
-| deepseek        | Metered: Pay-by-token                  | Flash: $0.14/M in, $0.28/M out. Pro: $0.435/M in, $0.87/M out.                                              |
+| deepseek        | Out of routing (2026-12-23)            | Owner directive: codex / qwen code cli / agy only.                                                          |
 |                 |                                        | Off-peak (10:00-01:00, 04:00-06:00 UTC & wknds) is 50% cheaper.                                             |
 |                 |                                        | Cache hits are ~50x cheaper. Reserve for necessary work.                                                    |
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
@@ -129,13 +131,13 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 |                             | roles (paired with Hydrogen/Flash executors), and tool-heavy       | cryptographic sign-offs (use Carbon/Astra).                          |
 |                             | agentic workflows.                                                 |                                                                     |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `glm-5.3-flash`             | High performance at a lower computational cost; steep discounts    | Limited complex reasoning on novel architectures; self-assessment   |
+| `glm-5.3-flash` (out of routing 2026-12-23) | High performance at a lower computational cost; steep discounts    | Limited complex reasoning on novel architectures; self-assessment   |
 |                             | off-peak and weekend boosts. Excels when claims are checkable      | is unreliable — judge it behaviorally. **Avoid for:** Core          |
 |                             | against an authority: evidence gathering, citation verification,   | architecture, unbounded design authorship, peak-hour execution if   |
 |                             | reconciliation, protocol discipline. **Best for:** Scoped          | budget is tight.                                                    |
 |                             | subagents, bounded searches, QA spot-checks, verification seats.   |                                                                     |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `glm-5.4`                   | Loop Transformer flagship (released 2026-11-23): 28 layers of the     | Vendor-acknowledged "marathon thinking" loops; slow/quota-heavy      |
+| `glm-5.4` (out of routing 2026-12-23) | Loop Transformer flagship (released 2026-11-23): 28 layers of the     | Vendor-acknowledged "marathon thinking" loops; slow/quota-heavy      |
 |                             |  GLM-5 base looped for two iterations; ~2T-3T-class reasoning at     | when stuck — budget it. API and open weights not yet available      |
 |                             |  750B; 1M context; new vision input (code-driven video, games, 3D,   | (Coding Plan only; on this seat only the Individual Coding         |
 |                             | CAD); 10-14% shorter thinking than 5.3. **Best for:** Hardest        | Plan serves it; idle/highspeed pools still 5.3). No benchmark       |
@@ -166,12 +168,12 @@ The following guide details the strengths, weaknesses, and optimal use cases for
 |                             | reasoning. **Best for:** Complex implementation, code review,      | high-volume tasks (use Luna/Flash).                                 |
 |                             | debugging, and everyday multi-step agentic workflows.              |                                                                     |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `muse-wonder-1.0`           | Flagship Muse (Meta) model; the model behind the Muse              | Heavier and slower than Spark. **Avoid for:** High-volume trivial   |
+| `muse-wonder-1.0` (out of routing 2026-12-23) | Flagship Muse (Meta) model; the model behind the Muse              | Heavier and slower than Spark. **Avoid for:** High-volume trivial   |
 |                             | orchestrator seat in this repo: long-horizon agentic coding,       | edits, extraction, or latency-sensitive loops; use                  |
 |                             | multi-file implementation, and deep cross-checking.                | `muse-spark-1.3` instead.                                           |
 |                             | **Best for:** Orchestration, complex implementation, deep review.  |                                                                     |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
-| `muse-spark-1.3`            | Fast Muse lane; the auxiliary/helper model inside Muse             | Lighter reasoning than Wonder. **Avoid for:** Hardest architecture, |
+| `muse-spark-1.3` (out of routing 2026-12-23) | Fast Muse lane; the auxiliary/helper model inside Muse             | Lighter reasoning than Wonder. **Avoid for:** Hardest architecture, |
 |                             | sessions. **Best for:** Scoped subagent work, bounded searches,    | security sign-offs, or subtle invariant proofs; escalate to         |
 |                             | routine QA, extraction, and fast iteration.                        | `muse-wonder-1.0`.                                                  |
 +-----------------------------+--------------------------------------------------------------------+---------------------------------------------------------------------+
@@ -246,10 +248,10 @@ public/private hygiene (`defn-` unless externally called). The Architect governs
 **Reviewer bench and parallel-lane scheduling** (2026-10-26 owner ruling,
 after the jolt lane's throughput review):
 
-- **The standing reviewer bench** is the families above. The independence
-  rule is unchanged: the reviewer must be a different model family from the
-  author. (Kimi was removed from the bench 2026-12-21: membership stopped
-  by owner.)
+- **The standing reviewer bench** (2026-12-23 owner directive): **GPT (codex),
+  Qwen, Gemini (agy)** only — GLM, DeepSeek and Muse removed; Kimi was removed
+  2026-12-21. The independence rule is unchanged: the reviewer must be a
+  different model family from the author.
 - **Parallel-lane scheduling**: when slice N lands on its branch, slice N+1's
   implementation dispatches immediately and slice N's review runs
   concurrently. Gate: review N must complete **before slice N+1 merges** — a
