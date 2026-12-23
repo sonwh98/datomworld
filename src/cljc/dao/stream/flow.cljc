@@ -7,7 +7,6 @@
     [dao.stream :as stream]
     [dao.stream.literal :as literal]
     [dao.stream.memory-log :as log]
-    [dao.stream.ringbuffer :as ring]
     [dao.stream.seq :as streams])
   #?(:cljs (:require-macros [dao.stream.flow :refer [pipe]])))
 
@@ -1293,26 +1292,22 @@
 
 #?(:clj
    (defmacro pipe
-     "Build an inert expression. Closed interpreter forms capture their values
-      at macro expansion on the JVM. Locals and cross-compiled forms construct
-      values on the target. Only evaluate pumps the pipe."
+     "Capture positions once in caller order. Only evaluate runs the stages."
      [& positions]
-     (let [target? (or (:ns &env) (:nses &env) *compile-files*)
-           capture (fn [form]
-                     (if (or target? (keyword? form)
-                             (some #(contains? &env %) (tree-seq coll? seq form)))
-                       form
-                       ;; Arbitrary closures cannot be embedded in JVM bytecode.
-                       (let [sym (with-meta (gensym "pipe_stage__") {:private true})]
-                         (intern *ns* sym (eval form))
-                         sym)))]
-       `(list '~'-> ~@(take 1 positions) ~@(mapv capture (rest positions))))))
+     `(list '~'-> ~@positions)))
+
+
+(defn stateful
+  "Build an explicit control reducer with per-evaluation initial state."
+  [reducer init]
+  (when-not (callable? reducer) (reject-pipe! ::invalid-pipe {}))
+  {:fn reducer :reducer true :result :control :init init})
 
 
 (defn- lower-stage
   "A9: consume control markers here, outside the unary function."
   [stage]
-  (if (and (fn? stage) (not (::reducer (meta stage))))
+  (if (and (callable? stage) (not (::reducer (meta stage))))
     {:reducer true :result :control
      :fn (fn [state item]
            (let [v (when-not (contains? #{:seal :complete} item) (stage item))]
@@ -1320,8 +1315,6 @@
     stage))
 
 
-;; V1 reserves dao.stream.flow for engine fields. Keep generated IDs and
-;; the borrowed writer marker outside that namespace.
 (defn- anonymous-id
   []
   (keyword "dao.stream.flow.internal" (str (gensym "stream"))))
@@ -1335,31 +1328,37 @@
     (if xs
       (let [x (first xs)
             stream? (keyword? (peek path))]
-        (when-not (or (keyword? x) (fn? x) (map? x))
+        (when-not (or (keyword? x) (callable? x) (map? x))
           (reject-pipe! ::invalid-pipe {:position x}))
         (recur (cond-> path
                  (and stream? (keyword? x)) (conj {:fn identity})
                  (and (not stream?) (not (keyword? x))) (conj (anonymous-id))
                  true (conj (lower-stage x)))
                (next xs)))
-      (cond
-        (= 1 (count path)) (conj path {:fn identity} (anonymous-id))
-        (keyword? (peek path)) path
-        :else (conj path (anonymous-id))))))
+      path)))
 
 
-(defn- spec?
+(defn- handle?
   [x]
-  (and (map? x) (contains? x :dao.stream/type)))
+  (or (stream/reader? x) (stream/writer? x)
+      (stream/descriptor? x) (stream/closable? x)))
+
+
+(defn- creation-spec
+  [value]
+  (when (and (map? value) (= 1 (count value)) (contains? value ::literal/value))
+    (let [spec (::literal/value value)]
+      (when-not (and (literal/stream-literal? value)
+                     (= :creation-spec (literal/classify value))
+                     (= log/transport-type (:dao.stream/type spec))
+                     (= :complete (get spec ::retention :complete)))
+        (reject-pipe! ::invalid-pipe {}))
+      spec)))
 
 
 (defn- declaration
   [id binding boundary]
-  (let [spec (cond
-               (spec? binding) (dissoc binding :dao.stream.flow.internal/borrowed)
-               (and (not= :ingress boundary) (stream/writer? binding))
-               {:dao.stream/type log/transport-type :dao.stream.flow.internal/borrowed id}
-               :else {:dao.stream/type log/transport-type})]
+  (let [spec (or binding {:dao.stream/type log/transport-type})]
     (when (and (contains? spec ::boundary) (not= boundary (::boundary spec)))
       (reject-pipe! ::invalid-boundary {:stream id}))
     (literal/stream-literal (cond-> spec boundary (assoc ::boundary boundary)))))
@@ -1375,52 +1374,31 @@
    :interpreters [(apply list '-> (map #(if (keyword? %) (literal/stream-literal %) %) path))]})
 
 
-(defn- borrow
-  "Expose a caller-owned log without its close capability. Flow records
-   its tail cursor at settlement and leaves the owner open."
-  [handle]
-  (when-not (and (stream/reader? handle) (stream/writer? handle) (stream/descriptor? handle))
-    (reject-pipe! ::invalid-handle {}))
-  {:dao.stream/outcome :dao.stream/ok
-   :dao.stream/handle
-   (reify
-     stream/IDaoStreamDescriptor
-     (descriptor [_] (stream/descriptor handle))
+(def ^:private pipe-transports
+  {log/transport-type
+   {:clean-failure? true :durable-identity? false
+    :immediately-readable? true :requires-remote-evidence? false
+    :retention-classes #{:complete} :dao.stream/create log/create!}})
 
 
-     stream/IDaoStreamReader
-
-     (cursor [_ anchor] (stream/cursor handle anchor))
-
-     (next [_ cursor] (stream/next handle cursor))
-
-
-     stream/IDaoStreamWriter
-
-     (append! [_ value] (stream/append! handle value)))})
-
-
-(defn- transports
-  [bindings]
-  (let [caps {:clean-failure? true :durable-identity? false
-              :immediately-readable? true :requires-remote-evidence? false}]
-    {log/transport-type
-     (assoc caps :retention-classes #{:complete}
-            :dao.stream/create (fn [spec]
-                                 (if-let [id (:dao.stream.flow.internal/borrowed spec)]
-                                   (borrow (get bindings id))
-                                   (log/create! spec))))
-     ring/transport-type
-     (assoc caps :retention-classes #{:evicting-snapshot :evicting-command-with-reconcile}
-            :dao.stream/create ring/create!)}))
+(defn- deliver!
+  [sink records]
+  (every? (fn [item]
+            (loop [remaining 64]
+              (case (append-class (attempt #(stream/append! sink item)) false)
+                :accepted true
+                :retry (if (> remaining 1) (recur (dec remaining)) false)
+                false)))
+          records))
 
 
-(defn- write-collection!
-  [writer input]
-  (doseq [value input]
-    (let [r (stream/append! writer value)]
-      (when-not (= :dao.stream/ok (:dao.stream/outcome r))
-        (reject-pipe! ::input-write-failed {:result r})))))
+(defn- publish-input!
+  [settlement source writer values]
+  (let [fault (cond
+                (not (vector? values)) {:code ::input-exhausted}
+                (not (every? #(stream-ok? (attempt (fn [] (stream/append! writer %)))) values))
+                {:code ::input-write-failed})]
+    (streams/signal! settlement source writer fault)))
 
 
 (defn- drain-input!
@@ -1470,8 +1448,10 @@
 (defn- pump
   [runtime]
   (loop [rt runtime steps max-pump-steps]
-    (let [result (step! rt)]
+    (let [result (attempt #(step! rt))]
       (cond
+        (nil? (:runtime result)) [rt false]
+
         (and (settled? (:runtime result)) (not (:busy? result)))
         [(:runtime result) true]
 
@@ -1482,110 +1462,153 @@
 
 (defn- close-flow!
   [runtime]
-  (loop [rt runtime attempts max-close-attempts]
-    (let [result (close! rt)]
-      (cond
-        (= ::ok (::outcome result)) result
-        (<= attempts 1) result
-        :else (recur (:runtime result) (dec attempts))))))
+  (loop [rt runtime attempts max-close-attempts notes []]
+    (let [result (close! rt)
+          notes (into notes (:diagnostics result))]
+      (if (and (= ::pending (::outcome result)) (> attempts 1))
+        (recur (:runtime result) (dec attempts) notes)
+        (assoc result :diagnostics notes)))))
 
 
 (defn- observe
-  "Read from the boot cursor through the settled tail, including borrowed logs."
-  [{:keys [handle disposition]} cursor]
-  (let [tail (::tail-cursor disposition)]
-    (loop [cursor cursor out []]
-      (cond
-        (nil? cursor) nil
-        (= cursor tail) out
-        :else
-        (let [r (stream/next handle cursor)]
-          (when (stream/valid-outcome? :next r)
-            (case (:dao.stream/outcome r)
-              :dao.stream/ok (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
-              :dao.stream/end (when-not tail out)
-              nil)))))))
+  "Owned memory logs retain their complete history through close. A pending
+   close can leave an open tail, so stop at blocked as well as end."
+  [handle]
+  (let [minted (attempt #(stream/cursor handle :dao.stream/oldest))]
+    (loop [cursor (:dao.stream/cursor minted) out []]
+      (if (nil? cursor)
+        {:records out :failed? true}
+        (let [r (attempt #(stream/next handle cursor))]
+          (case (:dao.stream/outcome r)
+            :dao.stream/ok (recur (:dao.stream/cursor r) (conj out (:dao.stream/value r)))
+            :dao.stream/end {:records out}
+            :dao.stream/blocked {:records out :open? true}
+            {:records out :failed? true}))))))
+
+
+(defn- batch-result
+  [rt closed pumped? values ids target sink]
+  (let [pending? (= ::pending (::outcome closed))
+        runtime (:runtime closed rt)
+        observations (into {} (for [[name id] ids]
+                                [name (observe (get-in runtime [:streams id :handle]))]))
+        records (into {} (for [[name observation] observations]
+                           [name (:records observation)]))
+        ;; Lifecycle includes dispositions published during the last close!
+        ;; turn, even when v1 returns ::ok without a successor runtime.
+        lifecycle (observe (:lifecycle runtime))
+        reasons (concat (map ::reason (:records lifecycle))
+                        (map #(get-in % [:disposition ::reason]) (vals (:streams runtime))))
+        fault (partial-reason (map #(hash-map :reason %) reasons) {})
+        failed? (or (:failed? lifecycle) (some :failed? (vals observations)))
+        reason (cond
+                 (= ::gap values) :producer-fault
+                 (not (vector? values)) :interrupted
+                 (or failed? (seq (:diagnostics closed)) (= fault :producer-fault)) :producer-fault
+                 (= fault :evicted) :evicted
+                 (or pending? (not pumped?) (some :open? (vals observations))) :interrupted
+                 :else fault)
+        sink-failed? (and sink (not pending?) (not failed?)
+                          (not (:open? (observations target)))
+                          (not (deliver! sink (records target))))
+        reason (if sink-failed? :sink-fault reason)]
+    (cond-> (assoc records :runtime runtime ::disposition (if reason :partial :complete))
+      reason (assoc ::reason reason)
+      pending? (assoc ::outcome ::pending))))
 
 
 (defn- run-booted!
-  [booted settlement source target ids input]
+  [booted settlement source ids target sink input]
   (let [runtime (:runtime booted)
         writer (get-in booted [:boundary source :writer])
-        reader (get-in booted [:boundary target :reader])
-        cursors (into {} (for [id (vals ids)]
-                           [id (:dao.stream/cursor
-                                 (stream/cursor (get-in runtime [:streams id :handle])
-                                                :dao.stream/oldest))]))
+        reader (get-in booted [:boundary (ids target) :reader])
         values (read-input! input)
-        ready? (vector? values)]
-    (when ready? (write-collection! writer values))
-    (streams/signal! settlement source writer (when-not ready? {:code ::input-exhausted}))
-    (let [[rt pumped?] (pump runtime)
-          fault (some #(-> % :disposition ::reason) (vals (:streams rt)))
-          records (try
-                    (when (and ready? pumped? (nil? fault))
-                      (into {} (for [[name id] ids]
-                                 [name (observe (get-in rt [:streams id]) (cursors id))])))
-                    (catch #?(:cljd Object :clj Exception :default :default) _ nil)
-                    (finally (stream/close! reader)))
-          closed (close-flow! rt)
-          reason (cond
-                   (= ::gap values) :producer-fault
-                   (not ready?) :interrupted
-                   fault fault
-                   (not (and pumped? (= ::ok (::outcome closed)))) :interrupted
-                   (or (nil? records) (some nil? (vals records))) :producer-fault)]
-      (if reason
-        (assoc (zipmap (keys ids) (repeat [])) ::disposition :partial ::reason reason)
-        (assoc records ::disposition :complete)))))
+        [rt pumped?] (try
+                       (publish-input! settlement source writer values)
+                       (pump runtime)
+                       (catch #?(:cljd Object :clj Exception :default :default) _
+                         [runtime false])
+                       (finally (stream/close! reader)))
+        closed (close-flow! rt)]
+    (batch-result rt closed pumped? values ids target sink)))
 
 
-(defn- bind-pipe-stream
-  [id source value]
-  ;; Seqables are settled even at a downstream position. A producer that
-  ;; tries to append to such a binding sees the normal closed-log fault.
-  (if (or (= id source) (spec? value) (stream/writer? value))
-    value
-    (streams/from-seq value)))
+(defn- same-stream?
+  [reader writer]
+  (or (identical? reader writer)
+      (and (stream/descriptor? reader) (stream/descriptor? writer)
+           (let [id (:dao.stream/identity (stream/descriptor reader))]
+             (and (some? id) (= id (:dao.stream/identity (stream/descriptor writer))))))))
+
+
+(defn- pipe-plan
+  [streams [_ head & positions]]
+  (let [last-pos (last positions)
+        direct? (stream/writer? last-pos)
+        target (if (keyword? last-pos) last-pos :results)
+        positions (cond
+                    direct? (conj (pop (vec positions)) target)
+                    (keyword? last-pos) positions
+                    :else (conj (vec positions) target))
+        names (filterv keyword? (cons head positions))
+        ids (zipmap names (repeatedly anonymous-id))
+        source (if (keyword? head) (ids head) (anonymous-id))]
+    (when (or (not= (count names) (count ids))
+              (some #(or (= :runtime %) (reserved? %)
+                         (#{"dao.stream.flow.internal" "dao.stream.pipe"} (namespace %))) names)
+              (and direct? (contains? streams target))
+              (some handle? positions))
+      (reject-pipe! ::invalid-pipe {}))
+    (let [streams (if direct? (assoc streams target last-pos) streams)
+          bindings (into {}
+                         (for [[name value] (select-keys streams names)
+                               :let [id (ids name)
+                                     spec (when-not (handle? value) (creation-spec value))]]
+                           (do
+                             (when-not (or spec (= id source)
+                                           (and (= name target) (stream/writer? value)))
+                               (reject-pipe! ::invalid-pipe {:stream name}))
+                             [id spec])))
+          input (if (keyword? head) (when-not (bindings source) (get streams head)) head)
+          sink (when (stream/writer? (get streams target)) (get streams target))
+          path (wire source (map #(if (keyword? %) (ids %) %) positions))]
+      (cond
+        (stream/reader? input)
+        (when (and sink (same-stream? input sink))
+          (reject-pipe! ::invalid-pipe {}))
+        (handle? input) (reject-pipe! ::invalid-handle {})
+        :else (streams/validate-input! input))
+      (let [normalized (normalize-live (surface path bindings))]
+        (when-not (= ::ok (::outcome normalized))
+          (reject-pipe! ::invalid-pipe {:errors (:errors normalized)}))
+        (assoc normalized :source source :ids ids :input input :target target :sink sink)))))
 
 
 (defn evaluate
-  "Run a pipe expression to settlement. Bind the source to finite seqable
-   data or an ended reader. Stream names can also select creation specs or
-   writable logs. Unbound streams default to memory logs. Only named streams
-   appear in the result and all their vectors are empty on partial."
+  "Evaluate finite data or an ended reader. Named vectors retain observed
+   prefixes on partial. Final writers receive a provisional copy after settlement.
+   On ::pending resume close! with :runtime and release ::controls after ::ok."
   ([expr] (evaluate {} expr))
   ([{:keys [streams] :as opts} expr]
    (when-not (and (map? opts) (every? #{:streams} (keys opts))
                   (or (nil? streams) (map? streams))
-                  (list? expr) (= '-> (first expr)))
+                  (list? expr) (= '-> (first expr)) (<= 3 (count expr)))
      (reject-pipe! ::invalid-pipe {}))
-   (let [[_ head & positions] expr
-         input (if (keyword? head) (get streams head) head)
-         names (filterv keyword? (rest expr))
-         ids (zipmap names (repeatedly anonymous-id))
-         source (if (keyword? head) (ids head) (anonymous-id))
-         path (wire source (map #(get ids % %) positions))
-         bindings (into {} (for [[k v] (select-keys streams names)
-                                 :let [id (ids k)]]
-                             [id (bind-pipe-stream id source v)]))
-         normalized (normalize-live (surface path bindings))]
-     (when-not (and (not-any? #{::disposition ::reason} names)
-                    (= (count names) (count (distinct names)))
-                    (= ::ok (::outcome normalized)))
-       (reject-pipe! ::invalid-pipe {:errors (:errors normalized)}))
-     (let [settlement (memory-handle)
-           lifecycle (memory-handle)]
-       (try
-         (let [booted (boot! (:ir normalized)
-                             {:fns (:fns normalized)
-                              :lifecycle lifecycle
-                              :transports (transports bindings)
-                              :boundary-writers {source {:settlement-stream settlement}}})]
-           (when-not (= ::ok (::outcome booted))
-             (reject-pipe! ::boot-failed {:result booted}))
-           (run-booted! booted settlement source (peek path) ids
-                        (when-not (and (keyword? head) (spec? input)) input)))
-         (finally
-           (stream/close! lifecycle)
-           (stream/close! settlement)))))))
+   (let [{:keys [ir fns source ids input target sink]} (pipe-plan streams expr)
+         settlement (memory-handle)
+         lifecycle (memory-handle)
+         controls [lifecycle settlement]
+         pending? (atom false)]
+     (try
+       (let [booted (boot! ir {:fns fns :lifecycle lifecycle
+                               :transports pipe-transports
+                               :boundary-writers {source {:settlement-stream settlement}}})]
+         (when-not (= ::ok (::outcome booted))
+           (reject-pipe! ::boot-failed {:result booted}))
+         (let [result (run-booted! booted settlement source ids target sink input)]
+           (if (= ::pending (::outcome result))
+             (do (reset! pending? true) (assoc result ::controls controls))
+             result)))
+       (finally
+         (when-not @pending?
+           (doseq [control controls] (stream/close! control))))))))
