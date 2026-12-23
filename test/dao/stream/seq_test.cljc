@@ -66,7 +66,7 @@
 
 (deftest settled-pipe-input
   (let [reader (streams/from-seq [1 2 3])
-        result (pipe/evaluate {:input reader :pipe (list '-> inc) :collect true})]
+        result (pipe/evaluate (pipe/pipe reader inc :results))]
     (is (= :complete (::flow/disposition result)))
-    (is (= [2 3 4] (:out result)))
+    (is (= [2 3 4] (:results result)))
     (is (= [1 2 3] (read-all reader)))))

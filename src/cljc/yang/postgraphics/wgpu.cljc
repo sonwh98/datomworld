@@ -275,21 +275,15 @@
 
 (defn stage
   [generation pins]
-  {:fn 'yang.postgraphics.wgpu/transform :reducer true :result :control
+  {:fn transform :reducer true :result :control
    :init {:pins pins :generation generation :members [] :bytes-used 0}})
 
 
 (defn evaluate
-  "Run a finite collection or ended readable through optional upstream stages
-   and one WGPU reducer. Consumers may commit :out only on ::flow/disposition
-   :complete with exactly one expected [:artifact a] and its [:diagnostic d].
-   Any :partial commits nothing, even with both provisional records present.
-   On :complete without an artifact the consumer reports :premature-end."
-  [{:keys [input generation pins upstream fns sink]}]
-  (pipe/evaluate (merge {:input input
-                         :pipe (apply list '-> (conj (vec upstream) (stage generation pins)))
-                         :fns (assoc fns 'yang.postgraphics.wgpu/transform transform)}
-                        (if sink {:sink sink} {:collect true}))))
+  "Run a declared WGPU pipe. Commit only a complete artifact/diagnostic
+   pair. A complete stream without an artifact means premature end."
+  [options expression]
+  (pipe/evaluate options expression))
 
 
 (defn project
