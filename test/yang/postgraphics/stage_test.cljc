@@ -19,31 +19,6 @@
                  (flow/pipe :numbers (gpu/stage 7 pins) :results)))
 
 
-(defn- controlled-log
-  [writer]
-  (let [log (:dao.stream/handle (log/create! {:dao.stream/type log/transport-type}))]
-    (reify
-      stream/IDaoStreamDescriptor
-      (descriptor [_] (stream/descriptor log))
-
-
-      stream/IDaoStreamReader
-
-      (cursor [_ anchor] (stream/cursor log anchor))
-
-      (next [_ cursor] (stream/next log cursor))
-
-
-      stream/IDaoStreamWriter
-
-      (append!
-        [_ record]
-        (let [result (stream/append! writer record)]
-          (if (= :dao.stream/ok (:dao.stream/outcome result))
-            (stream/append! log record)
-            result))))))
-
-
 (defn- consume
   [{out :results ::engine/keys [disposition]}]
   (let [tags (frequencies (map first out))]
@@ -77,7 +52,7 @@
                      {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
                      (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
           stage (assoc (gpu/stage 7 pins) :fn transform)
-          result (flow/evaluate {:streams {:numbers items :results (controlled-log sink)}}
+          result (flow/evaluate {:streams {:numbers items :results sink}}
                                 (flow/pipe :numbers stage :results))
           [artifact diagnostic] (:results baseline)]
       (is (= :complete (::engine/disposition baseline) (::engine/disposition result)))
@@ -100,13 +75,14 @@
                  (if (= :diagnostic (first record))
                    {:dao.stream/outcome :dao.stream/full}
                    (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
-        result (flow/evaluate {:streams {:numbers [complete] :results (controlled-log sink)}}
+        result (flow/evaluate {:streams {:numbers [complete] :results sink}}
                               (flow/pipe :numbers (gpu/stage 7 pins) :results))]
     (is (= :partial (::engine/disposition result)))
-    (is (= :producer-fault (::engine/reason result)))
+    (is (= :sink-fault (::engine/reason result)))
     (is (= [artifact] @accepted))
     (is (= [[0 artifact] [1 diagnostic]] @attempts))
-    (is (= [] (:numbers result) (:results result)))
+    (is (= [complete] (:numbers result)))
+    (is (= [artifact diagnostic] (:results result)))
     (is (= {:verdict :partial :commits []} (consume result)))))
 
 
@@ -138,13 +114,14 @@
                        [_ record]
                        (swap! published conj record)
                        {:dao.stream/outcome :dao.stream/ok}))
-            result (flow/evaluate {:streams {:numbers items :results (controlled-log writer)}}
+            result (flow/evaluate {:streams {:numbers items :results writer}}
                                   (flow/pipe :numbers (gpu/stage 7 pins) :results))]
         (is (= :after-seal (fault-reason items)))
         (is (= :partial (::engine/disposition result)))
         (is (= :producer-fault (::engine/reason result)))
         (is (= expected @published))
-        (is (= [] (:numbers result) (:results result)))
+        (is (= items (:numbers result)))
+        (is (= expected (:results result)))
         (is (= {:verdict :partial :commits []} (consume result))))))
   (doseq [items [[] [member]]]
     (let [result (run-pipe items)]

@@ -826,7 +826,7 @@
                 (select-keys (stage {:fn #'metadata-stage :init :explicit}) [:reducer :init])))
          (is (= {:reducer false}
                 (select-keys (stage {:fn #'metadata-stage :reducer false}) [:reducer :init])))
-         (is (= #{'normalize 'normalize-live 'validate-ir 'boot! 'step! 'close! 'pipe 'evaluate}
+         (is (= #{'normalize 'normalize-live 'validate-ir 'boot! 'step! 'close! 'pipe 'evaluate 'stateful}
                 (set (keys (ns-publics 'dao.stream.flow)))))))))
 
 

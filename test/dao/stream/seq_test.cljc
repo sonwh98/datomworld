@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [dao.stream :as stream]
     [dao.stream.flow :as flow]
+    [dao.stream.memory-log :as log]
     [dao.stream.seq :as streams]))
 
 
@@ -18,10 +19,15 @@
 
 
 (deftest seq-order-and-settlement
-  (doseq [input [nil () [1 nil false 1] '(3 2 1) (map inc (range 5))
+  (doseq [input [nil () [] {} #{} [1 nil false 1] '(3 2 1) (map inc (range 5))
                  {:a 1 :b 2} #{:b :c :a}]]
     (let [reader (streams/from-seq input)]
       (is (stream/reader? reader))
+      (is (stream/descriptor-identity-consistent? (stream/descriptor reader)))
+      (is (= log/transport-type (get-in (stream/descriptor reader)
+                                        [:dao.stream/descriptor :dao.stream/type])))
+      (let [tail (:dao.stream/cursor (stream/cursor reader :dao.stream/newest))]
+        (is (= :dao.stream/end (:dao.stream/outcome (stream/next reader tail)))))
       (is (= (vec (seq input)) (read-all reader)))
       (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! reader :late))))
       (is (= (vec (seq input)) (read-all reader))))))
@@ -33,6 +39,7 @@
    (deftest java-iterable
      (let [input (reify java.lang.Iterable
                    (iterator [_] (.iterator [1 2 3])))]
+       (is (= [2 3 4] (:results (flow/evaluate (flow/pipe input inc)))))
        (is (= [1 2 3] (read-all (streams/from-seq input)))))))
 
 
@@ -69,3 +76,38 @@
     (is (= :complete (::flow/disposition result)))
     (is (= [2 3 4] (:results result)))
     (is (= [1 2 3] (read-all reader)))))
+
+
+(deftest settlement-record
+  (let [writer (streams/from-seq [])]
+    (doseq [fault [nil {:code ::x}]]
+      (let [control (:dao.stream/handle (log/create! {:dao.stream/type log/transport-type}))]
+        (streams/signal! control ::id writer fault)
+        (stream/close! control)
+        (is (= [(cond-> {::flow/stream ::id
+                         :dao.stream/identity (:dao.stream/identity (stream/descriptor writer))
+                         ::flow/writer-settled? true}
+                  fault (assoc ::flow/fault fault))]
+               (read-all control)))))))
+
+
+(deftest option-refusals
+  (doseq [args [[:limt 1] [{:max 2}] [:limit] [5] [nil] [:limit 2 :max]]]
+    (is (= ::streams/invalid-options (apply refusal [] args))))
+  (is (= [] (read-all (streams/from-seq (lazy-seq nil) {:limit 0}))))
+  (is (= ::streams/limit-exceeded (refusal (iterate inc 0) :limit 0)))
+  (doseq [x [:kw false (streams/from-seq [])]]
+    (is (= ::streams/not-seqable (refusal x)))))
+
+
+(deftest data-routing
+  (doseq [x [nil {} #{1 2} {:foo 3}]]
+    (is (= (vec (seq x)) (:results (flow/evaluate (flow/pipe x identity))))))
+  (doseq [x ["" "abc" 42 false]
+          :let [code (if (string? x) ::streams/string-input ::streams/not-seqable)]]
+    (is (= code (refusal x)))
+    (doseq [[opts expr] [[{} (flow/pipe x inc)]
+                         [{:streams {:in x}} (flow/pipe :in inc)]]]
+      (is (= code (try (flow/evaluate opts expr) nil
+                       (catch #?(:cljd Object :clj Exception :default :default) e
+                         (:code (ex-data e)))))))))

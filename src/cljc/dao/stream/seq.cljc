@@ -38,25 +38,48 @@
         (stream/close! settlement)))))
 
 
+(defn validate-input!
+  "Check the A10 input type without realizing any records."
+  [input]
+  (when (string? input)
+    (throw (ex-info "Strings have no character convention" {:code ::string-input})))
+  (when-not (or (nil? input) (seqable? input))
+    (throw (ex-info "Expected a seqable input" {:code ::not-seqable})))
+  input)
+
+
+(defn- parse-limit
+  [args]
+  (let [opts (cond
+               (and (= 1 (count args)) (map? (first args))) (first args)
+               (even? (count args)) (apply hash-map args))
+        limit (:limit opts)]
+    (when-not (and opts (every? #{:limit} (keys opts)))
+      (throw (ex-info "Expected optional :limit" {:code ::invalid-options})))
+    (when (and (contains? opts :limit) (not (and (integer? limit) (<= 0 limit))))
+      (throw (ex-info "Expected a non-negative integer limit" {:code ::invalid-limit})))
+    limit))
+
+
 (defn from-seq
   "Append a finite seqable in seq order and return a settled memory log.
    nil is empty. Maps yield entries and sets have only their native seq order.
    Strings are scalars and refused until a character convention is defined.
    The caller owns finiteness. :limit n refuses an (n+1)st value instead of
    truncating. Realization follows append progress, subject to source chunking."
-  [input & {:keys [limit] :as opts}]
-  (when (and (contains? opts :limit) (not (and (integer? limit) (<= 0 limit))))
-    (throw (ex-info "Expected a non-negative integer limit" {:code ::invalid-limit})))
-  (when (string? input)
-    (throw (ex-info "Strings have no character convention" {:code ::string-input})))
-  (when-not (or (nil? input) (seqable? input))
-    (throw (ex-info "Expected a seqable input" {:code ::not-seqable})))
-  (let [writer (memory-handle)]
-    (loop [xs (seq input) n 0]
-      (when xs
-        (when (= n limit)
-          (throw (ex-info "Input exceeds :limit" {:code ::limit-exceeded :limit limit})))
-        (stream/append! writer (first xs))
-        (recur (next xs) (inc n))))
-    (settle-owned! writer)
-    writer))
+  [input & args]
+  (let [limit (parse-limit args)
+        input (validate-input! input)
+        writer (memory-handle)]
+    (try
+      (loop [xs (seq input) n 0]
+        (when xs
+          (when (= n limit)
+            (throw (ex-info "Input exceeds :limit" {:code ::limit-exceeded :limit limit})))
+          (stream/append! writer (first xs))
+          (recur (next xs) (inc n))))
+      (settle-owned! writer)
+      writer
+      (catch #?(:cljd Object :clj Exception :default :default) e
+        (stream/close! writer)
+        (throw e)))))
