@@ -11,12 +11,14 @@ Unix pipes are the ergonomics target: `a | b | c`. v1 has the pipe *syntax* (the
 the pipes, connects them, and blocks until completion. v2 specifies that shell as **`flow/evaluate`**
 and codifies the laws that keep it simple.
 
-**The DSL is `flow/pipe` — a macro.** Written literally, a `->` form would *evaluate* before
-any runner saw it (`inc` would be applied to a stream keyword; `#(* 2 %)` reader-expands to an
-`fn*` form), so the ergonomic surface is the `flow/pipe` macro (§6.2): it emits code that
-evaluates arguments once in order at runtime and builds an **inert `(-> ...)` topology**
-for the engine to lower. The pipe reads like `|` runs in a shell; the
-`(-> ...)` list is its compiled form, not the user-facing syntax.
+**The DSL is two forms: `flow/pipe` — the expression; `flow/evaluate` — the runtime.**
+Written literally, a `->` form would *evaluate* before any runner saw it (`inc` would be
+applied to a stream keyword; `#(* 2 %)` reader-expands to an `fn*` form), so the wiring is
+written as a **`flow/pipe` expression**: stream names and interpreter function values in
+threading order, captured as an inert VALUE — never self-executing. `flow/evaluate` binds
+the declared streams to that expression and runs it on the v1 engine. The pipe reads like
+`|` runs in a shell; the inert `(-> ...)` list remains its compiled form, not the
+user-facing syntax.
 
 **Concept budget (owner law).** v2 may introduce no new concepts. Everything an interpreter
 is or does must reduce to concepts the caller already has: an interpreter is a curried
@@ -28,18 +30,22 @@ a concept beyond this set must justify why an existing concept cannot express it
 Rama-style ceremony creep in — module declarations, depot and topology types, var bindings,
 partitioner ops? Reject.)
 
-The whole DSL in one line — this is a complete program:
+The whole DSL in one expression plus one runtime call — this is a complete program:
 
 ```clojure
-(flow/pipe [1 2 3] (partial * 2) inc)
-;; => {::flow/disposition :complete :out [3 5 7]}
+(flow/evaluate {:numbers [1 2 3]}
+               (flow/pipe :numbers (partial * 2) inc :numbers))
+;; => {::flow/disposition :complete
+;;     :numbers [1 2 3] :results [3 5 7]}
 ```
 
-`[1 2 3]` flows through `(partial * 2)` then `inc`, exactly as `echo 1 2 3 | times2 | inc`
-would in a shell: `pipe` creates the streams, writes the input (close = EOF), pumps to
-settlement, and returns the collected output with its disposition. Any unary function is a
-stage (A9); stateful stages take the reducer form (§6.1). That is the entire DSL — everything
-else in this spec is laws about what `pipe` does inside.
+`[1 2 3]` threads through `(partial * 2)` then `inc` into `:numbers`' records, exactly as
+`echo 1 2 3 | times2 | inc` would in a shell: `evaluate` binds the declared streams, writes
+data-first positions into their ingress (close = EOF), pumps to settlement, and returns a map
+keyed by every named stream with its disposition. Any unary function is a stage (A9);
+stateful stages take the reducer form (§6.1). That is the entire DSL — everything else in
+this spec is laws about what `evaluate` does inside. A `flow/pipe` used alone is a VALUE —
+the expression — held for later evaluation; it never runs by itself.
 
 Terminology: **pipe** is the verb (`flow/pipe` — the call); **pipeline** is the noun (the
 assembled topology — the expanded `(-> ...)` list, its runtime, its durable form), as in "the
@@ -92,39 +98,52 @@ settled). A `:partial` disposition (fault, `:producer-fault`) commits nothing. F
 exception data; interpreters test their own reasons against the reducer. This pattern is
 documented here and in tests; it is implemented by consumers, never by pipe.
 
-Implementation-status note (2026-12-23): `evaluate` is implemented and merged
-(dao.stream.pipe, tests 14/193 green; flow regression 27/211). `flow/pipe` (the §6.2 macro)
-is specced but not yet implemented; until it lands, callers construct the inert pipe
-programmatically (`(list '-> ...)`) and call `evaluate`. A filed v1.1 seam: settlement
-*publication* could become optional (trivial topologies where the caller observes the end
-directly skip the lifecycle plumbing) — semantics unchanged either way.
+Implementation-status note (2026-12-23): the PRIOR surface (`:input`/`:pipe`/`:fns` option
+keys) is implemented and merged (dao.stream.pipe, tests 14/193 green; flow regression 27/211).
+A11 (below) re-specifies the caller surface — declarations map + pipe expression, keyed
+returns; the implementation rework to that surface is pending. The filed v1.1 seam stands:
+settlement *publication* could become optional (trivial topologies where the caller observes
+the end directly skip the lifecycle plumbing) — semantics unchanged either way.
 
-## 6. `flow/evaluate` — the engine-facing runner
+## 6. `flow/evaluate` — the runtime; `flow/pipe` — the expression (A11 surface)
 
-`evaluate` is the FUNCTION form: it takes the already-inert pipe (the expanded `(-> ...)`
-topology, built programmatically or produced by expanding `flow/pipe`) plus its options.
-`flow/pipe` is the macro DSL over it; both share one engine path.
+Two forms, two roles:
+
+- **`flow/pipe`** is the EXPRESSION: stream names and interpreters in threading order. It
+  constructs a pipe VALUE and never self-executes (standalone construction is legal at any
+  time; it is evaluated only by `evaluate`).
+- **`flow/evaluate`** is the RUNTIME: its first parameter is the streams map (the
+  DECLARATIONS — what each named stream is), its second parameter is the pipe expression.
+  It binds declarations to names, blocks to settlement, and returns a map KEYED BY EVERY
+  NAMED STREAM in the expression — intermediate values stay debuggable — plus
+  `::flow/disposition` (and `::flow/reason` on partial).
 
 ```clojure
-(flow/evaluate opts) ; => {:disposition :complete|:partial :reason ... :out [...] :runtime ...}
+(flow/evaluate {:streams {:numbers (from-seq [m1 seal])     ; seqable -> A10 settled stream
+                          :results (memory-log)}            ; or a creation spec / handle
+                }
+               (flow/pipe :numbers yang.postgraphics.wgpu/transform #(* 2 %) :results))
+;; => {:numbers [...] :results [[:artifact a] [:diagnostic d]]
+;;     ::flow/disposition :complete}
 ```
 
-- **Input**: a collection (written then closed — the `echo hi | wc` act: close IS EOF) or an
-  owned readable. `evaluate` owns the input writer; internal closing of it signals settlement.
-  v1's settlement-stream protocol is `evaluate`'s implementation detail, internalized.
-- **Pipe**: the `(-> ...)` inert list — the expansion of `flow/pipe` (programmatic construction
-  per the v1 Jolt metadata quirk). Intermediate streams are anonymous and auto-created —
-  declare only boundary streams.
+- **Declarations**: each name maps to a creation spec (transport, durability, boundary), a
+  pre-built handle, or a plain seqable value (auto-converted per A10). Names referenced by
+  the pipe but absent from the map auto-create anonymous memory-logs. An empty/omitted map
+  is legal when the pipe embeds its own data.
+- **Input/settlement**: data-first embedding (a collection leading the pipe positions)
+  writes the auto-ingress and settles it — the `echo hi | wc` act, A2/A3 rules unchanged.
+  Pre-built stream values settle on the producer's signal.
 - **Blocking**: `evaluate` pumps to settlement with bounded internal loops, resuming from
-  `::flow/pending`. A single turn never proves settlement; the bounds are `evaluate`'s problem,
-  not the caller's.
-- **Output**: the single output stream's records, collected (or sunk to a caller writer —
-  one or the other per call, stated in the API).
+  `::flow/pending`. A single turn never proves settlement; the bounds are `evaluate`'s
+  problem, not the caller's.
+- **Output**: keyed by every named stream, as above. Sink delivery (a caller writer in
+  place of collection) remains available and its failure folds into the disposition.
 - **Faults propagate like SIGPIPE**: a throwing stage settles `:partial` with
-  `::flow/reason :producer-fault`; downstream never commits; `evaluate` returns the disposition
-  and collected prefix.
-- **Incremental mode** is out of scope for `run`: callers who need live stepping use `boot!`/
-  `step!` directly (the daemon form). `run` is the batch form.
+  `::flow/reason :producer-fault`; downstream never commits; `evaluate` returns the
+  disposition and the collected prefix.
+- **Incremental mode** is out of scope for `evaluate`: callers who need live stepping use
+  `boot!`/`step!` directly (the daemon form). `evaluate` is the batch form.
 
 ### 6.1 Worked example
 
@@ -157,38 +176,39 @@ A stage: a unary reducer (the escape-hatch form — this one accumulates members
                       (update :bytes-used + (byte-size item)))}))
 ```
 
-The pipe: the `(-> ...)` form is the pipe; `run` is the shell:
+The pipe expression, and the runtime that evaluates it against the declared streams:
 
 ```clojure
-(flow/evaluate {:input   [:member m1 :member m2 {:kind :seal :count 2}]
-           :pipe    (list '-> yang.postgraphics.wgpu/transform)
-           :collect true})
+(def p (flow/pipe :numbers yang.postgraphics.wgpu/transform))
+
+(flow/evaluate {:streams {:numbers [:member m1 :member m2 {:kind :seal :count 2}]}}
+               p)
 ;; =>
 {::flow/disposition :complete
- :out  [[:artifact #dao.postgraphics/artifact {...}]
-        [:diagnostic {:generation "g-42"}]]}
+ :numbers           [:member m1 :member m2 {:kind :seal :count 2}]
+ :results           [[:artifact #dao.postgraphics/artifact {...}]
+                     [:diagnostic {:generation "g-42"}]]}
 ```
 
 A fault propagates like SIGPIPE — a trailing item after `:seal` settles `:partial` and the
 collected prefix is all the consumer sees:
 
 ```clojure
-(flow/evaluate {:input [:member m1 :member m2 {:kind :seal :count 2} :member m3]
-           :pipe  (list '-> yang.postgraphics.wgpu/transform)
-           :collect true})
+(flow/evaluate {:streams {:numbers [:member m1 :member m2 {:kind :seal :count 2} :member m3]}}
+               (flow/pipe :numbers yang.postgraphics.wgpu/transform))
 ;; =>
 {::flow/disposition :partial
  ::flow/reason      :producer-fault
- :out               []}
+ :results           []}
 ```
 
 The consumer's commitment gate — the boundary effect, in the consumer (never in pipe), per §5:
 
 ```clojure
-(defn present! [{::flow/keys [disposition] :keys [out]} surface]
+(defn present! [{::flow/keys [disposition] :keys [results]} surface]
   (when (= :complete disposition)                      ; provisional until settled
-    (let [artifacts (filter #(= :artifact (first %)) out)   ; split where consumed
-          diags     (filter #(= :diagnostic (first %)) out)]
+    (let [artifacts (filter #(= :artifact (first %)) results)  ; split where consumed
+          diags     (filter #(= :diagnostic (first %)) results)]
       (doseq [[_ artifact] artifacts]
         (gpu/present surface artifact))                ; <- the algebraic effect
       (doseq [[_ d] diags]
@@ -198,30 +218,31 @@ The consumer's commitment gate — the boundary effect, in the consumer (never i
 The same pipe shape, a different domain — pipe cannot tell them apart (§4):
 
 ```clojure
-(flow/evaluate {:input   source-forms
-           :pipe    (list '-> yang.compiler/parse yang.compiler/lower yang.compiler/emit)
-           :collect true})
+(flow/evaluate {:streams {:source source-forms}}
+               (flow/pipe :source yang.compiler/parse yang.compiler/lower yang.compiler/emit :out))
 ```
 
 The plain-function default (A9): bare functions are interpreters — `nil` drops, control
 items (`:seal`/`:complete`) are consumed by flow itself and never reach them:
 
 ```clojure
-(flow/evaluate {:input [1 2 3 nil-ish-noise]               ; nil-dropping filter form
-           :pipe  [(partial * 2)]})                   ; any unary function is a stage
-;; =>
-{::flow/disposition :complete :out [2 4 6]}
+(flow/evaluate {:numbers [1 2 3]}
+               (flow/pipe :numbers (partial * 2) inc))
+;; => {::flow/disposition :complete :numbers [1 2 3] :results [3 5 7]}
 ```
+
+A plain-function stage that returns nil for a value DROPS that value (the filter form).
+Control items (`:seal`/`:complete`) reach only reducer-form stage maps — flow consumes them
+itself and never delivers them to plain-function positions.
 
 Mixed pipes — plain functions and reducer stages compose:
 
 ```clojure
-(flow/evaluate {:input  source-items
-           :pipe   [(partial map?->member) yang.postgraphics.wgpu/transform]
-           :collect true})
+(flow/evaluate {:streams {:numbers source-items}}
+               (flow/pipe :numbers (partial map?->member) yang.postgraphics.wgpu/transform :results))
 ```
 
-### 6.2 `flow/pipe` — the ergonomics macro (owner-approved 2026-12-22)
+### 6.2 `flow/pipe` — the pipe expression (macro; A11 surface)
 
 `evaluate` is a function, so a literal `(-> :numbers inc #(* 2 %) :results)` argument would
 evaluate before the call (and quoted `#(...)` reader-expands to an `fn*` form, not a value).
@@ -281,17 +302,16 @@ separately if ever needed).
 ## 10. Migration example (the wgpu re-target, for scale)
 
 ```clojure
-(flow/defstage yang.postgraphics.wgpu/step)  ; options live at the stage, once (candidate; ratify)
-(flow/evaluate {:input source-items
-           :pipe  (list '-> yang.postgraphics.wgpu/step)
-           :collect true})
+;; stage options live at the stage (the reducer escape-hatch map; §6.1):
+(flow/evaluate {:streams {:numbers source-items}}
+               (flow/pipe :numbers yang.postgraphics.wgpu/transform :results))
 ;; consumer: split tagged records, gate on :complete, then commit (the boundary effect:
 ;; present to a surface / write a compilation database).
 ```
 
 `defstage` (stage options declared at the stage, pipelines use bare names) is a candidate
  convenience in the same spirit as bare symbols; it composes and keeps the pipeline inert.
-Its inclusion is optional and ratifiable separately from `run`.
+Its inclusion is optional and ratifiable separately from `evaluate`.
 
 ---
 
@@ -343,8 +363,9 @@ empty settled stream. Inapplicable values (non-seqable: numbers, strings-as-scal
 chars convention is chosen and documented, records without seq semantics) are refused or
 conventioned explicitly in the docstring, never guessed. Infinite/lazy-unbounded seqs: the
 constructor realizes on append, so the CALLER owns finiteness; an optional `:limit` bound
-refuses beyond the cap rather than hanging. `flow/pipe` and `evaluate` {:input ...} use this
-constructor for data-form inputs (§6.2); it lives at the dao.stream layer, not flow's —
+refuses beyond the cap rather than hanging. `flow/evaluate` {:streams {...}} seqable values and data-first
+`flow/pipe` positions use this constructor for data-form inputs (§6/A11); it lives at the
+dao.stream layer, not flow's —
 data-becomes-stream is a stream fact, not a flow fact.
 
 ### A11 — the declarative surface: declarations + pipe expression (owner directive 2026-12-23)
