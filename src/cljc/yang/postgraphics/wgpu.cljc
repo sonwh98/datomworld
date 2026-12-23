@@ -11,8 +11,7 @@
             [yang.postgraphics.wgpu.ui :as ui]
             [yang.postgraphics.wgpu.text :as text]
             [yang.postgraphics.wgpu.packing :as packing]
-            [dao.stream.flow :as flow]
-            [dao.stream.pipe :as pipe]))
+            [dao.stream.flow :as flow]))
 
 
 (defn- check
@@ -283,7 +282,7 @@
   "Run a declared WGPU pipe. Commit only a complete artifact/diagnostic
    pair. A complete stream without an artifact means premature end."
   [options expression]
-  (pipe/evaluate options expression))
+  (flow/evaluate options expression))
 
 
 (defn project

@@ -7,9 +7,7 @@
     [clojure.test :refer [deftest is]]
     [dao.stream :as stream]
     [dao.stream.flow :as flow]
-    [dao.stream.memory-log :as log]
-    [dao.stream.pipe :as pipe])
-  #?(:cljs (:require-macros [dao.stream.pipe])))
+    [dao.stream.memory-log :as log]))
 
 
 (defn- memory-handle
@@ -77,7 +75,7 @@
 
 (deftest renderer-shaped-consumer-gate
   (let [expected [[:artifact [:a :b]] [:diagnostic {:sealed true}]]
-        happy (pipe/evaluate (pipe/pipe [:a :b :seal] render-stage :results))]
+        happy (flow/evaluate (flow/pipe [:a :b :seal] render-stage :results))]
     (is (= :complete (::flow/disposition happy)))
     (is (nil? (::flow/reason happy)))
     (is (= expected (:results happy)))
@@ -85,14 +83,14 @@
     (is (= {:commit expected} (renderer-verdict happy expected))))
   (doseq [input [[:a :seal :b] [:a :seal :seal]]
           :let [expected [[:artifact [:a]] [:diagnostic {:sealed true}]]
-                fault (pipe/evaluate (pipe/pipe input render-stage :results))]]
+                fault (flow/evaluate (flow/pipe input render-stage :results))]]
     (is (= :partial (::flow/disposition fault)))
     (is (= :producer-fault (::flow/reason fault)))
     (is (= [] (:results fault)))
     (is (= {:verdict :rejected} (renderer-verdict fault expected)))
     (is (nil? (commit-gate fault expected))))
   (doseq [input [[:a] []]
-          :let [premature (pipe/evaluate (pipe/pipe input render-stage :results))]]
+          :let [premature (flow/evaluate (flow/pipe input render-stage :results))]]
     (is (= :complete (::flow/disposition premature)))
     (is (= [] (:results premature)))
     (is (= {:verdict :premature-end}
@@ -116,20 +114,20 @@
 
 
 (def ^:private compiler-pipe
-  (pipe/pipe :forms check-form {:fn emit-form :result :control} :results))
+  (flow/pipe :forms check-form {:fn emit-form :result :control} :results))
 
 
 (deftest compiler-shaped-check-and-emit
   (let [forms [[:def 'x] [:def 'y]]
         expected [[:compiled [:def 'x]] [:diagnostic {:form [:def 'x] :status :ok}]
                   [:compiled [:def 'y]] [:diagnostic {:form [:def 'y] :status :ok}]]
-        happy (pipe/evaluate {:streams {:forms forms}} compiler-pipe)]
+        happy (flow/evaluate {:streams {:forms forms}} compiler-pipe)]
     (is (= :complete (::flow/disposition happy)))
     (is (nil? (::flow/reason happy)))
     (is (= expected (:results happy)))
     (is (= expected (commit-gate happy expected))))
   (let [expected [[:compiled [:def 'x]] [:diagnostic {:form [:def 'x] :status :ok}]]
-        fault (pipe/evaluate {:streams {:forms [[:def 'x] [:bogus]]}} compiler-pipe)]
+        fault (flow/evaluate {:streams {:forms [[:def 'x] [:bogus]]}} compiler-pipe)]
     (is (= :partial (::flow/disposition fault)))
     (is (= :producer-fault (::flow/reason fault)))
     (is (= [] (:results fault)))
@@ -185,8 +183,8 @@
           target (last records)
           sink (full-sink {target {:dao.stream/outcome :dao.stream/full
                                    :dao.stream/retry? true}})
-          result (pipe/evaluate {:streams {:results (:writer sink)}}
-                                (pipe/pipe forms {:fn emit-one :result :control} :results))]
+          result (flow/evaluate {:streams {:results (:writer sink)}}
+                                (flow/pipe forms {:fn emit-one :result :control} :results))]
       (is (= :complete (::flow/disposition result)))
       (is (nil? (::flow/reason result)))
       (is (= records (:results result)))
@@ -216,8 +214,8 @@
   (let [calls (atom 0)
         stage (fn [v] (swap! calls inc) v)
         output (full-sink {1 {:dao.stream/outcome :dao.stream/full}})
-        result (pipe/evaluate {:streams {:results (:writer output)}}
-                              (pipe/pipe [1] stage :results))]
+        result (flow/evaluate {:streams {:results (:writer output)}}
+                              (flow/pipe [1] stage :results))]
     (is (= 1 @calls))
     (is (= [[1 :dao.stream/full]] @(:attempts output)))
     (is (= [] (drain (:handle output))))
@@ -244,7 +242,7 @@
                  stream/IDaoStreamClosable
 
                  (close! [_] (swap! closes inc) (stream/close! source)))
-        result (pipe/evaluate (pipe/pipe reader inc :results))]
+        result (flow/evaluate (flow/pipe reader inc :results))]
     (is (= :complete (::flow/disposition result)))
     (is (= [2 3 4] (:results result)))
     ;; run never writes to or closes the caller's readable.
@@ -254,7 +252,7 @@
 (defn- assert-refused
   [input]
   (let [calls (atom 0)
-        result (pipe/evaluate (pipe/pipe input (fn [v] (swap! calls inc) v) :results))]
+        result (flow/evaluate (flow/pipe input (fn [v] (swap! calls inc) v) :results))]
     (is (= :partial (::flow/disposition result)))
     (is (= :interrupted (::flow/reason result)))
     (is (= [] (:results result)))
@@ -307,7 +305,7 @@
   (let [source (memory-handle)]
     (doseq [v (range 1024)] (stream/append! source v))
     (stream/close! source)
-    (let [result (pipe/evaluate (pipe/pipe source identity :results))]
+    (let [result (flow/evaluate (flow/pipe source identity :results))]
       (is (= :complete (::flow/disposition result)))
       (is (= (range 1024) (:results result))))))
 
@@ -321,13 +319,13 @@
                    {:dao.stream/outcome :dao.stream/gap
                     :dao.stream/cursor 1 :dao.stream/oldest 1}))]
     (is (= {:source [] :results [] ::flow/disposition :partial ::flow/reason :producer-fault}
-           (pipe/evaluate {:streams {:source reader}} (pipe/pipe :source inc :results))))))
+           (flow/evaluate {:streams {:source reader}} (flow/pipe :source inc :results))))))
 
 
 (deftest named-and-anonymous-streams
-  (let [expression (pipe/pipe :numbers inc :middle (partial * 2) str :results)
+  (let [expression (flow/pipe :numbers inc :middle (partial * 2) str :results)
         output (memory-handle)
-        result (pipe/evaluate {:streams {:numbers (range 1 4)
+        result (flow/evaluate {:streams {:numbers (range 1 4)
                                          :middle {:dao.stream/type log/transport-type}
                                          :results output}}
                               expression)]
@@ -336,51 +334,51 @@
     (is (= (:results result) (drain output)))
     (is (= :dao.stream/ok (:dao.stream/outcome (stream/append! output :still-open))))
     (is (= {:numbers [] :middle [] :results [] ::flow/disposition :complete}
-           (pipe/evaluate {} expression))))
+           (flow/evaluate {} expression))))
   (let [boot flow/boot!
         topology (atom nil)]
     (with-redefs [flow/boot! (fn [ir opts] (reset! topology ir) (boot ir opts))]
       (is (= ["4" "6" "8"]
-             (:results (pipe/evaluate (pipe/pipe [1 2 3] inc #(* 2 %) str :results))))))
+             (:results (flow/evaluate (flow/pipe [1 2 3] inc #(* 2 %) str :results))))))
     (is (= 4 (count (:streams @topology))))
     (let [stages (map (:interpreters @topology) (:interpreter-order @topology))]
       (is (= 3 (count stages)))
       (doseq [[left right] (partition 2 1 stages)]
         (is (= (get-in left [:out 0 :stream]) (get-in right [:in 0 :stream]))))))
-  (is (= [2 3] (:results (pipe/evaluate {:streams {:results {:dao.stream/type log/transport-type
+  (is (= [2 3] (:results (flow/evaluate {:streams {:results {:dao.stream/type log/transport-type
                                                              ::flow/boundary :egress}}}
-                                        (pipe/pipe [1 2] inc :results))))))
+                                        (flow/pipe [1 2] inc :results))))))
 
 
 (deftest data-and-empty-pipes
-  (is (= {::flow/disposition :complete} (pipe/evaluate (pipe/pipe))))
-  (is (= [] (:results (pipe/evaluate (pipe/pipe [] inc :results)))))
+  (is (= {::flow/disposition :complete} (flow/evaluate (flow/pipe))))
+  (is (= [] (:results (flow/evaluate (flow/pipe [] inc :results)))))
   (is (= {:results [] ::flow/disposition :partial ::flow/reason :producer-fault}
-         (pipe/evaluate {:streams {:results [0]}} (pipe/pipe [1] inc :results))))
+         (flow/evaluate {:streams {:results [0]}} (flow/pipe [1] inc :results))))
   (is (= {:source [1 2] :results [1 2] ::flow/disposition :complete}
-         (pipe/evaluate {:streams {:source [1 2]}} (pipe/pipe :source :results))))
-  (is (= [[:a 1]] (:results (pipe/evaluate (pipe/pipe {:a 1} :results)))))
-  (is (= [2 3 4] (:results (pipe/evaluate (pipe/pipe (range 1 4) inc :results)))))
-  (is (= [false 2] (:results (pipe/evaluate (pipe/pipe [false nil 1 2]
+         (flow/evaluate {:streams {:source [1 2]}} (flow/pipe :source :results))))
+  (is (= [[:a 1]] (:results (flow/evaluate (flow/pipe {:a 1} :results)))))
+  (is (= [2 3 4] (:results (flow/evaluate (flow/pipe (range 1 4) inc :results)))))
+  (is (= [false 2] (:results (flow/evaluate (flow/pipe [false nil 1 2]
                                                        #(when (not= 1 %) %) :results))))))
 
 
 (deftest plain-and-reducer-stages
   (let [seen (atom [])
         record (fn [v] (swap! seen conj v) (inc v))
-        expression (pipe/pipe [1 :seal 2 :complete 3] record :results)]
+        expression (flow/pipe [1 :seal 2 :complete 3] record :results)]
     (is (empty? @seen))
-    (is (= [2 3 4] (:results (pipe/evaluate expression))))
+    (is (= [2 3 4] (:results (flow/evaluate expression))))
     (is (= [1 2 3] @seen)))
   (let [stage {:fn (fn [n item] {::flow/state (inc n) ::flow/emit [[n item]]})
                :init 0 :reducer true :result :control}]
     (is (= [[0 2] [1 3]]
-           (:results (pipe/evaluate (pipe/pipe [1 2] inc stage :results)))))
+           (:results (flow/evaluate (flow/pipe [1 2] inc stage :results)))))
     (is (= [[0 :complete] [1 :seal]]
-           (:results (pipe/evaluate (pipe/pipe [:complete :seal] stage :results))))))
+           (:results (flow/evaluate (flow/pipe [:complete :seal] stage :results))))))
   (is (= [:artifact :diagnostic]
-         (:results (pipe/evaluate (pipe/pipe [:a :seal] render-stage first :results)))))
-  (is (= :producer-fault (::flow/reason (pipe/evaluate (pipe/pipe [:oops] check-form :results))))))
+         (:results (flow/evaluate (flow/pipe [:a :seal] render-stage first :results)))))
+  (is (= :producer-fault (::flow/reason (flow/evaluate (flow/pipe [:oops] check-form :results))))))
 
 
 (deftest bounded-pump-and-close
@@ -388,7 +386,7 @@
     (let [calls (atom 0)
           stage {:fn (fn [state _] (swap! calls inc) (inc state))
                  :reducer true :init 0 :max-events-per-tick 1}
-          result (pipe/evaluate (pipe/pipe (range n) stage :results))]
+          result (flow/evaluate (flow/pipe (range n) stage :results))]
       (is (= :partial (::flow/disposition result)))
       (is (= :interrupted (::flow/reason result)))
       (is (= (min n (+ 1024 (* 16 64))) @calls)))))
@@ -396,14 +394,14 @@
 
 (defn- rejection-code
   [opts expr]
-  (try (pipe/evaluate opts expr) nil
+  (try (flow/evaluate opts expr) nil
        (catch #?(:cljd Object :clj Exception :default :default) e (:code (ex-data e)))))
 
 
 (deftest invalid-pipe-options
-  (is (= ::pipe/invalid-pipe (rejection-code {:input [] :collect true} (pipe/pipe [] inc))))
-  (is (= ::pipe/invalid-pipe (rejection-code {} (pipe/pipe [] 42 :results))))
-  (is (= ::pipe/invalid-pipe (rejection-code {} (pipe/pipe :in inc :in)))))
+  (is (= ::flow/invalid-pipe (rejection-code {:input [] :collect true} (flow/pipe [] inc))))
+  (is (= ::flow/invalid-pipe (rejection-code {} (flow/pipe [] 42 :results))))
+  (is (= ::flow/invalid-pipe (rejection-code {} (flow/pipe :in inc :in)))))
 
 
 (deftest failed-boot-closes-host-logs
@@ -413,8 +411,8 @@
                                (reset! logs [(:lifecycle opts)
                                              (:settlement-stream (first (vals (:boundary-writers opts))))])
                                (boot ir opts))]
-      (is (= ::pipe/boot-failed
-             (rejection-code {} (pipe/pipe [] {:fn 'app/missing} :results)))))
+      (is (= ::flow/boot-failed
+             (rejection-code {} (flow/pipe [] {:fn 'app/missing} :results)))))
     (is (= 2 (count @logs)))
     (doseq [handle @logs]
       (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! handle :probe)))))))
@@ -430,6 +428,6 @@
      (deftest pipe-expansion-captures-values
        (let [original captured-stage]
          (with-redefs [captured-stage dec]
-           (let [expr (pipe/pipe [1] captured-stage #(throw (ex-info "called" {})))]
+           (let [expr (flow/pipe [1] captured-stage #(throw (ex-info "called" {})))]
              (is (identical? original (nth expr 2)))
              (is (fn? (last expr)))))))))

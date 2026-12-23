@@ -93,10 +93,10 @@ settled). A `:partial` disposition (fault, `:producer-fault`) commits nothing. F
 exception data; interpreters test their own reasons against the reducer. This pattern is
 documented here and in tests; it is implemented by consumers, never by pipe.
 
-Implementation-status note (2026-12-23): `evaluate` is implemented and merged
-(dao.stream.pipe, tests 14/193 green; flow regression 27/211). `flow/pipe` (the §6.2 macro)
-is specced but not yet implemented; until it lands, callers construct the inert pipe
-programmatically (`(list '-> ...)`) and call `evaluate`. A filed v1.1 seam: settlement
+Require `[dao.stream.flow :as flow]` for both `dao.stream.flow/pipe` (the §6.2 macro)
+and `dao.stream.flow/evaluate` (the runtime).
+
+A filed v1.1 seam: settlement
 *publication* could become optional (trivial topologies where the caller observes the end
 directly skip the lifecycle plumbing) — semantics unchanged either way.
 

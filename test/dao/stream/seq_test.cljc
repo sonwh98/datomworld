@@ -3,7 +3,6 @@
     [clojure.test :refer [deftest is]]
     [dao.stream :as stream]
     [dao.stream.flow :as flow]
-    [dao.stream.pipe :as pipe]
     [dao.stream.seq :as streams]))
 
 
@@ -66,7 +65,7 @@
 
 (deftest settled-pipe-input
   (let [reader (streams/from-seq [1 2 3])
-        result (pipe/evaluate (pipe/pipe reader inc :results))]
+        result (flow/evaluate (flow/pipe reader inc :results))]
     (is (= :complete (::flow/disposition result)))
     (is (= [2 3 4] (:results result)))
     (is (= [1 2 3] (read-all reader)))))

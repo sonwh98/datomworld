@@ -295,6 +295,13 @@ Implement the reducer first. In P4 extend [dao.stream.flow](dao.stream.flow.md) 
 ### 5.0 Selection and lossless static compilation
 
 The manifest’s `:interpreter` pins the lowering function that serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter).
+Use `dao.stream.flow/pipe` to capture the WGPU stage and `dao.stream.flow/evaluate` to run it.
+
+```clojure
+;; [dao.stream.flow :as flow]
+(flow/evaluate {:streams {:numbers input}}
+               (flow/pipe :numbers (gpu/stage generation pins) :results))
+```
 
 Use the immutable [yang.frontend catalog](../../src/cljc/yang/frontend.cljc) for compiler selection. For SPI 1 the grammar package describes the structured visual input schema and entry shapes. No lexer, parser or text round trip is required. The semantic profile in §2.1.1 and the following target manifest have separate identities. Here the target lowering profile points to a verified bundle of generator revisions, specialization policy and contributor exports such as `{:domain :scene :module :hash/scene-compiler :exports {:lower :scene/segments}}`. Verify role and signature against the semantic schema before compiling.
 
