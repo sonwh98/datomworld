@@ -3,9 +3,7 @@
             [dao.stream :as stream]
             [dao.stream.flow :as engine]
             [dao.stream.memory-log :as log]
-            [dao.stream.pipe :as flow]
-            [yang.postgraphics.wgpu :as gpu]
-            [dao.stream.pipe :as pipe]))
+            [yang.postgraphics.wgpu :as gpu]))
 
 
 (def pins {:source :root/menu :profile :profile/menu :interpreter :hash/compiler :capabilities :hash/device})
@@ -16,7 +14,7 @@
 
 (defn- run-pipe
   [input]
-  (pipe/evaluate {:streams {:numbers input}}
+  (flow/evaluate {:streams {:numbers input}}
                  (flow/pipe :numbers (gpu/stage 7 pins) :results)))
 
 
@@ -78,7 +76,7 @@
                      {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
                      (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
           stage (assoc (gpu/stage 7 pins) :fn transform)
-          result (pipe/evaluate {:streams {:numbers items :results (controlled-log sink)}}
+          result (flow/evaluate {:streams {:numbers items :results (controlled-log sink)}}
                                 (flow/pipe :numbers stage :results))
           [artifact diagnostic] (:results baseline)]
       (is (= :complete (::engine/disposition baseline) (::engine/disposition result)))
@@ -101,7 +99,7 @@
                  (if (= :diagnostic (first record))
                    {:dao.stream/outcome :dao.stream/full}
                    (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
-        result (pipe/evaluate {:streams {:numbers [complete] :results (controlled-log sink)}}
+        result (flow/evaluate {:streams {:numbers [complete] :results (controlled-log sink)}}
                               (flow/pipe :numbers (gpu/stage 7 pins) :results))]
     (is (= :partial (::engine/disposition result)))
     (is (= :producer-fault (::engine/reason result)))
@@ -139,7 +137,7 @@
                        [_ record]
                        (swap! published conj record)
                        {:dao.stream/outcome :dao.stream/ok}))
-            result (pipe/evaluate {:streams {:numbers items :results (controlled-log writer)}}
+            result (flow/evaluate {:streams {:numbers items :results (controlled-log writer)}}
                                   (flow/pipe :numbers (gpu/stage 7 pins) :results))]
         (is (= :after-seal (fault-reason items)))
         (is (= :partial (::engine/disposition result)))
@@ -226,7 +224,7 @@
   (let [seen (atom [])
         unwrap (fn [item] (swap! seen conj item) (:payload item))
         input [{:payload member} :seal :complete {:payload seal}]
-        result (pipe/evaluate {:streams {:numbers input}}
+        result (flow/evaluate {:streams {:numbers input}}
                               (flow/pipe :numbers unwrap (gpu/stage 7 pins) :results))]
     (is (= [{:payload member} {:payload seal}] @seen))
     (is (= :complete (::engine/disposition result)))

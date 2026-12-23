@@ -17,7 +17,7 @@ partitioner ops? Reject.)
 
 **Names and calls**
 
-Use `[dao.stream.pipe :as flow]` and `[dao.stream.flow :as engine]`. Throughout the examples spell v1 keys with `::engine/`, including disposition, reason, state, emit, outcome and pending. Keep their actual namespace `dao.stream.flow`.
+Both the pipe expression and the runtime live in `dao.stream.flow` — use `[dao.stream.flow :as flow]`. Throughout the examples spell v1 keys with `::engine/`, including disposition, reason, state, emit, outcome and pending. Keep their actual namespace `dao.stream.flow`.
 
 ```clojure
 (flow/evaluate {:streams {:numbers [1 2 3]}}

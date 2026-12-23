@@ -11,8 +11,7 @@
             [yang.postgraphics.wgpu.ui :as ui]
             [yang.postgraphics.wgpu.text :as text]
             [yang.postgraphics.wgpu.packing :as packing]
-            [dao.stream.flow :as flow]
-            [dao.stream.pipe :as pipe]))
+            [dao.stream.flow :as flow]))
 
 
 (defn- check
