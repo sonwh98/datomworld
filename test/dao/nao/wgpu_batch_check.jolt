@@ -1,5 +1,5 @@
 (ns dao.nao.wgpu-batch-check
-  (:require [dao.nao.wgpu.device :as gpu]
+  (:require [dao.nao.wgpu :as gpu]
             [dao.nao.wgpu.batch-abi :as abi]
             [dao.nao.wgpu.boundary :as boundary]
             [dao.jing :as jing]
