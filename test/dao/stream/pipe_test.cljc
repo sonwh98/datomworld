@@ -575,10 +575,13 @@
     (is (= [:input :stage :sink :options] @order))
     (is (= [3 6] (drain sink)))
     (stream/close! sink))
-  (let [opts (pipe/pipe-options [1 2] [inc #(* 2 %) :out] {})]
-    (is (nil? (meta (:pipe opts))))
-    (is (every? fn? (rest (:pipe opts))))
-    (is (= [4 6] (:out (pipe/evaluate opts))))))
+  #?(:cljd (is (= [4 6] (:out (pipe/pipe [1 2] inc #(* 2 %) :out))))
+     :default
+     (let [opts (with-redefs [pipe/evaluate identity]
+                  (pipe/pipe [1 2] inc #(* 2 %)))]
+       (is (nil? (meta (:pipe opts))))
+       (is (every? fn? (rest (:pipe opts))))
+       (is (= [4 6] (:out (pipe/evaluate opts)))))))
 
 
 #?(:cljd nil
@@ -607,3 +610,51 @@
            (is (not (identical? a b)))
            (stream/close! a)
            (stream/close! b))))))
+
+
+(deftest stateful-escape-hatch
+  (let [step (fn [total item]
+               (case item
+                 :seal {::flow/state 0 ::flow/emit [total]}
+                 :complete {::flow/state total ::flow/emit [total :done]}
+                 {::flow/state (+ total item) ::flow/emit []}))
+        position (pipe/stateful step 10)
+        items [1 2 :seal 4 :complete]]
+    (doseq [result [(pipe/pipe items (pipe/stateful step 10))
+                    (pipe/pipe items position)
+                    (pipe/evaluate {:input items :pipe (list '-> position) :collect true})]]
+      (is (= :complete (::flow/disposition result)))
+      (is (= [13 4 :done] (:out result))))
+    (doseq [init [inc (with-meta {} {:bad true})]]
+      (is (= ::pipe/invalid-pipe
+             (rejection-code {:input [] :pipe (list '-> (pipe/stateful step init))
+                              :collect true}))))))
+
+
+(deftest mixed-plain-and-stateful
+  (let [running (fn [s x] {::flow/state (+ s x) ::flow/emit [(+ s x)]})
+        sum (pipe/stateful running 0)
+        opts {:streams {:in [1 :seal 2 :complete 3]} :fns {'app/dec dec}}
+        sink (memory-handle)
+        named (assoc-in opts [:streams :out] sink)]
+    (doseq [bindings [opts named]
+            result [(pipe/pipe :in inc :mid sum #(* 2 %) 'app/dec :out :options bindings)
+                    (pipe/evaluate (assoc bindings :input :in :collect true
+                                          :pipe (list '-> inc :mid sum #(* 2 %) 'app/dec :out)))]]
+      (is (= :complete (::flow/disposition result)))
+      (is (= [3 9 17] (:out result))))
+    (is (= [3 9 17 3 9 17] (drain sink)))
+    (is (= [2 5] (:out (pipe/evaluate {:input [1 2] :collect true
+                                       :pipe (list '-> inc :mid sum :out)}))))
+    (is (= [] (:out (pipe/evaluate {:input :missing :collect true
+                                    :pipe (list '-> sum :out)}))))
+    (stream/close! sink)
+    (is (= [12 15] (:out (pipe/pipe [1 2] sum (pipe/stateful running 11)))))))
+
+
+(deftest stateful-refuses-non-fn
+  (doseq [v [nil :keyword {} 'app/reducer]]
+    (is (= ::pipe/invalid-reducer
+           (try (pipe/stateful v 0) nil
+                (catch #?(:cljd Object :clj Exception :default :default) e
+                  (:code (ex-data e))))))))

@@ -13,10 +13,9 @@ and codifies the laws that keep it simple.
 
 **The DSL is `flow/pipe` — a macro.** Written literally, a `->` form would *evaluate* before
 any runner saw it (`inc` would be applied to a stream keyword; `#(* 2 %)` reader-expands to an
-`fn*` form), so the ergonomic surface is the `flow/pipe` macro (§6.2): it captures the form at
-expansion, turning each stage position into a function value and each keyword into a stream
-reference. Its expansion is the **inert `(-> ...)` topology** — the threading-macro shape over
-streams — which is what the engine lowers. The pipe reads like `|` runs in a shell; the
+`fn*` form), so the ergonomic surface is the `flow/pipe` macro (§6.2): it emits code that
+evaluates arguments once in order at runtime and builds an **inert `(-> ...)` topology**
+for the engine to lower. The pipe reads like `|` runs in a shell; the
 `(-> ...)` list is its compiled form, not the user-facing syntax.
 
 **Concept budget (owner law).** v2 may introduce no new concepts. Everything an interpreter
@@ -226,10 +225,11 @@ Mixed pipes — plain functions and reducer stages compose:
 
 `evaluate` is a function, so a literal `(-> :numbers inc #(* 2 %) :results)` argument would
 evaluate before the call (and quoted `#(...)` reader-expands to an `fn*` form, not a value).
-`flow/pipe` is the thin **macro** that captures the form at expansion: keyword positions pass
-through as stream references, every other position is *evaluated at expansion* into a function
-value (`inc` → the var's value, `#(* 2 %)` → a fn), and the constructed inert list is handed
-to the same path `evaluate` uses. One line, exactly like a shell pipeline:
+`flow/pipe` is the thin **macro** that captures each argument once at call time. Keywords are stream
+references. Functions such as `inc` and `#(* 2 %)`, qualified symbol values, and
+`(flow/stateful reducer init)` positions reach `evaluate` through the same inert list as
+programmatically supplied stages. A trailing `:options opts` supplies `:streams` and `:fns`.
+One line, exactly like a shell pipeline:
 
 ```clojure
 ;; input data in the first position — pipe creates the ingress, writes, settles:
