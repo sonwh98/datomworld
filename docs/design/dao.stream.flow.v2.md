@@ -15,6 +15,15 @@ The DSL IS the pipe. The `(-> ...)` form behaves like the threading macro over s
 stage's output feeds the next. v2 adds no new wiring concept; it adds the execution of an
 existing one.
 
+**Concept budget (owner law).** v2 may introduce no new concepts. Everything an interpreter
+is or does must reduce to concepts the caller already has: an interpreter is a curried
+function (A9); the pipe is `->` (threading); `evaluate` is function application; settlement
+is `:complete`/`:partial` (exit codes). The reducer contract is the declared escape hatch for
+stateful stages — the same function with its state made explicit, not a new kind of thing.
+Any amendment that would add a concept beyond this set must justify why an existing concept
+cannot express it. (Test: does Rama-style ceremony creep in — module declarations, depot and
+topology types, var bindings, partitioner ops? Reject.)
+
 The whole DSL in one line — this is a complete program:
 
 ```clojure
