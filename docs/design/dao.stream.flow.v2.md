@@ -33,19 +33,20 @@ partitioner ops? Reject.)
 The whole DSL in one expression plus one runtime call — this is a complete program:
 
 ```clojure
-(flow/evaluate {:numbers [1 2 3]}
-               (flow/pipe :numbers (partial * 2) inc :numbers))
+(flow/evaluate {:streams {:numbers [1 2 3]}}
+               (flow/pipe :numbers (partial * 2) inc :results))
 ;; => {::flow/disposition :complete
 ;;     :numbers [1 2 3] :results [3 5 7]}
 ```
 
-`[1 2 3]` threads through `(partial * 2)` then `inc` into `:numbers`' records, exactly as
-`echo 1 2 3 | times2 | inc` would in a shell: `evaluate` binds the declared streams, writes
-data-first positions into their ingress (close = EOF), pumps to settlement, and returns a map
-keyed by every named stream with its disposition. Any unary function is a stage (A9);
-stateful stages take the reducer form (§6.1). That is the entire DSL — everything else in
-this spec is laws about what `evaluate` does inside. A `flow/pipe` used alone is a VALUE —
-the expression — held for later evaluation; it never runs by itself.
+`[1 2 3]` — a seqable under the `:streams` key (A10 auto-converts it to a settled
+memory-log) — threads through `(partial * 2)` then `inc` into `:results`, exactly as
+`echo 1 2 3 | times2 | inc > results` would in a shell: `evaluate` binds the declared
+streams, pumps to settlement, and returns a map keyed by every named stream with its
+disposition. Any unary function is a stage (A9); stateful stages take the reducer form
+(§6.1). That is the entire DSL — everything else in this spec is laws about what `evaluate`
+does inside. A `flow/pipe` used alone is a VALUE — the expression — held for later
+evaluation; it never runs by itself.
 
 Terminology: **pipe** is the verb (`flow/pipe` — the call); **pipeline** is the noun (the
 assembled topology — the expanded `(-> ...)` list, its runtime, its durable form), as in "the
@@ -226,8 +227,8 @@ The plain-function default (A9): bare functions are interpreters — `nil` drops
 items (`:seal`/`:complete`) are consumed by flow itself and never reach them:
 
 ```clojure
-(flow/evaluate {:numbers [1 2 3]}
-               (flow/pipe :numbers (partial * 2) inc))
+(flow/evaluate {:streams {:numbers [1 2 3]}}
+               (flow/pipe :numbers (partial * 2) inc :results))
 ;; => {::flow/disposition :complete :numbers [1 2 3] :results [3 5 7]}
 ```
 
