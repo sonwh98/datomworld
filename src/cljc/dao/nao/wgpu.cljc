@@ -6,14 +6,15 @@
    diagnostic. Sizes are canonical CBOR bytes, including the fact envelope.
    An override declares :max-fact-bytes and :max-diagnostic-bytes using the
    same units. The caller owns that stream's retention and any rotation."
-  (:require [dao.nao.wgpu.boundary :as boundary]
-            [dao.nao.wgpu.device :as device]
+  (:require [dao.nao.wgpu.device :as device]
             [dao.nao.wgpu.mock :as mock]
             [dao.stream :as stream]
-            [dao.stream.ringbuffer :as ring]))
+            [dao.stream.flow :as flow]
+            #?(:jolt [dao.nao.wgpu.library :refer [library]]))
+  #?(:cljs (:require-macros [dao.nao.wgpu :refer [pipe]])))
 
 
-(def default-admission
+(def ^:private default-admission
   {:retention :evict-oldest
    :max-entries 64
    :max-retained-bytes 524288
@@ -21,71 +22,66 @@
    :max-diagnostic-bytes 4096})
 
 
+#?(:clj
+   (defmacro pipe
+     [& positions]
+     `(flow/pipe ~@positions)))
+
+
+(def evaluate flow/evaluate)
+
+
 (defn create-default-facts!
   "Create the owned facts destination used by open-gpu!."
   []
-  (let [{:keys [max-entries max-retained-bytes]} default-admission
-        result (ring/create! {:dao.stream/type :local/wgpu-facts ring/capacity-key max-entries}
-                             {:max-retained-bytes max-retained-bytes
-                              :measure #(boundary/fact-size default-admission %)
-                              :cursor-keys [:local/wgpu-facts :dao.stream/position]})]
-    (if-not (= :dao.stream/ok (:dao.stream/outcome result))
-      result
-      (let [handle (:dao.stream/handle result)
-            reader (reify
-                     stream/IDaoStreamDescriptor
-                     (descriptor [_] (stream/descriptor handle))
-
-
-                     stream/IDaoStreamReader
-
-                     (cursor [_ anchor] (stream/cursor handle anchor))
-
-                     (next [_ cursor] (stream/next handle cursor)))
-            writer (reify
-                     stream/IDaoStreamDescriptor
-                     (descriptor [_] (stream/descriptor handle))
-
-
-                     stream/IDaoStreamWriter
-
-                     (append! [_ fact] (stream/append! handle fact))
-
-
-                     stream/IDaoStreamClosable
-
-                     (close! [_] (stream/close! handle)))]
-        (stream/ok-result {:reader reader :writer writer :admission default-admission})))))
+  (device/create-default-facts! default-admission))
 
 
 (defn deposit!
   "Deposit a fact within the destination's declared admission limits."
   [facts fact]
-  (boundary/deposit! facts fact))
+  (device/deposit! facts fact))
 
 
 (defn open-with!
   "Compose the selected constructor with facts creation and the initial cursor."
   [selection create-facts! create-gpu!]
-  (let [override (:facts selection)
-        facts (if override (stream/ok-result override) (create-facts!))]
-    (if-not (= :dao.stream/ok (:dao.stream/outcome facts))
-      facts
-      (let [{:keys [reader writer admission]} facts
-            minted (stream/cursor reader :dao.stream/newest)
-            result (if (= :dao.stream/ok (:dao.stream/outcome minted))
-                     (create-gpu! selection {:writer writer :admission admission :owned? (nil? override)})
-                     minted)]
-        (if (= :dao.stream/ok (:dao.stream/outcome result))
-          (stream/ok-result {:gpu (:dao.stream/handle result) :facts reader :cursor (:dao.stream/cursor minted)})
-          (do
-            (when-not override (stream/close! writer))
-            result))))))
+  (device/open-with! selection create-facts! create-gpu!))
+
+
+#?(:jolt
+   (defn- native
+     [entry]
+     (require 'dao.nao.wgpu.native)
+     (resolve entry)))
+
+
+#?(:jolt
+   (defn open-stream
+     [options]
+     ((native 'dao.nao.wgpu.native/open-stream) options)))
+
+
+#?(:jolt
+   (defn poll!
+     [handle]
+     ((native 'dao.nao.wgpu.native/poll!) handle)))
+
+
+#?(:jolt
+   (defn- create-native!
+     [selection facts]
+     ((native 'dao.nao.wgpu.native/create!) selection facts)))
 
 
 (defn open-gpu!
   "Open a logical GPU and return its writer/closable and initial facts cursor."
-  ([selection] (open-gpu! selection {}))
+  ([selection]
+   (open-gpu! selection
+              #?(:jolt (if (.exists (java.io.File. ^String library))
+                         {:wgpu-rs create-native! :headless create-native!}
+                         {})
+                 :default {})))
   ([selection constructors]
    (if-not (and (map? selection) (device/valid-selection? selection))
      (stream/outcome-result :dao.stream/invalid-spec)
