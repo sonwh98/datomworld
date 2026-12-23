@@ -3,6 +3,7 @@
             [dao.stream :as stream]
             [dao.stream.flow :as flow]
             [dao.stream.memory-log :as log]
+            [dao.stream.pipe :as pipe]
             [yang.postgraphics.wgpu :as gpu]))
 
 
@@ -36,6 +37,10 @@
 (deftest lossless-output
   (doseq [items [[complete] [member seal]]]
     (let [baseline (run-pipe items)
+          calls (atom 0)
+          transform (fn [state item]
+                      (swap! calls inc)
+                      (gpu/transform state item))
           accepted (atom [])
           attempts (atom [])
           sink (reify stream/IDaoStreamWriter
@@ -45,13 +50,38 @@
                    (if (and (= :diagnostic (first record)) (<= (count @attempts) 3))
                      {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
                      (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
-          result (run-pipe items {:sink sink})
+          ;; gpu/evaluate installs its own transform, so instrument the stage at the pipe boundary.
+          result (pipe/evaluate {:input items :pipe (list '-> (gpu/stage 7 pins))
+                                 :fns {'yang.postgraphics.wgpu/transform transform}
+                                 :sink sink})
           [artifact diagnostic] (:out baseline)]
       (is (= :complete (::flow/disposition baseline) (::flow/disposition result)))
+      (is (= (count items) @calls))
       (is (= [:artifact :diagnostic] (mapv first @accepted)))
       (is (= [[0 artifact] [1 diagnostic] [1 diagnostic] [1 diagnostic]] @attempts))
       (is (every? #(identical? (second @accepted) (second %)) (rest @attempts)))
       (is (= (:out baseline) @accepted (:out result) (:commits (consume result)))))))
+
+
+(deftest terminal-full
+  (let [baseline (run-pipe [complete])
+        [artifact diagnostic] (:out baseline)
+        accepted (atom [])
+        attempts (atom [])
+        sink (reify stream/IDaoStreamWriter
+               (append!
+                 [_ record]
+                 (swap! attempts conj [(count @accepted) record])
+                 (if (= :diagnostic (first record))
+                   {:dao.stream/outcome :dao.stream/full}
+                   (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
+        result (run-pipe [complete] {:sink sink})]
+    (is (= :partial (::flow/disposition result)))
+    (is (= :sink-fault (::flow/reason result)))
+    (is (= [artifact] @accepted))
+    (is (= [[0 artifact] [1 diagnostic]] @attempts))
+    (is (= (:out baseline) (:out result)))
+    (is (= {:verdict :partial :commits []} (consume result)))))
 
 
 (deftest commit-gate
@@ -73,12 +103,15 @@
 
 
 (deftest finite-tail
-  (doseq [items [[member seal seal] [member seal member] [complete (assoc member :generation 8)]]]
-    (let [result (run-pipe items)]
-      (is (= :after-seal (fault-reason items)))
-      (is (= :partial (::flow/disposition result)))
-      (is (= :producer-fault (::flow/reason result)))
-      (is (empty? (:commits (consume result))))))
+  (let [expected (:out (run-pipe [complete]))]
+    (doseq [items [[member seal seal] [member seal member] [member seal complete]
+                   [complete (assoc member :generation 8)]]]
+      (let [result (run-pipe items)]
+        (is (= :after-seal (fault-reason items)))
+        (is (= :partial (::flow/disposition result)))
+        (is (= :producer-fault (::flow/reason result)))
+        (is (= expected (:out result)))
+        (is (= {:verdict :partial :commits []} (consume result))))))
   (doseq [items [[] [member]]]
     (let [result (run-pipe items)]
       (is (= :complete (::flow/disposition result)))
@@ -115,21 +148,41 @@
 
 
 (deftest lossless-gap
-  (let [reader (reify stream/IDaoStreamReader
-                 (cursor [_ anchor] {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor anchor})
+  (let [anchors (atom [])
+        reads (atom [])
+        gap {:dao.stream/outcome :dao.stream/gap
+             :dao.stream/cursor :after-gap
+             :dao.stream/oldest :dao.stream/oldest}
+        reader (reify stream/IDaoStreamReader
+                 (cursor
+                   [_ anchor]
+                   (swap! anchors conj anchor)
+                   {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor anchor})
 
-                 (next [_ _] {:dao.stream/outcome :dao.stream/gap}))
+                 (next
+                   [_ cursor]
+                   (swap! reads conj cursor)
+                   gap))
         result (run-pipe reader)]
+    (is (stream/valid-outcome? :next gap))
+    (is (= [:dao.stream/oldest] @anchors))
+    (is (= [:dao.stream/oldest] @reads))
     (is (= :partial (::flow/disposition result)))
-    (is (empty? (:commits (consume result))))))
+    (is (= :interrupted (::flow/reason result)))
+    (is (= [] (:out result)))
+    (is (= {:verdict :partial :commits []} (consume result)))))
 
 
 (deftest dependency-closure-before-publication
   (let [payload {:kind :complete :generation 7
                  :members [{:id :indices :kind :indices :dependencies [:mesh] :value [0 1 2]} member]}
         result (run-pipe [payload])
-        artifacts (get-in (consume result) [:commits 0 1 :artifacts])]
+        [[_ artifact] diagnostic] (:commits (consume result))
+        artifacts (:artifacts artifact)]
     (is (= :complete (::flow/disposition result)))
+    (is (= [1 2 3] (:mesh artifacts)))
+    (is (= [:diagnostic {:status :ok :source :root/menu}] diagnostic))
+    (is (= (gpu/address (dissoc artifact :output)) (:output artifact)))
     (is (= [:mesh :indices] (vec (keys artifacts))))
     (is (= {:count 3 :format :uint16 :bytes [0 0 1 0 2 0 0 0]} (:indices artifacts)))))
 
