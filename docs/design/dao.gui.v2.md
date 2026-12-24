@@ -204,7 +204,7 @@ coupling, bounded surface).
    the compiler a pure value-in/value-out function with no coupling to address
    lifecycle machinery. Strictly less surface, less coupling, same fidelity.
 
-4. **No-backward-compatibility law.** The flat producer is being retired by U7;
+4. **No-backward-compatibility law.** U7 retired the flat producer.
    there is no migration constraint. The portal contract is rewritten fresh: the
    generated-dangling-root behavior (`(keyword "portal" (name portal-id))`,
    `compiler.cljc:2008-2014`) and the geometry drop are retired, not preserved.
@@ -352,8 +352,7 @@ longer carries a fabricated inline portal address.
    `:portal/portal-N` address for the inline case.
 5. **Clean admission (structural):** `(= [] (world/structural-diagnostics w))` for
    both Worlds.
-6. **Coverage parity:** the flat path still isolates the raw `:draw3d/lines` ops
-   (`compile-ui`), so the semantic World now carries what the flat path carried.
+6. **Coverage parity:** `compile-ui` preserves inline line geometry inside the scoped World portal.
 
 ### 9.7 U7 parity implication
 

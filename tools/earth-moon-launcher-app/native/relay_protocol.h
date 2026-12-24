@@ -4,7 +4,7 @@
  *
  *   libjolt_wgpu_relay.so  (relay_stub.c) is loaded by the jolt child process in
  *                          place of the real jolt-wgpu cdylib. It exports the
- *                          same 23 jolt_wgpu_* symbols and frames every call.
+ *                          same eight jolt_wgpu_* symbols and frames every call.
  *   libearthmoon_host.so   (host_shim.c) lives in the app process. It owns the
  *                          real libjolt_wgpu.so, the ANativeWindow and the
  *                          render thread, and executes each framed call there.
@@ -39,8 +39,8 @@
 
 #include <stdint.h>
 
-#define RELAY_REQ_MAGIC 0x4a575251u /* "JWRQ" */
-#define RELAY_RSP_MAGIC 0x4a575253u /* "JWRS" */
+#define RELAY_REQ_MAGIC 0x32575251u /* "2WRQ" */
+#define RELAY_RSP_MAGIC 0x32575253u /* "2WRS" */
 #define RELAY_ARGS 10
 #define RELAY_REQ_HDR_BYTES 96u
 #define RELAY_RSP_HDR_BYTES 20u
@@ -62,41 +62,19 @@ _Static_assert(RELAY_RSP_HDR_BYTES == 4u + 8u + 4u + 4u,
  * input payload or NULL) and out (the output buffer or NULL). The order is the
  * cdylib's export list; ids are part of the wire contract.
  */
-#define RELAY_ABI_FUNCS(X)                                                                              \
-    X(0, jolt_wgpu_layout_version, -1, -1, -1, -1, ())                                              \
-    X(1, jolt_wgpu_extension_bits, -1, -1, -1, -1, ())                                              \
-    X(2, jolt_wgpu_enable_extensions, -1, -1, -1, -1, ((int64_t)(a)[0], (a)[1]))                         \
-    X(3, jolt_wgpu_device_epoch, -1, -1, -1, -1, ((int64_t)(a)[0]))                                      \
-    X(4, jolt_wgpu_last_error, -1, -1, 0, 1, ((out), (size_t)(a)[1]))                                    \
-    X(5, jolt_wgpu_create_context, 0, 1, -1, -1, ((in), (size_t)(a)[1]))                                 \
-    X(6, jolt_wgpu_destroy_context, -1, -1, -1, -1, ((int64_t)(a)[0]))                                   \
-    X(7, jolt_wgpu_attach_surface, 4, 5, -1, -1,                                                        \
-      ((int64_t)(a)[0], (uint32_t)(a)[1], (uint32_t)(a)[2], (uint32_t)(a)[3], (in), (size_t)(a)[5]))      \
-    X(8, jolt_wgpu_detach_surface, -1, -1, -1, -1, ((int64_t)(a)[0]))                                    \
-    X(9, jolt_wgpu_resize, -1, -1, -1, -1, ((int64_t)(a)[0], (uint32_t)(a)[1], (uint32_t)(a)[2]))        \
-    X(10, jolt_wgpu_query_capabilities, -1, -1, 1, 2, ((int64_t)(a)[0], (out), (size_t)(a)[2]))          \
-    X(11, jolt_wgpu_create_buffer, -1, -1, -1, -1,                                                      \
-      ((int64_t)(a)[0], (a)[1], (uint32_t)(a)[2], (a)[3]))                                               \
-    X(12, jolt_wgpu_create_texture, 2, 3, -1, -1, ((int64_t)(a)[0], (a)[1], (in), (size_t)(a)[3]))       \
-    X(13, jolt_wgpu_create_texture_view, 3, 4, -1, -1,                                                  \
-      ((int64_t)(a)[0], (a)[1], (a)[2], (in), (size_t)(a)[4]))                                           \
-    X(14, jolt_wgpu_create_sampler, 2, 3, -1, -1, ((int64_t)(a)[0], (a)[1], (in), (size_t)(a)[3]))       \
-    X(15, jolt_wgpu_create_pipeline, 2, 3, -1, -1, ((int64_t)(a)[0], (a)[1], (in), (size_t)(a)[3]))      \
-    X(16, jolt_wgpu_write_buffer, 3, 4, -1, -1,                                                         \
-      ((int64_t)(a)[0], (a)[1], (a)[2], (in), (size_t)(a)[4]))                                           \
-    X(17, jolt_wgpu_write_texture, 3, 4, -1, -1,                                                        \
-      ((int64_t)(a)[0], (a)[1], (uint32_t)(a)[2], (in), (size_t)(a)[4]))                                 \
-    X(18, jolt_wgpu_write_texture_region, 7, 8, -1, -1,                                                 \
-      ((int64_t)(a)[0], (a)[1], (uint32_t)(a)[2], (uint32_t)(a)[3], (uint32_t)(a)[4], (uint32_t)(a)[5],  \
-       (uint32_t)(a)[6], (in), (size_t)(a)[8]))                                                          \
-    X(19, jolt_wgpu_destroy_resource, -1, -1, -1, -1, ((int64_t)(a)[0], (a)[1]))                         \
-    X(20, jolt_wgpu_submit_frame, 1, 2, -1, -1, ((int64_t)(a)[0], (in), (size_t)(a)[2]))                 \
-    X(21, jolt_wgpu_poll, -1, -1, 2, 3, ((int64_t)(a)[0], (uint32_t)(a)[1], (out), (size_t)(a)[3]))      \
-    X(22, jolt_wgpu_test_readback, -1, -1, 7, 8,                                                        \
-      ((int64_t)(a)[0], (a)[1], (uint32_t)(a)[2], (uint32_t)(a)[3], (uint32_t)(a)[4], (uint32_t)(a)[5],  \
-       (uint32_t)(a)[6], (out), (size_t)(a)[8]))
+/* Open reserves slot 3 for the eight-byte handle capacity. Poll reports
+ * its written count via the response length independently of its status. */
+#define RELAY_ABI_FUNCS(X) \
+    X(0, jolt_wgpu_abi_version, -1, -1, -1, -1, ()) \
+    X(1, jolt_wgpu_last_error, -1, -1, 0, 1, (out, (uint32_t)a[1])) \
+    X(2, jolt_wgpu_open, 0, 1, 2, 3, (in, (uint32_t)a[1], (uint64_t *)out)) \
+    X(3, jolt_wgpu_close, -1, -1, -1, -1, (a[0])) \
+    X(4, jolt_wgpu_attach_surface, 1, 2, -1, -1, (a[0], in, (uint32_t)a[2])) \
+    X(5, jolt_wgpu_detach_surface, -1, -1, -1, -1, (a[0], (uint32_t)a[1])) \
+    X(6, jolt_wgpu_submit_batch, 1, 2, -1, -1, (a[0], in, (uint32_t)a[2])) \
+    X(7, jolt_wgpu_poll_facts, -1, -1, 1, 2, (a[0], out, (uint32_t)a[2], written))
 
-#define RELAY_ABI_COUNT 23u
+#define RELAY_ABI_COUNT 8u
 
 enum relay_fn {
 #define RELAY_ENUM(id, name, in, in_len, out, out_cap, call) RELAY_FN_##id = id,

@@ -331,7 +331,7 @@
    {["check" :map] 1}
    ;; W5 postgraphics landing: segment constructs the lowering state map;
    ;; its color and depth :store entries specify attachment store operations.
-   "src/cljc/dao/postgraphics/lowering.cljc"
+   "src/cljc/dao/postgraphics/canvas.cljc"
    {["segment" :map] 2}
    ;; v11 Wave A landing: the World intern store is the content-addressing
    ;; Merkle table (`{address {::bytes ...}}`) threaded as a pure value —

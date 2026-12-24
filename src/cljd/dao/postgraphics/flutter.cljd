@@ -10,7 +10,7 @@
             [dao.postgraphics.flutter.canvas :as canvas-render]
             [dao.postgraphics.flutter.texture :as tex]
             [dao.postgraphics.font :as font]
-            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.canvas :as plan]
             [dao.postgraphics.math :as pmath]
             [dao.postgraphics.terminal :as terminal]))
 
@@ -415,7 +415,7 @@
 
 (defn- lower-frame
   [frame width height]
-  (lower/lower-frame frame
+  (plan/project frame
                      {:viewport-width width
                       :viewport-height height
                       :supports-render-targets? false

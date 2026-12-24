@@ -4,7 +4,7 @@
    presented swapchain image is released and is not a readback source."
   (:require [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
             [dao.postgraphics.binary :as binary]
-            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.canvas :as plan]
             [dao.postgraphics.wgpu-renderer :as renderer]
             [dao.postgraphics.raster :as raster]
             [datomworld.demo.window-resize :as resize]))
@@ -22,7 +22,7 @@
             s (reduce renderer/handle-event s (gpu/poll! ctx false))]
         (println "RESIZE physical=" [pixel-width pixel-height])
         (assoc (dissoc s :prepared-effects) :metrics metrics :config config
-               :lowered (lower/lower-frame (resize/overlay-scene metrics) config)))))
+               :lowered (plan/project (resize/overlay-scene metrics) config)))))
 
 
 (defn pixel-check!
@@ -114,7 +114,7 @@
                     live-config (resize/config metrics config)
                     initial (assoc (reduce renderer/handle-event (renderer/initial-state live-config) events)
                                    :metrics metrics
-                                   :lowered (lower/lower-frame (resize/overlay-scene metrics) live-config)
+                                   :lowered (plan/project (resize/overlay-scene metrics) live-config)
                                    :window-poll (fn [s]
                                                   (let [drained (sdl/drain-window! window)]
                                                     (assoc s :exit? (:exit? drained)

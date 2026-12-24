@@ -2,7 +2,7 @@
   (:require
     [bench.postgraphics.p0-common :as common]
     [dao.jing :as jing]
-    [dao.postgraphics.validation :as validation]))
+    [dao.postgraphics.math :as validation]))
 
 
 (def parent-ids (mapv #(when (pos? %) (quot (dec %) 10)) (range 10000)))

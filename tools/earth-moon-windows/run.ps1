@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot/../.."
 $env:WGPU_BACKEND = 'dx12'
-cargo build --manifest-path native/jolt-wgpu/Cargo.toml --locked --lib --features legacy-abi,test-readback
+cargo build --manifest-path native/jolt-wgpu/Cargo.toml --locked --lib --features test-readback
 if ($LASTEXITCODE) { throw "wgpu build failed" }
 $dll = (Resolve-Path native/jolt-wgpu/target/debug/jolt_wgpu.dll).Path
 # Preserve literal EDN quotes through Windows PowerShell's native argument parser.

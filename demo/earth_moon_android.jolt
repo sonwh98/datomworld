@@ -5,7 +5,7 @@
    same lowering, same cached meshes, buffers and pipelines, same submit/poll
    contract. Two things differ, both at the host boundary:
 
-   - dao.postgraphics.wgpu is loaded from libjolt_wgpu_relay.so, which frames
+   - The native batch ABI is loaded from libjolt_wgpu_relay.so, which frames
      every ABI call to the launcher app's process. That process owns the
      ANativeWindow and the real jolt-wgpu cdylib; this one never sees the
      window. Surface facts arrive as host facts instead of SDL metrics.
@@ -16,9 +16,11 @@
    On-screen pixels are the cdylib presenting to the app's surface. This driver
    never reads a pixel back."
   (:require [clojure.string :as str]
-            [dao.postgraphics.wgpu :as gpu]
-            [dao.postgraphics.binary :as binary]
-            [dao.postgraphics.lowering :as lower]
+            [datomworld.demo.earth-moon-batch :as batch]
+            [dao.stream :as stream]
+            [dao.sdl3.events :as events]
+            [datomworld.demo.payload :as binary]
+            [dao.postgraphics.canvas :as plan]
             [dao.host.bytes :as bytes]
             [datomworld.demo.earth-moon-input :as em-input]
             [datomworld.demo.earth-moon-mac :as mac]
@@ -45,7 +47,7 @@
 (ffi/defcfn c-pread "pread" [:int32 :pointer :size_t :int64] :int64)
 (ffi/defcfn c-close "close" [:int32] :int32)
 
-(def config {:f32-bits gpu/f32-bits})
+
 
 ;; The SURF_WINDOW descriptor for an Android window with no window pointer: the
 ;; host substitutes the live ANativeWindow, so the program never holds it.
@@ -64,7 +66,7 @@
 (defn- host-bytes!
   "One host call; the bytes the host wrote, which never exceed the capacity."
   [call capacity]
-  (gpu/with-native capacity
+  (batch/with-native capacity
                    (fn [p]
                      (let [n (call p capacity)]
                        (when (or (neg? n) (> n capacity))
@@ -99,8 +101,8 @@
             :id (binary/read-uint b (+ o 4) 4)
             :type :touch
             :buttons 0
-            :position {:x (/ (binary/read-i32 b (+ o 8)) 1000.0)
-                       :y (/ (binary/read-i32 b (+ o 12)) 1000.0)}
+            :position {:x (/ (events/read-i32 b (+ o 8)) 1000.0)
+                       :y (/ (events/read-i32 b (+ o 12)) 1000.0)}
             :pressure (/ (binary/read-uint b (+ o 16) 4) 1000.0)
             :time-us (binary/read-uint b (+ o 20) 8)}))))
 
@@ -114,7 +116,7 @@
     (if (neg? fd)
       nil
       (try
-        (gpu/with-native n
+        (batch/with-native n
                          (fn [p]
                            (when (loop [offset 0]
                                    (if (>= offset n)
@@ -124,35 +126,6 @@
                              {:resource/kind :rgba :key name :width width :height height
                               :data-bytes (ffi/read-array p n)})))
         (finally (c-close fd))))))
-
-(defn- shader-for-draw
-  "Mesh kinds 2/3 use the r4 shader, not W3's kind 0/1 shader selector."
-  [mesh-shader color-format draw]
-  (-> mesh-shader
-      (str/replace "MESH_LIT" (if (:lighting-enabled draw) "true" "false"))
-      (str/replace "OUTPUT_COLOR" (if (contains? #{1 2} color-format) "srgb(result)" "result"))))
-
-(defn- mint!
-  [state]
-  (let [id (:next-res @state)]
-    (binary/check! (binary/id? id) "Resource IDs exhausted")
-    (swap! state update :next-res inc) id))
-
-(defn- write-buffer!
-  [ctx id data]
-  (gpu/copy-in data #(gpu/checked (gpu/c-write-buffer ctx id 0 %1 %2))))
-
-(defn- buffer!
-  [ctx state key usage data]
-  (let [size (bytes/length data) old (get-in @state [:buffers key])
-        buffer (if (and old (>= (:size old) size)) old
-                   (let [id (mint! state) capacity (max size (* 2 (get old :size 0)))]
-                     (gpu/checked (gpu/c-buffer ctx id usage capacity))
-                     (when old (gpu/checked (gpu/c-destroy-resource ctx (:id old))))
-                     {:id id :size capacity}))]
-    (write-buffer! ctx (:id buffer) data)
-    (swap! state assoc-in [:buffers key] buffer)
-    (:id buffer)))
 
 (defn- textures!
   "Uploads the converted textures when the assets were shipped, procedural ones
@@ -165,106 +138,8 @@
                                       [kind (assoc resource :key kind)]))
                                   assets))
         real? (= (count assets) (count converted))]
-    (swap! state assoc :texture-mode (if real? "real" "procedural"))
-    (when-not real? (println "EARTH_MOON_ANDROID textures=procedural (converted assets not shipped)"))
-    (reduce (fn [cache kind]
-              (let [resource (or (get converted kind) (mac/texture kind 128 64))
-                    texture (mint! state) view (mint! state) sampler (mint! state)]
-                (gpu/texture! ctx texture (binary/encode-descriptor :texture
-                                           {:width (:width resource) :height (:height resource)
-                                            :format 1 :usage 4}))
-                (gpu/copy-in (:data-bytes resource)
-                             #(gpu/checked (gpu/c-write-texture ctx texture 0 %1 %2)))
-                (gpu/view! ctx view texture (binary/encode-descriptor :view {}))
-                (gpu/copy-in (binary/encode-descriptor :sampler {:mag-filter 1 :min-filter 1})
-                             #(gpu/checked (gpu/c-sampler ctx sampler %1 %2)))
-                (swap! state assoc-in [:resources kind] {:view-id view :sampler-id sampler})
-                (assoc cache kind resource)))
-            {} [:earth :moon :ring])))
+    (batch/textures! ctx state (when real? converted))))
 
-(defn- pipeline!
-  [ctx state draw]
-  (let [key [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)]
-        cache-key [(:format @state) key]]
-    (or (get-in @state [:pipelines cache-key])
-        (let [id (mint! state)]
-          (gpu/pipeline! ctx id (mac/pipeline-cfg (:format @state) draw)
-                         (shader-for-draw (:mesh-shader @state) (:format @state) draw))
-          (swap! state assoc-in [:pipelines cache-key] id) id))))
-
-(def ^:private max-retry-attempts 300)
-;; Acquisition refusals the surface can recover from by itself (lost, outdated,
-;; timed out); the mac driver waits these out the same way.
-(def ^:private retryable-surface-codes #{-10 -12 -13})
-;; Refusals that only mean "there is no window right now": the app is
-;; backgrounded or its surface is being recreated. On Android that is ordinary.
-(def ^:private absent-surface-codes #{-11 -9})
-
-(defn- failure-code
-  [failure]
-  (:code (ex-data failure)))
-
-(defn- submit-present!
-  "Submits one encoded frame. Returns :presented, or :skipped when the surface
-   is absent right now; any other refusal is fatal, as on the desktop."
-  [ctx state commands req]
-  (loop [attempt 0]
-    (let [failure (try (gpu/submit! ctx commands) nil (catch Exception e e))
-          code (failure-code failure)
-          outcome (cond
-                    (nil? failure) :presented
-                    (contains? absent-surface-codes code) :skipped
-                    (contains? retryable-surface-codes code) (if (< attempt max-retry-attempts) :retry :skipped)
-                    :else (throw failure))]
-      (case outcome
-        :retry (do (sleep-ms 8) (recur (inc attempt)))
-        :skipped (do (swap! state update :skipped-frames (fnil inc 0)) :skipped)
-        :presented
-        (let [events (gpu/poll! ctx true)]
-          (when (some #(contains? #{:wgpu/error :wgpu/device-lost} (:event %)) events)
-            (throw (ex-info "GPU terminal failure" {:events events})))
-          (when-not (some #(and (= :wgpu/frame-presented (:event %)) (= req (:req/id %))) events)
-            (throw (ex-info "Missing presentation fact" {:events events :req req})))
-          (swap! state assoc :consecutive-skips 0)
-          :presented)))))
-
-(defn- present-frame!
-  "Lowers, encodes and presents one frame of the scene. Mirrors the mac driver's
-   present-frame! without the terminal stream."
-  [ctx state cache caps frame]
-  (let [lowered (lower/lower-frame frame (mac/viewport-config (:metrics @state) cache))
-        draws (vec (mapcat :draws (:passes lowered)))]
-    (doseq [draw draws]
-      (let [kind (get-in draw [:texture :key])
-            op (:op draw)
-            previous (get-in @state [:mesh-cache kind])
-            same-mesh? (and previous
-                            (identical? (:vertices op) (:vertices previous))
-                            (identical? (:normals op) (:normals previous))
-                            (= (:fill op) (:fill previous)))]
-        (when-not same-mesh?
-          (let [mesh (mac/mesh-resource config draw (:index-bytes previous))
-                vertex (buffer! ctx state [kind :vertex] 3 (:vertex-bytes mesh))
-                index (or (get-in @state [:resources kind :index-id])
-                          (buffer! ctx state [kind :index] 5 (:index-bytes mesh)))]
-            (swap! state assoc-in [:mesh-cache kind]
-                   (assoc mesh :vertices (:vertices op) :normals (:normals op) :fill (:fill op)))
-            (swap! state update-in [:resources kind] merge
-                   {:vertex-id vertex :index-id index :index-count (:index-count mesh)})))))
-    (let [arenas (mac/arenas config draws caps)
-          uniform (buffer! ctx state :uniform 9 (:uniform-bytes arenas))
-          lights (buffer! ctx state :lights 17 (:light-bytes arenas))
-          pipelines (into {} (map (fn [draw] [[(:lighting-enabled draw) (:depth-test draw)
-                                               (:depth-write draw)]
-                                             (pipeline! ctx state draw)])
-                                  draws))
-          req (:next-req @state)
-          commands (mac/commands config req lowered (:resources @state) pipelines uniform lights
-                                 (:slices arenas))]
-      (swap! state update :next-req inc)
-      (when (= :presented (submit-present! ctx state commands req))
-        (swap! state assoc :last-lowered lowered)
-        :presented))))
 
 (defn- metrics-of
   [{:keys [pixel-width pixel-height dpi-scale]}]
@@ -284,57 +159,13 @@
             (sleep-ms surface-wait-ms)
             (recur (inc attempt)))))))
 
-(defn- surface-format!
-  "The color format of the attached surface, from its reconfiguration fact."
-  [ctx]
-  (let [format (:surface-format (last (filter #(= :wgpu/surface-reconfigured (:event %))
-                                              (gpu/poll! ctx true))))]
-    (binary/check! (contains? #{1 2 3 4} format) "Missing attached surface color format")
-    format))
-
-(defn- attach!
-  "Attaches the host's window and returns the surface's color format. The host
-   binds the live ANativeWindow; a refusal only means the surface is
-   mid-transition, so it is retried."
-  [ctx]
-  (loop [attempt 0]
-    (let [{:keys [pixel-width pixel-height]} (metrics-of (host-facts!))
-          failure (try (gpu/attach! ctx 1 pixel-width pixel-height (android-surface-descriptor)) nil
-                       (catch Exception e e))
-          code (failure-code failure)]
-      (cond
-        (nil? failure) (surface-format! ctx)
-        (and (or (contains? absent-surface-codes code) (contains? retryable-surface-codes code))
-             (< attempt surface-wait-attempts))
-        (do (sleep-ms surface-wait-ms) (recur (inc attempt)))
-        :else (throw failure)))))
-
-(defn- surface-reconfigured?
-  [facts]
-  (last (filter #(= :wgpu/surface-reconfigured (:event %)) facts)))
-
-(defn- step-surface!
-  "Brings metrics, the swapchain extent and the input viewport in step with the
-   host's surface. Unsolicited reconfiguration facts (the host re-attached a
-   recreated surface) refresh the color format."
-  [ctx state gui facts]
+(defn- step-surface! [ctx state gui facts]
   (let [metrics (metrics-of facts)]
-    (when (and (:surface? facts) (:attached? facts)
-               (pos? (:pixel-width metrics)) (pos? (:pixel-height metrics))
+    (when (and (:attached? facts) (pos? (:pixel-width metrics)) (pos? (:pixel-height metrics))
                (not= metrics (:metrics @state)))
-      ;; A refusal here only races a surface transition; :metrics stays as it
-      ;; was, so the next frame asks again.
-      (when-not (failure-code (try (gpu/c-resize ctx (:pixel-width metrics) (:pixel-height metrics)) nil
-                                   (catch Exception e e)))
-        (swap! state assoc :metrics metrics)
-        (println "EARTH_MOON_ANDROID surface=" [(:pixel-width metrics) (:pixel-height metrics)]
-                 "dpi=" (:dpi-scale metrics))))
-    (let [configured (surface-reconfigured? (gpu/poll! ctx false))]
-      (when (and configured (not= (:surface-format configured) (:format @state)))
-        (swap! state assoc :format (:surface-format configured))
-        (println "EARTH_MOON_ANDROID format=" (:format @state))))
-    (when (and (not= metrics (:metrics @gui)) (:surface? facts))
+      (batch/configure! ctx state metrics)
       (swap! gui #(-> % (em-input/presented metrics) em-input/pump!)))))
+
 
 (defn- feed-input!
   [gui]
@@ -345,22 +176,15 @@
   [ctx]
   (let [facts (wait-for-surface!)
         _ (println "EARTH_MOON_ANDROID surface ready" (metrics-of facts))
-        caps (gpu/capabilities ctx)
-        state (atom {:metrics nil
-                     :next-res 1
-                     :next-req 1
-                     :format nil
-                     :resources {}
-                     :buffers {}
-                     :pipelines {}
-                     :mesh-cache {}
-                     :mesh-shader (slurp (str home "/native/jolt-wgpu/src/mesh.wgsl"))})
+        caps batch/limits
+        state (atom {:next-req 1 :resources {} :mesh-cache {}})
+        _ (batch/configure! ctx state (metrics-of facts))
+        _ (batch/install-program! ctx)
         cache (textures! ctx state)
         gui (atom (-> (em-input/initial (metrics-of facts) {:drag-action :orbit})
                       em-input/open-runtime!
                       em-input/pump!))
-        _ (swap! state assoc :metrics (metrics-of facts))
-        _ (swap! state assoc :format (attach! ctx))]
+        _ (swap! state assoc :format :bgra8unorm)]
     (println (str "EARTH_MOON_ANDROID_READY pixel=" [(:pixel-width (:metrics @state))
                                                        (:pixel-height (:metrics @state))]
                   " dpi=" (:dpi-scale (:metrics @state))
@@ -377,7 +201,7 @@
           (swap! gui update :playback em-input/advance-playback (- tick prev-tick))
           (let [presentable? (and (:surface? facts) (:attached? facts))
                 outcome (when presentable?
-                          (present-frame! ctx state cache caps
+                          (batch/present-frame! ctx state cache caps
                                           (scene/frame-from-seconds
                                            (get-in @gui [:playback :seconds])
                                            {:earth-tex :earth :moon-tex :moon :ring-tex :ring
@@ -388,17 +212,17 @@
             ;; to wait for, and a skipped frame must not spin: idle instead.
             (cond
               (nil? outcome) (sleep-ms 100)
-              (= :skipped outcome) (sleep-ms frame-budget-ms)
+              (= :fatal-error (:outcome outcome)) (throw (:error outcome))
+              (= :skipped (:outcome outcome)) (sleep-ms frame-budget-ms)
               :else (sleep-ms (- frame-budget-ms elapsed)))
             (recur tick))))
       (finally
         (em-input/close-runtime! @gui)))))
 
 (defn main! [& _]
-  (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
-  (let [ctx (gpu/create-context! {:raw? true})]
-    (try
-      (drive! ctx)
-      (finally (gpu/checked (gpu/c-destroy-context ctx))))))
+  (wait-for-surface!)
+  (let [ctx (batch/open-device! (android-surface-descriptor))]
+    (try (drive! ctx)
+         (finally (stream/close! (:device ctx))))))
 
 (main! *command-line-args*)

@@ -96,7 +96,7 @@ static struct {
     int thread_running; /* started and not yet joined (owner: the thread that calls start) */
     int thread_alive;   /* the render thread is between start and its exit (under g_mu) */
     ANativeWindow *window;
-    int64_t ctx;
+    uint64_t ctx;
     int attached;
     int attach_suspended; /* the program detached on purpose; a new surface clears it */
     uint8_t *in_buf;
@@ -186,16 +186,11 @@ static void set_shim_error(const char *message) {
 
 /* Render thread only. SURF_WINDOW descriptor for the live window; the program
  * never sees the pointer (its relayed attach carries zero). */
-static int64_t attach_window(ANativeWindow *window, uint32_t width, uint32_t height) {
-    uint8_t desc[32];
-    int64_t rc;
-
-    relay_put_u32(desc, 1); /* descriptor version 1 */
-    relay_put_u32(desc + 4, 3); /* platform: Android ANativeWindow* */
-    relay_put_u64(desc + 8, (uint64_t)(uintptr_t)window);
-    relay_put_u64(desc + 16, 0); /* display: unused on Android */
-    relay_put_u64(desc + 24, 0); /* reserved */
-    rc = jolt_wgpu_attach_surface(S.ctx, 1, width, height, desc, sizeof desc);
+static int64_t attach_window(ANativeWindow *window) {
+    /* Batch descriptor, slot 1, window kind, Android window v1. */
+    uint8_t desc[40] = {1, 0, 0, 0, 1, 2, 0, 0, 1, 0, 0, 0, 3};
+    relay_put_u64(desc + 16, (uint64_t)(uintptr_t)window);
+    int64_t rc = jolt_wgpu_attach_surface(S.ctx, desc, sizeof desc);
     S.attached = rc == 0;
     return rc;
 }
@@ -204,7 +199,7 @@ static int64_t attach_window(ANativeWindow *window, uint32_t width, uint32_t hei
  * the window is free to be destroyed when this returns. */
 static void release_window(void) {
     if (S.attached && S.ctx != 0) {
-        int64_t rc = jolt_wgpu_detach_surface(S.ctx);
+        int64_t rc = jolt_wgpu_detach_surface(S.ctx, 1);
         if (rc != 0) {
             LOGW("detach rc=%lld", (long long)rc);
         }
@@ -262,7 +257,7 @@ static int sync_surface(void) {
             int32_t width = ANativeWindow_getWidth(S.window);
             int32_t height = ANativeWindow_getHeight(S.window);
             if (width > 0 && height > 0) {
-                int64_t rc = attach_window(S.window, width, height);
+                int64_t rc = attach_window(S.window);
                 LOGI("attached %ux%u rc=%lld", width, height, (long long)rc);
                 if (rc != 0) {
                     S.attach_retry_after_ms = now + ATTACH_RETRY_MS;
@@ -276,9 +271,6 @@ static int sync_surface(void) {
 /* Render thread only. A relayed attach: the program asked for a window surface
  * without knowing the window, so bind the live one. */
 static int64_t relay_attach(const uint64_t *a) {
-    uint32_t width = (uint32_t)a[2];
-    uint32_t height = (uint32_t)a[3];
-
     if (S.ctx == 0 || a[0] != (uint64_t)S.ctx) {
         set_shim_error("invalid context");
         return -1;
@@ -287,20 +279,9 @@ static int64_t relay_attach(const uint64_t *a) {
         set_shim_error("no surface attached");
         return -11;
     }
-    if (width == 0 || height == 0) {
-        width = (uint32_t)ANativeWindow_getWidth(S.window);
-        height = (uint32_t)ANativeWindow_getHeight(S.window);
-    }
     S.attach_suspended = 0;
-    /* An ANativeWindow carries one Vulkan surface. The window is usually bound
-     * already (the shim attaches as soon as the program has a context), and
-     * creating a second surface on it fails with ERROR_NATIVE_WINDOW_IN_USE_KHR.
-     * So an attach to the bound window applies the requested extent, which
-     * records a reconfiguration exactly as a fresh attach would. */
-    if (S.attached) {
-        return jolt_wgpu_resize(S.ctx, width, height);
-    }
-    return attach_window(S.window, width, height);
+    /* Configure commands in the batch own the extent. */
+    return S.attached ? 0 : attach_window(S.window);
 }
 
 /* Render thread only. One record: [0] u32 size, [4] u32 version, [8] u32 pixel
@@ -341,7 +322,7 @@ static int64_t host_input(uint8_t *out, size_t cap) {
     return (int64_t)(n * RELAY_INPUT_BYTES);
 }
 
-static int64_t dispatch(uint32_t fn, const uint64_t *a, const uint8_t *in, uint8_t *out) {
+static int64_t dispatch(uint32_t fn, const uint64_t *a, const uint8_t *in, uint8_t *out, uint32_t *written) {
     switch (fn) {
 #define RELAY_CASE(id, name, in_slot, in_len_slot, out_slot, out_cap_slot, call) \
     case RELAY_FN_##id:                                                          \
@@ -440,11 +421,12 @@ static int serve_client(int fd) {
         rc = -1;
         goto respond;
     }
-    if (fn == RELAY_FN_7) {
+    if (fn == RELAY_FN_4) {
+        if (in_len != 40 || in[4] != 1 || in[5] != 2) { rc = -1; goto respond; }
         rc = relay_attach(a);
         goto respond;
     }
-    if (fn == RELAY_FN_4 && S.error_valid) {
+    if (fn == RELAY_FN_1 && S.error_valid) {
         /* Describe the shim's own refusal exactly as the real call would. */
         size_t n = strlen(S.error);
         S.error_valid = 0;
@@ -475,6 +457,7 @@ static int serve_client(int fd) {
         rc = -1;
         goto respond;
     }
+    if (fn == RELAY_FN_2 && cap != sizeof(uint64_t)) { rc = -1; goto respond; }
     if (relay_slots[fn].out >= 0 && cap > 0) {
         out = malloc(cap);
         if (out == NULL) {
@@ -483,20 +466,21 @@ static int serve_client(int fd) {
             goto respond;
         }
     }
-    rc = dispatch(fn, a, in, out);
-    if (rc >= 0 && out != NULL && (uint64_t)rc <= cap) {
+    out_len = 0;
+    rc = dispatch(fn, a, in, out, &out_len);
+    if (fn == RELAY_FN_1 && rc >= 0 && (uint64_t)rc <= cap) {
         out_len = (uint32_t)rc;
-    }
-    /* Track the context and surface the same way the real library does. */
-    if (fn == RELAY_FN_5 && rc > 0) {
-        S.ctx = rc;
-    } else if (fn == RELAY_FN_6 && rc == 0) {
+    } else if (fn == RELAY_FN_2 && rc == 0) {
+        S.ctx = relay_get_u64(out);
+        out_len = sizeof(uint64_t);
+    } else if (fn == RELAY_FN_3 && rc == 0) {
         S.ctx = 0;
         S.attached = 0;
-    } else if (fn == RELAY_FN_8 && rc == 0) {
+    } else if (fn == RELAY_FN_5 && rc == 0) {
         S.attached = 0;
         S.attach_suspended = 1;
     }
+    if (out_len > cap) { rc = -1; out_len = 0; }
 
 respond:
     memset(rsp, 0, sizeof rsp);
@@ -540,7 +524,7 @@ static void shutdown_render(int client) {
         release_window();
     }
     if (S.ctx != 0) {
-        jolt_wgpu_destroy_context(S.ctx);
+        jolt_wgpu_close(S.ctx);
         S.ctx = 0;
     }
     if (S.listen_fd >= 0) {

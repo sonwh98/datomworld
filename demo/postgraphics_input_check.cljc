@@ -6,7 +6,7 @@
   (:require [dao.postgraphics.binary :as binary]
             [dao.host.bytes :as bytes]
             [dao.sdl3.events :as sdl-events]
-            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.canvas :as plan]
             [dao.postgraphics.wgpu-renderer :as renderer]
             [dao.postgraphics.raster :as raster]
             [datomworld.demo.window-resize :as resize]

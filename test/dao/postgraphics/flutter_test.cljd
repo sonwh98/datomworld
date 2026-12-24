@@ -6,7 +6,7 @@
             [dao.host.bytes :as bytes]
             [dao.postgraphics.flutter :as flutter]
             [dao.postgraphics.flutter.texture :as tex]
-            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.canvas :as plan]
             [dao.postgraphics.packing :as packing]))
 
 
@@ -57,7 +57,7 @@
                            (catch Object e (ex-data e))))]
     (testing "refuses :draw/mesh-2d atomically with :wgpu/unsupported (-8)"
       (let [d (refuse-data
-                (lower/lower-frame [{:op/kind :draw/mesh-2d
+                (plan/project [{:op/kind :draw/mesh-2d
                                      :vertices [[0 0] [10 0] [10 10]]
                                      :indices [[0 1 2]]
                                      :color [1 0 0 1]}]
@@ -67,7 +67,7 @@
         (is (= :mesh-2d (:capability d)))))
     (testing "refuses instanced draws atomically with :wgpu/unsupported (-8)"
       (let [d (refuse-data
-                (lower/lower-frame [{:op/kind :draw/mesh-2d
+                (plan/project [{:op/kind :draw/mesh-2d
                                      :vertices [[0 0] [10 0] [10 10]]
                                      :indices [[0 1 2]]
                                      :color [1 0 0 1]
@@ -78,7 +78,7 @@
         (is (= :instanced-2d (:capability d)))))
     (testing "refuses :stencil-clip (rotated/path clip) atomically with :wgpu/unsupported (-8)"
       (let [d (refuse-data
-                (lower/lower-frame [{:op/kind :transform/push :rotate 0.4}
+                (plan/project [{:op/kind :transform/push :rotate 0.4}
                                     {:op/kind :clip/push-oriented-rect :rect [10 10 20 20]}
                                     {:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
                                     {:op/kind :clip/pop}
@@ -89,7 +89,7 @@
         (is (= :stencil-clip (:capability d)))))
     (testing "refuses :stroke-dash atomically with :wgpu/unsupported (-8)"
       (let [d (refuse-data
-                (lower/lower-frame [{:op/kind :draw/path
+                (plan/project [{:op/kind :draw/path
                                      :segments [[:move-to 0 0] [:line-to 40 0]]
                                      :stroke [1 0 0 1]
                                      :stroke-width 2.0
@@ -99,7 +99,7 @@
         (is (= -8 (:code d)))
         (is (= :stroke-dash (:capability d)))))
     (testing "accepts non-dashed :stroke-join, :stroke-cap, :miter-limit, and :fill-rule :evenodd"
-      (let [supported (lower/lower-frame
+      (let [supported (plan/project
                         [{:op/kind :draw/path
                           :segments [[:move-to 0 0] [:line-to 40 0] [:line-to 40 40] [:close]]
                           :fill [1 0 0 1]
@@ -124,7 +124,7 @@
                       :atlas/fallback 0x41
                       :atlas/glyphs {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
                                            :u0 0.25 :v0 0.25 :u1 0.75 :v1 0.75}}}]
-      (let [d1 (refuse-data (lower/lower-frame [{:op/kind :draw/text :text "A" :position [10 20] :font/atlas msdf-atlas}] opts))
+      (let [d1 (refuse-data (plan/project [{:op/kind :draw/text :text "A" :position [10 20] :font/atlas msdf-atlas}] opts))
             d2 (refuse-data {:passes [{:target :default
                                        :draws [{:pipeline :text
                                                 :op/kind :draw/text
@@ -136,7 +136,7 @@
         (is (= -8 (:code d1)))
         (is (= :wgpu/unsupported (:dao.postgraphics/reason d2)))
         (is (= :msdf-glyph (:capability d2))))
-      (let [alpha-tr (lower/lower-frame [{:op/kind :transform/push :rotate 0.25}
+      (let [alpha-tr (plan/project [{:op/kind :transform/push :rotate 0.25}
                                          {:op/kind :draw/text :text "AB" :position [10 20]
                                           :font-size 16.0 :rotation 0.5 :glyphs-transform? true
                                           :path [[0 0] [40 0]]}

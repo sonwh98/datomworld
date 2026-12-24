@@ -4,7 +4,7 @@
             [dao.sdl3.events :as events]
             [datomworld.demo.window-resize :as resize]
             [datomworld.demo.earth-moon-scene :as earth]
-            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.canvas :as plan]
             [dao.postgraphics.wgpu-renderer :as renderer]
             [datomworld.demo.earth-moon-mac :as mac]))
 
@@ -41,8 +41,8 @@
     (is (= [600 730] (:position (nth scene 4))))
     (is (= [1200 800] (:viewport-size (resize/config large {})))))
   (let [frame (earth/frame-from-seconds 0 {})
-        a (lower/lower-frame frame (resize/config old {}))
-        b (lower/lower-frame frame (mac/viewport-config large {}))
+        a (plan/project frame (resize/config old {}))
+        b (plan/project frame (mac/viewport-config large {}))
         draw #(first (filter :mvp (mapcat :draws (:passes %))))]
     (is (not= (:mvp (draw a)) (:mvp (draw b))))))
 
@@ -207,7 +207,7 @@
       (with-redefs-fn {(native-var :base 'c-resize) (fn [_ w h] (swap! calls conj [:resize w h]))
                        (native-var :base 'checked) identity
                        (native-var :base 'poll!) (fn [& _] [{:event :wgpu/surface-reconfigured :surface-format 1}])
-                       #'lower/lower-frame (fn [scene config] (swap! calls conj [:lower (:viewport-size config)]) scene)}
+                       #'plan/project (fn [scene config] (swap! calls conj [:lower (:viewport-size config)]) scene)}
         #(let [st (@(driver-var :base 'configure!) nil state large)]
            (is (= [[:resize 1200 800] [:lower [1200 800]]] @calls))
            (is (= large (:metrics st)))

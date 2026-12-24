@@ -2,7 +2,7 @@
   (:require
     [clojure.test :refer [deftest is testing]]
     [dao.postgraphics.flutter :as pg]
-    [dao.postgraphics.lowering :as lower]
+    [dao.postgraphics.canvas :as plan]
     [dao.postgraphics.math :as pmath]))
 
 
@@ -113,7 +113,7 @@
 (defn- lowered-text-draw
   "Lowers a single draw/text op and returns its canonical :text draw."
   [op]
-  (->> (lower/lower-frame [op] {:viewport-width 100, :viewport-height 50})
+  (->> (plan/project [op] {:viewport-width 100, :viewport-height 50})
        :passes
        (mapcat :draws)
        (filter #(= :text (:pipeline %)))

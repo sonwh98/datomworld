@@ -1,6 +1,6 @@
 (ns dao.postgraphics.packing
   "The GPU data contract: turns a canonical lowered draw into the uniform and
-   buffer layouts both GPU backends upload (web/gpu WGSL + flutter/gpu GLSL).
+   buffer layouts used by the mesh shaders.
    The byte layout lives here once; each platform owns the destination typed
    array and injects a put! writer, mirroring the rasterizer's pixel sinks.
    Lighting uniforms reproduce raster/blinn-phong, so the shaders match the CPU."
@@ -11,7 +11,7 @@
 
 
 ;; ---------------------------------------------------------------------------
-;; Uniform packing (shared by web/gpu WGSL + flutter/gpu GLSL)
+;; Uniform packing
 ;; ---------------------------------------------------------------------------
 ;;
 ;; Both GPU backends light their shaders identically to raster/blinn-phong, so

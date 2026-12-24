@@ -3,7 +3,7 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [dao.postgraphics.binary]
-            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.canvas :as plan]
             [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.wgpu-renderer :as renderer]
             [dao.stream :as stream]
@@ -211,7 +211,7 @@
         cursor (:dao.stream/cursor (stream/cursor signals :dao.stream/newest))]
     (try
       (with-redefs-fn {(get-in @demos [:earth 'max-retry-attempts]) 0
-                       #'lower/lower-frame (fn [& _] lowered)
+                       #'plan/project (fn [& _] lowered)
                        #'mac/arenas (fn [& _] {})
                        #'mac/commands (fn [& _] nil)
                        #'submit! (fn [& _]
@@ -256,7 +256,7 @@
                          #'runner/frame-stream frames
                          #'runner/reset-scene! (fn [_] (terminal/put-frame! frames {}))
                          #'runner/tick! (fn [_] (terminal/put-frame! frames {}))
-                         #'lower/lower-frame (fn [& _] {:passes [] :geometry-report []})
+                         #'plan/project (fn [& _] {:passes [] :geometry-report []})
                          #'mac/arenas (fn [& _] {})
                          #'mac/commands (fn [& _] nil)
                          #'mac/pixel-oracle (fn [& _] {:pass? true :hemisphere true :texture-tint true})

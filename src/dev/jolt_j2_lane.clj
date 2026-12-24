@@ -141,8 +141,8 @@
 ;; reason, the missing capability and its owner. Zero unexplained skips.
 (def postgraphics-suites
   ["dao.postgraphics.path-test" "dao.postgraphics.font-test"
-   "dao.postgraphics.wgsl-test" "dao.postgraphics.math-test"
-   "dao.postgraphics.p1-shaders-test" "dao.postgraphics.binary-test"
+   "dao.postgraphics.math-test"
+   "dao.postgraphics.p1-shaders-test"
    "dao.postgraphics.lowering-test" "dao.postgraphics.lowering-ordered-segments-test"
    "dao.postgraphics.packing-test" "dao.postgraphics.raster-test"
    "dao.postgraphics.terminal-test" "dao.postgraphics.terminal-async-accounting-test"

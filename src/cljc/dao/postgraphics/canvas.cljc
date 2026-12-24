@@ -1,11 +1,8 @@
-(ns dao.postgraphics.lowering
-  "Shared validate-frame! and lower-frame for all dao.postgraphics
-   backends.  validate-frame! is parameterized so platform divergences
-   (render-target support, image ops, texture-source type) are injected
-   rather than forked.  lower-frame emits the canonical lowered frame
-   with passes + target-registry."
+(ns dao.postgraphics.canvas
+  "Checked Canvas paint plans. The World projection accepts only complete,
+   covered scenes. Direct drawing inputs serve the CPU raster demos."
   (:require
-    [dao.postgraphics.math :refer
+    [dao.postgraphics.math :as v :refer
      [approx-zero? axis-aligned-2d? build-camera camera-pos-from-view-matrix identity-mat4
       mat4-invert mat4-mul matrix-valid-numbers? matrix4-affine? matrix4->affine
       matrix4-translation-only? mfloor op->mat4 resolve-clip-rect
@@ -13,7 +10,10 @@
       valid-pose? compose-poses pose-point]]
     [dao.gui.event.policy :as policy]
     [dao.gui.event.trace :as trace]
-    [dao.postgraphics.validation :as v]
+    [dao.postgraphics.path :as path]
+    [dao.postgraphics.geometry :as geometry]
+    [dao.postgraphics.world :as world]
+    [yang.postgraphics.software :as software]
     [dao.postgraphics.font :as font]))
 
 
@@ -167,26 +167,6 @@
         (check-revision! source (:target/expected-revision opts) target)))))
 
 
-(defn- persistent-write
-  [op target]
-  (let [id (:target/id op)
-        load-op (get op :target/load :clear)
-        revision (:target/next-revision op)]
-    (when-not target
-      (v/reject! "Persistent target is not allocated in this device epoch"))
-    (when-not (#{:clear :load} load-op)
-      (v/reject! "Invalid persistent target load operation"))
-    (when (= :load load-op)
-      (check-revision! id (:target/expected-revision op) target))
-    (when-not (or (integer? revision) (string? revision))
-      (v/reject! "Persistent target requires an integer or string next revision"))
-    (assoc target :revision revision :initialized? true)))
-
-
-;; ---------------------------------------------------------------------------
-;; v8-3 §4.1 cascaded directional shadows (CSM)
-;; ---------------------------------------------------------------------------
-
 (def max-shadow-cascades
   "Upper bound on explicit :shadow/source cascades (v8 §4.1: 1..4, computed
    purely upstream from the camera frustum; the terminal never fits them)."
@@ -216,225 +196,6 @@
    :filter (get shadow :filter :pcf-2x2-r1)})
 
 
-(defn- validate-shadow-target!
-  "A cascade's :target/id must name an existing, inactive, single-sample
-   :depth render target (v5 §5.2 renders the map with ordinary depth
-   target push/draw/pop)."
-  [id target-stack produced-targets opts]
-  (when-not (keyword? id)
-    (v/reject! "Shadow :target/id must be a keyword render target id"))
-  (check-target-source! id target-stack produced-targets opts)
-  (let [entry (or (get produced-targets id) (get (:persistent-targets opts) id))]
-    (when-not entry
-      (v/reject! "Shadow target refers to a missing render target"))
-    (when-not (= :depth (:format entry))
-      (v/reject! "Shadow target must be a :depth render target"))))
-
-
-(defn- validate-shadow-source!
-  [op target-stack produced-targets opts]
-  (let [shadow (:shadow/source op)]
-    (when-not (map? shadow)
-      (v/reject! ":shadow/source must be a map"))
-    (when (contains? shadow :filter)
-      (let [f (:filter shadow)]
-        (when-not (contains? shadow-filters f)
-          (v/reject! (str "Unsupported :shadow/source :filter: " f)))))
-    (when (contains? shadow :cascades)
-      (when-not (vector? (:cascades shadow))
-        (v/reject! ":shadow/source :cascades must be a vector")))
-    (let [cascaded? (contains? shadow :cascades)
-          cascades (shadow-cascades shadow)]
-      (when (empty? cascades)
-        (v/reject! ":shadow/source requires at least one cascade"))
-      (when (> (count cascades) max-shadow-cascades)
-        (v/reject! (str ":shadow/source admits at most " max-shadow-cascades
-                        " cascades")))
-      (doseq [cascade cascades]
-        (when-not (map? cascade)
-          (v/reject! "Shadow cascade must be a map"))
-        (validate-shadow-target! (:target/id cascade) target-stack
-                                 produced-targets opts)
-        (when-not (matrix-valid-numbers? (:world-to-shadow cascade) 16)
-          (v/reject! "Shadow :world-to-shadow must be a 16-element vector of finite numbers"))
-        (let [bias (get cascade :bias 0.0)]
-          (when-not (and (v/finite-number? bias) (<= 0.0 (double bias)))
-            (v/reject! "Shadow :bias must be a non-negative finite number")))
-        (when (or cascaded? (contains? cascade :split-depth))
-          (when-not (v/finite-number? (:split-depth cascade))
-            (v/reject! "Shadow :split-depth must be a finite number"))))
-      ;; v8 §5: non-monotonic :split-depth rejects.
-      (when cascaded?
-        (doseq [[near far] (partition 2 1 (mapv :split-depth cascades))]
-          (when-not (< (double near) (double far))
-            (v/reject! "Shadow :split-depth values must strictly increase")))))))
-
-
-;; ---------------------------------------------------------------------------
-;; v5 §5.4 / v8 §4.2–4.3 :draw/post
-;; ---------------------------------------------------------------------------
-
-(def ^:private post-kernels
-  #{:ssao-r1 :ssao-bilateral-blur-r1 :bloom-extract-r1 :blur5-x-r1 :blur5-y-r1
-    :tonemap-reinhard-r1 :tonemap-reinhard-bloom-r1 :taa-resolve-r1})
-
-
-(defn- post-input-entry
-  [source produced-targets opts]
-  (or (get produced-targets source) (get (:persistent-targets opts) source)))
-
-
-(defn- validate-post-inputs!
-  [op target-stack produced-targets opts]
-  (let [inputs (:post/inputs op)]
-    (when-not (and (map? inputs) (seq inputs))
-      (v/reject! ":draw/post requires a non-empty :post/inputs map"))
-    (doseq [[slot source] (sort-by first trace/edn-compare inputs)]
-      (when-not (keyword? slot)
-        (v/reject! ":draw/post :post/inputs slots must be keywords"))
-      (when-not (keyword? source)
-        (v/reject! ":draw/post :post/inputs values must be render target ids"))
-      (check-target-source! source target-stack produced-targets
-                            (cond-> opts
-                              (contains? op :target/expected-revision)
-                              (assoc :target/expected-revision
-                                     (:target/expected-revision op))))
-      (when-not (post-input-entry source produced-targets opts)
-        (v/reject! "Post input must name a render target")))))
-
-
-(defn- check-positive-param!
-  [kernel params k]
-  (when (contains? params k)
-    (when-not (and (v/finite-number? (get params k))
-                   (> (double (get params k)) 0.0))
-      (v/reject! (str kernel " " k " must be a positive finite number")))))
-
-
-(defn- check-nonneg-param!
-  [kernel params k]
-  (when (contains? params k)
-    (when-not (and (v/finite-number? (get params k))
-                   (<= 0.0 (double (get params k))))
-      (v/reject! (str kernel " " k " must be a non-negative finite number")))))
-
-
-(defn- check-unit-positive-param!
-  [kernel params k]
-  (when (contains? params k)
-    (when-not (and (v/finite-number? (get params k))
-                   (< 0.0 (double (get params k)))
-                   (<= (double (get params k)) 1.0))
-      (v/reject! (str kernel " " k " must be a finite number in (0, 1]")))))
-
-
-(defn- validate-taa-history!
-  "v8 §4.3: init versus temporal accumulation is producer-selected op data, so
-   :taa/history :none (or an absent :history input) writes the destination
-   without reading history, while a history read pins a persistent target and
-   makes :target/expected-revision mandatory. A stale revision is refused by
-   check-target-source!, which validate-post-inputs! already ran over this
-   op's inputs with the same :target/expected-revision."
-  [op inputs opts]
-  (let [params (get op :post/params {})
-        history-input (get inputs :history)
-        declared? (contains? params :taa/history)
-        history (if declared? (get params :taa/history) (or history-input :none))]
-    (when (and declared? (not (keyword? history)))
-      (v/reject! ":taa-resolve-r1 :taa/history must be :none or a render target id"))
-    (if (= :none history)
-      (when history-input
-        (v/reject! ":taa-resolve-r1 :taa/history :none must not read a :history input"))
-      (do
-        (when-not history-input
-          (v/reject! (str ":taa-resolve-r1 :taa/history " history
-                          " requires a :history :post/inputs entry")))
-        (when-not (= history history-input)
-          (v/reject! ":taa-resolve-r1 :taa/history must name its :history :post/inputs target"))
-        (when-not (contains? (:persistent-targets opts) history-input)
-          (v/reject! ":taa-resolve-r1 :history must name a persistent render target"))
-        (when-not (contains? op :target/expected-revision)
-          (v/reject! ":taa-resolve-r1 reading :history requires :target/expected-revision"))))))
-
-
-(defn- validate-post-kernel!
-  [op produced-targets opts]
-  (let [kernel (:post/kernel op)
-        inputs (:post/inputs op)
-        params (get op :post/params {})
-        require-format! (fn [slot pred msg]
-                          (let [entry (post-input-entry (get inputs slot) produced-targets opts)]
-                            (when-not (pred (:format entry))
-                              (v/reject! msg))))]
-    (when-not (map? params)
-      (v/reject! ":draw/post :post/params must be a map"))
-    (case kernel
-      :ssao-r1
-      (do (when-not (contains? inputs :depth)
-            (v/reject! ":ssao-r1 requires a :depth :post/inputs entry"))
-          (require-format! :depth #(= :depth %) ":ssao-r1 :depth input must be a :depth target")
-          (when-not (matrix-valid-numbers? (:inv-projection params) 16)
-            (v/reject! ":ssao-r1 :inv-projection must be a 16-element vector of finite numbers"))
-          (check-positive-param! :ssao-r1 params :radius)
-          (check-nonneg-param! :ssao-r1 params :bias))
-      :ssao-bilateral-blur-r1
-      (do (when-not (contains? inputs :depth)
-            (v/reject! ":ssao-bilateral-blur-r1 requires a :depth :post/inputs entry"))
-          (require-format! :depth #(= :depth %) ":ssao-bilateral-blur-r1 :depth input must be a :depth target")
-          (let [color-slot (cond (contains? inputs :color) :color
-                                 (contains? inputs :ssao) :ssao
-                                 :else nil)]
-            (when-not color-slot
-              (v/reject! ":ssao-bilateral-blur-r1 requires a :color or :ssao :post/inputs entry"))
-            (require-format! color-slot #(not= :depth %)
-                             ":ssao-bilateral-blur-r1 color/ssao input must be a color target"))
-          (check-positive-param! :ssao-bilateral-blur-r1 params :depth-sigma)
-          (check-positive-param! :ssao-bilateral-blur-r1 params :spatial-sigma))
-      :bloom-extract-r1
-      (do (when-not (contains? inputs :color)
-            (v/reject! ":bloom-extract-r1 requires a :color :post/inputs entry"))
-          (check-nonneg-param! :bloom-extract-r1 params :threshold))
-      (:blur5-x-r1 :blur5-y-r1)
-      (when-not (contains? inputs :color)
-        (v/reject! (str kernel " requires a :color :post/inputs entry")))
-      :tonemap-reinhard-r1
-      (do (when-not (contains? inputs :color)
-            (v/reject! ":tonemap-reinhard-r1 requires a :color :post/inputs entry"))
-          (check-positive-param! :tonemap-reinhard-r1 params :exposure))
-      :tonemap-reinhard-bloom-r1
-      (do (when-not (and (contains? inputs :color) (contains? inputs :bloom))
-            (v/reject! ":tonemap-reinhard-bloom-r1 requires :color and :bloom :post/inputs entries"))
-          (check-positive-param! :tonemap-reinhard-bloom-r1 params :exposure)
-          (check-nonneg-param! :tonemap-reinhard-bloom-r1 params :bloom-strength))
-      :taa-resolve-r1
-      (do (when-not (contains? inputs :color)
-            (v/reject! ":taa-resolve-r1 requires a :color :post/inputs entry"))
-          (require-format! :color #(not= :depth %)
-                           ":taa-resolve-r1 :color input must be a color target")
-          (when-not (contains? inputs :velocity)
-            (v/reject! ":taa-resolve-r1 requires a :velocity :post/inputs entry"))
-          (require-format! :velocity #(not= :depth %)
-                           ":taa-resolve-r1 :velocity input must be a color target")
-          (when (contains? inputs :history)
-            (require-format! :history #(not= :depth %)
-                             ":taa-resolve-r1 :history input must be a color target"))
-          (validate-taa-history! op inputs opts)
-          (check-unit-positive-param! :taa-resolve-r1 params :blend-factor))
-      nil)))
-
-
-(defn- validate-post!
-  [op target-stack produced-targets opts]
-  (when-not (contains? post-kernels (:post/kernel op))
-    (v/reject! (str "Unknown :post/kernel: " (:post/kernel op))))
-  (let [top (:id (first target-stack))
-        top-entry (when (not= :default top) (post-input-entry top produced-targets opts))]
-    (when (= :depth (:format top-entry))
-      (v/reject! ":draw/post cannot render into a :depth target")))
-  (validate-post-inputs! op target-stack produced-targets opts)
-  (validate-post-kernel! op produced-targets opts))
-
-
 (defn- check-fill-rule!
   [op]
   (when (contains? op :fill-rule)
@@ -457,7 +218,7 @@
     (when-not (and (v/finite-number? (:miter-limit op)) (>= (double (:miter-limit op)) 1.0))
       (v/reject! ":miter-limit must be a finite number >= 1.0")))
   (when (contains? op :stroke-dash)
-    (v/check-dash-pattern! (:stroke-dash op)))
+    (path/check-dash-pattern! (:stroke-dash op)))
   (when (contains? op :stroke-dash-offset)
     (when-not (v/finite-number? (:stroke-dash-offset op))
       (v/reject! ":stroke-dash-offset must be a finite number"))))
@@ -540,7 +301,7 @@
         (v/check-color! op :color)
         (check-fill-rule! op)
         (check-stroke-style! op))
-    :draw/path (do (v/check-path-segments! (:segments op))
+    :draw/path (do (path/check-path-segments! (:segments op))
                    (check-fill-rule! op)
                    (check-stroke-style! op)
                    (v/check-color! op :fill)
@@ -564,7 +325,7 @@
                    (when-some [atlas (:font/atlas op)]
                      ;; Only the same immutable snapshot can reuse validation.
                      (when-not (some #(identical? atlas %) @validated-atlases)
-                       (v/check-font-atlas! atlas)
+                       (font/check-font-atlas! atlas)
                        (vswap! validated-atlases conj atlas)))
                    (when (contains? op :halo-width)
                      (let [hw (:halo-width op)
@@ -732,7 +493,7 @@
             (v/reject!
               "draw3d/mesh :material/shininess must be positive")))
         (when (contains? op :shadow/source)
-          (validate-shadow-source! op target-stack produced-targets opts))))))
+          (v/reject! :unsupported-op "Canvas cannot sample a shadow target"))))))
 
 
 ;; ---------------------------------------------------------------------------
@@ -969,7 +730,7 @@
                           lighting-enabled?
                           persistent-targets))
                :clip/push-path
-               (do (v/check-path-segments! (:segments op))
+               (do (path/check-path-segments! (:segments op))
                    (check-fill-rule! op)
                    (when-not (matrix4-affine? (first model-stack))
                      (v/reject! "clip/push-path requires valid 2D affine matrix"))
@@ -1132,152 +893,9 @@
                                    has-camera?
                                    lighting-enabled?
                                    persistent-targets)
-               :target/push
-               (if-not (:supports-render-targets? opts)
-                 (v/reject! :unsupported-op
-                            "target/push not supported by this backend")
-                 (do
-                   (when (and (contains? op :target/persistent?)
-                              (not (boolean? (:target/persistent? op))))
-                     (v/reject! "target/persistent? must be boolean"))
-                   (let [{:keys [target/id target/width target/height]} op]
-                     (when-not (keyword? id) (v/reject! "target/push requires keyword :target/id"))
-                     (when (contains? produced-targets id)
-                       (v/reject!
-                         "target/push reused a target id in the same frame"))
-                     (when (and (not (:target/persistent? op))
-                                (contains? (:persistent-targets opts) id))
-                       (v/reject! "Frame-local target collides with a persistent target"))
-                     (when-not (true? (:target/persistent? op))
-                       (when-not (and (integer? width) (pos? width)
-                                      (integer? height) (pos? height))
-                         (v/reject! "target/push requires positive :target/width and :target/height"))))
-                   (when-let [format (:target/format op)]
-                     (when-not (#{:rgba8 :rgba16f :rgba32f :depth} format)
-                       (v/reject! "Invalid target format")))
-                   (when (and (contains? op :target/mipmap) (not (boolean? (:target/mipmap op))))
-                     (v/reject! "target/mipmap must be boolean"))
-                   (when (and (true? (:target/persistent? op))
-                              (some #(contains? op %) [:target/width :target/height
-                                                       :target/format :target/mipmap
-                                                       :target/sample-count]))
-                     (v/reject! "Persistent target descriptors belong to the lifecycle effect"))
-                   (when (true? (:target/persistent? op))
-                     (let [target (get persistent-targets (:target/id op))
-                           load-op (get op :target/load :clear)]
-                       (when-not target (v/reject! "Persistent target is not allocated in this device epoch"))
-                       (when-not (#{:clear :load} load-op) (v/reject! "Invalid persistent target load operation"))
-                       (when-not (or (integer? (:target/next-revision op))
-                                     (string? (:target/next-revision op)))
-                         (v/reject! "Persistent target requires integer or string next revision"))
-                       (when (and (= :load load-op)
-                                  (not (and (:initialized? target)
-                                            (some? (:target/expected-revision op))
-                                            (= (:target/expected-revision op) (:revision target)))))
-                         (throw (ex-info "Persistent target revision mismatch"
-                                         {:dao.postgraphics/reason :target-revision-mismatch
-                                          :target/id (:target/id op)
-                                          :expected-revision (:target/expected-revision op)
-                                          :actual-revision (:revision target)})))))
-                   ;; v8-2 §3.1 explicit MSAA grammar: :target/sample-count (1 or 4)
-                   ;; plus a single-sample :target/resolve-to receiver of the
-                   ;; hardware resolve performed at :target/pop.
-                   (let [id (:target/id op)
-                         persistent? (true? (:target/persistent? op))
-                         entry (when persistent? (get persistent-targets id))
-                         sample-count (if persistent?
-                                        (get entry :sample-count 1)
-                                        (get op :target/sample-count 1))
-                         resolve-id (:target/resolve-to op)
-                         [width height format] (if persistent?
-                                                 [(get entry :width) (get entry :height)
-                                                  (get entry :format :rgba8)]
-                                                 [(:target/width op) (:target/height op)
-                                                  (get op :target/format :rgba8)])]
-                     (when-not (contains? #{1 4} sample-count)
-                       (v/reject! ":target/sample-count must be 1 or 4"))
-                     (when (contains? op :target/resolve-to)
-                       (when-not (and (keyword? resolve-id)
-                                      (not (#{:default :image/placeholder} resolve-id)))
-                         (v/reject! ":target/resolve-to must name a render target id")))
-                     (when (= 4 sample-count)
-                       (when (= :depth format)
-                         (v/reject! "Multisampled targets require a color format"))
-                       (when-not resolve-id
-                         (v/reject! ":target/sample-count 4 requires :target/resolve-to")))
-                     (when (and (contains? op :target/resolve-to) resolve-id)
-                       (when-not (= 4 sample-count)
-                         (v/reject! ":target/resolve-to requires :target/sample-count 4"))
-                       (when (= resolve-id id)
-                         (v/reject! "Multisampled target cannot resolve into itself"))
-                       (when (some #(= resolve-id (:id %)) target-stack)
-                         (v/reject! "Cannot resolve into an active render target"))
-                       (let [resolve-entry (or (when (contains? produced-targets resolve-id)
-                                                 (get produced-targets resolve-id))
-                                               (get persistent-targets resolve-id))]
-                         (if-not resolve-entry
-                           (v/reject! ":target/resolve-to names an unknown target")
-                           (do
-                             (when (> (get resolve-entry :sample-count 1) 1)
-                               (v/reject! ":target/resolve-to must be a single-sample target"))
-                             (when-not (and (= width (:width resolve-entry))
-                                            (= height (:height resolve-entry))
-                                            (= format (get resolve-entry :format :rgba8)))
-                               (v/reject! ":target/resolve-to width, height and format must match the multisampled target"))))))
-                     (when (contains? op :target/clear) (v/check-color! op :target/clear))
-                     (recur (next ops)
-                            model-stack
-                            clip-stack
-                            (conj target-stack {:id id
-                                                :format format
-                                                :sample-count sample-count
-                                                :resolve-to resolve-id})
-                            (assoc produced-targets id {:width width :height height
-                                                        :format format
-                                                        :sample-count sample-count})
-                            has-camera?
-                            lighting-enabled?
-                            (if persistent?
-                              (assoc-in persistent-targets [id]
-                                        (assoc (get persistent-targets id)
-                                               :initialized? true :revision (:target/next-revision op)))
-                              persistent-targets)))))
-               :target/pop (if-not (:supports-render-targets? opts)
-                             (v/reject! :unsupported-op
-                                        "target/pop not supported by this backend")
-                             (if (<= (count target-stack) 1)
-                               (v/reject! "target/pop without target/push")
-                               (let [resolve-id (:resolve-to (first target-stack))]
-                                 ;; v8-2: popping a 4x target performs the hardware
-                                 ;; resolve, so the resolve target becomes produced.
-                                 (recur (next ops)
-                                        model-stack
-                                        clip-stack
-                                        (rest target-stack)
-                                        (if resolve-id
-                                          (update produced-targets resolve-id
-                                                  (fn [entry]
-                                                    (-> (or entry
-                                                            (select-keys (get persistent-targets resolve-id)
-                                                                         [:width :height :format]))
-                                                        (assoc :sample-count 1))))
-                                          produced-targets)
-                                        has-camera?
-                                        lighting-enabled?
-                                        persistent-targets))))
-               :draw/post
-               (if-not (:supports-render-targets? opts)
-                 (v/reject! :unsupported-op
-                            "draw/post not supported by this backend")
-                 (do (validate-post! op target-stack produced-targets opts)
-                     (recur (next ops)
-                            model-stack
-                            clip-stack
-                            target-stack
-                            produced-targets
-                            has-camera?
-                            lighting-enabled?
-                            persistent-targets)))
+               (:target/push :target/pop :draw/post)
+               (v/reject! :unsupported-op "Canvas requires a single output without post-processing")
+
                (:draw/fill-rect :draw/stroke-rect :draw/fill-circle
                                 :draw/stroke-circle :draw/path
                                 :draw/text :draw/image :draw/mesh-2d)
@@ -1314,7 +932,7 @@
 
 
 ;; ---------------------------------------------------------------------------
-;; Shared lower-frame
+;; CPU paint plan
 ;; ---------------------------------------------------------------------------
 
 (defn- viewport
@@ -1356,16 +974,6 @@
     (and texture-source-valid? (not (or (keyword? source) (string? source) (vector? source)))
          (texture-source-valid? source)) source
     :else (v/reject! :unloadable-image "Image source is absent from realized resource cache")))
-
-
-(defn- post-inputs
-  "Resolve a :draw/post op's :post/inputs into [[slot resource] …] in the
-   total EDN slot order, so every host binds the same texture slots for the
-   same authored frame (v5 §5.4)."
-  [op state opts]
-  (mapv (fn [[slot source]]
-          [slot (resolve-source! source op state opts)])
-        (sort-by first trace/edn-compare (:post/inputs op))))
 
 
 (defn- intersect-rect
@@ -1630,13 +1238,9 @@
         (update :geometry-report conj region))))
 
 
-(defn lower-frame
-  "Lower v4 bytecode into ordered :passes segments and a :target-registry.
-   :resource-cache maps resource keys to already-realized resources; no
-   acquisition is performed here. Camera and clip descriptions survive target
-   transitions and are resolved against each active target."
-  ([frame] (lower-frame frame {}))
-  ([frame opts]
+(defn- paint-plan
+  [frame opts]
+  (do
    (validate-frame! frame opts)
    (let [{:keys [width height]} (viewport opts)
          last-draw (:last-draw
@@ -1809,51 +1413,6 @@
                                      :intensity (get op :intensity 1.0),
                                      :range (:range op)})
                :light/clear (assoc state :lights [])
-               :target/push
-               (let [persistent? (true? (:target/persistent? op))
-                     id (:target/id op)
-                     resolve-id (:target/resolve-to op)
-                     load-op (if persistent? (get op :target/load :clear) :clear)
-                     base (if persistent?
-                            (persistent-write op (get-in state [:persistent-targets id]))
-                            {:id id
-                             :width (:target/width op) :height (:target/height op)
-                             :format (get op :target/format :rgba8)
-                             :clear (get op :target/clear [0 0 0 0]) :mipmap (get op :target/mipmap false)
-                             :sample-count (get op :target/sample-count 1)})
-                     ;; The persistent state entry stays free of per-frame
-                     ;; resolve bindings; stack and registry entries carry them
-                     ;; for pass wiring.
-                     entry (if (and persistent? (not (contains? base :sample-count)))
-                             (assoc base :sample-count
-                                    (get-in state [:persistent-targets id :sample-count] 1))
-                             base)
-                     target (cond-> entry resolve-id (assoc :resolve-to resolve-id))
-                     state (-> state
-                               (update :target-stack conj target)
-                               (assoc-in [:target-registry id] target)
-                               (cond-> persistent? (assoc-in [:persistent-targets id] entry))
-                               (start-segment load-op load-op))]
-                 (-> state
-                     (assoc-in [:passes (dec (count (:passes state))) :explicit?] true)
-                     (assoc-in [:passes (dec (count (:passes state))) :color :clear-value]
-                               (get op :target/clear [0 0 0 0]))))
-               :target/pop
-               (let [popped (first (:target-stack state))
-                     state (-> state (update :target-stack rest) (start-segment :load :load))]
-                 (if-let [rid (:resolve-to popped)]
-                   ;; v8-2: record the hardware MSAA resolve into the registry
-                   ;; so downstream draws sample the single-sample resolve
-                   ;; target, and in-flight readers of a persistent resolve
-                   ;; target serialize behind this write.
-                   (let [entry (or (get-in state [:target-registry rid])
-                                   (-> (get-in state [:persistent-targets rid])
-                                       (select-keys [:width :height :format])
-                                       (assoc :id rid
-                                              :sample-count (get-in state [:persistent-targets rid :sample-count] 1))))]
-                     (assoc-in state [:target-registry rid]
-                               (assoc entry :resolved-from (:id popped))))
-                   state))
                :draw/fill-rect (append-draw state
                                             {:pipeline :draw-2d,
                                              :op/kind kind,
@@ -1982,22 +1541,6 @@
                                :model-m (first (:model-stack state)),
                                :clips (mapv clip-screen-rect (:clip-stack state)),
                                :op/meta (:op/meta op)}))
-               :draw/post
-               ;; v5 §5.4: a post draw ignores model/camera/depth state, takes
-               ;; the full active-target viewport with the resolved scissor,
-               ;; and disables depth test/write for itself only — the authored
-               ;; :depth-test/:depth-write state below is left untouched.
-               (append-draw state
-                            {:pipeline :draw-post,
-                             :op/kind :draw/post,
-                             :op op,
-                             :kernel (:post/kernel op),
-                             :inputs (post-inputs op state opts),
-                             :params (get op :post/params {}),
-                             :depth-test false,
-                             :depth-write false,
-                             :clips (mapv clip-screen-rect (:clip-stack state)),
-                             :op/meta (:op/meta op)})
                (:draw3d/lines :draw3d/triangles :draw3d/mesh)
                (let [resource (when-let [source (:texture/source op)]
                                 (resolve-source! source op state opts))
@@ -2035,3 +1578,50 @@
                                :payload op',
                                :op/meta (:op/meta op)}))
                state))))))))
+
+(defn- world-input
+  [w]
+  (when (seq (world/structural-diagnostics w))
+    (v/reject! "Invalid Canvas World"))
+  (letfn [(walk [id]
+            (let [node (get-in w [:nodes id])]
+              (cons {:node node :occurrence id}
+                    (mapcat #(walk (second %)) (:children node)))))
+          (paint [id]
+            (let [{:keys [transform op/kind shape fill children runs align]} (get-in w [:nodes id])
+                  [type a b] shape
+                  run (first runs)
+                  body (case kind
+                         :ui/group (mapcat #(paint (second %)) children)
+                         :meta/region []
+                         :vector/shape [(case type
+                                          :rect {:op/kind :draw/fill-rect :rect a :color fill}
+                                          :circle {:op/kind :draw/fill-circle :center a :radius b :color fill})]
+                         :text/paragraph [{:op/kind :draw/text :position [0 0]
+                                           :text (:text run) :font-size (:size run)
+                                           :font-family (name (:font run)) :align (or align :start)
+                                           :color (or (:color run) fill [0 0 0 1])}])]
+              (if transform
+                (concat [{:op/kind :transform/push :matrix (geometry/transform-matrix transform nil)}]
+                        body [{:op/kind :transform/pop}])
+                body)))]
+    (let [occurrences (vec (mapcat walk (:roots w)))
+          runs (into {} (for [{:keys [node]} occurrences
+                              :when (and (= 1 (count (:runs node)))
+                                         (not (or (:wrap? node) (:path node))))]
+                          [(:id node) (first (:runs node))]))
+          result (software/project w {:occurrences occurrences :output-space :linear-srgb
+                                      :kinds #{:ui/group :meta/region :vector/shape :rect :circle :text/paragraph}
+                                      :effects #{} :shaped-runs runs :max-ops (count occurrences)})]
+      (when-not (= :ok (:status result))
+        (v/reject! :unsupported-op "Incomplete Canvas World coverage"))
+      (vec (mapcat paint (:roots w))))))
+
+
+(defn project
+  ([frame] (project frame {}))
+  ([frame opts]
+   (if (and (map? frame) (contains? frame world/world-key))
+     (assoc (paint-plan (world-input frame) opts)
+            :geometry-report (vec (vals (:regions (geometry/project frame)))))
+     (paint-plan frame opts))))

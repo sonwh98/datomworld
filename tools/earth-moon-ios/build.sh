@@ -16,7 +16,7 @@ if [[ ! -f "$STAGE/sdl-build/CMakeCache.txt" ]]; then
 cmake -S "$SDL" -B "$STAGE/sdl-build" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_AUDIO=OFF -DSDL_CAMERA=OFF -DSDL_HAPTIC=OFF -DSDL_HIDAPI=OFF -DSDL_JOYSTICK=OFF -DSDL_SENSOR=OFF -DSDL_RENDER=OFF -DSDL_OPENGLES=OFF -DCMAKE_BUILD_TYPE=Release > "$STAGE/sdl-configure.log" 2>&1
 fi
 timeout 300s cmake --build "$STAGE/sdl-build" -j6 > "$STAGE/sdl-build.log" 2>&1
-(cd native/jolt-wgpu && timeout 600s cargo +1.100.1 rustc --lib --crate-type staticlib --features legacy-abi,test-readback --release --locked --target aarch64-apple-ios-sim) > "$STAGE/rust-build.log" 2>&1
+(cd native/jolt-wgpu && timeout 600s cargo +1.100.1 rustc --lib --crate-type staticlib --features test-readback --release --locked --target aarch64-apple-ios-sim) > "$STAGE/rust-build.log" 2>&1
 LIB="$ROOT/native/jolt-wgpu/target/aarch64-apple-ios-sim/release/libjolt_wgpu.a"
 file "$LIB" | tee "$STAGE/staticlib-file.txt"
 lipo -info "$LIB" | tee "$STAGE/staticlib-lipo.txt"

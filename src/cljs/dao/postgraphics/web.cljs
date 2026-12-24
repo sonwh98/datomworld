@@ -1,33 +1,28 @@
 (ns dao.postgraphics.web
   "Frame-stream dispatcher for the browser canvas, foreign views and XR."
-  (:require [clojure.string :as str]
-            [dao.postgraphics.lowering :as lower]
+  (:require [dao.nao.wgpu.web :as batch]
+            [dao.postgraphics.canvas :as plan]
             [dao.postgraphics.terminal :as terminal]
-            [dao.postgraphics.wgpu-renderer :as renderer]
-            [dao.postgraphics.web.gpu.device :as device]
-            [dao.postgraphics.web.gpu.lifecycle :as lifecycle]
-            [dao.postgraphics.web.pipeline :as pipeline]
+            [dao.postgraphics.coverage :as coverage]
             [dao.postgraphics.web.platform-view :as platform]
             [dao.postgraphics.web.xr :as xr]
             [dao.stream :as stream]
-            [dao.postgraphics.web.canvas :as sw]
-            [dao.postgraphics.web.gpu :as gpu]))
+            [dao.postgraphics.web.canvas :as sw]))
 
 
 (def put-frame! terminal/put-frame!)
 
 
-(defn gpu-available?
-  "True when WebGPU is exposed (navigator.gpu).  Re-exported so callers can
-   distinguish the GPU path from the always-available software path."
-  []
-  (gpu/gpu-available?))
+(defn gpu-available? []
+  (boolean (and (exists? js/navigator) (.-gpu js/navigator))))
 
 
-;; ---------------------------------------------------------------------------
-;; Canvas sizing (DPR), applied for the software path; the WebGPU submitter
-;; resizes its own canvas internally.
-;; ---------------------------------------------------------------------------
+(defn open-device!
+  "Open the shared command stream for a browser surface. Facts own device
+   admission and loss. Canvas drawing stays synchronous and independent."
+  [canvas opts]
+  (batch/open-stream (assoc opts :surfaces {:main canvas})))
+
 
 (defn- resize-canvas!
   [^js canvas]
@@ -41,48 +36,19 @@
         (set! (.-height canvas) h)))))
 
 
-(defn- observe-queue-completion!
-  [^js queue gpu-state closed? event-stream fact]
-  (-> (.onSubmittedWorkDone queue)
-      (.then (fn []
-               (when (and event-stream
-                          (not @closed?)
-                          (= :ready (:state @gpu-state))
-                          (= (:device-epoch fact) (:device-epoch @gpu-state)))
-                 (stream/append! event-stream (assoc fact :event :wgpu/submission-completed))))
-             (fn [_] nil))))
-
-
 (defn- present-software!
   [^js canvas lowered]
   (resize-canvas! canvas)
   (sw/submit-software! canvas lowered))
 
 
-(def webgpu-capabilities gpu/capabilities)
-
-
 (def canvas2d-capabilities sw/capabilities)
 
 
-(defn- choose-backend
-  "Returns {:submit! :supports-render-targets? :supports-image? :capabilities}
-   for the active renderer, chosen synchronously from WebGPU availability."
-  []
-  (if (gpu/gpu-available?)
-    {:submit! gpu/submit-webgpu!,
-     :supports-render-targets? true,
-     :supports-image? true,
-     :capabilities webgpu-capabilities}
-    {:submit! present-software!,
-     :supports-render-targets? false,
-     :supports-image? false,
-     :capabilities canvas2d-capabilities}))
+(defn- choose-backend []
+  {:submit! present-software! :supports-render-targets? false
+   :supports-image? false :capabilities canvas2d-capabilities})
 
-
-;; ---------------------------------------------------------------------------
-;; Frame-stream binding
-;; ---------------------------------------------------------------------------
 
 (defn- default-viewport-size
   [^js canvas]
@@ -97,17 +63,15 @@
    {:keys [viewport-size resource-cache backend signal-stream event-stream], :as opts}]
   (let [{:keys [submit! supports-render-targets? supports-image? capabilities]}
         (or backend (choose-backend))
-        gpu? (= submit! gpu/submit-webgpu!)
-        backend-caps (or capabilities (if gpu? webgpu-capabilities canvas2d-capabilities))
+        backend-caps (or capabilities canvas2d-capabilities)
         platform-host (:platform-host opts)
         xr-frame* (atom nil)
         xr-session* (atom nil)
         xr-epoch (atom 0)
         closed? (atom false)
-        gpu-state (when gpu? (device/canvas-state canvas))
+        gpu-state (:gpu-state opts)
         persistent-targets (atom {})
         binding* (atom nil)
-        submission-seq (atom 0)
         host {:canvas canvas :device-options (:device-options opts)
               :platform-host platform-host :xr-frame* xr-frame* :gpu-state gpu-state
               :persistent-targets persistent-targets :event-stream event-stream
@@ -141,7 +105,7 @@
                           (throw (ex-info "No active XR frame for XR submission"
                                           (assoc (select-keys frame [:xr/session-epoch :xr/frame-seq])
                                                  :dao.postgraphics/reason :stale-xr-frame))))))
-                    (if (map? frame) (:frame frame) frame))
+                    (if (and (map? frame) (contains? frame :xr/frame-seq)) (:frame frame) frame))
         with-diagnostic (fn [f]
                           (try
                             (f)
@@ -154,20 +118,16 @@
                   (merge
                     opts
                     {:signal-handle signal-stream,
-                     :validate-frame!
-                     (fn [frame]
-                       (with-diagnostic
-                         (fn []
-                           (lower/validate-frame! (frame-ops frame) (lower-opts))))),
+                     :validate-frame! frame-ops
                      :present-frame!
                      (fn [frame]
                        (with-diagnostic
                          (fn []
                            (let [active @xr-frame*
                                  config (lower-opts)
-                                 lowered (lower/lower-frame (frame-ops frame) config)
-                                 caps (merge backend-caps (when gpu-state (:capabilities @gpu-state)))
-                                 support (renderer/frame-supported? caps lowered)
+                                 lowered (plan/project (frame-ops frame) config)
+                                 caps backend-caps
+                                 support (coverage/frame-supported? caps lowered)
                                  over (:over-canvas platform-host)
                                  split? (seq (:platform-view/splits lowered))
                                  {:keys [width height]} (:viewport lowered)]
@@ -177,7 +137,7 @@
                                                 :event :wgpu/unsupported :code -8
                                                 :capability (:capability support)
                                                 :reason (:reason support)})))
-                             (when (and (not gpu?)
+                             (when (and (= submit! present-software!)
                                         (some (fn [p]
                                                 (some #(and (#{:draw3d/mesh :draw3d/triangles :draw3d/lines}
                                                              (:op/kind %))
@@ -192,25 +152,6 @@
                              (when (and active (seq (:platform-view/bounds lowered)))
                                (xr/unsupported! :platform-view))
                              (cond
-                               gpu?
-                               (gpu/submit-webgpu! canvas lowered
-                                                   {:over-canvas over
-                                                    :eye-targets (:eye-targets active)
-                                                    :persistent-targets @persistent-targets
-                                                    :submit-layers! (:submit-layers! active)
-                                                    :on-accepted!
-                                                    (let [req-id (:next-submission-id @binding*)
-                                                          surface-epoch (or (:surface-epoch @gpu-state) 1)]
-                                                      (fn [queue]
-                                                        (let [fact {:device-epoch (:device-epoch @gpu-state)
-                                                                    :surface-epoch surface-epoch
-                                                                    :req/id req-id
-                                                                    :submission-seq (swap! submission-seq inc)}]
-                                                          (observe-queue-completion!
-                                                            queue gpu-state closed? event-stream fact)
-                                                          (when event-stream
-                                                            (stream/append! event-stream
-                                                                            (assoc fact :event :wgpu/frame-submitted))))))})
                                (and over (= submit! present-software!))
                                (let [{upper true lower false} (group-by
                                                                 (fn [pass] (= :over-layer (:layer pass)))
@@ -220,9 +161,6 @@
                                                       (or upper [{:target :default
                                                                   :color {:load :clear :clear-value [0 0 0 0]}}]))))
                                :else (submit! canvas lowered))
-                             (when (and (:persistent-targets lowered)
-                                        (or (not gpu?) (= :ready (:state @gpu-state))))
-                               (reset! persistent-targets (:persistent-targets lowered)))
                              (when platform-host
                                (platform/layout! platform-host [width height]
                                                  (:platform-view/bounds lowered)))
@@ -230,78 +168,8 @@
                                             (cond-> (select-keys lowered [:geometry-report])
                                               (:coordinate-space-id opts)
                                               (assoc :coordinate-space-id (:coordinate-space-id opts))))]
-                               (cond-> report
-                                 gpu? (assoc :device-epoch
-                                             (or (:device-epoch @gpu-state) 0))))))))}))
-        emit-host-event! (fn [event]
-                           (when event-stream (stream/append! event-stream event))
-                           (when @binding*
-                             (swap! binding*
-                                    (fn [b]
-                                      (let [b' (terminal/handle-event! b event)]
-                                        (if (and (= :wgpu/ready (:event event))
-                                                 (not (:transport-disconnected? b'))
-                                                 (nil? (:device-epoch b')))
-                                          (assoc b' :device-epoch (:device-epoch event))
-                                          b')))))
-                           event)
-        loss-payload (fn [raw]
-                       (let [r (or (when (map? raw) (:reason raw))
-                                   (when (and raw (.-reason ^js raw)) (.-reason ^js raw)))
-                             reason (cond
-                                      (and (integer? r) (>= r 0)) r
-                                      (contains? #{"unknown" :unknown nil} r) 0
-                                      (contains? #{"destroyed" :destroyed} r) 1
-                                      :else 2)
-                             message (str (or (when (map? raw) (:message raw))
-                                              (when (and raw (.-message ^js raw)) (.-message ^js raw))
-                                              (when (string? r) r)
-                                              ""))]
-                         {:reason reason, :message message}))
-        on-device-lost (fn [lost-epoch]
-                         (when-not @closed?
-                           (reset! persistent-targets {})
-                           (when-let [session @xr-session*]
-                             (reset! xr-session* nil)
-                             (when-let [detach! (:detach! session)]
-                               (detach!)))
-                           (emit-host-event!
-                             (merge {:event :wgpu/device-lost,
-                                     :req/id 0,
-                                     :device-epoch lost-epoch,
-                                     :surface-epoch 1}
-                                    (loss-payload (:lost-reason @gpu-state))))
-                           (when (and gpu-state (not @closed?))
-                             (device/start-init! gpu-state canvas))))
-        on-device-ready (fn [ready-epoch]
-                          (when-not @closed?
-                            (emit-host-event!
-                              {:event :wgpu/ready,
-                               :req/id 0,
-                               :device-epoch ready-epoch,
-                               :surface-epoch 1,
-                               :surface-format (or (pipeline/format-code (:format @gpu-state)) 2),
-                               :capabilities (merge webgpu-capabilities (:capabilities @gpu-state))})))
-        on-device-error (fn [epoch message]
-                          (when-not @closed?
-                            (let [msg (str (or message "WebGPU device init failed"))
-                                  code (if (str/includes? (str/lower-case msg) "no webgpu adapter") -3 -5)]
-                              (emit-host-event!
-                                {:event :wgpu/error,
-                                 :req/id 0,
-                                 :device-epoch epoch,
-                                 :surface-epoch 1,
-                                 :code code,
-                                 :message msg}))))]
+                               report)))))}))]
     (reset! binding* binding)
-    (when gpu-state
-      (swap! gpu-state assoc :device-options (:device-options opts)
-             :on-device-lost on-device-lost
-             :on-device-ready on-device-ready
-             :on-device-error on-device-error)
-      (cond
-        (= :ready (:state @gpu-state)) (on-device-ready (:device-epoch @gpu-state))
-        (= :idle (:state @gpu-state)) (device/start-init! gpu-state canvas)))
     (assoc host :generation-id (:generation-id @binding*))))
 
 
@@ -392,15 +260,8 @@
           (reset! xr-session* nil)
           (when-let [detach! (:detach! session)]
             (detach!))))
-      :wgpu/create-persistent-target
-      (let [target (lifecycle/create-persistent-target! canvas request)]
-        (swap! persistent-targets assoc (:id target) target)
-        target)
-      :wgpu/destroy-persistent-target
-      (do (lifecycle/destroy-persistent-target! canvas request)
-          (swap! persistent-targets dissoc (:target/id request)))
-      :wgpu/import-external-texture
-      (lifecycle/import-external-texture! canvas request)
+      (:wgpu/create-persistent-target :wgpu/destroy-persistent-target :wgpu/import-external-texture)
+      (emit! {:event :wgpu/unsupported :code -8 :capability eff :req/id (:req/id request)})
       (when (and (keyword? eff) (= "foreign-surface" (namespace eff)))
         (cond
           (#{:foreign-surface/input :foreign-surface/ime} eff) nil
@@ -431,9 +292,6 @@
                                        (assoc :platform-host (platform/host canvas container over))))
                            interval (js/setInterval
                                       #(do
-                                         (when-let [gs (:gpu-state h)]
-                                           (when (and (= :lost (:state @gs)) (not @(:closed? h)))
-                                             (device/start-init! gs (:canvas h))))
                                          (let [xr @(:xr-session* h)]
                                            (when-not (and xr (not (:pending? xr)))
                                              (tick! h))))
@@ -446,8 +304,6 @@
                      (reset! handle nil)
                      (reset! (:closed? h) true)
                      (js/clearInterval (:interval-id h))
-                     (when-let [gs (:gpu-state h)]
-                       (swap! gs dissoc :on-device-lost :on-device-ready :on-device-error))
                      (when-let [detach! (:detach! @(:xr-session* h))] (detach!))
                      (when-let [p (:platform-host h)] (platform/close! p))
                      (swap! (:binding* h) terminal/close)
