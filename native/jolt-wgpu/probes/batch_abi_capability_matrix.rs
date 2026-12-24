@@ -1690,9 +1690,7 @@ fn abi_storage_buffer_lights_gt8() {
         ]));
     }
     let white = vec![255u8; 4 * 4 * 4];
-    let wgsl = include_str!("../src/mesh.wgsl")
-        .replace("MESH_LIT", "true")
-        .replace("OUTPUT_COLOR", "srgb(result)");
+    let wgsl = include_str!("../../../test/fixtures/postgraphics/p1/mesh-manual.wgsl");
     // One crossing: five resources, the program, the lit indexed draw and the readback.
     let lit = op(37, "vs_main", "fs_main")
         .depth_state(2, 1)

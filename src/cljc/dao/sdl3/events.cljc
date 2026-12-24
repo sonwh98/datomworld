@@ -17,14 +17,14 @@
 ;; SDL_Event's padded union is 128 bytes on the supported 64-bit ABI.
 
 
-(defn- read-uint
+(defn read-uint
   [b offset n]
   (when (> (+ offset n) (bytes/length b))
     (throw (ex-info "Truncated record" {:code -7})))
   (reduce (fn [v i] (+ (* v 256) (bytes/get b (+ offset i)))) 0 (reverse (range n))))
 
 
-(defn- read-i32
+(defn read-i32
   [b offset]
   (let [v (read-uint b offset 4)]
     (if (>= v 2147483648) (- v 4294967296) v)))

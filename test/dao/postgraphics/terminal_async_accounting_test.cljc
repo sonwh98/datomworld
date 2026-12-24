@@ -1,8 +1,6 @@
 (ns dao.postgraphics.terminal-async-accounting-test
   (:require [clojure.test :refer [deftest is]]
             [dao.postgraphics.terminal :as t]
-            [dao.postgraphics.wgpu-renderer :as renderer]
-            [dao.postgraphics.mock-wgpu :as mock]
             [dao.stream :as s] [dao.stream.ringbuffer :as rb]))
 
 
@@ -240,57 +238,22 @@
 
 
 (deftest submit-pending-and-ack-share-positive-id-through-retry-and-recovery
-  (let [frames (ring) events (ring) effects (ring)
-        open? (atom false)
-        attempts (atom [])
-        writer (reify s/IDaoStreamWriter
-                 (append!
-                   [_ effect]
-                   (swap! attempts conj effect)
-                   (if @open?
-                     (s/append! effects effect)
-                     {:dao.stream/outcome :dao.stream/full})))
-        frame [{:op/kind :frame/clear :color [0 0 0 1]}]
-        initial (renderer/bind frames events writer
-                               {:generation-id "g" :generation-id-fn (constantly "next")
-                                :viewport-size [64 64]
-                                ;; This clear-only fixture encodes only 0 and 1.
-                                :f32-bits (fn [x] (if (== x 1) 0x3f800000 0))})
-        _ (s/append! events (mock/ready (mock/initial-state)))
-        _ (t/put-frame! frames frame)
-        pending (renderer/step-until-blocked initial)
-        retry (renderer/step-until-blocked pending)]
-    (is (= (:outbound-pending pending) (:outbound-pending retry)))
-    (is (= 2 (count @attempts)))
-    (is (apply identical? @attempts))
-    (reset! open? true)
-    (loop [r retry h (mock/bind effects events {}) remaining 3 ids []]
-      (when (pos? remaining)
-        (let [sent (renderer/step-until-blocked r)
-              effect (last (values effects))
-              p (get-in sent [:terminal :pending-submission])
-              h (mock/step-until-blocked h)
-              acknowledged (last (values events))
-              done (renderer/step-until-blocked sent)
-              id (:submission-id effect)]
-          (is (= :wgpu/submit-frame (:effect effect)))
-          (is (pos? id))
-          (is (= id (:submission-id p) (:submission-id acknowledged)))
-          (is (= (:req/id effect) (:req-id p) (:req/id acknowledged)))
-          (is (= (:generation-id effect) (:generation-id p) (:generation-id acknowledged)))
-          (is (= :wgpu/frame-presented (:event acknowledged)))
-          (is (nil? (get-in done [:terminal :pending-submission])))
-          (is (= :terminal-outcome (get-in done [:terminal :lifecycle])))
-          (case remaining
-            3 (do (t/put-frame! frames frame)
-                  (recur done h 2 (conj ids id)))
-            2 (do (is (< (first ids) id))
-                  (s/append! events {:event :wgpu/device-lost :device-epoch 1})
-                  (let [lost (renderer/step-until-blocked done)
-                        h (assoc h :device-epoch 2)]
-                    (s/append! events (mock/ready h))
-                    (let [ready (renderer/step-until-blocked lost)]
-                      (is (= "next" (get-in ready [:terminal :generation-id])))
-                      (t/put-frame! frames frame)
-                      (recur ready h 1 (conj ids id)))))
-            1 (is (= 1 id))))))))
+  (let [b (t/bind (ring) {:async? true :generation-id "g"
+                          :generation-id-fn (constantly "next")})
+        pending (t/begin-submission! b attempt)
+        retry (t/begin-submission! pending (assoc attempt :req-id 8))
+        accepted (t/submission-accepted! retry 10)
+        done (t/handle-event! accepted (assoc ack :req/id 8))
+        second-frame (t/begin-submission! done (assoc attempt :req-id 9))
+        lost (t/handle-event! second-frame {:event :wgpu/device-lost :device-epoch 2})
+        ready (t/handle-event! lost {:event :wgpu/ready :device-epoch 3})
+        resumed (t/begin-submission! ready (assoc attempt :device-epoch 3))]
+    (is (= :blocked (:status (t/step pending))))
+    (is (= 1 (get-in pending [:pending-submission :submission-id])
+             (get-in retry [:pending-submission :submission-id])))
+    (is (= accepted (t/handle-event! accepted ack)))
+    (is (= :terminal-outcome (:lifecycle done)))
+    (is (= 2 (get-in second-frame [:pending-submission :submission-id])))
+    (is (= "next" (:generation-id ready)))
+    (is (= 1 (get-in resumed [:pending-submission :submission-id])))
+    (is (= resumed (t/handle-event! resumed ack)))))

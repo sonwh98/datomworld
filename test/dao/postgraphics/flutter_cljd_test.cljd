@@ -76,14 +76,13 @@
       (is (some #(and (> (nth % 3) eps) (approx= eps (nth % 3))) (mapcat seq tris))))))
 
 
-(deftest default-flutter-renderer-is-hybrid-capable
-  (testing "the production submitter allows fallback to Canvas"
-    (let [policy pg/GPU_RENDERER_POLICY]
-      (is (true? (:canvas-fallback? policy)))
+(deftest default-flutter-renderer-is-canvas
+  (testing "the production submitter uses Canvas"
+    (let [policy pg/CANVAS_POLICY]
       (is (true? (:software-renderer? policy)))
-      (is (true? (:gpu-lighting? policy)))
+      (is (false? (:gpu-lighting? policy)))
       (is (true? (:texture-rendering? policy)))
-      (is (= :flutter-gpu-texture (:texture-source policy)))
+      (is (= :rgba (:texture-source policy)))
       (is (= #{:clear :camera-reset :mesh-3d :draw-3d :line-3d :draw-2d :text}
              (:supported-pipelines policy)))
       (is (= #{:draw3d/mesh :draw3d/triangles :draw3d/lines}

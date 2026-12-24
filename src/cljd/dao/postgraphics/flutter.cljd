@@ -4,9 +4,9 @@
             ["dart:typed_data" :as type]
             ["dart:ui" :as ui]
             ["package:flutter/material.dart" :as m]
-            ["package:flutter_gpu/gpu.dart" :as gpu]
             [cljd.flutter :as f]
-            [dao.postgraphics.flutter.gpu :as gpu-render]
+            [dao.postgraphics.coverage :as coverage]
+            [dao.postgraphics.packing :as pack]
             [dao.postgraphics.flutter.canvas :as canvas-render]
             [dao.postgraphics.flutter.texture :as tex]
             [dao.postgraphics.font :as font]
@@ -30,24 +30,84 @@
 (def LINE_HEIGHT 1.2)
 
 
-(def GPU_RENDERER_POLICY
-  "Default Flutter submitter policy. The production widget uses Flutter GPU
-   for supported pipelines and falls back to software rendering for 3D draws
-   on definite failure before GPU submission. Both paths light meshes with
-   the same Blinn-Phong model (the GPU shaders mirror raster/shade-mesh-fragment),
-   so scene data is authoritative and backend-agnostic."
-  {:canvas-fallback? true,
-   :software-renderer? true,
-   :gpu-lighting? true,
+(def CANVAS_POLICY
+  {   :software-renderer? true,
+   :gpu-lighting? false,
    :texture-rendering? true,
-   :texture-source :flutter-gpu-texture,
+   :texture-source :rgba,
    :supported-pipelines #{:clear :camera-reset :mesh-3d :draw-3d :line-3d
                           :draw-2d :text},
    :supported-3d-ops #{:draw3d/mesh :draw3d/triangles :draw3d/lines}})
 
 
-(def FLUTTER_CAPABILITIES gpu-render/FLUTTER_CAPABILITIES)
-(def check-frame-supported! gpu-render/check-frame-supported!)
+(defn- supported-draw?
+  [draw]
+  (case (:pipeline draw)
+    (:clear :camera-reset :mesh-3d :line-3d :draw-2d :text) true
+    :draw-3d (contains? #{:draw3d/triangles :draw3d/lines}
+                        (get-in draw [:op :op/kind]))
+    false))
+
+
+(def FLUTTER_CAPABILITIES
+  "v10 §2.5 capability map for the Flutter CustomPainter backend.
+   Rejects interleaved 2D->3D->2D draw ordering and offscreen target transitions
+   atomically with :wgpu/unsupported before executing any pass."
+  {:gpu-completion-events false
+   :blocking-drain false
+   :irrevocable-submit-acceptance false
+   :mixed-2d-3d-order false
+   :offscreen-target-transitions false
+   :stencil-clip false
+   :instanced-2d false
+   :mesh-2d false
+   :msdf-glyph false
+   ;; Paragraph painting uses system fonts and cannot sample the supplied glyphs.
+   :custom-font-atlas false
+   :write-texture-region false
+   :mesh-3d-lit true
+   :mesh-3d-light-limit pack/max-packed-lights
+   :mesh-3d-shadowed false
+   :layout-2-post false
+   :lru-eviction false})
+
+
+(defn- unsupported!
+  [capability reason]
+  (throw (ex-info (str "[wgpu/unsupported] " reason)
+                  {:dao.postgraphics/reason :wgpu/unsupported
+                   :event :wgpu/unsupported :code -8
+                   :capability capability
+                   :reason reason})))
+
+
+(defn check-frame-supported!
+  "Enforces whole-frame capability gating (v10 §2.5) before any pass executes."
+  [lowered]
+  (when-not (seq (:passes lowered))
+    (unsupported! :pass "Flutter frame has no render pass"))
+  (when (or (seq (:xr/layers lowered))
+            (seq (:platform-view/bounds lowered))
+            (seq (:platform-view/splits lowered)))
+    (unsupported! :host-composition "Flutter cannot compose XR layers or platform views"))
+  (let [res (coverage/frame-supported? FLUTTER_CAPABILITIES lowered)]
+    (when-not (:supported? res)
+      (unsupported! (:capability res) (:reason res)))
+    (when (some (fn [pass]
+                  (some #(seq (get-in % [:op :stroke-dash])) (:draws pass)))
+                (:passes lowered))
+      (unsupported! :stroke-dash "Flutter backend does not support dashed strokes"))
+    (when (or (some #(= :clear (get-in % [:color :load])) (rest (:passes lowered)))
+              (some #(= :clear (get-in % [:depth :load]))
+                    (rest (drop-while #(empty? (:draws %)) (:passes lowered)))))
+      (unsupported! :pass-clears "Flutter cannot clear attachments between draws"))
+    (doseq [pass (:passes lowered)
+            draw (:draws pass)]
+      (when-not (supported-draw? draw)
+        (unsupported! :pipeline (str "Unsupported Flutter pipeline " (:pipeline draw))))
+      (when (#{:atlas :external-texture} (get-in draw [:texture :resource/kind]))
+        (unsupported! :texture-source "Flutter requires a realized mesh texture")))
+    lowered))
 
 
 (defn resolve-font-family
@@ -344,11 +404,10 @@
 
 
 (defn resolve-backend-mode
-  "Resolves :auto, :gpu, or :software without hiding an explicit choice."
-  [requested gpu-available?]
+  [requested]
   (case (or requested :auto)
-    :auto (if gpu-available? :gpu :software)
-    :gpu :gpu
+    :auto :software
+    :gpu (unsupported! :gpu "Flutter GPU is unavailable")
     :software :software
     (throw (ex-info "Unknown Flutter postgraphics backend"
                     {:backend requested, :allowed #{:auto :gpu :software}}))))
@@ -363,12 +422,13 @@
                       :supports-image? false
                       :texture-source-valid? (fn [s]
                                                (or (= :image/placeholder s)
-                                                   (instance? gpu/Texture s)
                                                    (instance? tex/PgTexture s)))}))
 
 
-(defn- software-plan
-  [lowered gpu-failure]
+(defn submit-frame!
+  [requested lowered]
+  (resolve-backend-mode requested)
+  (check-frame-supported! lowered)
   (doseq [{:keys [texture]} (mapcat :draws (:passes lowered))]
     (when (and texture
                (not= :placeholder (:resource/kind texture))
@@ -376,28 +436,8 @@
       (throw (ex-info "Flutter software requires host bytes for every mesh texture"
                       {:dao.postgraphics/reason :wgpu/unsupported
                        :event :wgpu/unsupported :code -8 :capability :texture-source
-                       :gpu-failure gpu-failure}))))
-  {:mode :software :gpu-failure gpu-failure})
-
-
-(defn submit-frame!
-  "Checks shared frame support before submission. A nil GPU result means
-   initialization is pending. Only a definite pre-submit error permits :auto
-   to select software, and only after checking every draw."
-  [requested lowered width height submit!]
-  (check-frame-supported! lowered)
-  (case (resolve-backend-mode requested true)
-    :software (software-plan lowered nil)
-    :gpu (try
-           (if-let [image (submit! lowered width height)]
-             {:mode :gpu :image image}
-             {:mode :loading})
-           (catch Object e
-             (let [failure (ex-data e)]
-               (if (and (= :auto (or requested :auto))
-                        (= :pre-submit (:gpu/phase failure)))
-                 (software-plan lowered failure)
-                 (throw e)))))))
+                       :backend :software}))))
+  {:mode :software :reason (when (not= :software requested) :gpu-unavailable)})
 
 
 (defn- finish-paint!
@@ -435,7 +475,7 @@
 
 
 (deftype PostgraphicsPainter
-  [frame* image-holder decoding? frame-seq* backend-mode paint-state* ready* binding*]
+  [frame* image-holder decoding? frame-seq* backend-mode paint-state* binding*]
   :extends
   m/CustomPainter
 
@@ -451,33 +491,10 @@
           (let [lowered (lower-frame frame width height)
                 ^ui/Picture? overlay (record-overlay! lowered height)]
             (try
-              (let [{:keys [mode image gpu-failure]}
-                    (or (when (= frame-seq (:software-frame @paint-state*))
-                          (:software-plan @paint-state*))
-                        (submit-frame! backend-mode lowered width height gpu-render/submit-checked-gpu!))
-                    painted?
-                    (case mode
-                      :gpu (try
-                             (.drawImage canvas ^ui/Image image ui/Offset.zero (ui/Paint.))
-                             true
-                             (finally (.dispose ^ui/Image image)))
-                      :software
-                      (do
-                        (swap! paint-state* assoc :software-frame frame-seq
-                               :software-plan {:mode :software :gpu-failure gpu-failure})
-                        (when (not= gpu-failure (:gpu-failure @paint-state*))
-                          (swap! paint-state* assoc :gpu-failure gpu-failure)
-                          (when gpu-failure
-                            (dart/print (str "Flutter selected :software for :auto " gpu-failure))))
-                        (canvas-render/paint-3d! canvas lowered width height image-holder
-                                                 decoding? frame-seq))
-                      :loading
-                      (do
-                        (when-not (:watching? @paint-state*)
-                          (swap! paint-state* assoc :watching? true)
-                          (.then ^async/Future (gpu-render/ensure-gpu-ready!)
-                                 (fn [ready?] (reset! ready* (if ready? :ready :failed)))))
-                        false))]
+              (let [plan (submit-frame! backend-mode lowered)
+                    _ (swap! paint-state* assoc :backend plan)
+                    painted? (canvas-render/paint-3d! canvas lowered width height image-holder
+                                                     decoding? frame-seq)]
                 (when painted?
                   (when overlay (.drawPicture canvas overlay))
                   (finish-paint! binding* nil)))
@@ -515,7 +532,7 @@
   "Bind a stream to the painter and acknowledge each frame after paint."
   [frame-stream & {:keys [signal-stream backend on-bind]}]
   (let [backend-mode (or backend :auto)]
-    (resolve-backend-mode backend-mode true)
+    (resolve-backend-mode backend-mode)
     ;; clj-kondo has no binding hook for the CLJD widget clauses.
     #_{:clj-kondo/ignore [:unresolved-symbol]}
     (f/widget :managed
@@ -524,7 +541,6 @@
                image-holder (atom nil) :dispose canvas-render/dispose-image! :refresh-on :never
                decoding? (atom false) :dispose nil :refresh-on :never
                paint-state* (atom {}) :dispose nil :refresh-on :never
-               ready* (atom nil) :dispose nil :refresh-on :never
                binding* (atom
                           (terminal/bind
                             frame-stream
@@ -542,10 +558,10 @@
                              :signal-handle signal-stream})) :dispose nil :refresh-on :never
                _bound (when on-bind (on-bind)) :dispose nil :refresh-on :never
                _ticker (start-frame-ticker! binding*) :dispose cancel-frame-ticker! :refresh-on :never]
-              :watch [_frame-seq frame-seq* _image image-holder _ready ready*]
+              :watch [_frame-seq frame-seq* _image image-holder]
               (m/CustomPaint. .painter
                               (PostgraphicsPainter. frame* image-holder decoding? frame-seq*
-                                                    backend-mode paint-state* ready* binding*)))))
+                                                    backend-mode paint-state* binding*)))))
 
 
 (defn postgraphics-widget
@@ -553,7 +569,7 @@
   frame-stream, a DaoStream v2 handle.
 
   Options:
-  - :backend       :auto (default), :gpu, or :software
+  - :backend       :auto (default) or :software. Explicit :gpu is refused.
   - :signal-stream DaoStream v2 writer to which canonical terminal signals
                    (:dao.terminal/reset, :dao.terminal/rejection) are emitted;
                    required for participants in dao.gui.event

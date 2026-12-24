@@ -6,7 +6,7 @@
    Nothing is registered with the stream and nothing is invoked from inside a
    stream operation; cadence belongs to the host ticker that owns `step`."
   (:require [dao.stream :as stream]
-            [dao.postgraphics.validation :as v]))
+            [dao.postgraphics.math :as math]))
 
 
 (defn new-generation-id
@@ -87,7 +87,7 @@
     :or {validate-frame! identity,
          present-frame! (fn [_] nil),
          generation-id-fn new-generation-id}}]
-  (when-not (and (v/finite-number? (or ack-timeout-ms 1000))
+  (when-not (and (math/finite-number? (or ack-timeout-ms 1000))
                  (pos? (or ack-timeout-ms 1000)) (integer? (or max-outbound 64))
                  (>= (or max-outbound 64) 3))
     (throw (ex-info "Positive ack timeout and outbound capacity >= 3 required" {})))
@@ -144,7 +144,7 @@
   (let [pending (:pending-submission binding)
         submission-id (if pending (:submission-id pending) (:next-submission-id binding))
         _ (when-not (and (integer? submission-id) (<= 1 submission-id 9007199254740991))
-            (v/reject! :resource-exhausted "Submission ID exhausted"))
+            (math/reject! :resource-exhausted "Submission ID exhausted"))
         attempt (assoc (merge pending attempt)
                        :req-id (or (:req-id attempt) (:req/id attempt) (:req-id pending))
                        :submission-id submission-id

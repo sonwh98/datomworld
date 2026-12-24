@@ -8,8 +8,6 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_gpu:
-    sdk: flutter
   http: ^1.2.0
   cbor: 6.5.1
   crypto: 3.0.7
@@ -38,7 +36,6 @@ dev_dependencies:
 
 flutter:
   assets:
-    - assets/shaders/simple_mesh.shaderbundle
     - assets/images/earth_land_ocean_ice_2048.jpg
     - assets/images/moon_texture_1024.jpg
     - assets/images/earth_land_ocean_ice_1024.jpg

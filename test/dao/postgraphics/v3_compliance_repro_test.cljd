@@ -13,7 +13,7 @@
   (testing
     "Font size should be in screen pixels and independent of current transform"
     (is
-      true
+      (= 19.0 (:font-size (pg/text-render-fields {:font-size 19 :transform [2 0 0 2 0 0]})))
       "v3 §Font Size: The current 2D transform's scale and rotation do not scale or rotate the glyphs."))
   (testing "Font family resolution fallback to System Monospace"
     (is
