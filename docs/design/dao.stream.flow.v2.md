@@ -8,7 +8,7 @@ Unix pipelines (`a | b | c`) are the ergonomics target. Call `flow/pipe` to cons
 
 **Concept budget (owner law).** v2 may introduce no new concepts. Everything an interpreter
 is or does must reduce to concepts the caller already has: an interpreter is a curried
-function (A9); `flow/pipe` evaluates its arguments once in order and captures the pipeline expression; `evaluate` is function application; settlement is `:complete`/`:partial` (exit
+function (A9); evaluation lowers the pipeline expression to an inert `(-> ...)` list; `evaluate` is function application; settlement is `:complete`/`:partial` (exit
 codes). The reducer contract is the declared escape hatch for stateful stages — the same
 function with its state made explicit, not a new kind of thing. Any amendment that would add
 a concept beyond this set must justify why an existing concept cannot express it. (Test: does
@@ -212,7 +212,7 @@ The following amendments (A1-A8) are folded with their exact ruling text; read t
 ruling at collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md
 for the load-bearing source citations.
 
-- **A1 — pipe surface + auto-wiring (historical, pre-A11 wording; the binding rule stands)**: a stage-only expression is expanded by `evaluate` into `(-> ingress stage egress)` before lowering; ingress/egress/lifecycle memory logs are created by `evaluate` itself (memory-log has no `attach!` — sink output is a post-settlement pipe-level copy).
+- **A1 — pipe surface + auto-wiring (replaces §6 "Pipe")**: a stage-only `(-> stage)` list is NOT a valid v1 pipeline (lowering requires even count ≥4); `run` expands a lone stage into `(-> ingress stage egress)` and creates ingress/egress/lifecycle memory logs itself (memory-log has no `attach!` — sink output is a post-settlement pipe-level copy).
 - **A2 — input-writer ownership (replaces §6 "Input")**: the ingress writer has no `close!` in v1 (flow.cljc:474-491); "close IS EOF" is `run`'s internalized settlement: stop appending, signal the settlement stream `{::flow/stream id :dao.stream/identity (...) ::flow/writer-settled? true}`; flow owner-closes the created log.
 - **A3 — input forms**: collection shorthand (written-then-settled) and owned readable (must be finite/ended — `:end` only when closed, memory_log.cljc:146-147); an infinite readable is refused at run.
 - **A4 — output modes + disposition folding (replaces §6 "Blocking"/"Output")**: collect-or-sink per call; sink delivery is a post-settlement pipe-level copy whose failure folds into the disposition; termination predicate = input settled AND outputs drained; budget exhaustion folds into `:partial` so the consumer gate stays sound; return map pinned: superseded by A11 keyed returns (Precedence). A11 supersedes collect-or-sink exclusivity and the fixed return map; writer delivery preserves the named vector (§6).
