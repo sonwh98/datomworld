@@ -1,7 +1,8 @@
 (ns dao.gui.compiler-test
   (:require
     [clojure.test :refer [deftest is testing]]
-    [dao.gui.compiler :as compiler]))
+    [dao.gui.compiler :as compiler]
+    [dao.postgraphics.geometry :as geometry]))
 
 
 (defn- layout-ops
@@ -368,21 +369,20 @@
 
 
 (deftest overlay-anchor-shifts-with-layout-placement
-  (testing
-    "an overlay called inside a layout-placed component should anchor at the placed screen position"
-    (let [with-overlay (fn [] (compiler/overlay [:rect {:width 5, :height 5}]))
-          result (layout-ops [:column [:rect {:width 0, :height 40}]
-                                       [with-overlay]]
-                                      {}
-                                      {}
-                                      {})
-          anchor (first (filter #(and (= :transform/push (:op/kind %))
-                                      (:absolute? %))
-                                result))]
-      (is anchor "overlay anchor should be in the assembled program")
-      (is
-        (= [0 40] (reduce (partial mapv +) [0 0] (keep :translate (drop 1 result))))
-        "anchor should reflect the column's placement of the overlay-emitting child"))))
+  (let [with-overlay (fn [] (compiler/overlay [:rect {:width 5 :height 5}]))
+        {:keys [nodes]} (compiler/compile-ui [:column [:rect {:width 0 :height 40}]
+                                              [with-overlay]]
+                                             {} {} {})
+        ;; The empty flow group is a sibling. Only ancestors place the overlay.
+        root (:root nodes)
+        overlay (some (fn [[_ id]] (when (= :overlay id) (get nodes id))) (:children root))
+        child (fn [node] (get nodes (second (first (:children node)))))
+        path (cons root (take-while some? (iterate child overlay)))
+        rect (:shape (last path))
+        matrix (geometry/transform-matrix (into [:compose] (keep :transform path)) nil)]
+    (is (= [:rect [0 0 5 5]] rect))
+    (is (= [0.0 40.0] (geometry/point-transformed matrix (take 2 (second rect))))
+        "The overlay rectangle inherits the column offset exactly once")))
 
 
 (deftest overlay-preserves-child-size-in-layout

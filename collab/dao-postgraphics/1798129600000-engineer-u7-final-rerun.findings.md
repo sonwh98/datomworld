@@ -150,3 +150,41 @@ retirement path still present: test/dao/postgraphics/wgsl_test.cljc
 ## Section 9.5
 
 Pending the owner's Mac demo readback against the surviving path. Batch dispatch and the headless probe do not establish demo pixel identity. No Mac demo run was performed.
+
+## HOLD-#4 resolution — overlay placement
+
+Resolved the migrated test in `test/dao/gui/compiler_test.clj`. The expected screen origin remains [0 40]. The compiler produced the same geometry on both revisions.
+
+I extracted `src`, `test` and `deps.edn` from `ea2c05241` with git archive and ran the two compiler suites there. The baseline passed 57 tests and 388 assertions. Before the fix, `e34525659` reproduced the single failure and measured [0 80]. I used the same input on both revisions, with empty props, snapshot and capabilities.
+
+```clojure
+[:column [:rect {:width 0 :height 40}]
+ [(fn [] (compiler/overlay [:rect {:width 5 :height 5}]))]]
+```
+
+I captured the two outer calls to world-lower-ops during compile-world, then printed the World and the public compile-ui result. The diff changed only the public return type. Both World lines, printed with `(prn :world world)`, had SHA-256 `3304728c2474460d34ee48c4a731d6df3aa949cc02ac7093f31cbe71c9938693`.
+
+| Output | ea2c05241 | e34525659 |
+| --- | --- | --- |
+| Measured flow | zero-width rect, push [0 40], pop | identical |
+| Measured overlay | push [0 40], absolute push [0 0], 5×5 rect, pop, pop | identical |
+| World ancestry | root → overlay → group-3 translated [0 40] → group-2 → shape-1 | identical |
+| compile-ui | flat frame with an empty push/pop followed by an absolute [0 40] overlay | scoped World above |
+
+The baseline test read the absolute anchor directly. In both Worlds, emit-placed-children wraps the overlay in its own translation. The empty flow group-0 is a sibling of overlay under root. The migrated assertion flattened both lists and added every translation, including the already popped group-0. The corrected test follows the overlay from root to the fixture's only rectangle and transforms its local origin using the geometry library. No production change was needed.
+
+`clojure -M:test -n dao.gui.compiler-world-test -n dao.gui.compiler-test`
+
+```text
+Ran 57 tests containing 388 assertions.
+0 failures, 0 errors.
+```
+
+`clojure -M:test -n dao.postgraphics.geometry-test`
+
+```text
+Ran 23 tests containing 139 assertions.
+0 failures, 0 errors.
+```
+
+This clears HOLD #4 only. The remaining retirement work and the owner's §9.5 Mac run are still pending.
