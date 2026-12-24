@@ -1,0 +1,43 @@
+(ns dao.host.hash
+  "Earth/Moon mobile classpath only. The pinned portable BLAKE3 reference
+   supports program admission. No qualified OpenSSL provider is available."
+  (:require [dao.host.bytes :as bytes]
+            [jolt.ffi :as ffi]))
+
+
+(ffi/load-library (System/getenv "EARTH_MOON_HASH_LIBRARY"))
+(ffi/defcfn ^:private digest "earth_moon_blake3_v1" [:pointer :size_t :pointer] :void)
+
+
+(defn blake3-bytes
+  [bs]
+  (when-not (bytes/bytes? bs)
+    (throw (ex-info "dao.host refused: expected host bytes"
+                    {:dao.host/refusal :unsupported-value :dao.host/entry 'blake3-bytes})))
+  (let [n (alength bs)
+        buf (ffi/alloc (max n 32))]
+    (when (ffi/null? buf)
+      (throw (ex-info "BLAKE3 allocation failed" {:bytes n})))
+    (try
+      (when (pos? n) (ffi/write-array buf bs))
+      ;; The wrapper finishes reading before it writes the digest.
+      (digest buf n buf)
+      (ffi/read-array buf 32)
+      (finally (ffi/free buf)))))
+
+
+(defn qualified-library
+  []
+  (throw (ex-info "jolt-crypto refused: no qualified mobile libcrypto"
+                  {})))
+
+
+(defn sha256-bytes
+  [_]
+  (qualified-library))
+
+
+(when-not (= [175 19 73 185 245 249 161 166 160 64 77 234 54 220 201 73
+              155 203 37 201 173 193 18 183 204 154 147 202 228 31 50 98]
+             (bytes/to-vector (blake3-bytes (byte-array 0))))
+  (throw (ex-info "Earth/Moon BLAKE3 self-test failed" {})))

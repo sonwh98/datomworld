@@ -171,6 +171,13 @@
     (refuse "libcrypto is older than the declared minimum")))
 
 
+(defn qualified-library
+  "The wrapper whose provenance passed above. EVP consumers must obtain
+   their path here, even on a classpath with a digest-only host."
+  []
+  library)
+
+
 ;; Keep the time Chez must wait for collection bounded. Larger inputs use
 ;; the blocking entry, which can release the Scheme thread during hashing.
 (def ^:private blake3-direct-max-bytes 4096)

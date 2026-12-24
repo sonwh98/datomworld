@@ -18,6 +18,7 @@
 # to export from, default the newest), plus the toolchain variables above.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+bash "$ROOT/tools/earth-moon-mobile/build.sh" ios-sim
 IOS="$ROOT/ios"
 STAGE="$ROOT/build/ios-app"
 ACTION=${1:-build}

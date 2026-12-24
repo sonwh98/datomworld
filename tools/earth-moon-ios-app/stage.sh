@@ -46,11 +46,13 @@ for d in host/chez jolt-core stdlib compatibility vendor/fs/src vendor/process/s
   rsync -a --exclude='.git*' "$JOLT/$d/" "$DEST/jolt/$d/"
 done
 
-printf '{:paths ["src/jolt" "src/cljc" "src/clj"] :aliases {:jolt {}}}\n' > "$DEST/project/deps.edn"
+printf '{:paths ["mobile" "src/jolt" "src/cljc" "src/clj"] :aliases {:jolt {}}}\n' > "$DEST/project/deps.edn"
 for d in jolt cljc clj; do
   mkdir -p "$DEST/project/src/$d"
   rsync -a --exclude='.git*' "$ROOT/src/$d/" "$DEST/project/src/$d/"
 done
+mkdir -p "$DEST/project/mobile/dao/host"
+cp "$ROOT/tools/earth-moon-mobile/dao/host/hash.jolt" "$DEST/project/mobile/dao/host/"
 cp "$ROOT/demo/earth_moon_ios.jolt" "$DEST/project/"
 
 # Real Earth/Moon maps when they have been converted (bb assets:earth-moon-rgba);

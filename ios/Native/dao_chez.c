@@ -20,9 +20,12 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+extern void earth_moon_blake3_v1(const void *, size_t, uint8_t *);
+
 #define REGISTER(symbol) Sforeign_symbol(#symbol, (void *)(symbol))
 
 void dao_ios_register_symbols(void) {
+    REGISTER(earth_moon_blake3_v1);
     REGISTER(jolt_wgpu_abi_version);
     REGISTER(jolt_wgpu_attach_surface);
     REGISTER(jolt_wgpu_close);
@@ -69,6 +72,7 @@ int dao_ios_run(int argc, const char **argv) {
     // the running executable itself: the archive is linked into it, so the path
     // names the image that holds the ABI (and dlopen of the running executable
     // is the process handle). Static registration above is the actual resolver.
+    setenv("EARTH_MOON_HASH_LIBRARY", dao_ios_executable_path(), 1);
     setenv("JOLT_WGPU_LIBRARY", dao_ios_executable_path(), 1);
     // The loader's per-namespace AOT cache stays ON (its default): a required
     // namespace is fasl'd on its first load and `load`ed on every later one. On
