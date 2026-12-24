@@ -1,0 +1,46 @@
+(node:43511) [SIMPLE_GIT_UNLISTED_CONFIG] Warning: simple-git: configuration key "log.showsignature" is not in the list of known-safe keys. Add it to the allowConfig option to keep using it, it will be blocked by default in the next major version.
+(Use `node --trace-warnings ...` to show where the warning was created)
+## Round outcome
+
+**The redesign is already implemented and merged on master** — this round's substantive contribution is the JVM-REPL regression coverage, verification, and landing.
+
+### Macro state (verified, no change needed)
+`src/cljc/dao/stream/flow.cljc:1294` is already the prescribed pure-runtime form:
+```clojure
+(defmacro pipe [& positions] `(list '~'-> ~@positions))
+```
+Grep confirms **zero** `eval` / `intern` / `*ns*` / `&env` / `*compile-files*` remnants in the pipe path. The tracker (2026-12-23 14:30, `d42baff0c` lineage) records this exact redesign as confirmed-fixed and merged; `dao.nao.wgpu/pipe` just delegates to `flow/pipe`. Each position evaluates once, in order, at runtime in the caller's frame; `evaluate` lowers the inert `(-> …)` list, registering live fn values in `:fns` (`parse-stage`, `flow.cljc:135`) and resolving at `boot!` — the v1 registry model.
+
+- **A9** (`lower-stage`, `flow.cljc:1308`): wraps any callable lacking `::reducer` meta, consuming `:seal`/`:complete` before the fn sees them — applies to runtime-resolved values identically.
+- **A10** (`pipe-plan`/`read-input!`): data-first head embeds the caller's value unchanged; string/non-seqable refusals propagate.
+
+### Tests added (`test/dao/stream/pipe_test.cljc`, the only file changed)
+- `pipe-jvm-repl-runtime-resolution` — var-closed form in caller local scope (incl. a local `inc`→`dec` shadow proving caller-frame resolution), `#(...)` and `(partial ...)` closing over caller locals, A9 marker consumption for runtime-resolved `inc`/`partial`/`#()`, and A10 data-first identity embedding.
+- `pipe-expansion-interns-nothing` — `ns-publics` **and** `ns-interns` deltas empty across repeated `macroexpand` + `evaluate`.
+
+### Verification (Codex subagent; this session has no shell)
+All four suites green, 0 failures / 0 errors:
+```
+dao.stream.flow-test        27 tests / 211 assertions
+dao.stream.pipe-test        28 tests / 209 assertions   (was 26/198; +2 tests/+11 assertions)
+dao.stream.seq-test          8 tests / 141 assertions
+yang.postgraphics.stage-test 8 tests / 114 assertions
+```
+Note: the literal command `-n a b c` runs only the first ns via cognitect.test-runner; each ns was run separately (repeat `-n` per ns). seq/stage counts exceed the older tracker baselines because master grew — all green.
+
+### Commit/push — BLOCKED by the environment (not by the work)
+The change is on disk, uncommitted (`git status` shows only ` M test/dao/stream/pipe_test.cljc`). I could not land it:
+- No `run_shell_command`/`monitor` in this session.
+- Codex's sandbox roots writes at the worktree and denies the git common dir (`/Users/sto/workspace/datomworld/.git/worktrees/…/index.lock`: *Operation not permitted*); full-access mode unavailable.
+- `claude-code` adapter not installed (`spawn claude-agent-acp ENOENT`).
+- The `agent` tool rejects pinning to the main working tree, so Codex can't be rooted where the common dir is writable.
+
+**To land it yourself** (branch `feat/pipe-macro-runtime-resolution`, no master ops):
+```bash
+cd /Users/sto/workspace/datomworld-macro-fix
+git add -- test/dao/stream/pipe_test.cljc
+git commit -m "test(dao.stream.pipe): JVM-REPL runtime-resolution regressions (var-closed/#()/partial, A9 markers, A10 embed, no *ns* intern)"
+git push -u origin feat/pipe-macro-runtime-resolution
+```
+
+I saved a project memory noting this commit/push blocker so future no-shell sessions hand the commands back rather than retrying dead paths.

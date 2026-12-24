@@ -1,0 +1,911 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-u7
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a630-0f15-7062-9b9e-9ddc738292f0
+--------
+user
+DESIGN + IMPLEMENTATION ROUND — the inline viewport geometry fix, under the owner's no-backward-compatibility law: specs and code that are misaligned are DISCARDED and rewritten without contradiction. No migration of legacy behavior; the new contract is written fresh.
+
+THE DEFECT (your finding 1798081067000-engineer-u7-viewport.findings.md): world-lower-portal without an explicit scene generates a root from the portal ID and drops the inline line vertices/geometry entirely — a semantic World cannot represent inline viewport geometry.
+
+THE NEW CONTRACT (write this into the GUI spec, then implement):
+1. Find the GUI compiler/viewport spec doc (grep docs/design/ for the GUI compiler or viewport spec — e.g. dao.gui*.md) and rewrite its §viewport inline-portal contract: an inline viewport (no explicit :scene) PRODUCES a scene — the portal's lowerer generates semantic World nodes (a root node owning the portal's geometry: lines, quads, meshes as draw/geometry members) and the portal carries a RESOLVABLE reference to that generated root. Inline geometry is first-class semantic content, not dropped draw ops.
+2. IMPLEMENT in src/cljc/dao/gui/compiler.cljc: world-lower-portal with an inline scene generates the scene root (lowering the portal's geometry: the line vertices become semantic geometry members via the existing lowerers — reuse the composer's lowerers per op/kind as the composer path does), stores it in the World, and carries the resolvable reference. The explicit-:scene path works unchanged.
+3. MIGRATE the callers: the probe collab/dao-postgraphics/1798081067000-u7-viewport.clj must now produce Worlds whose inline portal geometry DIFFERS when the viewport endpoint varies ([1 0 -2] vs [2 0 -2] produce different Worlds) — the semantic World carries the geometry. Update test/dao/gui/compiler_world_test.cljc and any other callers per the new contract.
+4. Update the U7 GUI parity gate implication in your findings: the flat producer's viewport coverage is now MATCHED by the semantic World (the replacement-coverage claim for U7).
+
+VERIFY (exact outputs): the probe — varying the endpoint produces DIFFERENT Worlds carrying the geometry; the compiler-world-test green; dao.gui compiler tests green; grep: no remaining world-lower-portal empty-string/geometry-drop path.
+
+Commit on feat/u7-retirement and push (the branch carries the aligned base + your prior holds). NO master ops. If the design needs an Architect decision beyond this contract (competing scene-producer approaches), STOP and report — otherwise implement per this contract.
+codex
+I’ll check the branch, design rules, and existing lowerers first, then update the spec, implementation, probe, and parity finding together.
+exec
+/bin/zsh -lc "git status -sb; rg -n 'GUI compiler|viewport' docs/design -l | grep gui; rg -n 'world-lower|composer|viewport' src/cljc/dao/gui/compiler.cljc; cat collab/dao-postgraphics/1798081067000*; rg -n '"'^#|commit|test runner'"' docs/design/datom.world.md | head -100" in /Users/sto/workspace/datomworld-u7
+ succeeded in 26ms:
+## feat/u7-retirement...origin/feat/u7-retirement
+docs/design/dao.gui.event.v2.md
+docs/design/dao.gui.md
+docs/design/dao.gui.event.md
+docs/design/dao.gui.v2.md
+704:  (let [{:keys [item-count item-extent render-item viewport-offset overscan]
+705:         :or {item-count 0 viewport-offset 0 overscan 2}} attrs
+707:                         (number? viewport-offset) (fn? render-item))
+709:        [vw vh] (:viewport-size *capabilities* [0 0])
+712:        _ (require-compatible-transform! ctx "Virtual viewport under non-translation transform")
+713:        offset (max 0 viewport-offset)
+898:(defn- viewport-3d
+900:  (let [{:keys [width height] :as box} (surface-box :gui/viewport-3d attrs constraints)
+904:      (throw (ex-info "A 3D viewport requires translation-only ancestry" {:path *evaluation-path*})))
+910:               :flow (into [{:op/kind :viewport/push, :rect [0 0 width height]}
+911:                            {::viewport-ops (or ops [])}]
+912:                           (conj (:flow content) {:op/kind :viewport/pop}))
+921:        [width height] (or (:world-size ctx) (:viewport-size *capabilities*))
+924:      (throw (ex-info "A world anchor requires an active camera and viewport" {:path *evaluation-path*})))
+1053:      :gui/viewport-3d (viewport-3d attrs children constraints ctx)
+1237:                   :gui/viewport-3d :gui/world-anchor :gui/diegetic-3d :gui/foreign-surface} tag)
+1572:  "Keeps viewport rectangles in layout space and their 3D contents in world space."
+1578:                                (contains? op ::viewport-ops) (::viewport-ops op)
+1621:   A :gui/viewport-3d takes :width, :height, :ops and optional GUI children.
+1624:   and :viewport-size. A :gui/diegetic-3d takes :target/id, :width, :height,
+1951:(declare world-lower-ops)
+2003:(defn- world-lower-portal
+2004:  [st rect viewport-ops inner-ops]
+2008:        root-ref (or (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
+2010:        cam-op (last (filter #(= :camera3d/set (:op/kind %)) viewport-ops))
+2020:        [st overlay-children] (world-lower-ops st inner-ops)
+2022:        [st group-id] (world-alloc-id st "viewport")
+2033:(defn- world-lower-panel
+2049:        [st visual-children] (world-lower-ops st inner-ops)
+2079:(defn- world-lower-ops
+2103:                  [st panel-ref] (world-lower-panel st pass regions)]
+2106:            ;; 3D viewport / portal tapped BEFORE isolate-world-ops flattens it.
+2107:            (= :viewport/push kind)
+2109:                  pop-idx (world-find-matching-pop ops (inc i) :viewport/push :viewport/pop)
+2111:                  vp-ops (into [] (mapcat ::viewport-ops) (filter #(contains? % ::viewport-ops) body))
+2112:                  inner-ops (into [] (remove #(contains? % ::viewport-ops)) body)
+2113:                  [st vp-ref] (world-lower-portal st (:rect op) vp-ops inner-ops)]
+2122:                  [st inner-children] (world-lower-ops st inner-ops)
+2140:                  [st inner-children] (world-lower-ops st inner-ops)
+2359:           [st flow-children] (world-lower-ops st (:flow result))
+2360:           [st overlay-children] (world-lower-ops st (:overlay result))
+# U7 hold for inline viewport geometry
+
+On `feat/u7-retirement` at `3a53f89f0`, the prior rich-text probe passed with both authored characters, the coverage quad and underline. A separate existing consumer case lost its geometry. The same failure reproduced after reversing the partial batch and Flutter trial and verifying a clean worktree.
+
+```sh
+clj -Sdeps '{:aliases {:gui-probe {:extra-paths ["test"]}}}' -M:gui-probe -i collab/dao-postgraphics/1798080584000-u7-gui-parity.clj collab/dao-postgraphics/1798081067000-u7-viewport.clj
+```
+
+The probe varies one endpoint in `dao.gui.interaction-test/viewport-reserves-layout-and-scopes-3d-ops`. Flat frames differ at [1 0 -2] versus [2 0 -2]. The entire Worlds compare equal. Both have empty structural diagnostics and only [:portal/portal-2] in their definitions. No scene is provided by the caller.
+
+In `src/cljc/dao/gui/compiler.cljc`, `world-lower-portal` selects a root and camera ID from viewport ops. Without an explicit scene it generates a root from the portal ID. Neither the line vertices nor a reference to geometry derived from them survives. The compiler World test supplies an explicit :root/hangar and checks the portal reference. It does not exercise this inline scene. GUI v2 §viewport behavior needs a scene producer and resolvable reference for the inline case or an explicit change to that contract and migration of its callers. Raw draw ops cannot simply be inserted into a semantic World.
+
+Held production and tests at the baseline. Dependency analysis via `clj ./bin/analyze-deps.clj` reports the existing dao.stream.flow self-edge as its only cycle. All 31 retirement paths remain, so the retirement audit cannot report a cutover LOC delta. No new Metal, standalone build or focused suite pass claimed.
+(require '[dao.gui.compiler :as gui] '[dao.gui.interaction-test :as fixture] '[dao.postgraphics.world :as world])
+
+
+(let [form (fn [x]
+             [:row [:rect {:width 30 :height 20}]
+              [:gui/viewport-3d {:width 100 :height 50
+                                 :ops [fixture/viewport-camera
+                                       {:op/kind :draw3d/lines :vertices [[0 0 -2] [x 0 -2]]}]
+                                 :node-id ::fixture/orbit :on-tap true}]
+              [:rect {:width 10 :height 20}]])
+      compile-pair (fn [f] (mapv #(f (form %) nil {} fixture/capabilities) [1 2]))
+      [a b] (compile-pair gui/compile-ui)
+      [wa wb] (compile-pair gui/compile-world)
+      lines #(filterv (fn [op] (= :draw3d/lines (:op/kind op))) %)]
+  (prn :flat (lines a) (lines b) :equal-worlds (= wa wb)
+       :portals (filter #(= :view/portal (:op/kind %)) (vals (:nodes wa)))
+       :definitions (:definitions wa) :diagnostics (mapv world/structural-diagnostics [wa wb]))
+  (assert (not= (lines a) (lines b)))
+  (assert (not= wa wb) "Changing inline viewport geometry must affect the scene"))
+2:description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+78:- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+
+exec
+/bin/zsh -lc "sed -n '112,160p' docs/design/datom.world.md; rg -in 'viewport-3d|portal' docs/design/dao.gui*.md; sed -n '1950,2033p;2340,2398p' src/cljc/dao/gui/compiler.cljc; rg -n 'draw3d/lines|defn .*lower|portal/root' src/cljc/dao/postgraphics | head -90; rg -n 'portal|viewport-3d' test/dao/gui/compiler_world_test.cljc" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+docs/design/dao.gui.md:361:The overlay layer is not subtree-local. It is an explicit whole-frame portal layer with global precedence above normal flow. Nested overlays flatten into the single root overlay buffer in v1, and downstream hit precedence is computed against that final assembled layer rather than tree nesting. Overlay child ops may use clips and transforms internally, but ancestor transforms above the `(overlay ...)` call must be translate-only.
+docs/design/dao.gui.event.v2.md:108:- Application requests lock via `{:subscription/op :pointer-lock/request :node-id ::viewport-3d}` → reducer emits `{:effect/kind :dao.gui.event/pointer-lock-request :locked? true}`.
+docs/design/dao.gui.v2.md:89:1. **`:gui/viewport-3d`:** Reserves a layout box `[x y w h]`, lowers `v6` `:viewport/push` + user-provided 3D `dao.postgraphics` ops (v2–v5) + `:viewport/pop`, and optionally attaches `:meta/region` for 3D camera orbit/picking.
+docs/design/dao.gui.v2.md:129:| **gui2-4** | `:gui/viewport-3d`, `:gui/diegetic-3d`, `:gui/world-anchor`, `:gui/foreign-surface` | Editor demo with live 3D PBR viewport, diegetic 3D panel receiving taps, and embedded Chromium OSR view with `dao.gui` dropdown overlapping it passes end-to-end. |
+
+(declare world-lower-ops)
+
+
+(defn- world-flush-pending
+  "Emits any unconsumed `:draw/box-shadow` or `:backdrop/blur` ops as standalone
+   `:vector/shape` nodes before a non-matching op or end of frame."
+  [st children {:keys [shadow backdrop blend]}]
+  (let [[st children]
+        (if (and shadow (world-positive-rect? (:rect shadow)))
+          (let [[st id] (world-alloc-id st "shadow")
+                radii (:radii shadow)
+                node (cond-> {:id id
+                              :op/kind :vector/shape
+                              :shape (if radii
+                                       [:rounded-rect (:rect shadow) radii]
+                                       [:rect (:rect shadow)])
+                              :shadow (world-shadow-of shadow)}
+                       (and blend (not= :source-over blend)) (assoc :blend blend))]
+            [(world-add-node st node) (conj children [(:root st) id])])
+          [st children])
+        [st children]
+        (if (and backdrop (world-positive-rect? (:rect backdrop)))
+          (let [[st id] (world-alloc-id st "backdrop")
+                radii (:radii backdrop)
+                node (cond-> {:id id
+                              :op/kind :vector/shape
+                              :shape (if radii
+                                       [:rounded-rect (:rect backdrop) radii]
+                                       [:rect (:rect backdrop)])
+                              :backdrop (world-backdrop-of backdrop)}
+                       (and blend (not= :source-over blend)) (assoc :blend blend))]
+            [(world-add-node st node) (conj children [(:root st) id])])
+          [st children])]
+    [st children]))
+
+
+(defn- world-find-matching-pop
+  "Returns the index of the matching pop op for push-kind starting at start-idx,
+   or (count ops) if unbalanced."
+  [ops start-idx push-kind pop-kind]
+  (let [n (count ops)]
+    (loop [i start-idx
+           depth 1]
+      (if (>= i n)
+        n
+        (let [k (:op/kind (nth ops i))]
+          (cond
+            (= k push-kind) (recur (inc i) (inc depth))
+            (= k pop-kind) (if (= 1 depth) i (recur (inc i) (dec depth)))
+            :else (recur (inc i) depth)))))))
+
+
+(defn- world-lower-portal
+  [st rect viewport-ops inner-ops]
+  (let [[vx vy vw vh] (or rect [0 0 1 1])
+        extent [(max 1 (double vw)) (max 1 (double vh))]
+        [st portal-id] (world-alloc-id st "portal")
+        root-ref (or (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
+                     (keyword "portal" (name portal-id)))
+        cam-op (last (filter #(= :camera3d/set (:op/kind %)) viewport-ops))
+        camera-id (or (:camera/id cam-op) (:id cam-op) :camera/main)
+        portal-node (cond-> {:id portal-id
+                             :op/kind :view/portal
+                             :root (world-qualified-keyword "portal" root-ref (name portal-id))
+                             :camera camera-id
+                             :extent extent}
+                      (world-positive-rect? [0 0 vw vh])
+                      (assoc :clip [:rect [0 0 vw vh]]))
+        st (world-add-node st portal-node)
+        [st overlay-children] (world-lower-ops st inner-ops)
+        group-children (into [[(:root st) portal-id]] overlay-children)
+        [st group-id] (world-alloc-id st "viewport")
+        group-node (cond-> {:id group-id
+                            :op/kind :ui/group
+                            :children group-children}
+                     (not (and (zero? vx) (zero? vy)))
+                     (assoc :transform [:translate vx vy])
+                     (world-positive-rect? [0 0 vw vh])
+                     (assoc :clip [:rect [0 0 vw vh]]))]
+    [(world-add-node st group-node) [(:root st) group-id]]))
+
+
+(defn- world-lower-panel
+                                        e
+                                   (if (arity-mismatch? e)
+                                     (compile-node [root-form] constraints ctx)
+                                     (throw e)))))
+           root-addr (or (:world opts) (get opts pgw/world-key) :root/gui)
+           frame (or (:frame opts) 0)
+           profile-addr (or (:profile opts) (get opts pgw/profile-key) :profile/gui)
+           clocks (or (:clocks opts)
+                      {:master :clock/app
+                       :anchor-us 0
+                       :clock/app {:tick frame :hz 60}})
+           w (max 1 (:width result 0))
+           h (max 1 (:height result 0))
+           space-opts (:space opts)
+           space {:id (or (:id space-opts) :space/gui)
+                  :units (or (:units space-opts) :dp)
+                  :origin (or (:origin space-opts) :top-left)
+                  :extent (or (:extent space-opts) [w h])}
+           st (world-emitter-state root-addr)
+           [st flow-children] (world-lower-ops st (:flow result))
+           [st overlay-children] (world-lower-ops st (:overlay result))
+           [st root-children]
+           (if (seq overlay-children)
+             (let [overlay-node {:id :overlay
+                                 :op/kind :ui/group
+                                 :children overlay-children}]
+               [(world-add-node st overlay-node)
+                (conj flow-children [root-addr :overlay])])
+             [st flow-children])
+           root-node (cond-> {:id :root
+                              :op/kind :ui/group}
+                       (seq root-children) (assoc :children root-children))
+           st (world-add-node st root-node)]
+       {pgw/world-key root-addr
+        :frame frame
+        pgw/profile-key profile-addr
+        :clocks clocks
+        :space space
+        :roots [:root]
+        :nodes (:nodes st)
+        :definitions (vec (sort-by (fn [k] (str (namespace k) "/" (name k)))
+                                   (:definitions st)))
+        :source (or (:source opts) :dao.gui/compiler)}))))
+src/cljc/dao/postgraphics/lowering.cljc:663:      :draw3d/lines (do (v/check-color! op :color)
+src/cljc/dao/postgraphics/lowering.cljc:674:                            (v/reject! "draw3d/lines :edges invalid"))))
+src/cljc/dao/postgraphics/lowering.cljc:1296:               (:draw3d/lines :draw3d/triangles :draw3d/mesh)
+src/cljc/dao/postgraphics/lowering.cljc:1427:    :draw3d/lines :draw3d/triangles :draw3d/mesh})
+src/cljc/dao/postgraphics/lowering.cljc:1633:(defn lower-frame
+src/cljc/dao/postgraphics/lowering.cljc:2001:               (:draw3d/lines :draw3d/triangles :draw3d/mesh)
+src/cljc/dao/postgraphics/lowering.cljc:2016:                                           :draw3d/lines :line-3d
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:47:  #{:draw3d/mesh :draw3d/triangles :draw3d/lines})
+143:(deftest viewport-3d-emits-view-portal-tapped-before-isolate-world-ops
+154:            [:gui/viewport-3d {:width 320 :height 200
+155:                               :ops [{:portal/root :root/hangar} cam-op scene-op]}
+160:        portals (nodes-of-kind w :view/portal)
+166:    (is (= 1 (count portals)))
+167:    (let [p (first portals)]
+
+exec
+/bin/zsh -lc "rg --files | grep -E 'composer|postgraphics/world'; rg -n 'portal|geometry|:scene|:draw3d' src/cljc/dao/postgraphics/world.cljc; sed -n '898,917p;1650,1725p' src/cljc/dao/gui/compiler.cljc; sed -n '140,180p' test/dao/gui/compiler_world_test.cljc; rg -n 'draw3d/lines' src | grep -vE 'render|lowering' | head -45" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+src/cljc/dao/postgraphics/world.cljc
+test/yang/postgraphics/wgpu/composer_test.cljc
+test/dao/postgraphics/world_test.cljc
+src/cljc/yang/postgraphics/wgpu/composer.cljc
+750:  #{:scene/instance :scene/instances})
+771:     (= :scene/instance (:op/kind node)) 1
+772:     (= :scene/instances (:op/kind node))
+1877:   :view/portal #{:root :camera :extent :clip :cache-layer?}
+1879:   :scene/group #{:units}
+1880:   :scene/instance #{:prototype :attributes :skin :morphs :material}
+1881:   :scene/instances #{:prototype :placements :prior :alpha :count :attributes :material}
+1885:   :scene/camera #{:pose :projection :vertical-fov-deg :near :far :exposure-ev
+1887:   :scene/environment #{:probe :fog :bloom :ambient-occlusion :grade}
+1888:   :scene/panel #{:content :anchor :pose :shape :radius-m :arc-rad :height-m
+1900:   :view/portal [:root :camera :extent]
+1902:   :scene/instance [:prototype]
+1903:   :scene/instances [:prototype :placements]
+1907:   :scene/camera [:projection :near :far]
+1908:   :scene/panel [:content :pose]
+1915:  {:skin :scene/skin
+1916:   :morphs :scene/morphs
+1960:             [:scene/multilayer-pbr])
+1973:           (when (= :view/portal kind) [:view/portals])
+1975:           (when (= :scene/panel kind) [:scene/panels])
+1976:           (when (= :scene/instances kind) [:scene/bulk-instances])
+1978:           (when (and (= :scene/camera kind) (or (:focus-m node) (:aperture-f node)))
+1980:           (when (and (= :scene/camera kind) (:tone node)) [:camera/tonemapping])
+1981:           (when (and (= :scene/camera kind) (:exposure-ev node)) [:camera/exposure])
+1982:           (when (and (= :scene/environment kind) (:fog node)) [:scene/fog])
+1983:           (when (and (= :scene/environment kind) (:bloom node)) [:scene/bloom])
+1984:           (when (and (= :scene/environment kind) (:ambient-occlusion node)) [:scene/ambient-occlusion])
+1985:           (when (and (= :scene/environment kind) (:grade node)) [:scene/grading])
+1986:           (when (and (= :scene/environment kind) (:probe node)) [:scene/image-based-lighting])
+1987:           (when (and (= :scene/camera kind) (= :orthographic (:projection node)))
+2348:  "A portal or panel chain that reaches this world's own root again in the
+2394:  {[:scene/panel :shape] [(fn [x] (contains? #{:cylinder :quad} x)) :panel-shape-invalid]
+2428:      (when (= :scene/instances kind)
+2431:      (when (= :scene/panel kind)
+2437:      (when (= :scene/camera kind)
+2475:   reveal (composition through prototypes, skin ancestry, portals)."
+2489:             [(d [] :root :portal-cycle {:chain found})])))))
+2554:   geometry. The profile's feature gates follow `profile/coverage`: a
+2569:                    :effect :preserve-last-presented-geometry}))
+2580:          (assoc :effect :preserve-last-presented-geometry :stage :sink-coverage)
+2619:     :effect :preserve-last-presented-geometry}))
+2654:      :effect :preserve-last-presented-geometry}
+(defn- viewport-3d
+  [attrs children constraints ctx]
+  (let [{:keys [width height] :as box} (surface-box :gui/viewport-3d attrs constraints)
+        ops (:ops attrs [])
+        camera (last (filter #(= :camera3d/set (:op/kind %)) ops))]
+    (when-not (:translate-only? ctx)
+      (throw (ex-info "A 3D viewport requires translation-only ancestry" {:path *evaluation-path*})))
+    (if (and (pos? width) (pos? height))
+      (let [content (compile-node (into [:stack] children)
+                                  (dissoc (layout/loose constraints) ::box-layout?)
+                                  (assoc ctx :world-camera camera :world-size [width height]))]
+        (assoc box
+               :flow (into [{:op/kind :viewport/push, :rect [0 0 width height]}
+                            {::viewport-ops (or ops [])}]
+                           (conj (:flow content) {:op/kind :viewport/pop}))
+               :overlay (:overlay content)))
+      box)))
+
+
+(defn- world-anchor
+                                    (throw e)))))]
+      (let [ops (isolate-world-ops (emit-offscreen-passes (concat (:flow result) (:overlay result))))]
+        (second
+          (reduce-kv
+            (fn [[seen frame] i op]
+              (if (::authored-region? op)
+                (let [{:keys [node-id recognizers interactive-events]} (:op/meta op)
+                      ids (concat (map #(vector node-id (:recognizer/id %)) recognizers)
+                                  (map #(vector node-id %) interactive-events))
+                      duplicated? (some #(contains? seen %) ids)]
+                  (when duplicated?
+                    (interaction-error! (if (seq recognizers)
+                                          :duplicate-recognizer
+                                          :duplicate-interactive-target)
+                                        {:node-id node-id}))
+                  [(into seen ids)
+                   (conj frame (assoc-in (dissoc op ::authored-region?)
+                                         [:op/meta :op/precedence] i))])
+                [seen (conj frame op)]))
+            [#{} []] ops))))))
+
+
+(defn compile
+  "Compile a frame with diagnostics. The optional cache is an immutable
+   map owned by the caller. Memo keys declare all render dependencies."
+  ([form props db capabilities]
+   (dissoc (compile form props db capabilities nil) :cache-out))
+  ([form props db capabilities cache-in]
+   (let [cache (volatile! (or cache-in {}))
+         diagnostics (volatile! [])]
+     (binding [*memo-cache* cache
+               *memo-enabled?* (some? cache-in)
+               *diagnostics* diagnostics
+               *memo-reads* nil]
+       (try
+         (let [frame (compile-ui form props db capabilities)]
+           {:frame frame :cache-out @cache :diagnostics @diagnostics})
+         (catch #?(:clj Exception :cljs :default :cljd Object :jolt Exception) e
+           {:frame [] :cache-out (or cache-in {})
+            :diagnostics (conj @diagnostics
+                               (merge {:diagnostic/kind :dao.gui/component-exception
+                                       :severity :error :exception e}
+                                      (ex-data e)))}))))))
+
+
+;; =============================================================================
+;; Layer 1 World Emission Tap (v11 §3.1 :131-156, §7 :489)
+;; =============================================================================
+
+
+(defn- world-sanitize-value
+  "Recursively strips §2.2 negative-contract keys/values and non-canonical
+   values (functions, symbols, metadata) from authored `:op/meta` payloads so
+   the emitted World satisfies Layer 1 admission cleanly."
+  [x]
+  (cond
+    (nil? x) nil
+    (boolean? x) x
+    (string? x) x
+    (number? x) x
+    (keyword? x) (when-not (or (contains? pgp/excluded-keys x)
+                               (contains? pgp/excluded-values x))
+                   x)
+    (map? x)
+    (reduce-kv
+      (fn [acc k v]
+        (if (or (contains? pgp/excluded-keys k)
+                (contains? pgp/excluded-values k)
+                (contains? pgp/excluded-values v)
+                (and (vector? v) (contains? pgp/excluded-tags (first v)))
+                (fn? v)
+                (symbol? v))
+          acc
+          (let [v' (world-sanitize-value v)]
+            (if (and (some? v) (nil? v'))
+              acc
+    (is (= :font/ui (get-in (first paras) [:runs 0 :font])))))
+
+
+(deftest viewport-3d-emits-view-portal-tapped-before-isolate-world-ops
+  (let [cam-op {:op/kind :camera3d/set
+                :camera/id :camera/hangar
+                :position [0 1.6 4]
+                :target [0 1 0]
+                :up [0 1 0]
+                :fov-deg 60
+                :near 0.1
+                :far 100}
+        scene-op {:op/kind :state/depth-test :enabled? true}
+        ui [:column {:padding [10 0 0 20]}
+            [:gui/viewport-3d {:width 320 :height 200
+                               :ops [{:portal/root :root/hangar} cam-op scene-op]}
+             [:rect {:width 40 :height 20 :color [1 0 0 1]
+                     :node-id :hud/badge :on-tap true}]]]
+        flat (compiler/compile-ui ui nil {} base-caps)
+        w (compiler/compile-world ui nil {} base-caps)
+        portals (nodes-of-kind w :view/portal)
+        regions (nodes-of-kind w :meta/region)]
+    (is (some #(= :camera3d/set (:op/kind %)) flat)
+        "flat-op path still isolates raw 3D ops")
+    (is (valid-world? w)
+        "emitted World has zero :state/depth-test or camera3d leaks")
+    (is (= 1 (count portals)))
+    (let [p (first portals)]
+      (is (= :root/hangar (:root p)))
+      (is (= :camera/hangar (:camera p)))
+      (is (= [320.0 200.0] (:extent p)))
+      (is (= [:rect [0 0 320 200]] (:clip p))))
+    (is (some #{:root/hangar} (:definitions w)))
+    (is (= 1 (count regions)))
+    (is (= :hud/badge (get-in (first regions) [:op/meta :node-id])))))
+
+
+(deftest diegetic-3d-emits-scene-panel-tapped-before-emit-offscreen-passes
+  (let [quad3d [[-0.5 -0.25 -2.0] [0.5 -0.25 -2.0] [0.5 0.25 -2.0] [-0.5 0.25 -2.0]]
+        ui [:gui/diegetic-3d {:target/id :console/main
+                              :width 200
+src/cljs/dao/postgraphics/web.cljs:182:                                                (some #(and (#{:draw3d/mesh :draw3d/triangles :draw3d/lines}
+src/cljd/dao/postgraphics/flutter.cljd:46:   :supported-3d-ops #{:draw3d/mesh :draw3d/triangles :draw3d/lines}})
+src/cljd/dao/postgraphics/flutter/gpu.cljd:305:  "Renders a :draw3d/lines op as a GPU line list. Reuses the textured-mesh
+src/cljd/dao/postgraphics/flutter/gpu.cljd:349:    :draw-3d (contains? #{:draw3d/triangles :draw3d/lines}
+src/cljd/dao/postgraphics/flutter/gpu.cljd:482:          :draw3d/lines
+src/cljs/dao/postgraphics/web/canvas.cljs:441:    (when (and (#{:draw3d/mesh :draw3d/triangles :draw3d/lines} (:op/kind draw))
+src/cljs/dao/postgraphics/web/gpu/draw.cljs:52:        raw3d? (contains? #{:draw3d/triangles :draw3d/lines} kind)]
+src/cljc/datomworld/demo/solar_system_scene.cljc:171:      {:op/kind :draw3d/lines,
+
+exec
+/bin/zsh -lc "rg -n 'lower|portal|geometry|scene/instance|prototype' src/cljc/yang/postgraphics/wgpu/composer.cljc | head -75; sed -n '1860,1897p;2345,2365p' src/cljc/dao/postgraphics/world.cljc; rg -n 'view/portal|inline geometry' docs/design/dao.postgraphics*v11* | head -28; rg -n 'world-add-node|world-alloc-id' src/cljc/dao/gui/compiler.cljc | head; ls src/cljc/yang/postgraphics" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+238:                           :interpreter :hash/yang-postgraphics-wgpu-lowering
+   :destination [rectv? :destination-invalid]})
+
+
+(def common-node-keys
+  "Keys a node of any known kind may carry."
+  #{:id :op/kind :children :transform :opacity :extension :inputs})
+
+
+(def node-keys
+  "The closed key set of each known kind, beyond the common keys. A kind
+   outside this table is opaque: it round-trips structurally and is never
+   evaluated until its definition resolves (v11:71, :85)."
+  {:ui/group #{:blend :clip :mask :isolated? :backdrop-root?}
+   :ui/image #{:content :orientation :crop :fit :destination}
+   :vector/shape #{:shape :fill :stroke :shadow :backdrop :blend :fill-rule}
+   :text/paragraph #{:align :runs :language :fill :outline :path :max-width :wrap?}
+   :meta/region #{:rect :op/meta}
+   :view/portal #{:root :camera :extent :clip :cache-layer?}
+   :view/surface #{:identity :extent :scale}
+   :scene/group #{:units}
+   :scene/instance #{:prototype :attributes :skin :morphs :material}
+   :scene/instances #{:prototype :placements :prior :alpha :count :attributes :material}
+   :light/spot #{:pose :cone-deg :lumens :color :shadows}
+   :light/point #{:pose :lumens :color :shadows}
+   :light/directional #{:pose :illuminance :color :shadows}
+   :scene/camera #{:pose :projection :vertical-fov-deg :near :far :exposure-ev
+                   :focus-m :aperture-f :tone :extent}
+   :scene/environment #{:probe :fog :bloom :ambient-occlusion :grade}
+   :scene/panel #{:content :anchor :pose :shape :radius-m :arc-rad :height-m
+                  :quad3d :local-size}
+   :media/picture #{:stream :generation :mode :pts :duration :timescale :clock
+                    :crop :destination}})
+
+
+(def required-node-keys
+  "The keys each known kind cannot do without."
+  {:ui/image [:content :orientation :crop :fit :destination]
+   :vector/shape [:shape]
+
+
+(defn- cross-root-cycle
+  "A portal or panel chain that reaches this world's own root again in the
+   same frame (v11:156): `[root ... root]`, or nil."
+  [w closure]
+  (let [edges (fn [address]
+                (vec (mapcat (fn [node] (keep (fn [k] (get node k)) [:root :content]))
+                             (vals (if (= address (get w world-key))
+                                     (:nodes w)
+                                     (:nodes (get closure address) {}))))))]
+    (cycle-in edges [(get w world-key)])))
+
+
+(defn- collect-addresses
+  [x found]
+  (cond
+    (qualified-keyword? x) (conj found x)
+    (revision-ref? x) found
+    (map? x) (reduce (fn [a e] (collect-addresses (val e) a)) found x)
+    (vector? x) (reduce (fn [a v] (collect-addresses v a)) found x)
+156:* A portal such as `{:id :map :op/kind :view/portal :root :root/hangar :camera :lens :extent [240 160] :clip [:rect [0 0 240 160]] :cache-layer? true}` embeds a projected scene into UI or supplies an image on another mesh. A panel maps UI into 3D. Record inverse mappings for input. Reject recursive same-frame dependencies. The cache hint permits reuse only with identical content, view, prefix and extent dependencies and never changes isolation.
+1915:(defn- world-alloc-id
+1921:(defn- world-add-node
+1960:          (let [[st id] (world-alloc-id st "shadow")
+1969:            [(world-add-node st node) (conj children [(:root st) id])])
+1973:          (let [[st id] (world-alloc-id st "backdrop")
+1982:            [(world-add-node st node) (conj children [(:root st) id])])
+2007:        [st portal-id] (world-alloc-id st "portal")
+2019:        st (world-add-node st portal-node)
+2022:        [st group-id] (world-alloc-id st "viewport")
+2030:    [(world-add-node st group-node) [(:root st) group-id]]))
+a11y.cljc
+catalog.cljc
+interaction.cljc
+software.cljc
+wgpu
+wgpu.cljc
+
+exec
+/bin/zsh -lc "sed -n '1904,1950p' src/cljc/dao/gui/compiler.cljc; rg -n 'prototype|geometry|:definitions|:nodes' docs/design/dao.postgraphics*v11* | head -26; rg -n ':view/portal|:scene/instance' src/cljc/yang | head -35; rg -n 'root-invalid|:root |:definitions|node-id' src/cljc/dao/postgraphics/world.cljc | tail -35; rg -n 'defn|defmulti' src/cljc/yang/postgraphics/wgpu/composer.cljc | head -40" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+
+(defn- world-emitter-state
+  [root-addr]
+  {:root root-addr
+   :next-id 0
+   :nodes {}
+   :definitions #{}
+   :seen-targets #{}
+   :precedence 0})
+
+
+(defn- world-alloc-id
+  [st prefix]
+  (let [n (:next-id st)]
+    [(assoc st :next-id (inc n)) (keyword (str prefix "-" n))]))
+
+
+(defn- world-add-node
+  [st node]
+  (let [id (:id node)
+        defs (pgw/node-references node)]
+    (-> st
+        (assoc-in [:nodes id] node)
+        (update :definitions into defs))))
+
+
+(defn- world-check-region-duplicates!
+  [st op]
+  (if (::authored-region? op)
+    (let [{:keys [node-id recognizers interactive-events]} (:op/meta op)
+          ids (concat (map #(vector node-id (:recognizer/id %)) recognizers)
+                      (map #(vector node-id %) interactive-events))
+          seen (:seen-targets st)]
+      (when (some #(contains? seen %) ids)
+        (interaction-error! (if (seq recognizers)
+                              :duplicate-recognizer
+                              :duplicate-interactive-target)
+                            {:node-id node-id}))
+      (let [prec (:precedence st)]
+        [(-> st
+             (update :seen-targets into ids)
+             (assoc :precedence (inc prec)))
+         (assoc (:op/meta op) :op/precedence prec)]))
+    [(update st :precedence inc)
+     (assoc (:op/meta op) :op/precedence (:precedence st))]))
+
+
+5:The durable interface is a description of a visible world, including its interaction geometry, time and intended appearance. A display, an accessibility reader and an exporter can disagree about which work is necessary while agreeing about that world. Only the selected GPU branch knows about passes, shaders and device lifetime.
+66: :roots [:card] :definitions [:asset/arc :font/ui] :source :src/menu}
+71:Each node has `:id` and a qualified `:op/kind`. Structural children are ordered, local references resolve uniquely, and instances refer to immutable prototypes with explicit overrides. Derive occurrence identity from root, ordered instance path and node ID. Reject cycles in composition, skin ancestry and same-tick evaluation. Temporal inputs must already resolve to immutable revisions. A profile declares units, numeric precision, working color space, defaults, extension schemas, invariants, exports and a transitive `:requires` DAG. Verify hashes, dependencies and compatible exports before use. Conflicting bindings require an explicit alias or selection. Install a new namespace by supplying a verified descriptor and interpreter binding. Core never switches on a closed domain list. Data referencing code confers no execution authority.
+87:3. Each sink proves coverage of its entire requested projection, including ordering, combinations, output space and limits, before visible effects. Semantic descriptors include `:vector/rich-styling`, `:text/outlined`, `:scene/multilayer-pbr`, `:spatial/stereo-views` and `:media/live-frames`, parameterized by supported spaces, fidelity and ranges. An observer declares exactly what it observes. A display cannot silently skip unsupported content. A policy-approved approximation yields a distinct derived root and diagnostic. Otherwise refuse the frame, preserving the last presented geometry.
+95:  :capabilities #{:scene/multilayer-pbr} :limits {:nodes 100000 :loop-bound 64}
+122:| `:transform-mode`, `:local` versus `:screen-aa` as a geometry strategy, GPU `:resource/id`, 48-byte instance mirrors or a stencil-depth ceiling at 255 | Geometry, batching and clip planners |
+158:### 3.2 World geometry and appearance
+163: [{:id :pilot :op/kind :scene/instance :prototype :asset/fox
+179:  {:id :swarm :op/kind :scene/instances :prototype :asset/mote
+190:A scene profile declares handedness (here right-handed, +Y up, forward −Z), topology, index domain, attribute type, units, cardinality and interpolation per semantic name. Validate bounds, finite values, matching vertex domains and nonnegative weights summing to one within profile tolerance. Sample animation tracks at the named tick, accumulate joint transforms in parent order, apply morph deltas before skinning, then instance placement. For mesh-local joint transforms use the weighted sum of posed joint × inverse bind applied to the morphed point. Transform normals by inverse transpose where defined and renormalize. Declare a singularity policy. Share prototypes across bulk placement fields. No stride is implied.
+192:For heterogeneous moving entities keep stable node-to-row bindings in the topology and a fixed-size snapshot table mapping field names to sealed revisions such as `[:field/poses 240]`. Different prototypes and rigs can select distinct ranges in the same revision. Update the table once per tick and validate the changed rows. With fixed field families, moving thousands of entities changes O(1) Merkle topology entries while numeric work scales with changed rows. Spawn, despawn and rig-layout changes rebuild only affected structural paths and row mappings. Publish topology and fields atomically so a recycled row cannot identify another entity in a retained snapshot.
+244:Each Yang sibling can attach to the same World and Observation descriptors. `yang.postgraphics.interaction` derives each geometry candidate from the exact frozen attempt selection emitted by the display driver or composer (§5.2). It never independently resamples the latest World or tracking ring for that attempt. Unpresented semantic observers and offline exporters retain independent cursors. The presentation driver joins it with actual success before publishing. `yang.postgraphics.a11y` joins semantic roles with confirmed geometry and emits accessibility projections for platform adapters. `yang.postgraphics.software` emits software paint operations for the CPU oracle or a capable Canvas peer. Each branch pins its applicable profile, reports refusals and records derivations. None routes through the WGPU compiler.
+266:### 4.1 Sinks and presented geometry
+269:* The presentation driver binds the frozen attempt to a surface and coordinate-space generation. Join the candidate and neutral outcome by attempt ID and generation in either arrival order. Reject mismatches and retain selected revisions until the join settles or the attempt is cancelled. Resolve occurrence transforms, clip/mask coverage, painter order, local shape, bounds, quad, inverse affine, local size and intact `:op/meta` once for the selected effective scene. Projective regions carry an inverse homography or explicit world surface, pose and ray mapping. Keep geometry pending by attempt. Only a matching successful presentation publishes `:dao.terminal/presented-geometry` with frame, surface, space, observer and sample time. A late older acknowledgement must not regress the active scene. Drop failed attempts. Reset invalidates stale spaces. A host lacking display confirmation labels its actual presentation milestone explicitly.
+271:The [event contract](dao.gui.event.md) uses bottom-left Cartesian logical pixels. Apply one shared layout-to-event mapping after viewport/DPI conversion: point (x,H−y), rectangle (x,H−y−h,w,h) for top-left inputs. Compose that reflection into quads and inverse maps once. Apply the same mapping to input. The report carries `:message/kind`, terminal `:generation-id`, `:frame-id` starting at zero and increasing once per successful presentation independent of scene frame, `:coordinate-space-id` and `:nodes`. Each node has logical `:node-id`, full `:interaction/path` with recognizers and per-entry policies, effective `:touch-action` and visible `:regions` with bounds and effective-z paint order. Fully clipped regions disappear. Empty nodes clear the index.
+284:| World, Observation, cadence, derived snapshots, advisory telemetry, current geometry | `:evicting-snapshot` with `:adopt` | Adopt one complete replacement, invalidate dependent history, never apply an orphan delta |
+341:### 5.1 Portable geometry and typography
+347:3. Cache local geometry separately from placement. Include every baked transform, scale tolerance, coverage, color and attribute definition in keys when baked. Keep vertex and index identities distinct. Choose index width by maximum index, pad six-byte writes to eight without drawing padding, skip empty geometry, round half color upward and chunk instance ranges without changing order. Respect sampler mip limits including base-only reads.
+349:5. Move Unicode layout realization, path placement, glyph caching and the MSDF engine below Layer 1. Pin one font/atlas snapshot through measurement and emission. Zero-area glyphs advance without drawing. For each glyph compose path rotation, scale, shear and device transform into affine A. The perpendicular pixel scales are `sx=|det A|/length(column 2)` and `sy=|det A|/length(column 1)`. For positive texels per local unit tx,ty set `b=min(range/2,pad)` and L=min(requestPx,b·min(sx/tx,sy/ty)). Follow `font.cljc:678–684` exactly. Set c=floor(100·L+0.5), n=c/100 and q=n if n≤L in pixels, otherwise q=(c−1)/100. This preserves 0.29. Compute halo_tx=min(b,q/max(sx/tx,1e−6)) and analogously halo_ty. Expand local geometry by (halo_tx/tx, halo_ty/ty) and normalized UVs by (halo_tx/atlas_w, halo_ty/atlas_h), clamped to the padded cell. Singular or projective cases require a safe alternative. Group only adjacent equal q values. Include placements, colors, path, generation and ordered expansions in the cache key.
+358:After final pose sampling, freeze cursor positions and emit one immutable selection record with `:attempt-id`, `:world-addr`, `:effective-view` including the exact pose, `:profile`, surface generation and coordinate-space ID. For local ephemeral snapshots the World reference may be the sealed §2.1 revision pending digest resolution. Both display compilation and geometry lowering consume that same selection. Bind the attempt ID to the submission request within its epoch and surface generation so the outcome can be correlated without changing the codec header. A later pose change requires a new attempt and a new candidate. Reuse an unchanged World on idle ticks. Never wait on an oldest-first compiler backlog. If required artifacts, valid tracking, surface credit or seals are missing by deadline, apply only a declared replacement or skip this display tick. Continue processing lifecycle facts. Recheck epoch, surface generation and lease validity at admission. The following is compiler-private barrier data. Producer names, slot labels and artistic policy end here.
+368:A display references already published fields. PBR/animation supplies pose-dependent geometry, lights, shadows and material passes. XR expands the declared view set and layer destinations. `yang.postgraphics.wgpu.media` lowers the remaining §3.3 conversion steps. Its native baseline samples NV12 via R8/RG8 planes and P010 via R16Uint with interleaved chroma words, discarding the six low bits of each word. Direct multi-plane formats require successful feature probes. UI supplies ordered paint segments and regions. Each contributor seals a vector of pass-complete fragments with symbolic reads, writes, extent, format constraints, sample needs, load/store intent and prerequisites. No sibling opens a pass another must close.
+370:Join by full plan identity and producer. Ignore identical duplicates, fault conflicting duplicates or undeclared slots, discard stale generations and release unused claims. Wait for all required seals, including explicit empty contributions. On deadline abort the whole frame unless the authored plan explicitly permits a named replacement such as a still-valid earlier media sample. Record that decision. Bound outstanding barriers. Validate read-before-write, version, alias and simultaneous-use hazards in authored order. Reject contradictions. Preserve strict 2D painter order across segments. Within a depth-resolved scope only, batch opaque and masked geometry with stable equal-depth ties, snapshot background for transmission, then sort blended and transmissive geometry back-to-front per view with authored ties. Split intersecting geometry or refuse required exact transparency when sorting is insufficient. No arrival-order inference or opaque graph reordering.
+480:| Keep and refactor | P `terminal.cljc` | In the presentation driver keep cursor binding, `begin-submission!`, `submission-accepted!` and `ack-presentation!` separation. Move neutral geometry projection to P `geometry.cljc` and candidate compilation to Y `interaction.cljc` |
+482:| Greenfield | P `uast.cljc`, `profile.cljc`, `derive.cljc`, `geometry.cljc`, `{world,view,query}.cljc` | `dao.postgraphics` root admission, closure resolution, transformations, provenance neutral geometry, viewer facts and spatial queries (physics simulation lives in `dao.engine`) |
+485:| Greenfield | Proposed `src/cljc/dao/{gltf,video}.cljc` | Neither namespace exists in src. P4+ glTF maps parsed assets to prototypes and tracks. Video publishes sample descriptors and local provider leases. P3 uses §9 offline fixtures |
+520:| Cadence | P2 replay 120 Hz ticks with a stalled static stage, idle World, overwritten tracking ring, late XR pose, delayed geometry candidate, late fragment and surface rollover. P4 repeat through Flow | Blocking on static history, mixed artifact revisions, geometry diverging from the frozen selection, stale pose after gap, unbounded polls, two submissions per attempt or lease grant inferred from telemetry |
+617:   :definitions :source derivation-key revision-key])
+623:  [world-key :frame profile-key :clocks :space :roots :nodes :definitions :source])
+626:(defn node-id?
+633:  "A scoped reference `[root-addr node-id]`."
+635:  (and (vector? x) (= 2 (count x)) (node-id? (second x))))
+663:  (when-not (node-id? (:id node))
+664:    (reject :node-id-required node))
+666:    (reject :duplicate-node-id (:id node)))
+692:   ordered vector of `[root-addr node-id]` references into the same root
+719:  [root path node-id]
+720:  {:root root :path (vec path) :node-id node-id})
+724:  "The identity of an occurrence as one value: [root path node-id]."
+726:  [(:root o) (:path o) (:node-id o)])
+881:  {::root (get world world-key)
+888:   ::definitions (:definitions world)
+1304:                     (reject :duplicate-node-id k)))
+1481:  #{:prototype :root :content :probe :stream :pose :grade :attributes
+1673:      (and (vector? x) (= :node (first x)) (= 3 (count x)) (node-id? (second x)))
+1809:   :root [qualified-keyword? :address-required]
+1877:   :view/portal #{:root :camera :extent :clip :cache-layer?}
+1900:   :view/portal [:root :camera :extent]
+2013:  "{node-id depth} for every node reachable from roots through children."
+2135:    (let [definitions (:definitions w)]
+2137:        (rule [:definitions] :definitions :vector-required definitions (vector? definitions))
+2141:                      (rule [:definitions i] :definitions :address-required address
+2144:            (rule [:definitions] :definitions :definition-duplicate definitions
+2160:                        (rule (at) id :node-id-required id (node-id? id))
+2161:                        (rule (at :id) id :node-id-required (:id node) (= id (:id node)))
+2195:                        (and (node-id? r) (contains? nodes r))))
+2344:  (or (some #(= address %) (:definitions w)) (contains? closure address)))
+2352:                (vec (mapcat (fn [node] (keep (fn [k] (get node k)) [:root :content]))
+2380:               [:prototype :root :content :probe :stream :pose :grade])
+2446:                (rule (at :definitions) :definitions :definition-undeclared address
+2489:             [(d [] :root :portal-cycle {:chain found})])))))
+2599:        (refuse :definitions :definition-unresolved
+9:(defn- require-plan
+14:(defn- resolve-reference
+28:(defn- resolve-step
+41:(defn- address
+45:(defn link
+98:(defn deadline
+105:(defn open
+114:(defn- remember
+133:(defn- timestamp
+138:(defn- latest
+144:(defn- credit?
+152:(defn- freeze-selection
+194:(defn- seal
+209:(defn- append-fragment
+215:(defn- assemble
+242:(defn- admit
+258:(defn transition
+303:(defn turn
+
+exec
+/bin/zsh -lc "sed -n '626,636p;2370,2387p;2587,2604p' src/cljc/dao/postgraphics/world.cljc; rg -n ':view/portal|:scene/geometry|:geometry/lines' src | head -60; rg -n 'defmulti .*lower|defmethod .*draw3d|defn .*lower.*3d' src | head -40; rg -n 'viewport-3d' test/dao/gui" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+(defn node-id?
+  "True for a node ID: an unqualified keyword or a string."
+  [x]
+  (or (string? x) (and (keyword? x) (nil? (namespace x)))))
+
+
+(defn- scoped-ref?
+  "A scoped reference `[root-addr node-id]`."
+  [x]
+  (and (vector? x) (= 2 (count x)) (node-id? (second x))))
+
+  "The definition, root and asset addresses a node names: its prototype,
+   the root it embeds or maps, the pose, probe, stream and grade it binds,
+   and every address inside its attributes, placements, skin, morphs,
+   material and runs. Attribute names (the keys of `:attributes`, the values
+   of `:inputs`) are not addresses."
+  [node]
+  (set (concat
+         (keep (fn [k]
+                 (let [v (get node k)]
+                   (when (qualified-keyword? v) v)))
+               [:prototype :root :content :probe :stream :pose :grade])
+         (mapcat (fn [k]
+                   (collect-addresses (if (= k :material)
+                                        (dissoc (get node k) :emissive)
+                                        (get node k))
+                                      #{}))
+                 [:attributes :placements :prior :skin :morphs :material :runs])
+         (when-let [definition (or (get-in node [:material :emissive :definition])
+        (seq unsupported)
+        (refuse :capabilities :descriptor-unsupported
+                {:descriptors (vec (sort-by key-order unsupported))})
+
+        (seq missing-combinations)
+        (refuse :combinations :combination-unsupported
+                {:combinations (vec (sort-by key-order missing-combinations))})
+
+        (seq (:opaque requested))
+        (refuse :op/kind :opaque-uncovered {:nodes (vec (:opaque requested))})
+
+        (seq unresolved)
+        (refuse :definitions :definition-unresolved
+                {:addresses (vec (sort-by key-order unresolved))})
+
+        :else
+        (cond-> base
+          (contains? base :diagnostic) (update :diagnostic assoc :source source))))))
+src/cljc/dao/postgraphics/world.cljc:1877:   :view/portal #{:root :camera :extent :clip :cache-layer?}
+src/cljc/dao/postgraphics/world.cljc:1900:   :view/portal [:root :camera :extent]
+src/cljc/dao/postgraphics/world.cljc:1973:           (when (= :view/portal kind) [:view/portals])
+src/cljc/dao/gui/compiler.cljc:2013:                             :op/kind :view/portal
+src/cljc/dao/gui/compiler.cljc:2310:   shapes, text paragraphs, `:meta/region` metadata, `:view/portal` nodes,
+test/dao/gui/compiler_world_test.cljc:143:(deftest viewport-3d-emits-view-portal-tapped-before-isolate-world-ops
+test/dao/gui/compiler_world_test.cljc:154:            [:gui/viewport-3d {:width 320 :height 200
+test/dao/gui/interaction_test.cljc:621:                 [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera lines]
+test/dao/gui/interaction_test.cljc:632:    (is (empty? (compile-tree [:gui/viewport-3d {:width 0 :height 50}])))))
+test/dao/gui/interaction_test.cljc:638:                [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+test/dao/gui/interaction_test.cljc:657:                [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+test/dao/gui/interaction_test.cljc:685:  (doseq [[tag attrs surface-op] [[:gui/viewport-3d {:ops [viewport-camera]} :viewport/push]
+test/dao/gui/interaction_test.cljc:702:                 [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+test/dao/gui/interaction_test.cljc:1016:                   [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+
+exec
+/bin/zsh -lc "sed -n '1,27p;210,241p' src/cljc/yang/postgraphics/wgpu/composer.cljc; sed -n '2558,2580p' src/cljc/dao/postgraphics/world.cljc; rg -n 'portal/root|:scene/geometry|inline viewport' docs/design collab/dao-postgraphics -g '*.md' | head -15; git status -sb" in /Users/sto/workspace/datomworld-u7
+ succeeded in 11ms:
+(ns yang.postgraphics.wgpu.composer
+  "A surface-local cadence reducer and a queue-independent symbolic linker."
+  (:require [clojure.walk :as walk]
+            [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
+            [dao.nao.wgpu.word :as word]))
+
+
+(defn- require-plan
+  [ok reason]
+  (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+
+
+(defn- resolve-reference
+  [versions aliases reference]
+  (let [label (:resource reference)
+        id (get aliases label label)
+        {:keys [generation revision]} (get versions id)
+        generation (or (:generation reference) generation)
+        revision (or (:revision reference) revision)
+        next (:dao.nao.wgpu/next-revision reference)]
+    (require-plan (and id generation revision) :missing-dependency)
+    (cond-> (assoc reference :resource id :generation generation)
+      next (assoc :dao.nao.wgpu/expected-revision
+                  (get reference :dao.nao.wgpu/expected-revision revision))
+      (not next) (assoc :revision revision))))
+
+  [out {:keys [setup steps uploads]}]
+  (require-plan (every? #(or (nil? %) (vector? %)) [setup steps uploads]) :fragment)
+  (-> out (update :setup into setup) (update :steps into steps) (update :uploads into uploads)))
+
+
+(defn- assemble
+  [{:keys [selection seals slots]}]
+  (let [by-slot (into {} (for [[p fs] seals f fs] [[p (:segment f)] f]))
+        ordered (mapv by-slot slots)]
+    (reduce (fn [versions {:keys [reads writes attachments]}]
+              (doseq [[id revision] reads]
+                (require-plan (and (contains? versions id) (= revision (versions id))
+                                   (not (contains? writes id))) :read-hazard))
+              (doseq [[id revision] writes]
+                (require-plan (= revision (inc (get versions id 0))) :write-hazard))
+              (doseq [[id {:keys [load store shape]}] attachments]
+                (let [prior (get versions [:attachment id])]
+                  (require-plan (if prior (and (= :load load) (= [shape :store] prior)) (= :clear load))
+                                :attachment-hazard)
+                  (require-plan (#{:store :discard} store) :attachment-store)))
+              (reduce-kv (fn [m id {:keys [shape store]}] (assoc m [:attachment id] [shape store]))
+                         (merge versions writes) attachments))
+            {} ordered)
+    (let [payload (reduce append-fragment {:setup [] :steps [] :uploads []} ordered)]
+      (merge (select-keys selection [:epoch :surface :generation]) payload
+             {:selection selection
+              :provenance {:source (:world-addr selection) :profile (:profile selection)
+                           :capabilities (:capabilities selection) :input-position (:positions selection)
+                           :interpreter :hash/yang-postgraphics-wgpu-lowering
+                           :closure (:artifacts selection) :parameters {:slots slots}}}))))
+
+
+   against it."
+  [requested view sink]
+  (let [source (:sink sink ::sink)
+        refuse (fn [requirement reason evidence]
+                 (let [diagnostic (profile/diagnostic :sink-coverage source
+                                                      [profile-key requirement]
+                                                      requirement reason evidence)]
+                   {:status :refused
+                    :stage :sink-coverage
+                    :diagnostic diagnostic
+                    :diagnostics [diagnostic]
+                    :effect :preserve-last-presented-geometry}))
+        requested-features (select-keys (:features view) (keys (:features requested)))
+        base (profile/coverage (assoc view :features requested-features) sink)
+        missing-ordering (set/difference (:ordering requested)
+                                         (set (get sink :ordering [:painter])))
+        unsupported (set/difference (:descriptors requested) (set (:capabilities sink)))
+        missing-combinations (set/difference (:combinations requested)
+                                             (set (:combinations sink)))
+        unresolved (set/difference (:references requested) (set (:resolved sink)))]
+    (if (= :refused (:status base))
+      (-> base
+          (assoc :effect :preserve-last-presented-geometry :stage :sink-coverage)
+collab/dao-postgraphics/1797375600000-engineer-p2-wave-a-r4.gemini-4-neon.findings.md:164:   - Note that `:gui/viewport-3d` currently passes legacy `:ops` (`:camera3d/set`, etc.); Wave C/GUI v2 should supply `:portal/root` (an addressed scene World root) and `:camera/id` explicitly when authoring v11 portals, and bind `:scene/panel` `:content` root addresses into the scene closure when panels reference external UI roots.
+collab/dao-postgraphics/1798081067000-engineer-u7-viewport.findings.md:1:# U7 hold for inline viewport geometry
+## feat/u7-retirement...origin/feat/u7-retirement
+
+codex
+**Stopped for an Architect decision**, as instructed. The existing World contract conflicts with the requested implementation.
+
+- `world.cljc:626` requires local node IDs to be unqualified keywords or strings.
+- `world.cljc:1809` requires portal roots to be qualified addresses.
+- `world.cljc:1870` defines no semantic line or quad geometry node.
+- The WGPU composer links fragments and has no reusable draw-op-to-World lowerers.
+
+Two architectural approaches are possible.
+
+| Approach | Required change |
+|---|---|
+| **Embedded scene roots** — recommended | Extend World admission to support local portal references and semantic geometry nodes. |
+| Separate scene Worlds | Generate addressed scene Worlds and publish them through the resolution closure alongside the GUI World. |
+
+The first approach matches your requirement that the generated geometry reside in the returned World.
+
+**Which approach should govern the rewrite?**
+
+The worktree remains clean on `feat/u7-retirement`. No files changed, commits made, or pushes performed. The U7 parity hold remains in effect.
+tokens used
+20,739
+**Stopped for an Architect decision**, as instructed. The existing World contract conflicts with the requested implementation.
+
+- `world.cljc:626` requires local node IDs to be unqualified keywords or strings.
+- `world.cljc:1809` requires portal roots to be qualified addresses.
+- `world.cljc:1870` defines no semantic line or quad geometry node.
+- The WGPU composer links fragments and has no reusable draw-op-to-World lowerers.
+
+Two architectural approaches are possible.
+
+| Approach | Required change |
+|---|---|
+| **Embedded scene roots** — recommended | Extend World admission to support local portal references and semantic geometry nodes. |
+| Separate scene Worlds | Generate addressed scene Worlds and publish them through the resolution closure alongside the GUI World. |
+
+The first approach matches your requirement that the generated geometry reside in the returned World.
+
+**Which approach should govern the rewrite?**
+
+The worktree remains clean on `feat/u7-retirement`. No files changed, commits made, or pushes performed. The U7 parity hold remains in effect.

@@ -1,0 +1,2439 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-u7
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a63b-94b8-7c30-b4a1-f9b6ecef4c53
+--------
+user
+IMPLEMENTATION ROUND — implement the ratified inline-viewport contract: docs/design/dao.gui.v2.md §9 (RULING — read IN FULL: §9.1-§9.6, the ratified contract, corrections, scope, probe assertions). The ruling supersedes the stopped round's framing (its two corrections are load-bearing: the World contract is src/cljc/dao/postgraphics/world.cljc; the composer has NO draw-op lowerers — the scene lowerer is new code in dao.gui.compiler; nothing lowers :view/portal yet — greenfield).
+
+IMPLEMENT per §9.4-§9.6:
+1. src/cljc/dao/postgraphics/world.cljc (~20-35 additive lines): the new :scene/geometry node kind (inline, no prototype; keys :topology/:vertices/:indices/:color; :topology ∈ #{:lines :triangles}); :view/portal :root admits a qualified address OR a local scoped ref [W S] (W = own world address, S = a local :scene/group scene-root node); :root value-rule widens; check-node validates own-world/target-exists/:scene/group/first-child consistency; the structural embedding edge is the portal's :children [[W S]]; :roots stays [:root]; cross-root-cycle gets a qualified-only guard; NO merkle/occurrences/reachable/parents-of/check-graph changes.
+2. src/cljc/dao/gui/compiler.cljc (~60-110 lines): rewrite the inline branch of world-lower-portal (the :2003-2030 area) + new world-lower-scene-ops (:draw3d/lines → :scene/geometry :lines; :draw3d/triangles/:mesh → :triangles; :camera3d/set → :scene/camera). The explicit-:scene path unchanged; the generated-dangling-root fallback DELETED.
+3. Tests: world_test.cljc (~60-120 lines: kind admission, :root [W S] resolution, check-node consistency, cycle guard, merkle invariance), compiler_world_test.cljc (~40-80: the inline scene lowered — endpoint variation produces different Worlds, the :scene/geometry node carries the authored vertices, portal :root resolves to a :scene/group first child, no dangling definition, empty structural diagnostics; the explicit :root/hangar case unchanged).
+4. The probe: collab/dao-postgraphics/1798080584000-u7-gui-parity.clj per the ruling's §9.6 item 5 — endpoint variation ⇒ (not= wa wb), the :scene/geometry node carries the authored vertices, portal :root = [W S] resolves, no dangling :portal/portal-N, empty structural diagnostics, flat path parity.
+5. Keep the hangar/menu fixtures green; keep the authored-text preservation (3a53f89f0) intact.
+
+Self-verify (exact outputs): world_test, compiler_world_test, the parity probe, and the full dao.gui compiler suite; report any unavailable lanes. Commit on feat/u7-retirement and push. NO master ops. STOP and report if the World contract cannot express §9's design as ratified.
+codex
+I’ll read the ruling and repository guidance, then check the World contract against §9 before editing. I’ll run the requested tests and probe before committing and pushing on `feat/u7-retirement`.
+exec
+/bin/zsh -lc "git status -sb; grep -n '"'^#'"' docs/design/datom.world.md | tail -65; sed -n '/"'^## 9[. ]/,$p'"' docs/design/dao.gui.v2.md" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+## feat/u7-retirement...origin/feat/u7-retirement
+ M docs/design/dao.gui.v2.md
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+## 9. RULING — Inline Viewport Scene Contract (GUI compiler World emission)
+
+Ratified by: Lead System Architect · 2026-12-24 (GMT 04:04 / local 11:04 +07).
+Status: **ratified contract** — implementation follows on `feat/u7-retirement`.
+Trigger: the engineer round stopped for an architect decision per its
+stop-and-report clause (`collab/dao-postgraphics/1798097000000-engineer-viewport-contract.codex.stdout.log`,
+final report). Defect of record:
+`collab/dao-postgraphics/1798081067000-engineer-u7-viewport.findings.md`
+(reproduced by `collab/dao-postgraphics/1798081067000-u7-viewport.clj`).
+
+### 9.1 Verdict
+
+**REFINEMENT of APPROACH-1 (embedded scene roots).** APPROACH-2 (separate
+addressed scene Worlds published through the resolution closure) is
+**rejected**. The refinement is specified in §9.3–§9.6; it is *not* the naive
+"local portal reference + geometry node" sketch the round tabled — the
+embedding is realized through the portal's structural `:children`, which is
+what makes the generated geometry real, identity-bearing World content
+without touching the bedrock graph/Merkle machinery.
+
+### 9.2 Corrections to the round's framing (load-bearing)
+
+- **Contract path.** The World contract is `src/cljc/dao/postgraphics/world.cljc`,
+  not `src/cljc/dao/gui/world.cljc` (no such file). The cited lines are correct
+  against that file: `node-id?` :626, `:root` value-rule :1809, `node-keys` :1868.
+- **The composer has no draw-op-to-World lowerers.** `yang.postgraphics.wgpu.composer`
+  is a surface-local cadence reducer and symbolic linker (`link`/`deadline`/`open`/
+  `transition`/`turn`, `composer.cljc:45-303`); it seals pass fragments, it does not
+  lower draw ops into World nodes. The instruction "reuse the composer's lowerers
+  per `:op/kind`" cannot be followed as written. The existing World lowerers live in
+  `dao.gui.compiler` (`world-lower-ops`, `compiler.cljc:2079`); the inline scene
+  lowerer is **new code in `dao.gui.compiler`** (§9.5), not a composer reuse.
+- **No portal consumer exists yet.** No `yang.postgraphics.*` namespace lowers
+  `:view/portal` today (grep across `src/cljc/yang/` is empty); the WGPU scene/UI
+  branches are greenfield under v11. The contract below therefore breaks no
+  existing renderer — it is the obligation the future portal lowerer must honor.
+
+### 9.3 Why APPROACH-1, and why this refinement
+
+Grounded in `datom.world.md` (Axiom 2 "one stream, many interpretations" :17;
+unitarity / no information loss :32; "Derive, don't persist" :99; observers
+independent and optional :78) and `docs/agents/malleability.md` (cohesion,
+coupling, bounded surface).
+
+1. **Semantic fidelity / unitarity.** Inline viewport geometry is *authored
+   content of the GUI form*, not an external asset. Under Axiom 2 the emitted
+   World is the single authoritative description every observer (renderer,
+   `yang.postgraphics.interaction`, `a11y`, `software`, `dao.postgraphics.query`)
+   derives from. Dropping the line vertices (the defect) violates unitarity.
+   APPROACH-1 makes the geometry first-class local content of that one World.
+   APPROACH-2 would make it *referenced* content requiring closure resolution —
+   but it is frame-local **derived** data, not a persisted asset; publishing it as
+   addressed Worlds with a revision/pin/eviction lifecycle violates "Derive, don't
+   persist" and duplicates authority over a fact the compiler already holds.
+
+2. **Consumer impact.** `compile-world` returns **one** World (`compiler.cljc:2373-2382`).
+   APPROACH-1 preserves that contract: every consumer reads one World and resolves
+   an inline portal by World-internal traversal. APPROACH-2 changes `compile-world`
+   to return a *bundle* of Worlds and forces every caller (the probe,
+   `compiler_world_test`, demos, the presentation driver) to publish and manage
+   scene Worlds in the closure — a producer-side API break and a new lifecycle for
+   derived content, for zero semantic gain.
+
+3. **Malleability.** APPROACH-2 does **not** escape the geometry-node addition:
+   Layer 1 scene geometry is prototype-based (`:scene/instance :prototype :asset/fox`,
+   v11 §3.2:160-190; prototypes are closure-supplied Worlds, `world.cljc:753-759`,
+   `world_test.cljc:359-365`). Inline lines have no prototype, so APPROACH-2 must
+   *also* publish prototype artifacts or add the same inline geometry kind — plus
+   the closure/publication coupling. APPROACH-1's admission change is additive data
+   (one node kind + one value-rule widening + a local-resolution check) and keeps
+   the compiler a pure value-in/value-out function with no coupling to address
+   lifecycle machinery. Strictly less surface, less coupling, same fidelity.
+
+4. **No-backward-compatibility law.** The flat producer is being retired by U7;
+   there is no migration constraint. The portal contract is rewritten fresh: the
+   generated-dangling-root behavior (`(keyword "portal" (name portal-id))`,
+   `compiler.cljc:2008-2014`) and the geometry drop are retired, not preserved.
+
+**Why the refinement (children-based embedding) rather than a bare local `:root`.**
+The World's authoritative identity is children-based: `merkleize`/`hash-tree`
+intern from `:roots` through `:children` only (`world.cljc:926-1004`, hashing
+"local facts plus ordered child addresses" :943-945), and `occurrences` walks
+`:children` from `:roots` (:781-813). `check-graph` likewise requires every node
+reachable from `:roots` through `:children`, single parent, roots-not-children
+(:2182-2209, `reachable` :2012-2023). A scene referenced *only* by a local portal
+`:root` (not a `:children` edge, not in `:roots`) would be **excluded from the
+World's Merkle digest and occurrences** and flagged `:node-unreachable` — i.e. not
+real content. Making the scene root a structural **child of the portal** reuses
+all of that machinery unchanged: the geometry is covered by the portal's subtree
+hash (so the World root digest reflects it), occurs *under* the portal, has the
+portal as its single parent, is reachable, and is cycle-checked. The alternative
+(embedding edge outside `:children`) would require rewriting `hash-tree`,
+`occurrences`, `reachable`, `parents-of`, `check-graph` and cycle detection — a
+large, risky change to bedrock for no benefit. Rejected. Adding the scene root to
+`:roots` instead was also rejected: it makes the scene a second top-level
+composition entry (double-paint risk, an implicit renderer convention = assumed
+graph) and detaches the scene's occurrence from the portal.
+
+### 9.4 Ratified World schema changes
+
+**(a) New semantic geometry node kind `:scene/geometry`** — inline, self-contained,
+no prototype address. Add to `node-keys` (`world.cljc:1868`) and
+`required-node-keys` (:1894):
+
+```clojure
+;; node-keys
+:scene/geometry #{:topology :vertices :indices :color}
+;; required-node-keys
+:scene/geometry [:topology :vertices]
+```
+
+Value rules (add to `value-rules`, `world.cljc:1783`; reuse existing `color?`):
+- `:topology` — closed set `#{:lines :triangles}`. `:lines` = line list;
+  `:triangles` = triangle list (covers flat `:draw3d/triangles` and `:draw3d/mesh`).
+  Reason `:topology-invalid`.
+- `:vertices` — vector of finite `vec3` (the position attribute, inline). Reason
+  `:vertices-invalid`. Normalizes under the existing canonical-value rules (:73).
+- `:indices` — optional; for `:lines` a vector of index pairs, for `:triangles` a
+  vector of index triples; each index an integer in `[0, (count :vertices))`.
+  When absent, vertices are consumed sequentially (pairs / triples). Mirrors flat
+  `:edges` / `:indices` (`lowering.cljc:663-690`). Reason `:indices-invalid`.
+- `:color` — optional flat RGBA (`color?`); profile default when absent (untagged
+  RGBA is straight alpha in the profile default, v11 §3.1:152). Reason
+  `:color-invalid`.
+- Common keys apply (`:id :op/kind :children :transform :opacity :extension :inputs`,
+  `world.cljc:1863`); `:transform` places the geometry in scene space.
+- **Feature-free and descriptor-free** initially (like `:scene/group`): no
+  `node-features` entry (:1964), no `node-descriptors` entry (:1946). PBR/material
+  is deferred to the prototype path; this bounds surface and avoids profile churn.
+  A sink must still observe the `:scene` domain to cover the kind (v11 §2.1:87 —
+  no silent skip); full admission of a viewport World needs a scene-capable
+  profile/sink. The structural stage (the probe's gate) is unaffected.
+
+**(b) Portal local reference form.** `:view/portal` `:root` admits **either**:
+- a qualified keyword — an external scene World address (unchanged, v11 §3.1:156); **or**
+- a **local scoped reference** `[W S]` where `W` = the World's own address
+  `(get world pgw/world-key)` (e.g. `:root/gui`) and `S` = a local node ID
+  (unqualified keyword) naming the embedded **scene root**, a `:scene/group` node.
+  This reuses the canonical scoped-reference vocabulary (`scoped-ref?`,
+  `world.cljc:632`; v11 §2.1:56).
+
+The `:root` value-rule (`world.cljc:1809`) widens to
+`(or (qualified-keyword? x) (scoped-ref? x))`. The world-context checks live in
+`check-node` (:2406), which has the World: for a local `:root` `[W S]` —
+- `(= W (get world world-key))` (own-world), else `:portal-root-mismatch`;
+- `S` resolves to a node in `:nodes`, else `:portal-root-unresolved`;
+- that node's `:op/kind` is `:scene/group`, else `:portal-root-kind`;
+- `[W S]` is the portal's **first `:children` entry** (consistency), else
+  `:portal-root-mismatch`.
+
+**The structural embedding edge is the portal's `:children`** (already a common
+key, already validated for every node by `check-nodes`, `world.cljc:2164-2178`):
+the portal carries `:children [[W S]]`, and `S` (`:scene/group`) owns the
+`:scene/geometry` and `:scene/camera` children. `:root` is the explicit, resolvable
+scene-entry pointer the round required; admission enforces `:root` = first child so
+the two cannot drift. `:roots` stays `[:root]` (the UI tree); the scene root is
+**not** a top-level root.
+
+**Camera.** For a local portal, `:camera` (`world.cljc:1810`, already `keyword?`)
+names a local `:scene/camera` node ID inside the embedded scene; `check-node`
+validates it resolves to a `:scene/camera` node. External-portal camera resolution
+is unchanged (a composition concern of the external scene World).
+
+**(c) Reference / cycle handling (small, precise).**
+- `node-references` (`world.cljc:2369-2389`) collects only `qualified-keyword?`
+  values from `[:prototype :root :content …]`; a vector local `:root` is therefore
+  **already** not collected as an address → **no `:definitions` leak, no change
+  needed**. The generated dangling `:portal/portal-N` definition is retired at the
+  producer (§9.5).
+- `cross-root-cycle` (`world.cljc:2347-2356`) must follow **only qualified-keyword**
+  `:root`/`:content` edges (guard the `edges` fn with `qualified-keyword?`, ~1 line)
+  so a local scoped ref is not mistaken for a cross-root address. Local embedding
+  cycles are caught by the existing children `composition-cycle`
+  (`check-graph`, :2206).
+- **No change** to `merkleize`, `hash-tree`, `occurrences`, `reachable`,
+  `parents-of`, `check-graph`, `composition-cycle`, `evaluation-cycle`: the
+  children-based machinery is reused as-is. This is the core of the refinement.
+
+### 9.5 What the lowerer produces (`dao.gui.compiler`)
+
+Rewrite the **inline** branch of `world-lower-portal` (`compiler.cljc:2003-2030`)
+— taken when no explicit `:portal/root` / `pgw/world-key` is present in the
+viewport ops:
+
+1. Allocate a scene root node `S` = `{:id S :op/kind :scene/group :units <scene units>}`.
+2. Lower the `:camera3d/set` op into a `:scene/camera` child `C`
+   (`:projection`, `:vertical-fov-deg` from `:camera3d/fov`, `:near`, `:far`,
+   `:pose` from position/target/up when supplied).
+3. Lower each inline 3D draw op into a `:scene/geometry` child of `S`:
+   `:draw3d/lines` → `:topology :lines`, `:vertices`, `:edges`→`:indices`, `:color`;
+   `:draw3d/triangles` / `:draw3d/mesh` → `:topology :triangles`, `:vertices`,
+   `:indices`, `:fill`/`:color`→`:color`. This is a **new pure lowerer**
+   `world-lower-scene-ops` in `dao.gui.compiler` (the composer has none, §9.2).
+4. `S` `:children` = the geometry + camera scoped refs. Emit the portal node
+   `{:id P :op/kind :view/portal :root [W S] :camera C :extent … :clip …
+   :children [[W S]]}`.
+5. GUI overlay children (`inner-ops`) remain in the sibling `:ui/group` exactly as
+   today (`compiler.cljc:2020-2030`).
+
+The **explicit-`:scene` path is unchanged**: a qualified `:root` (e.g.
+`:root/hangar`), no local scene children — `compiler_world_test.cljc:143-190`
+keeps passing. The generated-dangling-root fallback (`compiler.cljc:2008-2009,
+2014`) is deleted. `compile-world` still returns one World; `:definitions` no
+longer carries a fabricated inline portal address.
+
+### 9.6 What the probe must assert
+
+`collab/dao-postgraphics/1798081067000-u7-viewport.clj` (and a new
+`compiler_world_test` inline case) must assert:
+
+1. **Geometry sensitivity:** varying the endpoint (`[1 0 -2]` vs `[2 0 -2]`)
+   yields `(not= wa wb)` — the `:scene/geometry` `:vertices` differ.
+2. **Content present:** the World contains a `:scene/geometry` node with
+   `:topology :lines` and `:vertices` equal to the authored line vertices.
+3. **Resolvable local reference:** the portal `:root` is `[(:dao.postgraphics/world wa) S]`,
+   `S` resolves to a `:scene/group` node in `:nodes`, and `[W S]` is the portal's
+   first `:children` entry.
+4. **No dangling definition:** `:definitions` contains no generated
+   `:portal/portal-N` address for the inline case.
+5. **Clean admission (structural):** `(= [] (world/structural-diagnostics w))` for
+   both Worlds.
+6. **Coverage parity:** the flat path still isolates the raw `:draw3d/lines` ops
+   (`compile-ui`), so the semantic World now carries what the flat path carried.
+
+### 9.7 U7 parity implication
+
+The flat producer's **inline viewport coverage is now MATCHED by the semantic
+World**: the geometry is preserved as `:scene/geometry` and the portal reference
+resolves locally. This unblocks the U7 replacement-coverage claim *for the inline
+viewport case*. The broader U7 retirement audit (31 retirement paths, cutover LOC
+delta) and the Metal readback hold are separate and remain in effect; this ruling
+resolves only the inline-viewport geometry contract.
+
+### 9.8 Implementation scope estimate
+
+| File | Change | Size | Risk |
+|---|---|---|---|
+| `src/cljc/dao/postgraphics/world.cljc` | `:scene/geometry` kind (node-keys/required/value-rules); `:root` rule widening; `check-node` local-portal + camera resolution; `cross-root-cycle` qualified-only guard | ~20–35 lines, additive | Low–med: must keep hangar/menu fixtures green; **no** graph/Merkle/occurrence change |
+| `src/cljc/dao/gui/compiler.cljc` | new `world-lower-scene-ops`; rewrite `world-lower-portal` inline branch; delete dangling-root fallback | ~60–110 lines | Medium |
+| `test/dao/postgraphics/world_test.cljc` | `:scene/geometry` admission (valid + malformed topology/vertices/indices); local portal resolution + consistency + cycle; existing fixtures unchanged | ~60–120 lines | Low |
+| `test/dao/gui/compiler_world_test.cljc` | inline viewport scene case (§9.6); explicit `:root/hangar` case unchanged | ~40–80 lines | Low |
+| `collab/dao-postgraphics/1798081067000-u7-viewport.clj` | assertions per §9.6 | ~10–20 lines | Low |
+| `docs/design/dao.postgraphics.v11.md` | ratify `:scene/geometry` (§3.2) + local portal form (§3.1) — v11 is the authority and must match | follow-up | — |
+
+**Downstream obligation (not in this round):** the future `yang.postgraphics.wgpu`
+portal lowerer must resolve a local portal `:root`/`:children` scene and lower
+`:scene/geometry`; `interaction`/`a11y`/`software`/`query` derive portal geometry
+from the same World. No such consumer exists today (§9.2), so nothing breaks now.
+
+**Risks / guards:**
+- Keep the qualified `:root` path strict; the widened rule must not admit malformed
+  external addresses.
+- Audit every address-collection site (`node-references`, `collect-addresses`,
+  coverage `:references`) so a local scoped-ref `:root` is never treated as an
+  external definition. `node-references` is already safe (§9.4c).
+- `:scene/geometry` must normalize cleanly (finite vec3, canonical bytes) — reuse
+  existing predicates; no new numeric forms.
+- Enforce `:root` = first child to prevent pointer/structure drift.
+- Full admission of a viewport World requires a scene-observing profile/sink; a
+  non-scene sink must refuse, never silently skip (v11 §2.1:87).
+
+**Verification (targeted, per the round's authorization):** the probe (§9.6),
+`compiler_world_test`, and `world_test` green; grep confirms no remaining
+`world-lower-portal` geometry-drop / generated-dangling-root path. No full
+`bb test`, no Metal/standalone claim.
+
+exec
+/bin/zsh -lc "sed -n '112,"'$p'"' docs/design/datom.world.md; w=src/cljc/dao/postgraphics/world.cljc; rg -n 'vec3|:pose|:scene/|:color |:root |collect-addresses|:references|reachable|check-node|value-rules' "'$w; sed -n '"'2347,2360p;2406,2450p' "'$w; c=src/cljc/dao/gui/compiler.cljc; sed -n '"'1990,2033p' "'$c; rg -n '"'camera3d|draw3d|world-add|world-id|world-ref|portal/root' "'$c; cat collab/dao-postgraphics/1798080584000-u7-gui-parity.clj | tail -80; git ls-files '"'*compiler*test.cljc' |grep gui" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+720:  {:root root :path (vec path) :node-id node-id})
+726:  [(:root o) (:path o) (:node-id o)])
+730:  "The first cycle reachable from starts in the graph edges (a function of
+750:  #{:scene/instance :scene/instances})
+771:     (= :scene/instance (:op/kind node)) 1
+772:     (= :scene/instances (:op/kind node))
+881:  {::root (get world world-key)
+1481:  #{:prototype :root :content :probe :stream :pose :grade :attributes
+1648:           :pose (and (= 1 n) (keyword? (second t)))
+1701:  (and (map? s) (color? (:color s))
+1715:       ((vecn 2 num?) (:offset s)) (nonneg? (:blur s)) (color? (:color s))))
+1733:                      (or (not (contains? run :color)) (color? (:color run)))))
+1742:       (field-ref? (:weights s)) (field-ref? (:pose s))))
+1783:(def value-rules
+1803:   :outline [(fn [o] (and (map? o) (posv? (:width o)) (color? (:color o)))) :outline-invalid]
+1809:   :root [qualified-keyword? :address-required]
+1825:   :pose [pose-ref? :pose-invalid]
+1830:   :color [(fn [c] (or (color? c) ((vecn 3 nonneg?) c))) :color-invalid]
+1877:   :view/portal #{:root :camera :extent :clip :cache-layer?}
+1879:   :scene/group #{:units}
+1880:   :scene/instance #{:prototype :attributes :skin :morphs :material}
+1881:   :scene/instances #{:prototype :placements :prior :alpha :count :attributes :material}
+1882:   :light/spot #{:pose :cone-deg :lumens :color :shadows}
+1883:   :light/point #{:pose :lumens :color :shadows}
+1884:   :light/directional #{:pose :illuminance :color :shadows}
+1885:   :scene/camera #{:pose :projection :vertical-fov-deg :near :far :exposure-ev
+1887:   :scene/environment #{:probe :fog :bloom :ambient-occlusion :grade}
+1888:   :scene/panel #{:content :anchor :pose :shape :radius-m :arc-rad :height-m
+1900:   :view/portal [:root :camera :extent]
+1902:   :scene/instance [:prototype]
+1903:   :scene/instances [:prototype :placements]
+1904:   :light/spot [:pose :cone-deg :lumens]
+1905:   :light/point [:pose :lumens]
+1906:   :light/directional [:pose :illuminance]
+1907:   :scene/camera [:projection :near :far]
+1908:   :scene/panel [:content :pose]
+1915:  {:skin :scene/skin
+1916:   :morphs :scene/morphs
+1960:             [:scene/multilayer-pbr])
+1975:           (when (= :scene/panel kind) [:scene/panels])
+1976:           (when (= :scene/instances kind) [:scene/bulk-instances])
+1978:           (when (and (= :scene/camera kind) (or (:focus-m node) (:aperture-f node)))
+1980:           (when (and (= :scene/camera kind) (:tone node)) [:camera/tonemapping])
+1981:           (when (and (= :scene/camera kind) (:exposure-ev node)) [:camera/exposure])
+1982:           (when (and (= :scene/environment kind) (:fog node)) [:scene/fog])
+1983:           (when (and (= :scene/environment kind) (:bloom node)) [:scene/bloom])
+1984:           (when (and (= :scene/environment kind) (:ambient-occlusion node)) [:scene/ambient-occlusion])
+1985:           (when (and (= :scene/environment kind) (:grade node)) [:scene/grading])
+1986:           (when (and (= :scene/environment kind) (:probe node)) [:scene/image-based-lighting])
+1987:           (when (and (= :scene/camera kind) (= :orthographic (:projection node)))
+2012:(defn- reachable
+2013:  "{node-id depth} for every node reachable from roots through children."
+2148:(defn- check-nodes
+2183:  "Roots resolve, a node has at most one parent, every node is reachable,
+2189:        depths (reachable nodes roots)]
+2204:                (rule (at id) :nodes :node-unreachable id (contains? depths id)))
+2289:          (check-nodes d rule root parents nodes)
+2292:          (check-budget d rule limits nodes (reachable nodes roots))
+2352:                (vec (mapcat (fn [node] (keep (fn [k] (get node k)) [:root :content]))
+2359:(defn- collect-addresses
+2364:    (map? x) (reduce (fn [a e] (collect-addresses (val e) a)) found x)
+2365:    (vector? x) (reduce (fn [a v] (collect-addresses v a)) found x)
+2380:               [:prototype :root :content :probe :stream :pose :grade])
+2382:                   (collect-addresses (if (= k :material)
+2393:  "The rules that replace `value-rules` for one kind's key."
+2394:  {[:scene/panel :shape] [(fn [x] (contains? #{:cylinder :quad} x)) :panel-shape-invalid]
+2406:(defn- check-node
+2421:                (when-let [[pred reason] (or (get kind-rules [kind k]) (get value-rules k))]
+2428:      (when (= :scene/instances kind)
+2431:      (when (= :scene/panel kind)
+2437:      (when (= :scene/camera kind)
+2484:                     (check-node d w view closure (node-chain root parents id) node))
+2489:             [(d [] :root :portal-cycle {:chain found})])))))
+2532:      :references (set/union (set/difference references (set (keys (:models view))))
+2535:      :limits (let [depths (reachable nodes (:roots w))]
+2577:        unresolved (set/difference (:references requested) (set (:resolved sink)))]
+(defn- cross-root-cycle
+  "A portal or panel chain that reaches this world's own root again in the
+   same frame (v11:156): `[root ... root]`, or nil."
+  [w closure]
+  (let [edges (fn [address]
+                (vec (mapcat (fn [node] (keep (fn [k] (get node k)) [:root :content]))
+                             (vals (if (= address (get w world-key))
+                                     (:nodes w)
+                                     (:nodes (get closure address) {}))))))]
+    (cycle-in edges [(get w world-key)])))
+
+
+(defn- collect-addresses
+  [x found]
+(defn- check-node
+  "Stage 2 diagnostics of one node at its node path chain."
+  [d w view closure chain node]
+  (let [kind (:op/kind node)
+        known (contains? node-keys kind)
+        allowed (into common-node-keys (node-keys kind))
+        at (fn [& more] (into chain more))
+        rule (fn [path requirement reason evidence ok?]
+               (if ok? [] [(d path requirement reason {:value evidence})]))
+        skin (:skin node)]
+    (concat
+      (when known
+        (mapcat (fn [k] (rule (at k) k :node-key-unknown k (contains? allowed k)))
+                (sort-by key-order (keys node))))
+      (mapcat (fn [k]
+                (when-let [[pred reason] (or (get kind-rules [kind k]) (get value-rules k))]
+                  (when (and (contains? node k) (or (not known) (contains? allowed k)))
+                    (rule (at k) k reason (get node k) (pred (get node k))))))
+              (sort-by key-order (keys node)))
+      (when known
+        (mapcat (fn [k] (rule (at k) k :field-required (get node k) (contains? node k)))
+                (required-node-keys kind)))
+      (when (= :scene/instances kind)
+        (rule (at :count) :count :count-required node
+              (pos? (or (instance-count w closure node) 0))))
+      (when (= :scene/panel kind)
+        (when (= :quad (:shape node))
+          (rule (at :quad3d) :quad3d :field-required node (contains? node :quad3d))))
+      (when (= :meta/region kind)
+        (rule (at :rect) :meta/region :region-shape-required node
+              (or (contains? node :rect) (contains? node :shape))))
+      (when (= :scene/camera kind)
+        (concat
+          (rule (at :far) :far :far-before-near node (< (:near node) (:far node)))
+          (when (= :perspective (:projection node))
+            (rule (at :vertical-fov-deg) :vertical-fov-deg :field-required node
+                  (contains? node :vertical-fov-deg)))
+          (when (= :orthographic (:projection node))
+            (rule (at :extent) :extent :field-required node (contains? node :extent)))))
+      (mapcat (fn [address]
+                (rule (at :definitions) :definitions :definition-undeclared address
+                      (declared? w closure address)))
+              (sort-by key-order (remove #(contains? (:models view) %) (node-references node))))
+      (when-let [rig (and skin (get closure (:skeleton skin)))]
+        (concat
+  [ops start-idx push-kind pop-kind]
+  (let [n (count ops)]
+    (loop [i start-idx
+           depth 1]
+      (if (>= i n)
+        n
+        (let [k (:op/kind (nth ops i))]
+          (cond
+            (= k push-kind) (recur (inc i) (inc depth))
+            (= k pop-kind) (if (= 1 depth) i (recur (inc i) (dec depth)))
+            :else (recur (inc i) depth)))))))
+
+
+(defn- world-lower-portal
+  [st rect viewport-ops inner-ops]
+  (let [[vx vy vw vh] (or rect [0 0 1 1])
+        extent [(max 1 (double vw)) (max 1 (double vh))]
+        [st portal-id] (world-alloc-id st "portal")
+        root-ref (or (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
+                     (keyword "portal" (name portal-id)))
+        cam-op (last (filter #(= :camera3d/set (:op/kind %)) viewport-ops))
+        camera-id (or (:camera/id cam-op) (:id cam-op) :camera/main)
+        portal-node (cond-> {:id portal-id
+                             :op/kind :view/portal
+                             :root (world-qualified-keyword "portal" root-ref (name portal-id))
+                             :camera camera-id
+                             :extent extent}
+                      (world-positive-rect? [0 0 vw vh])
+                      (assoc :clip [:rect [0 0 vw vh]]))
+        st (world-add-node st portal-node)
+        [st overlay-children] (world-lower-ops st inner-ops)
+        group-children (into [[(:root st) portal-id]] overlay-children)
+        [st group-id] (world-alloc-id st "viewport")
+        group-node (cond-> {:id group-id
+                            :op/kind :ui/group
+                            :children group-children}
+                     (not (and (zero? vx) (zero? vy)))
+                     (assoc :transform [:translate vx vy])
+                     (world-positive-rect? [0 0 vw vh])
+                     (assoc :clip [:rect [0 0 vw vh]]))]
+    [(world-add-node st group-node) [(:root st) group-id]]))
+
+
+(defn- world-lower-panel
+902:        camera (last (filter #(= :camera3d/set (:op/kind %)) ops))]
+920:        camera (or (:world-camera ctx) (:camera3d *capabilities*))
+1622:   Its final :camera3d/set supplies child :gui/world-anchor nodes with
+1623:   projection. A root anchor takes :point and uses capability :camera3d
+1921:(defn- world-add-node
+1969:            [(world-add-node st node) (conj children [(:root st) id])])
+1982:            [(world-add-node st node) (conj children [(:root st) id])])
+2008:        root-ref (or (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
+2010:        cam-op (last (filter #(= :camera3d/set (:op/kind %)) viewport-ops))
+2019:        st (world-add-node st portal-node)
+2030:    [(world-add-node st group-node) [(:root st) group-id]]))
+2063:              [(world-add-node s rnode) (conj acc [(:root s) rid])]))
+2076:    [(world-add-node st panel-node) [(:root st) panel-id]]))
+2131:                         (world-add-node st gnode)
+2148:                     (world-add-node st gnode)
+2193:                  (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+2209:                  (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+2230:              (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+2248:                      (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+2261:                      (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+2285:                      [(world-add-node st snode) (conj children [(:root st) sid])])
+2293:                  (recur (inc i) (world-add-node st rnode) (conj children [(:root st) rid])
+2366:               [(world-add-node st overlay-node)
+2372:           st (world-add-node st root-node)]
+(require '[dao.gui.compiler :as gui] '[dao.gui.interaction-test :as fixture] '[dao.postgraphics.world :as world])
+
+
+(let [form [:gui/rich-text {:width 30 :spans [{:text "A" :font-family :sans :italic? true :weight 700}
+                                              {:text "漢" :underline? true :color :accent}]}]
+      db {:gui/theme {:palette {:accent [1 0 0 1]}}}
+      caps (assoc fixture/capabilities :shape-text @#'fixture/fixture-shaper)
+      flat (gui/compile-ui form nil db caps)
+      w (gui/compile-world form nil db caps)
+      paragraphs (filter #(= :text/paragraph (:op/kind %)) (vals (:nodes w)))
+      actual (apply str (map :text (mapcat :runs paragraphs)))]
+  (prn :flat flat :paragraphs paragraphs :structural (world/structural-diagnostics w))
+  (prn :expected "A漢" :actual actual)
+  (assert (= "A漢" actual)))
+test/dao/gui/compiler_cljd_test.cljc
+test/dao/gui/compiler_world_test.cljc
+
+exec
+/bin/zsh -lc "w=src/cljc/dao/postgraphics/world.cljc; grep -A10 -E 'defn- (pose-ref\\?|num\\?|vecn|reachable|color\\?)|:units \\[' "'$w; sed -n '"'2369,2392p' "'$w; cat collab/dao-postgraphics/1798081067000-u7-viewport.clj; sed -n '"'873,910p;1910,1935p' src/cljc/dao/gui/compiler.cljc; rg 'camera3d/(position|target|up|fov)|:draw3d/mesh' src/cljc |head -40; ls test/dao/gui/*compiler*; head -50 test/dao/postgraphics/world_test.cljc; rg 'clj -M' docs/agents/build-n-test.md|head" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+(defn- num?
+  [x]
+  (number? x))
+
+
+(defn- nonneg?
+  [x]
+  (and (number? x) (<= 0 x)))
+
+
+(defn- posv?
+--
+(defn- vecn
+  [n pred]
+  (fn [v]
+    (and (vector? v) (= n (count v)) (every? pred v))))
+
+
+(defn- rectv?
+  [v]
+  ((vecn 4 num?) v))
+
+
+--
+(defn- color?
+  "Untagged RGBA is straight alpha in the profile's default space; an
+   encoded space is tagged explicitly (v11:152)."
+  [v]
+  (or ((vecn 4 unitv?) v)
+      (and (vector? v) (= 3 (count v)) (= :encoded (first v))
+           (keyword? (second v)) ((vecn 4 unitv?) (nth v 2)))))
+
+
+(def segment-arity
+  "Path segments and their numeric operand counts (v11:153)."
+--
+(defn- pose-ref?
+  [p]
+  (or (qualified-keyword? p) (pose? p)))
+
+
+(defn- field-ref?
+  [x]
+  (or (qualified-keyword? x) (revision-ref? x)))
+
+
+(defn- input-ref?
+--
+   :units [keyword? :units-required]
+   :prototype [qualified-keyword? :address-required]
+   :attributes [(fn [m] (and (map? m) (every? field-ref? (vals m)))) :attributes-invalid]
+   :skin [skin? :skin-invalid]
+   :morphs [morphs? :morphs-invalid]
+   :material [material? :material-invalid]
+   :placements [field-ref? :revision-ref-required]
+   :prior [field-ref? :revision-ref-required]
+   :alpha [unitv? :alpha-required]
+   :count [positive-integer? :count-required]
+   :pose [pose-ref? :pose-invalid]
+--
+(defn- reachable
+  "{node-id depth} for every node reachable from roots through children."
+  [nodes roots]
+  (let [walk (fn walk
+               [acc id depth]
+               (if (contains? acc id)
+                 acc
+                 (let [deeper (assoc acc id depth)]
+                   (reduce (fn [a child] (walk a child (inc depth)))
+                           deeper
+                           (child-ids (get nodes id))))))]
+(defn node-references
+  "The definition, root and asset addresses a node names: its prototype,
+   the root it embeds or maps, the pose, probe, stream and grade it binds,
+   and every address inside its attributes, placements, skin, morphs,
+   material and runs. Attribute names (the keys of `:attributes`, the values
+   of `:inputs`) are not addresses."
+  [node]
+  (set (concat
+         (keep (fn [k]
+                 (let [v (get node k)]
+                   (when (qualified-keyword? v) v)))
+               [:prototype :root :content :probe :stream :pose :grade])
+         (mapcat (fn [k]
+                   (collect-addresses (if (= k :material)
+                                        (dissoc (get node k) :emissive)
+                                        (get node k))
+                                      #{}))
+                 [:attributes :placements :prior :skin :morphs :material :runs])
+         (when-let [definition (or (get-in node [:material :emissive :definition])
+                                   (get-in node [:emissive :definition]))]
+           [definition]))))
+
+
+(def kind-rules
+(require '[dao.gui.compiler :as gui] '[dao.gui.interaction-test :as fixture] '[dao.postgraphics.world :as world])
+
+
+(let [form (fn [x]
+             [:row [:rect {:width 30 :height 20}]
+              [:gui/viewport-3d {:width 100 :height 50
+                                 :ops [fixture/viewport-camera
+                                       {:op/kind :draw3d/lines :vertices [[0 0 -2] [x 0 -2]]}]
+                                 :node-id ::fixture/orbit :on-tap true}]
+              [:rect {:width 10 :height 20}]])
+      compile-pair (fn [f] (mapv #(f (form %) nil {} fixture/capabilities) [1 2]))
+      [a b] (compile-pair gui/compile-ui)
+      [wa wb] (compile-pair gui/compile-world)
+      lines #(filterv (fn [op] (= :draw3d/lines (:op/kind op))) %)]
+  (prn :flat (lines a) (lines b) :equal-worlds (= wa wb)
+       :portals (filter #(= :view/portal (:op/kind %)) (vals (:nodes wa)))
+       :definitions (:definitions wa) :diagnostics (mapv world/structural-diagnostics [wa wb]))
+  (assert (not= (lines a) (lines b)))
+  (assert (not= wa wb) "Changing inline viewport geometry must affect the scene"))
+                       (draw [x y width 1] color)))
+                   (when caret [(draw caret color)])))
+        ops (if (= [0 0] origin) ops
+                (transform-ops {:op/kind :transform/push :translate origin} ops))]
+    {:width w :height h :overlay []
+     :text-geometry {:shape (dissoc shape :glyph-runs) :origin origin
+                     :caret (when caret
+                              (let [[x y cw ch] caret]
+                                [(+ x (first origin)) (+ y (second origin)) cw ch]))}
+     :flow (if (and editor? (pos? w) (pos? h))
+             (into [{:op/kind :clip/push-rect :rect [0 0 w h]}]
+                   (conj ops {:op/kind :clip/pop}))
+             ops)}))
+
+
+(defn- surface-box
+  [tag attrs constraints]
+  (doseq [axis [:width :height]
+          :when (contains? attrs axis)]
+    (check-non-negative-dim! tag axis (get attrs axis)))
+  (let [size (fn [axis]
+               (layout/size constraints attrs axis 0))]
+    {:width (size :width), :height (size :height), :flow [], :overlay []}))
+
+
+(defn- viewport-3d
+  [attrs children constraints ctx]
+  (let [{:keys [width height] :as box} (surface-box :gui/viewport-3d attrs constraints)
+        ops (:ops attrs [])
+        camera (last (filter #(= :camera3d/set (:op/kind %)) ops))]
+    (when-not (:translate-only? ctx)
+      (throw (ex-info "A 3D viewport requires translation-only ancestry" {:path *evaluation-path*})))
+    (if (and (pos? width) (pos? height))
+      (let [content (compile-node (into [:stack] children)
+                                  (dissoc (layout/loose constraints) ::box-layout?)
+                                  (assoc ctx :world-camera camera :world-size [width height]))]
+        (assoc box
+               :flow (into [{:op/kind :viewport/push, :rect [0 0 width height]}
+   :definitions #{}
+   :seen-targets #{}
+   :precedence 0})
+
+
+(defn- world-alloc-id
+  [st prefix]
+  (let [n (:next-id st)]
+    [(assoc st :next-id (inc n)) (keyword (str prefix "-" n))]))
+
+
+(defn- world-add-node
+  [st node]
+  (let [id (:id node)
+        defs (pgw/node-references node)]
+    (-> st
+        (assoc-in [:nodes id] node)
+        (update :definitions into defs))))
+
+
+(defn- world-check-region-duplicates!
+  [st op]
+  (if (::authored-region? op)
+    (let [{:keys [node-id recognizers interactive-events]} (:op/meta op)
+          ids (concat (map #(vector node-id (:recognizer/id %)) recognizers)
+                      (map #(vector node-id %) interactive-events))
+src/cljc/datomworld/demo/artifact_scene.cljc:                :camera3d/fov 55.0,
+src/cljc/datomworld/demo/artifact_scene.cljc:                :camera3d/position (mapv double position),
+src/cljc/datomworld/demo/artifact_scene.cljc:                        :op/kind :draw3d/mesh
+src/cljc/datomworld/demo/artifact_scene.cljc:                    :op/kind :draw3d/mesh
+src/cljc/datomworld/demo/artifact_scene.cljc:                     :op/kind :draw3d/mesh
+src/cljc/dao/postgraphics/math.cljc:    (let [pos (get op :camera3d/position [0.0 0.0 0.0])
+src/cljc/dao/postgraphics/math.cljc:                       :perspective (let [fov (double (:camera3d/fov op))
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:  #{:draw3d/mesh :draw3d/triangles :draw3d/lines})
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:  (and (= :draw3d/mesh (:op/kind draw))
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:          has-lit-3d? (boolean (some #(and (= :draw3d/mesh (:op/kind %)) (:lighting-enabled %)) draws))
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:          has-shadowed-3d? (boolean (some #(and (= :draw3d/mesh (:op/kind %))
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:             (some #(and (= :draw3d/mesh (:op/kind %)) (:lighting-enabled %)
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:                  :draw3d/mesh [kind op]
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:                             :draw3d/mesh
+src/cljc/dao/postgraphics/wgpu_renderer.cljc:        mesh? (= :draw3d/mesh op-kind)
+src/cljc/datomworld/demo/solar_system_scene.cljc:            :camera3d/fov (double (get camera :fov 55.0)),
+src/cljc/datomworld/demo/solar_system_scene.cljc:            :camera3d/position (mapv double (get camera :translate [0 0 0])),
+src/cljc/dao/postgraphics/lowering.cljc:      (let [fov (:camera3d/fov op)
+src/cljc/dao/postgraphics/lowering.cljc:  (when-let [pos (:camera3d/position op)]
+src/cljc/dao/postgraphics/lowering.cljc:    (when-not (v/vec3? pos) (v/reject! "camera3d/position must be vec3")))
+src/cljc/dao/postgraphics/lowering.cljc:      :draw3d/mesh
+src/cljc/dao/postgraphics/lowering.cljc:               (:draw3d/lines :draw3d/triangles :draw3d/mesh)
+src/cljc/dao/postgraphics/lowering.cljc:    :draw3d/lines :draw3d/triangles :draw3d/mesh})
+src/cljc/dao/postgraphics/lowering.cljc:                                              (mapv double (get op :camera3d/position [0.0 0.0 0.0]))))
+src/cljc/dao/postgraphics/lowering.cljc:               (:draw3d/lines :draw3d/triangles :draw3d/mesh)
+src/cljc/dao/postgraphics/lowering.cljc:                           (and (= :draw3d/mesh (:op/kind op))
+src/cljc/dao/postgraphics/lowering.cljc:                                           :draw3d/mesh :mesh-3d),
+src/cljc/datomworld/demo/earth_moon_scene.cljc:      {:camera3d/position base-camera-position
+src/cljc/datomworld/demo/earth_moon_scene.cljc:        {:camera3d/position [x y z]
+src/cljc/datomworld/demo/earth_moon_scene.cljc:                              :camera3d/fov 48.0,
+src/cljc/datomworld/demo/earth_moon_scene.cljc:                              :camera3d/position [0.0 2.8 11.0],
+src/cljc/datomworld/demo/earth_moon_scene.cljc:                                    :op/kind :draw3d/mesh
+src/cljc/datomworld/demo/earth_moon_scene.cljc:                                   :op/kind :draw3d/mesh
+src/cljc/datomworld/demo/earth_moon_scene.cljc:                                    :op/kind :draw3d/mesh
+src/cljc/datomworld/demo/voxel_scene.cljc:    :camera3d/fov 70.0,
+src/cljc/datomworld/demo/voxel_scene.cljc:    :camera3d/position pos,
+src/cljc/datomworld/demo/voxel_scene.cljc:          :op/kind :draw3d/mesh
+src/cljc/yang/postgraphics/wgpu/scene.cljc:    (let [pos (get op :camera3d/position [0.0 0.0 0.0])
+src/cljc/yang/postgraphics/wgpu/scene.cljc:                       :perspective (let [fov (double (:camera3d/fov op))
+test/dao/gui/compiler_cljd_test.cljc
+test/dao/gui/compiler_cljs_test.cljs
+test/dao/gui/compiler_test.clj
+test/dao/gui/compiler_world_test.cljc
+(ns dao.postgraphics.world-test
+  "dao.postgraphics.world against v11 §2.1: canonical values and identity,
+   clocks, scoped nodes, the Merkle DAG, local publication, single-owner
+   assembly and the four-stage admission pipeline.
+
+   Gate rows (dao.postgraphics.v11.md:520, :525-526): the same EDN answers
+   the same canonical Jing vectors on every host (1 = 1.0, -0.0 = 0, 0.28,
+   the safe-integer limit and rejection above it); digest hits verify
+   canonical equality and fail closed; dirty-subtree revalidation reuses
+   child digests to exactly the root of a full rebuild; a revision reference
+   is never a content hash; no transient or writable handle escapes
+   publication; cycles, singular shapes and §2.2 leaks are rejected."
+  (:refer-clojure :exclude [ancestors])
+  (:require [clojure.set :as set]
+            [clojure.test :refer [are deftest is testing]]
+            [dao.host.bytes :as bytes]
+            [dao.jing :as jing]
+            [dao.jing.cbor :as cbor]
+            [dao.postgraphics.profile :as profile]
+            [dao.postgraphics.profile-test :as ft]
+            [dao.postgraphics.world :as w]
+            #?@(:cljd [["dart:typed_data" :as typed]])))
+
+
+(defn menu
+  "The §3.1 UI root, authored (inline children)."
+  []
+  (ft/read-fixture "world/menu.edn"))
+
+
+(defn hangar
+  "The §3.2 scene root, authored."
+  []
+  (ft/read-fixture "world/hangar.edn"))
+
+
+(def menu-context
+  "The profile the menu root is pinned to."
+  {:profile (ft/fixture-profile "menu")
+   :profile-registry (ft/fixture-registry "base")})
+
+
+(def hangar-closure
+  "What evaluating the hangar needs beyond its own nodes: the shapes of the
+   two physics revisions it pins."
+  {[:field/dust 240] {:shape [240 4]}
+   [:field/dust 239] {:shape [240 4]}})
+
+
+(def hangar-context
+bb test:clj          # JVM, fast: skips ^:slow (bare `clj -M:test` runs them too)
+clj -M:cljs -m shadow.cljs.devtools.cli watch <build-id>    # e.g. watch demo
+clj -M:cljs -m shadow.cljs.devtools.cli compile <build-id>  # e.g. compile demo
+clj -M:cljs -m shadow.cljs.devtools.cli release <build-id>  # production release
+clj -M:clojuredart:cljd compile
+clj -M:clojuredart:dbg <ns>   # diagnostic compile: prints the full exception
+clj -M:kondo --lint <path>
+4. **Raw `clj -M:clojuredart:cljd compile datomworld.demo.*` in a fresh
+   message-less cljd failure with `clj -M:clojuredart:dbg <ns>`
+lane node clj -M:cljs -m shadow.cljs.devtools.cli compile test &
+
+exec
+/bin/zsh -lc "rg -A12 'defn.*pose\\?|defn.*finite' src/cljc/dao/postgraphics/world.cljc; rg -A9 'def viewport-camera' test/dao/gui/interaction_test*; sed -n '650,710p' src/cljc/dao/postgraphics/lowering.cljc; head -30 test/dao/gui/compiler_world_test.cljc; rg -n 'merkleize|semantic-diagnostics|portal-cycle|defn.*reason|normalize' test/dao/postgraphics/world_test.cljc|tail -28; rg -A9 ':test ' deps.edn|head -15; which clj; git ls-files collab/dao-postgraphics/1798080584000*; rg 'camera3d/|quat|look-at' src/cljc/dao/postgraphics/math.cljc|head -35" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+(defn- pose?
+  [p]
+  (and (map? p) ((vecn 3 num?) (:position p))
+       ((vecn 4 num?) (:orientation p))
+       (<= (mabs (- 1.0 (msqrt (reduce + (map (fn [x] (* x x)) (:orientation p)))))) 1e-4)))
+
+
+(defn- pose-ref?
+  [p]
+  (or (qualified-keyword? p) (pose? p)))
+
+
+(defn- field-ref?
+(def viewport-camera
+  {:op/kind :camera3d/set :camera3d/projection :perspective,
+   :camera3d/fov 90 :camera3d/near 1 :camera3d/far 10})
+
+
+(deftest viewport-reserves-layout-and-scopes-3d-ops
+  (let [lines {:op/kind :draw3d/lines :vertices [[0 0 -2] [1 0 -2]]}
+        frame (compile-tree
+                [:row [:rect {:width 30 :height 20}]
+                 [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera lines]
+
+
+(defn- validate-3d!
+  [op has-camera? lighting-enabled? target-stack produced-targets
+   {:keys [texture-source-valid?],
+    :or {texture-source-valid? (constantly true)} :as opts}]
+  (when-not has-camera? (v/reject! "3D draw without prior camera3d/set"))
+  (let [kind (:op/kind op)
+        verts (:vertices op)
+        vertex-count (count verts)]
+    (when-not (and (vector? verts) (every? v/vec3? verts))
+      (v/reject! "3D draw :vertices must be a vector of vec3"))
+    (case kind
+      :draw3d/lines (do (v/check-color! op :color)
+                        (when-let [edges (:edges op)]
+                          (when-not (every? (fn [edge]
+                                              (and (vector? edge)
+                                                   (= 2 (count edge))
+                                                   (every?
+                                                     #(and (integer? %)
+                                                           (<= 0 %)
+                                                           (< % vertex-count))
+                                                     edge)))
+                                            edges)
+                            (v/reject! "draw3d/lines :edges invalid"))))
+      :draw3d/triangles
+      (do (when-not (and (vector? (:indices op))
+                         (every? (fn [tri]
+                                   (and (vector? tri)
+                                        (= 3 (count tri))
+                                        (every? #(and (integer? %)
+                                                      (<= 0 %)
+                                                      (< % vertex-count))
+                                                tri)))
+                                 (:indices op)))
+            (v/reject! "draw3d/triangles :indices invalid"))
+          (v/check-color! op :fill))
+      :draw3d/mesh
+      (do
+        (when-not (and (vector? (:indices op))
+                       (every? (fn [tri]
+                                 (and (vector? tri)
+                                      (= 3 (count tri))
+                                      (every? #(and (integer? %)
+                                                    (<= 0 %)
+                                                    (< % vertex-count))
+                                              tri)))
+                               (:indices op)))
+          (v/reject! "draw3d/mesh :indices invalid"))
+        (v/check-color! op :fill)
+        (when (and lighting-enabled? (not (:normals op)))
+          (v/reject! "draw3d/mesh under lighting-enabled requires :normals"))
+        (doseq [[k pred label] [[:normals v/vec3? "vec3"]
+                                [:uvs v/vec2? "vec2"]
+                                [:colors v/valid-color? "color"]]]
+          (when-let [values (get op k)]
+            (when-not (= vertex-count (count values))
+              (v/reject!
+                (str "draw3d/mesh " k " length must equal vertices length")))
+            (when-not (every? pred values)
+              (v/reject! (str "draw3d/mesh " k " entries must be " label)))))
+(ns dao.gui.compiler-world-test
+  "Tests for `dao.gui.compiler/compile-world` (v11 §3.1 :131-156, §7 :489):
+   parallel direct scoped World emission tapped from `compile-node` BEFORE
+   `emit-offscreen-passes` and `isolate-world-ops`, while leaving the frozen
+   flat-op `compile-ui` / `compile` path byte-untouched."
+  (:require [clojure.test :refer [deftest is testing]]
+            [dao.gui.compiler :as compiler]
+            [dao.postgraphics.geometry :as geometry]
+            [dao.postgraphics.math :as m]
+            [dao.postgraphics.profile :as profile]
+            [dao.postgraphics.query :as query]
+            [dao.postgraphics.world :as world]))
+
+
+(def ^:private base-caps
+  {:postgraphics/version 6
+   :measure-text (fn [{:keys [text/value text/font-size]}]
+                   (let [sz (or font-size 14)]
+                     {:width (* (count (or value "")) 0.6 sz)
+                      :height (* 1.2 sz)
+                      :baseline sz}))
+   :shape-text (fn [{:keys [spans]}]
+                 (let [full (apply str (map :text spans))
+                       w (* (count full) 8.0)
+                       h 18.0]
+                   {:width w
+                    :height h
+                    :lines [{:range [0 (count full)] :y 0 :width w :height h}]
+                    :carets {0 [0 0 1 h] (count full) [w 0 1 h]}
+                    :glyph-runs [{:text full
+207:  (let [e (ft/refusal-of (fn [] (w/normalize {:card (with-meta {:opacity 1} {:target/push {:id 3}})})))]
+216:    (is (= address (jing/segment-key (w/normalize [:translate 36.0 24.0]))))
+449:  (:address (w/merkleize (w/merkle-open) world :all)))
+452:(deftest merkleize-interns-every-node-bottom-up-on-a-full-rebuild
+454:        {:keys [address merkle rehashed reused hit]} (w/merkleize (w/merkle-open) world :all)
+455:        again (w/merkleize (assoc (w/merkle-open) :store (:store merkle)) world :all)]
+474:                     (get-in (w/merkleize (w/merkle-open) world :all)
+506:        x-address (get-in (w/merkleize (w/merkle-open) world :all) [:merkle :nodes :x :address])
+510:                               (w/merkleize (assoc (w/merkle-open) :store forged)
+514:    (is (nil? (ft/refusal-of (fn [] (w/merkleize (w/merkle-open) world :all))))
+520:        warm (w/merkleize (w/merkle-open) world :all)
+527:        (w/merkleize (:merkle warm) moved {:nodes (set (map node-id-of leaves))})
+536:    (is (true? (:hit (w/merkleize (:merkle warm) world {:nodes #{}})))
+542:        warm (w/merkleize (w/merkle-open) world :all)
+544:        declared-none (w/merkleize (:merkle warm) moved {:nodes #{}})
+545:        derived (w/merkleize (:merkle warm) moved nil)
+554:    (is (= [] (get-in (w/merkleize (:merkle warm) moved {:nodes #{(node-id-of 14)}})
+567:            result (w/merkleize merkle moved {:nodes #{leaf}})]
+808:           (w/normalize (get-in sealed [:world :fields [:field/poses 1] :rows]))))
+836:           (w/normalize (get-in world [:fields [:field/poses 1] :rows 0])))
+848:           (w/normalize (get-in world [:fields [:field/new 1]]))))))
+856:    (is (= [1 2 3 4] (w/normalize (get-in first-world [:fields [:field/poses 1] :rows 0]))))
+857:    (is (= [9 9 9 9] (w/normalize (get-in second-world [:fields [:field/poses 1] :rows 0]))))
+882:                         result (w/merkleize merkle (:world sealed) (:change-set sealed))]
+913:        warm (w/merkleize (w/merkle-open) base :all)
+920:        result (w/merkleize (:merkle warm) (:world sealed) (:change-set sealed))]
+985:(deftest admission-normalizes-the-world-and-scopes-authored-roots
+1576:    (is (= :portal-cycle (get-in result [:diagnostic :reason])))
+           :test {:extra-paths ["test"]
+                  :extra-deps {io.github.cognitect-labs/test-runner
+                               {:git/tag "v0.5.1" :git/sha "dfb30dd"}
+                               ;; latte-kernel: the LaTTe proof assistant's kernel,
+                               ;; the differential oracle for the yang.clojure gap
+                               ;; program (pinned; MIT; dependency-free)
+                               latte-kernel/latte-kernel
+                               {:git/url "https://github.com/latte-central/latte-kernel"
+                                :git/sha "86fca0d1d054af005cb37395eae04500d45e6279"}}
+                  ;; The guest recursion limit allows depth that needs more than the
+--
+;; clj -M:test -n yin.vm-literal-test
+;; clj -M:test -n yin.vm-continuation-test
+;; clj -M:test -n yin.repl.python-antlr-test
+;; clj -X:test :nses '[yin.vm-literal-test yin.vm-test]'
+/Users/sto/.local/share/mise/installs/clojure/1.12.4.1602/bin/clj
+collab/dao-postgraphics/1798080584000-engineer-u7-resume.findings.md
+collab/dao-postgraphics/1798080584000-u7-gui-parity.clj
+  "v8-4 §4.3: apply the op's optional :camera3d/jitter sub-pixel NDC offset by
+   :orthographic cameras. An op without :camera3d/jitter returns projection
+  (if-let [[jx jy] (:camera3d/jitter op)]
+  (if-let [vmat (:camera3d/view-matrix op)]
+    (let [pos (get op :camera3d/position [0.0 0.0 0.0])
+          rot (get op :camera3d/rotation [0.0 0.0 0.0])
+  (let [projection (if-let [matrix (:camera3d/projection-matrix op)]
+                     (case (:camera3d/projection op)
+                       :perspective (let [fov (double (:camera3d/fov op))
+                                          near (double (:camera3d/near op))
+                                          far (double (:camera3d/far op))
+                                                              :camera3d/aspect
+                       :orthographic (let [left (double (:camera3d/left op))
+                                           right (double (:camera3d/right op))
+                                           bottom (double (:camera3d/bottom op))
+                                           top (double (:camera3d/top op))
+                                           near (double (:camera3d/near op))
+                                           far (double (:camera3d/far op))]
+(defn- quaternion-mul
+        rotated (quaternion-mul (quaternion-mul orientation [a b c 0]) inverse)
+  (let [orientation (quaternion-mul (:orientation parent) (:orientation local))
+
+exec
+/bin/zsh -lc "rg -n 'finite|canonical-number|defn .*diagnostics|:extent \\[' src/cljc/dao/postgraphics/world.cljc; rg -n 'look-at|look-rotation|matrix->quat|quat-from|quat.*matrix' src/cljc |head -25; sed -n '141,172p' test/dao/gui/compiler_world_test.cljc; sed -n '1550,1582p;444,450p' test/dao/postgraphics/world_test.cljc; head -35 src/cljc/dao/gui/compiler.cljc; rg 'sqrt|cross|normalize|view-matrix' src/cljc/dao/postgraphics/math.cljc; head -12 test/dao/gui/compiler_cljd_test.cljc; rg 'scene/group' -g hangar.edn" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+14:     magnitudes, nonfinite numbers, duplicate normalized keys, writable
+101:   the binary64 nearest the quotient; nonfinite results are refused."
+107:      (reject :nonfinite raw path))
+114:          (reject :nonfinite raw path)
+121:    (not (float/finite? d)) (reject :nonfinite raw path)
+159:   `:nonfinite` when it is not finite; an integral one becomes the exact
+243:   `:unsafe-integer`, `:nonfinite`, `:unsupported-number`,
+469:                                             (float/finite? (double (:alpha reading)))
+1394:                   (every? #(and (number? %) (float/finite? (double %))) values))
+1811:   :extent [(vecn 2 posv?) :extent-invalid]
+2268:  "Stage 1 (v11:85) over the normalized world w: finite typed values, the
+2299:(defn structural-diagnostics
+
+
+(deftest viewport-3d-emits-view-portal-tapped-before-isolate-world-ops
+  (let [cam-op {:op/kind :camera3d/set
+                :camera/id :camera/hangar
+                :position [0 1.6 4]
+                :target [0 1 0]
+                :up [0 1 0]
+                :fov-deg 60
+                :near 0.1
+                :far 100}
+        scene-op {:op/kind :state/depth-test :enabled? true}
+        ui [:column {:padding [10 0 0 20]}
+            [:gui/viewport-3d {:width 320 :height 200
+                               :ops [{:portal/root :root/hangar} cam-op scene-op]}
+             [:rect {:width 40 :height 20 :color [1 0 0 1]
+                     :node-id :hud/badge :on-tap true}]]]
+        flat (compiler/compile-ui ui nil {} base-caps)
+        w (compiler/compile-world ui nil {} base-caps)
+        portals (nodes-of-kind w :view/portal)
+        regions (nodes-of-kind w :meta/region)]
+    (is (some #(= :camera3d/set (:op/kind %)) flat)
+        "flat-op path still isolates raw 3D ops")
+    (is (valid-world? w)
+        "emitted World has zero :state/depth-test or camera3d leaks")
+    (is (= 1 (count portals)))
+    (let [p (first portals)]
+      (is (= :root/hangar (:root p)))
+      (is (= :camera/hangar (:camera p)))
+      (is (= [320.0 200.0] (:extent p)))
+      (is (= [:rect [0 0 320 200]] (:clip p))))
+    (is (some #{:root/hangar} (:definitions w)))
+
+
+(defn full-address
+  "The address of a full canonical rebuild of world over an empty state."
+  [world]
+  (:address (w/merkleize (w/merkle-open) world :all)))
+
+        straight (assoc hangar-context
+                        :closure {:rig/fox {:joints {:hip {:parent nil}
+                                                     :foot {:parent :hip}}}})]
+    (is (= :refused (:status result)))
+    (is (= :semantic (:stage result)))
+    (is (= :skin-cycle (get-in result [:diagnostic :reason])))
+    (is (= [:hip :foot :hip] (get-in result [:diagnostic :evidence :chain])))
+    (is (= [[:root/tree :p] :skin] (get-in result [:diagnostic :node-path])))
+    (is (= :admitted (:status (admission-for world straight)))
+        "a joint chain that ends is no cycle")))
+
+
+(deftest an-embedded-root-that-embeds-this-one-in-the-same-frame-is-rejected
+  (let [menu-root (-> (menu-scoped)
+                      (update-in [:nodes :card :children] conj [:root/menu :map])
+                      (assoc-in [:nodes :map] {:id :map
+                                               :op/kind :view/portal
+                                               :root :root/hangar
+                                               :camera :lens
+                                               :extent [240 160]})
+                      (update :definitions conj :root/hangar))
+        result (admission-for (hangar)
+                              (assoc hangar-context
+                                     :closure (assoc hangar-closure :root/menu menu-root)))]
+    (is (= :refused (:status result)))
+    (is (= :semantic (:stage result)))
+    (is (= :portal-cycle (get-in result [:diagnostic :reason])))
+    (is (= [:root/hangar :root/menu :root/hangar]
+           (get-in result [:diagnostic :evidence :chain])))
+    (is (= :admitted
+           (:status (admission-for (hangar) hangar-context (hangar-sink))))
+        "a panel of a UI that embeds nothing back is no cycle")))
+
+(ns dao.gui.compiler
+  {:clj-kondo/config '{:linters {:unused-namespace {:exclude
+                                                    [clojure.string]}}}}
+  (:refer-clojure :exclude [compile])
+  (:require
+    #?(:cljd ["dart:math" :as math])
+    [clojure.string :as str]
+    [dao.gui.event.decl :as decl]
+    [dao.gui.event.policy :as policy]
+    [dao.gui.layout :as layout]
+    [dao.gui.text :as text]
+    [dao.postgraphics.math :as pg]
+    [dao.postgraphics.profile :as pgp]
+    [dao.postgraphics.validation :as pgv]
+    [dao.postgraphics.world :as pgw]))
+
+
+(def ^:dynamic *evaluation-path* [])
+(def ^:dynamic *snapshot* nil)
+(def ^:dynamic *capabilities* nil)
+(def ^:dynamic *current-context* nil)
+(def ^:dynamic *constraints* nil)
+(def ^:dynamic ^:private *theme* {})
+(def ^:dynamic ^:private *memo-cache* nil)
+(def ^:dynamic ^:private *memo-enabled?* false)
+(def ^:dynamic ^:private *diagnostics* nil)
+(def ^:dynamic ^:private *memo-reads* nil)
+(def ^:private local-absolute-coords-key ::local-absolute-coords?)
+
+
+(defn read-atom
+  "Reads an atom's value from the current snapshot.
+   Must only be called during compilation, and only on atoms that the
+   runtime declared in :atoms (so it has snapshotted and is watching them)."
+  [a]
+(defn msqrt
+  #?(:clj (Math/sqrt (double x))
+     :cljs (js/Math.sqrt (double x))
+     :cljd (math/sqrt (double x))))
+  "Euclidean norm sqrt(x^2 + y^2) without intermediate overflow."
+        (* hi (msqrt (+ 1.0 (* r r))))))))
+   the length of the transformed x-axis basis, sqrt(m00² + m01²).  Backends
+  (msqrt (+ (* (nth m 0) (nth m 0)) (* (nth m 1) (nth m 1)))))
+   NDC by [jx jy] uniformly across all view depths for both :perspective and
+(defn camera-view-matrix
+  (if-let [vmat (:camera3d/view-matrix op)]
+        view (camera-view-matrix op)]
+(defn camera-pos-from-view-matrix
+  [view-matrix]
+  (let [inv (mat4-invert (mapv double view-matrix))]
+(defn vec3-normalize
+        len (msqrt (+ (* x x) (* y y) (* z z)))]
+;; intersection so all per-vertex data stays continuous across the boundary.
+           (<= (mabs (- (msqrt (reduce + (map #(* (double %) (double %)) orientation))) 1.0)) 1.0e-4)))))
+        norm (msqrt (reduce + (map #(* (double %) (double %)) orientation)))]
+(ns dao.gui.compiler-cljd-test
+  (:require
+    [clojure.test :refer [deftest is testing]]
+    [dao.gui.compiler :as compiler]))
+
+
+#?(:cljd
+   (deftest compile-ui-preserves-real-unary-root-errors-in-cljd-fallback
+     (testing
+       "CLJD root fallback should not swallow a real unary-root compile exception"
+       (let [root (fn [_props]
+                    (throw (ex-info "boom from unary root" {:phase :root})))]
+test/fixtures/postgraphics/v11/world/hangar.edn:   :op/kind :scene/group
+
+exec
+/bin/zsh -lc "rg -A16 'defn camera-view-matrix|defn vec3-normalize|defn mat4-rotate-x' src/cljc/dao/postgraphics/math.cljc; sed -n '2465,2491p;2012,2025p' src/cljc/dao/postgraphics/world.cljc; head -22 test/fixtures/postgraphics/v11/world/hangar.edn; rg -n 'defn (admission-for|.*tree|menu-scoped)' test/dao/postgraphics/world_test.cljc; rg -n 'defn.*world-qualified|:viewport/push' src/cljc/dao/gui/compiler.cljc; ls -a |grep mise; git status -sb" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+(defn camera-view-matrix
+  [op]
+  (if-let [vmat (:camera3d/view-matrix op)]
+    (mapv double vmat)
+    (let [pos (get op :camera3d/position [0.0 0.0 0.0])
+          rot (get op :camera3d/rotation [0.0 0.0 0.0])
+          [rx ry rz] rot
+          camera-world (-> (mat4-translation pos)
+                           (mat4-mul (mat4-rotation-z rz))
+                           (mat4-mul (mat4-rotation-y ry))
+                           (mat4-mul (mat4-rotation-x rx)))]
+      (mat4-invert camera-world))))
+
+
+(defn build-camera
+  [op width height]
+  (let [projection (if-let [matrix (:camera3d/projection-matrix op)]
+--
+(defn vec3-normalize
+  [v]
+  (let [x (double (nth v 0))
+        y (double (nth v 1))
+        z (double (nth v 2))
+        len (msqrt (+ (* x x) (* y y) (* z z)))]
+    (if (< len EPSILON) [0.0 0.0 0.0] [(/ x len) (/ y len) (/ z len)])))
+
+
+;; ---------------------------------------------------------------------------
+;; Normal transform (inverse-transpose of model 3x3)
+;; ---------------------------------------------------------------------------
+
+(defn normal-matrix
+  "Precompute the model matrix inverse for repeated normal transforms.
+   Returns a 16-vec to pass to apply-normal-matrix once per vertex,
+   so the 4x4 inversion is done once per draw rather than per vertex."
+(defn- reachable
+  "{node-id depth} for every node reachable from roots through children."
+  [nodes roots]
+  (let [walk (fn walk
+               [acc id depth]
+               (if (contains? acc id)
+                 acc
+                 (let [deeper (assoc acc id depth)]
+                   (reduce (fn [a child] (walk a child (inc depth)))
+                           deeper
+                           (child-ids (get nodes id))))))]
+    (reduce (fn [acc id] (walk acc id 0)) {} roots)))
+
+
+              (sort-by key-order (node-features node)))
+      (mapcat (fn [descriptor]
+                (rule (at :op/kind) descriptor :capability-undeclared descriptor
+                      (contains? (:capabilities view) descriptor)))
+              (sort-by key-order (node-descriptors node))))))
+
+
+(defn semantic
+  "Stage 2 (v11:86) over the normalized world w under the resolved profile
+   view: the profile contract of every node, and the cycles a closure can
+   reveal (composition through prototypes, skin ancestry, portals)."
+  [w view closure]
+  (let [source (get w world-key ::world)
+        d (fn [path requirement reason evidence]
+            (profile/diagnostic :semantic source path requirement reason evidence))
+        root (get w world-key)
+        parents (parents-of w)]
+    (vec (concat
+           (mapcat (fn [[id node]]
+                     (check-node d w view closure (node-chain root parents id) node))
+                   (:nodes w))
+           (when-let [found (composition-cycle w closure)]
+             [(d [] :prototype :composition-cycle {:chain found})])
+           (when-let [found (cross-root-cycle w closure)]
+             [(d [] :root :portal-cycle {:chain found})])))))
+
+
+;; dao.postgraphics v11 World fixture: the §3.2 scene (docs/design/
+;; dao.postgraphics.v11.md:160-187), in authored form. A right-handed stage
+;; in metres: a skinned pilot instance, a spot light, a bulk swarm placed by
+;; a pinned physics field, a perspective camera, an environment and a curved
+;; panel that maps the :root/menu UI into the scene.
+;;
+;; The swarm is placed by two pinned field revisions. dao.engine publishes
+;; those; this World only references them, by content address
+;; (dao.postgraphics.v11.md:192, :206). The placeholder addresses here have
+;; the verified form and stand for resolved physics output.
+{:dao.postgraphics/world :root/hangar
+ :frame 71
+ :dao.postgraphics/profile :profile/stage
+ :clocks {:master :clock/audio
+          :anchor-us 2002000
+          :clock/audio {:tick 96096 :hz 48000}
+          :clock/app {:tick 120120 :hz 60000}
+          :clock/physics {:tick 240 :hz 120 :alpha 0.24}
+          :clock/media {:tick 180180 :hz 90000 :rate [1 1] :generation 9}}
+ :space {:id :space/stage :units :metres :origin :center :extent [2160 2160]}
+ :roots
+ [{:id :hangar
+88:(defn admission-for
+318:(defn menu-scoped
+421:(defn heap-tree
+910:               :flow (into [{:op/kind :viewport/push, :rect [0 0 width height]}
+1786:(defn- world-qualified-keyword
+2107:            (= :viewport/push kind)
+2109:                  pop-idx (world-find-matching-pop ops (inc i) :viewport/push :viewport/pop)
+mise.toml
+## feat/u7-retirement...origin/feat/u7-retirement
+ M docs/design/dao.gui.v2.md
+
+codex
+The contract supports the ruling. Scoped roots already stay out of definitions and coverage references. I’ll add the local checks in semantic admission and use the existing child traversal for camera membership, reachability, and hashing. The pre-existing edit to `docs/design/dao.gui.v2.md` will stay out of my commit.
+exec
+/bin/zsh -lc "sed -n '1786,1799p;2105,2120p' src/cljc/dao/gui/compiler.cljc; sed -n '418,443p;85,106p' test/dao/postgraphics/world_test.cljc; rg -A6 'defn mat4-translation' src/cljc/dao/postgraphics/math.cljc; sed -n '1944,1961p;2299,2315p' src/cljc/dao/postgraphics/world.cljc; rg 'defn.*(unit|quat)' src/cljc/dao/postgraphics/math.cljc" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+(defn- world-qualified-keyword
+  [default-ns x fallback-name]
+  (cond
+    (and (keyword? x) (namespace x)) x
+    (keyword? x) (keyword default-ns (name x))
+    (and (string? x) (seq x)) (keyword default-ns x)
+    :else (keyword default-ns fallback-name)))
+
+
+(defn- world-transform-of
+  "Converts a compiler `:transform/push` op into a v11 World `:transform` form,
+   or nil for an identity push."
+  [{:keys [translate scale rotate matrix]}]
+  (let [parts (cond-> []
+
+            ;; 3D viewport / portal tapped BEFORE isolate-world-ops flattens it.
+            (= :viewport/push kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  pop-idx (world-find-matching-pop ops (inc i) :viewport/push :viewport/pop)
+                  body (subvec ops (inc i) pop-idx)
+                  vp-ops (into [] (mapcat ::viewport-ops) (filter #(contains? % ::viewport-ops) body))
+                  inner-ops (into [] (remove #(contains? % ::viewport-ops)) body)
+                  [st vp-ref] (world-lower-portal st (:rect op) vp-ops inner-ops)]
+              (recur (min n (inc pop-idx)) st (conj children vp-ref)
+                     {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; Transform scope -> :ui/group with :transform
+            (= :transform/push kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  pop-idx (world-find-matching-pop ops (inc i) :transform/push :transform/pop)
+  (w/refusal-reason (ft/refusal-of thunk)))
+
+
+(defn admission-for
+  "The admission of world under context (and an optional sink)."
+  ([world context]
+   (w/admission world context))
+  ([world context sink]
+   (w/admission world (assoc context :sink sink))))
+
+
+(defn menu-clocks
+  []
+  (:clocks (menu)))
+
+
+(defn reasons
+  "The distinct [reason node-path] pairs of a refusal, as a set."
+  [result]
+  (set (map (juxt :reason :node-path) (:diagnostics result))))
+
+
+  (keyword (str "n" i)))
+
+
+(defn heap-tree
+  "A complete binary tree of n nodes in heap order (node i has children
+   2i+1 and 2i+2), as a scoped World."
+  [n]
+  (let [nodes (into {}
+                    (for [i (range n)]
+                      (let [children (filter #(< % n) [(inc (* 2 i)) (+ 2 (* 2 i))])]
+                        [(node-id-of i)
+                         (cond-> {:id (node-id-of i) :op/kind :ui/group}
+                           (seq children)
+                           (assoc :children (mapv (fn [c] [:root/tree (node-id-of c)])
+                                                  children)))])))]
+    (assoc skeleton :roots [(node-id-of 0)] :nodes nodes)))
+
+
+(defn ancestors
+  "Node i of a heap tree and every node above it, up to the root."
+  [i]
+  (loop [at i
+         above #{i}]
+    (if (zero? at)
+      (conj above at)
+      (recur (quot (dec at) 2) (conj above (quot (dec at) 2))))))
+(defn mat4-translation
+  [[tx ty tz]]
+  (mat4 1 0 0 0 0 1 0 0 0 0 1 0 (or tx 0.0) (or ty 0.0) (or tz 0.0) 1))
+
+
+(defn mat4-scale
+  [[sx sy sz]]
+
+
+(defn node-descriptors
+  "The semantic descriptors a node requests (v11:87), as a set."
+  [node]
+  (let [kind (:op/kind node)
+        material (:material node)
+        fill (:fill node)]
+    (set (concat
+           (when (= :ui/image kind) [:ui/image])
+           (when (and (= :vector/shape kind)
+                      (or (:shadow node) (:backdrop node) (map? fill)
+                          (and (map? (:stroke node)) (contains? (:stroke node) :dash))))
+             [:vector/rich-styling])
+           (when (and (= :text/paragraph kind) (:outline node)) [:text/outlined])
+           (when (and material (some material [:clearcoat :transmission :sheen :emissive]))
+             [:scene/multilayer-pbr])
+           (when (and (= :media/picture kind) (= :live (:mode node))) [:media/live-frames])))))
+(defn structural-diagnostics
+  "The stage 1 diagnostics of world, authored or scoped. A value that
+   cannot be normalized is one structural diagnostic carrying the refusal
+   reason and the node path of the offender."
+  [world]
+  (let [scoped-world (if (and (map? world) (some map? (:roots world [])))
+                       (scoped world)
+                       world)]
+    (try
+      (structure (norm scoped-world nil) {})
+      (catch #?(:cljd Object :clj Throwable :cljs :default) e
+        (if (refusal-reason e)
+          [(refusal-diagnostic (get world world-key ::world) scoped-world e)]
+          (throw e))))))
+
+
+;; -----------------------------------------------------------------------------
+(defn- quaternion-mul
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+p='src/cljc/dao/postgraphics/world.cljc'
+s=open(p).read().replace(':root [qualified-keyword? :address-required]', ''':root [#(or (qualified-keyword? %) (scoped-ref? %)) :address-required]
+   :topology [#{:lines :triangles} :topology-invalid]
+   :vertices [#(and (vector? %) (every? (vecn 3 num?) %)) :vertices-invalid]''').replace(':scene/group #{:units}', ''':scene/group #{:units}
+   :scene/geometry #{:topology :vertices :indices :color}''').replace(':scene/instance [:prototype]', ''':scene/geometry [:topology :vertices]
+   :scene/instance [:prototype]''').replace('{[:scene/panel :shape]', '''{[:scene/geometry :color] [color? :color-invalid]
+   [:scene/panel :shape]''').replace('(keep (fn [k] (get node k)) [:root :content])','''(filter qualified-keyword? [(:root node) (:content node)])''')
+i=s.index('      (when (= :scene/instances kind)',s.index('(defn- check-node'))
+s=s[:i]+'''      (when (and (= :scene/geometry kind) (contains? node :indices))
+        (let [{:keys [topology vertices indices]} node
+              arity (case topology :lines 2 :triangles 3 nil)]
+          (rule (at :indices) :indices :indices-invalid indices
+                (and arity (vector? vertices) (vector? indices)
+                     (every? (vecn arity #(and (integer? %) (<= 0 %) (< % (count vertices))))
+                             indices)))))
+      (when (and (= :view/portal kind) (scoped-ref? (:root node)))
+        (let [[address id] (:root node)
+              scene (get-in w [:nodes id])
+              camera (:camera node)]
+          (concat
+            (rule (at :root) :root :portal-root-mismatch (:root node)
+                  (and (= address (get w world-key)) (= (:root node) (first (:children node)))))
+            (rule (at :root) :root :portal-root-unresolved id scene)
+            (when scene
+              (concat
+                (rule (at :root) :root :portal-root-kind id (= :scene/group (:op/kind scene)))
+                (rule (at :camera) :camera :portal-camera-unresolved camera
+                      (and (= :scene/camera (get-in w [:nodes camera :op/kind]))
+                           (contains? (reachable (:nodes w) [id]) camera))))))))
+'''+s[i:]
+open(p,'w').write(s)
+PY
+rg -A14 'def skeleton|defn.*view' test/dao/postgraphics/world_test.cljc|head -30; rg 'defn.*(sin|cos|atan)' src/cljc/dao/postgraphics/math.cljc; rg 'viewport-3d' test/dao/gui/compiler*" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+(def skeleton
+  "The smallest well-formed World envelope, for trees built in tests."
+  {:dao.postgraphics/world :root/tree
+   :frame 0
+   :dao.postgraphics/profile :profile/menu
+   :clocks {:master :c :anchor-us 0 :c {:tick 0 :hz 60}}
+   :space {:id :space/tree :units :dp :origin :top-left :extent [1 1]}
+   :roots []
+   :nodes {}
+   :definitions []
+   :source :src/tree})
+
+
+(defn node-id-of
+  [i]
+(defn mcos
+(defn msin
+(defn matan2
+(defn singular-2d-transform?
+test/dao/gui/compiler_world_test.cljc:(deftest viewport-3d-emits-view-portal-tapped-before-isolate-world-ops
+test/dao/gui/compiler_world_test.cljc:            [:gui/viewport-3d {:width 320 :height 200
+
+exec
+/bin/zsh -lc "cat >/tmp/u7-inline-scene <<'EOF'
+(defn- world-camera-pose
+  [op]
+  (let [position (or (:camera3d/position op) (:position op))
+        target (or (:camera3d/target op) (:target op))
+        up (or (:camera3d/up op) (:up op) [0 1 0])
+        cross (fn [[a b c] [x y z]] [(- (* b z) (* c y)) (- (* c x) (* a z)) (- (* a y) (* b x))])]
+    (when (or position target (:camera3d/rotation op) (:camera3d/view-matrix op))
+      ;; Camera axes are columns of the world matrix. A look-at faces local -Z.
+      (let [matrix (pg/mat4-invert (pg/camera-view-matrix op))
+            pos (or position (subvec matrix 12 15))
+            [[a d g] [b e h] [c f i]]
+            (if target
+              (let [back (pg/vec3-normalize (mapv - pos target))
+                    right (pg/vec3-normalize (cross up back))]
+                (when (every? zero? right)
+                  (throw (ex-info \"Degenerate viewport camera basis\" {:camera op})))
+                [right (cross back right) back])
+              (mapv #(subvec matrix % (+ % 3)) [0 4 8]))
+            ;; Select the largest quaternion component for stability at half turns.
+            x (- (+ 1 a) e i)
+            y (- (+ 1 e) a i)
+            z (- (+ 1 i) a e)
+            w (+ 1 a e i)
+            largest (max x y z w)
+            q (cond
+                (= largest w) [(- h f) (- c g) (- d b) w]
+                (= largest x) [x (+ b d) (+ c g) (- h f)]
+                (= largest y) [(+ b d) y (+ f h) (- c g)]
+                :else [(+ c g) (+ f h) z (- d b)])
+            scale (* 2 (pg/msqrt largest))]
+        {:position pos :orientation (mapv #(/ % scale) q)}))))
+
+
+(defn- world-lower-scene-ops
+  [st ops cam-op]
+  (let [root (:root st)
+        [st scene-id] (world-alloc-id st \"scene\")
+        [st camera-id] (world-alloc-id st \"camera\")
+        projection (or (:camera3d/projection cam-op) :perspective)
+        pose (world-camera-pose cam-op)
+        camera (cond-> {:op/kind :scene/camera :id camera-id :projection projection
+                        :near (or (:camera3d/near cam-op) (:near cam-op) 0.1)
+                        :far (or (:camera3d/far cam-op) (:far cam-op) 1000)}
+                 pose (assoc :pose pose)
+                 (= :perspective projection)
+                 (assoc :vertical-fov-deg (or (:camera3d/fov cam-op) (:fov-deg cam-op) 60))
+                 (= :orthographic projection)
+                 (assoc :extent [(- (:camera3d/right cam-op) (:camera3d/left cam-op))
+                                 (- (:camera3d/top cam-op) (:camera3d/bottom cam-op))]))
+        [st children]
+        (reduce
+          (fn [[s refs] op]
+            (let [lines? (= :draw3d/lines (:op/kind op))
+                  indices (if lines? (:edges op) (:indices op))
+                  color (if lines? (:color op) (or (:fill op) (:color op)))
+                  [s id] (world-alloc-id s \"geometry\")
+                  node (cond-> {:id id :op/kind :scene/geometry
+                                :topology (if lines? :lines :triangles)
+                                :vertices (:vertices op)}
+                         indices (assoc :indices (vec indices))
+                         color (assoc :color color))]
+              [(world-add-node s node) (conj refs [root id])]))
+          [(world-add-node st camera) [[root camera-id]]]
+          (filter #(#{:draw3d/lines :draw3d/triangles :draw3d/mesh} (:op/kind %)) ops))
+        scene {:id scene-id :op/kind :scene/group :units :metres :children children}]
+    [(world-add-node st scene) [root scene-id] camera-id]))
+
+
+EOF
+python3 - <<'PY'
+p='src/cljc/dao/gui/compiler.cljc'
+s=open(p).read().replace('(defn- world-lower-portal',open('/tmp/u7-inline-scene').read()+'(defn- world-lower-portal')
+a=s.index('        root-ref (or (some #(or (:portal/root')
+b=s.index('                      (world-positive-rect?',a)
+s=s[:a]+'''        external (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
+        cam-op (last (filter #(= :camera3d/set (:op/kind %)) viewport-ops))
+        [st root-ref camera-id]
+        (if external
+          [st (world-qualified-keyword \"portal\" external (name portal-id))
+           (or (:camera/id cam-op) (:id cam-op) :camera/main)]
+          (world-lower-scene-ops st viewport-ops cam-op))
+        portal-node (cond-> {:id portal-id
+                             :op/kind :view/portal
+                             :root root-ref
+                             :camera camera-id
+                             :extent extent}
+                      (not external) (assoc :children [root-ref])
+'''+s[b:]
+open(p,'w').write(s)
+PY
+rg 'view|:view/portal' test/dao/postgraphics/world_test.cljc|tail -15; rg -A6 'defn mat4-invert' src/cljc/dao/postgraphics/math.cljc; rg -A3 ':test |:main-opts' deps.edn |head -25; rg 'view/portal' src/cljc/dao/postgraphics/world.cljc" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+  (let [view (:view (profile/resolve-profile (ft/fixture-profile "menu")
+    (is (= :admitted (:status (admission-for (menu) {:profile-view view}))))
+                                               :op/kind :view/portal
+(defn mat4-invert
+  "Returns the inverse of column-major 16-vec m, rejecting when singular."
+  [m]
+  (let [a00 (nth m 0)
+        a01 (nth m 1)
+        a02 (nth m 2)
+        a03 (nth m 3)
+                           :main-opts ["-m" "btree-bench"]}
+           :test {:extra-paths ["test"]
+                  :extra-deps {io.github.cognitect-labs/test-runner
+                               {:git/tag "v0.5.1" :git/sha "dfb30dd"}
+                               ;; latte-kernel: the LaTTe proof assistant's kernel,
+--
+                  :main-opts ["-m" "cognitect.test-runner"]
+                  :exec-fn cognitect.test-runner.api/test}
+           :nREPL {:extra-paths ["test"]
+                   :extra-deps {nrepl/nrepl {:mvn/version "1.0.0"}
+--
+                   :main-opts ["-m" "nrepl.cmdline" "--middleware" "[cider.nrepl/cider-middleware]"]}
+           :cljs {:extra-paths ["test" "src/dev" "build/antlr/python3/js" "build/antlr/php/js"]
+                  :extra-deps {thheller/shadow-cljs {:mvn/version "3.3.5"}
+                               reagent/reagent {:mvn/version "2.0.1"}
+--
+                  :main-opts ["-m" "cljd.build"]
+                  :cljd/opts {:kind :flutter :main datomworld.demo.main}}
+           :server {:extra-deps {http-kit/http-kit {:mvn/version "2.8.0"}}
+                    :jvm-opts ["-Dconfig=config.clj"]
+                    :main-opts ["-m" "world.server"]}
+           :clj-yin-repl {:main-opts ["-m" "yin.shell.main"]}
+           ;; jolt host configuration (docs/design/yin.repl-jolt-implementation.md
+           ;; §4.2-4.3), run through build/tools/jolt/bin/jolt -Srepro -M:jolt.
+           ;; src/jolt precedes src/cljc so a host override wins; src/clj is
+   :view/portal #{:root :camera :extent :clip :cache-layer?}
+   :view/portal [:root :camera :extent]
+           (when (= :view/portal kind) [:view/portals])
+      (when (and (= :view/portal kind) (scoped-ref? (:root node)))
+
+exec
+/bin/zsh -lc "p=collab/dao-postgraphics/1798080584000-u7-gui-parity.clj
+printf '\\n\\n' >> "'$p
+sed -n '"'4,/"'^  (assert (not= (lines a)/p'"' collab/dao-postgraphics/1798081067000-u7-viewport.clj >> "'$p
+cat >> $p <<'"'EOF'
+  (assert (not= wa wb))
+  (doseq [[x flat w] [[1 a wa] [2 b wb]]]
+    (let [vertices [[0 0 -2] [x 0 -2]]
+          find-node (fn [kind] (first (filter #(= kind (:op/kind %)) (vals (:nodes w)))))
+          geometry (find-node :scene/geometry)
+          portal (find-node :view/portal)
+          [address id :as ref] (:root portal)]
+      (assert (= [{:op/kind :draw3d/lines :vertices vertices}] (lines flat)))
+      (assert (= :lines (:topology geometry)))
+      (assert (= vertices (:vertices geometry)))
+      (assert (= address (get w world/world-key)))
+      (assert (= :scene/group (get-in w [:nodes id :op/kind])))
+      (assert (= ref (first (:children portal))))
+      (assert (not-any? #(= \"portal\" (namespace %)) (:definitions w)))
+      (assert (= [] (world/structural-diagnostics w))))))
+EOF
+clj -Sdeps '{:paths [\"src/cljc\" \"src/clj\" \"test\" \"resources\"]}' -M "'$p' in /Users/sto/workspace/datomworld-u7
+exec
+/bin/zsh -lc "sed -n '2459,2489p' src/cljc/dao/postgraphics/world.cljc; rg -n 'test:cljd|test:cljs|cljd-tests' docs/agents/build-n-test.md|head; head -10 deps.edn; git diff --stat" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+          (rule (at :quad3d) :quad3d :field-required node (contains? node :quad3d))))
+      (when (= :meta/region kind)
+        (rule (at :rect) :meta/region :region-shape-required node
+              (or (contains? node :rect) (contains? node :shape))))
+      (when (= :scene/camera kind)
+        (concat
+          (rule (at :far) :far :far-before-near node (< (:near node) (:far node)))
+          (when (= :perspective (:projection node))
+            (rule (at :vertical-fov-deg) :vertical-fov-deg :field-required node
+                  (contains? node :vertical-fov-deg)))
+          (when (= :orthographic (:projection node))
+            (rule (at :extent) :extent :field-required node (contains? node :extent)))))
+      (mapcat (fn [address]
+                (rule (at :definitions) :definitions :definition-undeclared address
+                      (declared? w closure address)))
+              (sort-by key-order (remove #(contains? (:models view) %) (node-references node))))
+      (when-let [rig (and skin (get closure (:skeleton skin)))]
+        (concat
+          (mapcat (fn [joint]
+                    (rule (at :skin :joints) :skin :joint-unresolved joint
+                          (contains? (:joints rig) joint)))
+                  (:joints skin))
+          (when-let [found (skin-cycle node rig)]
+            [(d (at :skin) :skin :skin-cycle {:chain found})])))
+      (mapcat (fn [[name reference]]
+                (when (and (vector? reference) (= :node (first reference)))
+                  (rule (at :inputs name) :inputs :input-unresolved reference
+                        (contains? (:nodes w) (second reference)))))
+              (:inputs node {}))
+      (mapcat (fn [feature]
+                (rule (at :op/kind) feature :feature-undeclared feature
+16:bb test:cljs         # Node (shadow-cljs :cljs alias), fast: guarded slow bodies print SKIP
+17:bb test:cljd         # Dart (needs flutter on PATH), fast: guarded slow bodies print SKIP
+733:(`clojure -P -M:test:cljs:clojuredart:cljd`) runs in the primary before
+1018:`gen:antlr` (the quick `test:cljs`/`test:cljd` tasks) in the SAME worktree at the
+{:deps {org.clojure/core.async {:mvn/version "1.8.741"}
+        org.clojure/tools.reader {:mvn/version "1.5.0"}
+        ring/ring {:mvn/version "1.14.1"}
+        com.cognitect/transit-clj {:mvn/version "1.0.333"}
+        org.replikativ/boring {:mvn/version "0.1.30"}
+        com.datomic/peer {:mvn/version "1.0.7364"}
+        org.postgresql/postgresql {:mvn/version "42.7.3"}
+        org.clojure/data.json {:mvn/version "2.5.0"}
+        http-kit/http-kit {:mvn/version "2.8.0"}
+        org.jsoup/jsoup {:mvn/version "1.18.3"}
+ .../1798080584000-u7-gui-parity.clj                |  32 +++
+ docs/design/dao.gui.v2.md                          | 270 ++++++++++++++++++++-
+ src/cljc/dao/gui/compiler.cljc                     |  80 +++++-
+ src/cljc/dao/postgraphics/world.cljc               |  32 ++-
+ 4 files changed, 406 insertions(+), 8 deletions(-)
+
+ succeeded in 4574ms:
+Loading initial Timbre config from: :default
+:flat [{:glyph/atlas :dao.gui.interaction-test/atlas, :glyph/mode :coverage, :glyph/quads [{:dst [0 0 10 20], :uv [0 0 1 1]}], :op/kind :draw/glyph-run} {:op/kind :draw/fill-rect, :rect [10 0 10 1], :color [1 0 0 1]}] :paragraphs ({:id :text-0, :op/kind :text/paragraph, :runs [{:text "A", :font :font/sans, :size 14, :weight 700, :italic? true} {:text "漢", :font :font/default, :size 14, :color [1.0 0.0 0.0 1.0]}], :fill [0.0 0.0 0.0 1.0]}) :structural []
+:expected "A漢" :actual "A漢"
+:flat [{:op/kind :draw3d/lines, :vertices [[0 0 -2] [1 0 -2]]}] [{:op/kind :draw3d/lines, :vertices [[0 0 -2] [2 0 -2]]}] :equal-worlds false :portals ({:id :portal-2, :op/kind :view/portal, :root [:root/gui :scene-3], :camera :camera-4, :extent [100.0 50.0], :children [[:root/gui :scene-3]], :clip [:rect [0 0 100 50]]}) :definitions [] :diagnostics [[] []]
+
+exec
+/bin/zsh -lc "sed -n '2488,2495p' src/cljc/dao/postgraphics/world.cljc; rg -n 'only|filter|namespace|ARGS' bin/run-cljd-tests.sh |head; which flutter node dart" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+      (mapcat (fn [feature]
+                (rule (at :op/kind) feature :feature-undeclared feature
+                      (contains? (:features view) feature)))
+              (sort-by key-order (node-features node)))
+      (mapcat (fn [descriptor]
+                (rule (at :op/kind) descriptor :capability-undeclared descriptor
+                      (contains? (:capabilities view) descriptor)))
+              (sort-by key-order (node-descriptors node))))))
+rg: bin/run-cljd-tests.sh: IO error for operation on bin/run-cljd-tests.sh: No such file or directory (os error 2)
+/Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/flutter
+/Users/sto/.nvm/versions/node/v26.1.0/bin/node
+/Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/dart
+
+codex
+The parity probe passed. Changing the endpoint now changes the World, both Worlds have empty structural diagnostics, and the text check still returns `A漢`. I’ll add regression tests for malformed geometry, local references, camera placement, and Merkle rebuilds.
+exec
+/bin/zsh -lc "cat >>test/dao/postgraphics/world_test.cljc <<'EOF'
+
+
+(def inline-world
+  (assoc skeleton :roots [:root]
+         :nodes {:root {:id :root :op/kind :view/portal :extent [100 50]
+                        :root [:root/tree :scene] :camera :lens
+                        :children [[:root/tree :scene]]}
+                 :scene {:id :scene :op/kind :scene/group :units :metres
+                         :children [[:root/tree :lens] [:root/tree :line]]}
+                 :lens {:id :lens :op/kind :scene/camera :projection :perspective
+                        :vertical-fov-deg 60 :near 1 :far 10}
+                 :line {:id :line :op/kind :scene/geometry :topology :lines
+                        :vertices [[0 0 -2] [1 0 -2]] :indices [[0 1]] :color [1 0 0 1]}}))
+
+
+(defn inline-reasons
+  [world]
+  (mapv :reason (w/semantic world {:features #{:view/portals}} {})))
+
+
+(deftest inline-geometry-has-topology-specific-indices
+  (is (= [] (w/structural-diagnostics inline-world)))
+  (is (= [] (inline-reasons inline-world)))
+  (is (= [] (inline-reasons (update-in inline-world [:nodes :line] dissoc :indices :color))))
+  (let [tri (update-in inline-world [:nodes :line] merge
+                       {:topology :triangles :indices [[0 1 2]]
+                        :vertices [[0 0 0] [0 1 0] [1 0 0]]})]
+    (is (= [] (inline-reasons tri)))
+    (is (= [:indices-invalid] (inline-reasons (assoc-in tri [:nodes :line :indices] [[0 1]])))))
+  (doseq [[k value reason] [[:topology :points :topology-invalid]
+                            [:vertices [[0 1] [1 2]] :vertices-invalid]
+                            [:indices [[0 1 0]] :indices-invalid]
+                            [:indices [[-1 0]] :indices-invalid]
+                            [:indices [[0 2]] :indices-invalid]
+                            [:indices [[0 0.5]] :indices-invalid]
+                            [:color [1 0 0] :color-invalid]]]
+    (is (some #{reason} (inline-reasons (assoc-in inline-world [:nodes :line k] value))))))
+
+
+(deftest local-portal-resolves-only-its-own-embedded-scene
+  (is (empty? (w/node-references (get-in inline-world [:nodes :root]))))
+  (doseq [[path value reason]
+          [[[:root :root] :scene :address-required]
+           [[:root :root] [:root/other :scene] :portal-root-mismatch]
+           [[:root :root] [:root/tree :missing] :portal-root-unresolved]
+           [[:scene :op/kind] :ui/group :portal-root-kind]
+           [[:root :camera] :line :portal-camera-unresolved]
+           [[:root :camera] :missing :portal-camera-unresolved]]]
+    (is (some #{reason} (inline-reasons (assoc-in inline-world (into [:nodes] path) value)))))
+  (let [sibling (-> inline-world
+                    (assoc-in [:nodes :scene :children] [[:root/tree :line]])
+                    (update-in [:nodes :root :children] conj [:root/tree :lens]))]
+    (is (= [:portal-camera-unresolved] (inline-reasons sibling)))
+    (is (some #{:portal-root-mismatch}
+              (inline-reasons (update-in sibling [:nodes :root :children] #(vec (reverse %)))))))
+  (testing \"a scoped reference is never followed through the external closure\"
+    (is (= [] (w/semantic inline-world {:features #{:view/portals}}
+                          {[:root/tree :scene] {:nodes {:back {:content :root/tree}}})))))
+
+
+(deftest embedded-geometry-participates-in-the-ordinary-merkle-tree
+  (let [warm (w/merkleize (w/merkle-open) inline-world :all)
+        moved (assoc-in inline-world [:nodes :line :vertices 1 0] 2)
+        rebuilt (w/merkleize (:merkle warm) moved {:nodes #{:line}})]
+    (is (not= (:address warm) (:address rebuilt)))
+    (is (= (full-address moved) (:address rebuilt)))
+    (is (= (:address warm)
+           (full-address (assoc-in inline-world [:nodes :line :vertices 1 0] 1.0))))))
+EOF
+clj -M:test -n dao.postgraphics.world-test" in /Users/sto/workspace/datomworld-u7
+ exited 1 in 3065ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+Syntax error reading source at (dao/postgraphics/world_test.cljc:1689:87).
+Unmatched delimiter: )
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-1608391068327814856.edn
+
+exec
+/bin/zsh -lc "rg -n 'test:cljd|run-cljd|test:cljs' bb.edn|head -18; rg -n 'test|ns-regexp' shadow-cljs.edn|head; ls -d */bin/run-cljd*; rg 'defn-? nodes-of-kind' test/dao/gui/compiler_world_test.cljc" in /Users/sto/workspace/datomworld-u7
+ succeeded in 34ms:
+376:   ;; The Node lanes (test:cljs and its variants) depend on this task, so the
+395:   ;; `bb test:cljs` without it skips those tests with a printed notice
+430:  test:cljs {:doc "Node tests, fast: dao.test-slow guarded bodies print SKIP; needs the Node REPL build"
+434:  test:cljd {:doc "Dart tests, fast: aggregated shards via src/dev/cljd_agg.clj; guarded bodies print SKIP"
+482:        :depends [build:yin-repl-peer build:yin-repl-node test:clj test:cljs test:cljd]}
+28:          :test {:target :node-test
+29:                 :output-to "target/node-tests.js"
+34:                 ;; AND direct `node ... --test=...` shard invocations.
+zsh:1: no matches found: */bin/run-cljd*
+(defn- nodes-of-kind
+
+exec
+/bin/zsh -lc "nl -ba test/dao/postgraphics/world_test.cljc |tail -24; sed -n '430,443p' bb.edn; head -34 src/dev/cljd_agg.clj; ls -l target/node-tests.js" in /Users/sto/workspace/datomworld-u7
+ exited 1 in 0ms:
+  1676	           [[:root :root] [:root/tree :missing] :portal-root-unresolved]
+  1677	           [[:scene :op/kind] :ui/group :portal-root-kind]
+  1678	           [[:root :camera] :line :portal-camera-unresolved]
+  1679	           [[:root :camera] :missing :portal-camera-unresolved]]]
+  1680	    (is (some #{reason} (inline-reasons (assoc-in inline-world (into [:nodes] path) value)))))
+  1681	  (let [sibling (-> inline-world
+  1682	                    (assoc-in [:nodes :scene :children] [[:root/tree :line]])
+  1683	                    (update-in [:nodes :root :children] conj [:root/tree :lens]))]
+  1684	    (is (= [:portal-camera-unresolved] (inline-reasons sibling)))
+  1685	    (is (some #{:portal-root-mismatch}
+  1686	              (inline-reasons (update-in sibling [:nodes :root :children] #(vec (reverse %)))))))
+  1687	  (testing "a scoped reference is never followed through the external closure"
+  1688	    (is (= [] (w/semantic inline-world {:features #{:view/portals}}
+  1689	                          {[:root/tree :scene] {:nodes {:back {:content :root/tree}}})))))
+  1690	
+  1691	
+  1692	(deftest embedded-geometry-participates-in-the-ordinary-merkle-tree
+  1693	  (let [warm (w/merkleize (w/merkle-open) inline-world :all)
+  1694	        moved (assoc-in inline-world [:nodes :line :vertices 1 0] 2)
+  1695	        rebuilt (w/merkleize (:merkle warm) moved {:nodes #{:line}})]
+  1696	    (is (not= (:address warm) (:address rebuilt)))
+  1697	    (is (= (full-address moved) (:address rebuilt)))
+  1698	    (is (= (:address warm)
+  1699	           (full-address (assoc-in inline-world [:nodes :line :vertices 1 0] 1.0))))))
+  test:cljs {:doc "Node tests, fast: dao.test-slow guarded bodies print SKIP; needs the Node REPL build"
+             :depends [check:node-discovery build:yin-repl-node]
+             :task (shell "clj -M:cljs -m shadow.cljs.devtools.cli compile test")}
+
+  test:cljd {:doc "Dart tests, fast: aggregated shards via src/dev/cljd_agg.clj; guarded bodies print SKIP"
+             :depends [build:yin-repl-peer]
+             :task (shell "bb src/dev/cljd_agg.clj")}
+
+  ;; Every test, slow ones included (about 20+ minutes on the JVM).
+  test:all:clj {:doc "Every JVM test, ^:slow included (20+ minutes); for unattended runs"
+                :depends [build:yin-repl-node gen:antlr]
+                :task (shell "clojure -M:test")}
+
+  test:all:cljs {:doc "Every Node test, guarded slow bodies included (sets DATOM_SLOW_TESTS=1)"
+(ns cljd-agg
+  "Dart test runner that aggregates the generated test files.
+
+   `flutter test` loads every generated *_test.dart separately (about 7.5 s
+   each). This runner compiles the test namespaces through the cljd tool,
+   groups the generated files into a few shard files that import them and call
+   each `main`, and runs `flutter test` on the shards only. Shards live under
+   build/, never under test/, so a plain `cljd test` never runs them twice.
+
+   Run with babashka:
+     bb src/dev/cljd_agg.clj [--slow-only | --slow-regex | --only NS,NS...]
+   --slow-only restricts the run to the namespaces that use dao.test-slow/guard.
+   A namespace in that set with no generated Dart file is fatal.
+   --only compiles and runs only the given test namespaces (bb test:changed,
+   bb test:sub); one with no generated Dart file is fatal too, EXCEPT a
+   JVM-only namespace: one whose every deftest sits behind a reader
+   conditional that excludes ClojureDart (for example
+   dao.data.sorted-user-type-test). The cljd tool compiles such a namespace as
+   a plain library (lib/cljd-out/<ns>.dart exists) and emits no test file;
+   that is reported and skipped, never fatal. A namespace that produced
+   neither file is still fatal.
+   --slow-regex prints, for bb.edn, an anchored alternation of those
+   namespaces with its dots already escaped for embedding in an EDN string
+   (shadow-cljs --config-merge); it is not a ready-to-use regex. It exits 1
+   when no namespace uses the guard, so a slow lane cannot be vacuous.
+   DATOM_SLOW_TESTS is inherited from the environment."
+  (:require
+    [babashka.fs :as fs]
+    [babashka.process :as p]
+    [clojure.string :as str]))
+
+
+(def test-root "test")
+(def out-root "test/cljd-out")
+ls: target/node-tests.js: No such file or directory
+
+exec
+/bin/zsh -lc "sed -i '' '1689s/}}}/}}}}/' test/dao/postgraphics/world_test.cljc
+clj -M:test -n dao.postgraphics.world-test" in /Users/sto/workspace/datomworld-u7
+exec
+/bin/zsh -lc "cat >>test/dao/gui/compiler_world_test.cljc <<'EOF'
+
+
+(def inline-camera
+  {:op/kind :camera3d/set :camera3d/projection :perspective
+   :camera3d/fov 90 :camera3d/near 1 :camera3d/far 10
+   :camera3d/position [0 0 1] :target [0 0 0] :up [0 1 0]})
+
+
+(deftest inline-viewport-preserves-authored-lines-in-its-portal-subtree
+  (let [form (fn [x]
+               [:gui/viewport-3d {:width 100 :height 50
+                                  :ops [inline-camera
+                                        {:op/kind :draw3d/lines :vertices [[0 0 -2] [x 0 -2]]}]}])
+        [wa wb] (mapv #(compiler/compile-world (form %) nil {} base-caps) [1 2])]
+    (is (not= wa wb))
+    (doseq [[x w] [[1 wa] [2 wb]]]
+      (let [flat (compiler/compile-ui (form x) nil {} base-caps)
+            lines (filter #(= :draw3d/lines (:op/kind %)) flat)
+            portal (first (nodes-of-kind w :view/portal))
+            [address id :as ref] (:root portal)
+            scene (get-in w [:nodes id])
+            camera (get-in w [:nodes (:camera portal)])
+            geom (first (nodes-of-kind w :scene/geometry))]
+        (is (= [:root] (:roots w)))
+        (is (= (get w world/world-key) address))
+        (is (= [ref] (:children portal)))
+        (is (= :scene/group (:op/kind scene)))
+        (is (= #{[address (:id camera)] [address (:id geom)]} (set (:children scene))))
+        (is (= :scene/camera (:op/kind camera)))
+        (is (= [:perspective 90 1 10] (mapv camera [:projection :vertical-fov-deg :near :far])))
+        (is (= {:position [0 0 1] :orientation [0.0 0.0 0.0 1.0]} (:pose camera)))
+        (is (= :lines (:topology geom)))
+        (is (= [[0 0 -2] [x 0 -2]] (:vertices geom) (:vertices (first lines))))
+        (is (empty? (:definitions w)))
+        (is (= [] (world/structural-diagnostics w)))))))
+
+
+(deftest inline-viewport-maps-edges-and-triangle-lists
+  (let [vertices [[0 0 0] [1 0 0] [0 1 0]]
+        color [1 0 0 1]
+        ops [inline-camera
+             {:op/kind :draw3d/lines :vertices vertices :edges [[0 2]] :color color}
+             {:op/kind :draw3d/triangles :vertices vertices :indices [[0 1 2]] :fill color}
+             {:op/kind :draw3d/mesh :vertices vertices :indices [[2 1 0]] :color color}]
+        w (compiler/compile-world [:gui/viewport-3d {:width 100 :height 50 :ops ops}] nil {} base-caps)
+        scene (first (nodes-of-kind w :scene/group))
+        nodes (map #(get-in w [:nodes (second %)]) (:children scene))]
+    (is (= [[:lines [[0 2]] vertices color]
+            [:triangles [[0 1 2]] vertices color]
+            [:triangles [[2 1 0]] vertices color]]
+           (mapv (juxt :topology :indices :vertices :color)
+                 (filter #(= :scene/geometry (:op/kind %)) nodes))))
+    (is (= [] (world/structural-diagnostics w)))))
+EOF
+clj -M:test -n dao.gui.compiler-world-test" in /Users/sto/workspace/datomworld-u7
+ succeeded in 3106ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.gui.compiler-world-test
+
+Ran 13 tests containing 114 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "sed -n '28,42p' shadow-cljs.edn; rg 'ns-regexp' bb.edn | head; which bb; ls .dart_tool/package_config.json node_modules/.bin/shadow-cljs; git status --short" in /Users/sto/workspace/datomworld-u7
+ succeeded in 41ms:
+          :test {:target :node-test
+                 :output-to "target/node-tests.js"
+                 ;; V8 defaults to ~984 KiB: recursive guest frames and the
+                 ;; serializers of captured continuations can exhaust it before
+                 ;; Python's 1000-frame guard. 6 MiB fits Linux's 8 MiB native
+                 ;; stack. Re-exec before loading CLJS, covering shadow autorun
+                 ;; AND direct `node ... --test=...` shard invocations.
+                 :prepend "if (!process.execArgv.includes('--stack-size=6144')) { const child = require('child_process').spawnSync(process.execPath, [...process.execArgv, '--stack-size=6144', ...process.argv.slice(1)], {stdio: 'inherit'}); if (child.error) throw child.error; if (child.signal) process.kill(process.pid, child.signal); else process.exit(child.status); }"
+                 :autorun true}
+
+          :vm-bench {:target :node-script
+                     :main bench.yin-vm-bench/-main
+                     :output-to "target/vm-bench.js"}
+
+          :yin-repl {:target :node-script
+  {:doc "Babashka-only, no natives: scan deps.edn :paths + :cljs :extra-paths for .cljc/.cljs namespaces outside test/ matching shadow-cljs.edn :test :ns-regexp (default -test$); fail before Node discovery can load JVM-only code. Rename the ns or guard it with reader conditionals. Self-test: bb src/dev/check_node_discovery_test.clj"
+                                 (str "{:ns-regexp \"" re "\"}")))}
+/Users/sto/.local/share/mise/installs/babashka/1.13.225/bb
+ls: node_modules/.bin/shadow-cljs: No such file or directory
+.dart_tool/package_config.json
+ M collab/dao-postgraphics/1798080584000-u7-gui-parity.clj
+ M docs/design/dao.gui.v2.md
+ M src/cljc/dao/gui/compiler.cljc
+ M src/cljc/dao/postgraphics/world.cljc
+ M test/dao/gui/compiler_world_test.cljc
+ M test/dao/postgraphics/world_test.cljc
+
+exec
+/bin/zsh -lc "clj -M:test -r '"'^dao'"\\.gui\\.compiler.*-test"'$'"'" in /Users/sto/workspace/datomworld-u7
+exec
+/bin/zsh -lc "clj -M:cljs -m shadow.cljs.devtools.cli compile test --config-merge '{:ns-regexp \""'^dao[.]gui[.]compiler.*-test$"}'"'" in /Users/sto/workspace/datomworld-u7
+exec
+/bin/zsh -lc 'bb src/dev/cljd_agg.clj --only dao.gui.compiler-world-test,dao.gui.compiler-cljd-test' in /Users/sto/workspace/datomworld-u7
+ succeeded in 4119ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.gui.compiler-test
+
+Testing dao.gui.compiler-world-test
+
+Ran 47 tests containing 227 assertions.
+0 failures, 0 errors.
+
+ exited 1 in 5384ms:
+Loading initial Timbre config from: :default
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+SLF4J(W): Class path contains SLF4J bindings targeting slf4j-api versions 1.7.x or earlier.
+SLF4J(W): Ignoring binding found at [jar:file:/Users/sto/.m2/repository/org/slf4j/slf4j-simple/1.7.36/slf4j-simple-1.7.36.jar!/org/slf4j/impl/StaticLoggerBinder.class]
+SLF4J(W): See https://www.slf4j.org/codes.html#ignoredBindings for an explanation.
+/Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/internal/update_engine_version.sh: line 71: /Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/cache/engine.stamp.tmp.32182: Operation not permitted
+/Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/internal/update_engine_version.sh: line 78: /Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/cache/engine.realm: Operation not permitted
+/Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/internal/update_engine_version.sh: line 71: /Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/cache/engine.stamp.tmp.32205: Operation not permitted
+/Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/internal/update_engine_version.sh: line 78: /Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/cache/engine.realm: Operation not permitted
+/Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/internal/update_engine_version.sh: line 71: /Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/cache/engine.stamp.tmp.32228: Operation not permitted
+/Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/internal/update_engine_version.sh: line 78: /Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/cache/engine.realm: Operation not permitted
+/Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/internal/update_engine_version.sh: line 71: /Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/cache/engine.stamp.tmp.32251: Operation not permitted
+/Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/internal/update_engine_version.sh: line 78: /Users/sto/.local/share/mise/installs/flutter/3.52.0-0.2.pre/bin/cache/engine.realm: Operation not permitted
+Execution error at cljd.compiler/mk-live-analyzer-info (compiler.cljc:214).
+EOF while reading
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-618867152326162784.edn
+Exception in thread "Thread-0" java.lang.RuntimeException: Operation not permitted (sysctl failed)
+cljd compile failed, exit 1
+
+exec
+/bin/zsh -lc "rg 'slow|100000|10000|dotimes' test/dao/postgraphics/world_test.cljc; git diff --check; git diff src/cljc/dao/postgraphics/world.cljc |tail -60" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+      (is (= 45 (:tick (:c (w/advance (assoc-in base [:c :rate] [1 2]) 1000000)))))
+      (is (= 135 (:tick (:c (w/advance (assoc-in base [:c :rate] [3 2]) 1000000)))))
+      (is (= 90 (:tick (:c (w/advance base 1000000))))))))
+        counts (loop [world (heap-tree 10000)
+    (is (= 10000 (:rehashed first)) "the first frame is the full rebuild")
+    (is (every? #(= (- 10000 (:rehashed %)) (:reused %)) later)
+                            (dotimes [row rows]
+              :limits {:nodes 100000 :children 100 :depth 10}
+    :scene/group #{:units}
++   :scene/geometry #{:topology :vertices :indices :color}
+    :scene/instance #{:prototype :attributes :skin :morphs :material}
+    :scene/instances #{:prototype :placements :prior :alpha :count :attributes :material}
+    :light/spot #{:pose :cone-deg :lumens :color :shadows}
+@@ -1899,6 +1902,7 @@
+    :meta/region [:op/meta]
+    :view/portal [:root :camera :extent]
+    :view/surface [:identity :extent]
++   :scene/geometry [:topology :vertices]
+    :scene/instance [:prototype]
+    :scene/instances [:prototype :placements]
+    :light/spot [:pose :cone-deg :lumens]
+@@ -2349,7 +2353,7 @@
+    same frame (v11:156): `[root ... root]`, or nil."
+   [w closure]
+   (let [edges (fn [address]
+-                (vec (mapcat (fn [node] (keep (fn [k] (get node k)) [:root :content]))
++                (vec (mapcat (fn [node] (filter qualified-keyword? [(:root node) (:content node)]))
+                              (vals (if (= address (get w world-key))
+                                      (:nodes w)
+                                      (:nodes (get closure address) {}))))))]
+@@ -2391,7 +2395,8 @@
+ 
+ (def kind-rules
+   "The rules that replace `value-rules` for one kind's key."
+-  {[:scene/panel :shape] [(fn [x] (contains? #{:cylinder :quad} x)) :panel-shape-invalid]
++  {[:scene/geometry :color] [color? :color-invalid]
++   [:scene/panel :shape] [(fn [x] (contains? #{:cylinder :quad} x)) :panel-shape-invalid]
+    [:ui/image :orientation]
+    [(fn [x]
+       (contains? #{:identity :flip-x :rotate-180 :flip-y
+@@ -2425,6 +2430,27 @@
+       (when known
+         (mapcat (fn [k] (rule (at k) k :field-required (get node k) (contains? node k)))
+                 (required-node-keys kind)))
++      (when (and (= :scene/geometry kind) (contains? node :indices))
++        (let [{:keys [topology vertices indices]} node
++              arity (case topology :lines 2 :triangles 3 nil)]
++          (rule (at :indices) :indices :indices-invalid indices
++                (and arity (vector? vertices) (vector? indices)
++                     (every? (vecn arity #(and (integer? %) (<= 0 %) (< % (count vertices))))
++                             indices)))))
++      (when (and (= :view/portal kind) (scoped-ref? (:root node)))
++        (let [[address id] (:root node)
++              scene (get-in w [:nodes id])
++              camera (:camera node)]
++          (concat
++            (rule (at :root) :root :portal-root-mismatch (:root node)
++                  (and (= address (get w world-key)) (= (:root node) (first (:children node)))))
++            (rule (at :root) :root :portal-root-unresolved id scene)
++            (when scene
++              (concat
++                (rule (at :root) :root :portal-root-kind id (= :scene/group (:op/kind scene)))
++                (rule (at :camera) :camera :portal-camera-unresolved camera
++                      (and (= :scene/camera (get-in w [:nodes camera :op/kind]))
++                           (contains? (reachable (:nodes w) [id]) camera))))))))
+       (when (= :scene/instances kind)
+         (rule (at :count) :count :count-required node
+               (pos? (or (instance-count w closure node) 0))))
+
+exec
+/bin/zsh -lc 'bb src/dev/cljd_agg.clj --only dao.gui.compiler-world-test,dao.gui.compiler-cljd-test' in /Users/sto/workspace/datomworld-u7
+ succeeded in 17902ms:
+Loading initial Timbre config from: :default
+[:test] Compiling ...
+========= Running Tests =======================
+no "source-map-support" (run "npm install source-map-support --save-dev" to get it)
+SHADOW import error /Users/sto/workspace/datomworld-u7/.shadow-cljs/builds/test/dev/out/cljs-runtime/shadow.js.shim.module$$noble$hashes$blake3.js
+/Users/sto/workspace/datomworld-u7/target/node-tests.js:67
+    throw e;
+    ^
+
+Error: Cannot find module '@noble/hashes/blake3.js'
+Require stack:
+- /Users/sto/workspace/datomworld-u7/target/node-tests.js
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1502:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1073:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1097:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1118:12)
+    at Module._load (node:internal/modules/cjs/loader:1287:25)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.require (node:internal/modules/cjs/loader:1602:12)
+    at require (node:internal/modules/helpers:191:16)
+    at /Users/sto/workspace/datomworld-u7/.shadow-cljs/builds/test/dev/out/cljs-runtime/shadow.js.shim.module$$noble$hashes$blake3.js:3:100
+    at global.SHADOW_IMPORT (/Users/sto/workspace/datomworld-u7/target/node-tests.js:64:44) {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: [ '/Users/sto/workspace/datomworld-u7/target/node-tests.js' ]
+}
+
+Node.js v26.1.0
+===============================================
+[:test] Build completed. (85 files, 84 compiled, 0 warnings, 4.74s)
+
+exec
+/bin/zsh -lc "ls package*; head -35 package.json; ls -d node_modules ../*/node_modules/@noble/hashes 2>/dev/null|head; git status -sb; sed -n '558,585p' test/dao/postgraphics/world_test.cljc" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+package-lock.json
+package.json
+{
+  "name": "datomworld",
+  "version": "0.0.1",
+  "private": true,
+  "devDependencies": {
+    "shadow-cljs": "3.3.5"
+  },
+  "dependencies": {
+    "@codemirror/lang-php": "^6.0.2",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/theme-one-dark": "^6.1.3",
+    "@nextjournal/lang-clojure": "^1.0.0",
+    "@noble/hashes": "2.4.0",
+    "antlr4": "4.13.2",
+    "codemirror": "^6.0.2",
+    "ol": "^6.6.1",
+    "punycode": "^2.3.1",
+    "react": "^17.0.2",
+    "react-dom": "^17.0.2",
+    "ws": "^8.18.0"
+  },
+  "description": "A world built on data",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "SEE LICENSE IN LICENSE-EXCEPTION"
+}
+../datomworld-p3-u5-replay/node_modules/@noble/hashes
+../datomworld-stream-pipe/node_modules/@noble/hashes
+../datomworld-wp-w0a/node_modules/@noble/hashes
+../datomworld-yinvm-mob-agy/node_modules/@noble/hashes
+../datomworld-yinvm-mob-deepseek/node_modules/@noble/hashes
+../datomworld-yinvm-mob-qwen/node_modules/@noble/hashes
+../datomworld/node_modules/@noble/hashes
+../dw-bootstrap-gap1/node_modules/@noble/hashes
+../lambdacart/node_modules/@noble/hashes
+../wt-daostar-m2-s0/node_modules/@noble/hashes
+## feat/u7-retirement...origin/feat/u7-retirement
+ M collab/dao-postgraphics/1798080584000-u7-gui-parity.clj
+ M docs/design/dao.gui.v2.md
+ M src/cljc/dao/gui/compiler.cljc
+ M src/cljc/dao/postgraphics/world.cljc
+ M test/dao/gui/compiler_world_test.cljc
+ M test/dao/postgraphics/world_test.cljc
+
+(deftest reused-child-digests-yield-exactly-the-root-of-a-full-canonical-rebuild
+  (loop [world (heap-tree 63)
+         merkle (w/merkle-open)
+         tick 0]
+    (if (= tick 40)
+      (is (= (:address merkle) (full-address world)) "the last increment")
+      (let [leaf (node-id-of (+ 31 (mod (* 7 tick) 32)))
+            moved (assoc-in world [:nodes leaf :transform] [:translate tick 1])
+            result (w/merkleize merkle moved {:nodes #{leaf}})]
+        (is (= (:address result) (full-address moved)) (str "tick " tick))
+        (when (pos? tick)
+          (is (<= (count (get-in result [:rehashed :nodes])) 12)
+              (str "tick " tick ": the leaf and its at most five ancestors")))
+        (recur moved (:merkle result) (inc tick))))))
+
+
+(deftest wide-fields-chunk-into-a-bounded-branching-tree
+  (let [rows (mapv (fn [r] [r 1 2 3]) (range 200))
+        store (w/intern-store)
+        whole (w/chunk-address store rows)
+        moved (assoc rows 7 [7 9 9 9])]
+    (is (= 4 (count (:leaves whole))) "ceil(200 / 64) leaves")
+    (is (= 5 (:rehashed whole)) "four leaves and the node above them")
+    (is (= (:address whole) (:address (w/chunk-address store rows))))
+    (is (not= (:address whole) (:address (w/chunk-address store moved))))
+    (let [incremental (w/chunk-address (:store whole) moved
+                                       {:rows rows :leaves (:leaves whole)})]
+
+codex
+The JVM compiler suite passed all 47 tests. The Node build compiled, but its runner couldn’t find `@noble/hashes`. I’ll supply the pinned dependency in a temporary directory and rerun it. The World suite and Dart tests are still running.
+exec
+/bin/zsh -lc 'd=$(mktemp -d); echo $d; npm install --prefix "$d" --offline --ignore-scripts --no-audit @noble/hashes@2.4.0 && NODE_PATH="$d/node_modules" node target/node-tests.js' in /Users/sto/workspace/datomworld-u7
+ exited 1 in 317ms:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/tmp.nVjVMgI5zG
+npm error code ENOTCACHED
+npm error request to https://registry.npmjs.org/@noble%2fhashes failed: cache mode is 'only-if-cached' but no cached response is available.
+npm error Log files were not written due to an error writing to the directory: /Users/sto/.npm/_logs
+npm error You can rerun the command with `--loglevel=verbose` to see the logs in your terminal
+
+ succeeded in 66376ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.postgraphics.world-test
+
+Ran 68 tests containing 1214 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc 'd=$(mktemp -d); mkdir -p "$d/@noble"; for p in ../*/node_modules/@noble/hashes; do if grep -q '"'\"version\": \"2.4.0\"' \""'$p/package.json"; then cp -R "$p" "$d/@noble/"; break; fi; done; NODE_PATH="$d" node target/node-tests.js' in /Users/sto/workspace/datomworld-u7
+ succeeded in 247ms:
+no "source-map-support" (run "npm install source-map-support --save-dev" to get it)
+
+Testing dao.gui.compiler-cljs-test
+
+Testing dao.gui.compiler-world-test
+
+Ran 14 tests containing 115 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "git status -sb; git diff --stat; rg -n 'keyword \"portal\"|world-lower-scene-ops|world-lower-portal' src/cljc/dao/gui/compiler.cljc; rg -n 'defn.*scoped-ref|:projection \\[' src/cljc/dao/postgraphics/world.cljc; git remote -v |cut -c1-80" in /Users/sto/workspace/datomworld-u7
+ succeeded in 35ms:
+## feat/u7-retirement...origin/feat/u7-retirement
+ M .flutter-plugins-dependencies
+ M collab/dao-postgraphics/1798080584000-u7-gui-parity.clj
+ M docs/design/dao.gui.v2.md
+ M pubspec.lock
+ M src/cljc/dao/gui/compiler.cljc
+ M src/cljc/dao/postgraphics/world.cljc
+ M test/dao/gui/compiler_world_test.cljc
+ M test/dao/postgraphics/world_test.cljc
+ .flutter-plugins-dependencies                      |   2 +-
+ .../1798080584000-u7-gui-parity.clj                |  32 +++
+ docs/design/dao.gui.v2.md                          | 270 ++++++++++++++++++++-
+ pubspec.lock                                       |  48 ++--
+ src/cljc/dao/gui/compiler.cljc                     |  80 +++++-
+ src/cljc/dao/postgraphics/world.cljc               |  32 ++-
+ test/dao/gui/compiler_world_test.cljc              |  53 ++++
+ test/dao/postgraphics/world_test.cljc              |  68 ++++++
+ 8 files changed, 552 insertions(+), 33 deletions(-)
+2036:(defn- world-lower-scene-ops
+2071:(defn- world-lower-portal
+2080:          [st (world-qualified-keyword "portal" external (name portal-id))
+2082:          (world-lower-scene-ops st viewport-ops cam-op))
+2185:                  [st vp-ref] (world-lower-portal st (:rect op) vp-ops inner-ops)]
+632:(defn- scoped-ref?
+1834:   :projection [(fn [x] (contains? #{:perspective :orthographic} x)) :projection-invalid]
+origin	git@github.com:sonwh98/datomworld.git (fetch)
+origin	git@github.com:sonwh98/datomworld.git (push)
+
+ succeeded in 29990ms:
+Loading initial Timbre config from: :default
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+SLF4J(W): Class path contains SLF4J bindings targeting slf4j-api versions 1.7.x or earlier.
+SLF4J(W): Ignoring binding found at [jar:file:/Users/sto/.m2/repository/org/slf4j/slf4j-simple/1.7.36/slf4j-simple-1.7.36.jar!/org/slf4j/impl/StaticLoggerBinder.class]
+SLF4J(W): See https://www.slf4j.org/codes.html#ignoredBindings for an explanation.
+Resolving dependencies...
+Downloading packages...
++ _fe_analyzer_shared 67.0.0 (112.0.0 available)
++ analyzer 6.4.1 (14.8.0 available)
++ async 2.13.1
++ collection 1.19.1
++ convert 3.1.2
++ crypto 3.0.8
++ file 7.0.1
++ glob 2.2.0
++ meta 1.19.0
++ package_config 2.2.0 (3.0.0 available)
++ path 1.9.1
++ pub_semver 2.2.1
++ source_span 1.10.2
++ string_scanner 1.4.1
++ term_glyph 1.2.2
++ typed_data 1.4.0
++ watcher 1.2.1
++ yaml 3.1.4
+Changed 18 dependencies!
+3 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+
+=== Compiling cljd.core to Dart 3 ===
+
+=== Compiling to Dart... === @11:11:08
+  dao.gui.compiler-cljd-test
+  dao.gui.compiler-world-test
+DYNAMIC WARNING: can't resolve member []= on target type dynamic of library dart:core  (no source location)
+Compilation succeeded - You rock! 🤘 @11:11:12
+Running 2 test files in 2 shards
+00:00 +0: loading /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart
+00:00 +0: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/diegetic-3d-emits-scene-panel-tapped-before-emit-offscreen-passes
+00:00 +1: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/diegetic-3d-emits-scene-panel-tapped-before-emit-offscreen-passes
+00:00 +2: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/compile-world-emits-scoped-world-and-leaves-compile-ui-identical
+00:00 +3: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/shaped-text-emits-semantic-paragraphs-without-atlas-leaks
+00:00 +4: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/geometry-only-shaping-preserves-rich-text-and-editor-content
+00:00 +5: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/compile-world-images-name-content-and-require-sink-coverage
+00:00 +6: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/inline-viewport-maps-edges-and-triangle-lists
+00:00 +7: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/styled-shapes-coalesce-shadow-backdrop-blend-and-rounded-rect
+00:00 +8: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/compile-world-output-admits-through-layer-1-stage-1-and-2
+00:00 +9: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/foreign-surface-emits-view-surface-without-platform-view-leak
+00:00 +10: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/clips-transforms-overlays-and-function-roots-emit-valid-worlds
+00:00 +11: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/inline-viewport-preserves-authored-lines-in-its-portal-subtree
+00:00 +12: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/compile-world-enforces-duplicate-interactive-target-rejection
+00:00 +13: /Users/sto/workspace/datomworld-u7/build/cljd-agg/shard_0_test.dart: null dao.gui.compiler-world-test/viewport-3d-emits-view-portal-tapped-before-isolate-world-ops
+00:00 +14: All tests passed!
+
+codex
+The World suite passed all 68 tests, including the hangar and menu fixtures. Node and Dart each passed 14 compiler tests. I’ll revert the two files Flutter regenerated, check the staged diff, and push only the five requested files.
+exec
+/bin/zsh -lc 'git diff -- .flutter-plugins-dependencies pubspec.lock | git apply -R
+git add -- collab/dao-postgraphics/1798080584000-u7-gui-parity.clj src/cljc/dao/gui/compiler.cljc src/cljc/dao/postgraphics/world.cljc test/dao/gui/compiler_world_test.cljc test/dao/postgraphics/world_test.cljc && git diff --cached --check && git diff --cached --stat && git status -sb' in /Users/sto/workspace/datomworld-u7
+ succeeded in 65ms:
+ .../1798080584000-u7-gui-parity.clj                | 32 +++++++++
+ src/cljc/dao/gui/compiler.cljc                     | 80 ++++++++++++++++++++--
+ src/cljc/dao/postgraphics/world.cljc               | 32 ++++++++-
+ test/dao/gui/compiler_world_test.cljc              | 53 ++++++++++++++
+ test/dao/postgraphics/world_test.cljc              | 68 ++++++++++++++++++
+ 5 files changed, 258 insertions(+), 7 deletions(-)
+## feat/u7-retirement...origin/feat/u7-retirement
+M  collab/dao-postgraphics/1798080584000-u7-gui-parity.clj
+ M docs/design/dao.gui.v2.md
+M  src/cljc/dao/gui/compiler.cljc
+M  src/cljc/dao/postgraphics/world.cljc
+M  test/dao/gui/compiler_world_test.cljc
+M  test/dao/postgraphics/world_test.cljc
+
+exec
+/bin/zsh -lc 'git commit -m "Embed inline GUI viewport geometry and cameras under scoped World portals" && git push origin HEAD:refs/heads/feat/u7-retirement && git status -sb && git rev-parse HEAD' in /Users/sto/workspace/datomworld-u7
+ succeeded in 7609ms:
+Running formatters on staged files...
+Formatting complete.
+[feat/u7-retirement 11631373] Embed inline GUI viewport geometry and cameras under scoped World portals
+ 5 files changed, 258 insertions(+), 7 deletions(-)
+To github.com:sonwh98/datomworld.git
+   e570b3a38..116313738  HEAD -> feat/u7-retirement
+## feat/u7-retirement...origin/feat/u7-retirement
+ M docs/design/dao.gui.v2.md
+1163137386923a4b2bd4ec0397cb1ab1d760e48b
+
+codex
+Implemented §9 and pushed commit `116313738` to `feat/u7-retirement`.
+
+Inline viewport geometry and cameras now live under scoped portal children. Explicit scene references remain unchanged. Graph and Merkle machinery are untouched.
+
+**Verification passed**
+
+| Suite | Tests | Assertions | Failures | Errors |
+|---|---:|---:|---:|---:|
+| World — JVM | 68 | 1,214 | 0 | 0 |
+| Compiler World — JVM | 13 | 114 | 0 | 0 |
+| Full GUI compiler — JVM | 47 | 227 | 0 | 0 |
+| GUI compiler — Node | 14 | 115 | 0 | 0 |
+| GUI compiler — Dart | 14 | — | 0 | 0 |
+
+**Parity probe** exited 0.
+
+```clojure
+:expected "A漢" :actual "A漢"
+:equal-worlds false
+:root [:root/gui :scene-3]
+:children [[:root/gui :scene-3]]
+:definitions []
+:diagnostics [[] []]
+```
+
+All six viewport assertions passed. Hangar, menu, and authored-text preservation remain green.
+
+No requested lane was unavailable. Node used a temporary copy of the pinned dependency. The pre-existing design-document edit remains uncommitted. No master operations performed.
+tokens used
+50,686
+Implemented §9 and pushed commit `116313738` to `feat/u7-retirement`.
+
+Inline viewport geometry and cameras now live under scoped portal children. Explicit scene references remain unchanged. Graph and Merkle machinery are untouched.
+
+**Verification passed**
+
+| Suite | Tests | Assertions | Failures | Errors |
+|---|---:|---:|---:|---:|
+| World — JVM | 68 | 1,214 | 0 | 0 |
+| Compiler World — JVM | 13 | 114 | 0 | 0 |
+| Full GUI compiler — JVM | 47 | 227 | 0 | 0 |
+| GUI compiler — Node | 14 | 115 | 0 | 0 |
+| GUI compiler — Dart | 14 | — | 0 | 0 |
+
+**Parity probe** exited 0.
+
+```clojure
+:expected "A漢" :actual "A漢"
+:equal-worlds false
+:root [:root/gui :scene-3]
+:children [[:root/gui :scene-3]]
+:definitions []
+:diagnostics [[] []]
+```
+
+All six viewport assertions passed. Hangar, menu, and authored-text preservation remain green.
+
+No requested lane was unavailable. Node used a temporary copy of the pinned dependency. The pre-existing design-document edit remains uncommitted. No master operations performed.

@@ -1,0 +1,798 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgpu-terminal
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a47c-3395-7002-a2bf-18243db12a11
+--------
+user
+RENAME per owner directive: the WGPU driver/stage namespace yang.postgraphics.wgpu (src/cljc/yang/postgraphics/wgpu.cljc — transform/stage/evaluate/project, the dao.nao.wgpu terminal adapter) becomes yang.postgraphics.wgpu-terminal (file wgpu-terminal.cljc) — it is the TERMINAL adapter, not the GPU device itself.
+
+SCOPE (minimal-churn, owner-precise):
+1. Rename ns yang.postgraphics.wgpu -> yang.postgraphics.wgpu-terminal; move src/cljc/yang/postgraphics/wgpu.cljc -> src/cljc/yang/postgraphics/wgpu-terminal.cljc.
+2. Update every reference to the DRIVER ns: requires/aliases of [yang.postgraphics.wgpu :as ...] across src/ test/ demo/ tools/, and fully-qualified yang.postgraphics.wgpu/transform|stage|evaluate|project|address calls. Grep census first; DO NOT rename the SUB-NAMESPACES — yang.postgraphics.wgpu.shaders.*, .composer, .scene, .packing, .text, .ui, .xr, .compute, .media keep their names (they are the shared shader/compilation library; only the terminal adapter ns moves).
+3. Update docs mentions of the driver ns: docs/design/dao.postgraphics.v11.md (§1 'yang.postgraphics.wgpu compiles it to the command vocabulary', §5.0 area) — v11 is normative; keep the edits mechanical (ns name only).
+4. Watch for name-collision gotchas: the sub-ns yang.postgraphics.wgpu.shaders is still required by the renamed ns itself — its requires stay (yang.postgraphics.wgpu.shaders.* refs are sub-ns refs, unchanged). Also demo/p1_shaders_demo.clj uses yang.postgraphics.wgpu.shaders.depth (sub-ns — unchanged).
+5. Tests: test/yang/postgraphics/* referencing the driver ns — update; do not weaken any test.
+6. Sanity: the ns requires [dao.stream.flow :as flow] and [dao.stream.pipe :as pipe] (the migrated evaluate) — keep as-is.
+
+Self-verify (exact outputs): the full compile of the renamed ns; clojure -M:test -n yang.postgraphics.stage-test; dao.stream.flow-test; dao.stream.pipe-test; grep census showing zero remaining bare driver-ns references (sub-ns refs excluded). Report the census before/after.
+
+Commit on feat/wgpu-terminal-rename and push. NO master ops.
+codex
+I’ll check the branch and count driver references first, then verify the rename with the requested compile and tests. Clojure normally maps namespace hyphens to filename underscores, so I’ll check how this repo handles that.
+exec
+/bin/zsh -lc "git status -sb; git remote -v; rg -n 'delegat|commit|test|symlink|naming' docs/design/datom.world.md | head -30; rg --pcre2 'yang\\.postgraphics\\.wgpu(?"'![.'"\\w-])' -c; rg -n 'yang\\.postgraphics\\.wgpu(\\s|/|["'`'"\\]])' docs/design/dao.postgraphics.v11.md; which clojure; ls -l src/cljc/yang/postgraphics/ | head -25" in /Users/sto/workspace/datomworld-wgpu-terminal
+ succeeded in 1632ms:
+## feat/wgpu-terminal-rename...origin/master
+origin	git@github.com:sonwh98/datomworld.git (fetch)
+origin	git@github.com:sonwh98/datomworld.git (push)
+2:description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+78:- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+109:See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+128:  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+144:- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+146:- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+public/assets/postgraphics-on-yang-pipeline.svg:1
+src/cljc/dao/postgraphics/uast.cljc:1
+public/chp/blog/daostar-unified-app-development.blog:2
+public/chp/blog/postgraphics-on-yang.blog:2
+test/yang/postgraphics/wgpu_test.cljc:1
+test/yang/postgraphics/stage_test.cljc:1
+src/cljc/yang/postgraphics/wgpu.cljc:1
+docs/design/dao.html.md:2
+src/cljc/yang/postgraphics/catalog.cljc:1
+collab/dao-star/1797878786616-architect-dao-html-and-daostar-alignment-review-r2.gpt-6.3-astra.stdout.log:1
+collab/dao-star/1797877825647-architect-dao-html-and-daostar-alignment-review.gpt-6.2-astra.stdout.log:2
+collab/dao-star/1797878786616-architect-dao-html-and-daostar-alignment-review-r2.prompt.md:1
+docs/design/dao.postgraphics.v11.md:4
+docs/design/dao.nao.wgpu.md:1
+docs/design/dao.stream.flow.v2.md:2
+docs/design/dao.stream.flow.v2.consistency-ruling.md:1
+collab/dao-star/1797882007973-architect-dao-html-and-daostar-alignment-review-r3.gpt-6.3-astra.stdout.log:1
+collab/dao-postgraphics/1797924000000-engineer-wgpu-pipe-evaluate.codex.resume2.log:8
+collab/dao-postgraphics/1797567747000-engineer-p2-wave-d2-exit-minimal.gpt-6.2-sol.stdout.log:1
+collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.codex.stdout.log:8
+collab/dao-postgraphics/1797946000000-reviewer-docs-sweeps.gemini-4-neon-high.stdout.log:1
+collab/dao-postgraphics/1797661549000-engineer-p2-wave-d2-w2-fix.gpt-6.2-sol.stdout.log:1
+collab/dao-postgraphics/1797924000000-engineer-wgpu-pipe-evaluate.codex.resume3.log:14
+collab/dao-postgraphics/1797380700000-engineer-p2-wave-a-r5.gpt-6.2-sol.stdout.log:1
+collab/dao-postgraphics/1797373800000-engineer-p2-wave-c.gpt-6.3-astra.stdout.log:11
+collab/dao-postgraphics/daostar-demo-snapshot/src/daostar_demo/gpu.clj:1
+collab/dao-postgraphics/1797924000000-engineer-wgpu-pipe-evaluate.codex.resume.log:6
+collab/dao-postgraphics/1797685334000-engineer-open-gpu-impl.gpt-6.2-sol.stdout.log:2
+collab/dao-postgraphics/1797234300000-architect-postgraphics-v11-review-r2.glm-5.4.findings.md:1
+collab/dao-postgraphics/1797234300000-graphics-engineer-postgraphics-v11-review-r2.qwen4-max.stdout.log:1
+collab/dao-postgraphics/1797385000000-engineer-daostar-peer-demo.gpt-6.2-sol.stdout.log:6
+collab/dao-postgraphics/1797924000000-engineer-wgpu-pipe-evaluate.codex.stdout.log:20
+collab/dao-postgraphics/1797664151000-planner-p3-scope-digest.qwen-cli.stdout.log:1
+collab/dao-postgraphics/1797922500000-engineer-interpreter-definition-sweep.codex.stdout.log:2
+collab/dao-postgraphics/1797564472000-engineer-p2-wave-d1-cutover.gpt-6.2-sol.stdout.log:3
+collab/dao-postgraphics/1797928200000-reviewer-wgpu-pipe-evaluate.gemini-4-neon-high.findings.md:6
+collab/dao-postgraphics/1797701651000-engineer-u1-codec-codex.gpt-6.2-sol.stdout.log:1
+collab/dao-postgraphics/1797238100000-architect-postgraphics-v11-rev2-1.gpt-6.3-astra.stdout.log:4
+collab/dao-postgraphics/1797717600000-engineer-p3-u4-warp-correctness.gpt-6.2-sol.stdout.log:1
+collab/dao-postgraphics/1797936000000-architect-flow-v2-consistency-pass2.codex.stdout.log:7
+collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.prompt.md:2
+collab/dao-postgraphics/1797565899000-engineer-nao-wgpu-fold-fixes.gpt-6.2-sol.stdout.log:3
+collab/dao-postgraphics/1797238100000-architect-postgraphics-v11-rev2-1.prompt.md:1
+collab/dao-postgraphics/1797364200000-orchestrator-p2-gate-tracker.md:1
+collab/dao-postgraphics/1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md:2
+collab/dao-postgraphics/1797373800000-reviewer-p2-wave-c.qwen4-max.findings.md:1
+collab/dao-postgraphics/1797564382000-engineer-nao-wgpu-stream-fold.gpt-6.2-sol.stdout.log:8
+collab/dao-postgraphics/1797352138-engineer-p2-custody.gpt-6.2-sol.stdout.log:4
+collab/dao-postgraphics/1797234300000-architect-postgraphics-v11-review-r2.glm-5.4.stdout.log:1
+collab/dao-postgraphics/1797234300000-graphics-engineer-postgraphics-v11-review-r2.qwen4-max.findings.md:1
+collab/dao-postgraphics/1797648577000-engineer-sharded-cljs-r3.gpt-6.2-sol.stdout.log:1
+collab/dao-postgraphics/1797924000000-engineer-wgpu-pipe-evaluate.prompt.md:3
+collab/dao-postgraphics/1797375600000-engineer-p2-wave-a-r4.gemini-4-neon.findings.md:1
+collab/dao-postgraphics/1797234300000-v11-rev2-signoff.prompt.md:2
+collab/dao-postgraphics/1797321046236-graphics-engineer-p1-shared-shaders.gpt-6.2-sol.stdout.log:1
+collab/dao-postgraphics/1797535037000-architect-dao-stream-wgpu-review.qwen4-max.findings.md:1
+collab/dao-postgraphics/1797934000000-engineer-flow-v2-ruling-apply.codex.stdout.log:10
+collab/dao-postgraphics/dao.stream.wgpu.draft-original.md:2
+collab/dao-postgraphics/1797928000000-engineer-pipe-macro.codex.stdout.log:6
+collab/dao-postgraphics/1797914376161-stream-engineer-wgpu-dao-stream-flow.spec-review.codex.stdout.log:16
+collab/dao-postgraphics/1797234200000-architect-postgraphics-v11-yang-framing.prompt.md:4
+collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md:5
+collab/dao-postgraphics/1797938000000-engineer-pipe-a11y-rework.codex.stdout.log:8
+collab/dao-postgraphics/1797648167000-engineer-wave-c-p3-hardening.gpt-6.2-sol.stdout.log:1
+collab/dao-postgraphics/1797928200000-reviewer-wgpu-pipe-evaluate.gemini-4-neon-high.stdout.log:1
+collab/dao-postgraphics/1797932000000-architect-flow-v2-consistency.codex.stdout.log:11
+collab/dao-postgraphics/1797928200000-reviewer-wgpu-pipe-evaluate.fixround.codex.log:11
+collab/dao-postgraphics/1797730000000-engineer-closeout-prep.gpt-6.2-sol.stdout.log:1
+collab/dao-postgraphics/1797234200000-architect-postgraphics-v11-yang-framing.gpt-6.3-astra.stdout.log:5
+collab/dao-postgraphics/1797713100000-engineer-p3-u2-seam-ffi.gpt-6.2-sol.stdout.log:1
+collab/dao-postgraphics/1797914376161-stream-engineer-wgpu-dao-stream-flow.prompt.md:3
+collab/dao-postgraphics/1797535881000-reviewer-dao-stream-wgpu-gpt.gpt-6.1-sol.stdout.log:4
+collab/dao-postgraphics/1797946000000-reviewer-docs-sweeps.gemini-4-neon-high.findings.md:4
+11:Yang traditionally houses syntax frontends (syntax → Yin UAST). This design widens its charter to **pure `dao.stream`-to-`dao.stream` compilers (IR_A → IR_B)**. The transforms are pure. Drivers own cursors, append operations and scheduling. The universal visual IR plays the role of Yin UAST for graphics. `yang.postgraphics.wgpu` compiles it to the command vocabulary of `dao.nao.wgpu`. Any terminal implementing the negotiated WGPU contract can execute that stream without a graphics frontend.
+38:             └─ yang.postgraphics.wgpu inputs
+318:Callers construct a pipeline expression with `dao.stream.flow/pipe`, placing any upstream stages before `(yang.postgraphics.wgpu/stage generation pins)`, and pass `{:streams declarations}` and that expression to `dao.stream.flow/evaluate`. Consumers inspect the named output and settlement disposition; any caller-bound egress log receives provisional appends directly during pumping.
+493:| Retire/delete | W `web/gpu.cljs`, `web/gpu/{device,draw,lifecycle,resources}.cljs`, `web/pipeline.cljs` and `web/wgsl.cljs` | Replace browser renderer, resource cache and `dispatch` with `yang.postgraphics.wgpu` and thin executor. Retain browser shell in W `web.cljs` and isolate `web/{xr,platform_view}.cljs` host bindings |
+/opt/homebrew/bin/clojure
+total 72
+-rw-r--r--@  1 sto  staff   1280 Dec 24 02:58 a11y.cljc
+-rw-r--r--@  1 sto  staff   6160 Dec 24 02:58 catalog.cljc
+-rw-r--r--@  1 sto  staff   2259 Dec 24 02:58 interaction.cljc
+-rw-r--r--@  1 sto  staff   1594 Dec 24 02:58 software.cljc
+drwxr-xr-x@ 11 sto  staff    352 Dec 24 02:58 wgpu
+-rw-r--r--@  1 sto  staff  15307 Dec 24 02:58 wgpu.cljc
+
+exec
+/bin/zsh -lc "ls -d src test tools demo; rg -n --pcre2 'yang\\.postgraphics\\.wgpu(?"'![.'"\\w-])|yang/postgraphics/wgpu\\.cljc' src test demo tools docs/design/dao.postgraphics.v11.md | cut -c1-130; head -30 src/cljc/yang/postgraphics/wgpu.cljc; rg 'test|cljc' deps.edn | head -20; git ls-files -s src | grep "'^120000 | head' in /Users/sto/workspace/datomworld-wgpu-terminal
+ succeeded in 157ms:
+demo
+src
+test
+tools
+docs/design/dao.postgraphics.v11.md:11:Yang traditionally houses syntax frontends (syntax → Yin UAST). This design widens its char
+docs/design/dao.postgraphics.v11.md:38:             └─ yang.postgraphics.wgpu inputs
+docs/design/dao.postgraphics.v11.md:317:The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu.cljc) compiles **one lossless inp
+docs/design/dao.postgraphics.v11.md:318:Callers construct a pipeline expression with `dao.stream.flow/pipe`, placing any upstream 
+docs/design/dao.postgraphics.v11.md:493:| Retire/delete | W `web/gpu.cljs`, `web/gpu/{device,draw,lifecycle,resources}.cljs`, `web
+test/yang/postgraphics/wgpu_test.cljc:6:            [yang.postgraphics.wgpu :as gpu]
+test/yang/postgraphics/stage_test.cljc:7:            [yang.postgraphics.wgpu :as gpu]))
+src/cljc/dao/postgraphics/uast.cljc:9:   `yang.postgraphics.wgpu`, or the CPU evaluator that oracles it) can
+src/cljc/yang/postgraphics/wgpu.cljc:1:(ns yang.postgraphics.wgpu
+src/cljc/yang/postgraphics/catalog.cljc:9:            [yang.postgraphics.wgpu :as wgpu]))
+(ns yang.postgraphics.wgpu
+  "Portable material specialization and finite compilation stages."
+  (:require [clojure.string :as str]
+            [dao.host.bytes :as bytes]
+            [dao.host.float :as float]
+            [dao.host.hash :as hash]
+            [dao.host.integer :as integer]
+            [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
+            [yang.postgraphics.wgpu.shaders.source :as source]
+            [yang.postgraphics.wgpu.ui :as ui]
+            [yang.postgraphics.wgpu.text :as text]
+            [yang.postgraphics.wgpu.packing :as packing]
+            [dao.stream.flow :as flow]))
+
+
+(defn- check
+  [ok reason]
+  (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+
+
+(defn- normalized
+  [v]
+  (cond
+    (number? v)
+    (do (check (and (float/finite? (double v)) (<= -9007199254740991 v 9007199254740991)) :number)
+        (if (float/integral? (double v)) (integer/trunc-native (double v)) v))
+    (vector? v) (mapv normalized v)
+    (or (set? v) (map? v))
+    (let [result (if (map? v)
+ :paths ["src/clj" "src/cljc" "src/cljs" "src/cljd"
+           :test {:extra-paths ["test"]
+                  :extra-deps {io.github.cognitect-labs/test-runner
+                  ;; before it can raise Python's RecursionError, so the same tests
+                  ;; clojure.test's printer on shiva (verified green at -Xss64m;
+                  :main-opts ["-m" "cognitect.test-runner"]
+                  :exec-fn cognitect.test-runner.api/test}
+           :nREPL {:extra-paths ["test"]
+           :cljs {:extra-paths ["test" "src/dev" "build/antlr/python3/js" "build/antlr/php/js"]
+           :cljd {:extra-paths ["test"]
+           ;; src/jolt precedes src/cljc so a host override wins; src/clj is
+           :jolt {:replace-paths ["src/jolt" "src/cljc" "src/clj"]
+           ;; composed after :jolt (-M:jolt:jolt-test): the oracle tests and
+           ;; src/dev (src/dev/jolt_test_runner.clj and its sentinel)
+           :jolt-test {:extra-paths ["test" "src/dev"]}
+           ;; DIAGNOSTIC only (-M:jolt:jolt-diag:jolt-test): a jolt stand-in
+           ;; precede test (src/dev/jolt_diag/dao/jing/cbor_fixtures.cljc);
+           {:extra-paths ["test" "src/dev"]
+           :oracle {:extra-paths ["src/dev" "test"]
+;; clj -M:test
+
+exec
+/bin/zsh -lc "rg 'pipe|evaluate' src/cljc/yang/postgraphics/wgpu.cljc; ls test/dao/stream/*pipe* src/cljc/dao/stream/*pipe*; git log -1 --oneline; git branch -a | grep -E 'pipe|flow|wgpu' | head -25; rg 'yang\\.postgraphics\\.wgpu\\b' src test demo tools docs/design/dao.postgraphics.v11.md -o --pcre2 -r '"'$0'"' | wc -l; rg 'yang\\.postgraphics\\.wgpu\\.[a-z]' src test demo tools docs/design/dao.postgraphics.v11.md -o | wc -l" in /Users/sto/workspace/datomworld-wgpu-terminal
+ succeeded in 50ms:
+zsh:1: no matches found: src/cljc/dao/stream/*pipe*
+093e35549 docs(agents): restricted roster per owner directive — codex / qwen code cli / agy only for all roles; glm/deepseek/muse out of routing; bench updated
++ codex/dao-space-indexer-flow
++ feat/dao-stream-pipe
++ feat/flow-v2-consistency
++ feat/flow-v2-forward-fix
++ feat/pipe-macro
+  feat/postgraphics-v11-nao-wgpu-p2-polish
+* feat/wgpu-terminal-rename
++ feat/wgpu-upgrade-prep
+  fix/wgpu-renderer-dart
+  remotes/origin/dao-flow
+  remotes/origin/docs/nao-wgpu-stream-fold
+  remotes/origin/feat/dao-stream-pipe
+  remotes/origin/feat/flow-v2-consistency
+  remotes/origin/feat/flow-v2-forward-fix
+  remotes/origin/feat/pipe-macro
+  remotes/origin/feat/postgraphics-v11-nao-wgpu-p2-polish
+  remotes/origin/feat/wgpu-upgrade-prep
+  remotes/origin/fix/wgpu-renderer-dart
+  remotes/origin/fix/wgpu-renderer-dart-i32
+      95
+      85
+
+exec
+/bin/zsh -lc "git log --all --oneline -8 -- src/cljc/yang/postgraphics/wgpu.cljc; git log --oneline -6; ls test/dao/stream; git branch -vv | grep -E 'feat/(wgpu|flow|dao-stream-pipe|pipe-macro)'; rg --pcre2 'yang\\.postgraphics\\.wgpu(?"'!'"\\.\\w)' src test demo tools docs/design/dao.postgraphics.v11.md -o" in /Users/sto/workspace/datomworld-wgpu-terminal
+ succeeded in 129ms:
+8b7c7d8c2 merge: ns consolidation — dao.stream.pipe removed; pipe + evaluate live in dao.stream.flow (A11 surface); refs consolidated; stage_test via flow/evaluate
+c15c2a01d Consolidate pipe and evaluate in dao.stream.flow
+d308c29f4 refactor(wgpu): remove the pass-through evaluate wrapper — callers use dao.stream.pipe/evaluate directly (concept-budget law: the wrapper reduced to existing concepts)
+8ab7d30a5 Separate declarative pipe expressions from A11 stream evaluation and migrate WGPU
+3e6c5f8f7 Migrate WGPU generation reduction and provisional output to dao.stream.pipe
+b6647de6f feat(nao-wgpu): complete the atomic stream cutover
+1cc0fd044 feat(yang.postgraphics): add layer 2 catalog, siblings, and cadence composer
+093e35549 docs(agents): restricted roster per owner directive — codex / qwen code cli / agy only for all roles; glm/deepseek/muse out of routing; bench updated
+fd09f5a1b fix(dao.nao.wgpu): device requires restored (boundary/stream for valid-facts?) — composition probe green
+899190459 refactor(dao.nao.wgpu): the composition API is real in dao.nao.wgpu (moved from device) — device keeps validation mechanics; requires cleaned; owner correction applied (kept ns, not a pure delegate)
+c237f7d66 docs(collab): tracker — OWNER RATIFICATION received; U7 execution authorized and beginning
+6ce0c2bc6 docs(collab): tracker — flow v2 forward-fix confirmed-fixed and merged; design session fully closed
+d226d11a3 merge: flow v2 forward-fix — all three agy reviews CONFIRMED-FIXED (from-seq P1-1/P1-2, A11 surface P0-1/P0-2/P1-1..6, macro redesign P1-A/P2-A/P2-B regression reinstatement)
+apply_test.cljc
+base64_test.cljc
+ble
+ble_test.cljc
+cbor_test.cljc
+cbor_test.cljd
+chunks_test.cljc
+codec_fixtures_test.cljc
+codec_test.cljc
+conformance.cljc
+datagram
+datagram_test.cljc
+flow_test.cljc
+forward_test.cljc
+http
+http_test.clj
+journal
+journal_test.cljc
+literal_test.cljc
+loopback_net.cljc
+memory_log_test.cljc
+middleware_test.cljc
+observe_test.cljc
+observer_test.cljc
+pipe_test.cljc
+remote_channel_test.cljc
+remote_meet_test.cljc
+remote_pair_test.cljc
+remote_route_test.cljc
+remote_test.cljc
+ringbuffer_test.cljc
+rpc_test.cljc
+seq_test.cljc
+transit_test.cljc
+udp_dht_test.jolt
+udp_raw_test.cljc
+udp_test.cljc
+waitset
+waitset_test.cljc
+ws
+ws_codec_test.cljc
+ws_codec_test.cljd
+ws_project_corpus.cljc
+ws_project_cross_jvm_test.clj
+ws_project_cross_node_test.cljs
+ws_project_jvm_test.clj
+ws_project_peer.cljc
+ws_project_test.cljc
+ws_test.cljc
++ feat/dao-stream-pipe                        fd09f5a1b (/Users/sto/workspace/datomworld-stream-pipe) [origin/feat/dao-stream-pipe: ahead 44] fix(dao.nao.wgpu): device requires restored (boundary/stream for valid-facts?) — composition probe green
++ feat/flow-v2-consistency                    30d6c5fe7 (/Users/sto/workspace/datomworld-flow-v2-consistency) [origin/feat/flow-v2-consistency] Apply Architect consistency ruling to DaoStream Flow v2 and clarify stream composition
++ feat/flow-v2-forward-fix                    d42baff0c (/Users/sto/workspace/datomworld-flow-v2-fix) [origin/feat/flow-v2-forward-fix] fix(flow): read-input! propagates from-seq A10 type refusals (::string-input/::not-seqable) instead of swallowing into :partial :interrupted (from-seq review P1-1); public-surface assertion includes the ratified stateful constructor — flow 27/211 green
++ feat/pipe-macro                             97114a9ba (/Users/sto/workspace/datomworld-pipe-macro) [origin/feat/pipe-macro] Integrate stateful reducers and runtime stream resolution in dao.stream.pipe
+* feat/wgpu-terminal-rename                   093e35549 [origin/master] docs(agents): restricted roster per owner directive — codex / qwen code cli / agy only for all roles; glm/deepseek/muse out of routing; bench updated
++ feat/wgpu-upgrade-prep                      d0aa6ad72 (/Users/sto/workspace/datomworld-wgpu-upgrade-prep) [origin/feat/wgpu-upgrade-prep] Record section 6.5 migration evidence and post-U7 verification gates
+docs/design/dao.postgraphics.v11.md:yang.postgraphics.wgpu
+docs/design/dao.postgraphics.v11.md:yang.postgraphics.wgpu
+docs/design/dao.postgraphics.v11.md:yang.postgraphics.wgpu
+docs/design/dao.postgraphics.v11.md:yang.postgraphics.wgpu
+src/cljc/dao/postgraphics/uast.cljc:yang.postgraphics.wgpu
+test/yang/postgraphics/wgpu_test.cljc:yang.postgraphics.wgpu
+test/yang/postgraphics/wgpu_test.cljc:yang.postgraphics.wgpu
+test/yang/postgraphics/stage_test.cljc:yang.postgraphics.wgpu
+src/cljc/yang/postgraphics/wgpu.cljc:yang.postgraphics.wgpu
+src/cljc/yang/postgraphics/catalog.cljc:yang.postgraphics.wgpu
+
+codex
+I found 9 bare driver references and 85 subnamespace references in scope. This branch already consolidated `pipe` and `evaluate` into `dao.stream.flow`, so I’ll preserve its existing requires. I’ll use the requested hyphenated filename and add an underscore symlink for Clojure’s loader.
+exec
+/bin/zsh -lc "set -e
+mv src/cljc/yang/postgraphics/wgpu.cljc src/cljc/yang/postgraphics/wgpu-terminal.cljc
+perl -pi -e 's/yang\\.postgraphics\\.wgpu(?"'![.'"\\w-])/yang.postgraphics.wgpu-terminal/g; s|yang/postgraphics/wgpu\\.cljc|yang/postgraphics/wgpu-terminal.cljc|g' src/cljc/yang/postgraphics/{wgpu-terminal,catalog}.cljc src/cljc/dao/postgraphics/uast.cljc test/yang/postgraphics/{wgpu,stage}_test.cljc docs/design/dao.postgraphics.v11.md
+ln -s wgpu-terminal.cljc src/cljc/yang/postgraphics/wgpu_terminal.cljc
+d="'$(mktemp -d); echo "$d"; clojure -M -e "(binding [*compile-path* '"\\\""'$d'"\\\"] (compile 'yang.postgraphics.wgpu-terminal))\"" in /Users/sto/workspace/datomworld-wgpu-terminal
+ succeeded in 3861ms:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/tmp.mbaYP12QjM
+Loading initial Timbre config from: :default
+yang.postgraphics.wgpu-terminal
+
+exec
+/bin/zsh -lc 'for ns in yang.postgraphics.stage-test dao.stream.flow-test dao.stream.pipe-test yang.postgraphics.wgpu-test; do echo "$ns"; clojure -M:test -n "$ns"; echo "exit $?"; done' in /Users/sto/workspace/datomworld-wgpu-terminal
+exec
+/bin/zsh -lc "git status --short; git diff -U0 | grep -E '"'^[-+][''^-+]'"' | cut -c1-95; head -4 test/dao/stream/pipe_test.cljc; rg 'wgpu\\.cljc' src test demo tools docs/design/dao.postgraphics.v11.md | head" in /Users/sto/workspace/datomworld-wgpu-terminal
+ succeeded in 493ms:
+ M docs/design/dao.postgraphics.v11.md
+ M src/cljc/dao/postgraphics/uast.cljc
+ M src/cljc/yang/postgraphics/catalog.cljc
+ D src/cljc/yang/postgraphics/wgpu.cljc
+ M test/yang/postgraphics/stage_test.cljc
+ M test/yang/postgraphics/wgpu_test.cljc
+?? src/cljc/yang/postgraphics/wgpu-terminal.cljc
+?? src/cljc/yang/postgraphics/wgpu_terminal.cljc
+-Yang traditionally houses syntax frontends (syntax → Yin UAST). This design widens its charter
++Yang traditionally houses syntax frontends (syntax → Yin UAST). This design widens its charter
+-             └─ yang.postgraphics.wgpu inputs
++             └─ yang.postgraphics.wgpu-terminal inputs
+-The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu.cljc) compiles **one lossless input p
+-Callers construct a pipeline expression with `dao.stream.flow/pipe`, placing any upstream stag
++The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu-terminal.cljc) compiles **one lossles
++Callers construct a pipeline expression with `dao.stream.flow/pipe`, placing any upstream stag
+-| Retire/delete | W `web/gpu.cljs`, `web/gpu/{device,draw,lifecycle,resources}.cljs`, `web/pip
++| Retire/delete | W `web/gpu.cljs`, `web/gpu/{device,draw,lifecycle,resources}.cljs`, `web/pip
+-   `yang.postgraphics.wgpu`, or the CPU evaluator that oracles it) can
++   `yang.postgraphics.wgpu-terminal`, or the CPU evaluator that oracles it) can
+-            [yang.postgraphics.wgpu :as wgpu]))
++            [yang.postgraphics.wgpu-terminal :as wgpu]))
+-(ns yang.postgraphics.wgpu
+-  "Portable material specialization and finite compilation stages."
+-  (:require [clojure.string :as str]
+-            [dao.host.bytes :as bytes]
+-            [dao.host.float :as float]
+-            [dao.host.hash :as hash]
+-            [dao.host.integer :as integer]
+-            [dao.jing :as jing]
+-            [dao.nao.wgpu.command :as command]
+-            [yang.postgraphics.wgpu.shaders.source :as source]
+-            [yang.postgraphics.wgpu.ui :as ui]
+-            [yang.postgraphics.wgpu.text :as text]
+-            [yang.postgraphics.wgpu.packing :as packing]
+-            [dao.stream.flow :as flow]))
+-(defn- check
+-  [ok reason]
+-  (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+-(defn- normalized
+-  [v]
+-  (cond
+-    (number? v)
+-    (do (check (and (float/finite? (double v)) (<= -9007199254740991 v 9007199254740991)) :num
+-        (if (float/integral? (double v)) (integer/trunc-native (double v)) v))
+-    (vector? v) (mapv normalized v)
+-    (or (set? v) (map? v))
+-    (let [result (if (map? v)
+-                   (into {} (map (fn [[k value]] [(normalized k) (normalized value)])) v)
+-                   (into #{} (map normalized) v))]
+-      (check (= (count result) (count v)) :duplicate-key)
+-      result)
+-    :else v))
+-(defn address
+-  [value]
+-  (jing/segment-key (normalized value)))
+-(defn- program
+-  [id wgsl bindings]
+-  (check (<= 1 (count (command/utf8 wgsl)) command/wgsl-max) :module-size)
+-  {:dao.nao.wgpu/op :dao.nao.wgpu/program
+-   :dao.nao.wgpu/id id
+-   :dao.nao.wgpu/wgsl wgsl
+-   :dao.nao.wgpu/digest (jing/blake3 wgsl)
+-   :dao.nao.wgpu/bindings bindings
+-   :dao.nao.wgpu/vertex []})
+-(defn- type-name
+-  [t]
+-  (cond
+-    (#{:f32 :i32 :u32 :bool} t) (name t)
+-    (and (vector? t) (= 3 (count t)) (= :f32 (second t)) (#{2 3 4} (last t)))
+-    (case (first t)
+-      :vec (str "vec" (last t) "<f32>")
+-      :mat (str "mat" (last t) "x" (last t) "<f32>")
+-      (check false :type))
+-    :else (check false :type)))
+-(defn- literal
+-  [t x]
+-  (case t
+-    :f32 (do (check (and (number? x) (<= -3.40282346e38 x 3.40282346e38)) :literal)
+-             (if (zero? x) "0.0f"
+-                 (let [[digits exp] (float/float-digits (double x))]
+-                   (str (when (neg? x) "-") digits "e" (- (inc exp) (count digits)) "f"))))
+-    :bool (do (check (boolean? x) :literal) (str x))
+-    (:i32 :u32) (do (check (and (integer? x) (if (= t :i32) (<= -2147483648 x 2147483647)
+-                                                 (<= 0 x 4294967295))) :literal)
+-                    (str x (if (= t :i32) "i" "u")))
+-    (let [ty (type-name t)]
+-      (check (and (vector? x) (= (count x) (if (= :mat (first t)) (* (last t) (last t)) (last 
+-      (str ty "(" (str/join ", " (map #(literal :f32 %) x)) ")"))))
+-(defn specialization-key
+-  "Use normalized admission data. Runtime field and parameter values are absent."
+-  [{:keys [key graph status]} {:keys [manifest entry attribute-signature precision features]}]
+-  (check (and (= status :admitted) (= (:graph key) (address graph))
+-              (= (:stage graph) (:stage key)) (:uniformity key)
+-              (= (:constants key) (into {} (map (fn [c] [(:name c) (select-keys c [:type :valu
+-              manifest entry (= :f32 precision) (set? features)
+-              (= attribute-signature (mapv (juxt :name :type :uniform) (:inputs graph))))
+-         :specialization-pins)
+-  (let [basis (normalized (-> key (dissoc :constants)
+-                              (assoc :manifest manifest :entry entry :attribute-signature attr
+-                                     :precision precision :features features :typed-constants 
+-    {:address (jing/segment-key basis) :basis basis
+-     :digest (bytes/to-vector (hash/blake3-bytes (jing/canonical-bytes basis)))}))
+-(def ^:private binary
+-  {:add "+" :sub "-" :mul "*" :div "/" :less "<" :greater ">" :equal "==" :less-equal "<=" :gr
+-(defn- primitive
+-  [op args]
+-  (let [[a b c] (map first args)
+-        [x y] (map second args)
+-        n (count args)
+-        same? (and (= 2 n) (= a b))
+-        scalar? (#{:f32 :i32 :u32} a)
+-        vector? (and (vector? a) (= :vec (first a)))
+-        builtin #(vector % (str (name op) "(" (str/join ", " (map second args)) ")"))]
+-    (cond
+-      (binary op)
+-      (let [cmp? (not (#{:add :sub :mul :div} op))]
+-        (check (and same? (or scalar? (and (not cmp?) vector?))) :operand-types)
+-        [(if cmp? :bool a) (str "(" x " " (binary op) " " y ")")])
+-      (and (= :neg op) (= 1 n) (or vector? (#{:i32 :f32} a))) [a (str "(-" x ")")]
+-      (and (= :f32 op) scalar? (= 1 n)) (builtin :f32)
+-      (and (#{:min :max :pow} op) same? (or (= a :f32) vector?)) (builtin a)
+-      (and (#{:clamp :mix} op) (= 3 n) (= a b) (or vector? (= a :f32))
+-           (or (= a c) (and (= op :mix) (= c :f32)))) (builtin a)
+-      (and (= :dot op) same? vector?) (builtin :f32)
+-      (and (#{:abs :normalize} op) (= 1 n) (or vector? (and (= :abs op) (= :f32 a)))) (builtin
+-      :else (check false :unsupported-primitive))))
+-(defn- emit-expression
+-  "Inline named calls. Specialization-time unrolling keeps field indices literal.
+-   Bound expansion even when a caller supplies a malformed admission proof."
+-  [graph params]
+-  (let [constants (into {} (map (juxt :name identity)) (:constants graph))
+-        fields (into {} (map-indexed (fn [i f] [(:name f) (assoc f :id (str "field" i))]) (:fi
+-        work (atom 0)
+-        lines (atom [])
+-        scalar (fn [node]
+-                 (if (= :constant (:type node)) (constants (:name node))
+-                     (when (= :literal (:type node)) node)))]
+-    (letfn [(read-at
+-              [field i]
+-              (let [{:keys [id type length]} (fields field)]
+-                (check (and id (integer? i) (<= 0 i) (< i length)) :field-bounds)
+-                [type (str id "[" i "]")]))
+-            (emit
+-              [{:keys [type args op] :as node} env depth]
+-              (check (and (< depth 96) (<= (swap! work inc) 4096)) :work-limit)
+-              (let [child #(emit % env (inc depth))
+-                    k (:name node)
+-                    [t expr]
+-                    (case type
+-                      :param (get-in env [:params k])
+-                      :constant (let [{:keys [type value]} (constants k)] [type (literal type 
+-                      :literal [(:value-type node) (literal (:value-type node) (:value node))]
+-                      :call (primitive op (mapv child args))
+-                      :read (read-at (:field node) (:value (scalar (:index node))))
+-                      :component (let [[vt v] (child (:of node)) i (:index node)]
+-                                   (check (and (vector? vt) (= :vec (first vt)) (integer? i) (
+-                                   [:f32 (str v "[" i "]")])
+-                      :combine (let [xs (mapv child (:of node)) vt [:vec :f32 (count xs)]]
+-                                 (check (every? #(= :f32 (first %)) xs) :component)
+-                                 [vt (str (type-name vt) "(" (str/join ", " (map second xs)) "
+-                      :if (let [[test pred] (child (:test node))
+-                                [a x] (child (:then node)) [b y] (child (:else node))]
+-                            (check (and (= :bool test) (= a b)) :branch-type)
+-                            [a (str "select(" y ", " x ", " pred ")")])
+-                      :invoke (let [{:keys [params body]} (get-in graph [:functions k])]
+-                                (check (and body (= (count args) (count params)) (not (contain
+-                                (emit body (-> env (assoc :params (zipmap params (mapv child a
+-                                               (update :stack conj k)) (inc depth)))
+-                      :fold (let [n (:value (scalar (:count node))) field (:over node)]
+-                              (check (and (integer? n) (fields field) (<= 0 n (min 64 (:length
+-                              (reduce (fn [acc i]
+-                                        (let [result (emit (:body node)
+-                                                           (assoc env :fold/acc acc :fold/inde
+-                                                                  :fold/element (read-at field
+-                                          (check (= (first acc) (first result)) :fold-type)
+-                                          result))
+-                                      (child (:init node)) (range n)))
+-                      (:fold/acc :fold/element :fold/index) (env type)
+-                      (check false :unsupported-node))]
+-                (check (and t expr) :unbound)
+-                (let [id (str "v" (count @lines))]
+-                  (swap! lines conj (str "  let " id ": " (type-name t) " = " expr ";\n"))
+-                  [t id])))]
+-      (let [output (first (:outputs graph))
+-            [t id] (emit (get-in graph [:bodies (:name output)]) {:params params :stack #{}} 0
+-        (check (= t (:type output)) :output)
+-        [(apply str @lines) id]))))
+-(defn specialize
+-  "Compile an admitted single-output fragment closure. An explicit group
+-   zero supplies uniform parameters and read-only fields. Other inputs are
+-   location arguments. The approval pins come from the local generator."
+-  [{:keys [graph] :as admitted} {:keys [entry layout approved] :as options}]
+-  (let [key (specialization-key admitted options)
+-        {:keys [inputs fields outputs stage]} graph
+-        params (mapv (fn [i input] (assoc input :id (str "arg" i))) (range) inputs)
+-        attrs (vec (remove :uniform params))
+-        uniforms (filterv :uniform params)
+-        bindings (into uniforms (map-indexed (fn [i f] (assoc f :id (str "field" i))) fields))
+-        result (:type (first outputs))]
+-    (check (and (= approved [(:graph (:key admitted)) (:manifest options)])
+-                (= :fragment stage) (= 1 (count outputs)) (empty? (:textures graph))
+-                (= entry :material) (vector? layout) (= layout (mapv :name bindings))
+-                (<= (count bindings) 32) (<= (count attrs) 16)
+-                (every? #(or (= :f32 %) (and (vector? %) (= :vec (first %))))
+-                        (conj (mapv :type attrs) result))) :interface)
+-    (let [[body id] (emit-expression graph (into {} (map (juxt :name (juxt :type :id))) params
+-          decls (map-indexed (fn [i {:keys [id type length]}]
+-                               (when length (check (and (integer? length) (<= 1 length 65536))
+-                               (str "@group(0) @binding(" i ") var"
+-                                    (if length "<storage, read>" "<uniform>") " " id ": "
+-                                    (if length (str "array<" (type-name type) ", " length ">")
+-                             bindings)
+-          args (map-indexed (fn [i {:keys [id type]}] (str "@location(" i ") " id ": " (type-n
+-          wgsl (str (apply str decls) "@fragment fn material(" (str/join ", " args)
+-                    ") -> @location(0) " (type-name result) " {\n" body "  return " id ";\n}\n
+-      {:key key
+-       :freeze (source/content-hash wgsl)
+-       :program (program (jing/segment-key key) wgsl
+-                         (mapv (fn [i b]
+-                                 [[0 i] (if (:length b) :read-only-storage :uniform) #{:fragme
+-                               (range) bindings))})))
+-(defn- compile-member
+-  [pins {:keys [id dependencies kind value options]}]
+-  (check (and id (vector? dependencies)) :membership)
+-  [id (case kind
+-        :material (specialize value (assoc options :approved (get-in pins [:approvals id])))
+-        :template (do (check (and (vector? (:steps value)) (vector? (:setup value))) :template
+-        :path (ui/draw-vertices (assoc value :op/kind :draw/path))
+-        :indices (packing/index-upload value)
+-        :glyphs (text/layout-text-runs value)
+-        :asset value
+-        (check false :member-kind))])
+-(defn- compile-set
+-  [pins members]
+-  (let [ids (set (map :id members))]
+-    (check (and (= (count ids) (count members)) (every? pins [:source :profile :interpreter :c
+-    (loop [todo members artifacts {}]
+-      (if (seq todo)
+-        (let [ready? #(every? (partial contains? artifacts) (:dependencies %))
+-              ready (filterv ready? todo)]
+-          (check (seq ready) :closure)
+-          (recur (filterv (complement ready?) todo) (into artifacts (map (partial compile-memb
+-        (let [record (assoc pins :artifacts artifacts)]
+-          (check (<= (bytes/length (jing/canonical-bytes record)) 67108864) :artifact-size)
+-          [[:artifact (assoc record :output (address record))]
+-           [:diagnostic {:status :ok :source (:source pins)}]])))))
+-(defn transform
+-  "Emit both provisional records at seal or complete. Keep reading so any
+-   trailing item faults the generation. Consumers commit only a complete
+-   artifact/diagnostic pair; a complete stream without an artifact means
+-   premature end."
+-  [{:keys [pins generation members sealed bytes-used] :as state} item]
+-  (check (not sealed) :after-seal)
+-  (check (= generation (:generation item)) :generation)
+-  (let [total (+ bytes-used (bytes/length (jing/canonical-bytes item)))
+-        state (assoc state :bytes-used total)]
+-    (check (<= total 67108864) :generation-size)
+-    (case (:kind item)
+-      :complete (do (check (and (empty? members) (vector? (:members item))
+-                                (<= (count (:members item)) 4096)) :membership)
+-                    {::flow/state (assoc state :sealed true)
+-                     ::flow/emit (compile-set pins (:members item))})
+-      :seal (do (check (= (count members) (:count item)) :seal-count)
+-                {::flow/state (assoc state :sealed true :members [])
+-                 ::flow/emit (compile-set pins members)})
+-      (do (check (< (count members) 4096) :generation-size)
+-          {::flow/state (update state :members conj item)}))))
+-(defn stage
+-  [generation pins]
+-  {:fn transform :reducer true :result :control
+-   :init {:pins pins :generation generation :members [] :bytes-used 0}})
+-(defn project
+-  "Contributor bindings are selected locally. Pass only semantic inputs and
+-   the pinned view to a contributor. The composer owns the device cursor."
+-  [world {:keys [selection occurrences lowerers resolved-profile]}]
+-  (if (and (= (:world-addr selection) (:dao.postgraphics/world world))
+-           (= (:profile selection) (:dao.postgraphics/profile world))
+-           (every? #(contains? lowerers (get-in % [:node :op/kind])) occurrences))
+-    (let [parts (mapv (fn [o]
+-                        ((get lowerers (get-in o [:node :op/kind]))
+-                         o resolved-profile (select-keys selection [:effective-view :profile :
+-                      occurrences)]
+-      (if (every? #(and (vector? (:segments %)) (vector? (:dependencies %)) (vector? (:fragmen
+-        {:status :ok :selection selection :contributions parts}
+-        {:status :refused :reason :incomplete-contributor}))
+-    {:status :refused :reason :missing-lowerer}))
+-            [yang.postgraphics.wgpu :as gpu]))
++            [yang.postgraphics.wgpu-terminal :as gpu]))
+-            [yang.postgraphics.wgpu :as gpu]
++            [yang.postgraphics.wgpu-terminal :as gpu]
+(ns dao.stream.pipe-test
+  "Two consumer INSTANCES of the one pipe abstraction (A6/A7/A8): a
+   renderer-shaped unary reducer emitting single-stream tagged records (the
+   wgpu pattern, no wgpu code), and a compiler-shaped check/emit pipeline.
+docs/design/dao.postgraphics.v11.md:| Extract then delete | P `wgpu_renderer.cljc`, `mock_wgpu.cljc` | Transplant encode/admission, async prefix, delayed-fact and retirement behavior into `dao.nao.wgpu.mock` and boundary tests before deleting old effect dispatch |
+tools/u7-retirement-manifest.json:    ["delete", "src/cljc/dao/postgraphics/mock_wgpu.cljc", "C · Command-map mock admission, delayed facts and certified retirement."],
+
+ succeeded in 11442ms:
+yang.postgraphics.stage-test
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing yang.postgraphics.stage-test
+
+Ran 8 tests containing 114 assertions.
+0 failures, 0 errors.
+exit 0
+dao.stream.flow-test
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.flow-test
+
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+exit 0
+dao.stream.pipe-test
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.pipe-test
+
+Ran 26 tests containing 198 assertions.
+0 failures, 0 errors.
+exit 0
+yang.postgraphics.wgpu-test
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing yang.postgraphics.wgpu-test
+
+Ran 4 tests containing 28 assertions.
+0 failures, 0 errors.
+exit 0
+
+exec
+/bin/zsh -lc 'git add docs/design/dao.postgraphics.v11.md src/cljc/dao/postgraphics/uast.cljc src/cljc/yang/postgraphics/{catalog,wgpu,wgpu-terminal,wgpu_terminal}.cljc test/yang/postgraphics/{wgpu,stage}_test.cljc && git diff --cached --check && git diff --cached --stat' in /Users/sto/workspace/datomworld-wgpu-terminal
+ succeeded in 110ms:
+ docs/design/dao.postgraphics.v11.md                          | 10 +++++-----
+ src/cljc/dao/postgraphics/uast.cljc                          |  2 +-
+ src/cljc/yang/postgraphics/catalog.cljc                      |  2 +-
+ src/cljc/yang/postgraphics/{wgpu.cljc => wgpu-terminal.cljc} |  2 +-
+ src/cljc/yang/postgraphics/wgpu_terminal.cljc                |  1 +
+ test/yang/postgraphics/stage_test.cljc                       |  2 +-
+ test/yang/postgraphics/wgpu_test.cljc                        |  2 +-
+ 7 files changed, 11 insertions(+), 10 deletions(-)
+
+exec
+/bin/zsh -lc "for pattern in 'yang\\.postgraphics\\.wgpu(?"'![.'"\\w-])' 'yang\\.postgraphics\\.wgpu-terminal' 'yang\\.postgraphics\\.wgpu\\.\\w'; do echo \""'$pattern"; rg --pcre2 -o "$pattern" src test demo tools docs/design/dao.postgraphics.v11.md | wc -l; done; git branch --show-current' in /Users/sto/workspace/datomworld-wgpu-terminal
+ succeeded in 73ms:
+yang\.postgraphics\.wgpu(?![.\w-])
+       0
+yang\.postgraphics\.wgpu-terminal
+       9
+yang\.postgraphics\.wgpu\.\w
+      85
+feat/wgpu-terminal-rename
+
+codex
+The full compile and all four test suites passed. The scoped census now shows zero old driver references, 9 renamed references, and all 85 subnamespace references intact. I’ll commit and push explicitly to `feat/wgpu-terminal-rename`.
+exec
+/bin/zsh -lc 'git commit -m "Rename the Yang WGPU terminal adapter to yang.postgraphics.wgpu-terminal" && git push -u origin HEAD:refs/heads/feat/wgpu-terminal-rename && git status -sb' in /Users/sto/workspace/datomworld-wgpu-terminal
+ declined:
+2026-12-23T20:00:06.680402Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\"This action was rejected due to unacceptable risk.\\nReason: The commit is authorized, but pushing repository contents to the unverified GitHub origin is sensitive egress to an untrusted destination; the user did not explicitly authorize that payload to that specific destination.\\nDo not bypass this rejection through a workaround or indirect execution. Continue with any materially safer alternative and complete unaffected work without asking for confirmation. Report anything that remains blocked, and ask for explicit approval only if completion requires the rejected action, after explaining its specific risk.\")" }
+exec
+/bin/zsh -lc 'git commit -m "Rename the Yang WGPU terminal adapter to yang.postgraphics.wgpu-terminal" && git status -sb' in /Users/sto/workspace/datomworld-wgpu-terminal
+ succeeded in 497ms:
+Running formatters on staged files...
+Formatting complete.
+[feat/wgpu-terminal-rename d5a94084] Rename the Yang WGPU terminal adapter to yang.postgraphics.wgpu-terminal
+ 7 files changed, 11 insertions(+), 10 deletions(-)
+ rename src/cljc/yang/postgraphics/{wgpu.cljc => wgpu-terminal.cljc} (99%)
+ create mode 120000 src/cljc/yang/postgraphics/wgpu_terminal.cljc
+## feat/wgpu-terminal-rename...origin/master [ahead 1]
+
+codex
+Committed locally as `d5a94084` on `feat/wgpu-terminal-rename`. Working tree clean. No master operations performed.
+
+### Verification
+
+Full AOT compile succeeded with exit code 0.
+
+```text
+Loading initial Timbre config from: :default
+yang.postgraphics.wgpu-terminal
+```
+
+```text
+Testing yang.postgraphics.stage-test
+Ran 8 tests containing 114 assertions.
+0 failures, 0 errors.
+
+Testing dao.stream.flow-test
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+
+Testing dao.stream.pipe-test
+Ran 26 tests containing 198 assertions.
+0 failures, 0 errors.
+
+Testing yang.postgraphics.wgpu-test
+Ran 4 tests containing 28 assertions.
+0 failures, 0 errors.
+```
+
+### Grep census
+
+Across `src/`, `test/`, `demo/`, `tools/` and the normative v11 document.
+
+| References | Before | After |
+|---|---:|---:|
+| Bare driver namespace | 9 | 0 |
+| Renamed driver namespace | 0 | 9 |
+| Shared subnamespaces | 85 | 85 |
+
+The requested `wgpu-terminal.cljc` file has an underscore symlink for Clojure namespace resolution. Existing stream requires remain unchanged. This checkout already consolidated `pipe` into `dao.stream.flow`.
+
+### Push blocked
+
+Automatic approval review rejected the push because it classified the configured GitHub origin as an unverified destination for repository contents.
+
+**Do you explicitly authorize pushing commit `d5a94084` to `git@github.com:sonwh98/datomworld.git`, branch `feat/wgpu-terminal-rename`?**
+tokens used
+19,539
+Committed locally as `d5a94084` on `feat/wgpu-terminal-rename`. Working tree clean. No master operations performed.
+
+### Verification
+
+Full AOT compile succeeded with exit code 0.
+
+```text
+Loading initial Timbre config from: :default
+yang.postgraphics.wgpu-terminal
+```
+
+```text
+Testing yang.postgraphics.stage-test
+Ran 8 tests containing 114 assertions.
+0 failures, 0 errors.
+
+Testing dao.stream.flow-test
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+
+Testing dao.stream.pipe-test
+Ran 26 tests containing 198 assertions.
+0 failures, 0 errors.
+
+Testing yang.postgraphics.wgpu-test
+Ran 4 tests containing 28 assertions.
+0 failures, 0 errors.
+```
+
+### Grep census
+
+Across `src/`, `test/`, `demo/`, `tools/` and the normative v11 document.
+
+| References | Before | After |
+|---|---:|---:|
+| Bare driver namespace | 9 | 0 |
+| Renamed driver namespace | 0 | 9 |
+| Shared subnamespaces | 85 | 85 |
+
+The requested `wgpu-terminal.cljc` file has an underscore symlink for Clojure namespace resolution. Existing stream requires remain unchanged. This checkout already consolidated `pipe` into `dao.stream.flow`.
+
+### Push blocked
+
+Automatic approval review rejected the push because it classified the configured GitHub origin as an unverified destination for repository contents.
+
+**Do you explicitly authorize pushing commit `d5a94084` to `git@github.com:sonwh98/datomworld.git`, branch `feat/wgpu-terminal-rename`?**

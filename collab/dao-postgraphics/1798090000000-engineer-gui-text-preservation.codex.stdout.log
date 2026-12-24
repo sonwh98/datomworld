@@ -1,0 +1,1031 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-u7
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a5f6-f6ce-7c63-95f3-955018d760e0
+--------
+user
+FIX ROUND — the U7-holding GUI parity gate. Read the findings: collab/dao-postgraphics/1798080584000-engineer-u7-resume.findings.md (READ IN FULL — the reproduction, the code refs at src/cljc/dao/gui/compiler.cljc:850 and :2209, and the prescription).
+
+DEFECT: the GUI compiler loses authored text through shaping — when a shaper provider returns only glyph geometry (no source string in the payload), the World emitter's text run defaults to the empty string. The authored text (e.g. "A漢") and resolved spans are semantically lost. Reproduced by collab/dao-postgraphics/1798080584000-u7-gui-parity.clj on the UNCHANGED compiler.
+
+FIX: preserve authored text and resolved spans through shaping in src/cljc/dao/gui/compiler.cljc — the World emitter's text run must carry the authored source string and resolved spans even when the shaper payload supplies only glyph quads (providers that return only glyph geometry). Keep the existing compiler-world-test shaper path working unchanged (do not regress its assertions). The GUI contract per v11 §7: editor and rich-text parity — the fix must make the probe pass: collab/dao-postgraphics/1798080584000-u7-gui-parity.clj (run it per its header command; the World's text run must carry "A漢" and the underline/glyph quads must survive).
+
+SCOPE: src/cljc/dao/gui/compiler.cljc + the test file for the new behavior (test/dao/gui/compiler text-preservation test) + possibly the shaper contract docstring. NO other files. Do NOT weaken existing compiler tests.
+
+Self-verify (exact outputs): the parity probe passes (the World carries "A漢"); the existing dao.gui compiler tests green (clojure -M:test -n dao.gui.compiler-test or the ns the compiler-world-test lives in); the U7 probe collab/dao-postgraphics/1798080584000-u7-gui-parity.clj green.
+
+Commit on feat/u7-retirement and push. NO master ops.
+codex
+I’ll read the findings and probe, check the branch, then trace how the compiler carries text and spans into the World.
+exec
+/bin/zsh -lc "git status -sb; cat collab/dao-postgraphics/1798080584000-{engineer-u7-resume.findings.md,u7-gui-parity.clj}; wc -l docs/design/datom.world.md; rg -n '"'^#|commit|push'"' docs/design/datom.world.md | head -70" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+## feat/u7-retirement...origin/feat/u7-retirement
+# U7 held at GUI World parity
+
+Aligned base `71b325418` on `feat/u7-retirement`. The Mac guard passed through both transports. The pre-deletion GUI parity gate in v11 §7 failed on an existing rich-text case. Execution stopped and the aligned production and test trees were restored. No retirement sign-off.
+
+## Reproduction on the unchanged compiler
+
+```sh
+clj -Sdeps '{:aliases {:gui-probe {:extra-paths ["test"]}}}' -M:gui-probe collab/dao-postgraphics/1798080584000-u7-gui-parity.clj
+```
+
+The probe uses the rich-text form and shaper from `dao.gui.interaction-test/lowers-shaped-and-themed-widgets`. It failed both during the trial and after rollback. The input spans spell `A漢`. The flat path emits a coverage glyph quad and a red underline at [10 0 10 1]. The World has one paragraph with one run containing the empty string, default font and size 14. Structural diagnostics are empty. This is a semantic loss even when the World is structurally valid.
+
+In `src/cljc/dao/gui/compiler.cljc`, shaped-text passes resolved spans into the shaper and forwards its glyph runs at line 850. The fixture supplies atlas, mode and quads without repeating the source string. The World emitter at line 2209 reads text from that glyph payload and defaults to the empty string. The existing compiler-world-test shaper includes the source text, masking this case. The GUI contract needs to preserve authored text and resolved spans through shaping, including providers that return only glyph geometry. Check editor and rich-text parity before retiring the flat producer.
+
+## Trial evidence
+
+Built the native libraries, converted RGBA assets, used Chez Jolt 45fe5194b76c25bb94175b9eb3bff122916c82a8 and ran `bb demo:earth-moon-mac --frames 3 --auto-close`. The aligned driver and the trial eight-export batch driver each presented 3 frames with zero skips and real textures. The trial kept scene preparation and the aligned demo-local Yang emission. An initial occluded window required restoring bounded SDL retries in the trial.
+
+```
+EARTH_MOON_READBACK tick=0 lit=[28.971046770601337 38.32739420935412 56.84409799554566] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+```
+
+The two GPU PPMs passed cmp and both hashed to f761703cde01b2db31555572cac5e7125cb6c7683189cdf458954377aaa46b41. Local ignored build/u7-hold contains aligned.ppm, batch.ppm and trial.patch. The patch applies to the aligned base and is incomplete. It includes experimental driver and Flutter work and a shared mesh fixture substitution. It still needs consumer, lifecycle and dependency migration.
+
+* Jolt batch dispatch passed on Metal. Rust release library tests passed 22 and the capability matrix passed 40 with the shared mesh-manual fixture.
+* Requested JVM stage, flow, pipe, seq and SDL events passed 70 tests with 668 assertions.
+* Three trial Canvas test namespaces compiled and passed 16 Flutter tests. Offline pub resolution also changed unrelated dependency versions. The lockfile was restored with the trial.
+* The restored dependency graph reports the existing dao.stream.flow self-edge. The old dependencies are still reachable. No CLJS compile or full standalone rebuild claimed.
+* All 31 deletion paths remain. The audit refuses this state before LOC reporting. Production delta is zero. All retirement work remains uncommitted, including the 28-row rewrite and 15-row test migration closure. The earlier SDL events work is part of the aligned baseline.
+(require '[dao.gui.compiler :as gui] '[dao.gui.interaction-test :as fixture] '[dao.postgraphics.world :as world])
+
+
+(let [form [:gui/rich-text {:width 30 :spans [{:text "A" :font-family :sans :italic? true :weight 700}
+                                              {:text "漢" :underline? true :color :accent}]}]
+      db {:gui/theme {:palette {:accent [1 0 0 1]}}}
+      caps (assoc fixture/capabilities :shape-text @#'fixture/fixture-shaper)
+      flat (gui/compile-ui form nil db caps)
+      w (gui/compile-world form nil db caps)
+      paragraphs (filter #(= :text/paragraph (:op/kind %)) (vals (:nodes w)))
+      actual (apply str (map :text (mapcat :runs paragraphs)))]
+  (prn :flat flat :paragraphs paragraphs :structural (world/structural-diagnostics w))
+  (prn :expected "A漢" :actual actual)
+  (assert (= "A漢" actual)))
+     147 docs/design/datom.world.md
+2:description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+78:- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+
+exec
+/bin/zsh -lc "sed -n '112,147p' docs/design/datom.world.md; f=src/cljc/dao/gui/compiler.cljc; sed -n '783,882p;2180,2255p' "'$f; rg -n '"'glyph-run|shaped-text|shape-text|:spans' "'$f; ls test/dao/gui; rg -n '"'shape|paragraph|:runs' test/dao/gui/compiler*; which clj" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+
+(defn- range-rects
+  [shape [a b]]
+  (keep (fn [{[start end] :range :keys [width height y carets]}]
+          (let [lo (max (min a b) start)
+                hi (min (max a b) end)
+                x-at (fn [offset]
+                       (or (get carets offset)
+                           (when (= offset end) width)
+                           (first (text/caret-rect shape offset))))]
+            (when (< lo hi)
+              (let [x1 (x-at lo) x2 (x-at hi)]
+                (when (and (some? x1) (some? x2) (pos? height))
+                  (let [width (abs (- x2 x1))]
+                    (when (pos? width)
+                      [(min x1 x2) y width height])))))))
+        (:lines shape)))
+
+
+(defn- shaped-text
+  [tag attrs constraints]
+  (let [editor? (editor? tag)
+        id (:gui/id attrs)
+        _ (when (and editor? (nil? id))
+            (throw (ex-info "Text editor requires :gui/id" {:tag tag})))
+        shaper (:shape-text *capabilities*)
+        _ (when-not shaper
+            (throw (ex-info "shape-text capability missing" {:tag tag})))
+        state (when editor?
+                (when *memo-reads* (vswap! *memo-reads* conj [:gui/state id]))
+                (merge (text/editor-state (:value attrs ""))
+                       (get-in *snapshot* [:gui/state id]) (:gui/state attrs)))
+        {:keys [value selection composition]} (when editor? (text/display state))
+        typography (merge {:font-size 14}
+                          (token :typography (get-in attrs [:gui/style :typography]))
+                          (select-keys attrs [:font-family :font-size :weight :italic? :color :underline?]))
+        resolve-color (fn [style]
+                        (if-let [color (token :palette (:color style))]
+                          (assoc style :color color)
+                          (dissoc style :color)))
+        spans (mapv #(resolve-color (merge typography %))
+                    (if editor? [{:text value}] (:spans attrs [])))
+        offsets (reductions + 0 (map #(count (text/scalars (:text %))) spans))
+        span-ranges (map #(assoc %1 :range [%2 %3]) spans offsets (rest offsets))
+        padding (or (token :spacing (get-in attrs [:gui/style :padding])) 0)
+        [top right bottom left] (if (number? padding) (repeat 4 padding) padding)
+        horizontal (+ left right)
+        vertical (+ top bottom)
+        limit (:max-width (layout/box constraints attrs))
+        wrap? (if editor? (get attrs :wrap? (or (= :gui/text-area tag) (:multiline? attrs))) (get attrs :wrap? true))
+        shape (shaper {:spans spans
+                       :max-width (if (and wrap? (number? limit))
+                                    (max 0 (- limit horizontal)) :unbounded)
+                       :wrap? wrap?})
+        w (layout/size constraints attrs :width (+ (:width shape) horizontal))
+        h (layout/size constraints attrs :height (+ (:height shape) vertical))
+        [sx sy] (:scroll-offset state [0 0])
+        origin [(- left sx) (- top sy)]
+        focused? (and editor? (or (:focused? attrs) (:focused? state)))
+        caret (when focused? (text/caret-rect shape (second selection)))
+        color (:color (resolve-color typography) [0 0 0 1])
+        draw (fn [rect fill] {:op/kind :draw/fill-rect :rect rect :color fill})
+        ops (vec (concat
+                   (when (and focused? selection)
+                     (map #(draw % (or (token :palette :selection) [0.25 0.5 1 0.35]))
+                          (range-rects shape selection)))
+                   (if (affine-profile?)
+                     (map #(assoc % :op/kind :draw/glyph-run) (:glyph-runs shape))
+                     [{:op/kind :draw/text :text (apply str (map :text spans))
+                       :position [0 0] :font-size (:font-size typography) :color color}])
+                   (for [{:keys [underline? range color]} span-ranges
+                         :when underline?
+                         [x y width _] (range-rects shape range)]
+                     (draw [x y width 1] (or color [0 0 0 1])))
+                   (when composition
+                     (for [[x y width _] (range-rects shape composition)]
+                       (draw [x y width 1] color)))
+                   (when caret [(draw caret color)])))
+        ops (if (= [0 0] origin) ops
+                (transform-ops {:op/kind :transform/push :translate origin} ops))]
+    {:width w :height h :overlay []
+     :text-geometry {:shape (dissoc shape :glyph-runs) :origin origin
+                     :caret (when caret
+                              (let [[x y cw ch] caret]
+                                [(+ x (first origin)) (+ y (second origin)) cw ch]))}
+     :flow (if (and editor? (pos? w) (pos? h))
+             (into [{:op/kind :clip/push-rect :rect [0 0 w h]}]
+                   (conj ops {:op/kind :clip/pop}))
+             ops)}))
+
+
+(defn- surface-box
+  [tag attrs constraints]
+  (doseq [axis [:width :height]
+          :when (contains? attrs axis)]
+    (check-non-negative-dim! tag axis (get attrs axis)))
+  (let [size (fn [axis]
+               (layout/size constraints attrs axis 0))]
+    {:width (size :width), :height (size :height), :flow [], :overlay []}))
+
+                      node (cond-> {:id id
+                                    :op/kind :vector/shape
+                                    :shape [:rect rect]
+                                    :fill (world-color (:color op))}
+                             (and blend (not= :source-over blend)) (assoc :blend blend))]
+                  (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                         {:shadow nil :backdrop nil :blend blend}))
+                (recur (inc i) st children {:shadow nil :backdrop nil :blend (:blend pending)})))
+
+            ;; Text
+            (= :draw/text kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  [px py] (or (:position op) [0 0])
+                  [st id] (world-alloc-id st "text")
+                  run (cond-> {:text (str (or (:text op) ""))
+                               :font (world-font-keyword (:font-family op))
+                               :size (max 1 (or (:font-size op) 14))}
+                        (integer? (:weight op)) (assoc :weight (:weight op))
+                        (boolean? (:italic? op)) (assoc :italic? (:italic? op)))
+                  node (cond-> {:id id
+                                :op/kind :text/paragraph
+                                :runs [run]
+                                :fill (world-color (:color op))}
+                         (not (and (zero? px) (zero? py)))
+                         (assoc :transform [:translate px py]))]
+              (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                     {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; Shaped glyph runs -> semantic :text/paragraph (zero atlas leaks)
+            (= :draw/glyph-run kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  [st id] (world-alloc-id st "text")
+                  run (cond-> {:text (str (or (:text op) ""))
+                               :font (world-font-keyword (:font-family op))
+                               :size (max 1 (or (:font-size op) 14))}
+                        (integer? (:weight op)) (assoc :weight (:weight op))
+                        (boolean? (:italic? op)) (assoc :italic? (:italic? op)))
+                  node {:id id
+                        :op/kind :text/paragraph
+                        :runs [run]
+                        :fill (world-color (:color op))}]
+              (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                     {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; Image or external foreign surface
+            (= :draw/image kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  rect (:rect op)
+                  src (:image/source op)]
+              (if (world-positive-rect? rect)
+                (let [[x y w h] rect]
+                  (if (and (vector? src) (= :external (first src)))
+                    (let [[st id] (world-alloc-id st "surface")
+                          node (cond-> {:id id
+                                        :op/kind :view/surface
+                                        :identity (second src)
+                                        :extent [w h]}
+                                 (not (and (zero? x) (zero? y)))
+                                 (assoc :transform [:translate x y]))]
+                      (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                             {:shadow nil :backdrop nil :blend (:blend pending)}))
+                    (let [[st id] (world-alloc-id st "image")
+                          node (cond-> {:id id
+                                        :op/kind :ui/image
+                                        :content (if (keyword? src)
+                                                   (world-qualified-keyword "image" src nil)
+                                                   (world-sanitize-value src))
+                                        :orientation (get op :image/orientation :identity)
+                                        :crop (get op :image/src-rect :full)
+                                        :fit (get op :image/fit :fill)
+                                        :destination rect}
+                                 (contains? op :opacity) (assoc :opacity (:opacity op)))]
+                      (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
+                             {:shadow nil :backdrop nil :blend (:blend pending)}))))
+                (recur (inc i) st children {:shadow nil :backdrop nil :blend (:blend pending)})))
+
+802:(defn- shaped-text
+808:        shaper (:shape-text *capabilities*)
+810:            (throw (ex-info "shape-text capability missing" {:tag tag})))
+824:                    (if editor? [{:text value}] (:spans attrs [])))
+833:        shape (shaper {:spans spans
+850:                     (map #(assoc % :op/kind :draw/glyph-run) (:glyph-runs shape))
+864:     :text-geometry {:shape (dissoc shape :glyph-runs) :origin origin
+1048:      (:gui/rich-text :gui/text-area :gui/text-input) (shaped-text tag attrs constraints)
+1594:   :shape-text accepts {:spans [...] :max-width number-or-:unbounded :wrap? bool}.
+1595:   It returns :width, :height, :glyph-runs (v6 glyph payloads), :lines
+2209:            (= :draw/glyph-run kind)
+compiler_cljd_test.cljc
+compiler_cljs_test.cljs
+compiler_test.clj
+compiler_world_test.cljc
+event
+interaction_test.cljc
+runtime_test.clj
+test/dao/gui/compiler_world_test.cljc:22:   :shape-text (fn [{:keys [spans]}]
+test/dao/gui/compiler_world_test.cljc:78:    (is (seq (nodes-of-kind w :vector/shape)))
+test/dao/gui/compiler_world_test.cljc:79:    (is (seq (nodes-of-kind w :text/paragraph)))
+test/dao/gui/compiler_world_test.cljc:103:(deftest styled-shapes-coalesce-shadow-backdrop-blend-and-rounded-rect
+test/dao/gui/compiler_world_test.cljc:118:        shapes (nodes-of-kind w :vector/shape)]
+test/dao/gui/compiler_world_test.cljc:120:    (is (= 1 (count shapes))
+test/dao/gui/compiler_world_test.cljc:121:        "shadow + backdrop + rrect on matching rect coalesce into one :vector/shape")
+test/dao/gui/compiler_world_test.cljc:122:    (let [s (first shapes)]
+test/dao/gui/compiler_world_test.cljc:123:      (is (= [:rounded-rect [0 0 240 96] [16 16 16 16]] (:shape s)))
+test/dao/gui/compiler_world_test.cljc:132:(deftest shaped-text-emits-semantic-paragraphs-without-atlas-leaks
+test/dao/gui/compiler_world_test.cljc:135:        paras (nodes-of-kind w :text/paragraph)]
+test/dao/gui/compiler_world_test.cljc:139:    (is (= "Hello World" (get-in (first paras) [:runs 0 :text])))
+test/dao/gui/compiler_world_test.cljc:140:    (is (= :font/ui (get-in (first paras) [:runs 0 :font])))))
+test/dao/gui/compiler_world_test.cljc:191:        shapes (nodes-of-kind w :vector/shape)]
+test/dao/gui/compiler_world_test.cljc:201:      (is (= :quad (:shape panel)))
+test/dao/gui/compiler_world_test.cljc:210:    (is (= 1 (count shapes)))
+test/dao/gui/compiler_test.clj:276:(deftest emitted-frame-matches-current-postgraphics-vm-shape
+test/dao/gui/compiler_test.clj:278:    "dao.gui should emit the field shapes the current Flutter VM validates"
+/Users/sto/.local/share/mise/installs/clojure/1.12.4.1602/bin/clj
+
+exec
+/bin/zsh -lc "head -54 test/dao/gui/compiler_world_test.cljc; sed -n '132,141p' test/dao/gui/compiler_world_test.cljc; rg -n 'world\\?|\\*world|compile-world|memo-key|affine-profile' src/cljc/dao/gui/compiler.cljc; rg -n 'run|paragraph' src/cljc/dao/postgraphics/world.cljc |head -30; rg -n 'fixture-shaper|glyph-run' test/dao/gui/interaction_test.cljc; rg -n ':test ' deps.edn" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+(ns dao.gui.compiler-world-test
+  "Tests for `dao.gui.compiler/compile-world` (v11 §3.1 :131-156, §7 :489):
+   parallel direct scoped World emission tapped from `compile-node` BEFORE
+   `emit-offscreen-passes` and `isolate-world-ops`, while leaving the frozen
+   flat-op `compile-ui` / `compile` path byte-untouched."
+  (:require [clojure.test :refer [deftest is testing]]
+            [dao.gui.compiler :as compiler]
+            [dao.postgraphics.geometry :as geometry]
+            [dao.postgraphics.math :as m]
+            [dao.postgraphics.profile :as profile]
+            [dao.postgraphics.query :as query]
+            [dao.postgraphics.world :as world]))
+
+
+(def ^:private base-caps
+  {:postgraphics/version 6
+   :measure-text (fn [{:keys [text/value text/font-size]}]
+                   (let [sz (or font-size 14)]
+                     {:width (* (count (or value "")) 0.6 sz)
+                      :height (* 1.2 sz)
+                      :baseline sz}))
+   :shape-text (fn [{:keys [spans]}]
+                 (let [full (apply str (map :text spans))
+                       w (* (count full) 8.0)
+                       h 18.0]
+                   {:width w
+                    :height h
+                    :lines [{:range [0 (count full)] :y 0 :width w :height h}]
+                    :carets {0 [0 0 1 h] (count full) [w 0 1 h]}
+                    :glyph-runs [{:text full
+                                  :font-family "ui"
+                                  :font-size 14
+                                  :color [1 1 1 1]
+                                  ;; Deliberate legacy atlas keys that must NOT leak to Layer 1
+                                  :glyph/atlas [:atlas 1 0]
+                                  :atlas/kind :msdf}]}))})
+
+
+(defn- nodes-of-kind
+  [w kind]
+  (filterv #(= kind (:op/kind %)) (vals (:nodes w))))
+
+
+(defn- valid-world?
+  [w]
+  (and (= [] (world/structural-diagnostics w))
+       (= [] (profile/scan-negative w))
+       (world/publication-safe? w)
+       (world/content-address? (world/address w))))
+
+
+(deftest compile-world-emits-scoped-world-and-leaves-compile-ui-identical
+  (let [ui [:column {:padding [24 0 0 36]}
+            [:rect {:width 240 :height 96
+(deftest shaped-text-emits-semantic-paragraphs-without-atlas-leaks
+  (let [ui [:gui/rich-text {:spans [{:text "Hello World"}]}]
+        w (compiler/compile-world ui nil {} base-caps)
+        paras (nodes-of-kind w :text/paragraph)]
+    (is (valid-world? w)
+        "legacy :glyph/atlas and :atlas/kind keys must be stripped at the World boundary")
+    (is (= 1 (count paras)))
+    (is (= "Hello World" (get-in (first paras) [:runs 0 :text])))
+    (is (= :font/ui (get-in (first paras) [:runs 0 :font])))))
+
+57:(defn- affine-profile?
+69:  (when (and (not (affine-profile?)) (not (:translate-only? ctx)))
+85:    (let [ax (if (affine-profile?) 0 (:abs-x ctx))
+86:          ay (if (affine-profile?) 0 (:abs-y ctx))
+200:  (or (and (not (affine-profile?)) (= :clip/push-rect (:op/kind op)))
+231:               (if (affine-profile?)
+524:          :flex :alignment :z-index :gui/memo-key :gui/cache-layer? :node-id :gui/id :gui/gestures :gui/touch-action
+731:        [x y] (if (affine-profile?) [0 0] [(:abs-x ctx) (:abs-y ctx)])]
+753:  (if (and (affine-profile?) style (pos? width) (pos? height))
+849:                   (if (affine-profile?)
+916:              ax (+ screen-x (if (affine-profile?) 0 (:abs-x ctx)))
+917:              ay (+ (- height screen-y) (if (affine-profile?) 0 (:abs-y ctx)))
+954:                               (affine-profile?)
+1145:              [x y] (if (affine-profile?) [0 0] [abs-x abs-y])
+1155:                               :overlay (if (and scroll? (affine-profile?) (seq overlays))
+1185:                    (if (and (affine-profile?) (seq ops))
+1346:        actual-props (dissoc attrs :gui/memo-key :gui/cache-layer?)]
+1365:  (let [dependencies (:gui/memo-key attrs)
+1475:      (if (and *memo-cache* (contains? attrs :gui/memo-key))
+2293:(defn compile-world
+2313:   (compile-world root-form props snapshot capabilities {}))
+108:    (if (zero? (integer/compare-big (integer/rem-trunc num den) zero-big))
+109:      (safe-integer (integer/quot-trunc num den) raw path)
+125:      (integer/trunc-native d)
+518:                    steps (integer/quot-trunc (integer/mul (integer/mul delta (integer/from-native hz)) n)
+560:    [(integer/demote (integer/quot-trunc num den))
+561:     (integer/demote (integer/rem-trunc num den))
+1472:  "The admission stages in order. Layer 1 runs the first three; the fourth
+1482:    :placements :prior :skin :morphs :material :runs :emissive})
+1725:(defn- runs?
+1726:  [runs]
+1727:  (and (vector? runs)
+1728:       (every? (fn [run]
+1729:                 (and (map? run) (string? (:text run)) (qualified-keyword? (:font run))
+1730:                      (posv? (:size run))
+1731:                      (or (not (contains? run :weight)) (integer/exact-integer? (:weight run)))
+1732:                      (or (not (contains? run :italic?)) (boolean? (:italic? run)))
+1733:                      (or (not (contains? run :color)) (color? (:color run)))))
+1734:               runs)))
+1801:   :runs [runs? :runs-invalid]
+1875:   :text/paragraph #{:align :runs :language :fill :outline :path :max-width :wrap?}
+1898:   :text/paragraph [:runs :fill]
+1958:           (when (and (= :text/paragraph kind) (:outline node)) [:text/outlined])
+1972:           (when (= :text/paragraph kind) [:text/shaping])
+2373:   material and runs. Attribute names (the keys of `:attributes`, the values
+2386:                 [:attributes :placements :prior :skin :morphs :material :runs])
+2723:   `:physical`. terminal-facts describe the terminal the plan would run on:
+384:(defn- fixture-shaper
+392:     :glyph-runs [{:glyph/atlas ::atlas :glyph/mode :coverage
+424:    (let [shape (fixture-shaper {:spans [{:text "前\n後"}]})
+436:                    (fn [spec] (swap! requests conj spec) (fixture-shaper spec)))
+463:                :draw/fill-rect :draw/glyph-run :draw/fill-rect :transform/pop :clip/pop]
+475:      (is (= [:draw/glyph-run :draw/fill-rect] (mapv :op/kind frame))))
+539:  (let [caps (assoc capabilities :postgraphics/version 4 :shape-text fixture-shaper)
+587:                      (fixture-shaper request)))
+31:           :test {:extra-paths ["test"]
+152:;; clj -M:test -n yin.vm-literal-test
+153:;; clj -M:test -n yin.vm-continuation-test
+154:;; clj -M:test -n yin.repl.python-antlr-test
+155:;; clj -X:test :nses '[yin.vm-literal-test yin.vm-test]'
+156:;; clj -M:test -v yin.vm-addition-test/test-lambda-with-multiple-operations
+
+exec
+/bin/zsh -lc "sed -n '2293,2350p;1590,1603p;40,64p' src/cljc/dao/gui/compiler.cljc; rg -n -A8 'defn- world-color|defn- world-font' src/cljc/dao/gui/compiler.cljc; sed -n '384,400p' test/dao/gui/interaction_test.cljc; sed -n '31,40p' deps.edn" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+        "read-atom called without an active snapshot (ensure you are inside compile-ui and a snapshot was provided)"
+        {:atom a}))
+    (not (contains? *snapshot* a))
+    (throw
+      (ex-info
+        "read-atom called on an atom missing from the snapshot; declare it in the runtime's :atoms so it is watched"
+        {:atom a, :path *evaluation-path*}))
+    :else (do (when *memo-reads* (vswap! *memo-reads* conj a))
+              (get *snapshot* a))))
+
+
+(declare compile-node compile-box)
+
+
+(declare shift-absolute-coords)
+
+
+(defn- affine-profile?
+  []
+  (<= 6 (or (:postgraphics/version *capabilities*) 4)))
+
+
+(defn- transform-ops
+  [push ops]
+  (into [push] (conj (vec ops) {:op/kind :transform/pop})))
+   - props: Props for the root component (if any).
+   - snapshot: Atom snapshot map.
+   - capabilities: Map containing :measure-text and :postgraphics/version
+     (defaults to 4 for legacy terminals).
+   :shape-text accepts {:spans [...] :max-width number-or-:unbounded :wrap? bool}.
+   It returns :width, :height, :glyph-runs (v6 glyph payloads), :lines
+   (maps with :range [start end], :y, :width, :height and optional
+   :carets {offset x}), and :carets {offset [x y width height]}.
+   Text offsets count Unicode scalars. Editors read [:gui/state id] from
+   the snapshot and accept :gui/state overrides. Editor regions expose
+   :text/geometry for dao.gui.text/step and IME placement.
+   Inherited :gui/theme maps can be provided in the snapshot or props.
+   :gui/style uses :fill/:stroke, :radius, :elevation, :typography and
+   :padding for literal values or theme token keys, plus :blur and :blend.
+(defn compile-world
+  "Parallel Layer 1 World emission tap beside `compile-ui` and `compile`
+   (v11 §3.1 :131-156, §7 :489).
+
+   Runs the exact same layout and component evaluation (`compile-node`), taps
+   its structured `{:width :height :flow :overlay}` result BEFORE
+   `emit-offscreen-passes` and `isolate-world-ops` flattening, and returns a
+   scoped `dao.postgraphics` World map carrying measured geometry, vector
+   shapes, text paragraphs, `:meta/region` metadata, `:view/portal` nodes,
+   `:scene/panel` nodes and `:view/surface` nodes with zero §2.2 negative-
+   contract leaks.
+
+   Optional `opts` map accepts:
+     :world    root address keyword (default `:root/gui`)
+     :frame    non-negative integer frame counter (default 0)
+     :profile  profile address keyword (default `:profile/gui`)
+     :clocks   clocks map (default 60 Hz `:clock/app` at anchor 0)
+     :space    space overrides (`:id`, `:units`, `:origin`, `:extent`)
+     :source   source identifier (default `:dao.gui/compiler`)"
+  ([root-form props snapshot capabilities]
+   (compile-world root-form props snapshot capabilities {}))
+  ([root-form props snapshot capabilities opts]
+   (binding [*snapshot* snapshot
+             *capabilities* capabilities
+             *theme* (merge-with merge (:gui/theme snapshot) (:gui/theme props))
+             *evaluation-path* []]
+     (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
+           constraints {:min-width 0, :max-width :unbounded,
+                        :min-height 0, :max-height :unbounded}
+           result
+           (case (resolve-root-mode root-form props)
+             :root-non-fn (compile-node root-form constraints ctx)
+             :root-with-props (compile-node [root-form props] constraints ctx)
+             :root-without-props (compile-node [root-form] constraints ctx)
+             :root-fallback (try (compile-node [root-form nil] constraints ctx)
+                                 (catch #?(:clj clojure.lang.ArityException
+                                           :cljs :default
+                                           :cljd Object)
+                                        e
+                                   (if (arity-mismatch? e)
+                                     (compile-node [root-form] constraints ctx)
+                                     (throw e)))))
+           root-addr (or (:world opts) (get opts pgw/world-key) :root/gui)
+           frame (or (:frame opts) 0)
+           profile-addr (or (:profile opts) (get opts pgw/profile-key) :profile/gui)
+           clocks (or (:clocks opts)
+                      {:master :clock/app
+                       :anchor-us 0
+                       :clock/app {:tick frame :hz 60}})
+           w (max 1 (:width result 0))
+           h (max 1 (:height result 0))
+           space-opts (:space opts)
+           space {:id (or (:id space-opts) :space/gui)
+                  :units (or (:units space-opts) :dp)
+                  :origin (or (:origin space-opts) :top-left)
+                  :extent (or (:extent space-opts) [w h])}
+           st (world-emitter-state root-addr)
+           [st flow-children] (world-lower-ops st (:flow result))
+1734:(defn- world-color
+1735-  "Normalizes an RGBA color vector into [r g b a] in [0, 1], defaulting to opaque black."
+1736-  [c]
+1737-  (if (and (vector? c) (= 4 (count c)) (every? number? c))
+1738-    (mapv world-clamp-unit c)
+1739-    [0.0 0.0 0.0 1.0]))
+1740-
+1741-
+1742-(defn- world-positive-rect?
+--
+1750:(defn- world-font-keyword
+1751-  "Converts a font-family string or keyword into a qualified World font address."
+1752-  [ff]
+1753-  (cond
+1754-    (and (keyword? ff) (namespace ff)) ff
+1755-    (keyword? ff) (keyword "font" (name ff))
+1756-    (and (string? ff) (seq ff))
+1757-    (let [clean (-> ff str/lower-case (str/replace #"[^a-z0-9]+" "-") (str/replace #"^-|-$" ""))]
+1758-      (keyword "font" (if (seq clean) clean "default")))
+(defn- fixture-shaper
+  [{:keys [spans]}]
+  (let [width (* 10 (reduce + (map #(count (text/scalars (:text %))) spans)))
+        count-chars (quot width 10)]
+    {:width width :height 20
+     :lines [{:range [0 count-chars] :y 0 :width width :height 20}]
+     :carets (into {} (map (fn [i] [i [(* i 10) 0 1 20]]))
+                   (range (inc count-chars)))
+     :glyph-runs [{:glyph/atlas ::atlas :glyph/mode :coverage
+                   :glyph/quads [{:dst [0 0 10 20] :uv [0 0 1 1]}]}]}))
+
+
+(deftest text-editor-replays-focused-input
+  (let [base (assoc (text/editor-state "前\n後") :selection [0 1])
+        ime {:event/kind :ime-preedit :event/phase :update :text "にほん"
+             :selection {:start 1 :length 2}}
+        key (fn [code modifiers]
+           :test {:extra-paths ["test"]
+                  :extra-deps {io.github.cognitect-labs/test-runner
+                               {:git/tag "v0.5.1" :git/sha "dfb30dd"}
+                               ;; latte-kernel: the LaTTe proof assistant's kernel,
+                               ;; the differential oracle for the yang.clojure gap
+                               ;; program (pinned; MIT; dependency-free)
+                               latte-kernel/latte-kernel
+                               {:git/url "https://github.com/latte-central/latte-kernel"
+                                :git/sha "86fca0d1d054af005cb37395eae04500d45e6279"}}
+                  ;; The guest recursion limit allows depth that needs more than the
+
+exec
+/bin/zsh -lc "head -31 src/cljc/dao/gui/compiler.cljc; rg -n 'draw/text|:draw/glyph-run' src/cljc/dao/gui/compiler.cljc; sed -n '1756,1766p' src/cljc/dao/gui/compiler.cljc; git log -1 --oneline" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+(ns dao.gui.compiler
+  {:clj-kondo/config '{:linters {:unused-namespace {:exclude
+                                                    [clojure.string]}}}}
+  (:refer-clojure :exclude [compile])
+  (:require
+    #?(:cljd ["dart:math" :as math])
+    [clojure.string :as str]
+    [dao.gui.event.decl :as decl]
+    [dao.gui.event.policy :as policy]
+    [dao.gui.layout :as layout]
+    [dao.gui.text :as text]
+    [dao.postgraphics.math :as pg]
+    [dao.postgraphics.profile :as pgp]
+    [dao.postgraphics.validation :as pgv]
+    [dao.postgraphics.world :as pgw]))
+
+
+(def ^:dynamic *evaluation-path* [])
+(def ^:dynamic *snapshot* nil)
+(def ^:dynamic *capabilities* nil)
+(def ^:dynamic *current-context* nil)
+(def ^:dynamic *constraints* nil)
+(def ^:dynamic ^:private *theme* {})
+(def ^:dynamic ^:private *memo-cache* nil)
+(def ^:dynamic ^:private *memo-enabled?* false)
+(def ^:dynamic ^:private *diagnostics* nil)
+(def ^:dynamic ^:private *memo-reads* nil)
+(def ^:private local-absolute-coords-key ::local-absolute-coords?)
+
+
+(defn read-atom
+850:                     (map #(assoc % :op/kind :draw/glyph-run) (:glyph-runs shape))
+851:                     [{:op/kind :draw/text :text (apply str (map :text spans))
+1087:               :flow [(merge {:op/kind :draw/text,
+2190:            (= :draw/text kind)
+2209:            (= :draw/glyph-run kind)
+    (and (string? ff) (seq ff))
+    (let [clean (-> ff str/lower-case (str/replace #"[^a-z0-9]+" "-") (str/replace #"^-|-$" ""))]
+      (keyword "font" (if (seq clean) clean "default")))
+    :else :font/default))
+
+
+(defn- world-qualified-keyword
+  [default-ns x fallback-name]
+  (cond
+    (and (keyword? x) (namespace x)) x
+    (keyword? x) (keyword default-ns (name x))
+46c399c0a Hold U7 at GUI World parity and record exact batch Metal readback
+
+codex
+The compiler currently creates one World paragraph per glyph payload. I’ll use the resolved spans to build one paragraph per widget, so a shaper that splits text across atlases can’t duplicate it. I’ll keep the flat glyph and underline output unchanged.
+exec
+/bin/zsh -lc "cat >> test/dao/gui/compiler_world_test.cljc <<'EOF'
+
+
+(deftest geometry-only-shaping-preserves-rich-text-and-editor-content
+  (let [quad {:dst [0 0 10 20] :uv [0 0 1 1]}
+        glyph {:glyph/atlas ::atlas :glyph/mode :coverage :glyph/quads [quad]}
+        caps (assoc base-caps :shape-text
+                    (fn [request]
+                      (assoc ((:shape-text base-caps) request)
+                             :glyph-runs [glyph (assoc glyph :glyph/atlas ::fallback)]
+                             :carets {0 [0 0 1 20] 1 [10 0 1 20] 2 [20 0 1 20]}
+                             :lines [{:range [0 2] :y 0 :width 20 :height 20}])))
+        ui [:gui/rich-text {:width 30
+                            :spans [{:text \"A\" :font-family :sans :italic? true :weight 700}
+                                    {:text \"漢\" :underline? true :color :accent}]}]
+        db {:gui/theme {:palette {:accent [1 0 0 1]}}}
+        flat (compiler/compile-ui ui nil db caps)
+        w (compiler/compile-world ui nil db caps)
+        editor (compiler/compile-world [:gui/text-input {:gui/id :field :value \"old\" :font-size 18}]
+                                       nil {:gui/state {:field {:value \"A漢\" :selection [0 0]}}} caps)]
+    (is (= [[quad] [quad]] (mapv :glyph/quads (take 2 flat))))
+    (is (= {:op/kind :draw/fill-rect :rect [10 0 10 1] :color [1 0 0 1]} (last flat)))
+    (is (valid-world? w))
+    (is (= [[{:text \"A\" :font :font/sans :size 14 :italic? true :weight 700}
+             {:text \"漢\" :font :font/default :size 14 :color [1 0 0 1]}]]
+           (mapv :runs (nodes-of-kind w :text/paragraph))))
+    (is (= [[:rect [10 0 10 1]]] (mapv :shape (nodes-of-kind w :vector/shape))))
+    (is (valid-world? editor))
+    (is (= [[{:text \"A漢\" :font :font/default :size 18}]]
+           (mapv :runs (nodes-of-kind editor :text/paragraph))))))
+EOF
+clj -Sdeps '{:aliases {:gui-probe {:extra-paths [\"test\"]}}}' -M:gui-probe collab/dao-postgraphics/1798080584000-u7-gui-parity.clj" in /Users/sto/workspace/datomworld-u7
+ exited 1 in 3778ms:
+Loading initial Timbre config from: :default
+:flat [{:glyph/atlas :dao.gui.interaction-test/atlas, :glyph/mode :coverage, :glyph/quads [{:dst [0 0 10 20], :uv [0 0 1 1]}], :op/kind :draw/glyph-run} {:op/kind :draw/fill-rect, :rect [10 0 10 1], :color [1 0 0 1]}] :paragraphs ({:id :text-0, :op/kind :text/paragraph, :runs [{:text "", :font :font/default, :size 14}], :fill [0.0 0.0 0.0 1.0]}) :structural []
+:expected "A漢" :actual ""
+Execution error (AssertionError) at user/eval13572 (1798080584000-u7-gui-parity.clj:14).
+Assert failed: (= "A漢" actual)
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-2081543038960312143.edn
+
+exec
+/bin/zsh -lc "sed -n '1726,1736p;1082,1099p' src/cljc/dao/gui/compiler.cljc; sed -n '465,477p' test/dao/gui/interaction_test.cljc" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+              {:width (if (::box-layout? constraints)
+                        (layout/size constraints {} :width (:width measured)) (:width measured)),
+               :height (if (::box-layout? constraints)
+                         (layout/size constraints {} :height (:height measured)) (:height measured)),
+               :baseline (:baseline measured 0),
+               :flow [(merge {:op/kind :draw/text,
+                              :text value,
+                              :position [0 0],
+                              :font-size font-size}
+                             (op-attrs attrs :value :font-size))],
+               :overlay []})
+      :rect (let [w (:width attrs 0)
+                  h (:height attrs 0)
+                  _ (check-non-negative-dim! :rect :width w)
+                  _ (check-non-negative-dim! :rect :height h)
+                  w (if (::box-layout? constraints) (layout/size constraints {} :width w) w)
+                  h (if (::box-layout? constraints) (layout/size constraints {} :height h) h)]
+              {:width w,
+  [n]
+  (let [d (double n)]
+    (cond
+      (< d 0.0) 0.0
+      (> d 1.0) 1.0
+      :else d)))
+
+
+(defn- world-color
+  "Normalizes an RGBA color vector into [r g b a] in [0, 1], defaulting to opaque black."
+  [c]
+        (is (= {:subscription/op :ime/set-rect :focus/id ::field :rect [24 1 1 20]}
+               (text/ime-rect-request ::field (get-in metadata [:text/geometry :caret]))))))
+    (let [rich [:gui/rich-text {:width 30
+                                :spans [{:text "A" :font-family :sans :italic? true :weight 700}
+                                        {:text "漢" :underline? true :color :accent}]}]
+          frame (gui/compile-ui rich nil db caps)]
+      (is (= 30 (:max-width (peek @requests))))
+      (is (= [{:text "A" :font-size 14 :font-family :sans :italic? true :weight 700}
+              {:text "漢" :font-size 14 :underline? true :color [1 0 0 1]}]
+             (:spans (peek @requests))))
+      (is (= [:draw/glyph-run :draw/fill-rect] (mapv :op/kind frame))))
+    (is (empty? (gui/compile-ui [:gui/button {:width 10 :height 10 :gui/style style}]
+                                nil db {:postgraphics/version 4})))))
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+p='src/cljc/dao/gui/compiler.cljc'
+s=open(p).read().replace('(def "'^:dynamic ''^:private *theme* {})'"','(def "'^:dynamic ''^:private *theme* {})'"\\n(def "'^:dynamic ''^:private *emit-world?* false)'"')
+s=s.replace('                   (if (affine-profile?)\\n                     (map #(assoc % :op/kind :draw/glyph-run) (:glyph-runs shape))','''                   (cond
+                     ;; Glyph batches can split or combine spans. Keep the logical
+                     ;; paragraph intact and use only unambiguous provider defaults.
+                     *emit-world?*
+                     (let [glyphs (:glyph-runs shape)
+                           defaults (when (= 1 (count glyphs))
+                                      (select-keys (first glyphs) [:font-family :weight :italic? :color]))]
+                       [{:op/kind :draw/text
+                         ::spans (mapv #(merge defaults %) spans)
+                         :color (or (:color (resolve-color typography)) (:color defaults) color)}])
+
+                     (affine-profile?)
+                     (map #(assoc % :op/kind :draw/glyph-run) (:glyph-runs shape))
+
+                     :else''')
+s=s.replace('   Text offsets count Unicode scalars.', '   Glyph payloads need not repeat the source text. World runs use the resolved spans.\\n   Text offsets count Unicode scalars.')
+i=s.index('(defn- world-positive-rect?') if False else s.index('(defn- world-qualified-keyword')
+s=s[:i]+'''(defn- world-text-run
+  [span]
+  (cond-> {:text (str (or (:text span) \"\"))
+           :font (world-font-keyword (:font-family span))
+           :size (max 1 (or (:font-size span) 14))}
+    (integer? (:weight span)) (assoc :weight (:weight span))
+    (boolean? (:italic? span)) (assoc :italic? (:italic? span))))
+
+
+'''+s[i:]
+i=s.index('                  run (cond-> {:text')
+j=s.index('                  node (cond->',i)
+s=s[:i]+'''                  runs (if-let [spans (::spans op)]
+                         (mapv (fn [span]
+                                 (cond-> (world-text-run span)
+                                   (:color span) (assoc :color (world-color (:color span)))))
+                               spans)
+                         [(world-text-run op)])
+'''+s[j:]
+s=s.replace(':runs [run]',':runs runs')
+i=s.index('            ;; Shaped glyph runs')
+s=s[:i]+s[s.index('            ;; Image or external',i):]
+i=s.index('(binding [*snapshot* snapshot',s.index('(defn compile-world'))
+s=s[:i]+s[i:].replace('(binding [*snapshot* snapshot','(binding [*emit-world?* true\\n             *snapshot* snapshot',1)
+open(p,'w').write(s)
+PY
+sed -i '' 's/:size 14 :color \\[1 0 0 1\\]/:size 14 :color [1.0 0.0 0.0 1.0]/' test/dao/gui/compiler_world_test.cljc
+clojure -M:test -n dao.gui.compiler-test -n dao.gui.compiler-world-test -n dao.gui.interaction-test" in /Users/sto/workspace/datomworld-u7
+exec
+/bin/zsh -lc "clj -Sdeps '{:aliases {:gui-probe {:extra-paths [\"test\"]}}}' -M:gui-probe collab/dao-postgraphics/1798080584000-u7-gui-parity.clj" in /Users/sto/workspace/datomworld-u7
+ succeeded in 4140ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.gui.compiler-test
+
+Testing dao.gui.compiler-world-test
+
+Testing dao.gui.interaction-test
+
+Ran 90 tests containing 552 assertions.
+0 failures, 0 errors.
+
+ succeeded in 3377ms:
+Loading initial Timbre config from: :default
+:flat [{:glyph/atlas :dao.gui.interaction-test/atlas, :glyph/mode :coverage, :glyph/quads [{:dst [0 0 10 20], :uv [0 0 1 1]}], :op/kind :draw/glyph-run} {:op/kind :draw/fill-rect, :rect [10 0 10 1], :color [1 0 0 1]}] :paragraphs ({:id :text-0, :op/kind :text/paragraph, :runs [{:text "A", :font :font/sans, :size 14, :weight 700, :italic? true} {:text "漢", :font :font/default, :size 14, :color [1.0 0.0 0.0 1.0]}], :fill [0.0 0.0 0.0 1.0]}) :structural []
+:expected "A漢" :actual "A漢"
+
+exec
+/bin/zsh -lc "git diff --stat; git diff --check; rg -n 'ctx \\{|\\*current-context\\*|\\*capabilities\\* capabilities' src/cljc/dao/gui/compiler.cljc" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+ src/cljc/dao/gui/compiler.cljc        | 58 ++++++++++++++++++++---------------
+ test/dao/gui/compiler_world_test.cljc | 29 ++++++++++++++++++
+ 2 files changed, 63 insertions(+), 24 deletions(-)
+21:(def ^:dynamic *current-context* nil)
+80:  (when-not *current-context*
+82:  (let [ctx *current-context*
+1217:  (binding [*current-context* ctx
+1632:            *capabilities* capabilities
+1635:    (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
+2326:             *capabilities* capabilities
+2329:     (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
+
+codex
+I reproduced the empty string before the fix. The probe now reports `:expected "A漢" :actual "A漢"` with no structural diagnostics. All 90 tests passed, including the new case with two glyph batches and an editor value from the snapshot. I’ll review the diff before pushing.
+exec
+/bin/zsh -lc "rg -n 'translate-only\\?|defn- compile-box|defn- compile-node' src/cljc/dao/gui/compiler.cljc; git diff src/cljc/dao/gui/compiler.cljc | head -70" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+70:  (when (and (not (affine-profile?)) (not (:translate-only? ctx)))
+903:    (when-not (:translate-only? ctx)
+1006:                                  (assoc ctx :abs-x 0 :abs-y 0 :translate-only? true))
+1180:            is-translate-only? (and (nil? scale) (nil? rotate) (nil? matrix))
+1181:            new-ctx (if is-translate-only?
+1185:                      (assoc ctx :translate-only? false
+1215:(defn- compile-node-raw
+1262:                              (assoc ctx :translate-only? false
+1381:        _ (when (and (:gui/cache-layer? attrs) (not (:translate-only? ctx)))
+1386:                 (:translate-only? ctx) (:world-camera ctx) (:world-size ctx)
+1429:(defn- compile-box
+1485:(defn- compile-node
+1635:    (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
+2329:     (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
+diff --git a/src/cljc/dao/gui/compiler.cljc b/src/cljc/dao/gui/compiler.cljc
+index d19f58b27..41345657b 100644
+--- a/src/cljc/dao/gui/compiler.cljc
++++ b/src/cljc/dao/gui/compiler.cljc
+@@ -21,6 +21,7 @@
+ (def ^:dynamic *current-context* nil)
+ (def ^:dynamic *constraints* nil)
+ (def ^:dynamic ^:private *theme* {})
++(def ^:dynamic ^:private *emit-world?* false)
+ (def ^:dynamic ^:private *memo-cache* nil)
+ (def ^:dynamic ^:private *memo-enabled?* false)
+ (def ^:dynamic ^:private *diagnostics* nil)
+@@ -846,8 +847,21 @@
+                    (when (and focused? selection)
+                      (map #(draw % (or (token :palette :selection) [0.25 0.5 1 0.35]))
+                           (range-rects shape selection)))
+-                   (if (affine-profile?)
++                   (cond
++                     ;; Glyph batches can split or combine spans. Keep the logical
++                     ;; paragraph intact and use only unambiguous provider defaults.
++                     *emit-world?*
++                     (let [glyphs (:glyph-runs shape)
++                           defaults (when (= 1 (count glyphs))
++                                      (select-keys (first glyphs) [:font-family :weight :italic? :color]))]
++                       [{:op/kind :draw/text
++                         ::spans (mapv #(merge defaults %) spans)
++                         :color (or (:color (resolve-color typography)) (:color defaults) color)}])
++
++                     (affine-profile?)
+                      (map #(assoc % :op/kind :draw/glyph-run) (:glyph-runs shape))
++
++                     :else
+                      [{:op/kind :draw/text :text (apply str (map :text spans))
+                        :position [0 0] :font-size (:font-size typography) :color color}])
+                    (for [{:keys [underline? range color]} span-ranges
+@@ -1595,6 +1609,7 @@
+    It returns :width, :height, :glyph-runs (v6 glyph payloads), :lines
+    (maps with :range [start end], :y, :width, :height and optional
+    :carets {offset x}), and :carets {offset [x y width height]}.
++   Glyph payloads need not repeat the source text. World runs use the resolved spans.
+    Text offsets count Unicode scalars. Editors read [:gui/state id] from
+    the snapshot and accept :gui/state overrides. Editor regions expose
+    :text/geometry for dao.gui.text/step and IME placement.
+@@ -1759,6 +1774,15 @@
+     :else :font/default))
+ 
+ 
++(defn- world-text-run
++  [span]
++  (cond-> {:text (str (or (:text span) ""))
++           :font (world-font-keyword (:font-family span))
++           :size (max 1 (or (:font-size span) 14))}
++    (integer? (:weight span)) (assoc :weight (:weight span))
++    (boolean? (:italic? span)) (assoc :italic? (:italic? span))))
++
++
+ (defn- world-qualified-keyword
+   [default-ns x fallback-name]
+   (cond
+@@ -2191,36 +2215,21 @@
+             (let [[st children] (world-flush-pending st children pending)
+                   [px py] (or (:position op) [0 0])
+                   [st id] (world-alloc-id st "text")
+-                  run (cond-> {:text (str (or (:text op) ""))
+-                               :font (world-font-keyword (:font-family op))
+-                               :size (max 1 (or (:font-size op) 14))}
+-                        (integer? (:weight op)) (assoc :weight (:weight op))
+-                        (boolean? (:italic? op)) (assoc :italic? (:italic? op)))
++                  runs (if-let [spans (::spans op)]
++                         (mapv (fn [span]
+
+exec
+/bin/zsh -lc "sed -n '1049,1064p' src/cljc/dao/gui/compiler.cljc" in /Users/sto/workspace/datomworld-u7
+ succeeded in 0ms:
+  [tag attrs children constraints ctx metadata]
+  (let [abs-x (:abs-x ctx)
+        abs-y (:abs-y ctx)]
+    (case tag
+      :gui/viewport-3d (viewport-3d attrs children constraints ctx)
+      :gui/world-anchor (world-anchor attrs children constraints ctx)
+      :gui/diegetic-3d (diegetic-3d attrs children constraints ctx metadata)
+      :gui/foreign-surface (foreign-surface attrs children constraints ctx)
+      (:gui/row :gui/column :gui/wrap)
+      (flex-layout tag attrs children (layout/box constraints attrs) ctx)
+      :gui/grid (grid-layout attrs children (layout/box constraints attrs) ctx)
+      :gui/stack (stack-layout attrs children (layout/box constraints attrs) ctx)
+      (:gui/list :gui/table) (virtual-layout attrs (layout/box constraints attrs) ctx)
+      (:gui/rich-text :gui/text-area :gui/text-input) (shaped-text tag attrs constraints)
+      (:column :row :stack :gui/button)
+      (let [layout-tag (if (= :gui/button tag) :stack tag)
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+p='src/cljc/dao/gui/compiler.cljc'
+s=open(p).read().replace('(def "'^:dynamic ''^:private *emit-world?* false)'"\\n','').replace('(binding [*emit-world?* true\\n             *snapshot* snapshot','(binding [*snapshot* snapshot').replace('*emit-world?*','(::emit-world? ctx)').replace('(defn- shaped-text\\n  [tag attrs constraints]', '(defn- shaped-text\\n  [tag attrs constraints ctx]').replace('(shaped-text tag attrs constraints)','(shaped-text tag attrs constraints ctx)').replace('        color (:color (resolve-color typography) [0 0 0 1])','        text-color (:color (resolve-color typography))\\n        color (or text-color [0 0 0 1])').replace('(or (:color (resolve-color typography)) (:color defaults) color)','(or text-color (:color defaults) color)')
+i=s.index('(defn compile-world')
+s=s[:i]+s[i:].replace('ctx {:translate-only?', 'ctx {::emit-world? true, :translate-only?',1)
+open(p,'w').write(s)
+PY
+git diff --check && clojure -M:test -n dao.gui.compiler-test -n dao.gui.compiler-world-test -n dao.gui.interaction-test && clj -Sdeps '{:aliases {:gui-probe {:extra-paths [\"test\"]}}}' -M:gui-probe collab/dao-postgraphics/1798080584000-u7-gui-parity.clj" in /Users/sto/workspace/datomworld-u7
+ succeeded in 7465ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.gui.compiler-test
+
+Testing dao.gui.compiler-world-test
+
+Testing dao.gui.interaction-test
+
+Ran 90 tests containing 552 assertions.
+0 failures, 0 errors.
+Loading initial Timbre config from: :default
+:flat [{:glyph/atlas :dao.gui.interaction-test/atlas, :glyph/mode :coverage, :glyph/quads [{:dst [0 0 10 20], :uv [0 0 1 1]}], :op/kind :draw/glyph-run} {:op/kind :draw/fill-rect, :rect [10 0 10 1], :color [1 0 0 1]}] :paragraphs ({:id :text-0, :op/kind :text/paragraph, :runs [{:text "A", :font :font/sans, :size 14, :weight 700, :italic? true} {:text "漢", :font :font/default, :size 14, :color [1.0 0.0 0.0 1.0]}], :fill [0.0 0.0 0.0 1.0]}) :structural []
+:expected "A漢" :actual "A漢"
+
+exec
+/bin/zsh -lc 'git add -- src/cljc/dao/gui/compiler.cljc test/dao/gui/compiler_world_test.cljc && git commit -m "Preserve resolved GUI text spans in World paragraphs across glyph batches" && git push origin HEAD:refs/heads/feat/u7-retirement && git status -sb' in /Users/sto/workspace/datomworld-u7
+ succeeded in 6153ms:
+Running formatters on staged files...
+Formatting complete.
+[feat/u7-retirement 3a53f89f] Preserve resolved GUI text spans in World paragraphs across glyph batches
+ 2 files changed, 65 insertions(+), 27 deletions(-)
+To github.com:sonwh98/datomworld.git
+   46c399c0a..3a53f89f0  HEAD -> feat/u7-retirement
+## feat/u7-retirement...origin/feat/u7-retirement
+
+codex
+**U7 GUI parity gate passed.** Committed and pushed `3a53f89f0` to `feat/u7-retirement`.
+
+The World emitter now preserves authored text and resolved spans independently of glyph geometry. Existing shaper assertions remain unchanged. Glyph quads and the red underline survive.
+
+**Parity probe**
+```text
+:structural []
+:expected "A漢" :actual "A漢"
+```
+
+**Compiler, compiler-world, and interaction tests**
+```text
+Ran 90 tests containing 552 assertions.
+0 failures, 0 errors.
+```
+
+Only the compiler and its World test file changed. Working tree is clean. No master operations.
+tokens used
+23,363
+**U7 GUI parity gate passed.** Committed and pushed `3a53f89f0` to `feat/u7-retirement`.
+
+The World emitter now preserves authored text and resolved spans independently of glyph geometry. Existing shaper assertions remain unchanged. Glyph quads and the red underline survive.
+
+**Parity probe**
+```text
+:structural []
+:expected "A漢" :actual "A漢"
+```
+
+**Compiler, compiler-world, and interaction tests**
+```text
+Ran 90 tests containing 552 assertions.
+0 failures, 0 errors.
+```
+
+Only the compiler and its World test file changed. Working tree is clean. No master operations.

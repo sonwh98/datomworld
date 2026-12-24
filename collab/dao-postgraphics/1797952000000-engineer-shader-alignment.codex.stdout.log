@@ -1,0 +1,1715 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-stream-pipe
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a47a-5189-76f0-a5df-fc07b5889eb1
+--------
+user
+SHADER-SEMANTICS ALIGNMENT ROUND (owner decision (a): exact pixel identity required before any U7 deletion). Resume by state on feat/u7-retirement — your prior session's findings: collab/dao-postgraphics/1797951000000-engineer-u7-execution.gpt-6.2-sol.findings.md (READ IN FULL — it contains the exact delta evidence: 23,101/480,000 pixels differ, max channel delta 9/255, frozen GPU PPM sha256 f761703cde01b2db31555572cac5e7125cb6c7683189cdf458954377aaa46b41 vs trial 42d4481901e9467e0908eac97988291388b42bd316cd30dba92ed7721edb8414; the trial itself was REVERTED in the retained work — the WIP is at baseline + the SDL-events rewrite d507eca38).
+
+GOAL: the Yang emission path (yang.postgraphics.wgpu.shaders.mesh/emit as used by the mac driver) must render the mac demo PIXEL-IDENTICALLY to the frozen native mesh.wgsl path — the exact readback values lit=[28.971046770601337 38.32739420935412 56.84409799554566], 0-pixel diff vs the frozen GPU PPM (hash must equal f761703cde01...), and the full EARTH_MOON_MAC oracle line identical (textures=real, pixel=PASS).
+
+ROOT CAUSE (from your findings): the frozen shader decodes the PRODUCT of sampled and vertex RGB (multiply in encoded space, then decode); Yang decodes separately before multiplying; plus a transfer-implementation difference.
+
+PROCEDURE:
+1. Reproduce the trial (the U7 findings document the exact trial edits in demo/earth_moon_mac.jolt + src/cljc/datomworld/demo/earth_moon_mac.cljc — re-apply them) and confirm the 23,101-px delta reproduces.
+2. Root-cause the exact expression difference: read the frozen native/jolt-wgpu/src/mesh.wgsl texture path vs yang.postgraphics.wgpu.shaders.mesh emission — identify the decode/multiply order and the transfer function divergence precisely (cite lines).
+3. Reconcile: adjust the Yang emission (usage-side flags or emission-side math) so the composed WGSL reproduces the frozen path's exact math for this scene. PREFER usage-side alignment (flags/substitution) if the frozen semantics are reachable without changing shared shader semantics.
+4. CONSTRAINT (§9 interaction — STOP AND REPORT): yang.postgraphics.wgpu.shaders.mesh is SHARED — the §9 three-workload parity evidence was closed against the CURRENT Yang shader semantics. If exact reconciliation requires changing SHARED shader semantics (not just mac-usage flags) in ways that could shift §9 workload outputs, STOP and report the conflict with the analysis — that is an Architect ruling, not a forced edit.
+5. VERIFY: the mac oracle exact-match (all readback digits identical, 0-px diff, PPM hash equal), then the full gates: stage-test, pipe-test, flow-test green (the shader emission is shared — confirm the wgpu stage suites are unaffected), plus one from-seq/pipe smoke.
+6. On exact match: commit on feat/u7-retirement and push. Report: the reconciliation (what aligned), the evidence (hashes + oracle line), and whether any shared-semantics change was needed. NO master ops. If exact identity proves unreachable, STOP at step 4 with the analysis — hold baseline, report, do not approximate.
+codex
+I’ll check the branch and read the prior findings, then reproduce the pixel delta before deciding whether the Mac driver can match the frozen shader without changing shared behavior.
+exec
+/bin/zsh -lc "git status -sb; cat collab/dao-postgraphics/1797951000000-engineer-u7-execution.gpt-6.2-sol.findings.md; wc -l docs/design/datom.world.md; rg -n '"'^## '"' docs/design/datom.world.md" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+## feat/dao-stream-pipe...origin/feat/dao-stream-pipe [ahead 44]
+?? .jolt/cpcache/k487085758.edn
+cat: collab/dao-postgraphics/1797951000000-engineer-u7-execution.gpt-6.2-sol.findings.md: No such file or directory
+     147 docs/design/datom.world.md
+7:## Core Philosophy
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+141:## Operational & Specialized Guides
+
+exec
+/bin/zsh -lc 'git worktree list; git branch -a | grep u7; cat docs/design/datom.world.md; git show feat/u7-retirement:collab/dao-postgraphics/1797951000000-engineer-u7-execution.gpt-6.2-sol.findings.md' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 11ms:
+/Users/sto/workspace/datomworld                                  093e35549 [master]
+/Users/sto/.codex/worktrees/dao-space-indexer-flow/datomworld    f7a832370 [codex/dao-space-indexer-flow]
+/Users/sto/.codex/worktrees/dao-stream-topology-brief/datomworld 3ff4fbd90 [codex/dao-stream-topology-brief]
+/Users/sto/.codex/worktrees/postgraphics-v10-complete/datomworld a19e2107d [codex/postgraphics-v10-complete]
+/Users/sto/.codex/worktrees/postgraphics-v10-hosts/datomworld    a19e2107d [codex/postgraphics-v10-hosts]
+/Users/sto/.codex/worktrees/postgraphics-v10-native/datomworld   a19e2107d [codex/postgraphics-v10-native]
+/Users/sto/.codex/worktrees/postgraphics-v10-renderer/datomworld a19e2107d [codex/postgraphics-v10-renderer]
+/Users/sto/.codex/worktrees/shared-stream-delivery/datomworld    c57ab3701 [codex/shared-stream-delivery]
+/Users/sto/workspace/datomworld-android-app                      871bb89c2 [feat/android-launcher-app]
+/Users/sto/workspace/datomworld-cljd-anomaly                     2e3ba1fb1 [feat/cljd-worktree-anomaly]
+/Users/sto/workspace/datomworld-cljs-shard                       97ac19123 [feat/cljs-sharded-task]
+/Users/sto/workspace/datomworld-closeout-prep                    7aa0cf3dc [feat/p3-closeout-prep]
+/Users/sto/workspace/datomworld-flow-v2-consistency              30d6c5fe7 [feat/flow-v2-consistency]
+/Users/sto/workspace/datomworld-flow-v2-fix                      d42baff0c [feat/flow-v2-forward-fix]
+/Users/sto/workspace/datomworld-flutter-packet                   6b9be18b3 [feat/flutter-ratification-packet]
+/Users/sto/workspace/datomworld-http-upgrade-review              3f3835d1d [codex/http-upgrade-review]
+/Users/sto/workspace/datomworld-interp-def                       aba35abbe [feat/interpreter-definition]
+/Users/sto/workspace/datomworld-ios-app                          faca0ad19 [feat/ios-launcher-app]
+/Users/sto/workspace/datomworld-kraken-parity                    bb5674e94 [feat/p3-kraken-d3d12-parity]
+/Users/sto/workspace/datomworld-linux-demo                       715ed4010 [feat/linux-earth-moon-demo]
+/Users/sto/workspace/datomworld-p2-soak                          b6692f17a [feat/p2-canvas-soak]
+/Users/sto/workspace/datomworld-p3-falsifiers                    4f6a517a9 [feat/p3-falsifiers]
+/Users/sto/workspace/datomworld-p3-u2-seam                       477e89766 [feat/p3-u2-seam-ffi]
+/Users/sto/workspace/datomworld-p3-u4-warp                       659046b5f [feat/p3-u4-warp-correctness]
+/Users/sto/workspace/datomworld-p3-u5-replay                     79078a9b9 [feat/p3-u5-replay-parity]
+/Users/sto/workspace/datomworld-p3-u6-w2                         e0a201df7 [feat/p3-u6-w2-native]
+/Users/sto/workspace/datomworld-phpexc                           20cb8d7d6 [exception-php-r1r2r3]
+/Users/sto/workspace/datomworld-pipe-macro                       97114a9ba [feat/pipe-macro]
+/Users/sto/workspace/datomworld-pt-acquire                       dca4f272c (detached HEAD)
+/Users/sto/workspace/datomworld-pt-android                       afba5e6d1 (detached HEAD)
+/Users/sto/workspace/datomworld-pt-docs                          7c1d3d200 (detached HEAD)
+/Users/sto/workspace/datomworld-pt-resize                        3b7caa36b (detached HEAD)
+/Users/sto/workspace/datomworld-pt-skipfix                       7c1d3d200 (detached HEAD)
+/Users/sto/workspace/datomworld-py-bytes                         058c890b3 (detached HEAD)
+/Users/sto/workspace/datomworld-py-complex                       6a5ca8924 [py-complex]
+/Users/sto/workspace/datomworld-r3                               b1b9abae4 [exception-r3]
+/Users/sto/workspace/datomworld-r3-orch                          2d93f6c45 [blog/tco]
+/Users/sto/workspace/datomworld-roundC                           81648a4bf [roundC-p9-fixtures]
+/Users/sto/workspace/datomworld-sobel-mutations                  38e89aaf4 [feat/sobel-mutation-suite]
+/Users/sto/workspace/datomworld-stream-pipe                      fd09f5a1b [feat/dao-stream-pipe]
+/Users/sto/workspace/datomworld-v11-s50                          71b0d26f4 [feat/v11-s50-followup]
+/Users/sto/workspace/datomworld-w0a-fix                          b107709dc [fix/w0a-probe-isolation]
+/Users/sto/workspace/datomworld-wgpu-upgrade-prep                d0aa6ad72 [feat/wgpu-upgrade-prep]
+/Users/sto/workspace/datomworld-windows-demo                     057795269 [feat/windows-earth-moon-demo]
+/Users/sto/workspace/datomworld-wp-w0a                           be1a3a25c [wp-w0a]
+/Users/sto/workspace/datomworld-yang-s9                          12d14e1e7 [yang-slice9]
+/Users/sto/workspace/datomworld-yinvm-mob-agy                    dcbcca5f1 [transient-boundary-agy]
+/Users/sto/workspace/datomworld-yinvm-mob-deepseek               0c0c96e4a [transient-boundary-deepseek]
+/Users/sto/workspace/datomworld-yinvm-mob-qwen                   0c0c96e4a [transient-boundary-qwen]
+/Users/sto/workspace/datomworld/r3-fix-wt                        fbd8da0fc (detached HEAD)
+/Users/sto/workspace/dw-bootstrap-gap1                           c8acc3de2 [feat/bootstrap-gap1-jolt-reader]
+/Users/sto/workspace/dw-bootstrap-gap2                           c8acc3de2 [feat/bootstrap-gap2-map-destructuring]
+/Users/sto/workspace/wt-await-budget                             3311a42c4 [feat/await-budget]
+/Users/sto/workspace/wt-daostar-m2-s0                            e16848985 [feat/dao-star-mode2-s0]
+/Users/sto/workspace/wt-daostar-m2-s1                            d7870f2b9 [feat/dao-star-mode2-s1]
+/Users/sto/workspace/wt-daostar-m2-s2                            17e038e9b [feat/dao-star-mode2-s2]
+/Users/sto/workspace/wt-dart-fix                                 0f3ac3459 [fix/http-dart]
+/Users/sto/workspace/wt-http-dart                                2d01974f5 [feat/http-dart]
+/Users/sto/workspace/wt-http-jolt                                2d01974f5 [feat/http-jolt]
+/Users/sto/workspace/wt-jvm-uberjar                              8c8d5a598 [feat/jvm-uberjar]
+/Users/sto/workspace/wt-postgraphics-flutter-smoke               4148cad97 (detached HEAD)
+/Users/sto/workspace/wt-postgraphics-rawctx                      a19e2107d [docs/postgraphics-v10-followups-archive]
+/Users/sto/workspace/wt-star-standalone                          2d01974f5 [feat/star-standalone]
+  feat/u7-retirement
+  remotes/origin/feat/u7-retirement
+---
+description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+---
+
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+
+## Core Philosophy
+
+Everything is data.
+Interpretation > abstraction.
+Explicit causality > implicit assumptions.
+Restrictions are a feature.
+
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+3. **Code and State are Datoms**: Code (Universal AST) and runtime execution state are structured datoms, enabling syntax independence and structural reflection.
+4. **Everything is a Continuation**: Computation is modeled as serializable, portable continuations that can pause, travel across streams, and resume anywhere.
+
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Tuples and Datoms
+
+Tuples are elements in an open moduli space, graded by dimension $n$. A tuple can be any dimension/size.
+A datom is the canonical persistent tuple `[e a v t m]` (entity, attribute, value, transaction, metadata). Persistent facts are immutable datoms.
+Source scope belongs to the interpreter, never to an appended tuple slot. Queries keep physical sources as separate db-values and express union or joins explicitly.
+
+See [`docs/design/datom.md`](./datom.md) for full specification.
+
+## Streams
+
+`dao.stream` is an I/O monad and the system's portable I/O ABI. Functions consume streams and produce streams.
+Hosts may install arbitrary local functions, including direct I/O; their availability and migration semantics must be explicit.
+Portable behavior cannot assume them; portable side effects appear as stream emissions. Direct-I/O host modules are explicitly local and non-migratable (owner decision, 2026-10-23).
+Streams are values that can be sent through streams.
+Streams carry whatever values the consumer needs: no datom requirement, no privileged payload shape.
+
+A stream has no privileged reader, and its meaning is not in it. Any number
+of interpreters may observe the same medium, and each constructs its own
+semantics from the same batches: a `yin.vm` evaluator observing a program
+stream constructs CESK state and executes it; `dao.space.index` observing
+the very same stream materializes covered indexes, so `dao.space.query/q`
+answers Datalog over the program as it grows. Neither knows the other
+exists. The medium is their only coupling, and each observer's ignorance of
+the other is load-bearing: the evaluator never consults an index to run,
+and the index never evaluates a form to index it. This is how axiom 2
+becomes architecture: one stream, many interpretations, none of them
+the stream's own.
+
+Functions can take anything and return anything.
+Agents are functions, closures, or continuations in `yin.vm` that communicate portably with the outside world through `dao.stream`. Portable agent behavior is specified through stream effects; host-local functions may also perform direct I/O.
+
+See [`docs/design/dao.stream.md`](./dao.stream.md) for full stream specification.
+See [`docs/design/yin.vm.streams-all-the-way-down.md`](./yin.vm.streams-all-the-way-down.md) for VM architecture.
+
+### Host Boundaries
+
+A host boundary is the dao.stream abstraction boundary; implementations do not add contracts.
+[datom.world.abi.md](./datom.world.abi.md) owns the doctrine, owner rulings, taxonomy, floor and custody rules.
+
+## Architectural Commitments
+
+- **`dao.jing` is syntax, agents are semantics**: the content-addressed encoding stays passive and payload-agnostic.
+- **Macros are stream topology**: an evaluator knows nothing about macro expansion; expansion happens on the syntax side of a medium boundary, upstream of any evaluator.
+- **Peer observers, one stream**: a generic evaluator and `dao.space` independently observe the same stream topic, as described under Streams. This is not a claim about any two consumers regardless of what they consume.
+- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+
+## Design Principles
+
+Code quality is measured by malleability: how cheaply can changes adapt without breaking promises?
+Stigmergic coordination emerges from sharing data across streams.
+
+**Systems emerge from interpreters of pure data.** Streams are the
+composition medium; each interpreter gives the same data a perspective
+without collapsing interpretation into execution or owning the truth.
+
+- `dao.space` emerges from `dao.space.index` and `dao.space.query` over
+  ordinary streams.
+- ShiBi capability, metering, and budget emerge from different
+  interpreters over the same tuples; no token object is stored.
+- The four VMs interpret one Universal AST; many syntaxes feed that AST.
+- The semantic AST in `dao.space` is queryable facts projected by the
+  auto-index observer.
+- Client and server are roles in one stigmergic behavior implemented by
+  interpreters, not distinct kinds of nodes.
+
+**Derive, don't persist.** Before adding a tag, slot, or field to any
+canonical content-hashed structure (an AST grammar, a datom schema, a row
+shape), check whether a correctly scoped Datalog query over
+`dao.space.query/q` can already compute the fact. If it can, it belongs as a
+query or projection: new persisted structure migrates every downstream
+consumer and duplicates authority over a fact a query derives fresh. The
+retired `:global` tag in
+[`docs/design/yin.vm.code-as-tuples.md`](./yin.vm.code-as-tuples.md) is the
+case study, including the scoping bug that a naive query introduced.
+
+See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+See [`docs/agents/vocabulary.md`](../agents/vocabulary.md) for domain vocabulary reference (biology, economics, physics, philosophy).
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+# U7 execution held at the Mac pixel guard
+
+Branch `feat/u7-retirement` started at `c237f7d6697238aa76cf4a5f6bf7e9895c26ab7f`. Owner ratification covers the seven owner deletions. The exact pixel stop condition fired during the first driver rewrite, before changing transport. Keep the baseline. This WIP is unsuitable for cutover.
+
+## Mac evidence
+
+Built with `bb build:jolt-wgpu`, the CMake jolt-file wrapper and `bb assets:earth-moon-rgba`. Ran `bb demo:earth-moon-mac --frames 3 --auto-close` on Darwin arm64. The initial procedural fixture gave 29.171492204899778 for lit red. Real textures are required for this comparison. The first real run was fully occluded but had the same readback as the following visible run.
+
+Original driver with Homebrew Jolt
+
+```
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[28.971046770601337 38.32739420935412 56.84409799554566] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=3 skipped=0 occluded=0 avg-present-ms=100.33333333333333 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+```
+
+Homebrew Jolt lacked the two-argument `jolt.ffi/find-symbol` for the Yang dependency. Both runs below used the verified Chez fork at `45fe5194b76c25bb94175b9eb3bff122916c82a8`.
+
+Trial in `demo/earth_moon_mac.jolt` and `src/cljc/datomworld/demo/earth_moon_mac.cljc` replaced the native mesh source and substitutions with `yang.postgraphics.wgpu.shaders.mesh/emit` using `:image :srgb-unorm` for the plain texture and `:target :srgb-unorm` for formats 1 and 2, `:srgb-target` otherwise. The lighting flag remained in the packed block. Layout 1, geometry, uploads and oracle were unchanged.
+
+```
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[27.356347438752785 37.10022271714922 56.84632516703786] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=3 skipped=0 occluded=0 avg-present-ms=251.33333333333334 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+```
+
+Restored driver on the same pinned runtime
+
+```
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[28.971046770601337 38.32739420935412 56.84409799554566] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=1 skipped=2 occluded=2 avg-present-ms=15042.0 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+```
+
+All three lit channels changed despite the built-in PASS verdict. Shadow matched exactly. Comparing the 800×600 GPU P3 PPMs found 23,101 different pixels and a maximum absolute channel delta of 9. The original and restored files both hashed to `f761703cde01b2db31555572cac5e7125cb6c7683189cdf458954377aaa46b41` (SHA-256). Trial hash was `42d4481901e9467e0908eac97988291388b42bd316cd30dba92ed7721edb8414`.
+
+The frozen shader decodes the product of sampled and vertex RGB. Yang decodes separately before multiplying and also changes the transfer implementation. The controlled trial isolates the shader change but does not attribute the delta to one expression. Resolving these semantics requires a decision before cutover. No thresholds, shaders or §9 criteria were modified in the retained work.
+
+## Retained changes and gates
+
+- `d507eca3` moved the SDL event readers to `dao.sdl3.events` with only `dao.host.bytes` as a project dependency. A new independent byte fixture checks timestamp, signed dimensions, motion, buttons and DPI. The Mac trial was reverted. No command transport migration was retained.
+- Zero of 21 delete, 3 test-delete and 7 owner-delete paths removed. All five native WGSL files and the old decoder remain reachable. One of 28 rewrites retained. Zero of 15 test migrations applied. The manifest has an empty `test_replacements` map and per-file evidence notes.
+- JVM stage, flow, pipe, seq, SDL events, Earth/Moon Mac, window resize and windowed skip suites passed 99 tests and 884 assertions. `clj -M demo/postgraphics_input_check.cljc` passed including SDL extraction and stubbed driver checks. These checks ran during the trial.
+- `clj ./bin/analyze-deps.clj` reported one self-edge in unchanged `dao.stream.flow` from its CLJS require-macros. No new cycle. The restored graph shows SDL events depending only on host bytes and Mac still depending on the old binary module.
+- `bb test:cljs` compiled the Node REPL (278 files, zero warnings) and launched the compiled test bundle. The run began before the new SDL fixture was added. At the hold checkpoint it had reached `dao.space.query.published-bounded-test` without a reported failure. No full Node suite pass claimed.
+- No ANTLR or Latte sources changed. Full retirement rebuild, migrated peer tests, shader removal and old-wire closure remain open.
+- `python3 tools/u7-retirement-audit.py --audit c237f7d66 d507eca3` verified both baseline pow inventories and refused all 31 remaining paths before LOC reporting. The dry run projected 12,746 gross deleted lines and one binary. Actual changed-file LOC counted independently for this code range was 62 before and 114 after (+52, 70 insertions and 18 deletions, excluding this report). No retirement savings claimed.
+
+## Additional review inventory
+
+The execution-time search included namespace references, legacy flags, native exports, shader paths and bundle names outside manifest rows. These are candidate references, including probes and benchmark baselines. Each still needs individual disposition.
+
+```
+bench/postgraphics/p0_game.cljc
+bench/postgraphics/p0_sparse.cljc
+bench/postgraphics/p0_w2.cljc
+bench/postgraphics/p2_w2.cljc
+demo/earth_moon_android.jolt
+demo/earth_moon_ios.jolt
+demo/earth_moon_mac.jolt
+demo/postgraphics_input.cljc
+demo/postgraphics_input.jolt
+demo/postgraphics_input_check.cljc
+demo/postgraphics_mac.jolt
+native/jolt-wgpu/probes/w0a_capability_matrix.rs
+native/jolt-wgpu/probes/win32_demo.rs
+src/cljc/datomworld/demo/earth_moon_mac.cljc
+src/cljd/datomworld/demo/earth_moon.cljd
+src/cljd/datomworld/demo/solar_system.cljd
+src/cljd/datomworld/demo/voxel.cljd
+src/cljs/datomworld/demo/solar_system.cljs
+src/dev/jolt_j2_lane.clj
+test/dao/gui/interaction_test.cljc
+test/dao/host/number_jolt_test.jolt
+test/datomworld/demo/earth_moon_mac_test.cljc
+test/datomworld/demo/window_resize_test.clj
+test/datomworld/demo/windowed_skip_test.clj
+tools/chez-android/live-encode.clj
+tools/chez-ios-sim/registration.c
+tools/chez-ios-sim/runtime-gates.ss
+tools/earth-moon-android/render.clj
+tools/earth-moon-app/build.sh
+tools/earth-moon-app/encode.clj
+tools/earth-moon-app/main.c
+tools/earth-moon-ios-app/probe.clj
+tools/earth-moon-ios-app/probe.sh
+tools/earth-moon-ios-app/toolchain.sh
+tools/earth-moon-ios/build.sh
+tools/earth-moon-ios/main.c
+tools/earth-moon-launcher-app/build.sh
+tools/earth-moon-launcher-app/native/jolt_wgpu_abi.h
+tools/earth-moon-launcher-app/native/relay_protocol.h
+tools/earth-moon-launcher-app/native/relay_stub.c
+tools/earth-moon-linux/render.clj
+tools/earth-moon-windows/render.clj
+tools/earth-moon-windows/run.ps1
+tools/jolt-wgpu-build.sh
+```
+
+exec
+/bin/zsh -lc "git log -2 --oneline feat/u7-retirement; git switch feat/u7-retirement; ls /tmp | grep -Ei 'u7|chez|earth-moon' | head -50; ls ../ | grep chez; rg -n 'mesh|shader|wgsl' demo/earth_moon_mac.jolt src/cljc/datomworld/demo/earth_moon_mac.cljc; which bb jolt" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+c88b141e8 WIP U7: hold baseline after exact Mac readback mismatch
+d507eca38 Decouple SDL event extraction from the Postgraphics binary wire
+fatal: Unable to create '/Users/sto/workspace/datomworld/.git/worktrees/datomworld-stream-pipe/index.lock': Operation not permitted
+chez-ios-prefix
+chez-ios-src
+cljd-datomworld.demo.earth-moon.log
+cljd-earth-moon.log
+earth-moon-cpu-tick0.ppm
+earth-moon-gpu-tick0.ppm
+u7-before.log
+u7-before.ppm
+u7-control.log
+u7-final-audit
+u7-generated-cpcache.edn
+u7-loc-fixture.1On2Ls
+u7-local
+u7-pin.log
+u7-procedural.log
+u7-real2.log
+u7-shader.diff
+u7-shared.log
+u7-shared.ppm
+u7audit
+u7boot
+u7build
+u7cljs
+u7consumers
+u7consumers.py
+u7deps
+u7deps2
+u7input
+u7tests
+u7tests2
+demo/earth_moon_mac.jolt:53:;; Mesh kinds 2/3 use the r4 shader, not W3's kind 0/1 shader selector.
+demo/earth_moon_mac.jolt:55:(def mesh-shader
+demo/earth_moon_mac.jolt:56:  (slurp (str (System/getProperty "user.dir") "/native/jolt-wgpu/src/mesh.wgsl")))
+demo/earth_moon_mac.jolt:58:(defn shader-for-draw [color-format draw]
+demo/earth_moon_mac.jolt:59:  (-> mesh-shader
+demo/earth_moon_mac.jolt:121:                         (shader-for-draw (:format @state) draw))
+demo/earth_moon_mac.jolt:168:                    previous (get-in @state [:mesh-cache kind])
+demo/earth_moon_mac.jolt:169:                    same-mesh? (and previous
+demo/earth_moon_mac.jolt:173:                (when-not same-mesh?
+demo/earth_moon_mac.jolt:174:                  (let [mesh (mac/mesh-resource config draw (:index-bytes previous))
+demo/earth_moon_mac.jolt:175:                        vertex (buffer! ctx state [kind :vertex] 3 (:vertex-bytes mesh))
+demo/earth_moon_mac.jolt:177:                                  (buffer! ctx state [kind :index] 5 (:index-bytes mesh)))]
+demo/earth_moon_mac.jolt:178:                    (swap! state assoc-in [:mesh-cache kind]
+demo/earth_moon_mac.jolt:179:                           (assoc mesh :vertices (:vertices op) :normals (:normals op) :fill (:fill op)))
+demo/earth_moon_mac.jolt:181:                           {:vertex-id vertex :index-id index :index-count (:index-count mesh)})))))
+demo/earth_moon_mac.jolt:263:                       :next-res 1 :next-req 1 :format format :resources {} :buffers {} :pipelines {} :mesh-cache {}})
+src/cljc/datomworld/demo/earth_moon_mac.cljc:44:(defn mesh-resource
+src/cljc/datomworld/demo/earth_moon_mac.cljc:45:  "Realize the scene's current CPU-transformed mesh as admitted frozen bytes.
+src/cljc/datomworld/demo/earth_moon_mac.cljc:53:    {:resource/kind :mesh :vertex-bytes out
+src/cljc/datomworld/demo/earth_moon_mac.cljc:120:  "r4 §5 pipeline cfg for the built-in mesh kinds: 2 MESH_LIT / 3 MESH_UNLIT,
+src/cljc/datomworld/demo/earth_moon_mac.cljc:147:   convention (packing and the shader each negate it): {:side :lit/:shadow, :x, :y, :shade} with integer screen
+/Users/sto/.local/share/mise/installs/babashka/1.13.225/bb
+/opt/homebrew/bin/jolt
+
+exec
+/bin/zsh -lc 'git switch feat/u7-retirement' in /Users/sto/workspace/datomworld-stream-pipe
+ exited 1 in 0ms:
+error: Your local changes to the following files would be overwritten by checkout:
+	src/cljc/dao/nao/wgpu.cljc
+	src/cljc/dao/nao/wgpu/device.cljc
+	test/dao/nao/wgpu_batch_check.jolt
+Please commit your changes or stash them before you switch branches.
+Aborting
+
+exec
+/bin/zsh -lc "git status -sb; cat /tmp/u7-shader.diff; ls -la /tmp/u7-local; head /tmp/u7-pin.log; rg -n 'demo:earth-moon-mac|JOLT_BIN' bb.edn; ls -l native/jolt-wgpu/target/release/*.dylib; ls ../ | grep -E 'jolt|scheme'; shasum -a 256 /tmp/u7-*.ppm" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 55ms:
+## feat/dao-stream-pipe...origin/feat/dao-stream-pipe [ahead 44]
+ M src/cljc/dao/nao/wgpu.cljc
+ M src/cljc/dao/nao/wgpu/device.cljc
+ D src/jolt/dao/nao/wgpu.jolt
+ M test/dao/nao/wgpu_batch_check.jolt
+?? .jolt/cpcache/k487085758.edn
+diff --git a/demo/earth_moon_mac.jolt b/demo/earth_moon_mac.jolt
+index 2387f42e6..37deb5fd3 100644
+--- a/demo/earth_moon_mac.jolt
++++ b/demo/earth_moon_mac.jolt
+@@ -50,16 +50,6 @@
+ 
+ (def config {:f32-bits gpu/f32-bits})
+ 
+-;; Mesh kinds 2/3 use the r4 shader, not W3's kind 0/1 shader selector.
+-;; Supply WGSL explicitly: cfg-only creation depends on native built-ins.
+-(def mesh-shader
+-  (slurp (str (System/getProperty "user.dir") "/native/jolt-wgpu/src/mesh.wgsl")))
+-
+-(defn shader-for-draw [color-format draw]
+-  (-> mesh-shader
+-      (str/replace "MESH_LIT" (if (:lighting-enabled draw) "true" "false"))
+-      (str/replace "OUTPUT_COLOR" (if (contains? #{1 2} color-format) "srgb(result)" "result"))))
+-
+ (defn mint! [state]
+   (let [id (:next-res @state)]
+     (binary/check! (binary/id? id) "Resource IDs exhausted")
+@@ -118,7 +108,7 @@
+     (or (get-in @state [:pipelines cache-key])
+         (let [id (mint! state)]
+           (gpu/pipeline! ctx id (mac/pipeline-cfg (:format @state) draw)
+-                         (shader-for-draw (:format @state) draw))
++                         (mac/mesh-shader (:format @state)))
+           (swap! state assoc-in [:pipelines cache-key] id) id))))
+ 
+ (def max-retry-attempts 300)
+diff --git a/src/cljc/datomworld/demo/earth_moon_mac.cljc b/src/cljc/datomworld/demo/earth_moon_mac.cljc
+index 3d172d3cf..79385be74 100644
+--- a/src/cljc/datomworld/demo/earth_moon_mac.cljc
++++ b/src/cljc/datomworld/demo/earth_moon_mac.cljc
+@@ -3,6 +3,7 @@
+    The Jolt driver loads offline-converted RGBA Earth/Moon assets. Deterministic
+    procedural textures remain the fallback; runner rings are always generated."
+   (:require [dao.host.bytes :as bytes]
++            [yang.postgraphics.wgpu.shaders.mesh :as mesh]
+             [dao.postgraphics.binary :as b]
+             [dao.postgraphics.constructed :as constructed]
+             [dao.postgraphics.packing :as packing]
+@@ -10,6 +11,14 @@
+             [datomworld.demo.earth-moon-runner :as runner]))
+ 
+ 
++(defn mesh-shader
++  "The uploaded JPEG bytes use a plain UNORM view. The packed lighting
++   block carries the enable flag for each draw."
++  [color-format]
++  (mesh/emit {:image :srgb-unorm
++              :target (if (contains? #{1 2} color-format) :srgb-unorm :srgb-target)}))
++
++
+ (defn texture
+   [kind width height]
+   (let [pixels (for [y (range height) x (range width)
+-rw-r--r--@ 1 sto  wheel  13653 Dec 24 02:35 /tmp/u7-local
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[27.356347438752785 37.10022271714922 56.84632516703786] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=3 skipped=0 occluded=0 avg-present-ms=251.33333333333334 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+65:  demo:earth-moon-mac
+70:                        "demo:earth-moon-mac" *command-line-args*)))}
+-rwxr-xr-x@ 1 sto  staff  5759712 Dec 24 02:31 native/jolt-wgpu/target/release/libjolt_wgpu.dylib
+jolt
+jolt-ffi-allowfix
+jolt-ffi-p1c
+jolt-ffi-p1e
+jolt-ffi-p1f
+jolt-ffi-p2
+jolt-ffi-p2b
+jolt-ffi-p2final
+jolt-guile-adapter-ci
+jolt-guile-adapter-core
+jolt-guile-adapter-gates
+jolt-guile-audit
+jolt-guile-design
+jolt-guile-ffi
+jolt-guile-integration
+jolt-guile-parity
+jolt-guile-repl
+jolt-guile-stores
+jolt-guile-toolchain
+jolt-store-swap
+wt-http-jolt
+f761703cde01b2db31555572cac5e7125cb6c7683189cdf458954377aaa46b41  /tmp/u7-before.ppm
+42d4481901e9467e0908eac97988291388b42bd316cd30dba92ed7721edb8414  /tmp/u7-shared.ppm
+
+codex
+The current worktree has unrelated WGPU edits on `feat/dao-stream-pipe`. I’ll leave them untouched and use a separate worktree for `feat/u7-retirement`. I also found the saved trial patch and verified both prior PPM hashes.
+exec
+/bin/zsh -lc 'git worktree add /private/tmp/u7-align-mac feat/u7-retirement' in /Users/sto/workspace/datomworld-stream-pipe
+exec
+/bin/zsh -lc "sed -n '62,72p' bb.edn; rg -n 'demo:earth-moon-mac|JOLT_BIN|jolt_file' bin | head -30; git -C ../jolt rev-parse HEAD; ls ../jolt/bin; find . -name '*.rgba' -o -name 'libjolt_file.dylib' | head -25; cat /tmp/u7tests2 | tail -25; ls /tmp | grep jolt | grep -Ei 'pin|chez|45f'" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 212ms:
+          (:exit (apply shell {:continue true} "bash" "tools/p1-menu-android/run.sh"
+                        *command-line-args*)))}
+
+  demo:earth-moon-mac
+  {:doc "Shared Earth/Moon scene through the Jolt/Metal terminal; --frames N (600), --auto-close. Real textures after assets:earth-moon-rgba, procedural fallback; requires build:jolt-wgpu, build:jolt-native (file wrapper), and JOLT_HOME or bootstrap:jolt."
+   :task (System/exit
+          (:exit (apply shell {:continue true} "bash" "-c"
+                        "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/earth_moon_mac.jolt \"$@\""
+                        "demo:earth-moon-mac" *command-line-args*)))}
+
+  demo:earth-moon-win
+83d323cb77a2e406a17061666efd279b53ee85d4
+jolt
+joltc
+./collab/dao-postgraphics/1797727100000-master-android-demo-evidence/earth-moon-gpu-tick1.rgba
+./collab/dao-postgraphics/1797727100000-master-android-demo-evidence/earth-moon-gpu-tick0.rgba
+./collab/dao-postgraphics/1797727100000-master-android-demo-evidence/earth-moon-gpu-tick2.rgba
+./.w5e/earth-moon-gpu-tick0.rgba
+./build/native/darwin-arm64/jolt-file/lib/libjolt_file.dylib
+./build/native/darwin-arm64/jolt-file-build/libjolt_file.dylib
+./build/assets/earth_1024.rgba
+./build/assets/moon_512.rgba
+Running tests in #{"test"}
+
+Testing dao.sdl3.events-test
+
+Testing dao.stream.flow-test
+
+Testing dao.stream.pipe-test
+
+Testing dao.stream.seq-test
+
+Testing datomworld.demo.earth-moon-mac-test
+
+Testing datomworld.demo.window-resize-test
+RESIZE physical= [1200 800]
+
+Testing datomworld.demo.windowed-skip-test
+SKIP surface acquisition {:code -10}
+SKIP surface acquisition {:code -12}
+SKIP surface acquisition {:code -13}
+STUBBED_GPU_SDL EARTH_MOON_MAC frames=60 presented=0 skipped=60 occluded=60 avg-present-ms=n/a pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=
+
+Testing yang.postgraphics.stage-test
+
+Ran 99 tests containing 884 assertions.
+0 failures, 0 errors.
+p3-u3-jolt-pinned.log
+
+ succeeded in 5927ms:
+Preparing worktree (checking out 'feat/u7-retirement')
+Updating files:  10% (1433/13716)Updating files:  11% (1509/13716)Updating files:  12% (1646/13716)Updating files:  13% (1784/13716)Updating files:  14% (1921/13716)Updating files:  15% (2058/13716)Updating files:  16% (2195/13716)Updating files:  17% (2332/13716)Updating files:  18% (2469/13716)Updating files:  19% (2607/13716)Updating files:  20% (2744/13716)Updating files:  21% (2881/13716)Updating files:  22% (3018/13716)Updating files:  23% (3155/13716)Updating files:  24% (3292/13716)Updating files:  25% (3429/13716)Updating files:  25% (3463/13716)Updating files:  26% (3567/13716)Updating files:  27% (3704/13716)Updating files:  28% (3841/13716)Updating files:  29% (3978/13716)Updating files:  30% (4115/13716)Updating files:  31% (4252/13716)Updating files:  32% (4390/13716)Updating files:  33% (4527/13716)Updating files:  34% (4664/13716)Updating files:  35% (4801/13716)Updating files:  36% (4938/13716)Updating files:  37% (5075/13716)Updating files:  38% (5213/13716)Updating files:  39% (5350/13716)Updating files:  40% (5487/13716)Updating files:  41% (5624/13716)Updating files:  42% (5761/13716)Updating files:  42% (5870/13716)Updating files:  43% (5898/13716)Updating files:  44% (6036/13716)Updating files:  45% (6173/13716)Updating files:  46% (6310/13716)Updating files:  47% (6447/13716)Updating files:  48% (6584/13716)Updating files:  49% (6721/13716)Updating files:  50% (6858/13716)Updating files:  51% (6996/13716)Updating files:  52% (7133/13716)Updating files:  53% (7270/13716)Updating files:  54% (7407/13716)Updating files:  55% (7544/13716)Updating files:  56% (7681/13716)Updating files:  57% (7819/13716)Updating files:  58% (7956/13716)Updating files:  59% (8093/13716)Updating files:  59% (8124/13716)Updating files:  60% (8230/13716)Updating files:  61% (8367/13716)Updating files:  62% (8504/13716)Updating files:  63% (8642/13716)Updating files:  64% (8779/13716)Updating files:  65% (8916/13716)Updating files:  66% (9053/13716)Updating files:  67% (9190/13716)Updating files:  68% (9327/13716)Updating files:  69% (9465/13716)Updating files:  70% (9602/13716)Updating files:  71% (9739/13716)Updating files:  72% (9876/13716)Updating files:  73% (10013/13716)Updating files:  74% (10150/13716)Updating files:  75% (10287/13716)Updating files:  76% (10425/13716)Updating files:  77% (10562/13716)Updating files:  77% (10638/13716)Updating files:  78% (10699/13716)Updating files:  79% (10836/13716)Updating files:  80% (10973/13716)Updating files:  81% (11110/13716)Updating files:  82% (11248/13716)Updating files:  83% (11385/13716)Updating files:  84% (11522/13716)Updating files:  85% (11659/13716)Updating files:  86% (11796/13716)Updating files:  87% (11933/13716)Updating files:  88% (12071/13716)Updating files:  89% (12208/13716)Updating files:  90% (12345/13716)Updating files:  91% (12482/13716)Updating files:  92% (12619/13716)Updating files:  93% (12756/13716)Updating files:  94% (12894/13716)Updating files:  95% (13031/13716)Updating files:  96% (13168/13716)Updating files:  97% (13305/13716)Updating files:  98% (13442/13716)Updating files:  99% (13579/13716)Updating files: 100% (13716/13716)Updating files: 100% (13716/13716), done.
+HEAD is now at c88b141e8 WIP U7: hold baseline after exact Mac readback mismatch
+
+exec
+/bin/zsh -lc "cat build/tools/jolt-env.sh; git -C ../jolt worktree list | grep 45fe; find build -path '*/bin/jolt'; ls -l build/native/macos/jolt-wgpu/lib/demo; head -35 demo/earth_moon_mac.jolt; echo "'$JOLT_HOME; ls -la /tmp/u7-align-mac/build' in /Users/sto/workspace/datomworld-stream-pipe
+ exited 1 in 52ms:
+# written by bb bootstrap:jolt from jolt-toolchain.edn; do not edit
+export JOLT_CHEZ='/Users/sto/.local/share/mise/installs/chezscheme/10.4.1/bin/scheme'
+export JOLT_GAMBIT='/Users/sto/.local/share/mise/installs/gambit/4.9.8/bin/gsi'
+export JOLT_GUILE='/Users/sto/.local/share/mise/installs/guile/3.0.11/bin/guile'
+export JOLT_HOME='/Users/sto/workspace/datomworld-stream-pipe/build/tools/jolt'
+export JOLT_PATCHES='/Users/sto/workspace/datomworld-stream-pipe/build/tools/jolt-patches.edn'
+/Users/sto/workspace/jolt-guile-stores        45fe5194b [guile/stores]
+build/tools/jolt/bin/jolt
+build/u7-tools/jolt/bin/jolt
+total 10888
+-rwxr-xr-x@ 1 sto  staff  5573824 Dec 24 02:31 libjolt_wgpu.dylib
+(ns demo.earth-moon-mac
+  "Main-thread SDL/Metal/Win32 interpreter for the shared Earth/Moon frame stream."
+  (:require [clojure.string :as str]
+            [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
+            [dao.postgraphics.binary :as binary] [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.raster :as raster]
+            [dao.postgraphics.terminal :as terminal] [dao.stream :as stream]
+            [dao.stream.ringbuffer :as rb] [dao.host.bytes :as bytes]
+            [datomworld.demo.earth-moon-input :as em-input]
+            [datomworld.demo.earth-moon-runner :as runner]
+            [datomworld.demo.earth-moon-mac :as mac]
+            [datomworld.demo.earth-moon-scene :as scene]
+            [datomworld.demo.window-resize :as resize]
+            [jolt.ffi :as ffi]
+            [jolt.scheme :as scheme]))
+
+(def ^:private windows?
+  (str/includes? (str/lower-case (or (System/getProperty "os.name") "")) "win"))
+
+(when-not windows?
+  (require '[dao.posix.file :as file]))
+
+(def ^:private scheme-read-bv
+  (when windows?
+    (scheme/eval-string
+      "(lambda (path) (if (file-exists? path) (call-with-port (open-file-input-port path) get-bytevector-all) #f))")))
+
+(def ^:private scheme-bv-len
+  (when windows?
+    (scheme/eval-string "(lambda (bv) (bytevector-length bv))")))
+
+(def ^:private scheme-bv-to-ptr!
+  (when windows?
+    (scheme/eval-string
+      "(lambda (bv ptr) (let ([n (bytevector-length bv)]) (do ([i 0 (fx+ i 1)]) ((fx= i n)) (foreign-set! 'unsigned-8 ptr i (bytevector-u8-ref bv i)))))")))
+
+ls: /tmp/u7-align-mac/build: No such file or directory
+
+exec
+/bin/zsh -lc 'cat build/u7-tools/jolt-env.sh; git -C build/tools/jolt rev-parse HEAD; git -C build/u7-tools/jolt rev-parse HEAD; mkdir /tmp/u7-align-mac/build; for f in assets native; do ln -s "$PWD/build/$f" /tmp/u7-align-mac/build/$f; done; cd /private/tmp/u7-align-mac && git apply /tmp/u7-shader.diff; nl -ba native/jolt-wgpu/src/mesh.wgsl; nl -ba src/cljc/yang/postgraphics/wgpu/shaders/mesh.cljc' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+# written by bb bootstrap:jolt from jolt-toolchain.edn; do not edit
+export JOLT_CHEZ='/Users/sto/.local/share/mise/installs/chezscheme/10.4.1/bin/scheme'
+export JOLT_GAMBIT='/Users/sto/.local/share/mise/installs/gambit/4.9.8/bin/gsi'
+export JOLT_GUILE='/Users/sto/.local/share/mise/installs/guile/3.0.11/bin/guile'
+export JOLT_HOME='/Users/sto/workspace/datomworld-stream-pipe/build/u7-tools/jolt'
+export JOLT_PATCHES='/Users/sto/workspace/datomworld-stream-pipe/build/u7-tools/jolt-patches.edn'
+45fe5194b76c25bb94175b9eb3bff122916c82a8
+45fe5194b76c25bb94175b9eb3bff122916c82a8
+     1	// Packed12F and r4 §5.3. Textures, vertex colours, lights and emissive color are sRGB. Specular color is linear.
+     2	struct Matrices { mvp: mat4x4<f32>, model: mat4x4<f32>, inverse_model: mat4x4<f32> };
+     3	struct Light { color: vec4<f32>, vector: vec4<f32>, kind: vec4<f32> };
+     4	struct Lighting { camera_count: vec4<f32>, specular: vec4<f32>, emissive_enabled: vec4<f32>, lights: array<Light> };
+     5	@group(0) @binding(0) var<uniform> matrices: Matrices;
+     6	@group(1) @binding(0) var image: texture_2d<f32>;
+     7	@group(1) @binding(1) var image_sampler: sampler;
+     8	@group(2) @binding(0) var<storage, read> lighting: Lighting;
+     9	struct Vertex { @location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) normal: vec3<f32>, @location(3) color: vec4<f32> };
+    10	struct Fragment { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) normal: vec3<f32>, @location(2) world: vec3<f32>, @location(3) color: vec4<f32> };
+    11	fn linear(c: vec3<f32>) -> vec3<f32> { return select(pow((c + vec3(0.055))/1.055, vec3(2.4)), c/12.92, c <= vec3(0.04045)); }
+    12	fn srgb(c: vec3<f32>) -> vec3<f32> { let v=clamp(c,vec3(0.0),vec3(1.0)); return select(1.055*pow(v,vec3(1.0/2.4))-vec3(0.055),12.92*v,v<=vec3(0.0031308)); }
+    13	fn unit(v: vec3<f32>) -> vec3<f32> { return v / max(length(v), 0.000001); }
+    14	@vertex fn vs_main(v: Vertex) -> Fragment {
+    15	 var f: Fragment;
+    16	 f.position=matrices.mvp*vec4(v.position,1.0);
+    17	 f.world=(matrices.model*vec4(v.position,1.0)).xyz;
+    18	 f.normal=(transpose(matrices.inverse_model)*vec4(v.normal,0.0)).xyz;
+    19	 f.uv=v.uv; f.color=v.color; return f;
+    20	}
+    21	@fragment fn fs_main(f: Fragment) -> @location(0) vec4<f32> {
+    22	 let texel=textureSample(image,image_sampler,f.uv);
+    23	 let base=linear(texel.rgb*f.color.rgb);
+    24	 var result=base;
+    25	 if (MESH_LIT && lighting.emissive_enabled.w>0.5) {
+    26	  let n=unit(f.normal); let view=unit(lighting.camera_count.xyz-f.world);
+    27	  var diffuse=vec3(0.0); var specular=vec3(0.0);
+    28	  for(var i=0u; i<u32(lighting.camera_count.w); i=i+1u) {
+    29	   let light=lighting.lights[i]; let energy=linear(light.color.rgb)*light.color.w;
+    30	   if(light.kind.x<0.5) { diffuse+=energy; }
+    31	   else {
+    32	    var direction=unit(light.vector.xyz); var attenuation=1.0;
+    33	    if(light.kind.x>1.5) {
+    34	     let delta=light.vector.xyz-f.world; direction=unit(delta);
+    35	     let falloff=max(0.0,1.0-length(delta)/max(light.vector.w,0.000001)); attenuation=falloff*falloff;
+    36	    }
+    37	    diffuse+=energy*max(dot(n,direction),0.0)*attenuation;
+    38	    specular+=energy*pow(max(dot(n,unit(direction+view)),0.0),lighting.specular.w)*attenuation;
+    39	   }
+    40	  }
+    41	  result=base*diffuse+lighting.specular.rgb*specular+linear(lighting.emissive_enabled.rgb);
+    42	 }
+    43	 return vec4(OUTPUT_COLOR,texel.a*f.color.a);
+    44	}
+     1	(ns yang.postgraphics.wgpu.shaders.mesh
+     2	  (:require
+     3	    [yang.postgraphics.wgpu.shaders.source :as source]))
+     4	
+     5	
+     6	(defn emit
+     7	  "Lit mesh. Vertex, light and emissive RGB are authored sRGB, specular RGB
+     8	   is linear. Decode texel and vertex RGB independently before multiplying.
+     9	   Frozen raster/shade-mesh-fragment instead decodes their encoded product.
+    10	   A 1e-6 floor on N dot H defines the zero-shininess pow(0,0) limit.
+    11	   Result uses straight alpha. Lighting storage starts with three
+    12	   16-byte vectors followed by 48-byte light records. Transform with a
+    13	   WebGPU projection and pair it with its depth compare/clear convention."
+    14	  [{:keys [target image] :or {target :linear image :linear}}]
+    15	  (str source/mesh-bindings source/srgb-functions source/srgb-input (source/mesh-image image)
+    16	       (source/output-transfer target)
+    17	       "struct Light { color: vec4<f32>, vector: vec4<f32>, kind: vec4<f32>, }
+    18	struct Lighting {
+    19	    camera_count: vec4<f32>,
+    20	    specular: vec4<f32>,
+    21	    emissive_enabled: vec4<f32>,
+    22	    lights: array<Light>,
+    23	}
+    24	@group(2) @binding(0) var<storage, read> lighting: Lighting;
+    25	struct Fragment {
+    26	    @builtin(position) position: vec4<f32>,
+    27	    @location(0) uv: vec2<f32>,
+    28	    @location(1) normal: vec3<f32>,
+    29	    @location(2) world: vec3<f32>,
+    30	    @location(3) color: vec4<f32>,
+    31	}
+    32	fn unit(v: vec3<f32>) -> vec3<f32> { return v / max(length(v), 1e-6); }
+    33	@vertex fn vs_main(v: Vertex) -> Fragment {
+    34	    let local = vec4(v.position, 1.0);
+    35	    return Fragment(matrices.mvp * local, v.uv,
+    36	                    (transpose(matrices.inverse_model) * vec4(v.normal, 0.0)).xyz,
+    37	                    (matrices.model * local).xyz, v.color);
+    38	}
+    39	@fragment fn fs_main(f: Fragment) -> @location(0) vec4<f32> {
+    40	    let texel = sample_image(f.uv);
+    41	    let base = texel.rgb * linear_rgb(f.color.rgb);
+    42	    let alpha = texel.a * f.color.a;
+    43	    if lighting.emissive_enabled.w <= 0.5 { return vec4(output_rgb(base), alpha); }
+    44	    let n = unit(f.normal);
+    45	    let view = unit(lighting.camera_count.xyz - f.world);
+    46	    var diffuse = vec3(0.0);
+    47	    var specular = vec3(0.0);
+    48	    let count = u32(clamp(lighting.camera_count.w, 0.0, f32(arrayLength(&lighting.lights))));
+    49	    for (var i = 0u; i < count; i++) {
+    50	        let light = lighting.lights[i];
+    51	        let energy = linear_rgb(light.color.rgb) * light.color.w;
+    52	        if light.kind.x < 0.5 {
+    53	            diffuse += energy;
+    54	            continue;
+    55	        }
+    56	        var direction = unit(light.vector.xyz);
+    57	        var attenuation = 1.0;
+    58	        if light.kind.x > 1.5 {
+    59	            let delta = light.vector.xyz - f.world;
+    60	            direction = unit(delta);
+    61	            let falloff = max(0.0, 1.0 - length(delta) / max(light.vector.w, 1e-6));
+    62	            attenuation = falloff * falloff;
+    63	        }
+    64	        diffuse += energy * max(dot(n, direction), 0.0) * attenuation;
+    65	        let nh = max(dot(n, unit(direction + view)), 1e-6);
+    66	        specular += energy * pow(nh, lighting.specular.w) * attenuation;
+    67	    }
+    68	    let result = base * diffuse + lighting.specular.rgb * specular + linear_rgb(lighting.emissive_enabled.rgb);
+    69	    return vec4(output_rgb(result), alpha);
+    70	}
+    71	"))
+
+exec
+/bin/zsh -lc 'source "$PWD/build/u7-tools/jolt-env.sh" && cd /private/tmp/u7-align-mac && bb demo:earth-moon-mac --frames 3 --auto-close' in /Users/sto/workspace/datomworld-stream-pipe
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && nl -ba src/cljc/yang/postgraphics/wgpu/shaders/source.cljc | head -155; head -45 test/datomworld/demo/earth_moon_mac_test.cljc; rg 'str/' demo/earth_moon_mac.jolt; rg 'from-seq' test/dao/stream/pipe_test.cljc | head; git status -sb" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 724ms:
+     1	(ns yang.postgraphics.wgpu.shaders.source
+     2	  (:require
+     3	    [clojure.string :as str]
+     4	    [dao.host.bytes :as bytes]
+     5	    [dao.host.hash :as hash]
+     6	    [dao.host.text :as text]))
+     7	
+     8	
+     9	(defn content-hash
+    10	  "Lowercase SHA-256 of the emitted WGSL's exact UTF-8 bytes."
+    11	  [wgsl]
+    12	  (let [digits "0123456789abcdef"
+    13	        digest (bytes/to-vector (hash/sha256-bytes (text/utf8-encode wgsl)))]
+    14	    (apply str (map (fn [b] (str (nth digits (quot b 16)) (nth digits (rem b 16))))
+    15	                    digest))))
+    16	
+    17	
+    18	;; The sRGB transfer of IEC 61966-2-1, as dao.postgraphics.v11.md §9 asks for
+    19	;; it: exact below the threshold, and above it a polynomial where a power
+    20	;; would be. Each series is the Chebyshev expansion of one hi branch on
+    21	;; [threshold, 1] that has the least maximum error of its degree (a Remez
+    22	;; exchange, tools/srgb_minimax.clj), in z = (c - centre) * scale with z in
+    23	;; [-1, 1] and lowest order first:
+    24	;;
+    25	;;   encode  1.055 * c^(1/2.4) - 0.055          above 0.0031308, degree 56
+    26	;;   decode  ((c + 0.055) / 1.055)^2.4          above 0.04045, degree 8
+    27	;;
+    28	;; Every number is a binary32 value written as its exact decimal expansion,
+    29	;; so each implementation reads the same one whatever its rule for rounding a
+    30	;; literal. The series is evaluated by Clenshaw's recurrence, which multiplies,
+    31	;; adds and subtracts and does nothing else. Rounding the coefficients and the
+    32	;; centre and scale to binary32 moves the error from what the exchange
+    33	;; measures on the unrounded series, most near the steep end of the interval.
+    34	;; test/yang/postgraphics/wgpu/srgb_transfer_test.clj is the authority over
+    35	;; these tables as they ship: in exact integer arithmetic the error is
+    36	;; nowhere above 4.452e-6 for encode and 5.90e-7 for decode, 0.58 and 0.08
+    37	;; of 2^-17; the emitted text executed in binary32 on every input of each
+    38	;; interval, with or without a contracted multiply-add, stays within 4.98e-6
+    39	;; and 7.4e-7 of the curve.
+    40	;;
+    41	;; A module that calls srgb_encode, srgb_decode, linear_rgb or a :srgb-unorm
+    42	;; output_rgb carries srgb-functions once.
+    43	
+    44	(def srgb-encode-centre "0.501565396785736083984375")
+    45	
+    46	(def srgb-encode-scale "2.006281375885009765625")
+    47	
+    48	
+    49	(def srgb-encode-series
+    50	  ["0.65849721431732177734375"
+    51	   "0.4086759984493255615234375"
+    52	   "-0.094305522739887237548828125"
+    53	   "0.0413260050117969512939453125"
+    54	   "-0.022685982286930084228515625"
+    55	   "0.01400658302009105682373046875"
+    56	   "-0.0092967562377452850341796875"
+    57	   "0.0064806709997355937957763671875"
+    58	   "-0.00468028523027896881103515625"
+    59	   "0.00347155961208045482635498046875"
+    60	   "-0.002629287540912628173828125"
+    61	   "0.0020249783992767333984375"
+    62	   "-0.001581101678311824798583984375"
+    63	   "0.00124872825108468532562255859375"
+    64	   "-0.00099582248367369174957275390625"
+    65	   "0.000800757086835801601409912109375"
+    66	   "-0.0006485493504442274570465087890625"
+    67	   "0.0005285873194225132465362548828125"
+    68	   "-0.000433210632763803005218505859375"
+    69	   "0.00035679669235832989215850830078125"
+    70	   "-0.0002951584174297749996185302734375"
+    71	   "0.000245137256570160388946533203125"
+    72	   "-0.000204323427169583737850189208984375"
+    73	   "0.0001708594500087201595306396484375"
+    74	   "-0.000143300552736036479473114013671875"
+    75	   "0.0001205136650241911411285400390625"
+    76	   "-0.0001016035748762078583240509033203125"
+    77	   "0.0000858581624925136566162109375"
+    78	   "-0.0000727075021131895482540130615234375"
+    79	   "0.0000616928809904493391513824462890625"
+    80	   "-0.00005244319982011802494525909423828125"
+    81	   "0.00004465682650334201753139495849609375"
+    82	   "-0.00003808749534073285758495330810546875"
+    83	   "0.00003253335671615786850452423095703125"
+    84	   "-0.00002782834417303092777729034423828125"
+    85	   "0.000023835347747080959379673004150390625"
+    86	   "-0.0000204408061108551919460296630859375"
+    87	   "0.00001755038465489633381366729736328125"
+    88	   "-0.000015085492123034782707691192626953125"
+    89	   "0.0000129804875541594810783863067626953125"
+    90	   "-0.000011180411092936992645263671875"
+    91	   "0.0000096391377155669033527374267578125"
+    92	   "-0.0000083178774730185978114604949951171875"
+    93	   "0.0000071839385782368481159210205078125"
+    94	   "-0.00000620971923126489855349063873291015625"
+    95	   "0.00000537187179361353628337383270263671875"
+    96	   "-0.00000465061339127714745700359344482421875"
+    97	   "0.0000040291561163030564785003662109375"
+    98	   "-0.0000034932318158098496496677398681640625"
+    99	   "0.00000303069600704475305974483489990234375"
+   100	   "-0.000002631198867675266228616237640380859375"
+   101	   "0.0000022859094315208494663238525390625"
+   102	   "-0.000001987283894777647219598293304443359375"
+   103	   "0.000001728870984152308665215969085693359375"
+   104	   "-0.0000015051501804919098503887653350830078125"
+   105	   "0.000001311392452407744713127613067626953125"
+   106	   "-0.00000478725633001886308193206787109375"])
+   107	
+   108	
+   109	(def srgb-decode-centre "0.520224988460540771484375")
+   110	
+   111	(def srgb-decode-scale "2.0843102931976318359375")
+   112	
+   113	
+   114	(def srgb-decode-series
+   115	  ["0.3679719269275665283203125"
+   116	   "0.490373790264129638671875"
+   117	   "0.134181916713714599609375"
+   118	   "0.007965748198330402374267578125"
+   119	   "-0.0005672362749464809894561767578125"
+   120	   "0.000089357359684072434902191162109375"
+   121	   "-0.000019497043467708863317966461181640625"
+   122	   "0.00000512779342898284085094928741455078125"
+   123	   "-0.0000017176877236124710179865360260009765625"])
+   124	
+   125	
+   126	(defn- chebyshev-wgsl
+   127	  "WGSL of a Chebyshev series on z in [-1, 1] by Clenshaw's recurrence, the
+   128	  loop written out. Clenshaw keeps every intermediate value near the size of
+   129	  the series itself, where Horner's rule over [-1, 1] would cancel."
+   130	  [name series]
+   131	  (let [n (dec (count series))
+   132	        _ (when (< n 2) (throw (ex-info "A Chebyshev series shorter than degree 2" {:name name})))]
+   133	    (str "fn " name "(z: vec3<f32>) -> vec3<f32> {\n"
+   134	         "    let w = 2.0 * z;\n"
+   135	         ;; b_k = c_k + w * b_(k+1) - b_(k+2), with b_(n+1) and b_(n+2) zero.
+   136	         (str/join (map (fn [k]
+   137	                          (let [step (cond
+   138	                                       (= k n) ")"
+   139	                                       (= k (dec n)) (str ") + w * b" (inc k))
+   140	                                       :else (str ") + w * b" (inc k) " - b" (+ k 2)))]
+   141	                            (str "    let b" k " = vec3<f32>(" (nth series k) step ";\n")))
+   142	                        (range n 0 -1)))
+   143	         "    return vec3<f32>(" (series 0) ") + z * b1 - b2;\n"
+   144	         "}\n")))
+   145	
+   146	
+   147	(def srgb-functions
+   148	  "The transfer functions every shader shares: the two polynomial hi branches
+   149	  and the two piecewise curves over them. Each curve maps [0, 1] onto [0, 1]
+   150	  and saturates outside it."
+   151	  (str (chebyshev-wgsl "srgb_encode_hi" srgb-encode-series)
+   152	       (chebyshev-wgsl "srgb_decode_hi" srgb-decode-series)
+   153	       "fn srgb_encode(rgb: vec3<f32>) -> vec3<f32> {\n"
+   154	       "    let c = clamp(rgb, vec3(0.0), vec3(1.0));\n"
+   155	       "    let z = (c - vec3<f32>(" srgb-encode-centre ")) * vec3<f32>(" srgb-encode-scale ");\n"
+(ns datomworld.demo.earth-moon-mac-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [dao.host.bytes :as bytes]
+            [dao.postgraphics.binary :as b]
+            [dao.postgraphics.math :as m]
+            [dao.postgraphics.raster :as raster]
+            [dao.postgraphics.lowering :as lower]
+            [datomworld.demo.earth-moon-mac :as mac]
+            [datomworld.demo.earth-moon-scene :as scene])
+  #?(:cljd (:import ["dart:typed_data" ByteData])))
+
+
+(def config
+  "JVM/Node/Dart stand-in for the Jolt lane's Chez f32-bits seam; same
+   IEEE-754 single-precision rounding, so encodes are comparable across seats."
+  {:f32-bits #?(:cljd (fn [x]
+                        (let [bd (ByteData. 4)]
+                          (.setFloat32 bd 0 x)
+                          (.getUint32 bd 0)))
+                :clj #(Float/floatToIntBits (float %))
+                :cljs (fn [x]
+                        (let [buf (js/ArrayBuffer. 4)]
+                          (aset (js/Float32Array. buf) 0 x)
+                          (aget (js/Uint32Array. buf) 0))))})
+
+
+(def caps
+  {:min_uniform_buffer_offset_alignment 256
+   :min_storage_buffer_offset_alignment 256
+   :max_storage_buffer_binding_size 134217728
+   :max_bind_groups 4})
+
+
+(defn- realized-cache
+  []
+  (into {} (map (fn [k] [k (mac/texture k 4 4)])) [:earth :moon :ring]))
+
+
+(defn- lowered-frame
+  "The demo's t=0 lowered frame with every texture source realized. opts add
+   scene options, e.g. {:camera/orbit {:yaw :pitch}}."
+  ([] (lowered-frame nil))
+  ([opts]
+   (lower/lower-frame (scene/frame-from-seconds 0.0
+                                               (merge {:earth-tex :earth
+  (str/includes? (str/lower-case (or (System/getProperty "os.name") "")) "win"))
+                  (str/join " " (for [i (range (* width height)) c (range 3)]
+## feat/u7-retirement...origin/master [ahead 2, behind 3]
+ M demo/earth_moon_mac.jolt
+ M src/cljc/datomworld/demo/earth_moon_mac.cljc
+
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && nl -ba src/cljc/yang/postgraphics/wgpu/shaders/source.cljc | sed -n '156,211p'; rg -n 'mesh-image|sample_image' src/cljc/yang/postgraphics/wgpu/shaders/source.cljc; rg -l 'from-seq' test/dao/stream | head; rg 'test-runner|:test ' deps.edn; git rev-parse origin/feat/u7-retirement" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+   156	       "    return select(srgb_encode_hi(z), 12.92 * c, c <= vec3(0.0031308));\n"
+   157	       "}\n"
+   158	       "fn srgb_decode(rgb: vec3<f32>) -> vec3<f32> {\n"
+   159	       "    let c = clamp(rgb, vec3(0.0), vec3(1.0));\n"
+   160	       "    let z = (c - vec3<f32>(" srgb-decode-centre ")) * vec3<f32>(" srgb-decode-scale ");\n"
+   161	       "    return select(srgb_decode_hi(z), c / 12.92, c <= vec3(0.04045));\n"
+   162	       "}\n"))
+   163	
+   164	
+   165	(defn output-transfer
+   166	  "Emit the final transfer. :linear preserves HDR, :srgb-target uses the
+   167	   attachment's transfer, and :srgb-unorm encodes for a plain UNORM target.
+   168	   Apply an SDR tone map before this function when the source is HDR. The
+   169	   :srgb-unorm form calls srgb_encode: the module carries srgb-functions."
+   170	  [target]
+   171	  (str "fn output_rgb(rgb: vec3<f32>) -> vec3<f32> {\n"
+   172	       (case target
+   173	         :linear "    return rgb;\n"
+   174	         :srgb-target "    return clamp(rgb, vec3(0.0), vec3(1.0));\n"
+   175	         :srgb-unorm "    return srgb_encode(rgb);\n"
+   176	         (throw (ex-info "Unknown output transfer" {:target target})))
+   177	       "}\n"))
+   178	
+   179	
+   180	(def srgb-input
+   181	  "The decode a shader reads encoded sRGB through. It calls srgb_decode: the
+   182	  module carries srgb-functions."
+   183	  "fn linear_rgb(rgb: vec3<f32>) -> vec3<f32> {\n    return srgb_decode(rgb);\n}\n")
+   184	
+   185	
+   186	(def mesh-bindings
+   187	  "// Vertex stride 48 bytes. Locations 0/1/2/3 start at bytes 0/12/20/32.
+   188	struct Vertex {
+   189	    @location(0) position: vec3<f32>,
+   190	    @location(1) uv: vec2<f32>,
+   191	    @location(2) normal: vec3<f32>,
+   192	    @location(3) color: vec4<f32>,
+   193	}
+   194	// 192 bytes, column-major MVP, model and inverse model.
+   195	struct Matrices { mvp: mat4x4<f32>, model: mat4x4<f32>, inverse_model: mat4x4<f32>, }
+   196	@group(0) @binding(0) var<uniform> matrices: Matrices;
+   197	@group(1) @binding(1) var image_sampler: sampler;
+   198	")
+   199	
+   200	
+   201	(defn mesh-image
+   202	  "Use a linear/filterable texture (including a hardware-decoded sRGB view),
+   203	   encoded sRGB in a plain view, or a non-filtering depth debug source."
+   204	  [image]
+   205	  (let [[texture sample]
+   206	        (case image
+   207	          :linear ["texture_2d<f32>" "return textureSample(image, image_sampler, uv);"]
+   208	          :srgb-unorm ["texture_2d<f32>"
+   209	                       "let s = textureSample(image, image_sampler, uv); return vec4(linear_rgb(s.rgb), s.a);"]
+   210	          :depth ["texture_depth_2d"
+   211	                  "return vec4(textureSampleLevel(image, image_sampler, uv, 0), 0.0, 0.0, 1.0);"]
+201:(defn mesh-image
+214:         "fn sample_image(uv: vec2<f32>) -> vec4<f32> { " sample " }\n")))
+test/dao/stream/seq_test.cljc
+           :test {:extra-paths ["test"]
+                  :extra-deps {io.github.cognitect-labs/test-runner
+                  :main-opts ["-m" "cognitect.test-runner"]
+                  :exec-fn cognitect.test-runner.api/test}
+;; clj -M:test -n yin.vm-literal-test
+;; clj -M:test -n yin.vm-continuation-test
+;; clj -M:test -n yin.repl.python-antlr-test
+;; clj -X:test :nses '[yin.vm-literal-test yin.vm-test]'
+;; clj -M:test -v yin.vm-addition-test/test-lambda-with-multiple-operations
+c88b141e83e70ba30e8d1276079b3273c82b61ae
+
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && head -45 test/dao/stream/seq_test.cljc; ls test/yang/postgraphics/wgpu; which clj; ls -la .jolt; ls -lt /tmp/earth-moon-gpu*; rg 'pow' tools/u7-retirement-audit.py | head" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+(ns dao.stream.seq-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [dao.stream :as stream]
+    [dao.stream.flow :as flow]
+    [dao.stream.memory-log :as log]
+    [dao.stream.seq :as streams]))
+
+
+(defn- read-all
+  [reader]
+  (loop [cursor (:dao.stream/cursor (stream/cursor reader stream/anchor-oldest))
+         values []]
+    (let [r (stream/next reader cursor)]
+      (if (= :dao.stream/ok (:dao.stream/outcome r))
+        (recur (:dao.stream/cursor r) (conj values (:dao.stream/value r)))
+        (do (is (= :dao.stream/end (:dao.stream/outcome r)))
+            values)))))
+
+
+(deftest seq-order-and-settlement
+  (doseq [input [nil () [] {} #{} [1 nil false 1] '(3 2 1) (map inc (range 5))
+                 {:a 1 :b 2} #{:b :c :a}]]
+    (let [reader (streams/from-seq input)]
+      (is (stream/reader? reader))
+      (is (stream/descriptor-identity-consistent? (stream/descriptor reader)))
+      (is (= log/transport-type (get-in (stream/descriptor reader)
+                                        [:dao.stream/descriptor :dao.stream/type])))
+      (let [tail (:dao.stream/cursor (stream/cursor reader :dao.stream/newest))]
+        (is (= :dao.stream/end (:dao.stream/outcome (stream/next reader tail)))))
+      (is (= (vec (seq input)) (read-all reader)))
+      (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! reader :late))))
+      (is (= (vec (seq input)) (read-all reader))))))
+
+
+#?(:cljd nil
+   :jolt nil
+   :clj
+   (deftest java-iterable
+     (let [input (reify java.lang.Iterable
+                   (iterator [_] (.iterator [1 2 3])))]
+       (is (= [2 3 4] (:results (flow/evaluate (flow/pipe input inc)))))
+       (is (= [1 2 3] (read-all (streams/from-seq input)))))))
+
+
+composer_test.cljc
+math_test.cljc
+media_test.cljc
+packing_test.cljc
+raster_test.cljc
+srgb_transfer_test.clj
+text_test.cljc
+ui_test.cljc
+/Users/sto/.local/share/mise/installs/clojure/1.12.4.1602/bin/clj
+total 0
+drwxr-xr-x@  3 sto  wheel    96 Dec 24 02:57 .
+drwxr-xr-x@ 66 sto  wheel  2112 Dec 24 02:57 ..
+drwxr-xr-x@  3 sto  wheel    96 Dec 24 02:57 cpcache
+-rw-r--r--@ 1 sto  wheel  3446877 Dec 24 02:58 /tmp/earth-moon-gpu-tick0.ppm
+    for site in manifest["pow_sites"]:
+                raise ValueError(f"pow ledger path must be a deletion: {path}")
+                      if re.search(r"\bpow\s*\(", line)]
+                raise ValueError(f"pow ledger drift for {path}: expected {expected}, found {actual}")
+            # Check that the recorded sites still contain the same pow expressions.
+                    raise ValueError(f"sRGB pow expression drift for {path}:{number}")
+
+ succeeded in 21017ms:
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[27.356347438752785 37.10022271714922 56.84632516703786] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=3 skipped=0 occluded=0 avg-present-ms=88.0 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+
+exec
+/bin/zsh -lc "shasum -a 256 /tmp/earth-moon-gpu-tick0.ppm; python3 - <<'PY'
+def ppm(f):
+ a=open('/tmp/'+f+'.ppm').read().split()
+ assert a[:4]==['P3','800','600','255'] and len(a)==1440004
+ return bytes(map(int,a[4:]))
+a,b=ppm('u7-before'),ppm('earth-moon-gpu-tick0')
+print(sum(a[i:i+3]"'!=b[i:i+3] for i in range(0,len(a),3)),max(abs(i-j) for i,j in zip(a,b)))
+PY' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 404ms:
+42d4481901e9467e0908eac97988291388b42bd316cd30dba92ed7721edb8414  /tmp/earth-moon-gpu-tick0.ppm
+23101 9
+
+codex
+The trial reproduced exactly, with 23,101 differing pixels, a maximum channel delta of 9, and the same trial hash. I’ll test the multiply order alone first to measure how much of the difference comes from the transfer functions.
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && python3 - <<'PY'
+p='src/cljc/datomworld/demo/earth_moon_mac.cljc'
+s=open(p).read().replace('(:require [dao.host.bytes','(:require [clojure.string :as str]\\n            [dao.host.bytes').replace('(mesh/emit {:image :srgb-unorm\\n              :target (if (contains? #{1 2} color-format) :srgb-unorm :srgb-target)}))','''(-> (mesh/emit {:image :linear
+                  :target (if (contains? #{1 2} color-format) :srgb-unorm :linear)})
+      (str/replace \"texel.rgb * linear_rgb(f.color.rgb)\" \"linear_rgb(texel.rgb * f.color.rgb)\")))''')
+open(p,'w').write(s)
+PY
+rg -n 'pow|sRGB' collab/dao-postgraphics/*u7*md | head -12; ls test/yang/postgraphics | head -40" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+50:- `python3 tools/u7-retirement-audit.py --audit c237f7d66 d507eca3` verified both baseline pow inventories and refused all 31 remaining paths before LOC reporting. The dry run projected 12,746 gross deleted lines and one binary. Actual changed-file LOC counted independently for this code range was 62 before and 114 after (+52, 70 insertions and 18 deletions, excluding this report). No retirement savings claimed.
+catalog_test.cljc
+dependency_test.clj
+generic_test.cljc
+stage_test.cljc
+wgpu
+wgpu_test.cljc
+
+exec
+/bin/zsh -lc 'source "$PWD/build/u7-tools/jolt-env.sh" && cd /private/tmp/u7-align-mac && bb demo:earth-moon-mac --frames 3 --auto-close' in /Users/sto/workspace/datomworld-stream-pipe
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && rg -n 'pow|sRGB' docs/design/dao.postgraphics.v11.md | head -18; head -32 test/yang/postgraphics/wgpu_test.cljc; head -25 test/yang/postgraphics/wgpu/srgb_transfer_test.clj; head -24 src/cljc/datomworld/demo/earth_moon_mac.cljc; rg -n 'from-seq|pipe ' test/dao/stream/seq_test.cljc | tail -10; ls -l /tmp/earth-moon-gpu*" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+152:* Compose child coordinates by parent × local on column vectors. Support affine and projective scopes, explicit origins, opacity groups, arbitrary intersecting clips and nested alpha or luminance masks. Divide after homogeneous clipping. A singular transform has no inverse hit mapping. Paint siblings in order. Backdrop blur samples the already composed prefix inside the shape. Drop shadow sits behind the source, inner shadow inside it. Layer blur applies to the isolated subtree before group opacity and blend. Specify blur as Gaussian sigma in declared units, transparent exterior, and elevation through pinned style parameters. Define source-over, multiply, screen and further blend functions by profile in a named space. Composite with premultiplied coverage. Untagged RGBA is straight alpha in the required profile default (linear sRGB here). Tag encoded sRGB explicitly. The root, opacity below one, non-normal blending, masks, layer blur and explicit `:backdrop-root? true` establish isolated backdrop roots. A descendant reads only the earlier prefix of the nearest root, transparent elsewhere. Mandatory isolation cannot be disabled.
+504:| **P1 — Shared shader source** | Consolidate five suites under `yang.postgraphics.wgpu.shaders.*` in the isolated candidate, pilot mesh on both hosts. Correct depth, AO reconstruction, cascade w guard, float/sRGB output, glyph and stencil entry points. Freeze comparison traces | Identical hashes for identical inputs, baseline test inventory green, CPU-covered readbacks within 2/255 |
+533:| Three workloads | Chrome and native render (A) nested stencil UI with outlined curved text, (B) animated skinned glTF PBR, (C) YUV planes plus 3D and overlapping UI. Include asymmetric orientation, near-plane and shadow probes. Parity probes pin `depth32float` for every non-stencil 3D, near-plane and shadow depth attachment; stencil passes keep `depth24plus-stencil8`. sRGB encode/decode uses the exact piecewise IEC 61966-2-1 curve with a bounded-error polynomial hi branch (≤ 2^-17 absolute), never WGSL `pow`. Use the offline bundles below and compare compute against CPU | Any workload-specific terminal change, wrong occlusion/order, or SDR sample error outside the pinned SDR parity tiers below, or HDR sample error outside the pinned HDR parity tiers below; any HDR run additionally requires the fp16 capture prerequisite named there |
+538:**SDR parity tiers.** Let d(p) be the per-pixel max per-channel absolute delta in 1/255 units on the encoded SDR frame, with matched transfer and alpha conventions. Strict probes — axis-aligned integer-snapped flat-color fills (including stencil-composited rects), affine NV12→RGB with matched chroma siting, range and filtering, and piecewise-exact sRGB ramps — and same-hardware cross-API-layer full-workload comparisons require zero outlier pixels: max d(p) ≤ 2/255 on every backend leg and against the CPU reference. Cross-hardware full-workload comparisons (peer and CPU reference) instead require all of: mean d(p) ≤ M; p99 ≤ P; fraction of pixels with d(p) > 2/255 ≤ F; and every non-overlapping 32×32 tile (edge tiles clipped) has tile mean ≤ T and tile outlier fraction ≤ 4F. Workload A: M = 1/255, P = 2/255, F = 0.5%, T = 4/255. Workloads B and C: M = 2/255, p95 ≤ 4/255, P = 8/255, F = 2%, T = 8/255. These tiers replace the zero-outlier max-delta for cross-hardware full frames because spec-compliant subpixel edge flips, 4× MSAA subsample flips and depth-resolve rounding produce 64–255/255 single-pixel deltas on valid implementations (architect ruling 1797705172000, grounded in the cross-backend parity findings 1797697445000). A display-linear FLIP mean ≤ 0.05 may be reported directionally but is not a gate.
+540:**HDR parity tiers.** Let d(p) be the per-pixel max per-channel absolute delta in working units on the scene-referred linear-light frame, captured as IEEE 754 binary16 (RGBA16F) in the declared working space (linear transfer, BT.709 working primaries, premultiplied alpha, 1.0 = 203 nits reference white per the §3.3 media colour facts); anchoring 1.0 = 10,000 nits in fp16 is forbidden (subnormal collapse below ~0.61 nits). The CPU oracle evaluates the exact declared transfer (ST 2084 PQ / BT.2100 HLG constants from the colour facts) and conversion steps in binary64, rounds once to fp16 (round-to-nearest-even) before diffing, and the metric is evaluated in fp32 or wider; a pixel passes when d(p) ≤ abs + rel · |ref| per channel, ref being the oracle working-unit value. HDR strict probes — flat fills, clear/copy/blit, and affine PQ/HLG decode→working-unit conversion with matched range, chroma siting and primaries — require zero outlier pixels on every backend leg and against the CPU reference: abs = 1e-6, rel = 0.001 (~1 fp16 ULP). Full-workload HDR comparisons require all of: the fraction of pixels violating their class bound ≤ F; and every non-overlapping 32×32 tile (edge tiles clipped) has tile mean d(p) ≤ T and tile outlier fraction ≤ 4F. Class bounds in working units: Tier 1 (pointwise shader math, colour matrix, PQ/HLG encode) abs = 1e-4 (~0.02 nits), rel = 0.002, F = 0; Tier 2 (textured 3D, filtering, mipmaps, blending) abs = 2e-4 (~0.04 nits), rel = 0.005, F = 0.2%, T = 0.002. Future HDR variants of the §9 workloads map A-class UI → Tier 1, B-class PBR and C-class composed media → Tier 2; the most complex operation class governs a mixed frame. Tier 3 (multipass HDR effects, bloom, iterative/threshold filters and any tone-map) is NOT pinned: no such run is permitted until a further amendment pins calibrated bounds. The primary gate is pre-tone-map with tone mapping disabled; post-tone-map comparison is deferred to a future amendment pinning operator, exposure and peak display nits. A secondary PQ-encoded 10-bit output gate applies only when a run emits PQ delivery: exact ST 2084 encode in fp32 (no fast-pow), full-range [0..1023], dithering OFF, RGB 4:4:4 — flat/exact content bit-exact (max |dCV| = 0), Tier 1–2 content |dCV| ≤ 1 for ≥ 99.5% of pixels and max |dCV| ≤ 2. The code-value gate is an encoding/plumbing check only: a fixed CV delta maps to +100% relative error near 0.0001 nits and ~1.8% at 1,000 nits, so linear-light parity remains the release criterion. HDR-FLIP and ColorVideoVDP/JOD may be reported directionally but are not gates. These bounds replace the :proposed HDR tolerances in the media colour facts, ratified via tools/p3-fixtures/prepare.clj. Any HDR run additionally requires fp16 capture and comparison plumbing — rgba16float render-attachment and readback verified per lane, a working-unit comparator, and linear fp16 CPU goldens; the portable vocabulary already admits :rgba16float readback, so no host ABI addition is needed. These are release criteria, not claims of passing runs (architect ruling on HDR research 1797721600000, delivered 1797722654000).
+(ns yang.postgraphics.wgpu-test
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is]]
+            [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
+            [yang.postgraphics.wgpu :as gpu]
+            [yang.postgraphics.wgpu.shaders.source :as source]))
+
+
+(def x {:type :param :name :heat})
+(def half-value {:type :constant :name :half})
+(def heat {:type :call :op :mix :args [x half-value half-value]})
+
+
+(defn fixture
+  [body]
+  (let [graph {:stage :fragment :inputs [{:name :heat :type :f32 :uniform false}]
+               :constants [{:name :half :type :f32 :value 0.5}]
+               :outputs [{:name :out :type :f32}] :bodies {:out body}
+               :fields [] :textures [] :functions {}}
+        addr (jing/segment-key graph)]
+    [{:status :admitted :graph graph
+      :key {:graph addr :stage :fragment :uniformity {:out :varying}
+            :constants {:half {:type :f32 :value 0.5}}}}
+     {:entry :material :manifest :hash/generator :approved [addr :hash/generator]
+      :attribute-signature [[:heat :f32 false]] :precision :f32 :features #{} :layout []}]))
+
+
+(defn- run-scalar
+  "Independent CPU oracle for the exact f32 subset in these fixtures.
+   Interpret the emitted assignments, with exactly representable samples."
+  [code values]
+(ns yang.postgraphics.wgpu.srgb-transfer-test
+  "The bound proof of the shared sRGB transfer and the binary32 execution of
+  its emitted text (dao.postgraphics.v11.md §9: a bounded-error polynomial hi
+  branch, at most 2^-17 absolute, never WGSL pow).
+
+  The proof is independent of tools/srgb_minimax.clj, which finds the series:
+  it works in integers only and runs on the tables that ship. For each
+  direction the error e is the emitted polynomial P against the exact hi
+  branch F. Its greatest absolute value on [threshold, 1] is attained at an
+  end of the interval or where the slope e' vanishes. The slope has at most n
+  zeros on (0, infinity) for a series of degree n: x^(7/12) times e' has the
+  derivative x^(-5/12) B(x) for encode and (x + 0.055)^(-7/5) B(x) for
+  decode, B a polynomial of degree below n, so between two zeros of e' lies a
+  zero of B. A scan that isolates n zeros of e' therefore isolates them all; fewer
+  refuses the proof.
+
+  A binary64 scan locates the cells that hold the zeros; exact signs at
+  their ends confirm them, and exact bisection narrows each to an interval
+  whose width contributes a negligible allowance under a Lipschitz bound on
+  e'. F is enclosed there by a certified integer root. The greatest error
+  follows as exact fractions against 2^-17. Binary64 arithmetic locates; it
+  never decides."
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [yang.postgraphics.wgpu.shaders.cascades :as cascades]
+(ns datomworld.demo.earth-moon-mac
+  "Native demo's portable resource realization and ordered binary encoding.
+   The Jolt driver loads offline-converted RGBA Earth/Moon assets. Deterministic
+   procedural textures remain the fallback; runner rings are always generated."
+  (:require [clojure.string :as str]
+            [dao.host.bytes :as bytes]
+            [yang.postgraphics.wgpu.shaders.mesh :as mesh]
+            [dao.postgraphics.binary :as b]
+            [dao.postgraphics.constructed :as constructed]
+            [dao.postgraphics.packing :as packing]
+            [dao.postgraphics.math :as m]
+            [datomworld.demo.earth-moon-runner :as runner]))
+
+
+(defn mesh-shader
+  "The uploaded JPEG bytes use a plain UNORM view. The packed lighting
+   block carries the enable flag for each draw."
+  [color-format]
+  (-> (mesh/emit {:image :linear
+                  :target (if (contains? #{1 2} color-format) :srgb-unorm :linear)})
+      (str/replace "texel.rgb * linear_rgb(f.color.rgb)" "linear_rgb(texel.rgb * f.color.rgb)")))
+
+
+(defn texture
+64:  (is (= [] (read-all (streams/from-seq nil :limit 0))))
+65:  (is (= [1 2] (read-all (streams/from-seq [1 2] :limit 2))))
+74:  (let [reader (streams/from-seq [1 2 3])
+75:        result (flow/evaluate (flow/pipe reader inc :results))]
+82:  (let [writer (streams/from-seq [])]
+97:  (is (= [] (read-all (streams/from-seq (lazy-seq nil) {:limit 0}))))
+99:  (doseq [x [:kw false (streams/from-seq [])]]
+105:    (is (= (vec (seq x)) (:results (flow/evaluate (flow/pipe x identity))))))
+109:    (doseq [[opts expr] [[{} (flow/pipe x inc)]
+110:                         [{:streams {:in x}} (flow/pipe :in inc)]]]
+-rw-r--r--@ 1 sto  wheel  3446877 Dec 24 02:58 /tmp/earth-moon-gpu-tick0.ppm
+
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && sed -n '70,82p' test/dao/stream/seq_test.cljc; rg -n 'pow|srgb' test/yang/postgraphics/wgpu/srgb_transfer_test.clj | tail -13; ls -lt /tmp/earth-moon-gpu*; git status -sb" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 901ms:
+    (is (= [0 1 2] @seen))))
+
+
+(deftest settled-pipe-input
+  (let [reader (streams/from-seq [1 2 3])
+        result (flow/evaluate (flow/pipe reader inc :results))]
+    (is (= :complete (::flow/disposition result)))
+    (is (= [2 3 4] (:results result)))
+    (is (= [1 2 3] (read-all reader)))))
+
+
+(deftest settlement-record
+  (let [writer (streams/from-seq [])]
+654:    (doseq [text [source/srgb-functions (source/output-transfer :srgb-unorm) source/srgb-input]]
+655:      (is (not (re-find #"pow\(" text)))))
+656:  (testing "every module that carries them defines each hi branch once and takes no power with the sRGB exponent"
+658:            [["mesh, manual" (mesh/emit {:target :srgb-unorm :image :srgb-unorm})]
+659:             ["mesh, attachment" (mesh/emit {:target :srgb-target :image :srgb-unorm})]
+662:             ["unlit, encoded image" (unlit/emit {:image :srgb-unorm})]
+665:             ["ui, unorm" (ui/emit {:target :srgb-unorm})]
+666:             ["ui, straight" (ui/emit {:target :srgb-target :premultiply? false})]
+668:             ["post, unorm" (post/emit {:depth-mode :reverse :target :srgb-unorm})]
+670:             ["cascades, unorm" (cascades/emit {:target :srgb-unorm})]
+673:      (is (not (re-find transfer-power wgsl)) what)
+674:      (is (<= (count (re-seq #"fn srgb_encode_hi\(" wgsl)) 1) what)
+675:      (is (<= (count (re-seq #"fn srgb_decode_hi\(" wgsl)) 1) what))))
+-rw-r--r--@ 1 sto  wheel  3446877 Dec 24 02:58 /tmp/earth-moon-gpu-tick0.ppm
+## feat/u7-retirement...origin/master [ahead 2, behind 3]
+ M demo/earth_moon_mac.jolt
+ M src/cljc/datomworld/demo/earth_moon_mac.cljc
+
+exec
+/bin/zsh -lc "shasum -a 256 /tmp/earth-moon-gpu-tick0.ppm; python3 - <<'PY'
+def ppm(f):
+ a=open('/tmp/'+f+'.ppm').read().split()
+ assert a[:4]==['P3','800','600','255'] and len(a)==1440004
+ return bytes(map(int,a[4:]))
+a,b=ppm('u7-before'),ppm('earth-moon-gpu-tick0')
+print(sum(a[i:i+3]"'!=b[i:i+3] for i in range(0,len(a),3)),max(abs(i-j) for i,j in zip(a,b)))
+PY' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 2463ms:
+42d4481901e9467e0908eac97988291388b42bd316cd30dba92ed7721edb8414  /tmp/earth-moon-gpu-tick0.ppm
+23101 9
+
+ succeeded in 35241ms:
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[28.971046770601337 38.32739420935412 56.84632516703786] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=0 skipped=3 occluded=3 avg-present-ms=n/a pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+
+exec
+/bin/zsh -lc "shasum -a 256 /tmp/earth-moon-gpu-tick0.ppm; python3 - <<'PY'
+def ppm(f):
+ a=open('/tmp/'+f+'.ppm').read().split()
+ assert a[:4]==['P3','800','600','255'] and len(a)==1440004
+ return bytes(map(int,a[4:]))
+a,b=ppm('u7-before'),ppm('earth-moon-gpu-tick0')
+print(sum(a[i:i+3]"'!=b[i:i+3] for i in range(0,len(a),3)),max(abs(i-j) for i,j in zip(a,b)))
+PY' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 718ms:
+489185022dd87629c834e9c053bca26d9ed5041209b713c33afa9e1ccde8579e  /tmp/earth-moon-gpu-tick0.ppm
+64 1
+
+codex
+Changing the multiply order alone left 64 pixels off by one channel level. Red and green matched exactly, but blue still differed. I’ll now substitute the frozen transfer functions only in the demo’s emitted WGSL, keeping the §9 polynomial implementation intact.
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && python3 - <<'PY'
+p='src/cljc/datomworld/demo/earth_moon_mac.cljc'
+s=open(p).read().replace('            [yang.postgraphics.wgpu.shaders.mesh :as mesh]\\n','').replace('runner]))','''runner]
+            [yang.postgraphics.wgpu.shaders.mesh :as mesh]
+            [yang.postgraphics.wgpu.shaders.source :as source]))''',1)
+s=s[:s.index('(defn mesh-shader')]+'''(def "'^:private frozen-transfer
+  ;; The r4 demo oracle depends on these powers, including for light and
+  ;; emissive RGB. Keep the §9 polynomial transfer in all shared shaders.
+  "fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + vec3(0.055)) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
+}
+fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
+    let v = clamp(c, vec3(0.0), vec3(1.0));
+    return select(1.055 * pow(v, vec3(1.0 / 2.4)) - vec3(0.055), 12.92 * v, v <= vec3(0.0031308));
+}
+")
+
+
+(defn- substitute
+  [wgsl original replacement]
+  (when-not (str/includes? wgsl original)
+    (throw (ex-info "Yang mesh changed, check the frozen demo shader" {})))
+  (str/replace wgsl original replacement))
+
+
+(defn mesh-shader
+  "Use :linear to sample raw UNORM bytes. The frozen demo multiplies
+   encoded texel and vertex RGB before decoding the product. Only plain
+   UNORM targets need explicit encoding. Lighting is enabled per draw."
+  [color-format]
+  (-> (mesh/emit {:image :linear
+                  :target (if (contains? #{1 2} color-format) :srgb-unorm :linear)})
+      (substitute "texel.rgb * linear_rgb(f.color.rgb)" "linear_rgb(texel.rgb * f.color.rgb)")
+      (substitute source/srgb-functions frozen-transfer)))
+
+
+'"'''+s[s.index('(defn texture'):]
+open(p,'w').write(s)
+PY" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 0ms:
+exec
+/bin/zsh -lc 'source "$PWD/build/u7-tools/jolt-env.sh" && cd /private/tmp/u7-align-mac && bb demo:earth-moon-mac --frames 3 --auto-close' in /Users/sto/workspace/datomworld-stream-pipe
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && rg -n 'deftest|System/getenv' test/yang/postgraphics/wgpu/srgb_transfer_test.clj | tail -15; git diff --stat; git diff --check; head -30 deps.edn; ls -l build; rg -n 'earth.moon.mac|mesh-shader' test/datomworld/demo/window* | head" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 851ms:
+24:            [clojure.test :refer [deftest is testing]]
+574:(deftest the-bounds-on-the-slope-hold
+587:(deftest hi-branches-stay-within-the-bound
+606:(deftest emitted-text-in-binary32
+632:(deftest ^:slow emitted-text-in-binary32-on-every-input
+652:(deftest no-power-in-the-transfer
+ demo/earth_moon_mac.jolt                     | 12 +--------
+ src/cljc/datomworld/demo/earth_moon_mac.cljc | 38 ++++++++++++++++++++++++++--
+ 2 files changed, 37 insertions(+), 13 deletions(-)
+{:deps {org.clojure/core.async {:mvn/version "1.8.741"}
+        org.clojure/tools.reader {:mvn/version "1.5.0"}
+        ring/ring {:mvn/version "1.14.1"}
+        com.cognitect/transit-clj {:mvn/version "1.0.333"}
+        org.replikativ/boring {:mvn/version "0.1.30"}
+        com.datomic/peer {:mvn/version "1.0.7364"}
+        org.postgresql/postgresql {:mvn/version "42.7.3"}
+        org.clojure/data.json {:mvn/version "2.5.0"}
+        http-kit/http-kit {:mvn/version "2.8.0"}
+        org.jsoup/jsoup {:mvn/version "1.18.3"}
+        instaparse/instaparse {:mvn/version "1.5.0"}
+        ;; yang.python.antlr: the runtime the generated Python3 parser runs
+        ;; on; pinned to the tool version in :antlr-gen (they are one release)
+        org.antlr/antlr4-runtime {:mvn/version "4.13.2"}
+        criterium/criterium {:mvn/version "0.4.6"}
+        io.github.rctcwyvrn/blake3 {:mvn/version "1.3"}
+        stigmergy/chp {:mvn/version "0.1.0-SNAPSHOT"
+                       :exclusions [refactor-nrepl/refactor-nrepl]}}
+ :cljd/opts {}
+ ;; build/antlr/python3/classes: the generated Python3 parser, produced by
+ ;; `clj -M:antlr-gen` (antlr/python3/manifest.edn); absent until generated
+ :paths ["src/clj" "src/cljc" "src/cljs" "src/cljd"
+         "build/antlr/python3/classes" "build/antlr/php/classes"
+         "build/antlr/typescript/classes"]
+ :aliases {:clean {:extra-paths ["src/dev"]
+                   :exec-fn clean/clean}
+           :profile-btree {:extra-paths ["src/dev"]
+                           :extra-deps {persistent-sorted-set/persistent-sorted-set
+                                        {:mvn/version "0.3.0"}}
+                           :main-opts ["-m" "btree-bench"]}
+total 0
+lrwxr-xr-x@ 1 sto  wheel  56 Dec 24 02:57 assets -> /Users/sto/workspace/datomworld-stream-pipe/build/assets
+lrwxr-xr-x@ 1 sto  wheel  56 Dec 24 02:57 native -> /Users/sto/workspace/datomworld-stream-pipe/build/native
+test/datomworld/demo/window_resize_test.clj:9:            [datomworld.demo.earth-moon-mac :as mac]))
+test/datomworld/demo/window_resize_test.clj:86:                                    [:earth "demo/earth_moon_mac.jolt"]
+test/datomworld/demo/windowed_skip_test.clj:12:            [datomworld.demo.earth-moon-mac :as mac]
+test/datomworld/demo/windowed_skip_test.clj:76:                              'mac 'datomworld.demo.earth-moon-mac
+test/datomworld/demo/windowed_skip_test.clj:107:     :earth (demo-functions "demo/earth_moon_mac.jolt"
+
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && python3 - <<'PY'
+p='test/datomworld/demo/earth_moon_mac_test.cljc'
+s=open(p).read().replace('(:require [clojure.test','(:require [clojure.string :as str]\\n            [clojure.test')
+i=s.index('(def config')
+open(p,'w').write(s[:i]+'''(deftest frozen-mesh-color-path
+  (doseq [format [1 2 3 4]]
+    (let [wgsl (mac/mesh-shader format)]
+      (is (str/includes? wgsl \"return textureSample(image, image_sampler, uv);\"))
+      (is (str/includes? wgsl \"let base = linear_rgb(texel.rgb * f.color.rgb);\"))
+      (is (str/includes? wgsl \"pow((c + vec3(0.055)) / 1.055, vec3(2.4))\"))
+      (is (str/includes? wgsl \"pow(v, vec3(1.0 / 2.4))\"))
+      (is (str/includes? wgsl (if (contains? #{1 2} format)
+                                \"return srgb_encode(rgb);\"
+                                \"return rgb;\"))))))
+
+
+'''+s[i:])
+PY
+git diff --check" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 282ms:
+ succeeded in 17203ms:
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[28.971046770601337 38.32739420935412 56.84409799554566] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=3 skipped=0 occluded=0 avg-present-ms=145.33333333333334 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+
+exec
+/bin/zsh -lc "shasum -a 256 /tmp/earth-moon-gpu-tick0.ppm; python3 - <<'PY'
+def ppm(f):
+ a=open('/tmp/'+f+'.ppm').read().split()
+ assert a[:4]==['P3','800','600','255'] and len(a)==1440004
+ return bytes(map(int,a[4:]))
+a,b=ppm('u7-before'),ppm('earth-moon-gpu-tick0')
+print(sum(a[i:i+3]"'!=b[i:i+3] for i in range(0,len(a),3)),max(abs(i-j) for i,j in zip(a,b)))
+PY
+cmp /tmp/u7-before.ppm /tmp/earth-moon-gpu-tick0.ppm && echo identical' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 321ms:
+f761703cde01b2db31555572cac5e7125cb6c7683189cdf458954377aaa46b41  /tmp/earth-moon-gpu-tick0.ppm
+0 0
+identical
+
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && clj -M:test -n yang.postgraphics.stage-test -n dao.stream.flow-test -n dao.stream.pipe-test -n dao.stream.seq-test -n datomworld.demo.earth-moon-mac-test -n datomworld.demo.window-resize-test -n datomworld.demo.windowed-skip-test -n dao.sdl3.events-test -r '"'^yang'"\\.postgraphics\\.wgpu.*-test"'$'"' -e slow" in /Users/sto/workspace/datomworld-stream-pipe
+codex
+The rendered PPM is byte-for-byte identical to the frozen file. All lit and shadow digits match, and the demo presented three real-texture frames with no skips. The timing field varied, as expected. I’m running the JVM gates and checking the new regression test now.
+exec
+/bin/zsh -lc "cd /private/tmp/u7-align-mac && git diff --stat; git status --short; rg -n 'ns-regex|namespace' ~/.gitlibs/libs/io.github.cognitect-labs/test-runner/*/src/cognitect/test_runner.clj | head -12; git remote -v | head" in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 849ms:
+ demo/earth_moon_mac.jolt                      | 12 +--------
+ src/cljc/datomworld/demo/earth_moon_mac.cljc  | 38 +++++++++++++++++++++++++--
+ test/datomworld/demo/earth_moon_mac_test.cljc | 15 ++++++++++-
+ 3 files changed, 51 insertions(+), 14 deletions(-)
+ M demo/earth_moon_mac.jolt
+ M src/cljc/datomworld/demo/earth_moon_mac.cljc
+ M test/datomworld/demo/earth_moon_mac_test.cljc
+2:  (:require [clojure.tools.namespace.find :as find]
+9:  [{:keys [namespace namespace-regex]}]
+11:        (if (or (seq namespace) (seq namespace-regex))
+12:          [namespace namespace-regex]
+57:  "Check if a namespace contains some tests to be executed."
+68:                  (mapcat find/find-namespaces-in-dir))
+90:   ["-n" "--namespace SYMBOL" "Symbol indicating a specific namespace to test."
+93:   ["-r" "--namespace-regex REGEX" "Regex for namespaces to test."
+110:  (println "clj -m" (namespace `help) "<options>\n")
+origin	git@github.com:sonwh98/datomworld.git (fetch)
+origin	git@github.com:sonwh98/datomworld.git (push)
+
+exec
+/bin/zsh -lc 'cd /private/tmp/u7-align-mac && clj -M:test -n dao.stream.seq-test -v dao.stream.seq-test/settled-pipe-input' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 2595ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.seq-test
+
+Ran 1 tests containing 4 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc 'cd /private/tmp/u7-align-mac && git diff --check; git status --short; git diff src/cljc/datomworld/demo/earth_moon_mac.cljc | head -60' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 29042ms:
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.sdl3.events-test
+
+Testing dao.stream.flow-test
+
+Testing dao.stream.pipe-test
+
+Testing dao.stream.seq-test
+
+Testing datomworld.demo.earth-moon-mac-test
+
+Testing datomworld.demo.window-resize-test
+RESIZE physical= [1200 800]
+
+Testing datomworld.demo.windowed-skip-test
+SKIP surface acquisition {:code -10}
+SKIP surface acquisition {:code -12}
+SKIP surface acquisition {:code -13}
+STUBBED_GPU_SDL EARTH_MOON_MAC frames=60 presented=0 skipped=60 occluded=60 avg-present-ms=n/a pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=
+
+Testing yang.postgraphics.stage-test
+
+Testing yang.postgraphics.wgpu.composer-test
+
+Testing yang.postgraphics.wgpu.math-test
+
+Testing yang.postgraphics.wgpu.media-test
+
+Testing yang.postgraphics.wgpu.packing-test
+
+Testing yang.postgraphics.wgpu.raster-test
+
+Testing yang.postgraphics.wgpu.srgb-transfer-test
+encode binary32, 64th inputs: departure 4.876045247938221E-6 plain, 4.871119905526522E-6 fused
+decode binary32, 64th inputs: departure 7.247088442685623E-7 plain, 6.949416656576446E-7 fused
+encode degree 56 greatest error 4.451991674912197E-6 = 0.5835314528140915 of 2^-17
+decode degree 8 greatest error 5.892382070791766E-7 = 0.07723263027828184 of 2^-17
+
+Testing yang.postgraphics.wgpu.text-test
+
+Testing yang.postgraphics.wgpu.ui-test
+
+Testing yang.postgraphics.wgpu-test
+
+Ran 267 tests containing 1998 assertions.
+0 failures, 0 errors.
+
+ succeeded in 781ms:
+ M demo/earth_moon_mac.jolt
+ M src/cljc/datomworld/demo/earth_moon_mac.cljc
+ M test/datomworld/demo/earth_moon_mac_test.cljc
+diff --git a/src/cljc/datomworld/demo/earth_moon_mac.cljc b/src/cljc/datomworld/demo/earth_moon_mac.cljc
+index 3d172d3cf..7e9fcaebd 100644
+--- a/src/cljc/datomworld/demo/earth_moon_mac.cljc
++++ b/src/cljc/datomworld/demo/earth_moon_mac.cljc
+@@ -2,12 +2,46 @@
+   "Native demo's portable resource realization and ordered binary encoding.
+    The Jolt driver loads offline-converted RGBA Earth/Moon assets. Deterministic
+    procedural textures remain the fallback; runner rings are always generated."
+-  (:require [dao.host.bytes :as bytes]
++  (:require [clojure.string :as str]
++            [dao.host.bytes :as bytes]
+             [dao.postgraphics.binary :as b]
+             [dao.postgraphics.constructed :as constructed]
+             [dao.postgraphics.packing :as packing]
+             [dao.postgraphics.math :as m]
+-            [datomworld.demo.earth-moon-runner :as runner]))
++            [datomworld.demo.earth-moon-runner :as runner]
++            [yang.postgraphics.wgpu.shaders.mesh :as mesh]
++            [yang.postgraphics.wgpu.shaders.source :as source]))
++
++
++(def ^:private frozen-transfer
++  ;; The r4 demo oracle depends on these powers, including for light and
++  ;; emissive RGB. Keep the §9 polynomial transfer in all shared shaders.
++  "fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
++    return select(pow((c + vec3(0.055)) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
++}
++fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
++    let v = clamp(c, vec3(0.0), vec3(1.0));
++    return select(1.055 * pow(v, vec3(1.0 / 2.4)) - vec3(0.055), 12.92 * v, v <= vec3(0.0031308));
++}
++")
++
++
++(defn- substitute
++  [wgsl original replacement]
++  (when-not (str/includes? wgsl original)
++    (throw (ex-info "Yang mesh changed, check the frozen demo shader" {})))
++  (str/replace wgsl original replacement))
++
++
++(defn mesh-shader
++  "Use :linear to sample raw UNORM bytes. The frozen demo multiplies
++   encoded texel and vertex RGB before decoding the product. Only plain
++   UNORM targets need explicit encoding. Lighting is enabled per draw."
++  [color-format]
++  (-> (mesh/emit {:image :linear
++                  :target (if (contains? #{1 2} color-format) :srgb-unorm :linear)})
++      (substitute "texel.rgb * linear_rgb(f.color.rgb)" "linear_rgb(texel.rgb * f.color.rgb)")
++      (substitute source/srgb-functions frozen-transfer)))
+ 
+ 
+ (defn texture
+
+exec
+/bin/zsh -lc 'cd /private/tmp/u7-align-mac && git add demo/earth_moon_mac.jolt src/cljc/datomworld/demo/earth_moon_mac.cljc test/datomworld/demo/earth_moon_mac_test.cljc && git commit -m "Preserve frozen Earth/Moon pixels in demo-local Yang mesh emission" -m "Decode the encoded tint product and substitute the r4 transfer only in the demo. Order alone left 64 pixels off by one. The combined change matches the frozen Metal PPM byte for byte without changing shared shaders." && git push -u origin HEAD:refs/heads/feat/u7-retirement && git status -sb' in /Users/sto/workspace/datomworld-stream-pipe
+ succeeded in 6153ms:
+Running formatters on staged files...
+Formatting complete.
+[feat/u7-retirement 71b32541] Preserve frozen Earth/Moon pixels in demo-local Yang mesh emission
+ 3 files changed, 51 insertions(+), 14 deletions(-)
+To github.com:sonwh98/datomworld.git
+   c88b141e8..71b325418  HEAD -> feat/u7-retirement
+branch 'feat/u7-retirement' set up to track 'origin/feat/u7-retirement'.
+## feat/u7-retirement...origin/feat/u7-retirement
+
+codex
+**Exact pixel identity achieved.** Committed and pushed `71b325418` to `feat/u7-retirement`. No shared shader semantics changed. No U7 deletions or master operations performed.
+
+### Reconciliation
+
+The Mac driver now uses `mesh/emit` with demo-local substitutions that preserve the frozen shader’s math.
+
+- **Multiply order** — frozen `mesh.wgsl:23` decodes the encoded RGB product. Yang `mesh.cljc:40–41` decodes independently.
+- **Transfer functions** — frozen `mesh.wgsl:11–12` uses piecewise `pow`. Yang `source.cljc:147–162` uses polynomial approximations.
+
+The shared §9 polynomial implementation remains unchanged.
+
+| Experiment | Differing pixels | Max channel delta |
+|---|---:|---:|
+| Reproduced trial | 23,101 | 9 |
+| Multiply order corrected | 64 | 1 |
+| Both corrections | **0** | **0** |
+
+### Exact GPU evidence
+
+Frozen and final PPMs are byte-identical, with SHA-256:
+
+```text
+f761703cde01b2db31555572cac5e7125cb6c7683189cdf458954377aaa46b41
+```
+
+```text
+LAYOUT PASS actual= 1
+EARTH_MOON_READBACK tick=0 lit=[28.971046770601337 38.32739420935412 56.84409799554566] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=3 skipped=0 occluded=0 avg-present-ms=145.33333333333334 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+```
+
+Every oracle field matched except the measured `avg-present-ms` timing.
+
+### Verification
+
+- Stage, pipe, flow, seq, WGPU and demo regression suites — **267 tests, 1,998 assertions, zero failures or errors**. Slow-tagged exhaustive tests excluded.
+- Dedicated `from-seq`/`pipe` smoke — **4 assertions passed**.
+- Added a regression test covering the frozen color path across four target formats.
+
+The isolated [U7 worktree](/private/tmp/u7-align-mac) is clean and synchronized with its remote branch. The original workspace’s concurrent edits remain untouched.
+tokens used
+39,155
+**Exact pixel identity achieved.** Committed and pushed `71b325418` to `feat/u7-retirement`. No shared shader semantics changed. No U7 deletions or master operations performed.
+
+### Reconciliation
+
+The Mac driver now uses `mesh/emit` with demo-local substitutions that preserve the frozen shader’s math.
+
+- **Multiply order** — frozen `mesh.wgsl:23` decodes the encoded RGB product. Yang `mesh.cljc:40–41` decodes independently.
+- **Transfer functions** — frozen `mesh.wgsl:11–12` uses piecewise `pow`. Yang `source.cljc:147–162` uses polynomial approximations.
+
+The shared §9 polynomial implementation remains unchanged.
+
+| Experiment | Differing pixels | Max channel delta |
+|---|---:|---:|
+| Reproduced trial | 23,101 | 9 |
+| Multiply order corrected | 64 | 1 |
+| Both corrections | **0** | **0** |
+
+### Exact GPU evidence
+
+Frozen and final PPMs are byte-identical, with SHA-256:
+
+```text
+f761703cde01b2db31555572cac5e7125cb6c7683189cdf458954377aaa46b41
+```
+
+```text
+LAYOUT PASS actual= 1
+EARTH_MOON_READBACK tick=0 lit=[28.971046770601337 38.32739420935412 56.84409799554566] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=3 skipped=0 occluded=0 avg-present-ms=145.33333333333334 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+```
+
+Every oracle field matched except the measured `avg-present-ms` timing.
+
+### Verification
+
+- Stage, pipe, flow, seq, WGPU and demo regression suites — **267 tests, 1,998 assertions, zero failures or errors**. Slow-tagged exhaustive tests excluded.
+- Dedicated `from-seq`/`pipe` smoke — **4 assertions passed**.
+- Added a regression test covering the frozen color path across four target formats.
+
+The isolated [U7 worktree](/private/tmp/u7-align-mac) is clean and synchronized with its remote branch. The original workspace’s concurrent edits remain untouched.

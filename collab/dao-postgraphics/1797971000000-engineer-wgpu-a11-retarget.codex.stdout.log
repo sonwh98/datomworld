@@ -1,0 +1,1129 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-wgpu-retarget
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a686-943d-7451-9781-7816ab29311a
+--------
+user
+RE-TARGET ROUND: migrate yang.postgraphics.wgpu-terminal (src/cljc/yang/postgraphics/wgpu_terminal.cljc — the dao.nao.wgpu terminal adapter: transform/stage/evaluate/project) onto the A11 declarative surface (dao.stream.flow/pipe + dao.stream.flow/evaluate), replacing the prior session's partial migration (preserved in the stream-pipe worktree's stash — the old approach targeted the retired :input/:pipe/:fns option-key surface; the A11 surface supersedes it).
+
+THE A11 SURFACE (binding, per docs/design/dao.stream.flow.v2.md §6+A11 + the Names-and-calls conventions):
+- The pipe expression: (flow/pipe :numbers yang.postgraphics.wgpu-terminal/transform :results) — stream names + interpreter fn values captured unevaluated; control items (:seal/:complete) visible to reducer-form stage maps only
+- The runtime: (flow/evaluate {:streams {...}} expr) — declarations bind names (creation specs, pre-built handles, or seqables auto-converted per A10); keyed-by-every-named-stream returns incl. empty vectors on partial; ::engine/disposition + ::engine/reason
+- The consumer gate: records provisional until :complete with the expected multiset; :partial commits nothing; :complete-without-artifact = :premature-end (the consumer verdict)
+
+RE-TARGET:
+1. yang.postgraphics.wgpu-terminal/evaluate reworked to the A11 form: takes the streams map + (flow/pipe ...) expression (or builds it internally from generation/pins — mirror the A11 contract: the streams map carries the input as a seqable (auto-converted per A10) or a pre-built handle; the pipe expression places any upstream stages before the initialized wgpu reducer stage); the retired option keys are internal construction details.
+2. The consumer gate documented in evaluate's docstring + the test: records provisional until :complete + the expected multiset; :partial commits nothing; :complete-without-artifact = :premature-end.
+3. stage_test.cljc: re-target the scenarios to the A11 surface — lossless output (both terminal forms) under backpressure; finite-tail faults + :premature-end; gap; closure ordering; one A9 mixed plain+reducer pipe. All scenarios preserved, none weakened.
+4. The transformation itself (transform's validation rules/order, compile-set, the dao.nao.wgpu command-map records) unchanged — only the runner surface moves.
+
+Self-verify (exact outputs): yang.postgraphics.stage-test (all scenarios green), dao.stream.flow-test (27/211), dao.stream.pipe-test (26/198 lineage or the merged count). Commit on feat/wgpu-a11-retarget and push. NO master ops.
+codex
+I’ll check the branch, project rules, and A11 implementation first, then migrate the adapter and tests, run the three suites, and push the feature branch.
+exec
+/bin/zsh -lc "git status -sb; rg -n '"'^#|commit|clj -M'"' docs/design/datom.world.md | tail -80; rg --files | grep -E 'stage_test.cljc|stream/(flow|pipe)(_test)?.cljc'; tail -120 src/cljc/yang/postgraphics/wgpu_terminal.cljc" in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 300ms:
+## feat/wgpu-a11-retarget...origin/master
+2:description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+78:- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+src/cljc/dao/stream/flow.cljc
+test/dao/stream/flow_test.cljc
+test/dao/stream/pipe_test.cljc
+test/yang/postgraphics/stage_test.cljc
+                      (check false :unsupported-node))]
+                (check (and t expr) :unbound)
+                (let [id (str "v" (count @lines))]
+                  (swap! lines conj (str "  let " id ": " (type-name t) " = " expr ";\n"))
+                  [t id])))]
+      (let [output (first (:outputs graph))
+            [t id] (emit (get-in graph [:bodies (:name output)]) {:params params :stack #{}} 0)]
+        (check (= t (:type output)) :output)
+        [(apply str @lines) id]))))
+
+
+(defn specialize
+  "Compile an admitted single-output fragment closure. An explicit group
+   zero supplies uniform parameters and read-only fields. Other inputs are
+   location arguments. The approval pins come from the local generator."
+  [{:keys [graph] :as admitted} {:keys [entry layout approved] :as options}]
+  (let [key (specialization-key admitted options)
+        {:keys [inputs fields outputs stage]} graph
+        params (mapv (fn [i input] (assoc input :id (str "arg" i))) (range) inputs)
+        attrs (vec (remove :uniform params))
+        uniforms (filterv :uniform params)
+        bindings (into uniforms (map-indexed (fn [i f] (assoc f :id (str "field" i))) fields))
+        result (:type (first outputs))]
+    (check (and (= approved [(:graph (:key admitted)) (:manifest options)])
+                (= :fragment stage) (= 1 (count outputs)) (empty? (:textures graph))
+                (= entry :material) (vector? layout) (= layout (mapv :name bindings))
+                (<= (count bindings) 32) (<= (count attrs) 16)
+                (every? #(or (= :f32 %) (and (vector? %) (= :vec (first %))))
+                        (conj (mapv :type attrs) result))) :interface)
+    (let [[body id] (emit-expression graph (into {} (map (juxt :name (juxt :type :id))) params))
+          decls (map-indexed (fn [i {:keys [id type length]}]
+                               (when length (check (and (integer? length) (<= 1 length 65536)) :field-bounds))
+                               (str "@group(0) @binding(" i ") var"
+                                    (if length "<storage, read>" "<uniform>") " " id ": "
+                                    (if length (str "array<" (type-name type) ", " length ">") (type-name type)) ";\n"))
+                             bindings)
+          args (map-indexed (fn [i {:keys [id type]}] (str "@location(" i ") " id ": " (type-name type))) attrs)
+          wgsl (str (apply str decls) "@fragment fn material(" (str/join ", " args)
+                    ") -> @location(0) " (type-name result) " {\n" body "  return " id ";\n}\n")]
+      {:key key
+       :freeze (source/content-hash wgsl)
+       :program (program (jing/segment-key key) wgsl
+                         (mapv (fn [i b]
+                                 [[0 i] (if (:length b) :read-only-storage :uniform) #{:fragment} {}])
+                               (range) bindings))})))
+
+
+(defn- compile-member
+  [pins {:keys [id dependencies kind value options]}]
+  (check (and id (vector? dependencies)) :membership)
+  [id (case kind
+        :material (specialize value (assoc options :approved (get-in pins [:approvals id])))
+        :template (do (check (and (vector? (:steps value)) (vector? (:setup value))) :template) value)
+        :path (ui/draw-vertices (assoc value :op/kind :draw/path))
+        :indices (packing/index-upload value)
+        :glyphs (text/layout-text-runs value)
+        :asset value
+        (check false :member-kind))])
+
+
+(defn- compile-set
+  [pins members]
+  (let [ids (set (map :id members))]
+    (check (and (= (count ids) (count members)) (every? pins [:source :profile :interpreter :capabilities])) :membership)
+    (loop [todo members artifacts {}]
+      (if (seq todo)
+        (let [ready? #(every? (partial contains? artifacts) (:dependencies %))
+              ready (filterv ready? todo)]
+          (check (seq ready) :closure)
+          (recur (filterv (complement ready?) todo) (into artifacts (map (partial compile-member pins)) ready)))
+        (let [record (assoc pins :artifacts artifacts)]
+          (check (<= (bytes/length (jing/canonical-bytes record)) 67108864) :artifact-size)
+          [[:artifact (assoc record :output (address record))]
+           [:diagnostic {:status :ok :source (:source pins)}]])))))
+
+
+(defn transform
+  "Emit both provisional records at seal or complete. Keep reading so any
+   trailing item faults the generation. Consumers commit only a complete
+   artifact/diagnostic pair; a complete stream without an artifact means
+   premature end."
+  [{:keys [pins generation members sealed bytes-used] :as state} item]
+  (check (not sealed) :after-seal)
+  (check (= generation (:generation item)) :generation)
+  (let [total (+ bytes-used (bytes/length (jing/canonical-bytes item)))
+        state (assoc state :bytes-used total)]
+    (check (<= total 67108864) :generation-size)
+    (case (:kind item)
+      :complete (do (check (and (empty? members) (vector? (:members item))
+                                (<= (count (:members item)) 4096)) :membership)
+                    {::flow/state (assoc state :sealed true)
+                     ::flow/emit (compile-set pins (:members item))})
+      :seal (do (check (= (count members) (:count item)) :seal-count)
+                {::flow/state (assoc state :sealed true :members [])
+                 ::flow/emit (compile-set pins members)})
+      (do (check (< (count members) 4096) :generation-size)
+          {::flow/state (update state :members conj item)}))))
+
+
+(defn stage
+  [generation pins]
+  {:fn transform :reducer true :result :control
+   :init {:pins pins :generation generation :members [] :bytes-used 0}})
+
+
+(defn project
+  "Contributor bindings are selected locally. Pass only semantic inputs and
+   the pinned view to a contributor. The composer owns the device cursor."
+  [world {:keys [selection occurrences lowerers resolved-profile]}]
+  (if (and (= (:world-addr selection) (:dao.postgraphics/world world))
+           (= (:profile selection) (:dao.postgraphics/profile world))
+           (every? #(contains? lowerers (get-in % [:node :op/kind])) occurrences))
+    (let [parts (mapv (fn [o]
+                        ((get lowerers (get-in o [:node :op/kind]))
+                         o resolved-profile (select-keys selection [:effective-view :profile :artifacts])))
+                      occurrences)]
+      (if (every? #(and (vector? (:segments %)) (vector? (:dependencies %)) (vector? (:fragments %))) parts)
+        {:status :ok :selection selection :contributions parts}
+        {:status :refused :reason :incomplete-contributor}))
+    {:status :refused :reason :missing-lowerer}))
+
+exec
+/bin/zsh -lc "sed -n '112,165p' docs/design/datom.world.md; cat test/yang/postgraphics/stage_test.cljc; head -24 src/cljc/yang/postgraphics/wgpu_terminal.cljc; rg -n '"'^'"\\(def|:reducer' src/cljc/dao/stream/flow.cljc; git stash list | head; rg -n ':test' deps.edn" in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 0ms:
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+(ns yang.postgraphics.stage-test
+  (:require [clojure.test :refer [deftest is]]
+            [dao.stream :as stream]
+            [dao.stream.flow :as engine]
+            [dao.stream.flow :as flow]
+            [dao.stream.memory-log :as log]
+            [yang.postgraphics.wgpu-terminal :as gpu]))
+
+
+(def pins {:source :root/menu :profile :profile/menu :interpreter :hash/compiler :capabilities :hash/device})
+(def member {:generation 7 :id :mesh :kind :asset :dependencies [] :value [1 2 3]})
+(def seal {:kind :seal :generation 7 :count 1})
+(def complete {:kind :complete :generation 7 :members [member]})
+
+
+(defn- run-pipe
+  [input]
+  (flow/evaluate {:streams {:numbers input}}
+                 (flow/pipe :numbers (gpu/stage 7 pins) :results)))
+
+
+(defn- consume
+  [{out :results ::engine/keys [disposition]}]
+  (let [tags (frequencies (map first out))]
+    (cond
+      (not= :complete disposition) {:verdict :partial :commits []}
+      (not (contains? tags :artifact)) {:verdict :premature-end :commits []}
+      (= {:artifact 1 :diagnostic 1} tags) {:verdict :complete :commits out}
+      :else {:verdict :invalid-output :commits []})))
+
+
+(defn- reduce-items
+  [items]
+  (reduce (fn [result item] (gpu/transform (::engine/state result) item))
+          {::engine/state (:init (gpu/stage 7 pins))} items))
+
+
+(deftest lossless-output
+  (doseq [items [[complete] [member seal]]]
+    (let [baseline (run-pipe items)
+          calls (atom 0)
+          transform (fn [state item]
+                      (swap! calls inc)
+                      (gpu/transform state item))
+          accepted (atom [])
+          attempts (atom [])
+          sink (reify stream/IDaoStreamWriter
+                 (append!
+                   [_ record]
+                   (swap! attempts conj [(count @accepted) record])
+                   (if (and (= :diagnostic (first record)) (<= (count @attempts) 3))
+                     {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
+                     (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
+          stage (assoc (gpu/stage 7 pins) :fn transform)
+          result (flow/evaluate {:streams {:numbers items :results sink}}
+                                (flow/pipe :numbers stage :results))
+          [artifact diagnostic] (:results baseline)]
+      (is (= :complete (::engine/disposition baseline) (::engine/disposition result)))
+      (is (= (count items) @calls))
+      (is (= [:artifact :diagnostic] (mapv first @accepted)))
+      (is (= [[0 artifact] [1 diagnostic] [1 diagnostic] [1 diagnostic]] @attempts))
+      (is (every? #(identical? (second @accepted) (second %)) (rest @attempts)))
+      (is (= (:results baseline) @accepted (:results result) (:commits (consume result)))))))
+
+
+(deftest terminal-full
+  (let [baseline (run-pipe [complete])
+        [artifact diagnostic] (:results baseline)
+        accepted (atom [])
+        attempts (atom [])
+        sink (reify stream/IDaoStreamWriter
+               (append!
+                 [_ record]
+                 (swap! attempts conj [(count @accepted) record])
+                 (if (= :diagnostic (first record))
+                   {:dao.stream/outcome :dao.stream/full}
+                   (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
+        result (flow/evaluate {:streams {:numbers [complete] :results sink}}
+                              (flow/pipe :numbers (gpu/stage 7 pins) :results))]
+    (is (= :partial (::engine/disposition result)))
+    (is (= :sink-fault (::engine/reason result)))
+    (is (= [artifact] @accepted))
+    (is (= [[0 artifact] [1 diagnostic]] @attempts))
+    (is (= [complete] (:numbers result)))
+    (is (= [artifact diagnostic] (:results result)))
+    (is (= {:verdict :partial :commits []} (consume result)))))
+
+
+(deftest commit-gate
+  (let [result (run-pipe [complete])
+        [artifact diagnostic] (:results result)]
+    (doseq [out [[artifact] [artifact diagnostic diagnostic] [artifact artifact diagnostic]]]
+      (is (empty? (:commits (consume (assoc result :results out))))))
+    (is (= :complete (:verdict (consume (assoc result :results [diagnostic artifact])))))
+    (is (empty? (:commits (consume (assoc result ::engine/disposition :partial)))))))
+
+
+(defn- fault-reason
+  [items]
+  (try
+    (reduce-items items)
+    nil
+    (catch #?(:cljd Object :cljs :default :default Exception) e
+      (:reason (ex-data e)))))
+
+
+(deftest finite-tail
+  (let [expected (:results (run-pipe [complete]))]
+    (doseq [items [[member seal seal] [member seal member] [member seal complete]
+                   [complete (assoc member :generation 8)]]]
+      (let [published (atom [])
+            writer (reify stream/IDaoStreamWriter
+                     (append!
+                       [_ record]
+                       (swap! published conj record)
+                       {:dao.stream/outcome :dao.stream/ok}))
+            result (flow/evaluate {:streams {:numbers items :results writer}}
+                                  (flow/pipe :numbers (gpu/stage 7 pins) :results))]
+        (is (= :after-seal (fault-reason items)))
+        (is (= :partial (::engine/disposition result)))
+        (is (= :producer-fault (::engine/reason result)))
+        (is (= expected @published))
+        (is (= items (:numbers result)))
+        (is (= expected (:results result)))
+        (is (= {:verdict :partial :commits []} (consume result))))))
+  (doseq [items [[] [member]]]
+    (let [result (run-pipe items)]
+      (is (= :complete (::engine/disposition result)))
+      (is (= [] (:results result)))
+      (is (= {:verdict :premature-end :commits []} (consume result)))))
+  (doseq [[items reason] [[[member (assoc seal :count 2)] :seal-count]
+                          [[member member (assoc seal :count 2)] :membership]
+                          [[member complete] :membership]
+                          [[(assoc complete :members nil)] :membership]
+                          [[(assoc member :dependencies [:mesh]) seal] :closure]
+                          [[(assoc member :generation 8) seal] :generation]
+                          [[(assoc member :kind :material) seal] :specialization-pins]]]
+    (let [result (run-pipe items)]
+      (is (= reason (fault-reason items)))
+      (is (= :partial (::engine/disposition result)))
+      (is (= :producer-fault (::engine/reason result)))
+      (is (= [] (:results result)))
+      (is (empty? (:commits (consume result)))))))
+
+
+(deftest seal-before-close
+  ;; Batch evaluation buffers a readable until EOF. Observe provisional
+  ;; emission at the reducer and settlement at the batch boundary.
+  (let [input (:dao.stream/handle (log/create! {:dao.stream/type log/transport-type}))
+        provisional (::engine/emit (reduce-items [member seal]))]
+    (doseq [item [member seal]] (stream/append! input item))
+    (is (= [:artifact :diagnostic] (mapv first provisional)))
+    (let [open (run-pipe input)]
+      (is (= :partial (::engine/disposition open)))
+      (is (= :interrupted (::engine/reason open)))
+      (is (empty? (:commits (consume open)))))
+    (stream/close! input)
+    (is (= provisional (:commits (consume (run-pipe input)))))))
+
+
+(deftest lossless-gap
+  (let [anchors (atom [])
+        reads (atom [])
+        gap {:dao.stream/outcome :dao.stream/gap
+             :dao.stream/cursor :after-gap
+             :dao.stream/oldest :dao.stream/oldest}
+        reader (reify stream/IDaoStreamReader
+                 (cursor
+                   [_ anchor]
+                   (swap! anchors conj anchor)
+                   {:dao.stream/outcome :dao.stream/ok :dao.stream/cursor anchor})
+
+                 (next
+                   [_ cursor]
+                   (swap! reads conj cursor)
+                   gap))
+        result (run-pipe reader)]
+    (is (stream/valid-outcome? :next gap))
+    (is (= [:dao.stream/oldest] @anchors))
+    (is (= [:dao.stream/oldest] @reads))
+    (is (= :partial (::engine/disposition result)))
+    (is (= :producer-fault (::engine/reason result)))
+    (is (= [] (:results result)))
+    (is (= {:verdict :partial :commits []} (consume result)))))
+
+
+(deftest dependency-closure-before-publication
+  (let [payload {:kind :complete :generation 7
+                 :members [{:id :indices :kind :indices :dependencies [:mesh] :value [0 1 2]} member]}
+        result (run-pipe [payload])
+        [[_ artifact] diagnostic] (:commits (consume result))
+        artifacts (:artifacts artifact)]
+    (is (= :complete (::engine/disposition result)))
+    (is (= [1 2 3] (:mesh artifacts)))
+    (is (= [:diagnostic {:status :ok :source :root/menu}] diagnostic))
+    (is (= (gpu/address (dissoc artifact :output)) (:output artifact)))
+    (is (= [:mesh :indices] (vec (keys artifacts))))
+    (is (= {:count 3 :format :uint16 :bytes [0 0 1 0 2 0 0 0]} (:indices artifacts)))))
+
+
+(deftest mixed-plain-and-reducer
+  (let [seen (atom [])
+        unwrap (fn [item] (swap! seen conj item) (:payload item))
+        input [{:payload member} :seal :complete {:payload seal}]
+        result (flow/evaluate {:streams {:numbers input}}
+                              (flow/pipe :numbers unwrap (gpu/stage 7 pins) :results))]
+    (is (= [{:payload member} {:payload seal}] @seen))
+    (is (= :complete (::engine/disposition result)))
+    (is (= (:results (run-pipe [complete])) (:commits (consume result))))))
+(ns yang.postgraphics.wgpu-terminal
+  "Portable material specialization and finite compilation stages."
+  (:require [clojure.string :as str]
+            [dao.host.bytes :as bytes]
+            [dao.host.float :as float]
+            [dao.host.hash :as hash]
+            [dao.host.integer :as integer]
+            [dao.jing :as jing]
+            [dao.nao.wgpu.command :as command]
+            [yang.postgraphics.wgpu.shaders.source :as source]
+            [yang.postgraphics.wgpu.ui :as ui]
+            [yang.postgraphics.wgpu.text :as text]
+            [yang.postgraphics.wgpu.packing :as packing]
+            [dao.stream.flow :as flow]))
+
+
+(defn- check
+  [ok reason]
+  (when-not ok (throw (ex-info (name reason) {:reason reason}))))
+
+
+(defn- normalized
+  [v]
+  (cond
+14:(defn- reject!
+19:(defn- check!
+24:(defn- inert!
+41:(defn- fields!
+48:(def ^:private retention-policy
+53:(defn- reserved?
+58:(defn- stream-declaration
+82:(defn- payload
+88:(defn- stream-position
+115:(def ^:private stage-defaults
+116:  {:reducer false :input :value :result :value :replay-policy :process-local})
+119:(def ^:private stage-options
+120:  #{:id :fn :args :reducer :init :input :result :replay-policy :fan-in-order
+124:(defn- callable?
+130:(defn- bounds!
+137:(defn- parse-stage
+149:                       (contains? m ::reducer) (assoc :reducer (::reducer m))
+150:                       (and (get stage :reducer (::reducer m)) (contains? m ::init))
+168:(defn- lower-pipeline
+189:(defn- alias-key
+197:(defn- alias-order
+208:(defn- canonicalize
+226:(defn- lower-ports
+242:(defn- graph
+254:(defn- forward-order
+267:(defn- reachable
+277:(defn- components
+287:(defn- stream-ids
+292:(defn- validate-topology!
+323:(defn- validate-stage!
+333:                 (boolean? (:reducer stage))
+334:                 (or (:reducer stage) (not (contains? stage :init)))
+365:(defn validate-ir
+404:(defn- normalize*
+442:(defn normalize
+448:(defn normalize-live
+454:(def ^:private budgets
+458:(defn- stream-ok?
+463:(defn- attempt
+470:(defn- cursor!
+477:(defn- boundary-writer
+495:(defn- boundary-reader
+523:(def ^:private mode-op
+527:(defn- transport
+532:(defn- internal-streams
+538:(defn- validate-host!
+590:(defn- resolve-stage
+600:(defn- acquire!
+624:(defn- bind-stream
+647:(defn boot!
+704:(defn- publication
+725:(defn- invoke
+739:(defn- fault-stage
+745:(defn- terminal?
+750:(defn- append-class
+762:(defn- finish-port
+779:(defn- fault-port
+786:(defn- reattach
+808:(defn- probe
+862:(defn- advance-scan
+870:(defn- run-stage
+931:(defn- producers
+937:(defn- poll-writer
+961:(defn- partial-reason
+974:(defn- ready-to-settle?
+979:(defn- owner-close-pending?
+984:(defn- terminal-record
+1008:(defn- settle-stream
+1030:(defn- control-pass
+1048:(defn- settle-component
+1085:(defn- settle-components
+1118:(defn step!
+1179:(defn- release-entry
+1194:(defn- release-ports
+1209:(defn close!
+1263:(def ^:private max-drain-reads
+1268:(def ^:private max-blocked-polls
+1273:(def ^:private max-pump-steps
+1278:(def ^:private max-close-attempts
+1283:(defn- reject-pipe!
+1288:(defn- memory-handle
+1300:(defn stateful
+1304:  {:fn reducer :reducer true :result :control :init init})
+1307:(defn- lower-stage
+1310:  (if (and (callable? stage) (not (::reducer (meta stage))))
+1311:    {:reducer true :result :control
+1318:(defn- anonymous-id
+1323:(defn- wire
+1341:(defn- handle?
+1347:(defn- creation-spec
+1359:(defn- declaration
+1367:(defn- surface
+1377:(def ^:private pipe-transports
+1384:(defn- deliver!
+1395:(defn- publish-input!
+1404:(defn- drain-input!
+1425:(defn- read-input!
+1442:(defn- terminal-stage?
+1447:(defn- settled?
+1455:(defn- pump
+1470:(defn- close-flow!
+1480:(defn- observe
+1496:(defn- batch-result
+1527:(defn- run-booted!
+1543:(defn- same-stream?
+1551:(defn- pipe-plan
+1594:(defn evaluate
+stash@{0}: On feat/dao-stream-pipe: parked partials: wgpu.cljc pre-A11 migration + stateful-f pipe partials (superseded by A11 rework; preserved)
+stash@{1}: On master: other-seat team.md edit (gpt-6.3-astra + Token Plan catalog); content union-absorbed into f7a83237, original preserved for its owner
+stash@{2}: On master: superseded pre-Option-A dao.space prototype (interactive seat; carried to codex worktree Dec 11, evolved into 1379ebba)
+31:           :test {:extra-paths ["test"]
+151:;; clj -M:test
+152:;; clj -M:test -n yin.vm-literal-test
+153:;; clj -M:test -n yin.vm-continuation-test
+154:;; clj -M:test -n yin.repl.python-antlr-test
+155:;; clj -X:test :nses '[yin.vm-literal-test yin.vm-test]'
+156:;; clj -M:test -v yin.vm-addition-test/test-lambda-with-multiple-operations
+
+exec
+/bin/zsh -lc "sed -n '1298,1341p;1594,1640p' src/cljc/dao/stream/flow.cljc; git stash show -p 'stash@{0}' | grep -A25 '"'^+(defn evaluate'"' | head -55; rg -n 'A11|Names and calls|Names-and-calls' docs/design/dao.stream.flow.v2.md | tail -12; head -35 docs/agents/build-n-test.md; git log -1 --oneline" in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 5ms:
+
+
+(defn stateful
+  "Build an explicit control reducer with per-evaluation initial state."
+  [reducer init]
+  (when-not (callable? reducer) (reject-pipe! ::invalid-pipe {}))
+  {:fn reducer :reducer true :result :control :init init})
+
+
+(defn- lower-stage
+  "A9: consume control markers here, outside the unary function."
+  [stage]
+  (if (and (callable? stage) (not (::reducer (meta stage))))
+    {:reducer true :result :control
+     :fn (fn [state item]
+           (let [v (when-not (contains? #{:seal :complete} item) (stage item))]
+             {::state state ::emit (if (some? v) [v] [])}))}
+    stage))
+
+
+(defn- anonymous-id
+  []
+  (keyword "dao.stream.flow.internal" (str (gensym "stream"))))
+
+
+(defn- wire
+  "Insert exactly one shared log between adjacent interpreters. Adjacent
+   streams copy all values, including reducer control items."
+  [source positions]
+  (loop [path [source] xs (seq positions)]
+    (if xs
+      (let [x (first xs)
+            stream? (keyword? (peek path))]
+        (when-not (or (keyword? x) (callable? x) (map? x))
+          (reject-pipe! ::invalid-pipe {:position x}))
+        (recur (cond-> path
+                 (and stream? (keyword? x)) (conj {:fn identity})
+                 (and (not stream?) (not (keyword? x))) (conj (anonymous-id))
+                 true (conj (lower-stage x)))
+               (next xs)))
+      path)))
+
+
+(defn- handle?
+(defn evaluate
+  "Evaluate finite data or an ended reader. Named vectors retain observed
+   prefixes on partial. Final writers receive a provisional copy after settlement.
+   On ::pending resume close! with :runtime and release ::controls after ::ok."
+  ([expr] (evaluate {} expr))
+  ([{:keys [streams] :as opts} expr]
+   (when-not (and (map? opts) (every? #{:streams} (keys opts))
+                  (or (nil? streams) (map? streams))
+                  (list? expr) (= '-> (first expr)) (<= 3 (count expr)))
+     (reject-pipe! ::invalid-pipe {}))
+   (let [{:keys [ir fns source ids input target sink]} (pipe-plan streams expr)
+         settlement (memory-handle)
+         lifecycle (memory-handle)
+         controls [lifecycle settlement]
+         pending? (atom false)]
+     (try
+       (let [booted (boot! ir {:fns fns :lifecycle lifecycle
+                               :transports pipe-transports
+                               :boundary-writers {source {:settlement-stream settlement}}})]
+         (when-not (= ::ok (::outcome booted))
+           (reject-pipe! ::boot-failed {:result booted}))
+         (let [result (run-booted! booted settlement source ids target sink input)]
+           (if (= ::pending (::outcome result))
+             (do (reset! pending? true) (assoc result ::controls controls))
+             result)))
+       (finally
+         (when-not @pending?
+           (doseq [control controls] (stream/close! control))))))))
+3:A1–A8 ratified with amendments. A9–A11 are owner directives. A11 implementation pending. v1 remains frozen.
+18:**Names and calls**
+73:The merged `dao.stream.pipe` implements the prior calling convention. The A11 migration is pending. v1 requires lifecycle publication for every run. Optional publication remains an unratified v1.1 proposal.
+75:## 6. `flow/evaluate` and `flow/pipe` (A11 surface)
+138:### 6.2 `flow/pipe` — the pipeline expression (A11 surface)
+168:The old shell rejects declared interiors (pipe.cljc 288–312) and retries flagged sink transport errors without checking clean failure (224–248). Neither behavior establishes A11 semantics. The latter must respect [Writing](./dao.stream.md#writing) and flow.cljc 747–756. No frozen v1 amendment is required by the corrections above. Verification was source review and focused JVM probes, without a four-runtime A11 implementation test.
+201:The following ruling cites line numbers in the reviewed A11 draft, before these corrections.
+203:A11 controls invocation, binding and results. Earlier runner names, stage-only caller syntax, trailing options, the five retired option keys and A4's fixed output, outcome and runtime fields are historical. A1 expansion, A2 writer settlement, A3 finite inputs, A4 bounded pumping, drainage and sink failure, A5 graph limits, A6 explicit reducer migration, A7 consumer validation, A8 migration coverage, A9 lifting and A10 conversion remain binding. Preserve v1 publication retry and accepted prefixes. Live functions generate host bindings internally. A quoted symbol alone supplies no binding. Use live values or explicit stage maps with live functions. The only active retired-key leak in §§1–10 is `:fns` at 252. Line 101 is marked prior. Line 330 describes v1 host resolution.
+215:- **A1 — pipe surface + auto-wiring (historical, pre-A11 wording; the binding rule stands)**: a stage-only expression is expanded by `evaluate` into `(-> ingress stage egress)` before lowering; ingress/egress/lifecycle memory logs are created by `evaluate` itself (memory-log has no `attach!` — sink output is a post-settlement pipe-level copy).
+218:- **A4 — output modes + disposition folding (replaces §6 "Blocking"/"Output")**: collect-or-sink per call; sink delivery is a post-settlement pipe-level copy whose failure folds into the disposition; termination predicate = input settled AND outputs drained; budget exhaustion folds into `:partial` so the consumer gate stays sound; return map pinned: superseded by A11 keyed returns (Precedence). A11 supersedes collect-or-sink exclusivity and the fixed return map; writer delivery preserves the named vector (§6).
+240:### A11 — the declarative surface: declarations + pipe expression (owner directive 2026-12-23)
+242:A11 supersedes the prior caller options `:input`, `:pipe`, `:fns`, `:collect` and `:sink`. See [Precedence](#precedence).
+---
+description: Build, lint, test commands, TDD guidelines, and bracket debugging for Clojure, ClojureScript, Node.js, and ClojureDart
+---
+
+# BUILD & TEST
+
+## Commands
+
+```sh
+# Tests (Babashka runner)
+bb test              # All three lanes (JVM, Node, Dart), fast default form: no slow tests
+bb test:all          # Every test on every lane, slow ones included (JVM takes 20+ min)
+bb test:slow         # Only the slow tests, on every lane
+# One lane alone: <task>:clj, <task>:cljs, <task>:cljd
+bb test:clj          # JVM, fast: skips ^:slow (bare `clj -M:test` runs them too)
+bb test:cljs         # Node (shadow-cljs :cljs alias), fast: guarded slow bodies print SKIP
+bb test:cljd         # Dart (needs flutter on PATH), fast: guarded slow bodies print SKIP
+bb test:all:clj      # JVM, no filter: `clojure -M:test`
+bb test:all:cljs     # Node with DATOM_SLOW_TESTS=1
+bb test:all:cljd     # Dart with DATOM_SLOW_TESTS=1
+bb test:slow:clj     # JVM: `-i :slow` (long-loops-test, ~14 min)
+bb test:slow:cljs    # Node: only the namespaces that use dao.test-slow/guard, DATOM_SLOW_TESTS=1
+bb test:slow:cljd    # Dart: only those namespaces' generated tests, DATOM_SLOW_TESTS=1
+# Slow tests: tag a deftest ^:slow. The JVM runner then excludes it from `bb test:clj`.
+# Node and Dart have no tag filter, so a .cljc slow test also wraps its body in
+# (dao.test-slow/guard "name" (fn [] ...)); it prints SKIP unless DATOM_SLOW_TESTS=1.
+# Node and Dart select slow tests by NAMESPACE (derived by grepping `slow/guard`
+# under test/), so the non-slow tests inside those namespaces also run there.
+# On Node, shadow also runs the test namespaces those nine require (about
+# seven more, e.g. lower-portable-test); on Dart only the nine namespaces run.
+# Run test:slow / test:all before a big merge or a commit that touches many parts.
+# Run one Dart lane at a time per machine (the limit is cores and the Flutter cache,
+# not subsystems). On the many-core remote hosts see "Remote test servers" below for
+# which lanes may overlap.
+#
+0b290dc4a docs(design): flow v2 — surface wording aligned to flow/pipe (the (-> ...) list is the internal lowering target, not the user-facing DSL)
+
+exec
+/bin/zsh -lc "sed -n '18,27p;75,99p;138,151p' docs/design/dao.stream.flow.v2.md; git stash show --stat 'stash@{0}' | head; rg -n 'defmacro pipe|defn pipe|def pipe' src/cljc/dao/stream/flow.cljc; which clj; rg -c 'deftest ' test/dao/stream/{pipe,flow}_test.cljc" in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 152ms:
+**Names and calls**
+
+Both the pipe expression and the runtime live in `dao.stream.flow` — use `[dao.stream.flow :as flow]`. Throughout the examples spell v1 keys with `::engine/`, including disposition, reason, state, emit, outcome and pending. Keep their actual namespace `dao.stream.flow`.
+
+```clojure
+(flow/evaluate {:streams {:numbers [1 2 3]}}
+               (flow/pipe :numbers (partial * 2) inc :results))
+;; => {::engine/disposition :complete :numbers [1 2 3] :results [3 5 7]}
+
+(def p (flow/pipe :numbers (partial * 2) :doubled inc :results))
+## 6. `flow/evaluate` and `flow/pipe` (A11 surface)
+
+Use the wrapped declarations argument from §1. The named intermediate remains observable.
+
+```clojure
+(def p (flow/pipe :numbers (partial * 2) :doubled inc :results))
+(flow/evaluate {:streams {:numbers [1 2 3]}} p)
+;; => {::engine/disposition :complete :numbers [1 2 3]
+;;     :doubled [2 4 6] :results [3 5 7]}
+```
+
+**Binding and settlement**
+
+Resolve handles by declared role before seq conversion. In declarations use a tagged v1 stream literal for creation specs to distinguish them from ordinary map data. Use finite A10 data only at ingress. A leading map is data. Convert during evaluation. An ended, complete-history readable can supply a finite copy. Stop writing the fresh ingress and signal its canonical ID and writer identity on its settlement stream. Closing an A10 source does not settle the new ingress. Never close borrowed handles.
+
+Use supported complete-retention creation specs with compatible boundary roles and explicitly available host capabilities. A named final writer requests post-settlement delivery of the collected vector. Preserve that vector under its name even if delivery fails. It records pipeline output, not a receipt. Treat sink records as provisional. Retry only a known-unaccepted retryable item within bounds. Never replay accepted or uncertain writes. Sink failure makes the result partial with reason `:sink-fault`.
+
+Pump bounded turns until input settlement, terminal stages, lifecycle dispositions and output tail coverage. Idle alone proves nothing. Release forwarding readers and resume `close!` from the runtime returned on pending. Budget exhaustion forces partial with reason `:interrupted`. Preserve responsibility for unfinished teardown and its resources. Never report successful release while pending. Batch evaluation drives nonblocking operations synchronously and cannot wait for callbacks on its own event loop.
+
+A direct final writer receives the same provisional delivery under the implicit name `:results`. A throwing stage yields `::engine/disposition :partial` and `::engine/reason :producer-fault`. Consumers retain the accepted prefix for inspection only.
+
+### 6.1 Worked example
+
+With verified pins, valid member maps and a matching seal for generation g, use the existing [wgpu implementation](../../src/cljc/yang/postgraphics/wgpu.cljc#L239) as the reducer definition. Here a and d denote its expected artifact and matching diagnostic.
+
+### 6.2 `flow/pipe` — the pipeline expression (A11 surface)
+
+The macro captures values as specified in §1. Only evaluation resolves names and inserts anonymous logs between adjacent stages.
+
+```clojure
+;; Capture data now. Evaluation creates and settles ingress.
+(flow/pipe [1 2 3] inc #(* 2 %) :results)
+
+;; At evaluation, keywords resolve to declared streams or fresh memory logs.
+(flow/pipe :numbers inc #(* 2 %) :results)
+```
+
+Clojure supplies no built-in infix pipeline semantics for the vertical bar. The portable constructor is `flow/pipe`.
+
+ src/cljc/dao/stream/pipe.cljc  |  47 ++++++++++++--
+ test/dao/stream/pipe_test.cljc | 142 ++++++++++++++++++++++++++++++++++-------
+ 2 files changed, 162 insertions(+), 27 deletions(-)
+1294:   (defmacro pipe
+/opt/homebrew/bin/clj
+test/dao/stream/flow_test.cljc:28
+test/dao/stream/pipe_test.cljc:27
+
+exec
+/bin/zsh -lc "sed -n '99,127p' docs/design/dao.stream.flow.v2.md; sed -n '1292,1306p' src/cljc/dao/stream/flow.cljc; head -16 test/dao/stream/pipe_test.cljc; rg 'wgpu-terminal/evaluate|wgpu/evaluate|gpu/evaluate' src test | head" in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 0ms:
+
+```clojure
+(def render (flow/stateful yang.postgraphics.wgpu/transform
+                           {:generation g :pins pins :members [] :bytes-used 0}))
+(def pipeline (flow/pipe :numbers render :results))
+(flow/evaluate {:streams {:numbers [m1 m2 seal]}} pipeline)
+;; => {::engine/disposition :complete :numbers [m1 m2 seal]
+;;     :results [[:artifact a] [:diagnostic d]]}
+
+(flow/evaluate {:streams {:numbers [m1 m2 seal m3]}} pipeline)
+;; => {::engine/disposition :partial ::engine/reason :producer-fault
+;;     :numbers [m1 m2 seal m3] :results [[:artifact a] [:diagnostic d]]}
+```
+
+A self-contained complete item supplies its own members with no accumulated members. Both terminal forms emit both records. Every subsequent item faults. Accepted publications survive the fault (flow.cljc 867–907, test/dao/stream/pipe_test.cljc 89–100).
+
+Apply the [consumer gate](#5-the-consumer-commitment-gate-a-pattern-not-core) to both evaluations. Given the expected `a` and `d`, `verdict` returns `:commit` for the first and `:rejected` for the second, despite identical output records.
+
+The same linear surface accepts unary compiler functions (§4).
+
+```clojure
+(flow/evaluate {:streams {:source source-forms}}
+               (flow/pipe :source yang.compiler/parse yang.compiler/lower yang.compiler/emit :out))
+```
+
+The arithmetic stages use the plain adapter (A9).
+
+```clojure
+(flow/evaluate {:streams {:numbers [1 2 3]}}
+
+#?(:clj
+   (defmacro pipe
+     "Capture positions once in caller order. Only evaluate runs the stages."
+     [& positions]
+     `(list '~'-> ~@positions)))
+
+
+(defn stateful
+  "Build an explicit control reducer with per-evaluation initial state."
+  [reducer init]
+  (when-not (callable? reducer) (reject-pipe! ::invalid-pipe {}))
+  {:fn reducer :reducer true :result :control :init init})
+
+
+(ns dao.stream.pipe-test
+  "Two consumer INSTANCES of the one pipe abstraction (A6/A7/A8): a
+   renderer-shaped unary reducer emitting single-stream tagged records (the
+   wgpu pattern, no wgpu code), and a compiler-shaped check/emit pipeline.
+   The commitment gate lives here in the consumers, never in pipe."
+  (:require
+    [clojure.test :refer [deftest is]]
+    [dao.stream :as stream]
+    [dao.stream.flow :as flow]
+    [dao.stream.literal :as literal]
+    [dao.stream.memory-log :as log]))
+
+
+(defn- memory-handle
+  []
+  (:dao.stream/handle (log/create! {:dao.stream/type :dao.stream/memory-log})))
+
+codex
+The branch already uses `flow/pipe` directly in the stage tests, but the adapter has no `evaluate` function. I’ll add that entry point, route the scenarios through it, and strengthen the consumer test to reject records with the right tags but the wrong contents.
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('src/cljc/yang/postgraphics/wgpu_terminal.cljc')
+s=p.read_text().replace('  {:fn transform :reducer true :result :control\\n   :init {:pins pins :generation generation :members [] :bytes-used 0}})', '''  (flow/stateful transform {:pins pins :generation generation :members [] :bytes-used 0}))
+
+
+(defn evaluate
+  \"Run a finite pipe with named stream declarations. For example,
+   (evaluate {:streams {:numbers items}}
+             (flow/pipe :numbers (stage generation pins) :results))
+   Bind items to a seqable or an ended reader. Place upstream stages before
+   the initialized terminal. Return all named vectors and flow settlement.
+
+   Records remain provisional until ::flow/disposition is :complete and the
+   multiset matches the expected artifact and diagnostic. On :partial commit
+   nothing, even if both records arrived. On :complete without an artifact
+   the consumer reports :premature-end.\"
+  [declarations expr]
+  (flow/evaluate declarations expr))''')
+p.write_text(s)
+p=Path('test/yang/postgraphics/stage_test.cljc')
+s=p.read_text().replace('(flow/evaluate','(gpu/evaluate')
+a=s.index('(defn- consume')
+b=s.index('(defn- reduce-items')
+c=s.index('(deftest lossless-output')
+s=s[:a]+s[b:c]+'''(defn- consume
+  \"Commit only the expected multiset after complete settlement.\"
+  ([result] (consume result (::engine/emit (reduce-items [complete]))))
+  ([{out :results ::engine/keys [disposition]} expected]
+   (cond
+     (not= :complete disposition) {:verdict :partial :commits []}
+     (not-any? #(= :artifact (first %)) out) {:verdict :premature-end :commits []}
+     (= (frequencies expected) (frequencies out)) {:verdict :complete :commits out}
+     :else {:verdict :invalid-output :commits []})))
+
+
+'''+s[c:]
+s=s.replace('[[artifact] [artifact diagnostic diagnostic] [artifact artifact diagnostic]]','''[[artifact] [artifact diagnostic diagnostic] [artifact artifact diagnostic]
+                 [artifact [:diagnostic {:status :ok :source :wrong}]]
+                 [(assoc-in artifact [1 :output] :wrong) diagnostic]]''').replace('    (is (= :complete (:verdict','''    (is (= {:verdict :premature-end :commits []} (consume (assoc result :results [diagnostic]))))
+    (is (= :complete (:verdict''').replace('diagnostic] (:commits (consume result))','diagnostic] (:commits (consume result (::engine/emit (reduce-items [payload]))))')
+s=s.replace('        result (flow/pipe','        result (flow/pipe').replace('        result (gpu/evaluate {:streams {:numbers input}}\\n                              (flow/pipe :numbers unwrap (gpu/stage 7 pins) :results))]', '''        expr (flow/pipe :numbers unwrap :members (gpu/stage 7 pins) :results)]
+    (is (empty? @seen))
+    (let [result (gpu/evaluate {:streams {:numbers input}} expr)]
+      (is (= input (:numbers result)))
+      (is (= [member seal] (:members result)))''')
+s=s.replace('    (is (= [{:payload member} {:payload seal}] @seen))\\n    (is (= :complete (::engine/disposition result)))\\n    (is (= (:results (run-pipe [complete])) (:commits (consume result))))))','''      (is (= [{:payload member} {:payload seal}] @seen))
+      (is (= :complete (::engine/disposition result)))
+      (is (= (:results (run-pipe [complete])) (:commits (consume result)))))))''')
+p.write_text(s)
+PY
+clj -M:test -n yang.postgraphics.stage-test" in /Users/sto/workspace/datomworld-wgpu-retarget
+exec
+/bin/zsh -lc 'clj -M:test -n dao.stream.flow-test && clj -M:test -n dao.stream.pipe-test' in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 4621ms:
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing yang.postgraphics.stage-test
+
+Ran 8 tests containing 120 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc 'git diff --check; git diff --stat; tail -17 test/yang/postgraphics/stage_test.cljc; sed -n "56,72p" docs/design/dao.stream.flow.v2.md' in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 900ms:
+ src/cljc/yang/postgraphics/wgpu-terminal.cljc | 18 ++++++++--
+ test/yang/postgraphics/stage_test.cljc        | 49 +++++++++++++++------------
+ 2 files changed, 44 insertions(+), 23 deletions(-)
+    (is (= (gpu/address (dissoc artifact :output)) (:output artifact)))
+    (is (= [:mesh :indices] (vec (keys artifacts))))
+    (is (= {:count 3 :format :uint16 :bytes [0 0 1 0 2 0 0 0]} (:indices artifacts)))))
+
+
+(deftest mixed-plain-and-reducer
+  (let [seen (atom [])
+        unwrap (fn [item] (swap! seen conj item) (:payload item))
+        input [{:payload member} :seal :complete {:payload seal}]
+        expr (flow/pipe :numbers unwrap :members (gpu/stage 7 pins) :results)]
+    (is (empty? @seen))
+    (let [result (gpu/evaluate {:streams {:numbers input}} expr)]
+      (is (= input (:numbers result)))
+      (is (= [member seal] (:members result)))
+      (is (= [{:payload member} {:payload seal}] @seen))
+      (is (= :complete (::engine/disposition result)))
+      (is (= (:results (run-pipe [complete])) (:commits (consume result)))))))
+An interpreter is a curried function. Applied to a value it answers a value. Evaluation lifts plain unary functions. Only a nil return drops an item. A9 reserves exactly the bare values `:seal` and `:complete` in this adapter. It consumes them without invoking the function or forwarding them. Explicit reducers receive every item. Maps such as `{:kind :seal}` are ordinary payloads even upstream of a reducer. Neither the engine nor the adapter inspects domain fields. A caller needing literal keyword transparency must use an explicit reducer. Absolute opacity at the plain adapter would require changing A9.
+
+## 5. The consumer commitment gate (a pattern, not core)
+
+Settlement describes execution. The consumer separately validates the whole expected multiset before any effect. For wgpu, require exactly one expected artifact and its matching diagnostic, with no extra records. Clean completion without an artifact means `:premature-end`. Partial commits nothing.
+
+```clojure
+(defn verdict [{::engine/keys [disposition] :keys [results]} a d]
+  (cond
+    (not= :complete disposition) :rejected
+    (not-any? #(and (vector? %) (= :artifact (first %))) results) :premature-end
+    (= (frequencies results) (frequencies [[:artifact a] [:diagnostic d]])) :commit
+    :else :rejected))
+```
+
+Only on `:commit` may the consumer publish presentation and diagnostic effects via streams. Direct GPU or logging calls require an explicitly installed local, non-migratable boundary ([host-boundary §2.2](./dao.stream.host-boundary.md#22-statement)). Published mutable storage stays frozen per §2.4.
+
+
+ succeeded in 6323ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.flow-test
+
+Ran 27 tests containing 211 assertions.
+0 failures, 0 errors.
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.stream.pipe-test
+
+Ran 26 tests containing 198 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "ls -l src/cljc/yang/postgraphics/wgpu*cljc; git ls-files 'src/cljc/yang/postgraphics/wgpu*terminal*'; git diff -U1 test/yang/postgraphics/stage_test.cljc" in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 0ms:
+-rw-r--r--@ 1 sto  staff  15958 Dec 24 12:30 src/cljc/yang/postgraphics/wgpu-terminal.cljc
+lrwxr-xr-x@ 1 sto  staff     18 Dec 24 12:29 src/cljc/yang/postgraphics/wgpu_terminal.cljc -> wgpu-terminal.cljc
+src/cljc/yang/postgraphics/wgpu-terminal.cljc
+src/cljc/yang/postgraphics/wgpu_terminal.cljc
+diff --git a/test/yang/postgraphics/stage_test.cljc b/test/yang/postgraphics/stage_test.cljc
+index ccc46c213..31f235804 100644
+--- a/test/yang/postgraphics/stage_test.cljc
++++ b/test/yang/postgraphics/stage_test.cljc
+@@ -17,3 +17,3 @@
+   [input]
+-  (flow/evaluate {:streams {:numbers input}}
++  (gpu/evaluate {:streams {:numbers input}}
+                  (flow/pipe :numbers (gpu/stage 7 pins) :results)))
+@@ -21,12 +21,2 @@
+ 
+-(defn- consume
+-  [{out :results ::engine/keys [disposition]}]
+-  (let [tags (frequencies (map first out))]
+-    (cond
+-      (not= :complete disposition) {:verdict :partial :commits []}
+-      (not (contains? tags :artifact)) {:verdict :premature-end :commits []}
+-      (= {:artifact 1 :diagnostic 1} tags) {:verdict :complete :commits out}
+-      :else {:verdict :invalid-output :commits []})))
+-
+-
+ (defn- reduce-items
+@@ -37,2 +27,13 @@
+ 
++(defn- consume
++  "Commit only the expected multiset after complete settlement."
++  ([result] (consume result (::engine/emit (reduce-items [complete]))))
++  ([{out :results ::engine/keys [disposition]} expected]
++   (cond
++     (not= :complete disposition) {:verdict :partial :commits []}
++     (not-any? #(= :artifact (first %)) out) {:verdict :premature-end :commits []}
++     (= (frequencies expected) (frequencies out)) {:verdict :complete :commits out}
++     :else {:verdict :invalid-output :commits []})))
++
++
+ (deftest lossless-output
+@@ -54,3 +55,3 @@
+           stage (assoc (gpu/stage 7 pins) :fn transform)
+-          result (flow/evaluate {:streams {:numbers items :results sink}}
++          result (gpu/evaluate {:streams {:numbers items :results sink}}
+                                 (flow/pipe :numbers stage :results))
+@@ -77,3 +78,3 @@
+                    (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
+-        result (flow/evaluate {:streams {:numbers [complete] :results sink}}
++        result (gpu/evaluate {:streams {:numbers [complete] :results sink}}
+                               (flow/pipe :numbers (gpu/stage 7 pins) :results))]
+@@ -91,4 +92,7 @@
+         [artifact diagnostic] (:results result)]
+-    (doseq [out [[artifact] [artifact diagnostic diagnostic] [artifact artifact diagnostic]]]
++    (doseq [out [[artifact] [artifact diagnostic diagnostic] [artifact artifact diagnostic]
++                 [artifact [:diagnostic {:status :ok :source :wrong}]]
++                 [(assoc-in artifact [1 :output] :wrong) diagnostic]]]
+       (is (empty? (:commits (consume (assoc result :results out))))))
++    (is (= {:verdict :premature-end :commits []} (consume (assoc result :results [diagnostic]))))
+     (is (= :complete (:verdict (consume (assoc result :results [diagnostic artifact])))))
+@@ -116,3 +120,3 @@
+                        {:dao.stream/outcome :dao.stream/ok}))
+-            result (flow/evaluate {:streams {:numbers items :results writer}}
++            result (gpu/evaluate {:streams {:numbers items :results writer}}
+                                   (flow/pipe :numbers (gpu/stage 7 pins) :results))]
+@@ -190,3 +194,3 @@
+         result (run-pipe [payload])
+-        [[_ artifact] diagnostic] (:commits (consume result))
++        [[_ artifact] diagnostic] (:commits (consume result (::engine/emit (reduce-items [payload]))))
+         artifacts (:artifacts artifact)]
+@@ -204,6 +208,9 @@
+         input [{:payload member} :seal :complete {:payload seal}]
+-        result (flow/evaluate {:streams {:numbers input}}
+-                              (flow/pipe :numbers unwrap (gpu/stage 7 pins) :results))]
+-    (is (= [{:payload member} {:payload seal}] @seen))
+-    (is (= :complete (::engine/disposition result)))
+-    (is (= (:results (run-pipe [complete])) (:commits (consume result))))))
++        expr (flow/pipe :numbers unwrap :members (gpu/stage 7 pins) :results)]
++    (is (empty? @seen))
++    (let [result (gpu/evaluate {:streams {:numbers input}} expr)]
++      (is (= input (:numbers result)))
++      (is (= [member seal] (:members result)))
++      (is (= [{:payload member} {:payload seal}] @seen))
++      (is (= :complete (::engine/disposition result)))
++      (is (= (:results (run-pipe [complete])) (:commits (consume result)))))))
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('test/yang/postgraphics/stage_test.cljc')
+s=p.read_text().replace('    (is (= [:dao.stream/oldest] @reads))','    (is (= [:dao.stream/oldest] @reads))\\n    (is (= [] (:numbers result)))')
+s=s[:s.index('        expr (flow/pipe')]+'''        terminal (gpu/stage 7 pins)]
+    (doseq [[named? expr] [[false (flow/pipe :numbers unwrap terminal :results)]
+                           [true (flow/pipe :numbers unwrap :members terminal :results)]]]
+      (is (empty? @seen))
+      (let [result (gpu/evaluate {:streams {:numbers input}} expr)]
+        (is (= input (:numbers result)))
+        (when named? (is (= [member seal] (:members result))))
+        (is (= [{:payload member} {:payload seal}] @seen))
+        (is (= :complete (::engine/disposition result)))
+        (is (= (:results (run-pipe [complete])) (:commits (consume result)))))
+      (reset"'! seen []))))
+'"'''
+s='\\n'.join(line[1:] if line.lstrip().startswith('(flow/pipe :numbers') else line for line in s.split('\\n'))
+p.write_text(s)
+PY
+clj -M:test -n yang.postgraphics.stage-test" in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 3201ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing yang.postgraphics.stage-test
+
+Ran 8 tests containing 126 assertions.
+0 failures, 0 errors.
+
+codex
+All three JVM suites passed. The stage suite now checks both adjacent stages and a named intermediate stream, plus the empty input vector on a gap. I’ll commit the two changed files and push explicitly to `feat/wgpu-a11-retarget`.
+exec
+/bin/zsh -lc 'git diff --check && git add src/cljc/yang/postgraphics/wgpu-terminal.cljc test/yang/postgraphics/stage_test.cljc && git commit -m "Route wgpu terminal evaluation through A11 and verify provisional records" && git push -u origin HEAD:refs/heads/feat/wgpu-a11-retarget && git status -sb' in /Users/sto/workspace/datomworld-wgpu-retarget
+ exited 128 in 427ms:
+fatal: Unable to create '/Users/sto/workspace/datomworld/.git/worktrees/datomworld-wgpu-retarget/index.lock': Operation not permitted
+
+exec
+/bin/zsh -lc 'git add src/cljc/yang/postgraphics/wgpu-terminal.cljc test/yang/postgraphics/stage_test.cljc && git commit -m "Route wgpu terminal evaluation through A11 and verify provisional records" && git push -u origin HEAD:refs/heads/feat/wgpu-a11-retarget && git status -sb' in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 5729ms:
+Running formatters on staged files...
+Formatting complete.
+[feat/wgpu-a11-retarget ea43dc87] Route wgpu terminal evaluation through A11 and verify provisional records
+ 2 files changed, 52 insertions(+), 27 deletions(-)
+remote: 
+remote: Create a pull request for 'feat/wgpu-a11-retarget' on GitHub by visiting:        
+remote:      https://github.com/sonwh98/datomworld/pull/new/feat/wgpu-a11-retarget        
+remote: 
+To github.com:sonwh98/datomworld.git
+ * [new branch]          HEAD -> feat/wgpu-a11-retarget
+branch 'feat/wgpu-a11-retarget' set up to track 'origin/feat/wgpu-a11-retarget'.
+## feat/wgpu-a11-retarget...origin/feat/wgpu-a11-retarget
+
+exec
+/bin/zsh -lc "git show -U0 HEAD -- src/cljc/yang/postgraphics/wgpu-terminal.cljc | grep '"'^@@'"'; clj -M:test -n yang.postgraphics.stage-test" in /Users/sto/workspace/datomworld-wgpu-retarget
+ succeeded in 4389ms:
+@@ -279,2 +279,16 @@
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing yang.postgraphics.stage-test
+
+Ran 8 tests containing 126 assertions.
+0 failures, 0 errors.
+
+codex
+Committed and pushed `ea43dc87` to `feat/wgpu-a11-retarget`.
+
+- Added `gpu/evaluate` using A11 declarations and pipe expressions.
+- Migrated `stage` to `flow/stateful`.
+- Preserved all scenarios and strengthened the consumer gate to verify the exact expected record multiset.
+- Left `transform`, `compile-set`, and command records unchanged.
+
+**JVM verification**
+
+| Suite | Tests | Assertions | Failures | Errors |
+|---|---:|---:|---:|---:|
+| `yang.postgraphics.stage-test` | 8 | 126 | 0 | 0 |
+| `dao.stream.flow-test` | 27 | 211 | 0 | 0 |
+| `dao.stream.pipe-test` | 26 | 198 | 0 | 0 |
+
+Working tree clean. Stash preserved. No master operations.
+tokens used
+22,383
+Committed and pushed `ea43dc87` to `feat/wgpu-a11-retarget`.
+
+- Added `gpu/evaluate` using A11 declarations and pipe expressions.
+- Migrated `stage` to `flow/stateful`.
+- Preserved all scenarios and strengthened the consumer gate to verify the exact expected record multiset.
+- Left `transform`, `compile-set`, and command records unchanged.
+
+**JVM verification**
+
+| Suite | Tests | Assertions | Failures | Errors |
+|---|---:|---:|---:|---:|
+| `yang.postgraphics.stage-test` | 8 | 126 | 0 | 0 |
+| `dao.stream.flow-test` | 27 | 211 | 0 | 0 |
+| `dao.stream.pipe-test` | 26 | 198 | 0 | 0 |
+
+Working tree clean. Stash preserved. No master operations.

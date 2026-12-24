@@ -1,0 +1,1919 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.179.0
+--------
+workdir: /Users/sto/workspace/datomworld-u7-run
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2a646-69bb-79d3-bbe8-f523898b9f2d
+--------
+user
+U7 DELETION EXECUTION — FINAL. The ratification is banked, the shader alignment is proven exact (PPM byte-identical to the frozen record), and the GUI parity gate is satisfied (authored text preserved). The aligned+contract state is NOW ON origin/master (your previous session's branch work was merged). This worktree is on origin/master — execute the retirement HERE and commit DIRECTLY ON MASTER per the orchestrator's instruction? NO — commit on a branch: create feat/u7-complete off HEAD, apply the retirement, commit, push the branch, and the orchestrator merges after verification.
+
+RESUME BY STATE — your prior session's findings: /Users/sto/workspace/datomworld/collab/dao-postgraphics/1797951000000-engineer-u7-execution.gpt-6.2-sol.findings.md and 1798080584000-engineer-u7-resume.findings.md (READ BOTH IN FULL — the consumer list, the rewrites applied/pending, and the gates). The remaining steps:
+1. DELETE the delete/test-delete/owner-delete classes (31 files; owner-delete covered).
+2. REWRITE the 28 rewrite-class files + the re-derived consumers (earth_moon_mac.cljc uses the ALIGNED demo-local Yang emission — preserve it exactly; sdl3/events decoupling already landed on master via the merge — keep it).
+3. TEST-MIGRATE the 15 test migrations.
+4. REBUILD + GATES: zero deleted-module references; the focused suites (stage/flow/pipe/seq/SDL/open-gpu); the retirement audits (no native .wgsl reachable, no old-decoder reachability, dependency closure, shader inventory).
+5. §9.5 GUARD: bb demo:earth-moon-mac --frames 3 --auto-close — the EXACT readback (lit=[28.971046770601337 38.32739420935412 56.84409799554566] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652]), 0-px diff vs the frozen PPM — any one-value diff = STOP and hold baseline.
+6. AUDIT: tools/u7-retirement-audit.py --audit <before> <after> (the LOC delta per V:528); the dependency-graph analysis.
+
+Commit on feat/u7-complete and push. The orchestrator merges after verification. Hold baseline on any non-mechanical failure.
+codex
+I’ll read both handoffs, verify HEAD and the working tree, then create `feat/u7-complete`. I’ll hold the baseline if a gate shows a non-mechanical failure.
+exec
+/bin/zsh -lc 'git status -sb; git rev-parse HEAD origin/master; cat ../datomworld/collab/dao-postgraphics/{1797951000000-engineer-u7-execution.gpt-6.2-sol,1798080584000-engineer-u7-resume}.findings.md; wc -l docs/design/datom.world.md' in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 713ms:
+## HEAD (no branch)
+caf383dffe57baf13420a07e4846ebb4febd2c90
+caf383dffe57baf13420a07e4846ebb4febd2c90
+# U7 execution held at the Mac pixel guard
+
+Branch `feat/u7-retirement` started at `c237f7d6697238aa76cf4a5f6bf7e9895c26ab7f`. Owner ratification covers the seven owner deletions. The exact pixel stop condition fired during the first driver rewrite, before changing transport. Keep the baseline. This WIP is unsuitable for cutover.
+
+## Mac evidence
+
+Built with `bb build:jolt-wgpu`, the CMake jolt-file wrapper and `bb assets:earth-moon-rgba`. Ran `bb demo:earth-moon-mac --frames 3 --auto-close` on Darwin arm64. The initial procedural fixture gave 29.171492204899778 for lit red. Real textures are required for this comparison. The first real run was fully occluded but had the same readback as the following visible run.
+
+Original driver with Homebrew Jolt
+
+```
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[28.971046770601337 38.32739420935412 56.84409799554566] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=3 skipped=0 occluded=0 avg-present-ms=100.33333333333333 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+```
+
+Homebrew Jolt lacked the two-argument `jolt.ffi/find-symbol` for the Yang dependency. Both runs below used the verified Chez fork at `45fe5194b76c25bb94175b9eb3bff122916c82a8`.
+
+Trial in `demo/earth_moon_mac.jolt` and `src/cljc/datomworld/demo/earth_moon_mac.cljc` replaced the native mesh source and substitutions with `yang.postgraphics.wgpu.shaders.mesh/emit` using `:image :srgb-unorm` for the plain texture and `:target :srgb-unorm` for formats 1 and 2, `:srgb-target` otherwise. The lighting flag remained in the packed block. Layout 1, geometry, uploads and oracle were unchanged.
+
+```
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[27.356347438752785 37.10022271714922 56.84632516703786] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=3 skipped=0 occluded=0 avg-present-ms=251.33333333333334 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+```
+
+Restored driver on the same pinned runtime
+
+```
+LAYOUT PASS actual= 1
+EARTH_MOON_DUMPS gpu=/tmp/earth-moon-gpu-tick0.ppm cpu=/tmp/earth-moon-cpu-tick0.ppm
+EARTH_MOON_READBACK tick=0 lit=[28.971046770601337 38.32739420935412 56.84409799554566] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+EARTH_MOON_MAC frames=3 presented=1 skipped=2 occluded=2 avg-present-ms=15042.0 pixel=PASS readback=offscreen-identical-scene hemisphere=PASS texture-tint=PASS textures=real
+```
+
+All three lit channels changed despite the built-in PASS verdict. Shadow matched exactly. Comparing the 800×600 GPU P3 PPMs found 23,101 different pixels and a maximum absolute channel delta of 9. The original and restored files both hashed to `f761703cde01b2db31555572cac5e7125cb6c7683189cdf458954377aaa46b41` (SHA-256). Trial hash was `42d4481901e9467e0908eac97988291388b42bd316cd30dba92ed7721edb8414`.
+
+The frozen shader decodes the product of sampled and vertex RGB. Yang decodes separately before multiplying and also changes the transfer implementation. The controlled trial isolates the shader change but does not attribute the delta to one expression. Resolving these semantics requires a decision before cutover. No thresholds, shaders or §9 criteria were modified in the retained work.
+
+## Retained changes and gates
+
+- `d507eca3` moved the SDL event readers to `dao.sdl3.events` with only `dao.host.bytes` as a project dependency. A new independent byte fixture checks timestamp, signed dimensions, motion, buttons and DPI. The Mac trial was reverted. No command transport migration was retained.
+- Zero of 21 delete, 3 test-delete and 7 owner-delete paths removed. All five native WGSL files and the old decoder remain reachable. One of 28 rewrites retained. Zero of 15 test migrations applied. The manifest has an empty `test_replacements` map and per-file evidence notes.
+- JVM stage, flow, pipe, seq, SDL events, Earth/Moon Mac, window resize and windowed skip suites passed 99 tests and 884 assertions. `clj -M demo/postgraphics_input_check.cljc` passed including SDL extraction and stubbed driver checks. These checks ran during the trial.
+- `clj ./bin/analyze-deps.clj` reported one self-edge in unchanged `dao.stream.flow` from its CLJS require-macros. No new cycle. The restored graph shows SDL events depending only on host bytes and Mac still depending on the old binary module.
+- `bb test:cljs` compiled the Node REPL (278 files, zero warnings) and launched the compiled test bundle. The run began before the new SDL fixture was added. At the hold checkpoint it had reached `dao.space.query.published-bounded-test` without a reported failure. No full Node suite pass claimed.
+- No ANTLR or Latte sources changed. Full retirement rebuild, migrated peer tests, shader removal and old-wire closure remain open.
+- `python3 tools/u7-retirement-audit.py --audit c237f7d66 d507eca3` verified both baseline pow inventories and refused all 31 remaining paths before LOC reporting. The dry run projected 12,746 gross deleted lines and one binary. Actual changed-file LOC counted independently for this code range was 62 before and 114 after (+52, 70 insertions and 18 deletions, excluding this report). No retirement savings claimed.
+
+## Additional review inventory
+
+The execution-time search included namespace references, legacy flags, native exports, shader paths and bundle names outside manifest rows. These are candidate references, including probes and benchmark baselines. Each still needs individual disposition.
+
+```
+bench/postgraphics/p0_game.cljc
+bench/postgraphics/p0_sparse.cljc
+bench/postgraphics/p0_w2.cljc
+bench/postgraphics/p2_w2.cljc
+demo/earth_moon_android.jolt
+demo/earth_moon_ios.jolt
+demo/earth_moon_mac.jolt
+demo/postgraphics_input.cljc
+demo/postgraphics_input.jolt
+demo/postgraphics_input_check.cljc
+demo/postgraphics_mac.jolt
+native/jolt-wgpu/probes/w0a_capability_matrix.rs
+native/jolt-wgpu/probes/win32_demo.rs
+src/cljc/datomworld/demo/earth_moon_mac.cljc
+src/cljd/datomworld/demo/earth_moon.cljd
+src/cljd/datomworld/demo/solar_system.cljd
+src/cljd/datomworld/demo/voxel.cljd
+src/cljs/datomworld/demo/solar_system.cljs
+src/dev/jolt_j2_lane.clj
+test/dao/gui/interaction_test.cljc
+test/dao/host/number_jolt_test.jolt
+test/datomworld/demo/earth_moon_mac_test.cljc
+test/datomworld/demo/window_resize_test.clj
+test/datomworld/demo/windowed_skip_test.clj
+tools/chez-android/live-encode.clj
+tools/chez-ios-sim/registration.c
+tools/chez-ios-sim/runtime-gates.ss
+tools/earth-moon-android/render.clj
+tools/earth-moon-app/build.sh
+tools/earth-moon-app/encode.clj
+tools/earth-moon-app/main.c
+tools/earth-moon-ios-app/probe.clj
+tools/earth-moon-ios-app/probe.sh
+tools/earth-moon-ios-app/toolchain.sh
+tools/earth-moon-ios/build.sh
+tools/earth-moon-ios/main.c
+tools/earth-moon-launcher-app/build.sh
+tools/earth-moon-launcher-app/native/jolt_wgpu_abi.h
+tools/earth-moon-launcher-app/native/relay_protocol.h
+tools/earth-moon-launcher-app/native/relay_stub.c
+tools/earth-moon-linux/render.clj
+tools/earth-moon-windows/render.clj
+tools/earth-moon-windows/run.ps1
+tools/jolt-wgpu-build.sh
+```
+# U7 held at GUI World parity
+
+Aligned base `71b325418` on `feat/u7-retirement`. The Mac guard passed through both transports. The pre-deletion GUI parity gate in v11 §7 failed on an existing rich-text case. Execution stopped and the aligned production and test trees were restored. No retirement sign-off.
+
+## Reproduction on the unchanged compiler
+
+```sh
+clj -Sdeps '{:aliases {:gui-probe {:extra-paths ["test"]}}}' -M:gui-probe collab/dao-postgraphics/1798080584000-u7-gui-parity.clj
+```
+
+The probe uses the rich-text form and shaper from `dao.gui.interaction-test/lowers-shaped-and-themed-widgets`. It failed both during the trial and after rollback. The input spans spell `A漢`. The flat path emits a coverage glyph quad and a red underline at [10 0 10 1]. The World has one paragraph with one run containing the empty string, default font and size 14. Structural diagnostics are empty. This is a semantic loss even when the World is structurally valid.
+
+In `src/cljc/dao/gui/compiler.cljc`, shaped-text passes resolved spans into the shaper and forwards its glyph runs at line 850. The fixture supplies atlas, mode and quads without repeating the source string. The World emitter at line 2209 reads text from that glyph payload and defaults to the empty string. The existing compiler-world-test shaper includes the source text, masking this case. The GUI contract needs to preserve authored text and resolved spans through shaping, including providers that return only glyph geometry. Check editor and rich-text parity before retiring the flat producer.
+
+## Trial evidence
+
+Built the native libraries, converted RGBA assets, used Chez Jolt 45fe5194b76c25bb94175b9eb3bff122916c82a8 and ran `bb demo:earth-moon-mac --frames 3 --auto-close`. The aligned driver and the trial eight-export batch driver each presented 3 frames with zero skips and real textures. The trial kept scene preparation and the aligned demo-local Yang emission. An initial occluded window required restoring bounded SDL retries in the trial.
+
+```
+EARTH_MOON_READBACK tick=0 lit=[28.971046770601337 38.32739420935412 56.84409799554566] shadow=[1.5217391304347827 6.978260869565218 19.934782608695652] hemisphere=PASS texture-tint=PASS
+```
+
+The two GPU PPMs passed cmp and both hashed to f761703cde01b2db31555572cac5e7125cb6c7683189cdf458954377aaa46b41. Local ignored build/u7-hold contains aligned.ppm, batch.ppm and trial.patch. The patch applies to the aligned base and is incomplete. It includes experimental driver and Flutter work and a shared mesh fixture substitution. It still needs consumer, lifecycle and dependency migration.
+
+* Jolt batch dispatch passed on Metal. Rust release library tests passed 22 and the capability matrix passed 40 with the shared mesh-manual fixture.
+* Requested JVM stage, flow, pipe, seq and SDL events passed 70 tests with 668 assertions.
+* Three trial Canvas test namespaces compiled and passed 16 Flutter tests. Offline pub resolution also changed unrelated dependency versions. The lockfile was restored with the trial.
+* The restored dependency graph reports the existing dao.stream.flow self-edge. The old dependencies are still reachable. No CLJS compile or full standalone rebuild claimed.
+* All 31 deletion paths remain. The audit refuses this state before LOC reporting. Production delta is zero. All retirement work remains uncommitted, including the 28-row rewrite and 15-row test migration closure. The earlier SDL events work is part of the aligned baseline.
+     147 docs/design/datom.world.md
+
+exec
+/bin/zsh -lc 'git switch -c feat/u7-complete' in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 0ms:
+Switched to a new branch 'feat/u7-complete'
+
+exec
+/bin/zsh -lc "cat docs/design/datom.world.md; ls build/u7-hold ../*/build/u7-hold; ls tools/*u7*; head -100 tools/u7-retirement-audit.py; ls ../datomworld/collab/dao-postgraphics | grep -Ei 'u7|v11' | tail -30" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 0ms:
+---
+description: Core philosophy, foundational axioms, invariants, primitives (tuples, streams, host boundaries), architectural commitments, design principles, code style, and development workflow for datom.world
+---
+
+# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+
+## Core Philosophy
+
+Everything is data.
+Interpretation > abstraction.
+Explicit causality > implicit assumptions.
+Restrictions are a feature.
+
+### Foundational Axioms
+
+1. **Everything is a Stream**: Portable I/O and system data flow through append-only streams; hosts may also install explicit local functions that perform direct I/O.
+2. **Interpretation Creates Semantics**: Data is syntax; semantics only emerge through interpretation (one truth, many perspectives).
+   At system scale, a "system" is an emergent property of interpreters of
+   pure data, not an object, service, or stored artifact. Find the
+   interpreters and the data they share to find the system.
+3. **Code and State are Datoms**: Code (Universal AST) and runtime execution state are structured datoms, enabling syntax independence and structural reflection.
+4. **Everything is a Continuation**: Computation is modeled as serializable, portable continuations that can pause, travel across streams, and resume anywhere.
+
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Tuples and Datoms
+
+Tuples are elements in an open moduli space, graded by dimension $n$. A tuple can be any dimension/size.
+A datom is the canonical persistent tuple `[e a v t m]` (entity, attribute, value, transaction, metadata). Persistent facts are immutable datoms.
+Source scope belongs to the interpreter, never to an appended tuple slot. Queries keep physical sources as separate db-values and express union or joins explicitly.
+
+See [`docs/design/datom.md`](./datom.md) for full specification.
+
+## Streams
+
+`dao.stream` is an I/O monad and the system's portable I/O ABI. Functions consume streams and produce streams.
+Hosts may install arbitrary local functions, including direct I/O; their availability and migration semantics must be explicit.
+Portable behavior cannot assume them; portable side effects appear as stream emissions. Direct-I/O host modules are explicitly local and non-migratable (owner decision, 2026-10-23).
+Streams are values that can be sent through streams.
+Streams carry whatever values the consumer needs: no datom requirement, no privileged payload shape.
+
+A stream has no privileged reader, and its meaning is not in it. Any number
+of interpreters may observe the same medium, and each constructs its own
+semantics from the same batches: a `yin.vm` evaluator observing a program
+stream constructs CESK state and executes it; `dao.space.index` observing
+the very same stream materializes covered indexes, so `dao.space.query/q`
+answers Datalog over the program as it grows. Neither knows the other
+exists. The medium is their only coupling, and each observer's ignorance of
+the other is load-bearing: the evaluator never consults an index to run,
+and the index never evaluates a form to index it. This is how axiom 2
+becomes architecture: one stream, many interpretations, none of them
+the stream's own.
+
+Functions can take anything and return anything.
+Agents are functions, closures, or continuations in `yin.vm` that communicate portably with the outside world through `dao.stream`. Portable agent behavior is specified through stream effects; host-local functions may also perform direct I/O.
+
+See [`docs/design/dao.stream.md`](./dao.stream.md) for full stream specification.
+See [`docs/design/yin.vm.streams-all-the-way-down.md`](./yin.vm.streams-all-the-way-down.md) for VM architecture.
+
+### Host Boundaries
+
+A host boundary is the dao.stream abstraction boundary; implementations do not add contracts.
+[datom.world.abi.md](./datom.world.abi.md) owns the doctrine, owner rulings, taxonomy, floor and custody rules.
+
+## Architectural Commitments
+
+- **`dao.jing` is syntax, agents are semantics**: the content-addressed encoding stays passive and payload-agnostic.
+- **Macros are stream topology**: an evaluator knows nothing about macro expansion; expansion happens on the syntax side of a medium boundary, upstream of any evaluator.
+- **Peer observers, one stream**: a generic evaluator and `dao.space` independently observe the same stream topic, as described under Streams. This is not a claim about any two consumers regardless of what they consume.
+- **Observers are independent and optional**: nothing requires a medium to have any particular set of consumers. Which observers exist for a stream is a per-composition choice, not a design-time commitment.
+
+## Design Principles
+
+Code quality is measured by malleability: how cheaply can changes adapt without breaking promises?
+Stigmergic coordination emerges from sharing data across streams.
+
+**Systems emerge from interpreters of pure data.** Streams are the
+composition medium; each interpreter gives the same data a perspective
+without collapsing interpretation into execution or owning the truth.
+
+- `dao.space` emerges from `dao.space.index` and `dao.space.query` over
+  ordinary streams.
+- ShiBi capability, metering, and budget emerge from different
+  interpreters over the same tuples; no token object is stored.
+- The four VMs interpret one Universal AST; many syntaxes feed that AST.
+- The semantic AST in `dao.space` is queryable facts projected by the
+  auto-index observer.
+- Client and server are roles in one stigmergic behavior implemented by
+  interpreters, not distinct kinds of nodes.
+
+**Derive, don't persist.** Before adding a tag, slot, or field to any
+canonical content-hashed structure (an AST grammar, a datom schema, a row
+shape), check whether a correctly scoped Datalog query over
+`dao.space.query/q` can already compute the fact. If it can, it belongs as a
+query or projection: new persisted structure migrates every downstream
+consumer and duplicates authority over a fact a query derives fresh. The
+retired `:global` tag in
+[`docs/design/yin.vm.code-as-tuples.md`](./yin.vm.code-as-tuples.md) is the
+case study, including the scoping bug that a naive query introduced.
+
+See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+See [`docs/agents/vocabulary.md`](../agents/vocabulary.md) for domain vocabulary reference (biology, economics, physics, philosophy).
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+zsh:1: no matches found: ../*/build/u7-hold
+tools/u7-retirement-audit.py
+tools/u7-retirement-manifest.json
+#!/usr/bin/env python3
+"""Read-only U7 inventory and LOC audit. Execution requires owner ratification."""
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parent.parent
+MANIFEST = "tools/u7-retirement-manifest.json"
+DELETE = {"delete", "owner-delete", "test-delete"}
+KEEP = {"rewrite", "test-migrate", "test-keep"}
+NATIVE = "native/jolt-wgpu/"
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", ROOT, *args])
+
+
+def revision(ref):
+    return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
+
+
+def tree(commit):
+    return set(git("ls-tree", "-r", "--name-only", "-z", commit).decode().split("\0")[:-1])
+
+
+def blob(commit, path):
+    return git("cat-file", "blob", f"{commit}:{path}")
+
+
+def loc(commit, path):
+    data = blob(commit, path)
+    if b"\0" in data:
+        return None
+    return data.count(b"\n") + int(bool(data) and not data.endswith(b"\n"))
+
+
+def load_manifest(commit):
+    manifest = json.loads(blob(commit, MANIFEST).decode())
+    files = {}
+    for action, path, evidence in manifest["files"]:
+        parts = PurePosixPath(path)
+        if (action not in DELETE | KEEP or path in files or parts.is_absolute()
+                or ".." in parts.parts or str(parts) != path or not evidence):
+            raise ValueError(f"invalid manifest row: {action} {path}")
+        files[path] = action
+    tests = {path for path, action in files.items() if action.startswith("test-")}
+    historical = {path for path in tree(manifest["baseline_test_inventory"])
+                  if path.startswith("test/dao/postgraphics/")}
+    if tests != historical or len(tests) != 21:
+        raise ValueError("manifest test rows differ from the historical 21-file inventory")
+    for source, target in manifest.get("test_replacements", {}).items():
+        if (files.get(source) != "test-migrate" or not isinstance(target, str)
+                or not target.startswith("test/") or target == source
+                or files.get(target) in DELETE):
+            raise ValueError(f"invalid test replacement: {source} -> {target}")
+    return manifest, files
+
+
+def verify_baseline(commit, paths, manifest, files):
+    missing = files.keys() - paths
+    if missing:
+        raise ValueError(f"missing baseline paths: {', '.join(sorted(missing))}")
+    baked = {path for path in paths if path.startswith(NATIVE) and path.endswith(".wgsl")}
+    listed = {path for path in files if path.startswith(NATIVE) and path.endswith(".wgsl")
+              and files[path] in DELETE}
+    if baked != listed:
+        raise ValueError(f"native WGSL inventory differs: {', '.join(sorted(baked ^ listed))}")
+
+    for site in manifest["pow_sites"]:
+        for entry in site["files"]:
+            path, expected = entry
+            if files.get(path) != "delete":
+                raise ValueError(f"pow ledger path must be a deletion: {path}")
+            lines = blob(commit, path).decode().splitlines()
+            actual = [number for number, line in enumerate(lines, 1)
+                      if re.search(r"\bpow\s*\(", line)]
+            if actual != expected:
+                raise ValueError(f"pow ledger drift for {path}: expected {expected}, found {actual}")
+            # Check that the recorded sites still contain the same pow expressions.
+            for number, expression in site["transfers"].get(path, []):
+                if number not in actual or expression not in lines[number - 1]:
+                    raise ValueError(f"sRGB pow expression drift for {path}:{number}")
+        print(f"Pow ledger verified at baseline: {site['class']}")
+
+
+def dry_run(commit, files):
+    counts = Counter()
+    totals = Counter()
+    binaries = Counter()
+    print(f"Would delete after cutover gates (baseline {commit}):")
+    for path, action in files.items():
+        count = loc(commit, path)
+        counts[action] += 1
+        if count is None:
+            binaries[action] += 1
+        else:
+1797233975000-architect-postgraphics-v11-rev2.gpt-6.3-astra.findings.md
+1797233975000-architect-postgraphics-v11-rev2.gpt-6.3-astra.stdout.log
+1797233975000-architect-postgraphics-v11-rev2.prompt.md
+1797234200000-architect-postgraphics-v11-yang-framing.gpt-6.3-astra.findings.md
+1797234200000-architect-postgraphics-v11-yang-framing.gpt-6.3-astra.stdout.log
+1797234200000-architect-postgraphics-v11-yang-framing.prompt.md
+1797234300000-architect-postgraphics-v11-review-r2.glm-5.4.findings.md
+1797234300000-architect-postgraphics-v11-review-r2.glm-5.4.stdout.log
+1797234300000-graphics-engineer-postgraphics-v11-review-r2.qwen4-max.findings.md
+1797234300000-graphics-engineer-postgraphics-v11-review-r2.qwen4-max.stdout.log
+1797234300000-v11-rev2-signoff.prompt.md
+1797238100000-architect-postgraphics-v11-rev2-1.gpt-6.3-astra.findings.md
+1797238100000-architect-postgraphics-v11-rev2-1.gpt-6.3-astra.stdout.log
+1797238100000-architect-postgraphics-v11-rev2-1.prompt.md
+1797308439533-orchestrator-postgraphics-v11-p0-handoff.prompt.md
+1797311005000-orchestrator-postgraphics-v11-p0-landing-p1-handoff.prompt.md
+1797352448000-orchestrator-postgraphics-v11-p1-landing-p2-handoff.prompt.md
+1797418260000-orchestrator-postgraphics-v11-implementation-status.md
+1797930000000-engineer-v11-s50-followup.codex.stdout.log
+1797930000000-engineer-v11-s50-followup.gpt-6.2-sol.findings.md
+1797930000000-engineer-v11-s50-followup.prompt.md
+1797951000000-engineer-u7-execution.codex.stdout.log
+1797951000000-engineer-u7-execution.gpt-6.2-sol.findings.md
+1797953000000-engineer-u7-execution-resume.codex.stdout.log
+1797958000000-engineer-u7-final.codex.stdout.log
+1798080584000-engineer-u7-resume.findings.md
+1798080584000-u7-gui-parity.clj
+1798081067000-engineer-u7-viewport.findings.md
+1798081067000-u7-viewport.clj
+1798093000000-engineer-u7-execution-resume2.codex.stdout.log
+
+exec
+/bin/zsh -lc "ls build/u7-hold; cat ../datomworld/collab/dao-postgraphics/*u7-viewport.findings.md; python3 -c 'import json; [print(*x) for x in json.load(open(\"tools/u7-retirement-manifest.json\"))[\"files\"]]'; git log --oneline -8; find ../ -name trial.patch 2>/dev/null" in /Users/sto/workspace/datomworld-u7-run
+exec
+/bin/zsh -lc "git worktree list | grep -E 'u7|postgraphics'; ls /tmp/*u7* | head -60; rg -n 'U7|§7 |"'^## 7'"' docs/design/*v11* | tail -30; cat collab/dao-postgraphics/*u7-viewport.clj; rg -n 'world-lower-portal|inline-|world-.*scene' src/cljc/dao/gui/compiler.cljc" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 0ms:
+/private/tmp/u7-premerge-probe                                   093e35549 (detached HEAD)
+/Users/sto/.codex/worktrees/postgraphics-v10-complete/datomworld a19e2107d [codex/postgraphics-v10-complete]
+/Users/sto/.codex/worktrees/postgraphics-v10-hosts/datomworld    a19e2107d [codex/postgraphics-v10-hosts]
+/Users/sto/.codex/worktrees/postgraphics-v10-native/datomworld   a19e2107d [codex/postgraphics-v10-native]
+/Users/sto/.codex/worktrees/postgraphics-v10-renderer/datomworld a19e2107d [codex/postgraphics-v10-renderer]
+/Users/sto/workspace/datomworld-u7-run                           caf383dff [feat/u7-complete]
+/Users/sto/workspace/wt-postgraphics-flutter-smoke               4148cad97 (detached HEAD)
+/Users/sto/workspace/wt-postgraphics-rawctx                      a19e2107d [docs/postgraphics-v10-followups-archive]
+/tmp/u7-before.log
+/tmp/u7-before.ppm
+/tmp/u7-control.log
+/tmp/u7-final-audit
+/tmp/u7-generated-cpcache.edn
+/tmp/u7-inline-scene
+/tmp/u7-local
+/tmp/u7-pin.log
+/tmp/u7-procedural.log
+/tmp/u7-real2.log
+/tmp/u7-shader.diff
+/tmp/u7-shared.log
+/tmp/u7-shared.ppm
+/tmp/u7audit
+/tmp/u7batch
+/tmp/u7boot
+/tmp/u7build
+/tmp/u7cljs
+/tmp/u7consumers
+/tmp/u7consumers.py
+/tmp/u7deps
+/tmp/u7deps2
+/tmp/u7flutter.py
+/tmp/u7input
+/tmp/u7rbase.ppm
+/tmp/u7rbuild
+/tmp/u7rdart
+/tmp/u7rdispatch
+/tmp/u7rflutter
+/tmp/u7rgui.clj
+/tmp/u7rmatrix
+/tmp/u7rtests
+/tmp/u7tests
+/tmp/u7tests2
+/tmp/u7try.py
+
+/tmp/u7-loc-fixture.1On2Ls:
+
+/tmp/u7-premerge-probe:
+AGENTS.md
+BRIEF-j6g-fix.md
+BRIEF-j6g-rebase-fix-findings.md
+CLAUDE.md
+DUPLICATE-DISPATCH-aaq.md
+GEMINI.md
+LICENSE
+LICENSE-EXCEPTION
+README.md
+VERIFICATION-aaq.md
+analysis_options.yaml
+android
+antlr
+assets
+bb.edn
+bench
+bin
+collab
+config.clj
+demo
+demo_yang.clj
+403:presentation in `dao.nao.wgpu.md` §§2–5.1. See §7 for the historical NWGP ledger entry.
+458:**Flutter.** Preserve Canvas as a peer. Fix the P1-severity `:auto` bug in P0. Probe actual initialization and whole-frame support. On definite pre-submit GPU unavailability or failure choose software only if it covers the whole frame, report the reason and selected backend, otherwise refuse. Explicit `:gpu` fails visibly. Never replay uncertain GPU work or report an empty frame as success. Freeze the working Flutter GPU and shaderbundle path until §7 retirement. Acknowledge presentation only after painter success.
+470:## 7. Transplant and deletion ledger
+(require '[dao.gui.compiler :as gui] '[dao.gui.interaction-test :as fixture] '[dao.postgraphics.world :as world])
+
+
+(let [form (fn [x]
+             [:row [:rect {:width 30 :height 20}]
+              [:gui/viewport-3d {:width 100 :height 50
+                                 :ops [fixture/viewport-camera
+                                       {:op/kind :draw3d/lines :vertices [[0 0 -2] [x 0 -2]]}]
+                                 :node-id ::fixture/orbit :on-tap true}]
+              [:rect {:width 10 :height 20}]])
+      compile-pair (fn [f] (mapv #(f (form %) nil {} fixture/capabilities) [1 2]))
+      [a b] (compile-pair gui/compile-ui)
+      [wa wb] (compile-pair gui/compile-world)
+      lines #(filterv (fn [op] (= :draw3d/lines (:op/kind op))) %)]
+  (prn :flat (lines a) (lines b) :equal-worlds (= wa wb)
+       :portals (filter #(= :view/portal (:op/kind %)) (vals (:nodes wa)))
+       :definitions (:definitions wa) :diagnostics (mapv world/structural-diagnostics [wa wb]))
+  (assert (not= (lines a) (lines b)))
+  (assert (not= wa wb) "Changing inline viewport geometry must affect the scene"))
+2036:(defn- world-lower-scene-ops
+2039:        [st scene-id] (world-alloc-id st "scene")
+2068:    [(world-add-node st scene) [root scene-id] camera-id]))
+2071:(defn- world-lower-portal
+2082:          (world-lower-scene-ops st viewport-ops cam-op))
+2185:                  [st vp-ref] (world-lower-portal st (:rect op) vp-ops inner-ops)]
+
+exec
+/bin/zsh -lc "sed -n '470,498p' docs/design/*v11*; head -25 /tmp/u7try.py; cat /tmp/u7consumers.py | head -25; sed -n '2010,2105p' src/cljc/dao/gui/compiler.cljc; rg -n 'viewport-3d' src demo test | head -45; shasum -a 256 /tmp/u7-before.ppm; which clj bb jolt" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 17ms:
+## 7. Transplant and deletion ledger
+
+Paths are repository-relative. In this table **P** means `src/cljc/dao/postgraphics/`, **W** means `src/cljs/dao/postgraphics/`, **F** means `src/cljd/dao/postgraphics/` and **N** means `native/jolt-wgpu/src/`. Retire means after replacement gates, never a compatibility shim. **Y** means `src/cljc/yang/postgraphics/`. Paths in the source column describe the baseline unless marked greenfield. Keep implementation-specific code outside the Layer 1 dependency closure.
+
+| Disposition | Source | Destination and responsibility |
+|---|---|---|
+| Keep and split | P `path.cljc` | Retain `flatten-path`, `triangulate-fill`, `dash-phase` and `expand-stroke`. Move draw-specific vertices to `yang.postgraphics.wgpu.ui` |
+| Keep below semantics | P `font.cljc` | Transplant `layout-text-runs`, `path-glyph-placements`, atlas normalization and quad math into Y `wgpu/text.cljc`. Expose pure shaping metrics separately |
+| Keep and split | P `math.cljc`, `packing.cljc` | Keep matrix, pose, normal and near-clip math. Reuse `pack-indices!` and numeric packing techniques in descriptor-driven Y `wgpu/packing.cljc`. Retire fixed uniform and vertex assumptions |
+| Keep | P `raster.cljc` | Preserve `render-2d!` and shadow, AO and temporal reference functions in the CPU oracle behind Y `software.cljc`, outside the semantic dependency graph. Use independent fixtures for uncovered effects |
+| Keep and refactor | P `terminal.cljc` | In the presentation driver keep cursor binding, `begin-submission!`, `submission-accepted!` and `ack-presentation!` separation. Move neutral geometry projection to P `geometry.cljc` and candidate compilation to Y `interaction.cljc` |
+| Replace | P `lowering.cljc`, `validation.cljc` | Leave baseline `lowering.cljc` and `validation.cljc` untouched throughout P2. Retire them only at P3 cutover after replacement gates pass. In the candidate retain pure color, dash and segment predicates. Replace `validate-frame!` and `lower-frame` dispatch. Remove current `dao.gui.event.policy` and `dao.gui.event.trace` imports from lowering. Move atlas checks and physical restrictions down |
+| Greenfield | P `uast.cljc`, `profile.cljc`, `derive.cljc`, `geometry.cljc`, `{world,view,query}.cljc` | `dao.postgraphics` root admission, closure resolution, transformations, provenance neutral geometry, viewer facts and spatial queries (physics simulation lives in `dao.engine`) |
+| Greenfield | Y `{wgpu,interaction,a11y,software}.cljc` | Compiler entry points, immutable manifests and bindings. Use existing `yang.frontend` and `yang.stage`. Exporters attach independently |
+| Greenfield | Y `wgpu/{ui,text,packing,scene,xr,media,compute,composer}.cljc` | Domain fragments, independent compute compilation and cadence-paced display composition. Only the composer joins display ports |
+| Greenfield | Proposed `src/cljc/dao/{gltf,video}.cljc` | Neither namespace exists in src. P4+ glTF maps parsed assets to prototypes and tracks. Video publishes sample descriptors and local provider leases. P3 uses §9 offline fixtures |
+| Migrate | `src/cljc/dao/gui/compiler.cljc` and [GUI v2](dao.gui.v2.md) | P2 add parallel direct `dao.postgraphics` World emission from measured layout, including region metadata, portals and panels. P3 update GUI contract and remove flat-op producer after parity |
+| Extract then delete | P `wgpu_renderer.cljc`, `mock_wgpu.cljc` | Transplant encode/admission, async prefix, delayed-fact and retirement behavior into `dao.nao.wgpu.mock` and boundary tests before deleting old effect dispatch |
+| Replace in place | NWGP `dao.nao.wgpu.schema` positional codec and `dao.nao.wgpu.custodian` external reducer | In one cutover unit, migrate behavioral coverage first, then delete the positional wire and external reducer. Land `command`, `boundary`, and command-map `mock`; keep `word` and `ledger`. Move manifest validators to Layer 1. P2 uses `src/cljs/dao/nao/wgpu/web.cljs`; P3 uses `src/jolt/dao/nao/wgpu.jolt`. Headless uses offscreen targets and remote uses `dao.stream.remote` |
+| Consolidate then retire duplicates | P `wgsl.cljc`, W `web/wgsl.cljs`, N `{ui,mesh,mesh_unlit,post,cascades}.wgsl` | P `wgsl.cljc` contains only the legacy Packed12F fill, image and instanced trio. Retire it wholesale. Consolidate the five suites from browser and native into a single Y `wgpu/shaders/{ui,mesh,mesh_unlit,post,cascades}.cljc` corpus. Migrate specialization and entry-point tests. Delete duplicate sources and `include_str!` use |
+| Retire/delete | P `binary.cljc`, `src/jolt/dao/postgraphics/wgpu.jolt` | Preserve checked integer handling, mip arithmetic and dispatch tests only. Replace old descriptor, command and poll codecs outright |
+| Keep shell, rewrite internals | N `lib.rs`, `context.rs`, `replay.rs` | Retain context isolation, validation and readback. Replace pipeline selection, decode and encode with generic object tables and replay. Move target revision policy out |
+| Keep | N `surface.rs`, `events.rs` | Preserve acquire/present ownership, `AsyncFacts`, completion/loss saturation tests and asynchronous event collection |
+| Retire/delete | W `web/gpu.cljs`, `web/gpu/{device,draw,lifecycle,resources}.cljs`, `web/pipeline.cljs` and `web/wgsl.cljs` | Replace browser renderer, resource cache and `dispatch` with `yang.postgraphics.wgpu-terminal` and thin executor. Retain browser shell in W `web.cljs` and isolate `web/{xr,platform_view}.cljs` host bindings |
+| Keep peers | W `web/canvas.cljs`, F `flutter.cljd` and `flutter/canvas.cljd` | Preserve `submit-software!`, widget/backend selection and Canvas painting including `paint-3d!`. P2 remove the browser renderer import and Flutter shell lowering/renderer imports. Adapt Flutter Canvas pass consumption to the software projection and migrate semantic preflight and region reporting. Verify standalone builds before P3 deletion |
+| Freeze then retire | F `flutter/{gpu,texture}.cljd` | Freeze v10 Impeller after P0 honesty repair. Deprecate and remove GPU entry points and GPU-only assets at P3 retirement. Keep any peer texture helpers independently. Removal requires explicit Owner ratification of Android GPU retirement and the disposition of affected workloads at P3 sign-off. Canvas remains supported and explicit unavailable GPU requests fail |
+
+For P3 baseline retirement, delete the remaining baseline wire branches including `:legacy-mock`, Layout-1, Layout-2 kinds 0..23 and opcodes 0x15..0x1e. No universal `Packed12F`, baked Rust shader, per-host shader fork or backwards transcoder survives. Historical fixtures may document old behavior outside v11 execution.
+
+from pathlib import Path
+p=Path('demo/earth_moon_mac.jolt')
+s=p.read_text().replace('[dao.postgraphics.wgpu :as gpu]', '[dao.nao.wgpu :as gpu] [dao.jing :as jing] [dao.stream.base64 :as base64]')
+def sub(a,b,c):
+ global s
+ i=s.index(a);s=s[:i]+c+s[s.index(b,i):]
+sub('(defn mint!', '(defn asset-textures','')
+sub('(defn textures!', '(defn present-frame!',Path('/tmp/u7batch').read_text()+'\n')
+s=s.replace('] 3 (:vertex','] :vertex (:vertex').replace('] 5 (:index','] :index (:index').replace(':uniform 9',':uniform :uniform').replace(':lights 17',':lights :storage')
+sub('          pipelines (','      (swap! state update :next-req','          req (:next-req @state)]\n')
+s=s.replace('ctx state commands req','ctx state lowered (:slices arenas) req')
+sub('events (gpu/poll!', 'initial-metrics (','format 2\n          ')
+s=s.replace('caps (gpu/capabilities ctx)','_ (configure! ctx state initial-metrics)\n          _ (install-program! ctx)\n          caps {:min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256 :max_storage_buffer_binding_size 134217728}')
+sub('((:resize-surface! shell)', '(swap! gui #(-> % (em-input/presented','(configure! ctx state metrics)\n                            ')
+sub('(gpu/checked (gpu/c-detach','(runner/reset-scene!', '''(put! ctx :output {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :rgba8unorm
+                             :dao.nao.wgpu/extent [(get-in @state [:metrics :pixel-width]) (get-in @state [:metrics :pixel-height]) 1]
+                             :dao.nao.wgpu/usage #{:render-attachment :copy-src}})
+          (swap! state assoc :offscreen true)
+          ''')
+s=s.replace('gpu/readback! ctx 0','readback! ctx')
+sub('  (if (some #{"--layout-mismatch"}','    (let [frames-arg','  (do\n')
+sub('      (println "LAYOUT','      (let [window','')
+sub('(gpu/create-context!', '(drive! ctx frames','(open-device! window)]\n            (try\n              ')
+sub('                       :resize-surface!', '          (finally (sdl/destroy','''                       } resize-at)
+              (finally (stream/close! (:device ctx)))))
+import json,re,subprocess
+rows=json.load(open('tools/u7-retirement-manifest.json'))['files']
+known={p for _,p,_ in rows}
+pat=r'dao\.postgraphics\.(binary|lowering|wgpu-renderer|mock-wgpu|validation|wgsl|wgpu(?![.\w-])|web\.(gpu|pipeline|wgsl)|flutter\.gpu)|legacy-abi|legacy-headless-readback|simple_mesh\.|jolt_wgpu_(create_context|submit\b|poll\b|create_buffer)|native/jolt-wgpu/src/\w+\.wgsl'
+for p in subprocess.check_output(['git','grep','-lP',pat,'--','src','test','demo','tools','bin','bench','native','bb.edn']).decode().splitlines():
+ if p not in known and not p.endswith(('.md','.json')): print(p)
+      ;; Camera axes are columns of the world matrix. A look-at faces local -Z.
+      (let [matrix (pg/mat4-invert (pg/camera-view-matrix op))
+            pos (or position (subvec matrix 12 15))
+            [[a d g] [b e h] [c f i]]
+            (if target
+              (let [back (pg/vec3-normalize (mapv - pos target))
+                    right (pg/vec3-normalize (cross up back))]
+                (when (every? zero? right)
+                  (throw (ex-info "Degenerate viewport camera basis" {:camera op})))
+                [right (cross back right) back])
+              (mapv #(subvec matrix % (+ % 3)) [0 4 8]))
+            ;; Select the largest quaternion component for stability at half turns.
+            x (- (+ 1 a) e i)
+            y (- (+ 1 e) a i)
+            z (- (+ 1 i) a e)
+            w (+ 1 a e i)
+            largest (max x y z w)
+            q (cond
+                (= largest w) [(- h f) (- c g) (- d b) w]
+                (= largest x) [x (+ b d) (+ c g) (- h f)]
+                (= largest y) [(+ b d) y (+ f h) (- c g)]
+                :else [(+ c g) (+ f h) z (- d b)])
+            scale (* 2 (pg/msqrt largest))]
+        {:position pos :orientation (mapv #(/ % scale) q)}))))
+
+
+(defn- world-lower-scene-ops
+  [st ops cam-op]
+  (let [root (:root st)
+        [st scene-id] (world-alloc-id st "scene")
+        [st camera-id] (world-alloc-id st "camera")
+        projection (or (:camera3d/projection cam-op) :perspective)
+        pose (world-camera-pose cam-op)
+        camera (cond-> {:op/kind :scene/camera :id camera-id :projection projection
+                        :near (or (:camera3d/near cam-op) (:near cam-op) 0.1)
+                        :far (or (:camera3d/far cam-op) (:far cam-op) 1000)}
+                 pose (assoc :pose pose)
+                 (= :perspective projection)
+                 (assoc :vertical-fov-deg (or (:camera3d/fov cam-op) (:fov-deg cam-op) 60))
+                 (= :orthographic projection)
+                 (assoc :extent [(- (:camera3d/right cam-op) (:camera3d/left cam-op))
+                                 (- (:camera3d/top cam-op) (:camera3d/bottom cam-op))]))
+        [st children]
+        (reduce
+          (fn [[s refs] op]
+            (let [lines? (= :draw3d/lines (:op/kind op))
+                  indices (if lines? (:edges op) (:indices op))
+                  color (if lines? (:color op) (or (:fill op) (:color op)))
+                  [s id] (world-alloc-id s "geometry")
+                  node (cond-> {:id id :op/kind :scene/geometry
+                                :topology (if lines? :lines :triangles)
+                                :vertices (:vertices op)}
+                         indices (assoc :indices (vec indices))
+                         color (assoc :color color))]
+              [(world-add-node s node) (conj refs [root id])]))
+          [(world-add-node st camera) [[root camera-id]]]
+          (filter #(#{:draw3d/lines :draw3d/triangles :draw3d/mesh} (:op/kind %)) ops))
+        scene {:id scene-id :op/kind :scene/group :units :metres :children children}]
+    [(world-add-node st scene) [root scene-id] camera-id]))
+
+
+(defn- world-lower-portal
+  [st rect viewport-ops inner-ops]
+  (let [[vx vy vw vh] (or rect [0 0 1 1])
+        extent [(max 1 (double vw)) (max 1 (double vh))]
+        [st portal-id] (world-alloc-id st "portal")
+        external (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
+        cam-op (last (filter #(= :camera3d/set (:op/kind %)) viewport-ops))
+        [st root-ref camera-id]
+        (if external
+          [st (world-qualified-keyword "portal" external (name portal-id))
+           (or (:camera/id cam-op) (:id cam-op) :camera/main)]
+          (world-lower-scene-ops st viewport-ops cam-op))
+        portal-node (cond-> {:id portal-id
+                             :op/kind :view/portal
+                             :root root-ref
+                             :camera camera-id
+                             :extent extent}
+                      (not external) (assoc :children [root-ref])
+                      (world-positive-rect? [0 0 vw vh])
+                      (assoc :clip [:rect [0 0 vw vh]]))
+        st (world-add-node st portal-node)
+        [st overlay-children] (world-lower-ops st inner-ops)
+        group-children (into [[(:root st) portal-id]] overlay-children)
+        [st group-id] (world-alloc-id st "viewport")
+        group-node (cond-> {:id group-id
+                            :op/kind :ui/group
+                            :children group-children}
+                     (not (and (zero? vx) (zero? vy)))
+                     (assoc :transform [:translate vx vy])
+                     (world-positive-rect? [0 0 vw vh])
+                     (assoc :clip [:rect [0 0 vw vh]]))]
+    [(world-add-node st group-node) [(:root st) group-id]]))
+
+
+(defn- world-lower-panel
+src/cljc/dao/gui/compiler.cljc:898:(defn- viewport-3d
+src/cljc/dao/gui/compiler.cljc:900:  (let [{:keys [width height] :as box} (surface-box :gui/viewport-3d attrs constraints)
+src/cljc/dao/gui/compiler.cljc:1053:      :gui/viewport-3d (viewport-3d attrs children constraints ctx)
+src/cljc/dao/gui/compiler.cljc:1237:                   :gui/viewport-3d :gui/world-anchor :gui/diegetic-3d :gui/foreign-surface} tag)
+src/cljc/dao/gui/compiler.cljc:1621:   A :gui/viewport-3d takes :width, :height, :ops and optional GUI children.
+test/dao/gui/interaction_test.cljc:621:                 [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera lines]
+test/dao/gui/interaction_test.cljc:632:    (is (empty? (compile-tree [:gui/viewport-3d {:width 0 :height 50}])))))
+test/dao/gui/interaction_test.cljc:638:                [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+test/dao/gui/interaction_test.cljc:657:                [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+test/dao/gui/interaction_test.cljc:685:  (doseq [[tag attrs surface-op] [[:gui/viewport-3d {:ops [viewport-camera]} :viewport/push]
+test/dao/gui/interaction_test.cljc:702:                 [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+test/dao/gui/interaction_test.cljc:1016:                   [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+test/dao/gui/compiler_world_test.cljc:143:(deftest viewport-3d-emits-view-portal-tapped-before-isolate-world-ops
+test/dao/gui/compiler_world_test.cljc:154:            [:gui/viewport-3d {:width 320 :height 200
+test/dao/gui/compiler_world_test.cljc:361:               [:gui/viewport-3d {:width 100 :height 50
+test/dao/gui/compiler_world_test.cljc:395:        w (compiler/compile-world [:gui/viewport-3d {:width 100 :height 50 :ops ops}] nil {} base-caps)
+f761703cde01b2db31555572cac5e7125cb6c7683189cdf458954377aaa46b41  /tmp/u7-before.ppm
+/Users/sto/.local/share/mise/installs/clojure/1.12.4.1602/bin/clj
+/Users/sto/.local/share/mise/installs/babashka/1.13.225/bb
+/opt/homebrew/bin/jolt
+
+exec
+/bin/zsh -lc "sed -n '499,511p' docs/design/*v11*; cat src/cljc/yang/postgraphics/software.cljc | head -120; rg -n 'lower|renderer|validate|software' src/cljs/dao/postgraphics/web/canvas.cljs src/cljd/dao/postgraphics/flutter/canvas.cljd; cat /tmp/u7try.py | tail -24; ls -l /tmp/u7r* | head; rg -n 'diegetic|world-anchor|foreign-surface|panel' test/dao/gui/interaction_test.cljc | head -25" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 0ms:
+## 8. Delivery plan and stop conditions
+
+| Phase | Work in dependency order | Required exit |
+|---|---|---|
+| **P0 — Freeze and baseline** | Triage existing worktrees by diff. Take correctness fixes only for near depth, Mac windowed portable demo, Jolt `jolt_wgpu_device_epoch` return (`:int64` currently versus Rust `u32`), Flutter auto failure. Freeze old wire growth. Baseline sparse and game-scale admission and rehearse W2 final-byte encoding. Pin semantic and Yang manifest schemas, static versus cadence ports, `dao.nao.wgpu` command vocabulary, limits, fixtures and acceptance semantics for future `dao.nao.wgpu.md` review | Green baseline, working Mac demo, explicit backend failure tests and Architect agreement on device contract |
+| **P1 — Shared shader source** | Consolidate five suites under `yang.postgraphics.wgpu.shaders.*` in the isolated candidate, pilot mesh on both hosts. Correct depth, AO reconstruction, cascade w guard, float/sRGB output, glyph and stencil entry points. Freeze comparison traces | Identical hashes for identical inputs, baseline test inventory green, CPU-covered readbacks within 2/255 |
+| **P2 — Portable custody, browser first** | Implement `dao.postgraphics` profiles and `dao.gui.compiler` World emission first. Build Yang catalog selection, static stages, sibling compilers and cadence composer against `dao.nao.wgpu.command`, `boundary` and command-map `mock`. Land the atomic Wave D Unit 1 after four-runtime mock custody parity, migrated B/C behavioral suites, the pinned Jolt eight-suite lane and CPU-oracle pixel parity. In Unit 2, run the three-workload Chrome spot-check at the §9 SDR parity tiers with `dao.nao.wgpu.web`, the portable `dao.postgraphics.wgpu` terminal adapter and dynamic arenas. Migrate GUI producer and Canvas peers in parallel. Keep v10 CLJS fully buildable with baseline `lowering.cljc` untouched | Compiler boundary and cadence checks, cross-runtime traces, both admission benchmarks, custom materials, Chrome parity, browser tests and isolated peer builds pass. Report actual executor LOC and projected net CLJS reduction excluding frozen baseline. Stop on domain dispatch in executor |
+| **P3 — Native proof and retirement** | Probe explicit layouts, compute, optional NV12/P010 versus R8/RG8 and R16Uint planes on Metal, Vulkan and D3D12. Check Chrome conversion. Implement the native batch ABI, versioned codec, independent Rust decoder and replay. Replay Yang output in headless, native and Chrome tests. Run unchanged executors across §9 workloads | Before deletion require three-workload parity, W2, dispatch, Mac demo, GUI compiler and contract migration, standalone Canvas builds and explicit Owner ratification of Flutter Android GPU retirement and workload disposition at P3 sign-off. Hold baseline on any failure. After sign-off remove frozen CLJS, native wire, GPU path and duplicate shaders together, rebuild and audit actual LOC delta |
+| **P4 — Flow and production domains** | Audit Flow validation and settlement, enforce one writer, wire bounded static, snapshot and device channels separately. Exercise remote session fencing. Complete GUI rounded shapes, shadows, styled runs, backdrop and blends through semantic definitions. Integrate glTF, video and `dao.engine` simulation field interfaces. Production loaders and decoders may follow | Barrier, recovery, observer and soak tests pass with zero host ABI additions |
+
+P0–P4 do not promise every named effect on every device, a full game engine, media decoder, XR runtime, browser embedding service or Flutter texture bridge. Domain representation is broader than initial implementation coverage. If product scope contracts to baseline rendering, revisit investment after P1 with the Owner. Maintain separate build targets with no shared compatibility decoder until P3 sign-off. A failed pre-cutover proof leaves the isolated baseline available without changing the semantic contract.
+
+## 9. Verification matrix
+(ns yang.postgraphics.software
+  "A coverage decision precedes publication of any paint operation.")
+
+
+(defn- covered?
+  [{:keys [node unsupported]} {:keys [kinds effects shaped-runs]}]
+  (and (not unsupported) (contains? kinds (:op/kind node))
+       (every? #(or (not (contains? node %)) (contains? effects %))
+               [:mask :opacity :backdrop :shadow :outline :stroke :blur :blend :clip])
+       (case (:op/kind node)
+         :ui/group true
+         :meta/region true
+         :vector/shape (and (contains? kinds (first (:shape node)))
+                            (or (vector? (:fill node)) (contains? effects (get-in node [:fill :kind]))))
+         :text/paragraph (some? (get shaped-runs (:id node)))
+         false)))
+
+
+(defn project
+  [world {:keys [occurrences output-space max-ops] :as context}]
+  (let [unsupported (mapv :occurrence (remove #(covered? % context) occurrences))
+        ops (filterv #(not (#{:meta/region :ui/group} (get-in % [:node :op/kind]))) occurrences)
+        coverage {:unsupported unsupported :output-space output-space :count (count ops)}]
+    (if (or (seq unsupported) (empty? ops) (> (count ops) (or max-ops 0))
+            (not= output-space (get-in world [:space :color-space] :linear-srgb)))
+      {:status :refused :reason :whole-frame-coverage :coverage coverage}
+      {:status :ok :coverage coverage
+       :paint (mapv (fn [{:keys [node] :as op}]
+                      (cond-> op (= :text/paragraph (:op/kind node))
+                              (assoc :shaped-run (get-in context [:shaped-runs (:id node)]))))
+                    ops)})))
+src/cljd/dao/postgraphics/flutter/canvas.cljd:53:   software rasterizer reads it (mirroring web.canvas/prepare-textures).
+src/cljd/dao/postgraphics/flutter/canvas.cljd:56:  [lowered]
+src/cljd/dao/postgraphics/flutter/canvas.cljd:57:  (update lowered
+src/cljd/dao/postgraphics/flutter/canvas.cljd:85:  [^ui/Canvas canvas lowered ^double width ^double height image-holder decoding?
+src/cljd/dao/postgraphics/flutter/canvas.cljd:91:                     (mapcat :draws (:passes lowered)))
+src/cljd/dao/postgraphics/flutter/canvas.cljd:92:        [r g b a] (pack/clear-color lowered)
+src/cljd/dao/postgraphics/flutter/canvas.cljd:104:          (let [lowered (prepare-textures lowered)
+src/cljd/dao/postgraphics/flutter/canvas.cljd:107:            (clear! rgba depth (pack/clear-color lowered))
+src/cljd/dao/postgraphics/flutter/canvas.cljd:108:            (doseq [pass (:passes lowered)]
+src/cljs/dao/postgraphics/web/canvas.cljs:2:  "Browser software backend: rasterizes the lowered frame's 3D draws on the
+src/cljs/dao/postgraphics/web/canvas.cljs:6:   the same code the Flutter software backend drives — only the pixel sink and
+src/cljs/dao/postgraphics/web/canvas.cljs:15:    [dao.postgraphics.wgpu-renderer :as renderer]))
+src/cljs/dao/postgraphics/web/canvas.cljs:33:  "v10 §2.5 capability map for the browser Canvas2D software fallback."
+src/cljs/dao/postgraphics/web/canvas.cljs:80:;; :source-id}; the software sampler needs raw 0–255 :rgba bytes.  Convert once
+src/cljs/dao/postgraphics/web/canvas.cljs:101:  "Ensures a texture map carries CPU-samplable :rgba bytes for the software
+src/cljs/dao/postgraphics/web/canvas.cljs:121:   software rasterizer reads it."
+src/cljs/dao/postgraphics/web/canvas.cljs:122:  [lowered]
+src/cljs/dao/postgraphics/web/canvas.cljs:123:  (update lowered
+src/cljs/dao/postgraphics/web/canvas.cljs:259:  "Renders one :draw-2d op.  Clips are screen-space (the lowering already
+src/cljs/dao/postgraphics/web/canvas.cljs:261:   convention and the lowered model matrix (a 16-vec) is applied as a 2D
+src/cljs/dao/postgraphics/web/canvas.cljs:406:(defn submit-software!
+src/cljs/dao/postgraphics/web/canvas.cljs:408:   web.gpu/submit-webgpu! and flutter.canvas/paint-3d!.  Renders the lowered
+src/cljs/dao/postgraphics/web/canvas.cljs:409:   frame's 3D draws into an ImageData via the shared software core, blits once,
+src/cljs/dao/postgraphics/web/canvas.cljs:411:  [^js canvas lowered]
+src/cljs/dao/postgraphics/web/canvas.cljs:412:  (doseq [pass (:passes lowered)
+src/cljs/dao/postgraphics/web/canvas.cljs:421:        ;; indexes :segments after the blit, so validate them here too.
+src/cljs/dao/postgraphics/web/canvas.cljs:432:        ;; indexes them after the blit, so validate before touching the
+src/cljs/dao/postgraphics/web/canvas.cljs:433:        ;; canvas (lowering already validates them for lowered frames).
+src/cljs/dao/postgraphics/web/canvas.cljs:451:  (let [support (renderer/frame-supported? capabilities lowered)]
+src/cljs/dao/postgraphics/web/canvas.cljs:458:      (let [lowered (prepare-textures lowered)
+src/cljs/dao/postgraphics/web/canvas.cljs:462:        (clear! rgba depth w h (pack/clear-color lowered))
+src/cljs/dao/postgraphics/web/canvas.cljs:463:        (doseq [pass (:passes lowered)]
+src/cljs/dao/postgraphics/web/canvas.cljs:472:        (doseq [pass (:passes lowered)
+ i=s.index(a);s=s[:i]+c+s[s.index(b,i):]
+sub('(defn mint!', '(defn asset-textures','')
+sub('(defn textures!', '(defn present-frame!',Path('/tmp/u7batch').read_text()+'\n')
+s=s.replace('] 3 (:vertex','] :vertex (:vertex').replace('] 5 (:index','] :index (:index').replace(':uniform 9',':uniform :uniform').replace(':lights 17',':lights :storage')
+sub('          pipelines (','      (swap! state update :next-req','          req (:next-req @state)]\n')
+s=s.replace('ctx state commands req','ctx state lowered (:slices arenas) req')
+sub('events (gpu/poll!', 'initial-metrics (','format 2\n          ')
+s=s.replace('caps (gpu/capabilities ctx)','_ (configure! ctx state initial-metrics)\n          _ (install-program! ctx)\n          caps {:min_uniform_buffer_offset_alignment 256 :min_storage_buffer_offset_alignment 256 :max_storage_buffer_binding_size 134217728}')
+sub('((:resize-surface! shell)', '(swap! gui #(-> % (em-input/presented','(configure! ctx state metrics)\n                            ')
+sub('(gpu/checked (gpu/c-detach','(runner/reset-scene!', '''(put! ctx :output {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :rgba8unorm
+                             :dao.nao.wgpu/extent [(get-in @state [:metrics :pixel-width]) (get-in @state [:metrics :pixel-height]) 1]
+                             :dao.nao.wgpu/usage #{:render-attachment :copy-src}})
+          (swap! state assoc :offscreen true)
+          ''')
+s=s.replace('gpu/readback! ctx 0','readback! ctx')
+sub('  (if (some #{"--layout-mismatch"}','    (let [frames-arg','  (do\n')
+sub('      (println "LAYOUT','      (let [window','')
+sub('(gpu/create-context!', '(drive! ctx frames','(open-device! window)]\n            (try\n              ')
+sub('                       :resize-surface!', '          (finally (sdl/destroy','''                       } resize-at)
+              (finally (stream/close! (:device ctx)))))
+''')
+s=s.replace('gpu/with-native','with-native').replace('gpu/f32-bits','f32-bits')
+s=s.replace('(defn- read-asset',Path('src/jolt/dao/postgraphics/wgpu.jolt').read_text().split('(def f32-bits')[1].split('(defn copy-in')[0].join(['(def f32-bits','(defn- read-asset']))
+p.write_text(s)
+-rw-r--r--@ 1 sto  wheel  3448320 Dec 24 09:43 /tmp/u7rbase.ppm
+-rw-r--r--@ 1 sto  wheel     3187 Dec 24 09:40 /tmp/u7rbuild
+-rw-r--r--@ 1 sto  wheel     1389 Dec 24 09:48 /tmp/u7rdart
+-rw-r--r--@ 1 sto  wheel      724 Dec 24 09:40 /tmp/u7rdispatch
+-rw-r--r--@ 1 sto  wheel     3015 Dec 24 09:48 /tmp/u7rflutter
+-rw-r--r--@ 1 sto  wheel      832 Dec 24 09:49 /tmp/u7rgui.clj
+-rw-r--r--@ 1 sto  wheel    23288 Dec 24 09:45 /tmp/u7rmatrix
+-rw-r--r--@ 1 sto  wheel      627 Dec 24 09:45 /tmp/u7rtests
+7:            [dao.gui.foreign-surface :as foreign]
+635:(deftest world-anchor-projects-through-scoped-camera
+639:                 [:gui/world-anchor {:point point}
+654:(deftest diegetic-target-remaps-child-regions-into-world-space
+658:                 [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen :quad3d quad}
+677:  [:gui/foreign-surface (merge {:foreign/id ::app :width 100 :height 100
+686:                                  [:gui/foreign-surface {:foreign/id ::app} :draw/image]]]
+699:(deftest foreign-surface-in-diegetic-target
+703:                  [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen
+706:                    [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
+715:    (is (= [{:effect/kind :foreign-surface/attach :foreign/id ::app :attachment/gen 1
+720:(deftest diegetic-regions-follow-texture-clips
+722:                [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen
+739:(deftest foreign-surface-lifecycle
+754:    (is (= [:foreign-surface/attach] (mapv :effect/kind (:effects attached))))
+755:    (is (= [{:input/kind :foreign-surface/attached :foreign/id ::app :attachment/gen 1}]
+758:    (is (= [{:effect/kind :foreign-surface/resize :foreign/id ::app :attachment/gen 1
+762:    (is (= [{:effect/kind :foreign-surface/detach :foreign/id ::app :attachment/gen 1}]
+764:    (is (= [{:input/kind :foreign-surface/detached :foreign/id ::app :attachment/gen 1}]
+768:    (is (= [:foreign-surface/detach :foreign-surface/attach] (mapv :effect/kind (:effects replaced))))))
+771:(deftest dropdown-intercepts-foreign-surface-pointer-replay
+792:                (u/rt 3 u/t0 :foreign-surface attached)
+797:        forwarded (filter #(= :foreign-surface/input (:effect/kind %)) outputs)]
+955:   [:gui/foreign-surface (merge {:foreign/id ::app :width 40 :height 25
+962:    (is (= [{:effect/kind :foreign-surface/attach :foreign/id ::app :attachment/gen 1
+
+exec
+/bin/zsh -lc "rg -n 'lower|render|binary|wgpu|commands' src/cljc/datomworld/demo/earth_moon_mac.cljc; ls src/cljc/{dao,yang}/postgraphics; cat /tmp/u7rtests; cat /tmp/u7flutter.py | head -38; cat /tmp/u7batch | head -45; sed -n '2105,2145p' src/cljc/dao/gui/compiler.cljc; rg -n 'canvas|software' docs/design/*v11* | tail -9" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 0ms:
+2:  "Native demo's portable resource realization and ordered binary encoding.
+7:            [dao.postgraphics.binary :as b]
+12:            [yang.postgraphics.wgpu.shaders.mesh :as mesh]
+13:            [yang.postgraphics.wgpu.shaders.source :as source]))
+109:(defn commands
+110:  "Preserve every lower-frame segment and its attachment load/store actions."
+111:  [config req lowered resources pipelines uniform-id light-id slices]
+113:    (b/encode-commands
+133:                        [x y w h] (b/clamp-scissor (mapv #(constructed/pixel-int :earth-moon/commands %1 %2)
+135:                                                   (constructed/pixel-int :earth-moon/commands :viewport-width width)
+136:                                                   (constructed/pixel-int :earth-moon/commands :viewport-height height))]
+139:                             (constructed/checked-record :earth-moon/commands {:op :scissor :x x :y y :w w :h h})
+148:                            (constructed/checked-record :earth-moon/commands {:op :draw-indexed :index-count index-count :first-index 0 :vertex-offset 0 :instance-count 1})))))
+150:              [{:op :end-pass}]))) (:passes lowered)))))
+185:  [lowered width height]
+186:  (let [earth (first (filter #(= :earth (get-in % [:texture :key])) (mapcat :draws (:passes lowered))))
+208:  [lowered data width height]
+214:                     (hemisphere-samples lowered width height))
+src/cljc/dao/postgraphics:
+binary.cljc
+constructed.cljc
+derive.cljc
+font.cljc
+geometry.cljc
+lowering.cljc
+math.cljc
+mock_wgpu.cljc
+packing.cljc
+path.cljc
+profile.cljc
+query.cljc
+raster.cljc
+terminal.cljc
+uast.cljc
+validation.cljc
+view.cljc
+wgpu
+wgpu_renderer.cljc
+wgsl.cljc
+world.cljc
+
+src/cljc/yang/postgraphics:
+a11y.cljc
+catalog.cljc
+interaction.cljc
+software.cljc
+wgpu
+wgpu-terminal.cljc
+wgpu_terminal.cljc
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.sdl3.events-test
+
+Testing dao.stream.flow-test
+
+Testing dao.stream.pipe-test
+
+Testing dao.stream.seq-test
+
+Testing yang.postgraphics.stage-test
+
+Ran 70 tests containing 668 assertions.
+0 failures, 0 errors.
+from pathlib import Path as P
+def cut(s,a,b,c=''):
+ i=s.index(a);return s[:i]+c+s[s.index(b,i):]
+def lines(s,a,b):return ''.join(s.splitlines(True)[a-1:b])
+def change(p,a,b):
+ p=P(p);p.write_text(p.read_text().replace(a,b))
+d=P('src/cljd/dao/postgraphics')
+g=(d/'flutter/gpu.cljd').read_text()
+r=P('src/cljc/dao/postgraphics/wgpu_renderer.cljc').read_text()
+s=lines(r,41,175)
+s=cut(s,'(def ^:private layout-2','(defn- draw-font')
+s=cut(s,'l2-caps?', 'passes (:passes', 'cap? #(true? (get caps %))\n          ')
+P('src/cljc/dao/postgraphics/coverage.cljc').write_text('(ns dao.postgraphics.coverage\n  (:require [dao.postgraphics.font :as font]))\n\n\n'+s.rstrip()+'\n')
+p=d/'flutter/texture.cljd'
+s=p.read_text().replace('(:require','''(:require ["dart:async" :as async]
+            ["dart:typed_data" :as type]
+            ["dart:ui" :as ui]
+            ["package:flutter/services.dart" :as services]
+            [dao.postgraphics.validation :as v]
+           ''')
+s=cut(s,'  [gpu rgba','(defonce','''  [rgba width height])
+
+
+'''+g[g.index('(defn- require-rgba'):g.index('(declare ensure')]+'''(defn create-rgba-texture!
+  ^async/Future [^int width ^int height ^type/ByteData rgba]
+  (when-not (and (> width 0) (> height 0))
+    (v/reject! :validation-failure "Texture width and height must be positive"))
+  (require-rgba-byte-size! width height rgba)
+  (async/Future.value
+    (->PgTexture (.asUint8List (.-buffer rgba) (.-offsetInBytes rgba) (.-lengthInBytes rgba))
+                 width height)))
+
+
+'''+g[g.index('(defn load-rgba'):g.index('(defn- sampler-filter')].replace('dart/Exception','core/Exception').replace('uploads the result to','wraps the result in'))
+p.write_text(s)
+p=d/'flutter.cljd'
+s=p.read_text().replace('            ["package:flutter_gpu/gpu.dart" :as gpu]\n','').replace('[dao.postgraphics.flutter.gpu :as gpu-render]','[dao.postgraphics.coverage :as coverage]\n            [dao.postgraphics.packing :as pack]')
+s=cut(s,'(def GPU_RENDERER_POLICY','   :software-renderer?', '''(def CANVAS_POLICY
+(defn open-device! [window]
+  (let [events (atom [])
+        facts (reify stream/IDaoStreamWriter
+                (append! [_ fact]
+                  (swap! events conj fact)
+                  (stream/outcome-result :dao.stream/ok)))
+        device (gpu/open-stream {:identity :earth-moon :facts facts :surfaces {:main (sdl/handle-blob window)}})]
+    (when-not (some #(= :dao.nao.wgpu/ready (:dao.nao.wgpu/event %)) @events)
+      (throw (ex-info "Device unavailable" {:facts @events})))
+    {:device device :facts events :refs (atom {}) :generation (atom 0)}))
+
+(defn send! [{:keys [device facts]} command]
+  (reset! facts [])
+  (let [result (stream/append! device command)]
+    (loop [n 0]
+      (let [events @facts
+            has? (fn [k] (some #(= k (:dao.nao.wgpu/event %)) events))]
+        (cond
+          (or (not= :dao.stream/ok (:dao.stream/outcome result))
+              (has? :dao.nao.wgpu/refused) (has? :dao.nao.wgpu/lost) (> n 5000))
+          (throw (ex-info "GPU command failed" {:op (:dao.nao.wgpu/op command) :id (:dao.nao.wgpu/id command)
+                                                :result result :facts events}))
+          (has? (case (:dao.nao.wgpu/op command)
+                  :dao.nao.wgpu/readback :dao.nao.wgpu/readback-ready
+                  :dao.nao.wgpu/pass (if (:dao.nao.wgpu/present? command) :dao.nao.wgpu/presented :dao.nao.wgpu/submitted)
+                  :dao.nao.wgpu/submitted)) events
+          :else (do (gpu/poll! device) (Thread/sleep 1) (recur (inc n))))))))
+
+(defn put! [{:keys [refs generation] :as ctx} id descriptor]
+  (let [old (get @refs id)
+        revision [(inc (get (:revision old) 0 0)) 0]]
+    (send! ctx (cond-> (assoc descriptor :dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
+                              :dao.nao.wgpu/id id :dao.nao.wgpu/next-revision revision)
+                 old (assoc :dao.nao.wgpu/generation (:generation old) :dao.nao.wgpu/expected-revision (:revision old))))
+    (swap! refs assoc id {:resource id :generation (swap! generation inc) :revision revision})
+    id))
+
+(defn buffer! [ctx state key usage data]
+  (put! ctx key {:dao.nao.wgpu/kind :buffer :dao.nao.wgpu/usage #{:copy-dst usage}
+                 :dao.nao.wgpu/size (bytes/length data) :dao.nao.wgpu/data data}))
+
+(defn configure! [ctx state metrics]
+  (let [generation (inc (:surface-generation @state 0))
+        extent [(:pixel-width metrics) (:pixel-height metrics)]]
+    (send! ctx {:dao.nao.wgpu/op :dao.nao.wgpu/surface :dao.nao.wgpu/action :configure
+(defn- world-lower-panel
+  [st pass world-3d-regions]
+  (let [target-op (first pass)
+        target-id (:target/id target-op)
+        tw (max 1 (or (:target/width target-op) 1))
+        th (max 1 (or (:target/height target-op) 1))
+        inner-ops (if (>= (count pass) 2)
+                    (subvec (vec pass) 1 (dec (count pass)))
+                    [])
+        surface-region (or (first (filter #(some? (get-in % [:op/meta :target/id])) world-3d-regions))
+                           (first world-3d-regions))
+        quad3d (or (:quad3d surface-region)
+                   [[0.0 0.0 0.0] [(double tw) 0.0 0.0] [(double tw) (double th) 0.0] [0.0 (double th) 0.0]])
+        local-size (or (:local-size surface-region) {:width tw :height th})
+        [st panel-id] (world-alloc-id st "panel")
+        content-addr (world-qualified-keyword "panel" target-id (name panel-id))
+        [st visual-children] (world-lower-ops st inner-ops)
+        [st region-children]
+        (reduce
+          (fn [[s acc] r]
+            (let [[s meta-with-prec] (world-check-region-duplicates! s r)
+                  clean-meta (world-sanitize-value (dissoc meta-with-prec :target/id))
+                  lsize (or (:local-size r) local-size)
+                  rw (max 1 (:width lsize tw))
+                  rh (max 1 (:height lsize th))
+                  [s rid] (world-alloc-id s "region")
+                  rnode {:id rid
+                         :op/kind :meta/region
+                         :rect [0 0 rw rh]
+                         :op/meta clean-meta}]
+              [(world-add-node s rnode) (conj acc [(:root s) rid])]))
+          [st []]
+          world-3d-regions)
+        children (into visual-children region-children)
+        panel-node (cond-> {:id panel-id
+                            :op/kind :scene/panel
+                            :content content-addr
+                            :pose (world-quad3d->pose quad3d)
+                            :shape :quad
+                            :quad3d quad3d
+                            :local-size {:width (max 1 (:width local-size tw))
+37:             ├─ independent compiler cursors → Yang interaction / a11y / software
+206:`dao.engine` (running pure transition continuations in `yin.vm` outside `dao.postgraphics` and World) owns physics simulation. Hot compute ticks compile either to CPU (`yang.postgraphics.software` / host CPU) or to `dao.nao.wgpu` through an independent compute compiler bypassing the display composer. The continuation advances only on a correlated result fact. Consume each ordered tick once from §4.2 complete generations. Start from a verified checkpoint, read the committed previous field and pinned wind, integrate drag and position, then publish immutable `[field-id tick]` revisions referenced by `dao.postgraphics` World only after success. Require disjoint writes or a fixed reduction tree. A gap halts and replays from checkpoint. Display deadlines, dropped frames and missing media have no vote on advancement. Schedule independent compute plans fairly with display work under one device writer and reserve simulation progress capacity.
+244:Each Yang sibling can attach to the same World and Observation descriptors. `yang.postgraphics.interaction` derives each geometry candidate from the exact frozen attempt selection emitted by the display driver or composer (§5.2). It never independently resamples the latest World or tracking ring for that attempt. Unpresented semantic observers and offline exporters retain independent cursors. The presentation driver joins it with actual success before publishing. `yang.postgraphics.a11y` joins semantic roles with confirmed geometry and emits accessibility projections for platform adapters. `yang.postgraphics.software` emits software paint operations for the CPU oracle or a capable Canvas peer. Each branch pins its applicable profile, reports refusals and records derivations. None routes through the WGPU compiler.
+458:**Flutter.** Preserve Canvas as a peer. Fix the P1-severity `:auto` bug in P0. Probe actual initialization and whole-frame support. On definite pre-submit GPU unavailability or failure choose software only if it covers the whole frame, report the reason and selected backend, otherwise refuse. Explicit `:gpu` fails visibly. Never replay uncertain GPU work or report an empty frame as success. Freeze the working Flutter GPU and shaderbundle path until §7 retirement. Acknowledge presentation only after painter success.
+479:| Keep | P `raster.cljc` | Preserve `render-2d!` and shadow, AO and temporal reference functions in the CPU oracle behind Y `software.cljc`, outside the semantic dependency graph. Use independent fixtures for uncovered effects |
+483:| Greenfield | Y `{wgpu,interaction,a11y,software}.cljc` | Compiler entry points, immutable manifests and bindings. Use existing `yang.frontend` and `yang.stage`. Exporters attach independently |
+494:| Keep peers | W `web/canvas.cljs`, F `flutter.cljd` and `flutter/canvas.cljd` | Preserve `submit-software!`, widget/backend selection and Canvas painting including `paint-3d!`. P2 remove the browser renderer import and Flutter shell lowering/renderer imports. Adapt Flutter Canvas pass consumption to the software projection and migrate semantic preflight and region reporting. Verify standalone builds before P3 deletion |
+532:| Peer honesty | Chrome `web/canvas_test.cljs`, `web/gpu_test.cljs`, `web_test.cljs` and CLJD Flutter tests on emulator and real devices. Force initialization failure and unsupported mixed frame | Blank success, partial fallback, silent explicit-GPU downgrade or software claiming unsupported semantics |
+
+exec
+/bin/zsh -lc "sed -n '635,718p' test/dao/gui/interaction_test.cljc; sed -n '2148,2250p' src/cljc/dao/gui/compiler.cljc; rg -n 'foreign|diegetic|panel' test/dao/gui/compiler_world_test.cljc; rg -n 'foreign|diegetic' docs/design/dao.gui.v2.md | head -14; ls -la build | head; cat /tmp/u7rgui.clj" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 0ms:
+(deftest world-anchor-projects-through-scoped-camera
+  (let [root (fn [point]
+               [:row [:rect {:width 10 :height 10}]
+                [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+                 [:gui/world-anchor {:point point}
+                  [:rect {:width 5 :height 5 :node-id ::anchor :on-tap true}]]]
+                [:rect {:width 20 :height 20}]])
+        frame (compile-tree (root [0 0 -2]))
+        ops (mapv :op/kind frame)]
+    (is (= [:transform/push :transform/push :meta/region :draw/fill-rect
+            :transform/pop :transform/pop]
+           (subvec ops (- (count ops) 6))))
+    (is (= [10 0] (:translate (nth frame (- (count frame) 6)))))
+    (is (every? true? (map == [50 25] (:translate (nth frame (- (count frame) 5))))))
+    (is (true? (:absolute? (nth frame (- (count frame) 5)))))
+    (doseq [point [[0 0 2] [0 0 -0.5] [50 0 -2] [0 0 -11]]]
+      (is (nil? (::anchor (metadata-by-node (compile-tree (root point)))))))))
+
+
+(deftest diegetic-target-remaps-child-regions-into-world-space
+  (let [quad [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]
+        frame (compile-tree
+                [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+                 [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen :quad3d quad}
+                  [:row [:rect {:width 50 :height 25}]
+                   [:gui/button {:width 50 :height 25 :node-id ::surface-button :on-tap true}
+                    [:rect {:width 50 :height 25}]]]]])
+        kinds (mapv :op/kind frame)
+        region (first (filter #(= :meta/region (:op/kind %)) frame))]
+    (is (= {:op/kind :target/push :target/id ::screen :target/width 100 :target/height 50}
+           (first frame)))
+    (is (= [:target/pop :viewport/push :camera3d/set :meta/region :viewport/pop]
+           (subvec kinds (- (count kinds) 5))))
+    (is (= :world-3d (:region/space region)))
+    (is (= {:width 50 :height 25} (:local-size region)))
+    (is (= [[1.0 0.0 -2.0] [2.0 0.0 -2.0] [2.0 0.5 -2.0] [1.0 0.5 -2.0]]
+           (:quad3d region)))
+    (is (= [::surface-button] (mapv :node-id (get-in region [:op/meta :interaction/path]))))))
+
+
+(defn- foreign-tree
+  [attrs]
+  [:gui/foreign-surface (merge {:foreign/id ::app :width 100 :height 100
+                                :target/kind :cef-osr} attrs)
+   [(fn []
+      (gui/overlay [:gui/button {:width 40 :height 30 :node-id ::dropdown
+                                 :on-tap true}]))]])
+
+
+(deftest spatial-surface-children-use-loose-constraints
+  (doseq [[tag attrs surface-op] [[:gui/viewport-3d {:ops [viewport-camera]} :viewport/push]
+                                  [:gui/foreign-surface {:foreign/id ::app} :draw/image]]]
+    (let [frame (compile-tree
+                  [:gui/row {:width 120 :height 50 :padding [3 5 7 11]}
+                   [:rect {:width 10 :height 10}]
+                   [tag (assoc attrs :width 20 :height 30 :flex {:grow 1})
+                    [:rect {:width 6 :height 8 :node-id ::child :on-tap true}]]])
+          surface (first (filter #(= surface-op (:op/kind %)) frame))
+          child (first (filter #(= ::child (get-in % [:op/meta :node-id])) frame))]
+      (is (every? true? (map == [0 0 94 30] (:rect surface))))
+      (is (= [0 0 6 8] (:rect child)))
+      (is (= [[21 3] [6 8]] (last (draw-translations frame)))))))
+
+
+(deftest foreign-surface-in-diegetic-target
+  (let [frame (compile-tree
+                [:row [:rect {:width 30 :height 20}]
+                 [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
+                  [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen
+                                     :quad3d [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]}
+                   [:gui/stack
+                    [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
+                                           :scale nil :mode nil :target/kind nil :config nil}]]]]])
+        index (first (keep-indexed #(when (= :world-3d (:region/space %2)) %1) frame))
+        region (nth frame index)
+        result (foreign/step nil frame)]
+    (is (= {:op/kind :transform/push :translate [-30 0]} (nth frame (dec index))))
+    (is (= :transform/pop (:op/kind (nth frame (inc index)))))
+    (is (nil? (:rect region)))
+    (is (= {:width 40 :height 25} (:local-size region)))
+    (is (= [{:effect/kind :foreign-surface/attach :foreign/id ::app :attachment/gen 1
+             :width 40 :height 25 :scale 1 :mode :external-texture :target/kind :remote :config {}}]
+           (:effects result)))))
+
+    [(world-add-node st panel-node) [(:root st) panel-id]]))
+
+
+(defn- world-lower-ops
+  "Lowers a sequence of pre-flattening `compile-node` ops into scoped Layer 1
+   World nodes, returning `[state' child-refs]`."
+  [st ops]
+  (let [ops (vec ops)
+        n (count ops)]
+    (loop [i 0
+           st st
+           children []
+           pending {:shadow nil :backdrop nil :blend nil}]
+      (if (>= i n)
+        (world-flush-pending st children pending)
+        (let [op (nth ops i)
+              kind (:op/kind op)]
+          (cond
+            ;; Diegetic 3D panel tapped BEFORE emit-offscreen-passes flattens it.
+            (contains? op ::offscreen-pass)
+            (let [[st children] (world-flush-pending st children pending)
+                  pass (::offscreen-pass op)
+                  end-regions (loop [j (inc i)]
+                                (if (and (< j n) (= :world-3d (:region/space (nth ops j))))
+                                  (recur (inc j))
+                                  j))
+                  regions (subvec ops (inc i) end-regions)
+                  [st panel-ref] (world-lower-panel st pass regions)]
+              (recur end-regions st (conj children panel-ref) {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; 3D viewport / portal tapped BEFORE isolate-world-ops flattens it.
+            (= :viewport/push kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  pop-idx (world-find-matching-pop ops (inc i) :viewport/push :viewport/pop)
+                  body (subvec ops (inc i) pop-idx)
+                  vp-ops (into [] (mapcat ::viewport-ops) (filter #(contains? % ::viewport-ops) body))
+                  inner-ops (into [] (remove #(contains? % ::viewport-ops)) body)
+                  [st vp-ref] (world-lower-portal st (:rect op) vp-ops inner-ops)]
+              (recur (min n (inc pop-idx)) st (conj children vp-ref)
+                     {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; Transform scope -> :ui/group with :transform
+            (= :transform/push kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  pop-idx (world-find-matching-pop ops (inc i) :transform/push :transform/pop)
+                  inner-ops (subvec ops (inc i) pop-idx)
+                  [st inner-children] (world-lower-ops st inner-ops)
+                  xf (world-transform-of op)]
+              (if (and (empty? inner-children) (nil? xf))
+                (recur (min n (inc pop-idx)) st children {:shadow nil :backdrop nil :blend (:blend pending)})
+                (let [[st gid] (world-alloc-id st "group")
+                      gnode (cond-> {:id gid :op/kind :ui/group}
+                              xf (assoc :transform xf)
+                              (seq inner-children) (assoc :children inner-children))]
+                  (recur (min n (inc pop-idx))
+                         (world-add-node st gnode)
+                         (conj children [(:root st) gid])
+                         {:shadow nil :backdrop nil :blend (:blend pending)}))))
+
+            ;; Clip scope -> :ui/group with :clip
+            (= :clip/push-rect kind)
+            (let [[st children] (world-flush-pending st children pending)
+                  pop-idx (world-find-matching-pop ops (inc i) :clip/push-rect :clip/pop)
+                  inner-ops (subvec ops (inc i) pop-idx)
+                  [st inner-children] (world-lower-ops st inner-ops)
+                  rect (:rect op)
+                  [st gid] (world-alloc-id st "clip")
+                  gnode (cond-> {:id gid :op/kind :ui/group}
+                          (world-positive-rect? rect) (assoc :clip [:rect rect])
+                          (not (world-positive-rect? rect)) (assoc :opacity 0)
+                          (seq inner-children) (assoc :children inner-children))]
+              (recur (min n (inc pop-idx))
+                     (world-add-node st gnode)
+                     (conj children [(:root st) gid])
+                     {:shadow nil :backdrop nil :blend (:blend pending)}))
+
+            ;; Styling combinators coalesced onto following :draw/rrect
+            (= :draw/box-shadow kind)
+            (let [[st children] (if (:shadow pending)
+                                  (world-flush-pending st children (assoc pending :backdrop nil))
+                                  [st children])]
+              (recur (inc i) st children (assoc pending :shadow op)))
+
+            (= :backdrop/blur kind)
+            (let [[st children] (if (:backdrop pending)
+                                  (world-flush-pending st children (assoc pending :shadow nil))
+                                  [st children])]
+              (recur (inc i) st children (assoc pending :backdrop op)))
+
+            (= :state/blend-2d kind)
+            (recur (inc i) st children (assoc pending :blend (:mode op)))
+
+            ;; Rounded rectangle (coalesces matching shadow + backdrop + blend)
+            (= :draw/rrect kind)
+            (let [rect (:rect op)
+                  match-shadow (when (and (:shadow pending) (= rect (:rect (:shadow pending))))
+                                 (:shadow pending))
+                  match-backdrop (when (and (:backdrop pending) (= rect (:rect (:backdrop pending))))
+                                   (:backdrop pending))
+                  [st children] (world-flush-pending
+                                  st children
+                                  {:shadow (when-not match-shadow (:shadow pending))
+                                   :backdrop (when-not match-backdrop (:backdrop pending))
+177:(deftest diegetic-3d-emits-scene-panel-tapped-before-emit-offscreen-passes
+179:        ui [:gui/diegetic-3d {:target/id :console/main
+183:                              :node-id :panel/console
+189:        panels (nodes-of-kind w :scene/panel)
+196:    (is (= 1 (count panels)))
+197:    (let [panel (first panels)
+198:          {:keys [position orientation]} (:pose panel)
+200:      (is (= :console/main (:content panel)))
+201:      (is (= :quad (:shape panel)))
+202:      (is (= quad3d (:quad3d panel)))
+203:      (is (= {:width 200 :height 100} (:local-size panel)))
+206:          "panel pose orientation is a unit quaternion")
+207:      (is (seq (:children panel))
+208:          "panel owns its lowered inner UI children and regions"))
+214:(deftest foreign-surface-emits-view-surface-without-platform-view-leak
+216:    (let [ui [:gui/foreign-surface {:foreign/id :browser/tab1
+227:    (let [ui [:gui/foreign-surface {:foreign/id :video/native1
+8:- [dao.gui.event.md](./dao.gui.event.md) & [dao.gui.event.v2.md](./dao.gui.event.v2.md): gesture arenas, keyboard focus, wheel/IME/gamepad/spatial-focus, and foreign-surface input forwarding.
+17:- **Spec sync:** V1 still names `dao.postgraphics.flutter` as its sole terminal, lowers only `:on-tap`, drops native scroll gestures, and enforces a strict translate-only invariant (`:dao.gui/translate-only-violation`) that breaks rotated/scaled game HUDs and diegetic UI.
+38:- **Relaxing translate-only ancestry:** Riding on `dao.postgraphics.v6.md` (G3/G4), clips, overlays, and interactive `:meta/region`s are valid under **any valid 2D affine transform** (scale, rotation, shear) and under `:gui/world-3d` diegetic mounts. `:dao.gui/translate-only-violation` is retired for v6-capable targets (retained only when compiling in v1–v4 compatibility profile).
+90:2. **`:gui/diegetic-3d` & `:gui/world-anchor`:**
+91:   - `:gui/diegetic-3d` compiles a `dao.gui` subtree into an offscreen `:target/push` texture and exposes its `:target/id` for mapping onto a 3D mesh, alongside a `v6` `:region/space :world-3d` `:meta/region` so taps on the 3D surface route straight into the embedded UI's `dao.gui.event` nodes.
+93:3. **`:gui/foreign-surface`:** Declares an embedded foreign app (Chromium/CEF OSR, Linux Wayland client, native SDK view, or remote app over `dao.stream`) inside normal layout, emitting `:meta/region` routing metadata and `:draw/image {:image/source [:external id]}` (or `:platform-view` bounds) alongside `dao.gui` overlays. One named interpreter over the frame stream owns lifecycle (`:foreign-surface/attach` / `resize` / `detach`) with explicit `{:foreign/id {:attachment/gen …}}` state, minting a new gen on each attach and appending `:foreign-surface/attached` / `:foreign-surface/detached` values to runtime-input so `dao.gui.event` learns the current gen (`compile` never sees or emits gens); input, focus, and IME dispatch are owned exclusively by `dao.gui.event` (`dao.gui.event.v2.md` §7).
+129:| **gui2-4** | `:gui/viewport-3d`, `:gui/diegetic-3d`, `:gui/world-anchor`, `:gui/foreign-surface` | Editor demo with live 3D PBR viewport, diegetic 3D panel receiving taps, and embedded Chromium OSR view with `dao.gui` dropdown overlapping it passes end-to-end. |
+ls: build: No such file or directory
+(require '[dao.gui.compiler :as gui] '[dao.gui.interaction-test :as fixture] '[dao.postgraphics.world :as world])
+(let [form [:gui/rich-text {:width 30 :spans [{:text "A" :font-family :sans :italic? true :weight 700}
+                                              {:text "漢" :underline? true :color :accent}]}]
+      db {:gui/theme {:palette {:accent [1 0 0 1]}}}
+      caps (assoc fixture/capabilities :shape-text @#'fixture/fixture-shaper)
+      flat (gui/compile-ui form nil db caps)
+      w (gui/compile-world form nil db caps)
+      paragraphs (filter #(= :text/paragraph (:op/kind %)) (vals (:nodes w)))
+      actual (apply str (map :text (mapcat :runs paragraphs)))]
+  (prn :flat flat :paragraphs paragraphs :structural (world/structural-diagnostics w))
+  (prn :expected "A漢" :actual actual)
+  (assert (= "A漢" actual)))
+
+exec
+/bin/zsh -lc "sed -n '940,998p' src/cljc/dao/gui/compiler.cljc; sed -n '177,214p' test/dao/gui/compiler_world_test.cljc; cat collab/dao-postgraphics/*u7-gui-parity.clj | tail -4; cat /tmp/u7-inline-scene | head -6; git status -sb" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 743ms:
+
+
+(defn- intersect-rect
+  [[x y w h] [cx cy cw ch]]
+  (let [left (max x cx)
+        bottom (max y cy)]
+    [left bottom (- (min (+ x w) (+ cx cw)) left)
+     (- (min (+ y h) (+ cy ch)) bottom)]))
+
+
+(defn- texture-regions
+  [ops quad width height]
+  (let [[a b c d] quad
+        world-point (fn [[x y]]
+                      (let [u (/ x (double width))
+                            v (/ y (double height))]
+                        (mapv (fn [a b c d]
+                                (+ (* (- 1 u) (- 1 v) a) (* u (- 1 v) b)
+                                   (* u v c) (* (- 1 u) v d)))
+                              a b c d)))]
+    (:regions
+      (reduce (fn [{:keys [models clips] :as acc} op]
+                (case (:op/kind op)
+                  :transform/push (update acc :models conj
+                                          (pg/mat4-mul (peek models) (pg/op->mat4 op)))
+                  :transform/pop (update acc :models pop)
+                  :clip/push-rect
+                  (let [rect (cond->> (:rect op)
+                               (affine-profile?)
+                               (pg/transformed-rect (pg/matrix4->affine (peek models)))
+                               (peek clips) (intersect-rect (peek clips)))]
+                    (update acc :clips conj rect))
+                  :clip/pop (update acc :clips pop)
+                  :meta/region
+                  (if-let [[x y w h :as rect] (:rect op)]
+                    (let [matrix (pg/matrix4->affine (peek models))
+                          bounds (when (peek clips) (pg/transformed-rect matrix rect))
+                          [l b cw ch :as visible] (when bounds (intersect-rect bounds (peek clips)))
+                          corners (if (and visible (not= bounds visible))
+                                    [[l b] [(+ l cw) b] [(+ l cw) (+ b ch)] [l (+ b ch)]]
+                                    (mapv #(pg/transform-point matrix %)
+                                          [[x y] [(+ x w) y] [(+ x w) (+ y h)] [x (+ y h)]]))]
+                      (if (or (nil? visible) (and (pos? cw) (pos? ch)))
+                        (update acc :regions conj
+                                (assoc (dissoc op :rect)
+                                       :region/space :world-3d
+                                       :local-size {:width w :height h}
+                                       :quad3d (mapv world-point corners)))
+                        acc))
+                    acc)
+                  acc))
+              {:models [(pg/identity-mat4)] :clips [] :regions []}
+              ops))))
+
+
+(defn- diegetic-3d
+  [attrs children constraints ctx metadata]
+  (let [{:keys [width height] :as box} (surface-box :gui/diegetic-3d attrs constraints)
+        {:keys [target/id quad3d]} attrs]
+(deftest diegetic-3d-emits-scene-panel-tapped-before-emit-offscreen-passes
+  (let [quad3d [[-0.5 -0.25 -2.0] [0.5 -0.25 -2.0] [0.5 0.25 -2.0] [-0.5 0.25 -2.0]]
+        ui [:gui/diegetic-3d {:target/id :console/main
+                              :width 200
+                              :height 100
+                              :quad3d quad3d
+                              :node-id :panel/console
+                              :on-tap true}
+            [:rect {:width 120 :height 40 :color [0.2 0.8 0.4 1]
+                    :node-id :console/btn :on-tap true}]]
+        flat (compiler/compile-ui ui nil {} base-caps)
+        w (compiler/compile-world ui nil {} base-caps)
+        panels (nodes-of-kind w :scene/panel)
+        regions (nodes-of-kind w :meta/region)
+        shapes (nodes-of-kind w :vector/shape)]
+    (is (some #(= :target/push (:op/kind %)) flat)
+        "flat-op path still emits offscreen :target/push passes")
+    (is (valid-world? w)
+        "World carries zero :target/push leaks")
+    (is (= 1 (count panels)))
+    (let [panel (first panels)
+          {:keys [position orientation]} (:pose panel)
+          qlen (m/msqrt (reduce + (map #(* % %) orientation)))]
+      (is (= :console/main (:content panel)))
+      (is (= :quad (:shape panel)))
+      (is (= quad3d (:quad3d panel)))
+      (is (= {:width 200 :height 100} (:local-size panel)))
+      (is (= [0.0 0.0 -2.0] position))
+      (is (< (m/mabs (- qlen 1.0)) 1.0e-6)
+          "panel pose orientation is a unit quaternion")
+      (is (seq (:children panel))
+          "panel owns its lowered inner UI children and regions"))
+    (is (some #{:console/main} (:definitions w)))
+    (is (= 1 (count shapes)))
+    (is (>= (count regions) 1))))
+
+
+(deftest foreign-surface-emits-view-surface-without-platform-view-leak
+      (assert (= :scene/group (get-in w [:nodes id :op/kind])))
+      (assert (= ref (first (:children portal))))
+      (assert (not-any? #(= "portal" (namespace %)) (:definitions w)))
+      (assert (= [] (world/structural-diagnostics w))))))
+(defn- world-camera-pose
+  [op]
+  (let [position (or (:camera3d/position op) (:position op))
+        target (or (:camera3d/target op) (:target op))
+        up (or (:camera3d/up op) (:up op) [0 1 0])
+        cross (fn [[a b c] [x y z]] [(- (* b z) (* c y)) (- (* c x) (* a z)) (- (* a y) (* b x))])]
+## feat/u7-complete
+
+ succeeded in 28417ms:
+ls: build/u7-hold: No such file or directory
+# U7 hold for inline viewport geometry
+
+On `feat/u7-retirement` at `3a53f89f0`, the prior rich-text probe passed with both authored characters, the coverage quad and underline. A separate existing consumer case lost its geometry. The same failure reproduced after reversing the partial batch and Flutter trial and verifying a clean worktree.
+
+```sh
+clj -Sdeps '{:aliases {:gui-probe {:extra-paths ["test"]}}}' -M:gui-probe -i collab/dao-postgraphics/1798080584000-u7-gui-parity.clj collab/dao-postgraphics/1798081067000-u7-viewport.clj
+```
+
+The probe varies one endpoint in `dao.gui.interaction-test/viewport-reserves-layout-and-scopes-3d-ops`. Flat frames differ at [1 0 -2] versus [2 0 -2]. The entire Worlds compare equal. Both have empty structural diagnostics and only [:portal/portal-2] in their definitions. No scene is provided by the caller.
+
+In `src/cljc/dao/gui/compiler.cljc`, `world-lower-portal` selects a root and camera ID from viewport ops. Without an explicit scene it generates a root from the portal ID. Neither the line vertices nor a reference to geometry derived from them survives. The compiler World test supplies an explicit :root/hangar and checks the portal reference. It does not exercise this inline scene. GUI v2 §viewport behavior needs a scene producer and resolvable reference for the inline case or an explicit change to that contract and migration of its callers. Raw draw ops cannot simply be inserted into a semantic World.
+
+Held production and tests at the baseline. Dependency analysis via `clj ./bin/analyze-deps.clj` reports the existing dao.stream.flow self-edge as its only cycle. All 31 retirement paths remain, so the retirement audit cannot report a cutover LOC delta. No new Metal, standalone build or focused suite pass claimed.
+delete src/cljs/dao/postgraphics/web/gpu.cljs B/A · Candidate command dispatch and workload A/B/C replay. Transplant remaining peer-facing behavior with web/gpu_test.cljs.
+delete src/cljs/dao/postgraphics/web/gpu/device.cljs B/D · Web device attach and loss through the thin executor and shared boundary.
+delete src/cljs/dao/postgraphics/web/gpu/draw.cljs B/A · Shared ordered pass emission, workload A stencil and B/C depth and overlays.
+delete src/cljs/dao/postgraphics/web/gpu/lifecycle.cljs B/D · Shared accepted, presented and retired states, with epoch recovery.
+delete src/cljs/dao/postgraphics/web/gpu/resources.cljs C/B · Shared custody, transients, atlas and residency budgets.
+delete src/cljs/dao/postgraphics/web/pipeline.cljs B/A/S · Explicit pipeline descriptors and shared A/B/C specializations.
+delete src/cljs/dao/postgraphics/web/wgsl.cljs S/A · Shared corpus and re-pinned sRGB replay. Browser entry in pow ledger.
+delete src/cljc/dao/postgraphics/wgsl.cljc S/A · Packed12F built-ins give way to shared UI, text and workload A shaders.
+delete src/cljc/dao/postgraphics/binary.cljc N/W · Flat v1 bytes and independent Rust reader replace the legacy descriptors, ops and poll formats.
+delete src/cljc/dao/postgraphics/wgpu_renderer.cljc C/B/A · Shared compile, custody and pass sequencing. Reconcile the renderer test coverage before removal.
+delete src/cljc/dao/postgraphics/mock_wgpu.cljc C · Command-map mock admission, delayed facts and certified retirement.
+delete src/cljc/dao/postgraphics/lowering.cljc B/A/P · World admission and Yang compilation cover the candidate. Port any remaining peer calls and retire flat lowering atomically.
+delete src/cljc/dao/postgraphics/validation.cljc B/C · Layer-1 admission plus physical validation at the shared boundary. Preserve pure predicates and coverage mapped in lowering_test.cljc.
+delete src/jolt/dao/postgraphics/wgpu.jolt N/W · dao.nao.wgpu batch FFI, dispatch and flat-v1 transport. Migrate SDL and launcher consumers.
+delete native/jolt-wgpu/src/legacy.rs N · Batch exports and lifecycle, readback and ownership checks. Migrate remaining legacy callers.
+delete native/jolt-wgpu/exports-legacy.darwin N · Audited batch export list in exports.darwin. Mac demo is still a cutover gate.
+delete native/jolt-wgpu/src/ui.wgsl S/A · Shared UI shader, stencil and outlined text in workload A. Native pow ledger.
+delete native/jolt-wgpu/src/mesh.wgsl S/A · Shared lit mesh, animated PBR in B and the 3D layer in C. Native pow ledger.
+delete native/jolt-wgpu/src/mesh_unlit.wgsl S/A · Shared unlit and depth variants, P1 shared mesh and parity depth probes. Native pow ledger.
+delete native/jolt-wgpu/src/post.wgsl S/A · Shared post corpus and transfer/depth probes. Retain independent CSM/SSAO/TAA oracle tests where parity fixtures lack those cases.
+delete native/jolt-wgpu/src/cascades.wgsl S/A · Shared cascades and shadow/depth probes. Retain separate cascade regression coverage.
+owner-delete src/cljd/dao/postgraphics/flutter/gpu.cljd P · Canvas build and peer honesty evidence. P1–P3 and owner workload disposition required for Android GPU removal.
+owner-delete src/shaders/simple_mesh.frag P · Flutter GPU-only fragment shader. Same signed inventory and Canvas disposition as flutter/gpu.cljd.
+owner-delete src/shaders/simple_mesh.vert P · Flutter GPU-only vertex shader. Same signed inventory and Canvas disposition as flutter/gpu.cljd.
+owner-delete src/shaders/simple_mesh.shaderbundle.json P · Flutter GPU-only shaderbundle recipe, subject to signed workload disposition.
+owner-delete assets/shaders/simple_mesh.shaderbundle P · Flutter GPU-only compiled bundle, subject to signed workload disposition.
+owner-delete assets/shaders/simple_mesh.shaderbundle.sha256 P · Stamp for the Flutter GPU-only bundle, subject to signed workload disposition.
+owner-delete bin/compile-shaders.sh P · Flutter GPU-only bundle build script, subject to signed workload disposition.
+rewrite native/jolt-wgpu/probes/batch_abi_capability_matrix.rs N/S · Replace the mesh.wgsl include at line 1693 with a shared Yang shader or fixture and retain the batch capability test.
+rewrite src/cljc/dao/postgraphics/math.cljc G · Preserve EPSILON, reject! and finite-number? behavior when moving validation helpers. Retain direct geometry coverage.
+rewrite src/cljc/dao/postgraphics/path.cljc G/P · Move validation dependencies while preserving checked path construction for Canvas.
+rewrite src/cljc/dao/postgraphics/raster.cljc G/A · Move validation dependencies and keep the independent §7 CPU oracle.
+rewrite src/cljc/dao/postgraphics/constructed.cljc G/P · Replace binary/command-layouts and validation dependencies. Preserve checked construction for packing and both Canvas peers. Run constructed_audit_test.clj.
+rewrite src/cljc/dao/sdl3/events.cljc N · Decouple read-uint, read-i32 and read-f32 from the retired binary namespace while preserving SDL input decoding.
+rewrite native/jolt-wgpu/src/batch/ffi.rs N · Replace legacy-abi export guards and verify the surviving batch symbols.
+rewrite native/jolt-wgpu/src/events.rs N · Reconcile legacy-abi and legacy-headless-readback cfgs with surviving event tests.
+rewrite native/jolt-wgpu/src/surface.rs N · Reconcile legacy-abi and legacy-headless-readback cfgs with surviving surface tests.
+rewrite native/jolt-wgpu/probes/headless_readback.rs N/A · Port legacy FFI checks and readback coverage together with the Cargo legacy-headless-readback target gate.
+rewrite native/jolt-wgpu/README.md N · Update the legacy-abi and exports-legacy.darwin instructions at line 93 for batch exports.
+rewrite src/cljs/dao/postgraphics/web.cljs B/P · Keep browser shell, replace legacy GPU dispatch and wire Canvas to the supported software projection.
+rewrite src/cljs/dao/postgraphics/web/canvas.cljs P · Keep the Canvas peer and paint-3d!, remove frozen renderer/lowering dependencies.
+rewrite src/cljd/dao/postgraphics/flutter.cljd P · Keep backend honesty and Canvas shell while removing Flutter GPU entry points and legacy lowering references.
+rewrite src/cljd/dao/postgraphics/flutter/canvas.cljd P · Keep Canvas paint and software preflight coverage.
+rewrite src/cljd/dao/postgraphics/flutter/texture.cljd P · Preserve peer CPU texture and sampler helpers. Remove only GPU-owned branches identified by the signed inventory.
+rewrite pubspec.yaml P · Remove Flutter GPU dependency and shaderbundle registration when the GPU-only assets are retired.
+rewrite pubspec.lock P · Regenerate the pinned Flutter dependency lock as part of the standalone peer rebuild.
+rewrite android/app/src/main/AndroidManifest.xml P · Remove the Flutter GPU opt-in after the owner workload disposition and Canvas soak.
+rewrite src/jolt/dao/sdl3/sdl3.jolt N · Keep SDL host surface ownership and move the frozen Jolt ABI caller to the batch seam before the Mac demo and standalone rebuild.
+rewrite src/cljc/dao/gui/compiler.cljc B/P · P2 World emission and GUI Canvas evidence. Remove the flat-op producer at cutover with the GUI contract change.
+rewrite docs/design/dao.gui.v2.md B/P · Adopt the World-emission GUI contract at cutover.
+rewrite src/cljc/dao/postgraphics/terminal.cljc B/C · Keep cursor and presentation ownership. Reconcile legacy terminal tests during migration.
+rewrite native/jolt-wgpu/src/lib.rs N · Remove legacy cfg/include and wire helpers that have no batch callers.
+rewrite native/jolt-wgpu/src/context.rs N/S · Preserve isolation and readback behavior while removing baked shader includes and pipeline selection.
+rewrite native/jolt-wgpu/src/replay.rs N · Replace Layout-1/2 decoder and replay per §7, using the generic object tables and batch replay.
+rewrite native/jolt-wgpu/Cargo.toml N · Remove predecessor features and migrate dependent probe targets.
+rewrite native/jolt-wgpu/build.rs N · Keep batch export generation and remove the legacy export path.
+test-delete test/dao/postgraphics/binary_test.cljc N/W · Replace legacy wire round trips with flat_codec_test.cljc, command and batch ABI validation, and the independent Rust reader. Obsolete byte vectors can stay historical.
+test-migrate test/dao/postgraphics/flutter_cljd_test.cljd P/A · Canvas near-plane, normal transform, custom camera and text-baseline checks exercise surviving code. Keep or transplant these cases.
+test-migrate test/dao/postgraphics/flutter_test.cljd P · Retire Impeller and shaderbundle cases after ratification. Keep explicit-backend refusal, atomic fallback, clear, and last-image Canvas checks.
+test-migrate test/dao/postgraphics/font_test.cljc G/A · Yang text_test.cljc carries glyph metrics, shear and halo. Preserve the distinct nonfinite-ascent validation until equivalent coverage is proven.
+test-migrate test/dao/postgraphics/lowering_ordered_segments_test.cljc A/B · Composer authored-order and sealed-target hazard tests cover ordering. Preserve clear/camera transitions and empty depth clear cases pending a target-by-target mapping.
+test-migrate test/dao/postgraphics/lowering_test.cljc A/B/C · World/profile admission, composer and shared boundary cover candidate paths. Migrate pure predicates and independently map XR, TAA, SSAO, MSAA and validation refusal cases.
+test-keep test/dao/postgraphics/math_test.cljc G · Keep direct dao.postgraphics.math coverage and move the validation/EPSILON reference with the implementation. Yang scene tests exercise separate code.
+test-keep test/dao/postgraphics/packing_test.cljc G/P · Keep direct dao.postgraphics.packing coverage for both Canvas peers. Yang packing tests exercise separate code.
+test-migrate test/dao/postgraphics/path_test.cljc G/A · Yang ui_test.cljc covers winding, AA, geometry, dashes and stencil. Keep the checked construction contract until separately mapped.
+test-keep test/dao/postgraphics/raster_test.cljc G/A · §7 retains the CPU oracle. Yang raster_test.cljc has corresponding named checks, including CSM/SSAO and TAA. Retain direct coverage of the surviving dao raster implementation.
+test-migrate test/dao/postgraphics/terminal_async_accounting_test.cljc C/B · Shared boundary and portable terminal cover acceptance and presentation; preserve deadlines, pressure and retry/recovery cases exercised by the old terminal.
+test-migrate test/dao/postgraphics/terminal_test.cljc B/C · Portable terminal correlates generation/presentation. Keep cursor mint/rebind, transport-error, gap, end and close cases for the surviving driver.
+test-migrate test/dao/postgraphics/v3_compliance_repro_test.cljd P/G · Preserve direct Flutter Canvas text compliance. §9.5 A proves GPU text parity.
+test-migrate test/dao/postgraphics/w3_integration_test.cljc A/B/C · Yang UI, boundary and workload A carry portable drawing/custody; move standalone image-through-terminal and bitmap recovery coverage, including helpers imported from wgpu_renderer_test.cljc.
+test-migrate test/dao/postgraphics/w3_oracle_test.cljc G/A · Yang UI plus strict workload A transfer refs. Preserve independent bytecode, t45, bilinear and anisotropic oracles where the candidate only exercises full images.
+test-migrate test/dao/postgraphics/web/canvas_test.cljs P · Retain browser Canvas paint, clipping and whole-frame refusal tests while migrating away from v10 lowering.
+test-migrate test/dao/postgraphics/web/gpu_test.cljs B/A/D · dao.nao.wgpu web tests and parity cover dispatch, generation and several GPU capabilities. Move surviving feature/refusal coverage, including XR, compressed/external textures, before dropping old entry points.
+test-migrate test/dao/postgraphics/web_test.cljs P/B/C · Keep Canvas fallback, XR, iframe, host events and terminal lifecycle behavior in surviving shell tests.
+test-delete test/dao/postgraphics/wgpu_dispatch_check.jolt N · test/dao/nao/wgpu_batch_check.jolt replaces the dispatch smoke on the batch FFI. Migrate demo bindings and rerun the native dispatch gate.
+test-migrate test/dao/postgraphics/wgpu_renderer_test.cljc C/A/N · Boundary atlas/cache/eviction and batch lifecycle tests plus replay. Audit each still-supported XR, external texture, MSAA and target lifecycle assertion before retirement.
+test-delete test/dao/postgraphics/wgsl_test.cljc S/A · p1_shaders_test.cljc and p1_mesh_test.cljs exercise shared-source specialization and entry points, with rendered replay in A/B/C.
+caf383dff docs(collab): tracker — viewport contract implementation + shader alignment merged (fd3139a1b); U7 deletion re-run unblocked
+fd3139a1b merge: the viewport contract implementation + shader alignment — inline portals produce semantic scene roots (Architect ruling §9), Yang emission byte-identical to the frozen native path (PPM sha f761703cde01), SDL events decoupled; gates green
+aa25e4798 docs(gui.v2): commit the Architect §9 ruling (inline viewport scene contract) into the branch record
+116313738 Embed inline GUI viewport geometry and cameras under scoped World portals
+e570b3a38 Record U7 hold and reproduce inline viewport geometry loss
+3a53f89f0 Preserve resolved GUI text spans in World paragraphs across glyph batches
+46c399c0a Hold U7 at GUI World parity and record exact batch Metal readback
+3547d4b72 docs(collab): tracker — shader alignment achieved exact pixel identity (option a); U7 deletion unblocked
+
+exec
+/bin/zsh -lc "sed -n '998,1028p' src/cljc/dao/gui/compiler.cljc; head -15 collab/dao-postgraphics/*u7-gui-parity.clj; rg -n 'scene/panel|region/space|:quad3d' src/cljc/{dao/postgraphics,​yang/postgraphics} | grep -vE 'lowering|validation' | head -24; ls test/dao/nao/*gpu*" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 0ms:
+        {:keys [target/id quad3d]} attrs]
+    (when-not (and (keyword? id) (vector? quad3d) (= 4 (count quad3d))
+                   (every? #(and (vector? %) (= 3 (count %)) (every? number? %)) quad3d))
+      (throw (ex-info "A diegetic surface requires a keyword target ID and four 3D corners"
+                      {:path *evaluation-path*})))
+    (if (and (pos? width) (pos? height))
+      (let [content (compile-node (into [:stack] children)
+                                  (-> {} (tight :width width) (tight :height height))
+                                  (assoc ctx :abs-x 0 :abs-y 0 :translate-only? true))
+            ops (into (:flow content) (:overlay content))
+            pixel-size (fn [size]
+                         (let [floor (pg/mfloor size)]
+                           (if (< floor size) (inc floor) floor)))
+            target {:op/kind :target/push :target/id id
+                    :target/width (pixel-size width) :target/height (pixel-size height)}
+            regions (texture-regions ops quad3d width height)
+            surface-region {:op/kind :meta/region, ::authored-region? true,
+                            :region/space :world-3d, :quad3d quad3d,
+                            :local-size {:width width :height height},
+                            :op/meta (assoc (or metadata {:node-id id}) :target/id id
+                                            :interaction/path (:interaction/path ctx))}
+            pass (into [target] (remove #(= :meta/region (:op/kind %)) ops))]
+        ;; Targets inherit the active model and clip stacks. Render the
+        ;; texture before flow so the layout around the mesh cannot move or
+        ;; clip its texture contents.
+        (assoc box :flow
+               (into [{::offscreen-pass (conj pass {:op/kind :target/pop})}]
+                     (cond->> regions
+                       (or metadata (empty? regions)) (cons surface-region)))))
+      box)))
+
+(require '[dao.gui.compiler :as gui] '[dao.gui.interaction-test :as fixture] '[dao.postgraphics.world :as world])
+
+
+(let [form [:gui/rich-text {:width 30 :spans [{:text "A" :font-family :sans :italic? true :weight 700}
+                                              {:text "漢" :underline? true :color :accent}]}]
+      db {:gui/theme {:palette {:accent [1 0 0 1]}}}
+      caps (assoc fixture/capabilities :shape-text @#'fixture/fixture-shaper)
+      flat (gui/compile-ui form nil db caps)
+      w (gui/compile-world form nil db caps)
+      paragraphs (filter #(= :text/paragraph (:op/kind %)) (vals (:nodes w)))
+      actual (apply str (map :text (mapcat :runs paragraphs)))]
+  (prn :flat flat :paragraphs paragraphs :structural (world/structural-diagnostics w))
+  (prn :expected "A漢" :actual actual)
+  (assert (= "A漢" actual)))
+
+rg: src/cljc/​yang/postgraphics: No such file or directory (os error 2)
+src/cljc/dao/postgraphics/query.cljc:554:  "Build a raycast target from a `:scene/panel` node (cylinder or quad) and
+src/cljc/dao/postgraphics/world.cljc:1852:   :quad3d [(vecn 4 (vecn 3 num?)) :quad3d-invalid]
+src/cljc/dao/postgraphics/world.cljc:1891:   :scene/panel #{:content :anchor :pose :shape :radius-m :arc-rad :height-m
+src/cljc/dao/postgraphics/world.cljc:1892:                  :quad3d :local-size}
+src/cljc/dao/postgraphics/world.cljc:1912:   :scene/panel [:content :pose]
+src/cljc/dao/postgraphics/world.cljc:1979:           (when (= :scene/panel kind) [:scene/panels])
+src/cljc/dao/postgraphics/world.cljc:2399:   [:scene/panel :shape] [(fn [x] (contains? #{:cylinder :quad} x)) :panel-shape-invalid]
+src/cljc/dao/postgraphics/world.cljc:2457:      (when (= :scene/panel kind)
+src/cljc/dao/postgraphics/world.cljc:2459:          (rule (at :quad3d) :quad3d :field-required node (contains? node :quad3d))))
+test/dao/nao/wgpu_batch_check.jolt
+
+test/dao/nao/wgpu:
+batch_abi_test.cljc
+boundary_test.cljc
+command_test.cljc
+dependency_test.clj
+flat_codec_test.cljc
+open_gpu_test.cljc
+web_test.cljs
+word_test.cljc
+
+codex
+`feat/u7-complete` is at `caf383dff`, matching `origin/master`. I found the frozen PPM and verified its SHA-256. While mapping the interaction tests, I spotted a possible loss of panel dimensions when only a child is interactive. I’ll run that existing case through both compiler paths.
+exec
+/bin/zsh -lc "cat > /tmp/u7-complete-panel.clj <<'EOF'
+(require '[dao.gui.compiler :as gui] '[dao.gui.interaction-test :as fixture] '[dao.postgraphics.world :as world])
+(let [quad [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]
+      form [:gui/viewport-3d {:width 100 :height 50 :ops [fixture/viewport-camera]}
+            [:gui/diegetic-3d {:width 100 :height 50 :target/id ::fixture/screen :quad3d quad}
+             [:row [:rect {:width 50 :height 25}]
+              [:gui/button {:width 50 :height 25 :node-id ::fixture/surface-button :on-tap true}
+               [:rect {:width 50 :height 25}]]]]]
+      flat (gui/compile-ui form nil {} fixture/capabilities)
+      w (gui/compile-world form nil {} fixture/capabilities)
+      panel (first (filter #(= :scene/panel (:op/kind %)) (vals (:nodes w))))]
+  (prn :flat flat :world (:nodes w) :diagnostics (world/structural-diagnostics w))
+  (assert (= {:width 100 :height 50} (:local-size panel)) \"Panel lost its authored extent\")
+  (assert (= quad (:quad3d panel))))
+EOF
+clj -Sdeps '{:aliases {:gui-probe {:extra-paths [\"test\"]}}}' -M:gui-probe -i collab/dao-postgraphics/1798080584000-u7-gui-parity.clj -i collab/dao-postgraphics/1798081067000-u7-viewport.clj /tmp/u7-complete-panel.clj >/tmp/u7-complete-panel.log 2>&1; tail -6 /tmp/u7-complete-panel.log" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 4484ms:
+Execution error (AssertionError) at user/eval13750 (u7-complete-panel.clj:12).
+Assert failed: Panel lost its authored extent
+(= {:width 100, :height 50} (:local-size panel))
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-6663469575217738230.edn
+
+exec
+/bin/zsh -lc "tail -5 /tmp/u7-complete-panel.log; rg -n 'compile-tree|capabilities' test/dao/gui/interaction_test.cljc | head; cat deps.edn | grep -A8 ':test ' | head; ls -l /tmp/u7-before.ppm; git status --short" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 562ms:
+Assert failed: Panel lost its authored extent
+(= {:width 100, :height 50} (:local-size panel))
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-6663469575217738230.edn
+12:(def capabilities {:postgraphics/version 6, :viewport-size [400 400]})
+30:(defn- compile-tree
+32:  (gui/compile-ui root nil nil capabilities))
+44:  (let [frame (compile-tree tree)
+66:                            (lowering/lower-frame frame capabilities)))))
+70:                            (compile-tree (assoc-in tree [1 :offset] [0 110])))
+73:                               (compile-tree [:rect {:width 5, :height 5,
+86:  (let [nodes (:geometry-report (lowering/lower-frame (compile-tree tree) capabilities))
+145:        frame (compile-tree
+152:                  :nodes (:geometry-report (lowering/lower-frame frame capabilities))}
+           :test {:extra-paths ["test"]
+                  :extra-deps {io.github.cognitect-labs/test-runner
+                               {:git/tag "v0.5.1" :git/sha "dfb30dd"}
+                               ;; latte-kernel: the LaTTe proof assistant's kernel,
+                               ;; the differential oracle for the yang.clojure gap
+                               ;; program (pinned; MIT; dependency-free)
+                               latte-kernel/latte-kernel
+                               {:git/url "https://github.com/latte-central/latte-kernel"
+                                :git/sha "86fca0d1d054af005cb37395eae04500d45e6279"}}
+--
+-rw-r--r--@ 1 sto  wheel  3448320 Dec 24 02:33 /tmp/u7-before.ppm
+
+exec
+/bin/zsh -lc "grep '"'^:flat'"' /tmp/u7-complete-panel.log | tail -1; grep -E 'expected|equal-worlds' /tmp/u7-complete-panel.log | cut -c1-200; sed -n '550,582p' src/cljc/dao/postgraphics/query.cljc; head -14 test/dao/nao/wgpu/open_gpu_test.cljc; git status -sb" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 213ms:
+:flat [{:op/kind :target/push, :target/id :dao.gui.interaction-test/screen, :target/width 100, :target/height 50} {:op/kind :draw/fill-rect, :rect [0 0 50 25]} {:op/kind :transform/push, :translate [50 0]} {:op/kind :draw/fill-rect, :rect [0 0 50 25]} #:op{:kind :transform/pop} #:op{:kind :target/pop} {:op/kind :viewport/push, :rect [0 0 100 50]} {:op/kind :camera3d/set, :camera3d/projection :perspective, :camera3d/fov 90, :camera3d/near 1, :camera3d/far 10} {:op/kind :meta/region, :op/meta {:node-id :dao.gui.interaction-test/surface-button, :recognizers [{:recognizer/id [:dao.gui.interaction-test/surface-button :tap], :gesture/kind :tap, :machine :dao.gui.event/tap, :config {:join-after-accept false, :contact-loss :end, :count 1, :contacts {:min 1, :max 1}}, :arena {:priority 0, :mode :exclusive, :coexistence/group nil}}], :touch-action :auto, :interactive-events #{:tap}, :interaction/path [{:node-id :dao.gui.interaction-test/surface-button, :recognizers [{:recognizer/id [:dao.gui.interaction-test/surface-button :tap], :gesture/kind :tap, :machine :dao.gui.event/tap, :config {:join-after-accept false, :contact-loss :end, :count 1, :contacts {:min 1, :max 1}}, :arena {:priority 0, :mode :exclusive, :coexistence/group nil}}], :touch-action :auto, :interactive-events #{:tap}}], :op/precedence 8}, :region/space :world-3d, :local-size {:width 50, :height 25}, :quad3d [[1.0 0.0 -2.0] [2.0 0.0 -2.0] [2.0 0.5 -2.0] [1.0 0.5 -2.0]]} #:op{:kind :viewport/pop}] :world {:camera-2 {:op/kind :scene/camera, :id :camera-2, :projection :perspective, :near 1, :far 10, :vertical-fov-deg 90}, :portal-0 {:id :portal-0, :op/kind :view/portal, :root [:root/gui :scene-1], :camera :camera-2, :extent [100.0 50.0], :children [[:root/gui :scene-1]], :clip [:rect [0 0 100 50]]}, :rect-4 {:id :rect-4, :op/kind :vector/shape, :shape [:rect [0 0 50 25]], :fill [0.0 0.0 0.0 1.0]}, :panel-3 {:id :panel-3, :op/kind :scene/panel, :content :dao.gui.interaction-test/screen, :pose {:position [1.5 0.25 -2.0], :orientation [0.0 0.0 0.0 1.0]}, :shape :quad, :quad3d [[1.0 0.0 -2.0] [2.0 0.0 -2.0] [2.0 0.5 -2.0] [1.0 0.5 -2.0]], :local-size {:width 50, :height 25}, :children [[:root/gui :rect-4] [:root/gui :group-6] [:root/gui :region-7]]}, :scene-1 {:id :scene-1, :op/kind :scene/group, :units :metres, :children [[:root/gui :camera-2]]}, :viewport-8 {:id :viewport-8, :op/kind :ui/group, :children [[:root/gui :portal-0] [:root/gui :panel-3]], :clip [:rect [0 0 100 50]]}, :rect-5 {:id :rect-5, :op/kind :vector/shape, :shape [:rect [0 0 50 25]], :fill [0.0 0.0 0.0 1.0]}, :root {:id :root, :op/kind :ui/group, :children [[:root/gui :viewport-8]]}, :group-6 {:id :group-6, :op/kind :ui/group, :transform [:translate 50 0], :children [[:root/gui :rect-5]]}, :region-7 {:id :region-7, :op/kind :meta/region, :rect [0 0 50 25], :op/meta {:node-id :dao.gui.interaction-test/surface-button, :recognizers [{:recognizer/id [:dao.gui.interaction-test/surface-button :tap], :gesture/kind :tap, :machine :dao.gui.event/tap, :config {:join-after-accept false, :contact-loss :end, :count 1, :contacts {:min 1, :max 1}}, :arena {:priority 0, :mode :exclusive, :coexistence/group nil}}], :touch-action :auto, :interactive-events #{:tap}, :interaction/path [{:node-id :dao.gui.interaction-test/surface-button, :recognizers [{:recognizer/id [:dao.gui.interaction-test/surface-button :tap], :gesture/kind :tap, :machine :dao.gui.event/tap, :config {:join-after-accept false, :contact-loss :end, :count 1, :contacts {:min 1, :max 1}}, :arena {:priority 0, :mode :exclusive, :coexistence/group nil}}], :touch-action :auto, :interactive-events #{:tap}}], :op/precedence 0}}} :diagnostics []
+:expected "A漢" :actual "A漢"
+:flat [{:op/kind :draw3d/lines, :vertices [[0 0 -2] [1 0 -2]]}] [{:op/kind :draw3d/lines, :vertices [[0 0 -2] [2 0 -2]]}] :equal-worlds false :portals ({:id :portal-2, :op/kind :view/portal, :root [:r
+:flat [{:op/kind :draw3d/lines, :vertices [[0 0 -2] [1 0 -2]]}] [{:op/kind :draw3d/lines, :vertices [[0 0 -2] [2 0 -2]]}] :equal-worlds false :portals ({:id :portal-2, :op/kind :view/portal, :root [:r
+      mask-fn (assoc :mask-fn mask-fn))))
+
+
+(defn panel-target
+  "Build a raycast target from a `:scene/panel` node (cylinder or quad) and
+   an optional observation layer entry `{:order o :submission-index s}`.
+
+   When layer-entry is supplied the target enters the `:compositor` stratum
+   at that layer order and submission index; otherwise it enters `:eye-pass`
+   and participates in depth occlusion against 3D scene meshes."
+  ([node-id panel-node]
+   (panel-target node-id panel-node nil))
+  ([node-id panel-node layer-entry]
+   (let [stratum (if layer-entry :compositor eye-pass)
+         pose (:pose panel-node)
+         base (cond-> {:node-id node-id
+                       :stratum stratum
+                       :double-sided? (boolean (:double-sided? panel-node))
+                       :opacity (:opacity panel-node 1)}
+                (:occurrence panel-node) (assoc :occurrence (:occurrence panel-node))
+                (some? (:effective-z panel-node)) (assoc :effective-z (:effective-z panel-node))
+                (some? (:precedence panel-node)) (assoc :precedence (:precedence panel-node))
+                layer-entry (assoc :layer/order (:order layer-entry)
+                                   :submission-index (:submission-index layer-entry 0)))]
+     (case (:shape panel-node)
+       :cylinder
+       (let [r (double (:radius-m panel-node))
+             h (double (:height-m panel-node))
+             [px py pz] (:position pose)
+             ;; Conservative world-space AABB enclosing the posed cylinder.
+             reach (m/msqrt (+ (* r r) (* (/ h 2.0) (/ h 2.0))))]
+         (assoc base
+                :kind :cylinder
+(ns dao.nao.wgpu.open-gpu-test
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [dao.nao.wgpu :as wgpu]
+            [dao.stream :as stream]
+            [dao.stream.ringbuffer :as ring]))
+
+
+(def ^:private spec {:backend :mock})
+(def ^:private admission {:max-fact-bytes 131072 :max-diagnostic-bytes 4096})
+
+
+(defn- outcome
+  [result]
+## feat/u7-complete
+
+exec
+/bin/zsh -lc "sed -i '' 's/form nil {}/form nil nil/g' /tmp/u7-complete-panel.clj
+clj -Sdeps '{:aliases {:gui-probe {:extra-paths [\"test\"]}}}' -M:gui-probe -e \"(require 'dao.gui.interaction-test)(clojure.test/test-vars [#'dao.gui.interaction-test/diegetic-target-remaps-child-regions-into-world-space])\" /tmp/u7-complete-panel.clj > /tmp/u7-panel-exact.log 2>&1; tail -6 /tmp/u7-panel-exact.log
+clj ./bin/analyze-deps.clj >/tmp/u7-complete-deps.log 2>&1; tail -6 /tmp/u7-complete-deps.log" in /Users/sto/workspace/datomworld-u7-run
+exec
+/bin/zsh -lc 'clj -M:test -n dao.stream.flow-test -n dao.stream.pipe-test -n dao.stream.seq-test -n dao.sdl3.events-test -n yang.postgraphics.stage-test -n dao.nao.wgpu.open-gpu-test -n dao.gui.compiler-world-test > /tmp/u7-complete-focused.log 2>&1; tail -21 /tmp/u7-complete-focused.log' in /Users/sto/workspace/datomworld-u7-run
+exec
+/bin/zsh -lc "tail -6 /tmp/u7-panel-exact.log | cut -c1-160; tail -6 /tmp/u7-complete-deps.log | cut -c1-160; tail -5 /tmp/u7-complete-focused.log; git status -sb; sed -n '115,166p' tools/u7-retirement-audit.py" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 883ms:
+Execution error (AssertionError) at user/eval13667 (u7-complete-panel.clj:12).
+Assert failed: Panel lost its authored extent
+(= {:width 100, :height 50} (:local-size panel))
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-7185590970266458842.edn
+WARNING: Implicit use of clojure.main with options is deprecated, use -M ./bin/analyze-deps.clj
+Loading initial Timbre config from: :default
+Generating dependency graph...
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+## feat/u7-complete
+                 or (path.startswith(NATIVE) and path.endswith(".wgsl"))}
+    required = {replacements.get(path, path) for path, action in files.items() if action in KEEP}
+    missing = required - after_paths
+    if remaining or missing:
+        problems = [f"retirement path still present: {path}" for path in sorted(remaining)]
+        problems += [f"rewrite or coverage path missing: {path}" for path in sorted(missing)]
+        raise ValueError("\n".join(problems))
+
+    # Compare the isolated retirement range, including rewritten and newly added files.
+    changed = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                  "--name-only", "-z", before, after, "--").decode().split("\0")[:-1]
+    before_loc = after_loc = binary = 0
+    for path in changed:
+        old = loc(before, path) if path in before_paths else 0
+        new = loc(after, path) if path in after_paths else 0
+        before_loc += old or 0
+        after_loc += new or 0
+        if old is None or new is None:
+            binary += 1
+    deleted = [loc(before, path) for path, action in files.items() if action in DELETE]
+    gross = sum(count or 0 for count in deleted)
+    print(f"Audited commits: {before} -> {after}")
+    print(f"Manifest deletions: {len(deleted)} files, {gross} LOC, {deleted.count(None)} binary")
+    print(f"Changed-file LOC: {before_loc} before, {after_loc} after")
+    print(f"Actual whole-range LOC: {after_loc - before_loc:+d} net ({binary} binary changes)")
+    print("Pow ledger deletion paths absent. Native jolt-wgpu WGSL inventory empty.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--dry-run", nargs="?", const="HEAD", metavar="BASELINE")
+    modes.add_argument("--audit", nargs=2, metavar=("BEFORE", "AFTER"))
+    args = parser.parse_args()
+    before = revision(args.dry_run if args.audit is None else args.audit[0])
+    after = revision(args.audit[1]) if args.audit else None
+    if after:
+        try:
+            git("merge-base", "--is-ancestor", before, after)
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 1:
+                raise
+            raise ValueError("BEFORE must be an ancestor of AFTER") from None
+    manifest, files = load_manifest(after or before)
+    before_paths = tree(before)
+    verify_baseline(before, before_paths, manifest, files)
+    if after:
+        audit(before, after, before_paths, tree(after), files, manifest.get("test_replacements", {}))
+    else:
+        dry_run(before, files)
+
+
+
+ succeeded in 7011ms:
+DEPRECATED: Libs must be qualified, change codox => codox/codox (/Users/sto/.gitlibs/libs/latte-kernel/latte-kernel/86fca0d1d054af005cb37395eae04500d45e6279/deps.edn)
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing dao.gui.compiler-world-test
+
+Testing dao.nao.wgpu.open-gpu-test
+
+Testing dao.sdl3.events-test
+
+Testing dao.stream.flow-test
+
+Testing dao.stream.pipe-test
+
+Testing dao.stream.seq-test
+
+Testing yang.postgraphics.stage-test
+
+Ran 91 tests containing 865 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "tail -14 /tmp/u7-complete-focused.log; tail -8 /tmp/u7-complete-deps.log | cut -c1-120; git status -sb; python3 tools/u7-retirement-audit.py --audit origin/master HEAD >/tmp/u7-complete-audit.log 2>&1; grep -c 'retirement path still present' /tmp/u7-complete-audit.log; head -3 /tmp/u7-complete-audit.log" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 554ms:
+Testing dao.nao.wgpu.open-gpu-test
+
+Testing dao.sdl3.events-test
+
+Testing dao.stream.flow-test
+
+Testing dao.stream.pipe-test
+
+Testing dao.stream.seq-test
+
+Testing yang.postgraphics.stage-test
+
+Ran 91 tests containing 865 assertions.
+0 failures, 0 errors.
+WARNING: Implicit use of clojure.main with options is deprecated, use -M ./bin/analyze-deps.clj
+Loading initial Timbre config from: :default
+Generating dependency graph...
+## feat/u7-complete
+31
+Pow ledger verified at baseline: frozen browser baseline (exempt until retirement)
+Pow ledger verified at baseline: baked legacy native WGSL (deletion-class)
+U7 audit failed: retirement path still present: assets/shaders/simple_mesh.shaderbundle
+
+exec
+/bin/zsh -lc "cat > /tmp/u7-panel-routing.clj <<'EOF'
+(require '[dao.gui.compiler :as gui] '[dao.gui.interaction-test :as fixture] '[dao.postgraphics.world :as world])
+(let [button (fn [id] [:gui/button {:width 25 :height 25 :node-id id :on-tap true} [:rect {:width 25 :height 25}]])
+      spare [:rect {:width 25 :height 25}]
+      form (fn [right?]
+             [:gui/viewport-3d {:width 100 :height 50 :ops [fixture/viewport-camera]}
+              [:gui/diegetic-3d {:width 100 :height 50 :target/id ::fixture/screen
+                                 :quad3d [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]}
+               [:row (button ::a) (if right? spare (button ::b)) (if right? (button ::b) spare)]]])
+      pair (fn [f] (mapv #(f (form %) nil nil fixture/capabilities) [false true]))
+      quads (mapv (fn [ops] (some #(when (= ::b (get-in % [:op/meta :node-id])) (:quad3d %)) ops)) (pair gui/compile-ui))
+      [a b] (pair gui/compile-world)]
+  (prn :b-quads quads :equal-worlds (= a b) :diagnostics (mapv world/structural-diagnostics [a b]))
+  (assert (not= (first quads) (second quads)))
+  (assert (not= a b) \"Moving button B must change hit geometry\"))
+EOF
+clj -Sdeps '{:aliases {:gui-probe {:extra-paths [\"test\"]}}}' -M:gui-probe /tmp/u7-panel-routing.clj; tail -7 /tmp/u7-complete-deps.log | cut -c1-180; git status -sb" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 3584ms:
+Loading initial Timbre config from: :default
+:b-quads [[[0.5 0.0 -2.0] [1.0 0.0 -2.0] [1.0 0.5 -2.0] [0.5 0.5 -2.0]] [[1.0 0.0 -2.0] [1.5 0.0 -2.0] [1.5 0.5 -2.0] [1.0 0.5 -2.0]]] :equal-worlds true :diagnostics [[] []]
+Execution error (AssertionError) at user/eval13667 (u7-panel-routing.clj:14).
+Assert failed: Moving button B must change hit geometry
+(not= a b)
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-11220302228217875062.edn
+2. Reduce high-degree nodes:
+   - These namespaces have too many responsibilities
+   - Analyze internal clusters and extract into separate namespaces
+   - Minimize public API to essential entry points
+
+
+For detailed guidance, see docs/agents/malleability.md
+## feat/u7-complete
+
+exec
+/bin/zsh -lc "rg 'cycle|Circular|dao.stream.flow' /tmp/u7-complete-deps.log | head -8; mkdir -p build/u7-hold; cp /tmp/u7-{panel-routing.clj,complete-panel.clj,panel-exact.log,complete-focused.log,complete-deps.log,complete-audit.log} build/u7-hold/; git status -sb; rg 'Testing' /tmp/u7-complete-focused.log" in /Users/sto/workspace/datomworld-u7-run
+ succeeded in 241ms:
+  dao.stream.flow → dao.stream.flow → dao.stream.flow
+  dao.postgraphics.web.gpu.lifecycle (in:1, out:5)
+  dao.stream.flow (in:3, out:7)
+## feat/u7-complete
+Testing dao.gui.compiler-world-test
+Testing dao.nao.wgpu.open-gpu-test
+Testing dao.sdl3.events-test
+Testing dao.stream.flow-test
+Testing dao.stream.pipe-test
+Testing dao.stream.seq-test
+Testing yang.postgraphics.stage-test
+
+codex
+**U7 held on a non-mechanical GUI parity failure.** The baseline remains intact on `feat/u7-complete` at `caf383dff`.
+
+The authored-text and inline-viewport probes passed. A separate diegetic-panel regression reproduced on unchanged master.
+
+- A 100×50 panel inherits its interactive child’s 50×25 dimensions.
+- Moving a second button changes its flat hit geometry but produces identical Worlds, with zero structural diagnostics.
+
+The compiler loses interaction geometry at [compiler.cljc:2105](src/cljc/dao/gui/compiler.cljc#L2105).
+
+| Gate | Result |
+|---|---|
+| Focused JVM suites | 91 tests, 865 assertions, all passed |
+| Dependency analysis | Existing `dao.stream.flow` self-edge |
+| Frozen PPM | Expected SHA-256 verified |
+| Retirement audit | All 31 deletion paths remain |
+
+Reproduction probes and logs are preserved in `build/u7-hold/`.
+
+Per the stop instruction, no deletion, commit or push occurred. The post-retirement Mac guard remains pending.
+tokens used
+44,127
+**U7 held on a non-mechanical GUI parity failure.** The baseline remains intact on `feat/u7-complete` at `caf383dff`.
+
+The authored-text and inline-viewport probes passed. A separate diegetic-panel regression reproduced on unchanged master.
+
+- A 100×50 panel inherits its interactive child’s 50×25 dimensions.
+- Moving a second button changes its flat hit geometry but produces identical Worlds, with zero structural diagnostics.
+
+The compiler loses interaction geometry at [compiler.cljc:2105](src/cljc/dao/gui/compiler.cljc#L2105).
+
+| Gate | Result |
+|---|---|
+| Focused JVM suites | 91 tests, 865 assertions, all passed |
+| Dependency analysis | Existing `dao.stream.flow` self-edge |
+| Frozen PPM | Expected SHA-256 verified |
+| Retirement audit | All 31 deletion paths remain |
+
+Reproduction probes and logs are preserved in `build/u7-hold/`.
+
+Per the stop instruction, no deletion, commit or push occurred. The post-retirement Mac guard remains pending.
