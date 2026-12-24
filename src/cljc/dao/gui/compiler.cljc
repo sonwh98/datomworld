@@ -800,7 +800,7 @@
 
 
 (defn- shaped-text
-  [tag attrs constraints]
+  [tag attrs constraints ctx]
   (let [editor? (editor? tag)
         id (:gui/id attrs)
         _ (when (and editor? (nil? id))
@@ -840,14 +840,28 @@
         origin [(- left sx) (- top sy)]
         focused? (and editor? (or (:focused? attrs) (:focused? state)))
         caret (when focused? (text/caret-rect shape (second selection)))
-        color (:color (resolve-color typography) [0 0 0 1])
+        text-color (:color (resolve-color typography))
+        color (or text-color [0 0 0 1])
         draw (fn [rect fill] {:op/kind :draw/fill-rect :rect rect :color fill})
         ops (vec (concat
                    (when (and focused? selection)
                      (map #(draw % (or (token :palette :selection) [0.25 0.5 1 0.35]))
                           (range-rects shape selection)))
-                   (if (affine-profile?)
+                   (cond
+                     ;; Glyph batches can split or combine spans. Keep the logical
+                     ;; paragraph intact and use only unambiguous provider defaults.
+                     (::emit-world? ctx)
+                     (let [glyphs (:glyph-runs shape)
+                           defaults (when (= 1 (count glyphs))
+                                      (select-keys (first glyphs) [:font-family :weight :italic? :color]))]
+                       [{:op/kind :draw/text
+                         ::spans (mapv #(merge defaults %) spans)
+                         :color (or text-color (:color defaults) color)}])
+
+                     (affine-profile?)
                      (map #(assoc % :op/kind :draw/glyph-run) (:glyph-runs shape))
+
+                     :else
                      [{:op/kind :draw/text :text (apply str (map :text spans))
                        :position [0 0] :font-size (:font-size typography) :color color}])
                    (for [{:keys [underline? range color]} span-ranges
@@ -1045,7 +1059,7 @@
       :gui/grid (grid-layout attrs children (layout/box constraints attrs) ctx)
       :gui/stack (stack-layout attrs children (layout/box constraints attrs) ctx)
       (:gui/list :gui/table) (virtual-layout attrs (layout/box constraints attrs) ctx)
-      (:gui/rich-text :gui/text-area :gui/text-input) (shaped-text tag attrs constraints)
+      (:gui/rich-text :gui/text-area :gui/text-input) (shaped-text tag attrs constraints ctx)
       (:column :row :stack :gui/button)
       (let [layout-tag (if (= :gui/button tag) :stack tag)
             _ (when (= :gui/button tag)
@@ -1595,6 +1609,7 @@
    It returns :width, :height, :glyph-runs (v6 glyph payloads), :lines
    (maps with :range [start end], :y, :width, :height and optional
    :carets {offset x}), and :carets {offset [x y width height]}.
+   Glyph payloads need not repeat the source text. World runs use the resolved spans.
    Text offsets count Unicode scalars. Editors read [:gui/state id] from
    the snapshot and accept :gui/state overrides. Editor regions expose
    :text/geometry for dao.gui.text/step and IME placement.
@@ -1757,6 +1772,15 @@
     (let [clean (-> ff str/lower-case (str/replace #"[^a-z0-9]+" "-") (str/replace #"^-|-$" ""))]
       (keyword "font" (if (seq clean) clean "default")))
     :else :font/default))
+
+
+(defn- world-text-run
+  [span]
+  (cond-> {:text (str (or (:text span) ""))
+           :font (world-font-keyword (:font-family span))
+           :size (max 1 (or (:font-size span) 14))}
+    (integer? (:weight span)) (assoc :weight (:weight span))
+    (boolean? (:italic? span)) (assoc :italic? (:italic? span))))
 
 
 (defn- world-qualified-keyword
@@ -2191,33 +2215,18 @@
             (let [[st children] (world-flush-pending st children pending)
                   [px py] (or (:position op) [0 0])
                   [st id] (world-alloc-id st "text")
-                  run (cond-> {:text (str (or (:text op) ""))
-                               :font (world-font-keyword (:font-family op))
-                               :size (max 1 (or (:font-size op) 14))}
-                        (integer? (:weight op)) (assoc :weight (:weight op))
-                        (boolean? (:italic? op)) (assoc :italic? (:italic? op)))
+                  runs (if-let [spans (::spans op)]
+                         (mapv (fn [span]
+                                 (cond-> (world-text-run span)
+                                   (:color span) (assoc :color (world-color (:color span)))))
+                               spans)
+                         [(world-text-run op)])
                   node (cond-> {:id id
                                 :op/kind :text/paragraph
-                                :runs [run]
+                                :runs runs
                                 :fill (world-color (:color op))}
                          (not (and (zero? px) (zero? py)))
                          (assoc :transform [:translate px py]))]
-              (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
-                     {:shadow nil :backdrop nil :blend (:blend pending)}))
-
-            ;; Shaped glyph runs -> semantic :text/paragraph (zero atlas leaks)
-            (= :draw/glyph-run kind)
-            (let [[st children] (world-flush-pending st children pending)
-                  [st id] (world-alloc-id st "text")
-                  run (cond-> {:text (str (or (:text op) ""))
-                               :font (world-font-keyword (:font-family op))
-                               :size (max 1 (or (:font-size op) 14))}
-                        (integer? (:weight op)) (assoc :weight (:weight op))
-                        (boolean? (:italic? op)) (assoc :italic? (:italic? op)))
-                  node {:id id
-                        :op/kind :text/paragraph
-                        :runs [run]
-                        :fill (world-color (:color op))}]
               (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
                      {:shadow nil :backdrop nil :blend (:blend pending)}))
 
@@ -2316,7 +2325,7 @@
              *capabilities* capabilities
              *theme* (merge-with merge (:gui/theme snapshot) (:gui/theme props))
              *evaluation-path* []]
-     (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
+     (let [ctx {::emit-world? true, :translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
            constraints {:min-width 0, :max-width :unbounded,
                         :min-height 0, :max-height :unbounded}
            result

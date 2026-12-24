@@ -319,3 +319,32 @@
     (is (= :covered (:sink-coverage covered)))
     (is (= :descriptor-unsupported (get-in unsupported [:diagnostic :reason])))
     (is (= :definition-unresolved (get-in unresolved [:diagnostic :reason])))))
+
+
+(deftest geometry-only-shaping-preserves-rich-text-and-editor-content
+  (let [quad {:dst [0 0 10 20] :uv [0 0 1 1]}
+        glyph {:glyph/atlas ::atlas :glyph/mode :coverage :glyph/quads [quad]}
+        caps (assoc base-caps :shape-text
+                    (fn [request]
+                      (assoc ((:shape-text base-caps) request)
+                             :glyph-runs [glyph (assoc glyph :glyph/atlas ::fallback)]
+                             :carets {0 [0 0 1 20] 1 [10 0 1 20] 2 [20 0 1 20]}
+                             :lines [{:range [0 2] :y 0 :width 20 :height 20}])))
+        ui [:gui/rich-text {:width 30
+                            :spans [{:text "A" :font-family :sans :italic? true :weight 700}
+                                    {:text "漢" :underline? true :color :accent}]}]
+        db {:gui/theme {:palette {:accent [1 0 0 1]}}}
+        flat (compiler/compile-ui ui nil db caps)
+        w (compiler/compile-world ui nil db caps)
+        editor (compiler/compile-world [:gui/text-input {:gui/id :field :value "old" :font-size 18}]
+                                       nil {:gui/state {:field {:value "A漢" :selection [0 0]}}} caps)]
+    (is (= [[quad] [quad]] (mapv :glyph/quads (take 2 flat))))
+    (is (= {:op/kind :draw/fill-rect :rect [10 0 10 1] :color [1 0 0 1]} (last flat)))
+    (is (valid-world? w))
+    (is (= [[{:text "A" :font :font/sans :size 14 :italic? true :weight 700}
+             {:text "漢" :font :font/default :size 14 :color [1.0 0.0 0.0 1.0]}]]
+           (mapv :runs (nodes-of-kind w :text/paragraph))))
+    (is (= [[:rect [10 0 10 1]]] (mapv :shape (nodes-of-kind w :vector/shape))))
+    (is (valid-world? editor))
+    (is (= [[{:text "A漢" :font :font/default :size 18}]]
+           (mapv :runs (nodes-of-kind editor :text/paragraph))))))
