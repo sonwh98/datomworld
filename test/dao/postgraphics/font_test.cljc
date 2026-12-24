@@ -2,8 +2,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [dao.host.text :as text] [dao.host.bytes :as bytes]
             [dao.postgraphics.font :as font]
-            [dao.postgraphics.math :as m]
-            [dao.postgraphics.validation :as validation]))
+            [dao.postgraphics.math :as m]))
 
 
 (deftest scalar-advances-and-fallback
@@ -94,7 +93,7 @@
     (doseq [ascent ["bad" ##NaN]]
       (is (thrown-with-msg? #?(:cljd Object :cljs js/Error :jolt Exception :clj clojure.lang.ExceptionInfo)
                             #":atlas/ascent"
-            (validation/check-font-atlas! (assoc atlas :atlas/ascent ascent)))))))
+            (font/check-font-atlas! (assoc atlas :atlas/ascent ascent)))))))
 
 
 (deftest unified-atlas-snapshot-and-unicode-measurement

@@ -2,8 +2,7 @@
   (:require [clojure.test :refer [deftest is]]
             [dao.postgraphics.path :as p]
             [dao.postgraphics.constructed :as constructed]
-            [dao.postgraphics.math :as m]
-            [dao.postgraphics.validation :as v]))
+            [dao.postgraphics.math :as m]))
 
 
 (def white [1 1 1 1])
@@ -211,7 +210,7 @@
                                (sub (subvec c 0 2) (subvec a 0 2))))) (partition 3 vs))))
   (let [vs (fill [(contour [[10 10] [10.5 10] [10.5 20] [0 20] [0 10]])])]
     (is (seq vs))
-    (is (every? #(every? v/finite-number? %) vs))))
+    (is (every? #(every? m/finite-number? %) vs))))
 
 
 (deftest strict-segment-validation

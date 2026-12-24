@@ -5,8 +5,7 @@
    pixel and depth buffers are injected via put-pixel!/depth-get/depth-set!
    callbacks so each platform (web/canvas, flutter/canvas) owns its own arrays."
   (:require [dao.postgraphics.math :as math]
-            [dao.host.bytes :as bytes]
-            [dao.postgraphics.validation :as v]))
+            [dao.host.bytes :as bytes]))
 
 
 ;; ---------------------------------------------------------------------------
@@ -352,7 +351,7 @@
    {:keys [put-pixel! depth-get depth-set! viewport-w viewport-h clips
            depth-test? depth-write? shade-fn fast-color?]}]
   (let [raw-area (edge-fn (:x v0) (:y v0) (:x v1) (:y v1) (:x v2) (:y v2))]
-    (when (> (math/mabs raw-area) v/EPSILON)
+    (when (> (math/mabs raw-area) math/EPSILON)
       ;; Normalize to positive winding by swapping v1/v2 when needed, so
       ;; the top-left fill rule below applies consistently; both input
       ;; windings still rasterize identically.
@@ -420,9 +419,9 @@
             ;; (strict >, bias 0) otherwise — so seams render once, not
             ;; twice.
             top-left? (fn [dx dy] (or (> dy 0.0) (and (= dy 0.0) (< dx 0.0))))
-            bias0 (if (top-left? (- x1 x2) (- y1 y2)) (- v/EPSILON) 0.0)
-            bias1 (if (top-left? (- x2 x0) (- y2 y0)) (- v/EPSILON) 0.0)
-            bias2 (if (top-left? (- x0 x1) (- y0 y1)) (- v/EPSILON) 0.0)]
+            bias0 (if (top-left? (- x1 x2) (- y1 y2)) (- math/EPSILON) 0.0)
+            bias1 (if (top-left? (- x2 x0) (- y2 y0)) (- math/EPSILON) 0.0)
+            bias2 (if (top-left? (- x0 x1) (- y0 y1)) (- math/EPSILON) 0.0)]
         (loop [py (int min-y)]
           (when (<= py (int max-y))
             (loop [px (int min-x)]
@@ -788,7 +787,7 @@
    Returns nil outside the light frustum (outside is lit per v5 §5.2)."
   [world-to-shadow world-pos]
   (let [[x y z w] (math/clip-coords world-to-shadow world-pos)]
-    (when (> (double w) v/EPSILON)
+    (when (> (double w) math/EPSILON)
       (let [ndc-x (/ x w) ndc-y (/ y w) ndc-z (/ z w)]
         (when (and (<= -1.0 ndc-x 1.0) (<= -1.0 ndc-y 1.0) (<= 0.0 ndc-z 1.0))
           {:u (* 0.5 (+ 1.0 ndc-x)), :v (* 0.5 (- 1.0 ndc-y)), :depth ndc-z})))))
@@ -830,7 +829,7 @@
         gradient (math/msqrt (+ (math/mpow (double (nth world-to-shadow 0)) 2.0)
                                 (math/mpow (double (nth world-to-shadow 4)) 2.0)
                                 (math/mpow (double (nth world-to-shadow 8)) 2.0)))]
-    (if (or (< (math/mabs w) v/EPSILON) (< gradient v/EPSILON))
+    (if (or (< (math/mabs w) math/EPSILON) (< gradient math/EPSILON))
       0.0
       (* (double map-width) 0.5 (/ gradient (math/mabs w))))))
 
@@ -870,7 +869,7 @@
    down -z) through a column-major 16-vec inverse projection."
   [inv-projection x y z]
   (let [[cx cy cz cw] (math/clip-coords inv-projection [x y z])]
-    (when (> (double cw) v/EPSILON)
+    (when (> (double cw) math/EPSILON)
       [(/ cx cw) (/ cy cw) (/ cz cw)])))
 
 
@@ -952,7 +951,7 @@
                             (let [sp (sample-view i)
                                   sample-depth (view-depth sp)
                                   [cx cy cz cw] (math/clip-coords projection sp)]
-                              (and (> (math/mabs (double cw)) v/EPSILON)
+                              (and (> (math/mabs (double cw)) math/EPSILON)
                                    (let [sx (- (* (+ 1.0 (/ cx cw)) 0.5 (double w)) 0.5)
                                          sy (- (* (- 1.0 (/ cy cw)) 0.5 (double h)) 0.5)
                                          sz (/ cz cw)]

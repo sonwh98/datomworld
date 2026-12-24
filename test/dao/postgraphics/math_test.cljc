@@ -1,7 +1,6 @@
 (ns dao.postgraphics.math-test
   (:require [clojure.test :refer [deftest is testing]]
-            [dao.postgraphics.math :as math]
-            [dao.postgraphics.validation :as v]))
+            [dao.postgraphics.math :as math]))
 
 
 (def eps 1.0e-6)
@@ -263,16 +262,16 @@
 ;; ---------------------------------------------------------------------------
 
 (def clipped-vertex-valid?
-  (let [eps v/EPSILON]
+  (let [eps math/EPSILON]
     (fn [v]
       (and (>= (nth v 3) (- eps boundary-tol))
            (>= (nth v 2) 0.0)))))
 
 
 (def line-outside-by-w [0.0 0.0 1.0 0.0])
-(def line-inside [0.5 0.0 2.0 (* 2.0 v/EPSILON)])
-(def tri-inside-a [0.0 0.0 1.0 (* 2.0 v/EPSILON)])
-(def tri-inside-b [0.0 0.5 1.5 (* 3.0 v/EPSILON)])
+(def line-inside [0.5 0.0 2.0 (* 2.0 math/EPSILON)])
+(def tri-inside-a [0.0 0.0 1.0 (* 2.0 math/EPSILON)])
+(def tri-inside-b [0.0 0.5 1.5 (* 3.0 math/EPSILON)])
 
 
 (deftest near-plane-clipping-keeps-generated-vertices-in-front-of-both-planes
@@ -280,14 +279,14 @@
     (let [clipped-line (math/clip-line-near line-outside-by-w line-inside)]
       (is (= 2 (count clipped-line)))
       (is (every? clipped-vertex-valid? clipped-line))
-      (is (some #(and (> (nth % 3) v/EPSILON) (approx= v/EPSILON (nth % 3))) clipped-line))))
+      (is (some #(and (> (nth % 3) math/EPSILON) (approx= math/EPSILON (nth % 3))) clipped-line))))
   (testing "triangle clipping does not synthesize vertices with invalid w_c"
     (let [tris (math/clip-triangle-near line-outside-by-w
                                         tri-inside-a
                                         tri-inside-b)]
       (is (= 2 (count tris)))
       (is (every? clipped-vertex-valid? (mapcat seq tris)))
-      (is (some #(and (> (nth % 3) v/EPSILON) (approx= v/EPSILON (nth % 3))) (mapcat seq tris))))))
+      (is (some #(and (> (nth % 3) math/EPSILON) (approx= math/EPSILON (nth % 3))) (mapcat seq tris))))))
 
 
 (deftest clip-line-near-fully-inside
