@@ -1781,6 +1781,66 @@
   (when (contains? #{'+ '- '* '/ '= '< '>} sym) sym))
 
 
+;; A protocol is local to one compilation unit. Its methods are ordinary
+;; guest functions, so calls use the same descriptor and arity checks as
+;; defn. Each instance holds its own closures under protocol-qualified keys.
+(defn- method-key [protocol method]
+  (keyword (str protocol) (name method)))
+
+
+(defn- protocol-declaration? [form]
+  (and (seq? form) (= 'defprotocol (first form))))
+
+
+(defn- protocol-signatures [[_ protocol & specs]]
+  (check-def-name! 'defprotocol protocol)
+  (let [methods (if (string? (first specs)) (rest specs) specs)]
+    (reduce
+      (fn [signatures spec]
+        (when-not (seq? spec)
+          (reject! "Expected a protocol method" {:method spec}))
+        (let [[method params & more] spec]
+          (check-def-name! 'defprotocol method)
+          (when-not (and (vector? params) (seq params) (every? symbol? params)
+                         (not-any? #{'&} params)
+                         (or (empty? more) (and (= 1 (count more)) (string? (first more)))))
+            (reject! "Protocol methods require one fixed arity including a receiver" {:method spec}))
+          (when (contains? signatures method)
+            (reject! "Duplicate protocol method" {:method method}))
+          (assoc signatures method (count params))))
+      {} methods)))
+
+
+(defn- expand-protocol [form]
+  (if (protocol-declaration? form)
+    (let [protocol (second form)]
+      (for [[method arity] (sort-by first (protocol-signatures form))
+            :let [args (mapv #(symbol (str "arg" %)) (range arity))
+                  lookup (list 'dsg__get (first args) (method-key protocol method))]]
+        (with-meta (list 'defn method args (cons lookup args)) (meta form))))
+    [form]))
+
+
+(defn- reify-methods [env [protocol & methods]]
+  (let [signatures (get (::protocols env) protocol)]
+    (when-not signatures
+      (reject! "reify needs a protocol declared in this unit" {:protocol protocol}))
+    (let [implementations
+          (reduce
+            (fn [out spec]
+              (when-not (seq? spec)
+                (reject! "Expected a reify method" {:method spec}))
+              (let [[method params & body] spec]
+                (when-not (and (vector? params) (= (get signatures method) (count params))
+                               (symbol? (first params)) (not (contains? out method)))
+                  (reject! "Invalid or duplicate reify method" {:protocol protocol :method spec}))
+                (assoc out method (with-meta (list* 'fn params body) (meta spec)))))
+            {} methods)]
+      (when-not (= (count signatures) (count implementations))
+        (reject! "Missing reify method" {:protocol protocol}))
+      (into {} (map (fn [[method f]] [(method-key protocol method) f])) implementations))))
+
+
 (defn- compile-form*
   "Compile a Clojure form to Universal AST.
 
@@ -1827,6 +1887,7 @@
         ;; Special forms
         :else
         (case operator
+          reify (compile-form (reify-methods env operands) tail? env macro-env)
           ;; Lambda: (fn [params] body)
           fn (if (::convention env)
                (compile-av-fn (fn-arities operands) env tail? macro-env nil (source-meta form))
@@ -2065,7 +2126,12 @@
   ([forms tail?] (compile-program forms tail? nil))
   ([forms tail? opts]
    (run! check-program-symbols! forms)
-   (let [env (program-env forms opts)]
+   (let [declarations (filter protocol-declaration? forms)
+         protocols (into {} (map (juxt second protocol-signatures)) declarations)
+         forms (if (seq declarations) (mapcat expand-protocol forms) forms)
+         env (assoc (program-env forms opts) ::protocols protocols)]
+     (when-not (= (count protocols) (count declarations))
+       (reject! "Duplicate protocol declaration" {}))
      ;; A discarded definition must not become a lexical binding in the
      ;; following definitions. Descriptor entry and body closures both capture
      ;; their environment: retaining the previous descriptor here doubles its
@@ -2236,10 +2302,11 @@
 
 (defn top-level-names
   "The names `forms` define at the top level, in order: the second element
-   of each def/defn/defn-/defmacro head."
+   of each def/defn/defn-/defmacro head, including protocol dispatch functions."
   [forms]
   (into []
-        (comp (filter #(and (seq? %) (contains? top-defining-operators (first %))))
+        (comp (mapcat expand-protocol)
+              (filter #(and (seq? %) (contains? top-defining-operators (first %))))
               (map (comp strip-symbol-meta second)))
         forms))
 

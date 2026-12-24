@@ -2526,6 +2526,28 @@
     (if (= :yin.k/ok tag) payload [tag payload])))
 
 
+(deftest reify-protocol-dispatch
+  (let [program '[(defprotocol Step (step [self x]) (twice [self x]))
+                  (defn make-step [f]
+                    (reify Step
+                      (step [_ x] (f x))
+                      (twice [self x] (step self (step self x)))))
+                  (let [a (let [n 3] (make-step (fn [x] (+ n x))))
+                        b (make-step (fn [x] (* 2 x)))
+                        call step]
+                    [(call a 4) (step b 4) (twice a 4) (twice b 4)])]]
+    (is (= '[step twice make-step] (yang/top-level-names program)))
+    (is (= [7 8 10 16] (compile-program-and-run program)))
+    (testing "methods retain the sealed guest function after the factory returns"
+      (is (= [:yin.k/ok [7 8 10 16]] (run-library program)))))
+  (doseq [bad '[(reify Unknown (step [_ x] x))
+                (reify Step)
+                (reify Step (step [_] 0))
+                (reify Step (step [_ x] x) (step [_ x] x))]]
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (yang/compile-program ['(defprotocol Step (step [self x])) bad])))))
+
+
 (deftest nested-map-destructuring
   (is (= [1 [2 3] 4]
          (compile-and-run
