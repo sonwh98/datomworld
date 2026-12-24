@@ -279,21 +279,6 @@
   (flow/stateful transform {:pins pins :generation generation :members [] :bytes-used 0}))
 
 
-(defn evaluate
-  "Run a finite pipe with named stream declarations. For example,
-   (evaluate {:streams {:numbers items}}
-             (flow/pipe :numbers (stage generation pins) :results))
-   Bind items to a seqable or an ended reader. Place upstream stages before
-   the initialized terminal. Return all named vectors and flow settlement.
-
-   Records remain provisional until ::flow/disposition is :complete and the
-   multiset matches the expected artifact and diagnostic. On :partial commit
-   nothing, even if both records arrived. On :complete without an artifact
-   the consumer reports :premature-end."
-  [declarations expr]
-  (flow/evaluate declarations expr))
-
-
 (defn project
   "Contributor bindings are selected locally. Pass only semantic inputs and
    the pinned view to a contributor. The composer owns the device cursor."
