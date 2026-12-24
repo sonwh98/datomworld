@@ -513,7 +513,7 @@
 
 (deftest test-destructuring-rejections
   (testing "malformed and unsupported patterns are rejected explicitly"
-    (is (rejected? '(let [{:keys [a]} {:a 1}] a)) "map destructuring")
+    (is (rejected? '(let [{:keys a} {:a 1}] a)) "map destructuring")
     (is (rejected? '(let [[a &] [1]] a)) "& without binder")
     (is (rejected? '(let [[a & b c] [1]] a)) "binder after rest")
     (is (rejected? '(let [[a & b & c] [1]] a)) "two &")
@@ -522,7 +522,7 @@
     (is (rejected? '(let [[a :foo] [1]] a)) "unknown keyword")
     (is (rejected? '(let [[1] [1]] 1)) "literal target")
     (is (rejected? '(fn [a & r] a)) "variadic fn params")
-    (is (rejected? '(fn [{:keys [a]}] a)) "map param")
+    (is (rejected? '(fn [{:as [a]}] a)) "map param")
     (is (rejected? '(let [dsg__0 1] dsg__0)) "reserved prefix")))
 
 
@@ -621,7 +621,7 @@
 (deftest test-destructuring-rejections-more
   (is (rejected? '(let [[a & :as w] [1]] a)) "& followed by :as")
   (is (rejected? '(let [[a :as x/w] [1]] a)) ":as with a qualified symbol")
-  (is (rejected? '(let [[[a {:keys [b]}]] [[1 {:b 2}]]] a)) "nested map pattern")
+  (is (rejected? '(let [[[a {:keys [1]}]] [[1 {:b 2}]]] a)) "nested map pattern")
   (is (rejected? '(fn [[a] rest] a)) "helper bound as a later fn param")
   (is (rejected? '(fn [[a] first] a)))
   (is (rejected? '(fn [[a] empty?] a))))
@@ -896,7 +896,7 @@
     (is (rejected? '(loop [a] a)))
     (is (rejected? '(loop a a)))
     (is (rejected? '(loop [dsg__x 1] dsg__x)))
-    (is (rejected? '(loop [{:keys [a]} {}] a)))
+    (is (rejected? '(loop [{:keys [a] :or 1} {}] a)))
     (is (not (rejected? '(loop [] 1))))))
 
 
@@ -2524,6 +2524,24 @@
   [form]
   (let [[tag payload] (run-library [form])]
     (if (= :yin.k/ok tag) payload [tag payload])))
+
+
+(deftest nested-map-destructuring
+  (is (= [1 [2 3] 4]
+         (compile-and-run
+           '(let [{{:keys [x]} :inner [a & tail] :items}
+                  {:items [1 2 3] :inner {:x 4}}]
+              [a tail x]))))
+  (is (= [nil false 6]
+         (compile-and-run
+           '(let [n 5 {:keys [a b c] :or {a 1 b 2 c (+ n 1)}} {:a nil :b false}]
+              [a b c]))))
+  (is (= 2 (compile-and-run '(loop [{:keys [x]} {:x 1}]
+                               (if (< x 2) (recur {:x 2}) x)))))
+  (is (= [7 nil {:ns/id 7}]
+         (lib '((fn [[{:keys [ns/id] :as row} & tail]] [id tail row]) [{:ns/id 7}]))))
+  (is (= [8 3] (lib '(let [f (fn [{{:keys [a] :or {a 8}} :inner}] a)]
+                       [(f {}) (f {:inner {:a 3}})])))))
 
 
 (deftest library-set-intersection
