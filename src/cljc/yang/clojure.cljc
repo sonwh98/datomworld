@@ -886,6 +886,7 @@
     (let [name (case (namespace sym)
                  nil sym
                  "clojure.core" (symbol (name sym))
+                 "clojure.set" (when (= sym 'clojure.set/intersection) 'intersection)
                  nil)]
       (when (contains? core-module/source-names name)
         name))))
