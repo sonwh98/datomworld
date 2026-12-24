@@ -15,24 +15,25 @@
 
 (defn- run-pipe
   [input]
-  (flow/evaluate {:streams {:numbers input}}
-                 (flow/pipe :numbers (gpu/stage 7 pins) :results)))
-
-
-(defn- consume
-  [{out :results ::engine/keys [disposition]}]
-  (let [tags (frequencies (map first out))]
-    (cond
-      (not= :complete disposition) {:verdict :partial :commits []}
-      (not (contains? tags :artifact)) {:verdict :premature-end :commits []}
-      (= {:artifact 1 :diagnostic 1} tags) {:verdict :complete :commits out}
-      :else {:verdict :invalid-output :commits []})))
+  (gpu/evaluate {:streams {:numbers input}}
+                (flow/pipe :numbers (gpu/stage 7 pins) :results)))
 
 
 (defn- reduce-items
   [items]
   (reduce (fn [result item] (gpu/transform (::engine/state result) item))
           {::engine/state (:init (gpu/stage 7 pins))} items))
+
+
+(defn- consume
+  "Commit only the expected multiset after complete settlement."
+  ([result] (consume result (::engine/emit (reduce-items [complete]))))
+  ([{out :results ::engine/keys [disposition]} expected]
+   (cond
+     (not= :complete disposition) {:verdict :partial :commits []}
+     (not-any? #(= :artifact (first %)) out) {:verdict :premature-end :commits []}
+     (= (frequencies expected) (frequencies out)) {:verdict :complete :commits out}
+     :else {:verdict :invalid-output :commits []})))
 
 
 (deftest lossless-output
@@ -52,8 +53,8 @@
                      {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
                      (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
           stage (assoc (gpu/stage 7 pins) :fn transform)
-          result (flow/evaluate {:streams {:numbers items :results sink}}
-                                (flow/pipe :numbers stage :results))
+          result (gpu/evaluate {:streams {:numbers items :results sink}}
+                               (flow/pipe :numbers stage :results))
           [artifact diagnostic] (:results baseline)]
       (is (= :complete (::engine/disposition baseline) (::engine/disposition result)))
       (is (= (count items) @calls))
@@ -75,8 +76,8 @@
                  (if (= :diagnostic (first record))
                    {:dao.stream/outcome :dao.stream/full}
                    (do (swap! accepted conj record) {:dao.stream/outcome :dao.stream/ok}))))
-        result (flow/evaluate {:streams {:numbers [complete] :results sink}}
-                              (flow/pipe :numbers (gpu/stage 7 pins) :results))]
+        result (gpu/evaluate {:streams {:numbers [complete] :results sink}}
+                             (flow/pipe :numbers (gpu/stage 7 pins) :results))]
     (is (= :partial (::engine/disposition result)))
     (is (= :sink-fault (::engine/reason result)))
     (is (= [artifact] @accepted))
@@ -89,8 +90,11 @@
 (deftest commit-gate
   (let [result (run-pipe [complete])
         [artifact diagnostic] (:results result)]
-    (doseq [out [[artifact] [artifact diagnostic diagnostic] [artifact artifact diagnostic]]]
+    (doseq [out [[artifact] [artifact diagnostic diagnostic] [artifact artifact diagnostic]
+                 [artifact [:diagnostic {:status :ok :source :wrong}]]
+                 [(assoc-in artifact [1 :output] :wrong) diagnostic]]]
       (is (empty? (:commits (consume (assoc result :results out))))))
+    (is (= {:verdict :premature-end :commits []} (consume (assoc result :results [diagnostic]))))
     (is (= :complete (:verdict (consume (assoc result :results [diagnostic artifact])))))
     (is (empty? (:commits (consume (assoc result ::engine/disposition :partial)))))))
 
@@ -114,8 +118,8 @@
                        [_ record]
                        (swap! published conj record)
                        {:dao.stream/outcome :dao.stream/ok}))
-            result (flow/evaluate {:streams {:numbers items :results writer}}
-                                  (flow/pipe :numbers (gpu/stage 7 pins) :results))]
+            result (gpu/evaluate {:streams {:numbers items :results writer}}
+                                 (flow/pipe :numbers (gpu/stage 7 pins) :results))]
         (is (= :after-seal (fault-reason items)))
         (is (= :partial (::engine/disposition result)))
         (is (= :producer-fault (::engine/reason result)))
@@ -178,6 +182,7 @@
     (is (stream/valid-outcome? :next gap))
     (is (= [:dao.stream/oldest] @anchors))
     (is (= [:dao.stream/oldest] @reads))
+    (is (= [] (:numbers result)))
     (is (= :partial (::engine/disposition result)))
     (is (= :producer-fault (::engine/reason result)))
     (is (= [] (:results result)))
@@ -188,7 +193,7 @@
   (let [payload {:kind :complete :generation 7
                  :members [{:id :indices :kind :indices :dependencies [:mesh] :value [0 1 2]} member]}
         result (run-pipe [payload])
-        [[_ artifact] diagnostic] (:commits (consume result))
+        [[_ artifact] diagnostic] (:commits (consume result (::engine/emit (reduce-items [payload]))))
         artifacts (:artifacts artifact)]
     (is (= :complete (::engine/disposition result)))
     (is (= [1 2 3] (:mesh artifacts)))
@@ -202,8 +207,14 @@
   (let [seen (atom [])
         unwrap (fn [item] (swap! seen conj item) (:payload item))
         input [{:payload member} :seal :complete {:payload seal}]
-        result (flow/evaluate {:streams {:numbers input}}
-                              (flow/pipe :numbers unwrap (gpu/stage 7 pins) :results))]
-    (is (= [{:payload member} {:payload seal}] @seen))
-    (is (= :complete (::engine/disposition result)))
-    (is (= (:results (run-pipe [complete])) (:commits (consume result))))))
+        terminal (gpu/stage 7 pins)]
+    (doseq [[named? expr] [[false (flow/pipe :numbers unwrap terminal :results)]
+                           [true (flow/pipe :numbers unwrap :members terminal :results)]]]
+      (is (empty? @seen))
+      (let [result (gpu/evaluate {:streams {:numbers input}} expr)]
+        (is (= input (:numbers result)))
+        (when named? (is (= [member seal] (:members result))))
+        (is (= [{:payload member} {:payload seal}] @seen))
+        (is (= :complete (::engine/disposition result)))
+        (is (= (:results (run-pipe [complete])) (:commits (consume result)))))
+      (reset! seen []))))
