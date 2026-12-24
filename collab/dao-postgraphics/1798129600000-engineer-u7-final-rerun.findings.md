@@ -431,3 +431,132 @@ Pow ledger deletion paths absent. Native jolt-wgpu WGSL inventory empty.
 ```
 
 I stopped at the contract conflict before changing consumers or rerunning the runtime suites. Editing the audit to accept a different inventory, disguising the strings, or excluding records from the requested grep would not demonstrate the required result. Keep the baseline unmerged. The owner’s §9.5 Mac run remains pending.
+
+## HOLD #5 resolution — executable consumer cutover
+
+The orchestrator refined the scope to executable code. The reference hold clears at `bf03eb184` on `feat/u7-final-re-run`. The historical inventory and all action rows remain intact. The manifest's test_replacements map tracks four test renames and the Jolt runner uses the new names. No master or merge operation was performed.
+
+### Scoped grep proof
+
+The command below ran from the repository root after the implementation commit. It includes comments, strings and build inputs. The exact retired Jolt namespace is qualified to distinguish it from the surviving Yang module and terminal subnamespace.
+
+```sh
+git grep -nE 'postgraphics\.(binary|wgsl|lowering|validation|wgpu-renderer|mock-wgpu|web\.(gpu|pipeline|wgsl)|flutter\.gpu)|dao\.postgraphics\.wgpu([^[:alnum:]_.-]|$)|web/gpu|legacy-abi|legacy-headless-readback|exports-legacy\.darwin|simple_mesh\.(shaderbundle|vert|frag)|compile-shaders\.sh|postgraphics/(binary|wgsl|lowering|validation|wgpu_renderer|mock_wgpu|wgpu\.jolt|flutter/gpu)|wgpu[_-]dispatch[_-]check|jolt_wgpu_(create_[[:alnum:]_]+|destroy_[[:alnum:]_]+|write_[[:alnum:]_]+|layout_version|extension_bits|enable_extensions|device_epoch|query_capabilities|submit_frame|resize|poll|test_readback)\b' -- src test native tools ':!tools/u7-retirement-manifest.json' ':!*.md' ':!*.edn'
+```
+
+Standard output was empty (0 bytes). Git returned 1 for no matches.
+
+```text
+```
+
+A separate scan using the deleted paths and namespaces derived from the manifest also returned no matches in executable files, including the demos and benchmarks.
+
+### Disposition of the original 38 matching lines
+
+Each count refers to a line in the original failure list. A line with multiple imports counts once. Removal counts include imports used only by obsolete mock drivers. The replacement tests still exercise the portable behavior.
+
+| Original file | Ported | Deleted | Reworded | Disposition |
+|---|---:|---:|---:|---|
+| .w5e/e3-prod-abi.clj | 0 | 1 | 0 | Superseded export probe |
+| .w5e/e3-smoke.clj | 0 | 1 | 0 | Superseded dispatch probe |
+| .w5e/w5e-e3.clj | 0 | 3 | 0 | Retired descriptor experiment |
+| bench/postgraphics/p0_w2.cljc | 0 | 4 | 0 | Retired command layout benchmark |
+| bench/postgraphics/p2_w2.cljc | 0 | 2 | 0 | Retired comparison arms, reader and task |
+| demo/postgraphics_input.cljc | 1 | 0 | 0 | Shared scalar payloads and portable frame loop |
+| demo/postgraphics_input.jolt | 2 | 0 | 0 | Batch program, render pass and readback |
+| demo/postgraphics_input_check.cljc | 1 | 1 | 0 | SDL payloads ported, renderer stub removed |
+| demo/postgraphics_mac.jolt | 0 | 3 | 0 | Retired layout-specific window demo and task. The input demo keeps live SDL and pixel checks |
+| test/datomworld/demo/window_resize_test.clj | 1 | 1 | 0 | SDL fixtures ported, encoder mock removed. Verify actual resize, input deferral and frame extents |
+| test/datomworld/demo/windowed_skip_test.clj | 0 | 5 | 0 | Removed native stubs and aliases. Test retry, quit, recovery, skip limits and terminal geometry directly |
+| tools/chez-android/live-encode.clj | 0 | 3 | 0 | Retired wire capture |
+| tools/earth-moon-android/render.clj | 3 | 0 | 0 | Shared headless Jolt driver |
+| tools/earth-moon-app/encode.clj | 0 | 1 | 0 | Removed precomputed command pack and C player. Build delegates to the live Android launcher |
+| tools/earth-moon-linux/render.clj | 3 | 0 | 0 | Shared headless driver, orbit checks and RGBA output |
+| tools/earth-moon-windows/render.clj | 2 | 0 | 0 | Shared batch readback with JVM PNG conversion |
+| Total | 13 | 25 | 0 | 38 |
+
+Additional changes outside those 38 lines include rewording the asset conversion comment, removing unlinked predecessor probes and the Win32 layout demo, and switching the iOS build to the live launcher. The simulator registration gate now checks eight exports, initial facts and GC controls. The old fixed-record poll and pipeline readback cases are retired. The iOS launcher uses its own capture and test modes. The old frame-count option is no longer available. Windows headless capture now needs Babashka and Jolt.
+
+### Gate results
+
+`clojure -M:test -n yang.postgraphics.stage-test -n dao.stream.pipe-test -n dao.stream.flow-test`
+
+```text
+Ran 61 tests containing 535 assertions.
+0 failures, 0 errors.
+```
+
+`clojure -M:test -n dao.gui.compiler-world-test -n dao.gui.compiler-test`
+
+```text
+Ran 57 tests containing 388 assertions.
+0 failures, 0 errors.
+```
+
+`clojure -M:test -n dao.postgraphics.math-test -n dao.postgraphics.packing-test -n dao.postgraphics.raster-test -n dao.postgraphics.font-test -n dao.postgraphics.path-test`
+
+```text
+Ran 137 tests containing 865 assertions.
+0 failures, 0 errors.
+```
+
+`clojure -M:test -n datomworld.demo.window-resize-test -n datomworld.demo.windowed-skip-test -n dao.postgraphics.canvas-projection-test -n dao.postgraphics.canvas-ordered-segments-test -n dao.postgraphics.batch-ownership-test`
+
+```text
+Ran 52 tests containing 263 assertions.
+0 failures, 0 errors.
+```
+
+The requested JVM suites total 255 tests and 1,788 assertions. Including adjacent coverage gives 307 tests and 2,051 assertions.
+
+`bb build:jolt-wgpu`
+
+```text
+   Compiling jolt-wgpu v0.1.0 (/Users/sto/workspace/datomworld-u7-final/native/jolt-wgpu)
+    Finished `release` profile [optimized] target(s) in 3.27s
+```
+
+`"$JOLT_HOME/bin/jolt" -Srepro -M:jolt:jolt-test test/dao/nao/wgpu_batch_check.jolt`
+
+```text
+P3U2_JOLT_CHECK [:dao.nao.wgpu/ready :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/readback-ready :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/presented :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/readback-ready :dao.nao.wgpu/closed]
+```
+
+Nine submissions completed with one presentation and two ready readbacks.
+
+`bb src/dev/cljd_agg.clj --only dao.postgraphics.flutter-test,dao.postgraphics.flutter-cljd-test,dao.postgraphics.v3-compliance-repro-test`
+
+```text
+Compilation succeeded - Bravissimo! 👏 @21:49:13
+00:00 +16: All tests passed!
+```
+
+`clojure -M demo/postgraphics_input_check.cljc`
+
+```text
+INPUT_GUI_DRIVER_CHECK PASS retry-exit frame-budget close
+```
+
+The first headless input pass lacked the required stencil reference. After setting it to zero, `"$JOLT_HOME/bin/jolt" -Srepro -M:jolt demo/postgraphics_input.jolt --headless --frames 2` passed.
+
+```text
+INPUT_GUI_HEADLESS frames=2 skipped=0 surface=SURF_HEADLESS sdl-polls=0 sdl-events=0 rect-moved=PASS clear-toggled=PASS pixel=PASS readback=offscreen-identical-scene avg-present-ms=1595.0
+```
+
+The new shared file helpers also passed a four-byte RGBA round trip under Jolt. Platform launchers and browser tests were not run. The input check does not establish Earth/Moon pixel identity. **§9.5 is pending the owner’s Mac run against the surviving path.**
+
+### LOC audit
+
+`python3 tools/u7-retirement-audit.py --audit ea2c05241 bf03eb184`
+
+```text
+Pow ledger verified at baseline: frozen browser baseline (exempt until retirement)
+Pow ledger verified at baseline: baked legacy native WGSL (deletion-class)
+Audited commits: ea2c052419a0a175b88d2c4b0901609003467390 -> bf03eb1842e572f493d2b92c8453a157170e8c78
+Manifest deletions: 31 files, 12746 LOC, 1 binary
+Changed-file LOC: 66102 before, 37257 after
+Actual whole-range LOC: -28845 net (1 binary changes)
+Pow ledger deletion paths absent. Native jolt-wgpu WGSL inventory empty.
+```
+
+Projected and actual gross manifest deletions match at 12,746 LOC, 31 files and one binary. The whole range removes another 16,099 net lines. This measurement ends at the code commit before this report.
