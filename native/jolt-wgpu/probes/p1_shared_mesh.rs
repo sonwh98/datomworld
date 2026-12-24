@@ -133,6 +133,7 @@ fn shared_mesh_matches_cpu_samples() {
     };
     let texture = |size, format, usage| {
         device.create_texture(&TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: None,
             size,
             mip_level_count: 1,
@@ -228,11 +229,11 @@ fn shared_mesh_matches_cpu_samples() {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &[VertexBufferLayout {
+                buffers: &[Some(VertexBufferLayout {
                     array_stride: 48,
                     step_mode: VertexStepMode::Vertex,
                     attributes: &attributes,
-                }],
+                })],
             },
             fragment: Some(FragmentState {
                 module: &shader,
@@ -342,7 +343,9 @@ fn shared_mesh_matches_cpu_samples() {
             },
             SIZE,
         );
-        let submission = queue.submit([encoder.finish()]);
+        let submission = queue
+            .submit([encoder.finish()])
+            .expect("native submission rejected");
         let slice = readback.slice(..);
         let (tx, rx) = mpsc::channel();
         slice.map_async(MapMode::Read, move |result| tx.send(result).unwrap());
@@ -354,7 +357,7 @@ fn shared_mesh_matches_cpu_samples() {
             })
             .unwrap();
         rx.recv_timeout(timeout).unwrap().unwrap();
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().unwrap();
         let mut max_diff = 0.0_f32;
         assert_eq!(expected.len(), pixels.len() * 2);
         for (xy, reference) in pixels.chunks_exact(2).zip(expected.chunks_exact(4)) {

@@ -190,6 +190,7 @@ fn configuration(
         );
     }
     Ok(wgpu::SurfaceConfiguration {
+        color_space: Default::default(),
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
         width: w,
@@ -535,6 +536,7 @@ mod tests {
     #[test]
     fn opaque_unorm_configuration_without_display() {
         let mut caps = wgpu::SurfaceCapabilities {
+            format_capabilities: vec![],
             formats: vec![
                 wgpu::TextureFormat::Bgra8UnormSrgb,
                 wgpu::TextureFormat::Bgra8Unorm,
@@ -558,6 +560,25 @@ mod tests {
             r#"W0A_CHECK {"check":"window_configuration_policy","status":"pass","cases":3,"display_attached":false}"#
         );
     }
+    #[test]
+    fn metal_transparency_requires_premultiplied_support() {
+        use wgpu::CompositeAlphaMode::{PostMultiplied, PreMultiplied};
+        let caps = wgpu::SurfaceCapabilities {
+            formats: vec![wgpu::TextureFormat::Bgra8Unorm],
+            present_modes: vec![wgpu::PresentMode::Fifo],
+            alpha_modes: vec![PreMultiplied],
+            ..Default::default()
+        };
+        let config = configuration(&caps, 1, 1, Some(PreMultiplied)).unwrap();
+        assert_eq!(config.alpha_mode, PreMultiplied);
+        assert_eq!(
+            configuration(&caps, 1, 1, Some(PostMultiplied))
+                .unwrap_err()
+                .0,
+            -8
+        );
+    }
+
     #[test]
     fn acquisition_refusals_without_display() {
         use wgpu::CurrentSurfaceTexture::*;
@@ -619,6 +640,7 @@ mod tests {
     #[test]
     fn layout2_inherit_only_alpha_returns_minus_8() {
         let caps = wgpu::SurfaceCapabilities {
+            format_capabilities: vec![],
             formats: vec![wgpu::TextureFormat::Rgba8Unorm],
             present_modes: vec![wgpu::PresentMode::Fifo],
             alpha_modes: vec![wgpu::CompositeAlphaMode::Inherit],

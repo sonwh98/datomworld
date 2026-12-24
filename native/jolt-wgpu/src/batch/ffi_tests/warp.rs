@@ -113,6 +113,7 @@ fn integer_compute(device: &Device, queue: &Queue) {
     };
     let texture = |format, usage| {
         device.create_texture(&TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("U4 integer compute"),
             size,
             mip_level_count: 1,
@@ -201,7 +202,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         },
         size,
     );
-    let submission_index = queue.submit([encoder.finish()]);
+    let submission_index = queue
+        .submit([encoder.finish()])
+        .expect("native submission rejected");
     let slice = staging.slice(..);
     let (sender, receiver) = mpsc::channel();
     slice.map_async(MapMode::Read, move |result| sender.send(result).unwrap());
@@ -214,7 +217,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         .unwrap();
     receiver.recv_timeout(timeout).unwrap().unwrap();
     {
-        let bytes = slice.get_mapped_range();
+        let bytes = slice.get_mapped_range().unwrap();
         assert_eq!(&*bytes, expected.map(u32::to_le_bytes).as_flattened());
     }
     staging.unmap();

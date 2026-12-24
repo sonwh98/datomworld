@@ -16,12 +16,12 @@ pub(crate) struct Context {
     /// Readbacks whose mapping has not fired yet: (request, epoch).
     awaiting: Vec<(u64, u32)>,
     staging: u64,
-    /// Set when a dispatch was attempted and its acceptance stays unproven.
-    isolated: Option<String>,
     #[cfg(test)]
     panic_next_submit: bool,
     #[cfg(test)]
     fail_next_present: bool,
+    #[cfg(test)]
+    destroy_next_staging: bool,
 }
 
 struct SharedDevice {

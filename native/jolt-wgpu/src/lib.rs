@@ -21,6 +21,10 @@ fn gpu_instance() -> wgpu::Instance {
     let descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
     #[cfg(not(target_os = "windows"))]
     let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    let mut descriptor = descriptor;
+    descriptor
+        .flags
+        .remove(wgpu::InstanceFlags::STRICT_WEBGPU_COMPLIANCE);
     wgpu::Instance::new(descriptor)
 }
 #[allow(dead_code)] // Used by ABI fixture readers.

@@ -259,11 +259,11 @@ mod mac {
         ) -> Self {
             let attributes =
                 vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32x3,3=>Float32x4];
-            let layout = [VertexBufferLayout {
+            let layout = [Some(VertexBufferLayout {
                 array_stride: 48,
                 step_mode: VertexStepMode::Vertex,
                 attributes: &attributes,
-            }];
+            })];
             let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: None,
@@ -377,6 +377,7 @@ mod mac {
         // Exclude the AO inset and dark clear color.
         let count = slice
             .get_mapped_range()
+            .unwrap()
             .chunks_exact(3840)
             .take(440)
             .flat_map(|row| row.chunks_exact(4))
@@ -437,6 +438,7 @@ mod mac {
 
         let texture = |size, format, usage, view_formats: &[TextureFormat]| {
             device.create_texture(&TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: None,
                 size,
                 mip_level_count: 1,
@@ -767,9 +769,11 @@ mod mac {
                     SIZE,
                 );
             }
-            queue.submit([encoder.finish()]);
+            queue
+                .submit([encoder.finish()])
+                .expect("native submission rejected");
             if let Some(f) = frame {
-                f.present();
+                queue.present(f);
                 presented += 1;
             } else {
                 std::thread::sleep(Duration::from_millis(16));

@@ -18,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("headless-color"),
         size,
         mip_level_count: 1,
@@ -72,7 +73,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         size,
     );
-    queue.submit([encoder.finish()]);
+    queue
+        .submit([encoder.finish()])
+        .expect("native submission rejected");
     let (tx, rx) = std::sync::mpsc::channel();
     buffer
         .slice(..)
@@ -84,7 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         timeout: Some(std::time::Duration::from_secs(30)),
     })?;
     rx.recv_timeout(std::time::Duration::from_secs(30))??;
-    let pixels = buffer.slice(..).get_mapped_range();
+    let pixels = buffer.slice(..).get_mapped_range().unwrap();
     if !pixels
         .chunks_exact(4)
         .all(|pixel| pixel == [255, 0, 0, 255])
