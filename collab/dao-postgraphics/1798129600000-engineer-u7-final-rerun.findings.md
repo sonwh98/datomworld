@@ -396,3 +396,38 @@ Done records the file action. A deletion does not certify migration of its calle
 | test-delete | `test/dao/postgraphics/wgpu_dispatch_check.jolt` | Done |
 | test-migrate | `test/dao/postgraphics/wgpu_renderer_test.cljc` | Partial. Boundary and refusal checks moved. Case-by-case XR, external texture, MSAA and target lifecycle audit remains open. |
 | test-delete | `test/dao/postgraphics/wgsl_test.cljc` | Done |
+
+## HOLD #5 resolution attempt — blocked by the tracked-tree gate
+
+At `dd8bac985` the unrestricted fixed-string scan returned status 0 (matches) and 582 distinct tracked files, including 545 under collab. The original 38 code matches remain open. This scan includes the binding inventory, the verbatim evidence above, and unrelated uses such as the browser capability predicate.
+
+```sh
+git grep --threads=1 -lF -e postgraphics.binary -e postgraphics.wgsl -e postgraphics.lowering -e postgraphics.validation -e postgraphics.wgpu-renderer -e postgraphics.mock-wgpu -e web/gpu -e legacy-abi -e exports-legacy.darwin -e simple_mesh.shaderbundle --
+```
+
+The first blocking contract reference is `tools/u7-retirement-manifest.json:77`. The audit reads the manifest from the after commit. Its load_manifest function requires the original source path `test/dao/postgraphics/web/gpu_test.cljs` in the set of exactly 21 tests at `2da7f24a0`. A test replacement changes the required destination only. The baseline check also requires the original filenames of the deleted browser modules.
+
+I ran the existing audit functions with independent in-memory copies of the manifest. I removed row 77, renamed its path to web/device_test.cljs, then tried the same destination through test_replacements with the original source key. Finally I substituted web/device.cljs for the first deletion path and checked the baseline. The output was
+
+```text
+unchanged inventory accepted, literal web/gpu present: True
+remove manifest test rows differ from the historical 21-file inventory
+rename manifest test rows differ from the historical 21-file inventory
+replace inventory accepted, literal web/gpu present: True
+drop deletion inventory accepted, literal web/gpu present: True
+drop deletion missing baseline paths: src/cljs/dao/postgraphics/web/device.cljs
+```
+
+The unchanged contract passed `python3 tools/u7-retirement-audit.py --audit ea2c05241 dd8bac985`.
+
+```text
+Pow ledger verified at baseline: frozen browser baseline (exempt until retirement)
+Pow ledger verified at baseline: baked legacy native WGSL (deletion-class)
+Audited commits: ea2c052419a0a175b88d2c4b0901609003467390 -> dd8bac98504babfb4e9e2fffed7a31314058a4c1
+Manifest deletions: 31 files, 12746 LOC, 1 binary
+Changed-file LOC: 58430 before, 35684 after
+Actual whole-range LOC: -22746 net (1 binary changes)
+Pow ledger deletion paths absent. Native jolt-wgpu WGSL inventory empty.
+```
+
+I stopped at the contract conflict before changing consumers or rerunning the runtime suites. Editing the audit to accept a different inventory, disguising the strings, or excluding records from the requested grep would not demonstrate the required result. Keep the baseline unmerged. The owner’s §9.5 Mac run remains pending.
