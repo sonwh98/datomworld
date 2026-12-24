@@ -2526,6 +2526,18 @@
     (if (= :yin.k/ok tag) payload [tag payload])))
 
 
+(deftest library-set-intersection
+  (is (= [#{1} #{nil false} #{2} #{} nil nil #{}]
+         (lib '[(clojure.set/intersection #{1})
+                (clojure.set/intersection #{nil false 1} #{nil false 2})
+                (intersection #{1 2 3} #{2 3} #{2 4})
+                (intersection #{1} #{2})
+                (intersection nil #{} #{1})
+                (intersection #{1} nil)
+                (intersection #{} nil)])))
+  (is (= :yin.k/error (first (lib '(clojure.set/intersection))))))
+
+
 (deftest finally-unwinds-and-orders-cleanup
   (doseq [lane [:walker :semantic]]
     (doseq [[forms expected]
