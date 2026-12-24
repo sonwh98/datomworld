@@ -13,4 +13,4 @@ while (($#)); do
   shift
 done
 bash tools/earth-moon-ios-app/build.sh "$action"
-exec bash tools/earth-moon-ios-app/run.sh "${args[@]}"
+exec bash tools/earth-moon-ios-app/run.sh ${args[@]+"${args[@]}"}
