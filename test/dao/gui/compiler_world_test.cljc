@@ -319,3 +319,85 @@
     (is (= :covered (:sink-coverage covered)))
     (is (= :descriptor-unsupported (get-in unsupported [:diagnostic :reason])))
     (is (= :definition-unresolved (get-in unresolved [:diagnostic :reason])))))
+
+
+(deftest geometry-only-shaping-preserves-rich-text-and-editor-content
+  (let [quad {:dst [0 0 10 20] :uv [0 0 1 1]}
+        glyph {:glyph/atlas ::atlas :glyph/mode :coverage :glyph/quads [quad]}
+        caps (assoc base-caps :shape-text
+                    (fn [request]
+                      (assoc ((:shape-text base-caps) request)
+                             :glyph-runs [glyph (assoc glyph :glyph/atlas ::fallback)]
+                             :carets {0 [0 0 1 20] 1 [10 0 1 20] 2 [20 0 1 20]}
+                             :lines [{:range [0 2] :y 0 :width 20 :height 20}])))
+        ui [:gui/rich-text {:width 30
+                            :spans [{:text "A" :font-family :sans :italic? true :weight 700}
+                                    {:text "漢" :underline? true :color :accent}]}]
+        db {:gui/theme {:palette {:accent [1 0 0 1]}}}
+        flat (compiler/compile-ui ui nil db caps)
+        w (compiler/compile-world ui nil db caps)
+        editor (compiler/compile-world [:gui/text-input {:gui/id :field :value "old" :font-size 18}]
+                                       nil {:gui/state {:field {:value "A漢" :selection [0 0]}}} caps)]
+    (is (= [[quad] [quad]] (mapv :glyph/quads (take 2 flat))))
+    (is (= {:op/kind :draw/fill-rect :rect [10 0 10 1] :color [1 0 0 1]} (last flat)))
+    (is (valid-world? w))
+    (is (= [[{:text "A" :font :font/sans :size 14 :italic? true :weight 700}
+             {:text "漢" :font :font/default :size 14 :color [1.0 0.0 0.0 1.0]}]]
+           (mapv :runs (nodes-of-kind w :text/paragraph))))
+    (is (= [[:rect [10 0 10 1]]] (mapv :shape (nodes-of-kind w :vector/shape))))
+    (is (valid-world? editor))
+    (is (= [[{:text "A漢" :font :font/default :size 18}]]
+           (mapv :runs (nodes-of-kind editor :text/paragraph))))))
+
+
+(def inline-camera
+  {:op/kind :camera3d/set :camera3d/projection :perspective
+   :camera3d/fov 90 :camera3d/near 1 :camera3d/far 10
+   :camera3d/position [0 0 1] :target [0 0 0] :up [0 1 0]})
+
+
+(deftest inline-viewport-preserves-authored-lines-in-its-portal-subtree
+  (let [form (fn [x]
+               [:gui/viewport-3d {:width 100 :height 50
+                                  :ops [inline-camera
+                                        {:op/kind :draw3d/lines :vertices [[0 0 -2] [x 0 -2]]}]}])
+        [wa wb] (mapv #(compiler/compile-world (form %) nil {} base-caps) [1 2])]
+    (is (not= wa wb))
+    (doseq [[x w] [[1 wa] [2 wb]]]
+      (let [flat (compiler/compile-ui (form x) nil {} base-caps)
+            lines (filter #(= :draw3d/lines (:op/kind %)) flat)
+            portal (first (nodes-of-kind w :view/portal))
+            [address id :as ref] (:root portal)
+            scene (get-in w [:nodes id])
+            camera (get-in w [:nodes (:camera portal)])
+            geom (first (nodes-of-kind w :scene/geometry))]
+        (is (= [:root] (:roots w)))
+        (is (= (get w world/world-key) address))
+        (is (= [ref] (:children portal)))
+        (is (= :scene/group (:op/kind scene)))
+        (is (= #{[address (:id camera)] [address (:id geom)]} (set (:children scene))))
+        (is (= :scene/camera (:op/kind camera)))
+        (is (= [:perspective 90 1 10] (mapv camera [:projection :vertical-fov-deg :near :far])))
+        (is (= {:position [0 0 1] :orientation [0.0 0.0 0.0 1.0]} (:pose camera)))
+        (is (= :lines (:topology geom)))
+        (is (= [[0 0 -2] [x 0 -2]] (:vertices geom) (:vertices (first lines))))
+        (is (empty? (:definitions w)))
+        (is (= [] (world/structural-diagnostics w)))))))
+
+
+(deftest inline-viewport-maps-edges-and-triangle-lists
+  (let [vertices [[0 0 0] [1 0 0] [0 1 0]]
+        color [1 0 0 1]
+        ops [inline-camera
+             {:op/kind :draw3d/lines :vertices vertices :edges [[0 2]] :color color}
+             {:op/kind :draw3d/triangles :vertices vertices :indices [[0 1 2]] :fill color}
+             {:op/kind :draw3d/mesh :vertices vertices :indices [[2 1 0]] :color color}]
+        w (compiler/compile-world [:gui/viewport-3d {:width 100 :height 50 :ops ops}] nil {} base-caps)
+        scene (first (nodes-of-kind w :scene/group))
+        nodes (map #(get-in w [:nodes (second %)]) (:children scene))]
+    (is (= [[:lines [[0 2]] vertices color]
+            [:triangles [[0 1 2]] vertices color]
+            [:triangles [[2 1 0]] vertices color]]
+           (mapv (juxt :topology :indices :vertices :color)
+                 (filter #(= :scene/geometry (:op/kind %)) nodes))))
+    (is (= [] (world/structural-diagnostics w)))))

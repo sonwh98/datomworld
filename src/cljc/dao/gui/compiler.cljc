@@ -800,7 +800,7 @@
 
 
 (defn- shaped-text
-  [tag attrs constraints]
+  [tag attrs constraints ctx]
   (let [editor? (editor? tag)
         id (:gui/id attrs)
         _ (when (and editor? (nil? id))
@@ -840,14 +840,28 @@
         origin [(- left sx) (- top sy)]
         focused? (and editor? (or (:focused? attrs) (:focused? state)))
         caret (when focused? (text/caret-rect shape (second selection)))
-        color (:color (resolve-color typography) [0 0 0 1])
+        text-color (:color (resolve-color typography))
+        color (or text-color [0 0 0 1])
         draw (fn [rect fill] {:op/kind :draw/fill-rect :rect rect :color fill})
         ops (vec (concat
                    (when (and focused? selection)
                      (map #(draw % (or (token :palette :selection) [0.25 0.5 1 0.35]))
                           (range-rects shape selection)))
-                   (if (affine-profile?)
+                   (cond
+                     ;; Glyph batches can split or combine spans. Keep the logical
+                     ;; paragraph intact and use only unambiguous provider defaults.
+                     (::emit-world? ctx)
+                     (let [glyphs (:glyph-runs shape)
+                           defaults (when (= 1 (count glyphs))
+                                      (select-keys (first glyphs) [:font-family :weight :italic? :color]))]
+                       [{:op/kind :draw/text
+                         ::spans (mapv #(merge defaults %) spans)
+                         :color (or text-color (:color defaults) color)}])
+
+                     (affine-profile?)
                      (map #(assoc % :op/kind :draw/glyph-run) (:glyph-runs shape))
+
+                     :else
                      [{:op/kind :draw/text :text (apply str (map :text spans))
                        :position [0 0] :font-size (:font-size typography) :color color}])
                    (for [{:keys [underline? range color]} span-ranges
@@ -1045,7 +1059,7 @@
       :gui/grid (grid-layout attrs children (layout/box constraints attrs) ctx)
       :gui/stack (stack-layout attrs children (layout/box constraints attrs) ctx)
       (:gui/list :gui/table) (virtual-layout attrs (layout/box constraints attrs) ctx)
-      (:gui/rich-text :gui/text-area :gui/text-input) (shaped-text tag attrs constraints)
+      (:gui/rich-text :gui/text-area :gui/text-input) (shaped-text tag attrs constraints ctx)
       (:column :row :stack :gui/button)
       (let [layout-tag (if (= :gui/button tag) :stack tag)
             _ (when (= :gui/button tag)
@@ -1595,6 +1609,7 @@
    It returns :width, :height, :glyph-runs (v6 glyph payloads), :lines
    (maps with :range [start end], :y, :width, :height and optional
    :carets {offset x}), and :carets {offset [x y width height]}.
+   Glyph payloads need not repeat the source text. World runs use the resolved spans.
    Text offsets count Unicode scalars. Editors read [:gui/state id] from
    the snapshot and accept :gui/state overrides. Editor regions expose
    :text/geometry for dao.gui.text/step and IME placement.
@@ -1757,6 +1772,15 @@
     (let [clean (-> ff str/lower-case (str/replace #"[^a-z0-9]+" "-") (str/replace #"^-|-$" ""))]
       (keyword "font" (if (seq clean) clean "default")))
     :else :font/default))
+
+
+(defn- world-text-run
+  [span]
+  (cond-> {:text (str (or (:text span) ""))
+           :font (world-font-keyword (:font-family span))
+           :size (max 1 (or (:font-size span) 14))}
+    (integer? (:weight span)) (assoc :weight (:weight span))
+    (boolean? (:italic? span)) (assoc :italic? (:italic? span))))
 
 
 (defn- world-qualified-keyword
@@ -1976,20 +2000,92 @@
             :else (recur (inc i) depth)))))))
 
 
+(defn- world-camera-pose
+  [op]
+  (let [position (or (:camera3d/position op) (:position op))
+        target (or (:camera3d/target op) (:target op))
+        up (or (:camera3d/up op) (:up op) [0 1 0])
+        cross (fn [[a b c] [x y z]] [(- (* b z) (* c y)) (- (* c x) (* a z)) (- (* a y) (* b x))])]
+    (when (or position target (:camera3d/rotation op) (:camera3d/view-matrix op))
+      ;; Camera axes are columns of the world matrix. A look-at faces local -Z.
+      (let [matrix (pg/mat4-invert (pg/camera-view-matrix op))
+            pos (or position (subvec matrix 12 15))
+            [[a d g] [b e h] [c f i]]
+            (if target
+              (let [back (pg/vec3-normalize (mapv - pos target))
+                    right (pg/vec3-normalize (cross up back))]
+                (when (every? zero? right)
+                  (throw (ex-info "Degenerate viewport camera basis" {:camera op})))
+                [right (cross back right) back])
+              (mapv #(subvec matrix % (+ % 3)) [0 4 8]))
+            ;; Select the largest quaternion component for stability at half turns.
+            x (- (+ 1 a) e i)
+            y (- (+ 1 e) a i)
+            z (- (+ 1 i) a e)
+            w (+ 1 a e i)
+            largest (max x y z w)
+            q (cond
+                (= largest w) [(- h f) (- c g) (- d b) w]
+                (= largest x) [x (+ b d) (+ c g) (- h f)]
+                (= largest y) [(+ b d) y (+ f h) (- c g)]
+                :else [(+ c g) (+ f h) z (- d b)])
+            scale (* 2 (pg/msqrt largest))]
+        {:position pos :orientation (mapv #(/ % scale) q)}))))
+
+
+(defn- world-lower-scene-ops
+  [st ops cam-op]
+  (let [root (:root st)
+        [st scene-id] (world-alloc-id st "scene")
+        [st camera-id] (world-alloc-id st "camera")
+        projection (or (:camera3d/projection cam-op) :perspective)
+        pose (world-camera-pose cam-op)
+        camera (cond-> {:op/kind :scene/camera :id camera-id :projection projection
+                        :near (or (:camera3d/near cam-op) (:near cam-op) 0.1)
+                        :far (or (:camera3d/far cam-op) (:far cam-op) 1000)}
+                 pose (assoc :pose pose)
+                 (= :perspective projection)
+                 (assoc :vertical-fov-deg (or (:camera3d/fov cam-op) (:fov-deg cam-op) 60))
+                 (= :orthographic projection)
+                 (assoc :extent [(- (:camera3d/right cam-op) (:camera3d/left cam-op))
+                                 (- (:camera3d/top cam-op) (:camera3d/bottom cam-op))]))
+        [st children]
+        (reduce
+          (fn [[s refs] op]
+            (let [lines? (= :draw3d/lines (:op/kind op))
+                  indices (if lines? (:edges op) (:indices op))
+                  color (if lines? (:color op) (or (:fill op) (:color op)))
+                  [s id] (world-alloc-id s "geometry")
+                  node (cond-> {:id id :op/kind :scene/geometry
+                                :topology (if lines? :lines :triangles)
+                                :vertices (:vertices op)}
+                         indices (assoc :indices (vec indices))
+                         color (assoc :color color))]
+              [(world-add-node s node) (conj refs [root id])]))
+          [(world-add-node st camera) [[root camera-id]]]
+          (filter #(#{:draw3d/lines :draw3d/triangles :draw3d/mesh} (:op/kind %)) ops))
+        scene {:id scene-id :op/kind :scene/group :units :metres :children children}]
+    [(world-add-node st scene) [root scene-id] camera-id]))
+
+
 (defn- world-lower-portal
   [st rect viewport-ops inner-ops]
   (let [[vx vy vw vh] (or rect [0 0 1 1])
         extent [(max 1 (double vw)) (max 1 (double vh))]
         [st portal-id] (world-alloc-id st "portal")
-        root-ref (or (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
-                     (keyword "portal" (name portal-id)))
+        external (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
         cam-op (last (filter #(= :camera3d/set (:op/kind %)) viewport-ops))
-        camera-id (or (:camera/id cam-op) (:id cam-op) :camera/main)
+        [st root-ref camera-id]
+        (if external
+          [st (world-qualified-keyword "portal" external (name portal-id))
+           (or (:camera/id cam-op) (:id cam-op) :camera/main)]
+          (world-lower-scene-ops st viewport-ops cam-op))
         portal-node (cond-> {:id portal-id
                              :op/kind :view/portal
-                             :root (world-qualified-keyword "portal" root-ref (name portal-id))
+                             :root root-ref
                              :camera camera-id
                              :extent extent}
+                      (not external) (assoc :children [root-ref])
                       (world-positive-rect? [0 0 vw vh])
                       (assoc :clip [:rect [0 0 vw vh]]))
         st (world-add-node st portal-node)
@@ -2191,33 +2287,18 @@
             (let [[st children] (world-flush-pending st children pending)
                   [px py] (or (:position op) [0 0])
                   [st id] (world-alloc-id st "text")
-                  run (cond-> {:text (str (or (:text op) ""))
-                               :font (world-font-keyword (:font-family op))
-                               :size (max 1 (or (:font-size op) 14))}
-                        (integer? (:weight op)) (assoc :weight (:weight op))
-                        (boolean? (:italic? op)) (assoc :italic? (:italic? op)))
+                  runs (if-let [spans (::spans op)]
+                         (mapv (fn [span]
+                                 (cond-> (world-text-run span)
+                                   (:color span) (assoc :color (world-color (:color span)))))
+                               spans)
+                         [(world-text-run op)])
                   node (cond-> {:id id
                                 :op/kind :text/paragraph
-                                :runs [run]
+                                :runs runs
                                 :fill (world-color (:color op))}
                          (not (and (zero? px) (zero? py)))
                          (assoc :transform [:translate px py]))]
-              (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
-                     {:shadow nil :backdrop nil :blend (:blend pending)}))
-
-            ;; Shaped glyph runs -> semantic :text/paragraph (zero atlas leaks)
-            (= :draw/glyph-run kind)
-            (let [[st children] (world-flush-pending st children pending)
-                  [st id] (world-alloc-id st "text")
-                  run (cond-> {:text (str (or (:text op) ""))
-                               :font (world-font-keyword (:font-family op))
-                               :size (max 1 (or (:font-size op) 14))}
-                        (integer? (:weight op)) (assoc :weight (:weight op))
-                        (boolean? (:italic? op)) (assoc :italic? (:italic? op)))
-                  node {:id id
-                        :op/kind :text/paragraph
-                        :runs [run]
-                        :fill (world-color (:color op))}]
               (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
                      {:shadow nil :backdrop nil :blend (:blend pending)}))
 
@@ -2316,7 +2397,7 @@
              *capabilities* capabilities
              *theme* (merge-with merge (:gui/theme snapshot) (:gui/theme props))
              *evaluation-path* []]
-     (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
+     (let [ctx {::emit-world? true, :translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
            constraints {:min-width 0, :max-width :unbounded,
                         :min-height 0, :max-height :unbounded}
            result

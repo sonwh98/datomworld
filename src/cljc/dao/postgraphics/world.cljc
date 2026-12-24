@@ -1806,7 +1806,9 @@
    :wrap? [boolean? :boolean-required]
    :rect [(fn [r] (or (positive-rect? r) (and (shape? r) (= :path (first r))))) :rect-invalid]
    :op/meta [map? :map-required]
-   :root [qualified-keyword? :address-required]
+   :root [#(or (qualified-keyword? %) (scoped-ref? %)) :address-required]
+   :topology [#{:lines :triangles} :topology-invalid]
+   :vertices [#(and (vector? %) (every? (vecn 3 num?) %)) :vertices-invalid]
    :camera [keyword? :camera-required]
    :extent [(vecn 2 posv?) :extent-invalid]
    :cache-layer? [boolean? :boolean-required]
@@ -1877,6 +1879,7 @@
    :view/portal #{:root :camera :extent :clip :cache-layer?}
    :view/surface #{:identity :extent :scale}
    :scene/group #{:units}
+   :scene/geometry #{:topology :vertices :indices :color}
    :scene/instance #{:prototype :attributes :skin :morphs :material}
    :scene/instances #{:prototype :placements :prior :alpha :count :attributes :material}
    :light/spot #{:pose :cone-deg :lumens :color :shadows}
@@ -1899,6 +1902,7 @@
    :meta/region [:op/meta]
    :view/portal [:root :camera :extent]
    :view/surface [:identity :extent]
+   :scene/geometry [:topology :vertices]
    :scene/instance [:prototype]
    :scene/instances [:prototype :placements]
    :light/spot [:pose :cone-deg :lumens]
@@ -2349,7 +2353,7 @@
    same frame (v11:156): `[root ... root]`, or nil."
   [w closure]
   (let [edges (fn [address]
-                (vec (mapcat (fn [node] (keep (fn [k] (get node k)) [:root :content]))
+                (vec (mapcat (fn [node] (filter qualified-keyword? [(:root node) (:content node)]))
                              (vals (if (= address (get w world-key))
                                      (:nodes w)
                                      (:nodes (get closure address) {}))))))]
@@ -2391,7 +2395,8 @@
 
 (def kind-rules
   "The rules that replace `value-rules` for one kind's key."
-  {[:scene/panel :shape] [(fn [x] (contains? #{:cylinder :quad} x)) :panel-shape-invalid]
+  {[:scene/geometry :color] [color? :color-invalid]
+   [:scene/panel :shape] [(fn [x] (contains? #{:cylinder :quad} x)) :panel-shape-invalid]
    [:ui/image :orientation]
    [(fn [x]
       (contains? #{:identity :flip-x :rotate-180 :flip-y
@@ -2425,6 +2430,27 @@
       (when known
         (mapcat (fn [k] (rule (at k) k :field-required (get node k) (contains? node k)))
                 (required-node-keys kind)))
+      (when (and (= :scene/geometry kind) (contains? node :indices))
+        (let [{:keys [topology vertices indices]} node
+              arity (case topology :lines 2 :triangles 3 nil)]
+          (rule (at :indices) :indices :indices-invalid indices
+                (and arity (vector? vertices) (vector? indices)
+                     (every? (vecn arity #(and (integer? %) (<= 0 %) (< % (count vertices))))
+                             indices)))))
+      (when (and (= :view/portal kind) (scoped-ref? (:root node)))
+        (let [[address id] (:root node)
+              scene (get-in w [:nodes id])
+              camera (:camera node)]
+          (concat
+            (rule (at :root) :root :portal-root-mismatch (:root node)
+                  (and (= address (get w world-key)) (= (:root node) (first (:children node)))))
+            (rule (at :root) :root :portal-root-unresolved id scene)
+            (when scene
+              (concat
+                (rule (at :root) :root :portal-root-kind id (= :scene/group (:op/kind scene)))
+                (rule (at :camera) :camera :portal-camera-unresolved camera
+                      (and (= :scene/camera (get-in w [:nodes camera :op/kind]))
+                           (contains? (reachable (:nodes w) [id]) camera))))))))
       (when (= :scene/instances kind)
         (rule (at :count) :count :count-required node
               (pos? (or (instance-count w closure node) 0))))
