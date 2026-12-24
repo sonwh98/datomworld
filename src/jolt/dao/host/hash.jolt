@@ -182,7 +182,9 @@
 ;; mid-call while C reads/writes them — silent corruption no test would
 ;; catch; "consistency with sha256" is NOT a valid reason to change it.
 (def ^:private blake3-direct
-  (let [entry (ffi/find-symbol loaded-library "jolt_crypto_blake3")]
+  ;; the stdlib find-symbol wrapper is single-arity in this jolt build; the
+  ;; scheme bridge's (sym) case searches the libraries load-library registered
+  (let [entry (ffi/find-symbol "jolt_crypto_blake3")]
     (when-not entry
       (refuse-load "the library lacks jolt_crypto_blake3" {}))
     ((scheme/eval-string
