@@ -12,52 +12,32 @@ esac
 crate="$PWD/native/jolt-wgpu"
 destination="$PWD/build/native/$platform/jolt-wgpu/lib"
 mode=""
-layout2=false
 for arg in "$@"; do
   case "$arg" in
-    --layout-2) layout2=true ;;
     build|probe)
       if [[ -n "$mode" ]]; then
-        echo 'usage: jolt-wgpu-build.sh [build|probe] [--layout-2]' >&2
+        echo 'usage: jolt-wgpu-build.sh [build|probe]' >&2
         exit 1
       fi
       mode="$arg"
       ;;
     *)
-      echo 'usage: jolt-wgpu-build.sh [build|probe] [--layout-2]' >&2
+      echo 'usage: jolt-wgpu-build.sh [build|probe]' >&2
       exit 1
       ;;
   esac
 done
 mode=${mode:-build}
 
-if [[ "$layout2" == true ]]; then
-  lib_name="libjolt_wgpu_layout2.$extension"
-  prod_features=(--features layout-2)
-  test_features=(--features layout-2,test-readback,test-panic)
-  demo_features=(--features layout-2,test-readback)
-else
-  lib_name="libjolt_wgpu.$extension"
-  prod_features=()
-  test_features=(--features test-readback,test-panic)
-  demo_features=(--features legacy-abi,test-readback)
-fi
-
-"$watchdog" 300 cargo build --release --locked ${prod_features[@]+"${prod_features[@]}"} --manifest-path "$crate/Cargo.toml"
+lib_name="libjolt_wgpu.$extension"
+test_features=(--features test-readback,test-panic)
+"$watchdog" 300 cargo build --release --locked --manifest-path "$crate/Cargo.toml"
 mkdir -p "$destination"
 cp "$crate/target/release/libjolt_wgpu.$extension" "$destination/$lib_name"
-# The demos still use the feature-gated predecessor image.
-"$watchdog" 300 cargo build --release --locked ${demo_features[@]+"${demo_features[@]}"} --manifest-path "$crate/Cargo.toml"
 mkdir -p "$destination/demo"
 cp "$crate/target/release/libjolt_wgpu.$extension" "$destination/demo/$lib_name"
-# Restore the release target to the production feature set for export checks below.
-"$watchdog" 300 cargo build --release --locked ${prod_features[@]+"${prod_features[@]}"} --manifest-path "$crate/Cargo.toml"
 expected_exports="$crate/exports.darwin"
 abi_symbols=8
-if [[ "$layout2" == true ]]; then
-  expected_exports="$crate/exports-legacy.darwin"
-  abi_symbols=22
-fi
 if [[ "$platform" == linux ]]; then
   # Linux has SURF_HEADLESS; the SDL/AppKit window shim is macOS-only.
   if [[ "$mode" == probe ]]; then

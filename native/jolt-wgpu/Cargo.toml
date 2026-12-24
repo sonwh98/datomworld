@@ -18,10 +18,7 @@ windows = { version = "0.62", features = ["Win32_Graphics_Direct3D", "Win32_Grap
 
 [features]
 default = []
-layout-2 = ["legacy-abi"]
-legacy-abi = []
 test-readback = []
-legacy-headless-readback = []
 simulator-gates = []
 test-panic = []
 
@@ -29,18 +26,10 @@ test-panic = []
 name = "android-gpu-probe"
 path = "probes/android/main.rs"
 
-[[bin]]
-name = "win32-wgpu-demo"
-path = "probes/win32_demo.rs"
-
 [[test]]
 name = "headless_readback"
 path = "probes/headless_readback.rs"
-required-features = ["legacy-headless-readback"]
-
-[[test]]
-name = "w0a_capability_matrix"
-path = "probes/w0a_capability_matrix.rs"
+required-features = ["test-readback"]
 
 [[test]]
 name = "p1_shared_mesh"

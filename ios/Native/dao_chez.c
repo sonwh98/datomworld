@@ -23,30 +23,14 @@
 #define REGISTER(symbol) Sforeign_symbol(#symbol, (void *)(symbol))
 
 void dao_ios_register_symbols(void) {
-    // The layout-1 batch ABI: exports-legacy.darwin plus the test-readback gate.
-    REGISTER(jolt_wgpu_layout_version);
-    REGISTER(jolt_wgpu_extension_bits);
-    REGISTER(jolt_wgpu_device_epoch);
-    REGISTER(jolt_wgpu_enable_extensions);
-    REGISTER(jolt_wgpu_last_error);
-    REGISTER(jolt_wgpu_create_context);
-    REGISTER(jolt_wgpu_destroy_context);
+    REGISTER(jolt_wgpu_abi_version);
     REGISTER(jolt_wgpu_attach_surface);
+    REGISTER(jolt_wgpu_close);
     REGISTER(jolt_wgpu_detach_surface);
-    REGISTER(jolt_wgpu_resize);
-    REGISTER(jolt_wgpu_query_capabilities);
-    REGISTER(jolt_wgpu_create_buffer);
-    REGISTER(jolt_wgpu_create_texture);
-    REGISTER(jolt_wgpu_create_texture_view);
-    REGISTER(jolt_wgpu_create_sampler);
-    REGISTER(jolt_wgpu_create_pipeline);
-    REGISTER(jolt_wgpu_write_buffer);
-    REGISTER(jolt_wgpu_write_texture);
-    REGISTER(jolt_wgpu_write_texture_region);
-    REGISTER(jolt_wgpu_destroy_resource);
-    REGISTER(jolt_wgpu_submit_frame);
-    REGISTER(jolt_wgpu_poll);
-    REGISTER(jolt_wgpu_test_readback);
+    REGISTER(jolt_wgpu_last_error);
+    REGISTER(jolt_wgpu_open);
+    REGISTER(jolt_wgpu_poll_facts);
+    REGISTER(jolt_wgpu_submit_batch);
     // The host boundary the portable program reads.
     REGISTER(dao_ios_surface_get);
     REGISTER(dao_ios_surface_scale);
@@ -81,7 +65,7 @@ int dao_ios_run(int argc, const char **argv) {
 
     // The environment bin/jolt establishes, reproduced in-process.
     setenv("JOLT_PWD", project_path, 1); // the project directory (deps.edn lives here)
-    // dao.postgraphics.wgpu always loads a library by path. Here that library is
+    // dao.nao.wgpu.native always loads a library by path. Here that library is
     // the running executable itself: the archive is linked into it, so the path
     // names the image that holds the ABI (and dlopen of the running executable
     // is the process handle). Static registration above is the actual resolver.

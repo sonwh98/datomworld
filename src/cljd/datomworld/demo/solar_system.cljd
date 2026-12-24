@@ -3,7 +3,6 @@
             ["dart:core" :as core]
             ["package:flutter/material.dart" :as m]
             [dao.postgraphics.flutter :as pg]
-            [dao.postgraphics.flutter.gpu :as pg-gpu]
             [dao.stream.ringbuffer :as rb]
             [datomworld.demo.solar-system-scene :as scene]
             [yin.repl.flutter :as flutter-repl]))

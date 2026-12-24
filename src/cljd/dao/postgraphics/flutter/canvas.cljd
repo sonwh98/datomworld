@@ -51,8 +51,7 @@
 (defn- prepare-textures
   "Replaces each draw's :texture with a CPU-samplable mip pyramid before the
    software rasterizer reads it (mirroring web.canvas/prepare-textures).
-   Textures with no host bytes yet resolve to nil and the rasterizer skips
-   the textured path for that frame."
+   The caller checks host byte availability for every mesh before painting."
   [lowered]
   (update lowered
           :passes

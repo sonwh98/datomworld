@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Command-line probe of the part of the iOS launcher that tools/chez-ios.md
 # left unproven: does the Jolt SOURCE runtime boot on the tpb64l Chez inside the
-# iOS simulator, and does dao.postgraphics.wgpu bind the statically linked batch
+# iOS simulator, and does dao.nao.wgpu bind the statically linked batch
 # ABI through the archive-link shape?
 #
 # harness.sh links the app's own native files behind the app's real dao_ios_run

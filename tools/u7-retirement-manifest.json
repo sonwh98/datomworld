@@ -1,6 +1,11 @@
 {
   "baseline_test_inventory": "2da7f24a0",
-  "test_replacements": {},
+  "test_replacements": {
+    "test/dao/postgraphics/web/gpu_test.cljs": "test/dao/postgraphics/web/feature_test.cljs",
+    "test/dao/postgraphics/lowering_test.cljc": "test/dao/postgraphics/canvas_projection_test.cljc",
+    "test/dao/postgraphics/lowering_ordered_segments_test.cljc": "test/dao/postgraphics/canvas_ordered_segments_test.cljc",
+    "test/dao/postgraphics/wgpu_renderer_test.cljc": "test/dao/postgraphics/batch_ownership_test.cljc"
+  },
   "files": [
     ["delete", "src/cljs/dao/postgraphics/web/gpu.cljs", "B/A · Candidate command dispatch and workload A/B/C replay. Transplant remaining peer-facing behavior with web/gpu_test.cljs."],
     ["delete", "src/cljs/dao/postgraphics/web/gpu/device.cljs", "B/D · Web device attach and loss through the thin executor and shared boundary."],

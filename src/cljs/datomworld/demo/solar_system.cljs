@@ -97,7 +97,7 @@
          {:style {:letter-spacing "0.18em",
                   :text-transform "uppercase",
                   :color "#8eb6ff",
-                  :font-size "12px"}} "dao.postgraphics.web.gpu"]
+                  :font-size "12px"}} "dao.postgraphics.web Canvas"]
         [:h1
          {:style {:font-size "clamp(34px, 5vw, 68px)",
                   :line-height "0.95",
@@ -137,7 +137,7 @@
          [:code "datomworld.demo.solar-system-scene"]
          ". The browser terminal consumes that stream through "
          [:code "postgraphics-widget"] " and presents it via "
-         [:code "dao.postgraphics.web.gpu/submit-webgpu!"] "."]
+         [:code "dao.postgraphics.web/open-device!"] "."]
         [:p {:style {:color "#7f91bd", :font-size "13px", :margin "0"}}
          "This surface renders GPU wireframe line payloads only. The old "
          "canvas 2D line submitter has been removed so the scene contract stays "

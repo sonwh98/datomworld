@@ -11,8 +11,7 @@
     [dao.postgraphics.packing :as pack]
     [dao.postgraphics.path :as path]
     [dao.postgraphics.raster :as raster]
-    [dao.postgraphics.validation :as v]
-    [dao.postgraphics.wgpu-renderer :as renderer]))
+    [dao.postgraphics.coverage :as coverage]))
 
 
 ;; ---------------------------------------------------------------------------
@@ -405,7 +404,7 @@
 
 (defn submit-software!
   "Software :submit! for postgraphics-widget — the Canvas2D counterpart to
-   web.gpu/submit-webgpu! and flutter.canvas/paint-3d!.  Renders the lowered
+   flutter.canvas/paint-3d!.  Renders the lowered
    frame's 3D draws into an ImageData via the shared software core, blits once,
    then overlays :draw-2d / :text with native Canvas2D."
   [^js canvas lowered]
@@ -420,24 +419,24 @@
         ;; Direct submissions can carry a malformed path clip; apply-clips!
         ;; indexes :segments after the blit, so validate them here too.
         (when (= :path (:clip/kind clip))
-          (v/check-path-segments! (get-in clip [:op :segments]))))
+          (path/check-path-segments! (get-in clip [:op :segments]))))
       (when (= :draw-2d pipeline)
         ;; Direct submissions can have the mesh kind only on the op.
         (when (and (= :draw/mesh-2d kind) (not= :draw/mesh-2d (:op/kind draw)))
           (unsupported! :mesh-2d "Canvas2D backend does not support 2D mesh rendering"))
         (when (and (#{:draw/fill-circle :draw/stroke-circle} kind)
-                   (not (and (v/finite-number? (:radius op)) (> (:radius op) 0.0))))
-          (v/reject! (str kind " :radius must be > 0")))
+                   (not (and (math/finite-number? (:radius op)) (> (:radius op) 0.0))))
+          (math/reject! (str kind " :radius must be > 0")))
         ;; Direct submissions can carry malformed segments; trace-path!
         ;; indexes them after the blit, so validate before touching the
         ;; canvas (lowering already validates them for lowered frames).
         (when (= :draw/path kind)
-          (v/check-path-segments! (:segments op)))))
+          (path/check-path-segments! (:segments op)))))
     (when (and (= :draw-2d pipeline) (#{:draw/stroke-rect :draw/stroke-circle :draw/path} kind))
       (when-some [dash (:stroke-dash op)]
-        (v/check-dash-pattern! dash)
-        (when-not (v/finite-number? (get op :stroke-dash-offset 0.0))
-          (v/reject! ":stroke-dash-offset must be finite"))))
+        (path/check-dash-pattern! dash)
+        (when-not (math/finite-number? (get op :stroke-dash-offset 0.0))
+          (math/reject! ":stroke-dash-offset must be finite"))))
     (when (and (#{:draw3d/mesh :draw3d/triangles :draw3d/lines} (:op/kind draw))
                (seq (:stencil-clips draw)))
       (unsupported! :stencil-clip "Canvas2D backend does not support stencil clipping on 3D draws"))
@@ -448,7 +447,7 @@
                              (get-in draw [:op :halo-width])
                              0))))
       (unsupported! :msdf-glyph "Canvas2D backend does not support MSDF or halo text")))
-  (let [support (renderer/frame-supported? capabilities lowered)]
+  (let [support (coverage/frame-supported? capabilities lowered)]
     (when-not (:supported? support)
       (unsupported! (:capability support) (:reason support))))
   (let [^js ctx (.getContext canvas "2d")

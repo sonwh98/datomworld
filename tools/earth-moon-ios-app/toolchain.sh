@@ -6,8 +6,8 @@
 #
 #   libffi  libffi 3.4.7 static, arm64 iOS Simulator      -> $PREFIX/lib/libffi.a
 #   chez    Chez 10.4.1 threaded portable bytecode tpb64l -> $CHEZ (os tarm64ios)
-#   rust    jolt-wgpu static archive, aarch64-apple-ios-sim, layout 1
-#           (legacy-abi + test-readback, the 23-symbol superset wgpu.jolt binds)
+#   rust    jolt-wgpu static archive, aarch64-apple-ios-sim, batch v1
+#           (eight exports in exports.darwin)
 #
 # Each stage is skipped when its artifact already exists, so a second run is a
 # no-op check. Nothing here touches the repository tree except cargo's output,
@@ -27,7 +27,7 @@ CARGO_TARGET="$LOGS/cargo"
 MIN_IOS=15.0
 LIBFFI_TAG=v3.4.7
 CHEZ_TAG=v10.4.1
-RUST_FEATURES=legacy-abi,test-readback
+RUST_FEATURES=test-readback
 mkdir -p "$LOGS"
 export PATH="$HOME/.cargo/bin:$PATH"
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
@@ -113,15 +113,15 @@ if wants rust; then
       || { echo "rust archive build failed; see $LOGS/rust-build.log" >&2; exit 1; }
     note "rust BUILT $ARCHIVE sha256=$(sha "$ARCHIVE")"
   fi
-  # ABI audit: the exported jolt_wgpu_* set must equal exports-legacy.darwin + test_readback.
+  # ABI audit: the exported jolt_wgpu_* set must equal exports.darwin.
   LLVM_BIN="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin"
   "$LLVM_BIN/llvm-nm" --extern-only --defined-only --format=posix "$ARCHIVE" > "$LOGS/rust-archive.nm" 2>/dev/null
   # Archive member headers ("name.o:") also start with jolt_wgpu_ for the codec
   # crate's objects; they are not symbols, so lines ending in ':' are skipped.
   awk '$1 ~ /^_?jolt_wgpu_/ && $1 !~ /:$/ {sub(/^_/, "", $1); print $1}' "$LOGS/rust-archive.nm" | LC_ALL=C sort > "$LOGS/rust-archive.symbols"
-  { sed 's/^_//' "$ROOT/native/jolt-wgpu/exports-legacy.darwin"; echo jolt_wgpu_test_readback; } | LC_ALL=C sort > "$LOGS/rust-archive.expected"
+  { sed 's/^_//' "$ROOT/native/jolt-wgpu/exports.darwin"; } | LC_ALL=C sort > "$LOGS/rust-archive.expected"
   if diff -u "$LOGS/rust-archive.expected" "$LOGS/rust-archive.symbols" > "$LOGS/rust-audit.diff"; then
-    note "rust ABI_AUDIT PASS symbols=$(wc -l < "$LOGS/rust-archive.symbols" | tr -d ' ') (exports-legacy.darwin + jolt_wgpu_test_readback)"
+    note "rust ABI_AUDIT PASS symbols=$(wc -l < "$LOGS/rust-archive.symbols" | tr -d ' ') (exports.darwin)"
   else
     echo "rust ABI audit FAILED; see $LOGS/rust-audit.diff" >&2; exit 1
   fi

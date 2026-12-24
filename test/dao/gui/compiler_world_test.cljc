@@ -1,8 +1,5 @@
 (ns dao.gui.compiler-world-test
-  "Tests for `dao.gui.compiler/compile-world` (v11 §3.1 :131-156, §7 :489):
-   parallel direct scoped World emission tapped from `compile-node` BEFORE
-   `emit-offscreen-passes` and `isolate-world-ops`, while leaving the frozen
-   flat-op `compile-ui` path available for differential checks."
+  "World emission and measured GUI semantics."
   (:require [clojure.test :refer [deftest is testing]]
             [dao.gui.compiler :as compiler]
             [dao.gui.event :as event]
@@ -52,7 +49,7 @@
        (world/content-address? (world/address w))))
 
 
-(deftest compile-world-emits-scoped-world-and-leaves-compile-ui-identical
+(deftest compile-world-emits-scoped-world-and-preserves-default-scope
   (let [ui [:column {:padding [24 0 0 36]}
             [:rect {:width 240 :height 96
                     :color [0.1 0.2 0.5 0.8]
@@ -67,12 +64,12 @@
                     :a11y/actions #{:focus :activate}}]
             [:text {:value "Save" :font-size 20 :font-family "UI Sans"
                     :color [1 1 1 1]}]]
-        flat-before (compiler/compile-ui ui nil {} base-caps)
+        world-before (compiler/compile-ui ui nil {} base-caps)
         w (compiler/compile-world ui nil {} base-caps
                                   {:world :root/menu :frame 7 :profile :profile/menu})
-        flat-after (compiler/compile-ui ui nil {} base-caps)]
-    (is (= flat-before flat-after)
-        "compile-world must not perturb compile-ui flat-op emission")
+        world-after (compiler/compile-ui ui nil {} base-caps)]
+    (is (= world-before world-after)
+        "compile-world must not perturb compile-ui default scope")
     (is (valid-world? w))
     (is (= :root/menu (get w world/world-key)))
     (is (= 7 (:frame w)))
@@ -157,12 +154,10 @@
                                :ops [{:portal/root :root/hangar} cam-op]}
              [:rect {:width 40 :height 20 :color [1 0 0 1]
                      :node-id :hud/badge :on-tap true}]]]
-        flat (compiler/compile-ui ui nil {} base-caps)
         w (compiler/compile-world ui nil {} base-caps)
         portals (nodes-of-kind w :view/portal)
         regions (nodes-of-kind w :meta/region)]
-    (is (some #(= :camera3d/set (:op/kind %)) flat)
-        "flat-op path still isolates raw 3D ops")
+    (is (empty? (nodes-of-kind w :camera3d/set)))
     (is (valid-world? w)
         "emitted World has zero :state/depth-test or camera3d leaks")
     (is (= 1 (count portals)))
@@ -186,13 +181,11 @@
                               :on-tap true}
             [:rect {:width 120 :height 40 :color [0.2 0.8 0.4 1]
                     :node-id :console/btn :on-tap true}]]
-        flat (compiler/compile-ui ui nil {} base-caps)
         w (compiler/compile-world ui nil {} base-caps)
         panels (nodes-of-kind w :scene/panel)
         regions (nodes-of-kind w :meta/region)
         shapes (nodes-of-kind w :vector/shape)]
-    (is (some #(= :target/push (:op/kind %)) flat)
-        "flat-op path still emits offscreen :target/push passes")
+    (is (empty? (nodes-of-kind w :target/push)))
     (is (valid-world? w)
         "World carries zero :target/push leaks")
     (is (= 1 (count panels)))
@@ -336,12 +329,11 @@
                             :spans [{:text "A" :font-family :sans :italic? true :weight 700}
                                     {:text "漢" :underline? true :color :accent}]}]
         db {:gui/theme {:palette {:accent [1 0 0 1]}}}
-        flat (compiler/compile-ui ui nil db caps)
         w (compiler/compile-world ui nil db caps)
         editor (compiler/compile-world [:gui/text-input {:gui/id :field :value "old" :font-size 18}]
                                        nil {:gui/state {:field {:value "A漢" :selection [0 0]}}} caps)]
-    (is (= [[quad] [quad]] (mapv :glyph/quads (take 2 flat))))
-    (is (= {:op/kind :draw/fill-rect :rect [10 0 10 1] :color [1 0 0 1]} (last flat)))
+    (is (= w (compiler/compile-ui ui nil db caps)))
+    (is (= [1.0 0.0 0.0 1.0] (:fill (first (nodes-of-kind w :vector/shape)))))
     (is (valid-world? w))
     (is (= [[{:text "A" :font :font/sans :size 14 :italic? true :weight 700}
              {:text "漢" :font :font/default :size 14 :color [1.0 0.0 0.0 1.0]}]]
@@ -366,8 +358,7 @@
         [wa wb] (mapv #(compiler/compile-world (form %) nil {} base-caps) [1 2])]
     (is (not= wa wb))
     (doseq [[x w] [[1 wa] [2 wb]]]
-      (let [flat (compiler/compile-ui (form x) nil {} base-caps)
-            lines (filter #(= :draw3d/lines (:op/kind %)) flat)
+      (let [lines (get-in (form x) [1 :ops 1])
             portal (first (nodes-of-kind w :view/portal))
             [address id :as ref] (:root portal)
             scene (get-in w [:nodes id])
@@ -382,7 +373,7 @@
         (is (= [:perspective 90 1 10] (mapv camera [:projection :vertical-fov-deg :near :far])))
         (is (= {:position [0 0 1] :orientation [0.0 0.0 0.0 1.0]} (:pose camera)))
         (is (= :lines (:topology geom)))
-        (is (= [[0 0 -2] [x 0 -2]] (:vertices geom) (:vertices (first lines))))
+        (is (= [[0 0 -2] [x 0 -2]] (:vertices geom) (:vertices lines)))
         (is (empty? (:definitions w)))
         (is (= [] (world/structural-diagnostics w)))))))
 

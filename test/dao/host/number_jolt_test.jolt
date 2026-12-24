@@ -2,7 +2,7 @@
   (:require
     [clojure.test :refer [deftest is testing]]
     [dao.host.number :as number]
-    [dao.postgraphics.validation :as validation]
+    [dao.postgraphics.math :as validation]
     [jolt.scheme :as scheme]))
 
 

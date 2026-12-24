@@ -19,8 +19,6 @@ pub(super) struct WindowSurface {
     // Drop the surface before releasing the retained view/window it was created from.
     pub surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
-    #[allow(dead_code)] // Read only by the isolated layout-2 seam.
-    pub lost: bool,
     #[cfg(target_os = "macos")]
     _view: AppKitView,
     #[cfg(target_os = "ios")]
@@ -328,7 +326,6 @@ impl WindowSurface {
             Ok(Self {
                 surface,
                 config,
-                lost: false,
                 _view: view,
             })
         }
@@ -356,7 +353,6 @@ impl WindowSurface {
             Ok(Self {
                 surface,
                 config,
-                lost: false,
                 _window: window,
             })
         }
@@ -382,7 +378,6 @@ impl WindowSurface {
             Ok(Self {
                 surface,
                 config,
-                lost: false,
                 _view: view,
             })
         }
@@ -405,7 +400,6 @@ impl WindowSurface {
             Ok(Self {
                 surface,
                 config,
-                lost: false,
             })
         }
         #[cfg(target_os = "linux")]
@@ -447,7 +441,6 @@ impl WindowSurface {
             Ok(Self {
                 surface,
                 config,
-                lost: false,
             })
         }
         #[cfg(not(any(
@@ -464,78 +457,6 @@ impl WindowSurface {
                 "SURF_WINDOW is implemented only for macOS AppKit, iOS UIKit, Android ANativeWindow, Windows Win32, and Linux Xlib/Wayland",
             )
         }
-    }
-    #[cfg(any(
-        test,
-        target_os = "windows",
-        feature = "legacy-abi",
-        feature = "test-readback",
-        feature = "legacy-headless-readback"
-    ))]
-    pub fn format_code(&self) -> u8 {
-        match self.config.format {
-            wgpu::TextureFormat::Rgba8Unorm => 1,
-            wgpu::TextureFormat::Bgra8Unorm => 2,
-            _ => unreachable!("validated UNORM surface format"),
-        }
-    }
-}
-
-/// Holds the acquired texture through encode/submit, and clears its registry
-/// clone on every error/unwind path before the backend frame is discarded.
-#[cfg(any(
-    test,
-    target_os = "windows",
-    feature = "legacy-abi",
-    feature = "test-readback",
-    feature = "legacy-headless-readback"
-))]
-pub(super) struct AcquiredFrame<'a> {
-    pub context: &'a mut Context,
-    pub texture: Option<wgpu::SurfaceTexture>,
-    pub suboptimal: bool,
-}
-#[cfg(any(
-    test,
-    target_os = "windows",
-    feature = "legacy-abi",
-    feature = "test-readback",
-    feature = "legacy-headless-readback"
-))]
-impl Drop for AcquiredFrame<'_> {
-    fn drop(&mut self) {
-        if self.texture.is_some() {
-            self.context.target = None;
-        }
-    }
-}
-#[cfg(any(
-    test,
-    target_os = "windows",
-    feature = "legacy-abi",
-    feature = "test-readback",
-    feature = "legacy-headless-readback"
-))]
-impl AcquiredFrame<'_> {
-    pub fn present(mut self, req: u64) -> Result<i64> {
-        if let Some(texture) = self.texture.take() {
-            self.context.target = None;
-            let scope = self
-                .context
-                .device
-                .push_error_scope(wgpu::ErrorFilter::Validation);
-            texture.present();
-            Context::check(scope, -7)?;
-        }
-        self.context.record_presented(req);
-        if self.suboptimal {
-            // Presentation already succeeded: never return a retryable failure or
-            // acknowledge it twice if the following reconfigure fails.
-            if let Err((code, msg)) = self.context.reconfigure_window() {
-                lock(&self.context.async_facts).error(self.context.epoch, code as i32, &msg);
-            }
-        }
-        Ok(0)
     }
 }
 

@@ -1,60 +1,20 @@
 (ns dao.postgraphics.flutter-test
   (:require ["dart:async" :as async]
             ["dart:ui" :as ui]
-            ["dart:io" :as dart-io]
             ["dart:typed_data" :as type]
-            ["package:crypto/crypto.dart" :as crypto]
-            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dao.host.bytes :as bytes]
             [dao.postgraphics.flutter :as flutter]
-            [dao.postgraphics.flutter.gpu :as flutter-gpu]
             [dao.postgraphics.flutter.texture :as tex]
-            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.canvas :as plan]
             [dao.postgraphics.packing :as packing]))
 
 
-(defn- repo-file
-  [path]
-  (let [file (dart-io/File. path)]
-    (when-not (.existsSync file)
-      (let [cwd (.-path dart-io/Directory.current)]
-        (throw (ex-info (str "Cannot find " path " from working directory " cwd ".")
-                        {:path path :cwd cwd}))))
-    file))
-
-
-(deftest flutter-mesh-linearizes-packed-light-color
-  (let [draw {:lights [{:kind :ambient :color [0.5 0.25 0.75] :intensity 0.8}]}
-        packed (packing/packed-lighting-block draw)
-        shader (.readAsStringSync (repo-file "src/shaders/simple_mesh.frag"))]
-    (is (= [0.5 0.25 0.75 0.8] (subvec packed 12 16)))
-    (is (str/includes? shader "vec3 lc = srgbToLinear(colorIntensity.rgb);"))))
-
-
-(deftest flutter-mesh-bundle-source-stamp-is-current
-  (let [inputs ["src/shaders/simple_mesh.vert" "src/shaders/simple_mesh.frag"
-                "src/shaders/simple_mesh.shaderbundle.json" "assets/shaders/simple_mesh.shaderbundle"]
-        stamp (.readAsStringSync (repo-file "assets/shaders/simple_mesh.shaderbundle.sha256"))
-        current (str/join "\n"
-                          (for [source inputs]
-                            (str (.convert crypto/sha256 (.readAsBytesSync (repo-file source)))
-                                 "  " source)))]
-    (is (= (str/trim (str/replace stamp "\r\n" "\n")) current)
-        "Rebuild the bundle and its SHA-256 stamp with bin/compile-shaders.sh.")))
-
-
 (deftest backend-selection-is-explicit
-  (testing "explicit software and GPU modes do not depend on availability"
-    (is (= :software (flutter/resolve-backend-mode :software true)))
-    (is (= :software (flutter/resolve-backend-mode :software false)))
-    (is (= :gpu (flutter/resolve-backend-mode :gpu true)))
-    (is (= :gpu (flutter/resolve-backend-mode :gpu false))))
-  (testing "auto mode follows GPU availability"
-    (is (= :gpu (flutter/resolve-backend-mode :auto true)))
-    (is (= :gpu (flutter/resolve-backend-mode nil true)))
-    (is (= :software (flutter/resolve-backend-mode :auto false)))
-    (is (= :software (flutter/resolve-backend-mode nil false)))))
+  (doseq [mode [nil :auto :software]]
+    (is (= :software (flutter/resolve-backend-mode mode))))
+  (is (= :gpu (try (flutter/resolve-backend-mode :gpu)
+                   (catch Object e (:capability (ex-data e)))))))
 
 
 ;; cljd.test has no thrown? / thrown-with-msg?; express both assertions with
@@ -62,13 +22,13 @@
 (deftest invalid-backend-mode-is-rejected
   (testing "an unknown backend keyword throws with the allowed set"
     (let [rejected? (fn [mode]
-                      (try (flutter/resolve-backend-mode mode true)
+                      (try (flutter/resolve-backend-mode mode)
                            false
                            (catch Object _ true)))]
       (is (rejected? :unknown))
       (is (rejected? :metal)))
     (is (= #{:auto :gpu :software}
-           (try (flutter/resolve-backend-mode :metal true)
+           (try (flutter/resolve-backend-mode :metal)
                 nil
                 (catch Object e (:allowed (ex-data e))))))))
 
@@ -76,7 +36,7 @@
 ;; Backend capability gate: the painter and frame validation both lower with
 ;; whole-frame capability checks.
 (deftest backend-policy-declares-supported-pipelines
-  (let [policy flutter/GPU_RENDERER_POLICY]
+  (let [policy flutter/CANVAS_POLICY]
     (is (contains? (:supported-3d-ops policy) :draw3d/mesh))
     (is (every? (fn [p] (contains? (:supported-pipelines policy) p))
                 [:clear :camera-reset :mesh-3d :draw-3d :draw-2d :text]))))
@@ -97,7 +57,7 @@
                            (catch Object e (ex-data e))))]
     (testing "refuses :draw/mesh-2d atomically with :wgpu/unsupported (-8)"
       (let [d (refuse-data
-                (lower/lower-frame [{:op/kind :draw/mesh-2d
+                (plan/project [{:op/kind :draw/mesh-2d
                                      :vertices [[0 0] [10 0] [10 10]]
                                      :indices [[0 1 2]]
                                      :color [1 0 0 1]}]
@@ -107,7 +67,7 @@
         (is (= :mesh-2d (:capability d)))))
     (testing "refuses instanced draws atomically with :wgpu/unsupported (-8)"
       (let [d (refuse-data
-                (lower/lower-frame [{:op/kind :draw/mesh-2d
+                (plan/project [{:op/kind :draw/mesh-2d
                                      :vertices [[0 0] [10 0] [10 10]]
                                      :indices [[0 1 2]]
                                      :color [1 0 0 1]
@@ -118,7 +78,7 @@
         (is (= :instanced-2d (:capability d)))))
     (testing "refuses :stencil-clip (rotated/path clip) atomically with :wgpu/unsupported (-8)"
       (let [d (refuse-data
-                (lower/lower-frame [{:op/kind :transform/push :rotate 0.4}
+                (plan/project [{:op/kind :transform/push :rotate 0.4}
                                     {:op/kind :clip/push-oriented-rect :rect [10 10 20 20]}
                                     {:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
                                     {:op/kind :clip/pop}
@@ -129,7 +89,7 @@
         (is (= :stencil-clip (:capability d)))))
     (testing "refuses :stroke-dash atomically with :wgpu/unsupported (-8)"
       (let [d (refuse-data
-                (lower/lower-frame [{:op/kind :draw/path
+                (plan/project [{:op/kind :draw/path
                                      :segments [[:move-to 0 0] [:line-to 40 0]]
                                      :stroke [1 0 0 1]
                                      :stroke-width 2.0
@@ -139,7 +99,7 @@
         (is (= -8 (:code d)))
         (is (= :stroke-dash (:capability d)))))
     (testing "accepts non-dashed :stroke-join, :stroke-cap, :miter-limit, and :fill-rule :evenodd"
-      (let [supported (lower/lower-frame
+      (let [supported (plan/project
                         [{:op/kind :draw/path
                           :segments [[:move-to 0 0] [:line-to 40 0] [:line-to 40 40] [:close]]
                           :fill [1 0 0 1]
@@ -164,7 +124,7 @@
                       :atlas/fallback 0x41
                       :atlas/glyphs {0x41 {:advance 12.0 :bearing-x 0.0 :bearing-y 16.0 :qw 12.0 :qh 20.0
                                            :u0 0.25 :v0 0.25 :u1 0.75 :v1 0.75}}}]
-      (let [d1 (refuse-data (lower/lower-frame [{:op/kind :draw/text :text "A" :position [10 20] :font/atlas msdf-atlas}] opts))
+      (let [d1 (refuse-data (plan/project [{:op/kind :draw/text :text "A" :position [10 20] :font/atlas msdf-atlas}] opts))
             d2 (refuse-data {:passes [{:target :default
                                        :draws [{:pipeline :text
                                                 :op/kind :draw/text
@@ -176,7 +136,7 @@
         (is (= -8 (:code d1)))
         (is (= :wgpu/unsupported (:dao.postgraphics/reason d2)))
         (is (= :msdf-glyph (:capability d2))))
-      (let [alpha-tr (lower/lower-frame [{:op/kind :transform/push :rotate 0.25}
+      (let [alpha-tr (plan/project [{:op/kind :transform/push :rotate 0.25}
                                          {:op/kind :draw/text :text "AB" :position [10 20]
                                           :font-size 16.0 :rotation 0.5 :glyphs-transform? true
                                           :path [[0 0] [40 0]]}
@@ -197,79 +157,16 @@
       (is (= [:wgpu/unsupported capability -8] ((juxt :event :capability :code) err))))))
 
 
-(deftest engine-probe-handles-disabled-impeller-and-missing-context
-  (let [calls (atom 0)
-        disabled (fn [] (swap! calls inc) (throw (ex-info "Engine switch disabled" {})))]
-    (is (= {:status :unavailable :reason :emulator} (flutter-gpu/probe-engine true disabled)))
-    (is (zero? @calls))
-    (is (= {:status :unavailable :reason :no-context} (flutter-gpu/probe-engine false (fn [] nil))))
-    (is (= [:unavailable :engine] ((juxt :status :reason) (flutter-gpu/probe-engine false disabled))))
-    (is (= 1 @calls))))
-
-
-(deftest one-shader-load-and-stable-outcome
-  (doseq [success? [true false]]
-    (let [state* (atom {:status :available :context :test})
-          calls (atom 0)
-          load! (fn [ctx]
-                  (swap! calls inc)
-                  (if success?
-                    (async/Future.value {:context ctx :pipeline :test})
-                    (async/Future.error (ex-info "shader load failed" {}))))
-          pending (flutter-gpu/ensure-gpu-ready! state* load!)]
-      (is (= :loading (:status @state*)))
-      (is (identical? pending (flutter-gpu/ensure-gpu-ready! state* load!)))
-      (is (= success? (await pending)))
-      (is (= (if success? :ready :failed) (:status @state*)))
-      (when-not success? (is (= :shaders (:reason @state*))))
-      (is (= success? (await (flutter-gpu/ensure-gpu-ready! state* load!))))
-      (is (= 1 @calls))))
-  (let [state* (atom {:status :unavailable :reason :engine})]
-    (is (false? (await (flutter-gpu/ensure-gpu-ready! state* (fn [_] (throw (ex-info "unexpected load" {})))))))
-    (is (= :engine (:reason @state*)))))
-
-
-(deftest auto-recovers-only-before-submit-and-for-a-whole-software-frame
-  (let [texture (tex/->PgTexture nil (type/Uint8List. 4) 1 1)
-        frame {:passes [{:target :default
-                         :draws [{:pipeline :mesh-3d :op/kind :draw3d/mesh
-                                  :texture texture}]}]}
-        gpu-only (assoc-in frame [:passes 0 :draws 0 :texture]
-                           (tex/->PgTexture nil nil 1 1))
-        failure {:gpu/phase :pre-submit :reason :shaders}
-        unavailable (fn [_ _ _] (throw (ex-info "Shader initialization failed" failure)))
-        submit (fn [mode lowered draw!] (flutter/submit-frame! mode lowered 8.0 8.0 draw!))
-        refusal (fn [mode lowered draw!]
-                  (try (submit mode lowered draw!) nil
-                       (catch Object e (ex-data e))))]
-    (is (= {:mode :loading} (submit :auto frame (fn [_ _ _] nil))))
-    (is (= {:mode :gpu :image :presentable}
-           (submit :auto frame (fn [_ _ _] :presentable))))
-    (is (= {:mode :software :gpu-failure failure} (submit :auto frame unavailable)))
-    (is (= failure (refusal :gpu frame unavailable)))
-    (let [placeholder (assoc-in frame [:passes 0 :draws 0 :texture] {:resource/kind :placeholder})]
-      (is (= :software (:mode (submit :auto placeholder unavailable))))
-      (is (= :software (:mode (submit :software placeholder unavailable))))
-      ;; The subsequent clip gate must be reached before an engine probe.
-      (let [clipped (assoc-in placeholder [:passes 0 :draws 0 :clips] [[0 0 4 4]])]
-        (is (= :clip (:reason (refusal :gpu clipped flutter-gpu/submit-gpu!))))))
-    (is (= [:texture-source failure]
-           ((juxt :capability :gpu-failure) (refusal :auto gpu-only unavailable))))
-    (is (= :texture-source (:capability (refusal :software gpu-only unavailable))))
-    (is (= {:mode :software :gpu-failure nil}
-           (submit :software frame (fn [_ _ _] (throw (ex-info "GPU must not run" {}))))))
-    (let [uncertain {:gpu/phase :submit}]
-      (is (= uncertain
-             (refusal :auto frame
-                      (fn [_ _ _] (throw (ex-info "Submit outcome unknown" uncertain)))))))
-    (let [probes (atom 0)
-          mixed (update-in frame [:passes 0 :draws]
-                           #(into [{:pipeline :draw-2d :op/kind :draw/fill-rect}] %))]
-      (is (= :mixed-2d-3d-order
-             (:capability (refusal :auto mixed (fn [_ _ _] (swap! probes inc) nil)))))
-      (is (= :pass
-             (:capability (refusal :auto {:passes []} (fn [_ _ _] (swap! probes inc) nil)))))
-      (is (zero? @probes)))))
+(deftest software-requires-the-entire-frame
+  (let [mesh {:pipeline :mesh-3d :op/kind :draw3d/mesh
+              :texture (tex/->PgTexture (type/Uint8List. 4) 1 1)}
+        frame {:passes [{:target :default :draws [mesh]}]}
+        mixed (update-in frame [:passes 0 :draws] conj (assoc mesh :texture (tex/->PgTexture nil 1 1)))]
+    (is (= {:mode :software :reason :gpu-unavailable} (flutter/submit-frame! :auto frame)))
+    (is (= :software (:mode (flutter/submit-frame! :software frame))))
+    (doseq [mode [:auto :software]]
+      (is (= :texture-source (try (flutter/submit-frame! mode mixed)
+                                  (catch Object e (:capability (ex-data e)))))))))
 
 
 (deftest initial-depth-clear-is-compatible-with-a-background-clear
@@ -294,7 +191,7 @@
   (let [recorder (ui/PictureRecorder.)
         painter #_{:clj-kondo/ignore [:unresolved-var]}
         (flutter/PostgraphicsPainter. (atom frame) image-holder decoding? (atom 1)
-                                      :software (atom {}) (atom nil) binding*)]
+                                      :software (atom {}) binding*)]
     (.paint painter (ui/Canvas. recorder) (ui/Size. 8.0 8.0))
     (.endRecording recorder)))
 

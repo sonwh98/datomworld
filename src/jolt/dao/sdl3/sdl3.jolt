@@ -2,8 +2,7 @@
   "Minimal desktop SDL3 shell (macOS AppKit + Windows Win32); all calls stay on the process main thread."
   (:require
     [clojure.string :as str]
-    [dao.postgraphics.binary :as binary]
-    [dao.postgraphics.wgpu :as gpu]
+    [dao.host.bytes :as bytes]
     [dao.sdl3.events :as events]
     [jolt.ffi :as ffi]))
 
@@ -63,6 +62,27 @@
      w)))
 
 
+(defn- with-native
+  [n f]
+  (let [p (ffi/alloc n)]
+    (when (ffi/null? p) (throw (ex-info "SDL allocation failed" {:bytes n})))
+    (try (f p) (finally (ffi/free p)))))
+
+
+(defn- window-descriptor
+  "Window payload for the batch surface descriptor. Two pointer slots, then reserved bytes."
+  [platform view instance]
+  (let [out (bytes/alloc 32)]
+    (bytes/set! out 0 1)
+    (bytes/set! out 4 platform)
+    (doseq [[offset value] [[8 view] [16 instance]]]
+      (loop [i 0 n value]
+        (when (< i 8)
+          (bytes/set! out (+ offset i) (mod n 256))
+          (recur (inc i) (quot n 256)))))
+    out))
+
+
 (defn handle-blob
   [window]
   (if windows?
@@ -70,15 +90,15 @@
           hwnd (get-pointer-property props "SDL.window.win32.hwnd" 0)
           hinst (get-pointer-property props "SDL.window.win32.hinstance" 0)]
       (when (zero? hwnd) (throw (ex-info "SDL Win32 HWND unavailable" {})))
-      (binary/frozen (concat (binary/u32 1) (binary/u32 6) (binary/uint 8 hwnd) (binary/uint 8 hinst) (repeat 8 0))))
+      (window-descriptor 6 hwnd hinst))
     (let [view (nsview window)]
       (when (zero? view) (throw (ex-info "SDL NSView unavailable" {})))
-      (binary/frozen (concat (binary/u32 1) (binary/u32 1) (binary/uint 8 view) (repeat 16 0))))))
+      (window-descriptor 1 view 0))))
 
 
 (defn exit-requested?
   []
-  (gpu/with-native 128
+  (with-native 128
                    (fn [p]
                      (loop [exit? false]
                        (if (zero? (poll-event p)) exit?
@@ -99,14 +119,14 @@
   "Active physical framebuffer extent and pixels/window-coordinate scale.
    SDL mouse x/y are window coordinates, promoted to physical pixels below."
   [window]
-  (gpu/with-native 4
+  (with-native 4
                    (fn [w]
-                     (gpu/with-native 4
+                     (with-native 4
                                       (fn [h]
                                         (when (zero? (window-pixel-size window w h))
                                           (throw (ex-info (get-error) {})))
-                                        (let [width (binary/read-i32 (ffi/read-array w 4) 0)
-                                              height (binary/read-i32 (ffi/read-array h 4) 0)
+                                        (let [width (events/read-i32 (ffi/read-array w 4) 0)
+                                              height (events/read-i32 (ffi/read-array h 4) 0)
                                               scale (window-pixel-density window)]
                                           (when-not (pos? scale) (throw (ex-info (get-error) {})))
                                           {:pixel-width width :pixel-height height :dpi-scale scale}))))))
@@ -120,18 +140,18 @@
    rather than querying SDL's final button state for every queued transition.
    The caller carries button masks between drains; no hidden host state."
   [window button-masks]
-  (gpu/with-native 128
+  (with-native 128
                    (fn [p]
                      (loop [events [] button-masks button-masks]
                        (if (zero? (poll-event p))
                          {:events events :button-masks button-masks :polls (inc (count events))}
-                         (let [b (ffi/read-array p 128) kind (binary/read-uint b 0 4)
-                               id (binary/read-uint b 20 4)
+                         (let [b (ffi/read-array p 128) kind (events/read-uint b 0 4)
+                               id (events/read-uint b 20 4)
                                prior (get button-masks id 0)
-                               button (binary/read-uint b 24 1)
+                               button (events/read-uint b 24 1)
                                mask (if (<= 1 button 32) (bit-shift-left 1 (dec button)) 0)
                                buttons (case kind
-                                         1024 (binary/read-uint b 24 4)
+                                         1024 (events/read-uint b 24 4)
                                          1025 (bit-or prior mask)
                                          1026 (bit-and prior (bit-not mask))
                                          prior)

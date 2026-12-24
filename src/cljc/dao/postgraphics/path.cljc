@@ -2,8 +2,53 @@
   "Pure screen-pixel path geometry. Packed12F triangle lists carry straight
    alpha coverage; no host tessellator, mutable cache, or I/O is involved.
    See dao.postgraphics.w3 r5 §§2.2–2.5."
-  (:require [dao.postgraphics.math :as m]
-            [dao.postgraphics.validation :as v]))
+  (:require [dao.postgraphics.math :as m]))
+
+
+(def MIN_DASH_INTERVAL 1.0e-6)
+(def MIN_DASH_PERIOD 0.05)
+
+
+(defn check-dash-pattern!
+  "Validates a :stroke-dash pattern vector: non-empty sequence of finite
+   non-negative numbers with at least one positive value, every positive
+   entry >= MIN_DASH_INTERVAL (1e-6), and a finite total period (doubling
+   odd patterns) >= MIN_DASH_PERIOD (0.05)."
+  [dash]
+  (when-not (and (sequential? dash)
+                 (seq dash)
+                 (every? #(and (m/finite-number? %) (>= (double %) 0.0)) dash)
+                 (some #(pos? (double %)) dash))
+    (m/reject! ":stroke-dash must be a non-empty sequence of finite non-negative numbers with at least one positive value"))
+  (when (some #(let [d (double %)] (and (pos? d) (< d MIN_DASH_INTERVAL))) dash)
+    (m/reject! (str ":stroke-dash positive intervals must be >= " MIN_DASH_INTERVAL)))
+  (let [pat (mapv double dash)
+        period (reduce + 0.0 (if (odd? (count pat)) (into pat pat) pat))]
+    (when-not (m/finite-number? period)
+      (m/reject! ":stroke-dash total period must be finite"))
+    (when (< period MIN_DASH_PERIOD)
+      (m/reject! (str ":stroke-dash total period must be >= " MIN_DASH_PERIOD))))
+  dash)
+
+
+(defn check-path-segments!
+  "Validate the canonical path grammar before no-op elision (W3 r5 §2.1).
+   Every contour begins with move-to; close ends the active contour."
+  [segments]
+  (when-not (vector? segments)
+    (m/reject! "draw/path :segments must be a vector"))
+  (loop [commands segments active? false]
+    (when (seq commands)
+      (let [command (first commands)
+            kind (when (vector? command) (first command))
+            arity (case kind :move-to 3 :line-to 3 :quad-to 5 :cubic-to 7 :close 1 nil)]
+        (when-not (and arity (= arity (count command))
+                       (every? m/finite-number? (rest command)))
+          (m/reject! "draw/path has an invalid segment or non-finite coordinate"))
+        (when (and (not= kind :move-to) (not active?))
+          (m/reject! "draw/path contour must begin with :move-to"))
+        (recur (rest commands) (not= kind :close)))))
+  segments)
 
 
 (def ^:const TESSELLATION_TOLERANCE 0.25)
@@ -43,7 +88,7 @@
 
 (defn- unit
   [a]
-  (let [n (norm a)] (if (> n v/EPSILON) (mul a (/ 1.0 n)) [0.0 0.0])))
+  (let [n (norm a)] (if (> n m/EPSILON) (mul a (/ 1.0 n)) [0.0 0.0])))
 
 
 (defn- mid
@@ -68,7 +113,7 @@
 
 (defn- same?
   [a b]
-  (<= (norm (sub a b)) v/EPSILON))
+  (<= (norm (sub a b)) m/EPSILON))
 
 
 (defn- pairs
@@ -120,7 +165,7 @@
    {:points [[x y] ...] :closed? boolean} subpaths; fills close them implicitly."
   ([segments] (flatten-path segments (m/identity-mat4)))
   ([segments model-m]
-   (let [_ (v/check-path-segments! segments)
+   (let [_ (check-path-segments! segments)
          affine (m/matrix4->affine model-m)
          xf #(m/transform-point affine %)
          finish (fn [out ps closed?]
@@ -136,7 +181,7 @@
            :cubic-to (let [[a b q] (mapv xf (partition 2 args))]
                        (recur (rest commands) out (into ps (flatten-cubic current a b q 0)) q))
            :close (recur (rest commands) (finish out ps true) [] nil)
-           (v/reject! "Unknown path segment"))
+           (m/reject! "Unknown path segment"))
          (finish out ps false))))))
 
 
@@ -149,7 +194,7 @@
 
 (defn- on-segment?
   [a b p]
-  (and (<= (m/mabs (cross (sub b a) (sub p a))) v/EPSILON)
+  (and (<= (m/mabs (cross (sub b a) (sub p a))) m/EPSILON)
        (<= 0.0 (parameter a b p) 1.0)))
 
 
@@ -242,7 +287,7 @@
   [ps]
   (filterv (fn [i]
              (let [a (nth ps (mod (dec i) (count ps))) b (nth ps i) c (nth ps (mod (inc i) (count ps)))]
-               (or (> (m/mabs (cross (sub b a) (sub c b))) v/EPSILON)
+               (or (> (m/mabs (cross (sub b a) (sub c b))) m/EPSILON)
                    (neg? (dot (sub b a) (sub c b)))))) (range (count ps))))
 
 
@@ -261,7 +306,7 @@
   (vec (mapcat (fn [i]
                  (let [p (nth ps i) a (nth ps (mod (dec i) (count ps))) b (nth ps (mod (inc i) (count ps)))
                        n0 (out-normal a p) n1 (out-normal p b) bisector (unit (add n0 n1))
-                       den (dot bisector n1) ratio (if (> den v/EPSILON) (/ 1 den) 1)]
+                       den (dot bisector n1) ratio (if (> den m/EPSILON) (/ 1 den) 1)]
                    (if (> ratio 2.0)
                      [(add p (mul n0 radius)) (add p (mul n1 radius))]
                      [(add p (mul bisector (* radius ratio)))]))) (range (count ps)))))
@@ -320,13 +365,13 @@
   (let [sine (m/msqrt (max 0 (* 0.5 (+ 1 (dot n0 n1)))))
         cosine (m/msqrt (max 0 (- 1 (* sine sine))))
         bisector (unit (add n0 n1))
-        ell (min (/ (* 0.5 cosine) (max sine v/EPSILON)) 2.0)
-        apex (add q (mul bisector (/ ell (max cosine v/EPSILON))))
-        tip (min (/ 0.5 (max sine v/EPSILON)) 1.0)
+        ell (min (/ (* 0.5 cosine) (max sine m/EPSILON)) 2.0)
+        apex (add q (mul bisector (/ ell (max cosine m/EPSILON))))
+        tip (min (/ 0.5 (max sine m/EPSILON)) 1.0)
         ;; r5's K=4 construction exceeds its 12/255 T45 phase gate (e.g.
         ;; phase [0,.5], pixel [3,3]: .80254 versus .875). Preserve K=4 at
         ;; right angles; K=8 at other angles satisfies the specified gate.
-        k (if footprint? 2 (if (< (m/mabs (dot n0 n1)) v/EPSILON) 4 8))
+        k (if footprint? 2 (if (< (m/mabs (dot n0 n1)) m/EPSILON) 4 8))
         half-k (/ k 2)
         macro [[(add apex (mul bisector tip)) (add apex (mul n1 0.5)) (add q n1)]
                [(add apex (mul n0 0.5)) apex (add q (mul n1 0.5))]
@@ -359,7 +404,7 @@
                           (let [q (nth ps i) n0 (nth normals (mod (dec i) n)) n1 (nth normals i)]
                             (if (convex? i) (add q (if (= side :incoming) n0 n1))
                                 (let [bis (unit (add n0 n1))]
-                                  (add q (mul bis (min 2.0 (/ 1.0 (max v/EPSILON (dot bis n1))))))))))]
+                                  (add q (mul bis (min 2.0 (/ 1.0 (max m/EPSILON (dot bis n1))))))))))]
               (vec (concat
                      (mapcat (fn [i]
                                (let [j (mod (inc i) n)]
@@ -425,7 +470,7 @@
                   h0 (m/mabs (dot (sub b a) perpendicular))
                   h1 (m/mabs (dot (sub c d) perpendicular))
                   dominant (if swap?
-                             (> (m/mabs (second t)) (+ (m/mabs (first t)) v/EPSILON))
+                             (> (m/mabs (second t)) (+ (m/mabs (first t)) m/EPSILON))
                              (>= (m/mabs (second t)) (m/mabs (first t))))]
               (if (and dominant (> (max h0 h1) 0) (<= (max h0 h1) 1.0))
                 (let [m0 (mid a b) m1 (mid c d)
@@ -654,10 +699,10 @@
   [offset total]
   (let [offset (when (number? offset) (double offset))
         total (when (number? total) (double total))]
-    (when-not (v/finite-number? offset)
-      (v/reject! ":stroke-dash-offset must be finite"))
-    (when-not (and (v/finite-number? total) (pos? total))
-      (v/reject! "Dash pattern length must be finite and positive"))
+    (when-not (m/finite-number? offset)
+      (m/reject! ":stroke-dash-offset must be finite"))
+    (when-not (and (m/finite-number? total) (pos? total))
+      (m/reject! "Dash pattern length must be finite and positive"))
     (let [r (dash-remainder offset total)
           phase (if (neg? r) (+ r total) r)]
       (if (>= phase total) 0.0 phase))))
@@ -666,7 +711,7 @@
 (defn- compile-dash-pattern
   [dash dash-offset]
   (when (some? dash)
-    (v/check-dash-pattern! dash)
+    (check-dash-pattern! dash)
     (let [pat0 (mapv double dash)
           pat (if (odd? (count pat0)) (into pat0 pat0) pat0)
           ;; Build strictly positive [t0 t1 len on?] intervals; compute total
@@ -706,7 +751,7 @@
   (let [ps (if closed? (coalesce points) (coalesce-line points))]
     (if (< (count ps) 2)
       []
-      (let [edges (filterv (fn [[a b]] (> (norm (sub b a)) v/EPSILON))
+      (let [edges (filterv (fn [[a b]] (> (norm (sub b a)) m/EPSILON))
                            (if closed? (pairs ps) (mapv vector ps (rest ps))))]
         (if (empty? edges)
           []
@@ -850,10 +895,10 @@
                       side (if (pos? turn) -1 1)
                       a (add p (mul n0 (* side r))) b (add p (mul n1 (* side r)))
                       bis (unit (add n0 n1)) den (dot bis n1)
-                      mu (if (> den v/EPSILON) (/ 1 den) (+ miter-limit 1))]
+                      mu (if (> den m/EPSILON) (/ 1 den) (+ miter-limit 1))]
                   (cond
-                    (< (m/mabs turn) v/EPSILON)
-                    (if (and (= join :round) (< (dot t0 t1) (- v/EPSILON)))
+                    (< (m/mabs turn) m/EPSILON)
+                    (if (and (= join :round) (< (dot t0 t1) (- m/EPSILON)))
                       [(disk p r)]
                       [])
                     (= join :round) [(round-join p a b r)]
@@ -1064,4 +1109,4 @@
         (if (contains? #{:draw/fill-rect :draw/fill-circle} kind)
           (triangulate-fill [subpath] {:color color :fill-rule fill-rule})
           (expand-stroke [subpath] (assoc stroke-opts :color color))))
-      (v/reject! :unsupported-op "Unsupported 2D draw kind"))))
+      (m/reject! :unsupported-op "Unsupported 2D draw kind"))))

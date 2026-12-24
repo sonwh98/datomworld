@@ -7,7 +7,7 @@
             [dao.gui.foreign-surface :as foreign]
             [dao.gui.text :as text]
             [dao.postgraphics.geometry :as geometry]
-            [dao.postgraphics.lowering :as lowering]))
+            [dao.postgraphics.canvas :as plan]))
 
 
 (def capabilities {:postgraphics/version 6, :viewport-size [400 400]})
@@ -74,7 +74,7 @@
     (is (< (:op/precedence scroll) (:op/precedence button) (:op/precedence canvas)))
     (is (= [::scroll ::button ::canvas]
            (mapv :node-id (:geometry-report
-                            (lowering/lower-frame frame capabilities)))))
+                            (plan/project frame capabilities)))))
     (is (not-any? #{:on-tap :on-key :on-text :on-hover :gui/gestures :gui/id}
                   (filter keyword? (tree-seq coll? seq frame))))
     (is (= #{:up} (get-in (metadata-by-node
@@ -196,7 +196,7 @@
       (is (= :dao.gui/translate-only-violation
              (:diagnostic/kind (compile-error root {}))))
       (is (contains? (metadata-by-node (compile-tree root)) ::button)))
-    (let [scaled (lowering/lower-frame (compile-tree [:transform {:scale [2 3]} button])
+    (let [scaled (plan/project (compile-tree [:transform {:scale [2 3]} button])
                                        capabilities)]
       (is (= 4 (count (get-in scaled [:geometry-report 0 :regions 0 :quad])))))
     (let [rotated [:transform {:rotate 0.5}
@@ -207,7 +207,7 @@
                               [:gui/scroll {:node-id ::transformed-scroll,
                                             :width 40, :height 30, :offset [0 0]}
                                [:rect {:width 50, :height 60}]]]
-          frame (lowering/lower-frame (compile-tree [:stack rotated transformed-scroll])
+          frame (plan/project (compile-tree [:stack rotated transformed-scroll])
                                       capabilities)]
       (is (= [::rotated ::transformed-scroll] (mapv :node-id (:geometry-report frame))))
       (let [quad (get-in frame [:geometry-report 0 :regions 0 :quad])]
@@ -216,7 +216,7 @@
         (is (thrown-with-msg? #?(:clj clojure.lang.ExceptionInfo :cljs js/Error
                                  :cljd Object :jolt Exception)
                               #"clip/push-rect requires translate-only ancestry"
-              (lowering/lower-frame (compile-tree rotated)
+              (plan/project (compile-tree rotated)
                                     (assoc capabilities :postgraphics/version version)))))
       (is (every? #(= 4 (count (get-in % [:regions 0 :quad])))
                   (:geometry-report frame))))
@@ -566,7 +566,7 @@
                                                 :gui/style {:padding [3 2 1 5]}}]]
                               nil nil caps)
         {:keys [screen-rect op/meta paint-order]}
-        (first (:geometry-report (lowering/lower-frame frame caps)))
+        (first (:geometry-report (plan/project frame caps)))
         [x y width height] screen-rect
         bounds {:x x :y y :width width :height height}
         geometry {:message/kind :dao.terminal/presented-geometry
@@ -1002,7 +1002,7 @@
                       (gui/overlay [:gui/button {:width 40 :height 30 :node-id ::dropdown
                                                  :on-tap true}
                                     [:rect {:width 40 :height 30}]]))]]]])
-        lowered (lowering/lower-frame frame capabilities)]
+        lowered (plan/project frame capabilities)]
     (is (= [:under-layer :over-layer] (mapv :layer (:passes lowered))))
     (is (= [[[0 0 20 20]] [[0 0 40 30]]]
            (mapv (fn [pass] (mapv (comp :rect :op) (:draws pass))) (:passes lowered))))
@@ -1305,7 +1305,7 @@
                :layer/size [2 2] :layer/radius-m 2 :layer/order 0
                :layer/alpha-mode :opaque :local-size {:width 200 :height 100}}
         nodes (:geometry-report
-                (lowering/lower-frame
+                (plan/project
                   [{:op/kind :xr/eye-begin :xr/eye :left} world-region
                    {:op/kind :xr/eye-end} layer]
                   {:surface/kind :xr-stereo

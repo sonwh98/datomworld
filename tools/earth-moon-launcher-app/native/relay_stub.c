@@ -1,8 +1,8 @@
 /*
  * Earth/Moon launcher app: the jolt-side half of the Android transport.
  *
- * Built as libjolt_wgpu_relay.so and loaded by dao.postgraphics.wgpu through
- * JOLT_WGPU_LIBRARY. It exports the cdylib's 23 jolt_wgpu_* symbols with their
+ * Built as libjolt_wgpu_relay.so and loaded by dao.nao.wgpu.native through
+ * JOLT_WGPU_LIBRARY. It exports the cdylib's eight jolt_wgpu_* symbols with their
  * exact signatures and two host calls, and does nothing but frame each call
  * over the relay socket described in relay_protocol.h. The GPU work happens in
  * the app process (host_shim.c), which owns the ANativeWindow.
@@ -209,225 +209,53 @@ static int64_t relay(uint32_t fn, uint64_t *args, const void *in, uint32_t in_le
 #define RELAY_ARGS0 uint64_t a[RELAY_ARGS] = {0}
 #define RELAY_SET(slot, value) a[slot] = (uint64_t)(value)
 
-/* Argument slots of each ABI function, from the same table the shim dispatches
- * from: a pointer argument itself is 0 on the wire, and its length or capacity
- * travels in the slot the table names. */
-enum { SLOT_IN = 0, SLOT_IN_LEN = 1, SLOT_OUT = 2, SLOT_OUT_CAP = 3 };
-static const int8_t relay_slots[RELAY_ABI_COUNT][4] = {
-#define RELAY_SLOTS(id, name, in, in_len, out, out_cap, call) {in, in_len, out, out_cap},
-    RELAY_ABI_FUNCS(RELAY_SLOTS)
-#undef RELAY_SLOTS
-};
-#define RELAY_IN_LEN(fn, value) RELAY_SET(relay_slots[fn][SLOT_IN_LEN], value)
-#define RELAY_OUT_CAP(fn, value) RELAY_SET(relay_slots[fn][SLOT_OUT_CAP], value)
+#include "jolt_wgpu_abi.h"
 
-RELAY_API uint32_t jolt_wgpu_layout_version(void) {
+RELAY_API uint32_t jolt_wgpu_abi_version(void) {
     RELAY_ARGS0;
     return (uint32_t)relay(RELAY_FN_0, a, NULL, 0, NULL, 0, NULL);
 }
 
-RELAY_API uint64_t jolt_wgpu_extension_bits(void) {
-    RELAY_ARGS0;
-    return (uint64_t)relay(RELAY_FN_1, a, NULL, 0, NULL, 0, NULL);
+RELAY_API int64_t jolt_wgpu_last_error(uint8_t *out, uint32_t cap) {
+    uint64_t a[RELAY_ARGS] = {0, cap};
+    return relay(RELAY_FN_1, a, NULL, 0, out, cap, NULL);
 }
 
-RELAY_API int64_t jolt_wgpu_enable_extensions(int64_t ctx, uint64_t mask) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, mask);
-    return relay(RELAY_FN_2, a, NULL, 0, NULL, 0, NULL);
+RELAY_API int64_t jolt_wgpu_open(const uint8_t *in, uint32_t len, uint64_t *ctx) {
+    uint64_t a[RELAY_ARGS] = {0, len, 0, sizeof *ctx};
+    uint64_t n = 0;
+    if (!ctx) return -1;
+    int64_t rc = relay(RELAY_FN_2, a, in, len, ctx, sizeof *ctx, &n);
+    return rc == 0 && n != sizeof *ctx ? -1 : rc;
 }
 
-RELAY_API uint32_t jolt_wgpu_device_epoch(int64_t ctx) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    return (uint32_t)relay(RELAY_FN_3, a, NULL, 0, NULL, 0, NULL);
+RELAY_API int64_t jolt_wgpu_close(uint64_t ctx) {
+    uint64_t a[RELAY_ARGS] = {ctx};
+    return relay(RELAY_FN_3, a, NULL, 0, NULL, 0, NULL);
 }
 
-/*
- * The length query (cap 0) and the copy are relayed like any call, so the text
- * is the real library's, or a refusal the host itself raised. Only a failure
- * of the transport is described here.
- */
-RELAY_API int64_t jolt_wgpu_last_error(uint8_t *buf, size_t cap) {
-    RELAY_ARGS0;
-    int64_t rc;
-    pthread_mutex_lock(&g_lock);
-    RELAY_OUT_CAP(RELAY_FN_4, cap);
-    if (g_sock >= 0 || connect_locked() == 0) {
-        rc = exchange_locked(RELAY_FN_4, a, NULL, 0, buf, cap, &(uint64_t){0});
-    } else {
-        size_t n = strlen(g_error);
-        if (cap > 0) {
-            size_t k = n < cap - 1 ? n : cap - 1;
-            if (buf == NULL) {
-                pthread_mutex_unlock(&g_lock);
-                return -1; /* preserve the diagnostic being queried */
-            }
-            memcpy(buf, g_error, k);
-            buf[k] = 0;
-        }
-        rc = (int64_t)n;
-    }
-    pthread_mutex_unlock(&g_lock);
+RELAY_API int64_t jolt_wgpu_attach_surface(uint64_t ctx, const uint8_t *in, uint32_t len) {
+    uint64_t a[RELAY_ARGS] = {ctx, 0, len};
+    return relay(RELAY_FN_4, a, in, len, NULL, 0, NULL);
+}
+
+RELAY_API int64_t jolt_wgpu_detach_surface(uint64_t ctx, uint32_t slot) {
+    uint64_t a[RELAY_ARGS] = {ctx, slot};
+    return relay(RELAY_FN_5, a, NULL, 0, NULL, 0, NULL);
+}
+
+RELAY_API int64_t jolt_wgpu_submit_batch(uint64_t ctx, const uint8_t *in, uint32_t len) {
+    uint64_t a[RELAY_ARGS] = {ctx, 0, len};
+    return relay(RELAY_FN_6, a, in, len, NULL, 0, NULL);
+}
+
+RELAY_API int64_t jolt_wgpu_poll_facts(uint64_t ctx, uint8_t *out, uint32_t cap, uint32_t *written) {
+    uint64_t a[RELAY_ARGS] = {ctx, 0, cap};
+    uint64_t n = 0;
+    if (!written) return -1;
+    int64_t rc = relay(RELAY_FN_7, a, NULL, 0, out, cap, &n);
+    *written = (uint32_t)n;
     return rc;
-}
-
-RELAY_API int64_t jolt_wgpu_create_context(const uint8_t *cfg, size_t cfg_len) {
-    RELAY_ARGS0;
-    RELAY_IN_LEN(RELAY_FN_5, cfg_len);
-    return relay(RELAY_FN_5, a, cfg, (uint32_t)cfg_len, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_destroy_context(int64_t ctx) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    return relay(RELAY_FN_6, a, NULL, 0, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_attach_surface(int64_t ctx, uint32_t kind, uint32_t width, uint32_t height,
-                                            const uint8_t *handle, size_t handle_len) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, kind);
-    RELAY_SET(2, width);
-    RELAY_SET(3, height);
-    RELAY_IN_LEN(RELAY_FN_7, handle_len);
-    return relay(RELAY_FN_7, a, handle, (uint32_t)handle_len, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_detach_surface(int64_t ctx) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    return relay(RELAY_FN_8, a, NULL, 0, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_resize(int64_t ctx, uint32_t width, uint32_t height) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, width);
-    RELAY_SET(2, height);
-    return relay(RELAY_FN_9, a, NULL, 0, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_query_capabilities(int64_t ctx, uint8_t *buf, size_t cap) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_OUT_CAP(RELAY_FN_10, cap);
-    return relay(RELAY_FN_10, a, NULL, 0, buf, cap, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_create_buffer(int64_t ctx, uint64_t res_id, uint32_t usage, uint64_t size) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, res_id);
-    RELAY_SET(2, usage);
-    RELAY_SET(3, size);
-    return relay(RELAY_FN_11, a, NULL, 0, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_create_texture(int64_t ctx, uint64_t res_id, const uint8_t *desc, size_t desc_len) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, res_id);
-    RELAY_IN_LEN(RELAY_FN_12, desc_len);
-    return relay(RELAY_FN_12, a, desc, (uint32_t)desc_len, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_create_texture_view(int64_t ctx, uint64_t view_id, uint64_t texture_id,
-                                                 const uint8_t *desc, size_t desc_len) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, view_id);
-    RELAY_SET(2, texture_id);
-    RELAY_IN_LEN(RELAY_FN_13, desc_len);
-    return relay(RELAY_FN_13, a, desc, (uint32_t)desc_len, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_create_sampler(int64_t ctx, uint64_t res_id, const uint8_t *desc, size_t desc_len) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, res_id);
-    RELAY_IN_LEN(RELAY_FN_14, desc_len);
-    return relay(RELAY_FN_14, a, desc, (uint32_t)desc_len, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_create_pipeline(int64_t ctx, uint64_t res_id, const uint8_t *cfg, size_t cfg_len) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, res_id);
-    RELAY_IN_LEN(RELAY_FN_15, cfg_len);
-    return relay(RELAY_FN_15, a, cfg, (uint32_t)cfg_len, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_write_buffer(int64_t ctx, uint64_t res_id, uint64_t offset, const uint8_t *data,
-                                          size_t len) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, res_id);
-    RELAY_SET(2, offset);
-    RELAY_IN_LEN(RELAY_FN_16, len);
-    return relay(RELAY_FN_16, a, data, (uint32_t)len, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_write_texture(int64_t ctx, uint64_t res_id, uint32_t mip, const uint8_t *data,
-                                           size_t len) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, res_id);
-    RELAY_SET(2, mip);
-    RELAY_IN_LEN(RELAY_FN_17, len);
-    return relay(RELAY_FN_17, a, data, (uint32_t)len, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_write_texture_region(int64_t ctx, uint64_t res_id, uint32_t mip, uint32_t x, uint32_t y,
-                                                  uint32_t w, uint32_t h, const uint8_t *data, size_t len) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, res_id);
-    RELAY_SET(2, mip);
-    RELAY_SET(3, x);
-    RELAY_SET(4, y);
-    RELAY_SET(5, w);
-    RELAY_SET(6, h);
-    RELAY_IN_LEN(RELAY_FN_18, len);
-    return relay(RELAY_FN_18, a, data, (uint32_t)len, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_destroy_resource(int64_t ctx, uint64_t res_id) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, res_id);
-    return relay(RELAY_FN_19, a, NULL, 0, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_submit_frame(int64_t ctx, const uint8_t *cmd, size_t cmd_len) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_IN_LEN(RELAY_FN_20, cmd_len);
-    return relay(RELAY_FN_20, a, cmd, (uint32_t)cmd_len, NULL, 0, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_poll(int64_t ctx, uint32_t wait, uint8_t *buf, size_t cap) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, wait);
-    RELAY_OUT_CAP(RELAY_FN_21, cap);
-    return relay(RELAY_FN_21, a, NULL, 0, buf, cap, NULL);
-}
-
-RELAY_API int64_t jolt_wgpu_test_readback(int64_t ctx, uint64_t res_id, uint32_t mip, uint32_t x, uint32_t y,
-                                           uint32_t w, uint32_t h, uint8_t *buf, size_t cap) {
-    RELAY_ARGS0;
-    RELAY_SET(0, ctx);
-    RELAY_SET(1, res_id);
-    RELAY_SET(2, mip);
-    RELAY_SET(3, x);
-    RELAY_SET(4, y);
-    RELAY_SET(5, w);
-    RELAY_SET(6, h);
-    RELAY_OUT_CAP(RELAY_FN_22, cap);
-    return relay(RELAY_FN_22, a, NULL, 0, buf, cap, NULL);
 }
 
 /* Host calls: surface facts and queued pointer packets, as raw bytes. The

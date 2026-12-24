@@ -69,7 +69,7 @@ a shell 'test -s /data/local/tmp/w5e-lib/libncursesw.so.6.5 && test -s /data/loc
 sync_file "${ANDROID_WGPU_LIBRARY:-/tmp/w5e-demo-target/aarch64-linux-android/release/libjolt_wgpu.so}" /data/local/tmp/w5e-cdylib/libjolt_wgpu.so
 # Sync the portable/Jolt sources individually by digest, including on a fresh device.
 while IFS= read -r source <&3; do sync_file "$source" "$remote/$source"; done 3< <(find src/jolt src/cljc src/clj -type f)
-sync_file tools/earth-moon-android/render.clj "$remote/render.clj"
+sync_file demo/earth_moon_headless.jolt "$remote/render.clj"
 stage=build/demo/earth-moon-android
 mkdir -p "$stage"
 printf '{:paths ["src/jolt" "src/cljc" "src/clj"]}\n' > "$stage/classpath.edn"
@@ -83,11 +83,10 @@ a shell "mkdir -p '$remote/out'" || fail 4 'Cannot create output directory'
 run_phase() {
   local mode=$1 current=$2
   echo "PHASE $mode tick=$current"
-  a shell "cd '$remote' && HOME=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp/w5e-lib JOLT_WGPU_LIBRARY=/data/local/tmp/w5e-cdylib/libjolt_wgpu.so /data/local/tmp/w5e-jolt render.clj $mode $current $textures" || fail 5 "$mode failure at tick=$current"
+  a shell "cd '$remote' && HOME=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp/w5e-lib JOLT_WGPU_LIBRARY=/data/local/tmp/w5e-cdylib/libjolt_wgpu.so /data/local/tmp/w5e-jolt render.clj $mode $current $textures out assets" || fail 5 "$mode failure at tick=$current"
 }
 for ((frame=0;frame<frames;frame++)); do
   current=$((tick+frame))
-  run_phase encode "$current"
   run_phase render "$current"
   if [[ "$pull" == yes ]]; then
     a pull "$remote/out/earth-moon-gpu-tick$current.rgba" "$stage/earth-moon-gpu-tick$current.rgba" || fail 6 "Frame pull failed at tick=$current"

@@ -8,7 +8,7 @@
             [dao.gui.event :as event]
             [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb]
-            [dao.postgraphics.binary :as binary]
+            [datomworld.demo.payload :as binary]
             [dao.host.bytes :as bytes]
             [datomworld.demo.window-resize :as resize]))
 
@@ -374,18 +374,6 @@
                                    (/ 80.0 width) (/ 60.0 height)] (repeat 44 0.0)))))
 
 
-(defn commands
-  [config req color-id pipeline uniform scene width height]
-  (let [[r g b a] (clear-colors (:color-index scene))]
-    (binary/encode-commands config req
-                            [{:op :begin-pass :color-id color-id :depth-id -1 :color-load 1 :color-store 0
-                              :depth-load 1 :depth-store 0 :clear-r r :clear-g g :clear-b b :clear-a a :clear-depth 1}
-                             {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-                             {:op :scissor :x 0 :y 0 :w width :h height}
-                             {:op :pipeline :pipeline-id pipeline} {:op :uniforms :buffer-id uniform :arena-offset 0}
-                             {:op :draw :vertex-count 6 :first-vertex 0 :instance-count 1} {:op :end-pass}])))
-
-
 (defn pixel
   [data width x y]
   (mapv #(bytes/get data (+ (* 4 (+ x (* y width))) %)) (range 4)))
@@ -607,3 +595,110 @@
 
 (def resize-at resize/resize-at)
 (def event-metrics resize/event-metrics)
+
+
+(defn present!
+  [ctx st]
+  (let [metrics (or (:pending-metrics st) (:metrics st))]
+    (loop [attempt 0]
+      (let [req (+ (:next-req st) attempt)
+            outcome (try ((:submit! ctx) req (:scene st) metrics) :presented
+                         (catch Exception e
+                           (if (contains? retryable-surface-codes (:code (ex-data e)))
+                             (if (< attempt max-retry-attempts) :retry :skipped)
+                             (throw e))))]
+        (case outcome
+          ;; Window retries retain observations for the next main-thread tick.
+          ;; Never run the discard-only exit poll on the live input host.
+          :retry (if-let [drain (get-in st [:host :retry-drain!])]
+                   (let [drained (drain (or (get-in st [:retry-drained :button-masks]) (:button-masks st) {}))]
+                     (if (seq (:events drained))
+                       (-> st (assoc :next-req (inc req) :retry-drained
+                                      (-> drained
+                                          (update :events #(vec (concat (get-in st [:retry-drained :events]) %)))
+                                          (update :polls + (get-in st [:retry-drained :polls] 0)))) skipped)
+                       (do ((get-in st [:host :delay-ms]) 16) (recur (inc attempt)))))
+                   (if ((get-in st [:host :exit-requested?]))
+                     (assoc st :quit? true :last-outcome :exit :next-req (inc req))
+                     (do ((get-in st [:host :delay-ms]) 16) (recur (inc attempt)))))
+          :skipped (-> st (assoc :next-req (inc req)) skipped)
+          :presented
+            (assoc st :next-req (inc req) :consecutive-skips 0 :last-outcome :presented))))))
+
+
+(defn resize-before-input!
+  [ctx st metrics]
+  (if (= metrics (:metrics st)) st
+      (do
+        ((:configure! ctx) metrics)
+        ;; Publish geometry only after the resized scene has been submitted.
+        (let [shown (present! ctx (assoc st :metrics metrics :pending-metrics metrics))
+              st (assoc shown :metrics (:metrics st))]
+          (if (= :presented (:last-outcome st))
+            (pump! (dissoc (presented st metrics) :pending-metrics))
+            st)))))
+
+
+(defn native-input!
+  [ctx st raw]
+  (cond
+    (:quit? st) st
+    (or (= :input/quit (:input/kind raw))
+          (and (= :input/keyboard (:input/kind raw)) (:down? raw) (= 41 (:scancode raw))))
+    (assoc st :quit? true :quit-event (select-keys raw [:sdl/type :sdl/window-id :input/kind :scancode]))
+    (seq (:deferred-input st)) (update st :deferred-input conj raw)
+    :else
+    (let [metrics (event-metrics (:metrics st) raw)
+          st (resize-before-input! ctx st metrics)]
+      (cond (:quit? st) st
+            (not= metrics (:metrics st)) (update st :deferred-input (fnil conj []) raw)
+            :else (pump! (admit st (native-packet raw)))))))
+
+
+(defn drive-frames!
+  [ctx host initial frames scripted? resize-at]
+  (loop [st initial rendered 0 masks {} polls 0 observations 0 deferred []]
+    (if (or (:quit? st) (>= rendered frames))
+      [st rendered polls observations]
+      (let [tick ((:ticks host))
+            _ (when (and resize-at (= rendered (first resize-at)) (not (:resize-issued? st)))
+                ((:resize-window! host) (second resize-at) (nth resize-at 2)))
+            st (cond-> st (and resize-at (= rendered (first resize-at))) (assoc :resize-issued? true))
+            retry-drained (:retry-drained st)
+            masks (or (:button-masks retry-drained) masks)
+            drained ((:drain-input! host) masks)
+            events (vec (concat deferred (:deferred-input st) (:events retry-drained) (:events drained)))
+            st (-> st (dissoc :retry-drained) (assoc :deferred-input [] :button-masks (:button-masks drained)))
+            ;; Close remains immediate even while waiting for boot or
+            ;; scripted presentation. Keep its raw type for diagnostics.
+            close (first (filter #(or (= :input/quit (:input/kind %))
+                                      (and (= :input/keyboard (:input/kind %))
+                                           (:down? %) (= 41 (:scancode %)))) events))]
+        (if close
+          [(native-input! ctx st close) rendered (+ polls (:polls drained))
+           (+ observations (count (:events drained)))]
+          (let [st (if scripted? (script-gate! st) st)
+                st (present! ctx st)
+                shown? (= :presented (:last-outcome st))
+                first? (zero? rendered)
+                st (gate-presented st)
+                ;; Boot's frame 1 is published only after success.
+                st (if shown?
+                     (pump! (if (and first? (nil? (:pending-metrics st))) st
+                                   (dissoc (presented st (or (:pending-metrics st) (:metrics st))) :pending-metrics)))
+                     st)
+                ;; Preserve the before/after scene pair through any
+                ;; skips. Forward drained observations once it is shown.
+                ready? (and (not (:quit? st)) (or (pos? rendered) shown?)
+                            (or (not scripted?) (get-in st [:gate :after])))
+                st (if ready? (reduce (partial native-input! ctx) st events) st)
+                st (if (and ready? (not (:quit? st)) (empty? (:deferred-input st)))
+                     (resize-before-input! ctx st (event-metrics (:metrics st) {:metrics ((:metrics host))})) st)
+                deferred (if ready? [] events)
+                remaining (- 16 (- ((:ticks host)) tick))]
+            (check! (<= (+ (count deferred) (count (:deferred-input st)) (count (get-in st [:retry-drained :events]))) 4096)
+                          "SDL observations exceeded deferred scripted-gate queue cap"
+                          {:cap 4096 :events (count deferred)})
+            (when (and (not (:quit? st)) (pos? remaining)) ((:delay-ms host) remaining))
+            (recur st (if shown? (inc rendered) rendered) (:button-masks drained)
+                   (+ polls (:polls drained)) (+ observations (count (:events drained))) deferred)))))))

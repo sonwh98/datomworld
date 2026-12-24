@@ -1,11 +1,11 @@
 (ns datomworld.demo.earth-moon-mac
-  "Native demo's portable resource realization and ordered binary encoding.
+  "Native demo's portable resource realization and batch upload packing.
    The Jolt driver loads offline-converted RGBA Earth/Moon assets. Deterministic
    procedural textures remain the fallback; runner rings are always generated."
-  (:require [clojure.string :as str]
+  (:require [dao.postgraphics.terminal :as terminal]
+            [clojure.string :as str]
             [dao.host.bytes :as bytes]
-            [dao.postgraphics.binary :as b]
-            [dao.postgraphics.constructed :as constructed]
+            [datomworld.demo.payload :as b]
             [dao.postgraphics.packing :as packing]
             [dao.postgraphics.math :as m]
             [datomworld.demo.earth-moon-runner :as runner]
@@ -106,60 +106,6 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
     {:uniform-bytes (b/frozen uniforms) :light-bytes (b/frozen lights) :slices slices}))
 
 
-(defn commands
-  "Preserve every lower-frame segment and its attachment load/store actions."
-  [config req lowered resources pipelines uniform-id light-id slices]
-  (let [draw-index (atom -1)]
-    (b/encode-commands
-      config req
-      (mapcat
-        (fn [pass]
-          (b/check! (= :default (:target pass)) "Demo only admits the default target")
-          (let [[r g blue a] (get-in pass [:color :clear-value] [0 0 0 1])]
-            (concat
-              [{:op :begin-pass :color-id 0 :depth-id 0
-                :color-load (if (= :clear (get-in pass [:color :load])) 1 0)
-                :depth-load (if (= :clear (get-in pass [:depth :load])) 1 0)
-                :color-store (if (= :discard (get-in pass [:color :store])) 1 0)
-                :depth-store (if (= :discard (get-in pass [:depth :store])) 1 0)
-                :clear-r r :clear-g g :clear-b blue :clear-a a
-                :clear-depth (get-in pass [:depth :clear-value] 1)}]
-              (mapcat
-                (fn [draw]
-                  (let [i (swap! draw-index inc)
-                        {:keys [uniform-offset light-offset]} (nth slices i)
-                        {:keys [vertex-id index-id view-id sampler-id index-count]} (get resources (get-in draw [:texture :key]))
-                        {:keys [width height]} (:viewport draw)
-                        [x y w h] (b/clamp-scissor (mapv #(constructed/pixel-int :earth-moon/commands %1 %2)
-                                                         [:x :y :w :h] (:scissor draw))
-                                                   (constructed/pixel-int :earth-moon/commands :viewport-width width)
-                                                   (constructed/pixel-int :earth-moon/commands :viewport-height height))]
-                    (cond-> [{:op :pipeline :pipeline-id (get pipelines [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)])}
-                             {:op :viewport :x 0 :y 0 :w width :h height :min-depth 0 :max-depth 1}
-                             (constructed/checked-record :earth-moon/commands {:op :scissor :x x :y y :w w :h h})
-                             {:op :vertex :buffer-id vertex-id :offset 0}
-                             {:op :index :buffer-id index-id :fmt 1 :offset 0}
-                             {:op :uniforms :buffer-id uniform-id :arena-offset uniform-offset}]
-                      (:lighting-enabled draw)
-                      (conj {:op :lights :buffer-id light-id :offset light-offset
-                             :count (max 1 (count (:lights draw)))})
-                      true
-                      (conj {:op :texture :slot 0 :view-id view-id :sampler-id sampler-id}
-                            (constructed/checked-record :earth-moon/commands {:op :draw-indexed :index-count index-count :first-index 0 :vertex-offset 0 :instance-count 1})))))
-                (:draws pass))
-              [{:op :end-pass}]))) (:passes lowered)))))
-
-
-(defn pipeline-cfg
-  "r4 §5 pipeline cfg for the built-in mesh kinds: 2 MESH_LIT / 3 MESH_UNLIT,
-   depth-state bits 1 = depth test, 2 = depth write. color-format 0 defers to
-   the attached surface format; 1 is the offscreen Rgba8Unorm readback target."
-  [color-format draw]
-  (b/encode-cfg {:kind (if (:lighting-enabled draw) 2 3)
-                 :color-format color-format :depth-attachment 1
-                 :depth-state (+ (if (:depth-test draw) 1 0) (if (:depth-write draw) 2 0))}))
-
-
 (def visible-facing 0.05)
 
 
@@ -229,3 +175,24 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
   [metrics cache]
   (let [{:keys [pixel-width pixel-height]} (or metrics {:pixel-width 800 :pixel-height 600})]
     {:viewport-width pixel-width :viewport-height pixel-height :resource-cache cache}))
+
+
+(defn step! [binding]
+  (let [result (terminal/step binding)]
+    (when-not (= :outbound-pending (:status result))
+      (throw (ex-info "Terminal did not submit" (dissoc result :binding))))
+    ;; The synchronous terminal path acknowledges every return value. Use its
+    ;; explicit ack/drop path so a skipped frame never publishes geometry or
+    ;; advances the last presented frame id.
+    (let [binding (:binding result)
+          pending (:pending-submission binding)
+          outcome (:outcome pending)]
+      (assoc (case outcome
+               :presented (terminal/ack-presentation!
+                            (terminal/submission-accepted! binding 0) pending)
+               :skipped (terminal/drop-submission! binding)
+               :exit (terminal/drop-submission! binding)
+               :fatal-error (do
+                              (terminal/drop-submission! binding)
+                              (throw (:error pending))))
+             :last-outcome outcome))))

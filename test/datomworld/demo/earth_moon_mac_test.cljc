@@ -2,10 +2,10 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dao.host.bytes :as bytes]
-            [dao.postgraphics.binary :as b]
+            [datomworld.demo.payload :as b]
             [dao.postgraphics.math :as m]
             [dao.postgraphics.raster :as raster]
-            [dao.postgraphics.lowering :as lower]
+            [dao.postgraphics.canvas :as plan]
             [datomworld.demo.earth-moon-mac :as mac]
             [datomworld.demo.earth-moon-scene :as scene])
   #?(:cljd (:import ["dart:typed_data" ByteData])))
@@ -54,7 +54,7 @@
    scene options, e.g. {:camera/orbit {:yaw :pitch}}."
   ([] (lowered-frame nil))
   ([opts]
-   (lower/lower-frame (scene/frame-from-seconds 0.0
+   (plan/project (scene/frame-from-seconds 0.0
                                                (merge {:earth-tex :earth
                                                        :moon-tex :moon
                                                        :ring-tex :ring}
@@ -62,36 +62,6 @@
                       {:viewport-width 800
                        :viewport-height 600
                        :resource-cache (realized-cache)})))
-
-
-(defn- fake-resources
-  "Realized-resource cache shape the driver feeds mac/commands."
-  [draws]
-  (into {}
-        (map (fn [draw]
-               (let [kind (get-in draw [:texture :key])
-                     mesh (mac/mesh-resource config draw nil)]
-                 [kind {:vertex-id 1 :index-id 2 :view-id 3 :sampler-id 4
-                        :index-count (:index-count mesh)}])))
-        draws))
-
-
-(defn- encode-frame
-  ([req] (encode-frame req nil))
-  ([req opts]
-   (let [lowered (lowered-frame opts)
-        draws (vec (mapcat :draws (:passes lowered)))
-        arenas (mac/arenas config draws caps)
-        resources (fake-resources draws)
-        pipelines (into {}
-                        (map (fn [draw]
-                               [[(:lighting-enabled draw) (:depth-test draw)
-                                 (:depth-write draw)] 5]))
-                        draws)
-        commands (mac/commands config req lowered resources pipelines 10 11
-                               (:slices arenas))]
-    {:commands commands :arenas arenas :draws draws :resources resources
-     :lowered lowered})))
 
 
 (deftest procedural-textures-are-deterministic-and-opaque
@@ -173,18 +143,11 @@
 
 
 (deftest zero-light-mesh-binds-one-dummy-slot
-  (let [{:keys [draws lowered resources]} (encode-frame 7)
-        draw (assoc (first draws) :lights [] :lighting-enabled true)
-        payload (mac/light-floats draw)
-        lowered (assoc-in lowered [:passes 1 :draws] [draw])
-        arenas (mac/arenas config [draw] caps)
-        pipeline-key [true (:depth-test draw) (:depth-write draw)]
-        encoded (mac/commands config 7 lowered resources {pipeline-key 5} 10 11 (:slices arenas))
-        bindings (filter #(= :lights (:op %)) (:records (b/decode-commands encoded)))]
+  (let [draw (assoc (first (mapcat :draws (:passes (lowered-frame)))) :lights [] :lighting-enabled true)
+        payload (mac/light-floats draw)]
     (is (= 24 (count payload)))
     (is (zero? (nth payload 3)))
-    (is (every? zero? (subvec payload 12)))
-    (is (= [1] (mapv :count bindings)))))
+    (is (every? zero? (subvec payload 12)))))
 
 
 (deftest arenas-respect-device-alignment-and-limits
@@ -207,53 +170,6 @@
       (is (thrown? #?(:clj clojure.lang.ExceptionInfo :cljs js/Error :cljd Object)
             (mac/arenas config draws (assoc caps :max_storage_buffer_binding_size 100)))
           "a light segment over the device storage limit refuses"))))
-
-
-(deftest frame-encode-is-deterministic-and-decodable
-  (testing "identical scene state encodes byte-identically and decodes back"
-    (let [{:keys [commands]} (encode-frame 7)
-          {commands' :commands} (encode-frame 7)]
-      (is (bytes/equal? commands commands') "byte-identical encode")
-      (is (not (bytes/equal? commands (:commands (encode-frame 8)))) "request id changes bytes"))
-    (let [{:keys [commands draws resources]} (encode-frame 7)
-          decoded (b/decode-commands commands)
-          ops (mapv :op (:records decoded))
-          draw-ops (filter #(contains? #{:pipeline :viewport :scissor :vertex :index
-                                         :uniforms :lights :texture :draw-indexed} %)
-                           ops)]
-      (is (= 1 (:version decoded)))
-      (is (= 7 (:req/id decoded)))
-      (is (= :begin-pass (first ops)))
-      (is (= :end-pass (last ops)))
-      (is (= (count (filter #{:begin-pass} ops)) (count (filter #{:end-pass} ops))) "passes close")
-      (is (= 2 (count (filter #{:begin-pass} ops))) "clear pass plus camera load pass")
-      (is (= (* 9 (count draws)) (count draw-ops)) "one full binding sequence per draw")
-      (is (every? #(= [0 0 800 600] (mapv % [:x :y :w :h]))
-                  (filter #(= :scissor (:op %)) (:records decoded)))
-          "scissors cover the pixel viewport")
-      (is (every? #(= [:pipeline :viewport :scissor :vertex :index :uniforms
-                       :lights :texture :draw-indexed] %)
-                  (partition 9 draw-ops))
-          "every draw is a full indexed binding sequence")
-      (is (= (mapv #(get-in resources [(get-in % [:texture :key]) :index-count]) draws)
-             (mapv :index-count (filter #(= :draw-indexed (:op %)) (:records decoded))))
-          "indexed counts come from the realized resources"))))
-
-
-(deftest pipeline-cfg-selects-mesh-kind-and-depth-bits
-  (testing "MESH_LIT kind 2 / MESH_UNLIT kind 3, depth bits 1|2, decode round-trip"
-    (let [draw {:lighting-enabled true :depth-test true :depth-write true}
-          cfg (mac/pipeline-cfg 1 draw)]
-      (is (= {:version 1 :kind 2 :color-format 1 :depth-attachment 1
-              :depth-state 3 :texture-sample-kind 0 :sample-count 1}
-             (b/decode-cfg cfg))))
-    (is (= 3 (:kind (b/decode-cfg (mac/pipeline-cfg 1 {:lighting-enabled false
-                                                       :depth-test false
-                                                       :depth-write false})))))
-    (is (= 0 (:depth-state (b/decode-cfg (mac/pipeline-cfg 0 {:lighting-enabled false
-                                                              :depth-test false
-                                                              :depth-write false}))))
-        "surface format 0 resolves natively; cfg stays explicit")))
 
 
 (deftest hemisphere-windows-admit-both-sides
@@ -284,17 +200,6 @@
              (mac/pixel-oracle lowered data 1 2))))))
 
 
-(deftest demo-rejects-scissor-before-narrowing
-  (let [{:keys [lowered resources arenas draws]} (encode-frame 7)
-        broken {:passes [(assoc (first (:passes lowered)) :draws
-                                [(assoc (first draws) :scissor [0 0 2147483648 1])])]}
-        pipelines (into {} (map (fn [draw] [[(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)] 5])) draws)
-        error (try (mac/commands config 7 broken resources pipelines 10 11 (:slices arenas))
-                   nil
-                   (catch #?(:cljd Object :cljs :default :clj Exception) e e))]
-    (is (= :validation-failure (:dao.postgraphics/reason (ex-data error))))
-    (is (re-find #"earth-moon/commands.*scissor.*:w" (ex-message error)))))
-
 
 (defn- camera-op
   [frame]
@@ -318,19 +223,3 @@
         ;; matrix must place it exactly where the base camera's view does.
         (is (every? true? (map near? base-origin (origin-in-camera op)))
             (str "orbit " [yaw pitch] " keeps the scene where the base camera frames it"))))))
-
-
-(deftest orbit-frame-encodes-through-the-demo-pipeline
-  (let [base (encode-frame 7)
-        zero (encode-frame 7 {:camera/orbit {:yaw 0.0 :pitch 0.0}})
-        turned (encode-frame 7 {:camera/orbit {:yaw 1.0 :pitch 0.3}})
-        uniforms-of (fn [{:keys [arenas]}] (:uniform-bytes arenas))
-        ops-of (fn [{:keys [commands]}] (mapv :op (:records (b/decode-commands commands))))]
-    (is (bytes/equal? (:commands base) (:commands zero))
-        "a zero orbit encodes byte-identically to the frame without one")
-    (is (bytes/equal? (uniforms-of base) (uniforms-of zero))
-        "a zero orbit leaves the per-draw transforms untouched")
-    (is (not (bytes/equal? (uniforms-of base) (uniforms-of turned)))
-        "a real orbit changes the per-draw transforms")
-    (is (= (ops-of base) (ops-of turned))
-        "a real orbit issues the same passes, draws and bindings in the same order")))

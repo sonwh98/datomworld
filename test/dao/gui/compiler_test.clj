@@ -1,13 +1,20 @@
 (ns dao.gui.compiler-test
   (:require
     [clojure.test :refer [deftest is testing]]
-    [dao.gui.compiler :as compiler]))
+    [dao.gui.compiler :as compiler]
+    [dao.postgraphics.geometry :as geometry]))
+
+
+(defn- layout-ops
+  [root props snapshot capabilities]
+  (let [{:keys [flow overlay]} (compiler/measure-layout root props snapshot capabilities)]
+    (into (vec flow) overlay)))
 
 
 (deftest raw-op-vector-as-child-is-accepted
   (testing "a primitive container should accept a raw op-vector child"
     (let [ops [{:op/kind :draw/fill-rect, :rect [0 0 10 10]}]
-          result (compiler/compile-ui [:stack ops] {} {} {})]
+          result (layout-ops [:stack ops] {} {} {})]
       (is (some #(= :draw/fill-rect (:op/kind %)) result)
           "raw op-vector child should land in the frame program"))))
 
@@ -16,7 +23,7 @@
   (testing
     "row should reject raw op-vector children until they carry layout size"
     (is (thrown? clojure.lang.ExceptionInfo
-          (compiler/compile-ui
+          (layout-ops
             [:row [{:op/kind :draw/fill-rect, :rect [0 0 10 10]}]
              [:rect {:width 5, :height 5}]]
             {}
@@ -25,7 +32,7 @@
   (testing
     "column should reject raw op-vector children until they carry layout size"
     (is (thrown? clojure.lang.ExceptionInfo
-          (compiler/compile-ui
+          (layout-ops
             [:column [{:op/kind :draw/fill-rect, :rect [0 0 10 10]}]
              [:rect {:width 5, :height 5}]]
             {}
@@ -164,7 +171,7 @@
     (let [root (fn [{:keys [width height]}]
                  [:rect
                   {:width width, :height height}])
-          result (compiler/compile-ui root {:width 12, :height 7} {} {})]
+          result (layout-ops root {:width 12, :height 7} {} {})]
       (is (= [{:op/kind :draw/fill-rect, :rect [0 0 12 7]}] result)))))
 
 
@@ -176,7 +183,7 @@
                  (reset! seen-props props)
                  [:rect {:width 4, :height 5}])]
       (is (= [{:op/kind :draw/fill-rect, :rect [0 0 4 5]}]
-             (compiler/compile-ui root nil {} {})))
+             (layout-ops root nil {} {})))
       (is (nil? @seen-props)))))
 
 
@@ -190,7 +197,7 @@
                   (reset! seen-props props)
                   [:rect {:width 9, :height 10}]))]
       (is (= [{:op/kind :draw/fill-rect, :rect [0 0 9 10]}]
-             (compiler/compile-ui root nil {} {})))
+             (layout-ops root nil {} {})))
       (is (nil? @seen-props)))))
 
 
@@ -201,7 +208,7 @@
       (with-redefs-fn {#'dao.gui.compiler/fn-accepts-zero-arity? (fn [_] false)}
         (fn []
           (is (= [{:op/kind :draw/fill-rect, :rect [0 0 11 12]}]
-                 (compiler/compile-ui root nil {} {}))))))))
+                 (layout-ops root nil {} {}))))))))
 
 
 (deftest compile-ui-does-not-force-nil-into-variadic-roots
@@ -211,7 +218,7 @@
           root
           (fn [& xs] (reset! seen-args xs) [:rect {:width 13, :height 14}])]
       (is (= [{:op/kind :draw/fill-rect, :rect [0 0 13 14]}]
-             (compiler/compile-ui root nil {} {})))
+             (layout-ops root nil {} {})))
       ;; Clojure binds `& xs` to nil when invoked with zero args; what we
       ;; must NOT see is `(nil)`, which would mean the compiler forced a
       ;; nil arg through.
@@ -230,18 +237,18 @@
         (fn []
           (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                 #"boom from unary root"
-                (compiler/compile-ui root nil {} {}))))))))
+                (layout-ops root nil {} {}))))))))
 
 
 (deftest components-can-omit-props
   (testing "a zero-arity component should compile when used as [my-comp]"
     (let [zero-arity (fn [] [:rect {:width 3, :height 4}])]
       (is (= [{:op/kind :draw/fill-rect, :rect [0 0 3 4]}]
-             (compiler/compile-ui [zero-arity] {} {} {})))))
+             (layout-ops [zero-arity] {} {} {})))))
   (testing "a child-only component should compile when used as [my-comp child]"
     (let [child-only (fn [child] [:stack child])]
       (is (= [{:op/kind :draw/fill-rect, :rect [0 0 5 6]}]
-             (compiler/compile-ui [child-only [:rect {:width 5, :height 6}]]
+             (layout-ops [child-only [:rect {:width 5, :height 6}]]
                                   {}
                                   {}
                                   {})))))
@@ -249,15 +256,15 @@
     "a zero-arity root component should compile without forcing an empty props map"
     (let [root (fn [] [:rect {:width 7, :height 8}])]
       (is (= [{:op/kind :draw/fill-rect, :rect [0 0 7 8]}]
-             (compiler/compile-ui root nil {} {}))))))
+             (layout-ops root nil {} {}))))))
 
 
 (deftest empty-op-vectors-compile-as-no-ops
   (testing "an empty raw-op vector should compile as a no-op contribution"
-    (is (= [] (compiler/compile-ui [] {} {} {}))))
+    (is (= [] (layout-ops [] {} {} {}))))
   (testing "a component that conditionally returns [] should compile as a no-op"
     (let [maybe-op (fn [] [])]
-      (is (= [] (compiler/compile-ui [maybe-op] {} {} {})))))
+      (is (= [] (layout-ops [maybe-op] {} {} {})))))
   (testing "overlay should accept an empty raw-op vector as a no-op"
     (let [result (binding [compiler/*current-context*
                            {:translate-only? true, :abs-x 10, :abs-y 20}
@@ -273,12 +280,12 @@
              (:overlay result))))))
 
 
-(deftest emitted-frame-matches-current-postgraphics-vm-shape
+(deftest measured-flow-preserves-local-transforms-and-clips
   (testing
-    "dao.gui should emit the field shapes the current Flutter VM validates"
+    "Inspect layout contributions before semantic emission"
     (let [capabilities {:measure-text (fn [_] {:width 40, :height 12})}
           frame
-          (compiler/compile-ui
+          (layout-ops
             [:column [:rect {:width 12, :height 7, :color [1.0 0.0 0.0 1.0]}]
              [:text {:value "hi", :font-size 14, :color [1.0 1.0 1.0 1.0]}]
              [:clip {:width 30, :height 20}
@@ -299,7 +306,7 @@
              (nth frame 2)))
       (is (= {:op/kind :transform/pop} (nth frame 3)))
       (is (= {:op/kind :transform/push, :translate [0 19]} (nth frame 4)))
-      (is (= {:op/kind :clip/push-rect, :rect [0 19 30 20]} (nth frame 5)))
+      (is (= {:op/kind :clip/push-rect, :rect [0 0 30 20]} (nth frame 5)))
       (is (= {:op/kind :draw/image, :image/source :logo, :rect [0 0 30 20]}
              (nth frame 6)))
       (is (= {:op/kind :clip/pop} (nth frame 7)))
@@ -310,50 +317,38 @@
   (testing ":image should fail fast when :image/source is omitted"
     (is (thrown?
           clojure.lang.ExceptionInfo
-          (compiler/compile-ui [:image {:width 10, :height 10}] {} {} {}))))
+          (layout-ops [:image {:width 10, :height 10}] {} {} {}))))
   (testing ":image should also fail when the source key is misspelled"
     (is (thrown? clojure.lang.ExceptionInfo
-          (compiler/compile-ui
+          (layout-ops
             [:image {:image-src :logo, :width 10, :height 10}]
             {}
             {}
             {})))))
 
 
-(deftest clip-enforces-translate-only
-  (testing "emitting a clip under scale should throw a compiler error"
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                          #"Clip emitted under non-translation transform"
-          (compiler/compile-ui [:transform {:scale [2 2]}
-                                [:clip {:width 10, :height 10}]]
-                               {}
-                               {}
-                               {}))))
-  (testing "emitting a clip under nested translation is fine"
-    (let [result (compiler/compile-ui [:transform {:translate [10 10]}
-                                       [:clip {:width 10, :height 10}]]
-                                      {}
-                                      {}
-                                      {})
-          clip (first (filter #(= :clip/push-rect (:op/kind %)) result))]
-      (is clip)
-      (is (= [10 10 10 10] (:rect clip))
-          "explicit translate should be baked into clip :rect origin"))))
+(defn- placed-clip
+  [form]
+  (let [nodes (:nodes (compiler/compile-ui form {} {} {}))
+        group (first (filter :transform (vals nodes)))
+        clip (get nodes (second (first (:children group))))]
+    [(:transform group) (:clip clip)]))
 
 
-(deftest clip-screen-space-under-layout-placement
-  (testing
-    "a clip nested inside a layout container should carry the placement in :rect"
-    (let [result (compiler/compile-ui [:column [:rect {:width 0, :height 20}]
-                                       [:clip {:width 30, :height 30}]]
-                                      {}
-                                      {}
-                                      {})
-          clip (first (filter #(= :clip/push-rect (:op/kind %)) result))]
-      (is clip)
-      (is
-        (= [0 20 30 30] (:rect clip))
-        "column should shift clip's screen-space :rect by the first child's height"))))
+(deftest clip-inherits-the-parent-transform
+  (is (= [[:scale 2 2] [:rect [0 0 10 10]]]
+         (placed-clip [:transform {:scale [2 2]} [:clip {:width 10 :height 10}]])))
+  (let [[transform clip] (placed-clip [:transform {:translate [10 10]}
+                                     [:clip {:width 10 :height 10}]])]
+    (is (= [:translate 10 10] transform))
+    (is (= [:rect [0 0 10 10]] clip))))
+
+
+(deftest clip-placement-in-a-column
+  (let [[transform clip] (placed-clip [:column [:rect {:width 0 :height 20}]
+                                     [:clip {:width 30 :height 30}]])]
+    (is (= [:translate 0 20] transform))
+    (is (= [:rect [0 0 30 30]] clip))))
 
 
 (deftest clip-constrains-child-measurement
@@ -362,7 +357,7 @@
           capabilities {:measure-text (fn [req]
                                         (swap! measure-calls conj req)
                                         {:width 10, :height 10})}
-          _ (compiler/compile-ui [:column {:max-width 100, :max-height 80}
+          _ (layout-ops [:column {:max-width 100, :max-height 80}
                                   [:clip {:width 30, :height 20}
                                    [:text {:value "wrapped"}]]]
                                  {}
@@ -374,28 +369,27 @@
 
 
 (deftest overlay-anchor-shifts-with-layout-placement
-  (testing
-    "an overlay called inside a layout-placed component should anchor at the placed screen position"
-    (let [with-overlay (fn [] (compiler/overlay [:rect {:width 5, :height 5}]))
-          result (compiler/compile-ui [:column [:rect {:width 0, :height 40}]
-                                       [with-overlay]]
-                                      {}
-                                      {}
-                                      {})
-          anchor (first (filter #(and (= :transform/push (:op/kind %))
-                                      (:absolute? %))
-                                result))]
-      (is anchor "overlay anchor should be in the assembled program")
-      (is
-        (= [0 40] (:translate anchor))
-        "anchor should reflect the column's placement of the overlay-emitting child"))))
+  (let [with-overlay (fn [] (compiler/overlay [:rect {:width 5 :height 5}]))
+        {:keys [nodes]} (compiler/compile-ui [:column [:rect {:width 0 :height 40}]
+                                              [with-overlay]]
+                                             {} {} {})
+        ;; The empty flow group is a sibling. Only ancestors place the overlay.
+        root (:root nodes)
+        overlay (some (fn [[_ id]] (when (= :overlay id) (get nodes id))) (:children root))
+        child (fn [node] (get nodes (second (first (:children node)))))
+        path (cons root (take-while some? (iterate child overlay)))
+        rect (:shape (last path))
+        matrix (geometry/transform-matrix (into [:compose] (keep :transform path)) nil)]
+    (is (= [:rect [0 0 5 5]] rect))
+    (is (= [0.0 40.0] (geometry/point-transformed matrix (take 2 (second rect))))
+        "The overlay rectangle inherits the column offset exactly once")))
 
 
 (deftest overlay-preserves-child-size-in-layout
   (testing
     "a component that returns overlay should still contribute its child's size to row layout"
     (let [with-overlay (fn [] (compiler/overlay [:rect {:width 10, :height 5}]))
-          result (compiler/compile-ui [:row [with-overlay]
+          result (layout-ops [:row [with-overlay]
                                        [:rect {:width 7, :height 5}]]
                                       {}
                                       {}
@@ -416,7 +410,7 @@
           capabilities {:measure-text (fn [req]
                                         (swap! measure-calls conj req)
                                         {:width 10, :height 10})}
-          _ (compiler/compile-ui [:column {:max-width 100, :max-height 50}
+          _ (layout-ops [:column {:max-width 100, :max-height 50}
                                   [:text {:value "a"}] [:text {:value "b"}]]
                                  {}
                                  {}
@@ -432,7 +426,7 @@
           capabilities {:measure-text (fn [req]
                                         (swap! measure-calls conj req)
                                         {:width 0, :height 0})}
-          _ (compiler/compile-ui
+          _ (layout-ops
               [:column {:max-width 100, :max-height 50}
                [:text {:value "clamped", :max-width 0, :max-height 0}]]
               {}
@@ -449,7 +443,7 @@
           my-comp (fn []
                     (swap! paths conj compiler/*evaluation-path*)
                     [:rect {:width 1, :height 1}])]
-      (compiler/compile-ui [:column [my-comp] [my-comp]] {} {} {})
+      (layout-ops [:column [my-comp] [my-comp]] {} {} {})
       (is (= 2 (count @paths)))
       (is (= [:column 0 "dao.gui.compiler-test/my-comp"] (first @paths)))
       (is (= [:column 1 "dao.gui.compiler-test/my-comp"] (second @paths)))))
@@ -458,14 +452,14 @@
           my-comp (fn []
                     (swap! paths conj compiler/*evaluation-path*)
                     [:rect {:width 1, :height 1}])]
-      (compiler/compile-ui [:clip {:width 10, :height 10} [my-comp] [my-comp]]
+      (layout-ops [:clip {:width 10, :height 10} [my-comp] [my-comp]]
                            {}
                            {}
                            {})
       (is (= [:clip 0 "dao.gui.compiler-test/my-comp"] (first @paths)))
       (is (= [:clip 1 "dao.gui.compiler-test/my-comp"] (second @paths)))
       (reset! paths [])
-      (compiler/compile-ui [:transform {:translate [0 0]} [my-comp] [my-comp]]
+      (layout-ops [:transform {:translate [0 0]} [my-comp] [my-comp]]
                            {}
                            {}
                            {})
@@ -482,7 +476,7 @@
                           :flow [{:op/kind :draw/fill-rect, :rect [0 0 10 5]}],
                           :overlay []})
           result
-          (compiler/compile-ui [:row [contribution] [contribution]] {} {} {})]
+          (layout-ops [:row [contribution] [contribution]] {} {} {})]
       (is (some #(and (= :transform/push (:op/kind %))
                       (= [10 0] (:translate %)))
                 result)
@@ -491,7 +485,7 @@
 
 (deftest transform-bounds-impact-layout
   (testing "transform with scale should affect sibling placement in a row"
-    (let [result (compiler/compile-ui [:row
+    (let [result (layout-ops [:row
                                        [:transform {:scale [2 2]}
                                         [:rect {:width 10, :height 10}]]
                                        [:rect {:width 10, :height 10}]]
@@ -509,7 +503,7 @@
 
 (deftest transform-bounds-translate-impact-layout
   (testing "transform with translate should affect sibling placement in a row"
-    (let [result (compiler/compile-ui [:row
+    (let [result (layout-ops [:row
                                        [:transform {:translate [10 0]}
                                         [:rect {:width 10, :height 10}]]
                                        [:rect {:width 10, :height 10}]]
@@ -527,7 +521,7 @@
 
 (deftest transform-bounds-impact-layout-column
   (testing "transform with scale should affect sibling placement in a column"
-    (let [result (compiler/compile-ui [:column
+    (let [result (layout-ops [:column
                                        [:transform {:scale [2 2]}
                                         [:rect {:width 10, :height 10}]]
                                        [:rect {:width 10, :height 10}]]
@@ -546,7 +540,7 @@
 (deftest transform-bounds-negative-translate
   (testing
     "negative translate should expand the reported width to avoid overlap with following siblings"
-    (let [result (compiler/compile-ui [:row
+    (let [result (layout-ops [:row
                                        [:transform {:translate [-10 0]}
                                         [:rect {:width 10, :height 10}]]
                                        [:rect {:width 10, :height 10}]]
@@ -564,7 +558,7 @@
         (= [10.0 0.0] (mapv double second-child-translate))
         "second child should be translated by 10 to avoid overlap with the negatively translated first child")))
   (testing "large negative translate should report the full span from origin"
-    (let [result (compiler/compile-ui [:row
+    (let [result (layout-ops [:row
                                        [:transform {:translate [-20 0]}
                                         [:rect {:width 10, :height 10}]]
                                        [:rect {:width 10, :height 10}]]
@@ -581,7 +575,7 @@
 
 (deftest transform-bounds-rotation-negative
   (testing "rotation into negative coordinates should expand reported size"
-    (let [result (compiler/compile-ui [:row
+    (let [result (layout-ops [:row
                                        [:transform {:rotate 3.1415926535} ; 180
                                         ;; deg
                                         [:rect {:width 10, :height 10}]]
@@ -603,7 +597,7 @@
     "3D-looking transform attrs should be rejected before emitting 2D draw ops"
     (doseq [attrs [{:translate [1 2 3]} {:scale [2 2 2]} {:rotate [1 0 0]}]]
       (is (thrown? clojure.lang.ExceptionInfo
-            (compiler/compile-ui [:transform attrs
+            (layout-ops [:transform attrs
                                   [:rect {:width 10, :height 10}]]
                                  {}
                                  {}
@@ -613,7 +607,7 @@
     (let [matrix [2.0 0.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 1.0 0.0 10.0 0.0 0.0
                   1.0]]
       (is (thrown? clojure.lang.ExceptionInfo
-            (compiler/compile-ui [:transform {:matrix matrix}
+            (layout-ops [:transform {:matrix matrix}
                                   [:rect {:width 10, :height 10}]]
                                  {}
                                  {}
@@ -622,7 +616,7 @@
     "projective 3x3 matrices should be rejected because Flutter only accepts affine 2D matrices for 2D draw ops"
     (let [projective-matrix [1.0 0.0 0.0 0.0 1.0 0.0 0.1 0.0 1.0]]
       (is (thrown? clojure.lang.ExceptionInfo
-            (compiler/compile-ui [:transform {:matrix projective-matrix}
+            (layout-ops [:transform {:matrix projective-matrix}
                                   [:rect {:width 10, :height 10}]]
                                  {}
                                  {}
@@ -630,7 +624,7 @@
   (testing "3x3 matrices with non-unit homogeneous scale should be rejected"
     (let [scaled-homogeneous-matrix [1.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 2.0]]
       (is (thrown? clojure.lang.ExceptionInfo
-            (compiler/compile-ui [:transform
+            (layout-ops [:transform
                                   {:matrix scaled-homogeneous-matrix}
                                   [:rect {:width 10, :height 10}]]
                                  {}
@@ -640,7 +634,7 @@
     (let [identity-3x3 [1.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 1.0]]
       (doseq [extra [{:translate [10 0]} {:scale [2 2]} {:rotate 1.0}]]
         (is (thrown? clojure.lang.ExceptionInfo
-              (compiler/compile-ui [:transform
+              (layout-ops [:transform
                                     (merge {:matrix identity-3x3} extra)
                                     [:rect {:width 10, :height 10}]]
                                    {}
@@ -652,7 +646,7 @@
     (doseq [attrs [{:translate "ab"} {:translate '(1 2)} {:scale "ab"}
                    {:scale '(2 3)}]]
       (is (thrown? clojure.lang.ExceptionInfo
-            (compiler/compile-ui [:transform attrs
+            (layout-ops [:transform attrs
                                   [:rect {:width 10, :height 10}]]
                                  {}
                                  {}
@@ -663,7 +657,7 @@
     "3x3 matrices with non-numeric entries should be rejected before bound calculation"
     (let [bad-matrix [:x 0.0 0.0 0.0 1.0 0.0 0.0 0.0 1.0]]
       (is (thrown? clojure.lang.ExceptionInfo
-            (compiler/compile-ui [:transform {:matrix bad-matrix}
+            (layout-ops [:transform {:matrix bad-matrix}
                                   [:rect {:width 10, :height 10}]]
                                  {}
                                  {}
@@ -674,7 +668,7 @@
   (testing
     ":max-width/:max-height carried on a primitive should not appear in the emitted op"
     (let [capabilities {:measure-text (fn [_] {:width 10, :height 10})}
-          frame (compiler/compile-ui [:column
+          frame (layout-ops [:column
                                       [:rect
                                        {:width 10,
                                         :height 10,
@@ -701,13 +695,13 @@
   (testing ":rect rejects negative width/height"
     (is (thrown?
           clojure.lang.ExceptionInfo
-          (compiler/compile-ui [:rect {:width -1, :height 10}] {} {} {})))
+          (layout-ops [:rect {:width -1, :height 10}] {} {} {})))
     (is (thrown?
           clojure.lang.ExceptionInfo
-          (compiler/compile-ui [:rect {:width 10, :height -1}] {} {} {}))))
+          (layout-ops [:rect {:width 10, :height -1}] {} {} {}))))
   (testing ":image rejects negative width/height"
     (is (thrown? clojure.lang.ExceptionInfo
-          (compiler/compile-ui
+          (layout-ops
             [:image {:image/source :x, :width -1, :height 10}]
             {}
             {}
@@ -715,8 +709,8 @@
   (testing ":clip rejects negative width/height"
     (is (thrown?
           clojure.lang.ExceptionInfo
-          (compiler/compile-ui [:clip {:width 10, :height -1}] {} {} {}))))
+          (layout-ops [:clip {:width 10, :height -1}] {} {} {}))))
   (testing ":rect rejects non-numeric width/height"
     (is (thrown?
           clojure.lang.ExceptionInfo
-          (compiler/compile-ui [:rect {:width "ten", :height 10}] {} {} {})))))
+          (layout-ops [:rect {:width "ten", :height 10}] {} {} {})))))

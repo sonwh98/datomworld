@@ -2,7 +2,7 @@
 # Linux Earth/Moon demo run: the shared portable program on a real Vulkan GPU
 # through a SURF_HEADLESS offscreen surface. dao.sdl3 is macOS/Win32-only, so
 # there is no Linux window shim; this is the mac driver's offscreen oracle
-# variant with the tools/earth-moon-android encode -> attach -> submit ->
+# variant using the shared Android and Windows batch submission and
 # readback shape, run locally (no device, no adb). Evidence: readback tick
 # lines, hemisphere/texture-tint PASS, RGBA + PNG captures and their sha256.
 set -euo pipefail
@@ -32,7 +32,7 @@ command -v python3 >/dev/null || fail 3 'python3 is required for the PNG convers
 # offscreen SURF_HEADLESS attach (kind 2, empty handle), read back over the
 # test-readback ABI.
 echo "DISPLAY=${DISPLAY:-unset} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-unset}"
-echo "SURFACE SURF_HEADLESS offscreen-attach kind=2 readback=test-readback library=$JOLT_WGPU_LIBRARY"
+echo "SURFACE SURF_HEADLESS offscreen batch readback library=$JOLT_WGPU_LIBRARY"
 stage=build/demo/earth-moon-linux
 mkdir -p "$stage/out"
 textures=procedural
@@ -41,11 +41,10 @@ jolt="$JOLT_HOME/bin/jolt"
 run_phase() {
   local mode=$1 current=$2
   echo "PHASE $mode tick=$current"
-  "$jolt" -Srepro -M:jolt tools/earth-moon-linux/render.clj "$mode" "$current" "$textures" "$PWD/$stage/out" "$PWD/build/assets" || fail 5 "$mode failure at tick=$current"
+  "$jolt" -Srepro -M:jolt demo/earth_moon_headless.jolt "$mode" "$current" "$textures" "$PWD/$stage/out" "$PWD/build/assets" || fail 5 "$mode failure at tick=$current"
 }
 for ((frame=0;frame<frames;frame++)); do
   current=$((tick+frame))
-  run_phase encode "$current"
   run_phase render "$current"
   sha256sum "$stage/out/earth-moon-gpu-tick$current.rgba"
 done

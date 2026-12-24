@@ -1571,114 +1571,6 @@
         :else :root-fallback))
 
 
-(defn- emit-offscreen-passes
-  [ops]
-  (let [passes (keep ::offscreen-pass ops)]
-    (into (into [] (mapcat emit-offscreen-passes) passes)
-          (remove ::offscreen-pass ops))))
-
-
-(defn- isolate-world-ops
-  "Keeps viewport rectangles in layout space and their 3D contents in world space."
-  [ops]
-  (first
-    (reduce (fn [[frame translations] op]
-              (let [[tx ty :as translation] (peek translations)
-                    world-ops (cond
-                                (contains? op ::viewport-ops) (::viewport-ops op)
-                                (= :world-3d (:region/space op)) [op])]
-                (cond
-                  (some? world-ops)
-                  [(into frame (if (and (seq world-ops) (not (and (zero? tx) (zero? ty))))
-                                 (transform-ops {:op/kind :transform/push :translate [(- tx) (- ty)]}
-                                                world-ops)
-                                 world-ops))
-                   translations]
-
-                  (= :transform/push (:op/kind op))
-                  [(conj frame op)
-                   (conj translations (mapv + translation (or (:translate op) [0 0])))]
-
-                  (= :transform/pop (:op/kind op))
-                  [(conj frame op) (if (next translations) (pop translations) translations)]
-
-                  :else [(conj frame op) translations])))
-            [[] [[0 0]]]
-            ops)))
-
-
-(defn compile-ui
-  "Pure compiler entry point.
-   Inputs:
-   - root-form: The hiccup/component to evaluate.
-   - props: Props for the root component (if any).
-   - snapshot: Atom snapshot map.
-   - capabilities: Map containing :measure-text and :postgraphics/version
-     (defaults to 4 for legacy terminals).
-   :shape-text accepts {:spans [...] :max-width number-or-:unbounded :wrap? bool}.
-   It returns :width, :height, :glyph-runs (v6 glyph payloads), :lines
-   (maps with :range [start end], :y, :width, :height and optional
-   :carets {offset x}), and :carets {offset [x y width height]}.
-   Glyph payloads need not repeat the source text. World runs use the resolved spans.
-   Text offsets count Unicode scalars. Editors read [:gui/state id] from
-   the snapshot and accept :gui/state overrides. Editor regions expose
-   :text/geometry for dao.gui.text/step and IME placement.
-   Inherited :gui/theme maps can be provided in the snapshot or props.
-   :gui/style uses :fill/:stroke, :radius, :elevation, :typography and
-   :padding for literal values or theme token keys, plus :blur and :blend.
-   A :gui/scroll takes :width, :height, :offset [x y], and :axis
-   (:y by default, :x or :free). The application supplies the current offset.
-   A :gui/viewport-3d takes :width, :height, :ops and optional GUI children.
-   Its final :camera3d/set supplies child :gui/world-anchor nodes with
-   projection. A root anchor takes :point and uses capability :camera3d
-   and :viewport-size. A :gui/diegetic-3d takes :target/id, :width, :height,
-   and :quad3d ordered from the texture's lower-left around its perimeter.
-   A :gui/foreign-surface takes :foreign/id, :width, :height, optional
-   :mode, :target/kind, :config and :scale, and GUI children.
-   Returns a complete dao.postgraphics frame program (a vector of ops):
-   the root contribution's :flow followed by its :overlay."
-  [root-form props snapshot capabilities]
-  (binding [*snapshot* snapshot
-            *capabilities* capabilities
-            *theme* (merge-with merge (:gui/theme snapshot) (:gui/theme props))
-            *evaluation-path* []]
-    (let [ctx {:translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
-          constraints {:min-width 0, :max-width :unbounded,
-                       :min-height 0, :max-height :unbounded}
-          result
-          (case (resolve-root-mode root-form props)
-            :root-non-fn (compile-node root-form constraints ctx)
-            :root-with-props (compile-node [root-form props] constraints ctx)
-            :root-without-props (compile-node [root-form] constraints ctx)
-            :root-fallback (try (compile-node [root-form nil] constraints ctx)
-                                (catch #?(:clj clojure.lang.ArityException
-                                          :cljs :default
-                                          :cljd Object)
-                                       e
-                                  (if (arity-mismatch? e)
-                                    (compile-node [root-form] constraints ctx)
-                                    (throw e)))))]
-      (let [ops (isolate-world-ops (emit-offscreen-passes (concat (:flow result) (:overlay result))))]
-        (second
-          (reduce-kv
-            (fn [[seen frame] i op]
-              (if (::authored-region? op)
-                (let [{:keys [node-id recognizers interactive-events]} (:op/meta op)
-                      ids (concat (map #(vector node-id (:recognizer/id %)) recognizers)
-                                  (map #(vector node-id %) interactive-events))
-                      duplicated? (some #(contains? seen %) ids)]
-                  (when duplicated?
-                    (interaction-error! (if (seq recognizers)
-                                          :duplicate-recognizer
-                                          :duplicate-interactive-target)
-                                        {:node-id node-id}))
-                  [(into seen ids)
-                   (conj frame (assoc-in (dissoc op ::authored-region?)
-                                         [:op/meta :op/precedence] i))])
-                [seen (conj frame op)]))
-            [#{} []] ops))))))
-
-
 (declare compile-world)
 
 
@@ -2461,28 +2353,9 @@
             :else (unsupported-op! kind)))))))
 
 
-(defn compile-world
-  "Layer 1 World producer used by the diagnostic compiler
-   (v11 §3.1 :131-156, §7 :489).
-
-   Runs the exact same layout and component evaluation (`compile-node`), taps
-   its structured `{:width :height :flow :overlay}` result BEFORE
-   `emit-offscreen-passes` and `isolate-world-ops` flattening, and returns a
-   scoped `dao.postgraphics` World map carrying measured geometry, vector
-   shapes, text paragraphs, `:meta/region` metadata, `:view/portal` nodes,
-   `:scene/panel` nodes and `:view/surface` nodes with zero §2.2 negative-
-   contract leaks.
-
-   Optional `opts` map accepts:
-     :world    root address keyword (default `:root/gui`)
-     :frame    non-negative integer frame counter (default 0)
-     :profile  profile address keyword (default `:profile/gui`)
-     :clocks   clocks map (default 60 Hz `:clock/app` at anchor 0)
-     :space    space overrides (`:id`, `:units`, `:origin`, `:extent`)
-     :source   source identifier (default `:dao.gui/compiler`)"
-  ([root-form props snapshot capabilities]
-   (compile-world root-form props snapshot capabilities {}))
-  ([root-form props snapshot capabilities opts]
+(defn measure-layout
+  "Evaluate a GUI root once and retain its measured flow and overlay contributions."
+  [root-form props snapshot capabilities]
    (binding [*snapshot* snapshot
              *capabilities* capabilities
              *theme* (merge-with merge (:gui/theme snapshot) (:gui/theme props))
@@ -2503,7 +2376,31 @@
                                         e
                                    (if (arity-mismatch? e)
                                      (compile-node [root-form] constraints ctx)
-                                     (throw e)))))
+                                     (throw e)))))]
+       result)))
+
+
+(defn compile-world
+  "Layer 1 World producer used by the diagnostic compiler
+   (v11 §3.1 :131-156, §7 :489).
+
+   Evaluates measured flow and overlay contributions and returns a
+   scoped `dao.postgraphics` World map carrying measured geometry, vector
+   shapes, text paragraphs, `:meta/region` metadata, `:view/portal` nodes,
+   `:scene/panel` nodes and `:view/surface` nodes with zero §2.2 negative-
+   contract leaks.
+
+   Optional `opts` map accepts:
+     :world    root address keyword (default `:root/gui`)
+     :frame    non-negative integer frame counter (default 0)
+     :profile  profile address keyword (default `:profile/gui`)
+     :clocks   clocks map (default 60 Hz `:clock/app` at anchor 0)
+     :space    space overrides (`:id`, `:units`, `:origin`, `:extent`)
+     :source   source identifier (default `:dao.gui/compiler`)"
+  ([root-form props snapshot capabilities]
+   (compile-world root-form props snapshot capabilities {}))
+  ([root-form props snapshot capabilities opts]
+   (let [result (measure-layout root-form props snapshot capabilities)
            root-addr (or (:world opts) (get opts pgw/world-key) :root/gui)
            frame (or (:frame opts) 0)
            profile-addr (or (:profile opts) (get opts pgw/profile-key) :profile/gui)
@@ -2546,4 +2443,10 @@
         :nodes (:nodes st)
         :definitions (vec (sort-by (fn [k] (str (namespace k) "/" (name k)))
                                    (:definitions st)))
-        :source (or (:source opts) :dao.gui/compiler)}))))
+        :source (or (:source opts) :dao.gui/compiler)})))
+
+
+(defn compile-ui
+  "Emit a scoped World from a GUI form."
+  [root-form props snapshot capabilities]
+  (compile-world root-form props snapshot capabilities))

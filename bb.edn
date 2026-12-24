@@ -4,16 +4,12 @@
    :task (shell "bash" "tools/convert-earth-moon-assets.sh")}
 
   build:jolt-wgpu
-  {:doc "Build native wgpu production/demo images: macOS window/headless, Linux headless (production 22-symbol ABI)"
+  {:doc "Build native wgpu production/demo images: macOS window/headless, Linux headless (eight batch exports)"
    :task (shell "bash" "tools/jolt-wgpu-build.sh" "build")}
 
   probe:jolt-wgpu
   {:doc "Run headless wgpu readback/panic probes and verify production exports"
    :task (shell "bash" "tools/jolt-wgpu-build.sh" "probe")}
-
-  bench:p2-w2
-  {:doc "Measure the matched Jolt layout-2 and canonical W2 encode arms and verify their bytes with Rust."
-   :task (shell "bash" "bench/postgraphics/p2_w2.sh")}
 
   demo:p2-chrome
   {:doc "Run the Chrome WebGPU stream and fixture checks. --headless writes EDN and PNG evidence. --headless --replay DIR replays the batches dao.postgraphics.p3-replay emitted into DIR and writes DIR/chrome.json."
@@ -45,13 +41,13 @@
                         "demo:postgraphics-input-mac" *command-line-args*)))}
 
   demo:earth-moon-ios
-  {:doc "Build and run the earth/moon scene on an iPhone simulator; --auto-close shuts down only a simulator booted by this task."
+  {:doc "Build and run the earth/moon scene on an iPhone simulator; --auto-close ends the app after capture. Use --gate for launcher tests."
    :task (System/exit
           (:exit (apply shell {:continue true} "bash" "tools/earth-moon-ios/run.sh"
                         *command-line-args*)))}
 
   demo:earth-moon-android
-  {:doc "On-emulator Jolt encode/render/readback; --tick N --frames N --no-pull --auto-close (emulator stays)."
+  {:doc "On-emulator Jolt batch rendering and readback; --tick N --frames N --no-pull --auto-close (emulator stays)."
    :task (System/exit
           (:exit (apply shell {:continue true} "bash" "tools/earth-moon-android/run.sh"
                         *command-line-args*)))}
@@ -86,13 +82,6 @@
    :task (System/exit
           (:exit (apply shell {:continue true} "bb" "src/dev/jolt_win_demo.clj"
                         "demo/postgraphics_input.jolt" *command-line-args*)))}
-
-  demo:postgraphics-mac
-  {:doc "Live macOS SDL3/wgpu demo; needs build:jolt-wgpu and bootstrap:jolt (or JOLT_HOME). --frames N [--allow-occluded] [--profile]; --layout-mismatch demonstrates refusal."
-   :task (System/exit
-          (:exit (apply shell {:continue true} "bash" "-c"
-                        "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/postgraphics_mac.jolt \"$@\""
-                        "demo:postgraphics-mac" *command-line-args*)))}
 
   gen:antlr
   {:doc "Generate the pinned grammars-v4 parsers for every target (antlr/*/manifest.edn): Java compiled into build/antlr/<g>/classes, JavaScript in build/antlr/<g>/js, Dart in lib/antlr/<g>; filters after --: --grammar g --target t"

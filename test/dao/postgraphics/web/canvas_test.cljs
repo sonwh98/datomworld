@@ -2,7 +2,7 @@
   (:require
     [cljs.test :refer-macros [deftest is testing]]
     [dao.host.bytes :as bytes]
-    [dao.postgraphics.lowering :as lower]
+    [dao.postgraphics.canvas :as plan]
     [dao.postgraphics.raster :as raster]
     [dao.postgraphics.web.canvas :as canvas]))
 
@@ -215,7 +215,7 @@
 (deftest submit-software-from-lowered-2d-frame
   (testing "a lowered 2D frame flows through submit-software! end to end"
     (let [{:keys [canvas calls]} (fake-canvas 200 100)
-          lowered (lower/lower-frame [{:op/kind :draw/fill-rect,
+          lowered (plan/project [{:op/kind :draw/fill-rect,
                                        :rect [10 20 30 40],
                                        :color [1 0 0 1]}]
                                      {:viewport-width 200,
@@ -274,7 +274,7 @@
 (deftest submit-software-applies-stencil-clips-stroke-styles-and-evenodd
   (testing "Canvas2D applies polygon/oriented-rect :stencil-clips, stroke styling, dash arrays, and :fill-rule :evenodd"
     (let [{:keys [canvas ctx calls]} (fake-canvas 200 100)
-          lowered (lower/lower-frame
+          lowered (plan/project
                     [{:op/kind :clip/push-path
                       :segments [[:move-to 0 0] [:line-to 80 0] [:line-to 40 80] [:close]]
                       :fill-rule :evenodd}
@@ -313,14 +313,14 @@
   (testing "Canvas2D submit-software! throws :wgpu/unsupported (-8) on :draw/mesh-2d and :instances"
     (let [{:keys [canvas calls]} (fake-canvas 100 100)
           tex {:rgba (js/Uint8Array. [255 0 0 255]) :width 1 :height 1 :cache-key :c2d-inst}
-          mesh-lowered (lower/lower-frame
+          mesh-lowered (plan/project
                          [{:op/kind :draw/mesh-2d
                            :vertices [[0 0] [10 0] [10 10]]
                            :indices [[0 1 2]]
                            :color [1 0 0 1]}]
                          {:viewport-width 100 :viewport-height 100
                           :supports-render-targets? false :supports-image? false})
-          inst-lowered (lower/lower-frame
+          inst-lowered (plan/project
                          [{:op/kind :draw/image
                            :image/source tex
                            :rect [0 0 10 10]
@@ -343,7 +343,7 @@
 (deftest submit-software-refuses-3d-under-stencil-atomically
   (testing "Canvas2D submit-software! refuses 3D draws under :stencil-clips atomically with :wgpu/unsupported (-8)"
     (let [{:keys [canvas calls]} (fake-canvas 100 100)
-          lowered (lower/lower-frame
+          lowered (plan/project
                     [{:op/kind :draw/path
                       :segments [[:move-to 0 0] [:line-to 10 0] [:line-to 10 10] [:close]]
                       :fill [0 1 0 1]}
@@ -392,7 +392,7 @@
                                        :clips []}]}]}]
     (testing "Canvas2D submit-software! refuses MSDF or halo text atomically (-8)"
       (let [{:keys [canvas calls]} (fake-canvas 100 100)
-            msdf-lowered (lower/lower-frame
+            msdf-lowered (plan/project
                            [{:op/kind :draw/fill-rect :rect [0 0 10 10] :color [1 0 0 1]}
                             {:op/kind :draw/text :text "A" :position [10 20] :font/atlas msdf}]
                            {:viewport-width 100 :viewport-height 100
@@ -407,7 +407,7 @@
         (is (empty? @calls))))
     (testing "Canvas2D renders non-halo :alpha text with :rotation, :glyphs-transform?, and :path"
       (let [{:keys [canvas calls]} (fake-canvas 100 100)
-            lowered (lower/lower-frame
+            lowered (plan/project
                       [{:op/kind :transform/push :scale [2 2]}
                        {:op/kind :draw/text :text "AB" :position [10 20]
                         :font-size 20.0 :rotation 0.5 :glyphs-transform? true}
@@ -449,7 +449,7 @@
 
 (deftest submit-software-refuses-overflowing-dash-period-before-blitting
   (let [{:keys [canvas calls]} (fake-canvas 80 80)
-        frame (lower/lower-frame [{:op/kind :draw/stroke-rect :rect [0 0 10 10]
+        frame (plan/project [{:op/kind :draw/stroke-rect :rect [0 0 10 10]
                                    :color [1 0 0 1]}]
                                  {:viewport-width 80 :viewport-height 80})
         malformed (assoc-in frame [:passes 0 :draws 0 :op :stroke-dash] [1.0e308 1.0e308])
@@ -556,7 +556,7 @@
 (deftest screen-space-dashes-under-nonuniform-scale
   (doseq [[end [dx dy]] [[[28 8] [1 0]] [[8 28] [0 -1]]]]
     (let [{:keys [canvas ctx calls]} (fake-canvas 80 80)
-          lowered (lower/lower-frame [{:op/kind :transform/push :scale [2 1]}
+          lowered (plan/project [{:op/kind :transform/push :scale [2 1]}
                                       {:op/kind :draw/path
                                        :segments [[:move-to 8 8] (into [:line-to] end)]
                                        :stroke [1 0 0 1] :stroke-width 4
@@ -595,7 +595,7 @@
                 {:segments [[:move-to 8 8] [:line-to 8 28]]}
                 nil [[16 66]] [0]]])]
       (let [{:keys [canvas ctx calls]} (fake-canvas 80 80)
-            frame (lower/lower-frame [transform (assoc op :op/kind :draw/path
+            frame (plan/project [transform (assoc op :op/kind :draw/path
                                                        :stroke [1 0 0 1] :stroke-width 4)
                                       {:op/kind :transform/pop}]
                                      {:viewport-width 80 :viewport-height 80})]
@@ -615,7 +615,7 @@
                          points))))))))
   (testing "near-singular transforms elide fills and transformed glyphs"
     (let [{:keys [canvas calls]} (fake-canvas 80 80)
-          frame (lower/lower-frame
+          frame (plan/project
                   [{:op/kind :transform/push :scale [1.0e-13 1] :translate [16 0]}
                    {:op/kind :draw/fill-rect :rect [0 8 4.0e13 12] :color [1 0 0 1]}
                    {:op/kind :draw/text :text "A" :position [0 40] :glyphs-transform? true
@@ -637,8 +637,8 @@
     (let [opts {:viewport-width 80 :viewport-height 80 :supports-image? true}
           placeholder {:op/kind :draw/image :rect [16 8 4 12]
                        :image/source :image/placeholder}
-          empty-instances (lower/lower-frame [(assoc placeholder :instances [])] opts)
-          empty-clip (lower/lower-frame
+          empty-instances (plan/project [(assoc placeholder :instances [])] opts)
+          empty-clip (plan/project
                        [{:op/kind :transform/push :scale [1.0e-13 1] :translate [16 0]}
                         {:op/kind :clip/push-oriented-rect :rect [0 8 4.0e13 12]}
                         {:op/kind :transform/pop}

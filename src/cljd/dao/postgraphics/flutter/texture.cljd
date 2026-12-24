@@ -1,21 +1,67 @@
 (ns dao.postgraphics.flutter.texture
-  (:require ["dart:core" :as core]
+  (:require ["dart:async" :as async]
+            ["dart:typed_data" :as type]
+            ["dart:ui" :as ui]
+            ["package:flutter/services.dart" :as services]
+            [dao.postgraphics.math :as v]
+            ["dart:core" :as core]
             [dao.postgraphics.raster :as raster]))
 
 
 (defrecord PgTexture
-  [gpu rgba width height])
+  [rgba width height])
 
 
-;; Each texture value owns its generated mip pyramid via an Expando so the
-;; decoded {:rgba :width :height :levels} bundle is GC-eligible with the
-;; texture and is computed only once, not per frame.  Unlike the old
-;; rasterizer's ui/Image source, a built PgTexture record's .rgba field is
-;; already host-visible bytes, accessed synchronously once you have one
-;; (flutter.gpu/create-rgba-texture! itself is a Future — it awaits GPU
-;; init before the record exists — but the record's own fields need no
-;; further async round-trip), so no async ui/Image.toByteData round-trip
-;; is needed here.
+(defn- require-rgba-byte-size!
+  [^int width ^int height ^type/ByteData rgba]
+  (let [expected (* width height 4)
+        actual (.-lengthInBytes rgba)]
+    (when (not= expected actual)
+      (v/reject! :validation-failure
+                 (str
+                   "RGBA texture byte length must be width*height*4; expected "
+                   expected
+                   ", got " actual)))))
+
+
+(defn create-rgba-texture!
+  ^async/Future [^int width ^int height ^type/ByteData rgba]
+  (when-not (and (> width 0) (> height 0))
+    (v/reject! :validation-failure "Texture width and height must be positive"))
+  (require-rgba-byte-size! width height rgba)
+  (async/Future.value
+    (->PgTexture (.asUint8List (.-buffer rgba) (.-offsetInBytes rgba) (.-lengthInBytes rgba))
+                 width height)))
+
+
+(defn load-rgba-texture-from-asset!
+  "Asynchronously loads a PNG/JPG asset, decodes it to RGBA8 bytes, and
+   wraps the result in a PgTexture. Returns a Future that resolves to a
+   PgTexture suitable for use as :texture/source."
+  ^async/Future [^String asset-path]
+  (.then
+    ^async/Future (.load services/rootBundle asset-path)
+    (fn [^type/ByteData asset-bytes]
+      (.then
+        ^async/Future
+        (ui/instantiateImageCodec (.asUint8List (.-buffer asset-bytes)))
+        (fn [^ui/Codec codec]
+          (.then
+            ^async/Future (.getNextFrame codec)
+            (fn [^ui/FrameInfo frame]
+              (let [^ui/Image image (.-image frame)
+                    w (.-width image)
+                    h (.-height image)]
+                (.then
+                  ^async/Future
+                  (.toByteData image .format ui/ImageByteFormat.rawRgba)
+                  (fn [rgba]
+                    (if (nil? rgba)
+                      (throw (core/Exception. (str "Failed to decode asset: "
+                                                   asset-path)))
+                      (create-rgba-texture! w h ^type/ByteData rgba))))))))))))
+
+
 (defonce ^:private texture-levels
   (core/Expando. "dao.postgraphics/texture-levels"))
 

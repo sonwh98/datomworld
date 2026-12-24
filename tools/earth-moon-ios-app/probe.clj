@@ -3,7 +3,7 @@
 ;;
 ;; It answers one question that tools/chez-ios.md's 2026-12-01 gates left open:
 ;; does the Jolt SOURCE runtime boot on the simulator's Chez, and does
-;; dao.postgraphics.wgpu then bind the statically linked batch ABI through the
+;; dao.nao.wgpu then bind the statically linked batch ABI through the
 ;; archive-link shape? Everything here is offscreen. It proves loading,
 ;; binding, context creation and a headless surface; it proves nothing about
 ;; UIKit presentation, which is the app's own gate.
@@ -13,8 +13,10 @@
 (def runtime-up-ms (scheme/eval-string "(real-time)"))
 
 
-(require '[dao.postgraphics.wgpu :as gpu]
-         '[dao.postgraphics.binary :as b]
+(require '[dao.nao.wgpu :as gpu]
+         '[dao.nao.wgpu.library :as library]
+         '[dao.nao.wgpu.native :as native]
+         '[dao.stream :as stream]
          '[jolt.scheme :as scheme])
 
 
@@ -35,26 +37,26 @@
 (println "PROBE_RUNTIME_UP_MS" runtime-up-ms)
 (println "PROBE_REQUIRES_MS" (- started-at runtime-up-ms))
 (println "PROBE_MACHINE" (scheme-text "(format #f \"~s ~s\" (machine-type) (threaded?))"))
-(println "PROBE_LIBRARY" (pr-str gpu/library))
-(println "PROBE_LAYOUT" (gpu/layout-version))
+(println "PROBE_LIBRARY" (pr-str library/library))
+(println "PROBE_LAYOUT" (native/c-version))
 
 
-;; The three resolution routes in play: a production ABI symbol, the gated
-;; readback symbol, and one of this app's own host-boundary entries.
-(doseq [name ["jolt_wgpu_create_context" "jolt_wgpu_submit_frame" "jolt_wgpu_test_readback"
+(doseq [name ["jolt_wgpu_open" "jolt_wgpu_submit_batch" "jolt_wgpu_poll_facts"
               "dao_ios_now_ms" "dao_ios_pointer_pop"]]
   (println "PROBE_FOREIGN" name
            (scheme/eval-string (str "(foreign-entry? \"" name "\")"))))
 
 
-(let [ctx (gpu/create-context! {:raw? true})]
+(let [seen (atom [])
+      facts (reify stream/IDaoStreamWriter
+              (append! [_ event]
+                (swap! seen conj event)
+                (stream/outcome-result :dao.stream/ok)))
+      device (gpu/open-stream {:identity :probe :facts facts :surfaces {:main nil}})]
   (try
-    (println "PROBE_CONTEXT" (pr-str ctx))
-    (println "PROBE_CAPS" (pr-str (gpu/capabilities ctx)))
-    (gpu/attach! ctx 2 64 64 (b/frozen []))
-    (println "PROBE_HEADLESS_ATTACH" (pr-str (gpu/poll! ctx true)))
-    (finally
-      (gpu/checked (gpu/c-destroy-context ctx)))))
+    (assert (some #(= :dao.nao.wgpu/ready (:dao.nao.wgpu/event %)) @seen))
+    (println "PROBE_HEADLESS_ATTACH" (pr-str @seen))
+    (finally (stream/close! device))))
 
 
 (println "PROBE_ELAPSED_MS" (- (scheme/eval-string "(real-time)") started-at))

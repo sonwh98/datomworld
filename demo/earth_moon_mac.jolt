@@ -1,8 +1,8 @@
 (ns demo.earth-moon-mac
   "Main-thread SDL/Metal/Win32 interpreter for the shared Earth/Moon frame stream."
   (:require [clojure.string :as str]
-            [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
-            [dao.postgraphics.binary :as binary] [dao.postgraphics.lowering :as lower]
+            [datomworld.demo.earth-moon-batch :as batch] [dao.sdl3.sdl3 :as sdl]
+            [datomworld.demo.payload :as payload]
             [dao.postgraphics.raster :as raster]
             [dao.postgraphics.terminal :as terminal] [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb] [dao.host.bytes :as bytes]
@@ -38,7 +38,7 @@
   (if windows?
     (if-let [bv (scheme-read-bv path)]
       (let [n (scheme-bv-len bv)]
-        (gpu/with-native n
+        (batch/with-native n
           (fn [p]
             (scheme-bv-to-ptr! bv p)
             (ffi/read-array p n))))
@@ -48,33 +48,12 @@
 (def ^:private tmp-dir
   (if windows? (or (System/getenv "TEMP") ".") "/tmp"))
 
-(def config {:f32-bits gpu/f32-bits})
-
-(defn mint! [state]
-  (let [id (:next-res @state)]
-    (binary/check! (binary/id? id) "Resource IDs exhausted")
-    (swap! state update :next-res inc) id))
-
-(defn write-buffer! [ctx id data]
-  (gpu/copy-in data #(gpu/checked (gpu/c-write-buffer ctx id 0 %1 %2))))
-
-(defn buffer! [ctx state key usage data]
-  (let [size (bytes/length data) old (get-in @state [:buffers key])
-        buffer (if (and old (>= (:size old) size)) old
-                   (let [id (mint! state) capacity (max size (* 2 (get old :size 0)))]
-                     (gpu/checked (gpu/c-buffer ctx id usage capacity))
-                     (when old (gpu/checked (gpu/c-destroy-resource ctx (:id old))))
-                     {:id id :size capacity}))]
-    (write-buffer! ctx (:id buffer) data)
-    (swap! state assoc-in [:buffers key] buffer)
-    (:id buffer)))
-
 (defn asset-textures []
   (let [assets (mapv (fn [[kind name width height]]
                        (let [data (read-asset-bytes (str (System/getProperty "user.dir")
                                                          "/build/assets/" name))]
                          (when-not (= :absent data)
-                           (binary/check! (and (not= :not-regular data)
+                           (payload/check! (and (not= :not-regular data)
                                                (= (* width height 4) (bytes/length data)))
                                           (str "Invalid RGBA asset: " name))
                            {:resource/kind :rgba :key kind :width width :height height
@@ -86,126 +65,8 @@
       (do (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)")
           {}))))
 
-(defn textures! [ctx state]
-  (let [assets (asset-textures)]
-    (swap! state assoc :texture-mode (if (seq assets) "real" "procedural"))
-    (reduce (fn [cache kind]
-              (let [resource (or (get assets kind) (mac/texture kind 128 64))
-                    texture (mint! state) view (mint! state) sampler (mint! state)]
-                (gpu/texture! ctx texture (binary/encode-descriptor :texture
-                                           {:width (:width resource) :height (:height resource)
-                                            :format 1 :usage 4}))
-                (gpu/copy-in (:data-bytes resource) #(gpu/checked (gpu/c-write-texture ctx texture 0 %1 %2)))
-                (gpu/view! ctx view texture (binary/encode-descriptor :view {}))
-                (gpu/copy-in (binary/encode-descriptor :sampler {:mag-filter 1 :min-filter 1})
-                             #(gpu/checked (gpu/c-sampler ctx sampler %1 %2)))
-                (swap! state assoc-in [:resources kind] {:view-id view :sampler-id sampler})
-                (assoc cache kind resource))) {} [:earth :moon :ring])))
+(def step! mac/step!)
 
-(defn pipeline! [ctx state draw]
-  (let [key [(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)]
-        cache-key [(:format @state) key]]
-    (or (get-in @state [:pipelines cache-key])
-        (let [id (mint! state)]
-          (gpu/pipeline! ctx id (mac/pipeline-cfg (:format @state) draw)
-                         (mac/mesh-shader (:format @state)))
-          (swap! state assoc-in [:pipelines cache-key] id) id))))
-
-(def max-retry-attempts 300)
-(def max-consecutive-skips 10000)
-(def retryable-surface-codes #{-10 -12 -13})
-
-(defn submit-present! [ctx state commands req]
-  (loop [attempt 0]
-    (let [failure (try (gpu/submit! ctx commands) nil (catch Exception e e))
-          code (:code (ex-data failure))
-          outcome (if failure
-                    (if (contains? retryable-surface-codes code)
-                      (if (< attempt max-retry-attempts) :retry :skipped)
-                      (throw failure))
-                    :presented)]
-      (case outcome
-        ;; Like the input demo, drain SDL events between acquisition retries.
-        :retry (if (if-let [poll (:poll-window! @state)] (poll) (sdl/exit-requested?))
-                 :exit
-                 (do (sdl/delay-ms 16) (recur (inc attempt))))
-        :skipped
-        (let [consecutive (inc (get @state :consecutive-skips 0))
-              total (inc (get @state :skipped-frames 0))]
-          (when (> consecutive max-consecutive-skips)
-            (throw (ex-info (str "Consecutive skipped-frame cap (" max-consecutive-skips ") exhausted")
-                            {:consecutive-skips consecutive :skipped-frames total :cap max-consecutive-skips})))
-          (swap! state (fn [s]
-                         (cond-> (assoc s :consecutive-skips consecutive :skipped-frames total)
-                           (= -13 code) (update :occluded (fnil inc 0)))))
-          :skipped)
-        :presented
-        (let [events (gpu/poll! ctx true)]
-          (when (some #(contains? #{:wgpu/error :wgpu/device-lost} (:event %)) events)
-            (throw (ex-info "GPU terminal failure" {:events events})))
-          (when-not (some #(and (= :wgpu/frame-presented (:event %)) (= req (:req/id %))) events)
-            (throw (ex-info "Missing presentation fact" {:events events :req req})))
-          (swap! state assoc :consecutive-skips 0)
-          :presented)))))
-
-(defn present-frame! [ctx state cache caps frame]
-  (try
-    (let [lowered (lower/lower-frame frame (mac/viewport-config (:metrics @state) cache))
-          draws (vec (mapcat :draws (:passes lowered)))
-          _ (doseq [draw draws]
-              (let [kind (get-in draw [:texture :key])
-                    op (:op draw)
-                    previous (get-in @state [:mesh-cache kind])
-                    same-mesh? (and previous
-                                    (identical? (:vertices op) (:vertices previous))
-                                    (identical? (:normals op) (:normals previous))
-                                    (= (:fill op) (:fill previous)))]
-                (when-not same-mesh?
-                  (let [mesh (mac/mesh-resource config draw (:index-bytes previous))
-                        vertex (buffer! ctx state [kind :vertex] 3 (:vertex-bytes mesh))
-                        index (or (get-in @state [:resources kind :index-id])
-                                  (buffer! ctx state [kind :index] 5 (:index-bytes mesh)))]
-                    (swap! state assoc-in [:mesh-cache kind]
-                           (assoc mesh :vertices (:vertices op) :normals (:normals op) :fill (:fill op)))
-                    (swap! state update-in [:resources kind] merge
-                           {:vertex-id vertex :index-id index :index-count (:index-count mesh)})))))
-          arenas (mac/arenas config draws caps)
-          uniform (buffer! ctx state :uniform 9 (:uniform-bytes arenas))
-          lights (buffer! ctx state :lights 17 (:light-bytes arenas))
-          pipelines (into {} (map (fn [draw] [[(:lighting-enabled draw) (:depth-test draw) (:depth-write draw)]
-                                             (pipeline! ctx state draw)]) draws))
-          req (:next-req @state)
-          commands (mac/commands config req lowered (:resources @state) pipelines uniform lights (:slices arenas))]
-      (swap! state update :next-req inc)
-      (let [outcome (submit-present! ctx state commands req)]
-        (when (= :presented outcome)
-          (swap! state assoc :last-lowered lowered))
-        (cond-> {:req-id req :device-epoch 0 :outcome outcome}
-          (= :presented outcome) (assoc :geometry-report (:geometry-report lowered)))))
-    (catch Exception e
-      (if (nil? (:dao.postgraphics/reason (ex-data e)))
-        {:req-id 0 :device-epoch 0 :outcome :fatal-error :error e}
-        (throw e)))))
-
-(defn step! [binding]
-  (let [result (terminal/step binding)]
-    (when-not (= :outbound-pending (:status result))
-      (throw (ex-info "Terminal did not submit" (dissoc result :binding))))
-    ;; The synchronous terminal path acknowledges every return value. Use its
-    ;; explicit ack/drop path so a skipped frame never publishes geometry or
-    ;; advances the last presented frame id.
-    (let [binding (:binding result)
-          pending (:pending-submission binding)
-          outcome (:outcome pending)]
-      (assoc (case outcome
-               :presented (terminal/ack-presentation!
-                            (terminal/submission-accepted! binding 0) pending)
-               :skipped (terminal/drop-submission! binding)
-               :exit (terminal/drop-submission! binding)
-               :fatal-error (do
-                              (terminal/drop-submission! binding)
-                              (throw (:error pending))))
-             :last-outcome outcome))))
 
 (defn dump-frame! [path pixels width height]
   (spit path (str "P3\n" width " " height "\n255\n"
@@ -245,9 +106,7 @@
 (defn drive!
   ([ctx frames auto-close?] (drive! ctx frames auto-close? nil nil))
   ([ctx frames auto-close? shell resize-at]
-    (let [events (gpu/poll! ctx true)
-          format (:surface-format (last (filter #(= :wgpu/surface-reconfigured (:event %)) events)))
-          _ (binary/check! (contains? #{1 2 3 4} format) "Missing attached surface color format")
+    (let [format 2
           initial-metrics (if shell ((:metrics shell)) {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
           state (atom {:metrics initial-metrics
                        :next-res 1 :next-req 1 :format format :resources {} :buffers {} :pipelines {} :mesh-cache {}})
@@ -269,13 +128,15 @@
                                              (and (= :input/keyboard (:input/kind %))
                                                   (:down? %) (= 41 (:scancode %))))
                                         raw-events))))))
-          caps (gpu/capabilities ctx) cache (textures! ctx state)
+          _ (batch/configure! ctx state initial-metrics)
+          _ (batch/install-program! ctx)
+          caps batch/limits cache (batch/textures! ctx state (asset-textures))
           signals (:dao.stream/handle (rb/create! {:dao.stream/type rb/transport-type rb/capacity-key 8}))]
       (runner/set-earth-texture! :earth) (runner/set-moon-texture! :moon) (runner/set-ring-texture! :ring)
       (try
         (let [binding (terminal/bind runner/frame-stream
                                     {:signal-handle signals :generation-id "earth-moon-mac" :async? true
-                                     :present-frame! #(present-frame! ctx state cache caps %)})
+                                     :present-frame! #(batch/present-frame! ctx state cache caps %)})
               start (sdl/ticks)
               _ (runner/reset-scene! 0)
               _ (when-not auto-close?
@@ -294,11 +155,7 @@
                         metrics (or (:observed-metrics @state) (:metrics @state))
                         _ (when (and (pos? (:pixel-width metrics)) (pos? (:pixel-height metrics))
                                      (not= metrics (:metrics @state)))
-                            ((:resize-surface! shell) metrics)
-                            (let [facts (gpu/poll! ctx false)
-                                  configured (last (filter #(= :wgpu/surface-reconfigured (:event %)) facts))]
-                              (swap! state assoc :metrics metrics)
-                              (when configured (swap! state assoc :format (:surface-format configured))))
+                            (batch/configure! ctx state metrics)
                             (swap! gui #(-> % (em-input/presented metrics) em-input/pump!))
                             (println "RESIZE physical=" [(:pixel-width metrics) (:pixel-height metrics)]))
                         _ (when (pos? n)
@@ -320,15 +177,15 @@
                           (recur binding (inc n) tick))))))
               elapsed (- (sdl/ticks) start)]
           ;; Known tick zero, identical full scene and encoder, fresh offscreen surface.
-          (gpu/checked (gpu/c-detach ctx))
-          (gpu/attach! ctx 2 (get-in @state [:metrics :pixel-width]) (get-in @state [:metrics :pixel-height]) (binary/frozen []))
-          (gpu/poll! ctx true)
-          (swap! state assoc :format 1)
+          (batch/put! ctx :output {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :rgba8unorm
+                             :dao.nao.wgpu/extent [(get-in @state [:metrics :pixel-width]) (get-in @state [:metrics :pixel-height]) 1]
+                             :dao.nao.wgpu/usage #{:render-attachment :copy-src}})
+          (swap! state assoc :offscreen true)
           (runner/reset-scene! 0)
           (when-not (= :presented (:last-outcome (step! binding)))
             (throw (ex-info "Offscreen oracle frame did not present" {})))
           (let [{:keys [pixel-width pixel-height]} (:metrics @state)
-                pixels (gpu/readback! ctx 0 pixel-width pixel-height)
+                pixels (batch/readback! ctx pixel-width pixel-height)
                 gpu-ppm (str tmp-dir "/earth-moon-gpu-tick0.ppm")
                 cpu-ppm (str tmp-dir "/earth-moon-cpu-tick0.ppm")
                 _ (dump-frame! gpu-ppm pixels pixel-width pixel-height)
@@ -357,11 +214,7 @@
           (runner/set-earth-texture! nil) (runner/set-moon-texture! nil) (runner/set-ring-texture! nil))))))
 
 (defn main! [args]
-  (if (some #{"--layout-mismatch"} args)
-    (try (gpu/assert-layout! 2) (throw (ex-info "Mismatch was accepted" {}))
-         (catch Exception e
-           (if (= 2 (:expected (ex-data e)))
-             (println "LAYOUT mismatch REFUSED expected=2 actual=1") (throw e))))
+  (do
     (let [frames-arg (second (drop-while #(not= "--frames" %) args))
           auto-close? (boolean (some #{"--auto-close"} args))
           frames (cond frames-arg (Long/parseLong frames-arg)
@@ -369,18 +222,15 @@
                        :else nil)
           resize-at (resize/resize-at args)]
       (when (and frames (not (pos? frames))) (throw (ex-info "--frames must be positive" {})))
-      (println "LAYOUT PASS actual=" (gpu/assert-layout! 1))
       (let [window (sdl/open!)]
         (try
-          (let [ctx (gpu/create-context! {:raw? true})]
+          (let [ctx (batch/open-device! (sdl/handle-blob window))]
             (try
-              (let [{:keys [pixel-width pixel-height]} (sdl/metrics window)]
-                (gpu/attach! ctx 1 pixel-width pixel-height (sdl/handle-blob window)))
               (drive! ctx frames auto-close?
                       {:metrics #(sdl/metrics window) :drain-input! #(sdl/drain-input! window %)
                        :resize-window! #(sdl/resize-window! window %1 %2)
-                       :resize-surface! #(gpu/checked (gpu/c-resize ctx (:pixel-width %) (:pixel-height %)))} resize-at)
-              (finally (gpu/checked (gpu/c-destroy-context ctx)))))
+                       } resize-at)
+              (finally (stream/close! (:device ctx)))))
           (finally (sdl/destroy-window window) (sdl/quit)))))))
 
 (main! *command-line-args*)

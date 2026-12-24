@@ -2,7 +2,7 @@
   (:require
     [bench.postgraphics.p0-common :as common]
     [dao.jing :as jing]
-    [dao.postgraphics.validation :as validation]
+    [dao.postgraphics.math :as validation]
     #?(:jolt [jolt.scheme :as scheme])))
 
 

@@ -830,3 +830,9 @@ mod model {
 }
 #[cfg(feature = "test-readback")]
 pub(crate) use model::decode;
+
+// Fixture IDs must round-trip through an IEEE 754 double.
+#[cfg(feature = "test-readback")]
+fn valid_id(id: u64) -> bool {
+    (1..(1u64 << 53)).contains(&id)
+}

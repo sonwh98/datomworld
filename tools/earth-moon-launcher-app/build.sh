@@ -13,7 +13,7 @@
 #   ANDROID_JOLT_LIBS    directory with the Termux-built libraries jolt needs:
 #                        libncursesw.so.6(.5), libuuid.so, libiconv.so,
 #                        libandroid-posix-semaphore.so
-#   EARTHMOON_CDYLIB     a prebuilt legacy-abi,test-readback libjolt_wgpu.so;
+#   EARTHMOON_CDYLIB     a prebuilt test-readback libjolt_wgpu.so;
 #                        by default one is built from this tree
 #   EARTHMOON_ASSETS     directory with earth_1024.rgba and moon_512.rgba
 #                        (bb assets:earth-moon-rgba); procedural textures
@@ -80,19 +80,19 @@ esac
 if [[ "$command" == run ]]; then command=install; launch=1; fi
 
 # ---------------------------------------------------------------- cdylib -----
-say "jolt-wgpu cdylib (legacy-abi,test-readback: 23 exports)"
+say "jolt-wgpu cdylib (test-readback: 8 exports)"
 if [[ -z "$EARTHMOON_CDYLIB" ]]; then
     # 16 KB load alignment, for devices with 16 KB pages; rustc's default for
     # this target is still 4 KB. Every other library here is already 16 KB.
     export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,-z,max-page-size=16384"
     (cd "$ROOT" && CARGO_TARGET_DIR="$OUT/cargo-target" \
-        bash native/jolt-wgpu/probes/android/build.sh --features legacy-abi,test-readback)
+        bash native/jolt-wgpu/probes/android/build.sh --features test-readback)
     EARTHMOON_CDYLIB="$OUT/cargo-target/aarch64-linux-android/release/libjolt_wgpu.so"
 fi
 need "$EARTHMOON_CDYLIB"
 exports="$("$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-nm" -D --defined-only \
     "$EARTHMOON_CDYLIB" | grep -c ' T jolt_wgpu_')"
-[[ "$exports" == 23 ]] || die "$EARTHMOON_CDYLIB exports $exports jolt_wgpu_* symbols, expected 23"
+[[ "$exports" == 8 ]] || die "$EARTHMOON_CDYLIB exports $exports jolt_wgpu_* symbols, expected 8"
 align="$("$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-readelf" -l -W "$EARTHMOON_CDYLIB" \
     | awk '/ LOAD /{print $NF}' | sort -u | tr '\n' ' ')"
 [[ "$align" == "0x4000 " ]] || die "$EARTHMOON_CDYLIB LOAD alignment is ${align:-none}, expected 0x4000 (16 KB)"
@@ -141,7 +141,6 @@ say "program archive -> $ASSETS/program.zip"
 printf '{:paths ["src/jolt" "src/cljc" "src/clj"]}\n' > "$PROGRAM/deps.edn"
 mkdir -p "$PROGRAM/demo" "$PROGRAM/native/jolt-wgpu/src"
 cp "$ROOT/demo/earth_moon_android.jolt" "$PROGRAM/demo/"
-cp "$ROOT/native/jolt-wgpu/src/mesh.wgsl" "$PROGRAM/native/jolt-wgpu/src/"
 for tree in jolt cljc clj; do
     # The whole tree, as the on-device demo stages it; docs ride along.
     mkdir -p "$PROGRAM/src/$tree"

@@ -1,25 +1,19 @@
 (ns dao.postgraphics.w3-oracle-test
   (:require [clojure.test :refer [deftest is]]
             [dao.host.bytes :as bytes]
-            [dao.postgraphics.binary :as b]
+            [dao.postgraphics.canvas :as plan]
+            [dao.postgraphics.path :as path]
+            [dao.postgraphics.font :as font]
             [dao.postgraphics.raster :as raster]
             [dao.postgraphics.math :as m]
             [dao.postgraphics.w3-integration-test :as integration]
-            [dao.postgraphics.wgpu-renderer-test :as rt]
             [dao.postgraphics.path-test :as pt]))
 
 
 (defn render-frame
-  "CPU interpretation of the emitted bytecode and frozen Packed12F uploads.
-   Returns top-down RGBA8 bytes, matching native readback storage."
+  "Rasterize packed triangles without a GPU or device command decoder."
   [frame]
-  (let [[_ fx] (integration/encode (rt/ready-state) frame)
-        uploads (into {} (for [e fx :when (contains? #{:wgpu/write-buffer :wgpu/write-texture} (:effect e))]
-                           [(:res/id e) (:data-bytes e)]))
-        textures (into {} (for [e fx :when (= :wgpu/create-texture (:effect e))]
-                            [(:res/id e) (b/decode-descriptor :texture (:desc-bytes e))]))
-        views (into {} (for [e fx :when (= :wgpu/create-texture-view (:effect e))]
-                         [(:res/id e) (:texture-id e)]))
+  (let [draws (mapcat :draws (:passes (plan/project frame integration/config)))
         pixels (bytes/alloc (* 64 64 4))
         put! (fn [x row r g blue a]
                (let [offset (* 4 (+ x (* row 64))) color [r g blue a]]
@@ -27,23 +21,16 @@
                    (let [src (if (= i 3) a (* a (nth color i)))
                          dst (/ (bytes/get pixels (+ offset i)) 255.0)]
                      (bytes/set! pixels (+ offset i) (int (m/mfloor (+ 0.5 (* 255 (+ src (* dst (- 1 a))))))))))))]
-    (reduce (fn [s r]
-              (case (:op r)
-                :begin-pass (do (when (= 1 (:color-load r))
-                                  (let [c (mapv #(int (m/mfloor (+ 0.5 (* 255 (% r))))) [:clear-r :clear-g :clear-b :clear-a])]
-                                    (dotimes [i (* 64 64)]
-                                      (doseq [j (range 4)] (bytes/set! pixels (+ (* 4 i) j) (nth c j)))))) {})
-                :pipeline (assoc s :texture nil)
-                :texture (let [id (get views (:view-id r)) desc (get textures id)]
-                           (assoc s :texture {:rgba (bytes/to-vector (get uploads id)) :width (:width desc) :height (:height desc)}))
-                :scissor (assoc s :clips [(mapv r [:x :y :w :h])])
-                :vertex (assoc s :buffer (get uploads (:buffer-id r)) :offset (:offset r))
-                :draw (let [data (:buffer s)
-                            start (+ (:offset s) (* 48 (:first-vertex r)))
-                            vertices (mapv (fn [i] (mapv #(b/read-f32 data (+ start (* 48 i) (* 4 %))) (range 12)))
-                                           (range (:vertex-count r)))]
-                        (raster/render-2d! vertices (merge s {:viewport-w 64 :viewport-h 64 :put-pixel! put!})) s)
-                s)) {} (:records (b/decode-commands (:cmd-bytes (last fx)))))
+    (doseq [draw draws]
+      (let [[vertices texture]
+            (case (:op/kind draw)
+              :draw/text [(font/text-quad-vertices draw)
+                          {:width 256 :height 256 :rgba (bytes/to-vector (font/atlas-rgba-bytes))}]
+              :draw/image (let [white {:width 1 :height 1 :rgba [255 255 255 255]}]
+                            [(path/image-vertices draw white) white])
+              [(path/draw-vertices draw) nil])]
+        (raster/render-2d! vertices {:texture texture :clips (:clips draw)
+                                     :viewport-w 64 :viewport-h 64 :put-pixel! put!})))
     pixels))
 
 

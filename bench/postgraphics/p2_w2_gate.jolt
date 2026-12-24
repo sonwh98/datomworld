@@ -1,7 +1,0 @@
-(require '[clojure.edn :as edn])
-
-;; The report contains one verdict per pair as well as the aggregate verdict.
-(let [report (edn/read-string (slurp (first *command-line-args*)))]
-  (when-not (true? (:within-bounds? report))
-    (println "W2 missed at least one encode bound.")
-    (System/exit 1)))

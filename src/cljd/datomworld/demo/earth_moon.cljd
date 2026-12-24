@@ -6,7 +6,7 @@
             ["package:flutter/material.dart" :as m]
             ["package:flutter/services.dart" :as services]
             [dao.postgraphics.flutter :as pg]
-            [dao.postgraphics.flutter.gpu :as pg-gpu]
+            [dao.postgraphics.flutter.texture :as texture]
             [datomworld.demo.earth-moon-input :as em-input]
             [datomworld.demo.earth-moon-runner :as runner]
             [datomworld.demo.earth-moon-scene :as scene]))
@@ -29,7 +29,7 @@
 
 (defn- ensure-asset-texture!
   [setter! asset-path]
-  (-> ^async/Future (pg-gpu/load-rgba-texture-from-asset! asset-path)
+  (-> ^async/Future (texture/load-rgba-texture-from-asset! asset-path)
       (.then (fn [tex] (setter! tex)))
       (.catchError (fn [e]
                      (core/print
@@ -56,7 +56,7 @@
 
 (defn- ensure-ring-texture!
   []
-  (-> ^async/Future (pg-gpu/create-rgba-texture!
+  (-> ^async/Future (texture/create-rgba-texture!
                       ring-tex-width
                       ring-tex-height
                       (ring-texture-bytes ring-tex-width ring-tex-height))

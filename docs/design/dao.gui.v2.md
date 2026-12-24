@@ -32,7 +32,7 @@ V2 preserves 100% of v1's purity, determinism, and `dao.db` state model. Accessi
 
 ## 2. Syncing with `dao.gui.event`, `dao.postgraphics` (v11), and `dao.html` Peer Views
 
-- **Peer-view architecture (2026-12-21 alignment):** Under the unified `dao.star` architecture, `dao.gui` datoms on `dao.stream` are observed by two peer views: (a) **`dao.postgraphics`** (`dao.postgraphics.v11.md`, Peer View A, where `dao.gui.compiler` performs measured layout and emits semantic Layer 1 `dao.postgraphics` World lowered through `yang.postgraphics.*` onto thin `dao.nao.wgpu` / software terminals), and (b) **`dao.html`** (`dao.html.md`, Peer View B, lowering the same semantic `dao.gui` datoms directly into HTML5/ARIA + Datastar SSE over `dao.stream.http.server`). The flat-op GPU lowering rules in the sections below (including `:target/push`, `:target/load`, and persistent-target revisions in §3.3 and §6) describe the **retained v6/v7 implementation profile**; under `dao.postgraphics.v11.md` §2.2, physical render targets and persistent-target revisions are owned strictly below Layer 1 by `yang.postgraphics.*` and `dao.nao.wgpu`. The existing v6/v7 flat-op producer is preserved intact until the `dao.postgraphics.v11.md` migration gates pass.
+- **Peer-view architecture (2026-12-21 alignment):** Under the unified `dao.star` architecture, `dao.gui` datoms on `dao.stream` are observed by two peer views: (a) **`dao.postgraphics`** (`dao.postgraphics.v11.md`, Peer View A, where `dao.gui.compiler` performs measured layout and emits semantic Layer 1 `dao.postgraphics` World lowered through `yang.postgraphics.*` onto thin `dao.nao.wgpu` / software terminals), and (b) **`dao.html`** (`dao.html.md`, Peer View B, lowering the same semantic `dao.gui` datoms directly into HTML5/ARIA + Datastar SSE over `dao.stream.http.server`). The flat-op GPU lowering rules in the sections below (including `:target/push`, `:target/load`, and persistent-target revisions in §3.3 and §6) describe the **historical v6/v7 implementation profile**; under `dao.postgraphics.v11.md` §2.2, physical render targets and persistent-target revisions are owned strictly below Layer 1 by `yang.postgraphics.*` and `dao.nao.wgpu`. `compile-ui` and `compile-world` return scoped Worlds. Measured flow and overlay contributions are internal layout data. Consumers must project the World through a supported peer before painting.
 - **Full gesture & policy lowering:** Lowers `:gui/gestures`, `:gui/touch-action`, `:on-tap` (as shorthand), `:on-wheel`, `:on-hover`, `:on-key`, `:on-text`, and `:gui/focusable` directly into canonical `:meta/region` metadata per `dao.gui.event.md` and `dao.gui.event.v2.md`.
 - **User-driven `:gui/scroll`:** `:gui/scroll` lowers pan/fling recognizers (`:dao.gui.event/pan` + cooperative `:dao.gui.event/fling`) and wheel subscriptions alongside its clip/translate bracket, updating scroll offsets in `dao.db` / ephemeral widget state keyed by `:gui/id`.
 - **Relaxing translate-only ancestry:** Riding on `dao.postgraphics.v6.md` (G3/G4), clips, overlays, and interactive `:meta/region`s are valid under **any valid 2D affine transform** (scale, rotation, shear) and under `:gui/world-3d` diegetic mounts. `:dao.gui/translate-only-violation` is retired for v6-capable targets (retained only when compiling in v1–v4 compatibility profile).
@@ -204,7 +204,7 @@ coupling, bounded surface).
    the compiler a pure value-in/value-out function with no coupling to address
    lifecycle machinery. Strictly less surface, less coupling, same fidelity.
 
-4. **No-backward-compatibility law.** The flat producer is being retired by U7;
+4. **No-backward-compatibility law.** U7 retired the flat producer.
    there is no migration constraint. The portal contract is rewritten fresh: the
    generated-dangling-root behavior (`(keyword "portal" (name portal-id))`,
    `compiler.cljc:2008-2014`) and the geometry drop are retired, not preserved.
@@ -352,8 +352,7 @@ longer carries a fabricated inline portal address.
    `:portal/portal-N` address for the inline case.
 5. **Clean admission (structural):** `(= [] (world/structural-diagnostics w))` for
    both Worlds.
-6. **Coverage parity:** the flat path still isolates the raw `:draw3d/lines` ops
-   (`compile-ui`), so the semantic World now carries what the flat path carried.
+6. **Coverage parity:** `compile-ui` preserves inline line geometry inside the scoped World portal.
 
 ### 9.7 U7 parity implication
 
