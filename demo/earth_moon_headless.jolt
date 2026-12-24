@@ -1,0 +1,106 @@
+;; Shared offscreen execution for Linux, Android and Windows.
+(require '[dao.host.bytes :as bytes]
+         '[dao.stream :as stream]
+         '[datomworld.demo.payload :as b]
+         '[datomworld.demo.earth-moon-batch :as batch]
+         '[datomworld.demo.earth-moon-input :as em-input]
+         '[datomworld.demo.earth-moon-mac :as mac]
+         '[datomworld.demo.earth-moon-scene :as scene]
+         '[jolt.scheme :as scheme]
+         '[jolt.ffi :as ffi])
+
+
+(def mode (first *command-line-args*))
+(def tick (parse-long (second *command-line-args*)))
+(def real? (= "real" (nth *command-line-args* 2)))
+(def out-dir (nth *command-line-args* 3))
+(def asset-dir (nth *command-line-args* 4))
+(def width 800)
+(def height 600)
+
+
+(def write-rgba
+  (scheme/eval-string
+    "(lambda (path ptr n)
+       (let ([data (make-bytevector n)])
+         (do ([i 0 (fx+ i 1)]) ((fx= i n))
+           (bytevector-u8-set! data i (foreign-ref 'unsigned-8 ptr i)))
+         (call-with-port (open-file-output-port path (file-options no-fail))
+           (lambda (out) (put-bytevector out data)))))"))
+
+
+(def read-rgba
+  (scheme/eval-string
+    "(lambda (path ptr n)
+       (let ([data (call-with-port (open-file-input-port path) get-bytevector-all)])
+         (unless (= n (bytevector-length data)) (error 'texture \"invalid RGBA size\" path))
+         (do ([i 0 (fx+ i 1)]) ((fx= i n))
+           (foreign-set! 'unsigned-8 ptr i (bytevector-u8-ref data i)))))"))
+
+
+(defn texture [kind name w h]
+  (batch/with-native (* w h 4)
+    (fn [p]
+      (read-rgba (str asset-dir "/" name) p (* w h 4))
+      {:resource/kind :rgba :key kind :width w :height h :data-bytes (ffi/read-array p (* w h 4))})))
+
+
+(def orbit-drag
+  [{:phase :down :id 1 :type :touch :buttons 0 :position {:x 200.0 :y 300.0} :pressure 1.0 :time-us 1000}
+   {:phase :move :id 1 :type :touch :buttons 0 :position {:x 260.0 :y 300.0} :pressure 1.0 :time-us 20000}
+   {:phase :move :id 1 :type :touch :buttons 0 :position {:x 360.0 :y 300.0} :pressure 1.0 :time-us 40000}
+   {:phase :up :id 1 :type :touch :buttons 0 :position {:x 360.0 :y 300.0} :pressure 0.0 :time-us 60000}])
+
+
+(defn orbit-camera!
+  []
+  (let [st (-> (em-input/initial {:pixel-width width :pixel-height height :dpi-scale 1.0}
+                                 {:drag-action :orbit})
+               em-input/open-runtime!
+               em-input/pump!)
+        st (reduce (fn [s packet]
+                     (em-input/pump! (em-input/admit s (assoc packet :input/kind :input/pointer))))
+                   st orbit-drag)]
+    (try
+      (let [camera (get-in st [:playback :camera])
+            expected {:yaw (- (/ em-input/orbit-radians-per-width 8.0)) :pitch 0.0}
+            near? (fn [a b] (< (* (- a b) (- a b)) 1e-18))]
+        (b/check! (and (near? (:yaw expected) (:yaw camera))
+                       (near? (:pitch expected) (:pitch camera)))
+                  "orbit drag did not produce the test-anchored camera")
+        (b/check! (= 0.0 (get-in st [:playback :seconds])) "orbit drag scrubbed time")
+        (b/check! (true? (get-in st [:playback :animating?])) "orbit drag paused playback")
+        (println "EARTH_MOON_ORBIT_CAMERA yaw=" (:yaw camera) " pitch=" (:pitch camera)
+                 " expected-yaw=" (:yaw expected) " camera=PASS time=0 animating=true")
+        camera)
+      (finally (em-input/close-runtime! st)))))
+
+
+(let [metrics {:pixel-width width :pixel-height height :dpi-scale 1.0}
+      state (atom {:next-req 1 :offscreen true})
+      orbit? (= mode "orbit")
+      frame (scene/frame-from-seconds (/ tick 60.0)
+                                      (cond-> {:earth-tex :earth :moon-tex :moon :ring-tex :ring}
+                                        orbit? (assoc :camera/orbit (orbit-camera!))))
+      ctx (batch/open-device! nil)]
+  (try
+    (batch/configure! ctx state metrics)
+    (batch/install-program! ctx)
+    (batch/put! ctx :output {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :rgba8unorm
+                             :dao.nao.wgpu/extent [width height 1]
+                             :dao.nao.wgpu/usage #{:render-attachment :copy-src}})
+    (let [assets (when real? {:earth (texture :earth "earth_1024.rgba" 1024 512)
+                              :moon (texture :moon "moon_512.rgba" 512 256)})
+          cache (batch/textures! ctx state assets)
+          result (batch/present-frame! ctx state cache batch/limits frame)]
+      (when-let [e (:error result)] (throw e))
+      (b/check! (= :presented (:outcome result)) "Missing offscreen submission")
+      (let [pixels (batch/readback! ctx width height)
+            oracle (mac/pixel-oracle (:last-lowered @state) pixels width height)
+            path (str out-dir "/earth-moon-gpu-" (when orbit? "orbit-") "tick" tick ".rgba")]
+        (b/check! (= (* width height 4) (bytes/length pixels)) "Invalid readback size")
+        (when-not orbit? (b/check! (:pass? oracle) "Earth/Moon pixel oracle failed"))
+        (batch/with-native (bytes/length pixels)
+          (fn [p] (ffi/write-array p pixels) (write-rgba path p (bytes/length pixels))))
+        (println "EARTH_MOON_READBACK" path oracle)))
+    (finally (stream/close! (:device ctx)))))

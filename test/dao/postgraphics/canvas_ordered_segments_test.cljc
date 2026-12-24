@@ -1,4 +1,4 @@
-(ns dao.postgraphics.lowering-ordered-segments-test
+(ns dao.postgraphics.canvas-ordered-segments-test
   (:require [clojure.test :refer [deftest is]]
             [dao.postgraphics.canvas :as plan]
             [dao.postgraphics.math :as m]))

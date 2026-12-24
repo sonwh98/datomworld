@@ -1,3 +1,0 @@
-(load-file "bench/postgraphics/p0_common.cljc")
-(load-file "bench/postgraphics/p0_w2.cljc")
-(bench.postgraphics.p0-w2/-main)

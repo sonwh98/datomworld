@@ -1,6 +1,0 @@
-;; Run from repository root with the pinned Jolt/Chez and native crypto build.
-;; W2_PILOT=1 is a format and timing smoke check. The default runs the gate.
-(load-file "bench/postgraphics/p0_common.cljc")
-(load-file "bench/postgraphics/p0_w2.cljc")
-(load-file "bench/postgraphics/p2_w2.cljc")
-(bench.postgraphics.p2-w2/run-benchmark!)

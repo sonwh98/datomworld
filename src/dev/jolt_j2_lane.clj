@@ -143,10 +143,10 @@
   ["dao.postgraphics.path-test" "dao.postgraphics.font-test"
    "dao.postgraphics.math-test"
    "dao.postgraphics.p1-shaders-test"
-   "dao.postgraphics.lowering-test" "dao.postgraphics.lowering-ordered-segments-test"
+   "dao.postgraphics.canvas-projection-test" "dao.postgraphics.canvas-ordered-segments-test"
    "dao.postgraphics.packing-test" "dao.postgraphics.raster-test"
    "dao.postgraphics.terminal-test" "dao.postgraphics.terminal-async-accounting-test"
-   "dao.postgraphics.wgpu-renderer-test" "dao.postgraphics.w3-integration-test"
+   "dao.postgraphics.batch-ownership-test" "dao.postgraphics.w3-integration-test"
    "dao.postgraphics.w3-oracle-test"])
 
 
@@ -156,7 +156,7 @@
            :reason "JVM source-tree audit"
            :capability "java.io.File and java.util.regex.Matcher"
            :owner "postgraphics"}]
-         (for [ns ["dao.postgraphics.web-test" "dao.postgraphics.web.gpu-test" "dao.postgraphics.web.canvas-test"
+         (for [ns ["dao.postgraphics.web-test" "dao.postgraphics.web.feature-test" "dao.postgraphics.web.canvas-test"
                    "dao.postgraphics.web.p1-mesh-test"]]
            {:ns ns :reason "Browser adapter" :capability "DOM/WebGPU/Canvas" :owner "postgraphics web"})
          (for [ns ["dao.postgraphics.flutter-test" "dao.postgraphics.flutter-cljd-test" "dao.postgraphics.v3-compliance-repro-test"]]

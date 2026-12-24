@@ -1,4 +1,4 @@
-(ns dao.postgraphics.wgpu-renderer-test
+(ns dao.postgraphics.batch-ownership-test
   "Resource ownership now crosses the batch boundary. The shared boundary
    suite covers eviction, loss, delayed facts and external leases."
   (:require [clojure.test :refer [deftest is]]

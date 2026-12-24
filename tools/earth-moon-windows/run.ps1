@@ -5,8 +5,13 @@ $env:WGPU_BACKEND = 'dx12'
 cargo build --manifest-path native/jolt-wgpu/Cargo.toml --locked --lib --features test-readback
 if ($LASTEXITCODE) { throw "wgpu build failed" }
 $dll = (Resolve-Path native/jolt-wgpu/target/debug/jolt_wgpu.dll).Path
-# Preserve literal EDN quotes through Windows PowerShell's native argument parser.
-clojure -Sdeps '{:deps {net.java.dev.jna/jna {:mvn/version \"5.16.0\"}}}' -M tools/earth-moon-windows/render.clj $dll
+$env:JOLT_WGPU_LIBRARY = $dll
+$out = (New-Item -ItemType Directory -Force build/earth-moon-windows).FullName
+foreach ($tick in 0,120) {
+    bb src/dev/jolt_win_demo.clj demo/earth_moon_headless.jolt render $tick procedural $out build/assets --headless
+    if ($LASTEXITCODE) { throw "Batch readback failed for tick $tick" }
+}
+clojure -M tools/earth-moon-windows/render.clj
 if ($LASTEXITCODE) { throw "Earth/Moon failed" }
 Get-FileHash build/earth-moon-windows/tick0.png,build/earth-moon-windows/tick120.png | ForEach-Object {
     Write-Output "$($_.Hash)  $($_.Path)"

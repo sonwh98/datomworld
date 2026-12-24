@@ -26,10 +26,6 @@ test-panic = []
 name = "android-gpu-probe"
 path = "probes/android/main.rs"
 
-[[bin]]
-name = "win32-wgpu-demo"
-path = "probes/win32_demo.rs"
-
 [[test]]
 name = "headless_readback"
 path = "probes/headless_readback.rs"

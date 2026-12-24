@@ -19,8 +19,6 @@ pub(super) struct WindowSurface {
     // Drop the surface before releasing the retained view/window it was created from.
     pub surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
-    #[allow(dead_code)] // Read only by the isolated layout-2 seam.
-    pub lost: bool,
     #[cfg(target_os = "macos")]
     _view: AppKitView,
     #[cfg(target_os = "ios")]
@@ -328,7 +326,6 @@ impl WindowSurface {
             Ok(Self {
                 surface,
                 config,
-                lost: false,
                 _view: view,
             })
         }
@@ -356,7 +353,6 @@ impl WindowSurface {
             Ok(Self {
                 surface,
                 config,
-                lost: false,
                 _window: window,
             })
         }
@@ -382,7 +378,6 @@ impl WindowSurface {
             Ok(Self {
                 surface,
                 config,
-                lost: false,
                 _view: view,
             })
         }
@@ -405,7 +400,6 @@ impl WindowSurface {
             Ok(Self {
                 surface,
                 config,
-                lost: false,
             })
         }
         #[cfg(target_os = "linux")]
@@ -447,7 +441,6 @@ impl WindowSurface {
             Ok(Self {
                 surface,
                 config,
-                lost: false,
             })
         }
         #[cfg(not(any(

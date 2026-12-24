@@ -2,7 +2,7 @@
 # Offline only: sips decodes JPEG to uncompressed BMP; bb strips the BMP header.
 # Output: tightly packed RGBA8, R G B A bytes, alpha=255 (straight/opaque),
 # left-to-right pixels, TOP row first, no padding/header/color conversion after
-# sips. This matches web/gpu.cljs canvas getImageData -> queue.writeTexture:
+# sips. This matches browser Canvas getImageData -> queue.writeTexture:
 # row zero is sampled at v=0. BMP signed height controls source row order.
 set -euo pipefail
 cd "$(dirname "$0")/.."

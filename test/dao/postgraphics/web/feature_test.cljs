@@ -1,4 +1,4 @@
-(ns dao.postgraphics.web.gpu-test
+(ns dao.postgraphics.web.feature-test
   (:require
     [cljs.test :refer-macros [async deftest is testing]]
     [dao.host.bytes :as bytes]

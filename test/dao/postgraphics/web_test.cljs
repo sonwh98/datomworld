@@ -6,7 +6,7 @@
             [dao.host.bytes :as bytes]
             [dao.postgraphics.math :as math]
             [dao.postgraphics.terminal :as terminal]
-            [dao.postgraphics.web :as web]
+            [dao.postgraphics.web :as web :refer [gpu-available?]]
             [dao.postgraphics.web.platform-view :as platform]
             [dao.postgraphics.web.xr :as xr]
             [dao.stream :as stream]
@@ -179,7 +179,7 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest no-webgpu-in-node
-  (is (false? (web/gpu-available?)) "node has no navigator.gpu"))
+  (is (false? (gpu-available?)) "node has no navigator.gpu"))
 
 
 (deftest chooses-software-backend-without-gpu
@@ -325,7 +325,7 @@
         frames (make-stream)
         signals (make-stream)
         events (make-stream)
-        host (with-redefs [web/gpu-available? (constantly true)]
+        host (with-redefs [gpu-available? (constantly true)]
                (#'web/bind-frame-stream!
                 canvas frames {:platform-host phost :signal-stream signals
                                :generation-id "pv-host"}))]
@@ -441,7 +441,7 @@
       (is (empty? @children))
       ;; Unmounted platform-host refuses :foreign-surface lifecycle ops explicitly
       (let [{no-pv-canvas :canvas} (fake-canvas 64 64)
-            no-pv-host (with-redefs [web/gpu-available? (constantly true)]
+            no-pv-host (with-redefs [gpu-available? (constantly true)]
                          (#'web/bind-frame-stream! no-pv-canvas (make-stream) {}))
             no-pv-events (make-stream)]
         (doseq [eff [{:effect :foreign-surface/attach :foreign/id :x :attachment/gen 1
@@ -459,7 +459,7 @@
             {sw-over :canvas sw-over-calls :calls} (fake-canvas 100 100)
             sw-phost (platform/host sw-base container sw-over)
             sw-frames (make-stream)
-            sw-host (with-redefs [web/gpu-available? (constantly false)]
+            sw-host (with-redefs [gpu-available? (constantly false)]
                       (#'web/bind-frame-stream! sw-base sw-frames {:platform-host sw-phost}))]
         (platform/effect! sw-phost {:effect :foreign-surface/attach :foreign/id :web/sw
                                     :attachment/gen 1 :target/kind :platform-view
@@ -488,7 +488,7 @@
                old-nav (.-navigator js/globalThis)
                frames (make-stream)
                events (make-stream)
-               host (with-redefs [web/gpu-available? (constantly true)]
+               host (with-redefs [gpu-available? (constantly true)]
                       (#'web/bind-frame-stream! canvas frames {}))]
            (set! (.-navigator js/globalThis) #js {:xr xr-system})
            (is (nil? (xr/native-presenter (:device (some-> host :gpu-state deref)))))
@@ -573,7 +573,7 @@
                frames (make-stream)
                signals (make-stream)
                inputs (make-stream)
-               host (with-redefs [web/gpu-available? (constantly true)]
+               host (with-redefs [gpu-available? (constantly true)]
                       (#'web/bind-frame-stream!
                        canvas frames {:signal-stream signals :generation-id "xr-ev"
                                       :coordinate-space-id 1}))]
@@ -683,7 +683,7 @@
     (set! (.-setInterval js/globalThis) (fn [f _ms] (reset! tick-fn* f) 77))
     (set! (.-clearInterval js/globalThis) (fn [id] (when (= 77 id) (reset! cleared* true))))
     (try
-      (let [render-fn (with-redefs [web/gpu-available? (constantly true)]
+      (let [render-fn (with-redefs [gpu-available? (constantly true)]
                         (web/postgraphics-widget frames :event-stream events
                                                  :host-ref #(reset! host* %)))
             hiccup (render-fn)
@@ -723,7 +723,7 @@
     (let [{:keys [canvas calls]} (fake-canvas 100 100)
           frames (make-stream)
           signals (make-stream)
-          host (with-redefs [web/gpu-available? (constantly false)]
+          host (with-redefs [gpu-available? (constantly false)]
                  (#'web/bind-frame-stream! canvas frames {:signal-stream signals
                                                           :generation-id "c2d-refuse"}))]
       (terminal/put-frame! frames [{:op/kind :draw/mesh-2d
@@ -765,7 +765,7 @@
     (let [{:keys [canvas calls]} (fake-canvas 120 120)
           frames (make-stream)
           signals (make-stream)
-          host (with-redefs [web/gpu-available? (constantly false)]
+          host (with-redefs [gpu-available? (constantly false)]
                  (#'web/bind-frame-stream! canvas frames {:signal-stream signals
                                                           :generation-id "c2d-style"}))
           frame [{:op/kind :clip/push-path
@@ -793,7 +793,7 @@
     (let [{:keys [canvas calls]} (fake-canvas 120 120)
           frames (make-stream)
           signals (make-stream)
-          host (with-redefs [web/gpu-available? (constantly false)]
+          host (with-redefs [gpu-available? (constantly false)]
                  (#'web/bind-frame-stream! canvas frames {:signal-stream signals
                                                           :generation-id "c2d-msdf"}))
           msdf {:atlas/id :w/msdf :atlas/generation 1 :atlas/kind :msdf

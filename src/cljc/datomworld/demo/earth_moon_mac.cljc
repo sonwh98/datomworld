@@ -2,7 +2,8 @@
   "Native demo's portable resource realization and batch upload packing.
    The Jolt driver loads offline-converted RGBA Earth/Moon assets. Deterministic
    procedural textures remain the fallback; runner rings are always generated."
-  (:require [clojure.string :as str]
+  (:require [dao.postgraphics.terminal :as terminal]
+            [clojure.string :as str]
             [dao.host.bytes :as bytes]
             [datomworld.demo.payload :as b]
             [dao.postgraphics.packing :as packing]
@@ -174,3 +175,24 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
   [metrics cache]
   (let [{:keys [pixel-width pixel-height]} (or metrics {:pixel-width 800 :pixel-height 600})]
     {:viewport-width pixel-width :viewport-height pixel-height :resource-cache cache}))
+
+
+(defn step! [binding]
+  (let [result (terminal/step binding)]
+    (when-not (= :outbound-pending (:status result))
+      (throw (ex-info "Terminal did not submit" (dissoc result :binding))))
+    ;; The synchronous terminal path acknowledges every return value. Use its
+    ;; explicit ack/drop path so a skipped frame never publishes geometry or
+    ;; advances the last presented frame id.
+    (let [binding (:binding result)
+          pending (:pending-submission binding)
+          outcome (:outcome pending)]
+      (assoc (case outcome
+               :presented (terminal/ack-presentation!
+                            (terminal/submission-accepted! binding 0) pending)
+               :skipped (terminal/drop-submission! binding)
+               :exit (terminal/drop-submission! binding)
+               :fatal-error (do
+                              (terminal/drop-submission! binding)
+                              (throw (:error pending))))
+             :last-outcome outcome))))

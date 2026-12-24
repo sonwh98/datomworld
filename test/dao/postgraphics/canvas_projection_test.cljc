@@ -1,4 +1,4 @@
-(ns dao.postgraphics.lowering-test
+(ns dao.postgraphics.canvas-projection-test
   "Canvas plan admission and geometry."
   (:require
     [clojure.test :refer [deftest is]]

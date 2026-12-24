@@ -718,7 +718,7 @@ fn abi_diagnostic_is_thread_local() {
     assert_eq!(
         batch::error_text(),
         "",
-        "the layout-2 seam's diagnostic is process scoped; this one is per thread"
+        "batch diagnostics must remain local to the calling thread"
     );
 }
 

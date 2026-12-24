@@ -71,7 +71,7 @@ S4=$(grep 'EARTH_MOON_IOS_FRAME' "$STAGE/launch.log" | tail -1)
 
 python3 - "$STAGE/03-live-first-frames.png" "$STAGE/04-live-later.png" <<'PY' || exit 4
 import struct, sys, zlib
-# Pixel oracle (the same rule tools/earth-moon-ios/run.sh applies to its capture):
+# Pixel oracle for the simulator capture
 # portrait, and more than 0.5% colored pixels; a black or empty frame fails.
 for p in sys.argv[1:]:
     data = open(p, 'rb').read()
