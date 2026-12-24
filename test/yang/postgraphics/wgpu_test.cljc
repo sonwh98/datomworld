@@ -3,7 +3,7 @@
             [clojure.test :refer [deftest is]]
             [dao.jing :as jing]
             [dao.nao.wgpu.command :as command]
-            [yang.postgraphics.wgpu-terminal :as gpu]
+            [yang.postgraphics.wgpu :as gpu]
             [yang.postgraphics.wgpu.shaders.source :as source]))
 
 

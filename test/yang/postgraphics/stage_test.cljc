@@ -4,7 +4,7 @@
             [dao.stream.flow :as engine]
             [dao.stream.flow :as flow]
             [dao.stream.memory-log :as log]
-            [yang.postgraphics.wgpu-terminal :as gpu]))
+            [yang.postgraphics.wgpu :as gpu]))
 
 
 (def pins {:source :root/menu :profile :profile/menu :interpreter :hash/compiler :capabilities :hash/device})

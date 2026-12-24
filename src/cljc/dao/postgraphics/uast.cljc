@@ -6,7 +6,7 @@
    data: a typed, acyclic graph of pure functions with named inputs, output
    units, color domains and evaluation bounds. This namespace decides what
    such a graph may contain so that a target (WGSL through
-   `yang.postgraphics.wgpu-terminal`, or the CPU evaluator that oracles it) can
+   `yang.postgraphics.wgpu`, or the CPU evaluator that oracles it) can
    lower it without an interpreter: it is a gate, not a compiler, and it
    requires only dao.jing, dao.host and dao.postgraphics.world for the
    specialization key.

@@ -6,7 +6,7 @@
             [yang.postgraphics.a11y :as a11y]
             [yang.postgraphics.interaction :as interaction]
             [yang.postgraphics.software :as software]
-            [yang.postgraphics.wgpu-terminal :as wgpu]))
+            [yang.postgraphics.wgpu :as wgpu]))
 
 
 (def bindings

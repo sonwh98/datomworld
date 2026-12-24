@@ -8,7 +8,7 @@ Adopt the [four-architect Hybrid / Refined Option 3 decision](../../collab/dao-p
 
 ## 1. Yang as a stream compiler
 
-Yang traditionally houses syntax frontends (syntax → Yin UAST). This design widens its charter to **pure `dao.stream`-to-`dao.stream` compilers (IR_A → IR_B)**. The transforms are pure. Drivers own cursors, append operations and scheduling. The universal visual IR plays the role of Yin UAST for graphics. `yang.postgraphics.wgpu-terminal` compiles it to the command vocabulary of `dao.nao.wgpu`. Any terminal implementing the negotiated WGPU contract can execute that stream without a graphics frontend.
+Yang traditionally houses syntax frontends (syntax → Yin UAST). This design widens its charter to **pure `dao.stream`-to-`dao.stream` compilers (IR_A → IR_B)**. The transforms are pure. Drivers own cursors, append operations and scheduling. The universal visual IR plays the role of Yin UAST for graphics. `yang.postgraphics.wgpu` compiles it to the command vocabulary of `dao.nao.wgpu`. Any terminal implementing the negotiated WGPU contract can execute that stream without a graphics frontend.
 
 ```text
 Yang       source → CST → semantic UAST → domain preludes → stream transformers → target ISA
@@ -35,7 +35,7 @@ The six invariants have checkable consequences. (1) Inject all providers and bud
       → dao.postgraphics.world  +  dao.postgraphics.view  +  semantic profile
              ├─ independent query cursor → dao.postgraphics.query
              ├─ independent compiler cursors → Yang interaction / a11y / software
-             └─ yang.postgraphics.wgpu-terminal inputs
+             └─ yang.postgraphics.wgpu inputs
 2                 sealed definitions → yang.stage transforms → static artifacts
                   World + Observation + cadence + artifacts + telemetry
                                 → yang.postgraphics.wgpu.composer
@@ -314,8 +314,8 @@ Use the immutable [yang.frontend catalog](../../src/cljc/yang/frontend.cljc) for
 
 Validate portable data with `yang.frontend/validate`. Resolve fixture aliases to verified Jing addresses in production. `install` returns a new catalog keyed by [id revision] or a typed refusal on conflict. Keep local function bindings beside manifests and out of portable data. Pin the catalog and select by ID, revision and required profile pins. Consume `{:status :ok :manifest m :binding b}` locally. Forward refusals such as `{:status :refused :reason :yang.frontend/incompatible :id :yang.postgraphics/wgpu}` with evidence. Never guess an ambiguous revision. Separately verify closure exports and compare support requirements with terminal capabilities. Preserve the manifest address, profile, selected revisions and input/output addresses in derivations.
 
-The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu-terminal.cljc) compiles **one lossless input per stage** under the standard [dao.stream.flow settlement rules](./dao.stream.flow.v2.md).
-Callers construct a pipeline expression with `dao.stream.flow/pipe`, placing any upstream stages before `(yang.postgraphics.wgpu-terminal/stage generation pins)`, and pass `{:streams declarations}` and that expression to `dao.stream.flow/evaluate`. Consumers inspect the named output and settlement disposition; any caller-bound egress log receives provisional appends directly during pumping.
+The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu.cljc) compiles **one lossless input per stage** under the standard [dao.stream.flow settlement rules](./dao.stream.flow.v2.md).
+Callers construct a pipeline expression with `dao.stream.flow/pipe`, placing any upstream stages before `(yang.postgraphics.wgpu/stage generation pins)`, and pass `{:streams declarations}` and that expression to `dao.stream.flow/evaluate`. Consumers inspect the named output and settlement disposition; any caller-bound egress log receives provisional appends directly during pumping.
 
 A seal item with `:kind :seal` or a self-contained item with `:kind :complete` triggers generation compilation and emits provisional records `[[:artifact a] [:diagnostic d]]`. The reducer keeps reading so any trailing item faults the generation.
 Downstream consumers commit only when the settlement disposition is `:complete` and the record multiset contains exactly one expected artifact and its matching diagnostic, with nothing else. A `:partial` disposition commits nothing, even if both records arrived. On clean `:complete` settlement without an artifact, the consumer reports `:premature-end`.
@@ -490,7 +490,7 @@ Paths are repository-relative. In this table **P** means `src/cljc/dao/postgraph
 | Retire/delete | P `binary.cljc`, `src/jolt/dao/postgraphics/wgpu.jolt` | Preserve checked integer handling, mip arithmetic and dispatch tests only. Replace old descriptor, command and poll codecs outright |
 | Keep shell, rewrite internals | N `lib.rs`, `context.rs`, `replay.rs` | Retain context isolation, validation and readback. Replace pipeline selection, decode and encode with generic object tables and replay. Move target revision policy out |
 | Keep | N `surface.rs`, `events.rs` | Preserve acquire/present ownership, `AsyncFacts`, completion/loss saturation tests and asynchronous event collection |
-| Retire/delete | W `web/gpu.cljs`, `web/gpu/{device,draw,lifecycle,resources}.cljs`, `web/pipeline.cljs` and `web/wgsl.cljs` | Replace browser renderer, resource cache and `dispatch` with `yang.postgraphics.wgpu-terminal` and thin executor. Retain browser shell in W `web.cljs` and isolate `web/{xr,platform_view}.cljs` host bindings |
+| Retire/delete | W `web/gpu.cljs`, `web/gpu/{device,draw,lifecycle,resources}.cljs`, `web/pipeline.cljs` and `web/wgsl.cljs` | Replace browser renderer, resource cache and `dispatch` with `yang.postgraphics.wgpu` and thin executor. Retain browser shell in W `web.cljs` and isolate `web/{xr,platform_view}.cljs` host bindings |
 | Keep peers | W `web/canvas.cljs`, F `flutter.cljd` and `flutter/canvas.cljd` | Preserve `submit-software!`, widget/backend selection and Canvas painting including `paint-3d!`. P2 remove the browser renderer import and Flutter shell lowering/renderer imports. Adapt Flutter Canvas pass consumption to the software projection and migrate semantic preflight and region reporting. Verify standalone builds before P3 deletion |
 | Freeze then retire | F `flutter/{gpu,texture}.cljd` | Freeze v10 Impeller after P0 honesty repair. Deprecate and remove GPU entry points and GPU-only assets at P3 retirement. Keep any peer texture helpers independently. Removal requires explicit Owner ratification of Android GPU retirement and the disposition of affected workloads at P3 sign-off. Canvas remains supported and explicit unavailable GPU requests fail |
 
