@@ -338,9 +338,9 @@
            (dissoc (flow/evaluate {} expression) :runtime))))
   (let [boot flow/boot!
         topology (atom nil)]
-    (with-redefs [flow/boot! (fn [ir opts] (reset! topology ir) (boot ir opts))]
-      (is (= ["4" "6" "8"]
-             (:results (flow/evaluate (flow/pipe [1 2 3] inc #(* 2 %) str :results))))))
+    (is (= ["4" "6" "8"]
+           (:results (flow/evaluate {:boot-fn (fn [ir opts] (reset! topology ir) (boot ir opts))}
+                                    (flow/pipe [1 2 3] inc #(* 2 %) str :results)))))
     (is (= 4 (count (:streams @topology))))
     (let [stages (map (:interpreters @topology) (:interpreter-order @topology))]
       (is (= 3 (count stages)))
@@ -416,12 +416,12 @@
 (deftest failed-boot-closes-host-logs
   (let [boot flow/boot!
         logs (atom [])]
-    (with-redefs [flow/boot! (fn [ir opts]
-                               (reset! logs [(:lifecycle opts)
-                                             (:settlement-stream (first (vals (:boundary-writers opts))))])
-                               (boot ir opts))]
-      (is (= ::flow/boot-failed
-             (rejection-code {} (flow/pipe [] {:fn 'app/missing} :results)))))
+    (is (= ::flow/boot-failed
+           (rejection-code {:boot-fn (fn [ir opts]
+                                       (reset! logs [(:lifecycle opts)
+                                                     (:settlement-stream (first (vals (:boundary-writers opts))))])
+                                       (boot ir opts))}
+                           (flow/pipe [] {:fn 'app/missing} :results))))
     (is (= 2 (count @logs)))
     (doseq [handle @logs]
       (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! handle :probe)))))))
@@ -430,12 +430,10 @@
 #?(:cljd nil
    :clj
    (do
-     (defn- captured-stage
-       [x]
-       (inc x))
+     (def ^:dynamic ^:private captured-stage inc)
 
      (deftest pipe-call-resolves-values
-       (let [expr (with-redefs [captured-stage dec] (flow/pipe [1] captured-stage))]
+       (let [expr (binding [captured-stage dec] (flow/pipe [1] captured-stage))]
          (is (identical? dec (nth expr 2)))
          (is (= [0] (:results (flow/evaluate expr))))))
 
@@ -572,11 +570,11 @@
 (deftest teardown-after-step-exception
   (let [step flow/step!
         calls (atom 0)
-        result (with-redefs [flow/step! (fn [rt]
-                                         (if (= 1 (swap! calls inc))
-                                           (throw (ex-info "pump interrupted" {}))
-                                           (step rt)))]
-                 (flow/evaluate (flow/pipe [1] inc)))]
+        result (flow/evaluate {:step-fn (fn [rt]
+                                   (if (= 1 (swap! calls inc))
+                                     (throw (ex-info "pump interrupted" {}))
+                                     (step rt)))}
+                              (flow/pipe [1] inc))]
     (is (= :interrupted (::flow/reason result)))
     (is (= [2] (:results result)))
     (is (nil? (::flow/outcome result)))

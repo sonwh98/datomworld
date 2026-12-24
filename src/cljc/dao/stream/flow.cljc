@@ -1453,9 +1453,9 @@
 
 
 (defn- pump
-  [runtime]
+  [runtime step-fn]
   (loop [rt runtime steps max-pump-steps]
-    (let [result (attempt #(step! rt))]
+    (let [result (attempt #(step-fn rt))]
       (cond
         (nil? (:runtime result)) [rt false]
 
@@ -1525,14 +1525,14 @@
 
 
 (defn- run-booted!
-  [booted settlement source ids target sink input]
+  [booted settlement source ids target sink input step-fn]
   (let [runtime (:runtime booted)
         writer (get-in booted [:boundary source :writer])
         reader (get-in booted [:boundary (ids target) :reader])
         values (read-input! input)
         [rt pumped?] (try
                        (publish-input! settlement source writer values)
-                       (pump runtime)
+                       (pump runtime step-fn)
                        (catch #?(:cljd Object :clj Exception :default :default) _
                          [runtime false])
                        (finally (stream/close! reader)))
@@ -1596,8 +1596,8 @@
    prefixes on partial. Final writers receive a provisional copy after settlement.
    On ::pending resume close! with :runtime and release ::controls after ::ok."
   ([expr] (evaluate {} expr))
-  ([{:keys [streams] :as opts} expr]
-   (when-not (and (map? opts) (every? #{:streams} (keys opts))
+  ([{:keys [streams boot-fn step-fn] :as opts} expr]
+   (when-not (and (map? opts) (every? #{:streams :boot-fn :step-fn} (keys opts))
                   (or (nil? streams) (map? streams))
                   (list? expr) (= '-> (first expr)) (<= 3 (count expr)))
      (reject-pipe! ::invalid-pipe {}))
@@ -1607,12 +1607,12 @@
          controls [lifecycle settlement]
          pending? (atom false)]
      (try
-       (let [booted (boot! ir {:fns fns :lifecycle lifecycle
+       (let [booted ((or boot-fn boot!) ir {:fns fns :lifecycle lifecycle
                                :transports pipe-transports
                                :boundary-writers {source {:settlement-stream settlement}}})]
          (when-not (= ::ok (::outcome booted))
            (reject-pipe! ::boot-failed {:result booted}))
-         (let [result (run-booted! booted settlement source ids target sink input)]
+         (let [result (run-booted! booted settlement source ids target sink input (or step-fn step!))]
            (if (= ::pending (::outcome result))
              (do (reset! pending? true) (assoc result ::controls controls))
              result)))
