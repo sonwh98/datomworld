@@ -28,7 +28,7 @@
 
   The compiler is written in .cljc format to run on both JVM and Node.js."
   (:refer-clojure :exclude [compile])
-  (:require #?@(:jolt []
+  (:require #?@(:jolt [[yang.clojure.reader :as clj-reader]]
                 :cljd []
                 :clj [[yang.clojure.reader :as clj-reader]]
                 :cljs [[yang.clojure.reader :as clj-reader]])
@@ -2214,20 +2214,22 @@
    token-aware reader (`yang.clojure.reader`), preserving binary64 float
    literal kind (including integral floats such as `0.0`, `1.0`, `1e0`,
    `-0.0`, and floats at/beyond 2^53), exact integers/bigints, decimals,
-   and ratios before collection construction or lowering. Malformed source
-   throws an explicit reader refusal.
+   and ratios before collection construction or lowering, and selecting
+   `#?` / `#?@` reader conditionals with the reading host's own features.
+   Malformed source throws an explicit reader refusal.
 
-   Source-string reading is a JVM/Node capability (`:source-text`);
-   ClojureDart and Jolt operate in `:forms-only` mode (compiling explicit
-   carrier forms or loading precompiled artifacts, and delegating source
-   parsing to remote evaluators), throwing an honest capability refusal if
-   called directly."
+   Source-string reading is a JVM, Node and Jolt capability: each host reads
+   the conditional branch its own compiler reads. ClojureDart operates in
+   `:forms-only` mode (compiling explicit carrier forms or loading
+   precompiled artifacts, and delegating source parsing to remote
+   evaluators), throwing an honest capability refusal if called directly.
+   The Jolt shell still composes this frontend forms-only
+   (`yin.repl.frontends`): reading source text there is the frontend's
+   capability, not yet the shell's contract."
   ([source] (read-forms source nil))
   ([source opts]
    #?(:cljd (throw (ex-info "Source-string compilation requires the JVM/Node reader; ClojureDart compiles from forms"
                             {:yang.clojure/reader :unavailable-on-cljd}))
-      :jolt (throw (ex-info "Source-string compilation requires the JVM/Node reader; the jolt host compiles from forms or delegates source reading to its remote evaluators"
-                            {:yang.clojure/reader :unavailable-on-jolt}))
       :default
       (clj-reader/read-forms source opts))))
 
