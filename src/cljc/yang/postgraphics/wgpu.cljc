@@ -276,8 +276,7 @@
 
 (defn stage
   [generation pins]
-  {:fn transform :reducer true :result :control
-   :init {:pins pins :generation generation :members [] :bytes-used 0}})
+  (flow/stateful transform {:pins pins :generation generation :members [] :bytes-used 0}))
 
 
 (defn project
