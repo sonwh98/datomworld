@@ -14,8 +14,9 @@
     {:status :ok :frame-id (:frame-id confirmed)
      :nodes (into [] (keep (fn [{:keys [regions occurrence node-id]}]
                              (let [meta (get-in world [:nodes (last occurrence) :op/meta])]
-                               (when (and (:a11y/role meta) (seq regions) (= node-id (:node-id meta)))
-                                 (assoc (select-keys meta [:node-id :a11y/role :a11y/label :a11y/states :a11y/actions])
+                               (when (and (some #(contains? meta %)
+                                                [:a11y/role :a11y/label :a11y/value :a11y/states :a11y/actions]) (seq regions) (= node-id (:node-id meta)))
+                                 (assoc (select-keys meta [:node-id :a11y/role :a11y/value :a11y/label :a11y/states :a11y/actions])
                                         :regions regions :occurrence occurrence)))))
                   (:nodes confirmed))}
     {:status :refused :reason :unconfirmed-geometry}))

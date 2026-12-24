@@ -5,12 +5,12 @@
 
 
 #?(:cljd
-   (deftest compile-ui-preserves-real-unary-root-errors-in-cljd-fallback
+   (deftest compile-world-preserves-real-unary-root-errors-in-cljd-fallback
      (testing
        "CLJD root fallback should not swallow a real unary-root compile exception"
        (let [root (fn [_props]
                     (throw (ex-info "boom from unary root" {:phase :root})))]
-         (try (compiler/compile-ui root nil {} {})
+         (try (compiler/compile-world root nil {} {})
               (is false "expected unary root exception to propagate")
               (catch Object e
                 (is (= "boom from unary root" (ex-message e)))))))))

@@ -11,7 +11,6 @@
     [dao.gui.text :as text]
     [dao.postgraphics.math :as pg]
     [dao.postgraphics.profile :as pgp]
-    [dao.postgraphics.validation :as pgv]
     [dao.postgraphics.world :as pgw]))
 
 
@@ -56,7 +55,7 @@
 
 (defn- affine-profile?
   []
-  (<= 6 (or (:postgraphics/version *capabilities*) 4)))
+  (or (::emit-world? *current-context*) (<= 6 (or (:postgraphics/version *capabilities*) 4))))
 
 
 (defn- transform-ops
@@ -437,7 +436,7 @@
 
 (def ^:private semantic-attrs
   #{:a11y/role :a11y/label :a11y/value :a11y/states :a11y/actions
-    :focus/order :focus/scope})
+    :focus/order :focus/scope :gui/cursor})
 
 
 (defn- interaction
@@ -459,6 +458,8 @@
         order (:focus/order semantics)
         focusable? (or (:gui/focusable attrs) (contains? states :focusable))
         axis (:axis attrs :y)]
+    (when (and (contains? attrs :gui/cursor) (not (keyword? (:gui/cursor attrs))))
+      (interaction-error! :invalid-cursor {:node-id node-id}))
     (when-not (vector? gestures)
       (interaction-error! :invalid-gestures {:node-id node-id}))
     (when-not (policy/valid-authored-policy? touch-action)
@@ -749,14 +750,17 @@
 
 
 (defn- styled
-  [tag {:keys [width height] :as result} {:keys [gui/style]}]
+  [tag {:keys [width height] :as result} {:keys [gui/style] :as attrs}]
   (if (and (affine-profile?) style (pos? width) (pos? height))
     (let [{:keys [fill stroke stroke-width radius elevation blur blend]} style
           fill (token :palette fill)
           stroke (token :palette stroke)
           radius (or (token :radii radius) 0)
           radii (if (number? radius) (vec (repeat 4 radius)) radius)
-          bounds {:rect [0 0 width height] :radii radii}
+          bounds (merge {:rect [0 0 width height] :radii radii}
+                        (select-keys attrs [:opacity])
+                        (select-keys style [:opacity :stroke-join :stroke-cap :miter-limit
+                                            :stroke-dash :stroke-dash-offset :fill-rule]))
           shadow (when-let [shadow (token :elevation elevation)]
                    (update shadow :color (partial token :palette)))
           blur (if (number? blur) {:radius blur} blur)
@@ -854,9 +858,14 @@
                      (let [glyphs (:glyph-runs shape)
                            defaults (when (= 1 (count glyphs))
                                       (select-keys (first glyphs) [:font-family :weight :italic? :color]))]
-                       [{:op/kind :draw/text
-                         ::spans (mapv #(merge defaults %) spans)
-                         :color (or text-color (:color defaults) color)}])
+                       [(merge typography (select-keys attrs [:align :language :outline :halo-width :halo-color
+                                                              :rotation :path :path-offset :opacity])
+                               {:wrap? (boolean wrap?)
+                                :max-width (when (and wrap? (number? limit) (> limit horizontal) (< limit ##Inf))
+                                             (- limit horizontal))
+                                :op/kind :draw/text
+                                ::spans (mapv #(merge defaults %) spans)
+                                :color (or text-color (:color defaults) color)})])
 
                      (affine-profile?)
                      (map #(assoc % :op/kind :draw/glyph-run) (:glyph-runs shape))
@@ -899,7 +908,7 @@
   [attrs children constraints ctx]
   (let [{:keys [width height] :as box} (surface-box :gui/viewport-3d attrs constraints)
         ops (:ops attrs [])
-        camera (last (filter #(= :camera3d/set (:op/kind %)) ops))]
+        camera (last (filter #(#{:camera3d/set :camera3d/set-v5} (:op/kind %)) ops))]
     (when-not (:translate-only? ctx)
       (throw (ex-info "A 3D viewport requires translation-only ancestry" {:path *evaluation-path*})))
     (if (and (pos? width) (pos? height))
@@ -907,7 +916,9 @@
                                   (dissoc (layout/loose constraints) ::box-layout?)
                                   (assoc ctx :world-camera camera :world-size [width height]))]
         (assoc box
-               :flow (into [{:op/kind :viewport/push, :rect [0 0 width height]}
+               :flow (into [(cond-> {:op/kind :viewport/push, :rect [0 0 width height]}
+                              (::emit-world? ctx)
+                              (assoc :cache-layer? (get attrs :gui/cache-layer? (:cache-layer? attrs))))
                             {::viewport-ops (or ops [])}]
                            (conj (:flow content) {:op/kind :viewport/pop}))
                :overlay (:overlay content)))
@@ -925,7 +936,7 @@
     (when-not (and (vector? point) (= 3 (count point)) (every? number? point))
       (throw (ex-info "A world anchor requires a 3D point" {:path *evaluation-path*})))
     (let [[x y z w :as clip] (pg/clip-coords (pg/build-camera camera width height) point)]
-      (if (and (> w pgv/EPSILON) (<= (- w) x w) (<= (- w) y w) (<= 0 z w))
+      (if (and (> w 1.0e-6) (<= (- w) x w) (<= (- w) y w) (<= 0 z w))
         (let [{:keys [screen-x screen-y]} (pg/clip->screen clip width height)
               ax (+ screen-x (if (affine-profile?) 0 (:abs-x ctx)))
               ay (+ (- height screen-y) (if (affine-profile?) 0 (:abs-y ctx)))
@@ -1005,25 +1016,29 @@
                                   (-> {} (tight :width width) (tight :height height))
                                   (assoc ctx :abs-x 0 :abs-y 0 :translate-only? true))
             ops (into (:flow content) (:overlay content))
-            pixel-size (fn [size]
-                         (let [floor (pg/mfloor size)]
-                           (if (< floor size) (inc floor) floor)))
-            target {:op/kind :target/push :target/id id
-                    :target/width (pixel-size width) :target/height (pixel-size height)}
-            regions (texture-regions ops quad3d width height)
-            surface-region {:op/kind :meta/region, ::authored-region? true,
-                            :region/space :world-3d, :quad3d quad3d,
-                            :local-size {:width width :height height},
-                            :op/meta (assoc (or metadata {:node-id id}) :target/id id
-                                            :interaction/path (:interaction/path ctx))}
-            pass (into [target] (remove #(= :meta/region (:op/kind %)) ops))]
-        ;; Targets inherit the active model and clip stacks. Render the
-        ;; texture before flow so the layout around the mesh cannot move or
-        ;; clip its texture contents.
-        (assoc box :flow
-               (into [{::offscreen-pass (conj pass {:op/kind :target/pop})}]
-                     (cond->> regions
-                       (or metadata (empty? regions)) (cons surface-region)))))
+            metadata (when metadata (assoc metadata :target/id id :interaction/path (:interaction/path ctx)))]
+        (if (::emit-world? ctx)
+          (assoc box :flow [{::panel {:target/id id :width width :height height
+                                      :quad3d quad3d :metadata metadata :ops ops}}])
+          (let [pixel-size (fn [size]
+                             (let [floor (pg/mfloor size)]
+                               (if (< floor size) (inc floor) floor)))
+                target {:op/kind :target/push :target/id id
+                        :target/width (pixel-size width) :target/height (pixel-size height)}
+                regions (texture-regions ops quad3d width height)
+                surface-region {:op/kind :meta/region, ::authored-region? true,
+                                :region/space :world-3d, :quad3d quad3d,
+                                :local-size {:width width :height height},
+                                :op/meta (assoc (or metadata {:node-id id}) :target/id id
+                                                :interaction/path (:interaction/path ctx))}
+                pass (into [target] (remove #(= :meta/region (:op/kind %)) ops))]
+            ;; Targets inherit the active model and clip stacks. Render the
+            ;; texture before flow so the layout around the mesh cannot move or
+            ;; clip its texture contents.
+            (assoc box :flow
+                   (into [{::offscreen-pass (conj pass {:op/kind :target/pop})}]
+                         (cond->> regions
+                           (or metadata (empty? regions)) (cons surface-region)))))))
       box)))
 
 
@@ -1040,7 +1055,7 @@
                               (dissoc (layout/loose constraints) ::box-layout?) ctx)]
     (assoc box :flow
            (cond->> (:flow content)
-             (and (= mode :external-texture) (pos? width) (pos? height))
+             (and (not (::emit-world? ctx)) (= mode :external-texture) (pos? width) (pos? height))
              (into [{:op/kind :draw/image :rect rect :image/source [:external id]}]))
            :overlay (:overlay content))))
 
@@ -1078,6 +1093,9 @@
                   _ (when-not measure-text
                       (throw (ex-info "measure-text capability missing"
                                       {:path *evaluation-path*})))
+                  attrs (if (::emit-world? ctx)
+                          (merge (token :typography (get-in attrs [:gui/style :typography])) attrs)
+                          attrs)
                   value (:value attrs "")
                   font-size (:font-size attrs 14)
                   font-family (:font-family attrs)
@@ -1169,7 +1187,7 @@
                                :overlay (if (and scroll? (affine-profile?) (seq overlays))
                                           (transform-ops push overlays) overlays)}
                               ctx metadata)
-                  :flow #(into [{:op/kind :clip/push-rect, :rect [x y w h]}]
+                  :flow #(into [(merge {:op/kind :clip/push-rect, :rect [x y w h]} (select-keys attrs [:opacity]))]
                                (conj % {:op/kind :clip/pop})))))
       :transform
       (let [_ (validate-transform-attrs attrs)
@@ -1250,7 +1268,8 @@
                                  (let [id (:foreign/id attrs)]
                                    (merge (interaction tag (assoc editor-attrs :node-id (:node-id attrs id)))
                                           {:node-id (:node-id attrs id), :foreign/id id,
-                                           :foreign/surface {:mode (or (:mode attrs) :external-texture),
+                                           :foreign/surface {:mode (if (and (::emit-world? ctx) (= :platform-view (:mode attrs)))
+                                                                     :host-view (or (:mode attrs) :external-texture)),
                                                              :target/kind (or (:target/kind attrs) :remote),
                                                              :config (or (:config attrs) {}),
                                                              :scale (or (:scale attrs) 1)}}))
@@ -1321,32 +1340,24 @@
                                 :severity :warning :path *evaluation-path* :reason reason})))
 
 
+(defn- map-region-paths
+  [ops f]
+  (mapv (fn [op]
+          (cond-> op
+            (::authored-region? op) (update-in [:op/meta :interaction/path] f)
+            (::panel op) (update-in [::panel :ops] map-region-paths f)
+            (get-in op [::panel :metadata]) (update-in [::panel :metadata :interaction/path] f)))
+        ops))
+
+
 (defn- relative-regions
   [flow prefix-size]
-  (reduce-kv (fn [entry i op]
-               (if (= (:op/kind op) :meta/region)
-                 (update entry :regions conj
-                         [i (cond-> op
-                              (::authored-region? op)
-                              (update-in [:op/meta :interaction/path] #(subvec % prefix-size)))])
-                 (update entry :flow conj op)))
-             {:flow [] :regions []} flow))
+  {:flow (map-region-paths flow #(subvec % prefix-size))})
 
 
 (defn- replay-memo
-  [{:keys [flow regions contribution]} ctx]
-  (let [path (:interaction/path ctx)
-        ops (loop [ops [], visual (seq flow), regions (seq regions)]
-              (cond
-                (= (count ops) (ffirst regions))
-                (let [op (second (first regions))]
-                  (recur (conj ops (cond-> op
-                                     (::authored-region? op)
-                                     (update-in [:op/meta :interaction/path] #(into path %))))
-                         visual (next regions)))
-                visual (recur (conj ops (first visual)) (next visual) regions)
-                :else ops))]
-    (assoc contribution :flow (shift-absolute-coords ops (:abs-x ctx) (:abs-y ctx)))))
+  [{:keys [flow contribution]} ctx]
+  (assoc contribution :flow (map-region-paths flow #(into (:interaction/path ctx) %))))
 
 
 (defn- contains-function?
@@ -1408,8 +1419,7 @@
             (when undeclared? (memo-warning! :undeclared-db-read))
             (when (seq (:overlay result)) (memo-warning! :overlay))
             (when (and *memo-enabled?* (= diagnostic-count (count @*diagnostics*)))
-              (let [local-flow (shift-absolute-coords (:flow result) (- (:abs-x ctx))
-                                                      (- (:abs-y ctx)))
+              (let [local-flow (:flow result)
                     entry (assoc (relative-regions local-flow (count (:interaction/path ctx)))
                                  :contribution (dissoc result :flow)
                                  :reads @reads
@@ -1669,12 +1679,17 @@
             [#{} []] ops))))))
 
 
+(declare compile-world)
+
+
 (defn compile
-  "Compile a frame with diagnostics. The optional cache is an immutable
+  "Compile a World with diagnostics. The optional cache is an immutable
    map owned by the caller. Memo keys declare all render dependencies."
   ([form props db capabilities]
    (dissoc (compile form props db capabilities nil) :cache-out))
   ([form props db capabilities cache-in]
+   (compile form props db capabilities cache-in {}))
+  ([form props db capabilities cache-in opts]
    (let [cache (volatile! (or cache-in {}))
          diagnostics (volatile! [])]
      (binding [*memo-cache* cache
@@ -1682,10 +1697,10 @@
                *diagnostics* diagnostics
                *memo-reads* nil]
        (try
-         (let [frame (compile-ui form props db capabilities)]
-           {:frame frame :cache-out @cache :diagnostics @diagnostics})
+         (let [world (compile-world form props db capabilities opts)]
+           {:world world :cache-out @cache :diagnostics @diagnostics})
          (catch #?(:clj Exception :cljs :default :cljd Object :jolt Exception) e
-           {:frame [] :cache-out (or cache-in {})
+           {:world (compile-world nil nil nil {}) :cache-out (or cache-in {})
             :diagnostics (conj @diagnostics
                                (merge {:diagnostic/kind :dao.gui/component-exception
                                        :severity :error :exception e}
@@ -1720,10 +1735,10 @@
                 (fn? v)
                 (symbol? v))
           acc
-          (let [v' (world-sanitize-value v)]
-            (if (and (some? v) (nil? v'))
+          (let [v' (world-sanitize-value v) k' (world-sanitize-value k)]
+            (if (or (nil? k') (and (some? v) (nil? v')))
               acc
-              (assoc acc k v')))))
+              (assoc acc k' v')))))
       {}
       x)
     (vector? x)
@@ -1749,9 +1764,63 @@
 (defn- world-color
   "Normalizes an RGBA color vector into [r g b a] in [0, 1], defaulting to opaque black."
   [c]
-  (if (and (vector? c) (= 4 (count c)) (every? number? c))
-    (mapv world-clamp-unit c)
-    [0.0 0.0 0.0 1.0]))
+  (cond
+    (and (vector? c) (= :encoded (first c))) c
+    (and (vector? c) (= 4 (count c)) (every? number? c)) (mapv world-clamp-unit c)
+    :else [0.0 0.0 0.0 1.0]))
+
+
+(defn- world-paint
+  [p]
+  (if (map? p)
+    (merge {:space :linear-srgb :stops (:stops p)}
+           (select-keys p [:space])
+           (case (:paint/kind p)
+             :linear-gradient {:kind :linear :from (:start p) :to (:end p)}
+             :radial-gradient {:kind :radial :center (:center p) :radius (:radius p)
+                               :focus (or (:focus p) (:center p))}
+             :conic-gradient {:kind :conic :center (:center p)
+                              :start (or (:start-angle p) (:angle p) (:start p) 0)}
+             p))
+    (world-color p)))
+
+
+(defn- world-path-segments
+  [segments]
+  (mapv (fn [i [tag & args :as segment]]
+          (if (number? tag)
+            (into [(if (zero? i) :move :line)] segment)
+            (into [(get {:move-to :move :line-to :line :quad-to :quad :cubic-to :cubic} tag tag)]
+                  (mapcat #(if (vector? %) % [%])) args)))
+        (range) segments))
+
+
+(defn- world-stroke
+  [{:keys [stroke-width stroke-join stroke-cap miter-limit stroke-dash stroke-dash-offset]
+    :or {stroke-width 1}} color]
+  (when (and color (pos? stroke-width))
+    (cond-> {:width (double stroke-width) :color (world-color color)}
+      stroke-join (assoc :join stroke-join)
+      stroke-cap (assoc :cap stroke-cap)
+      miter-limit (assoc :miter-limit miter-limit)
+      stroke-dash (assoc :dash stroke-dash)
+      stroke-dash-offset (assoc :phase stroke-dash-offset))))
+
+
+(defn- world-paragraph
+  [{:keys [outline halo-width halo-color path path-offset rotation position max-width] :as op}]
+  (let [[x y] (or position [0 0])
+        transform (cond-> []
+                    (not (and (zero? x) (zero? y))) (conj [:translate x y])
+                    (not (zero? (or rotation 0))) (conj [:rotate-z rotation]))]
+    (cond-> (select-keys op [:align :language :wrap? :opacity])
+      (and (:wrap? op) (number? max-width) (pos? max-width)) (assoc :max-width max-width)
+      (or outline (pos? (or halo-width 0)))
+      (assoc :outline (or outline {:width halo-width :color (world-color halo-color)}))
+      path (assoc :path {:segments (world-path-segments (or (:segments path) path))
+                         :offset (max 0 (or path-offset (:offset path) 0))})
+      (seq transform) (assoc :transform (if (next transform) (into [:compose] transform)
+                                            (first transform))))))
 
 
 (defn- world-positive-rect?
@@ -1797,22 +1866,20 @@
    or nil for an identity push."
   [{:keys [translate scale rotate matrix]}]
   (let [parts (cond-> []
-                (and (vector? translate) (>= (count translate) 2)
-                     (not (and (zero? (first translate)) (zero? (second translate)))))
-                (conj [:translate (first translate) (second translate)])
-
-                (and (number? rotate) (not (zero? rotate)))
-                (conj [:rotate-z rotate])
-
-                (and (vector? scale) (>= (count scale) 2)
-                     (not (and (= 1 (first scale)) (= 1 (second scale)))))
-                (conj [:scale (first scale) (second scale)])
+                (and translate (not (every? zero? translate))) (conj (into [:translate] translate))
+                (and (number? rotate) (not (zero? rotate))) (conj [:rotate-z rotate])
+                (vector? rotate) (into [[:rotate-z (nth rotate 2)] [:rotate-y (second rotate)]
+                                        [:rotate-x (first rotate)]])
+                (and scale (not (every? #(== 1 %) scale))) (conj (into [:scale] scale))
 
                 (and (vector? matrix) (= 16 (count matrix)))
                 (conj (into [:matrix16] matrix))
 
                 (and (vector? matrix) (= 9 (count matrix)))
-                (conj (into [:matrix9] matrix))
+                (conj (let [[a b x c d y g h i] matrix]
+                        (if (and (zero? g) (zero? h) (== 1 i))
+                          [:affine a b c d x y]
+                          (into [:matrix16] (pg/op->mat4 {:matrix matrix})))))
 
                 (and (vector? matrix) (= 6 (count matrix)))
                 (conj (into [:affine] matrix)))]
@@ -1888,13 +1955,14 @@
 
 
 (defn- world-shadow-of
-  [{:keys [offset blur-radius color]}]
-  {:kind :drop
-   :offset (if (and (vector? offset) (= 2 (count offset)))
-             [(double (first offset)) (double (second offset))]
-             [0.0 0.0])
-   :blur (max 0.0 (double (or blur-radius 0.0)))
-   :color (world-color color)})
+  [{:keys [offset blur-radius color kind spread]}]
+  (cond-> {:kind (or kind :drop)
+           :offset (if (and (vector? offset) (= 2 (count offset)))
+                     [(double (first offset)) (double (second offset))]
+                     [0.0 0.0])
+           :blur (max 0.0 (double (or blur-radius 0.0)))
+           :color (world-color color)}
+    (and spread (not (zero? spread))) (assoc :spread spread)))
 
 
 (defn- world-backdrop-of
@@ -1955,7 +2023,8 @@
   "Emits any unconsumed `:draw/box-shadow` or `:backdrop/blur` ops as standalone
    `:vector/shape` nodes before a non-matching op or end of frame."
   [st children {:keys [shadow backdrop blend]}]
-  (let [[st children]
+  (let [combined? (and shadow backdrop (= (:rect shadow) (:rect backdrop)))
+        [st children]
         (if (and shadow (world-positive-rect? (:rect shadow)))
           (let [[st id] (world-alloc-id st "shadow")
                 radii (:radii shadow)
@@ -1965,11 +2034,13 @@
                                        [:rounded-rect (:rect shadow) radii]
                                        [:rect (:rect shadow)])
                               :shadow (world-shadow-of shadow)}
+                       combined? (assoc :backdrop (world-backdrop-of backdrop))
+                       (:opacity shadow) (assoc :opacity (:opacity shadow))
                        (and blend (not= :source-over blend)) (assoc :blend blend))]
             [(world-add-node st node) (conj children [(:root st) id])])
           [st children])
         [st children]
-        (if (and backdrop (world-positive-rect? (:rect backdrop)))
+        (if (and (not combined?) backdrop (world-positive-rect? (:rect backdrop)))
           (let [[st id] (world-alloc-id st "backdrop")
                 radii (:radii backdrop)
                 node (cond-> {:id id
@@ -1978,24 +2049,34 @@
                                        [:rounded-rect (:rect backdrop) radii]
                                        [:rect (:rect backdrop)])
                               :backdrop (world-backdrop-of backdrop)}
+                       (:opacity backdrop) (assoc :opacity (:opacity backdrop))
                        (and blend (not= :source-over blend)) (assoc :blend blend))]
             [(world-add-node st node) (conj children [(:root st) id])])
           [st children])]
     [st children]))
 
 
+(def ^:private clip-pushes #{:clip/push-rect :clip/push-oriented-rect :clip/push-path})
+
+
+(defn- unsupported-op!
+  [kind]
+  (throw (ex-info "Unsupported op kind for Layer 1 World emission"
+                  {:diagnostic/kind :dao.gui/unsupported-world-op :op/kind kind :path *evaluation-path*})))
+
+
 (defn- world-find-matching-pop
   "Returns the index of the matching pop op for push-kind starting at start-idx,
-   or (count ops) if unbalanced."
+   refusing an unterminated scope."
   [ops start-idx push-kind pop-kind]
   (let [n (count ops)]
     (loop [i start-idx
            depth 1]
       (if (>= i n)
-        n
+        (unsupported-op! (:op/kind (nth ops (dec start-idx))))
         (let [k (:op/kind (nth ops i))]
           (cond
-            (= k push-kind) (recur (inc i) (inc depth))
+            (if (set? push-kind) (push-kind k) (= k push-kind)) (recur (inc i) (inc depth))
             (= k pop-kind) (if (= 1 depth) i (recur (inc i) (dec depth)))
             :else (recur (inc i) depth)))))))
 
@@ -2033,48 +2114,108 @@
         {:position pos :orientation (mapv #(/ % scale) q)}))))
 
 
+(defn- light-node
+  [{:keys [op/kind intensity direction color position cone-deg]}]
+  (let [[x y z] (pg/vec3-normalize (or direction [0 0 -1]))
+        q [y (- x) 0 (- 1 z)]
+        length (pg/msqrt (reduce + (map #(* % %) q)))
+        orientation (if (pos? length) (mapv #(/ % length) q) [0 1 0 0])
+        intensity (if (and (number? intensity) (pos? intensity)) intensity 1.0)]
+    (cond-> {:op/kind kind :color (vec (take 3 (or color [1 1 1])))
+             :pose {:position (if (= kind :light/directional) [0 0 0] (or position [0 0 0]))
+                    :orientation (if (= kind :light/point) [0 0 0 1] orientation)}}
+      (= kind :light/directional) (assoc :illuminance intensity)
+      (not= kind :light/directional) (assoc :lumens intensity)
+      (= kind :light/spot) (assoc :cone-deg (or cone-deg [0 45])))))
+
+
+(defn- mesh-node
+  [{:keys [op/kind edges indices vertices fill color texture/source] :as op}]
+  (let [lines? (= kind :draw3d/lines)
+        indices (if lines? edges indices)
+        color (or fill color)
+        texture (or source (:texture op))]
+    (cond-> (merge {:op/kind :scene/geometry :vertices vertices
+                    :topology (if lines? :lines :triangles)}
+                   (select-keys op [:normals :uvs :colors :double-sided?]))
+      indices (assoc :indices (vec indices))
+      color (assoc :color color)
+      texture (assoc :texture (world-qualified-keyword "texture" texture (pr-str texture))))))
+
+
+(defn- scene-children
+  [st ops]
+  ;; Resolve clear within its group before allocating IDs or collecting references.
+  (let [items (loop [i 0 items []]
+                (if (>= i (count ops))
+                  items
+                  (let [{:keys [op/kind] :as op} (nth ops i)]
+                    (case kind
+                      (:camera3d/set :camera3d/set-v5) (recur (inc i) items)
+                      :light/clear (recur (inc i) (filterv #(not= "light" (namespace (:op/kind %))) items))
+                      (:light/directional :light/point :light/spot)
+                      (recur (inc i) (conj items (light-node op)))
+                      (:draw3d/lines :draw3d/triangles :draw3d/mesh)
+                      (recur (inc i) (conj items (mesh-node op)))
+                      :transform/push
+                      (let [end (world-find-matching-pop ops (inc i) kind :transform/pop)
+                            xf (world-transform-of op)]
+                        (recur (inc end)
+                               (conj items (cond-> {:op/kind :scene/group :units :metres
+                                                    ::body (subvec ops (inc i) end)}
+                                             xf (assoc :transform xf)
+                                             (:opacity op) (assoc :opacity (:opacity op))))))
+                      (unsupported-op! kind)))))]
+    (reduce (fn [[s refs] item]
+              (let [[s id] (world-alloc-id s (name (:op/kind item)))
+                    [s children] (if-let [body (::body item)] (scene-children s body) [s nil])
+                    node (cond-> (assoc (dissoc item ::body) :id id)
+                           children (assoc :children children))]
+                [(world-add-node s node) (conj refs [(:root s) id])]))
+            [st []] items)))
+
+
 (defn- world-lower-scene-ops
   [st ops cam-op]
   (let [root (:root st)
         [st scene-id] (world-alloc-id st "scene")
         [st camera-id] (world-alloc-id st "camera")
-        projection (or (:camera3d/projection cam-op) :perspective)
+        matrix (:camera3d/projection-matrix cam-op)
+        projection (or (:camera3d/projection cam-op)
+                       (if (and matrix (not (zero? (nth matrix 15)))) :orthographic :perspective))
         pose (world-camera-pose cam-op)
         camera (cond-> {:op/kind :scene/camera :id camera-id :projection projection
                         :near (or (:camera3d/near cam-op) (:near cam-op) 0.1)
                         :far (or (:camera3d/far cam-op) (:far cam-op) 1000)}
                  pose (assoc :pose pose)
                  (= :perspective projection)
-                 (assoc :vertical-fov-deg (or (:camera3d/fov cam-op) (:fov-deg cam-op) 60))
+                 (assoc :vertical-fov-deg (or (:camera3d/fov cam-op) (:fov-deg cam-op)
+                                              (when matrix (* (/ 360.0 pg/PI)
+                                                              (pg/matan2 1 (pg/mabs (nth matrix 5)))))
+                                              60))
                  (= :orthographic projection)
-                 (assoc :extent [(- (:camera3d/right cam-op) (:camera3d/left cam-op))
-                                 (- (:camera3d/top cam-op) (:camera3d/bottom cam-op))]))
-        [st children]
-        (reduce
-          (fn [[s refs] op]
-            (let [lines? (= :draw3d/lines (:op/kind op))
-                  indices (if lines? (:edges op) (:indices op))
-                  color (if lines? (:color op) (or (:fill op) (:color op)))
-                  [s id] (world-alloc-id s "geometry")
-                  node (cond-> {:id id :op/kind :scene/geometry
-                                :topology (if lines? :lines :triangles)
-                                :vertices (:vertices op)}
-                         indices (assoc :indices (vec indices))
-                         color (assoc :color color))]
-              [(world-add-node s node) (conj refs [root id])]))
-          [(world-add-node st camera) [[root camera-id]]]
-          (filter #(#{:draw3d/lines :draw3d/triangles :draw3d/mesh} (:op/kind %)) ops))
+                 (assoc :extent (if matrix
+                                  (mapv #(/ 2.0 (pg/mabs (nth matrix %))) [0 5])
+                                  [(- (:camera3d/right cam-op) (:camera3d/left cam-op))
+                                   (- (:camera3d/top cam-op) (:camera3d/bottom cam-op))])))
+        [st refs] (scene-children (world-add-node st camera) ops)
+        children (into [[root camera-id]] refs)
         scene {:id scene-id :op/kind :scene/group :units :metres :children children}]
     [(world-add-node st scene) [root scene-id] camera-id]))
 
 
 (defn- world-lower-portal
-  [st rect viewport-ops inner-ops]
+  [st {:keys [rect cache-layer?]} viewport-ops inner-ops]
   (let [[vx vy vw vh] (or rect [0 0 1 1])
-        extent [(max 1 (double vw)) (max 1 (double vh))]
+        extent [(double vw) (double vh)]
         [st portal-id] (world-alloc-id st "portal")
         external (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
-        cam-op (last (filter #(= :camera3d/set (:op/kind %)) viewport-ops))
+        _ (when external
+            (doseq [{:keys [op/kind] :as op} viewport-ops]
+              (when-not (or (:portal/root op) (get op pgw/world-key)
+                            (#{:camera3d/set :camera3d/set-v5} kind))
+                (unsupported-op! kind))))
+        cam-op (last (filter #(#{:camera3d/set :camera3d/set-v5} (:op/kind %)) viewport-ops))
         [st root-ref camera-id]
         (if external
           [st (world-qualified-keyword "portal" external (name portal-id))
@@ -2085,6 +2226,7 @@
                              :root root-ref
                              :camera camera-id
                              :extent extent}
+                      (boolean? cache-layer?) (assoc :cache-layer? cache-layer?)
                       (not external) (assoc :children [root-ref])
                       (world-positive-rect? [0 0 vw vh])
                       (assoc :clip [:rect [0 0 vw vh]]))
@@ -2103,49 +2245,18 @@
 
 
 (defn- world-lower-panel
-  [st pass world-3d-regions]
-  (let [target-op (first pass)
-        target-id (:target/id target-op)
-        tw (max 1 (or (:target/width target-op) 1))
-        th (max 1 (or (:target/height target-op) 1))
-        inner-ops (if (>= (count pass) 2)
-                    (subvec (vec pass) 1 (dec (count pass)))
-                    [])
-        surface-region (or (first (filter #(some? (get-in % [:op/meta :target/id])) world-3d-regions))
-                           (first world-3d-regions))
-        quad3d (or (:quad3d surface-region)
-                   [[0.0 0.0 0.0] [(double tw) 0.0 0.0] [(double tw) (double th) 0.0] [0.0 (double th) 0.0]])
-        local-size (or (:local-size surface-region) {:width tw :height th})
-        [st panel-id] (world-alloc-id st "panel")
-        content-addr (world-qualified-keyword "panel" target-id (name panel-id))
-        [st visual-children] (world-lower-ops st inner-ops)
-        [st region-children]
-        (reduce
-          (fn [[s acc] r]
-            (let [[s meta-with-prec] (world-check-region-duplicates! s r)
-                  clean-meta (world-sanitize-value (dissoc meta-with-prec :target/id))
-                  lsize (or (:local-size r) local-size)
-                  rw (max 1 (:width lsize tw))
-                  rh (max 1 (:height lsize th))
-                  [s rid] (world-alloc-id s "region")
-                  rnode {:id rid
-                         :op/kind :meta/region
-                         :rect [0 0 rw rh]
-                         :op/meta clean-meta}]
-              [(world-add-node s rnode) (conj acc [(:root s) rid])]))
-          [st []]
-          world-3d-regions)
-        children (into visual-children region-children)
-        panel-node (cond-> {:id panel-id
-                            :op/kind :scene/panel
-                            :content content-addr
-                            :pose (world-quad3d->pose quad3d)
-                            :shape :quad
-                            :quad3d quad3d
-                            :local-size {:width (max 1 (:width local-size tw))
-                                         :height (max 1 (:height local-size th))}}
-                     (seq children) (assoc :children children))]
-    [(world-add-node st panel-node) [(:root st) panel-id]]))
+  [st {:keys [target/id width height quad3d metadata ops]}]
+  (let [[st pid] (world-alloc-id st "panel")
+        ops (if metadata
+              (into [{:op/kind :meta/region ::authored-region? true
+                      :op/meta metadata :rect [0 0 width height]}] ops)
+              ops)
+        [st children] (world-lower-ops st ops)
+        panel {:id pid :op/kind :scene/panel :shape :quad
+               :content (world-qualified-keyword "panel" id (name pid))
+               :quad3d quad3d :pose (world-quad3d->pose quad3d)
+               :local-size {:width width :height height} :children children}]
+    [(world-add-node st panel) [(:root st) pid]]))
 
 
 (defn- world-lower-ops
@@ -2163,17 +2274,10 @@
         (let [op (nth ops i)
               kind (:op/kind op)]
           (cond
-            ;; Diegetic 3D panel tapped BEFORE emit-offscreen-passes flattens it.
-            (contains? op ::offscreen-pass)
+            (::panel op)
             (let [[st children] (world-flush-pending st children pending)
-                  pass (::offscreen-pass op)
-                  end-regions (loop [j (inc i)]
-                                (if (and (< j n) (= :world-3d (:region/space (nth ops j))))
-                                  (recur (inc j))
-                                  j))
-                  regions (subvec ops (inc i) end-regions)
-                  [st panel-ref] (world-lower-panel st pass regions)]
-              (recur end-regions st (conj children panel-ref) {:shadow nil :backdrop nil :blend (:blend pending)}))
+                  [st ref] (world-lower-panel st (::panel op))]
+              (recur (inc i) st (conj children ref) {:blend (:blend pending)}))
 
             ;; 3D viewport / portal tapped BEFORE isolate-world-ops flattens it.
             (= :viewport/push kind)
@@ -2182,7 +2286,7 @@
                   body (subvec ops (inc i) pop-idx)
                   vp-ops (into [] (mapcat ::viewport-ops) (filter #(contains? % ::viewport-ops) body))
                   inner-ops (into [] (remove #(contains? % ::viewport-ops)) body)
-                  [st vp-ref] (world-lower-portal st (:rect op) vp-ops inner-ops)]
+                  [st vp-ref] (world-lower-portal st op vp-ops inner-ops)]
               (recur (min n (inc pop-idx)) st (conj children vp-ref)
                      {:shadow nil :backdrop nil :blend (:blend pending)}))
 
@@ -2193,10 +2297,11 @@
                   inner-ops (subvec ops (inc i) pop-idx)
                   [st inner-children] (world-lower-ops st inner-ops)
                   xf (world-transform-of op)]
-              (if (and (empty? inner-children) (nil? xf))
+              (if (and (empty? inner-children) (nil? xf) (nil? (:opacity op)))
                 (recur (min n (inc pop-idx)) st children {:shadow nil :backdrop nil :blend (:blend pending)})
                 (let [[st gid] (world-alloc-id st "group")
                       gnode (cond-> {:id gid :op/kind :ui/group}
+                              (:opacity op) (assoc :opacity (:opacity op))
                               xf (assoc :transform xf)
                               (seq inner-children) (assoc :children inner-children))]
                   (recur (min n (inc pop-idx))
@@ -2205,16 +2310,18 @@
                          {:shadow nil :backdrop nil :blend (:blend pending)}))))
 
             ;; Clip scope -> :ui/group with :clip
-            (= :clip/push-rect kind)
+            (clip-pushes kind)
             (let [[st children] (world-flush-pending st children pending)
-                  pop-idx (world-find-matching-pop ops (inc i) :clip/push-rect :clip/pop)
+                  pop-idx (world-find-matching-pop ops (inc i) clip-pushes :clip/pop)
                   inner-ops (subvec ops (inc i) pop-idx)
                   [st inner-children] (world-lower-ops st inner-ops)
                   rect (:rect op)
                   [st gid] (world-alloc-id st "clip")
                   gnode (cond-> {:id gid :op/kind :ui/group}
                           (world-positive-rect? rect) (assoc :clip [:rect rect])
-                          (not (world-positive-rect? rect)) (assoc :opacity 0)
+                          (:opacity op) (assoc :opacity (:opacity op))
+                          (= kind :clip/push-path) (assoc :clip [:path (world-path-segments (:segments op))])
+                          (and (not= kind :clip/push-path) (not (world-positive-rect? rect))) (assoc :opacity 0)
                           (seq inner-children) (assoc :children inner-children))]
               (recur (min n (inc pop-idx))
                      (world-add-node st gnode)
@@ -2237,55 +2344,41 @@
             (= :state/blend-2d kind)
             (recur (inc i) st children (assoc pending :blend (:mode op)))
 
-            ;; Rounded rectangle (coalesces matching shadow + backdrop + blend)
-            (= :draw/rrect kind)
+            (#{:draw/rrect :draw/fill-rect :draw/stroke-rect :draw/fill-circle
+               :draw/stroke-circle :draw/path} kind)
             (let [rect (:rect op)
-                  match-shadow (when (and (:shadow pending) (= rect (:rect (:shadow pending))))
-                                 (:shadow pending))
-                  match-backdrop (when (and (:backdrop pending) (= rect (:rect (:backdrop pending))))
-                                   (:backdrop pending))
-                  [st children] (world-flush-pending
-                                  st children
-                                  {:shadow (when-not match-shadow (:shadow pending))
-                                   :backdrop (when-not match-backdrop (:backdrop pending))
-                                   :blend (:blend pending)})]
-              (if (world-positive-rect? rect)
+                  shape (case kind
+                          :draw/rrect [:rounded-rect rect (:radii op 0)]
+                          (:draw/fill-circle :draw/stroke-circle) [:circle (:center op) (:radius op)]
+                          :draw/path [:path (world-path-segments (:segments op))]
+                          [:rect rect])
+                  matching (fn [k] (when (and rect (= rect (:rect (k pending)))) (k pending)))
+                  shadow (matching :shadow)
+                  backdrop (matching :backdrop)
+                  blend (:blend pending)
+                  [st children] (world-flush-pending st children
+                                                     (cond-> pending shadow (dissoc :shadow)
+                                                             backdrop (dissoc :backdrop)))
+                  stroke (world-stroke op (or (:stroke op)
+                                              (when (#{:draw/stroke-circle :draw/stroke-rect} kind)
+                                                (:color op [0 0 0 1]))))
+                  fill (or (:fill op) (when (#{:draw/fill-circle :draw/fill-rect} kind)
+                                        (:color op [0 0 0 1])))]
+              (if (or (nil? rect) (world-positive-rect? rect))
                 (let [[st id] (world-alloc-id st "shape")
-                      radii (or (:radii op) 0)
-                      blend (:blend pending)
-                      node (cond-> {:id id
-                                    :op/kind :vector/shape
-                                    :shape [:rounded-rect rect radii]}
-                             (:fill op) (assoc :fill (world-color (:fill op)))
-                             (:stroke op) (assoc :stroke {:color (world-color (:stroke op))
-                                                          :width (max 1.0e-3 (double (or (:stroke-width op) 1.0)))})
-                             match-shadow (assoc :shadow (world-shadow-of match-shadow))
-                             match-backdrop (assoc :backdrop (world-backdrop-of match-backdrop))
+                      node (cond-> (merge {:id id :op/kind :vector/shape :shape shape}
+                                          (select-keys op [:opacity :fill-rule]))
+                             fill (assoc :fill (world-paint fill))
+                             stroke (assoc :stroke stroke)
+                             shadow (assoc :shadow (world-shadow-of shadow))
+                             backdrop (assoc :backdrop (world-backdrop-of backdrop))
                              (and blend (not= :source-over blend)) (assoc :blend blend))]
-                  (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
-                         {:shadow nil :backdrop nil :blend blend}))
-                (recur (inc i) st children {:shadow nil :backdrop nil :blend (:blend pending)})))
-
-            ;; Filled rectangle
-            (= :draw/fill-rect kind)
-            (let [[st children] (world-flush-pending st children pending)
-                  rect (:rect op)]
-              (if (world-positive-rect? rect)
-                (let [[st id] (world-alloc-id st "rect")
-                      blend (:blend pending)
-                      node (cond-> {:id id
-                                    :op/kind :vector/shape
-                                    :shape [:rect rect]
-                                    :fill (world-color (:color op))}
-                             (and blend (not= :source-over blend)) (assoc :blend blend))]
-                  (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
-                         {:shadow nil :backdrop nil :blend blend}))
-                (recur (inc i) st children {:shadow nil :backdrop nil :blend (:blend pending)})))
+                  (recur (inc i) (world-add-node st node) (conj children [(:root st) id]) {:blend blend}))
+                (recur (inc i) st children {:blend blend})))
 
             ;; Text
             (= :draw/text kind)
             (let [[st children] (world-flush-pending st children pending)
-                  [px py] (or (:position op) [0 0])
                   [st id] (world-alloc-id st "text")
                   runs (if-let [spans (::spans op)]
                          (mapv (fn [span]
@@ -2293,12 +2386,9 @@
                                    (:color span) (assoc :color (world-color (:color span)))))
                                spans)
                          [(world-text-run op)])
-                  node (cond-> {:id id
-                                :op/kind :text/paragraph
-                                :runs runs
-                                :fill (world-color (:color op))}
-                         (not (and (zero? px) (zero? py)))
-                         (assoc :transform [:translate px py]))]
+                  node (merge {:id id :op/kind :text/paragraph :runs runs
+                               :fill (world-paint (:color op))}
+                              (world-paragraph op))]
               (recur (inc i) (world-add-node st node) (conj children [(:root st) id])
                      {:shadow nil :backdrop nil :blend (:blend pending)}))
 
@@ -2313,7 +2403,7 @@
                     (let [[st id] (world-alloc-id st "surface")
                           node (cond-> {:id id
                                         :op/kind :view/surface
-                                        :identity (second src)
+                                        :identity (second src) :scale (:scale op 1)
                                         :extent [w h]}
                                  (not (and (zero? x) (zero? y)))
                                  (assoc :transform [:translate x y]))]
@@ -2338,19 +2428,21 @@
             (= :meta/region kind)
             (let [[st children] (world-flush-pending st children pending)
                   [st meta-with-prec] (world-check-region-duplicates! st op)
-                  clean-meta (world-sanitize-value meta-with-prec)
+                  surface (:foreign/surface meta-with-prec)
+                  clean-meta (world-sanitize-value
+                               (cond-> meta-with-prec
+                                 (= :platform-view (:mode surface))
+                                 (assoc-in [:foreign/surface :mode] :host-view)))
                   rect (:rect op)
-                  ;; If a foreign surface used :platform-view mode (no :draw/image emitted),
-                  ;; still emit its symbolic :view/surface node before the region.
                   [st children]
-                  (if (and (some? (:foreign/id meta-with-prec))
-                           (= :platform-view (get-in meta-with-prec [:foreign/surface :mode]))
+                  (if (and surface
                            (world-positive-rect? rect))
                     (let [[x y w h] rect
                           [st sid] (world-alloc-id st "surface")
                           snode (cond-> {:id sid
                                          :op/kind :view/surface
                                          :identity (:foreign/id meta-with-prec)
+                                         :scale (get-in meta-with-prec [:foreign/surface :scale] 1)
                                          :extent [w h]}
                                   (not (and (zero? x) (zero? y)))
                                   (assoc :transform [:translate x y]))]
@@ -2366,13 +2458,11 @@
                          {:shadow nil :backdrop nil :blend (:blend pending)}))
                 (recur (inc i) st children {:shadow nil :backdrop nil :blend (:blend pending)})))
 
-            ;; Any other unhandled/pop op is skipped cleanly without leaking
-            :else
-            (recur (inc i) st children pending)))))))
+            :else (unsupported-op! kind)))))))
 
 
 (defn compile-world
-  "Parallel Layer 1 World emission tap beside `compile-ui` and `compile`
+  "Layer 1 World producer used by the diagnostic compiler
    (v11 §3.1 :131-156, §7 :489).
 
    Runs the exact same layout and component evaluation (`compile-node`), taps
@@ -2396,7 +2486,8 @@
    (binding [*snapshot* snapshot
              *capabilities* capabilities
              *theme* (merge-with merge (:gui/theme snapshot) (:gui/theme props))
-             *evaluation-path* []]
+             *evaluation-path* []
+             *current-context* {::emit-world? true}]
      (let [ctx {::emit-world? true, :translate-only? true, :abs-x 0, :abs-y 0, :interaction/path []}
            constraints {:min-width 0, :max-width :unbounded,
                         :min-height 0, :max-height :unbounded}
@@ -2426,7 +2517,11 @@
            space {:id (or (:id space-opts) :space/gui)
                   :units (or (:units space-opts) :dp)
                   :origin (or (:origin space-opts) :top-left)
-                  :extent (or (:extent space-opts) [w h])}
+                  :extent (or (:extent space-opts)
+                              (let [v (:viewport-size capabilities)]
+                                (when (and (vector? v) (= 2 (count v))
+                                           (every? #(and (number? %) (pos? %) (< % ##Inf)) v)) v))
+                              [w h])}
            st (world-emitter-state root-addr)
            [st flow-children] (world-lower-ops st (:flow result))
            [st overlay-children] (world-lower-ops st (:overlay result))

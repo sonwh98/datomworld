@@ -64,7 +64,11 @@
    accessible ancestor in the presented interaction path. Bounds are screen
    rectangles, using the envelope for quads or multipart regions."
   [{:keys [nodes]}]
-  (let [entries (keep (fn [node]
+  (let [order (fn [[i node]]
+                (or (some->> (:regions node) (keep :paint-order) seq (apply min))
+                    (get-in node [:op/meta :op/precedence]) i))
+        nodes (map second (sort-by order (map-indexed vector nodes)))
+        entries (keep (fn [node]
                         (when-let [entry (project-node node)]
                           [entry (or (:interaction/path node)
                                      (get-in node [:op/meta :interaction/path]))]))

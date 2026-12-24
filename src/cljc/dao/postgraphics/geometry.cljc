@@ -287,6 +287,40 @@
   {:regions []})
 
 
+(defn- touch-policy
+  [path]
+  (let [policies (keep :touch-action path)
+        expand (fn [token]
+                 (case token
+                   :pan-x [:pan-left :pan-right]
+                   :pan-y [:pan-up :pan-down]
+                   :manipulation [:pan-left :pan-right :pan-up :pan-down :pinch-zoom]
+                   :none []
+                   [token]))
+        tokens (fn [p] (into #{} (mapcat expand) (if (set? p) p [p])))]
+    (if (next policies)
+      (reduce (fn [a b]
+                (cond (= :auto b) a
+                      (= :auto a) (tokens b)
+                      :else (into #{} (filter a) (tokens b))))
+              :auto policies)
+      (first policies))))
+
+
+(defn- panel-region
+  [{[a b c d] :quad3d {:keys [width height]} :local-size} {:keys [bounds quad] :as region}]
+  (let [visible (mapv bounds [:x :y :width :height])
+        corners (if (= visible (points-bounds quad)) quad (corner-points visible))
+        point (fn [[x y]]
+                (let [u (/ x (double width)) v (/ y (double height))]
+                  (mapv (fn [a b c d]
+                          (+ (* (- 1 u) (- 1 v) a) (* u (- 1 v) b)
+                             (* u v c) (* (- 1 u) v d)))
+                        a b c d)))]
+    (-> (select-keys region [:local :local-size :opacity :paint-order :hit-mappable?])
+        (assoc :space :world-3d :quad3d (mapv point corners)))))
+
+
 (defn project
   "The provenance-neutral geometry of a scoped World (v11:269): its
    interactive regions resolved once, in the World's own space.
@@ -295,7 +329,7 @@
    bounds everything below it; a group's opacity multiplies its
    descendants'. Regions are grouped by logical target: the `:node-id` of
    `:op/meta`, or the node's own ID. Each group carries the full
-   interaction path from the root to the region, the innermost touch
+   interaction path from the root to the region, the effective touch
    action, the region's intact `:op/meta` and its regions in paint order.
 
    Answers `{:space s :regions {node-id group}}`. A singular model has no
@@ -307,7 +341,7 @@
         order (volatile! -1)
         found (volatile! [])]
     (letfn [(visit
-              [model clips path opacity id]
+              [model clips path opacity panel id]
               (when-let [node (get nodes id)]
                 (let [model' (if-let [t (:transform node)]
                                (m/mat4-mul model (transform-matrix t nil))
@@ -316,19 +350,29 @@
                       clips' (cond-> clips
                                (:clip node) (conj [(:clip node) model'])
                                (:mask node) (conj [(:mask node) model']))
-                      path' (if (map? (:op/meta node)) (conj (vec path) (path-entry node)) (vec path))]
+                      authored (get-in node [:op/meta :interaction/path])
+                      path' (cond
+                              (seq authored) (into path (remove (comp (set (map :node-id path)) :node-id)) authored)
+                              (:op/meta node) (conj path (path-entry node))
+                              :else path)
+                      panel? (and (= :scene/panel (:op/kind node)) (= :quad (:shape node))
+                                  (:quad3d node) (:local-size node))]
                   (when (= :meta/region (:op/kind node))
                     (vswap! order inc)
                     (when-let [region (region-of node model' clips' opacity' @order)]
                       (vswap! found conj {:node-id (or (get-in node [:op/meta :node-id]) id)
                                           :path path'
                                           :meta (:op/meta node)
-                                          :region region})))
+                                          :region (if panel (panel-region panel region) region)})))
                   (doseq [[address child] (:children node [])]
                     (when (= address root)
-                      (visit model' clips' path' opacity' child))))))]
+                      (if panel?
+                        (let [{:keys [width height]} (:local-size node)
+                              local (m/identity-mat4)]
+                          (visit local [[[:rect [0 0 width height]] local]] path' opacity' node child))
+                        (visit model' clips' path' opacity' panel child)))))))]
       (doseq [id (:roots w [])]
-        (visit (m/identity-mat4) [] [] 1 id))
+        (visit (m/identity-mat4) [] [] 1 nil id))
       {:space (:space w)
        :regions (reduce (fn [groups {:keys [node-id path meta region]}]
                           (let [group (get groups node-id empty-group)]
@@ -338,7 +382,7 @@
                                          (assoc group
                                                 :node-id node-id
                                                 :interaction/path path
-                                                :touch-action (:touch-action (peek path))
+                                                :touch-action (touch-policy path)
                                                 :op/meta meta))
                                        (update :regions conj region)))))
                         {}
@@ -367,13 +411,15 @@
 
 (defn- event-region
   [height region]
-  (let [{:keys [x y width]} (:bounds region)
-        h (:height (:bounds region))]
-    (-> region
-        (update :quad (fn [quad] (mapv (fn [[px py]] [px (- height py)]) quad)))
-        (assoc :bounds {:x x :y (- height y h) :width width :height h})
-        (cond-> (:inverse region)
-          (assoc :inverse (m/mat4-mul (:inverse region) (flip-y height)))))))
+  (if (= :world-3d (:space region))
+    region
+    (let [{:keys [x y width]} (:bounds region)
+          h (:height (:bounds region))]
+      (-> region
+          (update :quad (fn [quad] (mapv (fn [[px py]] [px (- height py)]) quad)))
+          (assoc :bounds {:x x :y (- height y h) :width width :height h})
+          (cond-> (:inverse region)
+            (assoc :inverse (m/mat4-mul (:inverse region) (flip-y height))))))))
 
 
 (defn to-event-space

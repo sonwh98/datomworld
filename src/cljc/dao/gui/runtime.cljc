@@ -16,8 +16,8 @@
    - atoms: a collection of atoms to watch
    - capabilities: capabilities map (e.g. :measure-text)
    - scheduler: a function (fn [task]) that schedules `task` to run on the next tick (e.g. microtask)
-   - consumer: a function (fn [frame-program]) called with the compiled ops when ready
-   - on-error: optional (fn [exception]) called when compile-ui throws.
+   - consumer: a function (fn [world]) called with the compiled World when ready
+   - on-error: optional (fn [exception]) called when compile-world throws.
      If omitted, the exception bubbles out of the scheduler.
 
    Returns a map with control fns, e.g. {:dispose (fn [])}."
@@ -49,11 +49,11 @@
                                 ;; Abort before the partial snapshot
                                 ;; reaches the root.
                                 (when-let [v @guard-violation] (throw v))
-                                (let [result (compiler/compile-ui root-form
-                                                                  props
-                                                                  snapshot
-                                                                  capabilities)]
-                                  ;; A watch firing while compile-ui ran
+                                (let [result (compiler/compile-world root-form
+                                                                     props
+                                                                     snapshot
+                                                                     capabilities)]
+                                  ;; A watch firing while compile-world ran
                                   ;; also
                                   ;; trips the guard; do not deliver a
                                   ;; frame built from an inconsistent

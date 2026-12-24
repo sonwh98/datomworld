@@ -6,6 +6,7 @@
             [dao.gui.event.util :as u]
             [dao.gui.foreign-surface :as foreign]
             [dao.gui.text :as text]
+            [dao.postgraphics.geometry :as geometry]
             [dao.postgraphics.lowering :as lowering]))
 
 
@@ -30,6 +31,16 @@
 (defn- compile-tree
   [root]
   (gui/compile-ui root nil nil capabilities))
+
+
+(defn- compile-world
+  [root]
+  (gui/compile-world root nil nil capabilities))
+
+
+(defn- presented
+  [w]
+  (geometry/report-nodes (geometry/to-event-space (geometry/project w) (second (get-in w [:space :extent])))))
 
 
 (defn- metadata-by-node
@@ -83,7 +94,7 @@
 
 
 (deftest compiler-frame-replays-through-event
-  (let [nodes (:geometry-report (lowering/lower-frame (compile-tree tree) capabilities))
+  (let [nodes (presented (compile-world tree))
         geometry {:message/kind :dao.terminal/presented-geometry,
                   :generation-id u/generation, :coordinate-space-id u/space-id,
                   :frame-id u/frame-id, :nodes nodes}
@@ -142,14 +153,14 @@
 
 (deftest authored-scroll-pan-and-fling-replay
   (let [scroll-id ::replay-scroll
-        frame (compile-tree
+        frame (compile-world
                 [:gui/scroll {:node-id scroll-id, :width 100, :height 80,
                               :offset [0 0], :axis :y}
                  [:rect {:width 100, :height 160}]])
         geometry {:message/kind :dao.terminal/presented-geometry,
                   :generation-id u/generation, :coordinate-space-id u/space-id,
                   :frame-id u/frame-id,
-                  :nodes (:geometry-report (lowering/lower-frame frame capabilities))}
+                  :nodes (presented frame)}
         inputs [(u/rt 0 u/t0 :terminal (u/coordinate-space-change {:coordinate-space-id u/space-id}))
                 (u/rt 1 u/t0 :geometry geometry)
                 (u/rt 2 u/t0 :profile (u/input-profile {}))
@@ -238,6 +249,17 @@
       (is (some? (compile-error [:gui/button {:node-id ::bad, dimension value}] capabilities))))))
 
 
+(defn- world-draws
+  [w]
+  (letfn [(visit
+            [offset id]
+            (let [{:keys [transform children shape]} (get-in w [:nodes id])
+                  offset (if (= :translate (first transform)) (mapv + offset (rest transform)) offset)]
+              (if shape [[offset (subvec (second shape) 2)]]
+                  (mapcat #(visit offset (second %)) children))))]
+    (mapcat #(visit [0 0] %) (:roots w))))
+
+
 (defn- draw-translations
   [frame]
   (second
@@ -297,9 +319,9 @@
                 :expected [[[0 0] [8 6]] [[0 8.0] [8 6]]]}]]
     (doseq [{:keys [node expected]} cases]
       (let [result (gui/compile [:gui/column node tile] nil {} capabilities)]
-        (is (= #{:frame :diagnostics} (set (keys result))))
+        (is (= #{:world :diagnostics} (set (keys result))))
         (is (= [] (:diagnostics result)))
-        (is (= expected (draw-translations (:frame result))))))))
+        (is (= expected (world-draws (:world result))))))))
 
 
 (deftest virtualizes-large-list-and-table
@@ -346,10 +368,10 @@
              (:diagnostics updated)))
       (is (= 3 @calls))
       (is (= (:cache-out initial) (:cache-out hit)))
-      (is (= (:frame miss) (:frame hit)))
+      (is (= (:world miss) (:world hit)))
       (is (= [::second-parent ::memo-item]
-             (mapv :node-id (:interaction/path (::memo-item (metadata-by-node (:frame hit)))))))
-      (is (not= (:frame updated) (:frame hit))))))
+             (mapv :node-id (:interaction/path (::memo-item (metadata-by-node (vals (:nodes (:world hit)))))))))
+      (is (not= (:world updated) (:world hit))))))
 
 
 (deftest ineligible-subtrees-stay-uncached
@@ -375,7 +397,7 @@
               :whole-db]
              [[overlay {:gui/memo-key [::overlay {} nil nil capabilities]}] :overlay]]]
       (let [result (gui/compile form nil db capabilities {})]
-        (is (seq (:frame result)))
+        (is (seq (:world result)))
         (is (= {} (:cache-out result)))
         (is (= :dao.gui/memo-ineligible (get-in result [:diagnostics 0 :diagnostic/kind])))
         (is (= reason (get-in result [:diagnostics 0 :reason])))))))
@@ -592,8 +614,8 @@
         hit (run {::other {:value "other"}} (:cache-out initial))
         miss (run {::editor {:value "changed"}} (:cache-out hit))]
     (is (= ["" "changed"] @calls))
-    (is (= (:frame initial) (:frame hit)))
-    (is (not= (:frame hit) (:frame miss)))))
+    (is (= (:world initial) (:world hit)))
+    (is (not= (:world hit) (:world miss)))))
 
 
 (deftest styled-rect-emits-only-resolved-decoration
@@ -697,7 +719,7 @@
 
 
 (deftest foreign-surface-in-diegetic-target
-  (let [frame (compile-tree
+  (let [frame (compile-world
                 [:row [:rect {:width 30 :height 20}]
                  [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
                   [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen
@@ -705,11 +727,9 @@
                    [:gui/stack
                     [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
                                            :scale nil :mode nil :target/kind nil :config nil}]]]]])
-        index (first (keep-indexed #(when (= :world-3d (:region/space %2)) %1) frame))
-        region (nth frame index)
+        region (get-in (geometry/project frame) [:regions ::app :regions 0])
         result (foreign/step nil frame)]
-    (is (= {:op/kind :transform/push :translate [-30 0]} (nth frame (dec index))))
-    (is (= :transform/pop (:op/kind (nth frame (inc index)))))
+    (is (= :world-3d (:space region)))
     (is (nil? (:rect region)))
     (is (= {:width 40 :height 25} (:local-size region)))
     (is (= [{:effect/kind :foreign-surface/attach :foreign/id ::app :attachment/gen 1
@@ -717,8 +737,11 @@
            (:effects result)))))
 
 
+(declare xr-hover)
+
+
 (deftest diegetic-regions-follow-texture-clips
-  (let [frame (compile-tree
+  (let [frame (compile-world
                 [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen
                                    :quad3d [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]}
                  [:clip {:width 50 :height 25}
@@ -727,9 +750,9 @@
                    [:rect {:width 30 :height 25 :node-id ::partial :on-tap true}]
                    [:rect {:width 20 :height 10 :node-id ::hidden :on-tap true}]]]
                  [:rect {:width 10 :height 10 :node-id ::outside-clip :on-tap true}]])
-        regions (into {} (keep (fn [op]
-                                 (when-let [quad (:quad3d op)]
-                                   [(get-in op [:op/meta :node-id]) quad]))) frame)]
+        nodes (presented frame)
+        regions (into {} (map (fn [n] [(:node-id n) (get-in n [:regions 0 :quad3d])]) nodes))]
+    (is (= ::outside-clip (:node-id (xr-hover nodes {:ray {:origin [0.1 0.1 0] :direction [0 0 -1]}}))))
     (is (= [[0.5 0.0 -2.0] [1.0 0.0 -2.0] [1.0 0.5 -2.0] [0.5 0.5 -2.0]]
            (::partial regions)))
     (is (not (contains? regions ::hidden)))
@@ -737,19 +760,16 @@
 
 
 (deftest foreign-surface-lifecycle
-  (let [frame (compile-tree (foreign-tree {}))
+  (let [frame (compile-world (foreign-tree {}))
         attached (foreign/step nil frame)
         unchanged (foreign/step (:state attached) frame)
-        resized (foreign/step (:state attached) (compile-tree (foreign-tree {:width 120 :scale 2})))
+        resized (foreign/step (:state attached) (compile-world (foreign-tree {:width 120 :scale 2})))
         detached (foreign/step (:state resized) [])
         reattached (foreign/step (:state detached) frame)
-        replaced (foreign/step (:state attached) (compile-tree (foreign-tree {:config {:url "about:blank"}})))
-        native (compile-tree (foreign-tree {:mode :platform-view}))]
-    (is (= {:op/kind :draw/image :rect [0 0 100 100] :image/source [:external ::app]}
-           (second frame)))
-    (is (= [0 0 100 100] (:rect (first native))))
-    (is (= :platform-view (get-in (first native) [:op/meta :foreign/surface :mode])))
-    (is (not-any? #(= :draw/image (:op/kind %)) native))
+        replaced (foreign/step (:state attached) (compile-world (foreign-tree {:config {:url "about:blank"}})))
+        native (compile-world (foreign-tree {:mode :platform-view}))]
+    (is (= [100 100] (:extent (first (filter #(= :view/surface (:op/kind %)) (vals (:nodes frame)))))))
+    (is (= :host-view (get-in (metadata-by-node (vals (:nodes native))) [::app :foreign/surface :mode])))
     (is (not-any? #{:attachment/gen} (tree-seq coll? seq frame)))
     (is (= [:foreign-surface/attach] (mapv :effect/kind (:effects attached))))
     (is (= [{:input/kind :foreign-surface/attached :foreign/id ::app :attachment/gen 1}]
@@ -769,19 +789,8 @@
 
 
 (deftest dropdown-intercepts-foreign-surface-pointer-replay
-  (let [frame (compile-tree (foreign-tree {}))
-        report (:geometry-report
-                 (lowering/lower-frame frame
-                                       (assoc capabilities :supports-image? true
-                                              :resource-cache {[:external ::app] {:resource/kind :placeholder}})))
-        ;; The lowerer's report uses y-down screen rectangles. Replay consumes
-        ;; presented nodes with y-up logical bounds.
-        nodes (mapv (fn [{:keys [screen-rect paint-order] :as entry}]
-                      (let [[x y w h] screen-rect]
-                        (assoc entry :node-id (get-in entry [:op/meta :node-id])
-                               :regions [{:bounds {:x x :y (- 400 y h) :width w :height h}
-                                          :paint-order paint-order}])))
-                    report)
+  (let [frame (compile-world (foreign-tree {}))
+        nodes (presented frame)
         geometry {:message/kind :dao.terminal/presented-geometry
                   :generation-id u/generation :coordinate-space-id u/space-id
                   :frame-id u/frame-id :nodes nodes}
@@ -791,8 +800,8 @@
                 (u/rt 2 u/t0 :profile (u/input-profile {}))
                 (u/rt 3 u/t0 :foreign-surface attached)
                 (u/rt 4 u/t0 :subscription (u/sub-add "dropdown" ::dropdown :tap))
-                (pointer 5 :down 1 20 20) (pointer 6 :up 1 20 20)
-                (pointer 7 :down 2 80 50) (pointer 8 :up 2 80 50)]
+                (pointer 5 :down 1 20 380) (pointer 6 :up 1 20 380)
+                (pointer 7 :down 2 80 350) (pointer 8 :up 2 80 350)]
         outputs (:outputs (event/replay (event/initial-state) inputs))
         forwarded (filter #(= :foreign-surface/input (:effect/kind %)) outputs)]
     (is (not-any? :diagnostic/kind outputs))
@@ -806,7 +815,7 @@
   (let [attrs {:a11y/role :button :a11y/label "Save" :a11y/value false
                :a11y/states #{:enabled} :a11y/actions #{:activate :focus}
                :focus/order -9007199254740991 :focus/scope ::toolbar}
-        frame (compile-tree
+        frame (compile-world
                 [:transform {:node-id ::group :translate [10 20] :a11y/role :region}
                  [:row
                   [:rect (merge attrs {:node-id ::save :gui/focusable true :width 20 :height 10})]
@@ -815,19 +824,11 @@
                   [:rect {:node-id ::next :width 10 :height 10
                           :focus/order 9007199254740991 :focus/scope ::toolbar
                           :a11y/states #{:focusable}}]]])
-        report (:geometry-report (lowering/lower-frame frame capabilities))
-        nodes (mapv (fn [{:keys [screen-rect paint-order] :as entry}]
-                      (let [[x y w h] screen-rect]
-                        (-> entry
-                            (dissoc :screen-rect)
-                            (assoc :node-id (get-in entry [:op/meta :node-id])
-                                   :regions [{:bounds {:x x :y (- 400 y h) :width w :height h}
-                                              :paint-order paint-order}]))))
-                    report)
+        nodes (presented frame)
         geometry {:message/kind :dao.terminal/presented-geometry
                   :generation-id u/generation :coordinate-space-id u/space-id
                   :frame-id u/frame-id :nodes nodes}
-        [group] (a11y/accessibility-tree geometry)
+        [group] (a11y/accessibility-tree {:nodes (geometry/report-nodes (geometry/project frame))})
         [save] (:children group)
         start (:state (event/replay
                         (event/initial-state)
@@ -860,11 +861,11 @@
                                  :event/type :button :control :dpad-right
                                  :value 1 :pressed? true}))]
     (is (= (update attrs :a11y/states conj :focusable)
-           (select-keys (::save (metadata-by-node frame)) (keys attrs))))
-    (is (every? #(empty? (select-keys % (keys attrs))) frame))
+           (select-keys (::save (metadata-by-node (vals (:nodes frame)))) (keys attrs))))
+    (is (every? #(empty? (select-keys % (keys attrs))) (vals (:nodes frame))))
     (is (every? #(or (= :meta/region (:op/kind %))
                      (empty? (select-keys (:op/meta %) (keys attrs))))
-                frame))
+                (vals (:nodes frame))))
     (is (= [::group :region [::save ::outside ::next]]
            [(:node-id group) (:role group) (mapv :node-id (:children group))]))
     (is (= {:node-id ::save :role :button :label "Save" :value false
@@ -958,7 +959,7 @@
 
 
 (deftest platform-view-tracks-axis-aligned-bounds
-  (let [attached (foreign/step nil (compile-tree (platform-view-tree [30 10] {})))]
+  (let [attached (foreign/step nil (compile-world (platform-view-tree [30 10] {})))]
     (is (= [{:effect/kind :foreign-surface/attach :foreign/id ::app :attachment/gen 1
              :width 40.0 :height 25.0 :scale 1 :mode :platform-view
              :target/kind :cef-osr :config {}
@@ -966,24 +967,24 @@
            (:effects attached)))
     (is (= [30.0 10.0 40.0 25.0] (:rect (get-in attached [:state :attachments ::app]))))
     (let [moved (foreign/step (:state attached)
-                              (compile-tree (platform-view-tree [60 10] {})))]
+                              (compile-world (platform-view-tree [60 10] {})))]
       (is (= [{:effect/kind :foreign-surface/resize :foreign/id ::app :attachment/gen 1
                :width 40.0 :height 25.0 :scale 1 :rect [60.0 10.0 40.0 25.0]}]
              (:effects moved)))
       (is (= [60.0 10.0 40.0 25.0]
              (:rect (get-in moved [:state :attachments ::app])))))
     (let [resized (foreign/step (:state attached)
-                                (compile-tree (platform-view-tree [30 10] {:width 50})))]
+                                (compile-world (platform-view-tree [30 10] {:width 50})))]
       (is (= [{:effect/kind :foreign-surface/resize :foreign/id ::app :attachment/gen 1
                :width 50.0 :height 25.0 :scale 1 :rect [30.0 10.0 50.0 25.0]}]
              (:effects resized))))
     (let [unchanged (foreign/step (:state attached)
-                                  (compile-tree (platform-view-tree [30 10] {})))]
+                                  (compile-world (platform-view-tree [30 10] {})))]
       (is (= {:state (:state attached) :effects [] :runtime-input []} unchanged)))
     ;; External-texture mode keeps the v7-4 effect shape: no layout rect.
     (is (not-any? #(contains? % :rect)
                   (:effects (foreign/step
-                              nil (compile-tree
+                              nil (compile-world
                                     [:transform {:translate [30 10]}
                                      [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
                                                             :target/kind :cef-osr}]])))))))
@@ -1012,14 +1013,14 @@
 
 
 (deftest platform-view-unsupported-placements-emit-explicitly
-  (let [diegetic (compile-tree
+  (let [diegetic (compile-world
                    [:gui/viewport-3d {:width 100 :height 50 :ops [viewport-camera]}
                     [:gui/diegetic-3d {:width 100 :height 50 :target/id ::screen
                                        :quad3d [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]]}
                      [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
                                             :mode :platform-view :scale nil
                                             :target/kind nil :config nil}]]])
-        rotated (compile-tree
+        rotated (compile-world
                   [:transform {:rotate 0.5}
                    [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
                                           :mode :platform-view :scale nil
@@ -1031,7 +1032,7 @@
                        :op/meta {:foreign/id ::app
                                  :foreign/surface {:mode :platform-view}}}
                       {:op/kind :clip/pop}]
-        attached (foreign/step nil (compile-tree (platform-view-tree [30 10] {})))
+        attached (foreign/step nil (compile-world (platform-view-tree [30 10] {})))
         refused (foreign/step (:state attached) rotated)]
     (is (= [{:effect/kind :foreign-surface/unsupported :foreign/id ::app
              :reason :world-3d-space}]
@@ -1053,14 +1054,14 @@
     (is (empty? (get-in refused [:state :attachments])))
     (is (= [{:effect/kind :foreign-surface/unsupported :foreign/id ::app
              :reason :non-axis-aligned-transform}]
-           (:effects (foreign/step nil (compile-tree
+           (:effects (foreign/step nil (compile-world
                                          [:transform {:rotate 3.141592653589793}
                                           [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
                                                                  :mode :platform-view :scale nil
                                                                  :target/kind nil :config nil}]])))))
     (is (= [{:effect/kind :foreign-surface/unsupported :foreign/id ::app
              :reason :non-axis-aligned-transform}]
-           (:effects (foreign/step nil (compile-tree
+           (:effects (foreign/step nil (compile-world
                                          [:transform {:scale [-1 1]}
                                           [:gui/foreign-surface {:foreign/id ::app :width 40 :height 25
                                                                  :mode :platform-view :scale nil

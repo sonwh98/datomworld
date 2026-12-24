@@ -588,8 +588,9 @@
                          [(+ px reach) (+ py reach) (+ pz reach)]]))
 
        :quad
-       (let [corners (or (:corners panel-node)
-                         (let [[w h] (:extent panel-node [1.0 1.0])
+       (let [corners (or (:quad3d panel-node) (:corners panel-node)
+                         (let [[w h] (if-let [{:keys [width height]} (:local-size panel-node)]
+                                       [width height] (:extent panel-node [1.0 1.0]))
                                hw (/ (double w) 2.0)
                                hh (/ (double h) 2.0)]
                            (mapv (fn [p] (m/pose-point pose p))

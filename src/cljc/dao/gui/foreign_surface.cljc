@@ -1,5 +1,6 @@
 (ns dao.gui.foreign-surface
-  (:require [dao.postgraphics.math :as m]))
+  (:require [dao.postgraphics.geometry :as geometry]
+            [dao.postgraphics.math :as m]))
 
 
 (def ^:private non-axis-aligned ::non-axis-aligned)
@@ -37,8 +38,66 @@
   (select-keys surface [:width :height :scale :rect]))
 
 
+(defn- collect-region
+  [{:keys [models] :as acc} op]
+  (let [id (get-in op [:op/meta :foreign/id])
+        surface (get-in op [:op/meta :foreign/surface])]
+    (if (and id surface)
+      (if (= :platform-view (:mode surface))
+        (let [{:keys [rect unsupported]} (placement models (:clips acc) op)]
+          (if unsupported
+            (update acc :unsupported conj {:foreign/id id :reason unsupported})
+            (let [[_ _ width height] rect]
+              (if (and (number? width) (pos? width)
+                       (number? height) (pos? height))
+                (update acc :surfaces conj
+                        [id (assoc surface :width width :height height :rect rect)])
+                acc))))
+        (let [{:keys [width height]} (:local-size op)
+              [_ _ width height] (or (:rect op) [0 0 width height])]
+          (if (and (number? width) (pos? width)
+                   (number? height) (pos? height))
+            (update acc :surfaces conj
+                    [id (assoc surface :width width :height height)])
+            acc)))
+      acc)))
+
+
+(defn- world-surfaces
+  [{:keys [roots nodes] :as world} initial]
+  (letfn [(walk
+            [acc id model clips panel?]
+            (let [{:keys [transform clip children op/kind] :as node} (get nodes id)
+                  model (if transform (m/mat4-mul model (geometry/transform-matrix transform nil)) model)
+                  clips (cond-> clips
+                          clip (conj (if (= :rect (first clip)) (clip-kind model) non-axis-aligned)))
+                  panel? (or panel? (= :scene/panel kind))
+                  acc (case kind
+                        :view/surface
+                        (assoc-in acc [:views (:identity node)] (select-keys node [:extent :scale]))
+                        :meta/region
+                        (let [id (get-in node [:op/meta :foreign/id])
+                              {:keys [extent scale]} (get-in acc [:views id])
+                              mode (get-in node [:op/meta :foreign/surface :mode])]
+                          (if id
+                            (collect-region
+                              (assoc acc :models [model] :clips clips)
+                              (cond-> node
+                                extent (assoc :rect (into (subvec (:rect node) 0 2) extent))
+                                scale (assoc-in [:op/meta :foreign/surface :scale] scale)
+                                panel? (assoc :region/space :world-3d)
+                                (= mode :host-view) (assoc-in [:op/meta :foreign/surface :mode] :platform-view)))
+                            acc))
+                        acc)]
+              (reduce (fn [a [address child]]
+                        (if (= address (:dao.postgraphics/world world))
+                          (walk a child model clips panel?) a))
+                      acc children)))]
+    (reduce #(walk %1 %2 (m/identity-mat4) [] false) initial roots)))
+
+
 (defn step
-  "Reconciles a complete compiled frame with explicit lifecycle state.
+  "Reconciles a World or legacy frame with explicit lifecycle state.
    Feed :runtime-input values into the :foreign-surface runtime source;
    the multiplexer assigns their sequence and time. Start with nil state.
 
@@ -49,44 +108,26 @@
    space, non-axis-aligned transform or clip) emit an explicit
    :foreign-surface/unsupported effect instead of attaching."
   [{:keys [attachments next-gen] :or {attachments {} next-gen 0}} frame]
-  (let [walk (reduce
-               (fn [{:keys [models] :as acc} op]
-                 (case (:op/kind op)
-                   :transform/push
-                   (update acc :models conj (m/mat4-mul (peek models) (m/op->mat4 op)))
-                   :transform/pop
-                   (cond-> acc (next models) (update :models pop))
-                   :clip/push-rect
-                   (update acc :clips conj (clip-kind (peek models)))
-                   (:clip/push-rrect :clip/push-path)
-                   (update acc :clips conj non-axis-aligned)
-                   :clip/pop
-                   (cond-> acc (seq (:clips acc)) (update :clips pop))
-                   :meta/region
-                   (let [id (get-in op [:op/meta :foreign/id])
-                         surface (get-in op [:op/meta :foreign/surface])]
-                     (if (and id surface)
-                       (if (= :platform-view (:mode surface))
-                         (let [{:keys [rect unsupported]} (placement models (:clips acc) op)]
-                           (if unsupported
-                             (update acc :unsupported conj {:foreign/id id :reason unsupported})
-                             (let [[_ _ width height] rect]
-                               (if (and (number? width) (pos? width)
-                                        (number? height) (pos? height))
-                                 (update acc :surfaces conj
-                                         [id (assoc surface :width width :height height :rect rect)])
-                                 acc))))
-                         (let [{:keys [width height]} (:local-size op)
-                               [_ _ width height] (or (:rect op) [0 0 width height])]
-                           (if (and (number? width) (pos? width)
-                                    (number? height) (pos? height))
-                             (update acc :surfaces conj
-                                     [id (assoc surface :width width :height height)])
-                             acc)))
-                       acc))
-                   acc))
-               {:models [(m/identity-mat4)] :clips [] :surfaces [] :unsupported []}
-               frame)
+  (let [initial {:models [(m/identity-mat4)] :clips [] :surfaces [] :unsupported []}
+        walk (if (map? frame)
+               (world-surfaces frame initial)
+               (reduce
+                 (fn [{:keys [models] :as acc} op]
+                   (case (:op/kind op)
+                     :transform/push
+                     (update acc :models conj (m/mat4-mul (peek models) (m/op->mat4 op)))
+                     :transform/pop
+                     (cond-> acc (next models) (update :models pop))
+                     :clip/push-rect
+                     (update acc :clips conj (clip-kind (peek models)))
+                     (:clip/push-rrect :clip/push-path)
+                     (update acc :clips conj non-axis-aligned)
+                     :clip/pop
+                     (cond-> acc (seq (:clips acc)) (update :clips pop))
+                     :meta/region
+                     (collect-region acc op)
+                     acc))
+                 initial frame))
         surfaces (:surfaces walk)
         desired (into {} surfaces)
         _ (when-not (= (count desired) (count surfaces))
