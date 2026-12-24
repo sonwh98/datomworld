@@ -2,9 +2,12 @@
   "Tests for `dao.gui.compiler/compile-world` (v11 §3.1 :131-156, §7 :489):
    parallel direct scoped World emission tapped from `compile-node` BEFORE
    `emit-offscreen-passes` and `isolate-world-ops`, while leaving the frozen
-   flat-op `compile-ui` / `compile` path byte-untouched."
+   flat-op `compile-ui` path available for differential checks."
   (:require [clojure.test :refer [deftest is testing]]
             [dao.gui.compiler :as compiler]
+            [dao.gui.event :as event]
+            [dao.gui.event.util :as u]
+            [dao.gui.foreign-surface :as foreign]
             [dao.postgraphics.geometry :as geometry]
             [dao.postgraphics.math :as m]
             [dao.postgraphics.profile :as profile]
@@ -149,10 +152,9 @@
                 :fov-deg 60
                 :near 0.1
                 :far 100}
-        scene-op {:op/kind :state/depth-test :enabled? true}
         ui [:column {:padding [10 0 0 20]}
             [:gui/viewport-3d {:width 320 :height 200
-                               :ops [{:portal/root :root/hangar} cam-op scene-op]}
+                               :ops [{:portal/root :root/hangar} cam-op]}
              [:rect {:width 40 :height 20 :color [1 0 0 1]
                      :node-id :hud/badge :on-tap true}]]]
         flat (compiler/compile-ui ui nil {} base-caps)
@@ -401,3 +403,258 @@
            (mapv (juxt :topology :indices :vertices :color)
                  (filter #(= :scene/geometry (:op/kind %)) nodes))))
     (is (= [] (world/structural-diagnostics w)))))
+
+
+(defn- checked
+  [form]
+  (let [w (compiler/compile-world form nil {} (dissoc base-caps :postgraphics/version))
+        profile {:version 1 :requires [] :default-color-space :linear-srgb
+                 :capabilities #{:vector/rich-styling :text/outlined}
+                 :limits {} :models {} :contributors [] :fallback {:default :refuse}
+                 :features {:text/shaping :required :text/path-placement :required
+                            :view/foreign-surface :required :view/portals :required
+                            :camera/orthographic :required :scene/panels :required}}
+        result (world/admit w {:profile {world/profile-key profile}})]
+    (is (valid-world? w))
+    (is (not (profile/diagnostic? result)) (pr-str (when (profile/diagnostic? result) result)))
+    w))
+
+
+(defn- distinct-worlds
+  [worlds]
+  (is (apply distinct? worlds))
+  (is (apply distinct? (map world/address worlds))))
+
+
+(def ^:private quad [[0 0 -2] [2 0 -2] [2 1 -2] [0 1 -2]])
+
+
+(defn- panel
+  [child]
+  [:gui/diegetic-3d {:target/id ::screen :width 100 :height 50 :quad3d quad} child])
+
+
+(deftest panel-geometry-follows-placement
+  (let [button [:gui/button {:width 25 :height 25 :node-id ::b :on-tap true}]
+        worlds (mapv #(checked (panel [:row [:rect {:width % :height 25}] button])) [25 50])
+        surface (first (nodes-of-kind (first worlds) :scene/panel))]
+    (distinct-worlds worlds)
+    (is (= quad (:corners (query/panel-target (:id surface) surface))))
+    (is (= {:width 100 :height 50} (:local-size surface)))
+    (is (empty? (nodes-of-kind (checked (panel [:rect {:width 1 :height 1}])) :meta/region)))
+    (is (= [0.5 1.0] (mapv #(get-in (geometry/project %) [:regions ::b :regions 0 :quad3d 0 0]) worlds)))
+    (is (= {:width 0.5 :height 0.25}
+           (:local-size (first (nodes-of-kind
+                                 (checked [:gui/diegetic-3d {:target/id ::tiny :quad3d quad
+                                                             :width 0.5 :height 0.25}])
+                                 :scene/panel)))))))
+
+
+(deftest path-policy-and-local-clip
+  (let [item [:rect {:width 30 :height 20 :node-id ::inside :on-tap true
+                     :gui/touch-action :manipulation :gui/style {:fill [0 1 0 1]}}]
+        clipped (checked [:column [:rect {:width 12 :height 7}]
+                          [:clip {:width 30 :height 20} item]])
+        scroll (fn [policy]
+                 (checked [:gui/scroll {:width 30 :height 20 :node-id ::scroll
+                                        :gui/touch-action policy} item]))
+        a (scroll :none)
+        b (scroll :pan-x)
+        group #(get-in (geometry/project %) [:regions ::inside])]
+    (distinct-worlds [a b])
+    (is (= [::scroll ::inside] (mapv :node-id (:interaction/path (group a)))))
+    (is (= #{} (:touch-action (group a))))
+    (is (= #{:pan-left :pan-right} (:touch-action (group b))))
+    (is (some #(= [:rect [0 0 30 20]] (:clip %)) (nodes-of-kind clipped :ui/group)))
+    (is (= [0.0 1.0 0.0 1.0] (:fill (last (sort-by :id (nodes-of-kind clipped :vector/shape))))))
+    (is (= {:x 0.0 :y 7.0 :width 30.0 :height 20.0} (get-in (group clipped) [:regions 0 :bounds])))
+    (is (= {:x 36.0 :y 24.0 :width 30.0 :height 20.0}
+           (get-in (group (checked [:transform {:matrix [1 0 36 0 1 24 0 0 1]} item]))
+                   [:regions 0 :bounds])))))
+
+
+(deftest foreign-modes-survive-admission
+  (let [form (fn [mode] [:gui/foreign-surface {:foreign/id ::x :mode mode :width 40 :height 25 :scale 2}])
+        [host tex :as worlds] (mapv #(checked (form %)) [:platform-view :external-texture])]
+    (distinct-worlds worlds)
+    (doseq [[w mode] [[host :host-view] [tex :external-texture]]]
+      (is (= 2 (:scale (first (nodes-of-kind w :view/surface)))))
+      (is (= mode (get-in (first (nodes-of-kind w :meta/region)) [:op/meta :foreign/surface :mode]))))
+    (is (= :platform-view (get-in (foreign/step nil host) [:effects 0 :mode])))
+    (is (= :world-3d-space (get-in (foreign/step nil (checked (panel (form :platform-view))))
+                                   [:effects 0 :reason])))))
+
+
+(deftest paint-stroke-and-decoration
+  (let [black [0 0 0 1]
+        encoded [:encoded :srgb [1 0 0 1]]
+        stops [[0 black] [1 encoded]]
+        linear {:paint/kind :linear-gradient :start [0 0] :end [10 0] :stops stops}
+        draw #(checked [:rect {:width 12 :height 8 :gui/style {:fill % :opacity 0.6}}])
+        worlds (mapv draw [linear (assoc linear :end [20 0]) (assoc-in linear [:stops 1 1] black)
+                           {:paint/kind :radial-gradient :center [5 5] :radius 5 :stops stops}
+                           {:paint/kind :conic-gradient :center [5 5] :angle 1 :stops stops} encoded])
+        shape #(first (nodes-of-kind % :vector/shape))
+        style {:stroke black :stroke-width 2 :stroke-join :round :stroke-cap :square :miter-limit 3
+               :stroke-dash [1 2] :stroke-dash-offset 2 :fill-rule :evenodd}
+        styled #(shape (checked [:gui/button {:width 12 :height 8 :gui/style %}]))
+        decoration (styled {:elevation {:kind :inner :color black :spread -2} :blur 3})]
+    (distinct-worlds worlds)
+    (is (= [:linear :linear :linear :radial :conic nil] (mapv #(get-in (shape %) [:fill :kind]) worlds)))
+    (is (= encoded (:fill (shape (last worlds)))))
+    (is (= 0.6 (:opacity (shape (first worlds)))))
+    (is (= {:color [0.0 0.0 0.0 1.0] :width 2.0 :join :round :cap :square
+            :miter-limit 3 :dash [1 2] :phase 2} (:stroke (styled style))))
+    (is (= :evenodd (:fill-rule (styled style))))
+    (is (nil? (:stroke (styled (assoc style :stroke-width 0)))))
+    (is (= [:inner -2 3.0] [(get-in decoration [:shadow :kind]) (get-in decoration [:shadow :spread])
+                            (get-in decoration [:backdrop :blur])]))))
+
+
+(deftest paragraph-layout-and-placement
+  (let [worlds (mapv (fn [[width wrap?]]
+                       (checked [:stack {:width 500 :height 500}
+                                 [:gui/rich-text {:width width :wrap? wrap? :spans [{:text "abc"}]}]]))
+                     [[40 true] [400 true] [40 false]])
+        paragraph #(first (nodes-of-kind % :text/paragraph))
+        p (paragraph (checked [:text {:value "abc" :language "vi" :align :center :opacity 0.5
+                                      :rotation 0.25 :path [[0 0] [4 2]] :path-offset -1
+                                      :halo-width 1.5 :halo-color [0 0 0 1]}]))]
+    (distinct-worlds worlds)
+    (is (= [[40 true] [400 true] [nil false]] (mapv (comp (juxt :max-width :wrap?) paragraph) worlds)))
+    (is (= ["vi" :center 0.5 [:rotate-z 0.25] 1.5]
+           [(:language p) (:align p) (:opacity p) (:transform p) (get-in p [:outline :width])]))
+    (is (= {:segments [[:move 0 0] [:line 4 2]] :offset 0} (:path p)))))
+
+
+(deftest inline-scene-sensitivity
+  (let [mesh {:op/kind :draw3d/mesh :vertices [[0 0 0] [1 0 0] [0 1 0]]
+              :indices [[0 1 2]] :normals [[0 0 1] [0 0 1] [0 0 1]]
+              :uvs [[0 0] [1 0] [0 1]] :colors [[1 0 0 1] [0 1 0 1] [0 0 1 1]]
+              :double-sided? true :texture/source :texture/stone}
+        scene (fn [extra]
+                [:gui/viewport-3d {:width 0.5 :height 0.75 :gui/cache-layer? true
+                                   :ops (into [inline-camera] extra)}])
+        form (scene [{:op/kind :light/point}
+                     {:op/kind :light/clear}
+                     {:op/kind :light/directional :direction [1 0 0] :intensity 4}
+                     {:op/kind :transform/push :translate [1 0 0]}
+                     mesh {:op/kind :light/spot :cone-deg [10 40]}
+                     {:op/kind :light/point :position [1 2 3]}
+                     {:op/kind :transform/pop}])
+        w (checked form)
+        portal (first (nodes-of-kind w :view/portal))
+        variants (mapv (fn [[path value]] (checked (assoc-in form (into [1 :ops] path) value)))
+                       [[[3 :direction] [0 0 1]] [[4 :translate] [2 0 0]]
+                        [[4 :scale] [1 1 3]] [[4 :rotate] [1 2 3]]
+                        [[5 :normals 0] [1 0 0]] [[5 :uvs 1] [0 0]]
+                        [[5 :colors 2] [1 1 1 1]] [[5 :texture/source] :texture/sand]
+                        [[5 :double-sided?] false]])]
+    (distinct-worlds (into [w (checked (assoc-in form [1 :gui/cache-layer?] false))] variants))
+    (is (= [[0.5 0.75] true] ((juxt :extent :cache-layer?) portal)))
+    (is (= [:texture/stone] (:definitions w)))
+    (is (some #(= [:translate 1 0 0] (:transform %)) (nodes-of-kind w :scene/group)))
+    (is (= [1 1 1] (mapv #(count (nodes-of-kind w %)) [:light/point :light/spot :light/directional])))
+    (doseq [[key value reason] [[:normals [] :normals-invalid] [:uvs [[1 2]] :uvs-invalid]
+                                [:colors [nil] :colors-invalid] [:texture :bad :address-required]
+                                [:double-sided? 1 :boolean-required]]]
+      (let [id (:id (first (nodes-of-kind w :scene/geometry)))
+            invalid (assoc-in w [:nodes id key] value)]
+        (is (some #(= reason (:reason %)) (world/semantic invalid {} {})))))
+    (let [camera (fn [matrix]
+                   (first (nodes-of-kind
+                            (checked [:gui/viewport-3d
+                                      {:width 10 :height 10
+                                       :ops [{:op/kind :camera3d/set-v5
+                                              :camera3d/view-matrix (m/mat4-translation [-1 -2 -3])
+                                              :camera3d/projection-matrix matrix}]}])
+                            :scene/camera)))
+          ortho (camera (m/identity-mat4))
+          perspective (camera (-> (m/identity-mat4) (assoc 15 0.0) (assoc 11 -1.0)))]
+      (is (= [2.0 2.0] (:extent ortho)))
+      (is (= [1.0 2.0 3.0] (get-in ortho [:pose :position])))
+      (is (< (m/mabs (- 90 (:vertical-fov-deg perspective))) 1.0e-6)))))
+
+
+(deftest raw-ops-and-closed-grammar
+  (let [red [1 0 0 1]
+        segments [[:move-to 0 0] [:line-to 5 0] [:line-to 5 7] [:line-to 0 7] [:close]]
+        w (checked [{:op/kind :clip/push-oriented-rect :rect [0 0 10 10]}
+                    {:op/kind :clip/push-path :segments segments}
+                    {:op/kind :meta/region :rect [0 0 10 10] :op/meta {:node-id ::raw}}
+                    {:op/kind :draw/stroke-rect :rect [0 0 5 6] :color red}
+                    {:op/kind :draw/fill-circle :center [3 4] :radius 2 :color red}
+                    {:op/kind :draw/stroke-circle :center [3 4] :radius 2 :color red}
+                    {:op/kind :draw/path :fill red :segments (into segments [[:quad-to 1 1 2 2]
+                                                                             [:cubic-to 1 1 2 2 3 3]])}
+                    {:op/kind :clip/pop} {:op/kind :clip/pop}])
+        shapes (nodes-of-kind w :vector/shape)]
+    (is (= {:circle 2 :rect 1 :path 1} (frequencies (map #(first (:shape %)) shapes))))
+    (is (= 2 (count (filter :stroke shapes))))
+    (is (= {:x 0.0 :y 0.0 :width 5.0 :height 7.0}
+           (get-in (geometry/project w) [:regions ::raw :regions 0 :bounds])))
+    (doseq [form [[{:op/kind :draw/post}]
+                  [:gui/viewport-3d {:width 1 :height 1 :ops [{:op/kind :state/depth-test}]}]]]
+      (let [result (compiler/compile form nil {} {})]
+        (is (= :dao.gui/unsupported-world-op (get-in result [:diagnostics 0 :diagnostic/kind])))
+        (is (valid-world? (:world result)))))))
+
+
+(deftest cursor-and-viewport-replay
+  (let [form [:rect {:width 30 :height 20 :node-id ::link :on-hover true :gui/cursor :pointer}]
+        caps {:viewport-size [400 400]}
+        w (compiler/compile-world form nil {} caps)
+        nodes (geometry/report-nodes (geometry/to-event-space (geometry/project w) (second (get-in w [:space :extent]))))
+        t (+ u/t0 10)
+        inputs [(u/rt 0 u/t0 :terminal (u/coordinate-space-change {:coordinate-space-id u/space-id}))
+                (u/rt 1 u/t0 :geometry (assoc (u/presented-geometry {}) :nodes nodes))
+                (u/rt 2 u/t0 :profile (u/input-profile {}))
+                (u/rt 3 t :pointer (u/pointer-packet {:phase :hover :id 1 :x 10 :y 390
+                                                      :type :mouse :time-us t :input-seq 3}))]]
+    (is (= :pointer (get-in nodes [0 :op/meta :gui/cursor])))
+    (is (= 380.0 (get-in nodes [0 :regions 0 :bounds :y])))
+    (is (some #(and (= :dao.gui.event/cursor-request (:effect/kind %)) (= :pointer (:cursor/kind %)))
+              (:outputs (event/replay (event/initial-state) inputs))))
+    (is (= :invalid-cursor (get-in (compiler/compile (assoc-in form [1 :gui/cursor] 1) nil {} caps)
+                                   [:diagnostics 0 :reason])))))
+
+
+(deftest memoized-panel-rebases-authored-paths
+  (let [calls (volatile! 0)
+        widget (fn [_]
+                 (vswap! calls inc)
+                 (panel [:rect {:node-id ::child :on-tap true :width 20 :height 10}]))
+        run (fn [id cache]
+              (compiler/compile [:gui/scroll {:node-id id :width 100 :height 50}
+                                 [widget {:gui/memo-key [::panel {} nil nil {}]}]]
+                                nil {} {} cache {:space {:extent [100 200]}}))
+        cold (run ::a {})
+        hit (run ::b (:cache-out cold))
+        failure (compiler/compile (fn [] (throw (ex-info "boom" {}))) nil {} {})]
+    (is (= 1 @calls))
+    (is (= [100 200] (get-in hit [:world :space :extent])))
+    (is (= [::b ::child] (mapv :node-id (get-in (geometry/project (:world hit))
+                                                [:regions ::child :interaction/path]))))
+    (is (= (:world hit) (:world (run ::b {}))))
+    (is (= :dao.gui/component-exception (get-in failure [:diagnostics 0 :diagnostic/kind])))
+    (is (valid-world? (:world failure)))))
+
+
+(deftest memo-warnings
+  (let [db {::a 1}
+        tile [:rect {:width 2 :height 2}]
+        widget (fn [_] tile)
+        opts {:gui/memo-key [::widget {} nil nil {}]}]
+    (doseq [[reason form] [[:invalid-dependencies [widget {:gui/memo-key [::bad]}]]
+                           [:function-dependency [widget (assoc opts :f identity)]]
+                           [:undeclared-props [widget (assoc opts :x 1)]]
+                           [:whole-db [widget (assoc-in opts [:gui/memo-key 3] db)]]
+                           [:undeclared-db-read [(fn [_] (compiler/read-atom ::a) tile) opts]]
+                           [:overlay [(fn [_] (compiler/overlay tile)) opts]]
+                           [:non-translate-cache-layer
+                            [:transform {:scale [2 2]} [widget (assoc opts :gui/cache-layer? true)]]]]]
+      (let [result (compiler/compile form nil db {} {})
+            warning (first (:diagnostics result))]
+        (is (= [:dao.gui/memo-ineligible :warning reason]
+               ((juxt :diagnostic/kind :severity :reason) warning)))
+        (is (valid-world? (:world result)))))))

@@ -1478,7 +1478,7 @@
   "Node keys whose values name other content (definitions, other roots,
    assets) or pinned revisions. `:inputs` names attributes and same-tick
    outputs, not content, and is not among them."
-  #{:prototype :root :content :probe :stream :pose :grade :attributes
+  #{:prototype :root :content :probe :stream :pose :grade :texture :attributes
     :placements :prior :skin :morphs :material :runs :emissive})
 
 
@@ -1712,7 +1712,8 @@
 (defn- shadow?
   [s]
   (and (map? s) (contains? #{:drop :inner} (:kind s))
-       ((vecn 2 num?) (:offset s)) (nonneg? (:blur s)) (color? (:color s))))
+       ((vecn 2 num?) (:offset s)) (nonneg? (:blur s))
+       (or (not (contains? s :spread)) (num? (:spread s))) (color? (:color s))))
 
 
 (defn- mask?
@@ -1879,7 +1880,8 @@
    :view/portal #{:root :camera :extent :clip :cache-layer?}
    :view/surface #{:identity :extent :scale}
    :scene/group #{:units}
-   :scene/geometry #{:topology :vertices :indices :color}
+   :scene/geometry #{:topology :vertices :indices :color :normals :uvs :colors
+                     :texture :double-sided?}
    :scene/instance #{:prototype :attributes :skin :morphs :material}
    :scene/instances #{:prototype :placements :prior :alpha :count :attributes :material}
    :light/spot #{:pose :cone-deg :lumens :color :shadows}
@@ -2381,7 +2383,7 @@
          (keep (fn [k]
                  (let [v (get node k)]
                    (when (qualified-keyword? v) v)))
-               [:prototype :root :content :probe :stream :pose :grade])
+               [:prototype :root :content :probe :stream :pose :grade :texture])
          (mapcat (fn [k]
                    (collect-addresses (if (= k :material)
                                         (dissoc (get node k) :emissive)
@@ -2396,6 +2398,8 @@
 (def kind-rules
   "The rules that replace `value-rules` for one kind's key."
   {[:scene/geometry :color] [color? :color-invalid]
+   [:scene/geometry :texture] [qualified-keyword? :address-required]
+   [:scene/geometry :double-sided?] [boolean? :boolean-required]
    [:scene/panel :shape] [(fn [x] (contains? #{:cylinder :quad} x)) :panel-shape-invalid]
    [:ui/image :orientation]
    [(fn [x]
@@ -2430,6 +2434,17 @@
       (when known
         (mapcat (fn [k] (rule (at k) k :field-required (get node k) (contains? node k)))
                 (required-node-keys kind)))
+      (when (= :scene/geometry kind)
+        (mapcat (fn [[k pred reason]]
+                  (when (contains? node k)
+                    (let [values (get node k)]
+                      (rule (at k) k reason values
+                            (and (vector? values) (vector? (:vertices node))
+                                 (= (count values) (count (:vertices node)))
+                                 (every? pred values))))))
+                [[:normals (vecn 3 num?) :normals-invalid]
+                 [:uvs (vecn 2 num?) :uvs-invalid]
+                 [:colors color? :colors-invalid]]))
       (when (and (= :scene/geometry kind) (contains? node :indices))
         (let [{:keys [topology vertices indices]} node
               arity (case topology :lines 2 :triangles 3 nil)]

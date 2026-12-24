@@ -97,6 +97,11 @@
     (is (identical? (:selection display) (:selection candidate)))
     (is (= [10 540 80 40] (get-in candidate [:nodes 0 :regions 0 :bounds])))
     (is (= "Save" (get-in accessibility [:nodes 0 :a11y/label])))
+    (doseq [attribute [{:a11y/label "Save"} {:a11y/value "Saved"}]]
+      (let [w (assoc-in world [:nodes :action :op/meta] (assoc attribute :node-id :menu/save))
+            result (catalog/replay (catalog/select catalog {:yang.frontend/id :yang.postgraphics/a11y})
+                                   w {:selection selection :confirmed report})]
+        (is (= attribute (select-keys (first (:nodes result)) (keys attribute))))))
     (is (= :refused (:status (replay :yang.postgraphics/a11y {:confirmed (assoc report :attempt-id [1 0])}))))
     (is (= :refused (:status (replay :yang.postgraphics/interaction {:selection (assoc selection :world-addr :other)}))))
     (is (= 1 (count (:paint paint))))
