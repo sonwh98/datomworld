@@ -465,20 +465,106 @@ fn upload_only_and_failed_tail_are_transactional() {
 #[test]
 fn v1_feature_positions_survive_wgpu_31() {
     use wgpu::Features as F;
+    // Keep named pins independent of the codec. A symmetric bit swap would
+    // survive a round trip while changing the meaning of a v1 descriptor.
+    let mut all = F::empty();
     for (words, flag) in [
+        ([1 << 0, 0], F::SHADER_FLOAT32_ATOMIC),
+        ([1 << 1, 0], F::TEXTURE_FORMAT_16BIT_NORM),
+        ([1 << 2, 0], F::TEXTURE_COMPRESSION_ASTC_HDR),
+        ([1 << 3, 0], F::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES),
+        ([1 << 4, 0], F::PIPELINE_STATISTICS_QUERY),
+        ([1 << 5, 0], F::TIMESTAMP_QUERY_INSIDE_ENCODERS),
+        ([1 << 6, 0], F::TIMESTAMP_QUERY_INSIDE_PASSES),
+        ([1 << 7, 0], F::MAPPABLE_PRIMARY_BUFFERS),
+        ([1 << 8, 0], F::TEXTURE_BINDING_ARRAY),
+        ([1 << 9, 0], F::BUFFER_BINDING_ARRAY),
+        ([1 << 10, 0], F::STORAGE_RESOURCE_BINDING_ARRAY),
+        (
+            [1 << 11, 0],
+            F::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
+        ),
+        ([1 << 12, 0], F::STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING),
+        ([1 << 13, 0], F::PARTIALLY_BOUND_BINDING_ARRAY),
+        ([1 << 14, 0], F::DEBUG_PRINTF),
+        ([1 << 15, 0], F::MULTI_DRAW_INDIRECT_COUNT),
+        ([1 << 17, 0], F::ADDRESS_MODE_CLAMP_TO_ZERO),
+        ([1 << 18, 0], F::ADDRESS_MODE_CLAMP_TO_BORDER),
+        ([1 << 19, 0], F::POLYGON_MODE_LINE),
+        ([1 << 20, 0], F::POLYGON_MODE_POINT),
+        ([1 << 21, 0], F::CONSERVATIVE_RASTERIZATION),
+        ([1 << 22, 0], F::VERTEX_WRITABLE_STORAGE),
+        ([1 << 23, 0], F::CLEAR_TEXTURE),
+        ([1 << 24, 0], F::EXPERIMENTAL_RAY_TRACING_PIPELINES),
+        ([1 << 25, 0], F::EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER),
+        ([1 << 26, 0], F::MULTIVIEW),
+        ([1 << 27, 0], F::VERTEX_ATTRIBUTE_64BIT),
+        ([1 << 28, 0], F::TEXTURE_ATOMIC),
         ([1 << 29, 0], F::TEXTURE_FORMAT_NV12),
         ([1 << 30, 0], F::TEXTURE_FORMAT_P010),
         ([1 << 31, 0], F::EXTERNAL_TEXTURE),
+        ([1 << 32, 0], F::EXPERIMENTAL_RAY_QUERY),
+        ([1 << 33, 0], F::SHADER_F64),
+        ([1 << 34, 0], F::SHADER_I16),
+        ([1 << 36, 0], F::SHADER_EARLY_DEPTH_TEST),
+        ([1 << 37, 0], F::SHADER_INT64),
+        ([1 << 38, 0], F::SUBGROUP),
+        ([1 << 39, 0], F::SUBGROUP_VERTEX),
+        ([1 << 40, 0], F::SUBGROUP_BARRIER),
+        ([1 << 41, 0], F::PIPELINE_CACHE),
+        ([1 << 42, 0], F::SHADER_INT64_ATOMIC_MIN_MAX),
+        ([1 << 43, 0], F::SHADER_INT64_ATOMIC_ALL_OPS),
+        ([1 << 46, 0], F::TEXTURE_INT64_ATOMIC),
+        ([1 << 47, 0], F::UNIFORM_BUFFER_BINDING_ARRAYS),
+        ([1 << 48, 0], F::EXPERIMENTAL_MESH_SHADER),
+        ([1 << 49, 0], F::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN),
+        ([1 << 50, 0], F::EXPERIMENTAL_MESH_SHADER_MULTIVIEW),
+        (
+            [1 << 51, 0],
+            F::EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS,
+        ),
+        ([1 << 52, 0], F::PASSTHROUGH_SHADERS),
+        ([1 << 53, 0], F::SHADER_BARYCENTRICS),
+        ([1 << 54, 0], F::SELECTIVE_MULTIVIEW),
+        ([1 << 55, 0], F::EXPERIMENTAL_MESH_SHADER_POINTS),
+        ([1 << 56, 0], F::MULTISAMPLE_ARRAY),
+        ([1 << 57, 0], F::EXPERIMENTAL_COOPERATIVE_MATRIX),
+        ([1 << 58, 0], F::SHADER_PER_VERTEX),
+        ([1 << 59, 0], F::SHADER_DRAW_INDEX),
+        ([1 << 60, 0], F::ACCELERATION_STRUCTURE_BINDING_ARRAY),
+        ([1 << 61, 0], F::MEMORY_DECORATION_COHERENT),
+        ([1 << 62, 0], F::MEMORY_DECORATION_VOLATILE),
         ([1 << 63, 0], F::UNRESTRICTED_BYTES_PER_ROW),
-        ([0, 1], F::DEPTH_CLIP_CONTROL),
-        ([0, 4], F::TEXTURE_COMPRESSION_BC),
-        ([0, 512], F::SHADER_F16),
-        ([0, 4096], F::FLOAT32_FILTERABLE),
-        ([0, 8192], F::FLOAT32_BLENDABLE),
+        ([0, 1 << 0], F::DEPTH_CLIP_CONTROL),
+        ([0, 1 << 1], F::DEPTH32FLOAT_STENCIL8),
+        ([0, 1 << 2], F::TEXTURE_COMPRESSION_BC),
+        ([0, 1 << 3], F::TEXTURE_COMPRESSION_BC_SLICED_3D),
+        ([0, 1 << 4], F::TEXTURE_COMPRESSION_ETC2),
+        ([0, 1 << 5], F::TEXTURE_COMPRESSION_ASTC),
+        ([0, 1 << 6], F::TEXTURE_COMPRESSION_ASTC_SLICED_3D),
+        ([0, 1 << 7], F::TIMESTAMP_QUERY),
+        ([0, 1 << 8], F::INDIRECT_FIRST_INSTANCE),
+        ([0, 1 << 9], F::SHADER_F16),
+        ([0, 1 << 10], F::RG11B10UFLOAT_RENDERABLE),
+        ([0, 1 << 11], F::BGRA8UNORM_STORAGE),
+        ([0, 1 << 12], F::FLOAT32_FILTERABLE),
+        ([0, 1 << 13], F::FLOAT32_BLENDABLE),
+        ([0, 1 << 14], F::DUAL_SOURCE_BLENDING),
+        ([0, 1 << 15], F::CLIP_DISTANCES),
+        ([0, 1 << 16], F::IMMEDIATES),
+        ([0, 1 << 17], F::PRIMITIVE_INDEX),
     ] {
         assert_eq!(requested_features(words).unwrap(), flag);
         assert_eq!(feature_words(flag | F::CORE_FEATURES_AND_LIMITS), words);
+        assert_eq!(requested_features(feature_words(flag)).unwrap(), flag);
+        all |= flag;
     }
+    assert_eq!(requested_features(feature_words(all)).unwrap(), all);
+    assert_eq!(feature_words(all)[1], (1 << WEBGPU_V1.len()) - 1);
+    assert_eq!(
+        all.features_wgpu.bits(),
+        wgpu::FeaturesWGPU::all().bits() & !RETIRED_NATIVE
+    );
     assert!(requested_features([1 << 44, 0]).is_err());
     assert!(requested_features([1 << 45, 0]).is_err());
     assert!(requested_features([0, 1 << 18]).is_err());
