@@ -1,7 +1,9 @@
 Created-GMT: 2026-12-24 16:35:00 GMT
 Coding-Agent: codex (after reset) or qwen code cli
 
-# Task: Android emulator gate — provision dao.host.hash for linux-aarch64-android
+# Task: Platform gates — provision dao.host.hash for Android (linux-aarch64-android) AND iOS simulator
+
+UPDATE 2026-12-24 17:05Z: the iOS simulator lane fails IDENTICALLY (IOS_RUN FAIL "no presented frames", console shows the same ns-require+use/ldr-load-body loop with no exception surfaced). Root cause is shared: dao.host.hash (required by yang.postgraphics.wgpu since the shader-content-hash rounds) reads <cwd>/jolt-toolchain.edn and refuses without a qualifying :native :libcrypto entry for the current platform. The toolchain qualifies darwin-arm64 and linux-x86_64 only. The iOS app stages 891 runtime files fine (IOS_APP_BUILD PASS, exports jolt_wgpu=8 dao_ios=37) but the program can't load. Cover BOTH lanes in this round; the last green iOS sim run predates the U7 merge (its staging commit 2acddd10f changed stage paths and platform verification was explicitly deferred by the U7 confirm).
 
 Role: Jolt Platform Engineer
 
