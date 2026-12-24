@@ -19,6 +19,8 @@ windows = { version = "0.62", features = ["Win32_Graphics_Direct3D", "Win32_Grap
 [features]
 default = []
 test-readback = []
+# Reserved for historical simulator build commands. U7 removed the legacy
+# poll hold hook. Enabling this feature adds no symbols or behavior.
 simulator-gates = []
 test-panic = []
 

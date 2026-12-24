@@ -626,10 +626,11 @@ conventional executable basename `scheme`. The kernel archive SHA-256 is
 
 ### Build the simulator Rust archive
 
-The simulator-specific `simulator-gates` Cargo feature adds a C hold hook
-inside `jolt_wgpu_poll` for the instrumented boundary proof. It is compiled
-alongside the existing `test-readback` feature; it does not add a public
-`jolt_wgpu_*` symbol. The normal production context creation was also corrected
+The archive command below records the pre-U7 simulator proof. U7 removed
+the legacy `jolt_wgpu_poll` hold hook. Cargo still accepts `simulator-gates`
+as a no-op for compatibility. The current archive cannot reproduce that hook.
+
+The normal production context creation was also corrected
 to request `adapter.limits()`: the simulator's Metal adapter reports 15
 inter-stage shader variables while wgpu desktop defaults request 16. No GPU
 gate limit or pixel assertion was relaxed.
@@ -809,13 +810,13 @@ REAL_POLL_EVENTS bytes=41 surface-configured=27 frame-submitted-request=8 PASS
 IOS_SIMULATOR_GATES PASS machine-type=tpb64l
 ```
 
-The test-only real-poll hook is gated by Cargo feature `simulator-gates`,
-pauses only after the real `jolt_wgpu_poll` has completed its Metal wait, and
-is not part of the production 18-symbol namespace. It lets another Chez thread
-collect while the real Rust FFI function remains on the stack. The ordinary
-FFI control demonstrates that collection stays incomplete until that call
-returns. All GC controls have finite five-second C deadlines; the simulator
-command has a 90-second timeout.
+In the pre-U7 proof, the test-only hook was gated by `simulator-gates`. It
+paused only after `jolt_wgpu_poll` completed its Metal wait and remained
+outside the production 18-symbol namespace. It let another Chez thread
+collect while the Rust FFI function remained on the stack. In the ordinary
+FFI control, collection stayed incomplete until the call returned. The GC
+controls had five-second C deadlines and the simulator command had a
+90-second timeout.
 
 Physical-device `tpb64l` runtime behavior and real-device GPU, UIKit, and
 lifecycle behavior remain device-only. No result in this section claims they

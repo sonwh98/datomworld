@@ -794,30 +794,41 @@ class, and the seam's fact stream carries the corresponding evidence record:
 Until P3, retain the layout-2 ownership, return-code, copy-in and no-unwind disciplines and the
 old-seam isolated Rust probe regression. P3 re-targets that probe to the new ABI.
 
-### 6.5 Post-P3 wgpu upgrade roadmap (post-U7; not a P3 task)
+### 6.5 Native wgpu 31 upgrade
 
-P3 pins `wgpu-rs =29.0.4` (facade; core/hal/types/naga already resolve 29.0.4). The 30/31
-upgrade is a POST-U7 item: it executes only after U7 retirement sign-off, or earlier only on a
-blocking need (a wgpu defect that blocks a gate host, or a required capability) via an
-owner-ratified exception + changelog-delta verification + full gate re-run. Target: 30.0.2 is
-the MINIMUM floor — never 30.0.0/30.0.1 (macOS dyld #10067, Vulkan fence #9855). Preferred: a
-direct jump to 31.0.1+ to amortize the migrations once and gain UNRESTRICTED_BYTES_PER_ROW
-(#10619) for unaligned plane uploads. 31.x is fresh; re-verify the changelog delta at upgrade
-time. Before cutting the PR, confirm #9551's exact diff and #9624's release tag in a local wgpu
-checkout — the research return is web-snippet-verified. Batch-ABI migrations (host-handler
-changes; the portable contract is invariant): presentation `frame.present()` →
-`queue.present(frame)` (#9109; same-task present discipline and the `:presented` fact
-unchanged); WGSL integer I/O requires explicit `@interpolate(flat)` (#9351 — a shared
-Yang-corpus authoring rule, audit the P010 R16Uint media path); the Features split into
-`features_webgpu`/`features_wgpu` is congruent with the seam's existing native-word0 /
-WebGPU-word1 partition (migrate the native accessor; the v1 codec feature field stays
-WebGPU-only — no codec bump for the plane path); `Queue::submit` → `Option<SubmissionIndex>`
-(#10218) maps onto the `:submitted`/`:completed` sequence watermark; probes must not set
-`STRICT_WEBGPU_COMPLIANCE` (it hides NV12/P010/EXTERNAL_TEXTURE — never-assert-absent holds);
-audit 31 Metal defaults (#9922, #10649). UNRESTRICTED_BYTES_PER_ROW relaxes the 256-byte
-row-pitch alignment: a handler-capability optimization for unaligned NV12/P010 plane uploads
-(probe the feature; native padding math only — stride is already explicit in the portable
-vocabulary, so the shared-core law holds).
+The post-U7 batch handler pins `wgpu =31.0.1`. ABI v1 keeps native features in word 0
+and the 18 WebGPU features in word 1 in v29 order. Native positions 44 and 45 remain
+reserved even though wgpu reused them. The encoder omits the implicit
+`CORE_FEATURES_AND_LIMITS` flag. The instance clears `STRICT_WEBGPU_COMPLIANCE` so
+probes can discover native capabilities such as NV12, P010 and external textures.
+Each adapter still reports its own support.
+
+The portable upload layout keeps its explicit stride. Native staging repacks rows
+to a 256-byte boundary by default. With `UNRESTRICTED_BYTES_PER_ROW` enabled, it
+rounds to `COPY_BUFFER_ALIGNMENT` (4 bytes) to keep the staging buffer aligned.
+The portable readback stride remains 256-byte aligned.
+
+### 6.6 Native batch isolation and acceptance
+
+Logical contexts can share a device. The ABI guard serializes calls across the
+pool to isolate device-wide error scopes and polling. Replay checks encoding
+errors before queue submission and opens separate validation, out-of-memory and
+internal error scopes around `Queue::submit`. For batches with queue work, the
+return value decides acceptance.
+
+- `None` proves refusal. Return `REFUSED` and emit `FACT_REFUSED` with the
+  validation reason. Discard staged writes, leave the sequence unchanged and
+  start no readback mappings.
+- `Some(index)` proves acceptance. Advance the sequence, commit the transaction
+  and emit `FACT_SUBMITTED` for each request. A concurrent scope error becomes
+  a context-local `FACT_DIAGNOSTIC`. Completion follows the queue callback.
+
+After acceptance, `queue.present(frame)` reports its own outcome through
+`FACT_PRESENTED`. Presentation failure preserves the accepted submission.
+Device loss isolates the epoch and cancels outstanding deliveries. Native
+`ACCEPTANCE_UNKNOWN` and `FACT_ACCEPTANCE_UNKNOWN` remain reserved ABI constants.
+The native handler emits neither. The portable boundary still handles uncertain
+transport handoffs under §4.
 
 ## 7. Portable terminal, static stages and cadence
 
