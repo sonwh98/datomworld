@@ -2000,20 +2000,92 @@
             :else (recur (inc i) depth)))))))
 
 
+(defn- world-camera-pose
+  [op]
+  (let [position (or (:camera3d/position op) (:position op))
+        target (or (:camera3d/target op) (:target op))
+        up (or (:camera3d/up op) (:up op) [0 1 0])
+        cross (fn [[a b c] [x y z]] [(- (* b z) (* c y)) (- (* c x) (* a z)) (- (* a y) (* b x))])]
+    (when (or position target (:camera3d/rotation op) (:camera3d/view-matrix op))
+      ;; Camera axes are columns of the world matrix. A look-at faces local -Z.
+      (let [matrix (pg/mat4-invert (pg/camera-view-matrix op))
+            pos (or position (subvec matrix 12 15))
+            [[a d g] [b e h] [c f i]]
+            (if target
+              (let [back (pg/vec3-normalize (mapv - pos target))
+                    right (pg/vec3-normalize (cross up back))]
+                (when (every? zero? right)
+                  (throw (ex-info "Degenerate viewport camera basis" {:camera op})))
+                [right (cross back right) back])
+              (mapv #(subvec matrix % (+ % 3)) [0 4 8]))
+            ;; Select the largest quaternion component for stability at half turns.
+            x (- (+ 1 a) e i)
+            y (- (+ 1 e) a i)
+            z (- (+ 1 i) a e)
+            w (+ 1 a e i)
+            largest (max x y z w)
+            q (cond
+                (= largest w) [(- h f) (- c g) (- d b) w]
+                (= largest x) [x (+ b d) (+ c g) (- h f)]
+                (= largest y) [(+ b d) y (+ f h) (- c g)]
+                :else [(+ c g) (+ f h) z (- d b)])
+            scale (* 2 (pg/msqrt largest))]
+        {:position pos :orientation (mapv #(/ % scale) q)}))))
+
+
+(defn- world-lower-scene-ops
+  [st ops cam-op]
+  (let [root (:root st)
+        [st scene-id] (world-alloc-id st "scene")
+        [st camera-id] (world-alloc-id st "camera")
+        projection (or (:camera3d/projection cam-op) :perspective)
+        pose (world-camera-pose cam-op)
+        camera (cond-> {:op/kind :scene/camera :id camera-id :projection projection
+                        :near (or (:camera3d/near cam-op) (:near cam-op) 0.1)
+                        :far (or (:camera3d/far cam-op) (:far cam-op) 1000)}
+                 pose (assoc :pose pose)
+                 (= :perspective projection)
+                 (assoc :vertical-fov-deg (or (:camera3d/fov cam-op) (:fov-deg cam-op) 60))
+                 (= :orthographic projection)
+                 (assoc :extent [(- (:camera3d/right cam-op) (:camera3d/left cam-op))
+                                 (- (:camera3d/top cam-op) (:camera3d/bottom cam-op))]))
+        [st children]
+        (reduce
+          (fn [[s refs] op]
+            (let [lines? (= :draw3d/lines (:op/kind op))
+                  indices (if lines? (:edges op) (:indices op))
+                  color (if lines? (:color op) (or (:fill op) (:color op)))
+                  [s id] (world-alloc-id s "geometry")
+                  node (cond-> {:id id :op/kind :scene/geometry
+                                :topology (if lines? :lines :triangles)
+                                :vertices (:vertices op)}
+                         indices (assoc :indices (vec indices))
+                         color (assoc :color color))]
+              [(world-add-node s node) (conj refs [root id])]))
+          [(world-add-node st camera) [[root camera-id]]]
+          (filter #(#{:draw3d/lines :draw3d/triangles :draw3d/mesh} (:op/kind %)) ops))
+        scene {:id scene-id :op/kind :scene/group :units :metres :children children}]
+    [(world-add-node st scene) [root scene-id] camera-id]))
+
+
 (defn- world-lower-portal
   [st rect viewport-ops inner-ops]
   (let [[vx vy vw vh] (or rect [0 0 1 1])
         extent [(max 1 (double vw)) (max 1 (double vh))]
         [st portal-id] (world-alloc-id st "portal")
-        root-ref (or (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
-                     (keyword "portal" (name portal-id)))
+        external (some #(or (:portal/root %) (get % pgw/world-key)) viewport-ops)
         cam-op (last (filter #(= :camera3d/set (:op/kind %)) viewport-ops))
-        camera-id (or (:camera/id cam-op) (:id cam-op) :camera/main)
+        [st root-ref camera-id]
+        (if external
+          [st (world-qualified-keyword "portal" external (name portal-id))
+           (or (:camera/id cam-op) (:id cam-op) :camera/main)]
+          (world-lower-scene-ops st viewport-ops cam-op))
         portal-node (cond-> {:id portal-id
                              :op/kind :view/portal
-                             :root (world-qualified-keyword "portal" root-ref (name portal-id))
+                             :root root-ref
                              :camera camera-id
                              :extent extent}
+                      (not external) (assoc :children [root-ref])
                       (world-positive-rect? [0 0 vw vh])
                       (assoc :clip [:rect [0 0 vw vh]]))
         st (world-add-node st portal-node)

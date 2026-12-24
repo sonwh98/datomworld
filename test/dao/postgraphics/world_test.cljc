@@ -1629,3 +1629,71 @@
         (str excluded " cannot be tunnelled through collection metadata")))
   (is (= [] (w/structural-diagnostics (menu-scoped)))
       "the semantic fixture itself carries no excluded fields or values"))
+
+
+(def inline-world
+  (assoc skeleton :roots [:root]
+         :nodes {:root {:id :root :op/kind :view/portal :extent [100 50]
+                        :root [:root/tree :scene] :camera :lens
+                        :children [[:root/tree :scene]]}
+                 :scene {:id :scene :op/kind :scene/group :units :metres
+                         :children [[:root/tree :lens] [:root/tree :line]]}
+                 :lens {:id :lens :op/kind :scene/camera :projection :perspective
+                        :vertical-fov-deg 60 :near 1 :far 10}
+                 :line {:id :line :op/kind :scene/geometry :topology :lines
+                        :vertices [[0 0 -2] [1 0 -2]] :indices [[0 1]] :color [1 0 0 1]}}))
+
+
+(defn inline-reasons
+  [world]
+  (mapv :reason (w/semantic world {:features #{:view/portals}} {})))
+
+
+(deftest inline-geometry-has-topology-specific-indices
+  (is (= [] (w/structural-diagnostics inline-world)))
+  (is (= [] (inline-reasons inline-world)))
+  (is (= [] (inline-reasons (update-in inline-world [:nodes :line] dissoc :indices :color))))
+  (let [tri (update-in inline-world [:nodes :line] merge
+                       {:topology :triangles :indices [[0 1 2]]
+                        :vertices [[0 0 0] [0 1 0] [1 0 0]]})]
+    (is (= [] (inline-reasons tri)))
+    (is (= [:indices-invalid] (inline-reasons (assoc-in tri [:nodes :line :indices] [[0 1]])))))
+  (doseq [[k value reason] [[:topology :points :topology-invalid]
+                            [:vertices [[0 1] [1 2]] :vertices-invalid]
+                            [:indices [[0 1 0]] :indices-invalid]
+                            [:indices [[-1 0]] :indices-invalid]
+                            [:indices [[0 2]] :indices-invalid]
+                            [:indices [[0 0.5]] :indices-invalid]
+                            [:color [1 0 0] :color-invalid]]]
+    (is (some #{reason} (inline-reasons (assoc-in inline-world [:nodes :line k] value))))))
+
+
+(deftest local-portal-resolves-only-its-own-embedded-scene
+  (is (empty? (w/node-references (get-in inline-world [:nodes :root]))))
+  (doseq [[path value reason]
+          [[[:root :root] :scene :address-required]
+           [[:root :root] [:root/other :scene] :portal-root-mismatch]
+           [[:root :root] [:root/tree :missing] :portal-root-unresolved]
+           [[:scene :op/kind] :ui/group :portal-root-kind]
+           [[:root :camera] :line :portal-camera-unresolved]
+           [[:root :camera] :missing :portal-camera-unresolved]]]
+    (is (some #{reason} (inline-reasons (assoc-in inline-world (into [:nodes] path) value)))))
+  (let [sibling (-> inline-world
+                    (assoc-in [:nodes :scene :children] [[:root/tree :line]])
+                    (update-in [:nodes :root :children] conj [:root/tree :lens]))]
+    (is (= [:portal-camera-unresolved] (inline-reasons sibling)))
+    (is (some #{:portal-root-mismatch}
+              (inline-reasons (update-in sibling [:nodes :root :children] #(vec (reverse %)))))))
+  (testing "a scoped reference is never followed through the external closure"
+    (is (= [] (w/semantic inline-world {:features #{:view/portals}}
+                          {[:root/tree :scene] {:nodes {:back {:content :root/tree}}}})))))
+
+
+(deftest embedded-geometry-participates-in-the-ordinary-merkle-tree
+  (let [warm (w/merkleize (w/merkle-open) inline-world :all)
+        moved (assoc-in inline-world [:nodes :line :vertices 1 0] 2)
+        rebuilt (w/merkleize (:merkle warm) moved {:nodes #{:line}})]
+    (is (not= (:address warm) (:address rebuilt)))
+    (is (= (full-address moved) (:address rebuilt)))
+    (is (= (:address warm)
+           (full-address (assoc-in inline-world [:nodes :line :vertices 1 0] 1.0))))))

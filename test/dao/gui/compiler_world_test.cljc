@@ -348,3 +348,56 @@
     (is (valid-world? editor))
     (is (= [[{:text "A漢" :font :font/default :size 18}]]
            (mapv :runs (nodes-of-kind editor :text/paragraph))))))
+
+
+(def inline-camera
+  {:op/kind :camera3d/set :camera3d/projection :perspective
+   :camera3d/fov 90 :camera3d/near 1 :camera3d/far 10
+   :camera3d/position [0 0 1] :target [0 0 0] :up [0 1 0]})
+
+
+(deftest inline-viewport-preserves-authored-lines-in-its-portal-subtree
+  (let [form (fn [x]
+               [:gui/viewport-3d {:width 100 :height 50
+                                  :ops [inline-camera
+                                        {:op/kind :draw3d/lines :vertices [[0 0 -2] [x 0 -2]]}]}])
+        [wa wb] (mapv #(compiler/compile-world (form %) nil {} base-caps) [1 2])]
+    (is (not= wa wb))
+    (doseq [[x w] [[1 wa] [2 wb]]]
+      (let [flat (compiler/compile-ui (form x) nil {} base-caps)
+            lines (filter #(= :draw3d/lines (:op/kind %)) flat)
+            portal (first (nodes-of-kind w :view/portal))
+            [address id :as ref] (:root portal)
+            scene (get-in w [:nodes id])
+            camera (get-in w [:nodes (:camera portal)])
+            geom (first (nodes-of-kind w :scene/geometry))]
+        (is (= [:root] (:roots w)))
+        (is (= (get w world/world-key) address))
+        (is (= [ref] (:children portal)))
+        (is (= :scene/group (:op/kind scene)))
+        (is (= #{[address (:id camera)] [address (:id geom)]} (set (:children scene))))
+        (is (= :scene/camera (:op/kind camera)))
+        (is (= [:perspective 90 1 10] (mapv camera [:projection :vertical-fov-deg :near :far])))
+        (is (= {:position [0 0 1] :orientation [0.0 0.0 0.0 1.0]} (:pose camera)))
+        (is (= :lines (:topology geom)))
+        (is (= [[0 0 -2] [x 0 -2]] (:vertices geom) (:vertices (first lines))))
+        (is (empty? (:definitions w)))
+        (is (= [] (world/structural-diagnostics w)))))))
+
+
+(deftest inline-viewport-maps-edges-and-triangle-lists
+  (let [vertices [[0 0 0] [1 0 0] [0 1 0]]
+        color [1 0 0 1]
+        ops [inline-camera
+             {:op/kind :draw3d/lines :vertices vertices :edges [[0 2]] :color color}
+             {:op/kind :draw3d/triangles :vertices vertices :indices [[0 1 2]] :fill color}
+             {:op/kind :draw3d/mesh :vertices vertices :indices [[2 1 0]] :color color}]
+        w (compiler/compile-world [:gui/viewport-3d {:width 100 :height 50 :ops ops}] nil {} base-caps)
+        scene (first (nodes-of-kind w :scene/group))
+        nodes (map #(get-in w [:nodes (second %)]) (:children scene))]
+    (is (= [[:lines [[0 2]] vertices color]
+            [:triangles [[0 1 2]] vertices color]
+            [:triangles [[2 1 0]] vertices color]]
+           (mapv (juxt :topology :indices :vertices :color)
+                 (filter #(= :scene/geometry (:op/kind %)) nodes))))
+    (is (= [] (world/structural-diagnostics w)))))
