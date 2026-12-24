@@ -236,7 +236,11 @@ by this interactive seat) must be reviewed by a different family.
 Any author from one family must be reviewed by a model from a different family.
 
 Routine review applies only when independent; architectural or security review
-is mandatory when the role or risk requires it. For operational procedures, see
+is mandatory when the role or risk requires it. **Reverts and owner-directed git
+surgery are not exempt**: any commit (or merge) that reaches master must have a
+reviewer dispatched — for mechanical reverts this is a post-hoc audit round
+verifying exact-inverse deltas, stale references, and gate health. For
+operational procedures, see
 the [`Lead Engineering Orchestrator`](./roles/orchestrator.md).
 
 **Quality measure — malleability** ([`malleability.md`](./malleability.md)): every role's
