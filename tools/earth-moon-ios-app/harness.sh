@@ -11,6 +11,7 @@
 # Env:   CHEZ_IOS_ROOT / CHEZ_IOS_PREFIX / JOLT_HOME / JOLT_WGPU_ARCHIVE
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+bash "$ROOT/tools/earth-moon-mobile/build.sh" ios-sim
 TOOLS="$ROOT/tools/earth-moon-ios-app"
 RUN=${1:?usage: harness.sh <run dir>}
 CHEZ=${CHEZ_IOS_ROOT:-/tmp/chez-ios-src}
@@ -35,7 +36,7 @@ echo "IOS_HARNESS linking the app's native files"
 "${CLANG[@]}" "${INC[@]}" -Wall -Wextra -Werror -c "$ROOT/ios/Native/dao_ios.c" -o "$RUN/dao-ios.o"
 "${CLANG[@]}" "${INC[@]}" -Wall -Wextra -Werror -c "$ROOT/ios/Native/dao_ios_runtime.m" -o "$RUN/dao-ios-runtime.o"
 "${CLANG[@]}" "$RUN/probe-main.o" "$RUN/dao-chez.o" "$RUN/dao-ios.o" "$RUN/dao-ios-runtime.o" \
-  "$ARCHIVE" "$CHEZ/tpb64l/boot/tpb64l/libkernel.a" "$CHEZ/tpb64l/zlib/libz.a" \
+  "$ROOT/build/earth-moon-mobile/ios-sim/libearth_moon_hash.a" "$ARCHIVE" "$CHEZ/tpb64l/boot/tpb64l/libkernel.a" "$CHEZ/tpb64l/zlib/libz.a" \
   "$CHEZ/tpb64l/lz4/lib/liblz4.a" "$PREFIX/lib/libffi.a" \
   -framework UIKit -framework Foundation -framework Metal -framework QuartzCore \
   -framework CoreGraphics -framework CoreFoundation -framework CoreVideo -framework IOSurface \

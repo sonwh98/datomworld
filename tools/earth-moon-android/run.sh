@@ -2,15 +2,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "EARTH_MOON_ANDROID ERROR: $2" >&2; exit "$1"; }
-tick=0 frames=1 pull=yes
+tick=0 frames=1 pull=yes probe=no
 while (($#)); do
   case "$1" in
     --tick|--frames) (($# >= 2)) || fail 2 "Missing value for $1"
       [[ "$2" =~ ^[0-9]+$ && ${#2} -le 7 ]] || fail 2 "Expected nonnegative integer for $1"
       if [[ "$1" == --tick ]]; then tick=$((10#$2)); else frames=$((10#$2)); fi; shift 2 ;;
+    --hash-probe) probe=yes; shift ;;
     --no-pull) pull=no; shift ;;
     --auto-close) echo 'EMULATOR shared resource; --auto-close leaves it running'; shift ;;
-    --help) echo 'Usage: bb demo:earth-moon-android [--tick N] [--frames N] [--no-pull] [--auto-close]'; exit 0 ;;
+    --help) echo 'Usage: bb demo:earth-moon-android [--tick N] [--frames N] [--no-pull] [--auto-close] [--hash-probe]'; exit 0 ;;
     *) fail 2 "Unknown argument: $1" ;;
   esac
 done
@@ -44,7 +45,15 @@ for ((i=0;i<120;i++)); do
 done
 [[ "$booted" == yes ]] || fail 3 'Emulator boot timed out'
 echo "EMULATOR ready device=$serial"
-remote=/data/local/tmp/w5e-e3
+# Fresh classpath per run. A removed Jolt override on a reused emulator can
+# otherwise shadow its portable replacement (e.g. dao.nao.wgpu after U7).
+remote=$(a shell mktemp -d /data/local/tmp/earth-moon.XXXXXXXX | tr -d '\r')
+[[ "$remote" =~ ^/data/local/tmp/earth-moon\.[a-zA-Z0-9]{8}$ ]] || fail 4 "Bad staging directory"
+if [[ $pull == yes ]]; then
+  trap 'a shell "rm -rf -- $remote"' EXIT
+else
+  echo "DEVICE output=$remote/out"
+fi
 # W5-E artifacts may already be provisioned. Local overrides make fresh devices reproducible.
 sync_file() {
   local source=$1 dest=$2 local_sha remote_sha
@@ -66,14 +75,24 @@ if [[ -d "$libs" ]]; then
   for lib in "$libs"/*; do sync_file "$lib" "/data/local/tmp/w5e-lib/$(basename "$lib")"; done
 fi
 a shell 'test -s /data/local/tmp/w5e-lib/libncursesw.so.6.5 && test -s /data/local/tmp/w5e-lib/libuuid.so && test -s /data/local/tmp/w5e-lib/libiconv.so && test -s /data/local/tmp/w5e-lib/libandroid-posix-semaphore.so && ln -sf libncursesw.so.6.5 /data/local/tmp/w5e-lib/libncursesw.so.6 && chmod 755 /data/local/tmp/w5e-jolt' || fail 4 'Missing bundled Android Jolt libraries; set ANDROID_JOLT_LIBS'
-sync_file "${ANDROID_WGPU_LIBRARY:-/tmp/w5e-demo-target/aarch64-linux-android/release/libjolt_wgpu.so}" /data/local/tmp/w5e-cdylib/libjolt_wgpu.so
-# Sync the portable/Jolt sources individually by digest, including on a fresh device.
-while IFS= read -r source <&3; do sync_file "$source" "$remote/$source"; done 3< <(find src/jolt src/cljc src/clj -type f)
+bash tools/earth-moon-mobile/build.sh android
+sync_file "${ANDROID_WGPU_LIBRARY:-native/jolt-wgpu/target/aarch64-linux-android/release/libjolt_wgpu.so}" "$remote/libjolt_wgpu.so"
+sync_file build/earth-moon-mobile/android/libearth_moon_hash.so "$remote/libearth_moon_hash.so"
+sync_file tools/earth-moon-mobile/dao/host/hash.jolt "$remote/mobile/dao/host/hash.jolt"
+COPYFILE_DISABLE=1 tar -cf - src/jolt src/cljc src/clj | a shell -T "cd '$remote' && tar -xf -" || fail 4 'Source staging failed'
 sync_file demo/earth_moon_headless.jolt "$remote/render.clj"
 stage=build/demo/earth-moon-android
 mkdir -p "$stage"
-printf '{:paths ["src/jolt" "src/cljc" "src/clj"]}\n' > "$stage/classpath.edn"
+printf '{:paths ["mobile" "src/jolt" "src/cljc" "src/clj"]}\n' > "$stage/classpath.edn"
 sync_file "$stage/classpath.edn" "$remote/deps.edn"
+run_jolt() {
+  a shell "cd '$remote' && HOME=/data/local/tmp EARTH_MOON_HASH_LIBRARY='$remote/libearth_moon_hash.so' LD_LIBRARY_PATH=/data/local/tmp/w5e-lib JOLT_WGPU_LIBRARY='$remote/libjolt_wgpu.so' /data/local/tmp/w5e-jolt $1"
+}
+if [[ $probe == yes ]]; then
+  sync_file tools/earth-moon-mobile/probe.jolt "$remote/probe.clj"
+  run_jolt probe.clj
+  exit 0
+fi
 textures=procedural
 if [[ -f build/assets/earth_1024.rgba && -f build/assets/moon_512.rgba ]]; then
   textures=real
@@ -83,7 +102,7 @@ a shell "mkdir -p '$remote/out'" || fail 4 'Cannot create output directory'
 run_phase() {
   local mode=$1 current=$2
   echo "PHASE $mode tick=$current"
-  a shell "cd '$remote' && HOME=/data/local/tmp LD_LIBRARY_PATH=/data/local/tmp/w5e-lib JOLT_WGPU_LIBRARY=/data/local/tmp/w5e-cdylib/libjolt_wgpu.so /data/local/tmp/w5e-jolt render.clj $mode $current $textures out assets" || fail 5 "$mode failure at tick=$current"
+  run_jolt "render.clj $mode $current $textures out assets" || fail 5 "$mode failure at tick=$current"
 }
 for ((frame=0;frame<frames;frame++)); do
   current=$((tick+frame))

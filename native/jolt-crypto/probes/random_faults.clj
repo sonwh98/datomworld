@@ -17,8 +17,8 @@
 (def original-alloc ffi/alloc)
 (def original-free ffi/free)
 (def original-read ffi/read-array)
-(def draw-var (ns-resolve 'yin.vm.linker.random 'c-random))
-(def cleanse-var (ns-resolve 'yin.vm.linker.random 'c-cleanse))
+(def draw-var (ns-resolve 'dao.posix.random 'c-random))
+(def cleanse-var (ns-resolve 'dao.posix.random 'c-cleanse))
 (def original-cleanse @cleanse-var)
 
 

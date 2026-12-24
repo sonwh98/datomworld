@@ -19,23 +19,13 @@
    unqualified wrapper, or one lacking either entry, fails the load. A failed digest or draw throws
    (ex-info), never a silent substitute."
   (:require
-    [clojure.string :as str]
     [dao.host.bytes :as bytes]
     ;; loaded for its gate, which must pass before anything below binds
-    [dao.host.hash]
+    [dao.host.hash :as hash]
     [jolt.ffi :as ffi]))
 
 
-(def ^:private library
-  ;; the wrapper dao.host.hash loaded and qualified (jolt's os.name and
-  ;; os.arch shim can answer nil, which reads as Linux and x86_64)
-  (let [os (str/lower-case (or (System/getProperty "os.name") ""))
-        arch (System/getProperty "os.arch")
-        darwin? (str/includes? os "mac")]
-    (str (System/getProperty "user.dir") "/build/native/"
-         (if darwin? "darwin" "linux") "-"
-         (if (#{"aarch64" "arm64"} arch) "arm64" "x86_64")
-         "/jolt-crypto/lib/libjolt_crypto" (if darwin? ".dylib" ".so"))))
+(def ^:private library (hash/qualified-library))
 
 
 (ffi/load-library library)

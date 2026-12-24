@@ -1,0 +1,24 @@
+;; Run on the mobile demo classpath with EARTH_MOON_HASH_LIBRARY set.
+(require '[dao.host.hash :as hash]
+         '[dao.host.bytes :as bytes])
+
+
+(let [input (bytes/from-vector [97 98 99])
+      digest (hash/blake3-bytes input)]
+  (assert (= [100 55 179 172 56 70 81 51 255 182 59 117 39 58 141 181
+              72 197 88 70 93 121 219 3 253 53 156 108 213 189 157 133]
+             (bytes/to-vector digest)))
+  (assert (= [97 98 99] (bytes/to-vector input)))
+  (assert (not (identical? digest (hash/blake3-bytes input)))))
+
+
+(doseq [operation [#(hash/sha256-bytes (byte-array 0))
+                   #(require 'dao.host.sign)
+                   #(require 'dao.posix.random)
+                   #(require 'dao.stream.ws.crypto)]]
+  (let [failure (try (operation) nil (catch Exception e (str e)))]
+    (when-not (and failure (re-find #"no qualified mobile libcrypto" failure))
+      (throw (ex-info "Expected mobile libcrypto refusal" {:failure failure})))))
+
+
+(println "EARTH_MOON_HASH PASS blake3=abc sha256=refused sign=refused random=refused ws=refused")

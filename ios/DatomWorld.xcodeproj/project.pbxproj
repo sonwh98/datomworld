@@ -253,7 +253,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.0;
-				OTHER_LDFLAGS = "$(JOLT_WGPU_ARCHIVE) $(CHEZ_IOS_ROOT)/tpb64l/boot/tpb64l/libkernel.a $(CHEZ_IOS_ROOT)/tpb64l/zlib/libz.a $(CHEZ_IOS_ROOT)/tpb64l/lz4/lib/liblz4.a $(CHEZ_IOS_PREFIX)/lib/libffi.a -framework UIKit -framework Foundation -framework Metal -framework QuartzCore -framework CoreGraphics -framework CoreFoundation -framework CoreVideo -framework IOSurface -framework IOKit -lobjc -lm";
+				OTHER_LDFLAGS = "$(SRCROOT)/../build/earth-moon-mobile/ios-sim/libearth_moon_hash.a $(JOLT_WGPU_ARCHIVE) $(CHEZ_IOS_ROOT)/tpb64l/boot/tpb64l/libkernel.a $(CHEZ_IOS_ROOT)/tpb64l/zlib/libz.a $(CHEZ_IOS_ROOT)/tpb64l/lz4/lib/liblz4.a $(CHEZ_IOS_PREFIX)/lib/libffi.a -framework UIKit -framework Foundation -framework Metal -framework QuartzCore -framework CoreGraphics -framework CoreFoundation -framework CoreVideo -framework IOSurface -framework IOKit -lobjc -lm";
 				PRODUCT_BUNDLE_IDENTIFIER = world.datom.earthmoon.ios;
 				PRODUCT_MODULE_NAME = DatomWorld;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -281,7 +281,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.0;
-				OTHER_LDFLAGS = "$(JOLT_WGPU_ARCHIVE) $(CHEZ_IOS_ROOT)/tpb64l/boot/tpb64l/libkernel.a $(CHEZ_IOS_ROOT)/tpb64l/zlib/libz.a $(CHEZ_IOS_ROOT)/tpb64l/lz4/lib/liblz4.a $(CHEZ_IOS_PREFIX)/lib/libffi.a -framework UIKit -framework Foundation -framework Metal -framework QuartzCore -framework CoreGraphics -framework CoreFoundation -framework CoreVideo -framework IOSurface -framework IOKit -lobjc -lm";
+				OTHER_LDFLAGS = "$(SRCROOT)/../build/earth-moon-mobile/ios-sim/libearth_moon_hash.a $(JOLT_WGPU_ARCHIVE) $(CHEZ_IOS_ROOT)/tpb64l/boot/tpb64l/libkernel.a $(CHEZ_IOS_ROOT)/tpb64l/zlib/libz.a $(CHEZ_IOS_ROOT)/tpb64l/lz4/lib/liblz4.a $(CHEZ_IOS_PREFIX)/lib/libffi.a -framework UIKit -framework Foundation -framework Metal -framework QuartzCore -framework CoreGraphics -framework CoreFoundation -framework CoreVideo -framework IOSurface -framework IOKit -lobjc -lm";
 				PRODUCT_BUNDLE_IDENTIFIER = world.datom.earthmoon.ios;
 				PRODUCT_MODULE_NAME = DatomWorld;
 				PRODUCT_NAME = "$(TARGET_NAME)";
