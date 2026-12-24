@@ -18,7 +18,7 @@
             [clojure.java.io :as io]
             [dao.host.bytes :as bytes]
             [dao.host.hash :as hash]
-            [dao.nao.wgpu :as gpu]
+            [dao.nao.wgpu.device :as gpu]
             [dao.nao.wgpu.flat-codec :as flat]
             [dao.postgraphics.p2-media :as media]
             [dao.stream :as stream]

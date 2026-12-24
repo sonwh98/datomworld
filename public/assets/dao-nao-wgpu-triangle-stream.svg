@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 680" width="1120" height="680" role="img" aria-labelledby="title desc">
   <title id="title">dao.nao.wgpu Stream Topology Across Jolt Platforms</title>
-  <desc id="desc">Dark-themed architecture diagram showing portable tutorial.triangle Clojure code appending plain-data GPU commands to an opaque write-only dao.stream/wgpu handle, a host-composed Jolt seam (dao.nao.wgpu.jolt, native/jolt-wgpu with wgpu-rs, and SDL3) running across macOS, Linux, Windows, Android, and iOS, and depositing immutable GPU facts onto :local/wgpu-facts for non-destructive cursor observation by both the triangle driver and independent peer observers.</desc>
+  <desc id="desc">Dark-themed architecture diagram showing portable tutorial.triangle Clojure code appending plain-data GPU commands to an opaque write-only dao.stream/wgpu handle, a host-composed Jolt seam (dao.nao.wgpu.native, native/jolt-wgpu with wgpu-rs, and SDL3) running across macOS, Linux, Windows, Android, and iOS, and depositing immutable GPU facts onto :local/wgpu-facts for non-destructive cursor observation by both the triangle driver and independent peer observers.</desc>
 
   <defs>
     <style>
@@ -79,14 +79,14 @@
   <text class="card-title" x="70" y="307">Opaque Host-Local Handle (<tspan class="card-mono" fill="#70b8e1">deftype / reify</tspan>)</text>
   <text class="body" x="70" y="328">Implements IDaoStreamDescriptor, IDaoStreamWriter, IDaoStreamClosable.</text>
   <text class="small" x="70" y="348">No :reader surface (GPU keeps no readable command log).</text>
-  <text class="tiny" x="70" y="372">(dao.stream/descriptor h) -> {:dao.stream/type :dao.stream/wgpu :dao.nao.wgpu/backend :wgpu-rs}</text>
+  <text class="tiny" x="70" y="372">(:dao.stream/descriptor (dao.stream/descriptor h)) -&gt; {:dao.stream/type :dao.stream/wgpu ...}</text>
 
   <!-- ==================== MIDDLE CENTER: FACTS STREAM ==================== -->
   <g filter="url(#shadow)">
     <rect x="556" y="256" width="332" height="136" rx="14" fill="url(#factsGrad)" stroke="#55c9cb" stroke-width="1.5"/>
     <rect x="556" y="256" width="332" height="6" rx="3" fill="#55c9cb"/>
   </g>
-  <text class="section-tag" x="576" y="284" fill="#55c9cb">FACTS STREAM · #{:reader :writer :closable}</text>
+  <text class="section-tag" x="576" y="284" fill="#55c9cb">FACTS STREAM · #{:reader} TO CALLERS</text>
   <text class="card-title" x="576" y="307"><tspan class="card-mono" fill="#67d8d5">:local/wgpu-facts</tspan></text>
   <text class="body" x="576" y="328">Retained append-only log of GPU outcomes:</text>
   <text class="tiny" x="576" y="349">:ready · :dispatched · :submitted · :presented</text>
@@ -119,7 +119,7 @@
     <rect x="48" y="452" width="1024" height="6" rx="3" fill="#e5a94c"/>
   </g>
   <text class="section-tag" x="72" y="480" fill="#e5a94c">HOST-COMPOSED JOLT SEAM · NATIVE BOUNDARY</text>
-  <text class="card-title" x="72" y="503"><tspan class="card-mono" fill="#f3c677">dao.nao.wgpu.jolt</tspan> -&gt; <tspan class="card-mono" fill="#f3c677">native/jolt-wgpu</tspan> (Rust <tspan class="card-mono" fill="#f3c677">wgpu =29.0.0</tspan>) + SDL3 3.4.x</text>
+  <text class="card-title" x="72" y="503"><tspan class="card-mono" fill="#f3c677">dao.nao.wgpu.native</tspan> -&gt; <tspan class="card-mono" fill="#f3c677">native/jolt-wgpu</tspan> (Rust <tspan class="card-mono" fill="#f3c677">wgpu =29.0.4</tspan>) + SDL3 3.4.x</text>
   <text class="body" x="72" y="525">Closes over :surfaces {:main &lt;OS surface&gt;}, :facts writer, and VRAM budgets · Single step owner in SDL_AppIterate</text>
 
   <!-- Mini Rendered Triangle Preview -->

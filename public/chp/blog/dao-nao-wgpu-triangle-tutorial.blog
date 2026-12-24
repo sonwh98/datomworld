@@ -97,7 +97,7 @@
                 :style "display: block;"
                 :aria-label "Open the dao.nao.wgpu stream topology diagram at full size"}
             [:img {:src "/assets/dao-nao-wgpu-triangle-stream.svg"
-                   :alt "dao.nao.wgpu stream topology: portable tutorial.triangle Clojure code appends plain-data commands to an opaque write-only GPU handle backed by a host-composed Jolt seam (dao.nao.wgpu.jolt, native/jolt-wgpu with wgpu-rs, and SDL3) across macOS, Linux, Windows, Android, and iOS, while hardware facts flow back onto :local/wgpu-facts for non-destructive cursor reads by both the triangle driver and peer observers."
+                   :alt "dao.nao.wgpu stream topology: portable tutorial.triangle Clojure code appends plain-data commands to an opaque write-only GPU handle backed by a host-composed Jolt seam (dao.nao.wgpu.native, native/jolt-wgpu with wgpu-rs, and SDL3) across macOS, Linux, Windows, Android, and iOS, while hardware facts flow back onto :local/wgpu-facts for non-destructive cursor reads by both the triangle driver and peer observers."
                    :width 1120
                    :height 680
                    :loading "lazy"
@@ -131,11 +131,13 @@
            [:code "close!"]
            " calls. Calling "
            [:code "(dao.stream/descriptor gpu-handle)"]
+           " returns an outcome envelope whose "
+           [:code ":dao.stream/descriptor"]
            " projects that live handle into a plain, serializable "
            [:strong "portable descriptor"]
            " map that names the stream with no OS pointers or window handles:"]
 
-          [:pre [:code "{:dao.stream/type       :dao.stream/wgpu\n :dao.stream/identity   :gpu/main\n :dao.nao.wgpu/backend  :wgpu-rs}"]]
+          [:pre [:code "{:dao.stream/outcome    :dao.stream/ok\n :dao.stream/identity   \"6f8c3d9a-...\"\n :dao.stream/descriptor {:dao.stream/type      :dao.stream/wgpu\n                         :dao.stream/identity  \"6f8c3d9a-...\"\n                         :dao.nao.wgpu/backend :wgpu-rs}}"]]
 
           [:p
            "Second, the host composes the transport entry up front by closing over the non-portable resources inside that opaque handle: the "
@@ -155,7 +157,11 @@
           [:p
            "Opening a GPU stream should feel like opening a file by name: you describe the device you want with plain metadata, without wiring internal dispatch tables or transport plumbing. "
            [:code "dao.nao.wgpu/open-gpu!"]
-           " takes a metadata map describing your desired GPU (power preference, backend, symbolic surface slot, and optional required features), sets up the "
+           " takes a selection map describing your desired GPU (backend, symbolic "
+           [:code ":surface"]
+           " slot backed by the host's "
+           [:code ":surfaces"]
+           " map, and optional required features or budgets), sets up the "
            [:code ":local/wgpu-facts"]
            " stream, mints a "
            [:code ":dao.stream/newest"]
@@ -163,37 +169,55 @@
            [:em "before"]
            " opening the GPU so you never miss the initial "
            [:code ":dao.nao.wgpu/ready"]
-           " fact, and returns the live "
+           " fact, and returns an outcome map containing the live "
            [:code ":gpu"]
-           " handle, "
+           " handle, read-only "
            [:code ":facts"]
-           " handle, and initial "
+           " reader handle, and initial "
            [:code ":cursor"]
            ":"]
 
-          [:pre [:code "(ns tutorial.triangle\n  (:require [dao.nao.wgpu :as wgpu]\n            [dao.stream :as stream]))\n\n;; Describe the GPU you want, just like opening a file by name\n(def gpu-session\n  (wgpu/open-gpu! {:power   :high-performance\n                   :surface :main\n                   :backend :wgpu-rs}))\n\n;; Returns immediately:\n;; {:gpu    <opaque GPU handle, #{:writer :closable}>\n;;  :facts  <facts stream handle, #{:reader :writer :closable}>\n;;  :cursor <initial cursor on :facts>}"]]
+          [:pre [:code "(ns tutorial.triangle\n  (:require [dao.nao.wgpu :as wgpu]\n            [dao.stream :as stream]))\n\n;; Describe the GPU you want, binding :main to the host window descriptor\n(def gpu-session\n  (wgpu/open-gpu! {:backend  :wgpu-rs\n                   :surface  :main\n                   :surfaces {:main host-window-descriptor}}))\n\n;; Returns immediately:\n;; {:dao.stream/outcome :dao.stream/ok\n;;  :gpu                <opaque GPU handle, #{:writer :closable}>\n;;  :facts              <facts reader handle, #{:reader}>\n;;  :cursor             <initial cursor on :facts>}"]]
 
           [:p
            "Nothing blocked. Even on a slow mobile GPU or a remote bridge, "
            [:code "wgpu/open-gpu!"]
-           " returns at once while adapter and device acquisition run asynchronously at the host boundary. If you append a draw command before the device is ready, "
+           " returns at once while adapter and device acquisition run at the host boundary. If you append a draw command before the device is ready, "
            [:code "dao.stream/append!"]
            " simply answers "
            [:code "{:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}"]
-           " without executing anything. (Advanced host compositions can also pass explicit "
-           [:code ":facts"]
-           ", "
+           " without executing anything. Notice that every named "
+           [:code ":surface"]
+           " must exist in "
            [:code ":surfaces"]
-           ", or "
+           " (otherwise validation returns "
+           [:code ":dao.stream/invalid-spec"]
+           "), and "
+           [:code ":facts"]
+           " exposes only a read-only "
+           [:code "#{:reader}"]
+           " view while the boundary retains sole write custody of "
+           [:code ":local/wgpu-facts"]
+           ". (Advanced host compositions can also pass explicit "
+           [:code ":facts"]
+           " or "
            [:code ":budgets"]
-           " keys when wiring custom boundaries.)"]
+           " keys; on the native "
+           [:code ":wgpu-rs"]
+           " backend, adapter limits are negotiated automatically and reported in "
+           [:code ":dao.nao.wgpu/ready"]
+           " rather than requested up front via "
+           [:code ":power"]
+           " or "
+           [:code ":limits"]
+           ".)"]
 
           [:h2 "3. Wait for :dao.nao.wgpu/ready using non-blocking polling"]
 
           [:p
-           "Every command you append to a "
+           "Every command processed by the "
            [:code "dao.nao.wgpu"]
-           " stream must carry three envelope keys: "
+           " boundary carries three envelope keys: "
            [:code ":dao.nao.wgpu/op"]
            ", "
            [:code ":dao.nao.wgpu/epoch"]
@@ -201,10 +225,14 @@
            [:code ":dao.nao.wgpu/request"]
            " (a checked 64-bit unsigned "
            [:code "[lo hi]"]
-           " pair so request numbers are exact on every runtime, including JavaScript)."]
+           " pair so request numbers are exact on every runtime, including JavaScript). While local stream handles can auto-fill "
+           [:code ":epoch"]
+           " and monotonic "
+           [:code ":request"]
+           " numbers when omitted, supplying them explicitly makes your producer deterministic across retries and device-loss epochs."]
 
           [:p
-           "To learn the active epoch, device limits, and presentation milestone, advance your facts cursor with "
+           "To learn the active epoch, device limits, and VRAM budget, advance your facts cursor with "
            [:code "stream/next"]
            " on each host tick until you observe "
            [:code ":dao.nao.wgpu/ready"]
@@ -215,9 +243,13 @@
           [:p
            "When the host boundary finishes acquiring the adapter and device, it deposits a fact like this onto "
            [:code ":local/wgpu-facts"]
-           ":"]
+           " (with per-surface presentation milestones such as "
+           [:code ":native-present-return"]
+           " reported later on "
+           [:code ":dao.nao.wgpu/presented"]
+           "):"]
 
-          [:pre [:code "{:dao.nao.wgpu/device       :gpu/main\n :dao.nao.wgpu/epoch        1\n :dao.nao.wgpu/event        :dao.nao.wgpu/ready\n :dao.nao.wgpu/limits       {:max-texture-dimension-2d 8192}\n :dao.nao.wgpu/features     #{}\n :dao.nao.wgpu/budget-bytes [536870912 0]\n :dao.nao.wgpu/milestone    :native-present-return}"]]
+          [:pre [:code "{:dao.nao.wgpu/device       \"6f8c3d9a-...\"\n :dao.nao.wgpu/epoch        1\n :dao.nao.wgpu/event        :dao.nao.wgpu/ready\n :dao.nao.wgpu/limits       {:max-texture-dimension-2d 8192}\n :dao.nao.wgpu/features     #{}\n :dao.nao.wgpu/budget-bytes [536870912 0]\n :dao.nao.wgpu/milestone    :none}"]]
 
           [:p
            "Now you hold "
@@ -322,7 +354,13 @@
            [:code "dao.stream/next"]
            " never block, your triangle program is a pure step function driven by the host shell's frame tick (such as "
            [:code "SDL_AppIterate"]
-           " on Jolt). On each tick, it drains facts, advances its state machine, and appends pending commands, retaining any command if "
+           " on Jolt). On Jolt, the host shell also calls "
+           [:code "(dao.nao.wgpu/poll! gpu)"]
+           " once per tick so native completions and readbacks continue to drain onto "
+           [:code ":local/wgpu-facts"]
+           " even between appends. Then "
+           [:code "step-triangle!"]
+           " drains facts, advances its state machine, and appends pending commands, retaining any command if "
            [:code "append!"]
            " returns "
            [:code ":dao.stream/full"]
@@ -376,7 +414,7 @@
            " mentions macOS, Linux, Windows, Android, or iOS. All platform variation is isolated inside the thin host shell that opens the SDL3 window, hands the native surface handle to "
            [:code "native/jolt-wgpu"]
            " (wrapping Rust "
-           [:code "wgpu =29.0.0"]
+           [:code "wgpu =29.0.4"]
            "), and backs "
            [:code "dao.nao.wgpu/open-gpu!"]
            " with the local "
@@ -518,9 +556,7 @@
            [:code "docs/design/dao.nao.wgpu.md"]
            ", superseding the earlier positional bytecode and external custodian stack. Today, "
            [:code "native/jolt-wgpu"]
-           " builds and probes against real Metal hardware on macOS and headless/Vulkan on Linux, compiles for "
-           [:code "aarch64-linux-android"]
-           ", and is transitioning from its layout-2 C-ABI seam to the minimal P3 batch ABI ("
+           " ships the minimal 8-function P3 batch ABI by default ("
            [:code "abi_version"]
            ", "
            [:code "last_error"]
@@ -536,6 +572,18 @@
            [:code "submit_batch"]
            ", and "
            [:code "poll_facts"]
+           "), wired directly into "
+           [:code "dao.nao.wgpu.native"]
+           " (with the older "
+           [:code "layout-2"]
+           " / "
+           [:code "legacy-abi"]
+           " surface kept behind opt-in Cargo features for legacy demos). It builds and probes against real Metal hardware on macOS and headless/Vulkan on Linux, and compiles for "
+           [:code "aarch64-linux-android"]
+           ", while the browser WebGPU seam lives in "
+           [:code "dao.nao.wgpu.web"]
+           " (awaiting default wiring into "
+           [:code "open-gpu!"]
            "). The iOS staticlib/UIKit and Windows D3D12/Win32 host legs plug into that exact same seam as their platform qualification gates close."]
 
           [:p
