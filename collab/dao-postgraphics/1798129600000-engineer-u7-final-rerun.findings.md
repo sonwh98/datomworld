@@ -188,3 +188,211 @@ Ran 23 tests containing 139 assertions.
 ```
 
 This clears HOLD #4 only. The remaining retirement work and the owner's §9.5 Mac run are still pending.
+
+## Completion check after HOLD #4 — HOLD #5 on surviving references
+
+Keep `ea2c05241` as the baseline. Do not merge `2acddd10f`. This section supersedes the earlier path count. All 31 manifest paths are absent. Git detects a 75% rename from lowering to Canvas because the CPU plan code moved. The GUI gate remains green.
+
+### Failed zero-reference gate
+
+After removal I updated the Android relay and host to the eight batch calls, removed obsolete asset attributes, and corrected the store audit path, browser label and iOS loader comment. The relay stub passed a local Clang syntax check. No Android device run or full Android host build was performed. The second scan still found 38 matches in 16 files. The W2 benchmarks depend on old record layouts, the window tests mock an obsolete renderer, and platform encoders still produce predecessor commands. These require coordinated producer and host changes. I stopped implementation and left the branch unmerged.
+
+The scan checks exact namespace names and deleted paths in tracked code and build files. Documentation, logs, collaboration records and the manifest are excluded. For example, the surviving wgpu.terminal namespace is distinct from the removed wgpu namespace. The following reproduces the grep on a clean checkout of the implementation commit.
+
+```sh
+git grep --cached -nIP 'src/cljs/dao/postgraphics/web/gpu\.cljs|src/cljs/dao/postgraphics/web/gpu/device\.cljs|src/cljs/dao/postgraphics/web/gpu/draw\.cljs|src/cljs/dao/postgraphics/web/gpu/lifecycle\.cljs|src/cljs/dao/postgraphics/web/gpu/resources\.cljs|src/cljs/dao/postgraphics/web/pipeline\.cljs|src/cljs/dao/postgraphics/web/wgsl\.cljs|src/cljc/dao/postgraphics/wgsl\.cljc|src/cljc/dao/postgraphics/binary\.cljc|src/cljc/dao/postgraphics/wgpu_renderer\.cljc|src/cljc/dao/postgraphics/mock_wgpu\.cljc|src/cljc/dao/postgraphics/lowering\.cljc|src/cljc/dao/postgraphics/validation\.cljc|src/jolt/dao/postgraphics/wgpu\.jolt|native/jolt\-wgpu/src/legacy\.rs|native/jolt\-wgpu/exports\-legacy\.darwin|native/jolt\-wgpu/src/ui\.wgsl|native/jolt\-wgpu/src/mesh\.wgsl|native/jolt\-wgpu/src/mesh_unlit\.wgsl|native/jolt\-wgpu/src/post\.wgsl|native/jolt\-wgpu/src/cascades\.wgsl|src/cljd/dao/postgraphics/flutter/gpu\.cljd|src/shaders/simple_mesh\.frag|src/shaders/simple_mesh\.vert|src/shaders/simple_mesh\.shaderbundle\.json|assets/shaders/simple_mesh\.shaderbundle|assets/shaders/simple_mesh\.shaderbundle\.sha256|bin/compile\-shaders\.sh|test/dao/postgraphics/binary_test\.cljc|test/dao/postgraphics/wgpu_dispatch_check\.jolt|test/dao/postgraphics/wgsl_test\.cljc|(?:dao\.postgraphics\.web\.gpu|dao\.postgraphics\.web\.gpu\.device|dao\.postgraphics\.web\.gpu\.draw|dao\.postgraphics\.web\.gpu\.lifecycle|dao\.postgraphics\.web\.gpu\.resources|dao\.postgraphics\.web\.pipeline|dao\.postgraphics\.web\.wgsl|dao\.postgraphics\.wgsl|dao\.postgraphics\.binary|dao\.postgraphics\.wgpu\-renderer|dao\.postgraphics\.mock\-wgpu|dao\.postgraphics\.lowering|dao\.postgraphics\.validation|dao\.postgraphics\.wgpu|dao\.postgraphics\.flutter\.gpu|dao\.postgraphics\.binary\-test|dao\.postgraphics\.wgpu\-dispatch\-check|dao\.postgraphics\.wgsl\-test)(?![\w.-])|legacy-abi|exports-legacy\.darwin|simple_mesh\.shaderbundle|wgpu_renderer\.|mock_wgpu\.|postgraphics/web/gpu[./]|postgraphics/flutter/gpu[.]|(?:src/|include_str!\(")(?:mesh|mesh_unlit|cascades|ui|post)\.wgsl' -- . ':!collab' ':!docs' ':!*.md' ':!*.log' ':!tools/u7-retirement-manifest.json' ':!orchestrator-logs'
+```
+
+Verbatim output
+
+```text
+.w5e/e3-prod-abi.clj:1:(require (quote [dao.postgraphics.binary :as b]) (quote [dao.postgraphics.wgpu :as gpu]))
+.w5e/e3-smoke.clj:1:(require (quote [dao.host.bytes :as bytes]) (quote [dao.postgraphics.binary :as b]) (quote [dao.postgraphics.wgpu :as gpu]))
+.w5e/w5e-e3.clj:2:         (quote [dao.postgraphics.binary :as b])
+.w5e/w5e-e3.clj:3:         (quote [dao.postgraphics.lowering :as lower])
+.w5e/w5e-e3.clj:6:         (quote [dao.postgraphics.wgpu :as gpu])
+bench/postgraphics/p0_w2.cljc:4:            [dao.postgraphics.binary :as b]
+bench/postgraphics/p0_w2.cljc:5:            [dao.postgraphics.lowering :as lower]
+bench/postgraphics/p0_w2.cljc:6:            [dao.postgraphics.mock-wgpu :as mock]
+bench/postgraphics/p0_w2.cljc:7:            [dao.postgraphics.wgpu-renderer :as renderer]
+bench/postgraphics/p2_w2.cljc:11:            [dao.postgraphics.binary :as binary]
+bench/postgraphics/p2_w2.cljc:12:            [dao.postgraphics.wgpu-renderer :as renderer]
+demo/postgraphics_input.cljc:11:            [dao.postgraphics.binary :as binary]
+demo/postgraphics_input.jolt:6:    [dao.postgraphics.binary :as binary]
+demo/postgraphics_input.jolt:7:    [dao.postgraphics.wgpu :as gpu]
+demo/postgraphics_input_check.cljc:6:  (:require [dao.postgraphics.binary :as binary]
+demo/postgraphics_input_check.cljc:10:            [dao.postgraphics.wgpu-renderer :as renderer]
+demo/postgraphics_mac.jolt:5:  (:require [dao.postgraphics.wgpu :as gpu] [dao.sdl3.sdl3 :as sdl]
+demo/postgraphics_mac.jolt:6:            [dao.postgraphics.binary :as binary]
+demo/postgraphics_mac.jolt:8:            [dao.postgraphics.wgpu-renderer :as renderer]
+test/datomworld/demo/window_resize_test.clj:3:            [dao.postgraphics.binary :as b]
+test/datomworld/demo/window_resize_test.clj:8:            [dao.postgraphics.wgpu-renderer :as renderer]
+test/datomworld/demo/windowed_skip_test.clj:5:            [dao.postgraphics.binary]
+test/datomworld/demo/windowed_skip_test.clj:8:            [dao.postgraphics.wgpu-renderer :as renderer]
+test/datomworld/demo/windowed_skip_test.clj:75:                              'lower 'dao.postgraphics.lowering
+test/datomworld/demo/windowed_skip_test.clj:77:                              'renderer 'dao.postgraphics.wgpu-renderer
+test/datomworld/demo/windowed_skip_test.clj:79:                              'binary 'dao.postgraphics.binary
+tools/chez-android/live-encode.clj:2:         (quote [dao.postgraphics.binary :as b])
+tools/chez-android/live-encode.clj:3:         (quote [dao.postgraphics.lowering :as lower])
+tools/chez-android/live-encode.clj:6:         (quote [dao.postgraphics.wgpu :as gpu])
+tools/earth-moon-android/render.clj:2:         (quote [dao.postgraphics.binary :as b])
+tools/earth-moon-android/render.clj:3:         (quote [dao.postgraphics.lowering :as lower])
+tools/earth-moon-android/render.clj:6:         (quote [dao.postgraphics.wgpu :as gpu])
+tools/earth-moon-app/encode.clj:3:         '[dao.postgraphics.binary :as b] '[dao.postgraphics.lowering :as lower]
+tools/earth-moon-linux/render.clj:18:         (quote [dao.postgraphics.binary :as b])
+tools/earth-moon-linux/render.clj:19:         (quote [dao.postgraphics.lowering :as lower])
+tools/earth-moon-linux/render.clj:22:         (quote [dao.postgraphics.wgpu :as gpu])
+tools/earth-moon-windows/render.clj:3:         '[dao.postgraphics.binary :as b]
+tools/earth-moon-windows/render.clj:4:         '[dao.postgraphics.lowering :as lower]
+```
+
+### Post-deletion verification
+
+`clojure -M:test -n yang.postgraphics.stage-test -n dao.stream.pipe-test -n dao.stream.flow-test`
+
+```text
+Ran 61 tests containing 535 assertions.
+0 failures, 0 errors.
+```
+
+`clojure -M:test -n dao.gui.compiler-world-test -n dao.gui.compiler-test`
+
+```text
+Ran 57 tests containing 388 assertions.
+0 failures, 0 errors.
+```
+
+`clojure -M:test -n dao.postgraphics.math-test -n dao.postgraphics.packing-test -n dao.postgraphics.raster-test -n dao.postgraphics.font-test -n dao.postgraphics.path-test`
+
+```text
+Ran 137 tests containing 865 assertions.
+0 failures, 0 errors.
+```
+
+`bb build:jolt-wgpu`
+
+```text
+   Compiling jolt-wgpu v0.1.0 (/Users/sto/workspace/datomworld-u7-final/native/jolt-wgpu)
+    Finished `release` profile [optimized] target(s) in 6.42s
+```
+
+`"$JOLT_HOME/bin/jolt" -Srepro -M:jolt:jolt-test test/dao/nao/wgpu_batch_check.jolt`
+
+```text
+P3U2_JOLT_CHECK [:dao.nao.wgpu/ready :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/readback-ready :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/presented :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/dispatched :dao.nao.wgpu/submitted :dao.nao.wgpu/completed :dao.nao.wgpu/readback-ready :dao.nao.wgpu/closed]
+```
+
+`bb src/dev/cljd_agg.clj --only dao.postgraphics.flutter-test,dao.postgraphics.flutter-cljd-test,dao.postgraphics.v3-compliance-repro-test`
+
+```text
+Compilation succeeded - I like when a plan comes together! 👨‍🦳 @21:38:22
+00:00 +16: All tests passed!
+```
+
+The CLJD run covered the three listed files and emitted dynamic warnings. Browser tests and other platform launchers remain unverified. The §9.5 Mac demo readback is pending the owner’s Mac run against the surviving path. No new pixel identity claim is made.
+
+### LOC evidence
+
+`python3 tools/u7-retirement-audit.py --dry-run ea2c05241`
+
+```text
+Projected gross deletion: 31 files, 12746 LOC, 1 binary
+```
+
+`python3 tools/u7-retirement-audit.py --audit ea2c05241 2acddd10f`
+
+```text
+Pow ledger verified at baseline: frozen browser baseline (exempt until retirement)
+Pow ledger verified at baseline: baked legacy native WGSL (deletion-class)
+Audited commits: ea2c052419a0a175b88d2c4b0901609003467390 -> 2acddd10f3b385ad2facfb239fd58574c2659783
+Manifest deletions: 31 files, 12746 LOC, 1 binary
+Changed-file LOC: 58430 before, 35476 after
+Actual whole-range LOC: -22954 net (1 binary changes)
+Pow ledger deletion paths absent. Native jolt-wgpu WGSL inventory empty.
+```
+
+Gross deletions matched the projection exactly. The whole range removed another 10,208 net lines through other changes. The audit ends at the implementation commit, before this findings update.
+
+### Manifest row status
+
+Done records the file action. A deletion does not certify migration of its callers. Partial rows identify remaining checks or work. No manifest deletion was skipped.
+
+| Action | Path | Status |
+|---|---|---|
+| delete | `src/cljs/dao/postgraphics/web/gpu.cljs` | Done |
+| delete | `src/cljs/dao/postgraphics/web/gpu/device.cljs` | Done |
+| delete | `src/cljs/dao/postgraphics/web/gpu/draw.cljs` | Done |
+| delete | `src/cljs/dao/postgraphics/web/gpu/lifecycle.cljs` | Done |
+| delete | `src/cljs/dao/postgraphics/web/gpu/resources.cljs` | Done |
+| delete | `src/cljs/dao/postgraphics/web/pipeline.cljs` | Done |
+| delete | `src/cljs/dao/postgraphics/web/wgsl.cljs` | Done |
+| delete | `src/cljc/dao/postgraphics/wgsl.cljc` | Done |
+| delete | `src/cljc/dao/postgraphics/binary.cljc` | Done |
+| delete | `src/cljc/dao/postgraphics/wgpu_renderer.cljc` | Done |
+| delete | `src/cljc/dao/postgraphics/mock_wgpu.cljc` | Done |
+| delete | `src/cljc/dao/postgraphics/lowering.cljc` | Done |
+| delete | `src/cljc/dao/postgraphics/validation.cljc` | Done |
+| delete | `src/jolt/dao/postgraphics/wgpu.jolt` | Done |
+| delete | `native/jolt-wgpu/src/legacy.rs` | Done |
+| delete | `native/jolt-wgpu/exports-legacy.darwin` | Done |
+| delete | `native/jolt-wgpu/src/ui.wgsl` | Done |
+| delete | `native/jolt-wgpu/src/mesh.wgsl` | Done |
+| delete | `native/jolt-wgpu/src/mesh_unlit.wgsl` | Done |
+| delete | `native/jolt-wgpu/src/post.wgsl` | Done |
+| delete | `native/jolt-wgpu/src/cascades.wgsl` | Done |
+| owner-delete | `src/cljd/dao/postgraphics/flutter/gpu.cljd` | Done |
+| owner-delete | `src/shaders/simple_mesh.frag` | Done |
+| owner-delete | `src/shaders/simple_mesh.vert` | Done |
+| owner-delete | `src/shaders/simple_mesh.shaderbundle.json` | Done |
+| owner-delete | `assets/shaders/simple_mesh.shaderbundle` | Done |
+| owner-delete | `assets/shaders/simple_mesh.shaderbundle.sha256` | Done |
+| owner-delete | `bin/compile-shaders.sh` | Done |
+| rewrite | `native/jolt-wgpu/probes/batch_abi_capability_matrix.rs` | Done |
+| rewrite | `src/cljc/dao/postgraphics/math.cljc` | Done |
+| rewrite | `src/cljc/dao/postgraphics/path.cljc` | Done |
+| rewrite | `src/cljc/dao/postgraphics/raster.cljc` | Done |
+| rewrite | `src/cljc/dao/postgraphics/constructed.cljc` | Done |
+| rewrite | `src/cljc/dao/sdl3/events.cljc` | Done |
+| rewrite | `native/jolt-wgpu/src/batch/ffi.rs` | Done |
+| rewrite | `native/jolt-wgpu/src/events.rs` | Done |
+| rewrite | `native/jolt-wgpu/src/surface.rs` | Done |
+| rewrite | `native/jolt-wgpu/probes/headless_readback.rs` | Done |
+| rewrite | `native/jolt-wgpu/README.md` | Done |
+| rewrite | `src/cljs/dao/postgraphics/web.cljs` | Done. Explicit batch device and default software shell. Browser run pending. |
+| rewrite | `src/cljs/dao/postgraphics/web/canvas.cljs` | Done |
+| rewrite | `src/cljd/dao/postgraphics/flutter.cljd` | Done |
+| rewrite | `src/cljd/dao/postgraphics/flutter/canvas.cljd` | Done |
+| rewrite | `src/cljd/dao/postgraphics/flutter/texture.cljd` | Done |
+| rewrite | `pubspec.yaml` | Done |
+| rewrite | `pubspec.lock` | Done |
+| rewrite | `android/app/src/main/AndroidManifest.xml` | Done |
+| rewrite | `src/jolt/dao/sdl3/sdl3.jolt` | Partial. SDL surface ownership retained. Standalone input and Mac demo callers still require the old API. |
+| rewrite | `src/cljc/dao/gui/compiler.cljc` | Done |
+| rewrite | `docs/design/dao.gui.v2.md` | Done |
+| rewrite | `src/cljc/dao/postgraphics/terminal.cljc` | Done |
+| rewrite | `native/jolt-wgpu/src/lib.rs` | Done |
+| rewrite | `native/jolt-wgpu/src/context.rs` | Done |
+| rewrite | `native/jolt-wgpu/src/replay.rs` | Done |
+| rewrite | `native/jolt-wgpu/Cargo.toml` | Partial. Batch targets retained. Platform probe migration remains unverified. |
+| rewrite | `native/jolt-wgpu/build.rs` | Done |
+| test-delete | `test/dao/postgraphics/binary_test.cljc` | Done |
+| test-migrate | `test/dao/postgraphics/flutter_cljd_test.cljd` | Done |
+| test-migrate | `test/dao/postgraphics/flutter_test.cljd` | Done |
+| test-migrate | `test/dao/postgraphics/font_test.cljc` | Done |
+| test-migrate | `test/dao/postgraphics/lowering_ordered_segments_test.cljc` | Done |
+| test-migrate | `test/dao/postgraphics/lowering_test.cljc` | Partial. Pure tests moved. Full effect and XR refusal correspondence remains unverified. |
+| test-keep | `test/dao/postgraphics/math_test.cljc` | Done with the manifest EPSILON import change only. Assertions retained. |
+| test-keep | `test/dao/postgraphics/packing_test.cljc` | Done |
+| test-migrate | `test/dao/postgraphics/path_test.cljc` | Done |
+| test-keep | `test/dao/postgraphics/raster_test.cljc` | Done |
+| test-migrate | `test/dao/postgraphics/terminal_async_accounting_test.cljc` | Done |
+| test-migrate | `test/dao/postgraphics/terminal_test.cljc` | Done. Existing cursor and transport cases retained unchanged. |
+| test-migrate | `test/dao/postgraphics/v3_compliance_repro_test.cljd` | Done |
+| test-migrate | `test/dao/postgraphics/w3_integration_test.cljc` | Done |
+| test-migrate | `test/dao/postgraphics/w3_oracle_test.cljc` | Done |
+| test-migrate | `test/dao/postgraphics/web/canvas_test.cljs` | Done. Browser run pending. |
+| test-migrate | `test/dao/postgraphics/web/gpu_test.cljs` | Partial. Texture refusal checks moved. Browser coverage of GPU features remains unverified. |
+| test-migrate | `test/dao/postgraphics/web_test.cljs` | Done. Browser run pending. |
+| test-delete | `test/dao/postgraphics/wgpu_dispatch_check.jolt` | Done |
+| test-migrate | `test/dao/postgraphics/wgpu_renderer_test.cljc` | Partial. Boundary and refusal checks moved. Case-by-case XR, external texture, MSAA and target lifecycle audit remains open. |
+| test-delete | `test/dao/postgraphics/wgsl_test.cljc` | Done |
