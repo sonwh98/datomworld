@@ -1,7 +1,7 @@
-# Earth/Moon mobile program digests
+# Earth/Moon demo program digests
 
-Only the Android headless demo and iOS simulator app put this directory's
-`dao/host/hash.jolt` first on their staged classpaths. Both use the BLAKE3
+The Android headless demo, iOS simulator app and Windows Earth/Moon launcher
+put this directory's `dao/host/hash.jolt` first on their classpaths. They use the BLAKE3
 program digest in `earth-moon-batch/install-program!` and the independent
 recomputation in WGPU command admission. The C entry point finishes reading
 the input before writing 32 bytes. The adapter copies into native storage
@@ -13,11 +13,14 @@ qualified desktop wrapper. An absent or broken desktop provider never
 selects this profile. Keep any new EVP consumer behind
 `dao.host.hash/qualified-library`.
 
-Both build scripts need `bb` on PATH. The first build fetches the archive in
+The build scripts need `bb` on PATH. The first build fetches the archive in
 `jolt-toolchain.edn` under `:native :blake3` unless already cached under
 `build/native/src`. The script verifies the archive before extraction.
 The portable C implementation uses no OpenSSL.
 
+* On Windows run `tools/earth-moon-windows/run.ps1` with x64 MSVC on PATH.
+  It builds `build/earth-moon-windows/earth_moon_hash.dll` and runs the probe
+  before rendering. The windowed demo uses the same DLL by default.
 * Android on macOS uses NDK 28.2.13676358 (or set `ANDROID_NDK_HOME`),
   the Rust `aarch64-linux-android` target and the launcher's existing Jolt
   runtime prerequisites. Set `ANDROID_WGPU_LIBRARY` to supply a batch ABI

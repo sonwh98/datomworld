@@ -28,8 +28,14 @@
   (when (empty? args)
     (fail! "usage: bb src/dev/jolt_win_demo.clj <demo-script> [args...]"))
   (let [[script & demo-args] args
-        repo (str (fs/absolutize "."))
+        repo (str (fs/normalize (fs/absolutize ".")))
         script-path (str (fs/absolutize script))
+        earth-moon? (contains? #{(fs/path repo "demo" "earth_moon_headless.jolt")
+                                 (fs/path repo "demo" "earth_moon_windows.jolt")
+                                 (fs/path repo "tools" "earth-moon-mobile" "probe.jolt")}
+                               (fs/normalize script-path))
+        hash-library (or (System/getenv "EARTH_MOON_HASH_LIBRARY")
+                         (str (fs/path repo "build" "earth-moon-windows" "earth_moon_hash.dll")))
         jolt-home (or (System/getenv "JOLT_HOME")
                       (str (fs/path repo "build" "tools" "jolt")))
         chez (find-chez)
@@ -44,6 +50,9 @@
       (fail! "Jolt checkout not found at " jolt-home " (set JOLT_HOME or clone build/tools/jolt)"))
     (when-not (and chez (fs/exists? chez))
       (fail! "threaded Chez Scheme (scheme.exe) not found (set JOLT_CHEZ or add scheme.exe to PATH)"))
+    (when (and earth-moon? (not (fs/regular-file? hash-library)))
+      (fail! "Earth/Moon hash library missing at " hash-library
+             " (run tools/earth-moon-windows/run.ps1 or set EARTH_MOON_HASH_LIBRARY)"))
     (when-not (fs/exists? wgpu-dll)
       (fail! "jolt_wgpu.dll not found at " wgpu-dll " (run cargo build --release --locked --features test-readback in native/jolt-wgpu)"))
     (when (and (not headless?) (not (fs/exists? sdl3-dll)))
@@ -51,14 +60,18 @@
     (let [res (apply p/shell
                      {:dir jolt-home
                       :continue true
-                      :extra-env {"JOLT_PWD" repo
-                                  "JOLT_HOME" jolt-home
-                                  "JOLT_CHEZ" chez
-                                  "JOLT_AOT_CACHE" "0"
-                                  "JOLT_WGPU_LIBRARY" wgpu-dll
-                                  "JOLT_SDL3_LIBRARY" sdl3-dll}}
+                      :extra-env (cond-> {"JOLT_PWD" repo
+                                          "JOLT_HOME" jolt-home
+                                          "JOLT_CHEZ" chez
+                                          "JOLT_AOT_CACHE" "0"
+                                          "JOLT_WGPU_LIBRARY" wgpu-dll
+                                          "JOLT_SDL3_LIBRARY" sdl3-dll}
+                                   earth-moon?
+                                   (assoc "EARTH_MOON_HASH_LIBRARY"
+                                          (str (fs/absolutize hash-library))))}
                      chez "--script" (str (fs/path "host" "chez" "cli.ss"))
-                     "-Srepro" "-M:jolt" script-path demo-args)]
+                     "-Srepro" (if earth-moon? "-M:jolt:earth-moon-hash" "-M:jolt")
+                     script-path demo-args)]
       (System/exit (:exit res)))))
 
 
