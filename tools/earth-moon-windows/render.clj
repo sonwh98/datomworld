@@ -16,7 +16,18 @@
     (b/check! (ImageIO/write image "png" file) "Missing PNG writer")))
 
 
-(doseq [tick [0 120]]
+(defn capture
+  [tick]
   (let [pixels (Files/readAllBytes (.toPath (io/file out (str "earth-moon-gpu-tick" tick ".rgba"))))]
-    (b/check! (= (* width height 4) (alength pixels)) "Short capture")
-    (save! tick pixels)))
+    (b/check! (= (* width height 4) (alength pixels)) (str "Invalid capture size at tick " tick))
+    pixels))
+
+
+;; The shared Jolt driver checks each frame against the pixel oracle.
+;; Compare the raw readbacks before publishing either PNG.
+(let [start (capture 0)
+      end (capture 120)]
+  (b/check! (not (java.util.Arrays/equals ^bytes start ^bytes end)) "Identical frames")
+  (save! 0 start)
+  (save! 120 end)
+  (println "EARTH_MOON_WINDOWS motion=PASS frames=2 readback=offscreen textures=procedural"))

@@ -58,7 +58,10 @@
                                   "JOLT_WGPU_LIBRARY" wgpu-dll
                                   "JOLT_SDL3_LIBRARY" sdl3-dll}}
                      chez "--script" (str (fs/path "host" "chez" "cli.ss"))
-                     "-Srepro" "-M:jolt" script-path demo-args)]
+                     "-Srepro" (if (and headless? (= (fs/file-name script) "earth_moon_headless.jolt"))
+                                 "-M:jolt:earth-moon-hash"
+                                 "-M:jolt")
+                     script-path demo-args)]
       (System/exit (:exit res)))))
 
 

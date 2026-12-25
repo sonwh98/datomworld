@@ -84,6 +84,12 @@
                                         orbit? (assoc :camera/orbit (orbit-camera!))))
       ctx (batch/open-device! nil)]
   (try
+    ;; Read the ready fact before configure! drains it. The batch wire tag
+    ;; for Backend::Dx12 is 3 (native/jolt-wgpu/src/batch.rs).
+    (when (some #{"--require-dx12"} *command-line-args*)
+      (let [adapter (some :dao.nao.wgpu/adapter @(:facts ctx))]
+        (println "EARTH_MOON_ADAPTER" adapter)
+        (b/check! (= 3 (:backend adapter)) "Expected a DX12 adapter")))
     (batch/configure! ctx state metrics)
     (batch/install-program! ctx)
     (batch/put! ctx :output {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :rgba8unorm
