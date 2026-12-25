@@ -54,16 +54,30 @@
                  events)
        (not-any? #(= :dao.nao.wgpu/lost (:dao.nao.wgpu/event %)) events)))
 
+(defn stale-refusal? [events]
+  ;; Surface acquisition returns OUTDATED whenever macOS resizes, moves or
+  ;; minimizes the window (routine at startup). The transient stale refusal is
+  ;; retryable on the next tick and must not crash the demo. A persistent
+  ;; :stale loop (generation mismatch = demo bug) is bounded by the caller.
+  (and (some #(and (= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %))
+                   (= :stale (:dao.nao.wgpu/reason %)))
+             events)
+       (not-any? #(and (= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %))
+                       (not= :stale (:dao.nao.wgpu/reason %)))
+                 events)
+       (not-any? #(= :dao.nao.wgpu/lost (:dao.nao.wgpu/event %)) events)))
+
 (defn send!
   ([{:keys [device facts] :as ctx} command] (send! ctx command nil))
-  ([{:keys [device facts]} command {:keys [allow-occluded]}]
+  ([{:keys [device facts]} command {:keys [allow-occluded allow-stale]}]
   (reset! facts [])
   (let [result (stream/append! device command)]
     (loop [n 0]
       (let [events @facts
             has? (fn [k] (some #(= k (:dao.nao.wgpu/event %)) events))]
         (cond
-          (and allow-occluded (occlusion-refusal? events)) events
+          (or (and allow-occluded (occlusion-refusal? events))
+              (and allow-stale (stale-refusal? events))) events
           (or (not= :dao.stream/ok (:dao.stream/outcome result))
               (has? :dao.nao.wgpu/refused) (has? :dao.nao.wgpu/lost) (> n 5000))
           (throw (ex-info "GPU command failed" {:op (:dao.nao.wgpu/op command) :id (:dao.nao.wgpu/id command)
@@ -158,11 +172,23 @@
         command (cond-> {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/steps steps}
                   (not offscreen) (assoc :dao.nao.wgpu/present? true :dao.nao.wgpu/attempt [:frame req]
                                          :dao.nao.wgpu/surface {:slot :main :generation (:surface-generation @state)}))
-        facts (send! ctx command {:allow-occluded true})]
-    (if (occlusion-refusal? facts)
+        facts (send! ctx command {:allow-occluded true :allow-stale true})]
+    (cond
+      (occlusion-refusal? facts)
       (do (swap! state update :skipped-frames (fnil inc 0)) :skipped)
+      (stale-refusal? facts)
+      (do (swap! state update :skipped-frames (fnil inc 0))
+          (swap! state update :stale-skips (fnil inc 0))
+          (println (str "EARTH_MOON_STALE_SKIP seq=" (:dao.nao.wgpu/request
+                          (first (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) facts)))))
+          (if (> (get @state :stale-skips 0) 50)
+            (throw (ex-info "Persistent stale refusals (surface generation mismatch?)"
+                            {:facts facts}))
+            :skipped))
+      :else
       (do (when-not (or offscreen (some #(= :ok (:dao.nao.wgpu/result %)) facts))
             (throw (ex-info "Presentation failed" {:facts facts})))
+          (swap! state assoc :stale-skips 0)
           :presented))))
 
 (defn readback! [ctx width height]
