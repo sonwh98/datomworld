@@ -182,8 +182,18 @@
                              :dao.nao.wgpu/usage #{:render-attachment :copy-src}})
           (swap! state assoc :offscreen true)
           (runner/reset-scene! 0)
-          (when-not (= :presented (:last-outcome (step! binding)))
-            (throw (ex-info "Offscreen oracle frame did not present" {})))
+          ;; Pre-U7 semantics: the first present races startup occlusion/stale
+          ;; surface states. Retry the oracle frame (bounded) until it presents;
+          ;; the oracle must still present a REAL frame or fail loudly.
+          (let [oracle-retry (fn retry [n]
+                               (let [outcome (:last-outcome (step! binding))]
+                                 (if (= :presented outcome)
+                                   outcome
+                                   (if (pos? n)
+                                     (recur (dec n))
+                                     (throw (ex-info "Offscreen oracle frame did not present"
+                                                     {:attempts 300 :last-outcome outcome}))))))]
+            (oracle-retry 300))
           (let [{:keys [pixel-width pixel-height]} (:metrics @state)
                 pixels (batch/readback! ctx pixel-width pixel-height)
                 gpu-ppm (str tmp-dir "/earth-moon-gpu-tick0.ppm")
