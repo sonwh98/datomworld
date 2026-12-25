@@ -31,6 +31,9 @@
    :max_storage_buffer_binding_size 134217728})
 
 
+(def max-consecutive-occlusion-skips 10000)
+
+
 (defn open-device! [window]
   (let [events (atom [])
         facts (reify stream/IDaoStreamWriter
@@ -164,8 +167,13 @@
       (refusals/occlusion-refusal? facts)
       (do (swap! state update :skipped-frames (fnil inc 0))
           (swap! state update :occluded (fnil inc 0))
-          (if (> (get @state :occluded 0) 50)
-            (throw (ex-info "Persistent occlusion refusals" {:facts facts}))
+          (swap! state update :occluded-skips (fnil inc 0))
+          (if (> (get @state :occluded-skips 0) max-consecutive-occlusion-skips)
+            (throw (ex-info "Persistent occlusion refusals"
+                            {:facts facts
+                             :occluded (get @state :occluded 0)
+                             :occluded-skips (get @state :occluded-skips 0)
+                             :cap max-consecutive-occlusion-skips}))
             :skipped))
       (or outdated (refusals/stale-refusal? facts))
       (do (swap! state update :skipped-frames (fnil inc 0))
@@ -181,7 +189,7 @@
       :else
       (do (when-not (or offscreen (some #(= :ok (:dao.nao.wgpu/result %)) facts))
             (throw (ex-info "Presentation failed" {:facts facts})))
-          (swap! state assoc :stale-skips 0)
+          (swap! state assoc :stale-skips 0 :occluded-skips 0)
           :presented))))
 
 (defn readback! [ctx width height]
