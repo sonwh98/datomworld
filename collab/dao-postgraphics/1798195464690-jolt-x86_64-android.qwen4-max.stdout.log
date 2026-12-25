@@ -1,0 +1,35 @@
+⚠ SAFE MODE — all customizations disabled (hooks, extensions, skills, MCP servers, QWEN.md). Restart without --safe-mode to resume normal operation.
+# Report: jolt x86_64-android on shiva
+
+**Verdict: `FEASIBLE-NEEDS-WORK`** — every prerequisite checks out statically, but **nothing could be executed: `run_shell_command` is disabled in this session**, so no docker/sdkmanager/build/emulator command (and no `timeout …` run) was possible. No tracked files edited, no commits. Evidence written to `/tmp/jolt-x86_64-android/REPORT.md` and `collab/dao-postgraphics/1798195464690-jolt-x86_64-android.qwen.findings.md` (new untracked files only).
+
+## Evidence (read-only inspection + one Docker Hub API fetch)
+
+**1. Build path is architecture-neutral → x86_64 works by the same CI route**
+- `ci/termux-build.sh`: apt-installs `ncurses libuuid libiconv` (+clang/make/git/…), `make jolt-release`, NEEDED allowlist `libc|libm|libdl|libiconv|libuuid|libncursesw?`, smokes, outputs `target/release/jolt`. No arch-specific code.
+- Bionic detection asks the compiler, not the arch: `Makefile:32` and `build.ss:184-189` (`cc -dumpmachine` contains `android`). `provision-chez.sh` builds pinned Chez 10.4.1 with host cc, `LIBS=-liconv` on `*android*`, reads the workarea tag from the generated Makefile (`ti3le` on x86_64). `libandroid-posix-semaphore` is a Termux package needed by `libuuid.so` (per the 1797726800000 bootstrap findings), not by jolt itself.
+- **No upstream x86_64-android release exists** (release.yml matrix = aarch64 only) → source build required. Vendored tree `build/tools/jolt` @ `f22df3c70`, vendor submodules populated.
+
+**2. Docker: yes for sto, no sudo (static proof)**
+- `/etc/group`: `docker:x:999:sto`; `/var/run/docker.pid` = `2273` (daemon up). sto also in `kvm`/`render` (emulator accel).
+- Docker Hub API (HTTP 200): `termux/termux-docker` tags = `latest, i686, arm, aarch64,` **`x86_64`** (updated 2026-12-13, ~49 MB). CI pattern to reuse: `tests.yml:141-146` entrypoint override creating `/tmp`.
+
+**3. SDK/AVD gaps (the real blockers to execution)**
+- Present: emulator 37.3.10, platform-tools, cmdline-tools 1.0, NDK 27.0.12077973 with `linux-x86_64/bin/x86_64-linux-android28-clang`.
+- **Missing: `platforms`, `build-tools`, and ALL `system-images`** — both x86_64 AVDs reference uninstalled images (`android-34/google_apis/x86_64` for Pixel_3a_API_34; android-33 for pixel6pro). The emulator cannot boot today.
+- rustup stable has **no Android std at all** (host + wasm32-wasip1 only) → `rustup target add x86_64-linux-android`. Gradle 8.14, JDK 17/21 (mise), bb 1.13.225 all present.
+
+**4. Launcher `build.sh` x86_64 blockers (exact lines; env vars that already work)**
+- Hardcoded: L34 `ABI=arm64-v8a`; L54 Darwin-only gate; L60/L69/L93/L96 `prebuilt/darwin-x86_64/bin/aarch64-linux-android28-clang`/`llvm-nm`/`llvm-readelf`; L88-90 `cargo-target/aarch64-linux-android/…`; `app/build.gradle.kts` L17-19 `abiFilters += "arm64-v8a"`.
+- Env-overridable, no edit: `ANDROID_JOLT` (L39), `ANDROID_JOLT_LIBS` (L40), `EARTHMOON_CDYLIB` (skips cdylib build), `ANDROID_NDK_HOME`, `ANDROID_HOME` (L45), `JAVA_HOME` (L46), `GRADLE`. Soname-rename/lib copies (L110-129) are arch-neutral; checks stay 8 exports + 0x4000 LOAD align.
+- Readback gate `run.sh`: overrides exist, but it auto-starts `-avd myandroid` (absent on shiva) and unconditionally calls `tools/earth-moon-mobile/build.sh android`, which hardcodes NDK **28.2.13676358**, `darwin-x86_64`, aarch64 → needs **patched /tmp copies** (tracked files stay untouched).
+
+## Exact next steps (full bounded runbook in the REPORT)
+
+1. `JAVA_HOME=…/mise/installs/java/21.0.2 timeout 900 sdkmanager "platforms;android-36" "build-tools;36.0.0" "system-images;android-34;google_apis;x86_64"`
+2. `cp -R build/tools/jolt /tmp/jolt-x86_64-android/src`; `timeout 3600 docker run --rm --entrypoint /system/bin/sh -v …:/src termux/termux-docker:x86_64 -c 'mkdir -p /tmp && chmod 1777 /tmp && exec /entrypoint.sh sh /src/ci/termux-build.sh'`; extract the 4 Termux libs from the image (`cp -L`) or via binary-x86_64 `.deb` SHA256 chain.
+3. `rustup target add x86_64-linux-android`; cargo cdylib `--target x86_64-linux-android --features test-readback` with NDK 27 linker env + `RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384`, target dir under /tmp (outside `mise exec`).
+4. Pre-start `emulator -avd Pixel_3a_API_34 -gpu host` (fallback `swiftshader_indirect`); run patched /tmp gate copies with `ANDROID_JOLT/ANDROID_JOLT_LIBS/ANDROID_WGPU_LIBRARY/ANDROID_SERIAL=emulator-5554`; expect `readback=PASS device-pull=ok`.
+5. Optional interactive APK: /tmp copy of the launcher dir with the line changes above, `build.sh run`.
+
+**Main risk:** CI proves this termux route on aarch64 only; x86_64 shares the scripts and Chez's ti3le sources — high confidence, but unexecuted here. Re-run this task in a session with shell access to convert `FEASIBLE-NEEDS-WORK` into `FEASIBLE-BUILT`.
