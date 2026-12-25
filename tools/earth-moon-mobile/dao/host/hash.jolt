@@ -1,5 +1,5 @@
 (ns dao.host.hash
-  "Earth/Moon mobile classpath only. The pinned portable BLAKE3 reference
+  "Earth/Moon mobile and Windows demo classpaths only. The pinned portable BLAKE3 reference
    supports program admission. No qualified OpenSSL provider is available."
   (:require [dao.host.bytes :as bytes]
             [jolt.ffi :as ffi]))

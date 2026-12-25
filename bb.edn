@@ -66,7 +66,7 @@
                         "demo:earth-moon-mac" *command-line-args*)))}
 
   demo:earth-moon-win
-  {:doc "Shared Earth/Moon scene through Jolt + Win32/D3D12 on Windows; --frames N (600), --auto-close. Pure Babashka (no bash); requires jolt_wgpu.dll, jolt_win32.dll, threaded Chez Scheme, and build/tools/jolt."
+  {:doc "Shared Earth/Moon scene through Jolt + Win32/D3D12 on Windows; --frames N (600), --auto-close. Pure Babashka (no bash); requires earth_moon_hash.dll (tools/earth-moon-windows/run.ps1), jolt_wgpu.dll, jolt_win32.dll, threaded Chez Scheme, and build/tools/jolt."
    :task (System/exit
           (:exit (apply shell {:continue true} "bb" "src/dev/jolt_win_demo.clj"
                         "demo/earth_moon_windows.jolt" *command-line-args*)))}
