@@ -6,9 +6,12 @@
             [datomworld.demo.earth-moon-mac :as mac]
             [datomworld.demo.earth-moon-scene :as scene]))
 
+
 (def asset-sizes {:earth [1024 512] :moon [512 256]})
 
-(defn textures [replies]
+
+(defn textures
+  [replies]
   (let [entries
         (mapv (fn [[id [w h]]]
                 (let [{:keys [status data]} (get replies id)]
@@ -22,25 +25,34 @@
               asset-sizes)]
     (if (every? some? entries) (into {} entries) {})))
 
-(defn initial []
+
+(defn initial
+  []
   {:phase :new :epoch 0 :serial 0 :pending {} :presented-count 0 :skipped-count 0})
 
-(defn reader [handle]
+
+(defn reader
+  [handle]
   (let [result (stream/cursor handle stream/anchor-oldest)]
     (or (:dao.stream/cursor result) (throw (ex-info "Cannot open stream cursor" result)))))
 
-(defn emit! [handle value]
+
+(defn emit!
+  [handle value]
   (let [result (stream/append! handle value)]
     (when-not (= :dao.stream/ok (:dao.stream/outcome result))
       (throw (ex-info "Earth/Moon stream rejected payload" result)))))
 
-(defn frame [state]
-  (let [{:keys [seconds camera]} (get-in state [:input :playback])]
-    (scene/frame-from-seconds seconds
-                              {:earth-tex :earth :moon-tex :moon :ring-tex :ring
-                               :camera/orbit (scene/normalize-orbit camera)})))
 
-(defn request [state op data]
+(defn frame
+  ([state] (frame state {:earth-tex :earth :moon-tex :moon :ring-tex :ring}))
+  ([state textures]
+   (let [{:keys [seconds camera]} (get-in state [:input :playback])]
+     (scene/frame-from-seconds seconds (assoc textures :camera/orbit (scene/normalize-orbit camera))))))
+
+
+(defn request
+  [state op data]
   (let [id (inc (:serial state))
         close? (= op :earth-moon/close)]
     (when-not (or (and (= :new (:phase state)) (= op :earth-moon/open))
@@ -66,7 +78,9 @@
            (assoc-in [:pending id] request))
        request])))
 
-(defn consume [state {:keys [fact id epoch metrics packet time-ms status scripted-seconds] :as value}]
+
+(defn consume
+  [state {:keys [fact id epoch metrics packet time-ms status scripted-seconds] :as value}]
   (if (= fact :earth-moon/reply)
     (if-let [{:keys [op frame] :as req} (get-in state [:pending id])]
       (if (= epoch (:epoch req) (:epoch state))
@@ -75,7 +89,7 @@
             :earth-moon/open
             (if (= status :ready)
               (assoc state :phase :ready :metrics metrics :available? true
-                     :input (input/initial metrics {:drag-action :orbit}))
+                     :input (input/initial metrics {:drag-action (or (:drag-action req) :orbit)}))
               (assoc state :phase status))
             :earth-moon/close (assoc state :phase (if (= status :closed) :closed :close-failed))
             :earth-moon/render
@@ -95,11 +109,11 @@
     (if (= :ready (:phase state))
       (case fact
         :earth-moon/surface (if (> epoch (:epoch state))
-                               (-> state
-                                   (assoc :epoch epoch :metrics metrics :available? (:available? value))
-                                   (dissoc :last-offscreen))
-                               state)
-        :earth-moon/stop (assoc state :stop? true)
+                              (-> state
+                                  (assoc :epoch epoch :metrics metrics :available? (:available? value))
+                                  (dissoc :last-offscreen))
+                              state)
+        :earth-moon/stop (if (= epoch (:epoch state)) (assoc state :stop? true) state)
         :earth-moon/input
         (if (and (= epoch (:epoch state)) (not (:stop? state)))
           (if (and (= :input/keyboard (:input/kind packet)) (= :down (:phase packet))
@@ -108,15 +122,16 @@
             (update state :input input/admit packet))
           state)
         :earth-moon/tick (if (= epoch (:epoch state))
-                          (-> state
-                              (update-in [:input :playback] input/advance-playback
-                                         (if (:available? state) (- time-ms (:tick state time-ms)) 0))
-                              (assoc :tick time-ms)
-                              (cond-> (and (= :offscreen (:mode state)) (some? scripted-seconds))
-                                (assoc-in [:input :playback :seconds] scripted-seconds)))
-                          state)
+                           (-> state
+                               (update-in [:input :playback] input/advance-playback
+                                          (if (:available? state) (- time-ms (:tick state time-ms)) 0))
+                               (assoc :tick time-ms)
+                               (cond-> (and (= :offscreen (:mode state)) (some? scripted-seconds))
+                                 (assoc-in [:input :playback :seconds] scripted-seconds)))
+                           state)
         state)
       state)))
+
 
 (defn capture-oracle
   ([capture] (capture-oracle capture false))
@@ -128,6 +143,7 @@
      {:lit nil :shadow nil :hemisphere false :texture-tint false :pass? false
       :oracle :insufficient-hemisphere-samples}
      (mac/pixel-oracle lowered pixels width height))))
+
 
 (defn drain!
   "Drive the portable input runtime between ordered boundary facts."
@@ -147,7 +163,9 @@
           (recur (assoc next-state :fact-cursor (:dao.stream/cursor result))))
         (throw (ex-info "Earth/Moon fact read failed" result))))))
 
-(defn close-input! [state]
+
+(defn close-input!
+  [state]
   (when-let [gui (:input state)]
     (try (input/teardown! gui)
          (finally (input/close-runtime! gui)))))

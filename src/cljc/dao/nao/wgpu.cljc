@@ -10,7 +10,9 @@
             [dao.nao.wgpu.mock :as mock]
             [dao.stream :as stream]
             [dao.stream.flow :as flow]
-            #?(:jolt [dao.nao.wgpu.library :refer [library]]))
+            #?(:jolt [dao.nao.wgpu.library :refer [library]])
+            #?(:cljs [dao.nao.wgpu.web :as web])
+            #?(:cljd [dao.nao.wgpu.native :as native]))
   #?(:cljs (:require-macros [dao.nao.wgpu :refer [pipe]])))
 
 
@@ -62,10 +64,30 @@
      ((native 'dao.nao.wgpu.native/open-stream) options)))
 
 
+#?(:cljs (defn open-stream
+           [options]
+           (web/open-stream options)))
+
+
+#?(:cljd (defn open-stream
+           [options]
+           (native/open-stream options)))
+
+
 #?(:jolt
    (defn poll!
      [handle]
      ((native 'dao.nao.wgpu.native/poll!) handle)))
+
+
+#?(:cljs (defn poll!
+           [_handle]
+           nil))
+
+
+#?(:cljd (defn poll!
+           [handle]
+           (native/poll! handle)))
 
 
 #?(:jolt
@@ -74,11 +96,19 @@
      ((native 'dao.nao.wgpu.native/create!) selection facts)))
 
 
+#?(:cljd (defn- create-native!
+           [selection facts]
+           (native/create! selection facts)))
+
+
 (defn open-gpu!
   "Open a logical GPU and return its writer/closable and initial facts cursor."
   ([selection]
    (open-gpu! selection
               #?(:jolt (if (.exists (java.io.File. ^String library))
+                         {:wgpu-rs create-native! :headless create-native!}
+                         {})
+                 :cljd (if (native/available?)
                          {:wgpu-rs create-native! :headless create-native!}
                          {})
                  :default {})))

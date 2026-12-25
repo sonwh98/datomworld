@@ -1389,7 +1389,12 @@
                              (and (not= :failed (:status p))
                                   (string? data) (<= (count data) (* 2 command/blob-max))
                                   (= (:length descriptor) (word/from-number (data-length data)))
-                                  (base64/text? data))))
+                                  #?(:cljd
+                                     ;; Dart's repeated four-character group overflows
+                                     ;; the regexp stack on full-frame readbacks.
+                                     (and (zero? (rem (count data) 4))
+                                          (boolean (re-matches #"^[A-Za-z0-9+/]*={0,2}$" data)))
+                                     :default (base64/text? data)))))
                   [(assoc-in s [:pending request :readback-evidence] f) [] []]
                   [s [] []]))
               :dao.nao.wgpu/presented

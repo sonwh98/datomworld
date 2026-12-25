@@ -1,0 +1,104 @@
+(ns dao.nao.wgpu.native-smoke-test
+  (:require ["dart:convert" :as convert]
+            ["dart:core" :as dart]
+            [clojure.test :refer [deftest is]]
+            [dao.host.bytes :as bytes]
+            [dao.nao.wgpu :as gpu]
+            [dao.nao.wgpu.native :as native]
+            [dao.stream :as stream]))
+
+
+(defn- drain!
+  [facts cursor]
+  (loop [events []]
+    (let [result (stream/next facts @cursor)]
+      (if (= :dao.stream/ok (:dao.stream/outcome result))
+        (do (reset! cursor (:dao.stream/cursor result))
+            (recur (conj events (:dao.stream/value result))))
+        events))))
+
+
+(defn- await-facts!
+  [device collect! expected]
+  (let [clock (doto (dart/Stopwatch.) (.start))]
+    (loop [events []]
+      (gpu/poll! device)
+      (let [events (into events (collect!))
+            seen (set (map :dao.nao.wgpu/event events))]
+        (if (or (every? seen expected)
+                (some seen [:dao.nao.wgpu/refused :dao.nao.wgpu/lost])
+                (>= (.-elapsedMilliseconds clock) 2000))
+          events
+          (recur events))))))
+
+
+(defn- append!
+  [device command]
+  (is (= :dao.stream/ok (:dao.stream/outcome (stream/append! device command)))))
+
+
+(deftest live-native-transport
+  (if (native/available?)
+    (let [{:keys [gpu facts cursor] :as opened} (gpu/open-gpu! {:backend :wgpu-rs})
+          position (atom cursor)]
+      (is (= :dao.stream/ok (:dao.stream/outcome opened)))
+      (when gpu
+        (try
+          (let [events (drain! facts position)
+                ready (first events)]
+            (is (= :dao.nao.wgpu/ready (:dao.nao.wgpu/event ready)))
+            (is (seq (get-in ready [:dao.nao.wgpu/adapter :name]))))
+          (append! gpu {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
+                        :dao.nao.wgpu/id :buffer :dao.nao.wgpu/kind :buffer
+                        :dao.nao.wgpu/size 4 :dao.nao.wgpu/usage #{:copy-dst}
+                        :dao.nao.wgpu/next-revision [1 0] :dao.nao.wgpu/data "AQIDBA=="})
+          (let [events (await-facts! gpu #(drain! facts position)
+                                     #{:dao.nao.wgpu/submitted :dao.nao.wgpu/completed})]
+            (is (every? (set (map :dao.nao.wgpu/event events))
+                        [:dao.nao.wgpu/submitted :dao.nao.wgpu/completed])))
+          (finally
+            (is (= :dao.stream/ok (:dao.stream/outcome (stream/close! gpu))))))
+        ;; A full frame exercises Dart's readback validation at multi-MiB size.
+        ;; 832 pixels keeps each RGBA row aligned to the native 256-byte pitch.
+        (let [width 832
+              height 800
+              observed (atom [])
+              writer (reify stream/IDaoStreamWriter
+                       (append!
+                         [_ fact]
+                         (swap! observed conj fact)
+                         (stream/outcome-result :dao.stream/ok)))
+              admission {:max-fact-bytes (* 8 1024 1024) :max-diagnostic-bytes 4096}
+              device (gpu/open-stream {:identity :native-smoke :surfaces {:main nil}
+                                       :facts {:writer writer :admission admission}
+                                       :admission admission})]
+          (try
+            (append! device {:dao.nao.wgpu/op :dao.nao.wgpu/surface :dao.nao.wgpu/action :configure
+                             :dao.nao.wgpu/slot :main :dao.nao.wgpu/generation 1 :dao.nao.wgpu/extent [width height]
+                             :dao.nao.wgpu/format :rgba8unorm :dao.nao.wgpu/alpha :opaque :dao.nao.wgpu/transfer :srgb})
+            (append! device {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
+                             :dao.nao.wgpu/id :output :dao.nao.wgpu/kind :texture
+                             :dao.nao.wgpu/format :rgba8unorm :dao.nao.wgpu/extent [width height 1]
+                             :dao.nao.wgpu/usage #{:render-attachment :copy-src}
+                             :dao.nao.wgpu/next-revision [1 0]})
+            (append! device {:dao.nao.wgpu/op :dao.nao.wgpu/pass
+                             :dao.nao.wgpu/steps [{:kind :render :ops []
+                                                   :colors [{:target {:resource :output :generation 1
+                                                                      :dao.nao.wgpu/expected-revision [1 0]
+                                                                      :dao.nao.wgpu/next-revision [2 0]}
+                                                             :load :clear :store :store :clear [1 0 0 1]}]}]})
+            (append! device {:dao.nao.wgpu/op :dao.nao.wgpu/readback :dao.nao.wgpu/format :rgba8unorm
+                             :dao.nao.wgpu/source {:resource :output :generation 1 :revision [2 0] :rect [0 0 width height]}})
+            (let [events (await-facts! device #(first (reset-vals! observed [])) #{:dao.nao.wgpu/readback-ready})
+                  fact (some #(when (= :dao.nao.wgpu/readback-ready (:dao.nao.wgpu/event %)) %) events)]
+              (is (some? fact) (pr-str events))
+              (when fact
+                (let [rgba (convert/base64Decode (:dao.nao.wgpu/data fact))]
+                  (is (= (* width height 4) (bytes/length rgba)))
+                  (is (= [255 0 0 255] (mapv #(bytes/get rgba %) (range 4)))))))
+            (finally
+              (is (= :dao.stream/ok (:dao.stream/outcome (stream/close! device))))
+              (is (= :dao.nao.wgpu/closed (:dao.nao.wgpu/event (peek @observed))))
+              (is (= :dao.stream/ok (:dao.stream/outcome (stream/close! device))))
+              (is (= 1 (count (filter #(= :dao.nao.wgpu/closed (:dao.nao.wgpu/event %)) @observed)))))))))
+    (println "SKIP native WGPU smoke test: library unavailable")))

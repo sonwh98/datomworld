@@ -36,6 +36,26 @@
      :cljd (.floorToDouble (double x))))
 
 
+(defn- abs-d
+  [x]
+  (let [x (double x)] (if (< x 0.0) (- x) x)))
+
+
+(defn ring-darkness
+  "Radial brightness profile across the ring (v: 0 inner edge → 1 outer).
+   Smooth tan body with three darker gap bands suggestive of Saturn's
+   Cassini-style divisions, plus a parabolic fade toward the edges."
+  [v]
+  (let [v (double v)
+        edge-fade (* 4.0 v (- 1.0 v))
+        body (+ 0.55 (* 0.45 edge-fade))
+        gap (cond (< (abs-d (- v 0.18)) 0.025) 0.45
+                  (< (abs-d (- v 0.50)) 0.035) 0.30
+                  (< (abs-d (- v 0.78)) 0.020) 0.55
+                  :else 1.0)]
+    (* body gap)))
+
+
 (defn- rotate-x
   [[x y z] a]
   (let [c (cos a) s (sin a)] [x (- (* y c) (* z s)) (+ (* y s) (* z c))]))
@@ -44,21 +64,6 @@
 (defn- rotate-y
   [[x y z] a]
   (let [c (cos a) s (sin a)] [(+ (* x c) (* z s)) y (- (* z c) (* x s))]))
-
-
-(defn- rotate-z
-  [[x y z] a]
-  (let [c (cos a) s (sin a)] [(- (* x c) (* y s)) (+ (* x s) (* y c)) z]))
-
-
-(defn- v+
-  [a b]
-  [(+ (nth a 0) (nth b 0)) (+ (nth a 1) (nth b 1)) (+ (nth a 2) (nth b 2))])
-
-
-(defn- v*
-  [s v]
-  [(* s (nth v 0)) (* s (nth v 1)) (* s (nth v 2))])
 
 
 (defn sphere-mesh
@@ -120,6 +125,7 @@
 
 (def ^:private base-camera-position [0.0 2.8 11.0])
 (def ^:private base-camera-pitch -0.24)
+
 
 (def orbit-pitch-limit
   "Greatest camera elevation, in radians, an orbit may reach. The rig orbits about

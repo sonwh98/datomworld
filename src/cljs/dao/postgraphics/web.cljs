@@ -1,6 +1,6 @@
 (ns dao.postgraphics.web
   "Frame-stream dispatcher for the browser canvas, foreign views and XR."
-  (:require [dao.nao.wgpu.web :as batch]
+  (:require [dao.nao.wgpu :as gpu]
             [dao.postgraphics.canvas :as plan]
             [dao.postgraphics.terminal :as terminal]
             [dao.postgraphics.coverage :as coverage]
@@ -13,7 +13,8 @@
 (def put-frame! terminal/put-frame!)
 
 
-(defn gpu-available? []
+(defn gpu-available?
+  []
   (boolean (and (exists? js/navigator) (.-gpu js/navigator))))
 
 
@@ -21,7 +22,7 @@
   "Open the shared command stream for a browser surface. Facts own device
    admission and loss. Canvas drawing stays synchronous and independent."
   [canvas opts]
-  (batch/open-stream (assoc opts :surfaces {:main canvas})))
+  (gpu/open-stream (assoc opts :surfaces {:main canvas})))
 
 
 (defn- resize-canvas!
@@ -45,7 +46,8 @@
 (def canvas2d-capabilities sw/capabilities)
 
 
-(defn- choose-backend []
+(defn- choose-backend
+  []
   {:submit! present-software! :supports-render-targets? false
    :supports-image? false :capabilities canvas2d-capabilities})
 

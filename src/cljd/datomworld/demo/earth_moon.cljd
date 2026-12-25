@@ -1,25 +1,96 @@
 (ns datomworld.demo.earth-moon
   (:require ["dart:async" :as async]
             ["dart:core" :as core]
+            ["dart:io" :as io]
             ["dart:typed_data" :as type]
+            ["dart:ui" :as ui]
             ["package:flutter/gestures.dart" :as gestures]
             ["package:flutter/material.dart" :as m]
             ["package:flutter/services.dart" :as services]
+            [cljd.flutter :as f]
+            [dao.nao.wgpu :as gpu]
+            [dao.nao.wgpu.native :as native]
+            [dao.nao.wgpu.word :as word]
             [dao.postgraphics.flutter :as pg]
             [dao.postgraphics.flutter.texture :as texture]
+            [dao.postgraphics.terminal :as terminal]
+            [dao.stream :as stream]
+            [dao.stream.ringbuffer :as rb]
+            [datomworld.demo.earth-moon-batch-core :as batch]
             [datomworld.demo.earth-moon-input :as em-input]
-            [datomworld.demo.earth-moon-runner :as runner]
-            [datomworld.demo.earth-moon-scene :as scene]))
+            [datomworld.demo.earth-moon-scene :as scene]
+            [datomworld.demo.earth-moon-session :as session]
+            [datomworld.demo.windowed-refusals :as refusals]))
 
 
-(def ^:private earth-asset "assets/images/earth_land_ocean_ice_1024.jpg")
-(def ^:private moon-asset "assets/images/moon_texture_512.jpg")
+(def ^:private asset-files
+  {:earth "assets/images/earth_land_ocean_ice_1024.jpg"
+   :moon "assets/images/moon_texture_512.jpg"})
+
+
+(def ^:private texture-keys {:earth :earth-tex :moon :moon-tex :ring :ring-tex})
+
+
+(defn- ring
+  [capacity]
+  (:dao.stream/handle (rb/create! {:dao.stream/type rb/transport-type
+                                   rb/capacity-key capacity})))
+
+
+(defonce ^:private connection* (atom nil))
+
+
 (def ^:private ring-tex-width 4)
 (def ^:private ring-tex-height 256)
 
 
-(defonce ^:private timer* (atom nil))
-(defonce ^:private last-tick-ms* (atom nil))
+(defn- connection
+  []
+  (let [requests (ring 64)
+        facts (ring 64)]
+    {:requests requests
+     :facts facts
+     :request-cursor (atom (session/reader requests))
+     :frame-stream (ring 4)
+     :gpu* (atom nil)
+     :image* (atom nil)
+     :decode* (atom {:token 0})
+     :session (atom (assoc (session/initial) :fact-cursor (session/reader facts)))
+     :textures* (atom {})
+     :timer* (atom nil)}))
+
+
+(defn- publish!
+  [{:keys [facts session]} fact]
+  (session/emit! facts fact)
+  (swap! session session/drain! facts))
+
+
+(defn- reply!
+  [{:keys [textures*] :as host} {:keys [id epoch asset op]} reply]
+  (when (= :loaded (:status reply))
+    (swap! textures* assoc (texture-keys asset) (:texture reply)))
+  (publish! host (assoc reply :fact :earth-moon/reply :id id :epoch epoch))
+  (when (= :failed (:status reply))
+    (core/print (if (= :earth-moon/render op)
+                  (str "Earth/Moon render failed: " (:message reply))
+                  (:message reply)))))
+
+
+(defn- asset-reply!
+  [{:keys [session] :as host} {:keys [id epoch] :as req} reply]
+  (let [state @session]
+    (when (and (= :ready (:phase state))
+               (= epoch (:epoch state))
+               (= req (get-in state [:pending id])))
+      (reply! host req reply))))
+
+
+(defn- metrics
+  [width height]
+  {:pixel-width (max 1.0 (double width))
+   :pixel-height (max 1.0 (double height))
+   :dpi-scale 1.0})
 
 
 (defn- now-ms
@@ -27,24 +98,15 @@
   (.-millisecondsSinceEpoch (core/DateTime.now)))
 
 
-(defn- ensure-asset-texture!
-  [setter! asset-path]
-  (-> ^async/Future (texture/load-rgba-texture-from-asset! asset-path)
-      (.then (fn [tex] (setter! tex)))
-      (.catchError (fn [e]
-                     (core/print
-                       (str "Texture load failed for " asset-path ": " e))))))
-
-
 (defn- ring-texture-bytes
   ^type/ByteData [^int width ^int height]
   (let [bytes (type/ByteData. (* width height 4))]
     (dotimes [y height]
       (let [v (/ (double y) (double (dec height)))
-            b (runner/ring-darkness v)
-            r (int (* 255.0 (* 0.92 b)))
-            g (int (* 255.0 (* 0.84 b)))
-            blue (int (* 255.0 (* 0.66 b)))]
+            b (scene/ring-darkness v)
+            r (int (* 255.0 0.92 b))
+            g (int (* 255.0 0.84 b))
+            blue (int (* 255.0 0.66 b))]
         (dotimes [x width]
           (let [offset (* (+ (* y width) x) 4)]
             (.setUint8 bytes offset r)
@@ -54,18 +116,259 @@
     bytes))
 
 
-(defn- ensure-ring-texture!
+(defn- read-asset!
+  [host {:keys [asset] :as req}]
+  (let [^async/Future pending
+        (case asset
+          :ring (texture/create-rgba-texture! ring-tex-width ring-tex-height
+                                              (ring-texture-bytes ring-tex-width ring-tex-height))
+          (:earth :moon) (texture/load-rgba-texture-from-asset! (asset-files asset)))]
+    (.then pending
+           (fn [tex] (asset-reply! host req {:status :loaded :texture tex}) nil)
+           .onError (fn [error _stack]
+                      (asset-reply! host req {:status :failed :message (str error)})
+                      nil)))
+  nil)
+
+
+(def ^:private facts-admission
+  {:retention :evict-oldest
+   :max-entries 64
+   :max-fact-bytes (* 8 1024 1024)
+   :max-retained-bytes (* 8 1024 1024)
+   :max-diagnostic-bytes 4096})
+
+
+(defn- now-us
+  ^int []
+  (.-microsecondsSinceEpoch (core/DateTime.now)))
+
+
+(defn- send!
+  ([ctx command] (send! ctx command nil))
+  ([{:keys [device facts request* readback*]} command {:keys [allow-occluded allow-stale]}]
+   (let [deadline (+ (now-us) 8000)
+         op (:dao.nao.wgpu/op command)
+         readback? (= op :dao.nao.wgpu/readback)
+         expected (if readback? :dao.nao.wgpu/readback-ready :dao.nao.wgpu/submitted)
+         {:keys [request result]} (or (when readback? @readback*)
+                                      (let [request (swap! request* word/add word/one)]
+                                        (reset! facts [])
+                                        {:request request
+                                         :result (stream/append! device (assoc command :dao.nao.wgpu/request request))}))]
+     (loop [polled? false]
+       (let [events (filterv #(or (= request (:dao.nao.wgpu/request %))
+                                  (= :dao.nao.wgpu/lost (:dao.nao.wgpu/event %))) @facts)
+             has? (fn [event] (some #(= event (:dao.nao.wgpu/event %)) events))]
+         (cond
+           (or (and allow-occluded (refusals/occlusion-refusal? events))
+               (and allow-stale (refusals/stale-refusal? events))) events
+           (or (not= :dao.stream/ok (:dao.stream/outcome result))
+               (has? :dao.nao.wgpu/refused) (has? :dao.nao.wgpu/lost))
+           (do
+             (when readback? (reset! readback* nil))
+             (throw (ex-info "GPU command failed" {:op op :result result :facts events})))
+           (or (has? expected) (and readback? (has? :dao.nao.wgpu/readback-failed)))
+           (do (when readback? (reset! readback* nil)) events)
+           (< (now-us) deadline)
+           (do
+             (when (and polled? (< (+ (now-us) 250) deadline))
+               (io/sleep (core/Duration .microseconds 250)))
+             (when (< (now-us) deadline)
+               (gpu/poll! device))
+             (recur true))
+           readback? (do (reset! readback* {:request request :result result}) events)
+           (= :dao.nao.wgpu/pass op) events
+           :else (throw (ex-info "GPU command timed out" {:op op :facts events}))))))))
+
+
+(defn- configure!
+  [ctx state {:keys [pixel-width pixel-height] :as metrics}]
+  (let [extent [pixel-width pixel-height 1]]
+    (batch/put-depth! send! ctx extent)
+    (batch/put! send! ctx :output {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :rgba8unorm
+                                   :dao.nao.wgpu/extent extent
+                                   :dao.nao.wgpu/usage #{:render-attachment :copy-src}})
+    (swap! state assoc :metrics metrics)))
+
+
+(defn- open-device!
+  [gpu*]
+  (when (native/available?)
+    (let [ctx (assoc (batch/open-device! nil {:facts {:admission facts-admission}})
+                     :request* (atom word/zero) :readback* (atom nil))
+          state (atom {:next-req 1 :offscreen true})]
+      (reset! gpu* {:ctx ctx :state state})
+      (batch/install-program! send! ctx))))
+
+
+(defn- dispose-image!
+  [holder]
+  (let [[previous _] (reset-vals! holder :disposed)]
+    (when (instance? ui/Image previous)
+      (.dispose ^ui/Image previous))))
+
+
+(defn- decode-frame!
+  [{:keys [image* decode*]} pixels width height]
+  (let [decode (swap! decode* #(assoc % :token (inc (:token %)) :started-us (now-us)))]
+    (try
+      (ui/decodeImageFromPixels pixels width height ui/PixelFormat.rgba8888
+                                (fn [^ui/Image image]
+                                  (let [previous @image*]
+                                    (if (or (= :disposed previous) (not= decode @decode*))
+                                      (.dispose image)
+                                      (do
+                                        (swap! decode* dissoc :started-us)
+                                        (reset! image* image)
+                                        (when previous (.dispose ^ui/Image previous))))))
+                                .rowBytes (* width 4))
+      (catch Object e
+        (when (= decode @decode*)
+          (swap! decode* dissoc :started-us))
+        (throw e)))))
+
+
+(defn- present!
+  [ctx state metrics textures frame]
+  (when (not= metrics (:metrics @state))
+    (configure! ctx state metrics))
+  (when (not= textures (:textures @state))
+    (let [assets (into {} (keep (fn [[asset key]]
+                                  (when-let [tex (get textures key)]
+                                    [asset (assoc (select-keys tex [:width :height])
+                                                  :data-bytes (:rgba tex))])))
+                       texture-keys)]
+      (swap! state assoc :textures textures :cache (batch/textures! send! ctx state assets))))
+  (let [{:keys [outcome error]} (batch/present-frame! send! configure! ctx state
+                                                      (:cache @state) batch/limits frame)]
+    (when error (throw error))
+    (= :presented outcome)))
+
+
+(defn- gpu-render!
+  [{:keys [session textures* gpu* image* decode*] :as host} frame]
+  (when-let [started-us (:started-us @decode*)]
+    (when (>= (- (now-us) started-us) 2000000)
+      (swap! decode* dissoc :started-us)))
+  (if (or (:started-us @decode*) (= :disposed @image*))
+    {:status :skipped}
+    (let [{:keys [ctx state]} @gpu*
+          ;; Bound the physical readback while allowing RawImage to fill the widget.
+          metrics (-> (:metrics @session)
+                      (update :pixel-width #(min 1024 (int %)))
+                      (update :pixel-height #(min 1024 (int %))))]
+      ;; Finish an admitted readback before replacing its target or queuing a new one.
+      (if (or @(:readback* ctx) (present! ctx state metrics @textures* frame))
+        (let [{:keys [pixel-width pixel-height] :as rendered-metrics} (:metrics @state)
+              pixels (batch/readback! send! ctx pixel-width pixel-height)]
+          (if (and pixels (= metrics rendered-metrics))
+            (do (decode-frame! host pixels pixel-width pixel-height)
+                {:status :presented})
+            {:status :skipped}))
+        {:status :skipped}))))
+
+
+(defn- gpu-image-widget
+  [image*]
+  #_{:clj-kondo/ignore [:unresolved-symbol]}
+  (f/widget :managed [holder image* :dispose dispose-image! :refresh-on :never]
+            :watch [image holder]
+            (m/RawImage .image (when (instance? ui/Image image) image) .fit m/BoxFit.fill)))
+
+
+(defn- interpret!
+  [{:keys [frame-stream timer* session gpu* image*] :as host}
+   {:keys [op frame metrics] :as req}]
+  (case op
+    :earth-moon/open (do (open-device! gpu*) {:status :ready :metrics metrics})
+    :earth-moon/read-asset (read-asset! host req)
+    :earth-moon/render (if @gpu*
+                         (gpu-render! host frame)
+                         (do (terminal/put-frame! frame-stream frame) {:status :presented}))
+    :earth-moon/close (do
+                        (when-let [^async/Timer timer @timer*] (.cancel timer))
+                        (try
+                          (when-let [ctx (:ctx @gpu*)] (stream/close! (:device ctx)))
+                          (finally
+                            (dispose-image! image*)
+                            (session/close-input! @session)))
+                        {:status :closed})))
+
+
+(declare stop!)
+
+
+(defn- exchange!
+  [{:keys [requests facts request-cursor session] :as host} op data]
+  (let [[state request] (session/request @session op data)]
+    (session/emit! requests request)
+    (reset! session state)
+    (let [result (stream/next requests @request-cursor)]
+      (when-not (= :dao.stream/ok (:dao.stream/outcome result))
+        (throw (ex-info "Earth/Moon request read failed" result)))
+      (reset! request-cursor (:dao.stream/cursor result))
+      (let [req (:dao.stream/value result)
+            reply (try (interpret! host req)
+                       (catch Object e {:status :failed :message (str e)}))]
+        (when reply
+          (reply! host req reply)
+          (when (and (= op :earth-moon/render)
+                     (= :failed (:status reply))
+                     (identical? host @connection*))
+            (stop!)))
+        (when (= op :earth-moon/close)
+          (stream/close! requests)
+          (stream/close! facts)
+          (swap! session session/drain! facts))))))
+
+
+(defn- render!
+  [{:keys [session textures*] :as host}]
+  (let [state @session]
+    (when (and (= :ready (:phase state)) (:available? state) (not (:stop? state)))
+      (exchange! host :earth-moon/render {:frame (session/frame state @textures*)}))))
+
+
+(defn- surface!
+  [{:keys [session] :as host} metrics available?]
+  (let [state (some-> session deref)]
+    (when (and (= :ready (:phase state))
+               (or (not= metrics (:metrics state))
+                   (not= available? (:available? state))))
+      (let [reads (filter #(= :earth-moon/read-asset (:op %)) (vals (:pending state)))]
+        ;; Retire pending reads in their own epoch and reissue after the surface changes.
+        (doseq [req reads] (reply! host req {:status :superseded}))
+        (publish! host {:fact :earth-moon/surface :epoch (inc (:epoch state))
+                        :metrics metrics :available? available?})
+        (doseq [{:keys [asset]} reads]
+          (exchange! host :earth-moon/read-asset {:asset asset})))
+      (render! host))))
+
+
+(defn stop!
   []
-  (-> ^async/Future (texture/create-rgba-texture!
-                      ring-tex-width
-                      ring-tex-height
-                      (ring-texture-bytes ring-tex-width ring-tex-height))
-      (.then (fn [tex] (runner/set-ring-texture! tex)))
-      (.catchError (fn [e]
-                     (core/print (str "Ring texture creation failed: " e))))))
+  (when-let [{:keys [session] :as host} @connection*]
+    (reset! connection* nil)
+    (when (= :ready (:phase @session))
+      (publish! host {:fact :earth-moon/stop :epoch (:epoch @session)}))
+    (exchange! host :earth-moon/close {}))
+  :stopped)
 
 
-;; --- keyboard & pointer -> shared dao.gui.event ---
+(defn- input!
+  [{:keys [session] :as host} packet]
+  (when (= :ready (:phase (some-> session deref)))
+    (publish! host {:fact :earth-moon/input :epoch (:epoch @session) :packet packet})
+    (render! host)))
+
+
+(defn- tick!
+  [{:keys [session] :as host}]
+  (when (= :ready (:phase @session))
+    (publish! host {:fact :earth-moon/tick :epoch (:epoch @session) :time-ms (now-ms)})
+    (render! host)))
+
 
 (def ^:private key->code
   {services/PhysicalKeyboardKey.space :space,
@@ -77,14 +380,15 @@
 
 
 (defn- handle-key-event
-  ^m/KeyEventResult [_node ^services/KeyEvent event]
+  ^m/KeyEventResult [host ^services/KeyEvent event]
   (if-some [code (get key->code (.-physicalKey event))]
-    (do (runner/key-input!
-          {:phase (if (instance? services/KeyUpEvent event) :up :down),
-           :code code,
-           :logical (em-input/logical-key (.-character event)),
-           :repeat? (instance? services/KeyRepeatEvent event),
-           :time-us (.-inMicroseconds (.-timeStamp event))})
+    (do (input! host
+                {:input/kind :input/keyboard
+                 :phase (if (instance? services/KeyUpEvent event) :up :down),
+                 :code code,
+                 :logical (em-input/logical-key (.-character event)),
+                 :repeat? (instance? services/KeyRepeatEvent event),
+                 :time-us (.-inMicroseconds (.-timeStamp event))})
         m/KeyEventResult.handled)
     m/KeyEventResult.ignored))
 
@@ -100,56 +404,40 @@
 
 
 (defn- handle-pointer
-  [phase ^gestures/PointerEvent e]
+  [host phase ^gestures/PointerEvent e]
   (let [position (.-localPosition e)]
-    (runner/pointer-input!
-      {:phase phase,
-       :id (.-pointer e),
-       :type (pointer-type e),
-       :buttons (.-buttons e),
-       :position {:x (.-dx position), :y (.-dy position)},
-       :pressure (.-pressure e),
-       :time-us (.-inMicroseconds (.-timeStamp e))})))
-
-
-;; --- tick loop ---
-
-(defn- tick!
-  []
-  (let [now (now-ms)
-        last @last-tick-ms*
-        dt-ms (if last (- now last) scene/frame-interval-ms)]
-    (reset! last-tick-ms* now)
-    (runner/tick-playback! dt-ms)))
-
-
-(defn stop!
-  []
-  (when-let [^async/Timer timer @timer*]
-    (.cancel timer)
-    (reset! timer* nil))
-  (runner/stop-input!)
-  :stopped)
+    (input! host
+            {:input/kind :input/pointer
+             :phase phase,
+             :id (.-pointer e),
+             :type (pointer-type e),
+             :buttons (.-buttons e),
+             :position {:x (.-dx position), :y (.-dy position)},
+             :pressure (.-pressure e),
+             :time-us (.-inMicroseconds (.-timeStamp e))})))
 
 
 (defn start!
   []
   (stop!)
-  (runner/start-input!)
-  (runner/reset-scene! (now-ms))
-  (reset! last-tick-ms* (now-ms))
-  (ensure-asset-texture! runner/set-earth-texture! earth-asset)
-  (ensure-asset-texture! runner/set-moon-texture! moon-asset)
-  (ensure-ring-texture!)
-  (reset! timer* (async/Timer.periodic (core/Duration .milliseconds
-                                                      scene/frame-interval-ms)
-                                       (fn [_] (tick!))))
+  (let [{:keys [timer* session] :as host} (connection)]
+    (reset! connection* host)
+    (exchange! host :earth-moon/open {:mode :window :drag-action :scrub :metrics (metrics 800 600)})
+    (if (= :ready (:phase @session))
+      (do
+        (doseq [asset [:earth :moon :ring]]
+          (exchange! host :earth-moon/read-asset {:asset asset}))
+        (tick! host)
+        (when (identical? host @connection*)
+          (reset! timer* (async/Timer.periodic (core/Duration .milliseconds scene/frame-interval-ms)
+                                               (fn [_] (tick! host))))))
+      (stop!)))
   :started)
 
 
 (defn view
   []
-  (let [focus-node (m/FocusNode)]
+  (let [host @connection*]
     (m/Scaffold
       .appBar
       (m/AppBar .title (m/Text "Earth and Moon"))
@@ -162,24 +450,31 @@
           (let [max-w (.-maxWidth constraints)
                 max-h (.-maxHeight constraints)
                 side (if (< max-w max-h) max-w max-h)]
-            (runner/resize-input! side side)
+            (surface! host (metrics side side) (pos? side))
             (m/Center
               .child
               (m/Focus
-                .focusNode focus-node
                 .autofocus true
-                .onKeyEvent handle-key-event
-                .onFocusChange runner/focus-input!
+                .onKeyEvent (fn [_ event] (handle-key-event host event))
+                .onFocusChange (fn [focused?]
+                                 (input! host {:input/kind (if focused?
+                                                             :input/focus-gained
+                                                             :input/focus-lost)}))
                 .child
                 (m/Listener
                   .behavior m/HitTestBehavior.opaque
-                  .onPointerDown (fn [e] (handle-pointer :down e))
-                  .onPointerMove (fn [e] (handle-pointer :move e))
-                  .onPointerUp (fn [e] (handle-pointer :up e))
-                  .onPointerCancel (fn [e] (handle-pointer :cancel e))
+                  .onPointerDown (fn [e] (handle-pointer host :down e))
+                  .onPointerMove (fn [e] (handle-pointer host :move e))
+                  .onPointerUp (fn [e] (handle-pointer host :up e))
+                  .onPointerCancel (fn [e] (handle-pointer host :cancel e))
                   .child
                   (m/SizedBox
                     .width side
                     .height side
                     .child
-                    (pg/postgraphics-widget runner/frame-stream)))))))))))
+                    (if (some-> host :gpu* deref)
+                      (m/KeyedSubtree .key (m/ObjectKey (:image* host))
+                                      .child (gpu-image-widget (:image* host)))
+                      (if-let [frames (:frame-stream host)]
+                        (pg/postgraphics-widget frames)
+                        (m/SizedBox.shrink)))))))))))))

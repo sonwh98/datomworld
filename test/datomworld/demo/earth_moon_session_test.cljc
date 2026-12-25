@@ -1,22 +1,29 @@
 (ns datomworld.demo.earth-moon-session-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.test :refer [deftest is]]
             [dao.host.bytes :as bytes]
             [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb]
             [datomworld.demo.earth-moon-session :as session]))
 
+
 (def metrics {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
 (def resized (assoc metrics :pixel-width 640 :pixel-height 480))
 
-(defn ring []
+
+(defn ring
+  []
   (:dao.stream/handle (rb/create! {:dao.stream/type rb/transport-type rb/capacity-key 32})))
 
-(defn trace []
+
+(defn trace
+  []
   (let [facts (ring) requests (ring)]
     {:facts facts :requests requests :requests-cursor (atom (session/reader requests))
      :state (atom (assoc (session/initial) :fact-cursor (session/reader facts)))}))
 
-(defn request! [{:keys [state requests requests-cursor]} op data]
+
+(defn request!
+  [{:keys [state requests requests-cursor]} op data]
   (let [[next-state request] (session/request @state op data)]
     (session/emit! requests request)
     (reset! state next-state)
@@ -25,17 +32,48 @@
       (reset! requests-cursor (:dao.stream/cursor result))
       (:dao.stream/value result))))
 
-(defn fact! [{:keys [state facts]} value]
+
+(defn fact!
+  [{:keys [state facts]} value]
   (session/emit! facts value)
   (swap! state session/drain! facts))
 
-(defn reply! [tr req data]
+
+(defn reply!
+  [tr req data]
   (fact! tr (assoc data :fact :earth-moon/reply :id (:id req) :epoch (:epoch req))))
 
-(defn ready! [tr mode]
+
+(defn ready!
+  [tr mode]
   (let [req (request! tr :earth-moon/open {:mode mode :logical-size [800 600]})]
     (is (= [800 600] (:logical-size req)))
     (reply! tr req {:status :ready :metrics metrics})))
+
+
+(deftest open-drag-action
+  (doseq [[options expected] [[{} :orbit] [{:drag-action :scrub} :scrub]]]
+    (let [{:keys [state] :as tr} (trace)]
+      (try
+        (reply! tr (request! tr :earth-moon/open (assoc options :mode :window))
+                {:status :ready :metrics metrics})
+        (is (= expected (get-in @state [:input :drag-action])))
+        (finally (session/close-input! @state))))))
+
+
+(deftest frame-with-host-textures
+  (let [{:keys [state] :as tr} (trace)
+        sources #(into #{} (keep :texture/source) %)]
+    (try
+      (ready! tr :window)
+      (let [textures {:earth-tex {:id :host-earth}
+                      :moon-tex {:id :host-moon}
+                      :ring-tex {:id :host-ring}}]
+        (is (= #{:earth :moon :ring} (sources (session/frame @state))))
+        (is (= (set (vals textures)) (sources (session/frame @state textures))))
+        (is (= #{{:id :host-moon}} (sources (session/frame @state (select-keys textures [:moon-tex]))))))
+      (finally (session/close-input! @state)))))
+
 
 (deftest window-trace
   (let [{:keys [state] :as tr} (trace)]
@@ -57,6 +95,7 @@
         (is (= (:frame render) (:last-presented @state)))
         (is (= 1 (:presented-count @state))))
       (finally (session/close-input! @state)))))
+
 
 (deftest resize-and-retired-epoch
   (let [{:keys [state] :as tr} (trace)]
@@ -80,6 +119,7 @@
         (is (= :new (:last-presented @state))))
       (finally (session/close-input! @state)))))
 
+
 (deftest offscreen-trace
   (let [{:keys [state facts] :as tr} (trace)]
     (try
@@ -102,6 +142,7 @@
       (is (:facts-ended? @state))
       (finally (session/close-input! @state)))))
 
+
 (deftest close-rejects-in-flight
   (let [{:keys [state] :as tr} (trace)]
     (try
@@ -122,6 +163,7 @@
         (is (= :closed (:phase @state))))
       (finally (session/close-input! @state)))))
 
+
 (deftest asset-replies
   (let [{:keys [state] :as tr} (trace)]
     (try
@@ -136,13 +178,41 @@
         (is (= #{:earth :moon} (set (keys (session/textures {:earth earth :moon moon})))))
         (is (= {} (session/textures {:earth earth :moon missing})))
         (is (thrown? #?(:clj Exception :cljs js/Error :cljd Object)
-                     (session/textures {:earth invalid :moon missing}))))
+              (session/textures {:earth invalid :moon missing}))))
       (finally (session/close-input! @state)))))
 
-#?(:clj
-   (deftest platform-independent-source
-     (is (not (re-find #"(?i)(?:windows|linux|mac|android|ios)\?|macos|windows|linux|android|os\.name|System/get"
-                       (slurp "src/cljc/datomworld/demo/earth_moon_session.cljc"))))))
+
+(deftest asynchronous-asset-replies
+  (let [{:keys [state] :as tr} (trace)]
+    (try
+      (ready! tr :window)
+      (let [earth (request! tr :earth-moon/read-asset {:asset :earth})
+            moon (request! tr :earth-moon/read-asset {:asset :moon})
+            loaded {:status :loaded :texture {:id :host-moon}}]
+        (is (= {(:id earth) earth (:id moon) moon} (:pending @state)))
+        (reply! tr (update moon :id inc) loaded)
+        (reply! tr (update moon :epoch inc) loaded)
+        (is (nil? (:reply @state)))
+        (is (= moon (get-in @state [:pending (:id moon)])))
+        (reply! tr moon loaded)
+        (is (= (:texture loaded) (get-in @state [:reply :texture])))
+        (is (= {(:id earth) earth} (:pending @state)))
+        (fact! tr {:fact :earth-moon/surface :epoch 1 :metrics resized :available? true})
+        (let [retried (request! tr :earth-moon/read-asset {:asset :earth})]
+          (reply! tr earth {:status :loaded :texture :stale})
+          (is (nil? (:reply @state)))
+          (is (= {(:id retried) retried} (:pending @state)))
+          (reply! tr retried {:status :loaded :texture :current})
+          (is (= :current (get-in @state [:reply :texture])))
+          (is (empty? (:pending @state)))))
+      (finally (session/close-input! @state)))))
+
+
+(deftest platform-independent-source
+  #?(:cljd nil
+     :clj (is (not (re-find #"(?i)(?:windows|linux|mac|android|ios)\?|macos|windows|linux|android|os\.name|System/get"
+                            (slurp "src/cljc/datomworld/demo/earth_moon_session.cljc"))))))
+
 
 (deftest mobile-suspend-and-resume
   (let [{:keys [state] :as tr} (trace)]
@@ -155,7 +225,7 @@
       (let [late (request! tr :earth-moon/render {:frame :late})]
         (fact! tr {:fact :earth-moon/surface :epoch 1 :metrics metrics :available? false})
         (is (thrown? #?(:cljd Object :clj Exception :cljs js/Error)
-                     (session/request @state :earth-moon/render {})))
+              (session/request @state :earth-moon/render {})))
         (is (= 1 (:presented-count @state)))
         (fact! tr {:fact :earth-moon/surface :epoch 2 :metrics resized :available? true})
         (reply! tr late {:status :presented})
@@ -171,10 +241,13 @@
         (is (= :resumed (:last-presented @state)))
         (is (= 2 (:presented-count @state)))
         (is (= resized (get-in @state [:input :metrics])))
+        (fact! tr {:fact :earth-moon/stop :epoch 1})
+        (is (nil? (:stop? @state)))
         (fact! tr {:fact :earth-moon/stop :epoch 2})
         (is (thrown? #?(:cljd Object :clj Exception :cljs js/Error)
-                     (session/request @state :earth-moon/render {}))))
+              (session/request @state :earth-moon/render {}))))
       (finally (session/close-input! @state)))))
+
 
 (deftest capture-requires-a-current-offscreen-submission
   (let [{:keys [state] :as tr} (trace)]
@@ -186,8 +259,8 @@
         (reply! tr latest-frame {:status :offscreen-submitted})
         (doseq [id [nil 999 (:id first-frame)]]
           (is (thrown? #?(:cljd Object :clj Exception :cljs js/Error)
-                       (session/request @state :earth-moon/capture {:render-id id}))))
+                (session/request @state :earth-moon/capture {:render-id id}))))
         (fact! tr {:fact :earth-moon/surface :epoch 1 :metrics resized :available? true})
         (is (thrown? #?(:cljd Object :clj Exception :cljs js/Error)
-                     (session/request @state :earth-moon/capture {:render-id (:id latest-frame)}))))
+              (session/request @state :earth-moon/capture {:render-id (:id latest-frame)}))))
       (finally (session/close-input! @state)))))
