@@ -133,43 +133,51 @@
             (sleep-ms surface-wait-ms)
             (recur (inc attempt)))))))
 
-(defn main! [& _]
-  (let [initial (wait-for-surface!)
-        {:keys [session batch-state] :as connection} (host/connection)
+(defn main! [args]
+  (let [yin-vm? (host/yin-vm-enabled? args)
+        initial (wait-for-surface!)
         config {:open! (fn [] initial)
                 :descriptor (fn [_] (android-surface-descriptor))
                 :metrics metrics-of :destroy! (fn [_] nil) :read-asset! read-rgba!}]
     (when-not (:stop? initial)
-      (try
-        (host/exchange! connection config :earth-moon/open
-                        {:mode :window :logical-size [(:pixel-width initial) (:pixel-height initial)]})
-        (let [textures (host/load-assets! connection config)]
+      (let [drv (host/create-driver config {:yin-vm? yin-vm?
+                                            :mode :window
+                                            :drag-action :orbit
+                                            :logical-size [(:pixel-width initial) (:pixel-height initial)]})
+            batch-state (get-in drv [:conn :batch-state])]
+        (try
+          (host/pump! drv)
           (println (str "EARTH_MOON_ANDROID_READY pixel=" [(:pixel-width initial) (:pixel-height initial)]
                         " dpi=" (:dpi-scale initial) " format=:bgra8unorm textures="
-                        (if (seq textures) "real" "procedural") " drag=orbit tap=pause"))
+                        (if (seq @(:textures* drv)) "real" "procedural")
+                        " drag=orbit tap=pause"
+                        (when (:yin-vm? drv) " driver=yin.vm")))
           (flush)
           (loop [window-epoch (:window-epoch initial)]
             (let [tick (now-ms)
                   facts (host-facts!)]
-              (if (:stop? facts)
-                (host/publish! connection {:fact :earth-moon/stop :epoch (:epoch @session)})
+              (if (or (:stop? facts) (host/halted? drv))
+                (host/stop! drv)
                 (let [available? (boolean (and (usable? facts) (:attached? facts)))
                       replaced? (not= window-epoch (:window-epoch facts))]
                   ;; The native relay owns ANativeWindow detach/reattach.
                   ;; Force a configure after observed loss, even at the old extent.
                   (when (or replaced? (not available?)) (swap! batch-state dissoc :metrics))
-                  (host/surface! connection (metrics-of facts) available? replaced?)
-                  (doseq [packet (pointer-packets!) :when available?]
-                    (host/publish! connection {:fact :earth-moon/input :epoch (:epoch @session)
-                                               :packet packet}))
-                  (host/publish! connection {:fact :earth-moon/tick :epoch (:epoch @session) :time-ms tick})
-                  (let [reply (when available?
-                                (host/exchange! connection config :earth-moon/render {:textures textures}))]
+                  (host/surface! drv (metrics-of facts) available? replaced?)
+                  (when available?
+                    (host/publish-inputs! drv (pointer-packets!)))
+                  (reset! (:last-render-reply* drv) nil)
+                  (host/publish! drv {:fact :earth-moon/tick
+                                      :epoch (:epoch (host/state drv))
+                                      :time-ms tick})
+                  (host/pump! drv)
+                  (let [reply @(:last-render-reply* drv)]
                     (sleep-ms (cond
                                 (nil? reply) 100
                                 (= :skipped (:status reply)) frame-budget-ms
                                 :else (- frame-budget-ms (- (now-ms) tick)))))
-                  (recur (:window-epoch facts)))))))
-        (finally (host/close! connection config))))))
+                  (when-not (host/halted? drv)
+                    (recur (:window-epoch facts)))))))
+          (finally (host/close! drv)))))))
 
 (main! *command-line-args*)

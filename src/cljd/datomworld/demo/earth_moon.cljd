@@ -140,13 +140,13 @@
 
 
 (defn- gpu-render!
-  [{:keys [session textures* gpu*] :as h} req]
+  [{:keys [textures* gpu*] :as h} req]
   (if-not (decode-ready? h)
     {:status :skipped}
-    (let [state @session]
+    (let [state (host/session-state h)]
       (host/render-window! @gpu* req
                            {:target-metrics (clamped-window-metrics (:metrics state))
-                            :current-epoch (:epoch state)
+                            :current-epoch (or (:epoch state) 0)
                             :textures @textures*
                             :assets-fn flutter-assets
                             :on-pixels! (fn [pixels width height _origin]
@@ -166,21 +166,26 @@
 
 
 (defn- interpret!
-  [{:keys [frame-stream timer* session gpu* image*] :as h}
+  [{:keys [frame-stream timer* gpu* image* textures*] :as h}
    {:keys [op frame metrics] :as req}]
   (case op
     :earth-moon/open (do (open-device! gpu*) {:status :ready :metrics metrics})
     :earth-moon/read-asset (read-asset! h req)
     :earth-moon/render (if @gpu*
                          (gpu-render! h req)
-                         (do (terminal/put-frame! frame-stream frame) {:status :presented}))
+                         (let [canvas-frame (if (host/yin-vm? h)
+                                              (session/frame (host/session-state h) @textures*)
+                                              frame)]
+                           (terminal/put-frame! frame-stream canvas-frame)
+                           {:status :presented}))
     :earth-moon/close (do
                         (when-let [^async/Timer timer @timer*] (.cancel timer))
                         (let [close-res (try
                                           (host/close-device! gpu*)
                                           (finally
                                             (dispose-image! image*)
-                                            (session/close-input! @session)))]
+                                            (when-not (host/yin-vm? h)
+                                              (session/close-input! (host/session-state h)))))]
                           (if (:ok? close-res)
                             {:status :closed}
                             {:status :failed
@@ -195,37 +200,44 @@
 
 
 (defn- connection
-  []
-  (host/open-connection
-    {:frame-stream (host/ring 4)
-     :gpu* (atom nil)
-     :image* (atom nil)
-     :decode* (atom {:token 0})
-     :textures* (atom {})
-     :timer* (atom nil)
-     :interpret! interpret!
-     :on-reply (fn [{:keys [textures*]} {:keys [asset op]} reply]
-                 (when (= :loaded (:status reply))
-                   (swap! textures* assoc (texture-keys asset) (:texture reply)))
-                 (when (= :failed (:status reply))
-                   (core/print (if (= :earth-moon/render op)
-                                 (str "Earth/Moon render failed: " (:message reply))
-                                 (:message reply)))))
-     :on-render-failure (fn [h _req _reply]
-                          (when (identical? h @connection*)
-                            (stop!)))}))
+  ([] (connection {}))
+  ([{:keys [driver yin-vm?]}]
+   (let [driver (or driver (if yin-vm? :yin-vm :session))]
+     (host/open-connection
+       {:driver driver
+        :vm-config {:mode :window
+                    :drag-action :scrub
+                    :load-assets? true
+                    :metrics (metrics 800 600)}
+        :frame-stream (host/ring 4)
+        :gpu* (atom nil)
+        :image* (atom nil)
+        :decode* (atom {:token 0})
+        :textures* (atom {})
+        :timer* (atom nil)
+        :interpret! interpret!
+        :on-reply (fn [{:keys [textures*]} {:keys [asset op]} reply]
+                    (when (= :loaded (:status reply))
+                      (swap! textures* assoc (texture-keys asset) (:texture reply)))
+                    (when (= :failed (:status reply))
+                      (core/print (if (= :earth-moon/render op)
+                                    (str "Earth/Moon render failed: " (:message reply))
+                                    (:message reply)))))
+        :on-render-failure (fn [h _req _reply]
+                             (when (identical? h @connection*)
+                               (stop!)))}))))
 
 
 (defn- render!
-  [{:keys [session textures* gpu*] :as h}]
-  (let [state @session]
+  [{:keys [textures* gpu*] :as h}]
+  (let [state (host/session-state h)]
     (when (and (= :ready (:phase state)) (:available? state) (not (:stop? state)))
       (let [gpu @gpu*]
         (if (and gpu (host/offscreen-busy? gpu))
           (when (decode-ready? h)
             (let [pending-status (host/advance-window-pending!
                                    gpu
-                                   (:epoch state)
+                                   (or (:epoch state) 0)
                                    (clamped-window-metrics (:metrics state))
                                    (fn [pixels width height _origin]
                                      (decode-frame! h pixels width height))
@@ -233,11 +245,12 @@
                                      (host/reply! h (:req origin) reply))
                                    (fn [origin reply]
                                      (deferred-render-failure! h origin reply)))]
-              (when (= :idle pending-status)
-                (let [fresh @session]
+              (when (and (not (host/yin-vm? h)) (= :idle pending-status))
+                (let [fresh (host/session-state h)]
                   (when (and (= :ready (:phase fresh)) (:available? fresh) (not (:stop? fresh)))
                     (host/exchange! h :earth-moon/render {:frame (session/frame fresh @textures*)}))))))
-          (host/exchange! h :earth-moon/render {:frame (session/frame state @textures*)}))))))
+          (when-not (host/yin-vm? h)
+            (host/exchange! h :earth-moon/render {:frame (session/frame state @textures*)})))))))
 
 
 (defn- surface!
@@ -251,7 +264,9 @@
   (when-let [h @connection*]
     (reset! connection* nil)
     (host/stop! h)
-    (host/exchange! h :earth-moon/close {}))
+    (if (host/yin-vm? h)
+      (host/close-connection! h)
+      (host/exchange! h :earth-moon/close {})))
   :stopped)
 
 
@@ -263,8 +278,11 @@
 
 (defn- tick!
   [h]
+  (when (host/yin-vm? h)
+    (render! h))
   (when (host/tick! h)
-    (render! h)))
+    (when-not (host/yin-vm? h)
+      (render! h))))
 
 
 (def ^:private key->code
@@ -315,21 +333,30 @@
 
 
 (defn start!
-  []
-  (stop!)
-  (let [{:keys [timer* session] :as h} (connection)]
-    (reset! connection* h)
-    (host/exchange! h :earth-moon/open {:mode :window :drag-action :scrub :metrics (metrics 800 600)})
-    (if (= :ready (:phase @session))
-      (do
-        (doseq [asset [:earth :moon :ring]]
-          (host/exchange! h :earth-moon/read-asset {:asset asset}))
-        (tick! h)
-        (when (identical? h @connection*)
-          (reset! timer* (async/Timer.periodic (core/Duration .milliseconds scene/frame-interval-ms)
-                                               (fn [_] (tick! h))))))
-      (stop!)))
-  :started)
+  ([] (start! {}))
+  ([opts]
+   (stop!)
+   (let [{:keys [timer*] :as h} (connection opts)]
+     (reset! connection* h)
+     (if (host/yin-vm? h)
+       (host/pump! h)
+       (host/exchange! h :earth-moon/open {:mode :window :drag-action :scrub :metrics (metrics 800 600)}))
+     (if (= :ready (:phase (host/session-state h)))
+       (do
+         (if (host/yin-vm? h)
+           (.then (texture/create-rgba-texture! ring-tex-width ring-tex-height
+                                                (ring-texture-bytes ring-tex-width ring-tex-height))
+                  (fn [tex]
+                    (swap! (:textures* h) assoc :ring-tex tex)
+                    nil))
+           (doseq [asset [:earth :moon :ring]]
+             (host/exchange! h :earth-moon/read-asset {:asset asset})))
+         (tick! h)
+         (when (identical? h @connection*)
+           (reset! timer* (async/Timer.periodic (core/Duration .milliseconds scene/frame-interval-ms)
+                                                (fn [_] (tick! h))))))
+       (stop!)))
+   :started))
 
 
 (defn view

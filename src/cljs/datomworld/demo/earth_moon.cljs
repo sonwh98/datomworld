@@ -1,5 +1,6 @@
 (ns datomworld.demo.earth-moon
   (:require
+    [clojure.string :as str]
     [dao.nao.wgpu :as gpu]
     [dao.nao.wgpu.word :as word]
     [dao.postgraphics.web :as pg]
@@ -9,9 +10,33 @@
     [datomworld.demo.earth-moon-input :as em-input]
     [datomworld.demo.earth-moon-scene :as scene]
     [datomworld.demo.earth-moon-session :as session]
+    [datomworld.demo.earth-moon-vm :as em-vm]
     [datomworld.demo.responsive :as responsive]
     [datomworld.demo.windowed-refusals :as refusals]
     [reagent.core :as r]))
+
+
+(defn yin-vm-query?
+  "Return true when URL query string enables the yin.vm driver
+   (`?yin-vm=1`, `?yin-vm=true`, `?yin-vm=yes`, or `?driver=yin-vm`)."
+  [search]
+  (if (or (nil? search) (str/blank? search))
+    false
+    (let [query (if (str/starts-with? search "?") (subs search 1) search)]
+      (boolean
+        (some (fn [part]
+                (let [[k v] (str/split part #"=" 2)]
+                  (or (and (= "yin-vm" k) (contains? #{"1" "true" "yes"} v))
+                      (and (= "driver" k) (= "yin-vm" v)))))
+              (str/split query #"&"))))))
+
+
+(defn- url-yin-vm?
+  []
+  (boolean
+    (when (exists? js/window)
+      (when-let [loc (.-location js/window)]
+        (yin-vm-query? (.-search loc))))))
 
 
 (def ^:private asset-files
@@ -26,6 +51,7 @@
 (defonce ^:private connection* (atom nil))
 (defonce ^:private canvas* (atom nil))
 (defonce ^:private animating?* (r/atom true))
+(defonce ^:private yin-vm?* (r/atom (url-yin-vm?)))
 
 
 (defn- rgba-texture
@@ -47,6 +73,49 @@
     reply))
 
 
+(defn- current-state
+  [h]
+  (host/session-state h))
+
+
+(defn- sync-animating!
+  [state]
+  (when-let [playback (get-in state [:input :playback])]
+    (reset! animating?* (:animating? playback))))
+
+
+(defn- store-asset-reply!
+  [{:keys [textures*]} {:keys [asset]} reply]
+  (when (= :loaded (:status reply))
+    (swap! textures* assoc (texture-keys asset) (:texture reply)))
+  (when (= :failed (:status reply))
+    (js/console.error (:message reply))))
+
+
+(defn sanitize-vm-reply
+  "Strip raw host texture payloads (`:texture`) before crossing into `yin.vm`,
+   retaining plain machine-data metadata (`:status`, `:width`, `:height`,
+   `:source-id`, `:message`)."
+  [reply]
+  (em-vm/sanitize-fact reply))
+
+
+(defn- pump-vm!
+  [h]
+  (host/pump! h)
+  (when (host/halted? h)
+    (when (identical? h @connection*)
+      (reset! connection* nil))))
+
+
+(defn- reply!
+  [h req reply]
+  (let [settled (host/reply! h req reply)]
+    (when (and (host/yin-vm? h) (host/halted? h) (identical? h @connection*))
+      (reset! connection* nil))
+    settled))
+
+
 (defn- asset-reply!
   [h req reply]
   (host/asset-reply! h req (texture-reply h reply)))
@@ -57,6 +126,11 @@
   {:pixel-width (max 1.0 (double width))
    :pixel-height (max 1.0 (double height))
    :dpi-scale 1.0})
+
+
+(defn- canvas-metrics
+  [^js canvas]
+  (metrics (.-clientWidth canvas) (.-clientHeight canvas)))
 
 
 (defn- make-ring-canvas
@@ -101,13 +175,14 @@
 
 
 (defn- close-host!
-  [{:keys [timer* canvas-cleanup* window-cleanup* session gpu*]}]
+  [{:keys [timer* canvas-cleanup* window-cleanup* session gpu* yin-vm?]}]
   (let [[previous _] (reset-vals! gpu* nil)]
     (when-let [device (:device previous)] (stream/close! device)))
-  (when-let [id @timer*] (js/clearInterval id))
-  (when-let [cleanup @canvas-cleanup*] (cleanup))
-  (when-let [cleanup @window-cleanup*] (cleanup))
-  (session/close-input! @session))
+  (when-let [id (first (reset-vals! timer* nil))] (js/clearInterval id))
+  (when-let [cleanup (first (reset-vals! canvas-cleanup* nil))] (cleanup))
+  (when-let [cleanup (first (reset-vals! window-cleanup* nil))] (cleanup))
+  (when-not yin-vm?
+    (session/close-input! @session)))
 
 
 (declare activate! stop!)
@@ -193,7 +268,7 @@
           (batch/install-program! (collect-commands commands) (:ctx @gpu*))
           (run-commands! h @commands
                          (fn [_]
-                           (host/reply! h open-request {:status :ready :metrics (:metrics open-request)})
+                           (reply! h open-request {:status :ready :metrics (:metrics open-request)})
                            (activate! h canvas))))
         (:dao.nao.wgpu/lost :dao.nao.wgpu/closed)
         (throw (ex-info "Earth/Moon WebGPU stream ended" fact))
@@ -218,33 +293,41 @@
     nil))
 
 
+(defn- gpu-busy?
+  [gpu*]
+  (let [g @gpu*]
+    (boolean (or (:pending g) (seq (:commands g))))))
+
+
 (defn- gpu-render!
   [{:keys [gpu* textures*] :as h} {:keys [frame metrics] :as req}]
-  (let [{:keys [ctx state]} @gpu*
-        commands (volatile! [])
-        collect! (collect-commands commands)
-        textures @textures*]
-    (when (not= metrics (:metrics @state))
-      ;; configure! also installs depth at the new extent.
-      (batch/configure! collect! ctx state metrics))
-    (when (not= textures (:textures @state))
-      (let [assets (into {} (keep (fn [[kind key]]
-                                    (when-let [texture (get textures key)]
-                                      [kind (assoc texture :key kind :resource/kind :rgba)])))
-                         texture-keys)
-            cache (batch/textures! collect! ctx state assets)]
-        (swap! state assoc :textures textures :cache cache)))
-    (let [{:keys [command] :as prepared} (batch/present-frame! collect! ctx state (:cache @state) batch/limits frame)]
-      (run-commands! h (conj @commands command)
-                     (fn [facts]
-                       (let [reconfigure (fn [_ state _] (swap! state dissoc :metrics))
-                             {:keys [outcome]} (batch/finish-frame! reconfigure ctx state prepared facts)]
-                         (host/reply! h req {:status outcome})))))
-    nil))
+  (if (gpu-busy? gpu*)
+    {:status :skipped}
+    (let [{:keys [ctx state]} @gpu*
+          commands (volatile! [])
+          collect! (collect-commands commands)
+          textures @textures*]
+      (when (not= metrics (:metrics @state))
+        ;; configure! also installs depth at the new extent.
+        (batch/configure! collect! ctx state metrics))
+      (when (not= textures (:textures @state))
+        (let [assets (into {} (keep (fn [[kind key]]
+                                      (when-let [texture (get textures key)]
+                                        [kind (assoc texture :key kind :resource/kind :rgba)])))
+                           texture-keys)
+              cache (batch/textures! collect! ctx state assets)]
+          (swap! state assoc :textures textures :cache cache)))
+      (let [{:keys [command] :as prepared} (batch/present-frame! collect! ctx state (:cache @state) batch/limits frame)]
+        (run-commands! h (conj @commands command)
+                       (fn [facts]
+                         (let [reconfigure (fn [_ state _] (swap! state dissoc :metrics))
+                               {:keys [outcome]} (batch/finish-frame! reconfigure ctx state prepared facts)]
+                           (reply! h req {:status outcome})))))
+      nil)))
 
 
 (defn- interpret!
-  [{:keys [frame-stream webgpu? canvas] :as h} {:keys [op asset frame metrics] :as req}]
+  [{:keys [frame-stream webgpu? canvas textures*] :as h} {:keys [op asset frame metrics] :as req}]
   (case op
     :earth-moon/open (if webgpu? (open-gpu! h canvas req) {:status :ready :metrics metrics})
     :earth-moon/read-asset (case asset
@@ -252,42 +335,59 @@
                              (:earth :moon) (do (load-image! h req (asset-files asset)) nil))
     :earth-moon/render (if webgpu?
                          (gpu-render! h req)
-                         (do (pg/put-frame! frame-stream frame) {:status :presented}))
+                         (let [canvas-frame (if (host/yin-vm? h)
+                                              (session/frame (current-state h) @textures*)
+                                              frame)]
+                           (pg/put-frame! frame-stream canvas-frame)
+                           {:status :presented}))
     :earth-moon/close (do (close-host! h) {:status :closed})))
 
 
 (defn- connection
-  [webgpu? canvas]
+  [{:keys [yin-vm? webgpu? canvas initial-metrics interpret-fn]}]
   (host/open-connection
-    {:frame-stream frame-stream
+    {:driver (if yin-vm? :yin-vm :session)
+     :vm-config {:mode :window
+                 :drag-action :scrub
+                 :load-assets? true
+                 :metrics (or initial-metrics
+                              (if canvas
+                                (canvas-metrics canvas)
+                                (metrics 800 600)))}
+     :yin-vm? (boolean yin-vm?)
+     :frame-stream frame-stream
      :textures* (atom {})
-     :webgpu? webgpu?
+     :webgpu? (boolean webgpu?)
      :canvas canvas
      :gpu* (atom nil)
      :timer* (atom nil)
      :canvas-cleanup* (atom nil)
      :window-cleanup* (atom nil)
-     :interpret! interpret!
-     :on-state (fn [state]
-                 (when-let [playback (get-in state [:input :playback])]
-                   (reset! animating?* (:animating? playback))))
-     :on-reply (fn [{:keys [textures*]} {:keys [asset]} reply]
-                 (when (= :loaded (:status reply))
-                   (swap! textures* assoc (texture-keys asset) (:texture reply)))
-                 (when (= :failed (:status reply))
-                   (js/console.error (:message reply))))
+     :active-pointers* (atom #{})
+     :pending-inputs* (atom [])
+     :interpret! (or interpret-fn interpret!)
+     :on-state sync-animating!
+     :on-reply store-asset-reply!
      :on-render-failure (fn [{:keys [webgpu?]} _req _reply]
                           (when webgpu?
                             (stop!)))}))
 
 
+(defn make-vm-connection
+  "Create a Web Earth/Moon Boundary 1 host connection driven by linearized
+   `yin.vm` (`yin.vm.debruijn.register`)."
+  [opts]
+  (connection (assoc opts :yin-vm? true)))
+
+
 (defn- render!
-  [{:keys [session textures* webgpu? gpu*] :as h}]
-  (let [state @session]
-    (when (and (= :ready (:phase state)) (:available? state) (not (:stop? state))
-               (nil? (:pending @gpu*)))
-      (host/exchange! h :earth-moon/render
-                      {:frame (if webgpu? (session/frame state) (session/frame state @textures*))}))))
+  [{:keys [textures* webgpu? gpu*] :as h}]
+  (when-not (host/yin-vm? h)
+    (let [state (current-state h)]
+      (when (and (= :ready (:phase state)) (:available? state) (not (:stop? state))
+                 (nil? (:pending @gpu*)))
+        (host/exchange! h :earth-moon/render
+                        {:frame (if webgpu? (session/frame state) (session/frame state @textures*))})))))
 
 
 (defn- surface!
@@ -296,23 +396,75 @@
     (render! h)))
 
 
+(defn- stop-vm!
+  [h]
+  (host/stop! h)
+  (close-host! h)
+  (host/close-connection! h))
+
+
 (defn stop!
   []
   (when-let [h @connection*]
     (reset! connection* nil)
-    (host/stop! h)
-    (host/exchange! h :earth-moon/close {}))
+    (if (host/yin-vm? h)
+      (stop-vm! h)
+      (do
+        (host/stop! h)
+        (host/exchange! h :earth-moon/close {}))))
   :stopped)
 
 
+(defn- enqueue-input!
+  [{:keys [pending-inputs*]} packet]
+  (when pending-inputs*
+    (swap! pending-inputs*
+           (fn [q]
+             (if (and (seq q)
+                      (= :input/pointer (:input/kind (peek q)))
+                      (= :move (:phase (peek q)))
+                      (= :input/pointer (:input/kind packet))
+                      (= :move (:phase packet))
+                      (= (:id (peek q)) (:id packet))
+                      (not (and (= :mouse (:type packet))
+                                (zero? (or (:buttons packet) 0)))))
+               (conj (pop q) packet)
+               (conj q packet))))))
+
+
+(defn- flush-pending-inputs!
+  [{:keys [pending-inputs*] :as h}]
+  (when pending-inputs*
+    (let [batch (first (reset-vals! pending-inputs* []))]
+      (when (seq batch)
+        (let [{:keys [to-send carry-over]}
+              (em-vm/bounded-input-batch
+                batch [] (get-in (current-state h) [:input :contacts]))]
+          (when (seq carry-over)
+            (swap! pending-inputs* #(into (vec carry-over) %)))
+          (reduce (fn [admitted? pkt]
+                    (boolean (or (host/input! h pkt) admitted?)))
+                  false
+                  to-send))))))
+
+
 (defn- input!
-  [h packet]
-  (when (host/input! h packet)
-    (render! h)))
+  [{:keys [pending-inputs*] :as h} packet]
+  (if pending-inputs*
+    ;; Enqueue at the tail so a discrete event (:up, :cancel, keyboard, ...)
+    ;; never jumps ahead of un-flushed overflow moves; flush up to 256 in FIFO
+    ;; order and service any remaining backlog on subsequent ticks.
+    (do
+      (enqueue-input! h packet)
+      (when (flush-pending-inputs! h)
+        (render! h)))
+    (when (host/input! h packet)
+      (render! h))))
 
 
 (defn- tick!
   [h]
+  (flush-pending-inputs! h)
   (when (host/tick! h)
     (render! h)))
 
@@ -381,16 +533,28 @@
      :time-us (js/Math.floor (* 1000 (.-timeStamp e)))}))
 
 
-(defn- canvas-metrics
-  [^js canvas]
-  (metrics (.-clientWidth canvas) (.-clientHeight canvas)))
+(defn forward-pointer?
+  "Return true when a pointer packet should be forwarded to the session.
+   In `yin.vm` mode, hover `:move` events with no active button/contact are
+   suppressed so pointer hover does not flood `yin.vm`."
+  [yin-vm? active-pointers* {:keys [phase id buttons]}]
+  (if-not yin-vm?
+    true
+    (case phase
+      :down (do (swap! active-pointers* conj id) true)
+      (:up :cancel) (do (swap! active-pointers* disj id) true)
+      :move (boolean (or (pos? (or buttons 0))
+                         (contains? @active-pointers* id)))
+      true)))
 
 
 (defn- install-canvas!
-  [{:keys [session canvas-cleanup*] :as h} ^js canvas]
+  [{:keys [canvas-cleanup* yin-vm? active-pointers*] :as h} ^js canvas]
   (when-let [cleanup @canvas-cleanup*]
     (cleanup)
     (reset! canvas-cleanup* nil))
+  (when active-pointers*
+    (reset! active-pointers* #{}))
   (if canvas
     (let [handlers (into {}
                          (map (fn [[kind phase]]
@@ -398,8 +562,15 @@
                                  (fn [^js e]
                                    (when (= :down phase)
                                      (.setPointerCapture canvas (.-pointerId e)))
-                                   (input! h (assoc (native-pointer e phase canvas)
-                                                    :input/kind :input/pointer)))]))
+                                   (let [pkt (assoc (native-pointer e phase canvas)
+                                                    :input/kind :input/pointer)]
+                                     (when (forward-pointer? yin-vm? active-pointers* pkt)
+                                       (if (and yin-vm?
+                                                (= :move phase)
+                                                (not (and (= :mouse (:type pkt))
+                                                          (zero? (or (:buttons pkt) 0)))))
+                                         (enqueue-input! h pkt)
+                                         (input! h pkt)))))]))
                          pointer-phases)
           resize! (fn []
                     (let [m (canvas-metrics canvas)]
@@ -417,7 +588,7 @@
                   (.removeEventListener canvas kind handler))
                 (when observer (.disconnect observer))))
       (resize!))
-    (surface! h (:metrics @session) false)))
+    (surface! h (:metrics (current-state h)) false)))
 
 
 (defn- canvas-ref!
@@ -434,33 +605,51 @@
 
 
 (defn- activate!
-  [{:keys [timer* window-cleanup*] :as h} canvas]
+  [{:keys [timer* window-cleanup* yin-vm?] :as h} canvas]
   (let [listeners (window-listeners h)]
     (doseq [[kind handler] listeners]
       (.addEventListener js/window kind handler))
     (reset! window-cleanup* (fn []
                               (doseq [[kind handler] listeners]
                                 (.removeEventListener js/window kind handler))))
-    (doseq [asset [:earth :moon :ring]]
-      (host/exchange! h :earth-moon/read-asset {:asset asset}))
+    (if yin-vm?
+      (store-asset-reply! h {:asset :ring}
+                          (texture-reply h {:status :loaded :texture (make-ring-canvas 4 256)}))
+      (doseq [asset [:earth :moon :ring]]
+        (host/exchange! h :earth-moon/read-asset {:asset asset})))
     (reset! timer* (js/setInterval #(tick! h) scene/frame-interval-ms))
     (install-canvas! h canvas)
     (tick! h)))
 
 
 (defn start!
+  ([] (start! {}))
+  ([opts]
+   (when (contains? opts :yin-vm?)
+     (reset! yin-vm?* (boolean (:yin-vm? opts))))
+   (when-not @connection*
+     (let [canvas @canvas*
+           use-vm? @yin-vm?*
+           h (connection {:yin-vm? use-vm?
+                          :webgpu? (pg/gpu-available?)
+                          :canvas canvas})]
+       (reset! connection* h)
+       (if use-vm?
+         (pump-vm! h)
+         (host/exchange! h :earth-moon/open {:mode :window :drag-action :scrub
+                                             :metrics (if canvas (canvas-metrics canvas) (metrics 800 600))}))
+       (case (:phase (current-state h))
+         :ready (activate! h canvas)
+         :opening nil
+         (stop!))))
+   :started))
+
+
+(defn- toggle-driver!
   []
-  (when-not @connection*
-    (let [canvas @canvas*
-          {:keys [session] :as h} (connection (pg/gpu-available?) canvas)]
-      (reset! connection* h)
-      (host/exchange! h :earth-moon/open {:mode :window :drag-action :scrub
-                                          :metrics (if canvas (canvas-metrics canvas) (metrics 800 600))})
-      (case (:phase @session)
-        :ready (activate! h canvas)
-        :opening nil
-        (stop!))))
-  :started)
+  (let [next-vm? (not @yin-vm?*)]
+    (stop!)
+    (start! {:yin-vm? next-vm?})))
 
 
 (defn- button-key!
@@ -471,15 +660,15 @@
 
 
 (defn- canvas-view
-  []
+  [opts]
   (r/create-class
     {:display-name "earth-moon-canvas",
      :component-did-mount
-     (fn [_] (start!)),
+     (fn [_] (start! (or opts {}))),
      :component-will-unmount
      (fn [_] (dispose!)),
      :reagent-render
-     (fn []
+     (fn [_]
        (let [attrs {:style (assoc (responsive/canvas-frame-style
                                     {:max-width 860,
                                      :min-height 300,
@@ -498,74 +687,93 @@
 
 
 (defn main-view
-  []
-  (let [animating? @animating?*]
-    [:div
-     {:style
-      {:min-height "100vh",
-       :padding "84px 28px 32px",
-       :background
-       "radial-gradient(circle at 70% 18%, #2a234d 0, #091123 38%, #03050d 100%)",
-       :color "#edf5ff",
-       :font-family "Avenir Next, ui-sans-serif, sans-serif"}}
-     [:div {:style {:max-width "1160px", :margin "0 auto"}}
-      [:div
-       {:style {:display "flex",
-                :justify-content "space-between",
-                :gap "24px",
-                :align-items "end",
-                :flex-wrap "wrap",
-                :margin-bottom "22px"}}
+  ([] (main-view {}))
+  ([opts]
+   (let [animating? @animating?*
+         yin-vm? @yin-vm?*]
+     [:div
+      {:style
+       {:min-height "100vh",
+        :padding "84px 28px 32px",
+        :background
+        "radial-gradient(circle at 70% 18%, #2a234d 0, #091123 38%, #03050d 100%)",
+        :color "#edf5ff",
+        :font-family "Avenir Next, ui-sans-serif, sans-serif"}}
+      [:div {:style {:max-width "1160px", :margin "0 auto"}}
        [:div
+        {:style {:display "flex",
+                 :justify-content "space-between",
+                 :gap "24px",
+                 :align-items "end",
+                 :flex-wrap "wrap",
+                 :margin-bottom "22px"}}
         [:div
-         {:style {:letter-spacing "0.18em",
-                  :text-transform "uppercase",
-                  :color "#b6c7ff",
-                  :font-size "12px"}} "dao.postgraphics 3d ops"]
-        [:h1
-         {:style {:font-size "clamp(34px, 5vw, 64px)",
-                  :line-height "0.95",
-                  :margin "8px 0 0"}} "Earth and Moon"]]
-       [:div {:style {:display "flex", :gap "10px", :flex-wrap "wrap"}}
-        [:button
-         {:on-click #(button-key! :space),
-          :style {:padding "10px 14px",
-                  :border-radius "999px",
-                  :border "1px solid #7186c7",
-                  :background (if animating? "#e3e9ff" "#111a31"),
-                  :color (if animating? "#081020" "#edf5ff"),
-                  :cursor "pointer"}} (if animating? "Pause" "Animate")]
-        [:button
-         {:on-click #(button-key! :key-r),
-          :style {:padding "10px 14px",
-                  :border-radius "999px",
-                  :border "1px solid #7186c7",
-                  :background "#111a31",
-                  :color "#edf5ff",
-                  :cursor "pointer"}} "Reset"]]]
-      [:div
-       {:style {:display "grid",
-                :grid-template-columns (responsive/auto-fit-grid 320),
-                :gap "24px",
-                :align-items "start"}} [canvas-view]
-       [:aside
-        {:style {:padding "18px",
-                 :border "1px solid rgba(210,220,255,0.22)",
-                 :border-radius "16px",
-                 :background "rgba(7, 12, 28, 0.74)",
-                 :line-height "1.55"}}
-        [:h2 {:style {:margin "0 0 10px", :font-size "18px"}} "Controls"]
-        [:ul {:style {:margin "0 0 14px", :padding-left "20px", :color "#c2cee8"}}
-         [:li [:strong "Drag left / right"] " scrubs forwards and backwards"]
-         [:li [:strong "Tap / click"] " or " [:strong "Space"] " pauses or resumes"]
-         [:li [:strong "Left / Right arrows"] " play backwards or forwards"]
-         [:li [:strong "Up / Down arrows"] " adjust speed (0.25x–4x); " [:strong "R"] " resets"]]
-        [:h2 {:style {:margin "0 0 10px", :font-size "18px"}}
-         "Postgraphics Program"]
-        [:p {:style {:color "#c2cee8", :margin "0 0 12px"}}
-         [:code "earth-moon-session"] " consumes input, surface, tick, and reply facts from "
-         [:code "dao.stream"] ". The browser interprets requests to load textures and "
-         "submit the scene's frame to the renderer."]
-        [:p {:style {:color "#8391b7", :font-size "13px", :margin "0"}}
-         [:code "dao.nao.wgpu"] " submits mesh frames with depth testing and textured fragments through "
-         [:code "dao.nao.wgpu.web"] ". The demo uses the Canvas2D widget when WebGPU is unavailable."]]]]]))
+         [:div
+          {:style {:letter-spacing "0.18em",
+                   :text-transform "uppercase",
+                   :color "#b6c7ff",
+                   :font-size "12px"}}
+          (if yin-vm?
+            "dao.postgraphics 3d ops · driver=yin.vm"
+            "dao.postgraphics 3d ops")]
+         [:h1
+          {:style {:font-size "clamp(34px, 5vw, 64px)",
+                   :line-height "0.95",
+                   :margin "8px 0 0"}} "Earth and Moon"]]
+        [:div {:style {:display "flex", :gap "10px", :flex-wrap "wrap"}}
+         [:button
+          {:on-click #(button-key! :space),
+           :style {:padding "10px 14px",
+                   :border-radius "999px",
+                   :border "1px solid #7186c7",
+                   :background (if animating? "#e3e9ff" "#111a31"),
+                   :color (if animating? "#081020" "#edf5ff"),
+                   :cursor "pointer"}} (if animating? "Pause" "Animate")]
+         [:button
+          {:on-click #(button-key! :key-r),
+           :style {:padding "10px 14px",
+                   :border-radius "999px",
+                   :border "1px solid #7186c7",
+                   :background "#111a31",
+                   :color "#edf5ff",
+                   :cursor "pointer"}} "Reset"]
+         [:button
+          {:on-click toggle-driver!,
+           :title "Toggle Boundary 1 session driver between direct host and yin.vm",
+           :style {:padding "10px 14px",
+                   :border-radius "999px",
+                   :border (if yin-vm? "1px solid #8ef0c0" "1px solid #7186c7"),
+                   :background (if yin-vm? "#103229" "#111a31"),
+                   :color (if yin-vm? "#b8ffe0" "#edf5ff"),
+                   :cursor "pointer"}}
+          (if yin-vm? "driver=yin.vm" "driver=host")]]]
+       [:div
+        {:style {:display "grid",
+                 :grid-template-columns (responsive/auto-fit-grid 320),
+                 :gap "24px",
+                 :align-items "start"}} [canvas-view opts]
+        [:aside
+         {:style {:padding "18px",
+                  :border "1px solid rgba(210,220,255,0.22)",
+                  :border-radius "16px",
+                  :background "rgba(7, 12, 28, 0.74)",
+                  :line-height "1.55"}}
+         [:h2 {:style {:margin "0 0 10px", :font-size "18px"}} "Controls"]
+         [:ul {:style {:margin "0 0 14px", :padding-left "20px", :color "#c2cee8"}}
+          [:li [:strong "Drag left / right"] " scrubs forwards and backwards"]
+          [:li [:strong "Tap / click"] " or " [:strong "Space"] " pauses or resumes"]
+          [:li [:strong "Left / Right arrows"] " play backwards or forwards"]
+          [:li [:strong "Up / Down arrows"] " adjust speed (0.25x–4x); " [:strong "R"] " resets"]]
+         [:h2 {:style {:margin "0 0 10px", :font-size "18px"}}
+          "Postgraphics Program"]
+         [:p {:style {:color "#c2cee8", :margin "0 0 12px"}}
+          (if yin-vm?
+            [:<> [:code "earth-moon-vm"] " runs the Boundary 1 session loop inside "
+             [:code "yin.vm.debruijn.register"] ", consuming facts and emitting requests over "
+             [:code "dao.stream"] "."]
+            [:<> [:code "earth-moon-session"] " consumes input, surface, tick, and reply facts from "
+             [:code "dao.stream"] ". The browser interprets requests to load textures and "
+             "submit the scene's frame to the renderer."])]
+         [:p {:style {:color "#8391b7", :font-size "13px", :margin "0"}}
+          [:code "dao.nao.wgpu"] " submits mesh frames with depth testing and textured fragments through "
+          [:code "dao.nao.wgpu.web"] ". The demo uses the Canvas2D widget when WebGPU is unavailable."]]]]])))

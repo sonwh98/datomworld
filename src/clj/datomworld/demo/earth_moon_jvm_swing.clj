@@ -74,26 +74,81 @@
                             :time-us (host/now-us)}})))
 
 
+(def ^:private max-drain-events 256)
+
+
+(defn- pointer-move-event?
+  [evt]
+  (and (= :input (:kind evt))
+       (= :input/pointer (get-in evt [:packet :input/kind]))
+       (= :move (get-in evt [:packet :phase]))))
+
+
+(defn- surface-event?
+  [evt]
+  (= :surface (:kind evt)))
+
+
+(defn coalesce-ui-events
+  "Coalesce consecutive pointer :move events and consecutive :surface resize
+   events, keeping only the latest event in each consecutive run while
+   preserving order and all discrete events (:down, :up, :cancel, keyboard,
+   focus, :stop)."
+  [events]
+  (reduce
+    (fn [acc evt]
+      (let [prev (peek acc)]
+        (cond
+          (and prev (pointer-move-event? prev) (pointer-move-event? evt))
+          (conj (pop acc) evt)
+
+          (and prev (surface-event? prev) (surface-event? evt))
+          (conj (pop acc) evt)
+
+          :else
+          (conj acc evt))))
+    []
+    events))
+
+
+(defn- take-ui-events!
+  [^ConcurrentLinkedQueue events*]
+  (loop [acc (transient [])
+         n 0]
+    (if (>= n max-drain-events)
+      (persistent! acc)
+      (if-let [evt (.poll events*)]
+        (recur (conj! acc evt) (inc n))
+        (persistent! acc)))))
+
+
 (defn- drain-ui-events!
   [h ^ConcurrentLinkedQueue events*]
-  (loop []
-    (when-let [evt (.poll events*)]
-      (case (:kind evt)
-        :input (host/input! h (:packet evt))
-        :surface (host/surface! h (jvm/metrics (:width evt) (:height evt))
-                                (and (pos? (:width evt)) (pos? (:height evt))))
-        :stop (host/stop! h)
-        nil)
-      (recur))))
+  (doseq [evt (coalesce-ui-events (take-ui-events! events*))]
+    (case (:kind evt)
+      :input (host/input! h (:packet evt))
+      :surface (host/surface! h (jvm/metrics (:width evt) (:height evt))
+                              (and (pos? (:width evt)) (pos? (:height evt))))
+      :stop (host/stop! h)
+      nil)))
 
 
 (defn run-windowed!
   "Run the interactive Swing window with a dedicated 60 Hz GPU/session worker thread."
-  [{:keys [frames auto-close? drag-action]}]
+  [{:keys [frames auto-close? drag-action yin-vm?]}]
   (let [image* (atom nil)
         ^ConcurrentLinkedQueue events* (ConcurrentLinkedQueue.)
-        h (jvm/make-host {:on-pixels! (fn [pixels width height _origin]
-                                        (reset! image* (make-argb-image pixels width height)))})
+        on-pixels! (fn [pixels width height _origin]
+                     (reset! image* (make-argb-image pixels width height)))
+        h (jvm/make-host
+            (merge {:on-pixels! on-pixels!}
+                   (when yin-vm?
+                     {:driver :yin-vm
+                      :vm-config {:mode :window
+                                  :drag-action drag-action
+                                  :metrics (jvm/metrics 800 600)
+                                  :frames frames
+                                  :auto-close? auto-close?}})))
         done (CountDownLatch. 1)
         exit-code* (atom 0)
         ^ScheduledExecutorService executor (Executors/newSingleThreadScheduledExecutor)
@@ -105,12 +160,16 @@
                       (reset! exit-code* code)
                       (.shutdown executor)
                       (try
-                        (host/exchange! h :earth-moon/close {})
+                        (when-not (host/halted? h)
+                          (host/exchange! h :earth-moon/close {}))
                         (catch Throwable t
                           (binding [*out* *err*]
                             (println (str "Earth/Moon close error: " (or (ex-message t) t))))
                           (when (zero? @exit-code*)
-                            (reset! exit-code* 1))))
+                            (reset! exit-code* 1)))
+                        (finally
+                          (host/close-device! (:gpu* h))
+                          (host/close-connection! h)))
                       (SwingUtilities/invokeLater
                         (fn []
                           (when-let [^JFrame f @frame*]
@@ -148,7 +207,7 @@
             (reify MouseMotionListener
               (mouseDragged [_ e] (enqueue-pointer! events* :move e))
 
-              (mouseMoved [_ e] (enqueue-pointer! events* :move e))))
+              (mouseMoved [_ _] nil)))
           (.addKeyListener
             panel
             (reify KeyListener
@@ -209,13 +268,17 @@
       executor
       (fn []
         (try
-          (host/exchange! h :earth-moon/open {:mode :window
-                                              :drag-action drag-action
-                                              :metrics (jvm/metrics 800 600)})
-          (let [textures (jvm/load-assets! h)]
-            (when (empty? textures)
-              (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)")))
+          (if yin-vm?
+            (host/pump! h)
+            (do
+              (host/exchange! h :earth-moon/open {:mode :window
+                                                  :drag-action drag-action
+                                                  :metrics (jvm/metrics 800 600)})
+              (jvm/load-assets! h)))
+          (when (empty? @(:textures* h))
+            (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)"))
           (println (str "EARTH_MOON_READY drag=" (name drag-action)
+                        (when yin-vm? " driver=yin.vm")
                         " click/Space=pause Left/Right=reverse/forward Up/Down=speed R=reset Esc=quit"))
           (flush)
           (.scheduleAtFixedRate
@@ -223,18 +286,23 @@
             (fn []
               (try
                 (drain-ui-events! h events*)
-                (let [state @(:session h)
+                (jvm/advance-window-pending! h)
+                (let [state (host/session-state h)
                       frame-limit-hit? (and frames auto-close?
-                                            (>= (:presented-count state) frames))]
-                  (if (or (:stop? state) frame-limit-hit?)
+                                            (>= (or (:presented-count state) 0) frames))]
+                  (if (or (host/halted? h)
+                          (and (not yin-vm?) (or (:stop? state) frame-limit-hit?)))
                     (shutdown! 0)
                     (do
                       (host/tick! h)
-                      (jvm/render-window-tick! h)
-                      (SwingUtilities/invokeLater
-                        (fn []
-                          (when-let [^JPanel p @panel*]
-                            (.repaint p)))))))
+                      (when-not yin-vm?
+                        (jvm/render-window-tick! h))
+                      (if (host/halted? h)
+                        (shutdown! 0)
+                        (SwingUtilities/invokeLater
+                          (fn []
+                            (when-let [^JPanel p @panel*]
+                              (.repaint p))))))))
                 (catch Throwable t
                   (binding [*out* *err*]
                     (println (str "Earth/Moon render error: " (or (ex-message t) t))))

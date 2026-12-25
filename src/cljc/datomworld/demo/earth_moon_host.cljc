@@ -4,6 +4,8 @@
   (:require #?(:cljd ["dart:convert" :as convert]
                :default [dao.stream.base64 :as base64])
             #?(:cljd ["dart:core" :as core])
+            #?(:cljd [datomworld.demo.earth-moon-vm :as em-vm]
+               :cljs [datomworld.demo.earth-moon-vm :as em-vm])
             [dao.host.bytes :as bytes]
             [dao.nao.wgpu :as gpu]
             [dao.nao.wgpu.word :as word]
@@ -37,8 +39,39 @@
 
 
 ;; =============================================================================
-;; Part A — Shared Boundary 1 ringbuffer driver
+;; Part A — Shared Boundary 1 ringbuffer driver (:session | :yin-vm)
 ;; =============================================================================
+
+(def ^:private truthy-env-values #{"1" "true" "TRUE" "yes" "YES"})
+
+
+(defn yin-vm-enabled?
+  "True when `--yin-vm` is present in `args` or `env-val` (defaulting to
+   `DAO_EARTH_MOON_YIN_VM` on JVM) is a truthy flag string."
+  ([args]
+   (yin-vm-enabled? args
+                    #?(:cljd nil
+                       :clj (System/getenv "DAO_EARTH_MOON_YIN_VM")
+                       :default nil)))
+  ([args env-val]
+   (boolean (or (some #{"--yin-vm"} args)
+                (contains? truthy-env-values env-val)))))
+
+
+(defn- vm-fn
+  "Resolve a `datomworld.demo.earth-moon-vm` function lazily on JVM so default
+   `:driver :session` runs never pay `yin.vm` load or compile cost."
+  [sym]
+  #?(:cljd (case sym
+             make-session-vm em-vm/make-session-vm
+             publish-fact! em-vm/publish-fact!
+             pump-requests! em-vm/pump-requests!)
+     :clj @(requiring-resolve (symbol "datomworld.demo.earth-moon-vm" (name sym)))
+     :cljs (case sym
+             make-session-vm em-vm/make-session-vm
+             publish-fact! em-vm/publish-fact!
+             pump-requests! em-vm/pump-requests!)))
+
 
 (defn ring
   "Create a dao.stream.ringbuffer with the given capacity."
@@ -47,96 +80,308 @@
                                    rb/capacity-key capacity})))
 
 
+(defn yin-vm?
+  "True when `host` is backed by the `:yin-vm` Boundary 1 driver."
+  [host]
+  (= :yin-vm (:driver host)))
+
+
+(def valid-drivers #{:session :yin-vm})
+
+
+(defn session-state
+  "Return the current Boundary 1 session state map for either `:session` or
+   `:yin-vm` host connections."
+  [{:keys [driver vm* session]}]
+  (if (= :yin-vm driver)
+    (when-let [svm (some-> vm* deref)]
+      (or (:state svm)
+          (some-> (:state* svm) deref)))
+    (some-> session deref)))
+
+
+(defn halted?
+  "True when the host driver has reached a terminal state (halted `yin.vm` or
+   closed/failed session)."
+  [{:keys [driver vm*] :as host}]
+  (if (= :yin-vm driver)
+    (boolean (get-in @vm* [:machine :halted?]))
+    (contains? #{:closed :close-failed :failed} (:phase (session-state host)))))
+
+
+(defn- newest-request-cursor
+  "Open a request reader anchored at `stream/anchor-newest` so default migrated
+   attachment only consumes newly emitted requests and never replays previously
+   dispatched or settled operations."
+  [requests]
+  (let [result (stream/cursor requests stream/anchor-newest)]
+    (or (:dao.stream/cursor result)
+        (throw (ex-info "Cannot open request stream cursor" result)))))
+
+
+(defn attach-vm-connection
+  "Wrap an existing (e.g. UCF-lowered) `earth-moon-vm` session map in a public
+   Boundary 1 `:yin-vm` host connection so `session-state`, `input!`, `tick!`,
+   `surface!`, `pump!`, and `stop!` work immediately.
+
+   Default attachment (when `:request-cursor` is not supplied) attaches at
+   `stream/anchor-newest`, so only newly emitted requests are interpreted and
+   previously dispatched/settled requests are never replayed. Pass
+   `:request-cursor` from the sender to hand off genuinely undispatched
+   requests produced after the sender's last drain; outstanding in-flight
+   physical operations in `:pending` remain distinct from undispatched requests."
+  ([session-vm] (attach-vm-connection session-vm {}))
+  ([{:keys [facts requests state*] :as session-vm} opts]
+   (let [vm* (atom session-vm)]
+     (merge (dissoc opts :session-vm)
+            {:driver :yin-vm
+             :requests requests
+             :facts facts
+             :request-cursor (or (:request-cursor opts)
+                                 (atom (newest-request-cursor requests)))
+             :streams-closed?* (atom false)
+             :vm* vm*
+             :session state*}))))
+
+
 (defn open-connection
   "Create a Boundary 1 Earth/Moon host connection with cap-64 requests/facts
-   ringbuffers and a session state atom. Optional extra keys in `opts` are
-   attached to the returned host map (e.g. :interpret!, :on-state, :on-reply,
-   :throw-on-failure?, :on-render-failure)."
+   ringbuffers. Pass `:driver :yin-vm` (with optional `:vm-config`,
+   `:vm-kernel`, or an existing `:session-vm`) to drive the session loop inside
+   linearized `yin.vm`; defaults to `:driver :session`. Optional extra keys in
+   `opts` are attached to the returned host map (e.g. :interpret!, :on-state,
+   :on-reply, :on-raw-reply, :throw-on-failure?, :on-render-failure)."
   ([] (open-connection {}))
-  ([opts]
-   (let [requests (ring 64)
-         facts (ring 64)]
-     (merge opts
-            {:requests requests
-             :facts facts
-             :request-cursor (atom (session/reader requests))
-             :session (atom (assoc (session/initial)
-                                   :fact-cursor (session/reader facts)))}))))
+  ([{:keys [driver vm-config vm-kernel session-vm] :or {driver :session} :as opts}]
+   (when-not (contains? valid-drivers driver)
+     (throw (ex-info "Unsupported Earth/Moon host driver"
+                     {:driver driver :valid-drivers valid-drivers})))
+   (if (and (= :yin-vm driver) (some? session-vm))
+     (attach-vm-connection session-vm opts)
+     (let [requests (ring 64)
+           facts (ring 64)
+           base {:driver driver
+                 :requests requests
+                 :facts facts
+                 :request-cursor (atom (session/reader requests))
+                 :streams-closed?* (atom false)}]
+       (if (= :yin-vm driver)
+         (let [make-vm (vm-fn 'make-session-vm)
+               vm* (atom (make-vm {:kernel (or vm-kernel :register)
+                                   :facts facts
+                                   :requests requests
+                                   :config (or vm-config {})}))]
+           (merge opts base {:vm* vm* :session (:state* @vm*)}))
+         (merge opts base {:session (atom (assoc (session/initial)
+                                                 :fact-cursor (session/reader facts)))}))))))
+
+
+(defn- attach-suppressed!
+  "Attach `secondary` cleanup failure to `primary` as a suppressed exception on
+   JVM so the original failure is never masked."
+  [_primary _secondary]
+  #?(:cljd nil
+     :clj (when (and (instance? Throwable _primary)
+                     (instance? Throwable _secondary)
+                     (not (identical? _primary _secondary)))
+            (.addSuppressed ^Throwable _primary ^Throwable _secondary))
+     :default nil))
+
+
+(defn- close-streams!
+  [{:keys [streams-closed?* requests facts]}]
+  (when (or (nil? streams-closed?*)
+            (compare-and-set! streams-closed?* false true))
+    (let [primary (try
+                    (stream/close! requests)
+                    nil
+                    (catch #?(:cljd Object :cljs :default :default Exception) e
+                      e))
+          secondary (try
+                      (stream/close! facts)
+                      nil
+                      (catch #?(:cljd Object :cljs :default :default Exception) e
+                        e))]
+      (when (and primary secondary)
+        (attach-suppressed! primary secondary))
+      (when-let [err (or primary secondary)]
+        (throw err)))))
+
+
+(defn close-connection!
+  "Close Boundary 1 requests and facts ringbuffers and clean up driver state.
+   Guarantees both streams close even if input teardown throws, preserving the
+   original exception (secondary cleanup failures are attached as suppressed)."
+  [{:keys [driver facts session vm*] :as host}]
+  (if (= :yin-vm driver)
+    (let [primary (try
+                    (when-let [close-in (some-> vm* deref :close-input!)]
+                      (close-in))
+                    nil
+                    (catch #?(:cljd Object :cljs :default :default Exception) e
+                      e))
+          secondary (try
+                      (close-streams! host)
+                      nil
+                      (catch #?(:cljd Object :cljs :default :default Exception) e
+                        e))]
+      (when (and primary secondary)
+        (attach-suppressed! primary secondary))
+      (if-let [err (or primary secondary)]
+        (throw err)
+        (session-state host)))
+    (do
+      (close-streams! host)
+      (swap! session session/drain! facts))))
 
 
 (defn publish!
-  "Emit a fact onto the Boundary 1 facts ringbuffer and drain into session."
-  [{:keys [facts session on-state]} fact]
-  (session/emit! facts fact)
-  (let [state (swap! session session/drain! facts)]
+  "Emit a fact onto the Boundary 1 facts ringbuffer and advance the driver
+   (draining into `:session` or stepping `:yin-vm`)."
+  [{:keys [driver facts session vm* on-state] :as host} fact]
+  (let [state (if (= :yin-vm driver)
+                (do
+                  ((vm-fn 'publish-fact!) vm* facts fact)
+                  (session-state host))
+                (do
+                  (session/emit! facts fact)
+                  (swap! session session/drain! facts)))]
     (when on-state
       (on-state state))
     state))
 
 
+(defn pump!
+  "For `:yin-vm` hosts, drain pending Boundary 1 requests emitted by `yin.vm`,
+   invoke `(:interpret! host)`, deliver raw replies to `:on-reply` /
+   `:on-raw-reply`, and feed sanitized `:earth-moon/reply` facts back into
+   `yin.vm`. No-op for `:session` hosts (returns current session state)."
+  [{:keys [driver vm* facts requests request-cursor interpret! on-reply
+           on-raw-reply on-state on-render-failure throw-on-failure?] :as host}]
+  (if-not (= :yin-vm driver)
+    (session-state host)
+    (let [failure* (volatile! nil)]
+      ((vm-fn 'pump-requests!)
+       {:vm* vm*
+        :facts facts
+        :requests requests
+        :request-cursor* request-cursor
+        :interpret! (fn [req] (interpret! host req))
+        :on-raw-reply (fn [req reply]
+                        (when on-reply
+                          (on-reply host req reply))
+                        (when on-raw-reply
+                          (on-raw-reply host req reply))
+                        (when (and (= :failed (:status reply)) (nil? @failure*))
+                          (vreset! failure* [req reply])))})
+      (let [state (session-state host)]
+        (when on-state
+          (on-state state))
+        (when (halted? host)
+          (close-streams! host))
+        (when-let [[req reply] @failure*]
+          (when (and (= :earth-moon/render (:op req)) on-render-failure)
+            (on-render-failure host req reply))
+          (when throw-on-failure?
+            (throw (ex-info (or (:message reply) "Earth/Moon host operation failed")
+                            (cond-> {:operation (:op req) :id (:id req)}
+                              (:result reply) (assoc :result (:result reply)))
+                            (:error reply)))))
+        state))))
+
+
 (defn reply!
-  "Publish an epoch-matched reply for `req` and return the settled reply."
-  [{:keys [session on-reply] :as host} {:keys [id epoch] :as req} reply]
+  "Publish an epoch-matched reply for `req` and return the settled reply.
+   The reply is settled into the session before raw-reply callbacks run, so a
+   throwing `:on-reply` / `:on-raw-reply` handler can never leave the request
+   pending. In `:yin-vm` mode, also pumps follow-up requests emitted by `yin.vm`."
+  [{:keys [driver on-reply on-raw-reply] :as host} {:keys [id epoch] :as req} reply]
+  (publish! host (assoc reply :fact :earth-moon/reply :id id :epoch epoch))
   (when on-reply
     (on-reply host req reply))
-  (publish! host (assoc reply :fact :earth-moon/reply :id id :epoch epoch))
-  (:reply @session))
+  (when on-raw-reply
+    (on-raw-reply host req reply))
+  (when (= :yin-vm driver)
+    (pump! host))
+  (:reply (session-state host)))
 
 
 (defn asset-reply!
   "Publish an asynchronous asset reply only when the session is still ready in
    the originating epoch with `req` still pending."
-  [{:keys [session] :as host} {:keys [id epoch] :as req} reply]
-  (let [state @session]
+  [host {:keys [id epoch] :as req} reply]
+  (let [state (session-state host)]
     (when (and (= :ready (:phase state))
                (= epoch (:epoch state))
                (= req (get-in state [:pending id])))
       (reply! host req reply))))
 
 
-(defn close-connection!
-  "Close Boundary 1 requests and facts ringbuffers and drain remaining facts."
-  [{:keys [requests facts session]}]
-  (stream/close! requests)
-  (stream/close! facts)
-  (swap! session session/drain! facts))
-
-
 (defn exchange!
   "Issue a Boundary 1 request, read it from the requests ringbuffer, invoke
    `interpret!` (or `(:interpret! host)`), and settle synchronous replies.
-   Async operations return nil from `interpret!` and settle later via `reply!`."
+   Async operations return nil from `interpret!` and settle later via `reply!`.
+   For `:yin-vm` hosts, pumps pending requests (or emits a manual command in
+   `:manual` mode) and returns the latest settled reply."
   ([host op data]
    (exchange! host (:interpret! host) op data))
-  ([{:keys [requests request-cursor session throw-on-failure? on-render-failure] :as host}
+  ([{:keys [driver requests request-cursor session throw-on-failure? on-render-failure] :as host}
     interpret! op data]
-   (let [[state request] (session/request @session op data)]
-     (session/emit! requests request)
-     (reset! session state)
-     (let [result (stream/next requests @request-cursor)]
-       (when-not (= :dao.stream/ok (:dao.stream/outcome result))
-         (throw (ex-info "Earth/Moon request read failed" result)))
-       (reset! request-cursor (:dao.stream/cursor result))
-       (let [req (:dao.stream/value result)
-             reply (try
-                     (interpret! host req)
-                     (catch #?(:cljd Object :cljs :default :default Exception) e
-                       {:status :failed
-                        :message (or (ex-message e) (str e))
-                        :error e}))
-             settled (when reply
-                       (reply! host req reply))]
-         (when (= op :earth-moon/close)
-           (close-connection! host))
-         (when (and reply (= :failed (:status reply)))
-           (when (and (= op :earth-moon/render) on-render-failure)
-             (on-render-failure host req reply))
-           (when throw-on-failure?
-             (throw (ex-info (or (:message reply) "Earth/Moon host operation failed")
-                             (cond-> {:operation op :id (:id req)}
-                               (:result reply) (assoc :result (:result reply)))
-                             (:error reply)))))
-         settled)))))
+   (if (= :yin-vm driver)
+     (let [h (if (identical? interpret! (:interpret! host))
+               host
+               (assoc host :interpret! interpret!))
+           mode (get-in (session-state h) [:vm/config :mode])]
+       (cond
+         (= :manual mode)
+         (do
+           (publish! h {:fact :earth-moon/command :op op :args (or data {})})
+           (pump! h)
+           (when (= op :earth-moon/close)
+             (close-connection! h))
+           (:reply (session-state h)))
+
+         (= op :earth-moon/close)
+         (do
+           (when-not (halted? h)
+             (let [state (session-state h)]
+               (when (= :ready (:phase state))
+                 (publish! h {:fact :earth-moon/stop :epoch (:epoch state)})
+                 (pump! h))))
+           (close-connection! h)
+           (:reply (session-state h)))
+
+         :else
+         (do
+           (pump! h)
+           (:reply (session-state h)))))
+     (let [[state request] (session/request @session op data)]
+       (session/emit! requests request)
+       (reset! session state)
+       (let [result (stream/next requests @request-cursor)]
+         (when-not (= :dao.stream/ok (:dao.stream/outcome result))
+           (throw (ex-info "Earth/Moon request read failed" result)))
+         (reset! request-cursor (:dao.stream/cursor result))
+         (let [req (:dao.stream/value result)
+               reply (try
+                       (interpret! host req)
+                       (catch #?(:cljd Object :cljs :default :default Exception) e
+                         {:status :failed
+                          :message (or (ex-message e) (str e))
+                          :error e}))
+               settled (when reply
+                         (reply! host req reply))]
+           (when (= op :earth-moon/close)
+             (close-connection! host))
+           (when (and reply (= :failed (:status reply)))
+             (when (and (= op :earth-moon/render) on-render-failure)
+               (on-render-failure host req reply))
+             (when throw-on-failure?
+               (throw (ex-info (or (:message reply) "Earth/Moon host operation failed")
+                               (cond-> {:operation op :id (:id req)}
+                                 (:result reply) (assoc :result (:result reply)))
+                               (:error reply)))))
+           settled))))))
 
 
 (defn surface!
@@ -144,48 +389,74 @@
    availability changed. Retires any pending :earth-moon/read-asset requests in
    their originating epoch and reissues them in the new epoch. Returns the new
    session state if a surface change was published, or nil otherwise."
-  [{:keys [session] :as host} new-metrics available?]
-  (let [state (some-> session deref)]
+  [{:keys [driver] :as host} new-metrics available?]
+  (let [state (session-state host)]
     (when (and (= :ready (:phase state))
                (or (not= new-metrics (:metrics state))
                    (not= available? (:available? state))))
       (let [reads (filterv #(= :earth-moon/read-asset (:op %)) (vals (:pending state)))]
-        (doseq [req reads]
-          (reply! host req {:status :superseded}))
-        (let [next-state (publish! host {:fact :earth-moon/surface
-                                         :epoch (inc (:epoch state))
-                                         :metrics new-metrics
-                                         :available? available?})]
-          (doseq [{:keys [asset]} reads]
-            (exchange! host :earth-moon/read-asset {:asset asset}))
-          next-state)))))
+        (if (= :yin-vm driver)
+          (do
+            (publish! host {:fact :earth-moon/surface
+                            :epoch (inc (:epoch state))
+                            :metrics new-metrics
+                            :available? available?})
+            (doseq [{:keys [id epoch]} reads]
+              (publish! host {:fact :earth-moon/reply
+                              :id id
+                              :epoch epoch
+                              :status :superseded}))
+            (pump! host))
+          (do
+            (doseq [req reads]
+              (reply! host req {:status :superseded}))
+            (let [next-state (publish! host {:fact :earth-moon/surface
+                                             :epoch (inc (:epoch state))
+                                             :metrics new-metrics
+                                             :available? available?})]
+              (doseq [{:keys [asset]} reads]
+                (exchange! host :earth-moon/read-asset {:asset asset}))
+              next-state)))))))
 
 
 (defn tick!
   "Publish a :earth-moon/tick fact for the current epoch when the session is ready."
   ([host] (tick! host (now-ms)))
-  ([{:keys [session] :as host} time-ms]
-   (when (= :ready (:phase (some-> session deref)))
-     (publish! host {:fact :earth-moon/tick
-                     :epoch (:epoch @session)
-                     :time-ms time-ms}))))
+  ([{:keys [driver] :as host} time-ms]
+   (let [state (session-state host)]
+     (when (= :ready (:phase state))
+       (let [next-state (publish! host {:fact :earth-moon/tick
+                                        :epoch (:epoch state)
+                                        :time-ms time-ms})]
+         (if (= :yin-vm driver)
+           (pump! host)
+           next-state))))))
 
 
 (defn input!
   "Publish a :earth-moon/input fact for the current epoch when the session is ready."
-  [{:keys [session] :as host} packet]
-  (when (= :ready (:phase (some-> session deref)))
-    (publish! host {:fact :earth-moon/input
-                    :epoch (:epoch @session)
-                    :packet packet})))
+  [{:keys [driver] :as host} packet]
+  (let [state (session-state host)]
+    (when (= :ready (:phase state))
+      (let [next-state (publish! host {:fact :earth-moon/input
+                                       :epoch (:epoch state)
+                                       :packet packet})]
+        (if (= :yin-vm driver)
+          (pump! host)
+          next-state)))))
 
 
 (defn stop!
   "Publish a :earth-moon/stop fact for the current epoch when the session is ready."
-  [{:keys [session] :as host}]
-  (when (= :ready (:phase (some-> session deref)))
-    (publish! host {:fact :earth-moon/stop
-                    :epoch (:epoch @session)})))
+  [{:keys [driver] :as host}]
+  (let [state (session-state host)]
+    (when (and (= :ready (:phase state))
+               (not (halted? host)))
+      (let [next-state (publish! host {:fact :earth-moon/stop
+                                       :epoch (:epoch state)})]
+        (if (= :yin-vm driver)
+          (pump! host)
+          next-state)))))
 
 
 ;; =============================================================================
