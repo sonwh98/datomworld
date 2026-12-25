@@ -145,7 +145,7 @@
               [binding rendered]
               (loop [binding binding n 0 prev-tick start]
                 (cond
-                  (and frames (= n frames)) [binding n]
+                  (and frames (= (- n (get @state :skipped-frames 0)) frames)) [binding n]
                   (if-let [poll (:poll-window! @state)] (poll) (sdl/exit-requested?)) [(assoc binding :last-outcome :exit) n]
                   :else
                   (let [tick (sdl/ticks)
@@ -175,7 +175,9 @@
                       [binding n]
                       (do (when (pos? remaining) (sdl/delay-ms remaining))
                           (recur binding (inc n) tick))))))
-              elapsed (- (sdl/ticks) start)]
+              elapsed (- (sdl/ticks) start)
+              skipped (get @state :skipped-frames 0)
+              occluded (get @state :occluded 0)]
           ;; Known tick zero, identical full scene and encoder, fresh offscreen surface.
           (batch/put! ctx :output {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :rgba8unorm
                              :dao.nao.wgpu/extent [(get-in @state [:metrics :pixel-width]) (get-in @state [:metrics :pixel-height]) 1]
@@ -202,8 +204,6 @@
                 _ (dump-oracle! (:last-lowered @state) pixel-width pixel-height)
                 _ (println (str "EARTH_MOON_DUMPS gpu=" gpu-ppm " cpu=" cpu-ppm))
                 result (mac/pixel-oracle (:last-lowered @state) pixels pixel-width pixel-height)
-                occluded (get @state :occluded 0)
-                skipped (get @state :skipped-frames 0)
                 presented (- rendered skipped)]
             (println (str "EARTH_MOON_READBACK tick=0 lit=" (:lit result) " shadow=" (:shadow result)
                           " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")

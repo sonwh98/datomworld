@@ -1247,6 +1247,50 @@
         (is (empty? (:effects reply)))))))
 
 
+(deftest rejected-pass-keeps-committed-depth-for-same-epoch-reconfigure
+  (let [depth (assoc (texture 2 :depth :depth32float) :dao.nao.wgpu/extent [16 16 1]
+                     :dao.nao.wgpu/usage #{:render-attachment})
+        frame (fn [request generation revision]
+                (-> (render-to request :a generation {})
+                    (assoc-in [:dao.nao.wgpu/steps 0 :ops] [])
+                    (assoc-in [:dao.nao.wgpu/steps 0 :depth-stencil]
+                              {:target {:resource :depth :generation generation
+                                        :dao.nao.wgpu/expected-revision [revision 0]
+                                        :dao.nao.wgpu/next-revision [(inc revision) 0]}
+                               :depth-load :clear :depth-clear 1 :depth-store :store})))
+        initial (:mock (mock/replay (mock/open 1 surface-options) [(configure 1 :a 1) depth]))]
+    (doseq [cause [:occluded :outdated]]
+      (let [[reserved dispatch] (boundary/append! (:boundary initial) (frame 15 1 1))
+            failure (if (= cause :occluded)
+                      (assoc (evidence 15 :dao.nao.wgpu/refused nil)
+                             :dao.nao.wgpu/reason :validation :dao.nao.wgpu/detail "surface occluded")
+                      (assoc (evidence 15 :surface-outdated nil)
+                             :surface-use (get-in dispatch [:effects 0 :plan :surface-use])))
+            [failed out] (mock/event (assoc initial :boundary reserved) failure)
+            ;; The old producer advanced depth even though no write was submitted.
+            [stale pass] (mock/execute failed (frame 18 1 2))
+            [configured _] (mock/execute stale (configure 19 :a 2))
+            [unchanged fresh] (mock/execute configured (assoc depth :dao.nao.wgpu/request [20 0]))
+            replacement (assoc depth :dao.nao.wgpu/request [21 0] :dao.nao.wgpu/generation 1
+                               :dao.nao.wgpu/expected-revision [1 0] :dao.nao.wgpu/next-revision [2 0])
+            {:keys [mock trace]} (mock/replay unchanged [replacement (frame 22 2 2)])]
+        (is (= (if (= cause :occluded) :validation :outdated)
+               (some (some-fn :dao.nao.wgpu/reason :dao.nao.wgpu/result) (:facts out))))
+        (is (= (= cause :occluded) (contains? (:surfaces (:boundary failed)) :a)))
+        (is (= [1 1] (get-in failed [:boundary :resources :depth])))
+        (is (= [1 0] (get-in failed [:boundary :backings [1 1] :revision])))
+        (is (empty? (:writer-claims (:boundary failed))))
+        (when (= cause :occluded)
+          ;; Retrying from the committed revision needs no reconfiguration.
+          (let [[_ retry] (mock/execute failed (frame 18 1 1))]
+            (is (= :ok (some :dao.nao.wgpu/result (mapcat :facts retry))))))
+        (is (= :stale (get-in pass [0 :facts 0 :dao.nao.wgpu/reason])))
+        (is (= 2 (get-in configured [:boundary :surfaces :a :generation])))
+        (is (= :stale (get-in fresh [0 :facts 0 :dao.nao.wgpu/reason])))
+        (is (= :ok (some :dao.nao.wgpu/result (mapcat :facts trace))))
+        (is (= [3 0] (get-in mock [:boundary :backings [1 2] :revision])))))))
+
+
 (deftest expired-canvas-before-dispatch-fences-without-queue-acceptance
   (let [opening (-> (boundary/open :device 1 surface-options)
                     (put-done (configure 1 :a 1) 1)
