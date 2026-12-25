@@ -11,8 +11,8 @@
             [dao.stream :as stream]
             [dao.stream.flow :as flow]
             #?(:jolt [dao.nao.wgpu.library :refer [library]])
-            #?(:cljs [dao.nao.wgpu.web :as web])
-            #?(:cljd [dao.nao.wgpu.native :as native]))
+            #?(:cljd [dao.nao.wgpu.native :as native])
+            #?(:cljs [dao.nao.wgpu.web :as web]))
   #?(:cljs (:require-macros [dao.nao.wgpu :refer [pipe]])))
 
 
@@ -55,50 +55,63 @@
    (defn- native
      [entry]
      (require 'dao.nao.wgpu.native)
-     (resolve entry)))
+     (resolve entry))
+   :cljd nil
+   :clj
+   (defn- native
+     [entry]
+     (requiring-resolve entry)))
 
 
 #?(:jolt
    (defn open-stream
      [options]
-     ((native 'dao.nao.wgpu.native/open-stream) options)))
-
-
-#?(:cljs (defn open-stream
-           [options]
-           (web/open-stream options)))
-
-
-#?(:cljd (defn open-stream
-           [options]
-           (native/open-stream options)))
+     ((native 'dao.nao.wgpu.native/open-stream) options))
+   :cljd
+   (defn open-stream
+     [options]
+     (native/open-stream options))
+   :clj
+   (defn open-stream
+     [options]
+     ((native 'dao.nao.wgpu.native/open-stream) options))
+   :cljs
+   (defn open-stream
+     [options]
+     (web/open-stream options)))
 
 
 #?(:jolt
    (defn poll!
      [handle]
-     ((native 'dao.nao.wgpu.native/poll!) handle)))
-
-
-#?(:cljs (defn poll!
-           [_handle]
-           nil))
-
-
-#?(:cljd (defn poll!
-           [handle]
-           (native/poll! handle)))
+     ((native 'dao.nao.wgpu.native/poll!) handle))
+   :cljd
+   (defn poll!
+     [handle]
+     (native/poll! handle))
+   :clj
+   (defn poll!
+     [handle]
+     ((native 'dao.nao.wgpu.native/poll!) handle))
+   :cljs
+   (defn poll!
+     [_handle]
+     nil))
 
 
 #?(:jolt
    (defn- create-native!
      [selection facts]
+     ((native 'dao.nao.wgpu.native/create!) selection facts))
+   :cljd
+   (defn- create-native!
+     [selection facts]
+     (native/create! selection facts))
+   :clj
+   #_{:clj-kondo/ignore [:unused-private-var]}
+   (defn- create-native!
+     [selection facts]
      ((native 'dao.nao.wgpu.native/create!) selection facts)))
-
-
-#?(:cljd (defn- create-native!
-           [selection facts]
-           (native/create! selection facts)))
 
 
 (defn open-gpu!
@@ -111,6 +124,7 @@
                  :cljd (if (native/available?)
                          {:wgpu-rs create-native! :headless create-native!}
                          {})
+                 :clj {}
                  :default {})))
   ([selection constructors]
    (if-not (and (map? selection) (device/valid-selection? selection))

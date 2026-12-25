@@ -4,8 +4,8 @@
     [dao.nao.wgpu.word :as word]
     [dao.postgraphics.web :as pg]
     [dao.stream :as stream]
-    [dao.stream.ringbuffer :as rb]
     [datomworld.demo.earth-moon-batch-core :as batch]
+    [datomworld.demo.earth-moon-host :as host]
     [datomworld.demo.earth-moon-input :as em-input]
     [datomworld.demo.earth-moon-scene :as scene]
     [datomworld.demo.earth-moon-session :as session]
@@ -22,52 +22,10 @@
 (def ^:private texture-keys {:earth :earth-tex :moon :moon-tex :ring :ring-tex})
 
 
-(defn- ring
-  [capacity]
-  (:dao.stream/handle (rb/create! {:dao.stream/type rb/transport-type
-                                   rb/capacity-key capacity})))
-
-
-(defonce ^:private frame-stream (ring 4))
+(defonce ^:private frame-stream (host/ring 4))
 (defonce ^:private connection* (atom nil))
 (defonce ^:private canvas* (atom nil))
 (defonce ^:private animating?* (r/atom true))
-
-
-(defn- connection
-  [webgpu? canvas]
-  (let [requests (ring 64)
-        facts (ring 64)]
-    {:requests requests
-     :facts facts
-     :request-cursor (atom (session/reader requests))
-     :frame-stream frame-stream
-     :session (atom (assoc (session/initial) :fact-cursor (session/reader facts)))
-     :textures* (atom {})
-     :webgpu? webgpu?
-     :canvas canvas
-     :gpu* (atom nil)
-     :timer* (atom nil)
-     :canvas-cleanup* (atom nil)
-     :window-cleanup* (atom nil)}))
-
-
-(defn- publish!
-  [{:keys [facts session]} fact]
-  (session/emit! facts fact)
-  (let [state (swap! session session/drain! facts)]
-    (when-let [playback (get-in state [:input :playback])]
-      (reset! animating?* (:animating? playback)))
-    state))
-
-
-(defn- reply!
-  [{:keys [textures*] :as host} {:keys [id epoch asset]} reply]
-  (when (= :loaded (:status reply))
-    (swap! textures* assoc (texture-keys asset) (:texture reply)))
-  (publish! host (assoc reply :fact :earth-moon/reply :id id :epoch epoch))
-  (when (= :failed (:status reply))
-    (js/console.error (:message reply))))
 
 
 (defn- rgba-texture
@@ -90,12 +48,8 @@
 
 
 (defn- asset-reply!
-  [{:keys [session] :as host} {:keys [id epoch] :as req} reply]
-  (let [state @session]
-    (when (and (= :ready (:phase state))
-               (= epoch (:epoch state))
-               (= req (get-in state [:pending id])))
-      (reply! host req (texture-reply host reply)))))
+  [h req reply]
+  (host/asset-reply! h req (texture-reply h reply)))
 
 
 (defn- metrics
@@ -130,19 +84,19 @@
 
 
 (defn- load-image!
-  [host req asset-path]
+  [h req asset-path]
   (let [img (js/Image.)]
     (set! (.-crossOrigin img) "anonymous")
     (set! (.-onload img)
           (fn []
-            (asset-reply! host req {:status :loaded
-                                    :texture {:image img
-                                              :width (.-naturalWidth img)
-                                              :height (.-naturalHeight img)
-                                              :source-id asset-path}})))
+            (asset-reply! h req {:status :loaded
+                                 :texture {:image img
+                                           :width (.-naturalWidth img)
+                                           :height (.-naturalHeight img)
+                                           :source-id asset-path}})))
     (set! (.-onerror img)
           (fn []
-            (asset-reply! host req {:status :failed :message (str "Texture load failed: " asset-path)})))
+            (asset-reply! h req {:status :failed :message (str "Texture load failed: " asset-path)})))
     (set! (.-src img) asset-path)))
 
 
@@ -173,23 +127,23 @@
 
 
 (defn- command-done!
-  [{:keys [gpu*] :as host} facts]
+  [{:keys [gpu*] :as h} facts]
   (if (seq (:commands @gpu*))
-    (send! host)
+    (send! h)
     (let [finish! (:finish! @gpu*)]
       (swap! gpu* dissoc :commands :pending :finish!)
       (finish! facts))))
 
 
 (defn- run-commands!
-  [{:keys [gpu*] :as host} commands finish!]
+  [{:keys [gpu*] :as h} commands finish!]
   (swap! gpu* assoc :commands (seq commands) :finish! finish!)
-  (send! host))
+  (send! h))
 
 
 (defn- command-fact!
-  [{:keys [gpu*] :as host} {event :dao.nao.wgpu/event request :dao.nao.wgpu/request
-                            sequence :dao.nao.wgpu/sequence :as fact}]
+  [{:keys [gpu*] :as h} {event :dao.nao.wgpu/event request :dao.nao.wgpu/request
+                         sequence :dao.nao.wgpu/sequence :as fact}]
   (let [{current-request :request :keys [pending]} @gpu*
         {issued :sequence :keys [facts present?]} pending
         matching? (= current-request request)]
@@ -203,18 +157,18 @@
 
         (and matching? (= :dao.nao.wgpu/presented event))
         (if (or (:completed? pending) (and (= :outdated (:dao.nao.wgpu/result fact)) (empty? facts)))
-          (command-done! host (conj facts fact))
+          (command-done! h (conj facts fact))
           (swap! gpu* update :pending assoc :facts (conj facts fact) :presented? true))
 
         ;; Completion certifies a queue prefix and carries no request id.
         (and (= :dao.nao.wgpu/completed event) issued (word/<=? issued sequence))
         (if (or (not present?) (:presented? pending))
-          (command-done! host facts)
+          (command-done! h facts)
           (swap! gpu* assoc-in [:pending :completed?] true))
 
         (and matching? (= :dao.nao.wgpu/refused event) present?
              (or (refusals/occlusion-refusal? [fact]) (refusals/stale-refusal? [fact])))
-        (command-done! host [fact])
+        (command-done! h [fact])
 
         (and matching? (#{:dao.nao.wgpu/refused :dao.nao.wgpu/execution-failed
                           :dao.nao.wgpu/acceptance-unknown} event))
@@ -230,32 +184,32 @@
 
 
 (defn- gpu-fact!
-  [{:keys [gpu*] :as host} canvas open-request fact]
+  [{:keys [gpu*] :as h} canvas open-request fact]
   (when @gpu*
     (try
       (case (:dao.nao.wgpu/event fact)
         :dao.nao.wgpu/ready
         (let [commands (volatile! [])]
           (batch/install-program! (collect-commands commands) (:ctx @gpu*))
-          (run-commands! host @commands
+          (run-commands! h @commands
                          (fn [_]
-                           (reply! host open-request {:status :ready :metrics (:metrics open-request)})
-                           (activate! host canvas))))
+                           (host/reply! h open-request {:status :ready :metrics (:metrics open-request)})
+                           (activate! h canvas))))
         (:dao.nao.wgpu/lost :dao.nao.wgpu/closed)
         (throw (ex-info "Earth/Moon WebGPU stream ended" fact))
-        (command-fact! host fact))
+        (command-fact! h fact))
       (catch :default e
         (js/console.error e)
         (stop!)))))
 
 
 (defn- open-gpu!
-  [{:keys [gpu*] :as host} canvas req]
+  [{:keys [gpu*] :as h} canvas req]
   (let [facts-writer (reify stream/IDaoStreamWriter
                        (append!
                          [_ fact]
                          ;; Leave the adapter's fact delivery and state update turn first.
-                         (js/queueMicrotask #(gpu-fact! host canvas req fact))
+                         (js/queueMicrotask #(gpu-fact! h canvas req fact))
                          (stream/outcome-result :dao.stream/ok)))
         device (gpu/open-stream {:identity :earth-moon :facts facts-writer :surfaces {:main canvas}})]
     (reset! gpu* {:device device :request word/zero
@@ -265,7 +219,7 @@
 
 
 (defn- gpu-render!
-  [{:keys [gpu* textures*] :as host} {:keys [frame metrics] :as req}]
+  [{:keys [gpu* textures*] :as h} {:keys [frame metrics] :as req}]
   (let [{:keys [ctx state]} @gpu*
         commands (volatile! [])
         collect! (collect-commands commands)
@@ -281,96 +235,86 @@
             cache (batch/textures! collect! ctx state assets)]
         (swap! state assoc :textures textures :cache cache)))
     (let [{:keys [command] :as prepared} (batch/present-frame! collect! ctx state (:cache @state) batch/limits frame)]
-      (run-commands! host (conj @commands command)
+      (run-commands! h (conj @commands command)
                      (fn [facts]
                        (let [reconfigure (fn [_ state _] (swap! state dissoc :metrics))
                              {:keys [outcome]} (batch/finish-frame! reconfigure ctx state prepared facts)]
-                         (reply! host req {:status outcome})))))
+                         (host/reply! h req {:status outcome})))))
     nil))
 
 
 (defn- interpret!
-  [{:keys [frame-stream webgpu? canvas] :as host} {:keys [op asset frame metrics] :as req}]
+  [{:keys [frame-stream webgpu? canvas] :as h} {:keys [op asset frame metrics] :as req}]
   (case op
-    :earth-moon/open (if webgpu? (open-gpu! host canvas req) {:status :ready :metrics metrics})
+    :earth-moon/open (if webgpu? (open-gpu! h canvas req) {:status :ready :metrics metrics})
     :earth-moon/read-asset (case asset
-                             :ring (texture-reply host {:status :loaded :texture (make-ring-canvas 4 256)})
-                             (:earth :moon) (do (load-image! host req (asset-files asset)) nil))
+                             :ring (texture-reply h {:status :loaded :texture (make-ring-canvas 4 256)})
+                             (:earth :moon) (do (load-image! h req (asset-files asset)) nil))
     :earth-moon/render (if webgpu?
-                         (gpu-render! host req)
+                         (gpu-render! h req)
                          (do (pg/put-frame! frame-stream frame) {:status :presented}))
-    :earth-moon/close (do (close-host! host) {:status :closed})))
+    :earth-moon/close (do (close-host! h) {:status :closed})))
 
 
-(defn- exchange!
-  [{:keys [requests facts request-cursor session webgpu?] :as host} op data]
-  (let [[state request] (session/request @session op data)]
-    (session/emit! requests request)
-    (reset! session state)
-    (let [result (stream/next requests @request-cursor)]
-      (when-not (= :dao.stream/ok (:dao.stream/outcome result))
-        (throw (ex-info "Earth/Moon request read failed" result)))
-      (reset! request-cursor (:dao.stream/cursor result))
-      (let [req (:dao.stream/value result)
-            reply (try (interpret! host req)
-                       (catch :default e {:status :failed :message (str e)}))]
-        (when reply
-          (reply! host req reply)
-          (when (and webgpu? (= :earth-moon/render op) (= :failed (:status reply)))
-            (stop!)))
-        (when (= op :earth-moon/close)
-          (stream/close! requests)
-          (stream/close! facts)
-          (swap! session session/drain! facts))))))
+(defn- connection
+  [webgpu? canvas]
+  (host/open-connection
+    {:frame-stream frame-stream
+     :textures* (atom {})
+     :webgpu? webgpu?
+     :canvas canvas
+     :gpu* (atom nil)
+     :timer* (atom nil)
+     :canvas-cleanup* (atom nil)
+     :window-cleanup* (atom nil)
+     :interpret! interpret!
+     :on-state (fn [state]
+                 (when-let [playback (get-in state [:input :playback])]
+                   (reset! animating?* (:animating? playback))))
+     :on-reply (fn [{:keys [textures*]} {:keys [asset]} reply]
+                 (when (= :loaded (:status reply))
+                   (swap! textures* assoc (texture-keys asset) (:texture reply)))
+                 (when (= :failed (:status reply))
+                   (js/console.error (:message reply))))
+     :on-render-failure (fn [{:keys [webgpu?]} _req _reply]
+                          (when webgpu?
+                            (stop!)))}))
 
 
 (defn- render!
-  [{:keys [session textures* webgpu? gpu*] :as host}]
+  [{:keys [session textures* webgpu? gpu*] :as h}]
   (let [state @session]
     (when (and (= :ready (:phase state)) (:available? state) (not (:stop? state))
                (nil? (:pending @gpu*)))
-      (exchange! host :earth-moon/render
-                 {:frame (if webgpu? (session/frame state) (session/frame state @textures*))}))))
+      (host/exchange! h :earth-moon/render
+                      {:frame (if webgpu? (session/frame state) (session/frame state @textures*))}))))
 
 
 (defn- surface!
-  [{:keys [session] :as host} metrics available?]
-  (let [state @session]
-    (when (and (= :ready (:phase state))
-               (or (not= metrics (:metrics state))
-                   (not= available? (:available? state))))
-      (let [reads (filter #(= :earth-moon/read-asset (:op %)) (vals (:pending state)))]
-        ;; Retire pending reads in their own epoch and reissue after the surface changes.
-        (doseq [req reads] (reply! host req {:status :superseded}))
-        (publish! host {:fact :earth-moon/surface :epoch (inc (:epoch state))
-                        :metrics metrics :available? available?})
-        (doseq [{:keys [asset]} reads]
-          (exchange! host :earth-moon/read-asset {:asset asset})))
-      (render! host))))
+  [h new-metrics available?]
+  (when (host/surface! h new-metrics available?)
+    (render! h)))
 
 
 (defn stop!
   []
-  (when-let [{:keys [session] :as host} @connection*]
+  (when-let [h @connection*]
     (reset! connection* nil)
-    (when (= :ready (:phase @session))
-      (publish! host {:fact :earth-moon/stop :epoch (:epoch @session)}))
-    (exchange! host :earth-moon/close {}))
+    (host/stop! h)
+    (host/exchange! h :earth-moon/close {}))
   :stopped)
 
 
 (defn- input!
-  [{:keys [session] :as host} packet]
-  (when (= :ready (:phase @session))
-    (publish! host {:fact :earth-moon/input :epoch (:epoch @session) :packet packet})
-    (render! host)))
+  [h packet]
+  (when (host/input! h packet)
+    (render! h)))
 
 
 (defn- tick!
-  [{:keys [session] :as host}]
-  (when (= :ready (:phase @session))
-    (publish! host {:fact :earth-moon/tick :epoch (:epoch @session) :time-ms (js/Date.now)})
-    (render! host)))
+  [h]
+  (when (host/tick! h)
+    (render! h)))
 
 
 (def ^:private locations {1 :left, 2 :right, 3 :numpad})
@@ -392,20 +336,20 @@
 
 
 (defn- key-handler
-  [host phase]
+  [h phase]
   (fn [^js e]
     (let [code (em-input/browser-code (.-code e))]
       (when (contains? em-input/handled-codes code)
         (.preventDefault e)
-        (input! host (assoc (native-key e phase code) :input/kind :input/keyboard))))))
+        (input! h (assoc (native-key e phase code) :input/kind :input/keyboard))))))
 
 
 (defn- window-listeners
-  [host]
-  {"keydown" (key-handler host :down)
-   "keyup" (key-handler host :up)
-   "focus" (fn [_] (input! host {:input/kind :input/focus-gained}))
-   "blur" (fn [_] (input! host {:input/kind :input/focus-lost}))})
+  [h]
+  {"keydown" (key-handler h :down)
+   "keyup" (key-handler h :up)
+   "focus" (fn [_] (input! h {:input/kind :input/focus-gained}))
+   "blur" (fn [_] (input! h {:input/kind :input/focus-lost}))})
 
 
 (def ^:private pointer-phases
@@ -443,7 +387,7 @@
 
 
 (defn- install-canvas!
-  [{:keys [session canvas-cleanup*] :as host} ^js canvas]
+  [{:keys [session canvas-cleanup*] :as h} ^js canvas]
   (when-let [cleanup @canvas-cleanup*]
     (cleanup)
     (reset! canvas-cleanup* nil))
@@ -454,13 +398,13 @@
                                  (fn [^js e]
                                    (when (= :down phase)
                                      (.setPointerCapture canvas (.-pointerId e)))
-                                   (input! host (assoc (native-pointer e phase canvas)
-                                                       :input/kind :input/pointer)))]))
+                                   (input! h (assoc (native-pointer e phase canvas)
+                                                    :input/kind :input/pointer)))]))
                          pointer-phases)
           resize! (fn []
                     (let [m (canvas-metrics canvas)]
-                      (surface! host m (and (pos? (.-clientWidth canvas))
-                                            (pos? (.-clientHeight canvas))))))
+                      (surface! h m (and (pos? (.-clientWidth canvas))
+                                         (pos? (.-clientHeight canvas))))))
           observer (when (exists? js/ResizeObserver)
                      (doto (js/ResizeObserver. (fn [_] (resize!)))
                        (.observe canvas)))]
@@ -473,14 +417,14 @@
                   (.removeEventListener canvas kind handler))
                 (when observer (.disconnect observer))))
       (resize!))
-    (surface! host (:metrics @session) false)))
+    (surface! h (:metrics @session) false)))
 
 
 (defn- canvas-ref!
   [canvas]
   (reset! canvas* canvas)
-  (when-let [host @connection*]
-    (install-canvas! host canvas)))
+  (when-let [h @connection*]
+    (install-canvas! h canvas)))
 
 
 (defn dispose!
@@ -490,30 +434,30 @@
 
 
 (defn- activate!
-  [{:keys [timer* window-cleanup*] :as host} canvas]
-  (let [listeners (window-listeners host)]
+  [{:keys [timer* window-cleanup*] :as h} canvas]
+  (let [listeners (window-listeners h)]
     (doseq [[kind handler] listeners]
       (.addEventListener js/window kind handler))
     (reset! window-cleanup* (fn []
                               (doseq [[kind handler] listeners]
                                 (.removeEventListener js/window kind handler))))
     (doseq [asset [:earth :moon :ring]]
-      (exchange! host :earth-moon/read-asset {:asset asset}))
-    (reset! timer* (js/setInterval #(tick! host) scene/frame-interval-ms))
-    (install-canvas! host canvas)
-    (tick! host)))
+      (host/exchange! h :earth-moon/read-asset {:asset asset}))
+    (reset! timer* (js/setInterval #(tick! h) scene/frame-interval-ms))
+    (install-canvas! h canvas)
+    (tick! h)))
 
 
 (defn start!
   []
   (when-not @connection*
     (let [canvas @canvas*
-          {:keys [session] :as host} (connection (pg/gpu-available?) canvas)]
-      (reset! connection* host)
-      (exchange! host :earth-moon/open {:mode :window :drag-action :scrub
-                                        :metrics (if canvas (canvas-metrics canvas) (metrics 800 600))})
+          {:keys [session] :as h} (connection (pg/gpu-available?) canvas)]
+      (reset! connection* h)
+      (host/exchange! h :earth-moon/open {:mode :window :drag-action :scrub
+                                          :metrics (if canvas (canvas-metrics canvas) (metrics 800 600))})
       (case (:phase @session)
-        :ready (activate! host canvas)
+        :ready (activate! h canvas)
         :opening nil
         (stop!))))
   :started)
@@ -521,9 +465,9 @@
 
 (defn- button-key!
   [code]
-  (when-let [host @connection*]
+  (when-let [h @connection*]
     (doseq [phase [:down :up]]
-      (input! host {:input/kind :input/keyboard :phase phase :code code}))))
+      (input! h {:input/kind :input/keyboard :phase phase :code code}))))
 
 
 (defn- canvas-view

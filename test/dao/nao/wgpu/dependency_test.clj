@@ -30,6 +30,23 @@
             clauses))))
 
 
+(defn- imports
+  [target file]
+  (with-open [reader (java.io.PushbackReader. (io/reader file))]
+    (let [[_ _ & clauses] (read {:read-cond :allow :features #{target}} reader)]
+      (into #{}
+            (comp (filter #(and (seq? %) (= :import (first %))))
+                  (mapcat rest)
+                  (mapcat (fn [spec]
+                            (cond
+                              (symbol? spec) [(str spec)]
+                              (or (seq? spec) (vector? spec))
+                              (let [pkg (str (first spec))]
+                                (cons pkg (map #(str pkg "." %) (rest spec))))
+                              :else []))))
+            clauses))))
+
+
 (defn- graph
   [target roots]
   (loop [pending (seq roots) edges {}]
@@ -67,14 +84,25 @@
 
 (deftest device-source-import-closure
   (let [portable (device-roots "src/cljc" ".cljc")
-        browser (device-roots "src/cljs" ".cljs")]
+        browser (device-roots "src/cljs" ".cljs")
+        jvm (device-roots "src/clj" ".clj")]
     (is (<= 5 (count portable)))
     (is (contains? browser 'dao.nao.wgpu.web))
+    (is (contains? jvm 'dao.nao.wgpu.native))
+    (is (contains? jvm 'dao.nao.wgpu.native-ffm))
+    (is (contains? jvm 'dao.nao.wgpu.native-jna))
     (doseq [target [:clj :cljs :cljd :jolt]]
       (testing (name target)
-        (let [roots (if (= target :cljs) (into portable browser) portable)
+        (let [roots (case target
+                      :clj (into portable jvm)
+                      :cljs (into portable browser)
+                      portable)
               edges (graph target roots)]
-          (is (empty? (filter #(re-find #"^(dao\.postgraphics|yang|dao\.gui|yin\.vm|dao\.nao\.(inference|vllm))(\.|$)" (str %))
+          (is (empty? (filter #(re-find #"^(datomworld|dao\.postgraphics|yang|dao\.gui|yin\.vm|dao\.nao\.(inference|vllm))(\.|$)" (str %))
                               (keys edges))))
           (doseq [root roots]
-            (is (not (contains? (reachable edges (get edges root)) root)))))))))
+            (is (not (contains? (reachable edges (get edges root)) root)))
+            (when-let [source (source-for target root)]
+              (is (empty? (filter #(re-find #"^(javax\.swing|java\.awt)(\.|$)" %)
+                                  (imports target source)))
+                  (str root " must not import Swing/AWT classes")))))))))
