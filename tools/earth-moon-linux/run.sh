@@ -1,24 +1,33 @@
 #!/usr/bin/env bash
-# Linux Earth/Moon demo run: the shared portable program on a real Vulkan GPU
-# through a SURF_HEADLESS offscreen surface. dao.sdl3 is macOS/Win32-only, so
-# there is no Linux window shim; this is the mac driver's offscreen oracle
-# variant using the shared Android and Windows batch submission and
-# readback shape, run locally (no device, no adb). Evidence: readback tick
-# lines, hemisphere/texture-tint PASS, RGBA + PNG captures and their sha256.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "EARTH_MOON_LINUX ERROR: $2" >&2; exit "$1"; }
-tick=0 frames=1 orbit=no
+tick=0 frames=1 orbit=no headless=no capture_options=no window_options=no
+window_args=()
 while (($#)); do
   case "$1" in
     --tick|--frames) (($# >= 2)) || fail 2 "Missing value for $1"
       [[ "$2" =~ ^[0-9]+$ && ${#2} -le 7 ]] || fail 2 "Expected nonnegative integer for $1"
-      if [[ "$1" == --tick ]]; then tick=$((10#$2)); else frames=$((10#$2)); fi; shift 2 ;;
-    --orbit) orbit=yes; shift ;;
-    --help) echo 'Usage: bb demo:earth-moon-linux [--tick N] [--frames N] [--orbit]'; exit 0 ;;
+      if [[ "$1" == --tick ]]; then
+        tick=$((10#$2)); capture_options=yes
+      else
+        frames=$((10#$2)); window_args+=(--frames "$frames")
+      fi; shift 2 ;;
+    --orbit) orbit=yes; capture_options=yes; shift ;;
+    --headless) headless=yes; shift ;;
+    --auto-close) window_options=yes; window_args+=("$1"); shift ;;
+    --resize-at) (($# >= 4)) || fail 2 'Expected --resize-at N W H'
+      for value in "$2" "$3" "$4"; do
+        [[ "$value" =~ ^[0-9]+$ && ${#value} -le 7 ]] || fail 2 'Expected --resize-at N W H'
+      done
+      ((10#$3 >= 1 && 10#$3 <= 65535 && 10#$4 >= 1 && 10#$4 <= 65535)) ||
+        fail 2 'X11 resize dimensions must be between 1 and 65535'
+      window_options=yes; window_args+=("$1" "$2" "$3" "$4"); shift 4 ;;
+    --help) echo 'Usage: bb demo:earth-moon-linux [--frames N] [--auto-close] [--resize-at N W H] | [--headless] [--tick N] [--frames N] [--orbit]'; exit 0 ;;
     *) fail 2 "Unknown argument: $1" ;;
   esac
 done
+[[ "$headless" == no || "$window_options" == no ]] || fail 2 '--headless conflicts with --auto-close and --resize-at'
 ((frames > 0)) || fail 2 '--frames must be positive'
 [[ $(uname -s) == Linux ]] || fail 2 'earth-moon-linux runs on Linux; macOS uses bb demo:earth-moon-mac'
 if [[ -f build/tools/jolt-env.sh ]]; then . build/tools/jolt-env.sh; fi
@@ -26,12 +35,16 @@ if [[ -f build/tools/jolt-env.sh ]]; then . build/tools/jolt-env.sh; fi
 export JOLT_WGPU_LIBRARY="${JOLT_WGPU_LIBRARY:-$PWD/build/native/linux/jolt-wgpu/lib/demo/libjolt_wgpu.so}"
 [[ -f "$JOLT_WGPU_LIBRARY" ]] || fail 3 "Missing $JOLT_WGPU_LIBRARY; run bb build:jolt-wgpu"
 [[ -x "$JOLT_HOME/bin/jolt" ]] || fail 3 "jolt missing: $JOLT_HOME/bin/jolt; run bb bootstrap:jolt"
-command -v python3 >/dev/null || fail 3 'python3 is required for the PNG conversion'
-# Honest windowed-vs-offscreen statement: shiva is a headless server, and even
-# with a display there is no Linux SDL shim in this repo. The surface is the
-# offscreen SURF_HEADLESS attach (kind 2, empty handle), read back over the
-# test-readback ABI.
 echo "DISPLAY=${DISPLAY:-unset} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-unset}"
+if [[ "$headless" == no && -n "${DISPLAY:-}" ]]; then
+  [[ "$capture_options" == no ]] || fail 2 '--tick and --orbit require headless capture'
+  export JOLT_SDL3_LIBRARY="${JOLT_SDL3_LIBRARY:-$PWD/build/native/linux/jolt-x11/libjolt_x11.so}"
+  [[ -f "$JOLT_SDL3_LIBRARY" ]] || fail 3 "Missing $JOLT_SDL3_LIBRARY; run bb build:jolt-wgpu with X11 development files"
+  echo "SURFACE SURF_WINDOW X11 library=$JOLT_WGPU_LIBRARY shim=$JOLT_SDL3_LIBRARY"
+  exec "$JOLT_HOME/bin/jolt" -Srepro -M:jolt demo/earth_moon_mac.jolt ${window_args[@]+"${window_args[@]}"}
+fi
+[[ "$headless" == yes || "$window_options" == no ]] || fail 2 '--auto-close and --resize-at require an X11 display'
+command -v python3 >/dev/null || fail 3 'python3 is required for the PNG conversion'
 echo "SURFACE SURF_HEADLESS offscreen batch readback library=$JOLT_WGPU_LIBRARY"
 stage=build/demo/earth-moon-linux
 mkdir -p "$stage/out"

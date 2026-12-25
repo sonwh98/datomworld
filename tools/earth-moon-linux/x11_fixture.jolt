@@ -1,0 +1,83 @@
+(require '[dao.sdl3.sdl3 :as sdl]
+         '[datomworld.demo.earth-moon-input :as input]
+         '[jolt.ffi :as ffi])
+
+(ffi/load-library (first *command-line-args*))
+(ffi/defcfn inject "inject" [:uint64 :uint64 :int32] :void)
+
+(defn check! [condition label]
+  (when-not condition (throw (ex-info label {}))))
+
+(defn pump [gui records]
+  (reduce (fn [state raw]
+            (if (contains? #{:input/keyboard :input/pointer :input/focus-lost :input/focus-gained}
+                           (:input/kind raw))
+              (input/pump! (input/admit state (input/native-packet raw)))
+              state))
+          gui records))
+
+(let [window (sdl/open!)
+      display (sdl/x11-display window)
+      xid (sdl/x11-window window)]
+  (try
+    (let [gui (-> (input/initial (sdl/metrics window) {:drag-action :orbit})
+                  input/open-runtime! input/pump!)]
+      (try
+        (inject display xid 0)
+        (let [drained (sdl/drain-input! window {})
+              records (:events drained)
+              keys (filter #(= :input/keyboard (:input/kind %)) records)
+              pointers (filter #(= :input/pointer (:input/kind %)) records)
+              turned (pump gui records)
+              playback (:playback turned)]
+          (check! (= [1 3 2 0] (mapv :keymods (filter #(contains? #{225 229} (:scancode %)) keys)))
+                  "Shift transitions")
+          (check! (= [false true] (mapv :repeat? (filter #(= 44 (:scancode %)) keys))) "Space repeat")
+          (check! (= [2 2 2 2] (mapv :keymods pointers)) "Pointer modifier sampling")
+          (check! (= [:down :move :move :up] (mapv :phase pointers)) "Drag order")
+          (check! (= -20.0 (get-in (last pointers) [:position :x])) "Signed release coordinate")
+          (check! (zero? (:buttons (last pointers))) "Released button")
+          (check! (not= 0.0 (get-in playback [:camera :yaw])) "Orbit moved")
+          (check! (neg? (:rate playback)) "Left reversed playback")
+          (check! (false? (:animating? playback)) "Space paused once")
+          (sdl/resize-window! window 640 480)
+          (inject display xid 1)
+          (let [next (sdl/drain-window! window)
+                records (:events next)
+                hover (some #(when (= :hover (:phase %)) %) records)]
+            (check! (:exit? next) "Escape requests exit")
+            (check! (= [640 480] ((juxt :pixel-width :pixel-height) (:metrics next))) "Observed extent")
+            (check! (some #(= [640 480] ((juxt :width :height) %)) records) "Resize snapshot")
+            (check! (and hover (zero? (:keymods hover)) (zero? (:buttons hover))) "Focus cleared native state")
+            (check! (= input/initial-playback (:playback (pump turned records))) "R reset playback"))
+          (inject display xid 2)
+          (check! (:exit? (sdl/drain-window! window)) "WM_DELETE_WINDOW requests exit")
+          (inject display xid 3)
+          (let [release (some #(when (= :up (:phase %)) %) (:events (sdl/drain-input! window {})))]
+            (check! (and release (> (get-in release [:position :x]) 640)
+                         (zero? (:buttons release))) "Implicit X11 grab delivered outside release"))
+          (inject display xid 4)
+          (check! (:exit? (sdl/drain-window! window)) "DestroyNotify is terminal"))
+        (finally (input/close-runtime! gui))))
+    (finally (sdl/destroy-window window) (sdl/quit))))
+(let [window (sdl/open!)
+      display (sdl/x11-display window)
+      xid (sdl/x11-window window)]
+  (try
+    (inject display xid 5)
+    (let [records (:events (sdl/drain-input! window {}))
+          pointers (filter #(and (= :input/pointer (:input/kind %))
+                                 (contains? #{220.0 230.0} (get-in % [:position :x]))) records)]
+      (check! (some #(= :input/focus-gained (:input/kind %)) records) "FocusIn observed")
+      (check! (= [8193 8194] (mapv :keymods pointers)) (str "Pointer Shift and Caps Lock before and after focus: " (mapv :keymods pointers))))
+    (inject display xid 6)
+    (check! (:exit? (sdl/drain-window! window)) "BadWindow requests exit")
+    (check! (not (:exit? (sdl/drain-window! window))) "Terminal event emitted once")
+    (finally (sdl/destroy-window window))))
+(let [window (sdl/open!)]
+  (try
+    (inject (sdl/x11-display window) (sdl/x11-window window) 7)
+    (check! (:exit? (sdl/drain-window! window)) "Disconnected display requests exit")
+    (check! (not (:exit? (sdl/drain-window! window))) "Disconnected display emits quit once")
+    (finally (sdl/destroy-window window))))
+(println "X11 snapshots, focus modifiers, resize, close, protocol errors, disconnect and dao.gui.event playback PASS")

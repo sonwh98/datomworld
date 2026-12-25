@@ -4,7 +4,7 @@
    :task (shell "bash" "tools/convert-earth-moon-assets.sh")}
 
   build:jolt-wgpu
-  {:doc "Build native wgpu production/demo images: macOS window/headless, Linux headless (eight batch exports)"
+  {:doc "Build native wgpu production/demo images: macOS and Linux window/headless, plus the X11 shim when development files are available"
    :task (shell "bash" "tools/jolt-wgpu-build.sh" "build")}
 
   probe:jolt-wgpu
@@ -71,8 +71,12 @@
           (:exit (apply shell {:continue true} "bb" "src/dev/jolt_win_demo.clj"
                         "demo/earth_moon_mac.jolt" *command-line-args*)))}
 
+  test:earth-moon-linux-x11
+  {:doc "Verify the Linux X11 shell and Earth/Moon input under Xvfb. Requires build:jolt-wgpu, X11 and XTest development files."
+   :task (shell "bash" "tools/earth-moon-linux/test-x11.sh")}
+
   demo:earth-moon-linux
-  {:doc "Shared Earth/Moon scene on Linux through Jolt + Vulkan SURF_HEADLESS offscreen readback (no window: dao.sdl3 is macOS/Win32-only); --tick N --frames N --orbit. RGBA + PNG + sha256 evidence; requires build:jolt-wgpu and JOLT_HOME or bootstrap:jolt."
+  {:doc "Earth/Moon on Linux. DISPLAY selects X11 animation (--frames N, --auto-close, --resize-at N W H). Use --headless for offscreen capture (--tick N, --frames N, --orbit). Requires build:jolt-wgpu, build:jolt-native, and JOLT_HOME or bootstrap:jolt."
    :task (System/exit
           (:exit (apply shell {:continue true} "bash" "tools/earth-moon-linux/run.sh"
                         *command-line-args*)))}

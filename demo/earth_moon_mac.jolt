@@ -1,5 +1,5 @@
 (ns demo.earth-moon-mac
-  "Main-thread SDL/Metal/Win32 interpreter for the shared Earth/Moon frame stream."
+  "Main-thread AppKit/Win32/X11 interpreter for the shared Earth/Moon frame stream."
   (:require [clojure.string :as str]
             [datomworld.demo.earth-moon-batch :as batch] [dao.sdl3.sdl3 :as sdl]
             [datomworld.demo.payload :as payload]
@@ -140,26 +140,26 @@
               start (sdl/ticks)
               _ (runner/reset-scene! 0)
               _ (when-not auto-close?
-                  (println "EARTH_MOON_READY drag=scrub click/Space=pause Left/Right=reverse/forward Up/Down=speed R=reset Esc=quit")
+                  (println "EARTH_MOON_READY drag=orbit click/Space=pause Left/Right=reverse/forward Up/Down=speed R=reset Esc=quit")
                   (flush))
               [binding rendered]
               (loop [binding binding n 0 prev-tick start]
                 (cond
-                  (and frames (= (- n (get @state :skipped-frames 0)) frames)) [binding n]
                   (if-let [poll (:poll-window! @state)] (poll) (sdl/exit-requested?)) [(assoc binding :last-outcome :exit) n]
+                  (and frames (= (- n (get @state :skipped-frames 0)) frames)) [binding n]
+                  ;; Request once at this frame. A later drain can observe the new extent.
+                  (and resize-at (= n (first resize-at))
+                       (do ((:resize-window! shell) (second resize-at) (nth resize-at 2))
+                           ((:poll-window! @state)))) [(assoc binding :last-outcome :exit) n]
                   :else
                   (let [tick (sdl/ticks)
-                        _ (when (and resize-at (= n (first resize-at)))
-                            ((:resize-window! shell) (second resize-at) (nth resize-at 2))
-                            ((:poll-window! @state)))
                         metrics (or (:observed-metrics @state) (:metrics @state))
                         _ (when (and (pos? (:pixel-width metrics)) (pos? (:pixel-height metrics))
                                      (not= metrics (:metrics @state)))
                             (batch/configure! ctx state metrics)
-                            (swap! gui #(-> % (em-input/presented metrics) em-input/pump!))
                             (println "RESIZE physical=" [(:pixel-width metrics) (:pixel-height metrics)]))
                         _ (when (pos? n)
-                            (if auto-close?
+                            (if (and auto-close? (not (:x11? shell)))
                               (runner/tick! (* n 16))
                               (let [dt-ms (- tick prev-tick)]
                                 (swap! gui update :playback em-input/advance-playback dt-ms)
@@ -170,6 +170,9 @@
                                                                    :camera/orbit (scene/normalize-orbit
                                                                                    (get-in @gui [:playback :camera]))))))))
                         binding (step! binding)
+                        _ (when (and (= :presented (:last-outcome binding))
+                                     (not= (:metrics @state) (:metrics @gui)))
+                            (swap! gui #(-> % (em-input/presented (:metrics @state)) em-input/pump!)))
                         remaining (- 16 (- (sdl/ticks) tick))]
                     (if (= :exit (:last-outcome binding))
                       [binding n]
@@ -178,48 +181,52 @@
               elapsed (- (sdl/ticks) start)
               skipped (get @state :skipped-frames 0)
               occluded (get @state :occluded 0)]
-          ;; Known tick zero, identical full scene and encoder, fresh offscreen surface.
-          (batch/put! ctx :output {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :rgba8unorm
-                             :dao.nao.wgpu/extent [(get-in @state [:metrics :pixel-width]) (get-in @state [:metrics :pixel-height]) 1]
-                             :dao.nao.wgpu/usage #{:render-attachment :copy-src}})
-          (swap! state assoc :offscreen true)
-          (runner/reset-scene! 0)
-          ;; Pre-U7 semantics: the first present races startup occlusion/stale
-          ;; surface states. Retry the oracle frame (bounded) until it presents;
-          ;; the oracle must still present a REAL frame or fail loudly.
-          (let [oracle-retry (fn retry [n]
-                               (let [outcome (:last-outcome (step! binding))]
-                                 (if (= :presented outcome)
-                                   outcome
-                                   (if (pos? n)
-                                     (recur (dec n))
-                                     (throw (ex-info "Offscreen oracle frame did not present"
-                                                     {:attempts 300 :last-outcome outcome}))))))]
-            (oracle-retry 300))
-          (let [{:keys [pixel-width pixel-height]} (:metrics @state)
-                pixels (batch/readback! ctx pixel-width pixel-height)
-                gpu-ppm (str tmp-dir "/earth-moon-gpu-tick0.ppm")
-                cpu-ppm (str tmp-dir "/earth-moon-cpu-tick0.ppm")
-                _ (dump-frame! gpu-ppm pixels pixel-width pixel-height)
-                _ (dump-oracle! (:last-lowered @state) pixel-width pixel-height)
-                _ (println (str "EARTH_MOON_DUMPS gpu=" gpu-ppm " cpu=" cpu-ppm))
-                result (mac/pixel-oracle (:last-lowered @state) pixels pixel-width pixel-height)
-                presented (- rendered skipped)]
-            (println (str "EARTH_MOON_READBACK tick=0 lit=" (:lit result) " shadow=" (:shadow result)
-                          " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")
-                          " texture-tint=" (if (:texture-tint result) "PASS" "FAIL")))
-            (when-not (:pass? result) (throw (ex-info "Earth/Moon pixel self-check failed" result)))
-            (println (str "EARTH_MOON_MAC frames=" rendered " presented=" presented
-                          " skipped=" skipped " occluded=" occluded
-                          " avg-present-ms="
-                          (if (pos? presented) (double (/ elapsed presented)) "n/a")
-                          " pixel=PASS readback=offscreen-identical-scene hemisphere=PASS"
-                          " texture-tint=PASS textures=" (:texture-mode @state))))
+          (when (:x11? shell)
+            (println (str "EARTH_MOON_LINUX surface=SURF_WINDOW presented=" (- rendered skipped)
+                          " skipped=" skipped " occluded=" occluded)))
+          (when-not (or (:x11? shell) (= :exit (:last-outcome binding)))
+            ;; Known tick zero, identical full scene and encoder, fresh offscreen surface.
+            (batch/put! ctx :output {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :rgba8unorm
+                               :dao.nao.wgpu/extent [(get-in @state [:metrics :pixel-width]) (get-in @state [:metrics :pixel-height]) 1]
+                               :dao.nao.wgpu/usage #{:render-attachment :copy-src}})
+            (swap! state assoc :offscreen true)
+            (runner/reset-scene! 0)
+            ;; Pre-U7 semantics: the first present races startup occlusion/stale
+            ;; surface states. Retry the oracle frame (bounded) until it presents;
+            ;; the oracle must still present a REAL frame or fail loudly.
+            (let [oracle-retry (fn retry [n]
+                                 (let [outcome (:last-outcome (step! binding))]
+                                   (if (= :presented outcome)
+                                     outcome
+                                     (if (pos? n)
+                                       (recur (dec n))
+                                       (throw (ex-info "Offscreen oracle frame did not present"
+                                                       {:attempts 300 :last-outcome outcome}))))))]
+              (oracle-retry 300))
+            (let [{:keys [pixel-width pixel-height]} (:metrics @state)
+                  pixels (batch/readback! ctx pixel-width pixel-height)
+                  gpu-ppm (str tmp-dir "/earth-moon-gpu-tick0.ppm")
+                  cpu-ppm (str tmp-dir "/earth-moon-cpu-tick0.ppm")
+                  _ (dump-frame! gpu-ppm pixels pixel-width pixel-height)
+                  _ (dump-oracle! (:last-lowered @state) pixel-width pixel-height)
+                  _ (println (str "EARTH_MOON_DUMPS gpu=" gpu-ppm " cpu=" cpu-ppm))
+                  result (mac/pixel-oracle (:last-lowered @state) pixels pixel-width pixel-height)
+                  presented (- rendered skipped)]
+              (println (str "EARTH_MOON_READBACK tick=0 lit=" (:lit result) " shadow=" (:shadow result)
+                            " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")
+                            " texture-tint=" (if (:texture-tint result) "PASS" "FAIL")))
+              (when-not (:pass? result) (throw (ex-info "Earth/Moon pixel self-check failed" result)))
+              (println (str "EARTH_MOON_MAC frames=" rendered " presented=" presented
+                            " skipped=" skipped " occluded=" occluded
+                            " avg-present-ms="
+                            (if (pos? presented) (double (/ elapsed presented)) "n/a")
+                            " pixel=PASS readback=offscreen-identical-scene hemisphere=PASS"
+                            " texture-tint=PASS textures=" (:texture-mode @state)))))
           (when-not (or auto-close? (nil? frames) (= :exit (:last-outcome binding)))
-            (loop [] (when-not (sdl/exit-requested?) (sdl/delay-ms 16) (recur)))))
+            (loop [] (when-not (if-let [poll (:poll-window! @state)] (poll) (sdl/exit-requested?)) (sdl/delay-ms 16) (recur)))))
         (finally
           (try (em-input/teardown! @gui) (catch Exception _ nil))
-          (em-input/close-runtime! @gui)
+          (try (em-input/close-runtime! @gui) (catch Exception _ nil))
           (stream/close! signals)
           (runner/set-earth-texture! nil) (runner/set-moon-texture! nil) (runner/set-ring-texture! nil))))))
 
@@ -232,15 +239,30 @@
                        :else nil)
           resize-at (resize/resize-at args)]
       (when (and frames (not (pos? frames))) (throw (ex-info "--frames must be positive" {})))
-      (let [window (sdl/open!)]
+      (let [window (sdl/open!)
+            release-window? (volatile! true)]
         (try
           (let [ctx (batch/open-device! (sdl/handle-blob window))]
+            (vreset! release-window? false)
             (try
+              (when-let [failure (some #(when (contains? #{:dao.nao.wgpu/refused :dao.nao.wgpu/lost}
+                                                         (:dao.nao.wgpu/event %)) %)
+                                       @(:facts ctx))]
+                (throw (ex-info "GPU surface attach failed" failure)))
               (drive! ctx frames auto-close?
-                      {:metrics #(sdl/metrics window) :drain-input! #(sdl/drain-input! window %)
-                       :resize-window! #(sdl/resize-window! window %1 %2)
-                       } resize-at)
-              (finally (stream/close! (:device ctx)))))
-          (finally (sdl/destroy-window window) (sdl/quit)))))))
+                      {:x11? (= "Linux" (System/getProperty "os.name"))
+                       :metrics #(sdl/metrics window)
+                       :drain-input! #(sdl/drain-input! window %)
+                       :resize-window! #(sdl/resize-window! window %1 %2)}
+                      resize-at)
+              (finally
+                (let [result (stream/close! (:device ctx))]
+                  (when-not (= :dao.stream/ok (:dao.stream/outcome result))
+                    (throw (ex-info "GPU close failed; window handles remain live" result)))
+                  (vreset! release-window? true)))))
+          (finally
+            (when @release-window?
+              (sdl/destroy-window window)
+              (sdl/quit))))))))
 
 (main! *command-line-args*)

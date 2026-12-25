@@ -1,0 +1,66 @@
+## Decision
+
+Finish Linux GUI parity on `feat/earth-moon-linux-gui`, then implement the effects boundary as a follow-up based on that branch. The working tree already contains Linux launcher, X11, SDL facade, and shared desktop driver changes. Land and record the Linux behavior first so the boundary refactor has a baseline. Keep the current Linux changes in scope for parity fixes and avoid adding further platform decisions to the desktop loop.
+
+Use **Earth/Moon request and fact streams** as the boundary. Keep one shared demo program and compose it with a macOS, Windows, Linux, Android, iOS, or headless interpreter at launch. The existing WebGPU command stream remains the GPU boundary.
+
+## What the repository already provides
+
+[datom.world.md](docs/design/datom.world.md) defines `dao.stream` as the portable I/O ABI. [datom.world.abi.md](docs/design/datom.world.abi.md) says host callbacks transform events into plain data and deposit them onto a stream. A map of host functions called by portable code does not satisfy that contract. The desktop driver's `:metrics`, `:drain-input!`, and `:resize-window!` closures are therefore useful extraction seams, but the finished design needs stream emissions in their place.
+
+[dao.stream](src/cljc/dao/stream.cljc) supplies `append!`, `cursor`, `next`, and `close!`, with separate outcomes for backpressure, blocked reads, and closure. For code running in `yin.vm`, [dao.await](src/cljc/dao/await.cljc) exposes `cursor`, `<!`, and `>!` via the existing `:stream/cursor`, `:stream/next`, and `:stream/put` effects. [yin.vm.effect](src/cljc/yin/vm/effect.cljc) keeps the trusted `Effect` wrapper inside the VM. The Earth/Moon vocabulary should be plain stream payloads. It needs no new VM effect kinds or stream operations. The current Jolt drivers can adopt the protocol directly through `dao.stream`.
+
+[earth_moon_batch.jolt](src/jolt/datomworld/demo/earth_moon_batch.jolt) already demonstrates the pattern. `open-device!` passes a facts writer to `gpu/open-stream`, and `send!` appends existing `:dao.nao.wgpu/op` commands and observes completion or refusal facts. `configure!`, `submit-present!`, and `readback!` express the GPU work. The batch namespace also owns native allocation, polling, and the descriptor passed to device open today. Those pieces belong on the interpreter side of the Earth/Moon boundary. Its Scheme `f32-bits` conversion is common Jolt lowering machinery and can remain shared there.
+
+## Proposed effect vocabulary
+
+The following are **new Earth/Moon payloads**. Use qualified operation and fact keywords scoped to the demo. The host composes a request stream and a fact stream per session. The host interpreter observes requests, and the core observes facts with its own cursor. Correlate requests and replies with a request ID, and tag target-specific work with a surface epoch.
+
+| Request or fact | Signature and behavior |
+|---|---|
+| Open session | Request initial logical size and target mode (`window` or `offscreen`). The interpreter creates or waits for its target and reports ready, unavailable, or failed. Ready carries epoch and metrics using the existing `:pixel-width`, `:pixel-height`, and `:dpi-scale` fields. |
+| Observe input, surface, and ticks | Facts carry ordered input packets in the shape accepted by `earth-moon-input/admit`, surface availability and metrics, monotonic tick time, and stop requests. The interpreter owns native polling, waits, and queue draining. The core consumes the facts and applies gesture, playback, and quit policy. Headless can supply deterministic ticks and scripted input through the same path. |
+| Read asset | Request a logical asset ID, such as `:earth` or `:moon`. Return bytes, missing, or a data error. The interpreter resolves storage and paths. Shared code owns expected RGBA size, texture metadata, and the existing complete-set procedural fallback. Preserve each launcher's current response to missing or invalid assets during migration. |
+| Render frame | Request a frame value and target epoch. The interpreter uses the common batch renderer. Report onscreen presentation, offscreen submission, skip, or failure, with request ID and epoch. Preserve the batch renderer's stale and occlusion handling. |
+| Capture / write artifact | Capture a completed offscreen frame by request ID and return RGBA bytes with dimensions. If an artifact is requested, emit a separate write request using a logical artifact name. The handler owns directory selection and byte writes. The core owns pixel checks and the choice to request capture. |
+| Close session | Request orderly closure. The handler stops producing input, settles or rejects outstanding work, closes GPU resources, then releases the native target where it owns that target. Report close completion or a data error before closing the fact stream. |
+
+Keep scripted resize as an optional host-driving request used by the existing `--resize-at` gate. Its observable result is the same metrics fact as a user resize. Shared rendering has no need for an explicit native configure operation. Once the interpreter can render at the new metrics, the core correlates input geometry with the frame that actually presented.
+
+A successful `append!` means the stream accepted the request. A presentation fact means the renderer completed presentation. Handle `:dao.stream/full`, `:dao.stream/blocked`, and `:dao.stream/end` at the stream layer. Preserve ordering for input and lifecycle transitions, and make closure or delivery failure observable. Host exception objects, window pointers, native views, descriptors, and filesystem paths stay in the interpreter.
+
+## File ownership and platform wiring
+
+| File or entrypoint | Ownership after extraction |
+|---|---|
+| **New** `src/cljc/datomworld/demo/earth_moon_session.cljc` | Shared session state and effect vocabulary. Consume ticks, input, surface facts, and render completions. Produce frame, asset, capture, and close requests. Use `earth_moon_scene.cljc` and `earth_moon_input.cljc` for scene and interaction behavior. |
+| `src/cljc/datomworld/demo/earth_moon_input.cljc` and `earth_moon_runner.cljc` | Keep `admit`, `pump!`, `presented`, and `advance-playback` as the input and playback seams. Reuse explicit state in the native session and preserve the runner entrypoints used by the CLJS and CLJD frontends. Translate native packet layouts and coordinate conventions before depositing facts. |
+| `src/cljc/datomworld/demo/earth_moon_mac.cljc` | Keep the existing shared shader, mesh, viewport, and pixel-oracle code. Its `step!` currently turns synchronous terminal results into `ack-presentation!` or `drop-submission!`. Preserve that behavior while driving it from correlated completion facts. Defer renaming the historical namespace to avoid changing downstream requires during the extraction. |
+| `src/jolt/datomworld/demo/earth_moon_batch.jolt` | Common GPU interpreter machinery. Keep command lowering, refs and revisions, resource installation, `configure!`, submission, and readback here. Move the native-device composition to the handler side. Keep pointer-based FFI helpers on that side as well. |
+| `demo/earth_moon_mac.jolt` | Make it the macOS composition root. It selects the SDL/Cocoa NSView target, POSIX asset reader, host clock, and output directory. Extract the shared loop, `windows?`, Scheme bytevector reader, `tmp-dir` selection, Linux metrics logging, and `:x11?` oracle decision. Express capture and evidence settings as launch configuration. |
+| **New** `demo/earth_moon_windows.jolt` | Wire the Win32 HWND/HINSTANCE target and current Scheme bytevector asset reader. Resolve `TEMP` locally. Update `bb.edn`'s `demo:earth-moon-win`, which currently invokes `demo/earth_moon_mac.jolt` through `src/dev/jolt_win_demo.clj`. Keep `tools/earth-moon-windows/run.ps1` and `render.clj` on the separate offscreen capture route. |
+| **New** `demo/earth_moon_linux.jolt` | Wire the current X11 window/display target, POSIX asset reader, X11 events and metrics, and scripted resize. Update only the windowed dispatch in `tools/earth-moon-linux/run.sh`. That script continues to own `DISPLAY` selection, explicit `--headless`, argument validation, and capture postprocessing. |
+| `src/jolt/dao/sdl3/sdl3.jolt` | Host-only desktop facade. `open!`, `handle-blob`, `metrics`, `drain-input!`, `resize-window!`, `destroy-window`, and `quit` are existing extraction seams. Its Linux branch currently calls the X11 shim, while its other branches build Win32 or Cocoa descriptors. Keep this existing implementation behind the desktop interpreters initially. The shared session imports none of it. |
+| `demo/earth_moon_android.jolt` | Onscreen Android interpreter. Keep relay polling, native window descriptor creation, `host-facts!`, `pointer-packets!`, `read-rgba!` and its positional read loop, and host pacing here. Convert relay availability and attachment into surface facts. `tools/earth-moon-launcher-app/build.sh` packages this entrypoint. `bb demo:earth-moon-android` runs the separate ADB offscreen route through `tools/earth-moon-android/run.sh`. |
+| `demo/earth_moon_ios.jolt` | UIKit interpreter. Keep `surface!`, UIKit descriptor construction, activity and stop polling, pointer queue draining, bundle reads, and `c-pump` here. Preserve `detach!` and `attach!` on backgrounding and epoch change, including GPU resource recreation. `tools/earth-moon-ios/run.sh` delegates to the app scripts, and `tools/earth-moon-ios-app/stage.sh` stages this entrypoint. Preserve warmup and evidence hooks in that composition. |
+| `demo/earth_moon_headless.jolt` | Offscreen interpreter used by Linux, Android's capture launcher, and Windows PowerShell capture. Keep the nil-window device open, offscreen output texture, Scheme bytevector file I/O, and output naming here. Move fixed-tick frame construction and scripted orbit through the same session transitions used onscreen. The current batch result calls successful offscreen work `:presented`; translate it to offscreen submission at the demo boundary. |
+
+The shared session's branches are about target mode, readiness, epochs, input, frame outcomes, and session policy. It has zero `windows?`, `linux?`, `mac?`, `android?`, or `ios?` branches and no equivalent OS-name dispatch. Launchers and host interpreters own platform selection.
+
+## Implementation order and acceptance
+
+1. **Record the parity baseline.** Exercise Linux X11 and Linux headless separately. Record foreground presentation, input, scripted resize, exit, and offscreen pixel evidence. Preserve the existing launcher arguments and output markers that harnesses consume.
+2. **Extract shared transitions first.** Replay scripted headless ticks and orbit input through request and fact streams. Verify the existing orbit behavior, exact RGBA byte count, and pixel oracle. Then move macOS, Windows, and Linux to the shared session using the existing desktop facade.
+3. **Migrate the mobile onscreen paths independently.** Exercise the packaged Android launcher and the iOS simulator app, including suspension and resumption. Update staging wherever it currently copies an entrypoint or selects source paths. A successful Android ADB capture gate covers offscreen rendering only.
+4. **Gate on lifecycle and all launch routes.** Keep the existing scene, input, and Mac-named helper tests green. Add focused stream traces for resize followed by skipped presentation, late completion from a retired epoch, and close during in-flight work. Verify that skipped or stale work never advances the last-presented frame or publishes new hit geometry. Verify GPU closure before native window destruction, including the existing desktop behavior that retains the window if GPU close fails.
+
+| Platform | Required evidence |
+|---|---|
+| Linux | `bb demo:earth-moon-linux` on X11 shows actual `SURF_WINDOW` presentation. Exercise `--frames`, `--auto-close`, `--resize-at`, pointer and keyboard input, and clean exit. Run explicit `--headless` with `--orbit` separately and verify the pixel and orbit checks. |
+| macOS | `bb demo:earth-moon-mac` presents through Cocoa/Metal, tracks backing-pixel resize and DPI, handles input and quit, and passes the existing offscreen pixel oracle. |
+| Windows | `bb demo:earth-moon-win` presents through Win32/D3D12 with input, resize, and orderly exit. Run `tools/earth-moon-windows/run.ps1` separately and verify both expected capture ticks. |
+| Android | The packaged launcher presents on the app surface, handles orbit and tap, suspends presentation while the surface is unavailable, and recovers when it returns. Run `bb demo:earth-moon-android` separately for pushed-asset and pulled-RGBA coverage. |
+| iOS | `bb demo:earth-moon-ios --gate` exercises the simulator launcher. Verify UIKit presentation, background detach, foreground or view-epoch reattach, pointer transforms, and orderly host stop. |
+| Headless | Fixed ticks and orbit input use the same scene and encoder path. Verify real and procedural texture cases, capture dimensions, and the existing pixel oracle on the supported launch hosts. |
+
+This was a read-only review of the current working tree. The stream payloads and new file paths above are proposals. No platform gates were run.

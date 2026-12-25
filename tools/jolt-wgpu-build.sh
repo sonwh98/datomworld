@@ -7,7 +7,7 @@ watchdog=$(command -v timeout || command -v gtimeout) || { echo 'timeout (coreut
 case $(uname -s) in
   Darwin) platform=macos; extension=dylib ;;
   Linux) platform=linux; extension=so ;;
-  *) echo 'wgpu build supports macOS and Linux (headless only)' >&2; exit 1 ;;
+  *) echo 'wgpu build supports macOS and Linux' >&2; exit 1 ;;
 esac
 crate="$PWD/native/jolt-wgpu"
 destination="$PWD/build/native/$platform/jolt-wgpu/lib"
@@ -39,7 +39,17 @@ cp "$crate/target/release/libjolt_wgpu.$extension" "$destination/demo/$lib_name"
 expected_exports="$crate/exports.darwin"
 abi_symbols=8
 if [[ "$platform" == linux ]]; then
-  # Linux has SURF_HEADLESS; the SDL/AppKit window shim is macOS-only.
+  x11_destination="$PWD/build/native/linux/jolt-x11"
+  if pkg-config --exists x11 && printf '%s\n' '#include <X11/Xlib.h>' '#include <X11/XKBlib.h>' \
+      'int main(void) { XSetIOErrorExitHandler(0, 0, 0); return 0; }' |
+      "$watchdog" 15 "${CC:-cc}" $(pkg-config --cflags x11) -x c - \
+        $(pkg-config --libs x11) -o /dev/null >/dev/null 2>&1; then
+    mkdir -p "$x11_destination"
+    "$watchdog" 60 "${CC:-cc}" -shared -fPIC -pthread -O2 -Wall -Wextra $(pkg-config --cflags x11) \
+      native/jolt-x11/x11_shell.c $(pkg-config --libs x11) -o "$x11_destination/libjolt_x11.so"
+  else
+    echo 'X11 development files unavailable. Built headless support.'
+  fi
   if [[ "$mode" == probe ]]; then
     "$watchdog" 300 cargo test -p jolt-wgpu --locked ${test_features[@]+"${test_features[@]}"} --manifest-path "$crate/Cargo.toml" -- --nocapture
     symbols=$(mktemp)
