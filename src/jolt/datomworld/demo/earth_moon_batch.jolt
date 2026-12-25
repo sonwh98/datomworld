@@ -162,8 +162,12 @@
           (println (str "EARTH_MOON_STALE_SKIP seq=" (:dao.nao.wgpu/request
                           (first (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) facts)))))
           ;; The slot's generation may have advanced past ours (native
-          ;; regeneration after an outdated acquisition). Re-configure to
-          ;; resync, then let the next tick present with the new generation.
+          ;; regeneration after an outdated acquisition), and the rejected
+          ;; reservation retired its backing resources (depth/output).
+          ;; Re-configure to resync the generation and re-create those
+          ;; resources fresh, then let the next tick present.
+          (swap! (:refs ctx) dissoc :depth :output)
+          (swap! state update-in [:resources] dissoc :depth :output)
           (configure! ctx state (:metrics @state))
           (if (> (get @state :stale-skips 0) 50)
             (throw (ex-info "Persistent stale refusals (surface generation mismatch?)"
