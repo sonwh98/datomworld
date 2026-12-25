@@ -42,13 +42,28 @@
       (throw (ex-info "Device unavailable" {:facts @events})))
     {:device device :facts events :refs (atom {}) :generation (atom 0)}))
 
-(defn send! [{:keys [device facts]} command]
+(defn occlusion-refusal? [events]
+  ;; A fully covered window makes the native surface refuse the present with a
+  ;; benign :validation fact. Skip the frame; every other refusal stays fatal.
+  (and (some #(and (= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %))
+                   (= :validation (:dao.nao.wgpu/reason %))
+                   (= "surface occluded" (:dao.nao.wgpu/detail %)))
+             events)
+       (not-any? #(and (= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %))
+                       (not= "surface occluded" (:dao.nao.wgpu/detail %)))
+                 events)
+       (not-any? #(= :dao.nao.wgpu/lost (:dao.nao.wgpu/event %)) events)))
+
+(defn send!
+  ([{:keys [device facts] :as ctx} command] (send! ctx command nil))
+  ([{:keys [device facts]} command {:keys [allow-occluded]}]
   (reset! facts [])
   (let [result (stream/append! device command)]
     (loop [n 0]
       (let [events @facts
             has? (fn [k] (some #(= k (:dao.nao.wgpu/event %)) events))]
         (cond
+          (and allow-occluded (occlusion-refusal? events)) events
           (or (not= :dao.stream/ok (:dao.stream/outcome result))
               (has? :dao.nao.wgpu/refused) (has? :dao.nao.wgpu/lost) (> n 5000))
           (throw (ex-info "GPU command failed" {:op (:dao.nao.wgpu/op command) :id (:dao.nao.wgpu/id command)
@@ -57,7 +72,7 @@
                   :dao.nao.wgpu/readback :dao.nao.wgpu/readback-ready
                   :dao.nao.wgpu/pass (if (:dao.nao.wgpu/present? command) :dao.nao.wgpu/presented :dao.nao.wgpu/submitted)
                   :dao.nao.wgpu/submitted)) events
-          :else (do (gpu/poll! device) (Thread/sleep 1) (recur (inc n))))))))
+          :else (do (gpu/poll! device) (Thread/sleep 1) (recur (inc n)))))))))
 
 (defn put! [{:keys [refs generation] :as ctx} id descriptor]
   (let [old (get @refs id)
@@ -143,10 +158,12 @@
         command (cond-> {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/steps steps}
                   (not offscreen) (assoc :dao.nao.wgpu/present? true :dao.nao.wgpu/attempt [:frame req]
                                          :dao.nao.wgpu/surface {:slot :main :generation (:surface-generation @state)}))
-        facts (send! ctx command)]
-    (when-not (or offscreen (some #(= :ok (:dao.nao.wgpu/result %)) facts))
-      (throw (ex-info "Presentation failed" {:facts facts})))
-    :presented))
+        facts (send! ctx command {:allow-occluded true})]
+    (if (occlusion-refusal? facts)
+      (do (swap! state update :skipped-frames (fnil inc 0)) :skipped)
+      (do (when-not (or offscreen (some #(= :ok (:dao.nao.wgpu/result %)) facts))
+            (throw (ex-info "Presentation failed" {:facts facts})))
+          :presented))))
 
 (defn readback! [ctx width height]
   (let [events (send! ctx {:dao.nao.wgpu/op :dao.nao.wgpu/readback :dao.nao.wgpu/format :rgba8unorm
