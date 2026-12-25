@@ -1,0 +1,37 @@
+Loading initial Timbre config from: :default
+[:p2-chrome] Compiling ...
+The required JS dependency "@noble/hashes/blake3.js" is not available, it was required by "dao/host/hash.cljc".
+
+Dependency Trace:
+	dao/postgraphics/p2_browser.cljs
+	dao/jing.cljc
+	dao/host/hash.cljc
+
+Searched for npm packages in:
+	/Users/sto/workspace/datomworld-browser-lane/node_modules
+
+See: https://shadow-cljs.github.io/docs/UsersGuide.html#npm-install
+
+node:internal/errors:999
+  const err = new Error(message);
+              ^
+
+Error: Command failed: clojure -M:cljs -m shadow.cljs.devtools.cli release p2-chrome
+    at genericNodeError (node:internal/errors:999:15)
+    at wrappedFn (node:internal/errors:544:14)
+    at checkExecSyncError (node:child_process:990:11)
+    at execFileSync (node:child_process:1026:15)
+    at file:///Users/sto/workspace/datomworld-browser-lane/demo/p2_server.mjs:23:1
+    at ModuleJob.run (node:internal/modules/esm/module_job:569:25)
+    at async node:internal/modules/esm/loader:650:26
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:105:5) {
+  status: 1,
+  signal: null,
+  output: [ null, null, null ],
+  pid: 48717,
+  stdout: null,
+  stderr: null
+}
+
+Node.js v26.12.1
+Error while executing task: demo:p2-chrome

@@ -1,0 +1,9 @@
+P1 WebGPU spot-check http://127.0.0.1:51854/
+Trying to load the allocator multiple times. This is *not* supported.
+[48841:47131168:1225/105634.710713:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[48841:47131239:1225/105634.711119:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[48841:47131168:1225/105634.712328:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[48841:47131239:1225/105634.712395:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[48841:47131168:1225/105634.712797:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[48841:47131239:1225/105634.716107:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+{"compiled":"12/12","hashes":"12/12","nonBlankPixels":[{"main":110726,"ao":604,"bloom":12808,"cascade":8109},{"main":110726,"ao":604,"bloom":10116,"cascade":8109},{"main":115044,"ao":604,"bloom":10174,"cascade":8109},{"main":110726,"ao":604,"bloom":12808,"cascade":8109},{"main":110726,"ao":604,"bloom":10116,"cascade":8109},{"main":115044,"ao":604,"bloom":10174,"cascade":8109}]}
