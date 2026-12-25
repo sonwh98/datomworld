@@ -1,0 +1,84 @@
+(ns datomworld.demo.earth-moon-batch-test
+  (:require [clojure.test :refer [deftest is]]
+            [datomworld.demo.earth-moon-batch :as batch]))
+
+(def ^:private occluded-facts
+  [{:dao.nao.wgpu/event :dao.nao.wgpu/refused
+    :dao.nao.wgpu/reason :validation
+    :dao.nao.wgpu/detail "surface occluded"}])
+
+(def ^:private stale-facts
+  [{:dao.nao.wgpu/event :dao.nao.wgpu/refused
+    :dao.nao.wgpu/reason :stale
+    :dao.nao.wgpu/request [1 0]}])
+
+(def ^:private presented-facts
+  [{:dao.nao.wgpu/event :dao.nao.wgpu/submitted}
+   {:dao.nao.wgpu/event :dao.nao.wgpu/presented
+    :dao.nao.wgpu/result :ok}])
+
+(def ^:private offscreen-facts
+  [{:dao.nao.wgpu/event :dao.nao.wgpu/submitted}])
+
+(defn- test-ctx []
+  {:refs (atom {:depth {:resource :depth :generation 1 :revision [1 0]}
+                :output {:resource :output :generation 1 :revision [1 0]}})})
+
+(defn- test-state [offscreen?]
+  (atom {:metrics {:pixel-width 800 :pixel-height 600}
+         :surface-generation 1
+         :offscreen offscreen?}))
+
+(deftest occlusion-counts-separate-consecutive-and-cumulative
+  (let [ctx (test-ctx)
+        state (test-state false)
+        next-facts (atom occluded-facts)]
+    (with-redefs [batch/send! (fn [_ _ _] @next-facts)
+                  batch/configure! (fn [_ _ _] nil)]
+      ;; More than the old 50-frame cap succeeds as :skipped.
+      (dotimes [_ 60]
+        (is (= :skipped (batch/submit-present! ctx state {:passes []} [] 1))))
+      (is (= 60 (:occluded @state)))
+      (is (= 60 (:occluded-skips @state)))
+      (is (= 60 (:skipped-frames @state)))
+
+      ;; An interleaved :stale skip does not reset consecutive occlusion skips.
+      (reset! next-facts stale-facts)
+      (is (= :skipped (batch/submit-present! ctx state {:passes []} [] 2)))
+      (is (= 60 (:occluded @state)))
+      (is (= 60 (:occluded-skips @state)))
+      (is (= 1 (:stale-skips @state)))
+
+      ;; A presented frame resets both consecutive counters while preserving cumulative :occluded.
+      (reset! next-facts presented-facts)
+      (is (= :presented (batch/submit-present! ctx state {:passes []} [] 3)))
+      (is (= 60 (:occluded @state)))
+      (is (= 0 (:occluded-skips @state)))
+      (is (= 0 (:stale-skips @state))))))
+
+(deftest offscreen-submit-resets-consecutive-skips
+  (let [ctx (test-ctx)
+        state (doto (test-state true)
+                (swap! assoc :occluded 3 :occluded-skips 3 :stale-skips 2))]
+    (with-redefs [batch/send! (fn [_ _ _] offscreen-facts)]
+      (is (= :presented (batch/submit-present! ctx state {:passes []} [] 1)))
+      (is (= 3 (:occluded @state)))
+      (is (= 0 (:occluded-skips @state)))
+      (is (= 0 (:stale-skips @state))))))
+
+(deftest persistent-occlusion-throws-after-cap
+  (let [ctx (test-ctx)
+        state (test-state false)]
+    (with-redefs [batch/send! (fn [_ _ _] occluded-facts)]
+      (dotimes [_ batch/max-consecutive-occlusion-skips]
+        (is (= :skipped (batch/submit-present! ctx state {:passes []} [] 1))))
+      (is (= batch/max-consecutive-occlusion-skips (:occluded @state)))
+      (is (= batch/max-consecutive-occlusion-skips (:occluded-skips @state)))
+      (let [thrown (try (batch/submit-present! ctx state {:passes []} [] 2)
+                        nil
+                        (catch Exception e e))]
+        (is (some? thrown))
+        (is (= "Persistent occlusion refusals" (ex-message thrown)))
+        (is (= batch/max-consecutive-occlusion-skips (:cap (ex-data thrown))))
+        (is (= (inc batch/max-consecutive-occlusion-skips) (:occluded-skips (ex-data thrown))))
+        (is (= (inc batch/max-consecutive-occlusion-skips) (:occluded (ex-data thrown))))))))
