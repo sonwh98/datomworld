@@ -32,10 +32,8 @@
 
 
 (defn stale-refusal?
-  "Surface acquisition returns OUTDATED whenever macOS resizes, moves or
-   minimizes the window (routine at startup). The transient :stale refusal is
-   retryable on the next tick; the caller bounds consecutive skips so a
-   generation-mismatch bug stays loud."
+  "A stale refusal can indicate a surface or resource version mismatch.
+   The caller bounds consecutive skips so persistent mismatches stay loud."
   [facts]
   (and (some #(and (refusal? %)
                    (= :stale (:dao.nao.wgpu/reason %)))

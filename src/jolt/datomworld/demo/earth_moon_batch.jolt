@@ -84,6 +84,7 @@
                 :dao.nao.wgpu/slot :main :dao.nao.wgpu/generation generation
                 :dao.nao.wgpu/extent extent :dao.nao.wgpu/format :bgra8unorm
                 :dao.nao.wgpu/alpha :opaque :dao.nao.wgpu/transfer :srgb})
+    ;; Surface configuration leaves depth live. Replace it using its committed ref.
     (put! ctx :depth {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :depth32float
                       :dao.nao.wgpu/usage #{:render-attachment} :dao.nao.wgpu/extent (conj extent 1)})
     (swap! state assoc :metrics metrics :surface-generation generation)))
@@ -120,6 +121,8 @@
 
 (defn submit-present! [{:keys [refs] :as ctx} state lowered slices req]
   (let [i (atom -1)
+        ;; Pass steps see earlier writes, but a refused reservation publishes none.
+        planned (atom @refs)
         offscreen (:offscreen @state)
         draw-op (fn [draw]
                   (let [kind (get-in draw [:texture :key])
@@ -140,15 +143,20 @@
                      :draw {:indexed? true :count (get-in @state [:resources kind :index-count])}}))
         steps (mapv (fn [{:keys [color depth draws]}]
                       {:kind :render
-                       :colors [{:target (if offscreen (write-ref! refs :output) :surface)
+                       :colors [{:target (if offscreen (write-ref! planned :output) :surface)
                                  :load (:load color) :store (:store color) :clear (or (:clear-value color) [0 0 0 1])}]
-                       :depth-stencil {:target (write-ref! refs :depth) :depth-load (:load depth)
+                       :depth-stencil {:target (write-ref! planned :depth) :depth-load (:load depth)
                                        :depth-store (:store depth) :depth-clear (or (:clear-value depth) 1)}
                        :ops (mapv draw-op draws)}) (:passes lowered))
         command (cond-> {:dao.nao.wgpu/op :dao.nao.wgpu/pass :dao.nao.wgpu/steps steps}
                   (not offscreen) (assoc :dao.nao.wgpu/present? true :dao.nao.wgpu/attempt [:frame req]
                                          :dao.nao.wgpu/surface {:slot :main :generation (:surface-generation @state)}))
-        facts (send! ctx command {:allow-occluded true :allow-stale true})]
+        facts (send! ctx command {:allow-occluded true :allow-stale true})
+        outdated (some #(when (= :outdated (:dao.nao.wgpu/result %)) %) facts)]
+    ;; An outdated presentation can also follow submission. Only submission
+    ;; commits the writes, independently of whether the window displayed them.
+    (when (some #(= :dao.nao.wgpu/submitted (:dao.nao.wgpu/event %)) facts)
+      (reset! refs @planned))
     (cond
       (refusals/occlusion-refusal? facts)
       (do (swap! state update :skipped-frames (fnil inc 0))
@@ -156,19 +164,13 @@
           (if (> (get @state :occluded 0) 50)
             (throw (ex-info "Persistent occlusion refusals" {:facts facts}))
             :skipped))
-      (refusals/stale-refusal? facts)
+      (or outdated (refusals/stale-refusal? facts))
       (do (swap! state update :skipped-frames (fnil inc 0))
           (swap! state update :stale-skips (fnil inc 0))
           (println (str "EARTH_MOON_STALE_SKIP seq=" (:dao.nao.wgpu/request
-                          (first (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) facts)))))
-          ;; The slot's generation may have advanced past ours (native
-          ;; regeneration after an outdated acquisition), and the rejected
-          ;; reservation retired its backing resources (depth/output).
-          ;; Re-configure to resync the generation and re-create those
-          ;; resources fresh, then let the next tick present.
-          (swap! (:refs ctx) dissoc :depth :output)
-          (swap! state update-in [:resources] dissoc :depth :output)
-          (configure! ctx state (:metrics @state))
+                          (or outdated (first (filter #(= :dao.nao.wgpu/refused (:dao.nao.wgpu/event %)) facts))))))
+          (when-not offscreen
+            (configure! ctx state (:metrics @state)))
           (if (> (get @state :stale-skips 0) 50)
             (throw (ex-info "Persistent stale refusals (surface generation mismatch?)"
                             {:facts facts}))
