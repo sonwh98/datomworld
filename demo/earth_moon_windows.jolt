@@ -1,0 +1,12 @@
+(ns demo.earth-moon-windows
+  (:require [datomworld.demo.earth-moon-scheme-assets :as file]
+            [dao.sdl3.sdl3 :as sdl]
+            [datomworld.demo.earth-moon-desktop :as desktop]
+            [datomworld.demo.earth-moon-host :as host]))
+
+(desktop/main! *command-line-args*
+               {:open! sdl/open! :descriptor sdl/handle-blob :metrics sdl/metrics
+                :clock sdl/ticks :output-dir (or (System/getenv "TEMP") ".") :evidence :oracle
+                :read-asset! (fn [id]
+                               (file/read-all (str (System/getProperty "user.dir")
+                                                   "/build/assets/" (get host/asset-files id))))})

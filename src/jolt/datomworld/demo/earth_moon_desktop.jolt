@@ -1,0 +1,147 @@
+(ns datomworld.demo.earth-moon-desktop
+  (:require [clojure.string :as str]
+            [dao.host.bytes :as bytes]
+            [dao.postgraphics.raster :as raster]
+            [dao.sdl3.sdl3 :as sdl]
+            [datomworld.demo.earth-moon-host :as host]
+            [datomworld.demo.earth-moon-session :as session]
+            [datomworld.demo.earth-moon-input :as input]
+            [datomworld.demo.window-resize :as resize]))
+
+(defn dump-frame! [path pixels width height]
+  (spit path (str "P3\n" width " " height "\n255\n"
+                  (str/join " " (for [i (range (* width height)) c (range 3)]
+                                     (bytes/get pixels (+ (* i 4) c)))) "\n")))
+
+(defn dump-oracle! [path lowered width height]
+  (let [pixels (bytes/alloc (* width height 4))
+        depth (atom {})
+        sink {:viewport-w width :viewport-h height
+              :depth-get (fn [x y] (get @depth [x y] 1.0))
+              :depth-set! (fn [x y z] (swap! depth assoc [x y] z))
+              :put-pixel! (fn [x y r g b a]
+                            (doseq [[c v] (map-indexed vector [r g b a])]
+                              (bytes/set! pixels (+ (* 4 (+ x (* y width))) c)
+                                          (int (* 255 (max 0 (min 1 v)))))))}]
+    (doseq [pass (:passes lowered)]
+      (when (= :clear (get-in pass [:color :load]))
+        (let [[r g b a] (get-in pass [:color :clear-value])]
+          (doseq [y (range height) x (range width)]
+            ((:put-pixel! sink) x y r g b a))))
+      (when (= :clear (get-in pass [:depth :load])) (reset! depth {}))
+      ;; The CPU rasterizer consumes unsigned :rgba, the upload consumes bytes.
+      (raster/render-3d!
+        (update pass :draws
+                (fn [draws]
+                  (mapv (fn [draw]
+                          (update draw :texture
+                                  (fn [tex]
+                                    (assoc tex :rgba
+                                           (mapv #(bytes/get (:data-bytes tex) %)
+                                                 (range (bytes/length (:data-bytes tex))))))))
+                        draws)))
+        sink))
+    (dump-frame! path pixels width height)))
+
+(defn observe! [{:keys [target session] :as connection} masks]
+  (let [window @target
+        drained (sdl/drain-input! window @masks)
+        metrics (sdl/metrics window)
+        available? (and (pos? (:pixel-width metrics)) (pos? (:pixel-height metrics)))
+        epoch (if (= metrics (:metrics @session))
+                (:epoch @session)
+                (inc (:epoch @session)))]
+    (when (not= epoch (:epoch @session))
+      (host/publish! connection {:fact :earth-moon/surface :metrics metrics
+                                 :available? available? :epoch epoch})
+      (when available?
+        (println "RESIZE physical=" [(:pixel-width metrics) (:pixel-height metrics)])))
+    (reset! masks (:button-masks drained))
+    (doseq [raw (:events drained)]
+      (cond
+        (= :input/quit (:input/kind raw))
+        (host/publish! connection {:fact :earth-moon/stop :epoch epoch})
+
+        (contains? #{:input/pointer :input/keyboard :input/focus-gained :input/focus-lost} (:input/kind raw))
+        (host/publish! connection {:fact :earth-moon/input :epoch epoch
+                                   :packet (input/native-packet raw)})))))
+
+(defn oracle! [connection config textures elapsed attempts]
+  (let [state @(:session connection)
+        render (host/exchange! connection config :earth-moon/render
+                               {:frame (session/frame (assoc-in state [:input :playback] input/initial-playback))
+                                :metrics (:metrics state) :mode :offscreen :textures textures})
+        capture (host/exchange! connection config :earth-moon/capture {:render-id (:id render)})
+        result (session/capture-oracle capture)
+        {:keys [presented-count skipped-count]} state
+        gpu-ppm (str (:output-dir config) "/earth-moon-gpu-tick0.ppm")
+        cpu-ppm (str (:output-dir config) "/earth-moon-cpu-tick0.ppm")]
+    (host/exchange! connection config :earth-moon/write-artifact
+                    (assoc (select-keys capture [:pixels :lowered :width :height]) :artifact :desktop-dumps))
+    (println (str "EARTH_MOON_DUMPS gpu=" gpu-ppm " cpu=" cpu-ppm))
+    (println (str "EARTH_MOON_READBACK tick=0 lit=" (:lit result) " shadow=" (:shadow result)
+                  " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")
+                  " texture-tint=" (if (:texture-tint result) "PASS" "FAIL")))
+    (when-not (:pass? result) (throw (ex-info "Earth/Moon pixel self-check failed" result)))
+    (println (str "EARTH_MOON_MAC frames=" attempts " presented=" presented-count
+                  " skipped=" skipped-count " occluded=" (get @(:batch-state connection) :occluded 0)
+                  " avg-present-ms=" (if (pos? presented-count) (double (/ elapsed presented-count)) "n/a")
+                  " pixel=PASS readback=offscreen-identical-scene hemisphere=PASS"
+                  " texture-tint=PASS textures=" (:texture-mode @(:batch-state connection))))))
+
+(defn main! [args {:keys [clock output-dir evidence resize!] :as config}]
+  (let [frames-arg (second (drop-while #(not= "--frames" %) args))
+        auto-close? (boolean (some #{"--auto-close"} args))
+        frames (cond frames-arg (Long/parseLong frames-arg) auto-close? 600)
+        resize-at (resize/resize-at args)
+        fixed-ticks? (and auto-close? (= evidence :oracle))
+        config (assoc config
+                      :destroy! (fn [window] (sdl/destroy-window window) (sdl/quit))
+                      :write-artifact!
+                      (fn [_ pixels {:keys [width height lowered]}]
+                        (dump-frame! (str output-dir "/earth-moon-gpu-tick0.ppm") pixels width height)
+                        (dump-oracle! (str output-dir "/earth-moon-cpu-tick0.ppm") lowered width height)))
+        {:keys [session batch-state] :as connection} (host/connection)
+        masks (atom {})]
+    (when (and frames (not (pos? frames)))
+      (throw (ex-info "--frames must be positive" {})))
+    (try
+      (host/exchange! connection config :earth-moon/open {:mode :window :logical-size [800 600]})
+      (let [textures (host/load-assets! connection config)
+            start (clock)]
+        (when (empty? textures)
+          (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)"))
+        (when-not auto-close?
+          (println "EARTH_MOON_READY drag=orbit click/Space=pause Left/Right=reverse/forward Up/Down=speed R=reset Esc=quit")
+          (flush))
+        (let [attempts
+              (loop [n 0 resized? false]
+                (let [resize-now? (and resize! resize-at (not resized?) (= n (first resize-at)))]
+                  (when resize-now?
+                    (host/exchange! connection config :earth-moon/resize {:logical-size (vec (rest resize-at))}))
+                  (observe! connection masks)
+                  (cond
+                    (:stop? @session) n
+                    (= frames (:presented-count @session)) n
+                    :else
+                    (let [tick (clock)]
+                      (host/publish! connection {:fact :earth-moon/tick :epoch (:epoch @session)
+                                                 :time-ms (if fixed-ticks? (* n 16) tick)})
+                      (when (:available? @session)
+                        (host/exchange! connection config :earth-moon/render
+                                        {:textures textures}))
+                      (let [remaining (- 16 (- (clock) tick))]
+                        (when (pos? remaining) (sdl/delay-ms remaining)))
+                      (recur (if (:available? @session) (inc n) n) (or resized? resize-now?))))))]
+          (case evidence
+            :x11 (println (str "EARTH_MOON_LINUX surface=SURF_WINDOW presented=" (:presented-count @session)
+                               " skipped=" (:skipped-count @session) " occluded=" (get @batch-state :occluded 0)))
+            :oracle (when-not (:stop? @session)
+                      (oracle! connection config textures (- (clock) start) attempts)))
+          (when (and frames (not auto-close?))
+            (loop []
+              (observe! connection masks)
+              (when-not (:stop? @session)
+                (sdl/delay-ms 16)
+                (recur))))))
+      (finally (host/close! connection config)))))

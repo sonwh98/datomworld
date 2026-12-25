@@ -1,0 +1,134 @@
+(ns datomworld.demo.earth-moon-host
+  (:require [dao.stream :as stream]
+            [dao.stream.ringbuffer :as rb]
+            [datomworld.demo.earth-moon-session :as session]
+            [datomworld.demo.earth-moon-batch :as batch]))
+
+(def asset-files {:earth "earth_1024.rgba" :moon "moon_512.rgba"})
+
+(defn connection []
+  (let [ring (fn [] (:dao.stream/handle (rb/create! {:dao.stream/type rb/transport-type
+                                                   rb/capacity-key 64})))
+        requests (ring)
+        facts (ring)]
+    {:requests requests :facts facts :request-cursor (atom (session/reader requests))
+     :session (atom (assoc (session/initial) :fact-cursor (session/reader facts)))
+     :gpu (atom nil) :target (atom nil)
+     :batch-state (atom {:next-req 1})}))
+
+(defn publish! [{:keys [facts session]} fact]
+  (session/emit! facts fact)
+  (swap! session session/drain! facts))
+
+(defn release! [{:keys [gpu target]} destroy!]
+  (when-let [ctx @gpu]
+    (let [result (stream/close! (:device ctx))]
+      (when-not (= :dao.stream/ok (:dao.stream/outcome result))
+        (throw (ex-info "GPU close failed; native target retained" result)))
+      (reset! gpu nil)))
+  (when-let [window @target]
+    (destroy! window)
+    (reset! target nil)))
+
+(defn render! [ctx state {:keys [frame metrics mode textures id]}]
+  (let [offscreen? (= mode :offscreen)
+        extent [(:pixel-width metrics) (:pixel-height metrics) 1]]
+    (when (not= metrics (:metrics @state))
+      (if offscreen?
+        (do (batch/put-depth! ctx extent)
+            (swap! state assoc :metrics metrics))
+        (batch/configure! ctx state metrics)))
+    (when (and offscreen? (not= extent (:output-extent @state)))
+      (batch/put! ctx :output {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :rgba8unorm
+                               :dao.nao.wgpu/extent extent
+                               :dao.nao.wgpu/usage #{:render-attachment :copy-src}})
+      (swap! state assoc :output-extent extent :capturable-id nil))
+    (when-not (:cache @state)
+      (swap! state assoc :cache (batch/textures! ctx state textures)))
+    (swap! state assoc :offscreen offscreen? :capturable-id nil)
+    (let [{:keys [outcome error]} (batch/present-frame! ctx state (:cache @state) batch/limits frame)]
+      (when error (throw error))
+      (if (and offscreen? (= :presented outcome))
+        (do (swap! state assoc :capturable-id id) {:status :offscreen-submitted})
+        {:status outcome}))))
+
+(defn open-gpu! [{:keys [gpu batch-state]} descriptor]
+  (let [ctx (batch/open-device! descriptor)]
+    (reset! gpu ctx)
+    (reset! batch-state {:next-req 1})
+    (when-let [failure (some #(when (contains? #{:dao.nao.wgpu/refused :dao.nao.wgpu/lost}
+                                               (:dao.nao.wgpu/event %)) %)
+                            @(:facts ctx))]
+      (throw (ex-info "GPU surface attach failed" failure)))
+    (batch/install-program! ctx)))
+
+(defn surface! [{state :session :as connection} metrics available? replaced?]
+  (when (or replaced? (not= metrics (:metrics @state))
+            (not= available? (:available? @state)))
+    (publish! connection {:fact :earth-moon/surface :epoch (inc (:epoch @state))
+                          :metrics metrics :available? available?})))
+
+(defn interpret! [{:keys [gpu target batch-state] :as host}
+                  {:keys [open! descriptor metrics destroy! read-asset! write-artifact! resize!]}
+                  {:keys [op mode logical-size asset render-id artifact pixels] :as request}]
+  (case op
+    :earth-moon/open
+    (let [window (when (= mode :window) (open!))]
+      (reset! target window)
+      (open-gpu! host (when window (descriptor window)))
+      {:status :ready
+       :metrics (if window (metrics window)
+                  {:pixel-width (first logical-size) :pixel-height (second logical-size) :dpi-scale 1.0})})
+    :earth-moon/read-asset
+    (let [data (read-asset! asset)]
+      (case data
+        :absent {:status :missing}
+        :not-regular {:status :failed :message "Asset is not a regular file"}
+        {:status :bytes :data data}))
+    :earth-moon/resize
+    (do (resize! @target (first logical-size) (second logical-size)) {:status :resized})
+    :earth-moon/render (render! @gpu batch-state request)
+    :earth-moon/capture
+    (let [{:keys [metrics last-lowered capturable-id]} @batch-state
+          {:keys [pixel-width pixel-height]} metrics]
+      (when-not (= render-id capturable-id)
+        (throw (ex-info "Offscreen frame is unavailable" {:render-id render-id})))
+      {:status :captured :width pixel-width :height pixel-height
+       :lowered last-lowered :pixels (batch/readback! @gpu pixel-width pixel-height)})
+    :earth-moon/write-artifact
+    (do (write-artifact! artifact pixels request) {:status :written})
+    :earth-moon/close
+    (do
+      (try (session/close-input! @(:session host))
+           (finally (release! host destroy!)))
+      {:status :closed})))
+
+(defn exchange! [{:keys [requests facts request-cursor session] :as host} config op data]
+  (let [[state request] (session/request @session op data)]
+    (session/emit! requests request)
+    (reset! session state)
+    (let [result (stream/next requests @request-cursor)]
+      (when-not (= :dao.stream/ok (:dao.stream/outcome result))
+        (throw (ex-info "Earth/Moon request read failed" result)))
+      (reset! request-cursor (:dao.stream/cursor result))
+      (let [req (:dao.stream/value result)
+            reply (try (interpret! host config req)
+                       (catch Exception e {:status :failed :message (ex-message e)}))]
+        (publish! host (assoc reply :fact :earth-moon/reply :id (:id req) :epoch (:epoch req)))
+        (when (= op :earth-moon/close)
+          (stream/close! requests)
+          (stream/close! facts)
+          (swap! session session/drain! facts))
+        (when (= :failed (:status reply))
+          (throw (ex-info (or (:message reply) "Earth/Moon host operation failed")
+                          {:operation op :id (:id req)})))
+        (:reply @session)))))
+
+(defn load-assets! [host config]
+  (session/textures
+    (into {} (map (fn [asset]
+                    [asset (exchange! host config :earth-moon/read-asset {:asset asset})])
+                  [:earth :moon]))))
+
+(defn close! [host config]
+  (exchange! host config :earth-moon/close {}))

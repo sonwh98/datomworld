@@ -87,7 +87,7 @@ enum relay_fn {
 
 /* jolt_relay_host_facts: one record of what the host knows about the surface.
  * Eight u32 fields: size, version, pixel width, pixel height, dpi * 1000,
- * surface state, attached, reserved. */
+ * surface state, attached, window epoch. */
 #define RELAY_FACTS_BYTES 32u
 _Static_assert(RELAY_FACTS_BYTES == 8u * 4u, "facts record: eight u32 fields");
 enum {

@@ -77,6 +77,10 @@
   (put! ctx key {:dao.nao.wgpu/kind :buffer :dao.nao.wgpu/usage #{:copy-dst usage}
                  :dao.nao.wgpu/size (bytes/length data) :dao.nao.wgpu/data data}))
 
+(defn put-depth! [ctx extent]
+  (put! ctx :depth {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :depth32float
+                    :dao.nao.wgpu/usage #{:render-attachment} :dao.nao.wgpu/extent extent}))
+
 (defn configure! [ctx state metrics]
   (let [generation (inc (:surface-generation @state 0))
         extent [(:pixel-width metrics) (:pixel-height metrics)]]
@@ -85,8 +89,7 @@
                 :dao.nao.wgpu/extent extent :dao.nao.wgpu/format :bgra8unorm
                 :dao.nao.wgpu/alpha :opaque :dao.nao.wgpu/transfer :srgb})
     ;; Surface configuration leaves depth live. Replace it using its committed ref.
-    (put! ctx :depth {:dao.nao.wgpu/kind :texture :dao.nao.wgpu/format :depth32float
-                      :dao.nao.wgpu/usage #{:render-attachment} :dao.nao.wgpu/extent (conj extent 1)})
+    (put-depth! ctx (conj extent 1))
     (swap! state assoc :metrics metrics :surface-generation generation)))
 
 (defn install-program! [ctx]

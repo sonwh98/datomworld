@@ -1,30 +1,12 @@
 (ns demo.earth-moon-android
-  "Child-process interpreter for the shared Earth/Moon frame stream on Android.
-
-   Mirrors demo/earth_moon_mac.jolt: same encoders (datomworld.demo.earth-moon-mac),
-   same lowering, same cached meshes, buffers and pipelines, same submit/poll
-   contract. Two things differ, both at the host boundary:
-
-   - The native batch ABI is loaded from libjolt_wgpu_relay.so, which frames
-     every ABI call to the launcher app's process. That process owns the
-     ANativeWindow and the real jolt-wgpu cdylib; this one never sees the
-     window. Surface facts arrive as host facts instead of SDL metrics.
-   - Input is the touch the app queues, handed to dao.gui.event in the same
-     portable packet shape the Flutter runner uses, with the controller opened
-     for {:drag-action :orbit}: a drag turns the orbit camera, time animates.
-
-   On-screen pixels are the cdylib presenting to the app's surface. This driver
-   never reads a pixel back."
-  (:require [clojure.string :as str]
-            [datomworld.demo.earth-moon-batch :as batch]
-            [dao.stream :as stream]
-            [dao.sdl3.events :as events]
+  "Android relay interpreter for the Earth/Moon request and fact streams."
+  (:require [datomworld.demo.earth-moon-batch :as batch]
+            [datomworld.demo.earth-moon-host :as host]
+            [datomworld.demo.earth-moon-session :as session]
             [datomworld.demo.payload :as binary]
-            [dao.postgraphics.canvas :as plan]
+            [dao.sdl3.events :as events]
             [dao.host.bytes :as bytes]
-            [datomworld.demo.earth-moon-input :as em-input]
-            [datomworld.demo.earth-moon-mac :as mac]
-            [datomworld.demo.earth-moon-scene :as scene]
+            [jolt.io-poller :as poller]
             [jolt.ffi :as ffi]))
 
 (def ^:private home
@@ -57,7 +39,7 @@
 
 (defn- now-ms
   []
-  (System/currentTimeMillis))
+  (poller/clock-ms))
 
 (defn- sleep-ms
   [ms]
@@ -69,20 +51,24 @@
   (batch/with-native capacity
                    (fn [p]
                      (let [n (call p capacity)]
-                       (when (or (neg? n) (> n capacity))
+                       (when (or (< n -1) (> n capacity))
                          (throw (ex-info "Earth/Moon Android: host call refused"
                                          {:code n :capacity capacity})))
-                       (ffi/read-array p n)))))
+                       (when-not (= -1 n) (ffi/read-array p n))))))
 
 (defn- host-facts!
   "What the host knows about the surface right now."
   []
   (let [b (host-bytes! relay-facts facts-bytes)]
-    {:pixel-width (binary/read-uint b 8 4)
-     :pixel-height (binary/read-uint b 12 4)
-     :dpi-scale (/ (binary/read-uint b 16 4) 1000.0)
-     :surface? (pos? (binary/read-uint b 20 4))
-     :attached? (pos? (binary/read-uint b 24 4))}))
+    (if b
+      {:pixel-width (binary/read-uint b 8 4)
+       :pixel-height (binary/read-uint b 12 4)
+       :dpi-scale (/ (binary/read-uint b 16 4) 1000.0)
+       :surface? (pos? (binary/read-uint b 20 4))
+       :attached? (pos? (binary/read-uint b 24 4))
+       :window-epoch (binary/read-uint b 28 4)}
+      ;; The relay returns -1 on shutdown or when the connection is lost.
+      {:stop? true})))
 
 (def ^:private phases
   {1 :down 2 :move 3 :up 4 :cancel})
@@ -93,7 +79,7 @@
    view pixels, pressure, the MotionEvent time); dao.gui.event does the rest."
   []
   (let [b (host-bytes! relay-input (* input-poll-records input-record-bytes))
-        n (quot (bytes/length b) input-record-bytes)]
+        n (if b (quot (bytes/length b) input-record-bytes) 0)]
     (vec (for [i (range n)
                :let [o (* i input-record-bytes)]]
            {:input/kind :input/pointer
@@ -107,39 +93,27 @@
             :time-us (binary/read-uint b (+ o 20) 8)}))))
 
 (defn- read-rgba!
-  "A converted RGBA texture of known size, or nil when the file is absent or
-   short. Reads positionally until the whole file is in: one read of 2 MiB can
-   come back short, and that must not pass for a missing texture."
-  [name width height]
-  (let [n (* width height 4)
-        fd (c-open (str home "/build/assets/" name) 0 0)]
+  [asset]
+  (let [[width height] (get session/asset-sizes asset)
+        capacity (inc (* width height 4))
+        fd (c-open (str home "/build/assets/" (get host/asset-files asset)) 0 0)]
     (if (neg? fd)
-      nil
+      :absent
       (try
-        (batch/with-native n
-                         (fn [p]
-                           (when (loop [offset 0]
-                                   (if (>= offset n)
-                                     true
-                                     (let [got (c-pread fd p (- n offset) offset)]
-                                       (and (pos? got) (recur (+ offset got))))))
-                             {:resource/kind :rgba :key name :width width :height height
-                              :data-bytes (ffi/read-array p n)})))
+        (batch/with-native capacity
+          (fn [p]
+            (loop [offset 0]
+              (if (= capacity offset)
+                (ffi/read-array p offset)
+                (let [got (c-pread fd p (- capacity offset) offset)]
+                  (cond
+                    (neg? got) (throw (ex-info "Android asset read failed" {:asset asset}))
+                    (zero? got) (ffi/read-array p offset)
+                    :else (recur (+ offset got))))))))
         (finally (c-close fd))))))
 
-(defn- textures!
-  "Uploads the converted textures when the assets were shipped, procedural ones
-   otherwise. Returns the resource cache lowering needs."
-  [ctx state]
-  (let [assets [[:earth "earth_1024.rgba" 1024 512]
-                [:moon "moon_512.rgba" 512 256]]
-        converted (into {} (keep (fn [[kind name width height]]
-                                    (when-let [resource (read-rgba! name width height)]
-                                      [kind (assoc resource :key kind)]))
-                                  assets))
-        real? (= (count assets) (count converted))]
-    (batch/textures! ctx state (when real? converted))))
-
+(defn- usable? [{:keys [surface? pixel-width pixel-height]}]
+  (and surface? (pos? pixel-width) (pos? pixel-height)))
 
 (defn- metrics-of
   [{:keys [pixel-width pixel-height dpi-scale]}]
@@ -150,7 +124,7 @@
   []
   (loop [attempt 0]
     (let [facts (host-facts!)]
-      (if (and (:surface? facts) (pos? (:pixel-width facts)) (pos? (:pixel-height facts)))
+      (if (or (:stop? facts) (usable? facts))
         facts
         (do (when (zero? (mod attempt 50))
               (println "EARTH_MOON_ANDROID waiting for the app surface..."))
@@ -159,70 +133,43 @@
             (sleep-ms surface-wait-ms)
             (recur (inc attempt)))))))
 
-(defn- step-surface! [ctx state gui facts]
-  (let [metrics (metrics-of facts)]
-    (when (and (:attached? facts) (pos? (:pixel-width metrics)) (pos? (:pixel-height metrics))
-               (not= metrics (:metrics @state)))
-      (batch/configure! ctx state metrics)
-      (swap! gui #(-> % (em-input/presented metrics) em-input/pump!)))))
-
-
-(defn- feed-input!
-  [gui]
-  (doseq [packet (pointer-packets!)]
-    (swap! gui #(-> % (em-input/admit packet) em-input/pump!))))
-
-(defn drive!
-  [ctx]
-  (let [facts (wait-for-surface!)
-        _ (println "EARTH_MOON_ANDROID surface ready" (metrics-of facts))
-        caps batch/limits
-        state (atom {:next-req 1 :resources {} :mesh-cache {}})
-        _ (batch/configure! ctx state (metrics-of facts))
-        _ (batch/install-program! ctx)
-        cache (textures! ctx state)
-        gui (atom (-> (em-input/initial (metrics-of facts) {:drag-action :orbit})
-                      em-input/open-runtime!
-                      em-input/pump!))
-        _ (swap! state assoc :format :bgra8unorm)]
-    (println (str "EARTH_MOON_ANDROID_READY pixel=" [(:pixel-width (:metrics @state))
-                                                       (:pixel-height (:metrics @state))]
-                  " dpi=" (:dpi-scale (:metrics @state))
-                  " format=" (:format @state)
-                  " textures=" (:texture-mode @state)
-                  " drag=orbit tap=pause"))
-    (flush)
-    (try
-      (loop [prev-tick (now-ms)]
-        (let [tick (now-ms)
-              facts (host-facts!)]
-          (when (:surface? facts) (step-surface! ctx state gui facts))
-          (feed-input! gui)
-          (swap! gui update :playback em-input/advance-playback (- tick prev-tick))
-          (let [presentable? (and (:surface? facts) (:attached? facts))
-                outcome (when presentable?
-                          (batch/present-frame! ctx state cache caps
-                                          (scene/frame-from-seconds
-                                           (get-in @gui [:playback :seconds])
-                                           {:earth-tex :earth :moon-tex :moon :ring-tex :ring
-                                            :camera/orbit (get-in @gui [:playback :camera])})))
-                elapsed (- (now-ms) tick)]
-            ;; A presented frame is paced by the swapchain, so only the rest of
-            ;; the frame budget is slept off. Without a surface there is nothing
-            ;; to wait for, and a skipped frame must not spin: idle instead.
-            (cond
-              (nil? outcome) (sleep-ms 100)
-              (= :fatal-error (:outcome outcome)) (throw (:error outcome))
-              (= :skipped (:outcome outcome)) (sleep-ms frame-budget-ms)
-              :else (sleep-ms (- frame-budget-ms elapsed)))
-            (recur tick))))
-      (finally
-        (em-input/close-runtime! @gui)))))
-
 (defn main! [& _]
-  (wait-for-surface!)
-  (let [ctx (batch/open-device! (android-surface-descriptor))]
-    (try (drive! ctx)
-         (finally (stream/close! (:device ctx))))))
+  (let [initial (wait-for-surface!)
+        {:keys [session batch-state] :as connection} (host/connection)
+        config {:open! (fn [] initial)
+                :descriptor (fn [_] (android-surface-descriptor))
+                :metrics metrics-of :destroy! (fn [_] nil) :read-asset! read-rgba!}]
+    (when-not (:stop? initial)
+      (try
+        (host/exchange! connection config :earth-moon/open
+                        {:mode :window :logical-size [(:pixel-width initial) (:pixel-height initial)]})
+        (let [textures (host/load-assets! connection config)]
+          (println (str "EARTH_MOON_ANDROID_READY pixel=" [(:pixel-width initial) (:pixel-height initial)]
+                        " dpi=" (:dpi-scale initial) " format=:bgra8unorm textures="
+                        (if (seq textures) "real" "procedural") " drag=orbit tap=pause"))
+          (flush)
+          (loop [window-epoch (:window-epoch initial)]
+            (let [tick (now-ms)
+                  facts (host-facts!)]
+              (if (:stop? facts)
+                (host/publish! connection {:fact :earth-moon/stop :epoch (:epoch @session)})
+                (let [available? (boolean (and (usable? facts) (:attached? facts)))
+                      replaced? (not= window-epoch (:window-epoch facts))]
+                  ;; The native relay owns ANativeWindow detach/reattach.
+                  ;; Force a configure after observed loss, even at the old extent.
+                  (when (or replaced? (not available?)) (swap! batch-state dissoc :metrics))
+                  (host/surface! connection (metrics-of facts) available? replaced?)
+                  (doseq [packet (pointer-packets!) :when available?]
+                    (host/publish! connection {:fact :earth-moon/input :epoch (:epoch @session)
+                                               :packet packet}))
+                  (host/publish! connection {:fact :earth-moon/tick :epoch (:epoch @session) :time-ms tick})
+                  (let [reply (when available?
+                                (host/exchange! connection config :earth-moon/render {:textures textures}))]
+                    (sleep-ms (cond
+                                (nil? reply) 100
+                                (= :skipped (:status reply)) frame-budget-ms
+                                :else (- frame-budget-ms (- (now-ms) tick)))))
+                  (recur (:window-epoch facts)))))))
+        (finally (host/close! connection config))))))
 
 (main! *command-line-args*)

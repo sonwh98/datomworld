@@ -41,7 +41,7 @@ if [[ "$headless" == no && -n "${DISPLAY:-}" ]]; then
   export JOLT_SDL3_LIBRARY="${JOLT_SDL3_LIBRARY:-$PWD/build/native/linux/jolt-x11/libjolt_x11.so}"
   [[ -f "$JOLT_SDL3_LIBRARY" ]] || fail 3 "Missing $JOLT_SDL3_LIBRARY; run bb build:jolt-wgpu with X11 development files"
   echo "SURFACE SURF_WINDOW X11 library=$JOLT_WGPU_LIBRARY shim=$JOLT_SDL3_LIBRARY"
-  exec "$JOLT_HOME/bin/jolt" -Srepro -M:jolt demo/earth_moon_mac.jolt ${window_args[@]+"${window_args[@]}"}
+  exec "$JOLT_HOME/bin/jolt" -Srepro -M:jolt demo/earth_moon_linux.jolt ${window_args[@]+"${window_args[@]}"}
 fi
 [[ "$headless" == yes || "$window_options" == no ]] || fail 2 '--auto-close and --resize-at require an X11 display'
 command -v python3 >/dev/null || fail 3 'python3 is required for the PNG conversion'

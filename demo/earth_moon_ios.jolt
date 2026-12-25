@@ -1,36 +1,9 @@
 (ns demo.earth-moon-ios
-  "iOS host driver for the shared Earth/Moon frame stream.
-
-  The sibling of demo/earth_moon_mac.jolt (SDL/Metal/Win32). It runs on the
-  archive-linked Chez + Jolt runtime on the UIKit main thread
-  (ios/Native/dao_chez.c). The Swift host supplies a fullscreen UIView and raw
-  :input/pointer facts through the dao_ios_* boundary; this file is the host
-  glue around the portable program and nothing more:
-
-    UITouch fact -> dao.gui.event pan recognizer (portable)
-                 -> earth-moon-input controller   (portable: what a drag does)
-                 -> earth-moon-scene frame        (portable: the scene)
-                 -> lowering/packing/binary       (portable)
-                 -> wgpu.jolt -> the batch ABI    (WGPU: every pixel)
-
-  No camera, scene or gesture math lives here or in Swift. What a drag does is
-  earth-moon-input's decision, opted into with ONE argument: the controller is
-  opened with {:drag-action :orbit}, so the pan recognizer's delta turns the
-  controller's own orbit {:yaw :pitch} camera (pitch clamped by the shared
-  scene) while simulated time keeps advancing. The frame publish then passes
-  that camera as :camera/orbit to earth-moon-scene's frame-from-seconds. Both
-  are master's shared core, consumed as-is: nothing here forks them."
+  "UIKit interpreter for the Earth/Moon request and fact streams."
   (:require [datomworld.demo.earth-moon-batch :as batch]
+            [datomworld.demo.earth-moon-host :as host]
             [datomworld.demo.payload :as binary]
-            [dao.postgraphics.canvas :as plan]
-            [dao.postgraphics.terminal :as terminal]
             [dao.stream :as stream]
-            [dao.stream.ringbuffer :as rb]
-            [dao.host.bytes :as bytes]
-            [datomworld.demo.earth-moon-input :as em-input]
-            [datomworld.demo.earth-moon-runner :as runner]
-            [datomworld.demo.earth-moon-mac :as mac]
-            [datomworld.demo.earth-moon-scene :as scene]
             [jolt.ffi :as ffi]
             [jolt.scheme :as scheme]))
 
@@ -157,13 +130,15 @@
 (defn- drain-pointer-facts!
   "Move every queued raw fact into dao.gui.event. Each fact is admitted and
    pumped on its own so time order is the queue's order."
-  [gui]
+  [connection available?]
   (batch/with-native fact-size
     (fn [p]
       (loop [n 0]
-        (when-let [fact (pop-fact p)]
-          (when (< n max-facts-per-tick)
-            (swap! gui #(-> % (em-input/admit fact) em-input/pump!))
+        (when (< n max-facts-per-tick)
+          (when-let [packet (pop-fact p)]
+            (when available?
+              (host/publish! connection {:fact :earth-moon/input :epoch (:epoch @(:session connection))
+                                         :packet packet}))
             (recur (inc n))))))))
 
 (defn- note-gestures!
@@ -172,7 +147,7 @@
    payload the recognizer computed. Nothing is derived here; the stream is
    re-read, not consumed (earth-moon-input owns the consuming cursor)."
   [gui cursor-before seconds camera]
-  (let [h (get-in @gui [:runtime :outputs :dispatch])]
+  (let [h (get-in gui [:runtime :outputs :dispatch])]
     (when h
       (loop [cur cursor-before]
         (let [r (stream/next h cur)]
@@ -190,27 +165,10 @@
                            " phase=" (name (:phase evt))
                            " delta=" (pr-str (get-in evt [:payload :delta]))
                            " seconds=" seconds
-                           " camera=" (pr-str (get-in @gui [:playback :camera])))))
+                           " camera=" (pr-str camera))))
               (recur (:dao.stream/cursor r)))
             nil))))))
 
-;; What a one-finger drag does: the controller's :orbit opt-in. A drag turns
-;; the camera rig (yaw on horizontal, clamped pitch on vertical drag) and time
-;; keeps animating. :scrub (the shared default) would instead scrub time.
-(def drag-action :orbit)
-
-(defn- ready-gui
-  "Open the portable controller on the dao.gui.event runtime with the drag
-   action above. The controller owns the orbit camera under :playback :camera."
-  [m]
-  (-> (em-input/initial m {:drag-action drag-action}) em-input/open-runtime! em-input/pump!))
-
-;; ---------------------------------------------------------------------------
-;; Textures
-;; ---------------------------------------------------------------------------
-
-;; Resource ids are minted from the host driver's own counter, as in the sibling
-;; drivers; defined before its first use (textures!).
 (defn- read-file-bytes
   [path]
   (let [fd (c-open path 0 0)]
@@ -232,155 +190,71 @@
                 (finally (ffi/free p))))))
         (finally (c-close fd))))))
 
-(defn asset-textures
-  []
-  (let [root (System/getProperty "user.dir")
-        assets (mapv (fn [[kind name width height]]
-                       (let [data (read-file-bytes (str root "/assets/" name))]
-                         (when-not (= :absent data)
-                           (binary/check! (= (* width height 4) (bytes/length data))
-                                          (str "Invalid RGBA asset: " name))
-                           {:resource/kind :rgba :key kind :width width :height height
-                            :data-bytes data})))
-                     [[:earth "earth_1024.rgba" 1024 512]
-                      [:moon "moon_512.rgba" 512 256]])]
-    (if (every? some? assets)
-      (into {} (map (juxt :key identity) assets))
-      (do (log! "procedural textures (no staged RGBA assets)")
-          {}))))
+(defn- detach! [connection]
+  (host/release! connection (fn [_] nil)))
 
-(defn step!
-  [binding]
-  (let [result (terminal/step binding)]
-    (when-not (= :outbound-pending (:status result))
-      (throw (ex-info "Terminal did not submit" (dissoc result :binding))))
-    (let [binding (:binding result)
-          pending (:pending-submission binding)
-          outcome (:outcome pending)]
-      (assoc (case outcome
-               :presented (terminal/ack-presentation!
-                            (terminal/submission-accepted! binding 0) pending)
-               :skipped (terminal/drop-submission! binding)
-               :exit (terminal/drop-submission! binding)
-               :fatal-error (do
-                              (terminal/drop-submission! binding)
-                              (throw (:error pending))))
-             :last-outcome outcome))))
+(defn- attach! [{:keys [target] :as connection} surface]
+  (reset! target surface)
+  (host/open-gpu! connection (uikit-descriptor (:view surface))))
 
-;; ---------------------------------------------------------------------------
-;; The loop
-;; ---------------------------------------------------------------------------
-
-(defn- detach! [ctx state]
-  (when (:attached @state)
-    (stream/close! (:device @ctx))
-    (swap! state assoc :attached false)))
-
-
-(defn- attach! [ctx state surface]
-  (let [device (batch/open-device! (uikit-descriptor (:view surface)))]
-    (reset! ctx device)
-    (swap! state assoc :surface-generation 0 :resources {} :mesh-cache {}
-           :attached true :surface-epoch (:epoch surface))
-    (batch/configure! device state (metrics surface))
-    (batch/install-program! device)
-    (batch/textures! device state (asset-textures))))
-
-
-(defn- drive!
-  [ctx frames]
-  (let [s (wait-for-surface!)
-        m (metrics s)
-        state (atom {:metrics m :next-res 1 :next-req 1
-                     :resources {} :buffers {} :pipelines {} :mesh-cache {}
-                     :attached true :surface-epoch (:epoch s) :seconds 0.0})
-        caps batch/limits
-        gui (atom (ready-gui m))
-        signals (:dao.stream/handle (rb/create! {:dao.stream/type rb/transport-type
-                                                 rb/capacity-key 8}))]
-    (log! (str "CAPS " (pr-str caps)))
-    (runner/set-earth-texture! :earth)
-    (runner/set-moon-texture! :moon)
-    (runner/set-ring-texture! :ring)
+(defn- drive! [frames]
+  (let [initial (wait-for-surface!)
+        {:keys [session gpu] :as connection} (host/connection)
+        config {:open! (fn [] initial) :metrics metrics
+                :descriptor #(uikit-descriptor (:view %))
+                :destroy! (fn [_] nil)
+                :read-asset! #(read-file-bytes (str (System/getProperty "user.dir")
+                                                    "/assets/" (get host/asset-files %)))}]
     (try
-      (let [cache (atom (attach! ctx state s))
-            _ (runner/reset-scene! 0)
-            binding (terminal/bind runner/frame-stream
-                                   {:signal-handle signals :generation-id "earth-moon-ios"
-                                    :async? true
-                                    :present-frame! #(batch/present-frame! @ctx state @cache caps %)})
+      (host/exchange! connection config :earth-moon/open
+                      {:mode :window :logical-size [(:width initial) (:height initial)]})
+      (let [textures (host/load-assets! connection config)
+            texture-mode (if (seq textures) "real" "procedural")
             start (c-now-ms)]
-        (log! (str "EARTH_MOON_IOS_READY drag=" (name drag-action)
-                   " textures=" (:texture-mode @state)))
-        (loop [binding binding n 0 prev-tick (c-now-ms)]
-          ;; Two ways the loop ends, both orderly: the --frames budget, or the
-          ;; host asking it to stop (loop ownership is the host's).
-          (if (or (and frames (= n frames)) (pos? (c-stop-requested)))
-            (let [elapsed (- (c-now-ms) start)]
-              (log! (str "EARTH_MOON_IOS frames=" n
-                         " skipped=" (get @state :skipped-frames 0)
-                         " elapsed-ms=" elapsed
-                         " avg-present-ms=" (if (pos? n) (/ (double elapsed) n) "n/a")
-                         " stop-requested=" (c-stop-requested)
-                         " textures=" (:texture-mode @state)))
-              n)
+        (log! (str "CAPS " (pr-str batch/limits)))
+        (log! (str "EARTH_MOON_IOS_READY drag=orbit textures=" texture-mode))
+        (loop [n 0 native-epoch (:epoch initial) skipped 0]
+          (if (or (= n frames) (pos? (c-stop-requested)))
+            (do
+              (host/publish! connection {:fact :earth-moon/stop :epoch (:epoch @session)})
+              (let [elapsed (- (c-now-ms) start)]
+                (log! (str "EARTH_MOON_IOS frames=" n " skipped=" skipped
+                           " elapsed-ms=" elapsed " avg-present-ms="
+                           (if (pos? n) (/ (double elapsed) n) "n/a")
+                           " stop-requested=" (c-stop-requested) " textures=" texture-mode))))
             (let [tick (c-now-ms)
-                  s (surface!)]
-              (cond
-                ;; Backgrounded: no surface to present to until the host says so.
-                (= activity-background (c-activity))
-                (do (detach! ctx state) (c-pump 0.1) (recur binding n tick))
-                ;; The host re-set or cleared the view: reattach on the next pass.
-                (and (:attached @state) (not= (:epoch s) (:surface-epoch @state)))
-                (do (detach! ctx state) (recur binding n tick))
-                (not (:attached @state))
-                (if (= 1 (:state s))
-                  (let [_ (reset! cache (attach! ctx state s))
-                        m (metrics s)]
-                    (swap! state assoc :attached true :surface-epoch (:epoch s)
-                            :metrics m)
-                    (swap! gui #(-> % (em-input/presented m) em-input/pump!))
-                    (recur binding n tick))
-                  (do (c-pump 0.05) (recur binding n tick)))
-                :else
-                (let [cursor (get-in @gui [:runtime :cursors :dispatch])
-                      _ (drain-pointer-facts! gui)
-                      _ (swap! gui update :playback em-input/advance-playback (- tick prev-tick))
-                      seconds (get-in @gui [:playback :seconds])
-                      camera (get-in @gui [:playback :camera])
-                      _ (swap! state assoc :seconds seconds)
-                      _ (terminal/put-frame!
-                          runner/frame-stream
-                          (scene/frame-from-seconds
-                            seconds
-                            ;; The controller's orbit, exactly as it holds it.
-                            (assoc (runner/current-textures) :camera/orbit camera)))
-                      binding (step! binding)
-                      _ (note-gestures! gui cursor seconds camera)
-                      _ (c-note-tick (double tick))
-                      ;; The controller's own camera (the portable program's
-                      ;; state), relayed for the host's evidence: the pitch
-                      ;; clamp is read from here, not inferred from pixels.
-                      _ (c-note-camera (double (get camera :yaw 0.0))
-                                       (double (get camera :pitch 0.0)))
-                      _ (when (zero? (mod n 30))
-                         ;; A heartbeat for the console: the host's evidence
-                         ;; scripts wait on these, and they carry the counters.
-                         (log! (str "EARTH_MOON_IOS_FRAME frames=" n " seconds=" seconds
-                                    " camera=" (pr-str camera)
-                                    " skipped=" (get @state :skipped-frames 0))))
-                      wait-ms (max (double pump-floor-ms)
-                                   (- (double frame-budget-ms) (- (c-now-ms) tick)))]
-                  (c-pump (/ wait-ms 1000.0))
-                  (recur binding (inc n) tick)))))))
-      (finally
-        (try (em-input/teardown! @gui) (catch Exception _ nil))
-        (em-input/close-runtime! @gui)
-        (stream/close! signals)
-        (detach! ctx state)
-        (runner/set-earth-texture! nil)
-        (runner/set-moon-texture! nil)
-        (runner/set-ring-texture! nil)))))
+                  surface (surface!)
+                  background? (= activity-background (c-activity))
+                  available? (and (not background?) (= 1 (:state surface))
+                                  (pos? (:width surface)) (pos? (:height surface)))
+                  replaced? (not= native-epoch (:epoch surface))]
+              (when (and @gpu (or (not available?) replaced?))
+                (host/surface! connection (:metrics @session) false replaced?)
+                (detach! connection))
+              (when (and available? (nil? @gpu))
+                (attach! connection surface))
+              (host/surface! connection (metrics surface) available? false)
+              (let [cursor (get-in @session [:input :runtime :cursors :dispatch])]
+                (drain-pointer-facts! connection available?)
+                (host/publish! connection {:fact :earth-moon/tick :epoch (:epoch @session) :time-ms tick})
+                (if available?
+                  (let [gui (:input @session)
+                        {:keys [seconds camera]} (:playback gui)
+                        reply (host/exchange! connection config :earth-moon/render {:textures textures})
+                        skipped (+ skipped (if (= :skipped (:status reply)) 1 0))]
+                    (note-gestures! gui cursor seconds camera)
+                    (c-note-tick (double tick))
+                    (c-note-camera (double (get camera :yaw 0.0)) (double (get camera :pitch 0.0)))
+                    (when (= :presented (:status reply)) (c-note-presented (double seconds)))
+                    (when (zero? (mod n 30))
+                      (log! (str "EARTH_MOON_IOS_FRAME frames=" n " seconds=" seconds
+                                 " camera=" (pr-str camera) " skipped=" skipped)))
+                    (c-pump (/ (max (double pump-floor-ms)
+                                    (- (double frame-budget-ms) (- (c-now-ms) tick))) 1000.0))
+                    (recur (inc n) (:epoch surface) skipped))
+                  (do (c-pump (if background? 0.1 0.05))
+                      (recur n (:epoch surface) skipped))))))))
+      (finally (host/close! connection config)))))
 
 ;; Compound Scheme values cross jolt.scheme/eval-string as opaque objects, so
 ;; text is fetched one character code at a time: the machine type is reported
@@ -407,10 +281,7 @@
         (do (log! "EARTH_MOON_IOS_WARM require closure loaded")
             (c-finish 0))
         (do
-          (let [ctx (atom nil)]
-            (try
-              (drive! ctx frames)
-              (finally (when-let [device (:device @ctx)] (stream/close! device)))))
+          (drive! frames)
           (c-finish 0)))
       (catch Exception e
         (log! (str "EARTH_MOON_IOS_FAULT " (ex-message e) " " (pr-str (ex-data e))))

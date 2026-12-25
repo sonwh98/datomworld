@@ -1,0 +1,21 @@
+(ns datomworld.demo.earth-moon-scheme-assets
+  (:require [datomworld.demo.earth-moon-batch :as batch]
+            [jolt.ffi :as ffi]
+            [jolt.scheme :as scheme]))
+
+(def read-bv
+  (scheme/eval-string
+    "(lambda (path) (if (file-exists? path) (call-with-port (open-file-input-port path) get-bytevector-all) #f))"))
+
+(def bv-length (scheme/eval-string "(lambda (bv) (bytevector-length bv))"))
+
+(def copy-bv!
+  (scheme/eval-string
+    "(lambda (bv ptr) (let ([n (bytevector-length bv)]) (do ([i 0 (fx+ i 1)]) ((fx= i n)) (foreign-set! 'unsigned-8 ptr i (bytevector-u8-ref bv i)))))"))
+
+(defn read-all [path]
+  (if-let [bv (read-bv path)]
+    (let [n (bv-length bv)]
+      (batch/with-native n
+        (fn [p] (copy-bv! bv p) (ffi/read-array p n))))
+    :absent))

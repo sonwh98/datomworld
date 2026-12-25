@@ -1,0 +1,13 @@
+(ns demo.earth-moon-linux
+  (:require [dao.posix.file :as file]
+            [dao.sdl3.sdl3 :as sdl]
+            [datomworld.demo.earth-moon-desktop :as desktop]
+            [datomworld.demo.earth-moon-host :as host]))
+
+(desktop/main! *command-line-args*
+               {:open! sdl/open! :descriptor sdl/handle-blob :metrics sdl/metrics
+                :clock sdl/ticks :output-dir "/tmp" :evidence :x11
+                :resize! sdl/resize-window!
+                :read-asset! (fn [id]
+                               (file/read-all (str (System/getProperty "user.dir")
+                                                   "/build/assets/" (get host/asset-files id))))})

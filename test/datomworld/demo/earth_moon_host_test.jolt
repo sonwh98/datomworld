@@ -1,0 +1,26 @@
+(ns datomworld.demo.earth-moon-host-test
+  (:require [clojure.test :refer [deftest is]]
+            [dao.stream :as stream]
+            [datomworld.demo.earth-moon-host :as host]))
+
+(deftest close-order-and-retention
+  (doseq [success? [true false]]
+    (let [{:keys [gpu target session] :as connection} (host/connection)
+          events (atom [])
+          device (reify stream/IDaoStreamClosable
+                   (close! [_]
+                     (swap! events conj :gpu-close)
+                     (stream/outcome-result (if success? :dao.stream/ok :dao.stream/transport-error))))
+          config {:destroy! (fn [_] (swap! events conj :target-destroy))}]
+      (reset! gpu {:device device})
+      (reset! target :window)
+      (swap! session assoc :phase :ready :serial 1 :pending {1 {:op :earth-moon/render}})
+      (if success?
+        (do (host/close! connection config)
+            (is (= [:gpu-close :target-destroy] @events))
+            (is (nil? @target)))
+        (do (is (thrown? Exception (host/close! connection config)))
+            (is (= [:gpu-close] @events))
+            (is (= :window @target))))
+      (is (= #{1} (:rejected @session)))
+      (is (= (if success? :closed :close-failed) (:phase @session))))))

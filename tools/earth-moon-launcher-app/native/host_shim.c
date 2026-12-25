@@ -98,6 +98,7 @@ static struct {
     ANativeWindow *window;
     uint64_t ctx;
     int attached;
+    uint32_t window_epoch;
     int attach_suspended; /* the program detached on purpose; a new surface clears it */
     uint8_t *in_buf;
     size_t in_cap;
@@ -232,6 +233,7 @@ static int sync_surface(void) {
             release_window();
         }
         S.window = pending;
+        S.window_epoch++;
         S.attach_suspended = 0;
         S.attach_retry_after_ms = 0;
     }
@@ -286,7 +288,7 @@ static int64_t relay_attach(const uint64_t *a) {
 
 /* Render thread only. One record: [0] u32 size, [4] u32 version, [8] u32 pixel
  * width, [12] u32 pixel height, [16] u32 dpi * 1000, [20] u32 surface state,
- * [24] u32 attached, [28] reserved. */
+ * [24] u32 attached, [28] u32 window epoch. */
 static int64_t host_facts(uint8_t *out, size_t cap) {
     ANativeWindow *window = S.window;
 
@@ -303,6 +305,7 @@ static int64_t host_facts(uint8_t *out, size_t cap) {
     relay_put_u32(out + 16, (uint32_t)S.dpi_milli);
     relay_put_u32(out + 20, (uint32_t)(window != NULL ? RELAY_SURFACE_READY : RELAY_SURFACE_NONE));
     relay_put_u32(out + 24, (uint32_t)S.attached);
+    relay_put_u32(out + 28, S.window_epoch);
     return RELAY_FACTS_BYTES;
 }
 

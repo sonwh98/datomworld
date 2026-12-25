@@ -1,0 +1,7 @@
+**SIGNED-OFF** for Phase 2 architecture and implementation on the reviewed working tree of `feat/earth-moon-effects-boundary`.
+
+Android and iOS keep native surface ownership, FFI, and event decoding in their host drivers. The portable session accepts surface changes only on a newer epoch, rejects retired completions, and distinguishes `:close-failed` from `:closed`. Failed GPU close retains the native target, and offscreen rendering no longer calls native window configuration. [Session](/home/sto/workspace/datomworld-earth-moon-effects-boundary/src/cljc/datomworld/demo/earth_moon_session.cljc:69) · [Host interpreter](/home/sto/workspace/datomworld-earth-moon-effects-boundary/src/jolt/datomworld/demo/earth_moon_host.jolt:23)
+
+The supplied portable and Linux results, mobile driver loads with FFI stubs, and arm64 relay syntax check support this sign-off. The independent review confirmed the five targeted Phase 1 findings were fixed and found zero P0/P1/P2 defects. The remaining P3 observations are nonblocking for Phase 2. [Independent review](/home/sto/workspace/datomworld-earth-moon-effects-boundary/collab/dao-postgraphics/1798195117422-review-earth-moon-effects-boundary-phase2.qwen4-max.findings.md)
+
+Native Android, iOS Simulator, macOS, and Windows GUI smoke runs remain open acceptance gates. I reviewed the source and evidence and ran `git diff --check`. I made no edits and did not rerun the build or runtime gates.
