@@ -1,0 +1,18 @@
+mise WARN  missing: node@26.12.1 flutter@3.52.0-0.2.pre
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.26s
+mise WARN  missing: node@26.12.1 flutter@3.52.0-0.2.pre
+earth_moon_hash.c
+blake3.c
+blake3_dispatch.c
+blake3_portable.c
+Generating Code...
+   Creating library earth_moon_hash.lib and object earth_moon_hash.exp
+mise WARN  missing: node@26.12.1 flutter@3.52.0-0.2.pre
+EARTH_MOON_HASH PASS blake3=abc sha256=refused sign=refused random=refused ws=refused
+mise WARN  missing: node@26.12.1 flutter@3.52.0-0.2.pre
+EARTH_MOON_READBACK C:\Users\sto\workspace\datomworld\build\earth-moon-windows/earth-moon-gpu-tick0.rgba {:lit [29.171492204899778 77.19153674832963 129.51670378619153], :shadow [0.5217391304347826 2.217391304347826 14.73913043478261], :hemisphere true, :texture-tint true, :pass? true}
+mise WARN  missing: node@26.12.1 flutter@3.52.0-0.2.pre
+EARTH_MOON_READBACK C:\Users\sto\workspace\datomworld\build\earth-moon-windows/earth-moon-gpu-tick120.rgba {:lit [24.19209809264305 73.4141689373297 127.94141689373296], :shadow [0.4444444444444444 2.074074074074074 15.703703703703704], :hemisphere true, :texture-tint true, :pass? true}
+mise WARN  missing: node@26.12.1 flutter@3.52.0-0.2.pre
+71B539457864287A6B7CB7D2A0D8673E32F4FCC452ADC9C209DE9239F4AE709C  C:\Users\sto\workspace\datomworld\build\earth-moon-windows\tick0.png
+3D471FEDBBAB7CC2C1FAA3BBFADAF5754ECB19C9840D64DBA5F07F52BFC547E1  C:\Users\sto\workspace\datomworld\build\earth-moon-windows\tick120.png
