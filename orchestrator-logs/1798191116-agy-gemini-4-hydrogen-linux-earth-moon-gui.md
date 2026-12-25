@@ -40,3 +40,25 @@ Delegates:
 - Architect / `gpt-6.2-sol`, `1798192098897-architect-earth-moon-effects-boundary.gpt-6.2-sol.findings.md`, `1798193078090-architect-signoff-linux-earth-moon-gui.gpt-6.2-sol.findings.md`, session `01a2ac8c-1659-7031-9e2a-3878821f3bd3`.
 - Reviewer / `qwen4-max`, `1798192339935-review-linux-earth-moon-gui.qwen4-max.findings.md`, `1798192900904-review-confirm-linux-earth-moon-gui.qwen4-max.findings.md`, session `5ac71cce-578e-4d2c-b8a4-4c4f3c4a1d1a`.
 Next: Await user instruction to commit/merge `feat/earth-moon-linux-gui`, then begin the 5-platform `dao.stream` algebraic-effects host-boundary refactor (and native Wayland `platform=5` shell if desired).
+
+## 2026-12-25 05:42:41 EST — 5-Platform Algebraic-Effects Host-Boundary Refactor (Phase 1 + Phase 2) Signed-Off
+Completed-GMT: 2026-12-25 10:42:41 GMT
+Coding-Agent: agy
+Session-ID: af238639-d90d-4265-bc25-a4ddb468285e
+Tree: feat/earth-moon-effects-boundary@fa7dc65b (uncommitted changes in `/home/sto/workspace/datomworld-earth-moon-effects-boundary`)
+Done: Completed both Phase 1 (shared `src/cljc/datomworld/demo/earth_moon_session.cljc` over `dao.stream` request/fact streams + desktop/headless split: `demo/earth_moon_{mac,windows,linux,headless}.jolt`, `earth_moon_desktop.jolt`, `earth_moon_host.jolt`, `earth_moon_scheme_assets.jolt`) and Phase 2 (migrated `demo/earth_moon_android.jolt` + `demo/earth_moon_ios.jolt` + relay window epoch + P3-1/P3-3/P3-4/P3-6/P3-7 fixes). Both phases passed independent `qwen4-max` adversarial review (zero P0/P1/P2 defects; Phase 2 verdict `APPROVED`) and Architect `gpt-6.2-sol` sign-off (`SIGNED-OFF`).
+Decisions: Changes left uncommitted awaiting explicit user instruction to commit/merge. Native Android, iOS Simulator, macOS, and Windows GUI smoke runs remain open acceptance gates on their respective hosts (`darkstar` / `kraken`).
+Verification:
+- `clojure -M:test -n datomworld.demo.earth-moon-session-test -n datomworld.demo.earth-moon-scene-test -n datomworld.demo.earth-moon-input-test -n datomworld.demo.earth-moon-mac-test` → 29 tests, 270 assertions, 0 failures/errors
+- `"$JOLT_HOME/bin/jolt" -Srepro -M:jolt:jolt-test src/dev/jolt_test_runner.clj datomworld.demo.earth-moon-host-test` → 1 test, 9 assertions, 0 failures/errors
+- `env -u DISPLAY bb demo:earth-moon-linux --headless` → `readback=PASS`
+- `env -u DISPLAY bb demo:earth-moon-linux --headless --orbit` → `camera=PASS`, `distinct=PASS`, `readback=PASS`
+- `xvfb-run -a -s "-screen 0 1024x768x24" bb demo:earth-moon-linux --frames 20 --auto-close --resize-at 5 640 480` → 640×480 resize, `presented=20 skipped=0 occluded=0`
+- `bb test:earth-moon-linux-x11` → PASS
+- Mobile drivers loaded under Linux Jolt with FFI stubs; Android relay passed arm64 NDK `-fsyntax-only -std=c11 -Wall -Wextra -Werror`
+- `git diff --check` → PASS
+Delegates:
+- Engineer / `gpt-6.2-sol`, session `01a2acb4-94e0-7072-91fd-772aaebe9302`
+- Reviewer / `qwen4-max`, session `2d86edab-1f9a-4057-b24c-be15ef9f1090`
+- Architect / `gpt-6.2-sol`, session `01a2ac8c-1659-7031-9e2a-3878821f3bd3`
+Next: Await user instruction to commit/merge `feat/earth-moon-effects-boundary` into `master`, and run cross-platform device gates on `darkstar` (macOS/iOS/Android `arm64-v8a`) and `kraken` (Windows).
