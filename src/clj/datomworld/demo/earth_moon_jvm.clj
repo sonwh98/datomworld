@@ -33,7 +33,8 @@
                :frames nil
                :auto-close? false
                :drag-action :orbit
-               :output-dir nil}]
+               :output-dir nil
+               :yin-vm? false}]
     (if-not xs
       (do
         (when (and (:frames opts) (not (pos? (:frames opts))))
@@ -43,6 +44,7 @@
         (case flag
           "--headless" (recur (seq more) (assoc opts :headless? true))
           "--auto-close" (recur (seq more) (assoc opts :auto-close? true))
+          "--yin-vm" (recur (seq more) (assoc opts :yin-vm? true))
           "--orbit" (recur (seq more) (assoc opts :drag-action :orbit))
           "--scrub" (recur (seq more) (assoc opts :drag-action :scrub))
           "--frames"
@@ -145,7 +147,7 @@
 
 
 (defn- interpret!
-  [{:keys [session gpu* textures* on-pixels!] :as h}
+  [{:keys [gpu* textures* last-gpu-state* on-pixels!] :as h}
    {:keys [op mode logical-size metrics] :as req}]
   (case op
     :earth-moon/open
@@ -163,10 +165,10 @@
     :earth-moon/render
     (if (= mode :offscreen)
       (host/render-offscreen! @gpu* req (or (:textures req) @textures*))
-      (let [state @session]
+      (let [state (host/session-state h)]
         (host/render-window! @gpu* req
                              {:target-metrics (clamped-window-metrics (:metrics state))
-                              :current-epoch (:epoch state)
+                              :current-epoch (or (:epoch state) 0)
                               :textures @textures*
                               :on-pixels! (or on-pixels! (fn [_ _ _ _] nil))
                               :settle! (fn [origin reply]
@@ -175,11 +177,19 @@
                                                    (deferred-render-failure! h origin reply))})))
 
     :earth-moon/capture
-    (host/capture-offscreen! @gpu* req)
+    (let [res (host/capture-offscreen! @gpu* req)]
+      (when-let [gpu @gpu*]
+        (reset! last-gpu-state* @(:state gpu)))
+      res)
 
     :earth-moon/close
-    (let [close-res (try
-                      (session/close-input! @session)
+    (let [_ (when-let [gpu @gpu*]
+              (reset! last-gpu-state* @(:state gpu)))
+          close-res (try
+                      (if (host/yin-vm? h)
+                        (when-let [close-in (some-> (:vm* h) deref :close-input!)]
+                          (close-in))
+                        (session/close-input! (host/session-state h)))
                       (host/close-device! gpu*)
                       (catch Throwable t
                         (let [dev-res (host/close-device! gpu*)]
@@ -197,15 +207,39 @@
 
 
 (defn make-host
-  "Create a JVM Earth/Moon Boundary 1 host connection backed by earth_moon_host."
+  "Create a JVM Earth/Moon Boundary 1 host connection backed by earth_moon_host.
+   Pass {:driver :yin-vm :vm-config {...}} to run the session inside yin.vm."
   ([] (make-host {}))
   ([opts]
-   (host/open-connection
-     (merge {:gpu* (atom nil)
-             :textures* (atom {})
-             :throw-on-failure? true
-             :interpret! interpret!}
-            opts))))
+   (let [asset-replies* (atom {})
+         textures* (or (:textures* opts) (atom {}))
+         capture* (or (:capture* opts) (atom nil))
+         last-gpu-state* (or (:last-gpu-state* opts) (atom nil))]
+     (host/open-connection
+       (merge {:gpu* (atom nil)
+               :textures* textures*
+               :asset-replies* asset-replies*
+               :capture* capture*
+               :last-gpu-state* last-gpu-state*
+               :throw-on-failure? true
+               :interpret! interpret!
+               :on-reply (fn [_h req reply]
+                           (when (and (= :earth-moon/read-asset (:op req))
+                                      (contains? #{:earth :moon} (:asset req)))
+                             (let [replies (swap! asset-replies* assoc (:asset req) reply)]
+                               (when (and (contains? replies :earth)
+                                          (contains? replies :moon))
+                                 ;; Runs after the reply settled into yin.vm; a
+                                 ;; validation failure propagates without stranding
+                                 ;; the asset request and leaves no partial cache.
+                                 (try
+                                   (reset! textures* (session/textures replies))
+                                   (catch Exception e
+                                     (reset! textures* {})
+                                     (throw e))))))
+                           (when (= :earth-moon/capture (:op req))
+                             (reset! capture* reply)))}
+              opts)))))
 
 
 (defn load-assets!
@@ -219,27 +253,35 @@
     loaded))
 
 
+(defn advance-window-pending!
+  "Advance any in-flight windowed GPU pass/readback."
+  [{:keys [gpu* on-pixels!] :as h}]
+  (let [state (host/session-state h)
+        gpu @gpu*]
+    (if (and gpu (host/offscreen-busy? gpu))
+      (host/advance-window-pending!
+        gpu
+        (or (:epoch state) 0)
+        (clamped-window-metrics (:metrics state))
+        (or on-pixels! (fn [_ _ _ _] nil))
+        (fn [origin reply]
+          (host/reply! h (:req origin) reply))
+        (fn [origin reply]
+          (deferred-render-failure! h origin reply)))
+      :idle)))
+
+
 (defn render-window-tick!
   "Advance any in-flight windowed GPU pass/readback, and when idle issue the
-   next :earth-moon/render request."
-  [{:keys [session gpu* on-pixels!] :as h}]
-  (let [state @session]
+   next :earth-moon/render request (for :session drivers)."
+  [h]
+  (let [state (host/session-state h)]
     (when (and (= :ready (:phase state)) (:available? state) (not (:stop? state)))
-      (let [gpu @gpu*
-            pending-status (if (host/offscreen-busy? gpu)
-                             (host/advance-window-pending!
-                               gpu
-                               (:epoch state)
-                               (clamped-window-metrics (:metrics state))
-                               (or on-pixels! (fn [_ _ _ _] nil))
-                               (fn [origin reply]
-                                 (host/reply! h (:req origin) reply))
-                               (fn [origin reply]
-                                 (deferred-render-failure! h origin reply)))
-                             :idle)]
-        (when (or (= :idle pending-status)
-                  (= :completed pending-status))
-          (let [fresh @session]
+      (let [pending-status (advance-window-pending! h)]
+        (when (and (not (host/yin-vm? h))
+                   (or (= :idle pending-status)
+                       (= :completed pending-status)))
+          (let [fresh (host/session-state h)]
             (when (and (= :ready (:phase fresh)) (:available? fresh) (not (:stop? fresh)))
               (host/exchange! h :earth-moon/render {:frame (session/frame fresh)}))))))))
 
@@ -286,56 +328,84 @@
 
 
 (defn run-headless!
-  "Run the offscreen headless oracle without touching any Swing or AWT classes."
-  [{:keys [frames drag-action output-dir]}]
-  (let [h (make-host)
-        frame-count (or frames 1)
-        start (host/now-ms)]
+  "Run the offscreen headless oracle without touching any Swing or AWT classes.
+   Supports both default `:session` and `:yin-vm? true` drivers."
+  [{:keys [frames drag-action output-dir yin-vm?]}]
+  (let [frame-count (or frames 1)
+        start (host/now-ms)
+        h (make-host (if yin-vm?
+                       {:driver :yin-vm
+                        :vm-config {:mode :offscreen
+                                    :drag-action drag-action
+                                    :logical-size [800 600]
+                                    :frames frame-count
+                                    :auto-close? true
+                                    :capture-oracle? true}}
+                       {}))]
     (try
-      (host/exchange! h :earth-moon/open {:mode :offscreen
-                                          :drag-action drag-action
-                                          :logical-size [800 600]})
-      (let [textures (load-assets! h)]
-        (when (empty? textures)
-          (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)"))
-        (dotimes [n frame-count]
-          (host/tick! h (* n 16))
-          (host/exchange! h :earth-moon/render {:mode :offscreen :textures textures}))
-        (let [state @(:session h)
-              render (host/exchange! h :earth-moon/render
-                                     {:frame (session/frame (assoc-in state [:input :playback] input/initial-playback))
-                                      :mode :offscreen
-                                      :textures textures})
-              capture (host/exchange! h :earth-moon/capture {:render-id (:id render)})
-              result (session/capture-oracle capture)
-              elapsed (- (host/now-ms) start)
-              gpu-state @(:state @(:gpu* h))]
-          (when output-dir
-            (.mkdirs (File. ^String output-dir))
-            (let [gpu-ppm (str output-dir "/earth-moon-gpu-tick0.ppm")
-                  cpu-ppm (str output-dir "/earth-moon-cpu-tick0.ppm")]
-              (dump-frame! gpu-ppm (:pixels capture) (:width capture) (:height capture))
-              (dump-oracle! cpu-ppm (:lowered capture) (:width capture) (:height capture))
-              (println (str "EARTH_MOON_DUMPS gpu=" gpu-ppm " cpu=" cpu-ppm))))
-          (println (str "EARTH_MOON_READBACK tick=0 lit=" (:lit result)
-                        " shadow=" (:shadow result)
-                        " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")
-                        " texture-tint=" (if (:texture-tint result) "PASS" "FAIL")))
-          (println (str "EARTH_MOON_JVM frames=" frame-count
-                        " elapsed-ms=" elapsed
-                        " pixel=" (if (:pass? result) "PASS" "FAIL")
-                        " readback=offscreen-identical-scene"
-                        " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")
-                        " texture-tint=" (if (:texture-tint result) "PASS" "FAIL")
-                        " textures=" (:texture-mode gpu-state)))
-          (if (:pass? result) 0 1)))
+      (if yin-vm?
+        (host/pump! h)
+        (do
+          (host/exchange! h :earth-moon/open {:mode :offscreen
+                                              :drag-action drag-action
+                                              :logical-size [800 600]})
+          (load-assets! h)))
+      (when (empty? @(:textures* h))
+        (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)"))
+      (dotimes [n frame-count]
+        (host/tick! h (* n 16))
+        (when-not yin-vm?
+          (host/exchange! h :earth-moon/render {:mode :offscreen :textures @(:textures* h)})))
+      (let [capture (if yin-vm?
+                      (do
+                        (host/pump! h)
+                        (or @(:capture* h)
+                            (throw (ex-info "yin.vm offscreen session did not produce capture"
+                                            {:phase (:phase (host/session-state h))}))))
+                      (let [state (host/session-state h)
+                            render (host/exchange! h :earth-moon/render
+                                                   {:frame (session/frame (assoc-in state [:input :playback] input/initial-playback))
+                                                    :mode :offscreen
+                                                    :textures @(:textures* h)})]
+                        (host/exchange! h :earth-moon/capture {:render-id (:id render)})))
+            result (session/capture-oracle capture)
+            elapsed (- (host/now-ms) start)
+            gpu-state (or @(:last-gpu-state* h)
+                          (some-> @(:gpu* h) :state deref)
+                          {})]
+        (when output-dir
+          (.mkdirs (File. ^String output-dir))
+          (let [gpu-ppm (str output-dir "/earth-moon-gpu-tick0.ppm")
+                cpu-ppm (str output-dir "/earth-moon-cpu-tick0.ppm")]
+            (dump-frame! gpu-ppm (:pixels capture) (:width capture) (:height capture))
+            (dump-oracle! cpu-ppm (:lowered capture) (:width capture) (:height capture))
+            (println (str "EARTH_MOON_DUMPS gpu=" gpu-ppm " cpu=" cpu-ppm))))
+        (println (str "EARTH_MOON_READBACK tick=0 lit=" (:lit result)
+                      " shadow=" (:shadow result)
+                      " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")
+                      " texture-tint=" (if (:texture-tint result) "PASS" "FAIL")))
+        (println (str "EARTH_MOON_JVM frames=" frame-count
+                      " elapsed-ms=" elapsed
+                      " pixel=" (if (:pass? result) "PASS" "FAIL")
+                      " readback=offscreen-identical-scene"
+                      " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")
+                      " texture-tint=" (if (:texture-tint result) "PASS" "FAIL")
+                      " textures=" (:texture-mode gpu-state)
+                      (when yin-vm? " driver=yin.vm")))
+        (if (:pass? result) 0 1))
       (finally
-        (host/exchange! h :earth-moon/close {})))))
+        (try
+          (when-not (host/halted? h)
+            (host/exchange! h :earth-moon/close {}))
+          (finally
+            (host/close-device! (:gpu* h))
+            (host/close-connection! h)))))))
 
 
 (defn -main
   [& args]
-  (let [opts (parse-args args)
+  (let [opts (cond-> (parse-args args)
+               (host/yin-vm-enabled? args) (assoc :yin-vm? true))
         code (try
                (if (:headless? opts)
                  (run-headless! opts)

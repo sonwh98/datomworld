@@ -127,47 +127,58 @@
        :pressure (ffi/read p :double fact-pressure)
        :time-us (ffi/read p :int64 fact-time-us)})))
 
-(defn- drain-pointer-facts!
-  "Move every queued raw fact into dao.gui.event. Each fact is admitted and
-   pumped on its own so time order is the queue's order."
-  [connection available?]
+(defn- drain-pointer-packets!
+  "Read every queued raw pointer fact in queue order."
+  []
   (batch/with-native fact-size
     (fn [p]
-      (loop [n 0]
-        (when (< n max-facts-per-tick)
-          (when-let [packet (pop-fact p)]
-            (when available?
-              (host/publish! connection {:fact :earth-moon/input :epoch (:epoch @(:session connection))
-                                         :packet packet}))
-            (recur (inc n))))))))
+      (loop [n 0 acc []]
+        (if (< n max-facts-per-tick)
+          (if-let [packet (pop-fact p)]
+            (recur (inc n) (conj acc packet))
+            acc)
+          acc)))))
+
+(defn- note-gesture-event!
+  "Log one recognizer-produced gesture event with the payload the recognizer
+   computed and the controller's camera after consuming it. Nothing is derived
+   here; only events with a recognizer delta are reported."
+  [evt seconds camera]
+  (when (get-in evt [:payload :delta])
+    (c-note-gesture (name (:gesture/kind evt)) (name (:phase evt))
+                    (double (get-in evt [:payload :delta :x] 0.0))
+                    (double (get-in evt [:payload :delta :y] 0.0))
+                    (double seconds))
+    (log! (str "EARTH_MOON_IOS_GESTURE kind=" (name (:gesture/kind evt))
+               " phase=" (name (:phase evt))
+               " delta=" (pr-str (get-in evt [:payload :delta]))
+               " seconds=" seconds
+               " camera=" (pr-str camera)))))
+
 
 (defn- note-gestures!
-  "Read-only mirror of the controller's dispatch stream between two cursors:
-   the gesture events dao.gui.event delivered this tick, logged with the
-   payload the recognizer computed. Nothing is derived here; the stream is
-   re-read, not consumed (earth-moon-input owns the consuming cursor)."
-  [gui cursor-before seconds camera]
-  (let [h (get-in gui [:runtime :outputs :dispatch])]
-    (when h
-      (loop [cur cursor-before]
-        (let [r (stream/next h cur)]
-          (case (:dao.stream/outcome r)
-            :dao.stream/ok
-            (let [evt (:event (:dao.stream/value r))]
-              (when (and (= :gesture (:event/kind evt)) (get-in evt [:payload :delta]))
-                ;; The recognizer's own delta, and the controller's camera
-                ;; after consuming it (this tick's publish follows).
-                (c-note-gesture (name (:gesture/kind evt)) (name (:phase evt))
-                                (double (get-in evt [:payload :delta :x] 0.0))
-                                (double (get-in evt [:payload :delta :y] 0.0))
-                                (double seconds))
-                (log! (str "EARTH_MOON_IOS_GESTURE kind=" (name (:gesture/kind evt))
-                           " phase=" (name (:phase evt))
-                           " delta=" (pr-str (get-in evt [:payload :delta]))
-                           " seconds=" seconds
-                           " camera=" (pr-str camera))))
-              (recur (:dao.stream/cursor r)))
-            nil))))))
+  "Read-only mirror of recognizer gesture evidence between two cursors. Under
+   the :session driver, re-reads the controller's dispatch ringbuffer (the
+   stream is re-read, not consumed; earth-moon-input owns the consuming cursor).
+   Under :yin-vm the input runtime is nil, so it reads the plain-data
+   :vm/gesture-dispatches log produced by the recognizer, tracked by the
+   monotonic :vm/gesture-seq cursor. Nothing is derived here: only
+   recognizer-produced gesture events are reported, never inferred camera
+   movement."
+  [state runtime cursor-before seconds camera]
+  (if-let [h (get-in runtime [:outputs :dispatch])]
+    (loop [cur cursor-before]
+      (let [r (stream/next h cur)]
+        (case (:dao.stream/outcome r)
+          :dao.stream/ok
+          (let [evt (:event (:dao.stream/value r))]
+            (when (= :gesture (:event/kind evt))
+              (note-gesture-event! evt seconds camera))
+            (recur (:dao.stream/cursor r)))
+          nil)))
+    (doseq [evt (:vm/gesture-dispatches state)]
+      (when (> (or (:vm/gesture-seq evt) 0) (or cursor-before 0))
+        (note-gesture-event! evt seconds camera)))))
 
 (defn- read-file-bytes
   [path]
@@ -197,31 +208,36 @@
   (reset! target surface)
   (host/open-gpu! connection (uikit-descriptor (:view surface))))
 
-(defn- drive! [frames]
+(defn- drive! [frames yin-vm?]
   (let [initial (wait-for-surface!)
-        {:keys [session gpu] :as connection} (host/connection)
         config {:open! (fn [] initial) :metrics metrics
                 :descriptor #(uikit-descriptor (:view %))
                 :destroy! (fn [_] nil)
                 :read-asset! #(read-file-bytes (str (System/getProperty "user.dir")
-                                                    "/assets/" (get host/asset-files %)))}]
+                                                    "/assets/" (get host/asset-files %)))}
+        drv (host/create-driver config {:yin-vm? yin-vm?
+                                        :mode :window
+                                        :drag-action :orbit
+                                        :logical-size [(:width initial) (:height initial)]})
+        conn (:conn drv)
+        gpu (:gpu conn)]
     (try
-      (host/exchange! connection config :earth-moon/open
-                      {:mode :window :logical-size [(:width initial) (:height initial)]})
-      (let [textures (host/load-assets! connection config)
-            texture-mode (if (seq textures) "real" "procedural")
+      (host/pump! drv)
+      (let [texture-mode (if (seq @(:textures* drv)) "real" "procedural")
             start (c-now-ms)]
         (log! (str "CAPS " (pr-str batch/limits)))
-        (log! (str "EARTH_MOON_IOS_READY drag=orbit textures=" texture-mode))
+        (log! (str "EARTH_MOON_IOS_READY drag=orbit textures=" texture-mode
+                   (when (:yin-vm? drv) " driver=yin.vm")))
         (loop [n 0 native-epoch (:epoch initial) skipped 0]
-          (if (or (= n frames) (pos? (c-stop-requested)))
+          (if (or (= n frames) (pos? (c-stop-requested)) (host/halted? drv))
             (do
-              (host/publish! connection {:fact :earth-moon/stop :epoch (:epoch @session)})
+              (host/stop! drv)
               (let [elapsed (- (c-now-ms) start)]
                 (log! (str "EARTH_MOON_IOS frames=" n " skipped=" skipped
                            " elapsed-ms=" elapsed " avg-present-ms="
                            (if (pos? n) (/ (double elapsed) n) "n/a")
-                           " stop-requested=" (c-stop-requested) " textures=" texture-mode))))
+                           " stop-requested=" (c-stop-requested) " textures=" texture-mode
+                           (when (:yin-vm? drv) " driver=yin.vm")))))
             (let [tick (c-now-ms)
                   surface (surface!)
                   background? (= activity-background (c-activity))
@@ -229,20 +245,32 @@
                                   (pos? (:width surface)) (pos? (:height surface)))
                   replaced? (not= native-epoch (:epoch surface))]
               (when (and @gpu (or (not available?) replaced?))
-                (host/surface! connection (:metrics @session) false replaced?)
-                (detach! connection))
+                (host/surface! drv (:metrics (host/state drv)) false replaced?)
+                (detach! conn))
               (when (and available? (nil? @gpu))
-                (attach! connection surface))
-              (host/surface! connection (metrics surface) available? false)
-              (let [cursor (get-in @session [:input :runtime :cursors :dispatch])]
-                (drain-pointer-facts! connection available?)
-                (host/publish! connection {:fact :earth-moon/tick :epoch (:epoch @session) :time-ms tick})
+                (attach! conn surface))
+              (host/surface! drv (metrics surface) available? false)
+              (let [runtime (host/input-runtime drv)
+                    cursor (if runtime
+                             (get-in runtime [:cursors :dispatch])
+                             (or (:vm/gesture-seq (host/state drv)) 0))
+                    packets (drain-pointer-packets!)]
+                ;; Publish every tick (even with no new packets) so any retained
+                ;; overflow backlog in :pending-inputs* drains after input stops.
+                (when available?
+                  (host/publish-inputs! drv packets))
+                (reset! (:last-render-reply* drv) nil)
+                (host/publish! drv {:fact :earth-moon/tick
+                                    :epoch (:epoch (host/state drv))
+                                    :time-ms tick})
+                (host/pump! drv)
                 (if available?
-                  (let [gui (:input @session)
+                  (let [st (host/state drv)
+                        gui (assoc (:input st) :runtime runtime)
                         {:keys [seconds camera]} (:playback gui)
-                        reply (host/exchange! connection config :earth-moon/render {:textures textures})
+                        reply @(:last-render-reply* drv)
                         skipped (+ skipped (if (= :skipped (:status reply)) 1 0))]
-                    (note-gestures! gui cursor seconds camera)
+                    (note-gestures! st runtime cursor seconds camera)
                     (c-note-tick (double tick))
                     (c-note-camera (double (get camera :yaw 0.0)) (double (get camera :pitch 0.0)))
                     (when (= :presented (:status reply)) (c-note-presented (double seconds)))
@@ -254,7 +282,7 @@
                     (recur (inc n) (:epoch surface) skipped))
                   (do (c-pump (if background? 0.1 0.05))
                       (recur n (:epoch surface) skipped))))))))
-      (finally (host/close! connection config)))))
+      (finally (host/close! drv)))))
 
 ;; Compound Scheme values cross jolt.scheme/eval-string as opaque objects, so
 ;; text is fetched one character code at a time: the machine type is reported
@@ -269,7 +297,8 @@
 (defn main!
   [args]
   (let [frames-arg (second (drop-while #(not= "--frames" %) args))
-        frames (when frames-arg (Long/parseLong frames-arg))]
+        frames (when frames-arg (Long/parseLong frames-arg))
+        yin-vm? (host/yin-vm-enabled? args)]
     (try
       (log! (str "EARTH_MOON_IOS_MACHINE "
                  (scheme-text "(format #f \"~s ~s\" (machine-type) (threaded?))")
@@ -278,10 +307,12 @@
         ;; This file's ns form has just loaded the driver's whole require
         ;; closure, which is what the loader's AOT cache needed to see once
         ;; (warm.sh). Nothing else runs.
-        (do (log! "EARTH_MOON_IOS_WARM require closure loaded")
+        (do (when yin-vm? (host/load-vm-host!))
+            (log! (str "EARTH_MOON_IOS_WARM require closure loaded"
+                       (when yin-vm? " driver=yin.vm")))
             (c-finish 0))
         (do
-          (drive! frames)
+          (drive! frames yin-vm?)
           (c-finish 0)))
       (catch Exception e
         (log! (str "EARTH_MOON_IOS_FAULT " (ex-message e) " " (pr-str (ex-data e))))

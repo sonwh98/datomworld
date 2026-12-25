@@ -1,0 +1,148 @@
+(ns datomworld.demo.earth-moon-host-vm
+  "Shared Jolt Boundary 1 host bridge for driving Earth/Moon demos through
+   linearized `yin.vm` (`datomworld.demo.earth-moon-vm`). Shared by macOS,
+   Linux, Windows, Android, and iOS Jolt shells."
+  (:require [dao.stream :as stream]
+            [datomworld.demo.earth-moon-host :as host]
+            [datomworld.demo.earth-moon-session :as session]
+            [datomworld.demo.earth-moon-vm :as em-vm]))
+
+(defn create-driver
+  "Create a Jolt Boundary 1 `yin.vm` host driver backed by `earth-moon-host`."
+  [host-config vm-config]
+  (let [{:keys [facts requests] :as conn} (host/connection)
+        vm* (atom (em-vm/make-session-vm {:kernel :register
+                                          :facts facts
+                                          :requests requests
+                                          :config vm-config}))]
+    {:conn conn
+     :host-config host-config
+     :vm* vm*
+     :textures* (atom {})
+     :asset-replies* (atom {})
+     :capture* (atom nil)
+     :last-render-reply* (atom nil)
+     :pending-inputs* (atom [])}))
+
+(defn state
+  [drv]
+  (em-vm/session-state @(:vm* drv)))
+
+(defn halted?
+  [drv]
+  (boolean (get-in @(:vm* drv) [:machine :halted?])))
+
+(defn input-runtime
+  [_drv]
+  nil)
+
+(defn- interpret-vm!
+  [{:keys [conn host-config textures*]} {:keys [op] :as req}]
+  (case op
+    :earth-moon/render
+    (host/interpret! conn host-config (assoc req :textures @textures*))
+
+    :earth-moon/close
+    (do
+      (host/release! conn (:destroy! host-config))
+      {:status :closed})
+
+    (host/interpret! conn host-config req)))
+
+(defn pump!
+  "Drain pending Boundary 1 requests emitted by `yin.vm`, execute them via
+   `earth-moon-host`, and feed sanitized replies back into `yin.vm`. Defers
+   throwing failed-reply exceptions until after the failed reply has been
+   published and settled inside `yin.vm`."
+  [{:keys [conn vm* asset-replies* textures* capture* last-render-reply*] :as drv}]
+  (let [failure* (atom nil)]
+    (em-vm/pump-requests!
+      {:vm* vm*
+       :facts (:facts conn)
+       :requests (:requests conn)
+       :request-cursor* (:request-cursor conn)
+       :interpret! (fn [req] (interpret-vm! drv req))
+       :on-raw-reply (fn [req reply]
+                       (when (and (= :earth-moon/read-asset (:op req))
+                                  (contains? #{:earth :moon} (:asset req)))
+                         (let [replies (swap! asset-replies* assoc (:asset req) reply)]
+                           (when (and (contains? replies :earth)
+                                      (contains? replies :moon))
+                             ;; Runs after the reply settled into yin.vm; a
+                             ;; validation failure propagates without stranding
+                             ;; the asset request and leaves no partial cache.
+                             (try
+                               (reset! textures* (session/textures replies))
+                               (catch Exception e
+                                 (reset! textures* {})
+                                 (throw e))))))
+                       (when (= :earth-moon/render (:op req))
+                         (reset! last-render-reply* reply))
+                       (when (= :earth-moon/capture (:op req))
+                         (reset! capture* reply))
+                       (when (and (= :failed (:status reply)) (nil? @failure*))
+                         (reset! failure* [req reply])))})
+    (when-let [[req reply] @failure*]
+      (throw (ex-info (or (:message reply) "Earth/Moon host operation failed")
+                      {:operation (:op req) :id (:id req)}
+                      (:error reply))))))
+
+(defn publish!
+  "Append a sanitized Boundary 1 fact onto `facts` and step `yin.vm`."
+  [{:keys [conn vm*]} fact]
+  (em-vm/publish-fact! vm* (:facts conn) fact))
+
+(defn surface!
+  "Publish `:earth-moon/surface` when metrics, availability, or replacement changed."
+  [drv metrics available? replaced?]
+  (let [st (state drv)]
+    (when (or replaced?
+              (not= metrics (:metrics st))
+              (not= available? (:available? st)))
+      (publish! drv {:fact :earth-moon/surface
+                     :epoch (inc (:epoch st))
+                     :metrics metrics
+                     :available? available?})
+      true)))
+
+(defn publish-inputs!
+  "Coalesce pointer moves, drop no-op hover mouse moves, and publish at most
+   `em-vm/max-input-batch` packets per call with ordered carry-over for any
+   overflow. Only the bounded slice being published is coalesced; retained
+   backlog is serviced even when `packets` is empty."
+  [{:keys [pending-inputs*] :as drv} packets]
+  (let [queued (if pending-inputs* @pending-inputs* [])
+        {:keys [to-send carry-over]}
+        (em-vm/bounded-input-batch queued packets (get-in (state drv) [:input :contacts]))]
+    (when pending-inputs*
+      (reset! pending-inputs* (vec carry-over)))
+    (doseq [pkt to-send]
+      (let [cur (state drv)]
+        (when (= :ready (:phase cur))
+          (publish! drv {:fact :earth-moon/input
+                         :epoch (:epoch cur)
+                         :packet pkt}))))))
+
+(defn stop!
+  "Signal `:earth-moon/stop` to `yin.vm` and pump until closed."
+  [drv]
+  (when-not (halted? drv)
+    (let [st (state drv)]
+      (when (= :ready (:phase st))
+        (publish! drv {:fact :earth-moon/stop :epoch (:epoch st)})
+        (pump! drv)))))
+
+(defn close!
+  "Guarantee `yin.vm` native GPU/window resources and Boundary 1 ringbuffers
+   are closed cleanly."
+  [{:keys [conn host-config] :as drv}]
+  (try
+    (stop! drv)
+    (finally
+      (try
+        (host/release! conn (:destroy! host-config))
+        (finally
+          (try
+            (stream/close! (:requests conn))
+            (finally
+              (stream/close! (:facts conn)))))))))

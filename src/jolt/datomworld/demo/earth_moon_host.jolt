@@ -1,6 +1,7 @@
 (ns datomworld.demo.earth-moon-host
   (:require [dao.stream :as stream]
             [dao.stream.ringbuffer :as rb]
+            [datomworld.demo.earth-moon-input :as input]
             [datomworld.demo.earth-moon-session :as session]
             [datomworld.demo.earth-moon-batch :as batch]))
 
@@ -16,9 +17,17 @@
      :gpu (atom nil) :target (atom nil)
      :batch-state (atom {:next-req 1})}))
 
-(defn publish! [{:keys [facts session]} fact]
-  (session/emit! facts fact)
-  (swap! session session/drain! facts))
+(defn publish! [target fact]
+  (case (:driver target)
+    :yin-vm ((:publish! (:vm-ops target)) target fact)
+    :session (do
+               (publish! (:conn target) fact)
+               (when (= :earth-moon/tick (:fact fact))
+                 (reset! (:render-pending* target) true))
+               @(:session (:conn target)))
+    (do
+      (session/emit! (:facts target) fact)
+      (swap! (:session target) session/drain! (:facts target)))))
 
 (defn release! [{:keys [gpu target]} destroy!]
   (when-let [ctx @gpu]
@@ -62,11 +71,16 @@
       (throw (ex-info "GPU surface attach failed" failure)))
     (batch/install-program! ctx)))
 
-(defn surface! [{state :session :as connection} metrics available? replaced?]
-  (when (or replaced? (not= metrics (:metrics @state))
-            (not= available? (:available? @state)))
-    (publish! connection {:fact :earth-moon/surface :epoch (inc (:epoch @state))
-                          :metrics metrics :available? available?})))
+(defn surface! [target metrics available? replaced?]
+  (case (:driver target)
+    :yin-vm ((:surface! (:vm-ops target)) target metrics available? replaced?)
+    :session (boolean (surface! (:conn target) metrics available? replaced?))
+    (let [state (:session target)]
+      (when (or replaced? (not= metrics (:metrics @state))
+                (not= available? (:available? @state)))
+        (publish! target {:fact :earth-moon/surface :epoch (inc (:epoch @state))
+                          :metrics metrics :available? available?})
+        true))))
 
 (defn interpret! [{:keys [gpu target batch-state] :as host}
                   {:keys [open! descriptor metrics destroy! read-asset! write-artifact! resize!]}
@@ -130,5 +144,124 @@
                     [asset (exchange! host config :earth-moon/read-asset {:asset asset})])
                   [:earth :moon]))))
 
-(defn close! [host config]
-  (exchange! host config :earth-moon/close {}))
+(defn close!
+  ([drv]
+   (if (= :yin-vm (:driver drv))
+     ((:close! (:vm-ops drv)) drv)
+     (close! (:conn drv) (:host-config drv))))
+  ([host config]
+   (exchange! host config :earth-moon/close {})))
+
+(defn yin-vm-enabled?
+  "True when `--yin-vm` is present in `args` or `DAO_EARTH_MOON_YIN_VM` is truthy."
+  [args]
+  (boolean
+    (or (some #{"--yin-vm"} args)
+        (contains? #{"1" "true" "TRUE" "yes" "YES"}
+                   (System/getenv "DAO_EARTH_MOON_YIN_VM")))))
+
+(defn load-vm-host!
+  "Lazily load `datomworld.demo.earth-moon-host-vm` so default non-VM runs pay
+   zero `yin.vm` startup cost."
+  []
+  (require 'datomworld.demo.earth-moon-host-vm)
+  {:create-driver @(resolve 'datomworld.demo.earth-moon-host-vm/create-driver)
+   :state @(resolve 'datomworld.demo.earth-moon-host-vm/state)
+   :halted? @(resolve 'datomworld.demo.earth-moon-host-vm/halted?)
+   :input-runtime @(resolve 'datomworld.demo.earth-moon-host-vm/input-runtime)
+   :pump! @(resolve 'datomworld.demo.earth-moon-host-vm/pump!)
+   :publish! @(resolve 'datomworld.demo.earth-moon-host-vm/publish!)
+   :surface! @(resolve 'datomworld.demo.earth-moon-host-vm/surface!)
+   :publish-inputs! @(resolve 'datomworld.demo.earth-moon-host-vm/publish-inputs!)
+   :stop! @(resolve 'datomworld.demo.earth-moon-host-vm/stop!)
+   :close! @(resolve 'datomworld.demo.earth-moon-host-vm/close!)})
+
+(defn create-driver
+  "Create a unified Jolt Boundary 1 driver (`:session` default or `:yin-vm`
+   when `(:yin-vm? vm-config)` is truthy). Switches once here so host shells
+   have zero `if yin-vm?` branches in their main loops."
+  [host-config {:keys [yin-vm?] :as vm-config}]
+  (let [cfg (dissoc (or vm-config {}) :yin-vm?)]
+    (if yin-vm?
+      (let [vm-ops (load-vm-host!)]
+        (assoc ((:create-driver vm-ops) host-config cfg)
+               :driver :yin-vm
+               :yin-vm? true
+               :vm-ops vm-ops))
+      {:driver :session
+       :yin-vm? false
+       :conn (connection)
+       :host-config host-config
+       :vm-config cfg
+       :opened* (atom false)
+       :render-pending* (atom false)
+       :textures* (atom {})
+       :capture* (atom nil)
+       :last-render-reply* (atom nil)})))
+
+(defn state [drv]
+  (if (= :yin-vm (:driver drv))
+    ((:state (:vm-ops drv)) drv)
+    @(:session (:conn drv))))
+
+(defn halted? [drv]
+  (if (= :yin-vm (:driver drv))
+    ((:halted? (:vm-ops drv)) drv)
+    (let [st @(:session (:conn drv))]
+      (boolean (or (:stop? st)
+                   (contains? #{:closed :close-failed :failed} (:phase st)))))))
+
+(defn input-runtime [drv]
+  (if (= :yin-vm (:driver drv))
+    ((:input-runtime (:vm-ops drv)) drv)
+    (get-in @(:session (:conn drv)) [:input :runtime])))
+
+(defn publish-inputs! [drv packets]
+  (if (= :yin-vm (:driver drv))
+    ((:publish-inputs! (:vm-ops drv)) drv packets)
+    (doseq [pkt packets]
+      (let [cur (state drv)]
+        (when (= :ready (:phase cur))
+          (publish! drv {:fact :earth-moon/input
+                         :epoch (:epoch cur)
+                         :packet pkt}))))))
+
+(defn pump! [drv]
+  (if (= :yin-vm (:driver drv))
+    ((:pump! (:vm-ops drv)) drv)
+    (let [{:keys [conn host-config vm-config opened* render-pending* textures* last-render-reply*]} drv]
+      (when (compare-and-set! opened* false true)
+        (exchange! conn host-config :earth-moon/open
+                   (cond-> {:mode (or (:mode vm-config) :window)}
+                     (:drag-action vm-config) (assoc :drag-action (:drag-action vm-config))
+                     (:logical-size vm-config) (assoc :logical-size (:logical-size vm-config))))
+        (reset! textures* (load-assets! conn host-config)))
+      (when (compare-and-set! render-pending* true false)
+        (let [st (state drv)]
+          (if (and (= :ready (:phase st)) (:available? st) (not (:stop? st)))
+            (reset! last-render-reply*
+                    (exchange! conn host-config :earth-moon/render {:textures @textures*}))
+            (reset! last-render-reply* nil)))))))
+
+(defn capture-oracle! [drv]
+  (if (= :yin-vm (:driver drv))
+    (do
+      (pump! drv)
+      @(:capture* drv))
+    (let [{:keys [conn host-config textures* capture*]} drv
+          st (state drv)
+          render (exchange! conn host-config :earth-moon/render
+                            {:frame (session/frame (assoc-in st [:input :playback] input/initial-playback))
+                             :metrics (:metrics st)
+                             :mode :offscreen
+                             :textures @textures*})
+          cap (exchange! conn host-config :earth-moon/capture {:render-id (:id render)})]
+      (reset! capture* cap)
+      cap)))
+
+(defn stop! [drv]
+  (if (= :yin-vm (:driver drv))
+    ((:stop! (:vm-ops drv)) drv)
+    (let [st (state drv)]
+      (when (= :ready (:phase st))
+        (publish! drv {:fact :earth-moon/stop :epoch (:epoch st)})))))

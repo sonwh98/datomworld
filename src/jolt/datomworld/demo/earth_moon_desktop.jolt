@@ -43,55 +43,58 @@
         sink))
     (dump-frame! path pixels width height)))
 
-(defn observe! [{:keys [target session] :as connection} masks]
-  (let [window @target
-        drained (sdl/drain-input! window @masks)
-        metrics (sdl/metrics window)
-        available? (and (pos? (:pixel-width metrics)) (pos? (:pixel-height metrics)))
-        epoch (if (= metrics (:metrics @session))
-                (:epoch @session)
-                (inc (:epoch @session)))]
-    (when (not= epoch (:epoch @session))
-      (host/publish! connection {:fact :earth-moon/surface :metrics metrics
-                                 :available? available? :epoch epoch})
-      (when available?
-        (println "RESIZE physical=" [(:pixel-width metrics) (:pixel-height metrics)])))
-    (reset! masks (:button-masks drained))
-    (doseq [raw (:events drained)]
-      (cond
-        (= :input/quit (:input/kind raw))
-        (host/publish! connection {:fact :earth-moon/stop :epoch epoch})
+(defn observe! [drv masks]
+  (let [window @(get-in drv [:conn :target])]
+    (when window
+      (let [drained (sdl/drain-input! window @masks 256)
+            metrics (sdl/metrics window)
+            available? (and (pos? (:pixel-width metrics)) (pos? (:pixel-height metrics)))
+            changed? (host/surface! drv metrics available? false)]
+        (when (and changed? available?)
+          (println "RESIZE physical=" [(:pixel-width metrics) (:pixel-height metrics)]))
+        (reset! masks (:button-masks drained))
+        (let [events (:events drained)
+              quit? (some #(= :input/quit (:input/kind %)) events)
+              packets (into []
+                            (keep (fn [raw]
+                                    (when (contains? #{:input/pointer :input/keyboard
+                                                       :input/focus-gained :input/focus-lost}
+                                                     (:input/kind raw))
+                                      (input/native-packet raw))))
+                            events)]
+          (host/publish-inputs! drv packets)
+          (when quit?
+            (host/stop! drv))
+          (host/pump! drv))))))
 
-        (contains? #{:input/pointer :input/keyboard :input/focus-gained :input/focus-lost} (:input/kind raw))
-        (host/publish! connection {:fact :earth-moon/input :epoch epoch
-                                   :packet (input/native-packet raw)})))))
-
-(defn oracle! [connection config textures elapsed attempts]
-  (let [state @(:session connection)
-        render (host/exchange! connection config :earth-moon/render
-                               {:frame (session/frame (assoc-in state [:input :playback] input/initial-playback))
-                                :metrics (:metrics state) :mode :offscreen :textures textures})
-        capture (host/exchange! connection config :earth-moon/capture {:render-id (:id render)})
+(defn oracle! [drv config elapsed attempts]
+  (let [capture (host/capture-oracle! drv)
+        _ (when-not capture
+            (throw (ex-info "Earth/Moon session did not produce oracle capture"
+                            {:phase (:phase (host/state drv))})))
         result (session/capture-oracle capture)
-        {:keys [presented-count skipped-count]} state
+        {:keys [presented-count skipped-count]} (host/state drv)
+        batch-state @(get-in drv [:conn :batch-state])
         gpu-ppm (str (:output-dir config) "/earth-moon-gpu-tick0.ppm")
         cpu-ppm (str (:output-dir config) "/earth-moon-cpu-tick0.ppm")]
-    (host/exchange! connection config :earth-moon/write-artifact
-                    (assoc (select-keys capture [:pixels :lowered :width :height]) :artifact :desktop-dumps))
+    ((:write-artifact! config) :desktop-dumps (:pixels capture)
+                               (select-keys capture [:pixels :lowered :width :height]))
     (println (str "EARTH_MOON_DUMPS gpu=" gpu-ppm " cpu=" cpu-ppm))
     (println (str "EARTH_MOON_READBACK tick=0 lit=" (:lit result) " shadow=" (:shadow result)
                   " hemisphere=" (if (:hemisphere result) "PASS" "FAIL")
                   " texture-tint=" (if (:texture-tint result) "PASS" "FAIL")))
     (when-not (:pass? result) (throw (ex-info "Earth/Moon pixel self-check failed" result)))
     (println (str "EARTH_MOON_MAC frames=" attempts " presented=" presented-count
-                  " skipped=" skipped-count " occluded=" (get @(:batch-state connection) :occluded 0)
+                  " skipped=" skipped-count " occluded=" (get batch-state :occluded 0)
                   " avg-present-ms=" (if (pos? presented-count) (double (/ elapsed presented-count)) "n/a")
                   " pixel=PASS readback=offscreen-identical-scene hemisphere=PASS"
-                  " texture-tint=PASS textures=" (:texture-mode @(:batch-state connection))))))
+                  " texture-tint=PASS textures=" (:texture-mode batch-state)
+                  (when (:yin-vm? drv) " driver=yin.vm")))))
 
 (defn main! [args {:keys [clock output-dir evidence resize!] :as config}]
   (let [frames-arg (second (drop-while #(not= "--frames" %) args))
         auto-close? (boolean (some #{"--auto-close"} args))
+        yin-vm? (host/yin-vm-enabled? args)
         frames (cond frames-arg (Long/parseLong frames-arg) auto-close? 600)
         resize-at (resize/resize-at args)
         fixed-ticks? (and auto-close? (= evidence :oracle))
@@ -100,48 +103,61 @@
                       :write-artifact!
                       (fn [_ pixels {:keys [width height lowered]}]
                         (dump-frame! (str output-dir "/earth-moon-gpu-tick0.ppm") pixels width height)
-                        (dump-oracle! (str output-dir "/earth-moon-cpu-tick0.ppm") lowered width height)))
-        {:keys [session batch-state] :as connection} (host/connection)
-        masks (atom {})]
+                        (dump-oracle! (str output-dir "/earth-moon-cpu-tick0.ppm") lowered width height)))]
     (when (and frames (not (pos? frames)))
       (throw (ex-info "--frames must be positive" {})))
-    (try
-      (host/exchange! connection config :earth-moon/open {:mode :window :logical-size [800 600]})
-      (let [textures (host/load-assets! connection config)
-            start (clock)]
-        (when (empty? textures)
-          (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)"))
-        (when-not auto-close?
-          (println "EARTH_MOON_READY drag=orbit click/Space=pause Left/Right=reverse/forward Up/Down=speed R=reset Esc=quit")
-          (flush))
-        (let [attempts
-              (loop [n 0 resized? false]
-                (let [resize-now? (and resize! resize-at (not resized?) (= n (first resize-at)))]
-                  (when resize-now?
-                    (host/exchange! connection config :earth-moon/resize {:logical-size (vec (rest resize-at))}))
-                  (observe! connection masks)
-                  (cond
-                    (:stop? @session) n
-                    (= frames (:presented-count @session)) n
-                    :else
-                    (let [tick (clock)]
-                      (host/publish! connection {:fact :earth-moon/tick :epoch (:epoch @session)
-                                                 :time-ms (if fixed-ticks? (* n 16) tick)})
-                      (when (:available? @session)
-                        (host/exchange! connection config :earth-moon/render
-                                        {:textures textures}))
-                      (let [remaining (- 16 (- (clock) tick))]
-                        (when (pos? remaining) (sdl/delay-ms remaining)))
-                      (recur (if (:available? @session) (inc n) n) (or resized? resize-now?))))))]
-          (case evidence
-            :x11 (println (str "EARTH_MOON_LINUX surface=SURF_WINDOW presented=" (:presented-count @session)
-                               " skipped=" (:skipped-count @session) " occluded=" (get @batch-state :occluded 0)))
-            :oracle (when-not (:stop? @session)
-                      (oracle! connection config textures (- (clock) start) attempts)))
-          (when (and frames (not auto-close?))
-            (loop []
-              (observe! connection masks)
-              (when-not (:stop? @session)
-                (sdl/delay-ms 16)
-                (recur))))))
-      (finally (host/close! connection config)))))
+    (let [drv (host/create-driver config {:yin-vm? yin-vm?
+                                          :mode :window
+                                          :drag-action :orbit
+                                          :logical-size [800 600]
+                                          :frames frames
+                                          :auto-close? auto-close?
+                                          :window-oracle? (= evidence :oracle)})
+          masks (atom {})]
+      (try
+        (host/pump! drv)
+        (let [start (clock)]
+          (when (empty? @(:textures* drv))
+            (println "procedural textures (assets not converted; run bb assets:earth-moon-rgba)"))
+          (when-not auto-close?
+            (println (str "EARTH_MOON_READY drag=orbit"
+                          (when (:yin-vm? drv) " driver=yin.vm")
+                          " click/Space=pause Left/Right=reverse/forward Up/Down=speed R=reset Esc=quit"))
+            (flush))
+          (let [attempts
+                (loop [n 0 resized? false]
+                  (let [resize-now? (and resize! resize-at (not resized?) (= n (first resize-at)))]
+                    (when resize-now?
+                      (when-let [window @(get-in drv [:conn :target])]
+                        (resize! window (second resize-at) (nth resize-at 2))))
+                    (observe! drv masks)
+                    (let [st (host/state drv)]
+                      (cond
+                        (host/halted? drv) n
+                        (= frames (:presented-count st)) n
+                        :else
+                        (let [tick (clock)]
+                          (host/publish! drv {:fact :earth-moon/tick
+                                              :epoch (:epoch st)
+                                              :time-ms (if fixed-ticks? (* n 16) tick)})
+                          (host/pump! drv)
+                          (let [remaining (- 16 (- (clock) tick))]
+                            (when (pos? remaining) (sdl/delay-ms remaining)))
+                          (recur (if (:available? (host/state drv)) (inc n) n)
+                                 (or resized? resize-now?)))))))]
+            (host/pump! drv)
+            (let [st (host/state drv)
+                  batch-state @(get-in drv [:conn :batch-state])]
+              (case evidence
+                :x11 (println (str "EARTH_MOON_LINUX surface=SURF_WINDOW presented=" (:presented-count st)
+                                   " skipped=" (:skipped-count st) " occluded=" (get batch-state :occluded 0)
+                                   (when (:yin-vm? drv) " driver=yin.vm")))
+                :oracle (when-not (:stop? st)
+                          (oracle! drv config (- (clock) start) attempts))))
+            (when (and frames (not auto-close?))
+              (loop []
+                (observe! drv masks)
+                (when-not (host/halted? drv)
+                  (sdl/delay-ms 16)
+                  (recur))))))
+        (finally (host/close! drv))))))
