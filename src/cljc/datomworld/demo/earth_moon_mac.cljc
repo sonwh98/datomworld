@@ -1,14 +1,14 @@
 (ns datomworld.demo.earth-moon-mac
   "Native demo's portable resource realization and batch upload packing.
    The Jolt driver loads offline-converted RGBA Earth/Moon assets. Deterministic
-   procedural textures remain the fallback; runner rings are always generated."
+   procedural textures remain the fallback; rings are always generated."
   (:require [dao.postgraphics.terminal :as terminal]
             [clojure.string :as str]
             [dao.host.bytes :as bytes]
             [datomworld.demo.payload :as b]
             [dao.postgraphics.packing :as packing]
             [dao.postgraphics.math :as m]
-            [datomworld.demo.earth-moon-runner :as runner]
+            [datomworld.demo.earth-moon-scene :as scene]
             [yang.postgraphics.wgpu.shaders.mesh :as mesh]
             [yang.postgraphics.wgpu.shaders.source :as source]))
 
@@ -57,7 +57,7 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
                             [18 (+ 65 noise) (+ 185 noise) 255])
                    :moon (let [c (+ 105 noise (if (< (mod (+ (* x 13) (* y 7)) 43) 7) -45 15))]
                            [c c c 255])
-                   :ring (let [d (runner/ring-darkness v)]
+                   :ring (let [d (scene/ring-darkness v)]
                            [(int (* 224 d)) (int (* 195 d)) (int (* 144 d)) 255])))]
     {:resource/kind :rgba :key kind :width width :height height
      :data-bytes (b/frozen (mapcat identity pixels))}))
@@ -177,7 +177,8 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
     {:viewport-width pixel-width :viewport-height pixel-height :resource-cache cache}))
 
 
-(defn step! [binding]
+(defn step!
+  [binding]
   (let [result (terminal/step binding)]
     (when-not (= :outbound-pending (:status result))
       (throw (ex-info "Terminal did not submit" (dissoc result :binding))))

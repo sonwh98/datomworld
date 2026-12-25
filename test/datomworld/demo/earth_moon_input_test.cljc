@@ -1,7 +1,6 @@
 (ns datomworld.demo.earth-moon-input-test
   (:require [clojure.test :refer [deftest is testing]]
             [datomworld.demo.earth-moon-input :as em-input]
-            [datomworld.demo.earth-moon-runner :as runner]
             [datomworld.demo.earth-moon-scene :as scene]))
 
 
@@ -14,7 +13,7 @@
 
 
 (defn- pump-touch
-  "Portable touch packets, the shape the Flutter runner hands to em-input/admit."
+  "Portable touch packets, the shape the Flutter host hands to em-input/admit."
   [st packets]
   (reduce (fn [s packet]
             (em-input/pump! (em-input/admit s (assoc packet :input/kind :input/pointer))))
@@ -23,7 +22,7 @@
 
 
 (defn- pump-key
-  "One portable keyboard packet, the shape the Flutter runner hands to em-input/admit."
+  "One portable keyboard packet, the shape the Flutter host hands to em-input/admit."
   [st packet]
   (em-input/pump! (em-input/admit st (assoc packet :input/kind :input/keyboard))))
 
@@ -68,27 +67,23 @@
       (finally (em-input/close-runtime! st)))))
 
 
-(deftest touch-drag-with-zero-buttons-scrubs-through-runner
-  (try
-    (runner/start-input! {:pixel-width 600 :pixel-height 600 :dpi-scale 1.0})
-    (runner/resize-input! 600 600)
-    (runner/pointer-input! {:phase :down :id 10 :type :touch :buttons 0
-                            :position {:x 150.0 :y 300.0} :pressure 1.0 :time-us 1000})
-    (runner/pointer-input! {:phase :move :id 10 :type :touch :buttons 0
-                            :position {:x 210.0 :y 300.0} :pressure 1.0 :time-us 20000})
-    (runner/pointer-input! {:phase :move :id 10 :type :touch :buttons 0
-                            :position {:x 330.0 :y 300.0} :pressure 1.0 :time-us 40000})
-    (is (true? (:scrubbing? @runner/scene-state)))
-    (is (> (:seconds @runner/scene-state) 2.0))
-    (runner/pointer-input! {:phase :up :id 10 :type :touch :buttons 0
-                            :position {:x 330.0 :y 300.0} :pressure 0.0 :time-us 60000})
-    (is (false? (:scrubbing? @runner/scene-state)))
-    (runner/key-input! {:phase :down :code :arrow-left :logical nil :repeat? false :time-us 80000})
-    (let [before (:seconds @runner/scene-state)]
-      (runner/tick-playback! 1000)
-      (is (< (:seconds @runner/scene-state) before) "tick-playback! animates backwards when rate < 0"))
-    (finally
-      (runner/stop-input!))))
+(deftest touch-drag-with-zero-buttons-scrubs
+  (let [metrics {:pixel-width 600 :pixel-height 600 :dpi-scale 1.0}
+        st (-> (em-input/initial metrics {:drag-action :scrub}) em-input/open-runtime! em-input/pump!)]
+    (try
+      (let [dragging (pump-touch st [(touch :down 150 300 1000)
+                                     (touch :move 210 300 20000)
+                                     (touch :move 330 300 40000)])
+            released (pump-touch dragging [(assoc (touch :up 330 300 60000) :pressure 0.0)])
+            reversed (pump-key released {:phase :down :code :arrow-left :logical nil
+                                         :repeat? false :time-us 80000})
+            playback (:playback reversed)]
+        (is (true? (get-in dragging [:playback :scrubbing?])))
+        (is (> (get-in dragging [:playback :seconds]) 2.0))
+        (is (false? (get-in released [:playback :scrubbing?])))
+        (is (< (:seconds (em-input/advance-playback playback 1000)) (:seconds playback))
+            "Playback advances backwards after the left arrow"))
+      (finally (em-input/close-runtime! st)))))
 
 
 (deftest tap-and-keyboard-control-playback-direction-and-speed
@@ -199,8 +194,8 @@
                           (with-orbit
                             (fn [st]
                               (:pitch (camera (pump-touch st [(touch :down 400 y0 1000)
-                                                             (touch :move 400 y1 20000)
-                                                             (touch :move 400 y2 40000)]))))))]
+                                                              (touch :move 400 y1 20000)
+                                                              (touch :move 400 y2 40000)]))))))]
         (is (= (- scene/orbit-pitch-limit) (pitch-after 500 400 -9000)))
         (is (= scene/orbit-pitch-limit (pitch-after 100 200 9800)))))
     (testing "yaw accumulates across drags and wraps instead of growing without bound"
@@ -233,7 +228,7 @@
                                      (touch :move 360 200 40000)
                                      (touch :up 360 200 60000)])
               reset-st (pump-key turned {:phase :down :code :key-r :logical nil
-                                        :repeat? false :time-us 80000})]
+                                         :repeat? false :time-us 80000})]
           (is (not= {:yaw 0.0 :pitch 0.0} (camera turned)))
           (is (= {:yaw 0.0 :pitch 0.0} (camera reset-st)))
           (is (= em-input/initial-playback (:playback reset-st))))))))
@@ -243,7 +238,7 @@
   (is (= :scrub (:drag-action (em-input/initial orbit-metrics))))
   (is (= :orbit (:drag-action (em-input/initial orbit-metrics {:drag-action :orbit}))))
   (is (thrown? #?(:clj clojure.lang.ExceptionInfo :cljs js/Error :cljd Object)
-               (em-input/initial orbit-metrics {:drag-action :spin})))
+        (em-input/initial orbit-metrics {:drag-action :spin})))
   (let [pan {:gesture/kind :pan :phase :update :payload {:delta {:x 40.0 :y 20.0}}}]
     (testing "the three-argument reduce-gesture still scrubs"
       (is (near? 0.6 (:seconds (em-input/reduce-gesture em-input/initial-playback pan 800))))
@@ -256,7 +251,7 @@
         (is (near? (/ em-input/orbit-radians-per-width -40.0) (:pitch (:camera orbited))))))
     (testing "an unknown drag action refuses instead of guessing"
       (is (thrown? #?(:clj clojure.lang.ExceptionInfo :cljs js/Error :cljd Object)
-                   (em-input/reduce-gesture em-input/initial-playback pan 800 :spin))))
+            (em-input/reduce-gesture em-input/initial-playback pan 800 :spin))))
     (testing "orbit leaves :start, :end and :cancel alone"
       (doseq [[phase payload] [[:start {:delta {:x 0.0 :y 0.0}}]
                                [:end {:delta {:x 0.0 :y 0.0}}]
@@ -264,7 +259,7 @@
                                [:end nil]]]
         (is (= em-input/initial-playback
                (em-input/reduce-gesture
-                em-input/initial-playback {:gesture/kind :pan :phase phase
-                                           :payload payload}
-                800 :orbit))
+                 em-input/initial-playback {:gesture/kind :pan :phase phase
+                                            :payload payload}
+                 800 :orbit))
             (pr-str phase))))))
