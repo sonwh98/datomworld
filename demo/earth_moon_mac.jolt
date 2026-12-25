@@ -4,8 +4,22 @@
             [datomworld.demo.earth-moon-desktop :as desktop]
             [datomworld.demo.earth-moon-host :as host]))
 
+(defn- open-window! []
+  (let [window (sdl/open!)]
+    (try
+      ;; Pump AppKit activation/show events before wgpu attaches CAMetalLayer;
+      ;; otherwise macOS can leave the Metal drawable permanently occluded (black screen).
+      (dotimes [_ 5]
+        (sdl/drain-input! window {})
+        (sdl/delay-ms 16))
+      window
+      (catch Exception e
+        (sdl/destroy-window window)
+        (sdl/quit)
+        (throw e)))))
+
 (desktop/main! *command-line-args*
-               {:open! sdl/open! :descriptor sdl/handle-blob :metrics sdl/metrics
+               {:open! open-window! :descriptor sdl/handle-blob :metrics sdl/metrics
                 :clock sdl/ticks :output-dir "/tmp" :evidence :oracle
                 :read-asset! (fn [id]
                                (file/read-all (str (System/getProperty "user.dir")
