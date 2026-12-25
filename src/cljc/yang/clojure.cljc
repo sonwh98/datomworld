@@ -28,7 +28,7 @@
 
   The compiler is written in .cljc format to run on both JVM and Node.js."
   (:refer-clojure :exclude [compile])
-  (:require #?@(:jolt []
+  (:require #?@(:jolt [[yang.clojure.reader :as clj-reader]]
                 :cljd []
                 :clj [[yang.clojure.reader :as clj-reader]]
                 :cljs [[yang.clojure.reader :as clj-reader]])
@@ -495,18 +495,19 @@
              {:name sym, :prefix reserved-prefix})))
 
 
+(defn- pattern? [x]
+  (or (vector? x) (map? x)))
+
+
 (defn- check-binder!
-  "A binder is a plain symbol or a nested sequential pattern; anything else
-   (maps, keywords, literals) is outside the supported surface."
+  "A binder is a plain symbol or a nested sequential or map pattern."
   [b pattern]
   (cond
     (and (symbol? b) (nil? (namespace b)) (not= '& b))
     (when (reserved-name? b)
       (reject! "Binding name uses the reserved destructuring prefix"
                {:binder b, :prefix reserved-prefix}))
-    (vector? b) nil
-    (map? b) (reject! "Map destructuring is not supported"
-                      {:binder b, :pattern pattern})
+    (pattern? b) nil
     :else (reject! "Unsupported binding form" {:binder b, :pattern pattern})))
 
 
@@ -571,6 +572,44 @@
     meta-map (with-meta meta-map)))
 
 
+(declare destructure-pattern)
+
+
+(defn- bind-pattern [env out b form path]
+  (if (pattern? b)
+    (let [sub (temp-symbol path (meta b))]
+      (into (conj out sub form) (destructure-pattern b sub path env)))
+    (conj out b form)))
+
+
+(defn- map-lookups [[b k]]
+  (if (and (keyword? b) (= "keys" (name b)))
+    (do
+      (when-not (and (vector? k) (every? symbol? k))
+        (reject! ":keys requires a vector of symbols" {:keys k}))
+      (map (fn [sym]
+             [(symbol (name sym)) (keyword (or (namespace b) (namespace sym)) (name sym))])
+           k))
+    [[b k]]))
+
+
+(defn- destructure-map [pattern t path env]
+  (let [{:keys [as or] :or {or {}}} pattern
+        entries (sort-by first jing/canonical-compare (dissoc pattern :as :or))]
+    (when (contains? pattern :as)
+      (when-not (symbol? as) (reject! ":as requires a symbol" {:pattern pattern}))
+      (check-binder! as pattern))
+    (when-not (map? or) (reject! ":or requires a map" {:pattern pattern}))
+    ;; The three-argument lookup distinguishes a missing key from a present
+    ;; false or nil. Evaluate default expressions in the enclosing let.
+    (reduce (fn [out [i [b k]]]
+              (check-binder! b pattern)
+              (let [args (cond-> [t k] (contains? or b) (conj (get or b)))]
+                (bind-pattern env out b (cons 'dsg__get args) (str path "k" i))))
+            (if as [as t] [])
+            (map-indexed vector (mapcat map-lookups entries)))))
+
+
 (defn- destructure-sequential
   "Flat [sym form ...] bindings destructuring `pattern` against symbol `t`.
    A chain of cursors walks the value with first/rest; `path` names the
@@ -580,22 +619,21 @@
         m (meta pattern)
         n (count positional)
         cursor (fn [i] (if (zero? i) t (temp-symbol (str path "c" i) m)))
-        bind (fn [out b form sub-path]
-               (if (vector? b)
-                 (let [sub (temp-symbol sub-path (meta b))]
-                   (-> out (conj sub form) (into (destructure-sequential b sub sub-path env))))
-                 (conj out b form)))
         out (reduce (fn [out [i b]]
-                      (cond-> (bind out b (first-form (cursor i) m env) (str path "_" i))
+                      (cond-> (bind-pattern env out b (first-form (cursor i) m env) (str path "_" i))
                         (or (< (inc i) n) (not= ::none rest))
                         (conj (cursor (inc i)) (rest-form (cursor i) m env))))
                     []
                     (map-indexed vector positional))
         out (if (= ::none rest)
               out
-              (bind out rest (nthnext-form (cursor n) m) (str path "_r")))]
+              (bind-pattern env out rest (nthnext-form (cursor n) m) (str path "_r")))]
     (cond-> out
       as (conj as t))))
+
+
+(defn- destructure-pattern [pattern t path env]
+  ((if (map? pattern) destructure-map destructure-sequential) pattern t path env))
 
 
 (defn- expand-bindings
@@ -616,9 +654,9 @@
           (do (check-binder! target target)
               (recur (rest pairs) (inc k) (conj out target init)
                      (conj bound target)))
-          (vector? target)
+          (pattern? target)
           (let [temp (temp-symbol k (meta target))
-                generated (destructure-sequential target temp (str k) env)
+                generated (destructure-pattern target temp (str k) env)
                 bound' (into bound (take-nth 2) generated)]
             (when-let [hit (first (filter helper-names bound'))]
               (reject! "Destructuring would be captured by a local binding"
@@ -639,7 +677,7 @@
             (when (= '& p)
               (reject! "Variadic fn parameters are not supported" {:params params}))
             (check-binder! p params)
-            (if (vector? p)
+            (if (pattern? p)
               (let [fresh (temp-symbol (str "p" i) (meta p))]
                 (-> acc
                     (update :params conj fresh)
@@ -886,6 +924,7 @@
     (let [name (case (namespace sym)
                  nil sym
                  "clojure.core" (symbol (name sym))
+                 "clojure.set" (when (= sym 'clojure.set/intersection) 'intersection)
                  nil)]
       (when (contains? core-module/source-names name)
         name))))
@@ -1517,15 +1556,15 @@
           self (symbol (str reserved-prefix "loop" depth))
           targets (map first (partition 2 bindings))
           params (vec (map-indexed (fn [i t]
-                                     (if (vector? t)
+                                     (if (pattern? t)
                                        (temp-symbol (str "lp" i) (meta t))
                                        t))
                                    targets))
           args (vec (map-indexed (fn [i t]
-                                   (if (vector? t) (temp-symbol i (meta t)) t))
+                                   (if (pattern? t) (temp-symbol i (meta t)) t))
                                  targets))
           patterns (into [] (comp (map-indexed vector)
-                                  (filter (comp vector? second))
+                                  (filter (comp pattern? second))
                                   (mapcat (fn [[i t]] [t (params i)])))
                          targets)
           body-form (cond->> (body-expression body-forms)
@@ -1742,6 +1781,66 @@
   (when (contains? #{'+ '- '* '/ '= '< '>} sym) sym))
 
 
+;; A protocol is local to one compilation unit. Its methods are ordinary
+;; guest functions, so calls use the same descriptor and arity checks as
+;; defn. Each instance holds its own closures under protocol-qualified keys.
+(defn- method-key [protocol method]
+  (keyword (str protocol) (name method)))
+
+
+(defn- protocol-declaration? [form]
+  (and (seq? form) (= 'defprotocol (first form))))
+
+
+(defn- protocol-signatures [[_ protocol & specs]]
+  (check-def-name! 'defprotocol protocol)
+  (let [methods (if (string? (first specs)) (rest specs) specs)]
+    (reduce
+      (fn [signatures spec]
+        (when-not (seq? spec)
+          (reject! "Expected a protocol method" {:method spec}))
+        (let [[method params & more] spec]
+          (check-def-name! 'defprotocol method)
+          (when-not (and (vector? params) (seq params) (every? symbol? params)
+                         (not-any? #{'&} params)
+                         (or (empty? more) (and (= 1 (count more)) (string? (first more)))))
+            (reject! "Protocol methods require one fixed arity including a receiver" {:method spec}))
+          (when (contains? signatures method)
+            (reject! "Duplicate protocol method" {:method method}))
+          (assoc signatures method (count params))))
+      {} methods)))
+
+
+(defn- expand-protocol [form]
+  (if (protocol-declaration? form)
+    (let [protocol (second form)]
+      (for [[method arity] (sort-by first (protocol-signatures form))
+            :let [args (mapv #(symbol (str "arg" %)) (range arity))
+                  lookup (list 'dsg__get (first args) (method-key protocol method))]]
+        (with-meta (list 'defn method args (cons lookup args)) (meta form))))
+    [form]))
+
+
+(defn- reify-methods [env [protocol & methods]]
+  (let [signatures (get (::protocols env) protocol)]
+    (when-not signatures
+      (reject! "reify needs a protocol declared in this unit" {:protocol protocol}))
+    (let [implementations
+          (reduce
+            (fn [out spec]
+              (when-not (seq? spec)
+                (reject! "Expected a reify method" {:method spec}))
+              (let [[method params & body] spec]
+                (when-not (and (vector? params) (= (get signatures method) (count params))
+                               (symbol? (first params)) (not (contains? out method)))
+                  (reject! "Invalid or duplicate reify method" {:protocol protocol :method spec}))
+                (assoc out method (with-meta (list* 'fn params body) (meta spec)))))
+            {} methods)]
+      (when-not (= (count signatures) (count implementations))
+        (reject! "Missing reify method" {:protocol protocol}))
+      (into {} (map (fn [[method f]] [(method-key protocol method) f])) implementations))))
+
+
 (defn- compile-form*
   "Compile a Clojure form to Universal AST.
 
@@ -1788,6 +1887,7 @@
         ;; Special forms
         :else
         (case operator
+          reify (compile-form (reify-methods env operands) tail? env macro-env)
           ;; Lambda: (fn [params] body)
           fn (if (::convention env)
                (compile-av-fn (fn-arities operands) env tail? macro-env nil (source-meta form))
@@ -1809,6 +1909,17 @@
           ;; Do block: (do expr1 expr2 ...)
           do (compile-do operands env tail? macro-env)
           loop (compile-loop operands env tail? macro-env (::fn-loop (meta form)))
+          dsg__get
+          (let [[coll & args] operands
+                source (compile-form coll false env macro-env)
+                lookup (if (outcomes? env)
+                         (if (= 2 (count args)) 'clj/prim-get-default 'clj/prim-get)
+                         'get)]
+            (when (and (= lookup 'get) (contains? (locals env) 'get))
+              (reject! "A local get would capture map destructuring" {:form form}))
+            (apply u/app (u/v lookup)
+                   (if (outcomes? env) (u/app (u/v 'clj/condition-view) source) source)
+                   (map #(compile-form % false env macro-env) args)))
           ;; Internal let whose bindings are already lowered.
           dsg__let (compile-let-simple (first operands) (body-expression (rest operands))
                                        env tail? macro-env)
@@ -2015,7 +2126,12 @@
   ([forms tail?] (compile-program forms tail? nil))
   ([forms tail? opts]
    (run! check-program-symbols! forms)
-   (let [env (program-env forms opts)]
+   (let [declarations (filter protocol-declaration? forms)
+         protocols (into {} (map (juxt second protocol-signatures)) declarations)
+         forms (if (seq declarations) (mapcat expand-protocol forms) forms)
+         env (assoc (program-env forms opts) ::protocols protocols)]
+     (when-not (= (count protocols) (count declarations))
+       (reject! "Duplicate protocol declaration" {}))
      ;; A discarded definition must not become a lexical binding in the
      ;; following definitions. Descriptor entry and body closures both capture
      ;; their environment: retaining the previous descriptor here doubles its
@@ -2164,30 +2280,33 @@
    token-aware reader (`yang.clojure.reader`), preserving binary64 float
    literal kind (including integral floats such as `0.0`, `1.0`, `1e0`,
    `-0.0`, and floats at/beyond 2^53), exact integers/bigints, decimals,
-   and ratios before collection construction or lowering. Malformed source
-   throws an explicit reader refusal.
+   and ratios before collection construction or lowering, and selecting
+   `#?` / `#?@` reader conditionals with the reading host's own features.
+   Malformed source throws an explicit reader refusal.
 
-   Source-string reading is a JVM/Node capability (`:source-text`);
-   ClojureDart and Jolt operate in `:forms-only` mode (compiling explicit
-   carrier forms or loading precompiled artifacts, and delegating source
-   parsing to remote evaluators), throwing an honest capability refusal if
-   called directly."
+   Source-string reading is a JVM, Node and Jolt capability: each host reads
+   the conditional branch its own compiler reads. ClojureDart operates in
+   `:forms-only` mode (compiling explicit carrier forms or loading
+   precompiled artifacts, and delegating source parsing to remote
+   evaluators), throwing an honest capability refusal if called directly.
+   The Jolt shell still composes this frontend forms-only
+   (`yin.repl.frontends`): reading source text there is the frontend's
+   capability, not yet the shell's contract."
   ([source] (read-forms source nil))
   ([source opts]
    #?(:cljd (throw (ex-info "Source-string compilation requires the JVM/Node reader; ClojureDart compiles from forms"
                             {:yang.clojure/reader :unavailable-on-cljd}))
-      :jolt (throw (ex-info "Source-string compilation requires the JVM/Node reader; the jolt host compiles from forms or delegates source reading to its remote evaluators"
-                            {:yang.clojure/reader :unavailable-on-jolt}))
       :default
       (clj-reader/read-forms source opts))))
 
 
 (defn top-level-names
   "The names `forms` define at the top level, in order: the second element
-   of each def/defn/defn-/defmacro head."
+   of each def/defn/defn-/defmacro head, including protocol dispatch functions."
   [forms]
   (into []
-        (comp (filter #(and (seq? %) (contains? top-defining-operators (first %))))
+        (comp (mapcat expand-protocol)
+              (filter #(and (seq? %) (contains? top-defining-operators (first %))))
               (map (comp strip-symbol-meta second)))
         forms))
 

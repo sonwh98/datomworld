@@ -319,9 +319,8 @@
     (testing "metadata reads and attaches"
       (is (= {:m true} (meta (read-one "^:m [1.0]"))))
       (is (= {:a 1} (meta (read-one "^{:a 1} x")))))
-    (testing "reader conditionals keep the explicit refusal"
-      (is (thrown? #?(:clj Exception :cljs js/Error :default Exception)
-            (yang/read-forms "#?(:clj 1 :cljs 2)")))
+    (testing "conditionals select a branch and top-level splicing is refused"
+      (is (= [#?(:clj 1 :cljs 2)] (yang/read-forms "#?(:clj 1 :cljs 2)")))
       (is (thrown? #?(:clj Exception :cljs js/Error :default Exception)
             (yang/read-forms "#?@(:clj [1])"))))))
 
@@ -1558,9 +1557,9 @@
                 :cljs :source-text
                 :default :forms-only)
              (get-in m [:yang.frontend/grammar :yang.grammar/capability]))))
-    (when-not repl-route?
-      (testing "forms-only hosts refuse direct source-string reading honestly"
-        (is (= #?(:jolt :unavailable-on-jolt :cljd :unavailable-on-cljd :default nil)
+    (when #?(:cljd true :default false)
+      (testing "ClojureDart refuses direct source-string reading"
+        (is (= :unavailable-on-cljd
                (try
                  (yang/read-forms "1.0")
                  nil

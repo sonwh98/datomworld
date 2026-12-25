@@ -27,9 +27,18 @@
    - Dispatch forms: `#{...}`, `#_` (with syntax validation of discarded
      forms), `#'`, `##`, `#\"...\"`, `#(...)` (capture-avoiding, parse-scoped,
      deterministic), `#:ns{...}`, `#^...`
-   - Explicit refusals: reader conditionals (`#?`, `#?@`), eval (`#=`),
-     unreadable (`#<`), unknown tagged literals (`#tag`), invalid numeric
-     tokens, malformed maps/sets/strings/chars, unmatched or unclosed delimiters.
+   - Reader conditionals: `#?(:feature form ...)` takes the first branch
+     whose feature is active and `#?@(...)` splices that branch's items into
+     the enclosing list, vector, set or map; with no active branch a
+     conditional yields no form, as `#_` does. The active features are the
+     host's own (`host-features`: a selected form is the form the host's
+     compiler sees) or the read's `:features` option.
+   - Explicit refusals: eval (`#=`), unreadable (`#<`), unknown tagged
+     literals (`#tag`), malformed reader conditionals (a body that is not a
+     list or has an odd number of forms, a feature that is not a keyword or
+     is reserved, a splice outside a collection or of a non-sequential
+     value), invalid numeric tokens, malformed maps/sets/strings/chars,
+     unmatched or unclosed delimiters.
 
    Zero ambient mutable state: no `*data-readers*`, no `*read-eval*`, no
    evaluation during reading, no global reader monkeypatching."
@@ -342,7 +351,10 @@
 
 
 (defn- read-delimited
-  "Read zero or more forms until `close-code`, returning `[items next-i]`."
+  "Read zero or more forms until `close-code`, returning `[items next-i]`.
+   A form that yields nothing (a `#_` discard, a reader conditional with no
+   active branch) contributes no item; a splicing reader conditional
+   contributes each of its items."
   [s n i close-code ctx]
   (loop [j i
          items []]
@@ -353,8 +365,9 @@
         (if (= c close-code)
           [items (inc j)]
           (let [[status val next-j] (read-form* s n j ctx)]
-            (if (= :discard status)
-              (recur next-j items)
+            (case status
+              :discard (recur next-j items)
+              :splice (recur next-j (into items val))
               (recur next-j (conj items val)))))))))
 
 
@@ -421,14 +434,19 @@
 
 
 (defn- read-next-required
+  "Read the one form after `i` (the target of `'`, `^`, `#_`, ...), past
+   forms that yield nothing; `what` names the form in errors. One form is
+   required: a splicing reader conditional is refused here."
   [s n i ctx what]
   (loop [j i]
     (let [j (skip-ws-and-comments s n j)]
       (when (>= j n)
         (reader-error! (str "EOF while reading " what) {:index i}))
       (let [[status val next-j] (read-form* s n j ctx)]
-        (if (= :discard status)
-          (recur next-j)
+        (case status
+          :discard (recur next-j)
+          :splice (reader-error! (str "Reader conditional splicing is not allowed reading " what)
+                                 {:index j :reason :splice-not-allowed})
           [val next-j])))))
 
 
@@ -821,6 +839,19 @@
    :refer-clojure? true})
 
 
+(def host-features
+  "The reader-conditional features this host reads `#?` branches with: the
+   ones its own compiler reads `.cljc` sources with, so a form this reader
+   selects here is the form that compiler sees. The jolt host reads with
+   `:jolt` and `:clj` (its native reader features are `jolt`, `clj` and
+   `default`: a `:jolt` arm wins, then `:clj`), ClojureScript with `:cljs`,
+   the JVM (`:default`: the reader is not a ClojureDart capability) with
+   `:clj`. A read replaces them with its `:features` option."
+  #?(:jolt #{:jolt :clj :default}
+     :cljs #{:cljs :default}
+     :default #{:clj :default}))
+
+
 (defn- context-name-str
   [x]
   (cond
@@ -1068,6 +1099,87 @@
     (mapv #(resolve-syntax-gensyms % state) forms)))
 
 
+(def reserved-feature-names
+  "Feature names the reference readers reserve and refuse in a `#?` body:
+   a branch keyed by one of them is an error under every feature set."
+  #{:else :none})
+
+
+(defn- reader-features
+  "The active reader-conditional features of one read: the read's `:features`
+   (a collection of keywords, replacing the host's own) or `host-features`.
+   `:read-cond` names the one mode this reader has."
+  [opts]
+  (let [mode (:read-cond opts)]
+    (when (and (some? mode) (not= :allow mode))
+      (reader-error! "Unsupported :read-cond mode: this reader resolves reader conditionals, :allow only"
+                     {:read-cond mode :reason :read-cond-mode})))
+  (if-some [features (:features opts)]
+    (if (and (coll? features) (every? keyword? features))
+      (set features)
+      (reader-error! ":features must be a collection of reader-conditional feature keywords"
+                     {:features features :reason :read-cond-features}))
+    host-features))
+
+
+(defn- check-reader-conditional!
+  "Refuse a reader conditional whose body cannot pair features with forms
+   under ANY feature set: an odd number of forms, a feature that is not a
+   keyword, or a reserved one. Checked before any branch is selected, so a
+   malformed body is refused on every host, not only where selection
+   reaches it."
+  [items i splicing]
+  (when (odd? (count items))
+    (reader-error! (str "Reader conditional must contain an even number of forms, got "
+                        (count items))
+                   {:index i
+                    :splicing splicing
+                    :form-count (count items)
+                    :reason :odd-form-count}))
+  (doseq [feature (map first (partition 2 items))]
+    (when-not (keyword? feature)
+      (reader-error! (str "Reader conditional feature must be a keyword, got: " (pr-str feature))
+                     {:index i :feature feature :reason :feature-not-a-keyword}))
+    (when (contains? reserved-feature-names feature)
+      (reader-error! (str "Reader conditional feature name is reserved: " feature)
+                     {:index i :feature feature :reason :feature-reserved}))))
+
+
+(defn- read-reader-conditional
+  "Read the reader conditional whose `#` is at `i`: `#?`, or `#?@` when an
+   `@` follows the `?`. The body is a list read like any other (so every
+   branch is read, whatever the features), then paired feature/form: the
+   first pair whose feature is `:default` or active in the read's
+   `:features` is the branch. Answers `[:raw form end-i]` for `#?` (the
+   form keeps the source position of its own text), `[:discard nil end-i]`
+   when no branch is active, and `[:splice items end-i]` for `#?@`, whose
+   branch must be sequential and is nothing when no branch is active."
+  [s n i ctx]
+  (let [splicing (and (< (+ i 2) n) (= 64 (char-code (char-at s (+ i 2)))))   ; the @ of #?@
+        open-i (skip-ws-and-comments s n (+ i (if splicing 3 2)))]
+    (when (or (>= open-i n) (not= 40 (char-code (char-at s open-i))))        ; the ( of the body
+      (reader-error! "Reader conditional body must be a list"
+                     {:index i :splicing splicing :reason :body-not-a-list}))
+    (let [[items end-i] (read-delimited s n (inc open-i) 41 ctx)             ; the ) of the body
+          _ (check-reader-conditional! items i splicing)
+          features (:features ctx)
+          picked (->> items
+                      (partition 2)
+                      (some (fn [[feature value]]
+                              (when (or (= :default feature) (contains? features feature))
+                                [feature value]))))
+          value (second picked)]
+      (if splicing
+        (if (or (nil? picked) (sequential? value))
+          [:splice value end-i]
+          (reader-error! (str "Reader conditional splicing value must be sequential, got: "
+                              (pr-str value))
+                         {:index i :value value :reason :splice-not-sequential}))
+        (if picked
+          [:raw value end-i]
+          [:discard nil end-i])))))
+
+
 (defn- read-dispatch
   [s n i ctx]
   ;; s[i] is #
@@ -1120,9 +1232,9 @@
       (= c 60)
       (reader-error! "Unreadable form" {:index i})
 
-      ;; #? / #?@ reader conditionals — explicit refusal
+      ;; #? / #?@ reader conditional
       (= c 63)
-      (reader-error! "Reader conditionals are not supported" {:index i})
+      (read-reader-conditional s n i ctx)
 
       ;; #= eval — explicit refusal
       (= c 61)
@@ -1262,11 +1374,18 @@
 
 
 (defn- read-form*
+  "Read one form at `i` through `read-form-1`. Answers `[:value form end-i]`
+   (with its source position attached when `ctx` tracks it), `[:raw form
+   end-i]` for a form a reader conditional selected (positioned by its own
+   read), `[:splice items end-i]` for a splicing reader conditional, or
+   `[:discard nil end-i]` for a form that yields nothing."
   [s n i ctx]
   (let [[status val end-i] (read-form-1 s n i ctx)]
-    (if (= :discard status)
-      [:discard nil end-i]
-      [:value (attach-source-pos val i end-i ctx) end-i])))
+    (case status
+      :value [:value (attach-source-pos val i end-i ctx) end-i]
+      :raw [:value val end-i]
+      :splice [:splice val end-i]
+      :discard [:discard nil end-i])))
 
 
 (defn read-forms
@@ -1274,9 +1393,25 @@
    token kind through `yang.core.numeric-token/materialize :clojure` at
    token time. Returns a vector of forms.
 
+   Reader conditionals (`#?`, `#?@`) are resolved. The first branch whose
+   feature is `:default` or active is the one read; with no such branch a
+   conditional yields no form, the way `#_` does (it is skipped inside a
+   collection and at the top level, and a form that needs one reads on).
+   `#?@` splices its branch's items into the enclosing list, vector, set or
+   map (map entries in key/value order); elsewhere, and for a branch that
+   is not sequential, it is refused. The active features are the host's own
+   (`host-features`: a selected form is the form the host's compiler sees).
+   Every branch is read whatever the features, as the reference readers do,
+   and a conditional's body must be well formed whatever the features.
+
    Optional `opts` map supports:
    - `:file` / `:source-positions?` — attach `:line`/`:column`/`:end-line`/
      `:end-column` (and `:file`) metadata on read IObj forms.
+   - `:features` — the active reader-conditional features of this read, a
+     collection of keywords replacing `host-features`; `:default` is
+     active in every read.
+   - `:read-cond` — `:allow` (the default). Any other mode, `:preserve`
+     included, is refused: this reader has no unresolved conditional form.
    - `:ns` — explicit current namespace (symbol or string, default `\"user\"`)
      for syntax-quote symbol resolution.
    - `:aliases` — explicit map of namespace alias -> target namespace
@@ -1296,7 +1431,8 @@
          has-gensym? (atom false)
          ctx (cond-> {:sq-ctx (build-syntax-quote-context opts)
                       :scope-seq (atom 0)
-                      :has-gensym? has-gensym?}
+                      :has-gensym? has-gensym?
+                      :features (reader-features opts)}
                track-pos? (assoc :line-starts (compute-line-starts source n))
                (:file opts) (assoc :file (:file opts)))
          raw-forms
@@ -1306,8 +1442,10 @@
              (if (>= i n)
                forms
                (let [[status val next-i] (read-form* source n i ctx)]
-                 (if (= :discard status)
-                   (recur next-i forms)
+                 (case status
+                   :discard (recur next-i forms)
+                   :splice (reader-error! "Reader conditional splicing is not allowed at the top level"
+                                          {:index i :reason :splice-not-allowed})
                    (recur next-i (conj forms val)))))))]
      (if @has-gensym?
        (resolve-all-syntax-gensyms raw-forms)
