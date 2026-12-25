@@ -129,6 +129,21 @@
     [impl-difference-at
      (fn [s xs i n]
        (if (< i n) (impl-difference-at (impl-disj s (data/nth xs i)) xs (+ i 1) n) s))]
+    [impl-intersection-at
+     (fn [s other xs i n]
+       (if (< i n)
+         (let [x (data/nth xs i)]
+           (impl-intersection-at (if (impl-contains? other x) s (impl-disj s x))
+                                 other xs (+ i 1) n))
+         s))]
+    [impl-intersection
+     (fn [a b]
+       (if (nil? a) nil
+         (let [na (data/count a)
+               nb (if (nil? b) 0 (data/count b))]
+           (if (< nb na)
+             (if (nil? b) nil (impl-intersection-at b a (impl-vec b) 0 nb))
+             (impl-intersection-at a b (impl-vec a) 0 na)))))]
     [impl-named
      (fn [x]
        (let [ns (kind/namespace x)]
@@ -389,6 +404,11 @@
          (bounded-body 'concat 4 '(impl-list-from (impl-fold-at impl-append args 0 n [])))
          (bounded-body 'union 6 '(if (= 0 n) #{}
                                    (impl-fold-at impl-into args 1 n (data/nth args 0))))
+         ['intersection
+          (list 'fn '[args]
+                (list 'let '[n (data/count args)]
+                      (list 'if '(= 0 n) (arity-error 'intersection)
+                            '(impl-fold-at impl-intersection args 1 n (data/nth args 0)))))]
          (bounded-body 'merge 4 '(impl-fold-at impl-merge-two args 0 n nil))
          (operation-body
            '[comp ([] (clj/make-callable {:clj/type :function}
