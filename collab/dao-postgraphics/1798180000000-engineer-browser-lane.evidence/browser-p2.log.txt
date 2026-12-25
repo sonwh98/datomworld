@@ -1,0 +1,14 @@
+Loading initial Timbre config from: :default
+[:p2-chrome] Compiling ...
+[:p2-chrome] Build completed. (87 files, 42 compiled, 0 warnings, 9.80s)
+Loading initial Timbre config from: :default
+build/p2-headless/smoke.edn :segment/blake3-f0de94f3c8c3918e7f43c9901f4aa5569ed4964b42eddddc62bb84fc7e9132c5
+P2 WebGPU stream smoke demo http://127.0.0.1:51913/
+Trying to load the allocator multiple times. This is *not* supported.
+[49108:47133772:1225/105713.877701:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[49108:47133880:1225/105713.878079:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[49108:47133772:1225/105713.879049:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[49108:47133880:1225/105713.879131:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[49108:47133772:1225/105713.879325:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[49108:47133880:1225/105713.879396:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+build/p2-chrome/smoke.edn
