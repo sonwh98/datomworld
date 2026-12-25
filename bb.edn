@@ -65,6 +65,13 @@
                         "if [ -f build/tools/jolt-env.sh ]; then . build/tools/jolt-env.sh; fi; : ${JOLT_HOME:?Run bb bootstrap:jolt or set JOLT_HOME}; export JOLT_WGPU_LIBRARY=\"$PWD/build/native/macos/jolt-wgpu/lib/demo/libjolt_wgpu.dylib\"; exec \"$JOLT_HOME/bin/jolt\" -Srepro -M:jolt demo/earth_moon_mac.jolt \"$@\""
                         "demo:earth-moon-mac" *command-line-args*)))}
 
+  demo:earth-moon-jvm
+  {:doc "JVM Earth/Moon through dao.nao.wgpu.native (auto Java FFM on JDK 22+, JNA fallback on JDK 17+; override via DAO_NAO_WGPU_JVM_FFI or -Ddao.nao.wgpu.jvm.ffi=ffm|jna) + offscreen wgpu readback. Windowed Swing blit; --headless --frames N --auto-close runs the capture-oracle without java.desktop. Real textures after assets:earth-moon-rgba, procedural fallback; requires build:jolt-wgpu (or JOLT_WGPU_LIBRARY)."
+   :task (System/exit
+           (:exit (apply shell {:continue true}
+                         "clojure" "-M" "-m" "datomworld.demo.earth-moon-jvm"
+                         *command-line-args*)))}
+
   demo:earth-moon-win
   {:doc "Shared Earth/Moon scene through Jolt + Win32/D3D12 on Windows; --frames N (600), --auto-close. Pure Babashka (no bash); requires earth_moon_hash.dll (tools/earth-moon-windows/run.ps1), jolt_wgpu.dll, jolt_win32.dll, threaded Chez Scheme, and build/tools/jolt."
    :task (System/exit
