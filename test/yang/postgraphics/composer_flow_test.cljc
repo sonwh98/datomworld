@@ -2704,58 +2704,62 @@
       (is (contains? (:pending (cf/composer-state (:session res))) attempt))
       (is (= ::flow/ok (:outcome (cf/close! (:session res)))))))
 
-  (testing "Codex Round-11 P1 #1: interleaved physics submission crossing CBOR request encoding boundary (22 -> 24) during :outdated dispatch! at tight headroom still emits BOTH :bound and :settled with 0 dropped outputs"
-    (let [host (mock-host (configured-mock 4) (constantly {:presentation-reason :outdated}))
-          arb (host-arbiter host)
-          s (seed-ready (cf/open {:epoch 4
-                                  :generation-events 100
-                                  :generation-bytes 2048
-                                  :arbiter arb}))
-          {:keys [session selection]} (display-frame s 1)
-          attempt (:attempt-id selection)
-          ;; Advance arbiter device request cursor to [22 0] (1-byte CBOR uint)
-          _ (doseq [t (range 1 22)]
-              (is (= :ok (:status (physics arb t [phys-program])))))
-          _ (is (= [22 0] (get-in @arb [:device :last-request])))
-          probe (occupy-generation-bytes session 4800)
-          b-probe @(:generation-budget probe)
-          combined-cap (+ (:hard-bytes b-probe) (:max-control-bytes b-probe))
-          entry (get-in (cf/composer-state probe) [:pending attempt])
-          settle-cost (#'cf/settlement-sequence-cost probe attempt entry arb)
-          close-res (#'cf/frame-close-reserve probe)
-          exact-max-occupied (- combined-cap (:bytes settle-cost) (:bytes close-res))
-          pressured (occupy-generation-bytes session exact-max-occupied)
-          b-before @(:generation-budget pressured)
-          occupied-before (+ (:bytes b-before) (:control-bytes b-before))
-          dropped-before (:dropped-outputs b-before)
-          _ (is (<= occupied-before exact-max-occupied))
-          ;; Interleave a physics submission right after reservation and before
-          ;; submit-display! acquires its device slot: [22 0] -> [23 0], so
-          ;; display receives [24 0] (crossing CBOR 1-byte -> 2-byte boundary).
-          orig-submit cf/submit-display!
-          interleaved? (atom false)
-          res (with-redefs [cf/submit-display!
-                            (fn [a req]
-                              (when (compare-and-set! interleaved? false true)
-                                (is (= :ok (:status (physics a 99 [phys-program]))))
-                                (is (= [23 0] (get-in @a [:device :last-request]))))
-                              (orig-submit a req))]
-                (cf/dispatch! pressured attempt))
-          b-after @(:generation-budget (:session res))
-          occupied-after (+ (:bytes b-after) (:control-bytes b-after))]
-      (is (true? @interleaved?))
-      (is (= :ok (:status res)))
-      (is (= :outdated (:outcome res)))
-      (is (= [24 0] (get-in res [:plan :correlation 1]))
-          "display request must have crossed CBOR 1-byte -> 2-byte boundary to [24 0]")
-      (is (some #(= :bound (first %)) (:outputs res)))
-      (is (some #(= :settled (first %)) (:outputs res)))
-      (is (= dropped-before (:dropped-outputs b-after)))
-      (is (empty? (:pending (cf/composer-state (:session res)))))
-      (is (<= occupied-after combined-cap))
-      (is (empty? (:settlement-reserves b-after)))
-      (is (= 1 (count (cf/attempts arb))))
-      (is (= ::flow/ok (:outcome (cf/close! (:session res))))))))
+  ;; The interleaving spy needs with-redefs, unavailable on ClojureDart; the
+  ;; zero-headroom :outdated flow above runs on every host.
+  #?(:cljd nil
+     :default
+     (testing "Codex Round-11 P1 #1: interleaved physics submission crossing CBOR request encoding boundary (22 -> 24) during :outdated dispatch! at tight headroom still emits BOTH :bound and :settled with 0 dropped outputs"
+       (let [host (mock-host (configured-mock 4) (constantly {:presentation-reason :outdated}))
+             arb (host-arbiter host)
+             s (seed-ready (cf/open {:epoch 4
+                                     :generation-events 100
+                                     :generation-bytes 2048
+                                     :arbiter arb}))
+             {:keys [session selection]} (display-frame s 1)
+             attempt (:attempt-id selection)
+             ;; Advance arbiter device request cursor to [22 0] (1-byte CBOR uint)
+             _ (doseq [t (range 1 22)]
+                 (is (= :ok (:status (physics arb t [phys-program])))))
+             _ (is (= [22 0] (get-in @arb [:device :last-request])))
+             probe (occupy-generation-bytes session 4800)
+             b-probe @(:generation-budget probe)
+             combined-cap (+ (:hard-bytes b-probe) (:max-control-bytes b-probe))
+             entry (get-in (cf/composer-state probe) [:pending attempt])
+             settle-cost (#'cf/settlement-sequence-cost probe attempt entry arb)
+             close-res (#'cf/frame-close-reserve probe)
+             exact-max-occupied (- combined-cap (:bytes settle-cost) (:bytes close-res))
+             pressured (occupy-generation-bytes session exact-max-occupied)
+             b-before @(:generation-budget pressured)
+             occupied-before (+ (:bytes b-before) (:control-bytes b-before))
+             dropped-before (:dropped-outputs b-before)
+             _ (is (<= occupied-before exact-max-occupied))
+             ;; Interleave a physics submission right after reservation and before
+             ;; submit-display! acquires its device slot: [22 0] -> [23 0], so
+             ;; display receives [24 0] (crossing CBOR 1-byte -> 2-byte boundary).
+             orig-submit cf/submit-display!
+             interleaved? (atom false)
+             res (with-redefs [cf/submit-display!
+                               (fn [a req]
+                                 (when (compare-and-set! interleaved? false true)
+                                   (is (= :ok (:status (physics a 99 [phys-program]))))
+                                   (is (= [23 0] (get-in @a [:device :last-request]))))
+                                 (orig-submit a req))]
+                   (cf/dispatch! pressured attempt))
+             b-after @(:generation-budget (:session res))
+             occupied-after (+ (:bytes b-after) (:control-bytes b-after))]
+         (is (true? @interleaved?))
+         (is (= :ok (:status res)))
+         (is (= :outdated (:outcome res)))
+         (is (= [24 0] (get-in res [:plan :correlation 1]))
+             "display request must have crossed CBOR 1-byte -> 2-byte boundary to [24 0]")
+         (is (some #(= :bound (first %)) (:outputs res)))
+         (is (some #(= :settled (first %)) (:outputs res)))
+         (is (= dropped-before (:dropped-outputs b-after)))
+         (is (empty? (:pending (cf/composer-state (:session res)))))
+         (is (<= occupied-after combined-cap))
+         (is (empty? (:settlement-reserves b-after)))
+         (is (= 1 (count (cf/attempts arb))))
+         (is (= ::flow/ok (:outcome (cf/close! (:session res)))))))))
 
 
 (deftest open-tick-latch-closes-and-rotates-under-saturated-general-and-critical-control-caps
