@@ -1,0 +1,202 @@
+#:blog{:title "dao.nao.zhen: Virtualizing and Unifying GPU Compute as a Stream Formation",
+       :date #inst "2026-12-24T00:00:00.000-00:00",
+       :abstract
+       [:p
+        "Modern GPUs are already thousands of parallel compute units presenting themselves as a unified whole, yet consumer cards lock out hardware virtualization and vendor compute stacks fragment the ecosystem into CUDA, ROCm, and Metal. Introducing dao.nao.zhen (阵), an open, stream-native parallel compute contract on datom.world that unifies local queues, tile-level tensor hardware, and multi-node GPU sharing behind dao.stream."],
+       :content
+       [:section.blog-article
+        [:div.section-inner
+         [:article
+          :$blog-title
+          :$blog-date
+
+          [:h2 "The Paradox of the Modern GPU"]
+          [:p
+           "A modern GPU is arguably the most naturally virtualizable piece of silicon in a computer. "
+           "Unlike a monolithic CPU core, a GPU is already thousands of independent compute units (Streaming Multiprocessors or Compute Units) sitting behind a hardware MMU, fed by asynchronous command queues, and multiplexed across thousands of concurrent warps. "
+           "Data-center silicon proves this directly: NVIDIA's MIG and AMD's partitionable Instinct accelerators literally slice one physical die into isolated hardware formations."]
+          [:p
+           "Yet on a consumer workstation, GPU virtualization is artificially broken. "
+           "SR-IOV and vGPU are fused off or gated behind enterprise licenses to protect data-center margins. "
+           "At the same time, serious GPU compute remains fractured across incompatible silos: CUDA on NVIDIA, ROCm on AMD, Metal on Apple Silicon, and a lowest-common-denominator WebGPU subset everywhere else. "
+           "As we traced in "
+           [:a {:href "/blog/cuda-n-rocM.blog"} "CUDA and ROCm: From BrookGPU to Chiplet Compute Fabrics"]
+           ", an execution model can outlast hardware generations, but only if it exposes memory hierarchy, synchronization, and matrix hardware honestly."]
+
+          [:h2 "Why WebGPU Is Necessary, But Not Enough"]
+          [:p
+           "In "
+           [:a {:href "/blog/dao-nao-wgpu-triangle-tutorial.blog"} "dao.nao.wgpu"]
+           ", we reframed WebGPU directly as a "
+           [:code "dao.stream"]
+           " boundary. "
+           "That single move already unlocks stream-level GPU virtualization for graphics and portable compute: multiple local processes, "
+           [:code "Yin.VM"]
+           " continuations, or remote nodes can multiplex a single consumer GPU over "
+           [:code "dao.stream"]
+           " without SR-IOV or vendor vGPU licenses."]
+          [:p
+           "For rendering, simulations, and local edge inference, "
+           [:code "dao.nao.wgpu"]
+           " is remarkably capable. "
+           "Still, the WebGPU specification was designed first for untrusted browser tabs, not for saturating bare-metal AI and HPC silicon. "
+           "Four hard walls separate WebGPU from CUDA and ROCm:"]
+          [:ul.bulleted
+           [:li
+            [:strong "Matrix and Tensor Units:"]
+            " Hardware tensor instructions (Tensor Cores, AMD Matrix Cores, FP8/FP4, async bulk tensor copies like TMA) are either experimental or absent from core WGSL, yet they account for the majority of FLOPS on modern GPUs."]
+           [:li
+            [:strong "Pointers and Precision:"]
+            " WGSL intentionally forbids raw 64-bit device pointers and pointer chasing, making sparse graphs and custom device allocators awkward, and core WGSL lacks native FP64 for scientific computing."]
+           [:li
+            [:strong "Single Queue and No Fabric:"]
+            " WebGPU exposes a single logical queue per device with no peer-to-peer memory transfers (NVLink, XGMI, GPUDirect RDMA) or multi-GPU collective primitives (NCCL, RCCL)."]
+           [:li
+            [:strong "Mandatory Browser Bounds Checks:"]
+            " WebGPU's robustness guarantees inject bounds checks that cost real throughput in tight inner compute loops unless disabled through native extensions."]]
+          [:p
+           "Vulkan Compute with SPIR-V closes several of those low-level gaps (raw device pointers, cooperative matrices, multiple async queues, FP64), and SYCL offers a single-source C++ frontend. "
+           "Yet neither unifies local command queues, hardware capability discovery, capability-metered virtualization, and multi-node tensor fabrics under one open ABI."]
+
+          [:h2 "Enter dao.nao.zhen (阵): The Parallel Formation"]
+          [:p
+           "In Chinese, "
+           [:strong "zhèn (阵)"]
+           " carries two meanings at once. "
+           "It is the root of "
+           [:em "jǔzhèn"]
+           " (矩阵, matrix), and in classical and Taoist usage it means a synchronized formation in which thousands of individual units act as a single disciplined whole. "
+           "Sitting cleanly alongside "
+           [:code "dao.nao.wgpu"]
+           " under the "
+           [:code "dao.nao.*"]
+           " computation namespace, "
+           [:strong "dao.nao.zhen"]
+           " is an open, stream-native compute formation contract built on "
+           [:code "datom.world"]
+           "."]
+          [:p
+           "The core insight is simple: GPUs are already asynchronous command-stream processors. "
+           "CUDA streams, CUDA Graphs, Vulkan command buffers, and Metal command encoders are all ad-hoc versions of an append-only causal log with fences. "
+           "By elevating that command stream into a first-class "
+           [:code "dao.stream"]
+           " contract ("
+           [:code ":dao.stream/type :dao.stream/zhen"]
+           "), three layers that vendor stacks bolt together separately collapse into one hourglass waist:"]
+          [:ol
+           [:li
+            [:strong "Single-GPU Asynchronous Execution:"]
+            " Explicit compute and DMA transfer queues, causal wait/signal fences, and frozen reusable execution DAGs ("
+            [:code ":dao.nao.zhen/graph"]
+            ") expressed as plain, canonical data."]
+           [:li
+            [:strong "Multi-GPU and Multi-Node Fabrics:"]
+            " Peer-to-peer transfers ("
+            [:code ":dao.nao.zhen/transfer"]
+            ") and collectives ("
+            [:code ":dao.nao.zhen/collect"]
+            " for all-reduce, all-gather, reduce-scatter, and broadcast) speak the exact same stream semantics whether the transport underneath is NVLink, PCIe P2P, RDMA, or "
+            [:code "dao.stream.remote"]
+            " over WireGuard."]
+           [:li
+            [:strong "Stream-Level GPU Virtualization:"]
+            " One host boundary owns the physical card, enforces a single VRAM and queue-credit ledger, and multiplexes callers governed by "
+            [:code "Shibi"]
+            " capability tokens and "
+            [:code "dao.lease"]
+            " budgets. A consumer RTX card becomes a shared, location-transparent compute resource across every machine on your network."]]
+
+          [:h2 "Four Design Rules So It Does Not Repeat OpenCL"]
+          [:p
+           "History is littered with portable GPU APIs that failed because they hid too much of the machine or added too much overhead. "
+           "To genuinely rival CUDA and ROCm while staying open and stream-native, "
+           [:code "dao.nao.zhen"]
+           " commits to four strict architectural rules:"]
+          [:h3 "1. Bulk Tensors Never Touch the Causal Log"]
+          [:p
+           "Mirroring the mutable-local, immutable-global split in "
+           [:code "dao.postgraphics"]
+           ", the "
+           [:code "dao.stream"]
+           " log carries only descriptors, content-addressed kernel digests, logical buffer handles, generation/revision proofs, and causal edges. "
+           "Multi-gigabyte weights and activations remain resident in device VRAM (or Apple Silicon unified memory) and move across devices only via explicit zero-copy DMA, P2P, or bulk transfer channels referenced by handle."]
+          [:h3 "2. Tiles and Memory Hierarchy Are First-Class IR"]
+          [:p
+           "OpenCL failed to keep pace with modern AI because it treated GPUs as flat grids of scalar threads. "
+           "Modern peak throughput comes from matrix tiles and explicit staging across memory scopes (global VRAM, on-chip shared SRAM/LDS, and registers). "
+           "In "
+           [:code "dao.nao.zhen"]
+           ", kernels live as portable, tile-aware "
+           [:code "uAST"]
+           " or MLIR datoms in "
+           [:code "dao.space"]
+           ", with first-class "
+           [:code "tile-mma"]
+           " ops, subgroup collectives, and async bulk copies. "
+           "Instead of forcing every device onto WGSL, each node's edge compiler lowers the same canonical IR directly to native PTX on NVIDIA, AMDGPU ISA on AMD, Metal AIR on Apple Silicon, or SPIR-V on Vulkan."]
+          [:h3 "3. Capability Discovery Over Lowest Common Denominator"]
+          [:p
+           "Opening a formation via "
+           [:code "dao.nao.zhen/open-zhen!"]
+           " returns immediately and deposits a "
+           [:code ":dao.nao.zhen/ready"]
+           " fact carrying explicit hardware capability datoms ("
+           [:code ":bf16"]
+           ", "
+           [:code ":fp8"]
+           ", "
+           [:code ":tensor-mma"]
+           ", "
+           [:code ":async-copy"]
+           ", "
+           [:code ":unified-memory"]
+           ", "
+           [:code ":f64"]
+           ", supported tile shapes, and peer fabric links). "
+           "Upstream lowering interpreters (and AI schedule optimizers) query those datoms in "
+           [:code "dao.space"]
+           " to emit a Tensor Core schedule for an NVIDIA desktop GPU, a zero-copy unified-memory schedule for an Apple Silicon laptop, and a portable subgroup-tiled WGSL fallback for a browser node."]
+          [:h3 "4. Thin Native Edges, Pure Stream Semantics"]
+          [:p
+           "You cannot bypass closed GPU kernel drivers by wishing them away. "
+           "Rather than building a monolithic runtime, "
+           [:code "dao.nao.zhen"]
+           " places thin, implementation-private host seams at the bottom edge (CUDA Driver API/PTX, ROCm/HIP, Metal, Vulkan, and "
+           [:code "dao.nao.wgpu"]
+           ") while keeping every portable caller strictly on the stream. "
+           "A deterministic mock oracle ("
+           [:code "dao.nao.zhen.mock"]
+           ") interprets the exact same command and fact streams, so admission, revision discipline, VRAM accounting, and fault recovery are testable without physical GPUs."]
+
+          [:h2 "What a Formation Looks Like in Practice"]
+          [:p
+           "Imagine a personal infrastructure spanning a Linux workstation with a consumer NVIDIA GPU, a MacBook Pro with unified memory, and a remote Linux server. "
+           "Under traditional stacks, those three machines live in three incompatible worlds (CUDA, Metal, and CPU-only SSH). "
+           "Under "
+           [:code "dao.nao.zhen"]
+           ", each machine exposes its silicon as a capability-advertising stream boundary. "
+           "A "
+           [:code "Yin.VM"]
+           " workflow or AI agent on the laptop opens a "
+           [:code "dao.nao.zhen"]
+           " formation with a "
+           [:code "Shibi"]
+           " lease, queries "
+           [:code "dao.space"]
+           " for available "
+           [:code ":tensor-mma"]
+           " nodes, dispatches tile-level kernels to the workstation's GPU, and observes completion watermarks as ordinary stream facts."]
+          [:p
+           "Hardware vendors will continue to guard SR-IOV flags and ship proprietary libraries for their newest dies. "
+           "We do not need their permission to virtualize or unify parallel compute. "
+           "By treating the GPU as what it already is, an asynchronous formation of compute units driven by an append-only causal stream, "
+           [:code "dao.nao.zhen"]
+           " turns fragmented proprietary accelerators into one open, composable fabric."]
+          [:p
+           "For the full command vocabulary, capability datom schema, and phased rollout plan, see the "
+           [:code "docs/design/dao.nao.zhen.md"]
+           " design specification, and read "
+           [:a {:href "/blog/cuda-n-rocM.blog"} "CUDA and ROCm: From BrookGPU to Chiplet Compute Fabrics"]
+           " and "
+           [:a {:href "/blog/the-tao-architecture.blog"} "The Tao Architecture"]
+           " for the broader compute fabric context."]]]]}
