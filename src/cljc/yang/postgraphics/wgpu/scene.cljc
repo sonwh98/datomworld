@@ -1,6 +1,8 @@
 (ns yang.postgraphics.wgpu.scene
-  "Portable geometry and reference shading for scene contributors."
+  "Portable geometry, reference shading, and skin/morph/instanced prototype
+   lowering onto the canonical dao.nao.wgpu command vocabulary."
   (:require [dao.host.bytes :as bytes]
+            [dao.jing :as jing]
             #?(:cljd ["dart:math" :as math])))
 
 
@@ -37,59 +39,59 @@
 
 (defn mcos
   [x]
-  #?(:clj (Math/cos (double x))
+  #?(:cljd (math/cos (double x))
      :cljs (js/Math.cos (double x))
-     :cljd (math/cos (double x))))
+     :clj (Math/cos (double x))))
 
 
 (defn msin
   [x]
-  #?(:clj (Math/sin (double x))
+  #?(:cljd (math/sin (double x))
      :cljs (js/Math.sin (double x))
-     :cljd (math/sin (double x))))
+     :clj (Math/sin (double x))))
 
 
 (defn msqrt
   [x]
-  #?(:clj (Math/sqrt (double x))
+  #?(:cljd (math/sqrt (double x))
      :cljs (js/Math.sqrt (double x))
-     :cljd (math/sqrt (double x))))
+     :clj (Math/sqrt (double x))))
 
 
 (defn- mtan
   [x]
-  #?(:clj (Math/tan (double x))
+  #?(:cljd (math/tan (double x))
      :cljs (js/Math.tan (double x))
-     :cljd (math/tan (double x))))
+     :clj (Math/tan (double x))))
 
 
 (defn mabs
   [x]
-  #?(:clj (Math/abs (double x))
+  #?(:cljd (let [d (double x)] (if (< d 0.0) (- d) d))
      :cljs (js/Math.abs (double x))
-     :cljd (let [d (double x)] (if (< d 0.0) (- d) d))))
+     :clj (Math/abs (double x))))
 
 
 (defn mpow
   [x e]
-  #?(:clj (Math/pow (double x) (double e))
+  #?(:cljd (math/pow (double x) (double e))
      :cljs (js/Math.pow (double x) (double e))
-     :cljd (math/pow (double x) (double e))))
+     :clj (Math/pow (double x) (double e))))
 
 
 (defn mfloor
   [x]
-  #?(:clj (long (Math/floor (double x)))
+  #?(:cljd (.floor (double x))
      :cljs (js/Math.floor (double x))
-     :cljd (.floor (double x))))
+     :clj (long (Math/floor (double x)))))
 
 
 (defn mlog
   "Natural logarithm."
   [x]
-  #?(:clj (Math/log (double x))
+  #?(:cljd (math/log (double x))
      :cljs (js/Math.log (double x))
-     :cljd (math/log (double x))))
+     :clj (Math/log (double x))))
 
 
 (defn mexp
@@ -122,9 +124,9 @@
 
 
 (def PI
-  #?(:clj Math/PI
+  #?(:cljd math/pi
      :cljs js/Math.PI
-     :cljd math/pi))
+     :clj Math/PI))
 
 
 ;; ---------------------------------------------------------------------------
@@ -2067,3 +2069,747 @@
   (when-not (and (pos? width) (pos? height)) (reject! "Empty projection extent"))
   (let [[x y] (transform-point (matrix4->affine model) point)]
     [(- (/ (* 2.0 x) width) 1.0) (- (/ (* 2.0 y) height) 1.0)]))
+
+
+;; ---------------------------------------------------------------------------
+;; Portable little-endian binary packing for canonical dao.nao.wgpu buffers
+;; ---------------------------------------------------------------------------
+
+(defn- pow2
+  [e]
+  (cond
+    (zero? e) 1.0
+    (pos? e) (loop [k e acc 1.0]
+               (if (zero? k) acc (recur (dec k) (* acc 2.0))))
+    :else (loop [k (- e) acc 1.0]
+            (if (zero? k) acc (recur (dec k) (* acc 0.5))))))
+
+
+(defn- f32-bits
+  "IEEE-754 binary32 bit pattern (unsigned 32-bit integer) for finite double x."
+  [x]
+  (when-not (finite-number? x)
+    (reject! (str "Expected finite number for f32 buffer packing, observed " x)))
+  (let [d (double x)]
+    (if (zero? d)
+      0
+      (let [sign (if (< d 0.0) 1 0)
+            v (if (< d 0.0) (- d) d)
+            [e m] (loop [e 0 m v]
+                    (cond
+                      (>= m 2.0) (recur (inc e) (* m 0.5))
+                      (< m 1.0) (recur (dec e) (* m 2.0))
+                      :else [e m]))]
+        (cond
+          (> e 127)
+          ;; Clamp finite overflow to max finite f32
+          (+ (* sign 2147483648) (* 254 8388608) 8388607)
+
+          (< e -149)
+          (* sign 2147483648)
+
+          (< e -126)
+          (let [scaled (* v (pow2 149))
+                fl (int scaled)
+                frac (- scaled fl)
+                rounded (cond
+                          (> frac 0.5) (inc fl)
+                          (< frac 0.5) fl
+                          (odd? fl) (inc fl)
+                          :else fl)]
+            (+ (* sign 2147483648) rounded))
+
+          :else
+          (let [scaled (* (- m 1.0) 8388608.0)
+                fl (int scaled)
+                frac (- scaled fl)
+                rounded (cond
+                          (> frac 0.5) (inc fl)
+                          (< frac 0.5) fl
+                          (odd? fl) (inc fl)
+                          :else fl)
+                [exp' frac'] (if (= rounded 8388608)
+                               [(+ e 128) 0]
+                               [(+ e 127) rounded])]
+            (+ (* sign 2147483648) (* exp' 8388608) frac')))))))
+
+
+(defn- push-u16-le!
+  [acc v]
+  (let [n (int v)]
+    (-> acc
+        (conj! (mod n 256))
+        (conj! (mod (quot n 256) 256)))))
+
+
+(defn- push-u32-le!
+  [acc v]
+  (let [b0 (mod v 256)
+        v1 (quot v 256)
+        b1 (mod v1 256)
+        v2 (quot v1 256)
+        b2 (mod v2 256)
+        b3 (mod (quot v2 256) 256)]
+    (-> acc
+        (conj! b0)
+        (conj! b1)
+        (conj! b2)
+        (conj! b3))))
+
+
+(defn- push-f32-le!
+  [acc x]
+  (push-u32-le! acc (f32-bits x)))
+
+
+(defn pack-f32-bytes
+  "Pack a sequence of finite numbers as little-endian IEEE-754 binary32 bytes."
+  [xs]
+  (bytes/from-vector
+    (persistent!
+      (reduce push-f32-le! (transient []) xs))))
+
+
+(defn mat4-transpose
+  "Transpose a column-major 16-vec matrix."
+  [m]
+  (vec (for [i (range 16)]
+         (double (nth m (+ (quot i 4) (* 4 (mod i 4))))))))
+
+
+;; ---------------------------------------------------------------------------
+;; P4-R5: Skin, morph, and instanced prototype lowering onto dao.nao.wgpu
+;; ---------------------------------------------------------------------------
+
+(defn pack-joint-matrices
+  "Pack a sequence of column-major 16-vec skin matrices (posed * inverse-bind)
+   into a host byte array for a read-only storage buffer. Each joint occupies
+   128 bytes: pose mat4x4f (64 bytes) followed by normal mat4x4f =
+   transpose(mat4-invert(pose)) (64 bytes)."
+  [matrices]
+  (when-not (and (sequential? matrices) (seq matrices))
+    (reject! "pack-joint-matrices requires a non-empty sequence of 16-vec matrices"))
+  (let [acc (reduce (fn [a m]
+                      (when-not (matrix-valid-numbers? m 16)
+                        (reject! "Each joint matrix must be a 16-element finite vector"))
+                      (let [nm (mat4-transpose (mat4-invert m))]
+                        (reduce push-f32-le!
+                                (reduce push-f32-le! a m)
+                                nm)))
+                    (transient [])
+                    matrices)]
+    (bytes/from-vector (persistent! acc))))
+
+
+(defn pack-instance-transforms
+  "Pack a sequence of per-instance placement transforms (column-major 16-vec
+   matrices or {:transform mat4} maps) into a 64-byte-per-instance host byte
+   array suitable for a :step :instance vertex buffer (4 float32x4 columns)."
+  [instances]
+  (when-not (and (sequential? instances) (seq instances))
+    (reject! "pack-instance-transforms requires a non-empty sequence of transforms"))
+  (let [acc (reduce (fn [a item]
+                      (let [m (if (map? item) (:transform item) item)]
+                        (when-not (matrix-valid-numbers? m 16)
+                          (reject! "Each instance transform must be a 16-element finite vector"))
+                        (reduce push-f32-le! a m)))
+                    (transient [])
+                    instances)]
+    (bytes/from-vector (persistent! acc))))
+
+
+(defn pack-camera-morph-uniforms
+  "Pack view-projection mat4 (64 bytes) + morph weight vec4 [w 0 0 0] (16 bytes)
+   = 80 bytes for the scene uniform buffer."
+  [view-proj morph-weight]
+  (when-not (matrix-valid-numbers? view-proj 16)
+    (reject! "view-proj must be a 16-element finite vector"))
+  (when-not (finite-number? morph-weight)
+    (reject! "morph-weight must be finite"))
+  (pack-f32-bytes (concat view-proj [(double morph-weight) 0.0 0.0 0.0])))
+
+
+(def skinned-vertex-layout
+  "Canonical vertex buffer layout (slot 0, 56 bytes/vertex) for skinned meshes:
+   pos:f32x3(0), normal:f32x3(12), uv:f32x2(24), joints:u16x4(32), weights:f32x4(40)."
+  {:stride 56
+   :step :vertex
+   :attrs [[0 0 :float32x3]
+           [1 12 :float32x3]
+           [2 24 :float32x2]
+           [3 32 :uint16x4]
+           [4 40 :float32x4]]})
+
+
+(def morph-delta-vertex-layout
+  "Canonical vertex buffer layout (slot 1, 12 bytes/vertex) for morph position deltas."
+  {:stride 12
+   :step :vertex
+   :attrs [[5 0 :float32x3]]})
+
+
+(def instance-transform-vertex-layout
+  "Canonical vertex buffer layout (slot 2, 64 bytes/instance) for instanced placement
+   mat4 columns."
+  {:stride 64
+   :step :instance
+   :attrs [[6 0 :float32x4]
+           [7 16 :float32x4]
+           [8 32 :float32x4]
+           [9 48 :float32x4]]})
+
+
+(def max-morph-targets
+  "Maximum number of morph targets supported by the canonical skin/morph/instanced shader."
+  1)
+
+
+(defn pack-prototype-mesh
+  "Pack a prototype primitive (from dao.gltf or scene) into canonical vertex,
+   morph-delta, and padded index byte arrays plus their WGPU vertex layouts.
+   Explicitly refuses primitives whose morph target count exceeds max-morph-targets."
+  [primitive]
+  (let [attrs (:attributes primitive)
+        positions (:position attrs)
+        vcount (count positions)
+        morph-targets (:morph-targets primitive)
+        _ (when-not (pos? vcount)
+            (reject! "Prototype primitive must have at least one vertex"))
+        _ (when (> (count morph-targets) max-morph-targets)
+            (reject! :unsupported-morph-target-count
+                     (str "Prototype primitive has " (count morph-targets)
+                          " morph targets; shader limit is " max-morph-targets)))
+        normals (:normal attrs)
+        uvs (:uv/set0 attrs)
+        joints (:skin/indices attrs)
+        weights (:skin/weights attrs)
+        morph-deltas (get-in morph-targets [0 :position])
+        indices (or (:indices primitive) (vec (range vcount)))
+        vbytes (loop [i 0
+                      acc (transient [])]
+                 (if (< i vcount)
+                   (let [[px py pz] (nth positions i)
+                         [nx ny nz] (if normals (nth normals i) [0.0 1.0 0.0])
+                         [u v] (if uvs (nth uvs i) [0.0 0.0])
+                         [j0 j1 j2 j3] (if joints (nth joints i) [0 0 0 0])
+                         [w0 w1 w2 w3] (if weights (nth weights i) [1.0 0.0 0.0 0.0])
+                         acc (-> acc
+                                 (push-f32-le! px) (push-f32-le! py) (push-f32-le! pz)
+                                 (push-f32-le! nx) (push-f32-le! ny) (push-f32-le! nz)
+                                 (push-f32-le! u) (push-f32-le! v)
+                                 (push-u16-le! j0) (push-u16-le! j1) (push-u16-le! j2) (push-u16-le! j3)
+                                 (push-f32-le! w0) (push-f32-le! w1) (push-f32-le! w2) (push-f32-le! w3))]
+                     (recur (inc i) acc))
+                   (bytes/from-vector (persistent! acc))))
+        mbytes (loop [i 0
+                      acc (transient [])]
+                 (if (< i vcount)
+                   (let [[dx dy dz] (if morph-deltas (nth morph-deltas i) [0.0 0.0 0.0])]
+                     (recur (inc i) (-> acc (push-f32-le! dx) (push-f32-le! dy) (push-f32-le! dz))))
+                   (bytes/from-vector (persistent! acc))))
+        max-idx (reduce max 0 indices)
+        short? (< max-idx 65536)
+        raw-idx (persistent!
+                  (reduce (if short? push-u16-le! push-u32-le!)
+                          (transient [])
+                          indices))
+        pad (mod (- (count raw-idx)) 4)
+        ibytes (bytes/from-vector (into raw-idx (repeat pad 0)))]
+    {:vertex-bytes vbytes
+     :vertex-layout skinned-vertex-layout
+     :morph-bytes mbytes
+     :morph-layout morph-delta-vertex-layout
+     :index-bytes ibytes
+     :index-format (if short? :uint16 :uint32)
+     :index-count (count indices)
+     :vertex-count vcount}))
+
+
+(defn skin-morph-instanced-wgsl
+  "Canonical WGSL shader for skinned, morphed, and instanced prototype draws.
+   Applies morph deltas BEFORE skinning (v11 §3.2), then weighted joint blend,
+   then per-instance placement transform, then view-projection."
+  []
+  (str
+    "struct Camera { view_proj: mat4x4f, morph_weight: vec4f };\n"
+    "struct Joint { pose: mat4x4f, normal: mat4x4f };\n"
+    "@group(0) @binding(0) var<uniform> camera: Camera;\n"
+    "@group(0) @binding(1) var<storage, read> joints: array<Joint>;\n"
+    "struct VertexOut {\n"
+    "  @builtin(position) position: vec4f,\n"
+    "  @location(0) normal: vec3f,\n"
+    "  @location(1) uv: vec2f,\n"
+    "};\n"
+    "@vertex fn vs_main(\n"
+    "  @location(0) pos: vec3f,\n"
+    "  @location(1) normal: vec3f,\n"
+    "  @location(2) uv: vec2f,\n"
+    "  @location(3) joint_ids: vec4u,\n"
+    "  @location(4) weights: vec4f,\n"
+    "  @location(5) morph_delta: vec3f,\n"
+    "  @location(6) inst0: vec4f,\n"
+    "  @location(7) inst1: vec4f,\n"
+    "  @location(8) inst2: vec4f,\n"
+    "  @location(9) inst3: vec4f\n"
+    ") -> VertexOut {\n"
+    "  let morphed = vec4f(pos + camera.morph_weight.x * morph_delta, 1.0);\n"
+    "  var skinned_p = vec3f(0.0);\n"
+    "  var skinned_n = vec3f(0.0);\n"
+    "  for (var i = 0u; i < 4u; i = i + 1u) {\n"
+    "    let j = joints[joint_ids[i]];\n"
+    "    skinned_p = skinned_p + weights[i] * (j.pose * morphed).xyz;\n"
+    "    skinned_n = skinned_n + weights[i] * (j.normal * vec4f(normal, 0.0)).xyz;\n"
+    "  }\n"
+    "  let inst_m = mat4x4f(inst0, inst1, inst2, inst3);\n"
+    "  let world_p = inst_m * vec4f(skinned_p, 1.0);\n"
+    "  let c0 = inst0.xyz;\n"
+    "  let c1 = inst1.xyz;\n"
+    "  let c2 = inst2.xyz;\n"
+    "  let cof0 = cross(c1, c2);\n"
+    "  let cof1 = cross(c2, c0);\n"
+    "  let cof2 = cross(c0, c1);\n"
+    "  let det = dot(c0, cof0);\n"
+    "  let inv_det = select(1.0 / det, 1.0, abs(det) < 1e-12);\n"
+    "  let inv_t = mat3x3f(cof0, cof1, cof2) * inv_det;\n"
+    "  let world_n = normalize(inv_t * skinned_n);\n"
+    "  return VertexOut(camera.view_proj * world_p, world_n, uv);\n"
+    "}\n"
+    "@fragment fn fs_main(in: VertexOut) -> @location(0) vec4f {\n"
+    "  let n = normalize(in.normal);\n"
+    "  let l = normalize(vec3f(0.4, 0.8, 0.45));\n"
+    "  let ndl = max(dot(n, l), 0.15);\n"
+    "  return vec4f(vec3f(ndl), 1.0);\n"
+    "}\n"))
+
+
+(defn- inc-revision
+  [[lo hi]]
+  (let [lo' (inc (long lo))]
+    (if (>= lo' 4294967296)
+      [0 (inc (long hi))]
+      [lo' (long hi)])))
+
+
+(defn- mat4-linear-det
+  "Determinant of the upper-left 3x3 linear block of a column-major 16-vec
+   placement transform (or {:transform mat4} map)."
+  [m]
+  (let [m (if (map? m) (:transform m) m)
+        a00 (double (nth m 0))  a10 (double (nth m 1))  a20 (double (nth m 2))
+        a01 (double (nth m 4))  a11 (double (nth m 5))  a21 (double (nth m 6))
+        a02 (double (nth m 8))  a12 (double (nth m 9))  a22 (double (nth m 10))]
+    (+ (* a00 (- (* a11 a22) (* a21 a12)))
+       (* (- a01) (- (* a10 a22) (* a20 a12)))
+       (* a02 (- (* a10 a21) (* a20 a11))))))
+
+
+(def ^:private material-appearance-keys
+  [:alpha-mode :base-color-factor :metallic :roughness
+   :base-color-texture :metallic-roughness-texture :normal-texture :occlusion-texture
+   :emissive-factor :emissive-strength :clearcoat :transmission :sheen])
+
+
+(defn- buffer-put-cmd
+  ([epoch req id usage data]
+   (buffer-put-cmd epoch req id usage data [1 0] nil nil))
+  ([epoch req id usage data next-rev generation expected-rev]
+   (cond-> {:dao.nao.wgpu/op :dao.nao.wgpu/resource
+            :dao.nao.wgpu/action :put
+            :dao.nao.wgpu/epoch epoch
+            :dao.nao.wgpu/request [req 0]
+            :dao.nao.wgpu/id id
+            :dao.nao.wgpu/kind :buffer
+            :dao.nao.wgpu/size (bytes/length data)
+            :dao.nao.wgpu/usage (conj usage :copy-dst)
+            :dao.nao.wgpu/next-revision next-rev
+            :dao.nao.wgpu/data data}
+     (some? generation) (assoc :dao.nao.wgpu/generation generation)
+     (some? expected-rev) (assoc :dao.nao.wgpu/expected-revision expected-rev))))
+
+
+(defn- resolve-attachment-target
+  [target versions write?]
+  (if (map? target)
+    (let [rid (:resource target)
+          prior (get versions rid)
+          gen (or (:generation prior) (:generation target))
+          expected (or (:dao.nao.wgpu/expected-revision target)
+                       (:revision prior)
+                       (:revision target)
+                       [1 0])
+          next-rev (or (:dao.nao.wgpu/next-revision target)
+                       (when write? (inc-revision expected)))
+          resolved (cond-> (assoc target :generation gen)
+                     write? (-> (dissoc :revision)
+                                (assoc :dao.nao.wgpu/expected-revision expected
+                                       :dao.nao.wgpu/next-revision next-rev))
+                     (not write?) (assoc :revision expected))
+          versions' (if (and rid gen (or next-rev expected))
+                      (assoc versions rid {:generation gen :revision (or next-rev expected)})
+                      versions)]
+      [resolved versions'])
+    [target versions]))
+
+
+(defn lower-prototype-draw
+  "Lower a skinned, morphed, and instanced prototype draw onto the existing
+   canonical dao.nao.wgpu command vocabulary (ZERO host ABI additions).
+
+   When :shared-prototype is provided ({:vertices-ref :morph-ref :indices-ref
+   :index-format :index-count}), the prototype's geometry buffers are reused
+   rather than re-uploaded.
+
+   When :emit-pass? is false, emits only resource/program upload commands and
+   returns :render-op so callers can batch multiple draws into a single pass.
+
+   Threads :resource-versions (or :versions), a map of
+   {resource-id {:generation g :revision [lo hi]}}, emitting update puts with
+   :generation, :expected-revision, and consecutive :next-revision when a
+   resource ID is already live on the device.
+
+   Returns {:commands [...] :render-op {...} :next-request n :next-generation g
+            :resource-versions {...} :prototype-refs {...} :program-id ...
+            :instance-count k :index-count m :diagnostics [...]}."
+  [{:keys [epoch request-start generation-start id-prefix primitive skin-matrices
+           morph-weight instances view-proj color-target color-format color-load
+           depth-target depth-format depth-load depth-store clear-color surface
+           attempt present? shared-prototype program-id emit-program? emit-pass?
+           resource-versions versions material double-sided? double-sided
+           source node-path]
+    :or {epoch 1
+         request-start 1
+         generation-start 1
+         id-prefix "scene"
+         morph-weight 0.0
+         color-target :surface
+         color-format :rgba8unorm
+         color-load :clear
+         depth-format :depth32float
+         depth-load :clear
+         depth-store :store
+         clear-color [0.0 0.0 0.0 1.0]
+         present? false
+         emit-program? true
+         emit-pass? true}}]
+  (let [skin-mats (if (seq skin-matrices) skin-matrices [(identity-mat4)])
+        inst-mats (if (seq instances) instances [(identity-mat4)])
+        vp (or view-proj (identity-mat4))
+        pfx (if (keyword? id-prefix) (name id-prefix) (str id-prefix))
+        lid (fn [suffix] (keyword pfx suffix))
+        prog-id (or program-id (lid "skin-morph-program"))
+        req (atom request-start)
+        next-req! (fn [] (let [r @req] (swap! req inc) r))
+        gen (atom generation-start)
+        next-gen! (fn [] (let [g @gen] (swap! gen inc) g))
+        ver-state (atom (or resource-versions versions {}))
+        put-buf! (fn [id usage data]
+                   (let [prior (get @ver-state id)
+                         next-rev (if prior (inc-revision (:revision prior)) [1 0])
+                         new-gen (next-gen!)
+                         cmd (buffer-put-cmd epoch (next-req!) id usage data next-rev
+                                             (:generation prior) (:revision prior))]
+                     (swap! ver-state assoc id {:generation new-gen :revision next-rev})
+                     [cmd {:resource id :generation new-gen :revision next-rev}]))
+        [proto-cmds proto-refs]
+        (if shared-prototype
+          [[] shared-prototype]
+          (let [packed (pack-prototype-mesh primitive)
+                [v-cmd v-ref] (put-buf! (lid "vertices") #{:vertex} (:vertex-bytes packed))
+                [m-cmd m-ref] (put-buf! (lid "morph") #{:vertex} (:morph-bytes packed))
+                [i-cmd i-ref] (put-buf! (lid "indices") #{:index} (:index-bytes packed))]
+            [[v-cmd m-cmd i-cmd]
+             {:vertices-ref v-ref
+              :morph-ref m-ref
+              :indices-ref i-ref
+              :index-format (:index-format packed)
+              :index-count (:index-count packed)}]))
+        cam-bytes (pack-camera-morph-uniforms vp morph-weight)
+        joints-bytes (pack-joint-matrices skin-mats)
+        inst-bytes (pack-instance-transforms inst-mats)
+        [cam-cmd cam-ref] (put-buf! (lid "camera-morph") #{:uniform} cam-bytes)
+        [joints-cmd joints-ref] (put-buf! (lid "joints") #{:storage} joints-bytes)
+        [inst-cmd inst-ref] (put-buf! (lid "instances") #{:vertex} inst-bytes)
+        mat (or material (when (map? (:material primitive)) (:material primitive)))
+        is-double-sided? (boolean (or double-sided? double-sided
+                                      (:double-sided? mat) (:double-sided mat)
+                                      (:double-sided? primitive) (:double-sided primitive)))
+        dets (mapv mat4-linear-det inst-mats)
+        neg-dets? (every? neg? dets)
+        pos-or-zero-dets? (every? #(>= % 0.0) dets)
+        mixed-winding? (and (not neg-dets?) (not pos-or-zero-dets?))
+        front-face (if neg-dets? :cw :ccw)
+        cull (if is-double-sided? :none :back)
+        prog-cmds (if emit-program?
+                    (let [wgsl (skin-morph-instanced-wgsl)]
+                      [{:dao.nao.wgpu/op :dao.nao.wgpu/program
+                        :dao.nao.wgpu/epoch epoch
+                        :dao.nao.wgpu/request [(next-req!) 0]
+                        :dao.nao.wgpu/id prog-id
+                        :dao.nao.wgpu/wgsl wgsl
+                        :dao.nao.wgpu/digest (jing/blake3 wgsl)
+                        :dao.nao.wgpu/bindings [[[0 0] :uniform #{:vertex} {}]
+                                                [[0 1] :read-only-storage #{:vertex} {}]]
+                        :dao.nao.wgpu/vertex [skinned-vertex-layout
+                                              morph-delta-vertex-layout
+                                              instance-transform-vertex-layout]}])
+                    [])
+        render-op {:program prog-id
+                   :entry {:vertex "vs_main" :fragment "fs_main"}
+                   :state (cond-> {:topology :triangle-list
+                                   :cull cull
+                                   :front-face front-face
+                                   :targets [{:format color-format}]}
+                            depth-target
+                            (assoc :depth-stencil {:format depth-format
+                                                   :compare :less
+                                                   :write? true}))
+                   :vertices {0 (:vertices-ref proto-refs)
+                              1 (:morph-ref proto-refs)
+                              2 inst-ref}
+                   :index (assoc (:indices-ref proto-refs) :format (:index-format proto-refs))
+                   :bind {[0 0] cam-ref
+                          [0 1] joints-ref}
+                   :dao.nao.wgpu/stencil-reference 0
+                   :draw {:indexed? true
+                          :count (:index-count proto-refs)
+                          :instances (count inst-mats)}}
+        pass-cmds (if emit-pass?
+                    (let [[final-color v1] (resolve-attachment-target color-target @ver-state true)
+                          [final-depth v2] (if depth-target
+                                             (resolve-attachment-target depth-target v1 true)
+                                             [nil v1])
+                          _ (reset! ver-state v2)
+                          color-att (cond-> {:target final-color
+                                             :load color-load
+                                             :store :store}
+                                      (= :clear color-load)
+                                      (assoc :clear (mapv double clear-color)))
+                          depth-att (when final-depth
+                                      (cond-> {:target final-depth
+                                               :depth-load depth-load
+                                               :depth-store depth-store}
+                                        (= :clear depth-load)
+                                        (assoc :depth-clear 1.0)))
+                          pass-step (cond-> {:kind :render
+                                             :colors [color-att]
+                                             :ops [render-op]}
+                                      depth-att
+                                      (assoc :depth-stencil depth-att))]
+                      [(cond-> {:dao.nao.wgpu/op :dao.nao.wgpu/pass
+                                :dao.nao.wgpu/epoch epoch
+                                :dao.nao.wgpu/request [(next-req!) 0]
+                                :dao.nao.wgpu/steps [pass-step]
+                                :dao.nao.wgpu/present? (boolean present?)}
+                         attempt (assoc :dao.nao.wgpu/attempt attempt)
+                         surface (assoc :dao.nao.wgpu/surface surface))])
+                    [])
+        diag-source (or source :scene/gltf)
+        diag-path (or node-path [:prototype])
+        approx-fields (when mat
+                        (vec (filter #(contains? mat %) material-appearance-keys)))
+        diags (cond-> []
+                (seq approx-fields)
+                (conj {:stage :lowering
+                       :source diag-source
+                       :node-path diag-path
+                       :requirement :appearance
+                       :reason :material-appearance-approximated
+                       :evidence (cond-> {:shader :skin-morph-instanced-wgsl
+                                          :double-sided? is-double-sided?
+                                          :cull cull
+                                          :front-face front-face
+                                          :approximated-fields approx-fields}
+                                   (:material/id mat) (assoc :material-id (:material/id mat))
+                                   (:alpha-mode mat) (assoc :alpha-mode (:alpha-mode mat)))})
+                mixed-winding?
+                (conj {:stage :lowering
+                       :source diag-source
+                       :node-path diag-path
+                       :requirement :winding
+                       :reason :mixed-instance-winding
+                       :evidence {:determinants dets
+                                  :front-face front-face
+                                  :cull cull}}))
+        cmds (-> proto-cmds
+                 (conj cam-cmd joints-cmd inst-cmd)
+                 (into prog-cmds)
+                 (into pass-cmds))]
+    {:commands cmds
+     :render-op render-op
+     :next-request @req
+     :next-generation @gen
+     :resource-versions @ver-state
+     :prototype-refs proto-refs
+     :program-id prog-id
+     :instance-count (count inst-mats)
+     :index-count (:index-count proto-refs)
+     :diagnostics diags}))
+
+
+(defn lower-gltf-scene
+  "Lower an admitted dao.gltf asset and its evaluated frame (from dao.gltf/evaluate)
+   into canonical dao.nao.wgpu commands, sharing prototype buffers across repeated
+   instances of the same mesh primitive and batching all draws into a single render
+   pass so color and depth attachments are preserved across every draw.
+
+   Preserves all primitives of every mesh node and uses each unskinned node's
+   sampled world transform as its default placement. Explicitly refuses primitives
+   exceeding max-morph-targets.
+
+   opts:
+     :epoch             u32 epoch (default 1)
+     :request-start     starting request sequence (default 1)
+     :generation-start  starting resource generation (default 1)
+     :resource-versions optional map {resource-id {:generation g :revision [lo hi]}}
+                        threaded across frames on the same device
+     :versions          alias for :resource-versions
+     :view-proj         16-vec camera view-projection matrix
+     :placements        optional map {mesh-index [mat4 ...] or node-id [mat4 ...]} for bulk instancing
+     :color-target      target ref or :surface (default :surface)
+     :color-format      default :rgba8unorm
+     :color-load        :clear (default) or :load
+     :clear-color       RGBA clear color when color-load is :clear (default [0 0 0 1])
+     :depth-target      optional depth attachment ref
+     :depth-format      default :depth32float
+     :depth-load        :clear (default) or :load
+     :depth-store       :store (default) or :discard
+     :surface           optional surface target ref
+     :attempt           optional frame attempt
+     :present?          boolean (default false)
+     :emit-program?     boolean (default true)"
+  [asset evaluated {:keys [epoch request-start generation-start resource-versions versions
+                           view-proj placements color-target color-format color-load
+                           clear-color depth-target depth-format depth-load depth-store
+                           surface attempt present? emit-program?]
+                    :or {epoch 1
+                         request-start 1
+                         generation-start 1
+                         color-target :surface
+                         color-format :rgba8unorm
+                         color-load :clear
+                         clear-color [0.0 0.0 0.0 1.0]
+                         depth-format :depth32float
+                         depth-load :clear
+                         depth-store :store
+                         present? false
+                         emit-program? true}}]
+  (let [mesh-nodes (filterv #(some? (:mesh %)) (:nodes asset))
+        draw-items (vec (for [node mesh-nodes
+                              :let [proto (nth (:prototypes asset) (:mesh node))
+                                    prims (:primitives proto)]
+                              prim prims]
+                          {:node node :proto proto :prim prim}))
+        shared-prog-id :scene/skin-morph-program
+        materials (:materials asset [])
+        asset-source (or (:source asset) :scene/gltf)]
+    (loop [items (seq draw-items)
+           req request-start
+           gen generation-start
+           cur-versions (or resource-versions versions {})
+           emitted-prog? false
+           proto-cache {}
+           all-cmds []
+           render-ops []
+           draws []
+           diags []]
+      (if-let [{:keys [node proto prim]} (first items)]
+        (let [ni (:index node)
+              mi (:mesh node)
+              pi (:primitive-index prim 0)
+              cache-key [mi pi]
+              si (:skin node)
+              smats (when (some? si) (nth (:skin-matrices evaluated) si))
+              mw-vec (or (get-in evaluated [:primitives ni :morph-weights])
+                         (:weights node)
+                         (:weights proto)
+                         [])
+              _ (when (> (count (:morph-targets prim)) max-morph-targets)
+                  (reject! :unsupported-morph-target-count
+                           (str "Primitive " mi ":" pi " has " (count (:morph-targets prim))
+                                " morph targets; shader limit is " max-morph-targets)))
+              mw (double (or (first mw-vec) 0.0))
+              node-world (or (get-in evaluated [:node-transforms ni])
+                             (get-in evaluated [:primitives ni :transform])
+                             (identity-mat4))
+              insts (or (get placements mi)
+                        (get placements (:id node))
+                        [(if (some? si) (identity-mat4) node-world)])
+              mat (when (some? (:material prim))
+                    (nth materials (:material prim) nil))
+              shared (get proto-cache cache-key)
+              id-prefix (str "gltf-n" ni "-p" pi)
+              res (lower-prototype-draw
+                    {:epoch epoch
+                     :request-start req
+                     :generation-start gen
+                     :resource-versions cur-versions
+                     :id-prefix id-prefix
+                     :primitive prim
+                     :material mat
+                     :source asset-source
+                     :node-path [:nodes ni :primitives pi]
+                     :skin-matrices smats
+                     :morph-weight mw
+                     :instances insts
+                     :view-proj view-proj
+                     :color-target color-target
+                     :color-format color-format
+                     :depth-target depth-target
+                     :depth-format depth-format
+                     :shared-prototype shared
+                     :program-id shared-prog-id
+                     :emit-program? (and emit-program? (not emitted-prog?))
+                     :emit-pass? false})]
+          (recur (next items)
+                 (:next-request res)
+                 (:next-generation res)
+                 (:resource-versions res)
+                 true
+                 (if shared proto-cache (assoc proto-cache cache-key (:prototype-refs res)))
+                 (into all-cmds (:commands res))
+                 (conj render-ops (:render-op res))
+                 (conj draws {:node-id (:id node)
+                              :node-index ni
+                              :mesh-index mi
+                              :primitive-index pi
+                              :instance-count (:instance-count res)
+                              :index-count (:index-count res)})
+                 (into diags (:diagnostics res))))
+        (let [[final-color v1] (if (seq render-ops)
+                                 (resolve-attachment-target color-target cur-versions true)
+                                 [color-target cur-versions])
+              [final-depth final-versions] (if (and (seq render-ops) depth-target)
+                                             (resolve-attachment-target depth-target v1 true)
+                                             [depth-target v1])
+              color-att (cond-> {:target final-color
+                                 :load color-load
+                                 :store :store}
+                          (= :clear color-load)
+                          (assoc :clear (mapv double clear-color)))
+              depth-att (when final-depth
+                          (cond-> {:target final-depth
+                                   :depth-load depth-load
+                                   :depth-store depth-store}
+                            (= :clear depth-load)
+                            (assoc :depth-clear 1.0)))
+              pass-cmd (when (seq render-ops)
+                         (cond-> {:dao.nao.wgpu/op :dao.nao.wgpu/pass
+                                  :dao.nao.wgpu/epoch epoch
+                                  :dao.nao.wgpu/request [req 0]
+                                  :dao.nao.wgpu/steps [(cond-> {:kind :render
+                                                                :colors [color-att]
+                                                                :ops render-ops}
+                                                         depth-att
+                                                         (assoc :depth-stencil depth-att))]
+                                  :dao.nao.wgpu/present? (boolean present?)}
+                           attempt (assoc :dao.nao.wgpu/attempt attempt)
+                           surface (assoc :dao.nao.wgpu/surface surface)))
+              final-cmds (if pass-cmd (conj all-cmds pass-cmd) all-cmds)
+              final-req (if pass-cmd (inc req) req)]
+          {:commands final-cmds
+           :next-request final-req
+           :next-generation gen
+           :resource-versions final-versions
+           :draws draws
+           :prototypes-uploaded (count proto-cache)
+           :diagnostics diags})))))
