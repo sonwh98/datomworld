@@ -63,7 +63,9 @@
         attachment? (contains? envelope :dao.stream/identity)
         mode (get stripped ::mode (if attachment? :attach :create))
         type (:dao.stream/type envelope)]
-    (fields! stripped #{::mode ::retention ::boundary} path)
+    (fields! stripped #{::mode ::retention ::boundary ::single-writer?} path)
+    (when (contains? stripped ::single-writer?)
+      (check! (boolean? (::single-writer? stripped)) ::invalid-stream (conj path ::single-writer?)))
     (check! (and (stream/valid-envelope? envelope)
                  (= attachment? (= :attach mode))
                  (case mode
@@ -76,7 +78,8 @@
              :retention (get stripped ::retention
                              (when (#{:dao.stream/memory-log :dao.stream/journal} type)
                                :complete))}
-      (contains? stripped ::boundary) (assoc :boundary (::boundary stripped)))))
+      (contains? stripped ::boundary) (assoc :boundary (::boundary stripped))
+      (true? (::single-writer? stripped)) (assoc :single-writer? true))))
 
 
 (defn- payload
@@ -289,23 +292,33 @@
   (set (map :stream (mapcat direction interpreters))))
 
 
+(defn- output-writer-counts
+  [interpreters]
+  (frequencies (map :stream (mapcat :out interpreters))))
+
+
 (defn- validate-topology!
   [{:keys [streams interpreters interpreter-order]}]
   (let [order (forward-order interpreters)
         ins (stream-ids (vals interpreters) :in)
         outs (stream-ids (vals interpreters) :out)
+        out-counts (output-writer-counts (vals interpreters))
         edges (reduce (fn [edges {:keys [in out]}]
                         (reduce (fn [e p] (update e (:stream p) (fnil into #{}) (map :stream out)))
                                 edges in))
                       {} (vals interpreters))]
     (check! order ::cycle-detected [:interpreter-order])
     (check! (= order interpreter-order) ::invalid-order [:interpreter-order])
-    (doseq [[id {:keys [mode boundary]}] streams]
+    (doseq [[id {:keys [mode boundary single-writer?]}] streams]
       (check! (if (= mode :create)
                 (and (or (contains? ins id) (= boundary :egress))
                      (or (contains? outs id) (= boundary :ingress)))
                 (or (contains? ins id) (contains? outs id)))
               ::unused-stream [:streams id])
+      (when single-writer?
+        (let [writer-count (+ (if (= boundary :ingress) 1 0)
+                              (get out-counts id 0))]
+          (check! (<= writer-count 1) ::multiple-writers [:streams id])))
       (when (= boundary :egress)
         (check! (not-any? #(= :ingress (get-in streams [% :boundary])) (reachable edges id))
                 ::boundary-feedback-cycle [:streams id])))
@@ -370,13 +383,14 @@
     (fields! ir #{:version :streams :interpreters :interpreter-order} [])
     (check! (and (= 1 (:version ir)) (map? (:streams ir)) (map? (:interpreters ir))
                  (vector? (:interpreter-order ir))) ::invalid-root [])
-    (doseq [[id {:keys [aliases envelope retention boundary mode] :as declaration}] (:streams ir)]
+    (doseq [[id {:keys [aliases envelope retention boundary mode single-writer?] :as declaration}] (:streams ir)]
       (let [path [:streams id]]
-        (fields! declaration #{:id :aliases :mode :envelope :retention :boundary} path)
+        (fields! declaration #{:id :aliases :mode :envelope :retention :boundary :single-writer?} path)
         (check! (and (keyword? id) (= id (:id declaration))
                      (set? aliases) (every? keyword? aliases)
                      (= id (first (sort alias-order aliases)))
                      (contains? #{nil :ingress :egress} boundary)
+                     (or (nil? single-writer?) (boolean? single-writer?))
                      (or (nil? retention) (contains? retention-policy retention))
                      (not (and (= retention :complete)
                                (= :dao.stream/ringbuffer (:dao.stream/type envelope)))))
@@ -475,12 +489,12 @@
 
 
 (defn- boundary-writer
-  [handle fenced]
+  [descriptor-handle writer-handle fenced]
   (reify
 
     stream/IDaoStreamDescriptor
 
-    (descriptor [_] (stream/descriptor handle))
+    (descriptor [_] (stream/descriptor descriptor-handle))
 
 
     stream/IDaoStreamWriter
@@ -489,7 +503,7 @@
       [_ value]
       (if @fenced
         {:dao.stream/outcome :dao.stream/closed}
-        (stream/append! handle value)))))
+        (stream/append! writer-handle value)))))
 
 
 (defn- boundary-reader
@@ -563,16 +577,31 @@
                               (contains? inputs sid) (not (contains? outputs sid))
                               (nil? (get-in streams [sid :boundary])))))
                 ::invalid-boundary-writer path)))
-    (doseq [[sid {:keys [mode retention envelope boundary] :as declaration}] streams]
+    (doseq [[sid {:keys [mode retention envelope boundary single-writer?] :as declaration}] streams]
       (let [t (transport opts declaration)
-            path [:streams sid]]
+            path [:streams sid]
+            writer? (or (contains? outputs sid) (= :ingress boundary))
+            writers-map (:writers t)]
         (check! (and (callable? (get t (mode-op mode)))
                      (set? (:retention-classes t))
+                     (or (nil? writers-map) (map? writers-map))
                      (every? #(boolean? (get t %))
                              [:clean-failure? :durable-identity? :immediately-readable?
                               :requires-remote-evidence?])
                      (or (nil? retention) (contains? (:retention-classes t) retention)))
                 ::invalid-transport path)
+        (when (and single-writer? writer?)
+          (check! (contains? writers-map sid) ::missing-writer-authority path))
+        (when (and (map? writers-map) (contains? writers-map sid))
+          (let [injected (get writers-map sid)]
+            (check! (stream/writer? injected) ::invalid-handle path)
+            (when (stream/descriptor? injected)
+              (let [d (stream/descriptor injected)]
+                (check! (and (stream-ok? d)
+                             (some? (:dao.stream/identity d))
+                             (or (not= :attach mode)
+                                 (= (:dao.stream/identity envelope) (:dao.stream/identity d))))
+                        ::identity-mismatch path)))))
         (when (= :open mode)
           (check! (callable? (get-in opts [:backends (:dao.stream.journal/backend-id envelope)]))
                   ::missing-backend path))
@@ -623,19 +652,25 @@
 
 (defn- bind-stream
   [opts readers writers sid declaration entry]
-  (let [{:keys [handle identity]} entry
+  (let [{:keys [handle identity capabilities]} entry
         {:keys [boundary]} declaration
         {:keys [settlement-stream finite]} (get-in opts [:boundary-writers sid])
         path [:streams sid]
         reader? (or (contains? readers sid) (= :egress boundary))
         writer? (or (contains? writers sid) (= :ingress boundary))
+        injected-writer (get-in capabilities [:writers sid])
+        writer-handle (or injected-writer handle)
         fenced (when (= :ingress boundary) (atom false))
         released (when (= :egress boundary) (atom false))
         tail (when finite (cursor! handle :dao.stream/newest path))]
     (check! (and (or (not reader?) (stream/reader? handle))
-                 (or (not writer?) (stream/writer? handle))) ::invalid-handle path)
-    (cond-> (merge declaration entry)
-      fenced (assoc :fenced fenced :boundary-binding {:writer (boundary-writer handle fenced)})
+                 (or (not writer?) (stream/writer? writer-handle))) ::invalid-handle path)
+    (when (and injected-writer (stream/descriptor? injected-writer))
+      (let [d (stream/descriptor injected-writer)]
+        (check! (and (stream-ok? d) (= identity (:dao.stream/identity d)))
+                ::identity-mismatch path)))
+    (cond-> (merge declaration entry {:writer-handle writer-handle})
+      fenced (assoc :fenced fenced :boundary-binding {:writer (boundary-writer handle writer-handle fenced)})
       released (assoc :reader-released released
                       :boundary-binding {:reader (boundary-reader handle released)
                                          :cursor (cursor! handle :dao.stream/oldest path)})
@@ -893,8 +928,8 @@
 
               :else
               (let [[sid value :as item] (nth items accepted)
-                    {:keys [handle capabilities]} (get streams sid)
-                    r (attempt #(stream/append! handle value))]
+                    {:keys [handle writer-handle capabilities]} (get streams sid)
+                    r (attempt #(stream/append! (or writer-handle handle) value))]
                 (case (append-class r (:clean-failure? capabilities))
                   :accepted (recur (-> stage (update-in [:pending :accepted] inc) (update :pending dissoc :retrying?))
                                    reads (dec writes) 0 stalled true diagnostics)
@@ -1608,8 +1643,8 @@
          pending? (atom false)]
      (try
        (let [booted ((or boot-fn boot!) ir {:fns fns :lifecycle lifecycle
-                               :transports pipe-transports
-                               :boundary-writers {source {:settlement-stream settlement}}})]
+                                            :transports pipe-transports
+                                            :boundary-writers {source {:settlement-stream settlement}}})]
          (when-not (= ::ok (::outcome booted))
            (reject-pipe! ::boot-failed {:result booted}))
          (let [result (run-booted! booted settlement source ids target sink input (or step-fn step!))]
