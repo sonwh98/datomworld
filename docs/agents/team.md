@@ -46,6 +46,8 @@ templates — adjust scope and rigor in the brief per flavor, not the file.
 
 **Active roster (owner directive 2026-12-23): codex, qwen code cli, and agy models only — for all roles.** GLM, DeepSeek and Muse are out of the routing pool; Claude remains cancelled. The Model Strengths table below is retained as capability reference for the active families.
 
+**Roster addendum (owner directive 2026-12-27):** the ZCode **Start Plan** lane — `account:zai-start-plan/GLM-5.4` (the `.zcode/agents/engineer-startplan.md` and `engineer-bootstrap.md` definitions, model line `account:zai-start-plan/GLM-5.4$high`) — is authorized for engineering in addition to codex, qwen code cli, and agy. The Z.AI Individual Coding Plan provider is not the Start Plan lane: verify subagent routing from the child's model-IO rollout (`providerId` = `account:zai-start-plan`). qwen code cli weekly credits were exhausted 2026-12-27 (reset ~7 days).
+
 The Orchestrator routes work using these cost profiles. Flat subscriptions are preferred; metered models are reserved for tasks explicitly requiring them.
 
 +-----------------+----------------------------------------+-------------------------------------------------------------------------------------------------------------+
