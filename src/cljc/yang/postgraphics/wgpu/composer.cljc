@@ -1,6 +1,7 @@
 (ns yang.postgraphics.wgpu.composer
   "A surface-local cadence reducer and a queue-independent symbolic linker."
   (:require [clojure.walk :as walk]
+            [dao.host.bytes :as bytes]
             [dao.jing :as jing]
             [dao.nao.wgpu.command :as command]
             [dao.nao.wgpu.word :as word]))
@@ -25,22 +26,64 @@
                   (get reference :dao.nao.wgpu/expected-revision revision))
       (not next) (assoc :revision revision))))
 
+
 (defn- resolve-step
   [aliases [versions steps] step]
   (let [pinned (walk/postwalk (fn [x]
-                               (if (and (map? x) (contains? x :resource))
-                                 (resolve-reference versions aliases x)
-                                 x))
-                             step)
+                                (if (and (map? x) (contains? x :resource))
+                                  (resolve-reference versions aliases x)
+                                  x))
+                              step)
         writes (into {} (keep (fn [x]
                                 (when (and (map? x) (:resource x) (:dao.nao.wgpu/next-revision x))
                                   [(:resource x) (:dao.nao.wgpu/next-revision x)])))
                      (tree-seq coll? seq pinned))]
     [(reduce-kv #(assoc-in %1 [%2 :revision] %3) versions writes) (conj steps pinned)]))
 
+
 (defn- address
   [commands]
   (jing/segment-key (mapv #(jing/blake3-bytes (command/canonical-bytes %)) commands)))
+
+
+(defn finalize-plan
+  "Assign monotonic request IDs after last-request on epoch, then derive
+   :commands, :address, :correlation and :derivation from the numbered
+   commands. This is the only place a plan acquires request IDs: its identity
+   and correlation are finalized after numbering, so they always match the
+   commands the device receives."
+  [{:keys [commands correlation derivation provenance selection] :as plan} epoch last-request]
+  (let [[numbered request]
+        (reduce (fn [[out cursor] c]
+                  (let [req (word/add cursor word/one)]
+                    [(conj out (command/normalize
+                                 (assoc c
+                                        :dao.nao.wgpu/epoch epoch
+                                        :dao.nao.wgpu/request req)))
+                     req]))
+                [[] (or last-request word/zero)]
+                commands)
+        key (address numbered)
+        prov (or provenance (some-> derivation second (dissoc :output :selection)) {})
+        bound (or selection (some-> derivation second :selection))]
+    (assoc plan
+           :commands numbered
+           :address key
+           :correlation [epoch request (get correlation 2) (get correlation 3)]
+           :derivation [key (cond-> prov
+                              true (assoc :output key)
+                              bound (assoc :selection bound))])))
+
+
+(defn plan-identity
+  "Content key of a display plan as submitted, fixed before any arbiter
+   assigns request IDs: the authored payload itself (selection and fragments)
+   for an authored plan, the payload a closed plan was linked from otherwise.
+   nil for a plan without a selection."
+  [plan]
+  (when (:selection plan)
+    (jing/segment-key (or (:authored plan) plan))))
+
 
 (defn link
   "Close one authored plan against a device epoch. Setup controls precede the
@@ -82,17 +125,13 @@
                                   :dao.nao.wgpu/steps steps :dao.nao.wgpu/uploads uploads}
                            surface (assoc :dao.nao.wgpu/surface {:slot slot :generation generation}
                                           :dao.nao.wgpu/present? true
-                                          :dao.nao.wgpu/attempt (:attempt-id selection)))))
-        [commands request] (reduce (fn [[out cursor] c]
-                                     (let [request (word/add cursor word/one)]
-                                       [(conj out (command/normalize
-                                                    (assoc c :dao.nao.wgpu/epoch epoch
-                                                           :dao.nao.wgpu/request request))) request]))
-                                   [[] (or last-request word/zero)] commands)
-        key (address commands)]
-    {:commands commands :address key
-     :correlation [epoch request slot generation]
-     :derivation [key (merge provenance {:output key :selection selection})]}))
+                                          :dao.nao.wgpu/attempt (:attempt-id selection)))))]
+    (finalize-plan {:commands commands
+                    :correlation [epoch nil slot generation]
+                    :provenance provenance
+                    :selection selection
+                    :authored plan}
+                   epoch last-request)))
 
 
 (defn deadline
@@ -102,27 +141,72 @@
                              (word/from-number (quot (* 25000 (mod n 3)) 3)))))
 
 
+(def default-snapshot-byte-cap 67108864)
+(def default-fragment-byte-cap 16777216)
+
+
+(defn canonical-byte-size
+  "Compute deterministic canonical CBOR byte size of a portable value."
+  [v]
+  (bytes/length (jing/canonical-bytes v)))
+
+
+(defn charged-bytes
+  "Occupancy charged for one portable value. The canonical CBOR byte size is
+   the minimum charge, so a positive :bytes hint can only raise it: an
+   oversized payload declaring :bytes 1 still exceeds the cap. Throws
+   {:reason reason} for a value with no canonical form or a non-positive hint."
+  [v reason]
+  (let [canonical (try
+                    (canonical-byte-size v)
+                    (catch #?(:cljd Object :cljs :default :default Exception) _
+                      (require-plan false reason)))]
+    (if (contains? v :bytes)
+      (let [b (:bytes v)]
+        (require-plan (and (integer? b) (pos? b)) reason)
+        (max canonical b))
+      canonical)))
+
+
 (defn open
-  [epoch]
-  {:epoch epoch :attempt word/zero :pending {} :positions {} :rings {} :grants {}})
+  ([epoch] (open epoch {}))
+  ([epoch {:keys [snapshot-byte-cap fragment-byte-cap]}]
+   (cond-> {:epoch epoch :attempt word/zero :pending {} :positions {}
+            :rings {} :ring-bytes {} :grants {}}
+     snapshot-byte-cap (assoc :snapshot-byte-cap snapshot-byte-cap)
+     fragment-byte-cap (assoc :fragment-byte-cap fragment-byte-cap))))
+
+
+(defn resident-bytes
+  "Return accounted byte residency across snapshot rings, the active barrier
+   fragments and the plans unsettled attempts still retain."
+  [s]
+  (let [snap (reduce + 0 (vals (:ring-bytes s)))
+        frag (get-in s [:barrier :fragment-bytes] 0)
+        pending (reduce + 0 (keep :plan-bytes (vals (:pending s))))]
+    {:snapshots snap :fragments frag :pending pending :total (+ snap frag pending)}))
 
 
 (def snapshots #{:world :tracking :observation :surface :telemetry :cadence})
-(def lifecycle #{:grant :release :loss :outcome :facts})
+(def lifecycle #{:grant :release :loss :outcome :facts :dispatched})
 
 
 (defn- remember
-  "Drivers must supply :bytes as the occupancy hint for each snapshot sample."
+  "Each snapshot sample is charged by charged-bytes: a positive :bytes hint
+   or its canonical CBOR byte size, whichever is larger."
   [s port position value]
   (let [gap? (= :gap (:kind value))
         sample (if gap? (:replacement value) value)
         n (if (= port :artifacts) 2 4)
         prior (if gap? [] (get-in s [:rings port] []))
-        ring (vec (take-last n (conj prior [position sample])))]
-    (require-plan (and sample (not= false (:complete? sample))
-                       (<= (reduce + (map #(get (second %) :bytes 0) ring)) 67108864))
-                  :snapshot)
-    (cond-> (assoc-in s [:rings port] ring)
+        _ (require-plan (and sample (not= false (:complete? sample))) :snapshot)
+        cap (get s :snapshot-byte-cap default-snapshot-byte-cap)
+        ring (vec (take-last n (conj prior [position sample])))
+        ring-bytes (reduce + 0 (map #(charged-bytes (second %) :snapshot) ring))]
+    (require-plan (<= ring-bytes cap) :snapshot)
+    (cond-> (-> s
+                (assoc-in [:rings port] ring)
+                (assoc-in [:ring-bytes port] ring-bytes))
       (and (= port :surface) (:surface s)
            (not= (select-keys (:surface s) [:surface :generation :coordinate-space-id :capabilities :epoch])
                  (select-keys sample [:surface :generation :coordinate-space-id :capabilities :epoch])))
@@ -195,7 +279,8 @@
   [s {:keys [key producer fragments] :as contribution}]
   (let [{current :key :keys [seals expected slots]} (:barrier s)
         prior (get seals producer)
-        declared (filterv #(= producer (first %)) slots)]
+        declared (filterv #(= producer (first %)) slots)
+        cap (get s :fragment-byte-cap default-fragment-byte-cap)]
     (cond
       (or (nil? current) (not= key current)) [s [:discard contribution]]
       (= prior fragments) (if prior [s nil] [(dissoc s :barrier) [:fault :missing-seal]])
@@ -203,7 +288,15 @@
           (> (count fragments) 4096) (not (vector? fragments))
           (not= declared (mapv #(vector producer (:segment %)) fragments)))
       [(dissoc s :barrier) [:fault :conflicting-seal]]
-      :else [(assoc-in s [:barrier :seals producer] fragments) nil])))
+      :else
+      (let [contrib-bytes (reduce + 0 (map #(charged-bytes % :fragment-bytes) fragments))
+            total-bytes (+ (get-in s [:barrier :fragment-bytes] 0) contrib-bytes)]
+        (if (> total-bytes cap)
+          [(dissoc s :barrier) [:fault :fragment-bytes]]
+          [(-> s
+               (assoc-in [:barrier :seals producer] fragments)
+               (assoc-in [:barrier :fragment-bytes] total-bytes))
+           nil])))))
 
 
 (defn- append-fragment
@@ -240,24 +333,46 @@
 
 
 (defn- admit
-  [s {:keys [now-us device]}]
-  (let [{:keys [token selection expected seals] :as barrier} (:barrier s)
+  "A deferred admission hands the authored plan over unnumbered: the arbiter
+   assigns the request IDs, and a later :dispatched event binds the attempt
+   to the correlation they produce. The plan stays with the pending attempt
+   until then, still charged as residency."
+  [s {:keys [now-us device defer-link?]}]
+  (let [{:keys [token selection expected seals fragment-bytes] :as barrier} (:barrier s)
         id (:attempt-id selection)
-        cleared (dissoc s :barrier)]
-    (if (and id (= (:epoch device) (:epoch s) (:epoch selection))
+        cleared (dissoc s :barrier)
+        epoch-ok? (if device
+                    (= (:epoch device) (:epoch s) (:epoch selection))
+                    (= (:epoch s) (:epoch selection)))
+        admitted (fn [pending]
+                   (-> cleared
+                       (update :grants dissoc token)
+                       (assoc-in [:pending id] (assoc pending
+                                                      :selection selection
+                                                      :plan-bytes fragment-bytes
+                                                      :dispatched? false))))]
+    (if (and id epoch-ok?
              (word/<=? (:latched-us barrier) now-us)
              (word/<=? now-us (word/sub (:predicted-us selection) [1000 0]))
              (credit? s token now-us) (every? #(contains? seals %) expected))
-      (let [plan (link device (assemble barrier))]
-        [(-> cleared (update :grants dissoc token)
-             (assoc-in [:pending id] {:selection selection :correlation (:correlation plan)}))
-         [:closed-plan plan]])
+      (let [authored (assemble barrier)]
+        (if defer-link?
+          [(admitted {:authored authored :correlation nil :address nil})
+           [:authored-plan authored]]
+          (let [plan (link device authored)]
+            [(admitted {:plan plan
+                        :correlation (:correlation plan)
+                        :address (:address plan)})
+             [:closed-plan plan]])))
       [cleared [:skipped :admission]])))
 
 
 (defn transition
   "One tagged event. Positions increase independently on each port. Tick
-   carries captured tails, latch carries the final tracking high-water mark."
+   carries captured tails, latch carries the final tracking high-water mark.
+   :dispatched binds a pending attempt to the correlation the arbiter assigned
+   its request IDs to; :outcome settles an attempt only on that same
+   correlation, or on nil for one dropped before any handoff."
   [s [port pos value]]
   (if (<= pos (get-in s [:positions port] -1))
     [s nil]
@@ -265,13 +380,33 @@
       (try
         (cond
           (= port :loss) (if (and (word/u32? (:epoch value)) (> (:epoch value) (:epoch s)))
-                           [(open (:epoch value)) [:cancel (:pending s)]]
+                           [(open (:epoch value) (select-keys s [:snapshot-byte-cap :fragment-byte-cap]))
+                            [:cancel (:pending s)]]
                            [(assoc s :fault :loss) [:cancel (:pending s)]])
           (and (= :gap (:kind value)) (not (snapshots port)))
           [(assoc s :fault :gap) [:fault :gap]]
-          (= port :outcome) (let [id (:attempt-id value)]
-                              (if (and (get-in s [:pending id])
-                                       (= (:correlation value) (get-in s [:pending id :correlation])))
+          (= port :dispatched) (let [id (:attempt-id value)
+                                     entry (get-in s [:pending id])]
+                                 (if (and entry (not (:dispatched? entry)) (:correlation value))
+                                   [(assoc-in s [:pending id]
+                                              (-> entry
+                                                  (assoc :correlation (:correlation value)
+                                                         :address (:address value)
+                                                         :dispatched? true
+                                                         :plan-bytes 0)
+                                                  (dissoc :authored :plan)))
+                                    [:bound value]]
+                                   [s nil]))
+          (= port :outcome) (let [id (:attempt-id value)
+                                  entry (get-in s [:pending id])
+                                  expected-corr (:correlation entry)
+                                  actual-corr (:correlation value)
+                                  valid? (and (some? entry)
+                                              (if (some? expected-corr)
+                                                (= actual-corr expected-corr)
+                                                (and (nil? actual-corr)
+                                                     (contains? #{:drop :dropped} (:result value)))))]
+                              (if valid?
                                 [(update s :pending dissoc id) [:settled value]]
                                 [s nil]))
           (= port :release) [(update s :grants dissoc (:token value)) nil]
