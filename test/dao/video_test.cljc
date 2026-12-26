@@ -748,19 +748,23 @@
         (is (= :stream-closed (:reason res)))
         (is (= :dao.stream/closed (:outcome res)))
         (is (= :dao.stream/closed (get-in res [:append-result :dao.stream/outcome])))))
-    (doseq [[outcome expected-reason]
-            [[:dao.stream/full :stream-full]
-             [:dao.stream/closed :stream-closed]
-             [:dao.stream/invalid-value :stream-invalid-value]
-             [:dao.stream/refused :stream-refused]
-             [:dao.stream/transport-error :stream-transport-error]
-             [:dao.stream/unexpected :stream-append-failed]]]
-      (with-redefs [stream/append! (fn [_ _] {:dao.stream/outcome outcome})]
-        (let [res (video/publish-descriptor! :mock-handle (sample-desc))]
-          (is (= :refused (:status res)))
-          (is (= expected-reason (:reason res)))
-          (is (= outcome (:outcome res)))
-          (is (= {:dao.stream/outcome outcome} (:append-result res))))))))
+    #?(:cljd
+       (is true
+           "outcome-mapping spy needs with-redefs, unavailable on ClojureDart; the closed-handle refusal above runs on every host")
+       :default
+       (doseq [[outcome expected-reason]
+               [[:dao.stream/full :stream-full]
+                [:dao.stream/closed :stream-closed]
+                [:dao.stream/invalid-value :stream-invalid-value]
+                [:dao.stream/refused :stream-refused]
+                [:dao.stream/transport-error :stream-transport-error]
+                [:dao.stream/unexpected :stream-append-failed]]]
+         (with-redefs [stream/append! (fn [_ _] {:dao.stream/outcome outcome})]
+           (let [res (video/publish-descriptor! :mock-handle (sample-desc))]
+             (is (= :refused (:status res)))
+             (is (= expected-reason (:reason res)))
+             (is (= outcome (:outcome res)))
+             (is (= {:dao.stream/outcome outcome} (:append-result res)))))))))
 
 
 (deftest queue-and-reservation-liveness-under-drop-newest-and-wait-bounded
