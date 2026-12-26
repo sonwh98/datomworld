@@ -209,6 +209,52 @@
             " Because every widget, label, focus state, and layout box exists as canonical datoms queryable through "
             [:code "dao.space.index"]
             ", an OS accessibility bridge (VoiceOver, UI Automation, AT-SPI) is not a brittle bolt-on scraping pixel buffers. It is just another read-only stream observer projecting the same UI truth into native semantic nodes."]]
+          [:h3 "Borrowing from TeX: Boxes, Glue, and Penalties as Pure Data"]
+          [:p
+           "When engineers hear that typography and constraint layout are the hidden iceberg of GUI toolkits, a natural follow-up arises: didn't Donald Knuth's TeX and LaTeX already solve typesetting decades ago? "
+           "The answer is subtle. "
+           "Embedding LaTeX itself does not fit interactive UI: it is a batch macro-expansion compiler designed for static pages, classic TeX predates Unicode and OpenType (modern variants like XeTeX and LuaTeX actually embed HarfBuzz under the hood), and it has no concept of pixel-to-caret hit-testing, live text selection, subpixel LCD rasterization, or OS IME composition windows."]
+          [:p
+           "TeX's "
+           [:strong "core layout model and algorithms"]
+           ", however, are a goldmine for a GPU-driven UI engine. "
+           "Mark Linton's influential 1980s GUI toolkit "
+           [:em "InterViews"]
+           " built its entire widget layout system on TeX's boxes and glue, and CSS Flexbox is essentially a narrower, messier reinvention of the same idea. "
+           "Three of TeX's ideas map directly onto a data-oriented UI layer:"]
+          [:ul.bulleted
+           [:li
+            [:strong "Boxes and Glue as a Universal Constraint Solver:"]
+            " In TeX, every element (a glyph, an icon, a button, or a nested panel) is a "
+            [:strong "box"]
+            " with "
+            [:code "(width, height, depth/baseline)"]
+            ", separated by "
+            [:strong "glue"]
+            " with "
+            [:code "(natural size, stretch, shrink)"]
+            " including hierarchical infinities ("
+            [:code "fil"]
+            ", "
+            [:code "fill"]
+            "). That single abstraction unifies rows, columns, centering, spacers, baseline alignment, and proportional resizing in a tiny linear-time pass without a sprawling hierarchy of separate layout classes."]
+           [:li
+            [:strong "Penalties and Knuth-Plass Line Breaking:"]
+            " Modeling break points as numeric "
+            [:strong "penalties"]
+            " lets a lightweight dynamic-programming pass compute globally balanced line breaks for read-only prose, cards, and documentation, delivering noticeably cleaner typography than greedy browser wrapping. Inside actively edited text inputs, the solver simply switches to greedy breaking so typing at the end of a paragraph does not shift lines above the cursor."]
+           [:li
+            [:strong "Baseline-First Composition:"]
+            " Because every box carries an explicit baseline (height above, depth below), mixing icons, badges, mathematical formulas, and mixed font sizes on the same line works naturally without fragile alignment hacks."]]
+          [:p
+           "Best of all, a TeX box-and-glue list is "
+           [:strong "pure, flat passive data"]
+           ", not an OOP widget tree. "
+           "In datom.world, a deterministic, zero-allocation layout kernel can lower a "
+           [:code "dao.scene"]
+           " box-and-glue datom stream directly into positioned quads and glyph instances for "
+           [:code "dao.postgraphics"]
+           " in microseconds, leaving only Unicode shaping (HarfBuzz), glyph rasterization, and OS IME/accessibility as thin adapters at the host boundary."]
           [:h2 "Conclusion: Share the Silicon, Not the Monolith"]
           [:p
            "A game engine cannot be the basis of Qt, GTK+, Swing, or Humble UI because a game engine is far more than a renderer: it is an opinionated 3D simulation monolith carrying physics, continuous-time assumptions, HUD-grade text, and fullscreen sandbox habits that fight desktop software at every turn."]
