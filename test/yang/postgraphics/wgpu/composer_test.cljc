@@ -4,11 +4,14 @@
             [dao.nao.wgpu.boundary :as boundary]
             [dao.nao.wgpu.command :as command]
             [dao.nao.wgpu.mock :as mock]
+            [dao.nao.wgpu.word :as word]
             [yang.postgraphics.wgpu.composer :as c]))
+
 
 (defn settled
   [m commands]
   (reduce (fn [m c] (first (mock/execute m c))) m commands))
+
 
 (def program
   (let [wgsl "@compute @workgroup_size(1) fn entry() {}"]
@@ -16,15 +19,19 @@
      :dao.nao.wgpu/digest (jing/blake3 wgsl) :dao.nao.wgpu/bindings [[[0 0] :uniform #{:compute} {:min-size 16}]]
      :dao.nao.wgpu/vertex []}))
 
+
 (def compute
   {:epoch 4 :setup [program]
    :steps [{:kind :compute :ops [{:program :kernel :entry "entry"
                                   :bind {[0 0] {:resource :u}}
                                   :dispatch [1 1 1]}]}]})
 
-(defn allocate [id usage]
+
+(defn allocate
+  [id usage]
   {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/id id :dao.nao.wgpu/action :put :dao.nao.wgpu/kind :buffer
    :dao.nao.wgpu/size [16 0] :dao.nao.wgpu/usage usage :dao.nao.wgpu/next-revision [1 0]})
+
 
 (defn allocated
   [id usage]
@@ -32,6 +39,7 @@
         plan (c/link (:boundary m) {:epoch 4 :setup [(allocate id usage)]})
         m (settled m (:commands plan))]
     [m (:boundary m)]))
+
 
 (deftest transitive-plan
   (let [[m snap] (allocated :u #{:uniform})
@@ -45,18 +53,22 @@
     (is (= [3 0] (:prefix (mock/accounting warm))))
     (is (= 3 (:backings (mock/accounting warm))))))
 
-(defn- custody [mock]
+
+(defn- custody
+  [mock]
   (dissoc (:boundary mock) :last-request :requests :request-order))
+
 
 (deftest binding-bijection
   (let [[m snap] (allocated :u #{:uniform})
         [register submit] (:commands (c/link snap compute))
         m (settled m [register])]
     (doseq [bind [{} {[0 0] {:resource :u :generation 1 :revision [1 0]}
-                       [0 1] {:resource :u :generation 1 :revision [1 0]}}]]
+                      [0 1] {:resource :u :generation 1 :revision [1 0]}}]]
       (let [[same trace] (mock/execute m (assoc-in submit [:dao.nao.wgpu/steps 0 :ops 0 :bind] bind))]
         (is (= (custody m) (custody same)))
         (is (= :validation (get-in trace [0 :facts 0 :dao.nao.wgpu/reason])))))))
+
 
 (deftest lease-is-not-provider
   (let [cmd {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/id :ext :dao.nao.wgpu/action :put :dao.nao.wgpu/kind :import
@@ -72,6 +84,7 @@
     (is (= (custody warm) (custody unchanged)))
     (is (= :validation (get-in trace [0 :facts 0 :dao.nao.wgpu/reason])))))
 
+
 (deftest epoch-cursor-and-alias
   (let [[m snapshot] (allocated :dst #{:copy-dst})
         upload {:epoch 4 :uploads [{:resource :dst :offset [0 0] :data "AQIDBA=="
@@ -80,12 +93,13 @@
         [command] (:commands plan)
         warm (settled m [command])
         next (:commands (c/link (:boundary warm) (-> upload
-                                                    (assoc :aliases {:other :dst})
-                                                    (assoc-in [:uploads 0 :resource] :other)
-                                                    (assoc-in [:uploads 0 :dao.nao.wgpu/next-revision] [3 0]))))]
+                                                     (assoc :aliases {:other :dst})
+                                                     (assoc-in [:uploads 0 :resource] :other)
+                                                     (assoc-in [:uploads 0 :dao.nao.wgpu/next-revision] [3 0]))))]
     (is (= [2 0] (:dao.nao.wgpu/request command)))
     (is (= :dst (get-in next [0 :dao.nao.wgpu/uploads 0 :resource])))
     (is (= [2 0] (get-in next [0 :dao.nao.wgpu/uploads 0 :dao.nao.wgpu/expected-revision])))))
+
 
 (deftest backward-request-after-receipt-eviction
   (let [m (mock/open 4 {:dedup-count 1})
@@ -109,9 +123,14 @@
     (is (empty? (:effects refusal)))
     (is (= :dispatch (get-in fresh [:effects 0 :effect])))))
 
+
 (def surface :main)
-(def clear-pass {:kind :render :colors [{:target :surface :load :clear :store :store
-                                        :clear [0 0 0 1]}] :ops []})
+
+
+(def clear-pass
+  {:kind :render :colors [{:target :surface :load :clear :store :store
+                           :clear [0 0 0 1]}] :ops []})
+
 
 (deftest resolved-surface
   (let [m (mock/open 4 {:surfaces {surface {:backings 2 :milestone :native-present-return}}})
@@ -119,12 +138,13 @@
                        :dao.nao.wgpu/generation 7 :dao.nao.wgpu/action :configure :dao.nao.wgpu/extent [64 64]
                        :dao.nao.wgpu/format :rgba8unorm :dao.nao.wgpu/alpha :opaque :dao.nao.wgpu/transfer :srgb}])
         plan (c/link (:boundary m) {:epoch 4 :surface surface :generation 7 :steps [clear-pass]
-                                   :selection {:epoch 4 :surface surface :generation 7 :attempt-id [1 0]}})
+                                    :selection {:epoch 4 :surface surface :generation 7 :attempt-id [1 0]}})
         [c] (:commands plan)
         [_ trace] (mock/execute m c)]
     (is (= [4 [2 0] surface 7] (:correlation plan)))
     (is (= [clear-pass] (:dao.nao.wgpu/steps c)))
     (is (some #(= :dao.nao.wgpu/presented (:dao.nao.wgpu/event %)) (mapcat :facts trace)))))
+
 
 (defn feed
   [s events]
@@ -156,6 +176,7 @@
          [:artifacts 6 {:source :root/menu :profile :profile/menu :capabilities :hash/display :output :hash/set}]
          [:tracking 82 {:kind :gap :replacement pose}] [:cadence 91 tick]]))
 
+
 (deftest snapshot-byte-cap
   (let [sample (assoc pose :bytes 33554432)
         [s first-output] (c/transition (c/open 4) [:tracking 1 sample])
@@ -167,6 +188,7 @@
     (is (= [:fault :snapshot] refusal))
     (is (= (:rings at-limit) (:rings after)))))
 
+
 (deftest tracking-ring-overflow-adopts-latest-complete
   (let [samples [[:tracking 83 (assoc pose :pose :head/b :sample-us [6050 0])]
                  [:tracking 84 (assoc pose :pose :head/c :sample-us [6100 0])]
@@ -174,9 +196,9 @@
                  [:tracking 86 (assoc pose :pose :head/e :sample-us [6200 0] :complete? true)]
                  [:tracking 87 (assoc pose :pose :head/f :sample-us [6250 0] :complete? false)]]
         [through-86 results] (reduce (fn [[s outputs] event]
-                                      (let [[next output] (c/transition s event)]
-                                        [next (conj outputs output)]))
-                                    [ready []] (pop samples))
+                                       (let [[next output] (c/transition s event)]
+                                         [next (conj outputs output)]))
+                                     [ready []] (pop samples))
         [_ incomplete] (c/transition through-86 (peek samples))
         [_ [tag selection]] (c/transition through-86 (assoc-in latch [2 :tracking-tail] 86))]
     (is (= [nil nil nil nil] results))
@@ -193,6 +215,125 @@
   [:contribution (if (= producer :ui) 2 1)
    {:key (get-in s [:barrier :key]) :producer producer
     :fragments (if (= producer :ui) [{:segment :base :steps [clear-pass]}] [])}])
+
+
+(deftest canonical-snapshot-and-fragment-byte-accounting
+  (let [canonical-size (c/canonical-byte-size pose)
+        small-cap (+ canonical-size 1)
+        s0 (c/open 4 {:snapshot-byte-cap small-cap :fragment-byte-cap 256})
+        [s1 out1] (c/transition s0 [:tracking 1 pose])
+        [s2 out2] (c/transition s1 [:tracking 2 pose])
+        [_ zero-bytes-refusal] (c/transition s0 [:tracking 1 (assoc pose :bytes 0)])
+        [_ neg-bytes-refusal] (c/transition s0 [:tracking 1 (assoc pose :bytes -5)])]
+    (is (pos? canonical-size))
+    (is (nil? out1))
+    (is (= canonical-size (:snapshots (c/resident-bytes s1))))
+    (is (= [:fault :snapshot] out2))
+    (is (= (:rings s1) (:rings s2)))
+    (is (= [:fault :snapshot] zero-bytes-refusal))
+    (is (= [:fault :snapshot] neg-bytes-refusal)))
+  (let [tiny-frag-ready (assoc ready :fragment-byte-cap 16)
+        [latched _] (c/transition tiny-frag-ready latch)
+        [faulted out] (c/transition latched (contribution latched :ui))
+        [latched-ok _] (c/transition ready latch)
+        [sealed _] (c/transition latched-ok (contribution latched-ok :empty))
+        [sealed-both _] (c/transition sealed (contribution latched-ok :ui))
+        [admitted [tag _]] (c/transition sealed-both admit)]
+    (is (= [:fault :fragment-bytes] out))
+    (is (nil? (:barrier faulted)))
+    (is (zero? (:fragments (c/resident-bytes faulted))))
+    (is (pos? (:fragments (c/resident-bytes sealed-both))))
+    (is (= :closed-plan tag))
+    (is (= (:fragments (c/resident-bytes sealed-both)) (:pending (c/resident-bytes admitted))))
+    (is (zero? (:fragments (c/resident-bytes admitted))))))
+
+
+(deftest canonical-size-is-the-minimum-charge
+  (let [canonical (c/canonical-byte-size pose)
+        hinted (assoc pose :bytes 1)
+        ;; An oversized sample and fragment that both under-report their occupancy
+        oversized (assoc pose :bytes 1 :blob (apply str (repeat 400 "x")))
+        cap (+ canonical 1)
+        s0 (c/open 4 {:snapshot-byte-cap cap :fragment-byte-cap cap})
+        [_ snapshot-refusal] (c/transition s0 [:tracking 1 oversized])
+        [latched _] (c/transition (assoc ready :fragment-byte-cap cap) latch)
+        under-reported (assoc-in (contribution latched :ui) [2 :fragments 0 :bytes] 1)
+        [faulted fragment-refusal] (c/transition latched under-reported)]
+    (is (= canonical (c/charged-bytes pose :snapshot)))
+    (is (= (c/canonical-byte-size hinted) (c/charged-bytes hinted :snapshot)))
+    (is (= 1000000 (c/charged-bytes (assoc pose :bytes 1000000) :snapshot)))
+    (is (< cap (c/charged-bytes oversized :snapshot)))
+    (is (= [:fault :snapshot] snapshot-refusal))
+    (is (= [:fault :fragment-bytes] fragment-refusal))
+    (is (nil? (:barrier faulted)))
+    (is (zero? (:fragments (c/resident-bytes faulted))))))
+
+
+(deftest deferred-handoff-finalizes-identity-after-the-arbiter-numbers
+  (let [[latched [_ selection]] (c/transition ready latch)
+        closed (feed latched [(contribution latched :empty) (contribution latched :ui)])
+        [sent [tag plan]] (c/transition closed (assoc-in admit [2 :defer-link?] true))
+        id (:attempt-id selection)
+        entry (get-in sent [:pending id])
+        ;; Physics advanced the device's request cursor after the attempt was admitted
+        device-after (update device :last-request word/add [5 0])
+        provisional (c/link device plan)
+        final (c/finalize-plan provisional 4 (:last-request device-after))
+        bind (fn [state plan]
+               (c/transition state [:dispatched 1 {:attempt-id id
+                                                   :correlation (:correlation plan)
+                                                   :address (:address plan)}]))
+        [before-completion _] (c/transition sent [:outcome 1 {:attempt-id id
+                                                              :correlation (:correlation provisional)
+                                                              :result :presented}])
+        [bound [bound-tag _]] (bind sent final)
+        [after-completion _] (c/transition bound [:outcome 2 {:attempt-id id
+                                                              :correlation (:correlation provisional)
+                                                              :result :presented}])
+        [settled [settled-tag value]] (c/transition bound [:outcome 3 {:attempt-id id
+                                                                       :correlation (:correlation final)
+                                                                       :result :presented}])]
+    (is (= :authored-plan tag))
+    (is (= plan (:authored entry)))
+    (is (nil? (:correlation entry)))
+    (is (false? (:dispatched? entry)))
+    (is (pos? (:pending (c/resident-bytes sent))))
+    (is (= (:fragments (c/resident-bytes closed)) (:pending (c/resident-bytes sent))))
+    (is (= id (get-in plan [:selection :attempt-id])))
+    ;; Identity is fixed by the authored payload; address and correlation follow the numbering
+    (is (= (c/plan-identity plan) (c/plan-identity provisional) (c/plan-identity final)))
+    (is (= [3 0] (:dao.nao.wgpu/request (peek (:commands provisional)))))
+    (is (= [8 0] (:dao.nao.wgpu/request (peek (:commands final)))))
+    (is (= [4 [8 0] surface 7] (:correlation final)))
+    (is (= (:address final) (first (:derivation final))))
+    (is (= selection (get-in final [:derivation 1 :selection])))
+    (is (not= (:address provisional) (:address final)))
+    ;; No completion settles an attempt on a correlation it was never bound to
+    (is (= (:pending sent) (:pending before-completion)))
+    (is (= :bound bound-tag))
+    (is (= (:correlation final) (get-in bound [:pending id :correlation])))
+    (is (true? (get-in bound [:pending id :dispatched?])))
+    (is (nil? (get-in bound [:pending id :authored])))
+    (is (zero? (:pending (c/resident-bytes bound))))
+    (is (= (:pending bound) (:pending after-completion)))
+    (is (= :settled settled-tag))
+    (is (= :presented (:result value)))
+    (is (empty? (:pending settled))))
+  (testing "an attempt dropped before any handoff is released on a nil correlation, while uncorrelated :ok is refused"
+    (let [[latched _] (c/transition ready latch)
+          closed (feed latched [(contribution latched :empty) (contribution latched :ui)])
+          [sent [tag _]] (c/transition closed (assoc-in admit [2 :defer-link?] true))
+          [uncorrelated-ok ok-out] (c/transition sent [:outcome 1 {:attempt-id [1 0]
+                                                                   :result :ok}])
+          [dropped [dropped-tag _]] (c/transition uncorrelated-ok [:outcome 2 {:attempt-id [1 0]
+                                                                               :correlation nil
+                                                                               :result :dropped}])]
+      (is (= :authored-plan tag))
+      (is (nil? ok-out))
+      (is (contains? (:pending uncorrelated-ok) [1 0]))
+      (is (= :settled dropped-tag))
+      (is (empty? (:pending dropped)))
+      (is (zero? (:pending (c/resident-bytes dropped)))))))
 
 
 (deftest exact-deadlines-and-frozen-attempt
@@ -293,6 +434,7 @@
                (catch #?(:cljd Object :cljs :default :default Exception) ex
                  (:reason (ex-data ex)))))))))
 
+
 (defn compose-two
   ([a b] (compose-two device a b))
   ([snapshot a b]
@@ -316,6 +458,7 @@
     (is (= [:fault :attachment-hazard]
            (compose-two (assoc first-slot :attachments {:depth {:load :clear :store :discard :shape [64 64]}})
                         (assoc last-slot :attachments {:depth {:load :load :store :store :shape [64 64]}}))))))
+
 
 (deftest sealed-render-target-hazards
   (let [m (mock/open 4 {:surfaces {surface {:backings 2 :milestone :native-present-return}}})
@@ -360,6 +503,7 @@
           (is (= (custody warm) (custody {:boundary after})))
           (is (= :dispatch (get-in accepted [:effects 0 :effect]))))))))
 
+
 (deftest semantic-clock-boundary
   (let [s (-> ready
               (update-in [:rings :world 0 1] #(-> % (dissoc :at-us) (assoc :clocks {:anchor-us 0})))
@@ -371,6 +515,7 @@
     (is (= [:skipped :admission] (second (c/transition complete (assoc-in admit [2 :now-us] [6001 0])))))
     (is (= :gap (:fault (feed complete [[:grant 2 {:kind :gap}]]))))
     (is (= 5 (:epoch (feed complete [[:loss 1 {:epoch 5}]]))))))
+
 
 (deftest planar-bindings-and-authored-mip-order
   (let [m (mock/open 4)
