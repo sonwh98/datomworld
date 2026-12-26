@@ -1,0 +1,269 @@
+#:blog{:title
+       "Humble UI and the Hard Problems of Desktop Interfaces: A Datom.World Perspective",
+       :date #inst "2026-12-26T12:00:00.000-00:00",
+       :abstract
+       [:p
+        "Nikita Prokopov's Humble Chronicles offer one of the clearest postmortems of why desktop UI frameworks are so hard to build: mutable widget trees, VDOM identity ambiguity, state management trade-offs, and unforgiving rendering craft. Here is what happens when you apply datom.world's four axioms and moduli-space database model to every problem he identified."],
+       :content
+       [:section.blog-article
+        [:div.section-inner
+         [:article
+          :$blog-title
+          :$blog-date
+          [:h2 "Why Humble UI Is Such a Valuable Mirror"]
+          [:p
+           "Most UI framework announcements read like marketing decks. "
+           "Nikita Prokopov ("
+           [:strong "tonsky"]
+           "), the creator of DataScript and "
+           [:strong "Humble UI"]
+           " (a Clojure desktop UI framework built on Skia via Skija and JWM, with no Electron and no JavaScript), did something far more useful: "
+           "in his "
+           [:em "Humble Chronicles"]
+           " series, he documented every architectural wall he hit while trying to build a genuinely great desktop UI toolkit from scratch."]
+          [:p
+           "Because tonsky cares deeply about both functional programming in Clojure and obsessive visual craft on real hardware, his essays expose the exact structural tensions that every modern UI framework struggles with. "
+           "Even more interesting: when you lay the problems tonsky uncovered next to the four foundational axioms of "
+           [:strong "datom.world"]
+           ", the two line up almost one-to-one."]
+          [:h2 "1. The Five Hard Problems Tonsky Identified"]
+          [:h3 "The O(N^2) OOUI Trap vs. Declarative Overhead"]
+          [:p
+           "In "
+           [:em "Humble Chronicles: State Management"]
+           ", tonsky explains why classic object-oriented UI (OOUI) breaks down as applications grow: "
+           "when widgets hold mutable internal state and you manually mutate them in response to events, the number of state transitions scales as "
+           [:code "N^2"]
+           " relative to the number of states. "
+           "Eventually, every team gets overwhelmed and misses transitions, leaving the screen out of sync with reality."]
+          [:p
+           "Declarative UI solves that developer-experience problem by letting you describe the interface as a function of data without writing manual transition logic. "
+           "Yet tonsky points out the uncomfortable catch: "
+           "underneath every declarative description still sits a layer of real mutable widgets. "
+           "Reconciling declarative descriptions with mutable widget objects is pure overhead, and every framework is stuck trying to minimize that tax."]
+          [:h3 "Component Identity and Lifecycle Ambiguity"]
+          [:p
+           "Once you try to reconcile declarative trees with mutable widget instances via a Virtual DOM (VDOM), you hit a problem that tonsky notes cannot be solved in the general case. "
+           "Suppose a render produces "
+           [:code "<Button text=\"Submit\">"]
+           ", and after a state change the next render produces "
+           [:code "<Button text=\"Cancel\">"]
+           ". "
+           "Should the runtime treat that as the same underlying widget instance with a new label, or unmount the old button and mount a brand-new one? "
+           "Without explicit identity, the runtime is forced to guess from tree position or brittle metadata keys."]
+          [:p
+           "Lifecycle effects compound the mess. "
+           "When timers, network requests, and cleanup callbacks are stuffed into supposedly pure render functions (as in React's "
+           [:code "useEffect"]
+           "), hooks re-execute on every render and force developers to maintain error-prone manual dependency arrays."]
+          [:h3 "Point Updates, Signals, and the Single-Tree State Trap"]
+          [:p
+           "Regenerating and diffing the entire UI tree on every frame (as in Dear ImGui or naive VDOM) is wasteful. "
+           "As tonsky observes, blinking a text cursor should not force the runtime to diff "
+           [:code "App -> LeftPanel -> ContentArea -> Center -> Column -> Padding -> TextField -> Cursor"]
+           "."]
+          [:p
+           "Common workarounds each introduce their own friction:"]
+          [:ul.bulleted
+           [:li
+            [:strong "Forcing All State Into One External Tree:"]
+            " Humble UI does not ship with a built-in database, and tonsky explicitly rejects forcing all application state into a single monolithic state tree or atom. He wants the freedom to back an app with a database (like DataScript) alongside ad-hoc global atoms for settings, and points out that cleaning up external state for unmounted components becomes tedious while mapping or filtering collections creates new pointers that break pointer-equality optimizations."]
+           [:li
+            [:strong "Signals and Incremental Computation:"]
+            " In his experiments with signals, tonsky saw their main appeal not as raw speed, but as preserving stable object references without VDOM diffing. Yet tracking fine-grained dependencies across every expression introduces its own runtime overhead and complexity."]]
+          [:h3 "APIs That Are Too High-Level"]
+          [:p
+           "In "
+           [:em "Thoughts on Clojure UI framework"]
+           ", tonsky identifies a deeper flaw in the web platform: "
+           "its APIs are too high-level without giving developers low-level escape hatches. "
+           "When you cannot drop below the abstraction, simple things become needlessly hard because you spend your time fighting and undoing what the framework insists on doing for you. "
+           "Add Electron's memory bloat, limited OS integration, and JavaScript lock-in, and the case for a native desktop stack becomes overwhelming."]
+          [:h3 "The Unforgiving Visual Craft Details"]
+          [:p
+           "Finally, tonsky emphasizes the low-level visual fundamentals that most toolkits quietly botch:"]
+          [:ul.bulleted
+           [:li
+            [:strong "Fractional UI Scaling and the Pixel Grid:"]
+            " Supporting arbitrary per-window scales (1.0, 1.25, 1.5, 1.75, 2.0, 2.5) by snapping logical coordinates to physical integer pixels so lines never blur."]
+           [:li
+            [:strong "Multi-Monitor VSync and Color Spaces:"]
+            " Matching each monitor's refresh rate and rendering in the actual display color space (sRGB, Display P3, HDR)."]
+           [:li
+            [:strong "Container Gaps Over CSS Margins:"]
+            " Rejecting CSS margins (which attach spacing to child components and ruin reusability) in favor of explicit "
+            [:code "gap"]
+            " blocks owned by the container."]
+           [:li
+            [:strong "Baseline and Cap-Height Text Bounds:"]
+            " Defining text bounding boxes by baseline and cap-height rather than arbitrary ascender, descender, or em-square metrics so text centered inside buttons actually looks optically centered."]]
+          [:h2 "2. Applying Datom.World's Axioms to Tonsky's Problems"]
+          [:p
+           "Look closely at tonsky's first four problems: mutable widget trees, VDOM identity guessing, point-update diffing, state-model lock-in, hook lifecycles, and opaque high-level APIs. "
+           "Every single one of them is a symptom of the same architectural assumption we explored in "
+           [:a
+            {:href "/blog/a-tale-of-six-engines.blog"}
+            "A Tale of Six Engines"]
+           " and "
+           [:a
+            {:href "/blog/why-game-engines-are-not-gui-toolkits.blog"}
+            "Why Game Engines Are Not GUI Toolkits"]
+           ": collapsing authoring, state, and mutable execution into the same object graph."]
+          [:p
+           "When you apply datom.world's four axioms instead, those structural knots untangle naturally."]
+          [:h3 "Axiom 3 (Code and State Are Datoms): Explicit Identity, Zero Hidden Mutable Widgets"]
+          [:p
+           "In datom.world, there is no hidden tree of mutable OOP widget objects underneath your declarative UI. "
+           "Every UI element is simply a first-class entity ID "
+           [:code "e"]
+           " bound to immutable facts "
+           [:code "[e a v t m]"]
+           ":"]
+          [:pre
+           [:code
+            {:class "language-clojure"}
+            ";; Mounting a button is asserting facts for entity 42\n[42 :ui/type :button 1001 nil]\n[42 :ui/label \"Submit\" 1001 nil]\n\n;; Updating the same button appends one fact with the same entity ID\n[42 :ui/label \"Cancel\" 1002 nil]"]]
+          [:p
+           "The Submit-vs.-Cancel identity ambiguity disappears completely. "
+           "Updating the label keeps entity "
+           [:code "42"]
+           " intact; replacing the button with a different component explicitly retracts "
+           [:code "42"]
+           " and asserts "
+           [:code "43"]
+           ". "
+           "Identity is a first-class fact in the data model, never a heuristic guess made by a tree differ."]
+          [:h3 "Axiom 1 (Everything Is a Stream): Native Point Updates Without VDOM Diffing"]
+          [:p
+           "Blinking a text cursor does not regenerate or diff an application tree. "
+           "It appends a single immutable datom onto "
+           [:code "dao.stream"]
+           ":"]
+          [:pre
+           [:code
+            {:class "language-clojure"}
+            "[cursor-id :cursor/visible false 1003 nil]"]]
+          [:p
+           "Because "
+           [:code "dao.postgraphics"]
+           " acts as an incremental delta-lowering observer over "
+           [:code "dao.stream"]
+           ", it receives only that single delta and updates the corresponding quad or uniform in flat GPU memory. "
+           "There is no top-down tree traversal, no VDOM diffing pass, no pointer-equality fragility when mapping or filtering collections, and no dependency-graph sprawl across every arithmetic expression."]
+          [:h3 "The Moduli Space of Databases: Giving Tonsky His Database and Ad-Hoc State"]
+          [:p
+           "Tonsky's objection to single-tree state architectures aligns directly with one of datom.world's core principles: "
+           "as detailed in "
+           [:a
+            {:href "/blog/daospace-moduli-space-of-databases.blog"}
+            "dao.space and the Moduli Space of Databases"]
+           ", a database is not a single fixed storage engine, but a "
+           [:strong "moduli space of materialization and query interpreters"]
+           " over the canonical datom stream."]
+          [:p
+           "Because the UI never forces your application into one monolithic tree, different kinds of state simply use the materialization that fits them best, all reading the same underlying "
+           [:code "dao.stream"]
+           ":"]
+          [:ul.bulleted
+           [:li
+            [:strong "Relational Domain State:"]
+            " Materialized by a covered Datalog index ("
+            [:code "dao.space.index"]
+            ") for rich cross-entity queries, exactly the power tonsky built DataScript to provide."]
+           [:li
+            [:strong "Ad-Hoc Settings and Transient Widget State:"]
+            " Hover, focus, scroll offsets, and global preferences are materialized by lightweight point or key-value interpreters without polluting a giant central tree."]
+           [:li
+            [:strong "Undo, Redo, and Time-Travel Debugging:"]
+            " Materialized directly from transaction time "
+            [:code "t"]
+            " in the append-only log."]
+           [:li
+            [:strong "The Screen Itself:"]
+            " Materialized by "
+            [:code "dao.postgraphics"]
+            " as a flat spatial projection of the exact same datoms."]]
+          [:h3 "Axiom 4 (Everything Is a Continuation) and dao.lease: Clean Lifecycle Without Hooks"]
+          [:p
+           "Timers, network fetches, and animations do not belong inside render functions. "
+           "In datom.world, side effects run as serializable "
+           [:code "yin.vm"]
+           " continuations responding to stream events and bounded by "
+           [:code "dao.lease"]
+           ". "
+           "Render and layout remain pure functions over datoms. "
+           "When a dialog or panel is retracted, its lease lapses cleanly, cancelling associated timers and subscriptions automatically with zero "
+           [:code "useEffect"]
+           " dependency bugs."]
+          [:h3 "Axiom 2 (Interpretation Creates Semantics): High-Level Ergonomics With Low-Level Escape Hatches"]
+          [:p
+           "Tonsky wanted both a pleasant declarative Clojure API and direct access to low-level graphics primitives when high-level abstractions get in the way. "
+           "In datom.world, high-level UI vocabularies ("
+           [:code "dao.scene"]
+           " for retained UI, "
+           [:code "dao.gui"]
+           " for immediate UI), TeX-inspired box-and-glue layout lists, and raw "
+           [:code "dao.postgraphics"]
+           " GPU frame programs are all passive datoms at successive lowering strata. "
+           "There is no sealed black box to fight: an application can compose declarative widgets in one panel and emit raw "
+           [:code "dao.postgraphics"]
+           " bytecode datoms for a custom canvas, waveform, or virtualized grid in the next."]
+          [:h2 "Mapping Humble UI's Challenges to Datom.World"]
+          [:div.table-responsive
+           [:table
+            [:thead
+             [:tr
+              [:th "Problem Identified by Tonsky"]
+              [:th "Conventional UI Workaround"]
+              [:th "Datom.World Resolution"]]]
+            [:tbody
+             [:tr
+              [:td [:strong "OOUI N^2 transitions vs. declarative overhead"]]
+              [:td "VDOM diffing over a hidden mutable widget tree."]
+              [:td "No mutable widget objects; entities are IDs with immutable datoms [e a v t m] lowered directly to flat GPU buffers."]]
+             [:tr
+              [:td [:strong "Component identity ambiguity (Submit vs. Cancel)"]]
+              [:td "Positional heuristics and manual :key metadata."]
+              [:td "Explicit entity ID e: updating an attribute mutates no identity; retracting and asserting creates a new entity."]]
+             [:tr
+              [:td [:strong "Wasteful full-tree diff on blinking cursor"]]
+              [:td "Memoization, pointer equality, or fine-grained signal graphs."]
+              [:td "Single delta datom on dao.stream triggers an incremental patch in dao.postgraphics with zero tree traversal."]]
+             [:tr
+              [:td [:strong "Single-tree state lock-in vs. wanting a database"]]
+              [:td "Manual bridges between DataScript, atoms, and UI state."]
+              [:td "Databases as a moduli space of materialization and query interpreters over one shared dao.stream."]]
+             [:tr
+              [:td [:strong "Fragile useEffect hooks and unmount cleanup"]]
+              [:td "Manual dependency arrays and lifecycle callbacks."]
+              [:td "Effects run as yin.vm continuations scoped by dao.lease; retracting a view lapses its leases cleanly."]]
+             [:tr
+              [:td [:strong "High-level APIs blocking low-level control"]]
+              [:td "Escape hatches, refs, and imperative DOM/canvas hacks."]
+              [:td "Layered passive datoms: mix declarative dao.scene components with raw dao.postgraphics bytecode in one stream."]]]]]
+          [:h2 "3. What the Axioms Do Not Replace: The Craft Boundary"]
+          [:p
+           "Intellectual honesty matters here. "
+           "Datom.world's axioms dissolve the architectural wars of UI engineering (state, identity, reconciliation, reactivity, lifecycle, and layering). "
+           "They do "
+           [:strong "not"]
+           " automatically hand you the physical visual craft that tonsky champions."]
+          [:p
+           "You still have to engineer fractional pixel-grid snapping so 1.25x and 1.5x displays stay razor-sharp. "
+           "You still have to adopt baseline and cap-height text bounding boxes so buttons look optically balanced, enforce container-owned gaps instead of child margins, handle per-monitor VSync and P3/HDR color spaces, and integrate cleanly with OS windowing, IMEs, and accessibility trees."]
+          [:p
+           "What datom.world changes is "
+           [:strong "where that craft lives"]
+           ". "
+           "Instead of fighting mutable widget state, VDOM reconciliation bugs, and hook lifecycles at the same time you are trying to snap a 1-pixel border to a Retina display, every visual craft decision lives cleanly inside isolated layout ("
+           [:code "dao.scene"]
+           ") and rendering/host ("
+           [:code "dao.postgraphics"]
+           ") interpreters."]
+          [:h2 "Conclusion: Craft Meets Substrate"]
+          [:p
+           "Humble UI's greatest gift to the Clojure and systems community is its clarity: tonsky refused to sweep the hard parts of desktop UI under the rug. "
+           "He showed why imperative OOUI collapses, why VDOM diffing is an uneasy truce with mutable widgets, why developers need both databases and ad-hoc state, and why visual craft cannot be delegated to sloppy abstractions."]
+          [:p
+           "Pair tonsky's relentless physical craft with datom.world's axioms (immutable datoms, append-only streams, continuations, leases, and a moduli space of database interpreters) and the longstanding trade-offs of desktop UI dissolve. "
+           "You get interfaces that are declarative without reconciliation overhead, database-native without single-tree lock-in, low-level when you need silicon control, and razor-sharp on every monitor."]]]]}
