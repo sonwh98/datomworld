@@ -45,9 +45,9 @@
           [:p
            "Once you try to reconcile declarative trees with mutable widget instances via a Virtual DOM (VDOM), you hit a problem that tonsky notes cannot be solved in the general case. "
            "Suppose a render produces "
-           [:code "<Button text=\"Submit\">"]
+           [:code "&lt;Button text=\"Submit\"&gt;"]
            ", and after a state change the next render produces "
-           [:code "<Button text=\"Cancel\">"]
+           [:code "&lt;Button text=\"Cancel\"&gt;"]
            ". "
            "Should the runtime treat that as the same underlying widget instance with a new label, or unmount the old button and mount a brand-new one? "
            "Without explicit identity, the runtime is forced to guess from tree position or brittle metadata keys."]
