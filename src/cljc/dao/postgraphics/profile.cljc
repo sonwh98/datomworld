@@ -24,7 +24,9 @@
    `excluded-keys` and `scan-negative` are the §2.2 negative contract: the
    implementation vocabulary that never belongs to Layer 1, found wherever it
    hides, extension payloads included."
-  (:require [dao.jing :as jing]))
+  (:require [dao.host.float :as float]
+            [dao.jing :as jing]
+            #?@(:cljd [["dart:math" :as math]])))
 
 
 (def profile-key
@@ -784,3 +786,702 @@
                                              :features :optional-downgraded
                                              {:features (mapv :feature dropped)
                                               :derivations (mapv :derive dropped)})))))))))
+
+
+;; =============================================================================
+;; GUI semantic definitions (v11 §3.1, D3)
+;; =============================================================================
+
+(defn- finite-num?
+  [x]
+  (and (number? x) (float/finite? (double x))))
+
+
+(defn- nonneg-finite?
+  [x]
+  (and (finite-num? x) (<= 0.0 (double x))))
+
+
+(defn- pos-finite?
+  [x]
+  (and (finite-num? x) (< 0.0 (double x))))
+
+
+(defn- unit-finite?
+  [x]
+  (and (finite-num? x) (<= 0.0 (double x) 1.0)))
+
+
+(def working-color-spaces
+  "Named working color spaces for GUI compositing semantics (v11 §3.1)."
+  #{:linear-srgb :display-p3 :srgb})
+
+
+(defn- rgba-color?
+  [c]
+  (or (and (vector? c) (= 4 (count c)) (every? unit-finite? c))
+      (and (vector? c) (= 3 (count c)) (= :encoded (first c))
+           (contains? working-color-spaces (second c))
+           (let [rgba (nth c 2)]
+             (and (vector? rgba) (= 4 (count rgba)) (every? unit-finite? rgba))))))
+
+
+(defn- mexp
+  [x]
+  #?(:cljd (math/exp (double x))
+     :clj (Math/exp (double x))
+     :cljs (js/Math.exp x)))
+
+
+(defn- mpow
+  [x e]
+  #?(:cljd (math/pow (double x) (double e))
+     :clj (Math/pow (double x) (double e))
+     :cljs (js/Math.pow x e)))
+
+
+(defn- mceil
+  [x]
+  #?(:cljd (.ceil (double x))
+     :clj (long (Math/ceil (double x)))
+     :cljs (js/Math.ceil x)))
+
+
+(defn- clamp01
+  [x]
+  (let [d (double x)]
+    (cond
+      (< d 0.0) 0.0
+      (> d 1.0) 1.0
+      :else d)))
+
+
+(defn- srgb-channel->linear
+  [c]
+  (let [c (double c)]
+    (if (<= c 0.04045)
+      (/ c 12.92)
+      (mpow (/ (+ c 0.055) 1.055) 2.4))))
+
+
+(defn- linear-channel->srgb
+  [c]
+  (let [c (clamp01 c)]
+    (if (<= c 0.0031308)
+      (* 12.92 c)
+      (- (* 1.055 (mpow c (/ 1.0 2.4))) 0.055))))
+
+
+(defn- linear-srgb->linear-p3
+  [[r g b]]
+  [(+ (* 0.8224621 r) (* 0.1775380 g))
+   (+ (* 0.0331941 r) (* 0.9668058 g))
+   (+ (* 0.0170827 r) (* 0.0723974 g) (* 0.9105199 b))])
+
+
+(defn- linear-p3->linear-srgb
+  [[r g b]]
+  [(+ (* 1.2249401 r) (* -0.2249404 g))
+   (+ (* -0.0420569 r) (* 1.0420571 g))
+   (+ (* -0.0196376 r) (* -0.0786361 g) (* 1.0982735 b))])
+
+
+(defn convert-color
+  "Convert straight RGBA `[r g b a]` from `from-space` into `to-space` across
+   supported `working-color-spaces` (`:linear-srgb`, `:srgb`, `:display-p3`).
+   Preserves alpha unchanged. Returns converted `[r g b a]`, or nil when either
+   space or the RGBA vector is unsupported/invalid."
+  [[r g b a :as rgba] from-space to-space]
+  (when (and (vector? rgba) (= 4 (count rgba)) (every? unit-finite? rgba)
+             (contains? working-color-spaces from-space)
+             (contains? working-color-spaces to-space))
+    (let [r (double r)
+          g (double g)
+          b (double b)
+          a (double a)]
+      (if (= from-space to-space)
+        [r g b a]
+        (let [[lr lg lb] (case from-space
+                           :linear-srgb [r g b]
+                           :srgb [(srgb-channel->linear r)
+                                  (srgb-channel->linear g)
+                                  (srgb-channel->linear b)]
+                           :display-p3 (linear-p3->linear-srgb
+                                         [(srgb-channel->linear r)
+                                          (srgb-channel->linear g)
+                                          (srgb-channel->linear b)]))
+              [tr tg tb] (case to-space
+                           :linear-srgb [lr lg lb]
+                           :srgb [(linear-channel->srgb lr)
+                                  (linear-channel->srgb lg)
+                                  (linear-channel->srgb lb)]
+                           :display-p3 (let [[pr pg pb] (linear-srgb->linear-p3 [lr lg lb])]
+                                         [(linear-channel->srgb pr)
+                                          (linear-channel->srgb pg)
+                                          (linear-channel->srgb pb)]))]
+          [tr tg tb a])))))
+
+
+(defn resolve-color
+  "Resolve an untagged straight RGBA `[r g b a]` (assumed in `default-space`)
+   or tagged `[:encoded src-space [r g b a]]` into `target-space`, returning
+   `{:rgba [r g b a] :source-space src :space target-space}` or nil when invalid
+   or unsupported."
+  ([color target-space]
+   (resolve-color color target-space target-space))
+  ([color default-space target-space]
+   (when (and (contains? working-color-spaces default-space)
+              (contains? working-color-spaces target-space)
+              (vector? color))
+     (cond
+       (and (= 3 (count color)) (= :encoded (first color)))
+       (let [[_ src-space rgba] color]
+         (when-let [converted (convert-color rgba src-space target-space)]
+           {:rgba converted
+            :source-space src-space
+            :space target-space}))
+
+       (= 4 (count color))
+       (when-let [converted (convert-color color default-space target-space)]
+         {:rgba converted
+          :source-space default-space
+          :space target-space})
+
+       :else nil))))
+
+
+(def blend-aliases
+  "Canonical alias map for blend modes (`:normal` aliases `:source-over`)."
+  {:normal :source-over})
+
+
+(def blend-functions
+  "Canonical profile-level semantic definitions for named-space blend
+   functions (v11 §3.1). Every blend composites with premultiplied coverage
+   in the declared working space; non-normal blends establish a mandatory
+   isolation root that cannot be disabled."
+  {:source-over {:mode :source-over
+                 :formula :src
+                 :compositing :premultiplied-coverage
+                 :requires-isolation? false
+                 :isolation-disableable? false}
+   :multiply {:mode :multiply
+              :formula :mul
+              :compositing :premultiplied-coverage
+              :requires-isolation? true
+              :isolation-disableable? false}
+   :screen {:mode :screen
+            :formula :screen
+            :compositing :premultiplied-coverage
+            :requires-isolation? true
+            :isolation-disableable? false}
+   :overlay {:mode :overlay
+             :formula :overlay
+             :compositing :premultiplied-coverage
+             :requires-isolation? true
+             :isolation-disableable? false}
+   :darken {:mode :darken
+            :formula :min
+            :compositing :premultiplied-coverage
+            :requires-isolation? true
+            :isolation-disableable? false}
+   :lighten {:mode :lighten
+             :formula :max
+             :compositing :premultiplied-coverage
+             :requires-isolation? true
+             :isolation-disableable? false}})
+
+
+(defn canonical-blend-mode
+  "Resolve a blend mode keyword (mapping `:normal` -> `:source-over`), or
+   return nil when unsupported."
+  [mode]
+  (let [resolved (get blend-aliases mode mode)]
+    (when (contains? blend-functions resolved)
+      resolved)))
+
+
+(defn blend-semantic
+  "Return the canonical semantic descriptor for blend `mode` in declared
+   working `space` (default `:linear-srgb`), or nil when unsupported."
+  ([mode]
+   (blend-semantic mode :linear-srgb))
+  ([mode space]
+   (when-let [canon (canonical-blend-mode mode)]
+     (when (contains? working-color-spaces space)
+       (assoc (get blend-functions canon) :space space)))))
+
+
+(defn- blend-channel
+  [mode cs cd]
+  (case mode
+    :source-over cs
+    :multiply (* cs cd)
+    :screen (- (+ cs cd) (* cs cd))
+    :overlay (if (<= cd 0.5)
+               (* 2.0 cs cd)
+               (- 1.0 (* 2.0 (- 1.0 cs) (- 1.0 cd))))
+    :darken (min cs cd)
+    :lighten (max cs cd)))
+
+
+(defn blend-pixel-premultiplied
+  "Evaluate the canonical premultiplied-coverage blend of premultiplied RGBA
+   `src` over premultiplied RGBA `dst` under `mode`. Returns premultiplied
+   `[r g b a]`, or nil if `mode` is unsupported."
+  [mode [sr sg sb sa] [dr dg db da]]
+  (when-let [canon (canonical-blend-mode mode)]
+    (let [sa (double sa)
+          da (double da)
+          oa (+ sa (* da (- 1.0 sa)))]
+      (if (<= oa 0.0)
+        [0.0 0.0 0.0 0.0]
+        (let [cs-r (if (pos? sa) (/ (double sr) sa) 0.0)
+              cs-g (if (pos? sa) (/ (double sg) sa) 0.0)
+              cs-b (if (pos? sa) (/ (double sb) sa) 0.0)
+              cd-r (if (pos? da) (/ (double dr) da) 0.0)
+              cd-g (if (pos? da) (/ (double dg) da) 0.0)
+              cd-b (if (pos? da) (/ (double db) da) 0.0)
+              br (blend-channel canon cs-r cd-r)
+              bg (blend-channel canon cs-g cd-g)
+              bb (blend-channel canon cs-b cd-b)
+              comp-ch (fn [s-pre d-pre b-ch]
+                        (+ (* (- 1.0 da) (double s-pre))
+                           (* (- 1.0 sa) (double d-pre))
+                           (* sa da b-ch)))]
+          [(comp-ch sr dr br)
+           (comp-ch sg dg bg)
+           (comp-ch sb db bb)
+           oa])))))
+
+
+(defn blend-pixel
+  "Evaluate the canonical named-space blend of straight RGBA `src` over
+   straight RGBA `dst` using premultiplied coverage compositing (v11 §3.1).
+   Returns straight RGBA `[r g b a]`, or nil if `mode` is unsupported."
+  [mode [sr sg sb sa] [dr dg db da]]
+  (let [sa (double sa)
+        da (double da)
+        pre (blend-pixel-premultiplied
+              mode
+              [(* (double sr) sa) (* (double sg) sa) (* (double sb) sa) sa]
+              [(* (double dr) da) (* (double dg) da) (* (double db) da) da])]
+    (when pre
+      (let [[pr pg pb pa] pre]
+        (if (<= pa 0.0)
+          [0.0 0.0 0.0 0.0]
+          [(/ pr pa) (/ pg pa) (/ pb pa) pa])))))
+
+
+(defn validate-blend
+  "Validate blend `mode` and working `space`, returning a vector of
+   semantic diagnostics (empty when valid)."
+  ([mode space]
+   (validate-blend mode space profile-key [profile-key :blend]))
+  ([mode space source node-path]
+   (vec
+     (concat
+       (when-not (canonical-blend-mode mode)
+         [(diagnostic :semantic source node-path :blend :blend-mode-unsupported
+                      {:mode mode :supported (vec (sort (keys blend-functions)))})])
+       (when-not (contains? working-color-spaces space)
+         [(diagnostic :semantic source node-path :default-color-space :color-space-unsupported
+                      {:space space :supported (vec (sort working-color-spaces))})])))))
+
+
+(def ^:const max-blur-sigma
+  "Maximum finite Gaussian sigma supported for direct 1D kernel materialization
+   (bounds radius to ceil(3 * 256) = 768, 1537 taps) so validation and lowering
+   cannot exhaust memory on arbitrarily large finite sigmas."
+  256.0)
+
+
+(def blur-semantics
+  "Canonical profile-level Gaussian-sigma blur semantics (v11 §3.1): finite
+   non-negative sigma in declared units, transparent exterior edge policy,
+   and mandatory isolation that cannot be disabled."
+  {:model :gaussian-sigma
+   :units :declared
+   :edge-policy :transparent-exterior
+   :support-sigma-multiplier 3
+   :max-sigma max-blur-sigma
+   :max-radius 768
+   :separable? true
+   :isolation :mandatory
+   :isolation-disableable? false})
+
+
+(defn- extract-blur-sigma
+  [blur]
+  (cond
+    (number? blur) blur
+    (map? blur) (if (contains? blur :sigma) (:sigma blur) (:blur blur))
+    :else nil))
+
+
+(defn blur-sigma-oversized?
+  "True when `sigma` is a finite non-negative number exceeding `max-blur-sigma`."
+  [sigma]
+  (boolean (and (nonneg-finite? sigma) (> (double sigma) max-blur-sigma))))
+
+
+(defn gaussian-weights
+  "Normalized 1D separable Gaussian kernel for finite non-negative `sigma`
+   within `max-blur-sigma`, with support radius `ceil(3 * sigma)`. Returns
+   `{:sigma :radius :weights}` or nil when `sigma` is invalid or exceeds
+   `max-blur-sigma`."
+  [sigma]
+  (when (and (nonneg-finite? sigma) (<= (double sigma) max-blur-sigma))
+    (let [s (double sigma)]
+      (if (zero? s)
+        {:sigma 0.0 :radius 0 :weights [1.0]}
+        (let [radius (max 1 (mceil (* 3.0 s)))
+              denom (* 2.0 s s)
+              raw (mapv (fn [k] (mexp (- (/ (double (* k k)) denom))))
+                        (range (- radius) (inc radius)))
+              total (reduce + 0.0 raw)]
+          {:sigma s
+           :radius radius
+           :weights (mapv #(/ % total) raw)})))))
+
+
+(defn blur-semantic
+  "Resolve a blur descriptor (non-negative number, `{:sigma s}`, or
+   `{:blur s}`) into canonical Gaussian-sigma blur semantics, or nil."
+  [blur]
+  (let [sigma (extract-blur-sigma blur)]
+    (when-let [kernel (gaussian-weights sigma)]
+      (merge blur-semantics kernel))))
+
+
+(defn validate-blur
+  "Validate a blur specification against Gaussian-sigma semantics."
+  ([blur]
+   (validate-blur blur profile-key [profile-key :blur]))
+  ([blur source node-path]
+   (let [sigma (extract-blur-sigma blur)]
+     (cond
+       (blur-sigma-oversized? sigma)
+       [(diagnostic :semantic source node-path :blur :blur-sigma-exceeds-limit
+                    {:value blur :sigma (double sigma) :max-sigma max-blur-sigma})]
+
+       (blur-semantic blur)
+       []
+
+       :else
+       [(diagnostic :semantic source node-path :blur :blur-invalid
+                    {:value blur :expected :finite-nonnegative-sigma})]))))
+
+
+(def shadow-semantics
+  "Canonical profile-level drop and inner shadow semantics (v11 §3.1)."
+  {:drop {:kind :drop
+          :placement :behind-source
+          :edge-policy :transparent-exterior
+          :blur-model :gaussian-sigma
+          :compositing :premultiplied-coverage
+          :isolation :mandatory
+          :isolation-disableable? false}
+   :inner {:kind :inner
+           :placement :inside-source
+           :edge-policy :inverted-shape-clipped
+           :blur-model :gaussian-sigma
+           :compositing :premultiplied-coverage
+           :isolation :mandatory
+           :isolation-disableable? false}})
+
+
+(defn shadow-semantic
+  "Resolve a shadow map `{:kind :offset :blur|:sigma :spread? :color}` in
+   working `space` (default `:linear-srgb`) into canonical shadow semantics,
+   or nil when malformed."
+  ([shadow]
+   (shadow-semantic shadow :linear-srgb))
+  ([shadow space]
+   (when (and (map? shadow)
+              (contains? shadow-semantics (:kind shadow))
+              (contains? working-color-spaces space))
+     (let [offset (:offset shadow)
+           sigma (if (contains? shadow :sigma) (:sigma shadow) (:blur shadow))
+           spread (get shadow :spread 0.0)
+           color (:color shadow)
+           kernel (gaussian-weights sigma)]
+       (when (and (vector? offset) (= 2 (count offset)) (every? finite-num? offset)
+                  kernel
+                  (finite-num? spread)
+                  (rgba-color? color))
+         (merge (get shadow-semantics (:kind shadow))
+                {:offset [(double (nth offset 0)) (double (nth offset 1))]
+                 :sigma (:sigma kernel)
+                 :spread (double spread)
+                 :color color
+                 :space space
+                 :blur-kernel kernel}))))))
+
+
+(defn validate-shadow
+  "Validate a shadow descriptor against drop/inner shadow semantics."
+  ([shadow]
+   (validate-shadow shadow :linear-srgb profile-key [profile-key :shadow]))
+  ([shadow space source node-path]
+   (let [sigma (when (map? shadow)
+                 (if (contains? shadow :sigma) (:sigma shadow) (:blur shadow)))]
+     (cond
+       (blur-sigma-oversized? sigma)
+       [(diagnostic :semantic source node-path :shadow :blur-sigma-exceeds-limit
+                    {:value shadow :sigma (double sigma) :max-sigma max-blur-sigma})]
+
+       (shadow-semantic shadow space)
+       []
+
+       :else
+       [(diagnostic :semantic source node-path :shadow :shadow-invalid
+                    {:value shadow :space space})]))))
+
+
+(def styled-run-semantics
+  "Canonical profile-level styled-run shaping contract (v11 §3.1)."
+  {:unicode-preserving? true
+   :logical-indices-preserved? true
+   :bidi-preserving? true
+   :ligature-preserving? true
+   :path-placement {:arc-length? true
+                    :tangent-rotation? true
+                    :overflow-policies #{:clip :ellipsis :visible}}
+   :missing-shaper-policy :refuse
+   :required-run-keys [:text :font :size]
+   :optional-run-keys [:weight :italic? :color :language :direction :features]})
+
+
+(defn validate-styled-runs
+  "Validate styled `:runs` against the shaping contract."
+  ([runs]
+   (validate-styled-runs runs profile-key [profile-key :runs]))
+  ([runs source node-path]
+   (if-not (and (vector? runs) (seq runs))
+     [(diagnostic :semantic source node-path :runs :runs-required {:value runs})]
+     (vec
+       (mapcat
+         (fn [i run]
+           (let [rpath (conj node-path i)]
+             (if-not (map? run)
+               [(diagnostic :semantic source rpath :runs :run-map-required {:value run})]
+               (concat
+                 (when-not (string? (:text run))
+                   [(diagnostic :semantic source (conj rpath :text) :runs :text-required
+                                {:value (:text run)})])
+                 (when-not (qualified-keyword? (:font run))
+                   [(diagnostic :semantic source (conj rpath :font) :runs :font-required
+                                {:value (:font run)})])
+                 (when-not (pos-finite? (:size run))
+                   [(diagnostic :semantic source (conj rpath :size) :runs :size-required
+                                {:value (:size run)})])
+                 (when (and (contains? run :weight)
+                            (not (and (integer? (:weight run)) (pos? (:weight run)))))
+                   [(diagnostic :semantic source (conj rpath :weight) :runs :weight-invalid
+                                {:value (:weight run)})])
+                 (when (and (contains? run :italic?) (not (boolean? (:italic? run))))
+                   [(diagnostic :semantic source (conj rpath :italic?) :runs :italic-invalid
+                                {:value (:italic? run)})])
+                 (when (and (contains? run :color) (not (rgba-color? (:color run))))
+                   [(diagnostic :semantic source (conj rpath :color) :runs :color-invalid
+                                {:value (:color run)})])))))
+         (range) runs)))))
+
+
+(def rounded-shape-semantics
+  "Canonical profile-level rounded-shape coverage semantics (v11 §3.1)."
+  {:extent :positive-nondegenerate
+   :corner-radii-order [:top-left :top-right :bottom-right :bottom-left]
+   :proportional-clamping? true
+   :fill-rules #{:nonzero :evenodd}
+   :compositing :premultiplied-coverage})
+
+
+(defn normalize-corner-radii
+  "Normalize scalar or 4-vector `[tl tr br bl]` corner radii against a
+   positive `[x y w h]` rectangle using proportional clamping so adjacent
+   corners never overlap. Returns `[tl tr br bl]` as doubles, or nil if
+   the rect or radii are invalid."
+  [[x y w h] radii]
+  (when (and (every? finite-num? [x y w h])
+             (pos-finite? w)
+             (pos-finite? h))
+    (let [rs (cond
+               (nonneg-finite? radii) (let [r (double radii)] [r r r r])
+               (and (vector? radii) (= 4 (count radii)) (every? nonneg-finite? radii))
+               (mapv double radii)
+               :else nil)]
+      (when rs
+        (let [[tl tr br bl] rs
+              w (double w)
+              h (double h)
+              scale (fn [avail a b]
+                      (let [s (+ a b)]
+                        (if (> s avail) (/ avail s) 1.0)))
+              f (min 1.0
+                     (scale w tl tr)
+                     (scale w bl br)
+                     (scale h tl bl)
+                     (scale h tr br))]
+          [(* tl f) (* tr f) (* br f) (* bl f)])))))
+
+
+(defn rounded-shape-semantic
+  "Resolve `[:rounded-rect [x y w h] radii]` into canonical rounded-shape
+   semantics with proportionally clamped radii, or nil when invalid."
+  [shape]
+  (when (and (vector? shape) (= 3 (count shape)) (= :rounded-rect (first shape)))
+    (let [[_ rect radii] shape]
+      (when (and (vector? rect) (= 4 (count rect)))
+        (when-let [clamped (normalize-corner-radii rect radii)]
+          {:kind :rounded-rect
+           :rect (mapv double rect)
+           :radii clamped
+           :compositing :premultiplied-coverage})))))
+
+
+(defn mandatory-isolation?
+  "True when `node` requires a mandatory isolation root per v11 §3.1:
+   root node, opacity < 1, non-normal blend, mask, layer blur, shadow,
+   backdrop, or explicit `:backdrop-root?` / `:isolated?`."
+  [node]
+  (boolean
+    (and (map? node)
+         (or (:root? node)
+             (and (contains? node :opacity) (finite-num? (:opacity node))
+                  (< (double (:opacity node)) 1.0))
+             (and (contains? node :blend)
+                  (let [canon (canonical-blend-mode (:blend node))]
+                    (or (nil? canon) (not= :source-over canon))))
+             (some? (:mask node))
+             (some? (:blur node))
+             (some? (:shadow node))
+             (some? (:backdrop node))
+             (true? (:backdrop-root? node))
+             (true? (:isolated? node))))))
+
+
+(defn validate-isolation
+  "Enforce v11 §3.1: mandatory isolation cannot be disabled. Returns a
+   refusal diagnostic if `node` sets `:isolated? false` while requiring
+   mandatory isolation."
+  ([node]
+   (validate-isolation node profile-key [profile-key :isolation]))
+  ([node source node-path]
+   (if (and (map? node)
+            (false? (:isolated? node))
+            (mandatory-isolation? (dissoc node :isolated?)))
+     [(diagnostic :semantic source node-path :isolation
+                  :mandatory-isolation-cannot-be-disabled
+                  {:node-id (:id node)})]
+     [])))
+
+
+(defn gui-effect-coverage
+  "Evaluate sink coverage for `requested-effects` (a set/seq of qualified
+   effect keywords) under a resolved profile `view` and `sink` evidence.
+
+   Policy (v11 §2.1 rule 3, §3.1, D3):
+   * Missing sink evidence is always refused (fail-closed).
+   * Required profile features (`:features` map entries with `:required`) and
+     output-space compatibility (`:default-color-space` vs `(:output-spaces sink)`)
+     are enforced before lowering.
+   * Mandatory isolation (`:ui/isolation`) can never be disabled or downgraded.
+   * Any unsupported effect defaults to `:refuse` unless `view`'s `:fallback`
+     explicitly declares `[:derive addr]` AND `addr` is in `(:derivations sink)`.
+   * Never silently skips an unsupported effect."
+  [view sink requested-effects]
+  (let [effects (vec (sort-by identity-order (set requested-effects)))
+        refuse (fn [source req reason evidence]
+                 (let [d (diagnostic :sink-coverage source [profile-key req]
+                                     req reason evidence)]
+                   {:status :refused :reason reason :diagnostic d :diagnostics [d]}))]
+    (cond
+      (or (not (map? sink))
+          (not (contains? sink :features))
+          (not (or (set? (:features sink))
+                   (sequential? (:features sink))))
+          (not (contains? sink :output-spaces))
+          (not (or (set? (:output-spaces sink))
+                   (sequential? (:output-spaces sink))))
+          (empty? (:output-spaces sink)))
+      (refuse :dao.postgraphics/sink :sink :missing-sink-evidence
+              {:effects effects :sink sink})
+
+      :else
+      (let [supported (set (:features sink))
+            authorized (set (:derivations sink))
+            fallback (or (:fallback view) {:default fallback-default})
+            source (:sink sink :dao.postgraphics/sink)
+            feature-levels (when (map? (:features view)) (:features view))
+            missing-required (vec (keep (fn [[f level]]
+                                          (when (and (= :required level)
+                                                     (not (contains? supported f)))
+                                            f))
+                                        (sort-by (comp identity-order first) feature-levels)))
+            target-space (or (:default-color-space view) (:space view))
+            sink-spaces (when (or (set? (:output-spaces sink))
+                                  (sequential? (:output-spaces sink)))
+                          (set (:output-spaces sink)))
+            missing (vec (remove supported effects))]
+        (cond
+          (seq missing-required)
+          (refuse source :features :missing-required-support
+                  {:features missing-required})
+
+          (and target-space (not (contains? working-color-spaces target-space)))
+          (refuse source :default-color-space :color-space-unsupported
+                  {:requested target-space
+                   :supported (vec (sort-by identity-order working-color-spaces))})
+
+          (and target-space
+               (or (nil? sink-spaces) (not (contains? sink-spaces target-space))))
+          (refuse source :default-color-space :output-space-unsupported
+                  {:requested target-space
+                   :available (vec (sort-by identity-order (or sink-spaces #{})))})
+
+          (empty? missing)
+          {:status :covered :effects effects}
+
+          (some #(= :ui/isolation %) missing)
+          (refuse source :ui/isolation :mandatory-isolation-cannot-be-disabled
+                  {:features [:ui/isolation]})
+
+          :else
+          (let [classified (mapv (fn [eff]
+                                   (let [fb (get fallback eff (get fallback :default fallback-default))]
+                                     (if (and (vector? fb) (= 2 (count fb)) (= :derive (first fb))
+                                              (contains? authorized (second fb)))
+                                       {:effect eff :derive (second fb)}
+                                       {:effect eff :fallback fb})))
+                                 missing)
+                refused (vec (filter :fallback classified))
+                downgraded (vec (filter :derive classified))]
+            (if (seq refused)
+              (let [reason (if (some #(vector? (:fallback %)) refused)
+                             :derivation-unauthorized
+                             :effect-unsupported)]
+                (refuse source :features reason
+                        {:effects (mapv :effect refused)
+                         :default (get fallback :default fallback-default)}))
+              {:status :approximate
+               :effects effects
+               :downgrade downgraded
+               :diagnostic (diagnostic :sink-coverage source [profile-key :features]
+                                       :features :effect-downgraded
+                                       {:effects (mapv :effect downgraded)
+                                        :derivations (mapv :derive downgraded)})})))))))
+
+
+(def gui-semantic-definitions
+  "Canonical bundle of Layer 1 GUI semantic definitions (v11 §3.1, D3).
+   Pure data, verified free of §2.2 excluded implementation keys."
+  {:blends blend-functions
+   :working-spaces working-color-spaces
+   :blur blur-semantics
+   :shadows shadow-semantics
+   :styled-runs styled-run-semantics
+   :rounded-shape rounded-shape-semantics
+   :isolation {:mandatory-cannot-be-disabled? true}
+   :fallback-default fallback-default})
