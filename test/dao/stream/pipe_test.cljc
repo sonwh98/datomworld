@@ -347,8 +347,8 @@
       (doseq [[left right] (partition 2 1 stages)]
         (is (= (get-in left [:out 0 :stream]) (get-in right [:in 0 :stream]))))))
   (is (= [2 3] (:results (flow/evaluate {:streams {:results (literal/stream-literal
-                                                        {:dao.stream/type log/transport-type
-                                                         ::flow/boundary :egress})}}
+                                                              {:dao.stream/type log/transport-type
+                                                               ::flow/boundary :egress})}}
                                         (flow/pipe [1 2] inc :results))))))
 
 
@@ -439,9 +439,15 @@
 
      (declare forward-stage)
      (def ^:dynamic *scale* 1)
-     (defn- scaled [xs] (flow/pipe xs forward-stage (partial * *scale*)))
-     (defn- forward-stage [x] (inc x))
-     (defn- fresh-writer [] (flow/pipe [1] inc (memory-handle)))
+     (defn- scaled
+       [xs]
+       (flow/pipe xs forward-stage (partial * *scale*)))
+     (defn- forward-stage
+       [x]
+       (inc x))
+     (defn- fresh-writer
+       []
+       (flow/pipe [1] inc (memory-handle)))
 
      (deftest pipe-runtime-factories
        (is (= [20 30] (:results (flow/evaluate (binding [*scale* 10] (scaled [1 2]))))))
@@ -502,7 +508,8 @@
                 (flow/pipe :dao.stream.flow.local/a inc)]]
     (is (= ::flow/invalid-pipe (rejection-code {} expr))))
   (let [h (memory-handle)
-        writer (reify stream/IDaoStreamWriter (append! [_ _] nil))]
+        writer (reify stream/IDaoStreamWriter
+                 (append! [_ _] nil))]
     (doseq [value [nil [] [1] {} (literal/stream-literal {:dao.stream/type :dao.stream/ringbuffer})
                    (literal/stream-literal {:dao.stream/type log/transport-type
                                             ::flow/retention :evicting-snapshot})]]
@@ -519,7 +526,8 @@
   (let [offers (atom [])
         calls (atom 0)
         sink (reify stream/IDaoStreamWriter
-               (append! [_ x]
+               (append!
+                 [_ x]
                  (swap! offers conj [x @calls])
                  {:dao.stream/outcome (case (count @offers)
                                         1 :dao.stream/full
@@ -544,8 +552,12 @@
         reader (reify
                  stream/IDaoStreamDescriptor
                  (descriptor [_] (stream/descriptor h))
+
+
                  stream/IDaoStreamReader
+
                  (cursor [_ anchor] (stream/cursor h anchor))
+
                  (next [_ cursor] (stream/next h cursor)))]
     (is (= ::flow/invalid-pipe (rejection-code {} (flow/pipe reader inc h))))
     (is (= ::flow/invalid-pipe (rejection-code {:streams {:results reader}} (flow/pipe [] inc))))
@@ -558,7 +570,8 @@
 (deftest bounded-sink-refusal
   (let [calls (atom 0)
         sink (reify stream/IDaoStreamWriter
-               (append! [_ _]
+               (append!
+                 [_ _]
                  (swap! calls inc)
                  {:dao.stream/outcome :dao.stream/refused :dao.stream/retry? true}))
         result (flow/evaluate {:streams {:out sink}} (flow/pipe [1 2] inc :out))]
@@ -571,9 +584,9 @@
   (let [step flow/step!
         calls (atom 0)
         result (flow/evaluate {:step-fn (fn [rt]
-                                   (if (= 1 (swap! calls inc))
-                                     (throw (ex-info "pump interrupted" {}))
-                                     (step rt)))}
+                                          (if (= 1 (swap! calls inc))
+                                            (throw (ex-info "pump interrupted" {}))
+                                            (step rt)))}
                               (flow/pipe [1] inc))]
     (is (= :interrupted (::flow/reason result)))
     (is (= [2] (:results result)))
@@ -589,3 +602,116 @@
           result (flow/evaluate (flow/pipe [1] fail :middle downstream :out))]
       (is (= :producer-fault (::flow/reason result)))
       (is (= [] (:middle result) (:out result))))))
+
+
+(deftest single-writer-pipe-boot-and-fenced-append
+  (let [sw-spec (literal/stream-literal {:dao.stream/type log/transport-type
+                                         ::flow/single-writer? true})
+        expr (flow/pipe [1 2 3] inc :results)]
+    ;; Missing writer authority fails closed at boot!
+    (let [err (try (flow/evaluate {:streams {:results sw-spec}} expr) nil
+                   (catch #?(:cljd Object :clj Exception :default :default) e (ex-data e)))]
+      (is (= ::flow/boot-failed (:code err)))
+      (is (= ::flow/missing-writer-authority (get-in err [:result ::flow/outcome]))))
+    ;; Injected fenced writer accepts while epoch matches and refuses atomically when stale
+    (let [boot flow/boot!
+          inject-boot
+          (fn [ir opts]
+            (let [out-id (some (fn [[sid decl]] (when (:single-writer? decl) sid)) (:streams ir))
+                  state (atom {:identity (str (random-uuid))
+                               :values []
+                               :closed? false
+                               :epoch 1})
+                  out-handle
+                  (reify
+                    stream/IDaoStreamDescriptor
+                    (descriptor
+                      [_]
+                      (let [id (:identity @state)]
+                        {:dao.stream/outcome :dao.stream/ok
+                         :dao.stream/descriptor {:dao.stream/type log/transport-type
+                                                 :dao.stream/identity id}
+                         :dao.stream/identity id}))
+
+
+                    stream/IDaoStreamReader
+
+                    (cursor
+                      [_ anchor]
+                      (let [s @state]
+                        (case anchor
+                          :dao.stream/oldest
+                          {:dao.stream/outcome :dao.stream/ok
+                           :dao.stream/cursor {:dao.stream.memory-log/identity (:identity s)
+                                               :dao.stream.memory-log/position 0}}
+                          :dao.stream/newest
+                          {:dao.stream/outcome :dao.stream/ok
+                           :dao.stream/cursor {:dao.stream.memory-log/identity (:identity s)
+                                               :dao.stream.memory-log/position (count (:values s))}}
+                          {:dao.stream/outcome :dao.stream/invalid-anchor})))
+
+                    (next
+                      [_ cursor-value]
+                      (let [s @state
+                            pos (:dao.stream.memory-log/position cursor-value)
+                            tail (count (:values s))]
+                        (cond
+                          (not= (:identity s) (:dao.stream.memory-log/identity cursor-value))
+                          {:dao.stream/outcome :dao.stream/cursor-mismatch}
+
+                          (< pos tail)
+                          {:dao.stream/outcome :dao.stream/ok
+                           :dao.stream/value (nth (:values s) pos)
+                           :dao.stream/cursor {:dao.stream.memory-log/identity (:identity s)
+                                               :dao.stream.memory-log/position (inc pos)}}
+
+                          (:closed? s)
+                          {:dao.stream/outcome :dao.stream/end}
+
+                          :else
+                          {:dao.stream/outcome :dao.stream/blocked})))
+
+
+                    stream/IDaoStreamClosable
+
+                    (close!
+                      [_]
+                      (swap! state assoc :closed? true)
+                      {:dao.stream/outcome :dao.stream/ok}))
+                  fenced
+                  (reify
+                    stream/IDaoStreamDescriptor
+                    (descriptor [_] (stream/descriptor out-handle))
+
+
+                    stream/IDaoStreamWriter
+
+                    (append!
+                      [_ value]
+                      (let [out (volatile! nil)]
+                        (swap! state
+                               (fn [s]
+                                 (cond
+                                   (:closed? s)
+                                   (do (vreset! out {:dao.stream/outcome :dao.stream/closed}) s)
+
+                                   (not= (:epoch s) 1)
+                                   (do (vreset! out {:dao.stream/outcome :dao.stream/refused}) s)
+
+                                   :else
+                                   (let [s' (update s :values conj value)]
+                                     (vreset! out {:dao.stream/outcome :dao.stream/ok})
+                                     (if (= 1 (count (:values s')))
+                                       (update s' :epoch inc)
+                                       s')))))
+                        @out)))]
+              (boot (assoc-in ir [:streams out-id :envelope :dao.stream/type] :app/fenced-log)
+                    (assoc-in opts [:transports :app/fenced-log]
+                              (assoc (get-in opts [:transports log/transport-type])
+                                     :dao.stream/create
+                                     (fn [_] {:dao.stream/outcome :dao.stream/ok :dao.stream/handle out-handle})
+                                     :writers {out-id fenced})))))
+          result (flow/evaluate {:streams {:results sw-spec} :boot-fn inject-boot} expr)]
+      (is (= :partial (::flow/disposition result)))
+      (is (= :producer-fault (::flow/reason result)))
+      (is (= [2] (:results result))))))

@@ -915,3 +915,295 @@
                       (pipeline (tagged :dao.stream.flow/anon-0) 'app/f (tagged :app/o)))]
     (is (= ::flow/invalid-reference (-> doc flow/normalize :errors first :code)))
     (is (keyword? (-> (document {:app/x (tagged :app/y)}) flow/normalize :errors first :code)))))
+
+
+(defn- fenced-stream
+  "In-memory stream resource whose active epoch and committed log live in one
+   atom so epoch checks, epoch advancement, close, and append acceptance are
+   each a single atomic resource-side transition."
+  []
+  (let [state (atom {:identity (str (random-uuid))
+                     :values []
+                     :closed? false
+                     :epoch 1})
+        handle (reify
+                 stream/IDaoStreamDescriptor
+                 (descriptor
+                   [_]
+                   (let [id (:identity @state)]
+                     {:dao.stream/outcome :dao.stream/ok
+                      :dao.stream/descriptor {:dao.stream/type log/transport-type
+                                              :dao.stream/identity id}
+                      :dao.stream/identity id}))
+
+
+                 stream/IDaoStreamReader
+
+                 (cursor
+                   [_ anchor]
+                   (let [s @state]
+                     (case anchor
+                       :dao.stream/oldest
+                       {:dao.stream/outcome :dao.stream/ok
+                        :dao.stream/cursor {:dao.stream.memory-log/identity (:identity s)
+                                            :dao.stream.memory-log/position 0}}
+                       :dao.stream/newest
+                       {:dao.stream/outcome :dao.stream/ok
+                        :dao.stream/cursor {:dao.stream.memory-log/identity (:identity s)
+                                            :dao.stream.memory-log/position (count (:values s))}}
+                       {:dao.stream/outcome :dao.stream/invalid-anchor})))
+
+                 (next
+                   [_ cursor-value]
+                   (let [s @state
+                         pos (:dao.stream.memory-log/position cursor-value)
+                         tail (count (:values s))]
+                     (cond
+                       (not= (:identity s) (:dao.stream.memory-log/identity cursor-value))
+                       {:dao.stream/outcome :dao.stream/cursor-mismatch}
+
+                       (< pos tail)
+                       {:dao.stream/outcome :dao.stream/ok
+                        :dao.stream/value (nth (:values s) pos)
+                        :dao.stream/cursor {:dao.stream.memory-log/identity (:identity s)
+                                            :dao.stream.memory-log/position (inc pos)}}
+
+                       (:closed? s)
+                       {:dao.stream/outcome :dao.stream/end}
+
+                       :else
+                       {:dao.stream/outcome :dao.stream/blocked})))
+
+
+                 stream/IDaoStreamClosable
+
+                 (close!
+                   [_]
+                   (swap! state assoc :closed? true)
+                   {:dao.stream/outcome :dao.stream/ok}))]
+    {:state state :handle handle}))
+
+
+(defn- advance-epoch!
+  "Atomically advance the active epoch of a fenced stream resource."
+  [{:keys [state]}]
+  (:epoch (swap! state update :epoch inc)))
+
+
+(defn- fenced-writer
+  "Resource-boundary writer handle checking lease-epoch and committing value in
+   one atomic swap! transition against the stream resource state."
+  [{:keys [state handle]} lease-epoch]
+  (reify
+    stream/IDaoStreamDescriptor
+    (descriptor [_] (stream/descriptor handle))
+
+
+    stream/IDaoStreamWriter
+
+    (append!
+      [_ value]
+      (let [out (volatile! nil)]
+        (swap! state
+               (fn [s]
+                 (cond
+                   (:closed? s)
+                   (do (vreset! out {:dao.stream/outcome :dao.stream/closed}) s)
+
+                   (not= (:epoch s) lease-epoch)
+                   (do (vreset! out {:dao.stream/outcome :dao.stream/refused}) s)
+
+                   :else
+                   (do (vreset! out {:dao.stream/outcome :dao.stream/ok})
+                       (update s :values conj value)))))
+        @out))))
+
+
+(deftest single-writer-validation-and-alias-multiplicity
+  (let [shared {:dao.stream/type :dao.stream/memory-log
+                :dao.stream/identity "shared-cmd"
+                ::flow/single-writer? true}
+        aliased-two-stages
+        (document {:app/i1 (memory :ingress)
+                   :app/i2 (memory :ingress)
+                   :app/z (tagged shared)
+                   :app/a (tagged shared)}
+                  (pipeline (tagged :app/i1) 'app/f (tagged :app/z))
+                  (pipeline (tagged :app/i2) 'app/f (tagged :app/a)))
+        same-stage-two-ports
+        (document {:app/i (memory :ingress)
+                   :app/z (tagged shared)
+                   :app/a (tagged shared)}
+                  (pipeline (tagged :app/i) 'app/f
+                            [(tagged {::flow/ref :app/z ::flow/port :p1})
+                             (tagged {::flow/ref :app/a ::flow/port :p2})]))
+        ingress-plus-stage-direct
+        (document {:app/loop (tagged {:dao.stream/type :dao.stream/memory-log
+                                      ::flow/boundary :ingress
+                                      ::flow/single-writer? true})
+                   :app/o (memory :egress)}
+                  (pipeline (tagged {::flow/ref :app/loop ::flow/feedback true})
+                            'app/f [(tagged :app/loop) (tagged :app/o)]))
+        ingress-plus-stage-aliased
+        (document {:app/z (tagged (assoc shared ::flow/boundary :ingress))
+                   :app/a (tagged (assoc shared ::flow/boundary :ingress))
+                   :app/o (memory :egress)}
+                  (pipeline (tagged {::flow/ref :app/z ::flow/feedback true})
+                            'app/f [(tagged :app/a) (tagged :app/o)]))
+        alias-mismatch
+        (document {:app/i (memory :ingress)
+                   :app/z (tagged shared)
+                   :app/a (tagged (dissoc shared ::flow/single-writer?))}
+                  (pipeline (tagged :app/i) 'app/f (tagged :app/z)))
+        bad-flag
+        (document {:app/i (memory :ingress)
+                   :app/o (tagged {:dao.stream/type :dao.stream/memory-log
+                                   ::flow/boundary :egress
+                                   ::flow/single-writer? :yes})}
+                  (pipeline (tagged :app/i) 'app/f (tagged :app/o)))
+        valid-one-writer
+        (document {:app/i (memory :ingress)
+                   :app/cmd (tagged shared)
+                   :app/o (memory :egress)}
+                  (pipeline (tagged :app/i) 'app/f (tagged :app/cmd) 'app/f (tagged :app/o)))]
+    (doseq [doc [aliased-two-stages same-stage-two-ports
+                 ingress-plus-stage-direct ingress-plus-stage-aliased]]
+      (let [res (flow/normalize doc)]
+        (is (= ::flow/invalid-surface (::flow/outcome res)))
+        (is (= ::flow/multiple-writers (-> res :errors first :code)))))
+    (is (= ::flow/alias-conflict (-> alias-mismatch flow/normalize :errors first :code)))
+    (is (= ::flow/invalid-stream (-> bad-flag flow/normalize :errors first :code)))
+    (let [ok (flow/normalize valid-one-writer)
+          ir (:ir ok)
+          ;; Direct validate-ir check on IR with >1 stage output targeting :app/cmd
+          bad-ir-two-outs (assoc-in ir [:interpreters :dao.stream.flow/pipe-0-hop-0 :out]
+                                    [{:port :out-0 :stream :app/cmd}
+                                     {:port :out-1 :stream :app/cmd}])
+          ;; Direct validate-ir check on IR with external ingress + stage output
+          bad-ir-ingress (assoc-in ir [:streams :app/cmd :boundary] :ingress)]
+      (is (= ::flow/ok (::flow/outcome ok)))
+      (is (true? (get-in ir [:streams :app/cmd :single-writer?])))
+      (is (= ::flow/ok (::flow/outcome (flow/validate-ir ir))))
+      (is (= ::flow/multiple-writers (-> (flow/validate-ir bad-ir-two-outs) :errors first :code)))
+      (is (= ::flow/multiple-writers (-> (flow/validate-ir bad-ir-ingress) :errors first :code))))))
+
+
+(deftest single-writer-boot-fails-closed-without-authority
+  (let [settlement (memory-handle)
+        acquisitions (atom 0)
+        cmd-handle (memory-handle)
+        cmd-desc (:dao.stream/descriptor (stream/descriptor cmd-handle))
+        stage-writer-doc
+        (document {:app/i (memory :ingress)
+                   :app/cmd (tagged (assoc cmd-desc ::flow/single-writer? true))
+                   :app/o (memory :egress)}
+                  (pipeline (tagged :app/i) 'app/f (tagged :app/cmd) 'app/f (tagged :app/o)))
+        ingress-writer-doc
+        (document {:app/i (tagged {:dao.stream/type :dao.stream/memory-log
+                                   ::flow/boundary :ingress
+                                   ::flow/single-writer? true})
+                   :app/o (memory :egress)}
+                  (pipeline (tagged :app/i) 'app/f (tagged :app/o)))
+        reader-only-doc
+        (document {:app/cmd (tagged (assoc cmd-desc ::flow/single-writer? true))
+                   :app/o (memory :egress)}
+                  (pipeline (tagged :app/cmd) 'app/f (tagged :app/o)))
+        base-opts (-> (options {'app/f identity} {:app/i {:settlement-stream settlement}})
+                      (assoc-in [:transports :dao.stream/memory-log :dao.stream/create]
+                                (fn [spec] (swap! acquisitions inc) (log/create! spec)))
+                      (assoc-in [:transports :dao.stream/memory-log :dao.stream/attach]
+                                (fn [_]
+                                  (swap! acquisitions inc)
+                                  {:dao.stream/outcome :dao.stream/ok :dao.stream/handle cmd-handle})))]
+    ;; Missing writer authority for stage-written :single-writer? stream fails before acquisition
+    (is (= ::flow/missing-writer-authority (::flow/outcome (boot stage-writer-doc base-opts))))
+    (is (= 0 @acquisitions))
+    ;; Missing writer authority for ingress :single-writer? stream fails before acquisition
+    (is (= ::flow/missing-writer-authority (::flow/outcome (boot ingress-writer-doc base-opts))))
+    (is (= 0 @acquisitions))
+    ;; Non-writable handle in :writers fails closed before acquisition
+    (is (= ::flow/invalid-handle
+           (::flow/outcome (boot stage-writer-doc
+                                 (assoc-in base-opts [:transports :dao.stream/memory-log :writers :app/cmd]
+                                           (reader-handle cmd-handle identity (fn [] nil)))))))
+    (is (= 0 @acquisitions))
+    ;; Identity mismatch on injected writer fails closed before acquisition
+    (let [other (fenced-stream)]
+      (is (= ::flow/identity-mismatch
+             (::flow/outcome (boot stage-writer-doc
+                                   (assoc-in base-opts [:transports :dao.stream/memory-log :writers :app/cmd]
+                                             (fenced-writer other 1))))))
+      (is (= 0 @acquisitions)))
+    ;; Read-only observer of :single-writer? attached stream boots without writer authority
+    (let [obs-opts (assoc base-opts :boundary-writers {:app/cmd {:settlement-stream settlement}})
+          res (boot reader-only-doc obs-opts)]
+      (is (= ::flow/ok (::flow/outcome res)))
+      (stream/close! (get-in res [:boundary :app/o :reader]))
+      (signal! settlement :app/cmd cmd-handle {})
+      (is (= ::flow/ok (::flow/outcome (flow/close! (run-steps (:runtime res) 6))))))))
+
+
+(deftest single-writer-stale-epoch-rejects-stage-and-ingress-appends
+  ;; 1. Internal stage append routed through fenced writer handle
+  (let [settlement (memory-handle)
+        cmd-stream (fenced-stream)
+        cmd-handle (:handle cmd-stream)
+        cmd-desc (:dao.stream/descriptor (stream/descriptor cmd-handle))
+        writer (fenced-writer cmd-stream 1)
+        doc (document {:app/i (memory :ingress)
+                       :app/cmd (tagged (assoc cmd-desc ::flow/single-writer? true))
+                       :app/o (memory :egress)}
+                      (pipeline (tagged :app/i) 'app/f (tagged :app/cmd) 'app/f (tagged :app/o)))
+        opts (-> (options {'app/f identity} {:app/i {:settlement-stream settlement}})
+                 (assoc-in [:transports :dao.stream/memory-log :dao.stream/attach]
+                           (fn [_] {:dao.stream/outcome :dao.stream/ok :dao.stream/handle cmd-handle}))
+                 (assoc-in [:transports :dao.stream/memory-log :writers :app/cmd] writer))
+        {:keys [runtime boundary] :as booted} (boot doc opts)
+        in-writer (get-in boundary [:app/i :writer])]
+    (is (= ::flow/ok (::flow/outcome booted)))
+    (stream/append! in-writer :ok-1)
+    (let [rt1 (run-steps runtime 4)]
+      (is (= [:ok-1] (drain-values (:app/o boundary))))
+      ;; Advance epoch -> lease 1 is now stale
+      (advance-epoch! cmd-stream)
+      (stream/append! in-writer :stale-2)
+      (signal! settlement :app/i in-writer {})
+      (let [rt2 (run-steps rt1 10)
+            stage0 (stage-record rt2 0)
+            cmd-disp (get-in rt2 [:streams :app/cmd :disposition])
+            out-disp (get-in rt2 [:streams :app/o :disposition])]
+        (is (= :faulted (:status stage0)))
+        (is (= :dao.stream/refused (get-in stage0 [:fault ::flow/outcome])))
+        (is (= :producer-fault (:reason stage0)))
+        ;; Downstream stream is never corrupted with :stale-2
+        (is (= [:ok-1] (drain-values (:app/o boundary))))
+        (is (= :partial (::flow/disposition cmd-disp)))
+        (is (= :producer-fault (::flow/reason cmd-disp)))
+        (is (= :partial (::flow/disposition out-disp)))
+        (is (= :producer-fault (::flow/reason out-disp)))
+        (stream/close! (get-in boundary [:app/o :reader]))
+        (is (= ::flow/ok (::flow/outcome (flow/close! rt2)))))))
+  ;; 2. External ingress append routed through fenced writer handle
+  (let [settlement (memory-handle)
+        in-stream (fenced-stream)
+        in-handle (:handle in-stream)
+        in-desc (:dao.stream/descriptor (stream/descriptor in-handle))
+        writer (fenced-writer in-stream 1)
+        doc (document {:app/i (tagged (assoc in-desc ::flow/boundary :ingress ::flow/single-writer? true))
+                       :app/o (memory :egress)}
+                      (pipeline (tagged :app/i) 'app/f (tagged :app/o)))
+        opts (-> (options {'app/f identity} {:app/i {:settlement-stream settlement}})
+                 (assoc-in [:transports :dao.stream/memory-log :dao.stream/attach]
+                           (fn [_] {:dao.stream/outcome :dao.stream/ok :dao.stream/handle in-handle}))
+                 (assoc-in [:transports :dao.stream/memory-log :writers :app/i] writer))
+        {:keys [runtime boundary] :as booted} (boot doc opts)
+        in-writer (get-in boundary [:app/i :writer])]
+    (is (= ::flow/ok (::flow/outcome booted)))
+    (is (= :dao.stream/ok (:dao.stream/outcome (stream/append! in-writer :ok-1))))
+    (advance-epoch! in-stream)
+    (is (= :dao.stream/refused (:dao.stream/outcome (stream/append! in-writer :stale-2))))
+    (signal! settlement :app/i in-writer {})
+    (let [rt (run-steps runtime 6)]
+      (is (= [:ok-1] (drain-values (:app/o boundary))))
+      (stream/close! (get-in boundary [:app/o :reader]))
+      (is (= ::flow/ok (::flow/outcome (flow/close! rt)))))))
