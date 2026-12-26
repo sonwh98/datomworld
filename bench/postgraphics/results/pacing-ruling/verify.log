@@ -1,0 +1,84 @@
+Loading initial Timbre config from: :default
+#'verify-records/main
+== round B: bench/postgraphics/results/pacing-ruling (every check, log line included)
+:verifying bench/postgraphics/results/pacing-ruling (game-cljs-sleep game-cljs-spin game-jolt-sleep game-jolt-spin sparse-clj-spin sparse-cljs-sleep sparse-cljs-spin sparse-jolt-sleep sparse-jolt-spin)
+game-cljs-sleep :ALL-OK []
+  work p50/p95/p99 = 1.82316699999501 / 2.176625000000058 / 6.230582999996841  jitter p50/p95/p99/max = 3.242499666666845 / 3.4201666666631354 / 3.977999666662072 / 18.029666666661797
+  deadline-misses {:raw 139, :adjusted 138, :boundary-successor-misses 1} = 1 + 138 ; tagged 38, boundary frames 39 ; tagged jitter max 6.047749666671734 ; falsified true (limit 2) ; measured 2026-12-15T20:03:48.051Z
+  sources common=190edbfb sparse=370889e9 game=8f2ead7d
+game-cljs-spin :ALL-OK []
+  work p50/p95/p99 = 1.515916999996989 / 1.7461659999971744 / 5.735625000001164  jitter p50/p95/p99/max = 4.996666611987166E-4 / 0.004416666666656965 / 1.114041666666708 / 29.278541666659294
+  deadline-misses {:raw 95, :adjusted 94, :boundary-successor-misses 1} = 1 + 94 ; tagged 38, boundary frames 39 ; tagged jitter max 1.6863336666665418 ; falsified false (limit 2) ; measured 2026-12-15T20:00:03.321Z
+  sources common=190edbfb sparse=370889e9 game=8f2ead7d
+game-jolt-sleep :ALL-OK []
+  work p50/p95/p99 = 4.408999999999651 / 4.779999999998836 / 4.989000000001397  jitter p50/p95/p99/max = 1.9746666666687815 / 2.3346666666766396 / 2.4776666666657547 / 11.146666666667443
+  deadline-misses {:raw 61, :adjusted 61, :boundary-successor-misses 0} = 0 + 61 ; tagged 38, boundary frames 39 ; tagged jitter max 4.213666666662903 ; falsified true (limit 2.0) ; measured 2026-12-15T20:07:45Z
+  sources common=190edbfb sparse=370889e9 game=8f2ead7d
+game-jolt-spin :ALL-OK []
+  work p50/p95/p99 = 3.4530000000013388 / 3.69199999999546 / 4.122000000003027  jitter p50/p95/p99/max = 6.666666668024845E-4 / 0.002666666667209938 / 0.039666666663833894 / 21.216666666674428
+  deadline-misses {:raw 47, :adjusted 47, :boundary-successor-misses 0} = 0 + 47 ; tagged 38, boundary frames 39 ; tagged jitter max 0.0036666666655946756 ; falsified true (limit 2.0) ; measured 2026-12-15T19:53:25Z
+  sources common=190edbfb sparse=370889e9 game=8f2ead7d
+sparse-clj-spin :ALL-OK []
+  work p50/p95/p99 = 0.6048749685287476 / 0.8330000638961792 / 2.21274995803833  jitter p50/p95/p99/max = 0.0017496347427368164 / 0.007208585739135742 / 0.48666656017303467 / 11.452750563621521
+  deadline-misses {:raw 39, :adjusted 39, :boundary-successor-misses 0} = 0 + 39 ; tagged 19, boundary frames 20 ; tagged jitter max 0.007458686828613281 ; falsified false (limit 1.5) ; measured 2026-12-15T20:05:46.610629Z
+  sources common=190edbfb sparse=370889e9 game=8f2ead7d
+sparse-cljs-sleep :ALL-OK []
+  work p50/p95/p99 = 1.194167000008747 / 1.7126250000001164 / 4.051166999997804  jitter p50/p95/p99/max = 1.8998756666667305 / 3.673833666674909 / 3.7812916666734964 / 17.767666666666628
+  deadline-misses {:raw 88, :adjusted 87, :boundary-successor-misses 1} = 1 + 87 ; tagged 19, boundary frames 20 ; tagged jitter max 15.675416666679666 ; falsified true (limit 1.5) ; measured 2026-12-15T20:01:30.010Z
+  sources common=190edbfb sparse=370889e9 game=8f2ead7d
+sparse-cljs-spin :ALL-OK []
+  work p50/p95/p99 = 0.9261249999981374 / 1.3916669999998703 / 3.8235829999975977  jitter p50/p95/p99/max = 5.836666678078473E-4 / 0.003833666669379454 / 0.7699996666669904 / 14.388541666667152
+  deadline-misses {:raw 62, :adjusted 62, :boundary-successor-misses 0} = 0 + 62 ; tagged 19, boundary frames 20 ; tagged jitter max 0.0038326666690409184 ; falsified false (limit 1.5) ; measured 2026-12-15T19:58:08.927Z
+  sources common=190edbfb sparse=370889e9 game=8f2ead7d
+sparse-jolt-sleep :ALL-OK []
+  work p50/p95/p99 = 3.394000000000233 / 4.1990000000078 / 9.17500000000291  jitter p50/p95/p99/max = 1.25266666666721 / 1.3606666666746605 / 3.358666666659701 / 91.43466666666791
+  deadline-misses {:raw 210, :adjusted 210, :boundary-successor-misses 0} = 0 + 210 ; tagged 19, boundary frames 20 ; tagged jitter max 2.130666666678735 ; falsified true (limit 1.5) ; measured 2026-12-15T19:55:12Z
+  sources common=190edbfb sparse=370889e9 game=8f2ead7d
+sparse-jolt-spin :ALL-OK []
+  work p50/p95/p99 = 3.0170000000071013 / 3.9869999999937136 / 10.756999999997788  jitter p50/p95/p99/max = 6.666666668024845E-4 / 0.004666666667617392 / 3.5336666666698875 / 28.49466666666558
+  deadline-misses {:raw 218, :adjusted 218, :boundary-successor-misses 0} = 0 + 218 ; tagged 19, boundary frames 20 ; tagged jitter max 0.0356666666775709 ; falsified true (limit 1.5) ; measured 2026-12-15T19:50:21Z
+  sources common=190edbfb sparse=370889e9 game=8f2ead7d
+:all-ok true
+
+== round A: .../round-a (row-level checks; its sparse-clj-spin.log is the pre-fix summary failure)
+:verifying bench/postgraphics/results/pacing-ruling/round-a (game-cljs-sleep game-cljs-spin game-jolt-spin sparse-clj-spin sparse-cljs-sleep sparse-cljs-spin sparse-jolt-sleep sparse-jolt-spin)
+game-cljs-sleep :ALL-OK []
+  work p50/p95/p99 = 1.7854579999984708 / 2.16962500000227 / 4.784625000000233  jitter p50/p95/p99/max = 1.6553336666838732 / 1.7300006666628178 / 2.5268746666624793 / 167.04900066666596
+  deadline-misses {:raw 95, :adjusted 94, :boundary-successor-misses 1} = 1 + 94 ; tagged 38, boundary frames 39 ; tagged jitter max 8.601583666662918 ; falsified true (limit 2) ; measured 2026-12-15T19:24:47.773Z
+  sources common=1fe4901f sparse=c0c02a6e game=8f2ead7d
+game-cljs-spin :ALL-OK []
+  work p50/p95/p99 = 1.4951660000006086 / 1.6678329999995185 / 2.4192910000019765  jitter p50/p95/p99/max = 3.746666625374928E-4 / 0.004249666668329155 / 0.034666666673729196 / 20.232208666668157
+  deadline-misses {:raw 34, :adjusted 34, :boundary-successor-misses 0} = 0 + 34 ; tagged 38, boundary frames 39 ; tagged jitter max 0.0047076666669454426 ; falsified false (limit 2) ; measured 2026-12-15T19:21:10.670Z
+  sources common=1fe4901f sparse=c0c02a6e game=8f2ead7d
+game-jolt-spin :ALL-OK []
+  work p50/p95/p99 = 3.485999999997148 / 4.190000000002328 / 12.226000000009662  jitter p50/p95/p99/max = 6.666666668024845E-4 / 0.01166666666904348 / 4.779666666669073 / 442.2236666666686
+  deadline-misses {:raw 262, :adjusted 260, :boundary-successor-misses 2} = 2 + 260 ; tagged 38, boundary frames 39 ; tagged jitter max 5.734666666663543 ; falsified true (limit 2.0) ; measured 2026-12-15T19:14:28Z
+  sources common=1fe4901f sparse=c0c02a6e game=8f2ead7d
+sparse-clj-spin :ALL-OK []
+  work p50/p95/p99 = 0.6108330488204956 / 1.0166670083999634 / 2.6559170484542847  jitter p50/p95/p99/max = 0.0028336048126220703 / 0.006958603858947754 / 0.8371666669845581 / 30.132124662399292
+  deadline-misses {:raw 54, :adjusted 54, :boundary-successor-misses 0} = 0 + 54 ; tagged 19, boundary frames 20 ; tagged jitter max 0.00458371639251709 ; falsified false (limit 1.5) ; measured 2026-12-15T19:26:32.525269Z
+  sources common=1fe4901f sparse=c0c02a6e game=8f2ead7d
+sparse-cljs-sleep :ALL-OK []
+  work p50/p95/p99 = 1.193875000011758 / 1.9860829999961425 / 4.9140840000036405  jitter p50/p95/p99/max = 1.8006666666769888 / 1.8813336666680698 / 3.3230416666629026 / 22.39370866666286
+  deadline-misses {:raw 95, :adjusted 95, :boundary-successor-misses 0} = 0 + 95 ; tagged 19, boundary frames 20 ; tagged jitter max 2.164082666669856 ; falsified true (limit 1.5) ; measured 2026-12-15T19:22:37.226Z
+  sources common=1fe4901f sparse=c0c02a6e game=8f2ead7d
+sparse-cljs-spin :ALL-OK []
+  work p50/p95/p99 = 0.8866669999988517 / 1.3047500000102445 / 2.469500000000153  jitter p50/p95/p99/max = 8.74666666277335E-4 / 0.003916666661098134 / 0.032458666666570934 / 12.3668746666699
+  deadline-misses {:raw 24, :adjusted 24, :boundary-successor-misses 0} = 0 + 24 ; tagged 19, boundary frames 20 ; tagged jitter max 0.003041666670469567 ; falsified false (limit 1.5) ; measured 2026-12-15T19:19:18.187Z
+  sources common=1fe4901f sparse=c0c02a6e game=8f2ead7d
+sparse-jolt-sleep :ALL-OK []
+  work p50/p95/p99 = 3.4139999999970314 / 4.201999999990221 / 9.643000000000029  jitter p50/p95/p99/max = 1.2536666666710516 / 1.3566666666738456 / 3.7646666666696547 / 19.54366666666465
+  deadline-misses {:raw 225, :adjusted 224, :boundary-successor-misses 1} = 1 + 224 ; tagged 19, boundary frames 20 ; tagged jitter max 2.9676666666782694 ; falsified true (limit 1.5) ; measured 2026-12-15T19:16:18Z
+  sources common=1fe4901f sparse=c0c02a6e game=8f2ead7d
+sparse-jolt-spin :ALL-OK []
+  work p50/p95/p99 = 2.8469999999979336 / 3.8839999999909196 / 6.5939999999973224  jitter p50/p95/p99/max = 6.666666668024845E-4 / 0.002666666667209938 / 0.6846666666679084 / 15.758666666675708
+  deadline-misses {:raw 112, :adjusted 110, :boundary-successor-misses 2} = 2 + 110 ; tagged 19, boundary frames 20 ; tagged jitter max 0.002666666667209938 ; falsified true (limit 1.5) ; measured 2026-12-15T19:11:32Z
+  sources common=1fe4901f sparse=c0c02a6e game=8f2ead7d
+:all-ok true
+== r5 records under results/: untagged rows, scalar :deadline-misses; split derived from the boundary sets
+  sparse-cljs-spin   recorded :deadline-misses 23   ; derived raw 23 = 19 boundary-successor + 4 adjusted ; row width 7
+  sparse-cljs-sleep  recorded :deadline-misses 344  ; derived raw 344 = 19 boundary-successor + 325 adjusted ; row width 7
+  game-cljs-spin     recorded :deadline-misses 3    ; derived raw 3 = 0 boundary-successor + 3 adjusted ; row width 6
+  game-cljs-sleep    recorded :deadline-misses 80   ; derived raw 80 = 7 boundary-successor + 73 adjusted ; row width 6
+  game-jolt-spin     recorded :deadline-misses 58   ; derived raw 58 = 38 boundary-successor + 20 adjusted ; row width 6
+  sparse-jolt        recorded :deadline-misses      ; derived raw 151 = 19 boundary-successor + 132 adjusted ; row width 7

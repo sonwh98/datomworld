@@ -1,0 +1,10 @@
+# BLAKE3 provenance gate: dao.host.hash loads on Jolt only when the wrapper
+# reports the qualified libcrypto. (jing/content-hash {:a 1}) on each runtime,
+# raw child output, 2026-12-15T20:26:23Z
+
+$ jolt -Srepro -M:jolt -e (require (quote [dao.jing :as jing])) (println :jolt (jing/content-hash {:a 1}))
+:jolt 084ca53c33f6f8d3f9ce42810e947d7b0d68115edbb13955f723834fa13d2ce0
+
+$ java -cp <root classpath + .> clojure.main -e (require (quote [dao.jing :as jing])) (println :jvm (jing/content-hash {:a 1}))
+Loading initial Timbre config from: :default
+:jvm 084ca53c33f6f8d3f9ce42810e947d7b0d68115edbb13955f723834fa13d2ce0

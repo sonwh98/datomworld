@@ -1,0 +1,2 @@
+os-packages: not a Debian-family host; package check skipped
+bootstrap:jolt FAILED: mise has no chezscheme@10.4.1 installed; run `mise install chezscheme`

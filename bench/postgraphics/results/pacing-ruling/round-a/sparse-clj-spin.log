@@ -1,0 +1,6 @@
+Loading initial Timbre config from: :default
+Execution error (ClassCastException) at bench.postgraphics.p0-common/write-results! (p0_common.cljc:189).
+class clojure.lang.Keyword cannot be cast to class clojure.lang.IPersistentMap (clojure.lang.Keyword and clojure.lang.IPersistentMap are in unnamed module of loader 'app')
+
+Full report at:
+/var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/clojure-8795597158283991811.edn

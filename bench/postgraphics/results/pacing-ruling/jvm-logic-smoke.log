@@ -1,0 +1,6 @@
+Loading initial Timbre config from: :default
+#'smoke/main
+:pacing :spin :results-dir target/smoke/
+:sparse :rows 10000 :widths {8 10000} :tagged 19 :frames 20 :tags-match true :frames-match true :tag-follows-boundary true :jitter-last true :tag-slot true :account true :split true :columns 8 :deadline-misses {:raw 0, :adjusted 0, :boundary-successor-misses 0} :phase-keys (:assembly :hash :publish :validation) :sample-row [0.4964170455932617 0.01262509822845459 0.007708907127380371 0.4735410213470459 0.0025420188903808594 7 true -8.331499338150024] :prev-row-tag false
+:game :rows 10000 :widths {7 10000} :tagged 38 :frames 39 :tags-match true :frames-match true :tag-follows-boundary true :jitter-last true :tag-slot true :account true :split true :columns 7 :deadline-misses {:raw 0, :adjusted 0, :boundary-successor-misses 0} :phase-keys (:assembly :publish :seal :validation) :sample-row [1.0 0.2 0.5 0.1 0.05 true -8.332875370979309] :prev-row-tag false
+:smoke-ok

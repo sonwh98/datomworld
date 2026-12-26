@@ -1,0 +1,18 @@
+start bench/postgraphics/results/pacing-ruling/sparse-jolt-spin 2026-12-15T19:49:59Z 2:49  up 12 days, 11:52, 5 users, load averages: 4.08 4.77 4.88
+end bench/postgraphics/results/pacing-ruling/sparse-jolt-spin exit=0 2026-12-15T19:53:07Z 2:53  up 12 days, 11:55, 5 users, load averages: 6.32 5.35 5.07
+start bench/postgraphics/results/pacing-ruling/game-jolt-spin 2026-12-15T19:53:07Z 2:53  up 12 days, 11:55, 5 users, load averages: 6.32 5.35 5.07
+end bench/postgraphics/results/pacing-ruling/game-jolt-spin exit=0 2026-12-15T19:54:50Z 2:54  up 12 days, 11:57, 5 users, load averages: 4.81 5.00 4.96
+start bench/postgraphics/results/pacing-ruling/sparse-jolt-sleep 2026-12-15T19:54:50Z 2:54  up 12 days, 11:57, 5 users, load averages: 4.81 5.00 4.96
+end bench/postgraphics/results/pacing-ruling/sparse-jolt-sleep exit=0 2026-12-15T19:58:07Z 2:58  up 12 days, 12 hrs, 5 users, load averages: 5.21 4.96 4.94
+start sparse-cljs-spin 2026-12-15T19:58:07Z 2:58  up 12 days, 12 hrs, 5 users, load averages: 5.21 4.96 4.94
+end sparse-cljs-spin exit=0 2026-12-15T20:00:02Z 3:00  up 12 days, 12:02, 5 users, load averages: 4.21 4.58 4.78
+start game-cljs-spin 2026-12-15T20:00:02Z 3:00  up 12 days, 12:02, 5 users, load averages: 4.21 4.58 4.78
+end game-cljs-spin exit=0 2026-12-15T20:01:28Z 3:01  up 12 days, 12:03, 5 users, load averages: 4.85 4.63 4.77
+start sparse-cljs-sleep 2026-12-15T20:01:28Z 3:01  up 12 days, 12:03, 5 users, load averages: 4.85 4.63 4.77
+end sparse-cljs-sleep exit=0 2026-12-15T20:03:47Z 3:03  up 12 days, 12:05, 5 users, load averages: 9.16 6.22 5.36
+start game-cljs-sleep 2026-12-15T20:03:47Z 3:03  up 12 days, 12:05, 5 users, load averages: 9.16 6.22 5.36
+end game-cljs-sleep exit=0 2026-12-15T20:05:42Z 3:05  up 12 days, 12:07, 5 users, load averages: 6.31 6.17 5.45
+start sparse-clj-spin 2026-12-15T20:05:42Z 3:05  up 12 days, 12:07, 5 users, load averages: 6.31 6.17 5.45
+end sparse-clj-spin exit=0 2026-12-15T20:07:27Z 3:07  up 12 days, 12:09, 5 users, load averages: 3.81 5.32 5.20
+start bench/postgraphics/results/pacing-ruling/game-jolt-sleep 2026-12-15T20:07:27Z 3:07  up 12 days, 12:09, 5 users, load averages: 3.81 5.32 5.20
+end bench/postgraphics/results/pacing-ruling/game-jolt-sleep exit=0 2026-12-15T20:09:30Z 3:09  up 12 days, 12:11, 5 users, load averages: 2.94 4.58 4.93

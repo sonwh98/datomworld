@@ -1,0 +1,10 @@
+os-packages: not a Debian-family host; package check skipped
+chez 10.4.1 threaded #t /Users/sto/.local/share/mise/installs/chezscheme/10.4.1/bin/scheme
+gambit v4.9.8 /Users/sto/.local/share/mise/installs/gambit/4.9.8/bin/gsi
+guile 3.0.11 /Users/sto/.local/share/mise/installs/guile/3.0.11/bin/guile
+cmake version 4.4.4 /Users/sto/.local/share/mise/installs/cmake/4.4.4/cmake-4.4.4-macos-universal/CMake.app/Contents/bin/cmake
+cloning https://github.com/sonwh98/jolt into /Users/sto/workspace/datomworld-pg-v11-p2-bench-ruling/build/tools/jolt
+jolt 45fe5194b76c25bb94175b9eb3bff122916c82a8 with 7 submodules verified
+jolt-target: chez (child identity verified)
+jolt smoke (+ 1 2) => 3
+wrote /Users/sto/workspace/datomworld-pg-v11-p2-bench-ruling/build/tools/jolt-env.sh
