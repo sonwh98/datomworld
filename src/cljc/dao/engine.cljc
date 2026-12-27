@@ -29,6 +29,27 @@
        (<= -3.4028234663852886e38 (double x) 3.4028234663852886e38)))
 
 
+#?(:jolt
+   (def ^:private scheme-f32-bits
+     (scheme/eval-string
+       "(lambda (x)
+          (let ([v (inexact x)])
+            (if (flnan? v)
+              #x7fc00000
+              (let ([b (make-bytevector 4)])
+                (bytevector-ieee-single-set! b 0 v (endianness little))
+                (bytevector-u32-ref b 0 (endianness little))))))")))
+
+
+#?(:jolt
+   (def ^:private scheme-bits->f32
+     (scheme/eval-string
+       "(lambda (bits)
+          (let ([b (make-bytevector 4)])
+            (bytevector-u32-set! b 0 bits (endianness little))
+            (bytevector-ieee-single-ref b 0 (endianness little))))")))
+
+
 (defn f32-bits
   "Unsigned 32-bit IEEE-754 binary32 representation of x (0..4294967295).
    Canonicalizes any NaN to 0x7fc00000."
@@ -39,15 +60,7 @@
                (let [bd (ByteData. 4)]
                  (.setFloat32 bd 0 d)
                  (.getUint32 bd 0))))
-     :jolt ((scheme/eval-string
-              "(lambda (x)
-                 (let ([v (inexact x)])
-                   (if (flnan? v)
-                     #x7fc00000
-                     (let ([b (make-bytevector 4)])
-                       (bytevector-ieee-single-set! b 0 v (endianness little))
-                       (bytevector-u32-ref b 0 (endianness little))))))")
-            x)
+     :jolt (scheme-f32-bits x)
      :clj (let [v (float x)]
             (if (Float/isNaN v)
               0x7fc00000
@@ -66,12 +79,7 @@
     #?(:cljd (let [bd (ByteData. 4)]
                (.setUint32 bd 0 u)
                (.getFloat32 bd 0))
-       :jolt ((scheme/eval-string
-                "(lambda (bits)
-                   (let ([b (make-bytevector 4)])
-                     (bytevector-u32-set! b 0 bits (endianness little))
-                     (bytevector-ieee-single-ref b 0 (endianness little))))")
-              u)
+       :jolt (scheme-bits->f32 u)
        :clj (double (Float/intBitsToFloat (unchecked-int u)))
        :cljs (let [buf (js/ArrayBuffer. 4)]
                (aset (js/Uint32Array. buf) 0 u)
@@ -295,6 +303,12 @@
   (and (vector? x) (= 2 (count x)) (every? positive-int? x)))
 
 
+(def default-history-budget
+  "Finite default for :max-retained-ticks and :max-published so ordinary stages
+   are bounded even when the descriptor declares no explicit history budget."
+  1024)
+
+
 (defn validate-stage
   "Validate a dao.engine simulation stage descriptor per v11 §3.2.1."
   [stage]
@@ -321,6 +335,14 @@
     (and (contains? stage :buffer-budget)
          (not (and (integer? (:buffer-budget stage)) (<= 2 (:buffer-budget stage)))))
     {:status :refused :reason :invalid-buffer-budget :observed (:buffer-budget stage)}
+    (and (contains? stage :max-retained-ticks)
+         (not (positive-int? (:max-retained-ticks stage))))
+    {:status :refused :reason :invalid-max-retained-ticks
+     :observed (:max-retained-ticks stage)}
+    (and (contains? stage :max-published)
+         (not (and (integer? (:max-published stage)) (<= 2 (:max-published stage)))))
+    {:status :refused :reason :invalid-max-published
+     :observed (:max-published stage)}
     :else
     {:status :ok}))
 
@@ -375,20 +397,43 @@
 ;; =============================================================================
 
 (defn- make-custody
-  [epoch budget]
+  "Initial A/B custody. :buf/a is GPU-resident only when the host opens a :wgpu
+   stage and seeds the initial field onto the device; a CPU-only open establishes
+   no GPU residency, so GPU readers and dispatch require an explicit restore.
+   Each buffer carries two revisions. :revision is the LOGICAL content revision:
+   every commit advances it, CPU or WGPU, and it is what leases and submitted
+   readers match against. :gpu-revision is the PHYSICAL WGPU boundary revision and
+   advances only when an operation actually reaches the device (a WGPU commit, a
+   confirmed WGPU submission or a confirmed restore); compiled passes name it,
+   never :revision, so CPU execution between same-epoch backend switches can never
+   desynchronize custody from the device. nil means the engine has not observed
+   the buffer on the device in this epoch: the first boundary command that
+   materializes it does so at [1 0]."
+  [epoch budget gpu?]
   {:epoch epoch
    :budget (max 2 (or budget 2))
    :active-read :buf/a
    :next-alloc-idx 2
    :buffers {:buf/a {:id :buf/a :state :readable :revision word/one :tick 0
-                     :leases #{} :submitted-readers #{}}
+                     :gpu-revision (when gpu? word/one)
+                     :gpu-resident? (boolean gpu?) :pins #{} :submitted-readers #{}}
              :buf/b {:id :buf/b :state :free :revision word/one :tick nil
-                     :leases #{} :submitted-readers #{}}}})
+                     :gpu-revision nil
+                     :gpu-resident? false :pins #{} :submitted-readers #{}}}})
+
+
+(defn- gpu-revision-written
+  "The physical boundary revision after the device wrote buf-id. A buffer the
+   engine has not yet observed is materialized fresh at [1 0] and the write lands
+   on that, so nil -> [2 0]; an observed buffer at r advances to r + 1."
+  [custody buf-id]
+  (update-in custody [:buffers buf-id :gpu-revision]
+             (fn [r] (word/add (or r word/one) word/one))))
 
 
 (defn can-reuse-buffer?
   "True only when buffer is free: not active-read, not writing, not quarantined,
-   and all reader leases and submitted readers have retired."
+   and all reader lease pins and submitted readers have retired."
   [state buf-id]
   (let [custody (:custody state)
         buf (get-in custody [:buffers buf-id])]
@@ -396,7 +441,7 @@
       (and buf
            (= :free (:state buf))
            (not= buf-id (:active-read custody))
-           (empty? (:leases buf))
+           (empty? (:pins buf))
            (empty? (:submitted-readers buf))))))
 
 
@@ -404,9 +449,9 @@
   [custody buf-id]
   (let [buf (get-in custody [:buffers buf-id])]
     (if (and buf
-             (= :readable (:state buf))
+             (#{:readable :needs-restore} (:state buf))
              (not= buf-id (:active-read custody))
-             (empty? (:leases buf))
+             (empty? (:pins buf))
              (empty? (:submitted-readers buf)))
       (assoc-in custody [:buffers buf-id :state] :free)
       custody)))
@@ -418,7 +463,7 @@
         free-id (first (keep (fn [[id buf]]
                                (when (and (not= id active)
                                           (= :free (:state buf))
-                                          (empty? (:leases buf))
+                                          (empty? (:pins buf))
                                           (empty? (:submitted-readers buf)))
                                  id))
                              (sort-by key (:buffers custody))))]
@@ -433,7 +478,7 @@
                          (update :next-alloc-idx inc)
                          (assoc-in [:buffers new-id]
                                    {:id new-id :state :writing :revision word/one
-                                    :tick nil :leases #{} :submitted-readers #{}}))]
+                                    :tick nil :gpu-revision nil :gpu-resident? false :pins #{} :submitted-readers #{}}))]
         [custody' new-id])
 
       :else
@@ -441,15 +486,40 @@
 
 
 (defn- commit-write-buffer
-  [custody write-id tick]
+  "Publish write-id as the active read buffer at tick. The logical :revision
+   always advances (every commit is new content). The physical :gpu-revision
+   advances only for a WGPU commit: a CPU write never reaches the device."
+  [custody write-id tick gpu?]
   (let [old-read (:active-read custody)
         next-rev (word/add (get-in custody [:buffers write-id :revision] word/one) word/one)
         custody' (-> custody
                      (assoc :active-read write-id)
                      (assoc-in [:buffers write-id :state] :readable)
                      (assoc-in [:buffers write-id :tick] tick)
-                     (assoc-in [:buffers write-id :revision] next-rev))]
+                     (assoc-in [:buffers write-id :revision] next-rev)
+                     (assoc-in [:buffers write-id :gpu-resident?] (boolean gpu?))
+                     (assoc-in [:buffers write-id :unreadable?] false)
+                     (cond-> gpu? (gpu-revision-written write-id)))]
     (maybe-free-buffer custody' old-read)))
+
+
+(defn- release-write-buffer
+  "Free the in-flight write buffer after a RESOLVED terminal failure or publication
+   rejection. compute-submitted? advances the custody revision to match the
+   boundary's physical revision (a confirmed submission advances it whether or not
+   the result qualifies for publication); a pre-submission refusal leaves it. Both
+   revisions advance together here: a device write is new content as well as a new
+   physical revision. The in-flight :unreadable? mark is cleared. :cpu writes have
+   no physical GPU revision to reconcile. Failed-write and ambiguous-failure
+   quarantine are handled by the caller via quarantine-write-buffer, never by
+   freeing the target here."
+  [custody write-id backend compute-submitted?]
+  (cond-> (-> custody
+              (assoc-in [:buffers write-id :state] :free)
+              (assoc-in [:buffers write-id :unreadable?] false))
+    (and (= :wgpu backend) compute-submitted?)
+    (-> (update-in [:buffers write-id :revision] word/add word/one)
+        (gpu-revision-written write-id))))
 
 
 (defn- quarantine-write-buffer
@@ -470,44 +540,52 @@
 (defn- has-active-readers?
   [state]
   (boolean
-    (or (some #(or (seq (:leases %)) (seq (:submitted-readers %)))
+    (or (some #(or (seq (:pins %)) (seq (:submitted-readers %)))
               (vals (get-in state [:custody :buffers])))
         (some #(or (seq (:leases %)) (seq (:submitted-readers %)))
               (vals (:published state))))))
 
 
 (defn- buffer-matches-revision?
-  [state entry]
-  (let [custody (:custody state)
-        buf-id (:buffer entry)
-        buf (get-in custody [:buffers buf-id])]
-    (boolean
-      (and buf
-           (= (:epoch custody) (:buffer-epoch entry))
-           (= (:revision buf) (:buffer-revision entry))
-           (= (:tick buf) (:tick entry))
-           (= :readable (:state buf))))))
+  ([state entry] (buffer-matches-revision? state entry false))
+  ([state entry require-residency?]
+   (let [custody (:custody state)
+         buf-id (:buffer entry)
+         buf (get-in custody [:buffers buf-id])]
+     (boolean
+       (and buf
+            (= (:epoch custody) (:buffer-epoch entry))
+            (= (:revision buf) (:buffer-revision entry))
+            (= (:tick buf) (:tick entry))
+            (= :readable (:state buf))
+            (or (not require-residency?) (:gpu-resident? buf)))))))
 
 
 (defn acquire-reader-lease
   "Pin revision [field-id tick] under lease-id.
    If the physical buffer still holds this exact [epoch revision tick], pins
-   the buffer so it cannot be reused. If the physical buffer has already been
-   reused or fenced to a new epoch, resolves the immutable retained revision
-   without returning or pinning the reused physical buffer."
+   the buffer under the [revision lease-id] pair so it cannot be reused until
+   this exact lease is released; the same lease-id held on another revision
+   naming the same buffer keeps its own pin. If the physical buffer has already
+   been reused or fenced to a new epoch, resolves the immutable retained
+   revision without returning or pinning the reused physical buffer."
   [state revision lease-id]
   (if-let [entry (get-in state [:published revision])]
-    (if (buffer-matches-revision? state entry)
+    ;; A lease may promise physical GPU backing only when the buffer is GPU-resident;
+    ;; a :wgpu stage therefore requires residency, while :cpu buffer access and the
+    ;; immutable retained fallback never depend on it.
+    (if (buffer-matches-revision? state entry (= :wgpu (:backend state)))
       (let [buf-id (:buffer entry)]
         [(-> state
              (update-in [:published revision :leases] (fnil conj #{}) lease-id)
-             (update-in [:custody :buffers buf-id :leases] conj lease-id))
+             (update-in [:custody :buffers buf-id :pins] conj [revision lease-id]))
          {:status :ok
           :revision revision
           :backing :buffer
           :buffer buf-id
           :buffer-epoch (:buffer-epoch entry)
           :buffer-revision (:buffer-revision entry)
+          :gpu-resident? (boolean (get-in state [:custody :buffers buf-id :gpu-resident?]))
           :values (:values entry)
           :digest (:digest entry)
           :lease lease-id}])
@@ -523,16 +601,19 @@
 
 
 (defn release-reader-lease
-  "Release lease-id on revision. Retires physical buffer to :free if the lease
-   was pinned to it, no readers remain, and it is no longer active-read."
+  "Release lease-id on revision. Removes only the [revision lease-id] custody
+   pin, so releasing an older revision never unpins a newer revision held under
+   the same lease-id on the same buffer. Retires physical buffer to :free if the
+   lease was pinned to it, no readers remain, and it is no longer active-read."
   [state revision lease-id]
   (if-let [entry (get-in state [:published revision])]
     (let [buf-id (:buffer entry)
-          pinned-buf? (contains? (get-in state [:custody :buffers buf-id :leases]) lease-id)
+          pin [revision lease-id]
+          pinned-buf? (contains? (get-in state [:custody :buffers buf-id :pins]) pin)
           state' (-> state
                      (update-in [:published revision :leases] disj lease-id)
                      (cond-> pinned-buf?
-                       (-> (update-in [:custody :buffers buf-id :leases] disj lease-id)
+                       (-> (update-in [:custody :buffers buf-id :pins] disj pin)
                            (update :custody maybe-free-buffer buf-id))))]
       [state' {:status :ok
                :revision revision
@@ -541,22 +622,46 @@
     [state {:status :refused :reason :unknown-revision :revision revision}]))
 
 
+(defn- reader-registration
+  "The [revision-key published-entry] holding the live GPU reader registration, or
+   nil when the token names no live registration."
+  [state registration]
+  (reduce (fn [found [rev-key entry]]
+            (if (contains? (:submitted-readers entry) registration)
+              (reduced [rev-key entry])
+              found))
+          nil
+          (:published state)))
+
+
 (defn register-submitted-reader
   "Record a submitted GPU reader on revision's physical buffer until completion
-   retires it. Refuses if the physical buffer no longer holds this revision."
+   retires it. Returns a unique :registration token that the completion MUST
+   present to retire-submitted-reader. Tokens are drawn from a stage counter that
+   survives epoch recovery, so a token identifies exactly one registration for the
+   lifetime of the stage: neither a late completion from a fenced epoch nor a
+   duplicate delivery nor a same-epoch re-registration under the same reader-id
+   can ever match another registration, even when recovery reuses the checkpoint
+   key. Custody and the published entry both record the token. Refuses (leaving
+   custody unchanged) if the physical buffer no longer holds this revision or is
+   not GPU-resident: a GPU reader must never bind a CPU-only buffer whose bytes
+   were never physically uploaded."
   [state revision reader-id]
   (if-let [entry (get-in state [:published revision])]
-    (if (buffer-matches-revision? state entry)
-      (let [buf-id (:buffer entry)]
+    (if (buffer-matches-revision? state entry true)
+      (let [buf-id (:buffer entry)
+            registration (get state :next-reader-registration word/one)]
         [(-> state
-             (update-in [:published revision :submitted-readers] (fnil conj #{}) reader-id)
-             (update-in [:custody :buffers buf-id :submitted-readers] conj reader-id))
+             (assoc :next-reader-registration (word/add registration word/one))
+             (update-in [:published revision :submitted-readers] assoc registration reader-id)
+             (update-in [:custody :buffers buf-id :submitted-readers] conj registration))
          {:status :ok
           :revision revision
           :buffer buf-id
           :buffer-epoch (:buffer-epoch entry)
           :buffer-revision (:buffer-revision entry)
-          :reader reader-id}])
+          :reader reader-id
+          :registration registration}])
       [state {:status :refused
               :reason :buffer-reused
               :revision revision
@@ -564,26 +669,33 @@
               :expected-buffer-epoch (:buffer-epoch entry)
               :expected-buffer-revision (:buffer-revision entry)
               :observed-buffer-epoch (get-in state [:custody :epoch])
-              :observed-buffer-revision (get-in state [:custody :buffers (:buffer entry) :revision])}])
+              :observed-buffer-revision (get-in state [:custody :buffers (:buffer entry) :revision])
+              :observed-gpu-resident? (boolean (get-in state [:custody :buffers (:buffer entry) :gpu-resident?]))}])
     [state {:status :refused :reason :unknown-revision :revision revision}]))
 
 
 (defn retire-submitted-reader
-  "Retire a submitted GPU reader on completion. Frees buffer when eligible."
-  [state revision reader-id]
-  (if-let [entry (get-in state [:published revision])]
+  "Retire a submitted GPU reader by the :registration token returned when it was
+   registered. Nothing is touched unless the token names a live registration: a
+   token from a fenced epoch, a duplicate delivery, or any value that was never
+   registered is refused (:unknown-registration) with the state returned unchanged.
+   Removes exactly that one registration from the published entry and from the
+   buffer's custody, then frees the buffer when eligible."
+  [state registration]
+  (if-let [[rev-key entry] (reader-registration state registration)]
     (let [buf-id (:buffer entry)
-          pinned-buf? (contains? (get-in state [:custody :buffers buf-id :submitted-readers]) reader-id)
+          pinned-buf? (contains? (get-in state [:custody :buffers buf-id :submitted-readers]) registration)
           state' (-> state
-                     (update-in [:published revision :submitted-readers] disj reader-id)
+                     (update-in [:published rev-key :submitted-readers] dissoc registration)
                      (cond-> pinned-buf?
-                       (-> (update-in [:custody :buffers buf-id :submitted-readers] disj reader-id)
+                       (-> (update-in [:custody :buffers buf-id :submitted-readers] disj registration)
                            (update :custody maybe-free-buffer buf-id))))]
       [state' {:status :ok
-               :revision revision
+               :revision rev-key
                :buffer (when pinned-buf? buf-id)
-               :reader reader-id}])
-    [state {:status :refused :reason :unknown-revision :revision revision}]))
+               :reader (get (:submitted-readers entry) registration)
+               :registration registration}])
+    [state {:status :refused :reason :unknown-registration :registration registration}]))
 
 
 ;; =============================================================================
@@ -629,7 +741,7 @@
                            :buffer-epoch epoch
                            :buffer-revision word/one
                            :leases #{}
-                           :submitted-readers #{}}
+                           :submitted-readers {}}
                  checkpoint {:tick 0
                              :generation generation
                              :source-generation (:source-generation stage)
@@ -654,12 +766,17 @@
                       :last-tick 0
                       :next-expected-tick 1
                       :next-request-id word/one
+                      ;; GPU reader registration tokens: unique for the life of the
+                      ;; stage and never reset by epoch recovery.
+                      :next-reader-registration word/one
                       :pending-step nil
                       :verified-checkpoint checkpoint
                       :retained-ticks {}
+                      :max-retained-ticks (get stage :max-retained-ticks default-history-budget)
+                      :max-published (get stage :max-published default-history-budget)
                       :history-pruned-before 0
                       :published {[field-id 0] init-rev}
-                      :custody (make-custody epoch (:buffer-budget stage))
+                      :custody (make-custody epoch (:buffer-budget stage) (= :wgpu backend))
                       :external-events-ignored 0}})))))))
 
 
@@ -689,7 +806,10 @@
   "Submit one ordered tick from an explicit :complete source generation to the
    stage continuation (§4.2). Does NOT advance :last-tick until a correlated
    result fact arrives. Halts on stream gaps; backpressures without skipping
-   ticks if all buffers are pinned."
+   ticks if all buffers are pinned or a declared history budget
+   (:max-retained-ticks / :max-published) is exhausted before a successor
+   checkpoint is verified. Replaying a retained tick requires identical
+   :inputs regardless of field generation."
   [state {:keys [tick inputs source-retention
                  source-generation prev-source-generation rotation-handoff-tick]}]
   (let [current-src-gen (:source-generation state)
@@ -743,6 +863,16 @@
                :expected-rotation-handoff-tick (:rotation-handoff-tick retained)
                :observed-rotation-handoff-tick rotation-handoff-tick}]]
 
+      (and (= tick (:next-expected-tick state))
+           retained
+           (not= (:generation state) (:generation retained))
+           (not= (or inputs {}) (:inputs retained)))
+      [state [{:event :dao.engine/refused
+               :reason :replay-inputs-mismatch
+               :tick tick
+               :expected-inputs (:inputs retained)
+               :observed-inputs (or inputs {})}]]
+
       (and rotation? (not valid-rotation?))
       [state [{:event :dao.engine/refused :reason :source-generation-discontinuity
                :expected current-src-gen
@@ -769,6 +899,29 @@
                   :observed tick
                   :checkpoint-tick cp-tick}]])
 
+      (and (nil? retained)
+           (or (and (:max-retained-ticks state)
+                    (>= (count (:retained-ticks state)) (:max-retained-ticks state)))
+               (and (:max-published state)
+                    (>= (count (:published state)) (:max-published state)))))
+      [state [{:event :dao.engine/backpressured
+               :reason :history-budget-exhausted
+               :tick tick
+               :next-expected-tick (:next-expected-tick state)
+               :retained-count (count (:retained-ticks state))
+               :published-count (count (:published state))
+               :max-retained-ticks (:max-retained-ticks state)
+               :max-published (:max-published state)}]]
+
+      (and (= :wgpu (:backend state))
+           (let [read-buf (get-in state [:custody :buffers (get-in state [:custody :active-read])])]
+             (or (not= :readable (:state read-buf))
+                 (not (:gpu-resident? read-buf)))))
+      [state [{:event :dao.engine/refused :reason :buffer-needs-restore
+               :tick tick
+               :buffer (get-in state [:custody :active-read])
+               :buffer-state (get-in state [:custody :buffers (get-in state [:custody :active-read]) :state])}]]
+
       :else
       (let [[custody' write-buf] (acquire-write-buffer (:custody state))]
         (if (nil? write-buf)
@@ -791,6 +944,8 @@
                                            :rotation-handoff-tick rotation-handoff-tick))
                 state' (-> state
                            (assoc :custody custody')
+                           (cond-> (= :wgpu (:backend state))
+                             (assoc-in [:custody :buffers write-buf :unreadable?] true))
                            (assoc :pending-step pending)
                            (update :next-request-id word/add word/one))]
             [state' [{:event :dao.engine/step-dispatched
@@ -807,15 +962,49 @@
 (defn apply-result-fact
   "Advance the stage continuation on a correlated result fact.
    Requires explicit :request-id matching the in-flight attempt and explicit
-   completion :status (:ok or :completed; never defaulted).
-   - :acceptance-unknown -> quarantines write buffer and halts stage without publishing.
-   - :execution-failed   -> refuses without publishing or advancing.
-   - :status :ok/:completed -> validates finiteness, expected field length, parity
-                               against independently computed stage reference, and
-                               D6 retained digest continuity before publishing and
-                               swapping custody."
-  [state {:keys [tick field-id generation request-id status acceptance result]}]
-  (let [pending (:pending-step state)]
+   completion :status (:ok, :completed or :dao.nao.wgpu/completed; never defaulted).
+   - :acceptance-unknown (bare or :dao.nao.wgpu/ namespaced) -> quarantines write
+     buffer and halts stage without publishing.
+   - :lost (bare or :dao.nao.wgpu/ namespaced, in :status or :acceptance) ->
+     device loss: quarantines the write buffer (:device-lost), clears the
+     in-flight step and halts the stage without publishing, so a lost device
+     never leaves a step wedged in flight; only epoch recovery resumes it.
+   - A :wgpu refusal with :reason or :dao.nao.wgpu/reason set to :stale
+     quarantines even on definite non-submission. The device and custody
+     disagree on a revision, so retry requires epoch recovery.
+   - definite failure (:execution-failed, :failed, :error, :refused, :readback-failed
+     and their :dao.nao.wgpu/ namespaced terminal forms) -> terminal :execution-failed
+     path: clears the in-flight step without publishing, so a refused step never
+     stays wedged in flight. A :cpu failure frees the write buffer unchanged
+     (retryable). A :wgpu failure is resolved only with BOTH correlated compute
+     flags (:compute-submitted? and :write-failed?) present as BOOLEANS: a
+     confirmed submission reconciles the custody revision and frees the buffer; a
+     failed write (:write-failed? true) quarantines it. With omitted, nil or any
+     other non-boolean evidence the :wgpu target is QUARANTINED (:failed-write)
+     and the stage halts (:halted-quarantine) until epoch recovery replaces it —
+     never freed for a possibly-stale or unreadable reuse.
+   - progress facts (:pending, :dao.nao.wgpu/dispatched, :dao.nao.wgpu/submitted,
+     :dao.nao.wgpu/readback-ready, ...) are non-terminal: refused with
+     :invalid-completion-status while the step stays in flight.
+   - :status :ok/:completed/:dao.nao.wgpu/completed -> validates finiteness, expected
+     field length, parity against independently computed stage reference, and
+     D6 retained digest continuity before publishing and swapping custody.
+   The correlated compute evidence is independent of the readback outcome:
+   :compute-submitted? (the compute pass advanced the physical revision) and
+   :write-failed? (the boundary marked the write unreadable). The terminal keyword
+   alone cannot establish either, so ambiguous :wgpu failures quarantine."
+  [state {:keys [tick field-id generation request-id status acceptance result
+                 compute-submitted? write-failed?] :as fact}]
+  (let [pending (:pending-step state)
+        stale-refusal? (and (= :wgpu (:backend pending))
+                            (or (#{:refused :dao.nao.wgpu/refused} status)
+                                (#{:refused :dao.nao.wgpu/refused} acceptance))
+                            (or (= :stale (:reason fact))
+                                (= :stale (:dao.nao.wgpu/reason fact))))
+        lost? (boolean (or (#{:lost :dao.nao.wgpu/lost} acceptance)
+                           (#{:lost :dao.nao.wgpu/lost} status)))
+        acceptance-unknown? (boolean (or (#{:acceptance-unknown :dao.nao.wgpu/acceptance-unknown} acceptance)
+                                         (#{:acceptance-unknown :dao.nao.wgpu/acceptance-unknown} status)))]
     (cond
       (nil? pending)
       [state [{:event :dao.engine/uncorrelated-fact :reason :no-pending-step
@@ -834,9 +1023,14 @@
                :expected (select-keys pending [:tick :field-id :generation :request-id])
                :observed {:tick tick :field-id field-id :generation generation :request-id request-id}}]]
 
-      (or (= :acceptance-unknown acceptance) (= :acceptance-unknown status))
+      ;; A stale read remains unsafe even when the write never reached the device.
+      (or lost? acceptance-unknown? stale-refusal?)
       (let [write-buf (:write-buffer pending)
-            custody' (quarantine-write-buffer (:custody state) write-buf :acceptance-unknown)
+            reason (cond
+                     lost? :device-lost
+                     acceptance-unknown? :acceptance-unknown
+                     :else :stale-revision)
+            custody' (quarantine-write-buffer (:custody state) write-buf reason)
             state' (-> state
                        (assoc :custody custody')
                        (assoc :pending-step nil)
@@ -845,25 +1039,51 @@
                   :buffer write-buf
                   :tick tick
                   :generation generation
-                  :reason :acceptance-unknown}]])
+                  :reason reason}]])
 
-      (or (= :execution-failed acceptance)
-          (boolean (#{:execution-failed :failed :error} status)))
+      (or (#{:execution-failed :refused :readback-failed
+             :dao.nao.wgpu/execution-failed :dao.nao.wgpu/refused
+             :dao.nao.wgpu/readback-failed} acceptance)
+          (boolean (#{:execution-failed :failed :error :refused :readback-failed
+                      :dao.nao.wgpu/execution-failed :dao.nao.wgpu/refused
+                      :dao.nao.wgpu/readback-failed} status)))
       (let [write-buf (:write-buffer pending)
-            custody' (assoc-in (:custody state) [:buffers write-buf :state] :free)
-            state' (-> state
-                       (assoc :custody custody')
-                       (assoc :pending-step nil))]
-        [state' [{:event :dao.engine/step-failed
-                  :tick tick
-                  :generation generation
-                  :reason :execution-failed}]])
+            gpu? (= :wgpu (:backend pending))
+            ;; Compute submission and failed-write validity are independent of the
+            ;; readback outcome and cannot be inferred from the terminal keyword:
+            ;; both compute and readback validation failures emit :refused, and a
+            ;; readback :execution-failed leaves a valid write. A :wgpu failure is
+            ;; only resolved when BOTH correlated compute flags are present AND
+            ;; booleans: a missing key, a present-but-nil key and every other
+            ;; non-boolean value are unknown evidence, never a definite negative
+            ;; or positive. Unresolved or failed-write targets are quarantined in
+            ;; a safe state until epoch recovery, never freed for a
+            ;; possibly-stale/unreadable reuse. Definite :cpu failures stay
+            ;; retryable (freed unchanged; no physical revision to reconcile).
+            resolved? (or (not gpu?)
+                          (and (boolean? compute-submitted?)
+                               (boolean? write-failed?)))
+            quarantine? (and gpu? (or (not resolved?) write-failed?))
+            custody' (if quarantine?
+                       (quarantine-write-buffer (:custody state) write-buf :failed-write)
+                       (release-write-buffer (:custody state) write-buf
+                                             (:backend pending) (and gpu? compute-submitted?)))
+            state' (cond-> (-> state
+                               (assoc :custody custody')
+                               (assoc :pending-step nil))
+                     quarantine? (assoc :status :halted-quarantine))]
+        [state' [(cond-> {:event :dao.engine/step-failed
+                          :tick tick
+                          :generation generation
+                          :reason :execution-failed}
+                   quarantine?
+                   (assoc :buffer write-buf :quarantined? true))]])
 
       (nil? status)
       [state [{:event :dao.engine/refused :reason :missing-completion-status
                :tick tick :request-id request-id}]]
 
-      (not (#{:ok :completed} status))
+      (not (#{:ok :completed :dao.nao.wgpu/completed} status))
       [state [{:event :dao.engine/refused :reason :invalid-completion-status
                :status status :tick tick :request-id request-id}]]
 
@@ -877,7 +1097,7 @@
         (cond
           (not= :ok (:status fin))
           (let [write-buf (:write-buffer pending)
-                custody' (assoc-in (:custody state) [:buffers write-buf :state] :free)
+                custody' (release-write-buffer (:custody state) write-buf (:backend pending) true)
                 state' (-> state
                            (assoc :custody custody')
                            (assoc :pending-step nil))]
@@ -885,7 +1105,7 @@
 
           (not= (count values) (:field-length state))
           (let [write-buf (:write-buffer pending)
-                custody' (assoc-in (:custody state) [:buffers write-buf :state] :free)
+                custody' (release-write-buffer (:custody state) write-buf (:backend pending) true)
                 state' (-> state
                            (assoc :custody custody')
                            (assoc :pending-step nil))]
@@ -900,31 +1120,42 @@
                 parity (verify-parity (:mode state) ref values)]
             (if (not= :ok (:status parity))
               (let [write-buf (:write-buffer pending)
-                    custody' (assoc-in (:custody state) [:buffers write-buf :state] :free)
+                    custody' (release-write-buffer (:custody state) write-buf (:backend pending) true)
                     state' (-> state
                                (assoc :custody custody')
                                (assoc :pending-step nil))]
                 [state' [(assoc parity :event :dao.engine/step-rejected :tick tick)]])
               (let [digest (field-digest field-id tick generation values)
-                    retained (get-in state [:retained-ticks tick])]
-                (if (and retained
-                         (= generation (:generation retained))
-                         (not= digest (:digest retained)))
+                    rev-key [field-id tick]
+                    published (get-in state [:published rev-key])
+                    retained (get-in state [:retained-ticks tick])
+                    same-gen-retained? (and retained (= generation (:generation retained)))
+                    replay-rejection (cond
+                                       ;; The digest covers generation and exact f32 bits.
+                                       (and (seq (:leases published)) (not= digest (:digest published)))
+                                       {:reason :revision-in-use :revision rev-key}
+
+                                       (and same-gen-retained? (not= digest (:digest retained)))
+                                       {:reason :replay-digest-mismatch
+                                        :expected-digest (:digest retained)
+                                        :observed-digest digest}
+
+                                       (and same-gen-retained? (not= (:inputs pending) (:inputs retained)))
+                                       {:reason :replay-inputs-mismatch
+                                        :expected-inputs (:inputs retained)
+                                        :observed-inputs (:inputs pending)})]
+                (if replay-rejection
                   (let [write-buf (:write-buffer pending)
-                        custody' (assoc-in (:custody state) [:buffers write-buf :state] :free)
+                        custody' (release-write-buffer (:custody state) write-buf (:backend pending) true)
                         state' (-> state
                                    (assoc :custody custody')
                                    (assoc :pending-step nil))]
-                    [state' [{:event :dao.engine/step-rejected
-                              :reason :replay-digest-mismatch
-                              :tick tick
-                              :expected-digest (:digest retained)
-                              :observed-digest digest}]])
+                    [state' [(merge {:event :dao.engine/step-rejected :tick tick} replay-rejection)]])
                   (let [write-buf (:write-buffer pending)
-                        custody' (commit-write-buffer (:custody state) write-buf tick)
+                        custody' (commit-write-buffer (:custody state) write-buf tick
+                                                      (= :wgpu (:backend pending)))
                         buf-epoch (:epoch custody')
                         buf-rev (get-in custody' [:buffers write-buf :revision])
-                        rev-key [field-id tick]
                         revision {:revision rev-key
                                   :field-id field-id
                                   :tick tick
@@ -936,8 +1167,8 @@
                                   :buffer write-buf
                                   :buffer-epoch buf-epoch
                                   :buffer-revision buf-rev
-                                  :leases #{}
-                                  :submitted-readers #{}}
+                                  :leases (get published :leases #{})
+                                  :submitted-readers {}}
                         retained-entry (cond-> {:tick tick
                                                 :generation generation
                                                 :source-retention :complete
@@ -1038,7 +1269,13 @@
    - Same-epoch reset refuses if any buffer is quarantined or any active
      readers remain unretired, and preserves monotonic buffer revisions.
    - Strictly newer epoch recovery fences out prior epoch custody and clears
-     quarantine.
+     quarantine, and retires every published :submitted-readers registration
+     (GPU readers are epoch-scoped). :leases are not epoch-scoped and survive
+     on the retained immutable content.
+   - Marks :buf/a :needs-restore, never :readable: no write has produced the
+     checkpoint bytes on the physical buffer yet. Leases resolve to retained
+     immutable content and submitted GPU readers are refused until the host
+     physically uploads the checkpoint and calls confirm-restore.
    - Preserves D6 authoritative :retained-ticks and :published history until
      a successor checkpoint is verified."
   ([state] (reset-to-checkpoint state (get-in state [:custody :epoch])))
@@ -1067,23 +1304,29 @@
              field-id (:field-id state)
              cp-rev-key [field-id cp-tick]
              custody' (if (> new-epoch old-epoch)
-                        (-> (make-custody new-epoch (get-in state [:custody :budget]))
-                            (assoc-in [:buffers :buf/a :tick] cp-tick))
+                        (-> (make-custody new-epoch (get-in state [:custody :budget]) false)
+                            (assoc-in [:buffers :buf/a :tick] cp-tick)
+                            (assoc-in [:buffers :buf/a :state] :needs-restore)
+                            (assoc-in [:buffers :buf/a :gpu-resident?] false))
                         (let [c (:custody state)
                               next-rev (word/add (get-in c [:buffers :buf/a :revision] word/one) word/one)
                               reset-bufs (into {}
                                                (map (fn [[id buf]]
                                                       (if (= id :buf/a)
                                                         [id (assoc buf
-                                                                   :state :readable
+                                                                   :state :needs-restore
                                                                    :tick cp-tick
                                                                    :revision next-rev
-                                                                   :leases #{}
+                                                                   :gpu-resident? false
+                                                                   :unreadable? false
+                                                                   :pins #{}
                                                                    :submitted-readers #{})]
                                                         [id (assoc buf
                                                                    :state :free
                                                                    :tick nil
-                                                                   :leases #{}
+                                                                   :gpu-resident? false
+                                                                   :unreadable? false
+                                                                   :pins #{}
                                                                    :submitted-readers #{})])))
                                                (:buffers c))]
                           (-> c
@@ -1101,7 +1344,7 @@
                                 :values (:values cp)
                                 :digest (:digest cp)
                                 :leases #{}
-                                :submitted-readers #{}})
+                                :submitted-readers {}})
                            :buffer :buf/a
                            :buffer-epoch new-epoch
                            :buffer-revision buf-rev)
@@ -1118,12 +1361,81 @@
                                     (some? (:source-generation cp))
                                     (conj (:source-generation cp)))))
                         (assoc-in [:published cp-rev-key] cp-rev)
-                        (assoc :custody custody'))]
+                        (assoc :custody custody')
+                        (cond-> (> new-epoch old-epoch)
+                          ;; GPU readers are strictly epoch-scoped: the fresh custody
+                          ;; has fenced them out, so their published registrations
+                          ;; must go too or they block every later same-epoch reset,
+                          ;; backend switch and checkpoint prune. Applied last so it
+                          ;; also covers the rebuilt checkpoint revision. :leases stay.
+                          (update :published
+                                  (fn [published]
+                                    (into {} (map (fn [[k rev]]
+                                                    [k (assoc rev :submitted-readers {})]))
+                                          published)))))]
          [state' [{:event :dao.engine/checkpoint-restored
                    :tick cp-tick
                    :generation (:generation state)
                    :epoch new-epoch
+                   :needs-restore true
                    :digest (:digest cp)}]])))))
+
+
+(defn confirm-restore
+  "Confirm the host has physically uploaded bytes into the active read buffer,
+   clearing its :needs-restore custody state to :readable and establishing GPU
+   residency. Covers reset-to-checkpoint / recover-device (which restore into
+   :buf/a) and an exact-mode switch to :wgpu over a CPU-written buffer. Refuses
+   while a step is in flight or when no restore is pending. Until confirmed,
+   leases on the checkpoint revision resolve to retained immutable content and
+   submitted GPU readers are refused.
+   Physical revision contract: the engine cannot see host-side uploads, so it
+   records the revision the restore left on the device and reports it as
+   :gpu-revision. The one-argument form assumes the simple protocol: a buffer the
+   engine has not observed on the device in this epoch (:gpu-revision nil) is
+   (re)materialized fresh at [1 0] — always the case after epoch recovery or a
+   CPU-only open, when the device truly holds nothing — while an observed buffer
+   at r is patched or replaced exactly once, to r + 1. A host that restored
+   differently, for example by patching a buffer it had allocated without the
+   engine observing it, passes {:restored-revision r} so custody matches the
+   device. A custody/device mismatch fails closed: the boundary refuses the next
+   dispatch :stale, which quarantines."
+  ([state] (confirm-restore state {}))
+  ([state {:keys [restored-revision] :as report}]
+   (let [reported? (contains? report :restored-revision)
+         read-id (get-in state [:custody :active-read])
+         buf (get-in state [:custody :buffers read-id])]
+     (cond
+       (some? (:pending-step state))
+       [state [{:event :dao.engine/refused :reason :step-in-flight
+                :tick (get-in state [:pending-step :tick])}]]
+
+       (not= :needs-restore (:state buf))
+       [state [{:event :dao.engine/refused :reason :no-restore-pending
+                :buffer-state (:state buf)}]]
+
+       (and reported?
+            (not (and (word/pair? restored-revision) (not (word/zero? restored-revision)))))
+       [state [{:event :dao.engine/refused :reason :invalid-restored-revision
+                :buffer read-id :restored-revision restored-revision}]]
+
+       :else
+       (let [observed (:gpu-revision buf)
+             gpu-rev (cond
+                       reported? restored-revision
+                       (nil? observed) word/one
+                       :else (word/add observed word/one))
+             custody' (-> (:custody state)
+                          (assoc-in [:buffers read-id :state] :readable)
+                          (assoc-in [:buffers read-id :gpu-resident?] true)
+                          (assoc-in [:buffers read-id :gpu-revision] gpu-rev))]
+         [(assoc state :custody custody')
+          [{:event :dao.engine/restore-confirmed
+            :buffer read-id
+            :tick (:tick buf)
+            :buffer-epoch (get-in state [:custody :epoch])
+            :buffer-revision (:revision buf)
+            :gpu-revision gpu-rev}]])))))
 
 
 (defn replay-from-checkpoint
@@ -1131,6 +1443,10 @@
    Validates replayed outputs against the stage's independently computed reference
    and preserved D6 retained digests; aborts cleanly on refusal or mismatch,
    discarding any provisional publication events from earlier rolled-back steps.
+   Preserves the reset's :needs-restore obligation until an explicit host
+   confirm-restore. :cpu replay recomputes every value from published checkpoint
+   content and never physically reads :buf/a; :wgpu replay refuses dispatch until
+   the host confirms the restore.
    `step-fn` is (fn [prev-values stage inputs] -> next-values); defaults to the
    stage's trusted reference function (or exact CPU advection)."
   ([state tick-inputs]
@@ -1168,12 +1484,19 @@
 
 (defn switch-backend
   "Switch execution backend.
+   - Refuses :wgpu in either mode unless capabilities declare :wgpu-available?
+     (an omitted capability means unavailable, exactly as in open-stage).
    - In :exact mode, refuses :wgpu unless capabilities prove :exact-f32-parity?
-     and stage descriptor is GPU-supported.
+     and stage descriptor is GPU-supported, and refuses every switch while a
+     buffer is quarantined (:quarantine-requires-epoch-recovery), as the
+     :visual reset path already does.
    - Outside :exact mode (:visual), starts a new field generation from the latest
      verified checkpoint (V:212) with reconstructed checkpoint identity & digest
      so different bytes are never silently substituted under an existing
-     generation/revision and interpolation across the checkpoint succeeds."
+     generation/revision and interpolation across the checkpoint succeeds.
+     The reset's :needs-restore obligation is preserved until an explicit host
+     confirm-restore; the new generation restarts from authoritative published
+     checkpoint content, and :wgpu dispatch refuses until the restore is confirmed."
   [state new-backend capabilities]
   (cond
     (not (#{:cpu :wgpu} new-backend))
@@ -1188,14 +1511,31 @@
     (and (= :wgpu new-backend) (not (gpu-descriptor-supported? (:stage state))))
     [state [{:event :dao.engine/refused :reason :unsupported-gpu-descriptor}]]
 
+    (and (= :wgpu new-backend) (not (boolean (:wgpu-available? capabilities))))
+    [state [{:event :dao.engine/refused :reason :gpu-unavailable :backend new-backend}]]
+
     (and (= :exact (:mode state)) (= :wgpu new-backend)
-         (not (and (:wgpu-available? capabilities) (:exact-f32-parity? capabilities))))
+         (not (:exact-f32-parity? capabilities)))
     [state [{:event :dao.engine/refused :reason :exact-mode-gpu-unsupported}]]
 
+    (and (= :exact (:mode state)) (has-quarantined-buffer? state))
+    ;; A same-epoch exact switch preserves custody, so it cannot leave a
+    ;; quarantined buffer behind the way a fenced reset would; only epoch
+    ;; recovery replaces custody.
+    [state [{:event :dao.engine/refused :reason :quarantine-requires-epoch-recovery
+             :epoch (get-in state [:custody :epoch])}]]
+
     (= :exact (:mode state))
-    [(assoc state :backend new-backend)
-     [{:event :dao.engine/backend-switched :backend new-backend
-       :generation (:generation state) :mode :exact}]]
+    ;; Exact mode preserves generation and custody, but a buffer last written by
+    ;; the CPU has no physical GPU residency. Switching to :wgpu must not dispatch
+    ;; against it until the host physically uploads and confirms the restore.
+    (let [read-id (get-in state [:custody :active-read])
+          resident? (get-in state [:custody :buffers read-id :gpu-resident?])
+          state' (cond-> (assoc state :backend new-backend)
+                   (and (= :wgpu new-backend) (not resident?))
+                   (assoc-in [:custody :buffers read-id :state] :needs-restore))]
+      [state' [{:event :dao.engine/backend-switched :backend new-backend
+                :generation (:generation state) :mode :exact}]])
 
     :else
     ;; Outside :exact mode: require fenced reset before starting new generation
@@ -1221,11 +1561,12 @@
                                 :generation new-gen
                                 :backend new-backend
                                 :digest new-digest))]
-          [s2 (into restore-ev [{:event :dao.engine/generation-started
-                                 :generation new-gen
-                                 :backend new-backend
-                                 :checkpoint-tick cp-tick
-                                 :digest new-digest}])])))))
+          [s2 (into restore-ev
+                    [{:event :dao.engine/generation-started
+                      :generation new-gen
+                      :backend new-backend
+                      :checkpoint-tick cp-tick
+                      :digest new-digest}])])))))
 
 
 (defn handle-external-event
@@ -1241,7 +1582,9 @@
 
 (defn recover-device
   "Recover from device loss or quarantined buffer state under a new fenced epoch.
-   Restores from the latest verified checkpoint with fresh A/B buffer custody."
+   Restores from the latest verified checkpoint with fresh A/B buffer custody.
+   :buf/a starts :needs-restore; the host must physically upload the checkpoint
+   and call confirm-restore before it is :readable for GPU readers."
   [state new-epoch]
   (let [old-epoch (get-in state [:custody :epoch])]
     (if (not (and (integer? new-epoch) (> new-epoch old-epoch)))

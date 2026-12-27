@@ -220,11 +220,38 @@
 
 
 (defn enqueue
-  "Enqueue a command plan onto :compute or :display lane."
+  "Enqueue a command plan onto :compute or :display lane.
+   Refuses non-map entries at admission so a malformed entry can never stall
+   every later schedule-turn. Refuses a command whose :dao.nao.wgpu/epoch
+   disagrees with the scheduler's fencing epoch: a command compiled under an
+   older epoch must be recompiled, never silently re-tagged onto a new fence."
   [scheduler lane command]
   (when-not (#{:compute :display} lane)
     (throw (ex-info "Unknown scheduler lane" {:reason :invalid :lane lane})))
+  (when-not (map? command)
+    (throw (ex-info "Invalid scheduler command" {:reason :invalid :command command})))
+  (let [cmd-epoch (:dao.nao.wgpu/epoch command)]
+    (when (and (some? cmd-epoch) (not= cmd-epoch (:epoch scheduler)))
+      (throw (ex-info "Command epoch does not match scheduler fencing epoch"
+                      {:reason :epoch-mismatch
+                       :epoch (:epoch scheduler)
+                       :command-epoch cmd-epoch}))))
   (update-in scheduler [:queues lane] conj command))
+
+
+(defn advance-epoch
+  "Fence the scheduler to a strictly newer epoch, dropping all stale queued
+   commands compiled under the prior epoch. Refuses non-u32 or non-increasing
+   epochs. Request IDs continue monotonically under the single device writer."
+  [scheduler new-epoch]
+  (when-not (and (word/u32? new-epoch) (> new-epoch (:epoch scheduler)))
+    (throw (ex-info "Invalid scheduler epoch advance"
+                    {:reason :stale-epoch
+                     :epoch (:epoch scheduler)
+                     :new-epoch new-epoch})))
+  (assoc scheduler
+         :epoch new-epoch
+         :queues {:compute [] :display []}))
 
 
 (defn- pop-lane
@@ -232,13 +259,20 @@
   (let [q (get-in scheduler [:queues lane])]
     (when (seq q)
       (let [req (:next-request scheduler)
-            cmd (-> (first q)
-                    (assoc :dao.nao.wgpu/epoch (:epoch scheduler)
-                           :dao.nao.wgpu/request req))
-            sched' (-> scheduler
-                       (assoc-in [:queues lane] (vec (rest q)))
-                       (assoc :next-request (word/add req word/one)))]
-        [sched' {:lane lane :command cmd}]))))
+            head (first q)
+            cmd-epoch (:dao.nao.wgpu/epoch head)]
+        (when (and (some? cmd-epoch) (not= cmd-epoch (:epoch scheduler)))
+          (throw (ex-info "Queued command epoch does not match scheduler fencing epoch"
+                          {:reason :epoch-mismatch
+                           :epoch (:epoch scheduler)
+                           :command-epoch cmd-epoch})))
+        (let [cmd (assoc head
+                         :dao.nao.wgpu/epoch (:epoch scheduler)
+                         :dao.nao.wgpu/request req)
+              sched' (-> scheduler
+                         (assoc-in [:queues lane] (vec (rest q)))
+                         (assoc :next-request (word/add req word/one)))]
+          [sched' {:lane lane :command cmd}])))))
 
 
 (defn schedule-turn
