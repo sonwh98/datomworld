@@ -2,9 +2,15 @@
   "Pure screen-pixel path geometry. Packed12F triangle lists carry straight
    alpha coverage; no host tessellator, mutable cache, or I/O is involved.
    See dao.postgraphics.w3 r5 §§2.2–2.5."
-  (:require [dao.postgraphics.profile :as profile]
+  (:require [dao.host.bytes :as bytes]
+            [dao.jing :as jing]
+            [dao.nao.wgpu.word :as word]
+            [dao.stream.base64 :as base64]
+            [dao.postgraphics.profile :as profile]
             [dao.postgraphics.world :as world]
-            [yang.postgraphics.wgpu.scene :as m]))
+            [yang.postgraphics.wgpu.scene :as m]
+            [yang.postgraphics.wgpu.shaders.draw2d :as shader]
+            [yang.postgraphics.wgpu.text :as text]))
 
 
 (def MIN_DASH_INTERVAL 1.0e-6)
@@ -3944,3 +3950,210 @@
               (m/reject! :blend-mode-unsupported "Unsupported blend mode in oracle")))))
     (mapv double bg-rgba)
     layers))
+
+
+(defn slice-programs
+  "Static program descriptors for the solid and embedded alpha-atlas draws."
+  []
+  (let [wgsl (shader/emit {:target :linear})
+        program {:dao.nao.wgpu/op :dao.nao.wgpu/program
+                 :dao.nao.wgpu/wgsl wgsl
+                 :dao.nao.wgpu/digest (jing/blake3 wgsl)
+                 :dao.nao.wgpu/vertex [{:stride 48 :step :vertex
+                                       :attrs [[0 0 :float32x3] [1 12 :float32x2] [3 32 :float32x4]]}]
+                 :dao.nao.wgpu/bindings [[[0 0] :uniform #{:vertex :fragment} {:min-size 192}]]}]
+    [(assoc program :dao.nao.wgpu/id :draw2d/solid)
+     (-> program
+         (assoc :dao.nao.wgpu/id :draw2d/glyph)
+         (update :dao.nao.wgpu/bindings into
+                 [[[1 0] :texture #{:fragment} {:sample :float :dim :2d}]
+                  [[1 1] :sampler #{:fragment} {:kind :filtering}]]))]))
+
+
+(def ^:private slice-fields
+  {:ui/group #{:children :clip}
+   :vector/shape #{:shape :fill :fill-rule}
+   :text/paragraph #{:runs :fill :align :wrap?}
+   :meta/region #{:rect :clip :shape :order :target/id}})
+
+(def ^:private slice-sink
+  {:sink :wgpu/draw2d :features #{:ui/rounded-rect}
+   :output-spaces #{:linear-srgb}})
+
+(defn- slice-refuse! [reason node evidence]
+  (throw (ex-info "Draw2d fragment cannot realize the requested World"
+                  {:reason reason :node-id (:id node) :op/kind (:op/kind node)
+                   :evidence evidence})))
+
+(defn- paragraph-vertices [{:keys [runs fill align] :as node} model opacity]
+  (let [unsupported-run (some (fn [{:keys [text font weight italic?] :as run}]
+                                (when-not (and (#{:font/monospace :font/system-monospace} font)
+                                               (or (nil? weight) (= 400 weight)) (not italic?)
+                                               (every? #{:text :font :size :weight :italic? :color} (keys run))
+                                               (string? text) (re-matches #"[ -~]*" text))
+                                  run))
+                              runs)
+        diagnostics (profile/validate-styled-runs runs)]
+    (when (or (seq diagnostics) unsupported-run (:wrap? node)
+              (not (contains? #{nil :start :center :end} align)))
+      (slice-refuse! :unsupported-paragraph node
+                     {:run unsupported-run :diagnostics diagnostics :align align :wrap? (:wrap? node)}))
+    (let [{x :tx y :ty} (m/matrix4->affine model)
+          width (reduce + 0 (map #(text/measure-text-advance (:text %) (:size %) (:font %)) runs))
+          start (- x (case align :center (/ width 2) :end width 0))]
+      (:vertices
+        (reduce (fn [{:keys [pen vertices]} {:keys [text font size color]}]
+                  (let [paint (resolve-color-in-space (or color fill [0 0 0 1]) :linear-srgb :linear-srgb)
+                        baseline (+ y (:baseline (text/measure-text text size)))]
+                    (when-not (= :ok (:status paint))
+                      (slice-refuse! (:reason paint) node (:detail paint)))
+                    {:pen (+ pen (text/measure-text-advance text size font))
+                     :vertices (into vertices
+                                     (map #(update % 1 (fn [gy] (- baseline gy))))
+                                     (text/text-quad-vertices
+                                       {:baseline-x pen :baseline-y 0 :text text :font-size size
+                                        :color (scale-rgba-opacity (:rgba paint) opacity)}))}))
+                {:pen start :vertices []}
+                runs)))))
+
+
+(defn- slice-draws [w]
+  (let [root (:dao.postgraphics/world w) nodes (:nodes w)]
+    (letfn [(visit [id parent clip path]
+              (let [{:keys [op/kind transform children shape fill opacity] :as node} (get nodes id)
+                    allowed (get slice-fields kind)
+                    fields (into #{:id :op/kind :op/meta :transform :opacity} allowed)
+                    unknown (seq (sort-by str (remove #(contains? fields %) (keys node))))
+                    model (parse-transform transform)]
+                (when-not allowed
+                  (slice-refuse! :unsupported-ui-node node {:reference id}))
+                (when (contains? path id)
+                  (slice-refuse! :cyclic-ui-group node {:reference id}))
+                (when unknown
+                  (slice-refuse! :unsupported-ui-field node {:field (first unknown)}))
+                (when-not (and model (= model (m/mat4-translation [(nth model 12) (nth model 13) 0.0])))
+                  (slice-refuse! :unsupported-ui-transform node {:transform transform}))
+                (when-not (or (nil? opacity)
+                              (and (m/finite-number? opacity) (<= 0 opacity 1)
+                                   (or (not= :ui/group kind) (== 1 opacity))))
+                  (slice-refuse! :unsupported-ui-opacity node {:opacity opacity}))
+                (let [model (m/mat4-mul parent model)]
+                  (case kind
+                    :meta/region []
+                    :ui/group
+                    (let [own (:clip node)
+                          rect (when (vector? own) (second own))
+                          {:keys [tx ty]} (m/matrix4->affine model)
+                          clip (if own
+                                 (do (when-not (and (vector? own) (= 2 (count own))
+                                                   (= :rect (first own)) (positive-rect? rect))
+                                       (slice-refuse! :unsupported-ui-clip node {:clip own}))
+                                     (when clip
+                                       (intersect-bounds clip (-> rect (update 0 + tx) (update 1 + ty)))))
+                                 clip)]
+                      (into [] (mapcat (fn [[address child :as reference]]
+                                        (when-not (= root address)
+                                          (slice-refuse! :child-root-mismatch node {:reference reference}))
+                                        (visit child model clip (conj path id))))
+                            children))
+                    :vector/shape
+                    (do
+                      (when-not (and (vector? shape) (#{:rect :rounded-rect} (first shape))
+                                     (or (nil? fill) (vector? fill)))
+                        (slice-refuse! :unsupported-ui-paint node {:shape shape :fill fill}))
+                      (let [result (lower-ui-node node {:model-m parent :sink slice-sink})]
+                        (when-not (= :ok (:status result))
+                          (slice-refuse! (:reason result) node (:detail result)))
+                        (if clip
+                          (mapv (fn [pass] {:kind :solid :clip clip :vertices (:vertices pass)}) (:passes result))
+                          [])))
+                    :text/paragraph
+                    (let [vertices (paragraph-vertices node model (or opacity 1))]
+                      (if clip [{:kind :glyph :clip clip :vertices vertices}] []))))))]
+      (let [[width height] (get-in w [:space :extent])]
+        (into [] (comp (mapcat #(visit % (m/identity-mat4) [0 0 width height] #{}))
+                       (filter #(seq (:vertices %))))
+              (:roots w))))))
+
+
+(defn- buffer-put [id usage data]
+  {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
+   :dao.nao.wgpu/id id :dao.nao.wgpu/kind :buffer :dao.nao.wgpu/next-revision [1 0]
+   :dao.nao.wgpu/usage #{usage :copy-dst} :dao.nao.wgpu/size (bytes/length data)
+   :dao.nao.wgpu/data (base64/encode data)})
+
+(defn- atlas-put [id]
+  {:dao.nao.wgpu/op :dao.nao.wgpu/resource :dao.nao.wgpu/action :put
+   :dao.nao.wgpu/id id :dao.nao.wgpu/kind :texture :dao.nao.wgpu/next-revision [1 0]
+   :dao.nao.wgpu/usage #{:sampled :copy-dst}
+   :dao.nao.wgpu/extent [256 256 1] :dao.nao.wgpu/format :rgba8unorm
+   :dao.nao.wgpu/layout {:bytes-per-row 1024 :rows-per-image 256}
+   :dao.nao.wgpu/data (base64/encode (text/atlas-rgba-bytes))})
+
+(def ^:private premultiplied-over
+  {:operation :add :src-factor :one :dst-factor :one-minus-src-alpha})
+
+(defn lower-ui-fragment
+  "Realize a top-left World as one composer fragment. Use programs from the
+   settled static artifact. The caller supplies an attempt-local resource scope
+   and retires the returned resource IDs after device settlement. A nil clear
+   color loads the preceding segment's surface contents."
+  [w {:keys [segment attempt-id format programs clear]
+      :or {clear [0 0 0 1]}}]
+  (try
+    (let [[width height :as extent] (get-in w [:space :extent])]
+      (when-not (and (= :top-left (get-in w [:space :origin]))
+                     (vector? extent) (= 2 (count extent)) (positive-rect? [0 0 width height])
+                     (#{:rgba8unorm-srgb :bgra8unorm-srgb} format))
+        (slice-refuse! :unsupported-ui-target nil {:space (:space w) :format format}))
+      (when-not (and (some? segment) (word/pair? attempt-id)
+                     (= [:draw2d/solid :draw2d/glyph] (mapv :dao.nao.wgpu/id programs)))
+        (slice-refuse! :missing-ui-artifact nil {:attempt-id attempt-id}))
+      (let [draws (slice-draws w)
+            glyph? (boolean (some #(= :glyph (:kind %)) draws))
+            scope (conj attempt-id (jing/segment-key segment))
+            atlas-id (into [:draw2d/atlas] scope)
+            transform (m/mat4 (/ 2.0 width) 0 0 0
+                              0 (/ -2.0 height) 0 0
+                              0 0 1 0
+                              -1 1 0 1)
+            {:keys [setup ops]}
+            (reduce (fn [acc [i {:keys [kind clip vertices]}]]
+                      (let [v-id (conj (into [:draw2d/vertices] scope) i)
+                            p-id (conj (into [:draw2d/parameters] scope) i)
+                            params (m/pack-f32-bytes (concat transform (repeat 16 0)
+                                                            [0 0 1 0] (repeat 4 0) clip (repeat 4 0)))
+                            glyph? (= :glyph kind)]
+                        (-> acc
+                            (update :setup conj
+                                    (buffer-put v-id :vertex (m/pack-f32-bytes (mapcat identity vertices)))
+                                    (buffer-put p-id :uniform params))
+                            (update :ops conj
+                                    {:program (if glyph? :draw2d/glyph :draw2d/solid)
+                                     :entry {:vertex "vs_main" :fragment (if glyph? "fs_glyph" "fs_fill")}
+                                     :state {:topology :triangle-list :cull :none
+                                             :targets [{:format format
+                                                        :blend {:color premultiplied-over :alpha premultiplied-over}}]}
+                                     :vertices {0 {:resource v-id}}
+                                     :bind (cond-> {[0 0] {:resource p-id}}
+                                             glyph? (assoc [1 0] {:resource atlas-id}
+                                                           [1 1] {:sampler {:min :linear :mag :linear}}))
+                                     :dao.nao.wgpu/stencil-reference 0
+                                     :draw {:count (count vertices)}}))))
+                    {:setup (cond-> [] glyph? (conj (atlas-put atlas-id))) :ops []}
+                    (map-indexed vector draws))]
+        {:status :ok
+         :resources (mapv :dao.nao.wgpu/id setup)
+         :fragment {:segment segment
+                    :setup (into (if glyph? programs [(first programs)]) setup)
+                    :steps [{:kind :render :colors [(cond-> {:target :surface :load (if clear :clear :load) :store :store}
+                                                        clear (assoc :clear clear))]
+                             :ops ops}]}}))
+    (catch #?(:cljd Object :jolt Exception :cljs :default :clj Exception) e
+      (let [{:keys [reason node-id op/kind evidence]} (ex-data e)
+            reason (or reason :invalid-ui-fragment)]
+        {:status :refused :reason reason
+         :diagnostics [(profile/diagnostic :lowering (:dao.postgraphics/world w)
+                                           (if node-id [:nodes node-id] [:space])
+                                           (or kind :draw2d/slice) reason
+                                           (or evidence {:message (ex-message e)}))]}))))
