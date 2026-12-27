@@ -61,9 +61,9 @@
                                   (when-let [v @guard-violation] (throw v))
                                   (when-not @disposed? (consumer result))
                                   ::ok))
-                              (catch #?(:clj Throwable
-                                        :cljs :default
-                                        :cljd Exception)
+                              (catch #?(:cljd Object
+                                        :clj Throwable
+                                        :cljs :default)
                                      e
                                 {:error e})
                               (finally (reset! compiling? false)))]
