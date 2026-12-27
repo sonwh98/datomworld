@@ -9,9 +9,9 @@
   (:require [dao.nao.wgpu.device :as device]
             [dao.nao.wgpu.mock :as mock]
             [dao.stream :as stream]
-            [dao.stream.flow :as flow]
-            #?(:jolt [dao.nao.wgpu.library :refer [library]])
+            [dao.stream.pipe :as pipe]
             #?(:cljd [dao.nao.wgpu.native :as native])
+            #?(:jolt [dao.nao.wgpu.library :refer [library]])
             #?(:cljs [dao.nao.wgpu.web :as web]))
   #?(:cljs (:require-macros [dao.nao.wgpu :refer [pipe]])))
 
@@ -27,10 +27,10 @@
 #?(:clj
    (defmacro pipe
      [& positions]
-     `(flow/pipe ~@positions)))
+     `(pipe/pipe ~@positions)))
 
 
-(def evaluate flow/evaluate)
+(def evaluate pipe/evaluate)
 
 
 (defn create-default-facts!

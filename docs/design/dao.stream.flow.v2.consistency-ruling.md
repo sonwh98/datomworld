@@ -2,7 +2,7 @@
 
 **INCONSISTENT — withhold sign-off on the text as written.** The two-form design survives review. The opening program writes back to its input, §6.2 still executes the expression, and §6.1 could commit an invalid generation. A11 also promises bindings for which the required capabilities and settlement evidence are absent. The A1–A8 feasibility ruling covers the finite batch engine. It does not establish universal binding of existing handles.
 
-This is a design ruling against [v2](./dao.stream.flow.v2.md) through A11. Keep [v1](./dao.stream.flow.md) frozen. Preserve the historical rulings. The current [shell](../../src/cljc/dao/stream/pipe.cljc#L314) takes one options map and its macro calls the runner (375–408). That is the acknowledged pending migration, excluded from the defect count.
+This is a design ruling against [v2](./dao.stream.pipe.md) through A11. Keep [v1](./dao.stream.flow.md) frozen. Preserve the historical rulings. At the time of this ruling, the shell takes one options map and its macro calls the runner (375–408). That is the acknowledged pending migration, excluded from the defect count.
 
 ## Section corrections
 
@@ -105,7 +105,7 @@ A11 controls invocation, binding and results. Earlier runner names, stage-only c
 
 ## Cross-reference
 
-“The frontend manifest's `:yang.frontend/lowering-profile` pins the lowering profile. The selected local lowering function serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter).” Retain the A9 quotation.
+“The frontend manifest's `:yang.frontend/lowering-profile` pins the lowering profile. The selected local lowering function serves as the [Flow interpreter](./dao.stream.pipe.md#interpreter).” Retain the A9 quotation.
 
 “Under A11 the adapter constructs a pipeline expression with `dao.stream.pipe/pipe`, placing any upstream stages before the initialized wgpu reducer. It passes declarations and that value to `dao.stream.pipe/evaluate`. Consumers inspect the named output and settlement disposition. A final writer receives a provisional copy. The merged adapter still uses the prior calling convention.” Use “a seal item with `:kind :seal` or a self-contained item with `:kind :complete`” at 320. See [current adapter](../../src/cljc/yang/postgraphics/wgpu.cljc#L276).
 

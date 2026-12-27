@@ -294,7 +294,7 @@ Implement the reducer first. In P4 extend [dao.stream.flow](dao.stream.flow.md) 
 
 ### 5.0 Selection and lossless static compilation
 
-The frontend manifest’s `:yang.frontend/lowering-profile` pins the lowering profile. The selected local lowering function serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter). In the words of A9, “An interpreter is a curried function. Applied to a value it answers a value.”
+The frontend manifest’s `:yang.frontend/lowering-profile` pins the lowering profile. The selected local lowering function serves as the [Flow interpreter](./dao.stream.pipe.md#interpreter). In the words of A9, “An interpreter is a curried function. Applied to a value it answers a value.”
 
 Use the immutable [yang.frontend catalog](../../src/cljc/yang/frontend.cljc) for compiler selection. For SPI 1 the grammar package describes the structured visual input schema and entry shapes. No lexer, parser or text round trip is required. The semantic profile in §2.1.1 and the following target manifest have separate identities. Here the target lowering profile points to a verified bundle of generator revisions, specialization policy and contributor exports such as `{:domain :scene :module :hash/scene-compiler :exports {:lower :scene/segments}}`. Verify role and signature against the semantic schema before compiling.
 
@@ -314,8 +314,8 @@ Use the immutable [yang.frontend catalog](../../src/cljc/yang/frontend.cljc) for
 
 Validate portable data with `yang.frontend/validate`. Resolve fixture aliases to verified Jing addresses in production. `install` returns a new catalog keyed by [id revision] or a typed refusal on conflict. Keep local function bindings beside manifests and out of portable data. Pin the catalog and select by ID, revision and required profile pins. Consume `{:status :ok :manifest m :binding b}` locally. Forward refusals such as `{:status :refused :reason :yang.frontend/incompatible :id :yang.postgraphics/wgpu}` with evidence. Never guess an ambiguous revision. Separately verify closure exports and compare support requirements with terminal capabilities. Preserve the manifest address, profile, selected revisions and input/output addresses in derivations.
 
-The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu.cljc) compiles **one lossless input per stage** under the standard [dao.stream.flow settlement rules](./dao.stream.flow.v2.md).
-Callers construct a pipeline expression with `dao.stream.flow/pipe`, placing any upstream stages before `(yang.postgraphics.wgpu/stage generation pins)`, and pass `{:streams declarations}` and that expression to `dao.stream.flow/evaluate`. Consumers inspect the named output and settlement disposition; any caller-bound egress log receives provisional appends directly during pumping.
+The [wgpu reducer](../../src/cljc/yang/postgraphics/wgpu.cljc) compiles **one lossless input per stage** under the standard [DaoStream Pipe settlement rules](./dao.stream.pipe.md).
+Callers construct a pipeline expression with `dao.stream.pipe/pipe`, placing any upstream stages before `(yang.postgraphics.wgpu/stage generation pins)`, and pass `{:streams declarations}` and that expression to `dao.stream.pipe/evaluate`. Consumers inspect the named output and settlement disposition; any caller-bound final writer receives a provisional copy after settlement.
 
 A seal item with `:kind :seal` or a self-contained item with `:kind :complete` triggers generation compilation and emits provisional records `[[:artifact a] [:diagnostic d]]`. The reducer keeps reading so any trailing item faults the generation.
 Downstream consumers commit only when the settlement disposition is `:complete` and the record multiset contains exactly one expected artifact and its matching diagnostic, with nothing else. A `:partial` disposition commits nothing, even if both records arrived. On clean `:complete` settlement without an artifact, the consumer reports `:premature-end`.

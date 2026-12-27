@@ -3,7 +3,7 @@
    device arbitration wrapper for yang.postgraphics.wgpu.composer.
 
    Uses flow/normalize-live -> flow/boot! -> bounded flow/step! -> flow/close!
-   (never finite flow/evaluate), wiring the three §4.2 channel classes
+   (never finite pipe/evaluate), wiring the three §4.2 channel classes
    separately:
      1. Snapshot channels  (:evicting-snapshot / :adopt)
      2. Static / finite    (:complete / :halt)

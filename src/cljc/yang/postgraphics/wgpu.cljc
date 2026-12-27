@@ -11,7 +11,8 @@
             [yang.postgraphics.wgpu.ui :as ui]
             [yang.postgraphics.wgpu.text :as text]
             [yang.postgraphics.wgpu.packing :as packing]
-            [dao.stream.flow :as flow]))
+            [dao.stream.flow :as flow]
+            [dao.stream.pipe :as pipe]))
 
 
 (defn- check
@@ -276,7 +277,7 @@
 
 (defn stage
   [generation pins]
-  (flow/stateful transform {:pins pins :generation generation :members [] :bytes-used 0}))
+  (pipe/stateful transform {:pins pins :generation generation :members [] :bytes-used 0}))
 
 
 (defn project

@@ -8,17 +8,17 @@
 
 The merge left §5.0 unchanged from both parents. Apply the [Cross-reference](./dao.stream.flow.v2.consistency-ruling.md#cross-reference) block in three places.
 
-- **297** attributes the lowering function to a manifest `:interpreter` key. The example pins `:yang.frontend/lowering-profile` at 310 and keeps local bindings separate at 315. Replace the first sentence with “The frontend manifest’s `:yang.frontend/lowering-profile` pins the lowering profile. The selected local lowering function serves as the [Flow interpreter](./dao.stream.flow.v2.md#interpreter).” Keep the A9 quotation.
+- **297** attributes the lowering function to a manifest `:interpreter` key. The example pins `:yang.frontend/lowering-profile` at 310 and keeps local bindings separate at 315. Replace the first sentence with “The frontend manifest’s `:yang.frontend/lowering-profile` pins the lowering profile. The selected local lowering function serves as the [Flow interpreter](./dao.stream.pipe.md#interpreter).” Keep the A9 quotation.
 - **318** describes only the prior adapter and offers collection or delivery as alternatives. Replace with “Under A11 the adapter constructs a pipeline expression with `dao.stream.pipe/pipe`, placing any upstream stages before the initialized wgpu reducer. It passes declarations and that value to `dao.stream.pipe/evaluate`. Consumers inspect the named output and settlement disposition. A final writer receives a provisional copy. The merged adapter still uses the prior calling convention.” The [current adapter](../../src/cljc/yang/postgraphics/wgpu.cljc#L276) confirms the migration is pending.
 - **320** leaves terminal shapes ambiguous. Replace the opening subject with “A seal item with `:kind :seal` or a self-contained item with `:kind :complete`”. Preserve emission and trailing-item rejection. A9 consumes bare keywords upstream, while the [reducer](../../src/cljc/yang/postgraphics/wgpu.cljc#L255) reads maps. Keep the exact gate at 321 and the distinct legacy `yang.stage` rules at 323–339.
 
-**Minor | [dao.stream.flow.v2.md lines 211–213 and 218](./dao.stream.flow.v2.md#L211)**
+**Minor | Lines 211–213 and 218 of the original `dao.stream.flow.v2.md` ([current design](./dao.stream.pipe.md))**
 
 Compared with second parent `30d6c5fe7`, the merge changed only A4 in v2. It replaced the fixed return map with “return map pinned: superseded by A11 keyed returns” but retained the claim of exact reproduction. Replace 211–213 with “A1–A8 below reproduce the historical amendments with A4 annotated for A11. See the original ruling at `collab/dao-postgraphics/1797917000000-architect-flow-v2-pipe-spec-ruling.qwen4-max.findings.md` for source citations.” End 218 with “A11 supersedes collect-or-sink exclusivity and the fixed return map. Writer delivery preserves the named vector (§6).” Keep the original ruling intact.
 
 ## Application audit
 
-Rows identify the [pass-1 table](./dao.stream.flow.v2.consistency-ruling.md#section-corrections) by file line. Locations refer to [v2](./dao.stream.flow.v2.md) unless specified. Six replacement blocks occur verbatim, as does the separate §7 feasibility decision. Only **Cross-reference** is absent.
+Rows identify the [pass-1 table](./dao.stream.flow.v2.consistency-ruling.md#section-corrections) by file line. Locations refer to [v2](./dao.stream.pipe.md) unless specified. Six replacement blocks occur verbatim, as does the separate §7 feasibility decision. Only **Cross-reference** is absent.
 
 | Row | Severity | Result and current evidence |
 |---|---|---|

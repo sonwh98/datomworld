@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [dao.stream :as stream]
     [dao.stream.flow :as flow]
+    [dao.stream.pipe :as pipe]
     [dao.stream.memory-log :as log]
     [dao.stream.seq :as streams]))
 
@@ -39,7 +40,7 @@
    (deftest java-iterable
      (let [input (reify java.lang.Iterable
                    (iterator [_] (.iterator [1 2 3])))]
-       (is (= [2 3 4] (:results (flow/evaluate (flow/pipe input inc)))))
+       (is (= [2 3 4] (:results (pipe/evaluate (pipe/pipe input inc)))))
        (is (= [1 2 3] (read-all (streams/from-seq input)))))))
 
 
@@ -72,7 +73,7 @@
 
 (deftest settled-pipe-input
   (let [reader (streams/from-seq [1 2 3])
-        result (flow/evaluate (flow/pipe reader inc :results))]
+        result (pipe/evaluate (pipe/pipe reader inc :results))]
     (is (= :complete (::flow/disposition result)))
     (is (= [2 3 4] (:results result)))
     (is (= [1 2 3] (read-all reader)))))
@@ -102,12 +103,12 @@
 
 (deftest data-routing
   (doseq [x [nil {} #{1 2} {:foo 3}]]
-    (is (= (vec (seq x)) (:results (flow/evaluate (flow/pipe x identity))))))
+    (is (= (vec (seq x)) (:results (pipe/evaluate (pipe/pipe x identity))))))
   (doseq [x ["" "abc" 42 false]
           :let [code (if (string? x) ::streams/string-input ::streams/not-seqable)]]
     (is (= code (refusal x)))
-    (doseq [[opts expr] [[{} (flow/pipe x inc)]
-                         [{:streams {:in x}} (flow/pipe :in inc)]]]
-      (is (= code (try (flow/evaluate opts expr) nil
+    (doseq [[opts expr] [[{} (pipe/pipe x inc)]
+                         [{:streams {:in x}} (pipe/pipe :in inc)]]]
+      (is (= code (try (pipe/evaluate opts expr) nil
                        (catch #?(:cljd Object :clj Exception :default :default) e
                          (:code (ex-data e)))))))))
