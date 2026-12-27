@@ -1,6 +1,6 @@
 # Design: `dao.gui` v2 — Unified App, Web & Game UI Compiler
 
-Status: **design/plan** (2026-12-02; peer-view alignment note added 2026-12-21). Evolves [dao.gui.md](./dao.gui.md) from a v1 Flutter/tap-only immediate-mode core into a Flutter-, GTK+-, Qt-, and Game-UI-class semantic UI layer consumed by peer views ([`dao.postgraphics.v11.md`](./dao.postgraphics.v11.md) for GPU/spatial/software rendering and [`yang.html.md`](./yang.html.md) for browser DOM/SSE rendering) alongside `dao.gui.event` v1/v2.
+Status: **design/plan** (2026-12-02; peer-view alignment note added 2026-12-21; TeX boxes/glue/penalties layout-kernel amendments applied 2026-12-28 per the Lead System Architect ruling and Owner ratifications — §3.1 kernel grammar/packing/baselines/cap-height/DPI snapping, §3.2–3.3 extent index, §4 shaping seam & transactional editing; §9 ruling untouched). Evolves [dao.gui.md](./dao.gui.md) from a v1 Flutter/tap-only immediate-mode core into a Flutter-, GTK+-, Qt-, and Game-UI-class semantic UI layer consumed by peer views ([`dao.postgraphics.v11.md`](./dao.postgraphics.v11.md) for GPU/spatial/software rendering and [`yang.html.md`](./yang.html.md) for browser DOM/SSE rendering) alongside `dao.gui.event` v1/v2.
 
 Authorities, in precedence order:
 - [datom.world.md](./datom.world.md) & [datom.world.abi.md](./datom.world.abi.md): one stream, many interpretations (Axiom 2); derive, don't persist; no hidden mutable state; custody at stream boundaries.
@@ -57,23 +57,120 @@ Normative layout primitives added in v2:
 - **Stack & Anchors (`:gui/stack`):** Fractional/edge alignment (`:top-left`, `:center`, etc.) and explicit `:z-index` materialized into `:op/precedence`.
 - **Padding, Aspect Ratio & Intrinsic Sizing:** `:padding [t r b l]`, `:aspect-ratio`, and explicit intrinsic min/max width/height queries for shrink-wrapped modals and table columns.
 
+**Stage 3 TeX layout kernel (normative; `dao.gui.layout`, invoked by `yang.gui`).** The semantic primitives above and `BoxConstraints` remain the Stage 2 vocabulary. Constraints determine admissible dimensions; packing distributes available space and positions children; breaking selects which children belong together on each line. All three are pure Stage 3 derivations over immutable data — no new datom slots, Stage 2 tags, or persistent layout authority (`dao.star.v3.md` §2.3, §3).
+
+*Canonical tuple grammar.* Immutable, flat, tagged tuples in ordered vectors. The ordered vector is the canonical traversal order; IDs need no intrinsic ordering:
+
+```clojure
+;; [:box id width height depth] — rigid measured content; the ID references
+;; an immutable contribution or shaped run
+[:box :label 84.0 12.0 3.0]
+
+;; [:glue natural stretch stretch-order shrink shrink-order]
+[:glue 8.0 4.0 0 2.0 0]
+[:glue 0.0 1.0 :fil 0.0 0]
+
+;; [:penalty width cost flagged?] — optional break; width contributes only
+;; when selected (e.g. a discretionary hyphen)
+[:penalty 4.0 50 true]
+[:penalty 0.0 :forced false]
+[:penalty 0.0 :forbidden false]
+```
+
+Glue orders are explicitly ranked `0 < :fil < :fill < :filll`, with independent stretch and shrink orders. `:forced` is negative infinity in break selection and `:forbidden` positive infinity — never represented with host floating-point infinities. All dimensions and coefficients are finite and nonnegative; ordinary penalty costs are signed integers. Malformed tuples are rejected with qualified diagnostics. Shaped runs, source ranges, painting contributions, and interaction metadata remain separate immutable data referenced by ID.
+
+*Pure function surface.*
+
+```clojure
+(layout/set-glue totals target)
+(layout/hpack items target)
+(layout/vpack items target)
+(layout/break-lines items widths policy)
+(layout/build-index extents)
+(layout/update-extent index i extent)
+(layout/window index offset height overscan)
+```
+
+The existing `layout/box` constraint-intersection function keeps its established meaning during migration; it is not overloaded as the tuple constructor. The kernel uses pure reductions and `loop/recur` over persistent values — no atoms, volatiles, transients, `array-map`, host objects, or dependence on map iteration order. Numeric inputs are normalized with a fixed accumulation order and canonical `1e-6` ties-to-even rounding matching `dao.gui.event`; cumulative placement boundaries are rounded before deriving adjacent extents so independently rounded widths cannot accumulate an artificial gap. A common safe numeric range is declared and validated across all four runtimes.
+
+*Packing arithmetic.* Per axis, accumulate natural extent `N` and the four stretch/shrink totals; resolve target `T` (an unbounded axis uses natural extent subject to its minimum); compute `Δ = T − N`; select stretch for positive `Δ`, shrink for negative; choose the highest order with positive coefficient sum `S`; compute `r = |Δ| / S`, capping ordinary finite shrink at ratio `1`; traverse again applying the ratio only to matching glue and accumulating placement offsets. Boxes contribute `width` horizontally and `height + depth` vertically; unselected penalties contribute zero. Ordinary-glue badness is `min(10000, round(100 × |r|³))`; higher-order adjustment has zero badness. Insufficient shrink reports overfull, unavailable stretch underfull, and excessive ordinary stretch against a declared tolerance underfull, preserving the unresolved extent explicitly:
+
+```clojure
+{:extent 320.0
+ :natural 280.0
+ :glue-set {:direction :stretch :order :fil :ratio 20.0}
+ :badness 0
+ :residual 0.0
+ :placements [...]
+ :diagnostics []}
+```
+
+Two linear traversals, constant-size aggregate state, output proportional to item count; penalty selection precedes packing.
+
+*Baseline-first propagation.* For an hbox with baseline-aligned children, `W = Σ wᵢ + Σ gᵢ`, `H = max hᵢ`, `D = max dᵢ`; child `i` places top-relative at `H − hᵢ` and the external height is `H + D` (a `(12,3)` label beside a `(16,0)` icon yields a `(16,3)` line with coincident baselines). Propagation rules:
+
+- Text uses the pinned alphabetic ascent and descent, including its declared leading distribution.
+- An atomic non-text rectangle defaults to `(total-height, 0)`.
+- Padding adds its top contribution above the baseline and bottom contribution below it.
+- A multiline paragraph exposes its first line's baseline; remaining lines and spacing contribute to depth.
+- A column exposes the first eligible child's translated baseline; an empty container uses its bottom edge.
+- A stack exposes the first eligible baseline in semantic child order, independent of paint order.
+- Grid rows compute maximum ascent and descent among baseline-participating cells.
+
+Other cross-axis alignments retain their current meanings; top-relative layout offsets convert to the established Cartesian painting convention at the existing lowering boundary. **Standalone `:baseline-offset` is retired as an independent architectural requirement**; a compatibility projection can derive it from a box's height.
+
+*Cap-height optical centering (Owner-ratified visual craft).* Pinned font metrics carry **`cap-height`** alongside typographic `(height, depth)` ascent/descent in Stage 3 text box metrics. Buttons, badges, and single-line controls center text optically on cap-height rather than em-square or ascender+descender bounds; baseline-aligned composition above is unchanged.
+
+*Fractional DPI pixel-grid snapping (Owner-ratified visual craft).* Logical layout remains deterministic at `1e-6` ties-to-even rounding. At physical placement time, after composition into device coordinates, axis-aligned geometry edges snap to the physical pixel grid with **ties-to-even** physical rounding — `round-to-even(coord * dpi-scale) / dpi-scale` — for fractional scales (`1.0, 1.25, 1.5, 1.75, 2.0, 2.5`); adjacent elements share snapped boundaries so shared edges cannot drift apart. For supported pixel-aligned geometry this keeps 1px borders, dividers, and text baselines on physical pixel edges without blur; the sharpness guarantee is scoped to that geometry and does not extend to arbitrary transforms. Snapping is a final physical-placement derivation; it never feeds back into logical measurement, and snapped coordinates never appear in Stage 2.
+
+*Width-dependent directed sizing.* Intrinsic contributions (minimum unbreakable width, preferred width) are summaries that never require producing a speculative paint subtree. The sizing sequence is: intrinsic contributions → resolve horizontal allocations → break/measure at allocated widths → resolve vertical extents and baselines → place and emit. Wrapped content performs one final constrained paragraph layout per distinct resolved width; cross-axis stretching changes the containing allocation without repeating paragraph breaking when width is unchanged. `:content-bias` remains useful only as derived dependency information (ordinary wrapped text is width-to-height); unsupported cyclic dependencies are detected explicitly with a deterministic diagnostic fallback. The historical v1 three-pass provision is not the normal wrapping algorithm.
+
+*Primitive lowering.*
+
+| Semantic construct | Stage 3 `yang.gui` | Stage 3 `yang.html` |
+|---|---|---|
+| `:gui/row` | Horizontal packing | Flex row |
+| `:gui/column` | Vertical packing | Flex column |
+| `:gui/spacer` | Stage 1 expansion to an empty flexible child, then elastic allocation | Empty flexible element |
+| `:gui/wrap` | Greedy partition of child boxes, then horizontal lines in a vertical box | `flex-wrap: wrap` |
+| `:gui/grid` | Resolve column tracks, measure cells, resolve row tracks, place cells | CSS Grid |
+| `:gui/stack` | Independently constrained boxes with anchor placement and precedence | Positioned container and anchored children |
+| `:gap` | Rigid glue | CSS `gap` |
+| `:main-align` | Leading, intervening and trailing alignment glue | `justify-content` |
+| `:cross-align` | Cross-axis positioning, stretching or baseline composition | `align-items` |
+| `BoxConstraints` | Intersect bounds before allocation and clamp the resulting outer box | Validated CSS min/max dimensions |
+
+`:center` inserts equal elastic glue on both ends; `:space-between` inserts equal intervening glue; `:space-around` uses edge weights of one and interior weights of two. `yang.html` lowers the same semantic intent independently through validated CSS Flexbox/Grid; interoperability is equal semantic intent, constraints, identity, content, and interaction behavior — browser typography and line breaks may differ, and the HTML peer has zero dependency on graphical packing derivations (parity fixtures exercise both peers from identical Stage 2 inputs).
+
+*Bounded flex/grid allocation.* CSS-compatible flex and grid require bound handling on top of the glue arithmetic: flex grow weights derive from `:grow`; shrink weights from `basis × :shrink`; allocations freeze at min/max bounds and remaining space redistributes among eligible children; flex allocation resolves before main-axis alignment glue consumes remaining slack; `:px`, `:auto`, `:fr`, and `[:minmax a b]` track contributions resolve before final cell packing. Bounded allocation stays separate from the linear packing primitive: a naïve iterative freeze algorithm can be quadratic, so use sorted saturation thresholds for an **`O(n log n)` bounded allocator** when necessary, with the ordinary unconstrained case remaining linear. Arbitrary CSS Grid track resolution is not claimed linear merely because `hpack` is linear.
+
 ### 3.2 Virtualized `:gui/list` and `:gui/table`
 To handle 100,000-row datasets at 60–120Hz without compiling offscreen rows:
 - `:gui/list` and `:gui/table` accept `:item-count`, `:item-extent` (fixed height or pure `(estimate-extent i)` function), `:viewport-offset` (from `:gui/id` scroll state), `:overscan` (default `2`), and `:render-item (fn [index] hiccup)`.
-- The compiler evaluates `:render-item` **only for `[first-visible - overscan .. last-visible + overscan]`**, maintaining exact scroll-content height and anchor stability when variable-height items measure differently from estimates.
+- The compiler evaluates `:render-item` **only for `[first-visible - overscan .. last-visible + overscan]`**, maintaining anchor stability when variable-height items measure differently from estimates. Scroll-content height is exact for an exact index; for an estimated index it is an explicitly identified estimate subject to deterministic correction and anchor preservation (below).
+- **Immutable extent index (balanced persistent chunk tree):** The variable-height path replaces per-query prefix construction with a balanced persistent tree of bounded chunks storing row counts and subtree extent sums, built by `layout/build-index`, updated by `layout/update-extent`, and queried by `layout/window` (§3.1). Required complexity: exact initial construction from arbitrary extents **O(N)**; fixed-extent lookup **O(1)**; offset → row **O(log N)**; row → prefix offset **O(log N)**; single measured replacement **O(log N)**; window enumeration **O(log N + V + overscan)** — seek once, then traverse adjacent chunks (a separate tree lookup per visible row fails the enumeration bound). A batch of `M` independent replacements may cost `O(M log N)`, accounted separately from lookup and realization.
+- **Extent content & totals:** Store measured `height + depth`, including applicable row spacing. An exact index maintains the exact total of known extents. An estimated index keeps its estimated total for unseen content explicitly identified as an estimate, distinct from the exact total of known extents; a lazy or estimated implementation is valid only if its approximation, deterministic correction, anchor preservation, and invalidation semantics are explicitly specified.
+- **Anchor preservation & correction:** Before replacement, retain `[stable-row-id intra-row-offset]`. After replacement, reconstruct the scroll offset from the updated prefix and clamp it to valid bounds; publish the correction as derived data through the existing application-owned state path.
+- **Invalidation dependencies:** dataset/order revision, row identity and content revision, available width, font/shaping snapshot, style, visibility, and managed state. Local changes update individual leaves; global dependency changes require explicit rebuilding or a declared estimation strategy.
 - *Custody note (`abi.md` §3):* `:render-item` and `:estimate-extent` closures are strictly local to the compiler invocation and never cross `dao.stream` boundaries; portable/migratable lists use data-driven component identifiers or `yin.vm` continuations.
 
 ### 3.3 Content-Addressed Subtree Memoization (Bridging 120Hz Games & Idle Desktop Apps)
 To eliminate full-tree CPU recompilation on scroll ticks or high-frequency HUD animations (and address iOS Chez interpreter overhead) without introducing mutable state inside `capabilities`:
 - `compile` accepts an optional immutable `cache-in` map and returns an immutable `:cache-out` map alongside the measured World (`:world`) (the application decides retention/eviction between compiles; `dao.gui` remains strictly pure and referentially transparent). The flat-frame / persistent-target cache-layer mechanics described in this section are the historical v6/v7 profile (§2); under v11 the memoized contribution is World content and physical target lifecycle lives below Layer 1.
+- **Extent-index custody:** The §3.2 variable-height extent index is threaded through `cache-in` and returned in `:cache-out` as an evictable derivation — never a second authoritative layout store. Cache hits reuse the index when its declared invalidation dependencies (dataset/order revision, row identity and content revision, available width, font/shaping snapshot, style, visibility/managed state) are unchanged; a dependency change rebuilds or re-estimates per §3.2 before window enumeration, and anchor corrections publish through the application-owned state path.
 - Subtrees tagged with `:gui/memo-key` declare an explicit dependency vector `[component-id props constraints db-slice capabilities]` (equality/identity-keyed; time reaches an animated subtree only as data in `props` or the declared `db-slice`, e.g. `:frame/time-us`). Any fn-valued or undeclared entry in `props`/`db-slice`—or any subtree handed the whole `db` without a declared `db-slice` reader surface—takes the uncached path and emits a `:dao.gui/memo-ineligible` warning via the v1 diagnostic boundary (`dao.gui.md`). Overlay-bearing subtrees are cache-ineligible (overlay anchors resolve at compile time). The cache stores the visual `:flow` contribution separately from `:meta/region` operations, replays `:meta/region` with the current transform, clip, and interaction path, and re-derives `:op/precedence` at assembly so hit-testing, focus, and accessibility remain identical on cache hits and misses (including after scrolling). Optionally, `:gui/cache-layer? true` annotates the lowered `:flow` under translate-only ancestry with revision-guarded `v7` persistent-target metadata (`:target/id` including writer/surface identity, `:target/next-revision <content-hash>`), while one named persistent-target lifecycle interpreter over the frame stream owns `:wgpu/create-persistent-target` / `:wgpu/destroy-persistent-target` effects—keeping `compile`'s output strictly `{:world :cache-out :diagnostics}`. The lifecycle interpreter sequences target creation for the current `:device-epoch` before forwarding the first dependent frame; if creation fails or `:device-epoch` changes, it drops that frame with a diagnostic (it cannot substitute uncached ops, because a cache-hit frame carries only the `:draw/image`). **Eviction feedback:** any `:dao.terminal/rejection` naming a cache-layer `:target/id` (revision mismatch) or lifecycle-interpreter creation-failure diagnostic obliges the application to evict that `:target/id`'s memo key from its next `cache-in`, while a terminal-wide `:dao.terminal/reset` (device loss, carrying only `:generation-id`) obliges the application to evict **all** cache-layer memo keys for that terminal/epoch; the following compile is then a miss that rebuilds the target(s) with `:target/load :clear`. Under non-translate ancestry, `:gui/cache-layer?` degrades to plain memoization and emits `:dao.gui/memo-ineligible`.
 
 ---
 
 ## 4. Text Editing, Rich Text & Typography
 
-- **Rich text (`:gui/rich-text`):** Accepts inline styled spans (`{:text "..." :font-family :font-size :weight :italic? :color :underline?}`), shaped via an upgraded pure `shape-text` capability (returning wrapped line metrics, glyph runs for `v6` `:draw/glyph-run`, and `offset <-> [x y]` hit-test/caret geometry).
+- **Rich text (`:gui/rich-text`):** Accepts inline styled spans (`{:text "..." :font-family :font-size :weight :italic? :color :underline?}`).
+- **Two-step shaping seam (`:shape-text`):** The provider-owned wrapped-shape capability is split conceptually into two operations. (1) **Shape and analyze** produces immutable facts: glyph-run metrics, logical scalar ranges, clusters, advances, ascent/descent (with pinned `cap-height`, §3.1), legal breaks, discretionary alternatives, and caret information. (2) **Realize selected lines** preserves the necessary context at break boundaries, applies bidirectional ordering, and produces positioned glyphs (for `v6` `:draw/glyph-run`) and caret/hit-test geometry (`offset <-> [x y]`) consistent with the selected breaks. HarfBuzz, CoreText, or another pinned implementation supplies these facts; monospace fixtures provide a deterministic reference implementation. `:measure-text` remains the lightweight path for simple rigid text. The kernel never breaks inside an indivisible cluster; context-sensitive scripts require boundary-aware measurements or verified reshaping, and unsupported shaping fidelity produces an explicit capability refusal. The kernel consumes plain data; local pure bindings may operate on an installed immutable font snapshot, while actual host requests and results cross `dao.stream` as effects and correlated facts under the system ABI (`datom.world.abi.md` §6).
+- **Paragraph breaking policy (Owner-ratified):** Wrapped read-only prose (`:gui/rich-text`, cards, docs) uses **bounded Knuth–Plass DP** over the ordered tuple vector with **deterministic greedy fallback + diagnostic**; active multiline editors (`:gui/text-area`, multiline `:gui/text-input`) use **incremental greedy**; single-line editors do not wrap (horizontal scrolling); general `:gui/wrap` uses greedy child partition. Shaping supplies indivisible content boxes, legal whitespace glue, and discretionary/mandatory break opportunities; candidate breaks occur at eligible glue and legal penalties, and break-associated whitespace is discarded at the appropriate line boundary. Prefix aggregates over natural widths and glue coefficients by order make candidate-interval evaluation constant-time; for each candidate endpoint the DP retains the best predecessor per fitness class and previous flagged-break state, scoring transitions with packing badness, penalty, and adjacency terms: `D = (L + b)² + P(p) + F + A`, where `P(p)` is `p²` for nonnegative penalty costs, `−p²` for negative costs, and `0` for forced breaks; `F` is the flagged-adjacency demerit and `A` the fitness-change demerit. The `(L + b)²` line term applies to every selected break, including forced breaks. Forced breaks terminate the current segment; forbidden breaks never enter the candidate set; paragraph-final fill glue avoids penalizing a short final line; explicit newlines and empty lines are preserved. Initial policy: `{:algorithm :knuth-plass :line-penalty 10 :flagged-demerit 100 :fitness-demerit 3000 :max-active 64 :max-transitions 65536}` — initial tuning values subject to fixture and benchmark evidence. Equal-score candidates are retained deterministically by line count, predecessor position, fitness class, and flagged state, with stable traversal order and explicit predecessor links. The bounded implementation costs `O(B × K)` candidate evaluation (`B` opportunities, active bound `K`) subject to the transition budget; if the bound removes viable alternatives or the budget is exhausted, the implementation falls back deterministically to greedy with a diagnostic. Global optimality is claimed only for an unpruned search. Unbreakable overwide content must make progress and produce an overfull diagnostic.
+- **Incremental greedy for active editing:** Greedy breaking alone does not guarantee caret stability — a newly typed character can change the fit of a word that previously crossed a line boundary. Active editing retains an immutable line map, freezes completed lines preceding the line containing the earliest affected edit position, and rebreaks from that line forward, stopping when unchanged suffix boundaries and shaping dependencies match. The frozen prefix is preserved during IME preedit as well; explicit edits to earlier content, changed widths, changed font snapshots, and changed shaping dependencies establish new invalidation boundaries. A read-only optimal reflow may occur on an explicitly declared mode transition — never on every incidental focus event.
+- **Pinned paragraph plan (measurement/realization agreement; Owner-ratified custody):** One immutable, pinned paragraph plan is shared by measurement and visual realization. It preserves logical paragraph identity and styled runs, and is bound to the paragraph occurrence, resolved width, content, shaping snapshot, and breaking policy. The plan is a **derived Stage 3 plan accompanying World emission** (`dao.star.v3.md` §2.4): both software and WGPU realization must consume or deterministically reproduce it, so painted line boundaries, hit testing, caret rectangles, selection rectangles, and IME geometry agree with measurement. Layer 1 `dao.postgraphics` schema stays untouched — no glue, penalties, glyph atlases, or host resources in Layer 1. If the World must be independently replayable without the accompanying derivation, a minimal semantic line-break representation may be admitted only through the v11 schema process.
 - **`:gui/text-input` & `:gui/text-area`:** Complete pure-data editing state keyed by `:gui/id` (`:value`, `:selection [anchor focus]`, `:preedit {:text :range}`, `:scroll-offset`, `:undo-stack`), wired to `dao.gui.event.v2.md`'s `:text-input` / `:ime-composition` / `:keyboard` streams and host clipboard/IME-rect effects.
+- **Transactional editing (`dao.gui.text`):** Every edit follows the explicit transaction order: routed event → proposed edit or navigation → `DocumentFilter` / `NavigationFilter` → accepted canonical transition → undo-group update → paragraph invalidation → layout and caret geometry. `DocumentFilter` accepts, rejects, or transforms a proposed replacement before commitment; `NavigationFilter` accepts or adjusts proposed anchor/focus changes, including pointer selection and keyboard movement. Adjacent same-direction insertions/deletions coalesce while preserving the earliest undo snapshot; groups close on paste, cut, newline, explicit selection movement, replacement of a selection, deletion-direction reversal, composition commit, undo/redo, and focus loss. IME preedit remains provisional (no undo entry); a successful composition commit creates one history entry; clipboard origin is preserved on the returned commit event so paste cannot accidentally merge into typing. Rejected edits leave committed text, selection, and undo/redo history unchanged. Filters are declarative policies or admitted pure definitions — no host callback enters editor state. Unicode scalar offsets remain the editor's canonical logical coordinates; cluster-safe navigation and bidirectional caret positions derive from the shaping facts.
 
 ---
 
