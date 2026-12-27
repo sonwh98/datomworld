@@ -1,7 +1,7 @@
 (ns dao.gui.runtime-test
   (:require
     [clojure.test :refer [deftest is testing]]
-    [dao.gui.compiler :as compiler]
+    [yang.gui :as gui-compiler]
     [dao.gui.runtime :as runtime]))
 
 
@@ -16,7 +16,7 @@
               {:root-form (fn []
                             (swap! renders inc)
                             [:rect
-                             {:width (compiler/read-atom a), :height 10}]),
+                             {:width (gui-compiler/read-atom a), :height 10}]),
                :atoms [a],
                :scheduler scheduler,
                :consumer (fn [_ops])})]
@@ -68,8 +68,8 @@
               {:root-form
                (fn []
                  (when @mutate-once? (reset! mutate-once? false) (reset! a 1))
-                 (swap! renders conj (compiler/read-atom a))
-                 [:rect {:width (compiler/read-atom a), :height 10}]),
+                 (swap! renders conj (gui-compiler/read-atom a))
+                 [:rect {:width (gui-compiler/read-atom a), :height 10}]),
                :atoms [a],
                :scheduler (fn [task] (swap! scheduler-calls conj task)),
                :consumer (fn [_ops]),
@@ -97,7 +97,7 @@
                       {:root-form
                        (fn []
                          (swap! renders-1 inc)
-                         [:rect {:width (compiler/read-atom a), :height 10}]),
+                         [:rect {:width (gui-compiler/read-atom a), :height 10}]),
                        :atoms [a],
                        :scheduler (fn [task]
                                     (swap! scheduler-calls-1 conj task)),
@@ -107,7 +107,7 @@
             {:root-form (fn []
                           (swap! renders-2 inc)
                           [:rect
-                           {:width (compiler/read-atom a), :height 10}]),
+                           {:width (gui-compiler/read-atom a), :height 10}]),
              :atoms [a],
              :scheduler (fn [task] (swap! scheduler-calls-2 conj task)),
              :consumer (fn [_ops])})]
@@ -142,7 +142,7 @@
           _ (runtime/create-runtime
               {:root-form (fn []
                             [:rect
-                             {:width (compiler/read-atom a), :height 10}]),
+                             {:width (gui-compiler/read-atom a), :height 10}]),
                :atoms [],
                :scheduler (fn [task] (swap! scheduler-calls conj task)),
                :consumer (fn [_ops])})]
@@ -152,7 +152,7 @@
           _ (runtime/create-runtime
               {:root-form (fn []
                             [:rect
-                             {:width (compiler/read-atom a), :height 10}]),
+                             {:width (gui-compiler/read-atom a), :height 10}]),
                :atoms [],
                :scheduler (fn [task] (swap! scheduler-calls conj task)),
                :consumer (fn [_ops])})]
@@ -201,8 +201,8 @@
         (fn []
           (runtime/create-runtime
             {:root-form (fn []
-                          (reset! seen [(compiler/read-atom a)
-                                        (compiler/read-atom b)])
+                          (reset! seen [(gui-compiler/read-atom a)
+                                        (gui-compiler/read-atom b)])
                           [:rect {:width 10, :height 10}]),
              :atoms [a b],
              :scheduler (fn [task] (swap! scheduler-calls conj task)),
@@ -234,8 +234,8 @@
         (fn []
           (runtime/create-runtime
             {:root-form (fn []
-                          (reset! seen [(compiler/read-atom a)
-                                        (compiler/read-atom b)])
+                          (reset! seen [(gui-compiler/read-atom a)
+                                        (gui-compiler/read-atom b)])
                           [:rect {:width 10, :height 10}]),
              :atoms [a b],
              :scheduler (fn [task] (swap! scheduler-calls conj task)),
@@ -271,8 +271,8 @@
                                             (deliver root-entered true)
                                             @allow-root-finish
                                             [:rect
-                                             {:width (compiler/read-atom a),
-                                              :height (compiler/read-atom b)}]),
+                                             {:width (gui-compiler/read-atom a),
+                                              :height (gui-compiler/read-atom b)}]),
                                :atoms [a b],
                                :scheduler (fn [task]
                                             (swap! scheduler-calls conj task)),

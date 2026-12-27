@@ -1,7 +1,7 @@
-(ns dao.gui.compiler-world-test
+(ns yang.gui.world-test
   "World emission and measured GUI semantics."
   (:require [clojure.test :refer [deftest is testing]]
-            [dao.gui.compiler :as compiler]
+            [yang.gui :as compiler]
             [dao.gui.event :as event]
             [dao.gui.event.util :as u]
             [dao.gui.foreign-surface :as foreign]

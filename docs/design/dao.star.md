@@ -4,9 +4,9 @@
 >
 > Under the unified architecture published in [`daostar-unified-app-development.blog`](../../public/chp/blog/daostar-unified-app-development.blog), **`dao.star`** is now the name of `datom.world`'s **unified application development architecture** across desktop, mobile, web, gaming, and VR (a single terminal-agnostic `yin.vm` application core publishing semantic `dao.gui` datoms onto `dao.stream`).
 >
-> The HTML/DOM + Datastar SSE web-terminal interpreter previously described here as `dao.star` has been separated into its own peer-view specification: **[`docs/design/dao.html.md`](./dao.html.md)** (Peer View B of `dao.gui` over `dao.stream.http.server`, parallel to `dao.postgraphics` → `yang.postgraphics.*` → `dao.nao.wgpu` as Peer View A).
+> The HTML/DOM + Datastar SSE web-terminal interpreter previously described here as `dao.star` has been separated into its own peer-view specification: **[`docs/design/yang.html.md`](./yang.html.md)** (Peer View B of `dao.gui` over `dao.stream.http.server`, parallel to `dao.postgraphics` → `yang.postgraphics.*` → `dao.nao.wgpu` as Peer View A).
 >
-> This document is retained intact as historical provenance for the ratified Mode 1 session/lineage/lease proofs (2026-10-07, 2026-10-24, 2026-10-27) and Mode 2 UCF handoff carrier rulings (2026-12-04, [`dao.star.mode2.md`](./dao.star.mode2.md)). For new work targeting the HTML/SSE browser terminal, treat [`dao.html.md`](./dao.html.md) as authoritative.
+> This document is retained intact as historical provenance for the ratified Mode 1 session/lineage/lease proofs (2026-10-07, 2026-10-24, 2026-10-27) and Mode 2 UCF handoff carrier rulings (2026-12-04, [`dao.star.mode2.md`](./dao.star.mode2.md)). For new work targeting the HTML/SSE browser terminal, treat [`yang.html.md`](./yang.html.md) as authoritative.
 
 ---
 

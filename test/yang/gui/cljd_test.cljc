@@ -1,7 +1,7 @@
-(ns dao.gui.compiler-cljd-test
+(ns yang.gui.cljd-test
   (:require
     [clojure.test :refer [deftest is testing]]
-    [dao.gui.compiler :as compiler]))
+    [yang.gui :as compiler]))
 
 
 #?(:cljd

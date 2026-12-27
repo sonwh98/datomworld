@@ -1,6 +1,6 @@
 (ns dao.gui.runtime
   (:require
-    [dao.gui.compiler :as compiler]))
+    [yang.gui :as compiler]))
 
 
 (defn- create-snapshot

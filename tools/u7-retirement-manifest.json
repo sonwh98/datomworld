@@ -55,7 +55,7 @@
     ["rewrite", "pubspec.lock", "P · Regenerate the pinned Flutter dependency lock as part of the standalone peer rebuild."],
     ["rewrite", "android/app/src/main/AndroidManifest.xml", "P · Remove the Flutter GPU opt-in after the owner workload disposition and Canvas soak."],
     ["rewrite", "src/jolt/dao/sdl3/sdl3.jolt", "N · Keep SDL host surface ownership and move the frozen Jolt ABI caller to the batch seam before the Mac demo and standalone rebuild."],
-    ["rewrite", "src/cljc/dao/gui/compiler.cljc", "B/P · P2 World emission and GUI Canvas evidence. Remove the flat-op producer at cutover with the GUI contract change."],
+    ["rewrite", "src/cljc/yang/gui.cljc", "B/P · P2 World emission and GUI Canvas evidence. Remove the flat-op producer at cutover with the GUI contract change."],
     ["rewrite", "docs/design/dao.gui.v2.md", "B/P · Adopt the World-emission GUI contract at cutover."],
     ["rewrite", "src/cljc/dao/postgraphics/terminal.cljc", "B/C · Keep cursor and presentation ownership. Reconcile legacy terminal tests during migration."],
     ["rewrite", "native/jolt-wgpu/src/lib.rs", "N · Remove legacy cfg/include and wire helpers that have no batch callers."],

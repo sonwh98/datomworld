@@ -1,7 +1,7 @@
 (ns dao.gui.runtime-cljd-test
   (:require
     [clojure.test :refer [deftest is testing]]
-    [dao.gui.compiler :as compiler]
+    [yang.gui :as gui-compiler]
     [dao.gui.runtime :as runtime]))
 
 
@@ -49,8 +49,8 @@
                  {:root-form
                   (fn []
                     (when @mutate-once? (reset! mutate-once? false) (reset! a 1))
-                    (swap! renders conj (compiler/read-atom a))
-                    [:rect {:width (compiler/read-atom a), :height 10}])
+                    (swap! renders conj (gui-compiler/read-atom a))
+                    [:rect {:width (gui-compiler/read-atom a), :height 10}])
                   :atoms [a]
                   :scheduler (fn [task] (swap! scheduler-calls conj task))
                   :consumer (fn [_ops])

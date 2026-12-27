@@ -146,7 +146,7 @@ When a hit-tested or focused target carries `:foreign/id` (from `dao.postgraphic
 
 ## 8. Declarative Focus & Interception Policies (`dao.star.v3` alignment)
 
-`dao.star.v3.md` §2.3 extends the `:meta/region` `:op/meta` policy vocabulary with declarative focus and interception keys. They are pure data evaluated by the reducer — never `EventFilter`/`EventHandler` `consume()` callbacks (`datom.world.abi.md` §6–7). This section fixes their semantics and one deterministic evaluation order shared with `dao.html.md`.
+`dao.star.v3.md` §2.3 extends the `:meta/region` `:op/meta` policy vocabulary with declarative focus and interception keys. They are pure data evaluated by the reducer — never `EventFilter`/`EventHandler` `consume()` callbacks (`datom.world.abi.md` §6–7). This section fixes their semantics and one deterministic evaluation order shared with `yang.html.md`.
 
 ### 8.1 Policy keys
 
@@ -173,7 +173,7 @@ For each input event the reducer applies, in order:
 7. Emit semantic dispatches and explicit effects.
 8. Forward to foreign targets only under a current attachment generation (§7).
 
-The portable focus total order of §6.2 is retained unchanged for steps 4–6; `dao.html.md` mirrors it and still forbids mapping negative `:focus/order` to negative HTML `tabindex`. HTML parity means equivalent *applicable* policy semantics; it does not require synthesizing graphical frame or coordinate-space evidence for DOM keyboard or text events.
+The portable focus total order of §6.2 is retained unchanged for steps 4–6; `yang.html.md` mirrors it and still forbids mapping negative `:focus/order` to negative HTML `tabindex`. HTML parity means equivalent *applicable* policy semantics; it does not require synthesizing graphical frame or coordinate-space evidence for DOM keyboard or text events.
 
 ### 8.3 Nested modals, dismissal, and active capture
 

@@ -1,4 +1,4 @@
-(ns dao.gui.compiler
+(ns yang.gui
   {:clj-kondo/config '{:linters {:unused-namespace {:exclude
                                                     [clojure.string]}}}}
   (:refer-clojure :exclude [compile])

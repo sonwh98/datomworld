@@ -1,7 +1,7 @@
-(ns dao.gui.compiler-cljs-test
+(ns yang.gui.cljs-test
   (:require
     [cljs.test :refer-macros [deftest is testing]]
-    [dao.gui.compiler :as compiler]))
+    [yang.gui :as compiler]))
 
 
 (deftest compile-world-preserves-real-unary-root-errors-in-cljs-fallback

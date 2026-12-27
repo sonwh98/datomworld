@@ -1,13 +1,13 @@
 # Design: `dao.gui` v2 — Unified App, Web & Game UI Compiler
 
-Status: **design/plan** (2026-12-02; peer-view alignment note added 2026-12-21). Evolves [dao.gui.md](./dao.gui.md) from a v1 Flutter/tap-only immediate-mode core into a Flutter-, GTK+-, Qt-, and Game-UI-class semantic UI layer consumed by peer views ([`dao.postgraphics.v11.md`](./dao.postgraphics.v11.md) for GPU/spatial/software rendering and [`dao.html.md`](./dao.html.md) for browser DOM/SSE rendering) alongside `dao.gui.event` v1/v2.
+Status: **design/plan** (2026-12-02; peer-view alignment note added 2026-12-21). Evolves [dao.gui.md](./dao.gui.md) from a v1 Flutter/tap-only immediate-mode core into a Flutter-, GTK+-, Qt-, and Game-UI-class semantic UI layer consumed by peer views ([`dao.postgraphics.v11.md`](./dao.postgraphics.v11.md) for GPU/spatial/software rendering and [`yang.html.md`](./yang.html.md) for browser DOM/SSE rendering) alongside `dao.gui.event` v1/v2.
 
 Authorities, in precedence order:
 - [datom.world.md](./datom.world.md) & [datom.world.abi.md](./datom.world.abi.md): one stream, many interpretations (Axiom 2); derive, don't persist; no hidden mutable state; custody at stream boundaries.
 - [dao.gui.md](./dao.gui.md): pure immediate-mode compile function, `dao.db` canonical state, separated `:gui/id` vs `:node-id`, layered `{:flow :overlay}` contributions, total diagnostics.
 - [dao.gui.event.md](./dao.gui.event.md) & [dao.gui.event.v2.md](./dao.gui.event.v2.md): gesture arenas, keyboard focus, wheel/IME/gamepad/spatial-focus, and foreign-surface input forwarding.
 - [dao.postgraphics.v11.md](./dao.postgraphics.v11.md) (superseding v4/v6/v7): Layer 1 universal semantic visual IR (`dao.postgraphics`) lowered via `yang.postgraphics.*` onto `dao.nao.wgpu` (and software/a11y peers).
-- [dao.html.md](./dao.html.md): Peer View B lowering semantic `dao.gui` datoms directly into HTML5/ARIA + Datastar SSE over `dao.stream.http.server`.
+- [yang.html.md](./yang.html.md): Peer View B lowering semantic `dao.gui` datoms directly into HTML5/ARIA + Datastar SSE over `dao.stream.http.server`.
 
 ---
 
@@ -32,9 +32,9 @@ V2 preserves 100% of v1's purity, determinism, and `dao.db` state model. Accessi
 
 ---
 
-## 2. Syncing with `dao.gui.event`, `dao.postgraphics` (v11), and `dao.html` Peer Views
+## 2. Syncing with `dao.gui.event`, `dao.postgraphics` (v11), and `yang.html` Peer Views
 
-- **Peer-view architecture (2026-12-21 alignment):** Under the unified `dao.star` architecture, `dao.gui` datoms on `dao.stream` are observed by two peer views: (a) **`dao.postgraphics`** (`dao.postgraphics.v11.md`, Peer View A, where `dao.gui.compiler` performs measured layout and emits semantic Layer 1 `dao.postgraphics` World lowered through `yang.postgraphics.*` onto thin `dao.nao.wgpu` / software terminals), and (b) **`dao.html`** (`dao.html.md`, Peer View B, lowering the same semantic `dao.gui` datoms directly into HTML5/ARIA + Datastar SSE over `dao.stream.http.server`). The flat-op GPU lowering rules in the sections below (including `:target/push`, `:target/load`, and persistent-target revisions in §3.3 and §6) describe the **historical v6/v7 implementation profile**; under `dao.postgraphics.v11.md` §2.2, physical render targets and persistent-target revisions are owned strictly below Layer 1 by `yang.postgraphics.*` and `dao.nao.wgpu`. `compile-ui` and `compile-world` return scoped Worlds. Measured flow and overlay contributions are internal layout data. Consumers must project the World through a supported peer before painting.
+- **Peer-view architecture (2026-12-21 alignment):** Under the unified `dao.star` architecture, `dao.gui` datoms on `dao.stream` are observed by two peer views: (a) **`dao.postgraphics`** (`dao.postgraphics.v11.md`, Peer View A, where `yang.gui` performs measured layout and emits semantic Layer 1 `dao.postgraphics` World lowered through `yang.postgraphics.*` onto thin `dao.nao.wgpu` / software terminals), and (b) **`yang.html`** (`yang.html.md`, Peer View B, lowering the same semantic `dao.gui` datoms directly into HTML5/ARIA + Datastar SSE over `dao.stream.http.server`). The flat-op GPU lowering rules in the sections below (including `:target/push`, `:target/load`, and persistent-target revisions in §3.3 and §6) describe the **historical v6/v7 implementation profile**; under `dao.postgraphics.v11.md` §2.2, physical render targets and persistent-target revisions are owned strictly below Layer 1 by `yang.postgraphics.*` and `dao.nao.wgpu`. `compile-ui` and `compile-world` return scoped Worlds. Measured flow and overlay contributions are internal layout data. Consumers must project the World through a supported peer before painting.
 - **Full gesture & policy lowering:** Lowers `:gui/gestures`, `:gui/touch-action`, `:on-tap` (as shorthand), `:on-wheel`, `:on-hover`, `:on-key`, `:on-text`, and `:gui/focusable` directly into canonical `:meta/region` metadata per `dao.gui.event.md` and `dao.gui.event.v2.md`.
 - **User-driven `:gui/scroll`:** `:gui/scroll` lowers pan/fling recognizers (`:dao.gui.event/pan` + cooperative `:dao.gui.event/fling`) and wheel subscriptions alongside its clip/translate bracket, updating scroll offsets in `dao.db` / ephemeral widget state keyed by `:gui/id`.
 - **Relaxing translate-only ancestry:** Riding on `dao.postgraphics.v6.md` (G3/G4), clips, overlays, and interactive `:meta/region`s are valid under **any valid 2D affine transform** (scale, rotation, shear) and under `:gui/world-3d` diegetic mounts. `:dao.gui/translate-only-violation` is retired for v6-capable targets (retained only when compiling in v1–v4 compatibility profile).
@@ -79,7 +79,7 @@ To eliminate full-tree CPU recompilation on scroll ticks or high-frequency HUD a
 
 ## 5. Styling, Theming & Time-Driven Animations
 
-- **Theme context via `db` / props (shared resolution, separate lowering):** Built-in widgets read visual tokens (`:palette`, `:typography`, `:radii`, `:elevation`, `:spacing`) as pure data. Under `dao.star.v3.md` §2.4, theme definitions and semantic state resolve through a **shared pure-data cascade and pseudo-class precedence** (`:hover`, `:focused`, `:pressed`, `:disabled`, `:invalid`) into *resolved style intent*. That intent is lowered separately by each peer: to concrete visual tokens for `dao.postgraphics` (historically `v6` `:draw/rrect`, `:draw/box-shadow`, `:paint/*` gradients, `:backdrop/blur`, and `:state/blend-2d`), and to validated CSS **exclusively by `dao.html`** (`dao.html.md` §3.1). `dao.gui` does not construct CSS; the resolved cascade is an evictable derivation, not a second authoritative style store.
+- **Theme context via `db` / props (shared resolution, separate lowering):** Built-in widgets read visual tokens (`:palette`, `:typography`, `:radii`, `:elevation`, `:spacing`) as pure data. Under `dao.star.v3.md` §2.4, theme definitions and semantic state resolve through a **shared pure-data cascade and pseudo-class precedence** (`:hover`, `:focused`, `:pressed`, `:disabled`, `:invalid`) into *resolved style intent*. That intent is lowered separately by each peer: to concrete visual tokens for `dao.postgraphics` (historically `v6` `:draw/rrect`, `:draw/box-shadow`, `:paint/*` gradients, `:backdrop/blur`, and `:state/blend-2d`), and to validated CSS **exclusively by `yang.html`** (`yang.html.md` §3.1). `dao.gui` does not construct CSS; the resolved cascade is an evictable derivation, not a second authoritative style store.
 - **Pure animations & springs:** Because the application owns the clock/tick stream, animations are pure functions of `(db, :frame/time-us)`—e.g. analytic spring/tween state stored in `dao.db` or ephemeral `:gui/id` state. When an animation is active, the app requests frame-driven ticks; when all springs settle, the app drops back to zero-CPU transaction-driven recompiles.
 
 ---
@@ -163,8 +163,8 @@ without touching the bedrock graph/Merkle machinery.
   `transition`/`turn`, `composer.cljc:45-303`); it seals pass fragments, it does not
   lower draw ops into World nodes. The instruction "reuse the composer's lowerers
   per `:op/kind`" cannot be followed as written. The existing World lowerers live in
-  `dao.gui.compiler` (`world-lower-ops`, `compiler.cljc:2079`); the inline scene
-  lowerer is **new code in `dao.gui.compiler`** (§9.5), not a composer reuse.
+  `yang.gui` (`world-lower-ops`, `gui.cljc:2079`); the inline scene
+  lowerer is **new code in `yang.gui`** (§9.5), not a composer reuse.
 - **No portal consumer exists yet.** No `yang.postgraphics.*` namespace lowers
   `:view/portal` today (grep across `src/cljc/yang/` is empty); the WGPU scene/UI
   branches are greenfield under v11. The contract below therefore breaks no
@@ -188,11 +188,11 @@ coupling, bounded surface).
    addressed Worlds with a revision/pin/eviction lifecycle violates "Derive, don't
    persist" and duplicates authority over a fact the compiler already holds.
 
-2. **Consumer impact.** `compile-world` returns **one** World (`compiler.cljc:2373-2382`).
+2. **Consumer impact.** `compile-world` returns **one** World (`gui.cljc:2373-2382`).
    APPROACH-1 preserves that contract: every consumer reads one World and resolves
    an inline portal by World-internal traversal. APPROACH-2 changes `compile-world`
    to return a *bundle* of Worlds and forces every caller (the probe,
-   `compiler_world_test`, demos, the presentation driver) to publish and manage
+   `yang.gui.world-test`, demos, the presentation driver) to publish and manage
    scene Worlds in the closure — a producer-side API break and a new lifecycle for
    derived content, for zero semantic gain.
 
@@ -209,7 +209,7 @@ coupling, bounded surface).
 4. **No-backward-compatibility law.** U7 retired the flat producer.
    there is no migration constraint. The portal contract is rewritten fresh: the
    generated-dangling-root behavior (`(keyword "portal" (name portal-id))`,
-   `compiler.cljc:2008-2014`) and the geometry drop are retired, not preserved.
+   `gui.cljc:2008-2014`) and the geometry drop are retired, not preserved.
 
 **Why the refinement (children-based embedding) rather than a bare local `:root`.**
 The World's authoritative identity is children-based: `merkleize`/`hash-tree`
@@ -311,9 +311,9 @@ is unchanged (a composition concern of the external scene World).
   `parents-of`, `check-graph`, `composition-cycle`, `evaluation-cycle`: the
   children-based machinery is reused as-is. This is the core of the refinement.
 
-### 9.5 What the lowerer produces (`dao.gui.compiler`)
+### 9.5 What the lowerer produces (`yang.gui`)
 
-Rewrite the **inline** branch of `world-lower-portal` (`compiler.cljc:2003-2030`)
+Rewrite the **inline** branch of `world-lower-portal` (`gui.cljc:2003-2030`)
 — taken when no explicit `:portal/root` / `pgw/world-key` is present in the
 viewport ops:
 
@@ -325,23 +325,23 @@ viewport ops:
    `:draw3d/lines` → `:topology :lines`, `:vertices`, `:edges`→`:indices`, `:color`;
    `:draw3d/triangles` / `:draw3d/mesh` → `:topology :triangles`, `:vertices`,
    `:indices`, `:fill`/`:color`→`:color`. This is a **new pure lowerer**
-   `world-lower-scene-ops` in `dao.gui.compiler` (the composer has none, §9.2).
+   `world-lower-scene-ops` in `yang.gui` (the composer has none, §9.2).
 4. `S` `:children` = the geometry + camera scoped refs. Emit the portal node
    `{:id P :op/kind :view/portal :root [W S] :camera C :extent … :clip …
    :children [[W S]]}`.
 5. GUI overlay children (`inner-ops`) remain in the sibling `:ui/group` exactly as
-   today (`compiler.cljc:2020-2030`).
+   today (`gui.cljc:2020-2030`).
 
 The **explicit-`:scene` path is unchanged**: a qualified `:root` (e.g.
-`:root/hangar`), no local scene children — `compiler_world_test.cljc:143-190`
-keeps passing. The generated-dangling-root fallback (`compiler.cljc:2008-2009,
+`:root/hangar`), no local scene children — `world_test.cljc:143-190`
+keeps passing. The generated-dangling-root fallback (`gui.cljc:2008-2009,
 2014`) is deleted. `compile-world` still returns one World; `:definitions` no
 longer carries a fabricated inline portal address.
 
 ### 9.6 What the probe must assert
 
 `collab/dao-postgraphics/1798081067000-u7-viewport.clj` (and a new
-`compiler_world_test` inline case) must assert:
+`yang.gui.world-test` inline case) must assert:
 
 1. **Geometry sensitivity:** varying the endpoint (`[1 0 -2]` vs `[2 0 -2]`)
    yields `(not= wa wb)` — the `:scene/geometry` `:vertices` differ.
@@ -370,9 +370,9 @@ resolves only the inline-viewport geometry contract.
 | File | Change | Size | Risk |
 |---|---|---|---|
 | `src/cljc/dao/postgraphics/world.cljc` | `:scene/geometry` kind (node-keys/required/value-rules); `:root` rule widening; `check-node` local-portal + camera resolution; `cross-root-cycle` qualified-only guard | ~20–35 lines, additive | Low–med: must keep hangar/menu fixtures green; **no** graph/Merkle/occurrence change |
-| `src/cljc/dao/gui/compiler.cljc` | new `world-lower-scene-ops`; rewrite `world-lower-portal` inline branch; delete dangling-root fallback | ~60–110 lines | Medium |
+| `src/cljc/yang/gui.cljc` | new `world-lower-scene-ops`; rewrite `world-lower-portal` inline branch; delete dangling-root fallback | ~60–110 lines | Medium |
 | `test/dao/postgraphics/world_test.cljc` | `:scene/geometry` admission (valid + malformed topology/vertices/indices); local portal resolution + consistency + cycle; existing fixtures unchanged | ~60–120 lines | Low |
-| `test/dao/gui/compiler_world_test.cljc` | inline viewport scene case (§9.6); explicit `:root/hangar` case unchanged | ~40–80 lines | Low |
+| `test/yang/gui/world_test.cljc` | inline viewport scene case (§9.6); explicit `:root/hangar` case unchanged | ~40–80 lines | Low |
 | `collab/dao-postgraphics/1798081067000-u7-viewport.clj` | assertions per §9.6 | ~10–20 lines | Low |
 | `docs/design/dao.postgraphics.v11.md` | ratify `:scene/geometry` (§3.2) + local portal form (§3.1) — v11 is the authority and must match | follow-up | — |
 
@@ -394,6 +394,6 @@ from the same World. No such consumer exists today (§9.2), so nothing breaks no
   non-scene sink must refuse, never silently skip (v11 §2.1:87).
 
 **Verification (targeted, per the round's authorization):** the probe (§9.6),
-`compiler_world_test`, and `world_test` green; grep confirms no remaining
+`yang.gui.world-test`, and `dao.postgraphics.world-test` green; grep confirms no remaining
 `world-lower-portal` geometry-drop / generated-dangling-root path. No full
 `bb test`, no Metal/standalone claim.

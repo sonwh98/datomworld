@@ -1,7 +1,7 @@
 (ns dao.gui.interaction-test
   (:require [clojure.test :refer [deftest is]]
             [dao.gui.a11y :as a11y]
-            [dao.gui.compiler :as gui]
+            [yang.gui :as gui-compiler]
             [dao.gui.event :as event]
             [dao.gui.event.util :as u]
             [dao.gui.foreign-surface :as foreign]
@@ -30,12 +30,12 @@
 
 (defn- compile-tree
   [root]
-  (gui/compile-ui root nil nil capabilities))
+  (gui-compiler/compile-ui root nil nil capabilities))
 
 
 (defn- compile-world
   [root]
-  (gui/compile-world root nil nil capabilities))
+  (gui-compiler/compile-world root nil nil capabilities))
 
 
 (defn- presented
@@ -180,7 +180,7 @@
 
 (defn- compile-error
   [root caps]
-  (try (gui/compile-ui root nil nil caps)
+  (try (gui-compiler/compile-ui root nil nil caps)
        nil
        (catch #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs :default
                  :jolt Exception) e
@@ -191,7 +191,7 @@
   (let [button [:gui/button {:node-id ::button, :width 20, :height 10, :on-tap [:save]}]
         transform [:transform {:rotate 0.5} [:clip {:width 40, :height 40} button]]
         portal [:transform {:scale [2 3]}
-                [(fn [] (gui/overlay button))]]]
+                [(fn [] (gui-compiler/overlay button))]]]
     (doseq [root [transform portal [:transform {:scale [2 3]} button]]]
       (is (= :dao.gui/translate-only-violation
              (:diagnostic/kind (compile-error root {}))))
@@ -318,7 +318,7 @@
                {:node [component {:aspect-ratio 1}]
                 :expected [[[0 0] [8 6]] [[0 8.0] [8 6]]]}]]
     (doseq [{:keys [node expected]} cases]
-      (let [result (gui/compile [:gui/column node tile] nil {} capabilities)]
+      (let [result (gui-compiler/compile [:gui/column node tile] nil {} capabilities)]
         (is (= #{:world :diagnostics} (set (keys result))))
         (is (= [] (:diagnostics result)))
         (is (= expected (world-draws (:world result))))))))
@@ -359,11 +359,11 @@
           form (fn [id offset width]
                  [:gui/scroll {:node-id id :width 90 :height 90 :offset [0 offset]}
                   [widget {:width width :gui/memo-key [::widget {:width width} nil nil caps]}]])
-          initial (gui/compile (form ::first-parent 0 20) nil {:unrelated 1} caps {})
+          initial (gui-compiler/compile (form ::first-parent 0 20) nil {:unrelated 1} caps {})
           changed (form ::second-parent 7 20)
-          hit (gui/compile changed nil {:unrelated 2} caps (:cache-out initial))
-          miss (gui/compile changed nil {} caps {})
-          updated (gui/compile (form ::second-parent 7 21) nil {} caps (:cache-out hit))]
+          hit (gui-compiler/compile changed nil {:unrelated 2} caps (:cache-out initial))
+          miss (gui-compiler/compile changed nil {} caps {})
+          updated (gui-compiler/compile (form ::second-parent 7 21) nil {} caps (:cache-out hit))]
       (is (= [] (:diagnostics initial) (:diagnostics hit) (:diagnostics miss)
              (:diagnostics updated)))
       (is (= 3 @calls))
@@ -377,7 +377,7 @@
 (deftest ineligible-subtrees-stay-uncached
   (let [widget (fn [_] [:rect {:width 10 :height 10}])
         db {:x 1}
-        overlay (fn [_] (gui/overlay [:rect {:width 4 :height 4}]))]
+        overlay (fn [_] (gui-compiler/overlay [:rect {:width 4 :height 4}]))]
     (doseq [[form reason]
             [[[widget {:gui/memo-key [::fn-dep {:f identity} nil nil capabilities]}]
               :function-dependency]
@@ -396,7 +396,7 @@
                                      nil nil capabilities]}]
               :whole-db]
              [[overlay {:gui/memo-key [::overlay {} nil nil capabilities]}] :overlay]]]
-      (let [result (gui/compile form nil db capabilities {})]
+      (let [result (gui-compiler/compile form nil db capabilities {})]
         (is (seq (:world result)))
         (is (= {} (:cache-out result)))
         (is (= :dao.gui/memo-ineligible (get-in result [:diagnostics 0 :diagnostic/kind])))
@@ -468,7 +468,7 @@
                  [tag {:gui/id ::editor :node-id ::field :width 100 :height 32
                        :focused? true :multiline? true :gui/style style}])]
     (doseq [tag [:gui/text-input :gui/text-area]]
-      (let [frame (gui/compile-ui (widget tag) nil db caps)
+      (let [frame (gui-compiler/compile-ui (widget tag) nil db caps)
             kinds (mapv :op/kind frame)
             metadata (::field (metadata-by-node frame))
             rect (first (filter #(= :draw/rrect (:op/kind %)) frame))]
@@ -489,13 +489,13 @@
     (let [rich [:gui/rich-text {:width 30
                                 :spans [{:text "A" :font-family :sans :italic? true :weight 700}
                                         {:text "漢" :underline? true :color :accent}]}]
-          frame (gui/compile-ui rich nil db caps)]
+          frame (gui-compiler/compile-ui rich nil db caps)]
       (is (= 30 (:max-width (peek @requests))))
       (is (= [{:text "A" :font-size 14 :font-family :sans :italic? true :weight 700}
               {:text "漢" :font-size 14 :underline? true :color [1 0 0 1]}]
              (:spans (peek @requests))))
       (is (= [:draw/glyph-run :draw/fill-rect] (mapv :op/kind frame))))
-    (is (empty? (gui/compile-ui [:gui/button {:width 10 :height 10 :gui/style style}]
+    (is (empty? (gui-compiler/compile-ui [:gui/button {:width 10 :height 10 :gui/style style}]
                                 nil db {:postgraphics/version 4})))))
 
 
@@ -550,7 +550,7 @@
         state (assoc (text/editor-state "あい")
                      :selection [1 1]
                      :preedit {:text "日本" :range [1 1] :selection {:start 2 :length 0}})
-        frame (gui/compile-ui [:gui/text-area {:gui/id ::editor :width 20 :focused? true}]
+        frame (gui-compiler/compile-ui [:gui/text-area {:gui/id ::editor :width 20 :focused? true}]
                               nil {:gui/state {::editor state}} caps)
         rectangles (mapv :rect (filter #(= :draw/fill-rect (:op/kind %)) frame))]
     (is (= "あい" (:value state)))
@@ -559,7 +559,7 @@
 
 (deftest axis-aligned-editor-drag-replays
   (let [caps (assoc capabilities :postgraphics/version 4 :shape-text fixture-shaper)
-        frame (gui/compile-ui [:column
+        frame (gui-compiler/compile-ui [:column
                                [:rect {:width 60 :height 40}]
                                [:gui/text-area {:gui/id ::editor :value "abcd"
                                                 :width 60 :height 30
@@ -609,7 +609,7 @@
                       (fixture-shaper request)))
         editor (fn [_] [:gui/text-input {:gui/id ::editor}])
         form [editor {:gui/memo-key [::editor-widget {} nil nil caps]}]
-        run (fn [states cache] (gui/compile form nil {:gui/state states} caps cache))
+        run (fn [states cache] (gui-compiler/compile form nil {:gui/state states} caps cache))
         initial (run {} {})
         hit (run {::other {:value "other"}} (:cache-out initial))
         miss (run {::editor {:value "changed"}} (:cache-out hit))]
@@ -621,7 +621,7 @@
 (deftest styled-rect-emits-only-resolved-decoration
   (let [theme {:palette {:black [0 0 0 1]}
                :elevation {:raised {:color :black}}}
-        frame (gui/compile-ui [:rect {:width 30 :height 20 :gui/theme theme
+        frame (gui-compiler/compile-ui [:rect {:width 30 :height 20 :gui/theme theme
                                       :gui/style {:fill :black :stroke :unknown :radius 4
                                                   :elevation :raised :blur 0}}]
                               nil {:gui/theme theme} capabilities)]
@@ -699,7 +699,7 @@
   [:gui/foreign-surface (merge {:foreign/id ::app :width 100 :height 100
                                 :target/kind :cef-osr} attrs)
    [(fn []
-      (gui/overlay [:gui/button {:width 40 :height 30 :node-id ::dropdown
+      (gui-compiler/overlay [:gui/button {:width 40 :height 30 :node-id ::dropdown
                                  :on-tap true}]))]])
 
 
@@ -999,7 +999,7 @@
                                          :mode :platform-view :scale nil
                                          :target/kind nil :config nil}
                    [(fn []
-                      (gui/overlay [:gui/button {:width 40 :height 30 :node-id ::dropdown
+                      (gui-compiler/overlay [:gui/button {:width 40 :height 30 :node-id ::dropdown
                                                  :on-tap true}
                                     [:rect {:width 40 :height 30}]]))]]]])
         lowered (plan/project frame capabilities)]

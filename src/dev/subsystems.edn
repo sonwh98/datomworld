@@ -30,7 +30,7 @@
    :layer 1}
 
   {:name "dao.gui"
-   :prefixes ["dao.gui"]
+   :prefixes ["dao.gui" "yang.gui"]
    :layer 1}
 
   {:name "dao.postgraphics"
