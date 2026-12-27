@@ -3,6 +3,7 @@
    alpha coverage; no host tessellator, mutable cache, or I/O is involved.
    See dao.postgraphics.w3 r5 §§2.2–2.5."
   (:require [dao.postgraphics.profile :as profile]
+            [dao.postgraphics.world :as world]
             [yang.postgraphics.wgpu.scene :as m]))
 
 
@@ -1396,21 +1397,25 @@
 
 
 (defn- check-effects-coverage
-  [context requested]
-  (let [base-view (or (:profile-view context)
-                      {:fallback {:default profile/fallback-default}})
-        profile-space (or (:default-color-space base-view) (:space base-view))
-        ctx-space (context-working-space context)]
-    (if (and profile-space (not= profile-space ctx-space))
-      (let [profile-cov (profile/gui-effect-coverage base-view (:sink context) requested)]
-        (if (= :refused (:status profile-cov))
-          profile-cov
-          (profile/gui-effect-coverage (assoc base-view :default-color-space ctx-space)
-                                       (:sink context)
-                                       requested)))
-      (profile/gui-effect-coverage (assoc base-view :default-color-space ctx-space)
-                                   (:sink context)
-                                   requested))))
+  ([context requested]
+   (check-effects-coverage context requested nil))
+  ([context requested carried]
+   (let [base-view (or (:profile-view context)
+                       {:fallback {:default profile/fallback-default}})
+         profile-space (or (:default-color-space base-view) (:space base-view))
+         ctx-space (context-working-space context)]
+     (if (and profile-space (not= profile-space ctx-space))
+       (let [profile-cov (profile/gui-effect-coverage base-view (:sink context) requested carried)]
+         (if (= :refused (:status profile-cov))
+           profile-cov
+           (profile/gui-effect-coverage (assoc base-view :default-color-space ctx-space)
+                                        (:sink context)
+                                        requested
+                                        carried)))
+       (profile/gui-effect-coverage (assoc base-view :default-color-space ctx-space)
+                                    (:sink context)
+                                    requested
+                                    carried)))))
 
 
 (defn- refuse-result
@@ -2085,11 +2090,166 @@
                 (recur (inc i) t (conj out [t (:rgba c-res)]))))))))))
 
 
+(defn- gradient-fill?
+  "A map fill lowered as a gradient: the kinds `lower-gradient` supports.
+   Unsupported paint kinds keep their `:unsupported-paint` refusal instead
+   of being masked by a `:vector/rich-styling` coverage refusal."
+  [fill]
+  (and (map? fill) (contains? #{:linear :radial} (:kind fill))))
+
+
+(defn- normalize-node-opacity
+  "Align full-opacity numeric representation with Layer 1 `world/normalize`
+   (`1.0` -> `1`, `-0.0` / `0.0` -> `0`) before calling `world/node-combinations`
+   so `(not= 1 1.0)` never produces a spurious `:opacity-group` combination."
+  [node]
+  (if (and (map? node) (number? (:opacity node)))
+    (let [op (double (:opacity node))]
+      (cond
+        (== op 1.0) (assoc node :opacity 1)
+        (== op 0.0) (assoc node :opacity 0)
+        :else node))
+    node))
+
+
+(defn- node-layer1-requirements
+  "The exact Layer 1 requirements a node relies on, in the vocabulary
+   world/projection requests and world/sink-coverage proves: its semantic
+   descriptors (world/node-descriptors) and every Layer 1 combination it
+   relies on (world/node-combinations, including clip combinations checked
+   independently of isolation)."
+  [node]
+  (let [node (normalize-node-opacity node)
+        raw (if (sequential? (:clip node))
+              (world/node-combinations node)
+              (world/node-combinations (dissoc node :clip)))
+        clip (when-some [c (:clip node)]
+               (if (and (sequential? c) (= :path (first c)))
+                 #{:clip-path}
+                 #{:clip-rect}))
+        combs (filter #(or (profile/isolation-combination? %)
+                           (not (profile/canonical-blend-mode %)))
+                      raw)]
+    (into (world/node-descriptors node)
+          (concat combs clip))))
+
+
+(defn- non-normal-blend?
+  [node]
+  (and (:blend node)
+       (not= :source-over (profile/canonical-blend-mode (:blend node)))))
+
+
+(defn- shape-coverage-request
+  "What a :vector/shape node asks the sink to cover: its Layer 2 effects
+   together with its exact Layer 1 requirements, never interchangeable ones."
+  [node shape-kind]
+  (into (node-layer1-requirements node)
+        (cond-> #{}
+          (= :rounded-rect shape-kind) (conj :ui/rounded-rect)
+          (profile/mandatory-isolation? node) (conj :ui/isolation)
+          (:shadow node) (conj :ui/shadow)
+          (:backdrop node) (conj :ui/backdrop)
+          (non-normal-blend? node) (conj :ui/blend))))
+
+
+(defn- group-coverage-request
+  "What a :ui/group node asks the sink to cover."
+  [node]
+  (into (node-layer1-requirements node)
+        (cond-> #{}
+          (profile/mandatory-isolation? node) (conj :ui/isolation)
+          (:mask node) (conj :ui/masks)
+          (:blur node) (conj :ui/blur)
+          (non-normal-blend? node) (conj :ui/blend))))
+
+
+(defn- text-coverage-request
+  "What a :text/paragraph node asks the sink to cover."
+  [node]
+  (into (node-layer1-requirements node)
+        (cond-> #{:text/shaping}
+          (profile/mandatory-isolation? node) (conj :ui/isolation)
+          (:outline node) (conj :text/outlined)
+          (:path node) (conj :text/path-placement))))
+
+
+(def ^:private effect-attributes
+  "The node attribute that carries each Layer 2 effect an authorized
+   derivation can downgrade: the derivation lowers the node as if that
+   attribute were absent (v11 §2.1 rule 3: a policy-approved approximation
+   yields a distinct derived root)."
+  {:ui/shadow :shadow
+   :ui/backdrop :backdrop
+   :ui/masks :mask
+   :ui/blur :blur
+   :ui/blend :blend
+   :text/outlined :outline
+   :text/path-placement :path})
+
+
+(defn- carried-requirements
+  "`{request-item #{effect}}` for every item of `request` that only attributes
+   carrying a derivable effect cause, for gui-effect-coverage's fresh check:
+   an item every carrier of which is derived is no longer requested. Found by
+   difference against world/node-descriptors and world/node-combinations
+   themselves (`request-of` of the node without the attribute), never by a
+   second table. An item with any other cause (`:opacity-group`, a gradient's
+   `:vector/rich-styling`) has no entry and stays mandatory."
+  [node request request-of]
+  (let [derivable (keep (fn [[effect attribute]]
+                          (when (and (contains? request effect)
+                                     (contains? node attribute))
+                            [attribute effect]))
+                        effect-attributes)
+        attributes (map first derivable)
+        without (fn [removed] (request-of (apply dissoc node removed)))]
+    (if (empty? derivable)
+      {}
+      (let [base (without attributes)]
+        (into {}
+              (keep (fn [item]
+                      (when-not (contains? base item)
+                        (let [carriers (seq (keep (fn [[attribute effect]]
+                                                    (when (contains? (without (remove #(= attribute %)
+                                                                                      attributes))
+                                                                     item)
+                                                      effect))
+                                                  derivable))]
+                          (when carriers
+                            [item (set carriers)]))))
+                    request))))))
+
+
+(defn- paint-kind-error
+  "Validate fill/stroke paint kinds BEFORE effect coverage so an unsupported
+   paint kind always refuses `:unsupported-paint` ahead of any missing
+   capability coverage. Answers a refusal result or nil. Mirrors
+   lower-fill-paint / lower-gradient / lower-stroke-paint kind support."
+  [node]
+  (let [fill (:fill node)
+        stroke (:stroke node)]
+    (cond
+      (and (map? fill) (not (gradient-fill? fill)))
+      (refuse-result :unsupported-paint {:fill fill})
+
+      (and (some? fill) (not (map? fill)) (not (vector? fill)))
+      (refuse-result :unsupported-paint {:fill fill})
+
+      (and (some? stroke) (not (map? stroke)))
+      (refuse-result :unsupported-stroke {:stroke stroke})
+
+      :else nil)))
+
+
 (defn- lower-gradient
   [fill source-default-space target-space model-m]
   (let [model-m (or model-m (m/identity-mat4))
         kind (:kind fill)
-        stop-source-space (or (:space fill) source-default-space)
+        ;; v11:152 (world.cljc color?): untagged RGBA stops are straight
+        ;; alpha in the profile default source space; :space /
+        ;; :interpolation-space name the interpolation space only.
+        stop-source-space source-default-space
         interp-space (or (:interpolation-space fill) (:space fill) source-default-space)
         premultiplied? (boolean (or (:premultiplied? fill) (= :premultiplied (:alpha-mode fill))))
         projective? (not (m/matrix4-affine? model-m))
@@ -2473,7 +2633,7 @@
                       (refuse-result :blend-mode-unsupported {:mode mode :space space}))
                     (refuse-result :blend-mode-unsupported {:mode mode :space space}))))
               (let [needed (cond-> #{}
-                             (:requires-isolation? sem) (conj :ui/blend :ui/isolation))
+                             (:requires-isolation? sem) (conj :ui/blend :ui/isolation (:mode sem)))
                     cov (check-effects-coverage context needed)]
                 (case (:status cov)
                   :refused cov
@@ -2888,14 +3048,14 @@
           (refuse-result :runs-invalid {:diagnostics diags})
 
           :else
-          (let [needed (cond-> #{:text/shaping}
-                         (profile/mandatory-isolation? node) (conj :ui/isolation)
-                         (:outline node) (conj :text/outlined)
-                         (:path node) (conj :text/path-placement))
-                cov (check-effects-coverage context needed)]
+          (let [request (text-coverage-request node)
+                cov (check-effects-coverage
+                      context request
+                      (carried-requirements node request text-coverage-request))]
             (case (:status cov)
               :refused cov
               :approximate {:status :approximate
+                            :id (:id node)
                             :kind :styled-runs
                             :downgrade (:downgrade cov)
                             :diagnostic (:diagnostic cov)}
@@ -3068,6 +3228,7 @@
                                         (if (= :refused (:status out-verts-res))
                                           out-verts-res
                                           {:status :ok
+                                           :id (:id node)
                                            :kind :styled-runs
                                            :runs out-runs
                                            :glyphs glyphs
@@ -3177,6 +3338,98 @@
   (first (filter #(contains? node %) forbidden-keys)))
 
 
+(defn- content-digest
+  "Authoritative cross-host prefix reuse-key digest (v11 §2.1): Jing
+   canonical bytes plus BLAKE3-256 (`world/digest`). Normalization puts
+   every number, key and collection into the one form every host encodes
+   alike (-0.0 to +0.0, integral floats to exact integers, nonintegral
+   reals binary64), so identical lowering input yields identical backdrop
+   prefix keys on JVM, CLJS, CLJD and Jolt. Nonfinite or unsafe-integer
+   content refuses fail-closed through the caller's structured refusal."
+  [payload]
+  (world/digest payload))
+
+
+(defn- scoped-node-ref?
+  "A Layer 1 scoped child reference `[root-addr node-id]`: a 2-vector whose
+   second element is an unqualified keyword or string (world/scoped-ref?)."
+  [x]
+  (and (vector? x)
+       (= 2 (count x))
+       (let [id (second x)]
+         (or (string? id) (and (keyword? id) (nil? (namespace id)))))))
+
+
+(defn- scoped-world-map?
+  "A scoped Layer 1 World: a `:nodes` table and ordered `:roots`, with no
+   `:op/kind` of its own."
+  [x]
+  (and (map? x)
+       (nil? (:op/kind x))
+       (map? (:nodes x))
+       (vector? (:roots x))))
+
+
+(defn- context-nodes
+  "The scoped node table a context carries and its owning root:
+   `{:nodes table :root root-addr}`, or `{:conflict #{root ...}}` when the
+   context declares conflicting owning roots.
+
+   Discriminates a scoped World wrapper from a bare node table by structure
+   (`scoped-world-map?`), never by `(contains? table :nodes)`, so a bare table
+   containing a node whose ID is `:nodes` (or `:roots`) is never misread as a
+   World wrapper. Preserves the owning root from `:world` when both `:world`
+   and a bare `:nodes` table are present, refuses conflicting ownership, and
+   retains ID-only lookup (`:root nil`) for genuinely unscoped tables."
+  [context]
+  (when (map? context)
+    (let [nodes (:nodes context)
+          world (:world context)
+          nodes-world? (scoped-world-map? nodes)
+          world-map? (scoped-world-map? world)
+          table (cond
+                  nodes-world? (:nodes nodes)
+                  (map? nodes) nodes
+                  world-map? (:nodes world)
+                  :else nil)
+          roots (cond-> #{}
+                  (and (map? world) (some? (:dao.postgraphics/world world)))
+                  (conj (:dao.postgraphics/world world))
+
+                  (and nodes-world? (some? (:dao.postgraphics/world nodes)))
+                  (conj (:dao.postgraphics/world nodes))
+
+                  (some? (:root context))
+                  (conj (:root context))
+
+                  (some? (:dao.postgraphics/world context))
+                  (conj (:dao.postgraphics/world context)))]
+      (cond
+        (nil? table) nil
+        (> (count roots) 1) {:conflict roots}
+        :else {:nodes table :root (first roots)}))))
+
+
+(defn- resolve-node-ref
+  "Dereference a scoped child reference against the context's node table.
+   Answers the node map; `::root-mismatch` when the reference root differs
+   from the owning World's root (world.cljc :child-root-mismatch) or when the
+   context declares conflicting root ownership; `::unresolved-node-ref` when
+   the table or id is absent. Non-references pass through unchanged."
+  [node context]
+  (if (scoped-node-ref? node)
+    (let [ctx-nodes (context-nodes context)
+          [ref-root id] node]
+      (if (:conflict ctx-nodes)
+        ::root-mismatch
+        (let [{:keys [nodes root]} ctx-nodes]
+          (cond
+            (and (some? root) (not= root ref-root)) ::root-mismatch
+            (and nodes (contains? nodes id)) (get nodes id)
+            :else ::unresolved-node-ref))))
+    node))
+
+
 (defn- lower-ui-node*
   [node context]
   (let [cur-rev (get-in context [:prefix :revision] 0)
@@ -3226,15 +3479,16 @@
                         model-m (:model-m xf-res)
                         opacity (:opacity op-res)
                         space (context-working-space context)
-                        base-effects (cond-> #{}
-                                       (= :rounded-rect shape-kind) (conj :ui/rounded-rect)
-                                       (profile/mandatory-isolation? node) (conj :ui/isolation)
-                                       (:shadow node) (conj :ui/shadow :ui/isolation)
-                                       (:backdrop node) (conj :ui/backdrop :ui/isolation)
-                                       (and (:blend node)
-                                            (not= :source-over (profile/canonical-blend-mode (:blend node))))
-                                       (conj :ui/blend :ui/isolation))
-                        cov (check-effects-coverage context base-effects)]
+                        paint-err (paint-kind-error node)
+                        request-of (fn [n] (shape-coverage-request n shape-kind))
+                        request (request-of node)
+                        ;; Paint kinds validate before coverage: an unsupported
+                        ;; paint refuses :unsupported-paint ahead of any missing
+                        ;; capability coverage.
+                        cov (or paint-err
+                                (check-effects-coverage
+                                  context request
+                                  (carried-requirements node request request-of)))]
                     (case (:status cov)
                       :refused {:result cov :prefix-revision cur-rev :prefix-digest cur-digest}
                       :approximate {:result {:status :approximate
@@ -3304,7 +3558,8 @@
                                              :mandatory-isolation? (profile/mandatory-isolation? node)}]
                                     {:result res
                                      :prefix-revision (inc cur-rev)
-                                     :prefix-digest (hash [cur-digest res])}))))))))))))
+                                     :prefix-digest (when (:prefix context)
+                                                      (content-digest [cur-digest res]))}))))))))))))
 
             :text/paragraph
             (if-let [bad-field (disallowed-node-field node [:children :mask :portal :backdrop :shadow :clip])]
@@ -3319,7 +3574,8 @@
                                    :clip (:clip context))]
                     {:result out
                      :prefix-revision (inc cur-rev)
-                     :prefix-digest (hash [cur-digest out])})
+                     :prefix-digest (when (:prefix context)
+                                      (content-digest [cur-digest out]))})
                   {:result res
                    :prefix-revision cur-rev
                    :prefix-digest cur-digest})))
@@ -3331,7 +3587,13 @@
                :prefix-revision cur-rev
                :prefix-digest cur-digest}
               (let [op-res (parse-node-opacity node)
-                    cs (:children node)]
+                    cs (:children node)
+                    ;; Validate :clip before coverage so malformed clips refuse
+                    ;; :unsupported-clip ahead of any missing capability or
+                    ;; combination evidence.
+                    pre-clip-err (when (some? (:clip node))
+                                   (let [clip-res (parse-group-clip (:clip node) (m/identity-mat4) nil)]
+                                     (when (= :refused (:status clip-res)) clip-res)))]
                 (cond
                   (= :refused (:status op-res))
                   {:result op-res :prefix-revision cur-rev :prefix-digest cur-digest}
@@ -3341,16 +3603,15 @@
                    :prefix-revision cur-rev
                    :prefix-digest cur-digest}
 
+                  pre-clip-err
+                  {:result pre-clip-err :prefix-revision cur-rev :prefix-digest cur-digest}
+
                   :else
                   (let [isolated? (profile/mandatory-isolation? node)
-                        needed (cond-> #{}
-                                 isolated? (conj :ui/isolation)
-                                 (:mask node) (conj :ui/masks)
-                                 (:blur node) (conj :ui/blur)
-                                 (and (:blend node)
-                                      (not= :source-over (profile/canonical-blend-mode (:blend node))))
-                                 (conj :ui/blend))
-                        cov (check-effects-coverage context needed)]
+                        request (group-coverage-request node)
+                        cov (check-effects-coverage
+                              context request
+                              (carried-requirements node request group-coverage-request))]
                     (case (:status cov)
                       :refused {:result cov :prefix-revision cur-rev :prefix-digest cur-digest}
                       :approximate {:result {:status :approximate
@@ -3441,14 +3702,15 @@
                                                       (if isolated?
                                                         (let [caller-rev (or (:caller-revision pfx)
                                                                              (:revision pfx))
-                                                              init-digest (hash [cur-digest
-                                                                                 (:id node)
-                                                                                 group-m
-                                                                                 opacity
-                                                                                 (:mask node)
-                                                                                 blur-plan
-                                                                                 effective-clip-desc
-                                                                                 blend-res])]
+                                                              init-digest (content-digest
+                                                                            [cur-digest
+                                                                             (:id node)
+                                                                             group-m
+                                                                             opacity
+                                                                             (:mask node)
+                                                                             blur-plan
+                                                                             effective-clip-desc
+                                                                             blend-res])]
                                                           (assoc pfx
                                                                  :root next-iso-root
                                                                  :revision 0
@@ -3465,7 +3727,33 @@
                                            ctx child-ctx
                                            lowered []]
                                       (if-let [c (first cs)]
-                                        (let [{:keys [result prefix-revision prefix-digest]} (lower-ui-node* c ctx)]
+                                        (let [ctx-nodes (context-nodes ctx)
+                                              child (resolve-node-ref c ctx)
+                                              {:keys [result prefix-revision prefix-digest]}
+                                              (cond
+                                                (:conflict ctx-nodes)
+                                                {:result (refuse-result :child-root-mismatch
+                                                                        {:node c
+                                                                         :roots (:conflict ctx-nodes)})
+                                                 :prefix-revision cur-rev
+                                                 :prefix-digest cur-digest}
+
+                                                (= ::root-mismatch child)
+                                                {:result (refuse-result :child-root-mismatch
+                                                                        {:node c
+                                                                         :root (:root ctx-nodes)})
+                                                 :prefix-revision cur-rev
+                                                 :prefix-digest cur-digest}
+
+                                                (= ::unresolved-node-ref child)
+                                                {:result (refuse-result :invalid-node
+                                                                        {:node c
+                                                                         :reason :unresolved-node-reference})
+                                                 :prefix-revision cur-rev
+                                                 :prefix-digest cur-digest}
+
+                                                :else
+                                                (lower-ui-node* child ctx))]
                                           (if (= :refused (:status result))
                                             {:result result :prefix-revision cur-rev :prefix-digest cur-digest}
                                             (let [next-ctx (if (:prefix ctx)
@@ -3495,7 +3783,8 @@
                                               {:result res
                                                :prefix-revision out-rev
                                                :prefix-digest (if isolated?
-                                                                (hash [cur-digest final-child-digest res])
+                                                                (when (:prefix context)
+                                                                  (content-digest [cur-digest final-child-digest res]))
                                                                 final-child-digest)})
                                             (let [res {:status :ok
                                                        :id (:id node)
@@ -3514,7 +3803,8 @@
                                               {:result res
                                                :prefix-revision out-rev
                                                :prefix-digest (if isolated?
-                                                                (hash [cur-digest final-child-digest res])
+                                                                (when (:prefix context)
+                                                                  (content-digest [cur-digest final-child-digest res]))
                                                                 final-child-digest)})))))))))))))))))
 
             :view/portal
@@ -3523,7 +3813,9 @@
                                       {:op/kind :view/portal :field bad-field})
                :prefix-revision cur-rev
                :prefix-digest cur-digest}
-              (let [cov (check-effects-coverage context #{:ui/isolation})]
+              (let [cov (check-effects-coverage context
+                                                (into #{:ui/isolation}
+                                                      (node-layer1-requirements node)))]
                 (case (:status cov)
                   :refused {:result cov :prefix-revision cur-rev :prefix-digest cur-digest}
                   :approximate {:result {:status :approximate
@@ -3555,7 +3847,8 @@
                                              parent-generation cur-rev space]}]
                     {:result res
                      :prefix-revision (inc cur-rev)
-                     :prefix-digest (hash [cur-digest res])}))))
+                     :prefix-digest (when (:prefix context)
+                                      (content-digest [cur-digest res]))}))))
 
             :meta/region
             (if-let [bad-field (disallowed-node-field node [:children :mask :portal :backdrop :shadow])]
@@ -3579,10 +3872,44 @@
   "Lower a Layer 1 GUI node (`:vector/shape`, `:text/paragraph`, `:ui/group`,
    `:view/portal`, `:meta/region`) through semantic definitions and sink
    coverage. Refuses missing sink evidence or unsupported effects unless an
-   authorized derivation is declared; never silently skips."
+   authorized derivation is declared; never silently skips.
+
+   Also accepts a scoped Layer 1 World (a `:nodes` table with ordered
+   `:roots`), lowered as its roots under an implicit pass-through group,
+   and a scoped child reference `[root-addr node-id]`, dereferenced against
+   the context's `:nodes` table (or the `:nodes` of its `:world`). Group
+   children that are scoped references resolve through the same table."
   [node context]
   (try
-    (:result (lower-ui-node* node context))
+    (let [ctx-nodes (when (map? context) (context-nodes context))]
+      (cond
+        (and (scoped-world-map? node) (map? context))
+        (let [root-addr (:dao.postgraphics/world node)
+              group {:id root-addr
+                     :op/kind :ui/group
+                     :children (mapv (fn [id] [root-addr id]) (:roots node))}
+              ctx (-> context
+                      (dissoc :world :nodes :root :dao.postgraphics/world)
+                      (assoc :nodes (:nodes node) :root root-addr))]
+          (:result (lower-ui-node* group ctx)))
+
+        (:conflict ctx-nodes)
+        (refuse-result :child-root-mismatch {:roots (:conflict ctx-nodes)})
+
+        (scoped-node-ref? node)
+        (let [resolved (resolve-node-ref node context)]
+          (cond
+            (= ::root-mismatch resolved)
+            (refuse-result :child-root-mismatch {:node node :root (:root ctx-nodes)})
+
+            (= ::unresolved-node-ref resolved)
+            (refuse-result :invalid-node {:node node :reason :unresolved-node-reference})
+
+            :else
+            (:result (lower-ui-node* resolved context))))
+
+        :else
+        (:result (lower-ui-node* node context))))
     (catch #?(:cljd Object :cljs :default :clj Throwable) e
       (refuse-result (or (:dao.postgraphics/reason (ex-data e)) :lowering-error)
                      {:message (ex-message e)}))))
