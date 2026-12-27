@@ -5,6 +5,7 @@
     [dao.host.bytes :as bytes]
     [dao.host.text :as text]
     [dao.stream :as stream]
+    [dao.stream.forward :as forward]
     [dao.stream.literal :as literal]))
 
 
@@ -779,18 +780,6 @@
   (contains? #{:ended :faulted} (:status stage)))
 
 
-(defn- append-class
-  [r clean?]
-  (let [outcome (:dao.stream/outcome r)]
-    (cond
-      (= outcome :dao.stream/ok) :accepted
-      (or (not (contains? stream/outcomes-append outcome))
-          (and (= outcome :dao.stream/transport-error) (not clean?))) :uncertain
-      (and (#{:dao.stream/full :dao.stream/refused :dao.stream/transport-error} outcome)
-           (true? (:dao.stream/retry? r))) :retry
-      :else :terminal)))
-
-
 (defn- finish-port
   [stage i retention disposition]
   (let [port (get-in stage [:in i])
@@ -911,33 +900,38 @@
           (terminal? stage) [stage false changed? diagnostics]
 
           pending
-          (let [{:keys [accepted items input cursor state halt]} pending]
-            (cond
-              (= accepted (count items))
+          (let [{:keys [items input cursor state halt]} pending
+                {:keys [status forwarded accepted item outcome]}
+                (forward/emit-step streams {:items items :accepted (:accepted pending)}
+                                   {:write-budget writes})
+                advanced? (pos? forwarded)
+                stage (if (and advanced? (not= status :complete))
+                        (-> stage
+                            (assoc-in [:pending :accepted] accepted)
+                            (update :pending dissoc :retrying?))
+                        stage)]
+            (case status
+              :complete
               (recur (-> stage
                          (dissoc :pending)
                          (assoc :state state :status (if halt :ended :active))
                          (assoc-in [:in input :cursor] cursor)
                          (assoc-in [:in input :status] :active))
-                     reads writes 0 stalled true diagnostics)
+                     reads (- writes forwarded) 0 stalled true diagnostics)
 
-              (zero? writes) [stage true changed? diagnostics]
+              :continue
+              [stage true (or changed? advanced?) diagnostics]
 
-              :else
-              (let [[sid value :as item] (nth items accepted)
-                    {:keys [handle writer-handle capabilities]} (get streams sid)
-                    r (attempt #(stream/append! (or writer-handle handle) value))]
-                (case (append-class r (:clean-failure? capabilities))
-                  :accepted (recur (-> stage (update-in [:pending :accepted] inc) (update :pending dissoc :retrying?))
-                                   reads (dec writes) 0 stalled true diagnostics)
-                  :retry [(assoc-in stage [:pending :retrying?] true) true changed? diagnostics]
-                  (let [class (append-class r (:clean-failure? capabilities))
-                        fault (cond-> {::producer (:id stage) ::outcome (:dao.stream/outcome r)
-                                       :cursor (get-in stage [:in input :cursor])
-                                       :accepted-prefix (subvec items 0 accepted)}
-                                (= :uncertain class) (assoc :uncertain-item item))]
-                    [(fault-stage (assoc-in stage [:in input :status] :faulted) fault)
-                     false true (conj diagnostics fault)])))))
+              :retry
+              [(assoc-in stage [:pending :retrying?] true)
+               true (or changed? advanced?) diagnostics]
+
+              (let [fault (cond-> {::producer (:id stage) ::outcome outcome
+                                   :cursor (get-in stage [:in input :cursor])
+                                   :accepted-prefix (subvec items 0 accepted)}
+                            (= :uncertain status) (assoc :uncertain-item item))]
+                [(fault-stage (assoc-in stage [:in input :status] :faulted) fault)
+                 false true (conj diagnostics fault)])))
 
           (every? #(= :ended (:status %)) (:in stage))
           [(assoc stage :status :ended) false true diagnostics]
@@ -1051,7 +1045,7 @@
     :else
     (if-let [disposition (or (:candidate-disposition entry) (terminal-record runtime sid entry))]
       (let [r (attempt #(stream/append! (:lifecycle runtime) disposition))
-            class (append-class r false)]
+            class (forward/append-class r false)]
         (case class
           :accepted (settle-stream runtime sid (assoc entry :disposition disposition))
           :retry [(assoc entry :candidate-disposition disposition) nil]

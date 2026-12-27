@@ -1,9 +1,10 @@
 (ns dao.stream.flow-test
   (:require
     #?(:cljs [cljs.reader :as edn] :default [clojure.edn :as edn])
-    [clojure.test :refer [deftest is]]
+    [clojure.test :refer [deftest is testing]]
     [dao.stream :as stream]
     [dao.stream.flow :as flow]
+    [dao.stream.forward :as forward]
     [dao.stream.journal :as journal]
     [dao.stream.literal :as literal]
     [dao.stream.memory-log :as log]
@@ -809,6 +810,250 @@
         (is (= 6 (count (drain-values (:app/o boundary)))))))))
 
 
+(defn- scripted-transport
+  "A transport whose created writer answers from a per-value script: a map of
+   value to a queue of append answers, consumed one per attempt of that value.
+   Once a value's queue is spent the append is delegated to the backing memory
+   log. A queue may end with the keyword :always to repeat its last answer
+   forever instead of accepting. `attempts` records every attempted value."
+  [script attempts]
+  (assoc caps
+         :dao.stream/create
+         (fn [_]
+           (let [h (memory-handle)
+                 queues (atom (into {}
+                                    (map (fn [[v qs]]
+                                           (let [always? (= :always (last qs))
+                                                 answers (if always? (vec (butlast qs)) (vec qs))]
+                                             [v (atom {:q answers :always? always?
+                                                       :repeat-answer (last answers)})]))
+                                         script)))]
+             {:dao.stream/outcome :dao.stream/ok
+              :dao.stream/handle
+              (reify
+                stream/IDaoStreamDescriptor
+                (descriptor [_] (stream/descriptor h))
+
+
+                stream/IDaoStreamReader
+
+                (cursor [_ a] (stream/cursor h a))
+
+                (next [_ c] (stream/next h c))
+
+
+                stream/IDaoStreamWriter
+
+                (append!
+                  [_ v]
+                  (swap! attempts conj v)
+                  (let [entry (get @queues v)
+                        answer (if entry
+                                 (let [{:keys [q always? repeat-answer]} @entry]
+                                   (if (seq q)
+                                     (let [a (first q)]
+                                       (swap! entry update :q rest)
+                                       a)
+                                     (if always?
+                                       repeat-answer
+                                       {:dao.stream/outcome :dao.stream/ok})))
+                                 {:dao.stream/outcome :dao.stream/ok})]
+                    (if (= :dao.stream/ok (:dao.stream/outcome answer))
+                      (stream/append! h v)
+                      answer)))
+
+
+                stream/IDaoStreamClosable
+
+                (close! [_] (stream/close! h)))}))))
+
+
+(deftest flow-publication-uses-the-shared-emit-step
+  (testing "two outputs, retryable full on B twice then success, C follows B"
+    (let [attempts (atom [])
+          settlement (memory-handle)
+          doc (document {:app/i (memory :ingress)
+                         :app/o1 (tagged {:dao.stream/type :app/scripted ::flow/boundary :egress})
+                         :app/o2 (tagged {:dao.stream/type :app/scripted ::flow/boundary :egress})}
+                        (pipeline (tagged :app/i) {:fn 'app/f :result :control}
+                                  [(tagged :app/o1) (tagged :app/o2)]))
+          opts (assoc-in (options {'app/f (fn [_] {::flow/emit {:out-0 [:A] :out-1 [:B :C]}})}
+                                  {:app/i {:settlement-stream settlement}})
+                         [:transports :app/scripted]
+                         (scripted-transport {:B [{:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
+                                                  {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}]}
+                                             attempts))
+          {:keys [runtime boundary]} (boot doc opts)
+          writer (get-in boundary [:app/i :writer])]
+      (stream/append! writer :event)
+      (signal! settlement :app/i writer {})
+      (let [first (flow/step! runtime)
+            stage (stage-record (:runtime first) 0)]
+        (is (= [:A] (drain-values (:app/o1 boundary))))
+        (is (= [] (drain-values (:app/o2 boundary))))
+        (is (= 1 (get-in stage [:pending :accepted])))
+        (is (true? (get-in stage [:pending :retrying?])))
+        (is (= (:cursor (get-in runtime [:interpreters :dao.stream.flow/pipe-0-hop-0 :in 0]))
+               (get-in stage [:in 0 :cursor])))
+        (let [rt (run-steps (:runtime first) 6)]
+          (is (= [:A :B :B :B :C] @attempts))
+          (is (= [:A] (drain-values (:app/o1 boundary))))
+          (is (= [:B :C] (drain-values (:app/o2 boundary))))
+          (is (nil? (:pending (stage-record rt 0))))
+          (is (= :ended (:status (stage-record rt 0))))))))
+  (testing "one writer, manifest last, budget cut resumes without re-accepting"
+    (let [attempts (atom [])
+          settlement (memory-handle)
+          doc (document {:app/i (memory :ingress)
+                         :app/o (tagged {:dao.stream/type :app/scripted ::flow/boundary :egress})}
+                        (pipeline (tagged :app/i) {:fn 'app/f :result :control :max-appends-per-tick 2}
+                                  (tagged :app/o)))
+          opts (assoc-in (options {'app/f (fn [_] {::flow/emit [:blob-1 :blob-2 :manifest]})}
+                                  {:app/i {:settlement-stream settlement}})
+                         [:transports :app/scripted]
+                         (scripted-transport {} attempts))
+          {:keys [runtime boundary]} (boot doc opts)
+          writer (get-in boundary [:app/i :writer])]
+      (stream/append! writer :event)
+      (signal! settlement :app/i writer {})
+      (let [first (flow/step! runtime)
+            stage (stage-record (:runtime first) 0)]
+        (is (= [:blob-1 :blob-2] (drain-values (:app/o boundary))))
+        (is (= 2 (get-in stage [:pending :accepted])))
+        (is (nil? (get-in stage [:pending :retrying?])))
+        (let [rt (run-steps (:runtime first) 4)]
+          (is (= [:blob-1 :blob-2 :manifest] @attempts))
+          (is (= [:blob-1 :blob-2 :manifest] (drain-values (:app/o boundary))))
+          (is (nil? (:pending (stage-record rt 0)))))))))
+
+
+(deftest flow-write-budget-is-shared-across-transitions
+  (let [attempts (atom [])
+        settlement (memory-handle)
+        doc (document {:app/i (memory :ingress)
+                       :app/o (tagged {:dao.stream/type :app/scripted ::flow/boundary :egress})}
+                      (pipeline (tagged :app/i) {:fn 'app/f :result :control :max-appends-per-tick 3}
+                                (tagged :app/o)))
+        opts (assoc-in (options {'app/f (fn [v] {::flow/emit [v (keyword (str (name v) "-2"))]})}
+                                {:app/i {:settlement-stream settlement}})
+                       [:transports :app/scripted]
+                       (scripted-transport {} attempts))
+        {:keys [runtime boundary]} (boot doc opts)
+        writer (get-in boundary [:app/i :writer])]
+    (stream/append! writer :a)
+    (stream/append! writer :b)
+    (signal! settlement :app/i writer {})
+    (let [first (flow/step! runtime)
+          stage (stage-record (:runtime first) 0)]
+      (is (= [:a :a-2 :b] (drain-values (:app/o boundary))))
+      (is (= 1 (get-in stage [:pending :accepted])))
+      (is (= [:a :a-2 :b] @attempts))
+      (let [rt (run-steps (:runtime first) 4)]
+        (is (= [:a :a-2 :b :b-2] (drain-values (:app/o boundary))))
+        (is (= [:a :a-2 :b :b-2] @attempts))
+        (is (nil? (:pending (stage-record rt 0))))))))
+
+
+(deftest flow-close-while-retrying-preserves-prefix-and-diagnostics
+  (let [attempts (atom [])
+        settlement (memory-handle)
+        lifecycle (memory-handle)
+        doc (document {:app/i (memory :ingress)
+                       :app/o (tagged {:dao.stream/type :app/scripted ::flow/boundary :egress})}
+                      (pipeline (tagged :app/i) {:fn 'app/f :result :control} (tagged :app/o)))
+        opts (-> (options {'app/f (fn [_] {::flow/emit [:first :second :third]})}
+                          {:app/i {:settlement-stream settlement}})
+                 (assoc :lifecycle lifecycle)
+                 (assoc-in [:transports :app/scripted]
+                           (scripted-transport {:second [{:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
+                                                         :always]}
+                                               attempts)))
+        {:keys [runtime boundary]} (boot doc opts)
+        writer (get-in boundary [:app/i :writer])]
+    (stream/append! writer :event)
+    (signal! settlement :app/i writer {})
+    (let [step-result (flow/step! runtime)
+          stage (stage-record (:runtime step-result) 0)]
+      (is (= [:first] (drain-values (:app/o boundary))))
+      (is (= 1 (get-in stage [:pending :accepted])))
+      (is (true? (get-in stage [:pending :retrying?])))
+      (stream/close! (get-in boundary [:app/o :reader]))
+      (let [closed (flow/close! (:runtime step-result))]
+        (is (= ::flow/ok (::flow/outcome closed)))
+        (is (some #{:second} @attempts))
+        (let [records (drain-values {:reader lifecycle
+                                     :cursor (:dao.stream/cursor
+                                               (stream/cursor lifecycle :dao.stream/oldest))})
+              record (first (filter #(= :app/o (::flow/stream %)) records))]
+          (is (= :partial (::flow/disposition record)))
+          (is (= :interrupted (::flow/reason record)))
+          (is (= [[:app/o :first]] (:accepted-prefix (first (::flow/faults record))))))))))
+
+
+(defn- drive-emit
+  "Step `emit-step` like a driver would — resume on `:retry`/`:continue` — until
+   it reaches a terminal-ish status, so a direct call matches a multi-step Flow."
+  [dests items budget]
+  (loop [accepted 0 n 0]
+    (let [r (forward/emit-step dests {:items items :accepted accepted} {:write-budget budget})]
+      (if (or (contains? #{:complete :terminal :uncertain} (:status r)) (>= n 32))
+        r
+        (recur (:accepted r) (inc n))))))
+
+
+(deftest shared-emit-step-and-flow-agree-on-equivalent-scripts
+  (doseq [[label script clean? expected-status expected-outcome]
+          [["retryable-full" {:second [{:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}
+                                       {:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}]}
+            true :complete nil]
+           ["terminal-full" {:second [{:dao.stream/outcome :dao.stream/full}]}
+            true :faulted :dao.stream/full]
+           ["uncertain-transport" {:first [{:dao.stream/outcome :dao.stream/full :dao.stream/retry? true}]
+                                   :second [{:dao.stream/outcome :dao.stream/transport-error :dao.stream/retry? true}]}
+            false :faulted :dao.stream/transport-error]]]
+    (testing label
+      (let [items [[:app/o :first] [:app/o :second] [:app/o :third]]
+            direct-attempts (atom [])
+            direct-writer ((:dao.stream/create (scripted-transport script direct-attempts)) {})
+            direct-dests {:app/o {:handle (:dao.stream/handle direct-writer)
+                                  :capabilities {:clean-failure? clean?}}}
+            direct-result (drive-emit direct-dests items 64)
+            flow-attempts (atom [])
+            settlement (memory-handle)
+            doc (document {:app/i (memory :ingress)
+                           :app/o (tagged {:dao.stream/type :app/scripted ::flow/boundary :egress})}
+                          (pipeline (tagged :app/i) {:fn 'app/f :result :control} (tagged :app/o)))
+            opts (assoc-in (options {'app/f (fn [_] {::flow/emit [:first :second :third]})}
+                                    {:app/i {:settlement-stream settlement}})
+                           [:transports :app/scripted]
+                           (assoc (scripted-transport script flow-attempts) :clean-failure? clean?))
+            {:keys [runtime boundary]} (boot doc opts)
+            writer (get-in boundary [:app/i :writer])]
+        (stream/append! writer :event)
+        (signal! settlement :app/i writer {})
+        (let [rt (run-steps runtime 8)
+              stage (stage-record rt 0)]
+          (is (= @direct-attempts @flow-attempts))
+          (if (= :complete expected-status)
+            (do (is (= :complete (:status direct-result)))
+                (is (= 3 (:accepted direct-result)))
+                (is (nil? (:pending stage)))
+                (is (= [:first :second :third] (drain-values (:app/o boundary)))))
+            (do (is (= (if (= "uncertain-transport" label) :uncertain :terminal)
+                       (:status direct-result)))
+                (is (= 1 (:accepted direct-result)))
+                (is (= [:app/o :second] (:item direct-result)))
+                (is (= expected-outcome (:outcome direct-result)))
+                (is (= :faulted (:status stage)))
+                (is (= (:accepted direct-result) (get-in stage [:pending :accepted])))
+                (is (nil? (get-in stage [:pending :retrying?])))
+                (is (= expected-outcome (get-in stage [:fault ::flow/outcome])))
+                (is (= [[:app/o :first]] (get-in stage [:fault :accepted-prefix])))
+                (is (= [:first] (drain-values (:app/o boundary))))
+                (when (= "uncertain-transport" label)
+                  (is (= [:app/o :second] (get-in stage [:fault :uncertain-item])))))))))))
+
+
 #?(:cljd nil :cljs nil :jolt nil
    :clj
    (do
@@ -1207,3 +1452,31 @@
       (is (= [:ok-1] (drain-values (:app/o boundary))))
       (stream/close! (get-in boundary [:app/o :reader]))
       (is (= ::flow/ok (::flow/outcome (flow/close! rt)))))))
+
+
+(deftest retry-success-at-budget-boundary
+  (let [attempts (atom [])
+        settlement (memory-handle)
+        doc (document {:app/i (memory :ingress)
+                       :app/o (tagged {:dao.stream/type :app/scripted ::flow/boundary :egress})}
+                      (pipeline (tagged :app/i)
+                                {:fn 'app/f :result :control :max-appends-per-tick 1}
+                                (tagged :app/o)))
+        opts (assoc-in (options {'app/f (fn [_] {::flow/emit [:a :b]})}
+                                {:app/i {:settlement-stream settlement}})
+                       [:transports :app/scripted]
+                       (scripted-transport {:a [{:dao.stream/outcome :dao.stream/full
+                                                 :dao.stream/retry? true}]} attempts))
+        {:keys [runtime boundary]} (boot doc opts)
+        writer (get-in boundary [:app/i :writer])]
+    (stream/append! writer :event)
+    (signal! settlement :app/i writer {})
+    (let [blocked (:runtime (flow/step! runtime))
+          resumed (:runtime (flow/step! blocked))
+          pending (:pending (stage-record resumed 0))]
+      (is (true? (get-in (stage-record blocked 0) [:pending :retrying?])))
+      (is (= 1 (:accepted pending)))
+      (is (nil? (:retrying? pending)))
+      (is (= [:a :a] @attempts))
+      (is (nil? (:pending (stage-record (:runtime (flow/step! resumed)) 0))))
+      (is (= [:a :a :b] @attempts)))))

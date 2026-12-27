@@ -211,6 +211,52 @@ commits survive. Healthy sibling stages keep progressing. Return busy when
 work remains immediately runnable or a budget cut a pass short. A blocked
 input alone waits for the next host cadence.
 
+## Shared ordered delivery
+
+Flow calls `dao.stream.forward/emit-step` for each pending publication.
+Standalone publishers can call the same function with a single writer.
+Flow's lifecycle settlement also uses `dao.stream.forward/append-class`
+to classify append results.
+
+```clojure
+(forward/emit-step destinations
+                   {:items [[:a blob-1] [:a blob-2] [:b manifest]]
+                    :accepted 0}
+                   {:write-budget 2})
+```
+
+`destinations` maps a destination id to `{:handle h :capabilities caps}` — the
+shape Flow's runtime streams carry, where `caps` holds the transport's
+`:clean-failure?` capability. `progress` is caller-owned and resumable:
+`{:items [[dest value] ...] :accepted n}`. `:write-budget` counts accepted appends
+only; a retryable or failed attempt consumes no budget. The result carries
+`:status` (`:complete`, `:continue`, `:retry`, `:terminal`, `:uncertain`),
+`:accepted` (cumulative prefix), `:forwarded` (accepted this call), and, when it
+stops at an item, `:item`, `:outcome` and the raw `:result`.
+
+Before each append, the step checks that the destination has a writer.
+Flow uses the injected `:writer-handle` when supplied, falling back to `:handle`.
+A missing destination or invalid handle throws `ex-info` with code
+`:dao.stream.forward/invalid-destination`, the offending `:destination` and
+the cumulative `:accepted` count. Earlier writes remain accepted.
+
+Only confirmed acceptance advances the prefix. Keep the original items and
+pass the returned `:accepted` count into the next call on `:continue` (budget
+spent) or `:retry` (known refusal with an explicit retry flag). A bare
+`:dao.stream/full` is terminal. Stop on `:terminal` or `:uncertain`.
+An empty batch completes even at zero budget. Completion also wins when
+the final item consumes the last write credit.
+
+Flow owns scheduling, read budgets, port validation, producer diagnostics,
+halt, fencing and close. While output is pending, the stage consumes no new
+input. Flow commits the successor state and input cursor once all items are
+accepted and carries the remaining write allowance to the next transition
+in the same step.
+
+Acceptance establishes enqueue progress only. Materialization, checkpoint
+verification, HEAD promotion and recovery after process loss belong to the
+composition; `emit-step` makes no exactly-once or durability claim.
+
 ## Edge Retention and Replay Requirements
 
 Per `dao.stream.md` *Cursors* and *Retention and Gaps*, a freshly minted

@@ -1,8 +1,15 @@
 (ns dao.stream.forward
-  "A single, host-agnostic interpreter step for copying one DaoStream to another.
+  "Host-agnostic, caller-stepped delivery over DaoStream writers.
 
-  `forward-step` owns no scheduler, callback, registry, or mutable state.  A
-  caller supplies the source cursor and calls the step again with the returned
+  `forward-step` copies one stream to another, advancing a source cursor only
+  after an append answers ok. `emit-step` delivers an ordered vector of
+  destination/value pairs to explicit writer handles — the shared ordered-append
+  loop used by `dao.stream.flow` for pending publications and available to a
+  standalone publisher without a flow graph. `append-class` is the single
+  classification of an append answer they share.
+
+  None of these owns a scheduler, callback, registry, or mutable state. A caller
+  supplies the cursor or progress map and calls the step again with the returned
   state when its driver chooses."
   (:require [dao.stream :as stream]
             [dao.stream.observe :as observe]))
@@ -152,3 +159,138 @@
                              (terminal-status :source outcome)
                              forwarded
                              outcome)))))))))
+
+
+(defn- attempt
+  "Run an append thunk, folding a thrown host exception into the contract's
+   `transport-error` outcome so classification stays total over host defects."
+  [f]
+  (try (f)
+       (catch #?(:cljd Object :clj Exception :default :default) _
+         {:dao.stream/outcome :dao.stream/transport-error})))
+
+
+(defn append-class
+  "Classify one `append!` answer for ordered delivery.
+
+   `clean?` is the destination transport's `:clean-failure?` capability: whether
+   a `transport-error` guarantees nothing was appended. Returns one of:
+
+   * `:accepted` — `ok`; the value is in the sequence this handle writes to.
+   * `:retry` — `full`, `refused`, or a clean `transport-error` carrying
+     `:dao.stream/retry? true`; nothing was appended and asking again is right.
+   * `:terminal` — a known, unaccepted, non-retryable refusal (`closed`,
+     `invalid-value`, or `full`/`refused`/clean `transport-error` without the
+     retry flag).
+   * `:uncertain` — an outcome outside the append set, a malformed answer, or a
+     `transport-error` on a transport that does not declare clean failure;
+     whether the value landed is unknown and it must never be replayed
+     automatically.
+
+   A bare `:dao.stream/full` is `:terminal`; only an explicit
+   `:dao.stream/retry? true` makes a full retryable. This is the single
+   classification shared by `emit-step` and Flow's lifecycle settlement."
+  [r clean?]
+  (let [outcome (:dao.stream/outcome r)]
+    (cond
+      (= outcome :dao.stream/ok) :accepted
+      (or (not (contains? stream/outcomes-append outcome))
+          (and (= outcome :dao.stream/transport-error) (not clean?))) :uncertain
+      (and (#{:dao.stream/full :dao.stream/refused :dao.stream/transport-error} outcome)
+           (true? (:dao.stream/retry? r))) :retry
+      :else :terminal)))
+
+
+(def ^:private emit-defaults
+  {:write-budget 1})
+
+
+(defn- write-budget
+  [options]
+  (let [budget (:write-budget options)]
+    (if (and (integer? budget) (not (neg? budget)))
+      budget
+      0)))
+
+
+(defn- destination-writer
+  [{:keys [writer-handle handle]} sid accepted]
+  (let [writer (or writer-handle handle)]
+    (when-not (stream/writer? writer)
+      (throw (ex-info "Expected a destination with a DaoStream writer"
+                      {:code :dao.stream.forward/invalid-destination
+                       :destination sid :accepted accepted})))
+    writer))
+
+
+(defn emit-step
+  "Deliver an ordered prefix of destination/value pairs, caller-stepped.
+
+   This is the shared ordered-append loop: `dao.stream.flow` drives its pending
+   publications through it, and a standalone publisher drives a vector of
+   payloads to one writer through the same code without booting a flow graph.
+   It owns no scheduler, cursor, retry loop, buffer, or mutable state; the
+   caller keeps the progress map and decides when to step again.
+
+   `destinations` maps a destination id to `{:handle h :capabilities caps}`,
+   where `h` implements the writer surface and `caps` carries the transport's
+   `:clean-failure?` capability. Flow may override `:handle` with `:writer-handle`.
+   `progress` is `{:items [[dest value] ...] :accepted n}`: an ordered vector of
+   pairs and the cumulative count already accepted (default 0). `options`
+   carries `:write-budget`, a non-negative integer counting accepted appends
+   only; a retryable or failed attempt consumes no budget.
+
+   One writer, manifest last:
+
+       (emit-step {:intake {:handle intake :capabilities {:clean-failure? true}}}
+                  {:items [[:intake blob-1] [:intake blob-2] [:intake manifest]]
+                   :accepted 0}
+                  {:write-budget 2})
+
+   Each destination is checked when reached, before attempting the append.
+   A missing destination or non-writer throws ex-info with :destination and
+   the cumulative :accepted count. Earlier appends remain accepted.
+
+   The returned map always has `:status`, `:accepted` (cumulative prefix), and
+   `:forwarded` (accepted this call, i.e. write budget consumed). When the step
+   stops at an item it also carries `:item` (that `[dest value]` pair),
+   `:outcome` (the raw `:dao.stream/outcome` of the stopping append), and
+   `:result` (the raw append answer). Statuses:
+
+   * `:complete` — every item is accepted. Wins over budget exhaustion, and an
+     empty `:items` completes even at zero budget.
+   * `:continue` — the write budget is spent with items outstanding; no further
+     append is made. Resume with the returned `:accepted`.
+   * `:retry` — stopped at a retryable, known-unaccepted item. Resume there.
+   * `:terminal` — stopped at a known, unaccepted, non-retryable item.
+   * `:uncertain` — stopped at an item whose acceptance is unknown.
+
+   The prefix advances only on confirmed acceptance and stops at the first
+   unaccepted item. A terminal or uncertain item is never replayed
+   automatically; the caller owns that decision. Acceptance establishes enqueue
+   progress only — materialization, checkpoint verification, HEAD promotion and
+   recovery after process loss belong to the composition, and no exactly-once
+   or durability claim is made."
+  [destinations progress options]
+  (let [items (:items progress)
+        options (merge emit-defaults (or options {}))]
+    (loop [accepted (get progress :accepted 0)
+           remaining (write-budget options)
+           forwarded 0]
+      (if (= accepted (count items))
+        {:status :complete :accepted accepted :forwarded forwarded}
+        (if (zero? remaining)
+          {:status :continue :accepted accepted :forwarded forwarded}
+          (let [[sid value :as item] (nth items accepted)
+                {:keys [capabilities] :as destination} (get destinations sid)
+                writer (destination-writer destination sid accepted)
+                r (attempt #(stream/append! writer value))
+                class (append-class r (:clean-failure? capabilities))]
+            (if (= :accepted class)
+              (recur (inc accepted) (dec remaining) (inc forwarded))
+              {:status class
+               :accepted accepted
+               :forwarded forwarded
+               :item item
+               :outcome (:dao.stream/outcome r)
+               :result r})))))))
