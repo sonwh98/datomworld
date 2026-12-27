@@ -1,0 +1,3220 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-earth-moon-flow
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2b376-9183-7772-96c2-172b92201819
+--------
+user
+Round-6 Lead System Architect read-only review of `feat/earth-moon-flow-dsl` in `/Users/sto/workspace/datomworld-earth-moon-flow` against `f9a2075de`.
+Do NOT edit any files.
+
+Your Round-5 review (`collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.findings.md`) returned REJECT with exactly ONE remaining P1: nested dispatch prematurely cleared the busy guard (earth_moon_host.cljc:855-868 — `:in-interpret?*` boolean reset unconditionally in finally while an outer interpreter remained active; reproduced synchronous reply loss).
+
+Fix applied: the boolean was replaced by a dispatch-depth counter: `pump!` now does `(swap! dispatch-depth* inc)` on entry and `(swap! dispatch-depth* dec)` in finally, so the guard is clear only at depth 0; the attach busy check tests `(pos? @dispatch-depth*)` (still before cursor validation, boot, retirement); both :yin-vm constructors initialize `:dispatch-depth* (atom 0)`; docstrings updated. New test `r5-nested-dispatch-keeps-ownership-fenced-until-outer-settlement` (earth_moon_host_test.cljc ~1582-1649, 10 assertions) reproduces your exact sequence: earth #2's interpret! calls pump! -> nested dispatch settles moon #3 -> depth stays 1 -> ownership transfer throws :predecessor-busy -> outer synchronous reply settles (:ready, empty pending, reply id 2, nothing stranded), host still operational. The R4 test was updated to depth semantics.
+
+Verification run green by the orchestrator:
+- Seven JVM namespaces: 77 tests, 5,015 assertions, 0 failures, 0 errors (baseline 76/5,005; +1 test/+10 assertions = the new R5 deftest).
+- clj-kondo on the 3 touched files: errors 0, warnings 0.
+- cljstyle check: exit 0.
+- git diff --check: exit 0.
+- git diff --exit-code f9a2075de -- native/jolt-wgpu/: exit 0.
+
+Please inspect the diff vs f9a2075de (src/cljc/datomworld/demo/earth_moon_host.cljc, src/cljc/datomworld/demo/earth_moon_vm.cljc, test/datomworld/demo/earth_moon_host_test.cljc), independently verify the P1 is resolved with zero regressions (run your own nested-pump reproduction), and conclude with `COMMIT SIGN-OFF: APPROVE` or `COMMIT SIGN-OFF: REJECT`. Write findings to `collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.findings.md` (allowed; read-only otherwise).
+codex
+I’ll check the branch diff and Round-5 findings, then run an independent nested-pump reproduction. I’ll limit writes to the requested findings file.
+exec
+/bin/zsh -lc "git status --short --branch; git diff --stat f9a2075de; cat collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.findings.md; rg -n 'Architect|review|[Tt]esting|[Dd]elegation' docs/design/datom.world.md | head -50" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 6665ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-4J7avT87' (errno=Operation not permitted)
+2026-12-27 00:47:12.794 xcodebuild[90285:51879370]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:47:13.085 xcodebuild[90285:51879369] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-CVWunIvh' (errno=Operation not permitted)
+2026-12-27 00:47:13.901 xcodebuild[90288:51879428]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:47:14.081 xcodebuild[90288:51879425] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/earth-moon-flow-dsl
+ M src/cljc/datomworld/demo/earth_moon_host.cljc
+ M src/cljc/datomworld/demo/earth_moon_vm.cljc
+ M test/datomworld/demo/earth_moon_host_test.cljc
+?? collab/dao-postgraphics/1798262000-architect-review-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798262000-architect-review-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798262000-architect-review-earth-moon-flow-dsl.codex.stderr.log
+?? collab/dao-postgraphics/1798262000-architect-review-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798262000-stream-engineer-review-earth-moon-flow-dsl.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798262000-stream-engineer-review-earth-moon-flow-dsl.glm-5.4.prompt.md
+?? collab/dao-postgraphics/1798262000-stream-engineer-review-earth-moon-flow-dsl.glm-5.4.session
+?? collab/dao-postgraphics/1798262000-stream-engineer-review-earth-moon-flow-dsl.glm-5.4.stderr.log
+?? collab/dao-postgraphics/1798263500-architect-review-r2-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798263500-architect-review-r2-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798263500-architect-review-r2-earth-moon-flow-dsl.codex.stderr.log
+?? collab/dao-postgraphics/1798263500-architect-review-r2-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798263500-stream-engineer-review-r2-earth-moon-flow-dsl.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798263500-stream-engineer-review-r2-earth-moon-flow-dsl.glm-5.4.prompt.md
+?? collab/dao-postgraphics/1798263500-stream-engineer-review-r2-earth-moon-flow-dsl.glm-5.4.stderr.log
+?? collab/dao-postgraphics/1798265200-architect-review-r3-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798265200-architect-review-r3-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798265200-architect-review-r3-earth-moon-flow-dsl.codex.stderr.log
+?? collab/dao-postgraphics/1798265200-architect-review-r3-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798265200-stream-engineer-review-r3-earth-moon-flow-dsl.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798265200-stream-engineer-review-r3-earth-moon-flow-dsl.glm-5.4.prompt.md
+?? collab/dao-postgraphics/1798265200-stream-engineer-review-r3-earth-moon-flow-dsl.glm-5.4.stderr.log
+?? collab/dao-postgraphics/1798266500-fix-r4-earth-moon-flow-dsl.qwen4-max.out.md
+?? collab/dao-postgraphics/1798266500-fix-r4-earth-moon-flow-dsl.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798266500-fix-r4-earth-moon-flow-dsl.qwen4-max.session
+?? collab/dao-postgraphics/1798268500-architect-review-r4-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798268500-architect-review-r4-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798268500-architect-review-r4-earth-moon-flow-dsl.codex.stderr.log
+?? collab/dao-postgraphics/1798268500-architect-review-r4-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798269000-fix-r5-earth-moon-flow-dsl.qwen4-max.out.md
+?? collab/dao-postgraphics/1798269000-fix-r5-earth-moon-flow-dsl.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270000-fix-r6-earth-moon-flow-dsl.qwen4-max.out.md
+?? collab/dao-postgraphics/1798270000-fix-r6-earth-moon-flow-dsl.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.stderr.log
+?? collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798306400-fix-r5-earth-moon-flow-dsl.qwen4-max.out.md
+?? collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.stdout.log
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-KEqPxrdc' (errno=Operation not permitted)
+2026-12-27 00:47:15.691 xcodebuild[90294:51879491]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:47:15.899 xcodebuild[90294:51879489] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-0SrmzCi9' (errno=Operation not permitted)
+2026-12-27 00:47:16.612 xcodebuild[90298:51879545]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:47:16.907 xcodebuild[90298:51879542] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+ src/cljc/datomworld/demo/earth_moon_host.cljc  | 843 +++++++++++++++++++++----
+ src/cljc/datomworld/demo/earth_moon_vm.cljc    |  31 +-
+ test/datomworld/demo/earth_moon_host_test.cljc | 838 ++++++++++++++++++++++--
+ 3 files changed, 1536 insertions(+), 176 deletions(-)
+Completed-GMT: 2026-12-26 17:29:13 GMT  
+Completed-Local: 2026-12-27 00:29:13 Asia/Ho_Chi_Minh
+
+# Round-5 Lead System Architect Review
+
+**Branch:** `feat/earth-moon-flow-dsl`  
+**Baseline:** `f9a2075de`
+
+## Independent verification
+
+| Check | Result |
+|---|---|
+| Seven JVM test namespaces | PASS |
+| Tests | 76 |
+| Assertions | 5,005 |
+| Failures / errors | 0 / 0 |
+| clj-kondo | 0 errors, 0 warnings |
+| cljstyle check | PASS — exit 0 |
+| `git diff --check` | PASS |
+| Native `jolt-wgpu` diff | PASS — exit 0 |
+
+All reported verification results are independently confirmed.
+
+## Round-4 findings
+
+| Finding | Round-5 assessment |
+|---|---|
+| P1 — Synchronous reply lost during handoff | Original reproduction resolved, reentrant case remains |
+| P2 — Non-resettable cursor holder | **Resolved** |
+
+My independent probes confirmed that direct attachment inside `interpret!` returns `:predecessor-busy`, the synchronous open reply settles successfully, and a `delay` cursor holder returns `:invalid-request-cursor` without retiring the predecessor.
+
+The new CLJD reader branch correctly precedes CLJ, and the pinned ClojureDart implementation defines `cljd.core/Atom`. CLJS and CLJD compilation were not independently executed.
+
+## Outstanding finding
+
+### P1 — Nested dispatch prematurely clears the busy guard
+
+[earth_moon_host.cljc:855–868](src/cljc/datomworld/demo/earth_moon_host.cljc#L855)
+
+`:in-interpret?*` is a boolean shared across nested invocations. Each interpreter invocation unconditionally resets it to `false` in `finally`, even when an outer interpreter remains active.
+
+I independently reproduced synchronous reply loss using the public host API.
+
+1. The sender interprets Earth asset request 2.
+2. Its interpreter calls `pump!`, which dispatches Moon asset request 3.
+3. The nested interpreter returns and clears the busy flag.
+4. The outer interpreter successfully transfers ownership before returning its synchronous reply.
+5. The retired sender discards request 2's reply.
+
+| Observed state | Result |
+|---|---|
+| Outer interpreter still executing | Yes |
+| Busy flag | `false` |
+| Ownership transfer | Accepted |
+| Receiver pending requests | `#{2}` |
+| Receiver next request | `:dao.stream/blocked` |
+
+The receiver is stranded with an already-dispatched request whose synchronous reply was lost.
+
+**Recommended correction:** Use a dispatch-depth counter or explicitly prevent reentrant dispatch. Keep ownership transfer fenced until synchronous settlement completes, and add a nested-pump regression test. Coordinate retirement and dispatch admission through a single atomic ownership transition if concurrent callers are supported.
+
+## Verdict
+
+The declarative Flow topology, existing lifecycle corrections, cursor validation and ordinary handoff behavior remain sound. The remaining defect is a reproducible variant of Round-4 P1.
+
+| Severity | Outstanding |
+|---|---:|
+| P0 | 0 |
+| P1 | 1 |
+| P2 | 0 |
+| P3 | 0 |
+
+Review remained read-only. No files were edited, staged, committed, merged or pushed.
+
+**COMMIT SIGN-OFF: REJECT**73:## Architectural Commitments
+109:See [`docs/agents/malleability.md`](../agents/malleability.md) for complete design guidance (cohesion, coupling, bounded complexity, evolution, testing strategy).
+130:  leaves to review.
+146:- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+
+exec
+/bin/zsh -lc "cat collab/dao-postgraphics/1798315000*prompt.md; sed -n '118,150p' docs/design/datom.world.md; sed -n '1582,1655p' test/datomworld/demo/earth_moon_host_test.cljc; which clj; ls .cpcache | head; ls /opt/homebrew/bin/git" in /Users/sto/workspace/datomworld-earth-moon-flow
+ exited 1 in 0ms:
+Round-6 Lead System Architect read-only review of `feat/earth-moon-flow-dsl` in `/Users/sto/workspace/datomworld-earth-moon-flow` against `f9a2075de`.
+Do NOT edit any files.
+
+Your Round-5 review (`collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.findings.md`) returned REJECT with exactly ONE remaining P1: nested dispatch prematurely cleared the busy guard (earth_moon_host.cljc:855-868 — `:in-interpret?*` boolean reset unconditionally in finally while an outer interpreter remained active; reproduced synchronous reply loss).
+
+Fix applied: the boolean was replaced by a dispatch-depth counter: `pump!` now does `(swap! dispatch-depth* inc)` on entry and `(swap! dispatch-depth* dec)` in finally, so the guard is clear only at depth 0; the attach busy check tests `(pos? @dispatch-depth*)` (still before cursor validation, boot, retirement); both :yin-vm constructors initialize `:dispatch-depth* (atom 0)`; docstrings updated. New test `r5-nested-dispatch-keeps-ownership-fenced-until-outer-settlement` (earth_moon_host_test.cljc ~1582-1649, 10 assertions) reproduces your exact sequence: earth #2's interpret! calls pump! -> nested dispatch settles moon #3 -> depth stays 1 -> ownership transfer throws :predecessor-busy -> outer synchronous reply settles (:ready, empty pending, reply id 2, nothing stranded), host still operational. The R4 test was updated to depth semantics.
+
+Verification run green by the orchestrator:
+- Seven JVM namespaces: 77 tests, 5,015 assertions, 0 failures, 0 errors (baseline 76/5,005; +1 test/+10 assertions = the new R5 deftest).
+- clj-kondo on the 3 touched files: errors 0, warnings 0.
+- cljstyle check: exit 0.
+- git diff --check: exit 0.
+- git diff --exit-code f9a2075de -- native/jolt-wgpu/: exit 0.
+
+Please inspect the diff vs f9a2075de (src/cljc/datomworld/demo/earth_moon_host.cljc, src/cljc/datomworld/demo/earth_moon_vm.cljc, test/datomworld/demo/earth_moon_host_test.cljc), independently verify the P1 is resolved with zero regressions (run your own nested-pump reproduction), and conclude with `COMMIT SIGN-OFF: APPROVE` or `COMMIT SIGN-OFF: REJECT`. Write findings to `collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.findings.md` (allowed; read-only otherwise).
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+
+- **Advanced Concepts**: See [`docs/agents/advanced-concepts.md`](../agents/advanced-concepts.md) for parallel transport, capability tokens, and entanglement.
+- **Build & Test**: See [`docs/agents/build-n-test.md`](../agents/build-n-test.md) for build, lint, and test commands and TDD guidelines.
+- **Engineering Team Roster**: See [`docs/agents/team.md`](../agents/team.md) for engineering team roles and LLM model assignments.
+- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+- **Website & Content**: See [`docs/agents/format.md`](../agents/format.md) for `.chp` and `.blog` EDN/Hiccup file specifications.
+#?(:clj
+   (deftest r5-nested-dispatch-keeps-ownership-fenced-until-outer-settlement
+     (let [em-vm-lift @(requiring-resolve 'datomworld.demo.earth-moon-vm/lift-session)
+           em-vm-lower @(requiring-resolve 'datomworld.demo.earth-moon-vm/lower-session)
+           cbor-encode @(requiring-resolve 'dao.jing.cbor/encode)
+           cbor-decode @(requiring-resolve 'dao.jing.cbor/decode)
+           migrate (fn [h]
+                     (let [svm @(:vm* h)
+                           decoded (cbor-decode (cbor-encode (em-vm-lift svm)))]
+                       (em-vm-lower {:kernel :register
+                                     :wire decoded
+                                     :facts (:facts h)
+                                     :requests (:requests h)
+                                     :source-index (:source-index svm)
+                                     :semantic-template (:semantic-template svm)})))]
+       (testing "R5 P1: nested pump! inside interpret! does not clear the outer busy guard"
+         (let [seen* (atom [])
+               busy-ex* (atom nil)
+               depth-after-nested* (atom nil)
+               interpret! (fn interpret!
+                            [h {:keys [op id asset metrics]}]
+                            (swap! seen* conj [op id])
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/read-asset
+                              (if (= :earth asset)
+                                (do
+                                  ;; Nested dispatch: pump settles moon #3 while earth #2's
+                                  ;; interpreter is still on the stack.
+                                  (host/pump! h)
+                                  (reset! depth-after-nested* @(:dispatch-depth* h))
+                                  (reset! busy-ex*
+                                          (try
+                                            (host/attach-vm-connection (migrate h)
+                                                                       {:predecessor h
+                                                                        :interpret! interpret!})
+                                            nil
+                                            (catch clojure.lang.ExceptionInfo e e)))
+                                  {:status :missing})
+                                {:status :missing})
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h (host/open-connection
+                   {:driver :yin-vm
+                    :vm-config {:mode :window :metrics metrics-800}
+                    :interpret! interpret!})]
+           (try
+             (host/pump! h)
+             (is (= [[:earth-moon/open 1]
+                     [:earth-moon/read-asset 2]
+                     [:earth-moon/read-asset 3]] @seen*)
+                 "earth #2's interpreter nests a pump that dispatches moon #3")
+             (is (= 1 @depth-after-nested*)
+                 "nested pump leaves the outer dispatch depth intact")
+             (is (some? @busy-ex*) "handoff after the nested pump must still throw")
+             (is (= :predecessor-busy (:reason (ex-data @busy-ex*))))
+             (is (false? @(:retired?* h)) "sender stays unretired")
+             (is (zero? @(:dispatch-depth* h)) "depth returns to zero after the outer dispatch")
+             (is (= :ready (:phase (host/session-state h))))
+             (is (empty? (:pending (host/session-state h)))
+                 "outer earth #2 reply settles; no request is stranded on a receiver")
+             (is (= 2 (:id (:reply (host/session-state h))))
+                 "the outer synchronous reply is the last settled reply")
+             (host/tick! h 100)
+             (is (= 1 (:presented-count (host/session-state h)))
+                 "host remains fully operational after the rejected handoff")
+             (finally
+               (host/close-connection! h))))))))
+
+
+(deftest r2-p1-2-asset-reply-settles-before-texture-validation-throws
+  (testing "Earth :missing then Moon :failed settles request #3 before the exception propagates"
+    (let [replies* (atom {})
+          h (host/open-connection
+/Users/sto/.local/share/mise/installs/clojure/1.12.4.1602/bin/clj
+1387156596.basis
+1387156596.cp
+1387156596.main
+1387156596.manifest
+2410757473.basis
+2410757473.cp
+2410757473.main
+2484545867.basis
+2484545867.cp
+2770481537.basis
+ls: /opt/homebrew/bin/git: No such file or directory
+
+exec
+/bin/zsh -lc "rg 'run-tests|clj -M:test|clj-kondo --' collab/dao-postgraphics/1798270600*stderr* | cut -c1-500 | tail -10; for f in .cpcache/*.cp; do echo "'$f $(head -c 90 "$f"); done; which java clj-kondo cljstyle; rg -n '"'"'^'"\\(def|dispatch-depth|retired|serial|concurrent' src/cljc/datomworld/demo/earth_moon_host.cljc" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+.cpcache/1387156596.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/2410757473.cp src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:bui
+.cpcache/2484545867.cp src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:bui
+.cpcache/2770481537.cp src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/cla
+.cpcache/3246607206.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/3555353264.cp test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:
+.cpcache/3566873630.cp test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:
+.cpcache/3644903311.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/3936417337.cp test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src/cljs:src/cljd:
+.cpcache/4183786633.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classe
+.cpcache/868029096.cp src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/php/classes:bui
+/Users/sto/.local/share/mise/installs/java/21.0.2/bin/java
+clj-kondo not found
+/Users/sto/.local/share/mise/installs/cljstyle/0.17.642/cljstyle
+27:(defn now-ms
+36:(defn now-us
+49:(def ^:private truthy-env-values #{"1" "true" "TRUE" "yes" "YES"})
+51:(def facts-stream-id :earth-moon/facts)
+52:(def commands-stream-id :earth-moon/commands)
+53:(def requests-stream-id :earth-moon/requests)
+54:(def session-stage-id :earth-moon/session)
+57:(defn yin-vm-enabled?
+70:(defn- vm-fn
+91:(defn ring
+98:(defn- memory-handle
+103:(defn yin-vm?
+109:(def valid-drivers #{:session :yin-vm})
+112:(defn session-state
+123:(defn halted?
+132:(defn- oldest-request-cursor
+139:(defn- newest-request-cursor
+149:(defn- resettable-cursor-holder?
+158:(defn- validate-request-cursor!
+161:   cursors before the receiver boots or the predecessor is retired."
+173:(defn- make-session-stage-step
+208:(def ^:private session-stage-step
+212:(defn- make-vm-stage-step
+219:  [vm* vm-requests vm-req-cursor step-vm-fn vm-state-fn drain-fn stage-error* retired?*]
+221:    (if (and retired?* @retired?*)
+235:(defn- rebind-vm-requests
+254:(defn- ring-stream-spec
+266:(defn earth-moon-flow-surface
+327:(defn- stream-descriptor
+335:(defn- boot-flow!
+338:           stage-error* retired?*]
+401:               :retired?* (or retired?* (atom false))
+409:(defn- retired?
+410:  [{:keys [retired?*]}]
+411:  (boolean (and retired?* @retired?*)))
+414:(defn- ensure-not-retired!
+416:  (when (retired? host)
+417:    (throw (ex-info "Earth/Moon host connection has been retired"
+418:                    {:reason :connection-retired}))))
+421:(defn retire-connection!
+426:   claimed the retirement, false when the connection was already retired."
+427:  [{:keys [retired?*]}]
+428:  (boolean (and retired?* (compare-and-set! retired?* false true))))
+431:(defn- append-ingress!
+439:(defn- check-flow-fault!
+454:(defn- step-flow!
+460:  (ensure-not-retired! host)
+494:(defn- attach-suppressed!
+506:(defn- record-error!
+513:(defn- close-private-resources!
+537:(defn attach-vm-connection
+552:   is single-use: an already-retired predecessor throws
+553:   `{:reason :predecessor-already-retired}`, and a predecessor with an
+568:         retired?* (atom false)
+575:         (when (retired? pred)
+576:           (throw (ex-info "Earth/Moon predecessor connection is already retired"
+577:                           {:reason :predecessor-already-retired})))
+578:         (when (some-> (:dispatch-depth* pred) deref pos?)
+590:                                                               stage-error* retired?*)
+594:                                 :retired?* retired?*})]
+598:             (throw (ex-info "Earth/Moon predecessor connection is already retired"
+599:                             {:reason :predecessor-already-retired}))))
+604:                 :dispatch-depth* (atom 0)
+619:(defn open-connection
+649:             retired?* (atom false)
+655:                                                               stage-error* retired?*)
+658:                                 :retired?* retired?*})
+662:                                      :dispatch-depth* (atom 0)
+681:(defn- signal-settlement!
+697:(defn- close-override-stream!
+706:(defn- close-flow!
+716:      (if (retired? host)
+783:(defn close-connection!
+811:(defn- publish-fact-via-flow!
+813:  (ensure-not-retired! host)
+821:(defn publish!
+825:  (ensure-not-retired! host)
+832:(defn pump!
+839:   requests. `:dispatch-depth*` counts nested dispatches so ownership transfer
+842:  [{:keys [driver flow-boundary request-cursor dispatch-depth* interpret! on-reply
+844:  (ensure-not-retired! host)
+851:        (when-not (retired? host)
+858:                              (swap! dispatch-depth* inc)
+865:                                (swap! dispatch-depth* dec)))]
+866:                  (when (and reply (not (retired? host)))
+895:(defn reply!
+911:(defn asset-reply!
+922:(defn exchange!
+934:   (ensure-not-retired! host)
+998:(defn surface!
+1033:(defn tick!
+1047:(defn input!
+1060:(defn stop!
+1077:(def facts-admission
+1086:(def ^:private default-poll-window-us 8000)
+1087:(def ^:private default-max-pending-ms 5000)
+1088:(def ^:private max-diagnostic-facts 16)
+1091:(def ^:private terminal-failure-events
+1098:(defn make-offscreen-gpu
+1129:(defn- has-event?
+1134:(defn- terminal-failure?
+1139:(defn- sweep-non-request-facts!
+1176:(defn- request-events
+1193:(defn- prune-request-facts!
+1201:(defn send-sync!
+1241:(defn open-offscreen-device!
+1254:(defn close-device!
+1281:(defn configure-offscreen!
+1293:(defn- noop-configure!
+1298:(defn poll-pass!
+1362:(defn submit-pass!
+1377:(defn- decode-readback-pixels
+1389:(defn poll-readback!
+1449:(defn start-readback!
+1467:(defn offscreen-busy?
+1476:(defn- origin-current?
+1483:(defn advance-window-pending!
+1563:(defn- ensure-textures!
+1572:(defn render-window!
+1624:(defn render-offscreen!
+1657:(defn capture-offscreen!
+
+exec
+/bin/zsh -lc "sed -n '537,618p;832,940p' src/cljc/datomworld/demo/earth_moon_host.cljc; rg 'earth-moon-.*test' collab/dao-postgraphics/1798262000*codex.prompt*; rg -n 'metrics-800' test/datomworld/demo/earth_moon_host_test.cljc | head; rg 'kondo' deps.edn; ls -t .cpcache/*.cp" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+(defn attach-vm-connection
+  "Wrap an existing (e.g. UCF-lowered) `earth-moon-vm` session map in a public
+   Boundary 1 `:yin-vm` host connection backed by a live `dao.stream.flow`
+   runtime so `session-state`, `input!`, `tick!`, `surface!`, `pump!`, and
+   `stop!` work immediately.
+
+   Default attachment (when `:request-cursor` is not supplied) attaches at
+   `stream/anchor-newest`, so only newly emitted requests are interpreted and
+   previously dispatched/settled requests are never replayed. Pass
+   `:request-cursor` from the sender to hand off genuinely undispatched
+   requests produced after the sender's last drain; outstanding in-flight
+   physical operations in `:pending` remain distinct from undispatched requests.
+
+   Pass `:predecessor` with the sender host connection to retire the sender
+   atomically once the receiver's Flow runtime has booted. Ownership transfer
+   is single-use: an already-retired predecessor throws
+   `{:reason :predecessor-already-retired}`, and a predecessor with an
+   in-flight dispatch (including nested pumps) throws
+   `{:reason :predecessor-busy}` so its synchronous reply can settle first
+   (hand off from `:on-reply` instead). A supplied
+   `:request-cursor` must be a resettable atom and is validated against
+   `requests` without advancing it before boot; a non-resettable holder or an
+   invalid or mismatched cursor throws `{:reason :invalid-request-cursor}`
+   without retiring the predecessor."
+  ([session-vm] (attach-vm-connection session-vm {}))
+  ([{:keys [facts requests state*] :as session-vm} opts]
+   (let [vm-requests (ring 64)
+         vm-req-cursor (atom (oldest-request-cursor vm-requests))
+         rebound-vm (rebind-vm-requests session-vm requests vm-requests)
+         vm* (atom rebound-vm)
+         stage-error* (volatile! nil)
+         retired?* (atom false)
+         step-vm-fn (vm-fn 'step-vm)
+         vm-state-fn (vm-fn 'session-state)
+         drain-fn (vm-fn 'drain-requests!)
+         booted* (volatile! nil)]
+     (try
+       (when-let [pred (:predecessor opts)]
+         (when (retired? pred)
+           (throw (ex-info "Earth/Moon predecessor connection is already retired"
+                           {:reason :predecessor-already-retired})))
+         (when (some-> (:dispatch-depth* pred) deref pos?)
+           (throw (ex-info "Earth/Moon predecessor is mid-dispatch; hand off from :on-reply after settlement"
+                           {:reason :predecessor-busy}))))
+       (when-let [cursor (:request-cursor opts)]
+         (validate-request-cursor! requests cursor))
+       (let [req-cursor (or (:request-cursor opts)
+                            (atom (newest-request-cursor requests)))
+             booted (boot-flow! {:driver :yin-vm
+                                 :facts facts
+                                 :requests requests
+                                 :stage-fn (make-vm-stage-step vm* vm-requests vm-req-cursor
+                                                               step-vm-fn vm-state-fn drain-fn
+                                                               stage-error* retired?*)
+                                 :init-state (vm-state-fn rebound-vm)
+                                 :facts-anchor stream/anchor-newest
+                                 :stage-error* stage-error*
+                                 :retired?* retired?*})]
+         (vreset! booted* booted)
+         (when-let [pred (:predecessor opts)]
+           (when-not (retire-connection! pred)
+             (throw (ex-info "Earth/Moon predecessor connection is already retired"
+                             {:reason :predecessor-already-retired}))))
+         (merge (dissoc opts :session-vm :predecessor)
+                booted
+                {:driver :yin-vm
+                 :request-cursor req-cursor
+                 :dispatch-depth* (atom 0)
+                 :vm* vm*
+                 :vm-requests vm-requests
+                 :session state*}))
+       (catch #?(:cljd Object :cljs :default :default Exception) e
+         (let [primary* (volatile! e)]
+           (if-let [booted @booted*]
+             (close-private-resources! primary* (assoc booted :vm-requests vm-requests))
+             (try
+               (stream/close! vm-requests)
+               (catch #?(:cljd Object :cljs :default :default Exception) close-e
+                 (record-error! primary* close-e)))))
+         (throw e))))))
+
+
+(defn pump!
+  "For `:yin-vm` hosts, advance the `dao.stream.flow` pipeline, drain pending
+   Boundary 1 requests from `:earth-moon/requests`, invoke `(:interpret! host)`,
+   feed sanitized `:earth-moon/reply` facts back through `:earth-moon/facts`
+   and `flow/step!`, and deliver raw replies to `:on-reply` / `:on-raw-reply`.
+   Retirement is rechecked before every read and dispatch, so a mid-batch UCF
+   handoff stops the sender without consuming the receiver's undispatched
+   requests. `:dispatch-depth*` counts nested dispatches so ownership transfer
+   stays fenced until the outermost synchronous settlement completes. No-op
+   for `:session` hosts (returns current session state)."
+  [{:keys [driver flow-boundary request-cursor dispatch-depth* interpret! on-reply
+           on-raw-reply on-state on-render-failure throw-on-failure?] :as host}]
+  (ensure-not-retired! host)
+  (if-not (= :yin-vm driver)
+    (session-state host)
+    (let [failure* (volatile! nil)
+          req-reader (get-in flow-boundary [requests-stream-id :reader])]
+      (step-flow! host)
+      (loop []
+        (when-not (retired? host)
+          (let [res (stream/next req-reader @request-cursor)]
+            (case (:dao.stream/outcome res)
+              :dao.stream/ok
+              (let [{:keys [id epoch] :as req} (:dao.stream/value res)]
+                (reset! request-cursor (:dao.stream/cursor res))
+                (let [reply (try
+                              (swap! dispatch-depth* inc)
+                              (interpret! host req)
+                              (catch #?(:cljd Object :cljs :default :default Exception) e
+                                {:status :failed
+                                 :message (or (ex-message e) (str e))
+                                 :error e})
+                              (finally
+                                (swap! dispatch-depth* dec)))]
+                  (when (and reply (not (retired? host)))
+                    (publish-fact-via-flow!
+                      host
+                      (assoc reply :fact :earth-moon/reply :id id :epoch epoch))
+                    (when on-reply
+                      (on-reply host req reply))
+                    (when on-raw-reply
+                      (on-raw-reply host req reply))
+                    (when (and (= :failed (:status reply)) (nil? @failure*))
+                      (vreset! failure* [req reply]))))
+                (recur))
+              (:dao.stream/blocked :dao.stream/end) nil
+              (throw (ex-info "Earth/Moon VM request read failed" res))))))
+      (let [state (session-state host)]
+        (when on-state
+          (on-state state))
+        (when (halted? host)
+          (close-flow! host))
+        (when-let [[req reply] @failure*]
+          (when (and (= :earth-moon/render (:op req)) on-render-failure)
+            (on-render-failure host req reply))
+          (when throw-on-failure?
+            (throw (ex-info (or (:message reply) "Earth/Moon host operation failed")
+                            (cond-> {:operation (:op req) :id (:id req)}
+                              (:result reply) (assoc :result (:result reply)))
+                            (:error reply)))))
+        state))))
+
+
+(defn reply!
+  "Publish an epoch-matched reply for `req` and return the settled reply.
+   The reply is settled into the session before raw-reply callbacks run, so a
+   throwing `:on-reply` / `:on-raw-reply` handler can never leave the request
+   pending. In `:yin-vm` mode, also pumps follow-up requests emitted by `yin.vm`."
+  [{:keys [driver on-reply on-raw-reply] :as host} {:keys [id epoch] :as req} reply]
+  (publish! host (assoc reply :fact :earth-moon/reply :id id :epoch epoch))
+  (when on-reply
+    (on-reply host req reply))
+  (when on-raw-reply
+    (on-raw-reply host req reply))
+  (when (= :yin-vm driver)
+    (pump! host))
+  (:reply (session-state host)))
+
+
+(defn asset-reply!
+  "Publish an asynchronous asset reply only when the session is still ready in
+   the originating epoch with `req` still pending."
+  [host {:keys [id epoch] :as req} reply]
+  (let [state (session-state host)]
+    (when (and (= :ready (:phase state))
+               (= epoch (:epoch state))
+               (= req (get-in state [:pending id])))
+      (reply! host req reply))))
+
+
+(defn exchange!
+  "Issue a Boundary 1 request through the `dao.stream.flow` pipeline, read it
+   from the `:earth-moon/requests` egress boundary, invoke `interpret!` (or
+   `(:interpret! host)`), and settle synchronous replies.
+   Async operations return nil from `interpret!` and settle later via `reply!`.
+   For `:yin-vm` hosts, pumps pending requests (or emits a manual command in
+   `:manual` mode) and returns the latest settled reply."
+  ([host op data]
+   (exchange! host (:interpret! host) op data))
+  ([{:keys [driver flow-runtime flow-stage-error* flow-boundary request-cursor
+            throw-on-failure? on-render-failure] :as host}
+    interpret! op data]
+   (ensure-not-retired! host)
+   (if (= :yin-vm driver)
+     (let [h (if (identical? interpret! (:interpret! host))
+               host
+               (assoc host :interpret! interpret!))
+           mode (get-in (session-state h) [:vm/config :mode])]
+       (cond
+   `clojure -M:test -n datomworld.demo.earth-moon-host-test -n datomworld.demo.earth-moon-session-test -n datomworld.demo.earth-moon-vm-test -n datomworld.demo.earth-moon-jvm-test -n datomworld.demo.earth-moon-mac-test -n datomworld.demo.earth-moon-input-test -n datomworld.demo.earth-moon-scene-test`
+16:(def ^:private metrics-800 {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
+80:        (let [open-reply (host/exchange! h :earth-moon/open {:mode :window :metrics metrics-800})]
+447:        (host/exchange! h :earth-moon/open {:mode :window :metrics metrics-800})
+988:                             :metrics metrics-800}
+1001:              (host/exchange! h :earth-moon/open {:mode :window :drag-action :orbit :metrics metrics-800})
+1081:                                                :metrics metrics-800}))))
+1090:          (is (= metrics-800 (:metrics open-req)))
+1106:                           :metrics metrics-800}
+1118:          (is (= metrics-800 (:metrics r1)))
+1147:                             :metrics metrics-800}
+           :kondo {:extra-deps {clj-kondo/clj-kondo {:mvn/version "2026.01.19"}}
+                   :main-opts ["-m" "clj-kondo.main"]}
+.cpcache/2410757473.cp
+.cpcache/2770481537.cp
+.cpcache/3246607206.cp
+.cpcache/2484545867.cp
+.cpcache/3936417337.cp
+.cpcache/1387156596.cp
+.cpcache/3555353264.cp
+.cpcache/3644903311.cp
+.cpcache/3566873630.cp
+.cpcache/868029096.cp
+.cpcache/4183786633.cp
+
+exec
+/bin/zsh -lc "cat .cpcache/3246607206.main; grep -l clj-kondo .cpcache/*.cp; cat collab/dao-postgraphics/1798262000*codex.prompt* | head -60; sed -n '145,254p;335,408p;454,493p;706,830p' src/cljc/datomworld/demo/earth_moon_host.cljc" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+-m
+cljd.build
+.cpcache/2410757473.cp
+.cpcache/868029096.cp
+You are the Lead System Architect (`docs/agents/roles/architect.md`) performing a read-only review of `feat/earth-moon-flow-dsl` in `/Users/sto/workspace/datomworld-earth-moon-flow` against `f9a2075de`.
+
+Do NOT edit any files or commit/merge/push.
+
+Scope:
+- `src/cljc/datomworld/demo/earth_moon_host.cljc`
+- `test/datomworld/demo/earth_moon_host_test.cljc`
+
+Goal:
+The Earth/Moon Boundary 1 pipeline in `earth_moon_host.cljc` (shared across JVM, Web CLJS, Flutter CLJD) was refactored to be declaratively wired through the `dao.stream.flow` surface DSL (`earth-moon-flow-surface` -> `flow/normalize-live` -> `flow/boot!` -> `flow/step!` -> `flow/close!`) with `::flow/single-writer? true` for both `:driver :session` and `:driver :yin-vm` (including `attach-vm-connection` UCF migration).
+
+Please:
+1. Inspect the git diff against `f9a2075de`.
+2. Independently run:
+   `clojure -M:test -n datomworld.demo.earth-moon-host-test -n datomworld.demo.earth-moon-session-test -n datomworld.demo.earth-moon-vm-test -n datomworld.demo.earth-moon-jvm-test -n datomworld.demo.earth-moon-mac-test -n datomworld.demo.earth-moon-input-test -n datomworld.demo.earth-moon-scene-test`
+   and `git diff --exit-code f9a2075de -- native/jolt-wgpu/`.
+3. Audit for architectural soundness, genuine Flow DSL usage (no dead parallel paths, no bypassed Flow runtime), `:cljd`-before-`:clj` portability, error/close semantics, and any P0/P1/P2/P3 defects.
+4. Conclude with an explicit `COMMIT SIGN-OFF: APPROVE` or `COMMIT SIGN-OFF: REJECT`.
+    (or (:dao.stream/cursor result)
+        (throw (ex-info "Cannot open request stream cursor" result)))))
+
+
+(defn- resettable-cursor-holder?
+  "True when `holder` supports the `reset!` that `pump!` performs on the
+   request cursor (an atom on every host)."
+  [holder]
+  #?(:cljd (instance? cljd.core/Atom holder)
+     :clj (instance? clojure.lang.IAtom holder)
+     :cljs (instance? cljs.core/Atom holder)))
+
+
+(defn- validate-request-cursor!
+  "Probe a supplied handoff cursor against `requests` without advancing it.
+   Rejects non-resettable holders and invalid, mismatched, or unrecoverable
+   cursors before the receiver boots or the predecessor is retired."
+  [requests cursor*]
+  (when-not (resettable-cursor-holder? cursor*)
+    (throw (ex-info "Supplied Earth/Moon request cursor holder must be a resettable atom"
+                    {:reason :invalid-request-cursor})))
+  (let [outcome (:dao.stream/outcome (stream/next requests @cursor*))]
+    (when-not (contains? #{:dao.stream/ok :dao.stream/blocked} outcome)
+      (throw (ex-info "Supplied Earth/Moon request cursor is invalid for the request stream"
+                      {:reason :invalid-request-cursor
+                       :outcome outcome})))))
+
+
+(defn- make-session-stage-step
+  "Build the Boundary 1 `:session` reducer stage for `dao.stream.flow`.
+   - `:facts` port: applies a Boundary 1 fact via `session/consume` and drives
+     the portable input runtime when `:ready`.
+   - `:commands` port: creates a Boundary 1 request via `session/request` and
+     emits it onto `:earth-moon/requests`.
+   Records any thrown exception in `stage-error*` and rethrows so Flow marks
+   the interpreter `:faulted`."
+  [stage-error*]
+  (fn [state {:keys [port value]}]
+    (try
+      (case port
+        :facts
+        (let [next-state (session/consume state value)
+              next-state (if (and (= :ready (:phase next-state)) (:input next-state))
+                           (update next-state :input
+                                   #(input/pump! (if (:runtime %) % (input/open-runtime! %))))
+                           next-state)]
+          {::flow/state next-state
+           ::flow/emit []})
+
+        :commands
+        (let [{:keys [op data]} value
+              [next-state req] (session/request state op data)]
+          {::flow/state next-state
+           ::flow/emit [req]})
+
+        {::flow/state state
+         ::flow/emit []})
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (when stage-error*
+          (vreset! stage-error* e))
+        (throw e)))))
+
+
+(def ^:private session-stage-step
+  (make-session-stage-step nil))
+
+
+(defn- make-vm-stage-step
+  "Build the Boundary 1 `:yin-vm` Flow reducer stage callable.
+   Steps `vm*` whenever a sanitized fact arrives on `:earth-moon/facts`, drains
+   any requests produced by `yin.vm` onto its internal `vm-requests` ringbuffer,
+   and returns them via `::flow/emit` so `dao.stream.flow` is the sole writer to
+   `:earth-moon/requests`. Records any thrown exception in `stage-error*` and
+   rethrows so Flow marks the interpreter `:faulted`."
+  [vm* vm-requests vm-req-cursor step-vm-fn vm-state-fn drain-fn stage-error* retired?*]
+  (fn [state _event]
+    (if (and retired?* @retired?*)
+      {::flow/state state
+       ::flow/emit []}
+      (try
+        (let [svm (swap! vm* step-vm-fn)
+              reqs (drain-fn vm-requests vm-req-cursor)]
+          {::flow/state (vm-state-fn svm)
+           ::flow/emit reqs})
+        (catch #?(:cljd Object :cljs :default :default Exception) e
+          (when stage-error*
+            (vreset! stage-error* e))
+          (throw e))))))
+
+
+(defn- rebind-vm-requests
+  "Replace `old-requests` with an internal `vm-requests` ringbuffer inside
+   `session-vm` so `yin.vm` writes only to `vm-requests` and `dao.stream.flow`
+   is the sole writer to `:earth-moon/requests`."
+  [session-vm old-requests vm-requests]
+  (let [rebind-resources (fn [resources]
+                           (if (map? resources)
+                             (reduce-kv (fn [m k v]
+                                          (assoc m k (if (identical? v old-requests)
+                                                       vm-requests
+                                                       v)))
+                                        {}
+                                        resources)
+                             resources))]
+    (cond-> (assoc session-vm :requests vm-requests)
+      (map? (:machine session-vm))
+      (update-in [:machine :resources] rebind-resources))))
+
+
+(defn- ring-stream-spec
+(defn- boot-flow!
+  "Normalize and boot the Earth/Moon Boundary 1 `dao.stream.flow` pipeline."
+  [{:keys [driver facts commands requests stage-fn init-state facts-anchor
+           stage-error* retired?*]
+    :or {driver :session}}]
+  (let [vm? (= :yin-vm driver)
+        facts-h (or facts (ring 64))
+        requests-h (or requests (ring 64))
+        commands-h (when-not vm? (or commands (ring 64)))
+        handles (cond-> {facts-stream-id facts-h
+                         requests-stream-id requests-h}
+                  commands-h (assoc commands-stream-id commands-h))
+        descriptors (into {} (map (fn [[sid h]] [sid (stream-descriptor h)])) handles)
+        by-identity (into {} (map (fn [[sid h]]
+                                    [(:dao.stream/identity (get descriptors sid)) h]))
+                          handles)
+        surface (earth-moon-flow-surface
+                  {:driver driver
+                   :stage-fn stage-fn
+                   :init-state init-state
+                   :descriptors descriptors
+                   :facts-anchor facts-anchor})
+        normalized (flow/normalize-live surface)]
+    (when-not (= ::flow/ok (::flow/outcome normalized))
+      (throw (ex-info "Failed to normalize Earth/Moon Boundary 1 flow" normalized)))
+    (let [ingress-ids (if vm?
+                        [facts-stream-id]
+                        [facts-stream-id commands-stream-id])
+          settlements (into {} (for [sid ingress-ids] [sid (memory-handle)]))
+          lifecycle (memory-handle)
+          booted (flow/boot!
+                   (:ir normalized)
+                   {:fns (:fns normalized)
+                    :lifecycle lifecycle
+                    :transports {rb/transport-type
+                                 {:retention-classes #{:evicting-snapshot
+                                                       :evicting-command-with-reconcile}
+                                  :clean-failure? true
+                                  :durable-identity? false
+                                  :immediately-readable? true
+                                  :requires-remote-evidence? false
+                                  :dao.stream/attach
+                                  (fn [env]
+                                    (if-let [h (get by-identity (:dao.stream/identity env))]
+                                      {:dao.stream/outcome :dao.stream/ok
+                                       :dao.stream/handle h}
+                                      {:dao.stream/outcome :dao.stream/not-found}))
+                                  :writers handles}}
+                    :boundary-writers (into {} (for [[sid s] settlements]
+                                                 [sid {:settlement-stream s}]))
+                    :max-events-per-tick 64
+                    :max-appends-per-tick 64
+                    :max-control-events-per-tick 16})]
+      (when-not (= ::flow/ok (::flow/outcome booted))
+        (throw (ex-info "Failed to boot Earth/Moon Boundary 1 flow" booted)))
+      (cond-> {:flow-surface surface
+               :flow-ir (:ir normalized)
+               :flow-runtime (atom (:runtime booted))
+               :flow-boundary (:boundary booted)
+               :flow-lifecycle lifecycle
+               :flow-settlements settlements
+               :flow-settled* (atom #{})
+               :flow-diagnostics (atom [])
+               :flow-stage-error* (or stage-error* (volatile! nil))
+               :flow-closed?* (atom false)
+               :flow-close-outcome (atom nil)
+               :retired?* (or retired?* (atom false))
+               :requests requests-h
+               :facts facts-h
+               :request-cursor (atom (get-in booted [:boundary requests-stream-id :cursor]))
+               :streams-closed?* (atom false)}
+        commands-h (assoc :commands commands-h)))))
+
+
+(defn- step-flow!
+  "Advance the booted Boundary 1 `dao.stream.flow` runtime until idle (bounded),
+   propagate interpreter faults and ringbuffer evictions, and synchronize
+   `:session` for `:driver :session`."
+  [{:keys [driver flow-runtime flow-diagnostics flow-stage-error*
+           flow-closed?* session] :as host}]
+  (ensure-not-retired! host)
+  (if (and flow-closed?* @flow-closed?*)
+    (do
+      (check-flow-fault! @flow-runtime flow-stage-error*)
+      (session-state host))
+    (do
+      (check-flow-fault! @flow-runtime flow-stage-error*)
+      (let [[rt diags] (loop [rt @flow-runtime
+                              steps 64
+                              diags []]
+                         (if (zero? steps)
+                           [rt diags]
+                           (let [{next-rt :runtime :keys [busy? diagnostics]} (flow/step! rt)
+                                 diags' (if (seq diagnostics)
+                                          (into diags diagnostics)
+                                          diags)]
+                             (if busy?
+                               (recur next-rt (dec steps) diags')
+                               [next-rt diags']))))
+            evictions (filterv #(or (= :evicted (::flow/reason %)) (:evicted? %)) diags)]
+        (reset! flow-runtime rt)
+        (when (and flow-diagnostics (seq diags))
+          (swap! flow-diagnostics into diags))
+        (when (and (= :session driver) session)
+          (reset! session (get-in rt [:interpreters session-stage-id :state])))
+        (when (seq evictions)
+          (throw (ex-info "Earth/Moon Boundary 1 stream evicted unread events"
+                          {:reason :evicted
+                           :evictions evictions
+                           :diagnostics diags})))
+        (check-flow-fault! rt flow-stage-error*)
+        (session-state host)))))
+
+
+(defn- close-flow!
+  "Drain unread facts, settle ingress streams, release the egress reader, and
+   close the live `dao.stream.flow` runtime via `flow/close!`. Idempotent once
+   `::flow/ok` is reached; remains retryable if settlement or `flow/close!`
+   returns `::flow/pending`."
+  [{:keys [driver streams-closed?* flow-closed?* flow-runtime flow-boundary
+           flow-settlements flow-settled* flow-diagnostics flow-stage-error*
+           flow-close-outcome requests facts session] :as host}]
+  (when-not (and streams-closed?* @streams-closed?*)
+    (let [primary* (volatile! nil)]
+      (if (retired? host)
+        (do
+          (close-private-resources! primary* host)
+          (when flow-closed?* (reset! flow-closed?* true))
+          (when streams-closed?* (reset! streams-closed?* true)))
+        (let [rt0 (some-> flow-runtime deref)
+              flow-requests (get-in rt0 [:streams requests-stream-id :handle])
+              flow-facts (get-in rt0 [:streams facts-stream-id :handle])]
+          (when rt0
+            ;; Drain any unread queued facts so final session state is preserved
+            ;; before flow/close! consumes and drops the runtime on ::flow/ok.
+            (when (and (not (and flow-closed?* @flow-closed?*))
+                       (not= :faulted (get-in rt0 [:interpreters session-stage-id :status]))
+                       (nil? (when flow-stage-error* @flow-stage-error*)))
+              (try
+                (step-flow! host)
+                (catch #?(:cljd Object :cljs :default :default Exception) e
+                  (record-error! primary* e))))
+            (let [rt1 (some-> flow-runtime deref)]
+              (doseq [[sid settlement] flow-settlements]
+                (when-not (and flow-settled* (contains? @flow-settled* sid))
+                  (try
+                    (when-let [h (get-in rt1 [:streams sid :handle])]
+                      (signal-settlement! settlement sid h)
+                      (when flow-settled*
+                        (swap! flow-settled* conj sid)))
+                    (catch #?(:cljd Object :cljs :default :default Exception) e
+                      (record-error! primary* e)))))
+              (when-let [reader (get-in flow-boundary [requests-stream-id :reader])]
+                (try
+                  (stream/close! reader)
+                  (catch #?(:cljd Object :cljs :default :default Exception) e
+                    (record-error! primary* e))))
+              (let [[final-rt outcome diags]
+                    (loop [rt rt1
+                           attempts 16
+                           diags []]
+                      (let [res (flow/close! rt)
+                            out (::flow/outcome res)
+                            diags' (if (seq (:diagnostics res))
+                                     (into diags (:diagnostics res))
+                                     diags)]
+                        (if (and (= ::flow/pending out) (> attempts 1))
+                          (recur (:runtime res) (dec attempts) diags')
+                          [(or (:runtime res) rt) out diags'])))]
+                (reset! flow-runtime final-rt)
+                (when (and flow-diagnostics (seq diags))
+                  (swap! flow-diagnostics into diags))
+                (when flow-close-outcome
+                  (reset! flow-close-outcome outcome))
+                (if (= ::flow/ok outcome)
+                  (do
+                    (when flow-closed?* (reset! flow-closed?* true))
+                    (when streams-closed?* (reset! streams-closed?* true))
+                    (when (and (= :session driver) session)
+                      (swap! session assoc :facts-ended? true))
+                    (close-private-resources! primary* host)
+                    (close-override-stream! primary* requests flow-requests)
+                    (close-override-stream! primary* facts flow-facts))
+                  (record-error! primary*
+                                 (ex-info "Earth/Moon Boundary 1 Flow close pending"
+                                          {:outcome outcome
+                                           :diagnostics diags}))))))))
+      (when-let [err @primary*]
+        (throw err)))))
+
+
+(defn close-connection!
+  "Close the Boundary 1 `dao.stream.flow` runtime and underlying ringbuffers,
+   cleaning up driver state. Guarantees all streams close even if input teardown
+   throws, preserving the original exception (secondary cleanup failures are
+   attached as suppressed)."
+  [{:keys [driver vm*] :as host}]
+  (if (= :yin-vm driver)
+    (let [primary (try
+                    (when-let [close-in (some-> vm* deref :close-input!)]
+                      (close-in))
+                    nil
+                    (catch #?(:cljd Object :cljs :default :default Exception) e
+                      e))
+          secondary (try
+                      (close-flow! host)
+                      nil
+                      (catch #?(:cljd Object :cljs :default :default Exception) e
+                        e))]
+      (when (and primary secondary)
+        (attach-suppressed! primary secondary))
+      (if-let [err (or primary secondary)]
+        (throw err)
+        (session-state host)))
+    (do
+      (close-flow! host)
+      (session-state host))))
+
+
+(defn- publish-fact-via-flow!
+  [{:keys [driver flow-boundary] :as host} fact]
+  (ensure-not-retired! host)
+  (let [payload (if (= :yin-vm driver)
+                  ((vm-fn 'sanitize-and-validate-fact) fact)
+                  fact)]
+    (append-ingress! flow-boundary facts-stream-id payload)
+    (step-flow! host)))
+
+
+(defn publish!
+  "Emit a fact onto the Boundary 1 `:earth-moon/facts` ingress stream and
+   advance the `dao.stream.flow` pipeline via `flow/step!`."
+  [{:keys [on-state] :as host} fact]
+  (ensure-not-retired! host)
+  (let [state (publish-fact-via-flow! host fact)]
+    (when on-state
+      (on-state state))
+    state))
+
+
+exec
+/bin/zsh -lc 'for f in .cpcache/*.main; do echo $f $(head -c 65 "$f"); done; head -25 docs/agents/roles/architect.md; git diff -U0 f9a2075de -- src/cljc/datomworld/demo/earth_moon_vm.cljc; git diff -U0 f9a2075de -- test/datomworld/demo/earth_moon_host_test.cljc src/cljc/datomworld/demo/earth_moon_host.cljc | grep -E '"'"'^(@@|[+-].*'"\\(deftest)'" in /Users/sto/workspace/datomworld-earth-moon-flow
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -m cognitect.test-runner -n datomworld.demo.earth-moon-host-test -n datomworld.demo.earth-moon-session-test -n datomworld.demo.earth-moon-vm-test -n datomworld.demo.earth-moon-jvm-test -n datomworld.demo.earth-moon-mac-test -n datomworld.demo.earth-moon-input-test -n datomworld.demo.earth-moon-scene-test' in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 6680ms:
+.cpcache/1387156596.main -m cljd.build
+.cpcache/2410757473.main -m clj-kondo.main
+.cpcache/2770481537.main -m yang-antlr-gen
+.cpcache/3246607206.main -m cljd.build
+.cpcache/3644903311.main -m cognitect.test-runner
+.cpcache/4183786633.main -m cognitect.test-runner
+.cpcache/868029096.main -m clj-kondo.main
+---
+description: Lead System Architect role definition for datom.world
+---
+
+# ROLE: Lead System Architect
+
+## Domain Scope
+
+- Foundational axioms, architectural invariants, and design contracts
+- Subsystem boundaries, interpreters, host isolation, and explicit causality
+- Cross-platform architecture, migration strategy, and compatibility boundaries
+- ADR coherence, domain vocabulary, and theoretical grounding where useful
+- Architecture review for high-risk or cross-cutting changes
+- Commit sign-off: the sign-off on completed, review-reconciled work that
+  authorizes the orchestrator to stage, commit, merge, and push it
+  (trivial direct edits are exempt; see
+  [`orchestrator.md`](orchestrator.md#coordination-contract))
+
+This role owns no permanent file list. Each task defines the artifacts it may
+inspect or change and any permitted expansion.
+
+## Core Responsibilities
+
+1. **Protect Invariants**: Strictly enforce the 6 non-negotiable invariants (no hidden global state, no implicit control flow, no raw callbacks, no shared mutable state, no layer collapsing, no assumed graphs).
+2. **Decompose Complexity**: When new requirements emerge, decompose them into append-only streams, explicit interpreters, and immutable datom representations.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-m1RoOpmD' (errno=Operation not permitted)
+2026-12-27 00:47:42.839 xcodebuild[90492:51880920]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:47:43.095 xcodebuild[90492:51880916] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-oqhDngJR' (errno=Operation not permitted)
+2026-12-27 00:47:43.884 xcodebuild[90495:51880990]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:47:44.184 xcodebuild[90495:51880987] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+diff --git a/src/cljc/datomworld/demo/earth_moon_vm.cljc b/src/cljc/datomworld/demo/earth_moon_vm.cljc
+index 3c0d96d07..cf77ec686 100644
+--- a/src/cljc/datomworld/demo/earth_moon_vm.cljc
++++ b/src/cljc/datomworld/demo/earth_moon_vm.cljc
+@@ -57,3 +57,5 @@
+-           (let [fact (stream/next! fc)
+-                 state2 (em/consume state1 fact)]
+-             (recur state2)))))))
++           (let [fact (stream/next! fc)]
++             (if (nil? fact)
++               state1
++               (let [state2 (em/consume state1 fact)]
++                 (recur state2)))))))))
+@@ -817,0 +820,18 @@
++(defn sanitize-and-validate-fact
++  "Project `fact` into strict `yin.vm/machine-data?` plain data and validate it
++   before stream admission. Rejects `nil` (or any payload that sanitizes to
++   `nil`) so ordinary facts can never be conflated with `:dao.stream/end`."
++  [fact]
++  (when (nil? fact)
++    (throw (ex-info "Earth/Moon VM fact must not be nil"
++                    {:reason :nil-fact})))
++  (let [clean (sanitize-fact fact)]
++    (when (nil? clean)
++      (throw (ex-info "Earth/Moon VM fact must not be nil"
++                      {:reason :nil-fact})))
++    (when-not (vm/machine-data? clean)
++      (throw (ex-info "Earth/Moon VM fact must be machine data"
++                      {:fact (when (map? clean) (:fact clean))})))
++    clean))
++
++
+@@ -822,4 +842 @@
+-  (let [clean (sanitize-fact fact)]
+-    (when-not (vm/machine-data? clean)
+-      (throw (ex-info "Earth/Moon VM fact must be machine data"
+-                      {:fact (:fact clean)})))
++  (let [clean (sanitize-and-validate-fact fact)]
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-PbKgt9re' (errno=Operation not permitted)
+2026-12-27 00:47:45.897 xcodebuild[90518:51881188]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:47:46.315 xcodebuild[90518:51881185] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-C831Zie0' (errno=Operation not permitted)
+2026-12-27 00:47:47.089 xcodebuild[90540:51881337]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:47:47.260 xcodebuild[90540:51881334] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+@@ -2,2 +2,2 @@
+@@ -12,0 +13,3 @@
+@@ -14,0 +18 @@
+@@ -42 +46 @@
+@@ -46,0 +51,5 @@
+@@ -67,2 +76,5 @@
+@@ -72,2 +84,5 @@
+@@ -82,0 +98,5 @@
+@@ -111,0 +132,7 @@
+@@ -121,0 +149,388 @@
+@@ -124,2 +539,3 @@
+@@ -132 +548,13 @@
+@@ -135,10 +563,54 @@
+@@ -148,6 +620,7 @@
+@@ -161,37 +634,108 @@
+@@ -199,9 +743,37 @@
+@@ -212,4 +784,5 @@
+@@ -224 +797 @@
+@@ -234,2 +807,12 @@
+@@ -239,10 +822,5 @@
+@@ -255,5 +833,10 @@
+@@ -260,0 +844 @@
+@@ -263,14 +847,32 @@
+@@ -281 +883 @@
+@@ -321,2 +923,3 @@
+@@ -328 +931,2 @@
+@@ -329,0 +934 @@
+@@ -358,4 +963,10 @@
+@@ -8,0 +9 @@
+@@ -459,7 +460,8 @@
+@@ -1230 +1232,2 @@
+@@ -1232,12 +1235,15 @@
+@@ -1281,7 +1287,11 @@
+@@ -1303,14 +1313,18 @@
+@@ -1328,3 +1342,2 @@
+@@ -1333 +1346,2 @@
+@@ -1335,8 +1349,229 @@
++   (deftest r3-ownership-transfer-linearization-and-cursor-validation
++   (deftest r4-handoff-busy-guard-and-cursor-holder-validation
+@@ -1346,0 +1582,70 @@
++   (deftest r5-nested-dispatch-keeps-ownership-fenced-until-outer-settlement
+@@ -1485,0 +1791,427 @@
++(deftest boundary1-flow-dsl-surface-and-runtime-lifecycle
++(deftest boundary1-flow-vm-requests-flow-through-out-port
++(deftest boundary1-flow-stage-fault-propagation
++(deftest boundary1-flow-retryable-close-and-drained-final-state
++(deftest boundary1-flow-eviction-surfaces-error
++   (deftest boundary1-flow-vm-admission-validation-and-safe-sender-close
++(deftest boundary1-flow-vm-rejects-nil-fact
+
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/2410757473.cp)" clojure.main -m clj-kondo.main --cache false --lint src/cljc/datomworld/demo/earth_moon_{host,vm}.cljc test/datomworld/demo/earth_moon_host_test.cljc; cljstyle check src/cljc/datomworld/demo/earth_moon_{host,vm}.cljc test/datomworld/demo/earth_moon_host_test.cljc; echo style=$?; git diff --check f9a2075de; echo diff=$?; git diff --exit-code f9a2075de -- native/jolt-wgpu/' in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 14808ms:
+Loading initial Timbre config from: :default
+linting took 1589ms, errors: 0, warnings: 0
+style=0
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-KSglpqRD' (errno=Operation not permitted)
+2026-12-27 00:48:03.849 xcodebuild[90704:51882234]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:48:04.155 xcodebuild[90704:51882231] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-gpyy7ULT' (errno=Operation not permitted)
+2026-12-27 00:48:05.000 xcodebuild[90707:51882285]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:48:05.198 xcodebuild[90707:51882284] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+diff=0
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-VjJdNDaO' (errno=Operation not permitted)
+2026-12-27 00:48:07.167 xcodebuild[90712:51882385]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:48:07.406 xcodebuild[90712:51882383] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-ebtFkYRa' (errno=Operation not permitted)
+2026-12-27 00:48:08.299 xcodebuild[90719:51882460]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 00:48:08.549 xcodebuild[90719:51882456] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+
+codex
+The busy check runs before cursor validation, Flow boot, and retirement. I’ll probe handoff both inside the nested callback and after it returns, then verify that a receiver can take over once Earth’s reply settles.
+exec
+/bin/zsh -lc 'java -XX:-UsePerfData -cp "$(cat .cpcache/3644903311.cp)" clojure.main -e '"'(require '\\''[datomworld.demo.earth-moon-host :as h] '\\''[datomworld.demo.earth-moon-vm :as v] '\\''[dao.jing.cbor :as c])
+(let [trace (atom []) receiver (atom nil)
+      migrate (fn [x] (let [s @(:vm* x)] (v/lower-session (merge (select-keys s [:source-index :semantic-template]) (select-keys x [:facts :requests]) {:kernel :register :wire (c/decode (c/encode (v/lift-session s)))}))))
+      transfer (fn [x] (try (reset"'! receiver (h/attach-vm-connection (migrate x) {:predecessor x :request-cursor (:request-cursor x) :interpret! (:interpret! x)})) :accepted (catch Exception e (:reason (ex-data e)))))
+      record (fn [x event] (swap! trace conj [event @(:dispatch-depth* x) (set (keys (:pending (h/session-state x))))]))
+      x (h/open-connection {:driver :yin-vm :vm-config {:mode :window :metrics {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0}}
+       :on-reply (fn [x r _] (when (= 3 (:id r)) (record x [:moon-callback (transfer x)])))
+       :interpret! (fn [x r] (record x (:id r)) (case (:op r)
+       :earth-moon/open {:status :ready :metrics (:metrics r)}
+       :earth-moon/read-asset (do (when (= :earth (:asset r)) (h/pump! x) (record x [:after-nested (transfer x)])) {:status :missing})
+       :earth-moon/render {:status :presented} :earth-moon/close {:status :closed}))})]
+(try (h/pump! x) (record x :done) (prn @trace)
+(let [s (h/session-state x)] (prn (select-keys s [:phase :pending :reply])) (assert (= [:ready {} 2 false 0] [(:phase s) (:pending s) (get-in s [:reply :id]) @(:retired?* x) @(:dispatch-depth* x)])))
+(assert (= [[:moon-callback :predecessor-busy] [:after-nested :predecessor-busy]] (mapv first (take 2 (drop 3 @trace)))))
+(assert (= :accepted (transfer x))) (h/tick! @receiver 100) (prn :receiver (select-keys (h/session-state @receiver) [:phase :pending :presented-count])) (assert (= 1 (:presented-count (h/session-state @receiver))))
+(finally (h/close-connection! x) (when @receiver (h/close-connection! @receiver)))))
+(shutdown-agents)'"'" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 7984ms:
+Loading initial Timbre config from: :default
+[[1 1 #{1}] [2 1 #{3 2}] [3 2 #{3 2}] [[:moon-callback :predecessor-busy] 1 #{2}] [[:after-nested :predecessor-busy] 1 #{2}] [:done 0 #{}]]
+{:phase :ready, :pending {}, :reply {:fact :earth-moon/reply, :id 2, :epoch 0, :status :missing}}
+:receiver {:phase :ready, :pending {}, :presented-count 1}
+
+exec
+/bin/zsh -lc "sed -n '266,326p;619,680p;940,994p' src/cljc/datomworld/demo/earth_moon_host.cljc; sed -n '1380,1450p' test/datomworld/demo/earth_moon_host_test.cljc; rg -n 'handoff|concurr|dispatch|serializ' collab/dao-postgraphics/1798265200*codex.findings*" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+(defn earth-moon-flow-surface
+  "Build the declarative `dao.stream.flow` surface document for the Earth/Moon
+   Boundary 1 pipeline.
+
+   Options:
+   - :driver        `:session` (default) or `:yin-vm`
+   - :stage-fn      reducer stage callable (defaults to `session-stage-step`)
+   - :init-state    initial reducer state (defaults to `(session/initial)`)
+   - :capacity      ringbuffer capacity for Boundary 1 streams (default 64)
+   - :descriptors   optional map `{stream-id descriptor}` to attach pre-created
+                    ringbuffer handles with `::flow/single-writer? true`
+   - :facts-anchor  optional `:dao.stream/anchor` for `:earth-moon/facts`"
+  ([] (earth-moon-flow-surface {}))
+  ([{:keys [driver stage-fn init-state capacity descriptors facts-anchor]
+     :or {driver :session
+          capacity 64}}]
+   (let [vm? (= :yin-vm driver)
+         facts-spec (ring-stream-spec :ingress
+                                      {:capacity capacity
+                                       :descriptor (get descriptors facts-stream-id)
+                                       :single-writer? true})
+         requests-spec (ring-stream-spec :egress
+                                         {:capacity capacity
+                                          :descriptor (get descriptors requests-stream-id)
+                                          :single-writer? true})
+         streams (cond-> {facts-stream-id facts-spec
+                          requests-stream-id requests-spec}
+                   (not vm?)
+                   (assoc commands-stream-id
+                          (ring-stream-spec :ingress
+                                            {:capacity capacity
+                                             :descriptor (get descriptors commands-stream-id)
+                                             :single-writer? true})))
+         facts-port (literal/stream-literal
+                      (cond-> {::flow/ref facts-stream-id
+                               ::flow/port :facts}
+                        facts-anchor (assoc :dao.stream/anchor facts-anchor)))
+         in-ports (if vm?
+                    [facts-port]
+                    [facts-port
+                     (literal/stream-literal {::flow/ref commands-stream-id
+                                              ::flow/port :commands})])
+         out-port (literal/stream-literal {::flow/ref requests-stream-id
+                                           ::flow/port :requests})]
+     {::flow/version 1
+      :streams streams
+      :interpreters
+      [(list '->
+             in-ports
+             (cond-> {:id session-stage-id
+                      :fn (or stage-fn session-stage-step)
+                      :reducer true
+                      :input :event
+                      :result :control
+                      :max-events-per-tick 64
+                      :max-appends-per-tick 64
+                      :init (or init-state (session/initial))}
+               (not vm?) (assoc :fan-in-order :round-robin))
+             out-port)]})))
+
+
+(defn open-connection
+  "Create a Boundary 1 Earth/Moon host connection wired declaratively via
+   `dao.stream.flow` over cap-64 ringbuffers. Pass `:driver :yin-vm` (with
+   optional `:vm-config`, `:vm-kernel`, or an existing `:session-vm`) to drive
+   the session loop inside linearized `yin.vm`; defaults to `:driver :session`.
+   Optional extra keys in `opts` are attached to the returned host map (e.g.
+   :interpret!, :on-state, :on-reply, :on-raw-reply, :throw-on-failure?,
+   :on-render-failure)."
+  ([] (open-connection {}))
+  ([{:keys [driver vm-config vm-kernel session-vm] :or {driver :session} :as opts}]
+   (when-not (contains? valid-drivers driver)
+     (throw (ex-info "Unsupported Earth/Moon host driver"
+                     {:driver driver :valid-drivers valid-drivers})))
+   (if (and (= :yin-vm driver) (some? session-vm))
+     (attach-vm-connection session-vm opts)
+     (if (= :yin-vm driver)
+       (let [facts (ring 64)
+             vm-requests (ring 64)
+             requests (ring 64)
+             vm-req-cursor (atom (oldest-request-cursor vm-requests))
+             make-vm (vm-fn 'make-session-vm)
+             step-vm-fn (vm-fn 'step-vm)
+             vm-state-fn (vm-fn 'session-state)
+             drain-fn (vm-fn 'drain-requests!)
+             svm (make-vm {:kernel (or vm-kernel :register)
+                           :facts facts
+                           :requests vm-requests
+                           :config (or vm-config {})})
+             vm* (atom svm)
+             stage-error* (volatile! nil)
+             retired?* (atom false)
+             booted (boot-flow! {:driver :yin-vm
+                                 :facts facts
+                                 :requests requests
+                                 :stage-fn (make-vm-stage-step vm* vm-requests vm-req-cursor
+                                                               step-vm-fn vm-state-fn drain-fn
+                                                               stage-error* retired?*)
+                                 :init-state (vm-state-fn svm)
+                                 :stage-error* stage-error*
+                                 :retired?* retired?*})
+             host (merge opts booted {:driver :yin-vm
+                                      :vm* vm*
+                                      :vm-requests vm-requests
+                                      :dispatch-depth* (atom 0)
+                                      :session (:state* @vm*)})]
+         ;; Flush any initial VM request (e.g. :earth-moon/open) through Flow's
+         ;; :earth-moon/requests out-port so Flow is the sole writer to requests.
+         (when (= :dao.stream/ok
+                  (:dao.stream/outcome (stream/next vm-requests @vm-req-cursor)))
+           (append-ingress! (:flow-boundary host) facts-stream-id {:fact :earth-moon/vm-boot})
+           (step-flow! host))
+         host)
+       (let [init-state (session/initial)
+             stage-error* (volatile! nil)
+             booted (boot-flow! {:driver :session
+                                 :stage-fn (make-session-stage-step stage-error*)
+                                 :init-state init-state
+                                 :stage-error* stage-error*})]
+         (merge opts booted {:driver :session
+                             :session (atom init-state)}))))))
+
+
+       (cond
+         (= :manual mode)
+         (do
+           (publish! h {:fact :earth-moon/command :op op :args (or data {})})
+           (pump! h)
+           (when (= op :earth-moon/close)
+             (close-connection! h))
+           (:reply (session-state h)))
+
+         (= op :earth-moon/close)
+         (do
+           (when-not (halted? h)
+             (let [state (session-state h)]
+               (when (= :ready (:phase state))
+                 (publish! h {:fact :earth-moon/stop :epoch (:epoch state)})
+                 (pump! h))))
+           (close-connection! h)
+           (:reply (session-state h)))
+
+         :else
+         (do
+           (pump! h)
+           (:reply (session-state h)))))
+     (do
+       (check-flow-fault! @flow-runtime flow-stage-error*)
+       ;; Validate request against current session state before ingress admission
+       ;; so a refused request (e.g. outside active session) throws cleanly to
+       ;; the caller without faulting the Flow interpreter stage.
+       (session/request (session-state host) op data)
+       (append-ingress! flow-boundary commands-stream-id {:op op :data data})
+       (step-flow! host)
+       (let [req-reader (get-in flow-boundary [requests-stream-id :reader])
+             result (stream/next req-reader @request-cursor)]
+         (when-not (= :dao.stream/ok (:dao.stream/outcome result))
+           (throw (ex-info "Earth/Moon request read failed" result)))
+         (reset! request-cursor (:dao.stream/cursor result))
+         (let [req (:dao.stream/value result)
+               reply (try
+                       (interpret! host req)
+                       (catch #?(:cljd Object :cljs :default :default Exception) e
+                         {:status :failed
+                          :message (or (ex-message e) (str e))
+                          :error e}))
+               settled (when reply
+                         (reply! host req reply))]
+           (when (= op :earth-moon/close)
+             (close-connection! host))
+           (when (and reply (= :failed (:status reply)))
+             (when (and (= op :earth-moon/render) on-render-failure)
+               (on-render-failure host req reply))
+             (when throw-on-failure?
+               (throw (ex-info (or (:message reply) "Earth/Moon host operation failed")
+                               (cond-> {:operation op :id (:id req)}
+                                 (:result reply) (assoc :result (:result reply)))
+                               (:error reply)))))
+         (let [seen* (atom [])
+               receiver* (atom nil)
+               interpret! (fn [_h {:keys [op id asset metrics]}]
+                            (swap! seen* conj [op id])
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/read-asset (if (= :earth asset) nil {:status :missing})
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h1 (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :metrics metrics-800}
+                     :interpret! interpret!
+                     :on-reply (fn [h {:keys [op]} _reply]
+                                 (when (= :earth-moon/open op)
+                                   (reset! receiver*
+                                           (host/attach-vm-connection (migrate h)
+                                                                      {:predecessor h
+                                                                       :request-cursor (:request-cursor h)
+                                                                       :interpret! interpret!}))))})]
+           (try
+             (host/pump! h1)
+             (is (= [[:earth-moon/open 1]] @seen*)
+                 "retired sender dispatches only :earth-moon/open, never the read-asset batch")
+             (is (true? @(:retired?* h1)))
+             (let [h2 @receiver*]
+               (try
+                 (is (identical? (:request-cursor h2) (:request-cursor h1))
+                     "receiver inherits the sender's transferred request cursor")
+                 (is (= #{2 3} (set (keys (:pending (host/session-state h2)))))
+                     "undispatched read-asset requests stay on :earth-moon/requests for the receiver")
+                 (host/pump! h2)
+                 (is (= [[:earth-moon/open 1]
+                         [:earth-moon/read-asset 2]
+                         [:earth-moon/read-asset 3]] @seen*)
+                     "receiver's transferred cursor dispatches the preserved requests exactly once")
+                 (is (= #{2} (set (keys (:pending (host/session-state h2)))))
+                     "only the async :earth read remains in flight")
+                 (host/reply! h2 (get-in (host/session-state h2) [:pending 2]) {:status :missing})
+                 (is (empty? (:pending (host/session-state h2))))
+                 (finally
+                   (host/close-connection! h2))))
+             (finally
+               (host/close-connection! h1)))))
+       (testing "R3 P1.2: attaching a second receiver to an already-retired predecessor is rejected"
+         (let [interpret! (fn [_h {:keys [op metrics]}]
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h1 (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                     :interpret! interpret!})]
+           (try
+             (host/pump! h1)
+             (host/tick! h1 100)
+             (is (= 1 (:presented-count (host/session-state h1))))
+             (let [h2 (host/attach-vm-connection (migrate h1) {:predecessor h1
+                                                               :interpret! interpret!})]
+               (try
+                 (is (true? @(:retired?* h1)))
+                 (let [ex (try
+                            (host/attach-vm-connection (migrate h1)
+                                                       {:predecessor h1
+                                                        :interpret! interpret!})
+                            nil
+                            (catch clojure.lang.ExceptionInfo e e))]
+                   (is (some? ex) "second ownership transfer must throw")
+                   (is (= :predecessor-already-retired (:reason (ex-data ex)))))
+                 (is (false? @(:retired?* h2)) "first receiver stays live")
+28:| P1 — Retired sender ingress and dispatch | **Partially resolved** |
+38:### P1 — In-progress pump continues dispatching after retirement
+42:`ensure-not-retired!` runs at entry to `pump!`, but retirement can occur during interpretation or reply handling. Subsequent loop iterations continue draining and dispatching requests.
+44:I reproduced this using a UCF handoff inside the open request's `:on-reply` handler.
+46:| Dispatched operation | Sender retired at dispatch |
+54:**Correction:** Recheck retirement before each drain and dispatch. Preserve undispatched requests across mid-batch handoff, or explicitly prevent ownership transfer while a dispatch batch is active.
+70:**Correction:** Commit handoff through an atomic, single-use ownership transition. Reject a previously transferred predecessor and release only the unsuccessful receiver's private resources.
+92:The remaining defects concern ownership transfer and dispatch linearization. They are independently reproducible despite the passing regression suite.
+
+exec
+/bin/zsh -lc "sed -n '770,821p' src/cljc/datomworld/demo/earth_moon_vm.cljc; rg -n 'retire-connection"'!'"' src test; date -u" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+                              (drag-move-packet? (peek acc))
+                              (drag-move-packet? pkt)
+                              (= (:id (peek acc)) id))
+                       (conj (pop acc) pkt)
+                       (conj acc pkt))]
+                 [next-acc next-contacts])))
+           [(conj acc pkt) contacts]))
+       [[] (set active-contacts)]
+       packets))))
+
+
+(def max-input-batch
+  "Maximum input packets published into `yin.vm` per call; overflow carries over
+   in arrival order to be serviced on subsequent ticks."
+  256)
+
+
+(defn bounded-input-batch
+  "Split queued carry-over plus newly arrived `packets` into a bounded FIFO
+   slice to publish now and the raw carry-over to retain for later ticks. Only
+   the slice being published (at most `max-input-batch`) is coalesced against
+   `active-contacts`; the carry-over stays in strict arrival order so a discrete
+   event never jumps ahead of un-flushed overflow moves. Services retained
+   backlog even when `packets` is empty."
+  [queued packets active-contacts]
+  (let [combined (into (vec queued) packets)
+        n (count combined)]
+    (if (> n max-input-batch)
+      {:to-send (coalesce-input-packets (subvec combined 0 max-input-batch) active-contacts)
+       :carry-over (subvec combined max-input-batch)}
+      {:to-send (coalesce-input-packets combined active-contacts)
+       :carry-over []})))
+
+
+(defn drain-requests!
+  "Read all pending Boundary 1 requests emitted by `yin.vm` onto `requests`
+   using `request-cursor*` atom. Returns a vector of request maps."
+  [requests request-cursor*]
+  (loop [out []]
+    (let [res (stream/next requests @request-cursor*)]
+      (case (:dao.stream/outcome res)
+        :dao.stream/ok
+        (do
+          (reset! request-cursor* (:dao.stream/cursor res))
+          (recur (conj out (:dao.stream/value res))))
+        :dao.stream/blocked out
+        :dao.stream/end out
+        (throw (ex-info "Earth/Moon VM request read failed" res))))))
+
+
+(defn sanitize-and-validate-fact
+  "Project `fact` into strict `yin.vm/machine-data?` plain data and validate it
+src/cljc/datomworld/demo/earth_moon_host.cljc:421:(defn retire-connection!
+src/cljc/datomworld/demo/earth_moon_host.cljc:597:           (when-not (retire-connection! pred)
+Sat Dec 26 17:48:43 UTC 2026
+
+exec
+/bin/zsh -lc "rg -n -A30 'defn-? sanitize-fact|defn-? sanitize-value' src/cljc/datomworld/demo/earth_moon_vm.cljc; sed -n '421,440p' src/cljc/datomworld/demo/earth_moon_host.cljc; ps -axo pid,ppid,etime,command | grep cognitect.test-runner | cut -c1-100 | head" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+141:(defn- sanitize-value
+142-  "Recursively project `v` into strict `yin.vm/machine-data?` plain data.
+143-   Non-portable host objects (byte arrays, exceptions, JS objects, functions,
+144-   atoms, metadata) are stripped."
+145-  [v]
+146-  (cond
+147-    (nil? v) nil
+148-    (bytes/bytes? v) dropped
+149-    (or (boolean? v) (number? v) (string? v) (keyword? v)) v
+150-    (symbol? v) (if (meta v) (with-meta v nil) v)
+151-    (map? v)
+152-    (reduce-kv (fn [acc k val]
+153-                 (let [k' (sanitize-value k)
+154-                       v' (sanitize-value val)]
+155-                   (if (and (not= dropped k') (not= dropped v'))
+156-                     (assoc acc k' v')
+157-                     acc)))
+158-               {}
+159-               v)
+160-    (vector? v)
+161-    (reduce (fn [acc item]
+162-              (let [x (sanitize-value item)]
+163-                (if (not= dropped x) (conj acc x) acc)))
+164-            []
+165-            v)
+166-    (set? v)
+167-    (reduce (fn [acc item]
+168-              (let [x (sanitize-value item)]
+169-                (if (not= dropped x) (conj acc x) acc)))
+170-            #{}
+171-            v)
+--
+211:(defn sanitize-fact
+212-  "Project a host Boundary 1 fact into strict `yin.vm/machine-data?` plain data
+213-   using explicit portable projections per fact kind. Raw binary/texture
+214-   payloads and host diagnostics (`:data`, `:pixels`, `:lowered`, `:error`,
+215-   `:texture`, `:facts`, `:result`) stay exclusively on the host."
+216-  [fact]
+217-  (if-not (map? fact)
+218-    (let [v (sanitize-value fact)]
+219-      (when (not= dropped v) v))
+220-    (case (:fact fact)
+221-      :earth-moon/surface
+222-      (-> {:fact :earth-moon/surface
+223-           :available? (boolean (:available? fact))}
+224-          (assoc-sanitized :epoch (:epoch fact))
+225-          (assoc-sanitized :metrics (:metrics fact)))
+226-
+227-      :earth-moon/tick
+228-      (cond-> (-> {:fact :earth-moon/tick}
+229-                  (assoc-sanitized :epoch (:epoch fact))
+230-                  (assoc-sanitized :time-ms (:time-ms fact)))
+231-        (contains? fact :scripted-seconds)
+232-        (assoc-sanitized :scripted-seconds (:scripted-seconds fact)))
+233-
+234-      :earth-moon/input
+235-      (-> {:fact :earth-moon/input}
+236-          (assoc-sanitized :epoch (:epoch fact))
+237-          (assoc-sanitized :packet (:packet fact)))
+238-
+239-      :earth-moon/stop
+240-      (-> {:fact :earth-moon/stop}
+241-          (assoc-sanitized :epoch (:epoch fact)))
+(defn retire-connection!
+  "Atomically retire a migrated `:yin-vm` sender connection exactly once so it
+   can no longer publish facts or drain requests, and subsequent
+   `close-connection!` closes only its private resources without replaying
+   receiver facts or closing shared streams. Returns true when this call
+   claimed the retirement, false when the connection was already retired."
+  [{:keys [retired?*]}]
+  (boolean (and retired?* (compare-and-set! retired?* false true))))
+
+
+(defn- append-ingress!
+  [flow-boundary sid value]
+  (let [writer (get-in flow-boundary [sid :writer])
+        result (stream/append! writer value)]
+    (when-not (= :dao.stream/ok (:dao.stream/outcome result))
+      (throw (ex-info "Earth/Moon stream rejected payload" result)))))
+
+
+(defn- check-flow-fault!
+  [rt stage-error*]
+zsh:1: operation not permitted: ps
+
+exec
+/bin/zsh -lc 'ps -axo pid,ppid,etime,command | grep cognitect.test-runner | cut -c1-120 | head' in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+90599 89325       01:12 java -XX:-UsePerfData -cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:bu
+91129 89325       00:00 /bin/zsh -c ps -axo pid,ppid,etime,command | grep cognitect.test-runner | cut -c1-120 | head
+91131 91129       00:00 grep cognitect.test-runner
+
+exec
+/bin/zsh -lc "rg -n 'sleep|timeout|dotimes|range [0-9]{3}|future|deref .*000' test/datomworld/demo/earth_moon_host_test.cljc; sed -n '243,260p' src/cljc/datomworld/demo/earth_moon_vm.cljc; cat .cpcache/3644903311.main; ls collab/dao-postgraphics/1798315000*" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+60:    (dotimes [i n]
+146:                 :sleep-fn (fn [] nil)
+203:                 :sleep-fn (fn [] nil)
+258:                 :sleep-fn (fn [] nil)
+346:                 :sleep-fn (fn [] nil)
+495:  (testing "1,000 submitted commands + 1,000 completion watermarks + send-sync! timeout retain 0 idle facts"
+499:          timeout-mode?* (atom false)
+505:                            (if @timeout-mode?*
+524:                 :sleep-fn (fn [] nil)
+527:      (dotimes [i 1000]
+533:      (is (= (vec (range 625 1001 25)) (mapv :dao.nao.wgpu/seq @(:diagnostics* ctx))))
+536:      ;; Verify send-sync! timeout also prunes its request-specific facts
+537:      (reset! timeout-mode?* true)
+541:                                  :dao.nao.wgpu/id :timeout-test})))
+571:                 :sleep-fn (fn [] nil)
+665:                 :sleep-fn (fn [] nil)
+743:                 :sleep-fn (fn [] nil)
+831:                 :sleep-fn (fn [] nil)
+914:                 :sleep-fn (fn [] nil)
+1727:                                 (mapcat (fn [i] [(move 1 i) (move 2 i)]) (range 150))
+1737:      (let [backlog (mapv (fn [i] (move 1 i)) (range 300))
+1745:      (let [packets (vec (concat [(down 1)] (map (fn [i] (move 1 i)) (range 300))))
+2027:        (dotimes [i 70]
+      :earth-moon/command
+      (let [args (sanitize-value (or (:args fact) {}))]
+        (-> {:fact :earth-moon/command
+             :args (if (map? args) args {})}
+            (assoc-sanitized :op (:op fact))))
+
+      ;; :earth-moon/reply or raw host reply maps (e.g. sanitize-vm-reply)
+      (project-reply fact))))
+
+
+(def ^:private max-gesture-dispatches 32)
+
+
+(defn- record-gesture-dispatches
+  "Append recognizer-produced gesture `events` to the bounded plain-data
+   `:vm/gesture-dispatches` log, tagging each with a monotonic `:vm/gesture-seq`
+   and retaining only the latest `max-gesture-dispatches`. This is the portable
+   observation surface for VM gesture telemetry (the mutable input runtime is
+-m
+cognitect.test-runner
+collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.prompt.md
+collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.stdout.log
+
+exec
+/bin/zsh -lc "ps -p 90599 -o pid,etime,time,%cpu,rss; sed -n '490,545p' test/datomworld/demo/earth_moon_host_test.cljc" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+  PID ELAPSED      TIME  %CPU    RSS
+90599   01:34   1:49.79  97.1 909296
+         (is (contains? (syms now-ms-form) '.-millisecondsSinceEpoch))
+         (is (contains? (syms now-us-form) '.-microsecondsSinceEpoch))))))
+
+
+(deftest r2-p1-2-bounded-boundary2-fact-retention
+  (testing "1,000 submitted commands + 1,000 completion watermarks + send-sync! timeout retain 0 idle facts"
+    (let [clock-us* (atom 0)
+          facts-atom (atom [])
+          completed-seq* (atom 0)
+          timeout-mode?* (atom false)
+          {:keys [device]}
+          (make-fake-device
+            {:facts-atom facts-atom
+             :on-append (fn [cmd f*]
+                          (let [req (:dao.nao.wgpu/request cmd)]
+                            (if @timeout-mode?*
+                              (do
+                                (swap! f* conj {:dao.nao.wgpu/event :dao.nao.wgpu/dispatched
+                                                :dao.nao.wgpu/request req})
+                                (stream/outcome-result :dao.stream/ok))
+                              (let [n (swap! completed-seq* inc)]
+                                (swap! f* conj
+                                       {:dao.nao.wgpu/event :dao.nao.wgpu/submitted
+                                        :dao.nao.wgpu/request req}
+                                       {:dao.nao.wgpu/event :dao.nao.wgpu/completed
+                                        :dao.nao.wgpu/watermark n})
+                                (when (zero? (mod n 25))
+                                  (swap! f* conj {:dao.nao.wgpu/event :dao.nao.wgpu/diagnostic
+                                                  :dao.nao.wgpu/seq n}))
+                                (stream/outcome-result :dao.stream/ok)))))})
+          gpu (host/make-offscreen-gpu
+                {:device device :facts facts-atom :refs (atom {}) :generation (atom 0)}
+                {:now-us-fn (fn [] @clock-us*)
+                 :poll-window-us 8000
+                 :sleep-fn (fn [] nil)
+                 :poll-fn (fn [_] (swap! clock-us* + 5000))})
+          ctx (:ctx gpu)]
+      (dotimes [i 1000]
+        (host/send-sync! ctx {:dao.nao.wgpu/op :dao.nao.wgpu/resource
+                              :dao.nao.wgpu/id i}))
+      (is (= 0 (count @facts-atom)) "Idle facts collector must retain 0 facts after 1,000 commands")
+      (is (= 1000 (:dao.nao.wgpu/watermark @(:last-completed* ctx))))
+      (is (= 16 (count @(:diagnostics* ctx))) "Non-request diagnostics must be strictly bounded")
+      (is (= (vec (range 625 1001 25)) (mapv :dao.nao.wgpu/seq @(:diagnostics* ctx))))
+      #?(:clj (is (not (instance? clojure.lang.APersistentVector$SubVector @(:diagnostics* ctx)))
+                  "Diagnostic tail must be materialized into a fresh PersistentVector"))
+      ;; Verify send-sync! timeout also prunes its request-specific facts
+      (reset! timeout-mode?* true)
+      (is (thrown-with-msg? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error)
+                            #"GPU command timed out"
+            (host/send-sync! ctx {:dao.nao.wgpu/op :dao.nao.wgpu/resource
+                                  :dao.nao.wgpu/id :timeout-test})))
+      (is (= 0 (count @facts-atom)) "Timed-out request facts must be pruned cleanly"))))
+
+
+(deftest r2-p2-2-deferred-render-failure-settlement
+
+exec
+/bin/zsh -lc 'sample 90599 1 10 -file /dev/stdout | head -40' in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 1466ms:
+Sampling process 90599 for 1 second with 10 milliseconds of run time between samples
+Sampling completed, processing symbols...
+Analysis of sampling java (pid 90599) every 10 milliseconds
+Process:         java [90599]
+Path:            /Users/USER/*/java
+Load Address:    0x1024d8000
+Identifier:      java
+Version:         21.0.2 (0)
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  codex [89325]
+Target Type:     live task
+
+Date/Time:       2026-12-27 00:49:31.132 +0700
+Launch Time:     2026-12-27 00:47:48.496 +0700
+OS Version:      macOS 26.7.3 (25G342)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         2.0G
+Physical footprint (peak):  2.0G
+Idle exit:                  untracked
+----
+
+Call graph:
+    85 Thread_51881526   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 85 start  (in dyld) + 6992  [0x18f6f14e4]
+    +   85 main  (in java) + 404  [0x1024dbbb0]
+    +     85 JLI_Launch  (in libjli.dylib) + 1128  [0x10251d2a0]
+    +       85 CreateExecutionEnvironment  (in libjli.dylib) + 400  [0x1025211b0]
+    +         85 _CFRunLoopRunSpecificWithOptions  (in CoreFoundation) + 532  [0x18fc4b508]
+    +           85 __CFRunLoopRun  (in CoreFoundation) + 1188  [0x18fb78a44]
+    +             85 __CFRunLoopServiceMachPort  (in CoreFoundation) + 160  [0x18fb7a158]
+    +               85 mach_msg  (in libsystem_kernel.dylib) + 24  [0x18fa78fc0]
+    +                 85 mach_msg_overwrite  (in libsystem_kernel.dylib) + 480  [0x18fa819c0]
+    +                   85 mach_msg2_internal  (in libsystem_kernel.dylib) + 76  [0x18fa8b5a4]
+    +                     85 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x18fa78c34]
+    85 Thread_51881528
+    + 85 thread_start  (in libsystem_pthread.dylib) + 8  [0x18fab7c1c]
+    +   85 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x18fabcc58]
+    +     85 apple_main  (in libjli.dylib) + 88  [0x102522148]
+    +       85 main  (in java) + 404  [0x1024dbbb0]
+
+codex
+My independent reproduction passed. Both handoff attempts returned `:predecessor-busy` at depth 1. Earth’s reply settled last, pending was empty, and a subsequent receiver presented a frame. Lint, style, and both Git checks passed. The seven-namespace JVM run is still active.
+exec
+/bin/zsh -lc "jcmd 90599 Thread.print | sed -n '/\"main\"/,/"'^$/p'"' | head -60" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 10569ms:
+com.sun.tools.attach.AttachNotSupportedException: Unable to open socket file /var/folders/n0/xl3_1xkn0yd5trpq843l81840000gn/T/.java_pid90599: target process 90599 doesn't respond within 10500ms or HotSpot VM not loaded
+	at jdk.attach/sun.tools.attach.VirtualMachineImpl.<init>(VirtualMachineImpl.java:95)
+	at jdk.attach/sun.tools.attach.AttachProviderImpl.attachVirtualMachine(AttachProviderImpl.java:58)
+	at jdk.attach/com.sun.tools.attach.VirtualMachine.attach(VirtualMachine.java:207)
+	at jdk.jcmd/sun.tools.jcmd.JCmd.executeCommandForPid(JCmd.java:113)
+	at jdk.jcmd/sun.tools.jcmd.JCmd.main(JCmd.java:97)
+
+ succeeded in 159016ms:
+Loading initial Timbre config from: :default
+
+Running tests in #{"test"}
+
+Testing datomworld.demo.earth-moon-host-test
+2026-12-27 00:49:48
+Full thread dump OpenJDK 64-Bit Server VM (21.0.2+13-58 mixed mode, sharing):
+
+Threads class SMR info:
+_java_thread_list=0x0000000149c26f10, length=10, elements={
+0x000000014a816000, 0x0000000139008a00, 0x000000014b015a00, 0x000000014b016200,
+0x000000014b896000, 0x000000014b016a00, 0x000000014b811200, 0x000000013900b400,
+0x000000014a822a00, 0x0000000129016400
+}
+
+"main" #1 [6659] prio=5 os_prio=31 cpu=108833.55ms elapsed=119.75s tid=0x000000014a816000 nid=6659 runnable  [0x000000016dbb2000]
+   java.lang.Thread.State: RUNNABLE
+	at clojure.lang.Cons.next(Cons.java:41)
+	at clojure.lang.RT.boundedLength(RT.java:1810)
+	at clojure.lang.AFn.applyToHelper(AFn.java:148)
+	at clojure.lang.RestFn.applyTo(RestFn.java:135)
+	at clojure.lang.Atom.swap(Atom.java:79)
+	at clojure.core$swap_BANG_.invokeStatic(core.clj:2372)
+	at clojure.core$swap_BANG_.doInvoke(core.clj:2362)
+	at clojure.lang.RestFn.invoke(RestFn.java:500)
+	at yin.vm.ucf.rows$spend_BANG_.invokeStatic(rows.cljc:242)
+	at yin.vm.ucf.rows$spend_BANG_.invoke(rows.cljc:240)
+	at yin.vm.ucf.rows$work_BANG_.invokeStatic(rows.cljc:261)
+	at yin.vm.ucf.rows$work_BANG_.invoke(rows.cljc:259)
+	at yin.vm.ucf.rows$depth_scan_BANG_.invokeStatic(rows.cljc:350)
+	at yin.vm.ucf.rows$depth_scan_BANG_.invoke(rows.cljc:330)
+	at yin.vm.ucf.rows$discovery_numbering.invokeStatic(rows.cljc:682)
+	at yin.vm.ucf.rows$discovery_numbering.invoke(rows.cljc:669)
+	at yin.vm.ucf.rows$canonical_numbering.invokeStatic(rows.cljc:718)
+	at yin.vm.ucf.rows$canonical_numbering.invoke(rows.cljc:708)
+	at yin.vm.ucf.rows$canonical_numbering.invokeStatic(rows.cljc:716)
+	at yin.vm.ucf.rows$canonical_numbering.invoke(rows.cljc:708)
+	at yin.vm.ucf.rows$emit.invokeStatic(rows.cljc:758)
+	at yin.vm.ucf.rows$emit.invoke(rows.cljc:752)
+	at yin.vm.ucf.rows$decode_STAR_$fn__31397.invoke(rows.cljc:985)
+	at yin.vm.ucf.rows$decode_STAR_.invokeStatic(rows.cljc:985)
+	at yin.vm.ucf.rows$decode_STAR_.invoke(rows.cljc:868)
+	at yin.vm.ucf.rows$decode.invokeStatic(rows.cljc:1007)
+	at yin.vm.ucf.rows$decode.invoke(rows.cljc:1003)
+	at yin.vm.semantic.layout$lower_task.invokeStatic(layout.cljc:1232)
+	at yin.vm.semantic.layout$lower_task.invoke(layout.cljc:1224)
+	at yin.vm.ucf.holder.kernel$lower_task.invokeStatic(kernel.cljc:49)
+	at yin.vm.ucf.holder.kernel$lower_task.invoke(kernel.cljc:46)
+	at datomworld.demo.earth_moon_vm$lower_session.invokeStatic(earth_moon_vm.cljc:699)
+	at datomworld.demo.earth_moon_vm$lower_session.invoke(earth_moon_vm.cljc:663)
+	at datomworld.demo.earth_moon_host_test$fn__34630.invokeStatic(earth_moon_host_test.cljc:1226)
+	at datomworld.demo.earth_moon_host_test$fn__34630.invoke(earth_moon_host_test.cljc:1186)
+	at clojure.test$test_var$fn__9898.invoke(test.clj:717)
+	at clojure.test$test_var.invokeStatic(test.clj:717)
+	at clojure.test$test_var.invoke(test.clj:708)
+	at clojure.test$test_vars$fn__9924$fn__9929.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars$fn__9924.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars.invokeStatic(test.clj:731)
+	at clojure.test$test_all_vars.invokeStatic(test.clj:737)
+	at clojure.test$test_ns.invokeStatic(test.clj:758)
+	at clojure.test$test_ns.invoke(test.clj:743)
+	at clojure.core$map$fn__5956.invoke(core.clj:2772)
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.realize(LazySeq.java:87)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.Cons.next(Cons.java:41)
+	at clojure.lang.RT.boundedLength(RT.java:1810)
+	at clojure.lang.RestFn.applyTo(RestFn.java:133)
+	at clojure.core$apply.invokeStatic(core.clj:669)
+	at clojure.test$run_tests.invokeStatic(test.clj:768)
+	at clojure.test$run_tests.doInvoke(test.clj:768)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.core$apply.invoke(core.clj:662)
+	at cognitect.test_runner$test.invokeStatic(test_runner.clj:74)
+	at cognitect.test_runner$test.invoke(test_runner.clj:62)
+	at cognitect.test_runner$_main.invokeStatic(test_runner.clj:127)
+	at cognitect.test_runner$_main.doInvoke(test_runner.clj:115)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.main$main_opt.invokeStatic(main.clj:515)
+	at clojure.main$main_opt.invoke(main.clj:511)
+	at clojure.main$main.invokeStatic(main.clj:665)
+	at clojure.main$main.doInvoke(main.clj:617)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.main.main(main.java:40)
+
+"Reference Handler" #9 [19971] daemon prio=10 os_prio=31 cpu=3.59ms elapsed=119.73s tid=0x0000000139008a00 nid=19971 waiting on condition  [0x000000016ed2e000]
+   java.lang.Thread.State: RUNNABLE
+	at java.lang.ref.Reference.waitForReferencePendingList(java.base@21.0.2/Native Method)
+	at java.lang.ref.Reference.processPendingReferences(java.base@21.0.2/Reference.java:246)
+	at java.lang.ref.Reference$ReferenceHandler.run(java.base@21.0.2/Reference.java:208)
+
+"Finalizer" #10 [19459] daemon prio=8 os_prio=31 cpu=0.07ms elapsed=119.73s tid=0x000000014b015a00 nid=19459 in Object.wait()  [0x000000016ef3a000]
+   java.lang.Thread.State: WAITING (on object monitor)
+	at java.lang.Object.wait0(java.base@21.0.2/Native Method)
+	- waiting on <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:366)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:339)
+	at java.lang.ref.NativeReferenceQueue.await(java.base@21.0.2/NativeReferenceQueue.java:48)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:158)
+	at java.lang.ref.NativeReferenceQueue.remove(java.base@21.0.2/NativeReferenceQueue.java:89)
+	- locked <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.ref.Finalizer$FinalizerThread.run(java.base@21.0.2/Finalizer.java:173)
+
+"Signal Dispatcher" #11 [19203] daemon prio=9 os_prio=31 cpu=0.08ms elapsed=119.73s tid=0x000000014b016200 nid=19203 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Service Thread" #12 [32515] daemon prio=9 os_prio=31 cpu=12.80ms elapsed=119.73s tid=0x000000014b896000 nid=32515 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Monitor Deflation Thread" #13 [22019] daemon prio=9 os_prio=31 cpu=5.17ms elapsed=119.73s tid=0x000000014b016a00 nid=22019 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"C2 CompilerThread0" #14 [31747] daemon prio=9 os_prio=31 cpu=12552.64ms elapsed=119.73s tid=0x000000014b811200 nid=31747 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"C1 CompilerThread0" #17 [22531] daemon prio=9 os_prio=31 cpu=2624.76ms elapsed=119.73s tid=0x000000013900b400 nid=22531 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"Notification Thread" #18 [31235] daemon prio=9 os_prio=31 cpu=0.04ms elapsed=119.72s tid=0x000000014a822a00 nid=31235 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Common-Cleaner" #19 [22787] daemon prio=8 os_prio=31 cpu=0.92ms elapsed=119.72s tid=0x0000000129016400 nid=22787 waiting on condition  [0x000000016fd8e000]
+   java.lang.Thread.State: TIMED_WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@21.0.2/Native Method)
+	- parking to wait for  <0x00000007002670e8> (a java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject)
+	at java.util.concurrent.locks.LockSupport.parkNanos(java.base@21.0.2/LockSupport.java:269)
+	at java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject.await(java.base@21.0.2/AbstractQueuedSynchronizer.java:1847)
+	at java.lang.ref.ReferenceQueue.await(java.base@21.0.2/ReferenceQueue.java:71)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:143)
+	at java.lang.ref.ReferenceQueue.remove(java.base@21.0.2/ReferenceQueue.java:218)
+	at jdk.internal.ref.CleanerImpl.run(java.base@21.0.2/CleanerImpl.java:140)
+	at java.lang.Thread.runWith(java.base@21.0.2/Thread.java:1596)
+	at java.lang.Thread.run(java.base@21.0.2/Thread.java:1583)
+	at jdk.internal.misc.InnocuousThread.run(java.base@21.0.2/InnocuousThread.java:186)
+
+"VM Thread" os_prio=31 cpu=173.08ms elapsed=119.74s tid=0x0000000149c1a6c0 nid=21507 runnable  
+
+"GC Thread#0" os_prio=31 cpu=1328.42ms elapsed=119.75s tid=0x0000000149b09ac0 nid=11011 runnable  
+
+"GC Thread#1" os_prio=31 cpu=1289.65ms elapsed=119.37s tid=0x0000000148f93310 nid=30467 runnable  
+
+"GC Thread#2" os_prio=31 cpu=1196.85ms elapsed=119.37s tid=0x0000000148f93d50 nid=29955 runnable  
+
+"GC Thread#3" os_prio=31 cpu=1317.11ms elapsed=119.37s tid=0x0000000148f94790 nid=29443 runnable  
+
+"GC Thread#4" os_prio=31 cpu=1240.85ms elapsed=119.37s tid=0x0000000148f951d0 nid=28931 runnable  
+
+"GC Thread#5" os_prio=31 cpu=1233.56ms elapsed=119.37s tid=0x0000000148f95f70 nid=23299 runnable  
+
+"GC Thread#6" os_prio=31 cpu=1251.13ms elapsed=118.84s tid=0x0000000148fe0700 nid=23811 runnable  
+
+"GC Thread#7" os_prio=31 cpu=1243.95ms elapsed=118.84s tid=0x0000000148fe0f30 nid=24323 runnable  
+
+"G1 Main Marker" os_prio=31 cpu=8.86ms elapsed=119.75s tid=0x0000000149b0a8f0 nid=15875 runnable  
+
+"G1 Conc#0" os_prio=31 cpu=582.79ms elapsed=119.75s tid=0x0000000149b0b690 nid=15107 runnable  
+
+"G1 Conc#1" os_prio=31 cpu=587.74ms elapsed=118.23s tid=0x0000000102e138f0 nid=24579 runnable  
+
+"G1 Refine#0" os_prio=31 cpu=58.91ms elapsed=119.75s tid=0x000000014b809e00 nid=14851 runnable  
+
+"G1 Service" os_prio=31 cpu=51.35ms elapsed=119.75s tid=0x0000000148f1e2f0 nid=11779 runnable  
+
+"VM Periodic Task Thread" os_prio=31 cpu=6.79ms elapsed=119.75s tid=0x0000000149c053d0 nid=13571 waiting on condition  
+
+JNI global refs: 11, weak refs: 0
+
+Heap
+ garbage-first heap   total 1052672K, used 535773K [0x0000000700000000, 0x0000000800000000)
+  region size 2048K, 165 young (337920K), 13 survivors (26624K)
+ Metaspace       used 73433K, committed 92352K, reserved 1179648K
+  class space    used 17900K, committed 24256K, reserved 1048576K
+
+
+Testing datomworld.demo.earth-moon-input-test
+
+Testing datomworld.demo.earth-moon-jvm-test
+
+Testing datomworld.demo.earth-moon-mac-test
+2026-12-27 00:49:53
+Full thread dump OpenJDK 64-Bit Server VM (21.0.2+13-58 mixed mode, sharing):
+
+Threads class SMR info:
+_java_thread_list=0x0000000149c26f10, length=10, elements={
+0x000000014a816000, 0x0000000139008a00, 0x000000014b015a00, 0x000000014b016200,
+0x000000014b896000, 0x000000014b016a00, 0x000000014b811200, 0x000000013900b400,
+0x000000014a822a00, 0x0000000129016400
+}
+
+"main" #1 [6659] prio=5 os_prio=31 cpu=113953.81ms elapsed=125.29s tid=0x000000014a816000 nid=6659 runnable  [0x000000016dbb2000]
+   java.lang.Thread.State: RUNNABLE
+	at datomworld.demo.earth_moon_mac$texture$iter__15159__15165$fn__15166$iter__15161__15167$fn__15168$fn__15169.invoke(earth_moon_mac.cljc:58)
+	at datomworld.demo.earth_moon_mac$texture$iter__15159__15165$fn__15166$iter__15161__15167$fn__15168.invoke(earth_moon_mac.cljc:49)
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.realize(LazySeq.java:87)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.RT.seq(RT.java:555)
+	at clojure.core$seq__5488.invokeStatic(core.clj:139)
+	at clojure.core$seq__5488.invoke(core.clj:139)
+	at datomworld.demo.earth_moon_mac$texture$iter__15159__15165$fn__15166.invoke(earth_moon_mac.cljc:49)
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.sval(LazySeq.java:62)
+	at clojure.lang.LazySeq.unwrap(LazySeq.java:75)
+	at clojure.lang.LazySeq.realize(LazySeq.java:91)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.RT.seq(RT.java:555)
+	at clojure.core$seq__5488.invokeStatic(core.clj:139)
+	at clojure.core$map$fn__5956.invoke(core.clj:2763)
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.realize(LazySeq.java:87)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.ChunkedCons.chunkedNext(ChunkedCons.java:61)
+	at clojure.lang.ChunkedCons.next(ChunkedCons.java:45)
+	at clojure.lang.RT.next(RT.java:733)
+	at clojure.core$next__5472.invokeStatic(core.clj:64)
+	at clojure.core$concat$cat__5581$fn__5582.invoke(core.clj:744)
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.realize(LazySeq.java:87)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.ChunkedCons.chunkedNext(ChunkedCons.java:61)
+	at clojure.lang.ChunkedCons.next(ChunkedCons.java:45)
+	at clojure.lang.PersistentVector.create(PersistentVector.java:83)
+	at clojure.lang.LazilyPersistentVector.create(LazilyPersistentVector.java:44)
+	at clojure.core$vec.invokeStatic(core.clj:379)
+	at clojure.core$vec.invoke(core.clj:369)
+	at datomworld.demo.payload$frozen.invokeStatic(payload.cljc:48)
+	at datomworld.demo.payload$frozen.invoke(payload.cljc:46)
+	at datomworld.demo.earth_moon_mac$texture.invokeStatic(earth_moon_mac.cljc:63)
+	at datomworld.demo.earth_moon_mac$texture.invoke(earth_moon_mac.cljc:47)
+	at datomworld.demo.earth_moon_mac_test$fn__37219.invokeStatic(earth_moon_mac_test.cljc:72)
+	at datomworld.demo.earth_moon_mac_test$fn__37219.invoke(earth_moon_mac_test.cljc:67)
+	at clojure.test$test_var$fn__9898.invoke(test.clj:717)
+	at clojure.test$test_var.invokeStatic(test.clj:717)
+	at clojure.test$test_var.invoke(test.clj:708)
+	at clojure.test$test_vars$fn__9924$fn__9929.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars$fn__9924.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars.invokeStatic(test.clj:731)
+	at clojure.test$test_all_vars.invokeStatic(test.clj:737)
+	at clojure.test$test_ns.invokeStatic(test.clj:758)
+	at clojure.test$test_ns.invoke(test.clj:743)
+	at clojure.core$map$fn__5956.invoke(core.clj:2772)
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.realize(LazySeq.java:87)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.Cons.next(Cons.java:41)
+	at clojure.lang.RT.next(RT.java:733)
+	at clojure.core$next__5472.invokeStatic(core.clj:64)
+	at clojure.core$reduce1.invokeStatic(core.clj:946)
+	at clojure.core$reduce1.invokeStatic(core.clj:936)
+	at clojure.core$merge_with.invokeStatic(core.clj:3083)
+	at clojure.core$merge_with.doInvoke(core.clj:3075)
+	at clojure.lang.RestFn.applyTo(RestFn.java:142)
+	at clojure.core$apply.invokeStatic(core.clj:669)
+	at clojure.test$run_tests.invokeStatic(test.clj:768)
+	at clojure.test$run_tests.doInvoke(test.clj:768)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.core$apply.invoke(core.clj:662)
+	at cognitect.test_runner$test.invokeStatic(test_runner.clj:74)
+	at cognitect.test_runner$test.invoke(test_runner.clj:62)
+	at cognitect.test_runner$_main.invokeStatic(test_runner.clj:127)
+	at cognitect.test_runner$_main.doInvoke(test_runner.clj:115)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.main$main_opt.invokeStatic(main.clj:515)
+	at clojure.main$main_opt.invoke(main.clj:511)
+	at clojure.main$main.invokeStatic(main.clj:665)
+	at clojure.main$main.doInvoke(main.clj:617)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.main.main(main.java:40)
+
+"Reference Handler" #9 [19971] daemon prio=10 os_prio=31 cpu=3.68ms elapsed=125.27s tid=0x0000000139008a00 nid=19971 waiting on condition  [0x000000016ed2e000]
+   java.lang.Thread.State: RUNNABLE
+	at java.lang.ref.Reference.waitForReferencePendingList(java.base@21.0.2/Native Method)
+	at java.lang.ref.Reference.processPendingReferences(java.base@21.0.2/Reference.java:246)
+	at java.lang.ref.Reference$ReferenceHandler.run(java.base@21.0.2/Reference.java:208)
+
+"Finalizer" #10 [19459] daemon prio=8 os_prio=31 cpu=0.07ms elapsed=125.27s tid=0x000000014b015a00 nid=19459 in Object.wait()  [0x000000016ef3a000]
+   java.lang.Thread.State: WAITING (on object monitor)
+	at java.lang.Object.wait0(java.base@21.0.2/Native Method)
+	- waiting on <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:366)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:339)
+	at java.lang.ref.NativeReferenceQueue.await(java.base@21.0.2/NativeReferenceQueue.java:48)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:158)
+	at java.lang.ref.NativeReferenceQueue.remove(java.base@21.0.2/NativeReferenceQueue.java:89)
+	- locked <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.ref.Finalizer$FinalizerThread.run(java.base@21.0.2/Finalizer.java:173)
+
+"Signal Dispatcher" #11 [19203] daemon prio=9 os_prio=31 cpu=0.20ms elapsed=125.27s tid=0x000000014b016200 nid=19203 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Service Thread" #12 [32515] daemon prio=9 os_prio=31 cpu=12.88ms elapsed=125.27s tid=0x000000014b896000 nid=32515 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Monitor Deflation Thread" #13 [22019] daemon prio=9 os_prio=31 cpu=5.42ms elapsed=125.27s tid=0x000000014b016a00 nid=22019 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"C2 CompilerThread0" #14 [31747] daemon prio=9 os_prio=31 cpu=12837.45ms elapsed=125.27s tid=0x000000014b811200 nid=31747 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   Compiling: 10279       4       dao.postgraphics.math$mat4_mul$iter__9777__9783$fn__9784$iter__9779__9785$fn__9786::invoke (548 bytes)
+
+"C1 CompilerThread0" #17 [22531] daemon prio=9 os_prio=31 cpu=2739.42ms elapsed=125.27s tid=0x000000013900b400 nid=22531 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"Notification Thread" #18 [31235] daemon prio=9 os_prio=31 cpu=0.04ms elapsed=125.26s tid=0x000000014a822a00 nid=31235 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Common-Cleaner" #19 [22787] daemon prio=8 os_prio=31 cpu=0.92ms elapsed=125.26s tid=0x0000000129016400 nid=22787 waiting on condition  [0x000000016fd8e000]
+   java.lang.Thread.State: TIMED_WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@21.0.2/Native Method)
+	- parking to wait for  <0x00000007002670e8> (a java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject)
+	at java.util.concurrent.locks.LockSupport.parkNanos(java.base@21.0.2/LockSupport.java:269)
+	at java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject.await(java.base@21.0.2/AbstractQueuedSynchronizer.java:1847)
+	at java.lang.ref.ReferenceQueue.await(java.base@21.0.2/ReferenceQueue.java:71)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:143)
+	at java.lang.ref.ReferenceQueue.remove(java.base@21.0.2/ReferenceQueue.java:218)
+	at jdk.internal.ref.CleanerImpl.run(java.base@21.0.2/CleanerImpl.java:140)
+	at java.lang.Thread.runWith(java.base@21.0.2/Thread.java:1596)
+	at java.lang.Thread.run(java.base@21.0.2/Thread.java:1583)
+	at jdk.internal.misc.InnocuousThread.run(java.base@21.0.2/InnocuousThread.java:186)
+
+"VM Thread" os_prio=31 cpu=180.22ms elapsed=125.28s tid=0x0000000149c1a6c0 nid=21507 runnable  
+
+"GC Thread#0" os_prio=31 cpu=1380.21ms elapsed=125.29s tid=0x0000000149b09ac0 nid=11011 runnable  
+
+"GC Thread#1" os_prio=31 cpu=1348.15ms elapsed=124.91s tid=0x0000000148f93310 nid=30467 runnable  
+
+"GC Thread#2" os_prio=31 cpu=1252.95ms elapsed=124.91s tid=0x0000000148f93d50 nid=29955 runnable  
+
+"GC Thread#3" os_prio=31 cpu=1374.82ms elapsed=124.91s tid=0x0000000148f94790 nid=29443 runnable  
+
+"GC Thread#4" os_prio=31 cpu=1296.71ms elapsed=124.91s tid=0x0000000148f951d0 nid=28931 runnable  
+
+"GC Thread#5" os_prio=31 cpu=1281.46ms elapsed=124.91s tid=0x0000000148f95f70 nid=23299 runnable  
+
+"GC Thread#6" os_prio=31 cpu=1315.82ms elapsed=124.38s tid=0x0000000148fe0700 nid=23811 runnable  
+
+"GC Thread#7" os_prio=31 cpu=1290.86ms elapsed=124.38s tid=0x0000000148fe0f30 nid=24323 runnable  
+
+"G1 Main Marker" os_prio=31 cpu=8.86ms elapsed=125.29s tid=0x0000000149b0a8f0 nid=15875 runnable  
+
+"G1 Conc#0" os_prio=31 cpu=582.79ms elapsed=125.29s tid=0x0000000149b0b690 nid=15107 runnable  
+
+"G1 Conc#1" os_prio=31 cpu=587.74ms elapsed=123.77s tid=0x0000000102e138f0 nid=24579 runnable  
+
+"G1 Refine#0" os_prio=31 cpu=61.49ms elapsed=125.29s tid=0x000000014b809e00 nid=14851 runnable  
+
+"G1 Service" os_prio=31 cpu=51.75ms elapsed=125.29s tid=0x0000000148f1e2f0 nid=11779 runnable  
+
+"VM Periodic Task Thread" os_prio=31 cpu=6.92ms elapsed=125.28s tid=0x0000000149c053d0 nid=13571 waiting on condition  
+
+JNI global refs: 12, weak refs: 1
+
+Heap
+ garbage-first heap   total 1052672K, used 403735K [0x0000000700000000, 0x0000000800000000)
+  region size 2048K, 45 young (92160K), 3 survivors (6144K)
+ Metaspace       used 73916K, committed 92864K, reserved 1179648K
+  class space    used 17900K, committed 24256K, reserved 1048576K
+
+
+Testing datomworld.demo.earth-moon-scene-test
+
+Testing datomworld.demo.earth-moon-session-test
+
+Testing datomworld.demo.earth-moon-vm-test
+2026-12-27 00:49:54
+Full thread dump OpenJDK 64-Bit Server VM (21.0.2+13-58 mixed mode, sharing):
+
+Threads class SMR info:
+_java_thread_list=0x0000000149c26f10, length=10, elements={
+0x000000014a816000, 0x0000000139008a00, 0x000000014b015a00, 0x000000014b016200,
+0x000000014b896000, 0x000000014b016a00, 0x000000014b811200, 0x000000013900b400,
+0x000000014a822a00, 0x0000000129016400
+}
+
+"main" #1 [6659] prio=5 os_prio=31 cpu=114982.12ms elapsed=126.39s tid=0x000000014a816000 nid=6659 runnable  [0x000000016dbb2000]
+   java.lang.Thread.State: RUNNABLE
+	at java.util.concurrent.locks.ReentrantReadWriteLock$Sync.tryAcquire(java.base@21.0.2/ReentrantReadWriteLock.java:407)
+	at java.util.concurrent.locks.AbstractQueuedSynchronizer.tryAcquireNanos(java.base@21.0.2/AbstractQueuedSynchronizer.java:1034)
+	at java.util.concurrent.locks.ReentrantReadWriteLock$WriteLock.tryLock(java.base@21.0.2/ReentrantReadWriteLock.java:1131)
+	at clojure.lang.LockingTransaction.tryWriteLock(LockingTransaction.java:117)
+	at clojure.lang.LockingTransaction.run(LockingTransaction.java:285)
+	at clojure.lang.LockingTransaction.runInTransaction(LockingTransaction.java:229)
+	at clojure.test$inc_report_counter.invokeStatic(test.clj:320)
+	at clojure.test$fn__9816.invokeStatic(test.clj:372)
+	at clojure.test$fn__9816.invoke(test.clj:372)
+	at clojure.lang.MultiFn.invoke(MultiFn.java:229)
+	at clojure.test$do_report.invokeStatic(test.clj:357)
+	at clojure.test$do_report.invoke(test.clj:351)
+	at datomworld.demo.earth_moon_vm_test$fn__38116$fn__38121$fn__38122.invoke(earth_moon_vm_test.cljc:70)
+	at datomworld.demo.earth_moon_vm_test$fn__38116$fn__38121.invoke(earth_moon_vm_test.cljc:70)
+	at datomworld.demo.earth_moon_vm_test$fn__38116.invokeStatic(earth_moon_vm_test.cljc:62)
+	at datomworld.demo.earth_moon_vm_test$fn__38116.invoke(earth_moon_vm_test.cljc:60)
+	at clojure.test$test_var$fn__9898.invoke(test.clj:717)
+	at clojure.test$test_var.invokeStatic(test.clj:717)
+	at clojure.test$test_var.invoke(test.clj:708)
+	at clojure.test$test_vars$fn__9924$fn__9929.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars$fn__9924.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars.invokeStatic(test.clj:731)
+	at clojure.test$test_all_vars.invokeStatic(test.clj:737)
+	at clojure.test$test_ns.invokeStatic(test.clj:758)
+	at clojure.test$test_ns.invoke(test.clj:743)
+	at clojure.core$map$fn__5956.invoke(core.clj:2772)
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.realize(LazySeq.java:87)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.Cons.next(Cons.java:41)
+	at clojure.lang.RT.next(RT.java:733)
+	at clojure.core$next__5472.invokeStatic(core.clj:64)
+	at clojure.core$reduce1.invokeStatic(core.clj:946)
+	at clojure.core$reduce1.invokeStatic(core.clj:936)
+	at clojure.core$merge_with.invokeStatic(core.clj:3083)
+	at clojure.core$merge_with.doInvoke(core.clj:3075)
+	at clojure.lang.RestFn.applyTo(RestFn.java:142)
+	at clojure.core$apply.invokeStatic(core.clj:669)
+	at clojure.test$run_tests.invokeStatic(test.clj:768)
+	at clojure.test$run_tests.doInvoke(test.clj:768)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.core$apply.invoke(core.clj:662)
+	at cognitect.test_runner$test.invokeStatic(test_runner.clj:74)
+	at cognitect.test_runner$test.invoke(test_runner.clj:62)
+	at cognitect.test_runner$_main.invokeStatic(test_runner.clj:127)
+	at cognitect.test_runner$_main.doInvoke(test_runner.clj:115)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.main$main_opt.invokeStatic(main.clj:515)
+	at clojure.main$main_opt.invoke(main.clj:511)
+	at clojure.main$main.invokeStatic(main.clj:665)
+	at clojure.main$main.doInvoke(main.clj:617)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.main.main(main.java:40)
+
+"Reference Handler" #9 [19971] daemon prio=10 os_prio=31 cpu=3.74ms elapsed=126.37s tid=0x0000000139008a00 nid=19971 waiting on condition  [0x000000016ed2e000]
+   java.lang.Thread.State: RUNNABLE
+	at java.lang.ref.Reference.waitForReferencePendingList(java.base@21.0.2/Native Method)
+	at java.lang.ref.Reference.processPendingReferences(java.base@21.0.2/Reference.java:246)
+	at java.lang.ref.Reference$ReferenceHandler.run(java.base@21.0.2/Reference.java:208)
+
+"Finalizer" #10 [19459] daemon prio=8 os_prio=31 cpu=0.07ms elapsed=126.37s tid=0x000000014b015a00 nid=19459 in Object.wait()  [0x000000016ef3a000]
+   java.lang.Thread.State: WAITING (on object monitor)
+	at java.lang.Object.wait0(java.base@21.0.2/Native Method)
+	- waiting on <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:366)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:339)
+	at java.lang.ref.NativeReferenceQueue.await(java.base@21.0.2/NativeReferenceQueue.java:48)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:158)
+	at java.lang.ref.NativeReferenceQueue.remove(java.base@21.0.2/NativeReferenceQueue.java:89)
+	- locked <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.ref.Finalizer$FinalizerThread.run(java.base@21.0.2/Finalizer.java:173)
+
+"Signal Dispatcher" #11 [19203] daemon prio=9 os_prio=31 cpu=0.27ms elapsed=126.37s tid=0x000000014b016200 nid=19203 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Service Thread" #12 [32515] daemon prio=9 os_prio=31 cpu=12.93ms elapsed=126.37s tid=0x000000014b896000 nid=32515 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Monitor Deflation Thread" #13 [22019] daemon prio=9 os_prio=31 cpu=5.46ms elapsed=126.37s tid=0x000000014b016a00 nid=22019 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"C2 CompilerThread0" #14 [31747] daemon prio=9 os_prio=31 cpu=13050.83ms elapsed=126.37s tid=0x000000014b811200 nid=31747 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"C1 CompilerThread0" #17 [22531] daemon prio=9 os_prio=31 cpu=2843.95ms elapsed=126.37s tid=0x000000013900b400 nid=22531 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"Notification Thread" #18 [31235] daemon prio=9 os_prio=31 cpu=0.04ms elapsed=126.36s tid=0x000000014a822a00 nid=31235 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Common-Cleaner" #19 [22787] daemon prio=8 os_prio=31 cpu=0.98ms elapsed=126.36s tid=0x0000000129016400 nid=22787 waiting on condition  [0x000000016fd8e000]
+   java.lang.Thread.State: TIMED_WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@21.0.2/Native Method)
+	- parking to wait for  <0x00000007002670e8> (a java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject)
+	at java.util.concurrent.locks.LockSupport.parkNanos(java.base@21.0.2/LockSupport.java:269)
+	at java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject.await(java.base@21.0.2/AbstractQueuedSynchronizer.java:1847)
+	at java.lang.ref.ReferenceQueue.await(java.base@21.0.2/ReferenceQueue.java:71)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:143)
+	at java.lang.ref.ReferenceQueue.remove(java.base@21.0.2/ReferenceQueue.java:218)
+	at jdk.internal.ref.CleanerImpl.run(java.base@21.0.2/CleanerImpl.java:140)
+	at java.lang.Thread.runWith(java.base@21.0.2/Thread.java:1596)
+	at java.lang.Thread.run(java.base@21.0.2/Thread.java:1583)
+	at jdk.internal.misc.InnocuousThread.run(java.base@21.0.2/InnocuousThread.java:186)
+
+"VM Thread" os_prio=31 cpu=182.54ms elapsed=126.39s tid=0x0000000149c1a6c0 nid=21507 runnable  
+
+"GC Thread#0" os_prio=31 cpu=1383.75ms elapsed=126.39s tid=0x0000000149b09ac0 nid=11011 runnable  
+
+"GC Thread#1" os_prio=31 cpu=1350.29ms elapsed=126.01s tid=0x0000000148f93310 nid=30467 runnable  
+
+"GC Thread#2" os_prio=31 cpu=1255.68ms elapsed=126.01s tid=0x0000000148f93d50 nid=29955 runnable  
+
+"GC Thread#3" os_prio=31 cpu=1376.12ms elapsed=126.01s tid=0x0000000148f94790 nid=29443 runnable  
+
+"GC Thread#4" os_prio=31 cpu=1298.41ms elapsed=126.01s tid=0x0000000148f951d0 nid=28931 runnable  
+
+"GC Thread#5" os_prio=31 cpu=1283.66ms elapsed=126.01s tid=0x0000000148f95f70 nid=23299 runnable  
+
+"GC Thread#6" os_prio=31 cpu=1318.24ms elapsed=125.48s tid=0x0000000148fe0700 nid=23811 runnable  
+
+"GC Thread#7" os_prio=31 cpu=1292.39ms elapsed=125.48s tid=0x0000000148fe0f30 nid=24323 runnable  
+
+"G1 Main Marker" os_prio=31 cpu=8.86ms elapsed=126.39s tid=0x0000000149b0a8f0 nid=15875 runnable  
+
+"G1 Conc#0" os_prio=31 cpu=582.79ms elapsed=126.39s tid=0x0000000149b0b690 nid=15107 runnable  
+
+"G1 Conc#1" os_prio=31 cpu=587.74ms elapsed=124.87s tid=0x0000000102e138f0 nid=24579 runnable  
+
+"G1 Refine#0" os_prio=31 cpu=61.87ms elapsed=126.39s tid=0x000000014b809e00 nid=14851 runnable  
+
+"G1 Service" os_prio=31 cpu=51.80ms elapsed=126.39s tid=0x0000000148f1e2f0 nid=11779 runnable  
+
+"VM Periodic Task Thread" os_prio=31 cpu=6.92ms elapsed=126.39s tid=0x0000000149c053d0 nid=13571 waiting on condition  
+
+JNI global refs: 11, weak refs: 0
+
+Heap
+ garbage-first heap   total 1052672K, used 465028K [0x0000000700000000, 0x0000000800000000)
+  region size 2048K, 75 young (153600K), 1 survivors (2048K)
+ Metaspace       used 74218K, committed 93248K, reserved 1179648K
+  class space    used 17901K, committed 24256K, reserved 1048576K
+
+2026-12-27 00:49:56
+Full thread dump OpenJDK 64-Bit Server VM (21.0.2+13-58 mixed mode, sharing):
+
+Threads class SMR info:
+_java_thread_list=0x0000000149c26f10, length=10, elements={
+0x000000014a816000, 0x0000000139008a00, 0x000000014b015a00, 0x000000014b016200,
+0x000000014b896000, 0x000000014b016a00, 0x000000014b811200, 0x000000013900b400,
+0x000000014a822a00, 0x0000000129016400
+}
+
+"main" #1 [6659] prio=5 os_prio=31 cpu=116080.66ms elapsed=127.60s tid=0x000000014a816000 nid=6659 runnable  [0x000000016dbb2000]
+   java.lang.Thread.State: RUNNABLE
+	at yin.vm.ucf.rows$depth_scan_BANG_.invokeStatic(rows.cljc:387)
+	at yin.vm.ucf.rows$depth_scan_BANG_.invoke(rows.cljc:330)
+	at yin.vm.ucf.rows$discovery_numbering.invokeStatic(rows.cljc:682)
+	at yin.vm.ucf.rows$discovery_numbering.invoke(rows.cljc:669)
+	at yin.vm.ucf.rows$canonical_numbering.invokeStatic(rows.cljc:718)
+	at yin.vm.ucf.rows$canonical_numbering.invoke(rows.cljc:708)
+	at yin.vm.ucf.rows$canonical_numbering.invokeStatic(rows.cljc:716)
+	at yin.vm.ucf.rows$canonical_numbering.invoke(rows.cljc:708)
+	at yin.vm.ucf.rows$emit.invokeStatic(rows.cljc:758)
+	at yin.vm.ucf.rows$emit.invoke(rows.cljc:752)
+	at yin.vm.ucf.rows$lift_task.invokeStatic(rows.cljc:1905)
+	at yin.vm.ucf.rows$lift_task.invoke(rows.cljc:1860)
+	at yin.vm.semantic.layout$lift_task.invokeStatic(layout.cljc:985)
+	at yin.vm.semantic.layout$lift_task.invoke(layout.cljc:979)
+	at yin.vm.ucf.holder.kernel$lift_task.invokeStatic(kernel.cljc:39)
+	at yin.vm.ucf.holder.kernel$lift_task.invoke(kernel.cljc:26)
+	at datomworld.demo.earth_moon_vm$lift_session.invokeStatic(earth_moon_vm.cljc:660)
+	at datomworld.demo.earth_moon_vm$lift_session.invoke(earth_moon_vm.cljc:642)
+	at datomworld.demo.earth_moon_vm$lift_session.invokeStatic(earth_moon_vm.cljc:647)
+	at datomworld.demo.earth_moon_vm$lift_session.invoke(earth_moon_vm.cljc:642)
+	at datomworld.demo.earth_moon_vm_test$fn__38569$run_gesture__38611.invoke(earth_moon_vm_test.cljc:415)
+	at datomworld.demo.earth_moon_vm_test$fn__38569.invokeStatic(earth_moon_vm_test.cljc:458)
+	at datomworld.demo.earth_moon_vm_test$fn__38569.invoke(earth_moon_vm_test.cljc:379)
+	at clojure.test$test_var$fn__9898.invoke(test.clj:717)
+	at clojure.test$test_var.invokeStatic(test.clj:717)
+	at clojure.test$test_var.invoke(test.clj:708)
+	at clojure.test$test_vars$fn__9924$fn__9929.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars$fn__9924.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars.invokeStatic(test.clj:731)
+	at clojure.test$test_all_vars.invokeStatic(test.clj:737)
+	at clojure.test$test_ns.invokeStatic(test.clj:758)
+	at clojure.test$test_ns.invoke(test.clj:743)
+	at clojure.core$map$fn__5956.invoke(core.clj:2772)
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.realize(LazySeq.java:87)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.Cons.next(Cons.java:41)
+	at clojure.lang.RT.next(RT.java:733)
+	at clojure.core$next__5472.invokeStatic(core.clj:64)
+	at clojure.core$reduce1.invokeStatic(core.clj:946)
+	at clojure.core$reduce1.invokeStatic(core.clj:936)
+	at clojure.core$merge_with.invokeStatic(core.clj:3083)
+	at clojure.core$merge_with.doInvoke(core.clj:3075)
+	at clojure.lang.RestFn.applyTo(RestFn.java:142)
+	at clojure.core$apply.invokeStatic(core.clj:669)
+	at clojure.test$run_tests.invokeStatic(test.clj:768)
+	at clojure.test$run_tests.doInvoke(test.clj:768)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.core$apply.invoke(core.clj:662)
+	at cognitect.test_runner$test.invokeStatic(test_runner.clj:74)
+	at cognitect.test_runner$test.invoke(test_runner.clj:62)
+	at cognitect.test_runner$_main.invokeStatic(test_runner.clj:127)
+	at cognitect.test_runner$_main.doInvoke(test_runner.clj:115)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.main$main_opt.invokeStatic(main.clj:515)
+	at clojure.main$main_opt.invoke(main.clj:511)
+	at clojure.main$main.invokeStatic(main.clj:665)
+	at clojure.main$main.doInvoke(main.clj:617)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.main.main(main.java:40)
+
+"Reference Handler" #9 [19971] daemon prio=10 os_prio=31 cpu=3.81ms elapsed=127.58s tid=0x0000000139008a00 nid=19971 waiting on condition  [0x000000016ed2e000]
+   java.lang.Thread.State: RUNNABLE
+	at java.lang.ref.Reference.waitForReferencePendingList(java.base@21.0.2/Native Method)
+	at java.lang.ref.Reference.processPendingReferences(java.base@21.0.2/Reference.java:246)
+	at java.lang.ref.Reference$ReferenceHandler.run(java.base@21.0.2/Reference.java:208)
+
+"Finalizer" #10 [19459] daemon prio=8 os_prio=31 cpu=0.07ms elapsed=127.58s tid=0x000000014b015a00 nid=19459 in Object.wait()  [0x000000016ef3a000]
+   java.lang.Thread.State: WAITING (on object monitor)
+	at java.lang.Object.wait0(java.base@21.0.2/Native Method)
+	- waiting on <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:366)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:339)
+	at java.lang.ref.NativeReferenceQueue.await(java.base@21.0.2/NativeReferenceQueue.java:48)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:158)
+	at java.lang.ref.NativeReferenceQueue.remove(java.base@21.0.2/NativeReferenceQueue.java:89)
+	- locked <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.ref.Finalizer$FinalizerThread.run(java.base@21.0.2/Finalizer.java:173)
+
+"Signal Dispatcher" #11 [19203] daemon prio=9 os_prio=31 cpu=0.32ms elapsed=127.58s tid=0x000000014b016200 nid=19203 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Service Thread" #12 [32515] daemon prio=9 os_prio=31 cpu=12.98ms elapsed=127.58s tid=0x000000014b896000 nid=32515 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Monitor Deflation Thread" #13 [22019] daemon prio=9 os_prio=31 cpu=5.52ms elapsed=127.58s tid=0x000000014b016a00 nid=22019 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"C2 CompilerThread0" #14 [31747] daemon prio=9 os_prio=31 cpu=13499.15ms elapsed=127.58s tid=0x000000014b811200 nid=31747 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"C1 CompilerThread0" #17 [22531] daemon prio=9 os_prio=31 cpu=2998.89ms elapsed=127.58s tid=0x000000013900b400 nid=22531 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"Notification Thread" #18 [31235] daemon prio=9 os_prio=31 cpu=0.04ms elapsed=127.57s tid=0x000000014a822a00 nid=31235 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Common-Cleaner" #19 [22787] daemon prio=8 os_prio=31 cpu=0.98ms elapsed=127.57s tid=0x0000000129016400 nid=22787 waiting on condition  [0x000000016fd8e000]
+   java.lang.Thread.State: TIMED_WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@21.0.2/Native Method)
+	- parking to wait for  <0x00000007002670e8> (a java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject)
+	at java.util.concurrent.locks.LockSupport.parkNanos(java.base@21.0.2/LockSupport.java:269)
+	at java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject.await(java.base@21.0.2/AbstractQueuedSynchronizer.java:1847)
+	at java.lang.ref.ReferenceQueue.await(java.base@21.0.2/ReferenceQueue.java:71)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:143)
+	at java.lang.ref.ReferenceQueue.remove(java.base@21.0.2/ReferenceQueue.java:218)
+	at jdk.internal.ref.CleanerImpl.run(java.base@21.0.2/CleanerImpl.java:140)
+	at java.lang.Thread.runWith(java.base@21.0.2/Thread.java:1596)
+	at java.lang.Thread.run(java.base@21.0.2/Thread.java:1583)
+	at jdk.internal.misc.InnocuousThread.run(java.base@21.0.2/InnocuousThread.java:186)
+
+"VM Thread" os_prio=31 cpu=185.31ms elapsed=127.59s tid=0x0000000149c1a6c0 nid=21507 runnable  
+
+"GC Thread#0" os_prio=31 cpu=1385.98ms elapsed=127.60s tid=0x0000000149b09ac0 nid=11011 runnable  
+
+"GC Thread#1" os_prio=31 cpu=1352.48ms elapsed=127.22s tid=0x0000000148f93310 nid=30467 runnable  
+
+"GC Thread#2" os_prio=31 cpu=1258.85ms elapsed=127.22s tid=0x0000000148f93d50 nid=29955 runnable  
+
+"GC Thread#3" os_prio=31 cpu=1378.57ms elapsed=127.22s tid=0x0000000148f94790 nid=29443 runnable  
+
+"GC Thread#4" os_prio=31 cpu=1301.13ms elapsed=127.22s tid=0x0000000148f951d0 nid=28931 runnable  
+
+"GC Thread#5" os_prio=31 cpu=1287.68ms elapsed=127.22s tid=0x0000000148f95f70 nid=23299 runnable  
+
+"GC Thread#6" os_prio=31 cpu=1320.08ms elapsed=126.69s tid=0x0000000148fe0700 nid=23811 runnable  
+
+"GC Thread#7" os_prio=31 cpu=1296.50ms elapsed=126.69s tid=0x0000000148fe0f30 nid=24323 runnable  
+
+"G1 Main Marker" os_prio=31 cpu=8.86ms elapsed=127.60s tid=0x0000000149b0a8f0 nid=15875 runnable  
+
+"G1 Conc#0" os_prio=31 cpu=582.79ms elapsed=127.60s tid=0x0000000149b0b690 nid=15107 runnable  
+
+"G1 Conc#1" os_prio=31 cpu=587.74ms elapsed=126.08s tid=0x0000000102e138f0 nid=24579 runnable  
+
+"G1 Refine#0" os_prio=31 cpu=62.34ms elapsed=127.60s tid=0x000000014b809e00 nid=14851 runnable  
+
+"G1 Service" os_prio=31 cpu=51.86ms elapsed=127.60s tid=0x0000000148f1e2f0 nid=11779 runnable  
+
+"VM Periodic Task Thread" os_prio=31 cpu=6.92ms elapsed=127.59s tid=0x0000000149c053d0 nid=13571 waiting on condition  
+
+JNI global refs: 11, weak refs: 0
+
+Heap
+ garbage-first heap   total 1052672K, used 801075K [0x0000000700000000, 0x0000000800000000)
+  region size 2048K, 239 young (489472K), 1 survivors (2048K)
+ Metaspace       used 74463K, committed 93504K, reserved 1179648K
+  class space    used 17901K, committed 24256K, reserved 1048576K
+
+2026-12-27 00:49:57
+Full thread dump OpenJDK 64-Bit Server VM (21.0.2+13-58 mixed mode, sharing):
+
+Threads class SMR info:
+_java_thread_list=0x0000000149c26f10, length=10, elements={
+0x000000014a816000, 0x0000000139008a00, 0x000000014b015a00, 0x000000014b016200,
+0x000000014b896000, 0x000000014b016a00, 0x000000014b811200, 0x000000013900b400,
+0x000000014a822a00, 0x0000000129016400
+}
+
+"main" #1 [6659] prio=5 os_prio=31 cpu=117256.75ms elapsed=128.91s tid=0x000000014a816000 nid=6659 runnable  [0x000000016dbaf000]
+   java.lang.Thread.State: RUNNABLE
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.realize(LazySeq.java:87)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.ChunkedCons.chunkedNext(ChunkedCons.java:61)
+	at clojure.lang.ChunkedCons.next(ChunkedCons.java:45)
+	at clojure.lang.RT.next(RT.java:733)
+	at clojure.core$next__5472.invokeStatic(core.clj:64)
+	at clojure.core$str$fn__5552.invoke(core.clj:559)
+	at clojure.core$str.invokeStatic(core.clj:557)
+	at clojure.core$str.doInvoke(core.clj:546)
+	at clojure.lang.RestFn.applyTo(RestFn.java:142)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.core$apply.invoke(core.clj:662)
+	at dao.host.float$word_hex.invokeStatic(float.cljc:67)
+	at dao.host.float$word_hex.invoke(float.cljc:64)
+	at dao.host.float$float64__GT_bits.invokeStatic(float.cljc:81)
+	at dao.host.float$float64__GT_bits.invoke(float.cljc:76)
+	at dao.jing.cbor$float_bytes.invokeStatic(cbor.cljc:714)
+	at dao.jing.cbor$float_bytes.invoke(cbor.cljc:710)
+	at dao.jing.cbor$number_bytes.invokeStatic(cbor.cljc:732)
+	at dao.jing.cbor$number_bytes.invoke(cbor.cljc:723)
+	at dao.jing.cbor$value_bytes.invokeStatic(cbor.cljc:898)
+	at dao.jing.cbor$value_bytes.invoke(cbor.cljc:874)
+	at dao.jing.cbor$value_bytes$fn__6153$fn__6154.invoke(cbor.cljc:903)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$value_bytes$fn__6153.invoke(cbor.cljc:903)
+	at dao.jing.cbor$meta_bytes.invokeStatic(cbor.cljc:835)
+	at dao.jing.cbor$meta_bytes.invoke(cbor.cljc:825)
+	at dao.jing.cbor$value_bytes.invokeStatic(cbor.cljc:901)
+	at dao.jing.cbor$value_bytes.invoke(cbor.cljc:874)
+	at dao.jing.cbor$value_bytes$fn__6153$fn__6154.invoke(cbor.cljc:903)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$value_bytes$fn__6153.invoke(cbor.cljc:903)
+	at dao.jing.cbor$meta_bytes.invokeStatic(cbor.cljc:835)
+	at dao.jing.cbor$meta_bytes.invoke(cbor.cljc:825)
+	at dao.jing.cbor$value_bytes.invokeStatic(cbor.cljc:901)
+	at dao.jing.cbor$value_bytes.invoke(cbor.cljc:874)
+	at dao.jing.cbor$sorted_members_bytes$fn__6113.invoke(cbor.cljc:780)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.core.protocols$fn__8279.invokeStatic(protocols.clj:167)
+	at clojure.core.protocols$fn__8279.invoke(protocols.clj:123)
+	at clojure.core.protocols$fn__8233$G__8228__8242.invoke(protocols.clj:19)
+	at clojure.core.protocols$seq_reduce.invokeStatic(protocols.clj:31)
+	at clojure.core.protocols$fn__8264.invokeStatic(protocols.clj:74)
+	at clojure.core.protocols$fn__8264.invoke(protocols.clj:74)
+	at clojure.core.protocols$fn__8207$G__8202__8220.invoke(protocols.clj:13)
+	at clojure.core$reduce.invokeStatic(core.clj:6965)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$sorted_members_bytes.invokeStatic(cbor.cljc:778)
+	at dao.jing.cbor$sorted_members_bytes.invoke(cbor.cljc:772)
+	at dao.jing.cbor$map_bytes.invokeStatic(cbor.cljc:808)
+	at dao.jing.cbor$map_bytes.invoke(cbor.cljc:804)
+	at dao.jing.cbor$value_bytes$fn__6151.invoke(cbor.cljc:900)
+	at dao.jing.cbor$meta_bytes.invokeStatic(cbor.cljc:835)
+	at dao.jing.cbor$meta_bytes.invoke(cbor.cljc:825)
+	at dao.jing.cbor$value_bytes.invokeStatic(cbor.cljc:900)
+	at dao.jing.cbor$value_bytes.invoke(cbor.cljc:874)
+	at dao.jing.cbor$value_bytes$fn__6153$fn__6154.invoke(cbor.cljc:903)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$value_bytes$fn__6153.invoke(cbor.cljc:903)
+	at dao.jing.cbor$meta_bytes.invokeStatic(cbor.cljc:835)
+	at dao.jing.cbor$meta_bytes.invoke(cbor.cljc:825)
+	at dao.jing.cbor$value_bytes.invokeStatic(cbor.cljc:901)
+	at dao.jing.cbor$value_bytes.invoke(cbor.cljc:874)
+	at dao.jing.cbor$sorted_members_bytes$fn__6113.invoke(cbor.cljc:780)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.core.protocols$fn__8279.invokeStatic(protocols.clj:167)
+	at clojure.core.protocols$fn__8279.invoke(protocols.clj:123)
+	at clojure.core.protocols$fn__8233$G__8228__8242.invoke(protocols.clj:19)
+	at clojure.core.protocols$seq_reduce.invokeStatic(protocols.clj:31)
+	at clojure.core.protocols$fn__8264.invokeStatic(protocols.clj:74)
+	at clojure.core.protocols$fn__8264.invoke(protocols.clj:74)
+	at clojure.core.protocols$fn__8207$G__8202__8220.invoke(protocols.clj:13)
+	at clojure.core$reduce.invokeStatic(core.clj:6965)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$sorted_members_bytes.invokeStatic(cbor.cljc:778)
+	at dao.jing.cbor$sorted_members_bytes.invoke(cbor.cljc:772)
+	at dao.jing.cbor$map_bytes.invokeStatic(cbor.cljc:808)
+	at dao.jing.cbor$map_bytes.invoke(cbor.cljc:804)
+	at dao.jing.cbor$value_bytes$fn__6151.invoke(cbor.cljc:900)
+	at dao.jing.cbor$meta_bytes.invokeStatic(cbor.cljc:835)
+	at dao.jing.cbor$meta_bytes.invoke(cbor.cljc:825)
+	at dao.jing.cbor$value_bytes.invokeStatic(cbor.cljc:900)
+	at dao.jing.cbor$value_bytes.invoke(cbor.cljc:874)
+	at dao.jing.cbor$value_bytes$fn__6153$fn__6154.invoke(cbor.cljc:903)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$value_bytes$fn__6153.invoke(cbor.cljc:903)
+	at dao.jing.cbor$meta_bytes.invokeStatic(cbor.cljc:835)
+	at dao.jing.cbor$meta_bytes.invoke(cbor.cljc:825)
+	at dao.jing.cbor$value_bytes.invokeStatic(cbor.cljc:901)
+	at dao.jing.cbor$value_bytes.invoke(cbor.cljc:874)
+	at dao.jing.cbor$value_bytes$fn__6153$fn__6154.invoke(cbor.cljc:903)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$value_bytes$fn__6153.invoke(cbor.cljc:903)
+	at dao.jing.cbor$meta_bytes.invokeStatic(cbor.cljc:835)
+	at dao.jing.cbor$meta_bytes.invoke(cbor.cljc:825)
+	at dao.jing.cbor$value_bytes.invokeStatic(cbor.cljc:901)
+	at dao.jing.cbor$value_bytes.invoke(cbor.cljc:874)
+	at dao.jing.cbor$encode.invokeStatic(cbor.cljc:917)
+	at dao.jing.cbor$encode.invoke(cbor.cljc:910)
+	at dao.jing$canonical_bytes.invokeStatic(jing.cljc:185)
+	at dao.jing$canonical_bytes.invoke(jing.cljc:177)
+	at dao.jing$content_hash.invokeStatic(jing.cljc:220)
+	at dao.jing$content_hash.invoke(jing.cljc:212)
+	at dao.jing$segment_key.invokeStatic(jing.cljc:237)
+	at dao.jing$segment_key.invoke(jing.cljc:223)
+	at dao.jing$segment_key.invokeStatic(jing.cljc:229)
+	at dao.jing$segment_key.invoke(jing.cljc:223)
+	at yin.vm.ucf.rows$emit_node.invokeStatic(rows.cljc:236)
+	at yin.vm.ucf.rows$emit_node.invoke(rows.cljc:218)
+	at yin.vm.ucf.rows$emit_slot.invokeStatic(rows.cljc:203)
+	at yin.vm.ucf.rows$emit_slot.invoke(rows.cljc:197)
+	at yin.vm.ucf.rows$emit_node$fn__30729.invoke(rows.cljc:228)
+	at clojure.core.protocols$fn__8279.invokeStatic(protocols.clj:167)
+	at clojure.core.protocols$fn__8279.invoke(protocols.clj:123)
+	at clojure.core.protocols$fn__8233$G__8228__8242.invoke(protocols.clj:19)
+	at clojure.core.protocols$seq_reduce.invokeStatic(protocols.clj:31)
+	at clojure.core.protocols$fn__8266.invokeStatic(protocols.clj:74)
+	at clojure.core.protocols$fn__8266.invoke(protocols.clj:74)
+	at clojure.core.protocols$fn__8207$G__8202__8220.invoke(protocols.clj:13)
+	at clojure.core$reduce.invokeStatic(core.clj:6965)
+	at clojure.core$reduce.invoke(core.clj:6947)
+	at yin.vm.ucf.rows$emit_node.invokeStatic(rows.cljc:224)
+	at yin.vm.ucf.rows$emit_node.invoke(rows.cljc:218)
+	at yin.vm.ucf.rows$emit_slot.invokeStatic(rows.cljc:212)
+	at yin.vm.ucf.rows$emit_slot.invoke(rows.cljc:197)
+	at yin.vm.ucf.rows$emit_node$fn__30729.invoke(rows.cljc:228)
+	at clojure.core.protocols$fn__8279.invokeStatic(protocols.clj:167)
+	at clojure.core.protocols$fn__8279.invoke(protocols.clj:123)
+	at clojure.core.protocols$fn__8233$G__8228__8242.invoke(protocols.clj:19)
+	at clojure.core.protocols$seq_reduce.invokeStatic(protocols.clj:31)
+	at clojure.core.protocols$fn__8266.invokeStatic(protocols.clj:74)
+	at clojure.core.protocols$fn__8266.invoke(protocols.clj:74)
+	at clojure.core.protocols$fn__8207$G__8202__8220.invoke(protocols.clj:13)
+	at clojure.core$reduce.invokeStatic(core.clj:6965)
+	at clojure.core$reduce.invoke(core.clj:6947)
+	at yin.vm.ucf.rows$emit_node.invokeStatic(rows.cljc:224)
+	at yin.vm.ucf.rows$emit_node.invoke(rows.cljc:218)
+	at yin.vm.ucf.rows$emit_slot.invokeStatic(rows.cljc:203)
+	at yin.vm.ucf.rows$emit_slot.invoke(rows.cljc:197)
+	at yin.vm.ucf.rows$emit_node$fn__30729.invoke(rows.cljc:228)
+	at clojure.core.protocols$fn__8279.invokeStatic(protocols.clj:167)
+	at clojure.core.protocols$fn__8279.invoke(protocols.clj:123)
+	at clojure.core.protocols$fn__8233$G__8228__8242.invoke(protocols.clj:19)
+	at clojure.core.protocols$seq_reduce.invokeStatic(protocols.clj:31)
+	at clojure.core.protocols$fn__8266.invokeStatic(protocols.clj:74)
+	at clojure.core.protocols$fn__8266.invoke(protocols.clj:74)
+	at clojure.core.protocols$fn__8207$G__8202__8220.invoke(protocols.clj:13)
+	at clojure.core$reduce.invokeStatic(core.clj:6965)
+	at clojure.core$reduce.invoke(core.clj:6947)
+	at yin.vm.ucf.rows$emit_node.invokeStatic(rows.cljc:224)
+	at yin.vm.ucf.rows$emit_node.invoke(rows.cljc:218)
+	at yin.vm.ucf.rows$emit_slot.invokeStatic(rows.cljc:203)
+	at yin.vm.ucf.rows$emit_slot.invoke(rows.cljc:197)
+	at yin.vm.ucf.rows$emit_node$fn__30729.invoke(rows.cljc:228)
+	at clojure.core.protocols$fn__8279.invokeStatic(protocols.clj:167)
+	at clojure.core.protocols$fn__8279.invoke(protocols.clj:123)
+	at clojure.core.protocols$fn__8233$G__8228__8242.invoke(protocols.clj:19)
+	at clojure.core.protocols$seq_reduce.invokeStatic(protocols.clj:31)
+	at clojure.core.protocols$fn__8266.invokeStatic(protocols.clj:74)
+	at clojure.core.protocols$fn__8266.invoke(protocols.clj:74)
+	at clojure.core.protocols$fn__8207$G__8202__8220.invoke(protocols.clj:13)
+	at clojure.core$reduce.invokeStatic(core.clj:6965)
+	at clojure.core$reduce.invoke(core.clj:6947)
+	at yin.vm.ucf.rows$emit_node.invokeStatic(rows.cljc:224)
+	at yin.vm.ucf.rows$emit_node.invoke(rows.cljc:218)
+	at yin.vm.ucf.rows$emit_slot$fn__30703.invoke(rows.cljc:206)
+	at clojure.lang.ArrayChunk.reduce(ArrayChunk.java:60)
+	at clojure.core.protocols$fn__8274.invokeStatic(protocols.clj:135)
+	at clojure.core.protocols$fn__8274.invoke(protocols.clj:123)
+	at clojure.core.protocols$fn__8233$G__8228__8242.invoke(protocols.clj:19)
+	at clojure.core.protocols$seq_reduce.invokeStatic(protocols.clj:31)
+	at clojure.core.protocols$fn__8266.invokeStatic(protocols.clj:74)
+	at clojure.core.protocols$fn__8266.invoke(protocols.clj:74)
+	at clojure.core.protocols$fn__8207$G__8202__8220.invoke(protocols.clj:13)
+	at clojure.core$reduce.invokeStatic(core.clj:6965)
+	at clojure.core$reduce.invoke(core.clj:6947)
+	at yin.vm.ucf.rows$emit_slot.invokeStatic(rows.cljc:204)
+	at yin.vm.ucf.rows$emit_slot.invoke(rows.cljc:197)
+	at yin.vm.ucf.rows$emit_node$fn__30729.invoke(rows.cljc:228)
+	at clojure.core.protocols$fn__8279.invokeStatic(protocols.clj:167)
+	at clojure.core.protocols$fn__8279.invoke(protocols.clj:123)
+	at clojure.core.protocols$fn__8233$G__8228__8242.invoke(protocols.clj:19)
+	at clojure.core.protocols$seq_reduce.invokeStatic(protocols.clj:31)
+	at clojure.core.protocols$fn__8266.invokeStatic(protocols.clj:74)
+	at clojure.core.protocols$fn__8266.invoke(protocols.clj:74)
+	at clojure.core.protocols$fn__8207$G__8202__8220.invoke(protocols.clj:13)
+	at clojure.core$reduce.invokeStatic(core.clj:6965)
+	at clojure.core$reduce.invoke(core.clj:6947)
+	at yin.vm.ucf.rows$emit_node.invokeStatic(rows.cljc:224)
+	at yin.vm.ucf.rows$emit_node.invoke(rows.cljc:218)
+	at yin.vm.ucf.rows$emit.invokeStatic(rows.cljc:758)
+	at yin.vm.ucf.rows$emit.invoke(rows.cljc:752)
+	at yin.vm.ucf.rows$lift_task.invokeStatic(rows.cljc:1905)
+	at yin.vm.ucf.rows$lift_task.invoke(rows.cljc:1860)
+	at yin.vm.semantic.layout$lift_task.invokeStatic(layout.cljc:985)
+	at yin.vm.semantic.layout$lift_task.invoke(layout.cljc:979)
+	at yin.vm.ucf.holder.kernel$lift_task.invokeStatic(kernel.cljc:39)
+	at yin.vm.ucf.holder.kernel$lift_task.invoke(kernel.cljc:26)
+	at datomworld.demo.earth_moon_vm$lift_session.invokeStatic(earth_moon_vm.cljc:660)
+	at datomworld.demo.earth_moon_vm$lift_session.invoke(earth_moon_vm.cljc:642)
+	at datomworld.demo.earth_moon_vm$lift_session.invokeStatic(earth_moon_vm.cljc:647)
+	at datomworld.demo.earth_moon_vm$lift_session.invoke(earth_moon_vm.cljc:642)
+	at datomworld.demo.earth_moon_vm_test$fn__38569$run_gesture__38611.invoke(earth_moon_vm_test.cljc:415)
+	at datomworld.demo.earth_moon_vm_test$fn__38569.invokeStatic(earth_moon_vm_test.cljc:458)
+	at datomworld.demo.earth_moon_vm_test$fn__38569.invoke(earth_moon_vm_test.cljc:379)
+	at clojure.test$test_var$fn__9898.invoke(test.clj:717)
+	at clojure.test$test_var.invokeStatic(test.clj:717)
+	at clojure.test$test_var.invoke(test.clj:708)
+	at clojure.test$test_vars$fn__9924$fn__9929.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars$fn__9924.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars.invokeStatic(test.clj:731)
+	at clojure.test$test_all_vars.invokeStatic(test.clj:737)
+	at clojure.test$test_ns.invokeStatic(test.clj:758)
+	at clojure.test$test_ns.invoke(test.clj:743)
+	at clojure.core$map$fn__5956.invoke(core.clj:2772)
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.realize(LazySeq.java:87)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.Cons.next(Cons.java:41)
+	at clojure.lang.RT.next(RT.java:733)
+	at clojure.core$next__5472.invokeStatic(core.clj:64)
+	at clojure.core$reduce1.invokeStatic(core.clj:946)
+	at clojure.core$reduce1.invokeStatic(core.clj:936)
+	at clojure.core$merge_with.invokeStatic(core.clj:3083)
+	at clojure.core$merge_with.doInvoke(core.clj:3075)
+	at clojure.lang.RestFn.applyTo(RestFn.java:142)
+	at clojure.core$apply.invokeStatic(core.clj:669)
+	at clojure.test$run_tests.invokeStatic(test.clj:768)
+	at clojure.test$run_tests.doInvoke(test.clj:768)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.core$apply.invoke(core.clj:662)
+	at cognitect.test_runner$test.invokeStatic(test_runner.clj:74)
+	at cognitect.test_runner$test.invoke(test_runner.clj:62)
+	at cognitect.test_runner$_main.invokeStatic(test_runner.clj:127)
+	at cognitect.test_runner$_main.doInvoke(test_runner.clj:115)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.main$main_opt.invokeStatic(main.clj:515)
+	at clojure.main$main_opt.invoke(main.clj:511)
+	at clojure.main$main.invokeStatic(main.clj:665)
+	at clojure.main$main.doInvoke(main.clj:617)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.main.main(main.java:40)
+
+"Reference Handler" #9 [19971] daemon prio=10 os_prio=31 cpu=3.84ms elapsed=128.88s tid=0x0000000139008a00 nid=19971 waiting on condition  [0x000000016ed2e000]
+   java.lang.Thread.State: RUNNABLE
+	at java.lang.ref.Reference.waitForReferencePendingList(java.base@21.0.2/Native Method)
+	at java.lang.ref.Reference.processPendingReferences(java.base@21.0.2/Reference.java:246)
+	at java.lang.ref.Reference$ReferenceHandler.run(java.base@21.0.2/Reference.java:208)
+
+"Finalizer" #10 [19459] daemon prio=8 os_prio=31 cpu=0.07ms elapsed=128.88s tid=0x000000014b015a00 nid=19459 in Object.wait()  [0x000000016ef3a000]
+   java.lang.Thread.State: WAITING (on object monitor)
+	at java.lang.Object.wait0(java.base@21.0.2/Native Method)
+	- waiting on <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:366)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:339)
+	at java.lang.ref.NativeReferenceQueue.await(java.base@21.0.2/NativeReferenceQueue.java:48)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:158)
+	at java.lang.ref.NativeReferenceQueue.remove(java.base@21.0.2/NativeReferenceQueue.java:89)
+	- locked <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.ref.Finalizer$FinalizerThread.run(java.base@21.0.2/Finalizer.java:173)
+
+"Signal Dispatcher" #11 [19203] daemon prio=9 os_prio=31 cpu=0.38ms elapsed=128.88s tid=0x000000014b016200 nid=19203 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Service Thread" #12 [32515] daemon prio=9 os_prio=31 cpu=13.02ms elapsed=128.88s tid=0x000000014b896000 nid=32515 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Monitor Deflation Thread" #13 [22019] daemon prio=9 os_prio=31 cpu=5.59ms elapsed=128.88s tid=0x000000014b016a00 nid=22019 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"C2 CompilerThread0" #14 [31747] daemon prio=9 os_prio=31 cpu=13504.31ms elapsed=128.88s tid=0x000000014b811200 nid=31747 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"C1 CompilerThread0" #17 [22531] daemon prio=9 os_prio=31 cpu=2999.15ms elapsed=128.88s tid=0x000000013900b400 nid=22531 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"Notification Thread" #18 [31235] daemon prio=9 os_prio=31 cpu=0.04ms elapsed=128.87s tid=0x000000014a822a00 nid=31235 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Common-Cleaner" #19 [22787] daemon prio=8 os_prio=31 cpu=0.98ms elapsed=128.87s tid=0x0000000129016400 nid=22787 waiting on condition  [0x000000016fd8e000]
+   java.lang.Thread.State: TIMED_WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@21.0.2/Native Method)
+	- parking to wait for  <0x00000007002670e8> (a java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject)
+	at java.util.concurrent.locks.LockSupport.parkNanos(java.base@21.0.2/LockSupport.java:269)
+	at java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject.await(java.base@21.0.2/AbstractQueuedSynchronizer.java:1847)
+	at java.lang.ref.ReferenceQueue.await(java.base@21.0.2/ReferenceQueue.java:71)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:143)
+	at java.lang.ref.ReferenceQueue.remove(java.base@21.0.2/ReferenceQueue.java:218)
+	at jdk.internal.ref.CleanerImpl.run(java.base@21.0.2/CleanerImpl.java:140)
+	at java.lang.Thread.runWith(java.base@21.0.2/Thread.java:1596)
+	at java.lang.Thread.run(java.base@21.0.2/Thread.java:1583)
+	at jdk.internal.misc.InnocuousThread.run(java.base@21.0.2/InnocuousThread.java:186)
+
+"VM Thread" os_prio=31 cpu=191.42ms elapsed=128.90s tid=0x0000000149c1a6c0 nid=21507 runnable  
+
+"GC Thread#0" os_prio=31 cpu=1411.37ms elapsed=128.90s tid=0x0000000149b09ac0 nid=11011 runnable  
+
+"GC Thread#1" os_prio=31 cpu=1374.65ms elapsed=128.53s tid=0x0000000148f93310 nid=30467 runnable  
+
+"GC Thread#2" os_prio=31 cpu=1287.50ms elapsed=128.53s tid=0x0000000148f93d50 nid=29955 runnable  
+
+"GC Thread#3" os_prio=31 cpu=1399.26ms elapsed=128.53s tid=0x0000000148f94790 nid=29443 runnable  
+
+"GC Thread#4" os_prio=31 cpu=1325.39ms elapsed=128.53s tid=0x0000000148f951d0 nid=28931 runnable  
+
+"GC Thread#5" os_prio=31 cpu=1309.74ms elapsed=128.53s tid=0x0000000148f95f70 nid=23299 runnable  
+
+"GC Thread#6" os_prio=31 cpu=1349.54ms elapsed=127.99s tid=0x0000000148fe0700 nid=23811 runnable  
+
+"GC Thread#7" os_prio=31 cpu=1319.23ms elapsed=127.99s tid=0x0000000148fe0f30 nid=24323 runnable  
+
+"G1 Main Marker" os_prio=31 cpu=10.07ms elapsed=128.90s tid=0x0000000149b0a8f0 nid=15875 runnable  
+
+"G1 Conc#0" os_prio=31 cpu=647.19ms elapsed=128.90s tid=0x0000000149b0b690 nid=15107 runnable  
+
+"G1 Conc#1" os_prio=31 cpu=653.22ms elapsed=127.38s tid=0x0000000102e138f0 nid=24579 runnable  
+
+"G1 Refine#0" os_prio=31 cpu=62.91ms elapsed=128.90s tid=0x000000014b809e00 nid=14851 runnable  
+
+"G1 Service" os_prio=31 cpu=67.52ms elapsed=128.90s tid=0x0000000148f1e2f0 nid=11779 runnable  
+
+"VM Periodic Task Thread" os_prio=31 cpu=6.92ms elapsed=128.90s tid=0x0000000149c053d0 nid=13571 waiting on condition  
+
+JNI global refs: 11, weak refs: 0
+
+Heap
+ garbage-first heap   total 819200K, used 238939K [0x0000000700000000, 0x0000000800000000)
+  region size 2048K, 53 young (108544K), 1 survivors (2048K)
+ Metaspace       used 74463K, committed 93504K, reserved 1179648K
+  class space    used 17901K, committed 24256K, reserved 1048576K
+
+2026-12-27 00:49:58
+Full thread dump OpenJDK 64-Bit Server VM (21.0.2+13-58 mixed mode, sharing):
+
+Threads class SMR info:
+_java_thread_list=0x0000000149c26f10, length=10, elements={
+0x000000014a816000, 0x0000000139008a00, 0x000000014b015a00, 0x000000014b016200,
+0x000000014b896000, 0x000000014b016a00, 0x000000014b811200, 0x000000013900b400,
+0x000000014a822a00, 0x0000000129016400
+}
+
+"main" #1 [6659] prio=5 os_prio=31 cpu=118447.25ms elapsed=130.31s tid=0x000000014a816000 nid=6659 runnable  [0x000000016dbb2000]
+   java.lang.Thread.State: RUNNABLE
+	at clojure.lang.KeywordLookupSite$1.get(KeywordLookupSite.java:45)
+	at dao.jing.cbor$item__GT_value.invokeStatic(cbor.cljc:1194)
+	at dao.jing.cbor$item__GT_value.invoke(cbor.cljc:1192)
+	at dao.jing.cbor$item__GT_value$fn__6264.invoke(cbor.cljc:1205)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$item__GT_value.invokeStatic(cbor.cljc:1205)
+	at dao.jing.cbor$item__GT_value.invoke(cbor.cljc:1192)
+	at dao.jing.cbor$item__GT_value$fn__6264.invoke(cbor.cljc:1205)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$item__GT_value.invokeStatic(cbor.cljc:1205)
+	at dao.jing.cbor$item__GT_value.invoke(cbor.cljc:1192)
+	at dao.jing.cbor$item__GT_value$fn__6267.invoke(cbor.cljc:1207)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$item__GT_value.invokeStatic(cbor.cljc:1206)
+	at dao.jing.cbor$item__GT_value.invoke(cbor.cljc:1192)
+	at dao.jing.cbor$item__GT_value$fn__6264.invoke(cbor.cljc:1205)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$item__GT_value.invokeStatic(cbor.cljc:1205)
+	at dao.jing.cbor$item__GT_value.invoke(cbor.cljc:1192)
+	at dao.jing.cbor$item__GT_value$fn__6267.invoke(cbor.cljc:1207)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$item__GT_value.invokeStatic(cbor.cljc:1206)
+	at dao.jing.cbor$item__GT_value.invoke(cbor.cljc:1192)
+	at dao.jing.cbor$item__GT_value$fn__6264.invoke(cbor.cljc:1205)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$item__GT_value.invokeStatic(cbor.cljc:1205)
+	at dao.jing.cbor$item__GT_value.invoke(cbor.cljc:1192)
+	at dao.jing.cbor$item__GT_value$fn__6264.invoke(cbor.cljc:1205)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$item__GT_value.invokeStatic(cbor.cljc:1205)
+	at dao.jing.cbor$item__GT_value.invoke(cbor.cljc:1192)
+	at dao.jing.cbor$item__GT_value$fn__6264.invoke(cbor.cljc:1205)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$item__GT_value.invokeStatic(cbor.cljc:1205)
+	at dao.jing.cbor$item__GT_value.invoke(cbor.cljc:1192)
+	at dao.jing.cbor$item__GT_value$fn__6267.invoke(cbor.cljc:1207)
+	at clojure.core$mapv$fn__8569.invoke(core.clj:7059)
+	at clojure.lang.PersistentVector.reduce(PersistentVector.java:418)
+	at clojure.core$reduce.invokeStatic(core.clj:6964)
+	at clojure.core$mapv.invokeStatic(core.clj:7050)
+	at clojure.core$mapv.invoke(core.clj:7050)
+	at dao.jing.cbor$item__GT_value.invokeStatic(cbor.cljc:1206)
+	at dao.jing.cbor$item__GT_value.invoke(cbor.cljc:1192)
+	at dao.jing.cbor$decode_snapshot.invokeStatic(cbor.cljc:1269)
+	at dao.jing.cbor$decode_snapshot.invoke(cbor.cljc:1255)
+	at dao.jing.cbor$decode.invokeStatic(cbor.cljc:1278)
+	at dao.jing.cbor$decode.invoke(cbor.cljc:1272)
+	at datomworld.demo.earth_moon_vm_test$fn__38569$run_gesture__38611.invoke(earth_moon_vm_test.cljc:416)
+	at datomworld.demo.earth_moon_vm_test$fn__38569.invokeStatic(earth_moon_vm_test.cljc:458)
+	at datomworld.demo.earth_moon_vm_test$fn__38569.invoke(earth_moon_vm_test.cljc:379)
+	at clojure.test$test_var$fn__9898.invoke(test.clj:717)
+	at clojure.test$test_var.invokeStatic(test.clj:717)
+	at clojure.test$test_var.invoke(test.clj:708)
+	at clojure.test$test_vars$fn__9924$fn__9929.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars$fn__9924.invoke(test.clj:735)
+	at clojure.test$default_fixture.invokeStatic(test.clj:687)
+	at clojure.test$default_fixture.invoke(test.clj:683)
+	at clojure.test$test_vars.invokeStatic(test.clj:731)
+	at clojure.test$test_all_vars.invokeStatic(test.clj:737)
+	at clojure.test$test_ns.invokeStatic(test.clj:758)
+	at clojure.test$test_ns.invoke(test.clj:743)
+	at clojure.core$map$fn__5956.invoke(core.clj:2772)
+	at clojure.lang.LazySeq.force(LazySeq.java:50)
+	at clojure.lang.LazySeq.realize(LazySeq.java:87)
+	at clojure.lang.LazySeq.seq(LazySeq.java:104)
+	at clojure.lang.Cons.next(Cons.java:41)
+	at clojure.lang.RT.next(RT.java:733)
+	at clojure.core$next__5472.invokeStatic(core.clj:64)
+	at clojure.core$reduce1.invokeStatic(core.clj:946)
+	at clojure.core$reduce1.invokeStatic(core.clj:936)
+	at clojure.core$merge_with.invokeStatic(core.clj:3083)
+	at clojure.core$merge_with.doInvoke(core.clj:3075)
+	at clojure.lang.RestFn.applyTo(RestFn.java:142)
+	at clojure.core$apply.invokeStatic(core.clj:669)
+	at clojure.test$run_tests.invokeStatic(test.clj:768)
+	at clojure.test$run_tests.doInvoke(test.clj:768)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.core$apply.invoke(core.clj:662)
+	at cognitect.test_runner$test.invokeStatic(test_runner.clj:74)
+	at cognitect.test_runner$test.invoke(test_runner.clj:62)
+	at cognitect.test_runner$_main.invokeStatic(test_runner.clj:127)
+	at cognitect.test_runner$_main.doInvoke(test_runner.clj:115)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.core$apply.invokeStatic(core.clj:667)
+	at clojure.main$main_opt.invokeStatic(main.clj:515)
+	at clojure.main$main_opt.invoke(main.clj:511)
+	at clojure.main$main.invokeStatic(main.clj:665)
+	at clojure.main$main.doInvoke(main.clj:617)
+	at clojure.lang.RestFn.applyTo(RestFn.java:140)
+	at clojure.lang.Var.applyTo(Var.java:707)
+	at clojure.main.main(main.java:40)
+
+"Reference Handler" #9 [19971] daemon prio=10 os_prio=31 cpu=3.86ms elapsed=130.29s tid=0x0000000139008a00 nid=19971 waiting on condition  [0x000000016ed2e000]
+   java.lang.Thread.State: RUNNABLE
+	at java.lang.ref.Reference.waitForReferencePendingList(java.base@21.0.2/Native Method)
+	at java.lang.ref.Reference.processPendingReferences(java.base@21.0.2/Reference.java:246)
+	at java.lang.ref.Reference$ReferenceHandler.run(java.base@21.0.2/Reference.java:208)
+
+"Finalizer" #10 [19459] daemon prio=8 os_prio=31 cpu=0.07ms elapsed=130.29s tid=0x000000014b015a00 nid=19459 in Object.wait()  [0x000000016ef3a000]
+   java.lang.Thread.State: WAITING (on object monitor)
+	at java.lang.Object.wait0(java.base@21.0.2/Native Method)
+	- waiting on <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:366)
+	at java.lang.Object.wait(java.base@21.0.2/Object.java:339)
+	at java.lang.ref.NativeReferenceQueue.await(java.base@21.0.2/NativeReferenceQueue.java:48)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:158)
+	at java.lang.ref.NativeReferenceQueue.remove(java.base@21.0.2/NativeReferenceQueue.java:89)
+	- locked <0x0000000700269548> (a java.lang.ref.NativeReferenceQueue$Lock)
+	at java.lang.ref.Finalizer$FinalizerThread.run(java.base@21.0.2/Finalizer.java:173)
+
+"Signal Dispatcher" #11 [19203] daemon prio=9 os_prio=31 cpu=0.44ms elapsed=130.29s tid=0x000000014b016200 nid=19203 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Service Thread" #12 [32515] daemon prio=9 os_prio=31 cpu=13.09ms elapsed=130.29s tid=0x000000014b896000 nid=32515 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Monitor Deflation Thread" #13 [22019] daemon prio=9 os_prio=31 cpu=5.66ms elapsed=130.29s tid=0x000000014b016a00 nid=22019 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"C2 CompilerThread0" #14 [31747] daemon prio=9 os_prio=31 cpu=13533.04ms elapsed=130.29s tid=0x000000014b811200 nid=31747 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"C1 CompilerThread0" #17 [22531] daemon prio=9 os_prio=31 cpu=2999.17ms elapsed=130.29s tid=0x000000013900b400 nid=22531 waiting on condition  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+   No compile task
+
+"Notification Thread" #18 [31235] daemon prio=9 os_prio=31 cpu=0.04ms elapsed=130.28s tid=0x000000014a822a00 nid=31235 runnable  [0x0000000000000000]
+   java.lang.Thread.State: RUNNABLE
+
+"Common-Cleaner" #19 [22787] daemon prio=8 os_prio=31 cpu=0.98ms elapsed=130.28s tid=0x0000000129016400 nid=22787 waiting on condition  [0x000000016fd8e000]
+   java.lang.Thread.State: TIMED_WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@21.0.2/Native Method)
+	- parking to wait for  <0x00000007002670e8> (a java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject)
+	at java.util.concurrent.locks.LockSupport.parkNanos(java.base@21.0.2/LockSupport.java:269)
+	at java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject.await(java.base@21.0.2/AbstractQueuedSynchronizer.java:1847)
+	at java.lang.ref.ReferenceQueue.await(java.base@21.0.2/ReferenceQueue.java:71)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@21.0.2/ReferenceQueue.java:143)
+	at java.lang.ref.ReferenceQueue.remove(java.base@21.0.2/ReferenceQueue.java:218)
+	at jdk.internal.ref.CleanerImpl.run(java.base@21.0.2/CleanerImpl.java:140)
+	at java.lang.Thread.runWith(java.base@21.0.2/Thread.java:1596)
+	at java.lang.Thread.run(java.base@21.0.2/Thread.java:1583)
+	at jdk.internal.misc.InnocuousThread.run(java.base@21.0.2/InnocuousThread.java:186)
+
+"VM Thread" os_prio=31 cpu=194.44ms elapsed=130.30s tid=0x0000000149c1a6c0 nid=21507 runnable  
+
+"GC Thread#0" os_prio=31 cpu=1434.82ms elapsed=130.31s tid=0x0000000149b09ac0 nid=11011 runnable  
+
+"GC Thread#1" os_prio=31 cpu=1400.40ms elapsed=129.93s tid=0x0000000148f93310 nid=30467 runnable  
+
+"GC Thread#2" os_prio=31 cpu=1324.15ms elapsed=129.93s tid=0x0000000148f93d50 nid=29955 runnable  
+
+"GC Thread#3" os_prio=31 cpu=1426.50ms elapsed=129.93s tid=0x0000000148f94790 nid=29443 runnable  
+
+"GC Thread#4" os_prio=31 cpu=1355.43ms elapsed=129.93s tid=0x0000000148f951d0 nid=28931 runnable  
+
+"GC Thread#5" os_prio=31 cpu=1339.20ms elapsed=129.93s tid=0x0000000148f95f70 nid=23299 runnable  
+
+"GC Thread#6" os_prio=31 cpu=1377.81ms elapsed=129.40s tid=0x0000000148fe0700 nid=23811 runnable  
+
+"GC Thread#7" os_prio=31 cpu=1343.99ms elapsed=129.40s tid=0x0000000148fe0f30 nid=24323 runnable  
+
+"G1 Main Marker" os_prio=31 cpu=10.07ms elapsed=130.31s tid=0x0000000149b0a8f0 nid=15875 runnable  
+
+"G1 Conc#0" os_prio=31 cpu=647.19ms elapsed=130.31s tid=0x0000000149b0b690 nid=15107 runnable  
+
+"G1 Conc#1" os_prio=31 cpu=653.22ms elapsed=128.79s tid=0x0000000102e138f0 nid=24579 runnable  
+
+"G1 Refine#0" os_prio=31 cpu=63.61ms elapsed=130.31s tid=0x000000014b809e00 nid=14851 runnable  
+
+"G1 Service" os_prio=31 cpu=67.72ms elapsed=130.31s tid=0x0000000148f1e2f0 nid=11779 runnable  
+
+"VM Periodic Task Thread" os_prio=31 cpu=8.23ms elapsed=130.30s tid=0x0000000149c053d0 nid=13571 waiting on condition  
+
+JNI global refs: 11, weak refs: 0
+
+Heap
+ garbage-first heap   total 819200K, used 386645K [0x0000000700000000, 0x0000000800000000)
+  region size 2048K, 100 young (204800K), 30 survivors (61440K)
+ Metaspace       used 74463K, committed 93504K, reserved 1179648K
+  class space    used 17901K, committed 24256K, reserved 1048576K
+
+
+Ran 77 tests containing 5015 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "set -C
+cat > collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.findings.md <<'EOF'
+# Round-6 Lead System Architect review
+
+Reviewed the working tree on "'`feat/earth-moon-flow-dsl` against `f9a2075de` across `earth_moon_host.cljc`, `earth_moon_vm.cljc` and `earth_moon_host_test.cljc`.
+
+**Round-5 P1 resolved.** No outstanding findings in the reviewed scope.
+
+Both VM host constructors initialize independent depth counters (host lines 604 and 662). Each nested interpreter unwinds only its own increment in `finally` (858–865). Attachment checks positive depth before validating the cursor, booting Flow or retiring the sender (575–598). The new regression test at lines 1582–1649 covers the original failure sequence.
+
+## Independent JVM reproduction
+
+I ran a separate public API probe using a CBOR round trip, VM lowering and the sender’s request cursor. Earth 2 called `pump!` while interpreting its request.
+
+| Observation | Depth | Pending IDs | Handoff |
+|---|---:|---|---|
+| Earth 2 entered | 1 | 2, 3 | |
+| Moon 3 entered | 2 | 2, 3 | |
+| Moon 3 reply callback | 1 | 2 | `:predecessor-busy` |
+| Nested pump returned to Earth 2 | 1 | 2 | `:predecessor-busy` |
+| Outer pump returned | 0 | None | Accepted |
+
+The sender remained active through settlement, reached `:ready` and recorded reply 2 last. After transfer, the receiver presented one frame on the next tick with no pending requests.
+
+## Verification and scope
+
+- Seven JVM namespaces passed with 77 tests, 5,015 assertions, zero failures and zero errors.
+- clj-kondo reported zero errors and warnings. cljstyle and `git diff --check f9a2075de` passed. The native `jolt-wgpu` diff was empty.
+- The Flow reducer remains the sole public request writer. VM admission rejects nil before append, preserving the end-of-stream distinction.
+- Sign-off covers serialized host calls with synchronous reentrancy. Depth drops to zero immediately before outer reply publication (865–869), so the counter alone does not guarantee atomic handoff across threads. I did not run CLJS or CLJD builds.
+
+COMMIT SIGN-OFF: APPROVE
+EOF
+tail -1 collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.findings.md' in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+COMMIT SIGN-OFF: APPROVE
+
+codex
+**COMMIT SIGN-OFF: APPROVE**
+
+Round-5 P1 is resolved. My independent nested-pump reproduction confirmed that ownership transfer remains fenced, Earth’s synchronous reply settles, and subsequent migration succeeds.
+
+| Verification | Result |
+|---|---|
+| JVM tests | 77 passed, 5,015 assertions |
+| clj-kondo | 0 errors, 0 warnings |
+| cljstyle | PASS |
+| Git diff checks | PASS |
+| Native `jolt-wgpu` | Unchanged |
+
+No outstanding findings for serialized, reentrant host calls. Cross-thread atomicity and CLJS/CLJD builds remain unverified.
+
+[Round-6 findings](collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.findings.md) saved. No source files were modified.
+tokens used
+49,179
+**COMMIT SIGN-OFF: APPROVE**
+
+Round-5 P1 is resolved. My independent nested-pump reproduction confirmed that ownership transfer remains fenced, Earth’s synchronous reply settles, and subsequent migration succeeds.
+
+| Verification | Result |
+|---|---|
+| JVM tests | 77 passed, 5,015 assertions |
+| clj-kondo | 0 errors, 0 warnings |
+| cljstyle | PASS |
+| Git diff checks | PASS |
+| Native `jolt-wgpu` | Unchanged |
+
+No outstanding findings for serialized, reentrant host calls. Cross-thread atomicity and CLJS/CLJD builds remain unverified.
+
+[Round-6 findings](collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.findings.md) saved. No source files were modified.

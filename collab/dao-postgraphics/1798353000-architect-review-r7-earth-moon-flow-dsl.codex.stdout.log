@@ -1,0 +1,2906 @@
+Reading additional input from stdin. Close stdin to start the turn.
+OpenAI Codex v0.180.0
+--------
+workdir: /Users/sto/workspace/datomworld-earth-moon-flow
+model: gpt-6.3-astra
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a2b3ce-a98c-7a52-a3a4-98d06128ba1c
+--------
+user
+Round-7 Lead System Architect read-only review of `feat/earth-moon-flow-dsl` in `/Users/sto/workspace/datomworld-earth-moon-flow` against `f9a2075de`.
+Do NOT edit any files.
+
+History: your R6 review (`collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.findings.md`) gave APPROVE after the dispatch-depth fix. Then an independent second-opinion review (agy) returned ISSUES: 2 P1 + 1 P2 (`collab/dao-postgraphics/1798321000-reviewer-second-opinion-track3.gemini-4-neon-high.findings.md`), and the tri-host verification returned Dart FAIL (`1798318000-verify-track3-trihost.gemini-4-neon-high.findings.md`: 13 bare #?(:clj ...) sites in the test namespace).
+
+Fix round (GLM-5.4 Start Plan) then applied, and it reports the inherited partial qwen fix was itself broken (78/4957 with 5 failures + 5 errors), fixed 3 defects in it, plus the second-opinion findings + CLJD sites:
+1. P1-1: reply!/asset-reply! throw :connection-retired when :on-reply performs the documented ownership handoff — (when (and (= :yin-vm driver) (not (retired? host))) ...) guard around the post-publish! pump! in reply!/asset-reply! and before the post-publish! pump!/remaining calls in tick!/input!/stop!/surface!; same guard for the :manual and :earth-moon/close branches in exchange! (approved scope addition); request-cursor advance moved inside the dispatch-depth fence.
+2. P1-2: boot-flow! attached raw owner RingHandles → partial flow/boot! failure closed the unretired predecessor's live stream — non-owner attachments via rb/make-attacher (rb/attach!) in boot-flow!'s :dao.stream/attach; close-owned-stream! after ::flow/ok; liveness probe in stream-descriptor (new, worker-added: refuse a released handle before anything is acquired; it follows the reviewer's recommended fix).
+3. P2-1: dispatch-depth fence / atomic retirement — single dispatch-state atom {:retired? :depth} with CSA; pump! inc immediately before try, cursor advance inside fence.
+4. CLJD: all 13 bare #?(:clj ...) sites converted to #?(:cljd nil :clj ...) / #?@(:cljd [] :clj [...]) (:cljd-first preserved).
+Worker's mutation checks: 8/8 detected (revert each fix, its regression fails). Worker says the identity-safe CAS (compare-and-set! against the exact state object read, not a fresh map literal — Clojure CAS matches by identity) fixed an inherited defect where retire-connection! could never retire anything.
+
+Orchestrator verification:
+- 7 JVM namespaces: 78 tests, 5,103 assertions, 0 failures, 0 errors (R6 was 77/5,015).
+- clj-kondo 0/0; cljstyle exit 0; git diff --check exit 0; git diff --exit-code f9a2075de -- native/jolt-wgpu/ exit 0; 0 bare #?(:clj sites remain.
+- Worker additionally ran Dart compile (success), Dart 6 cljc namespaces +63 passed, Node 69/828 (not orchestrator-re-run yet).
+
+Please inspect the diff vs f9a2075de (src/cljc/datomworld/demo/earth_moon_host.cljc, earth_moon_vm.cljc, test/datomworld/demo/earth_moon_host_test.cljc), independently verify the second-opinion P1s/P2 and the CLJD gate are resolved with zero regressions (run your own adversarial probes, especially the nested-pump and handoff sequences), and conclude with `COMMIT SIGN-OFF: APPROVE` or `COMMIT SIGN-OFF: REJECT`. Write findings to `collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.findings.md` (allowed; read-only otherwise).
+codex
+I’ll read the architecture rules and prior findings, then inspect the diff and run independent probes for nested dispatch, ownership handoff, and failed boot. I’ll limit writes to the requested findings file.
+exec
+/bin/zsh -lc "git status -sb; git diff --stat f9a2075de; rg -n '"'^#|Architect|review'"' docs/design/datom.world.md | tail -90; cat collab/dao-postgraphics/17983{15000-architect*,21000-reviewer*,18000-verify*}findings.md" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 8066ms:
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-3qKRVSyQ' (errno=Operation not permitted)
+2026-12-27 02:23:26.248 xcodebuild[32126:52137071]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 02:23:27.769 xcodebuild[32126:52137067] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-PwzF7wdR' (errno=Operation not permitted)
+2026-12-27 02:23:28.813 xcodebuild[32198:52137405]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 02:23:29.028 xcodebuild[32198:52137403] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+## feat/earth-moon-flow-dsl
+ M src/cljc/datomworld/demo/earth_moon_host.cljc
+ M src/cljc/datomworld/demo/earth_moon_vm.cljc
+ M test/datomworld/demo/earth_moon_host_test.cljc
+?? collab/dao-postgraphics/1798262000-architect-review-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798262000-architect-review-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798262000-architect-review-earth-moon-flow-dsl.codex.stderr.log
+?? collab/dao-postgraphics/1798262000-architect-review-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798262000-stream-engineer-review-earth-moon-flow-dsl.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798262000-stream-engineer-review-earth-moon-flow-dsl.glm-5.4.prompt.md
+?? collab/dao-postgraphics/1798262000-stream-engineer-review-earth-moon-flow-dsl.glm-5.4.session
+?? collab/dao-postgraphics/1798262000-stream-engineer-review-earth-moon-flow-dsl.glm-5.4.stderr.log
+?? collab/dao-postgraphics/1798263500-architect-review-r2-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798263500-architect-review-r2-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798263500-architect-review-r2-earth-moon-flow-dsl.codex.stderr.log
+?? collab/dao-postgraphics/1798263500-architect-review-r2-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798263500-stream-engineer-review-r2-earth-moon-flow-dsl.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798263500-stream-engineer-review-r2-earth-moon-flow-dsl.glm-5.4.prompt.md
+?? collab/dao-postgraphics/1798263500-stream-engineer-review-r2-earth-moon-flow-dsl.glm-5.4.stderr.log
+?? collab/dao-postgraphics/1798265200-architect-review-r3-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798265200-architect-review-r3-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798265200-architect-review-r3-earth-moon-flow-dsl.codex.stderr.log
+?? collab/dao-postgraphics/1798265200-architect-review-r3-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798265200-stream-engineer-review-r3-earth-moon-flow-dsl.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798265200-stream-engineer-review-r3-earth-moon-flow-dsl.glm-5.4.prompt.md
+?? collab/dao-postgraphics/1798265200-stream-engineer-review-r3-earth-moon-flow-dsl.glm-5.4.stderr.log
+?? collab/dao-postgraphics/1798266500-fix-r4-earth-moon-flow-dsl.qwen4-max.out.md
+?? collab/dao-postgraphics/1798266500-fix-r4-earth-moon-flow-dsl.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798266500-fix-r4-earth-moon-flow-dsl.qwen4-max.session
+?? collab/dao-postgraphics/1798268500-architect-review-r4-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798268500-architect-review-r4-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798268500-architect-review-r4-earth-moon-flow-dsl.codex.stderr.log
+?? collab/dao-postgraphics/1798268500-architect-review-r4-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798269000-fix-r5-earth-moon-flow-dsl.qwen4-max.out.md
+?? collab/dao-postgraphics/1798269000-fix-r5-earth-moon-flow-dsl.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270000-fix-r6-earth-moon-flow-dsl.qwen4-max.out.md
+?? collab/dao-postgraphics/1798270000-fix-r6-earth-moon-flow-dsl.qwen4-max.prompt.md
+?? collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.stderr.log
+?? collab/dao-postgraphics/1798270600-architect-review-r5-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798306400-fix-r5-earth-moon-flow-dsl.qwen4-max.out.md
+?? collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.findings.md
+?? collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798315000-architect-review-r6-earth-moon-flow-dsl.codex.stdout.log
+?? collab/dao-postgraphics/1798318000-verify-track3-trihost.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798318000-verify-track3-trihost.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798321000-reviewer-second-opinion-track3.gemini-4-neon-high.findings.md
+?? collab/dao-postgraphics/1798321000-reviewer-second-opinion-track3.gemini-4-neon-high.stdout.log
+?? collab/dao-postgraphics/1798326000-fix-r6-earth-moon-flow-dsl.qwen4-max.out.md
+?? collab/dao-postgraphics/1798330000-fix-r6-earth-moon-flow-dsl.glm-5.4.findings.md
+?? collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.prompt.md
+?? collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.stdout.log
+?? node_modules
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-5uPvafUV' (errno=Operation not permitted)
+2026-12-27 02:23:31.095 xcodebuild[32244:52137620]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 02:23:31.301 xcodebuild[32244:52137619] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+git: error: couldn't create cache file '/tmp/xcrun_db-BMy12fSu' (errno=Operation not permitted)
+2026-12-27 02:23:32.114 xcodebuild[32249:52137653]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-27 02:23:32.332 xcodebuild[32249:52137647] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+ src/cljc/datomworld/demo/earth_moon_host.cljc  |  918 ++++++++++++++++---
+ src/cljc/datomworld/demo/earth_moon_vm.cljc    |   31 +-
+ test/datomworld/demo/earth_moon_host_test.cljc | 1117 ++++++++++++++++++++++--
+ 3 files changed, 1868 insertions(+), 198 deletions(-)
+5:# DATOM.WORLD ARCHITECTURAL FOUNDATIONS & DEVELOPMENT RULES
+7:## Core Philosophy
+14:### Foundational Axioms
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+68:### Host Boundaries
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+130:  leaves to review.
+132:### Problem Decomposition
+141:## Operational & Specialized Guides
+146:- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+# Round-6 Lead System Architect review
+
+Reviewed the working tree on `feat/earth-moon-flow-dsl` against `f9a2075de` across `earth_moon_host.cljc`, `earth_moon_vm.cljc` and `earth_moon_host_test.cljc`.
+
+**Round-5 P1 resolved.** No outstanding findings in the reviewed scope.
+
+Both VM host constructors initialize independent depth counters (host lines 604 and 662). Each nested interpreter unwinds only its own increment in `finally` (858–865). Attachment checks positive depth before validating the cursor, booting Flow or retiring the sender (575–598). The new regression test at lines 1582–1649 covers the original failure sequence.
+
+## Independent JVM reproduction
+
+I ran a separate public API probe using a CBOR round trip, VM lowering and the sender’s request cursor. Earth 2 called `pump!` while interpreting its request.
+
+| Observation | Depth | Pending IDs | Handoff |
+|---|---:|---|---|
+| Earth 2 entered | 1 | 2, 3 | |
+| Moon 3 entered | 2 | 2, 3 | |
+| Moon 3 reply callback | 1 | 2 | `:predecessor-busy` |
+| Nested pump returned to Earth 2 | 1 | 2 | `:predecessor-busy` |
+| Outer pump returned | 0 | None | Accepted |
+
+The sender remained active through settlement, reached `:ready` and recorded reply 2 last. After transfer, the receiver presented one frame on the next tick with no pending requests.
+
+## Verification and scope
+
+- Seven JVM namespaces passed with 77 tests, 5,015 assertions, zero failures and zero errors.
+- clj-kondo reported zero errors and warnings. cljstyle and `git diff --check f9a2075de` passed. The native `jolt-wgpu` diff was empty.
+- The Flow reducer remains the sole public request writer. VM admission rejects nil before append, preserving the end-of-stream distinction.
+- Sign-off covers serialized host calls with synchronous reentrancy. Depth drops to zero immediately before outer reply publication (865–869), so the counter alone does not guarantee atomic handoff across threads. I did not run CLJS or CLJD builds.
+
+COMMIT SIGN-OFF: APPROVE
+# Second-Opinion Adversarial Review — Track 3 `feat/earth-moon-flow-dsl`
+
+**Reviewer:** Independent cross-family reviewer (Gemini Neon High)  
+**Worktree:** `/Users/sto/workspace/datomworld-earth-moon-flow`  
+**Branch / Baseline:** `feat/earth-moon-flow-dsl` @ `f9a2075de` (uncommitted working diff)  
+**Scope:**
+- `src/cljc/datomworld/demo/earth_moon_host.cljc`
+- `src/cljc/datomworld/demo/earth_moon_vm.cljc`
+- `test/datomworld/demo/earth_moon_host_test.cljc`
+
+---
+
+## Independent Verification Summary
+
+| Check | Result |
+|---|---|
+| `clojure -M:test -n datomworld.demo.earth-moon-host-test` | **PASS** — 27 tests, 432 assertions, 0 failures, 0 errors |
+| Adversarial Probe 1 (`reply!`/`asset-reply!` + `:on-reply` handoff) | **FAIL (P1 reproduced)** — throws `{:reason :connection-retired}` after successful handoff |
+| Adversarial Probe 2 (`attach-vm-connection` partial `flow/boot!` failure) | **FAIL (P1 reproduced)** — rollback closes unretired predecessor's live `:requests` ringbuffer |
+| Adversarial Probe 3 (`dispatch-depth*` unwind on `AssertionError` / `Throwable`) | **PASS** — `dispatch-depth*` returns to `0` cleanly |
+| Adversarial Probe 4 (`tick!` + `:on-state` handoff) | **FAIL (same unguarded `pump!` class as P1-1)** — throws `{:reason :connection-retired}` |
+| Adversarial Probe 5 (CLJD `#{:cljd :clj}` reader check on `earth_moon_host.cljc`) | **PASS** — `#{}` JVM-only symbols survive (`System/*`, `requiring-resolve`, `clojure.lang.IAtom`, `Throwable`, `.addSuppressed`) |
+
+---
+
+## Findings (Severity-Ranked)
+
+### P1-1 — `reply!` (and `asset-reply!`) throws `:connection-retired` when `:on-reply` performs the documented ownership handoff
+
+**Location:** `src/cljc/datomworld/demo/earth_moon_host.cljc:900-909` (`reply!`), and same unguarded post-`publish!` `(pump! host)` pattern in `tick!` (`:1016-1021`), `input!` (`:1030-1034`), `stop!` (`:1043-1047`), and `surface!` (`:990-998`).
+
+**Root cause:**  
+`attach-vm-connection` explicitly specifies `:on-reply` as the sanctioned ownership-transfer hook (`:555`, `:580`: *"hand off from :on-reply after settlement"*). Inside `pump!` (`:851`), the loop guards the next iteration with `(when-not (retired? host) ...)` so handing off from `:on-reply` during a synchronous reply exits cleanly.
+
+However, when an **asynchronous** request (e.g. `:earth-moon/read-asset` settled via `asset-reply!`, or a delayed `:earth-moon/render` settled via `reply!` from `advance-window-pending!`) settles, `reply!` runs:
+
+```clojure
+(defn reply!
+  [{:keys [driver on-reply on-raw-reply] :as host} {:keys [id epoch] :as req} reply]
+  (publish! host (assoc reply :fact :earth-moon/reply :id id :epoch epoch))
+  (when on-reply
+    (on-reply host req reply))
+  (when on-raw-reply
+    (on-raw-reply host req reply))
+  (when (= :yin-vm driver)
+    (pump! host))
+  (:reply (session-state host)))
+```
+
+When `:on-reply` transfers ownership via `attach-vm-connection` with `{:predecessor h1 ...}`, `h1` is legitimately retired and the receiver `h2` is live. `reply!` then unconditionally executes `(pump! host)`, whose first line (`:844`) calls `(ensure-not-retired! host)` and throws `ExceptionInfo: "Earth/Moon host connection has been retired" {:reason :connection-retired}`.
+
+**Independent JVM reproduction (Probe 1):**
+- Opened `:yin-vm` host `h1` with async `:earth-moon/read-asset` for `:earth`.
+- Registered `:on-reply` to perform the documented `attach-vm-connection` handoff with `:predecessor h1 :request-cursor (:request-cursor h1)` upon `:earth` settlement.
+- Called `(host/asset-reply! h1 earth-req {:status :missing})`.
+- **Observed:** `h1` retired (`true`), receiver `h2` created (`true`), and `asset-reply!` threw `{:threw "Earth/Moon host connection has been retired", :data {:reason :connection-retired}}`.
+- **Probe 4** confirmed the same failure when `:on-state` retires `h1` during `tick!`.
+
+**Recommended fix:**  
+Guard the follow-up pump in `reply!` with `(when (and (= :yin-vm driver) (not (retired? host))) (pump! host))` (and apply the same `(not (retired? host))` guard before the post-`publish!` `pump!` / remaining `publish!` calls in `tick!`, `input!`, `stop!`, and `surface!`). Add a regression test exercising `:on-reply` handoff during async `reply!` / `asset-reply!`.
+
+---
+
+### P1-2 — `boot-flow!` returns raw owner `RingHandle`s from `:dao.stream/attach`, so a partial `flow/boot!` failure in `attach-vm-connection` closes the unretired predecessor's live stream
+
+**Location:** `src/cljc/datomworld/demo/earth_moon_host.cljc:375-391` (`boot-flow!`), `:583-599` (`attach-vm-connection`), interacting with `src/cljc/dao/stream/flow.cljc:566-567, 649` (`acquire!` / `boot!` rollback).
+
+**Root cause:**  
+`boot-flow!` supplies a `:dao.stream/attach` callback that hands out the **raw owner** `RingHandle` (`owner? = true`) directly:
+
+```clojure
+:dao.stream/attach
+(fn [env]
+  (if-let [h (get by-identity (:dao.stream/identity env))]
+    {:dao.stream/outcome :dao.stream/ok
+     :dao.stream/handle h}
+    {:dao.stream/outcome :dao.stream/not-found}))
+```
+
+In `dao.stream.flow/boot!`, `acquire!` (`flow.cljc:566-567`) assumes `:dao.stream/attach` returns a disposable attachment handle (as `dao.stream.ringbuffer/attach!` produces) and records `#(stream/close! handle)` in `@acquired`. On any error later in `flow/boot!` (such as `bind-stream` or input-port `cursor!` failure at `flow.cljc:639`), `flow/boot!`'s `catch` block (`flow.cljc:649`) closes every handle in `@acquired`.
+
+During `attach-vm-connection`, `:facts` and `:requests` are **borrowed from `:predecessor`** until `retire-connection!` succeeds (`dao.stream.flow.v2.md` §6: *"Never close borrowed handles"*). If `flow/boot!` acquires `:earth-moon/requests` (the predecessor's live owner handle) and then fails on `:earth-moon/facts` (for example, a closed `rb/attach!` attachment whose `stream/descriptor` returns `:dao.stream/ok` while `stream/cursor` returns `:dao.stream/closed`), `flow/boot!`'s rollback calls `(stream/close! (:requests h1))` on the owner handle, permanently setting `:closed? true` on the unretired predecessor's shared ringbuffer.
+
+The existing test (`failed attach-vm-connection leaves :predecessor unretired and fully operational`, `earth_moon_host_test.cljc:2140-2182`) passed `:requests :invalid-handle`, which failed in `stream-descriptor` *before* `flow/boot!` was entered, and therefore did not catch this custody violation.
+
+**Independent JVM reproduction (Probe 2):**
+- Opened live `:yin-vm` host `h1` and pumped `:earth-moon/open`.
+- Created a closed `rb/attach!` attachment `att` for `(:facts h1)` and called `(host/attach-vm-connection (assoc (migrate h1) :facts att) {:predecessor h1 :interpret! interpret!})`.
+- **Observed:**
+  - `attach-vm-connection` threw `Failed to boot Earth/Moon Boundary 1 flow` (`::flow/cursor-failed`).
+  - `@(:retired?* h1)` remained `false`.
+  - `(stream/append! (:requests h1) {:op :probe})` returned **`:dao.stream/closed`**!
+  - Subsequent `(host/tick! h1 100)` on the unretired predecessor threw **`Earth/Moon Boundary 1 Flow stage faulted`** (`:dao.stream/closed`).
+
+**Recommended fix:**  
+Mint non-owner attachments via `rb/make-attacher` (`rb/attach!`) in `boot-flow!`'s `:dao.stream/attach` so `flow/boot!` rollback and `flow/close!` only close Flow's own attachments and can never close borrowed owner handles. When `close-flow!` reaches `::flow/ok` on an unretired owner connection, explicitly close the owned `facts`/`requests`/`commands` ringbuffer handles after `flow/close!` succeeds (while preserving the retired-sender path that never touches shared owner handles). Add a regression test exercising partial `flow/boot!` failure in `attach-vm-connection` and verifying the predecessor remains operational.
+
+---
+
+### P2-1 — Dispatch-depth fence ends before outer synchronous reply publication and is not atomically coordinated with retirement
+
+**Location:** `src/cljc/datomworld/demo/earth_moon_host.cljc:856-870` (`pump!`), `:575-599` (`attach-vm-connection`), `:421-428` (`retire-connection!`).
+
+**Details:**
+1. In `pump!`, `request-cursor` is advanced at `:856` *before* `(swap! dispatch-depth* inc)` at `:858`, and `(swap! dispatch-depth* dec)` runs in `finally` at `:865` *before* `(publish-fact-via-flow! ...)` settles the synchronous reply at `:867-869`.
+   - On a single serialized thread, `publish-fact-via-flow!` invokes no user callbacks, so synchronous callers cannot observe the depth-0 pre-settlement window (which is why Codex R6 accepted it under a serialized-caller scope).
+   - However, wrapping `publish-fact-via-flow!` inside the `dispatch-depth*` fence (decrementing immediately *after* `publish-fact-via-flow!` and *before* `on-reply`) makes the fence literally hold *"until the outermost synchronous settlement completes"* as documented, while still leaving depth `0` when `:on-reply` runs.
+2. `attach-vm-connection` checks `(pos? @(:dispatch-depth* pred))` at `:578` *before* `boot-flow!` and then calls `retire-connection!` (`(compare-and-set! retired?* false true)`) at `:597` without rechecking depth atomically. Direct callers of public `retire-connection!` also bypass `dispatch-depth*` completely. Under multi-threaded JVM use, a concurrent handoff can still retire a predecessor mid-dispatch and drop its synchronous reply. Coordinating `{:retired? false :depth 0}` in a single atom closes both the TOCTOU window and direct-retirement bypass.
+3. Minor defensive hygiene (`:857-858`): `(swap! dispatch-depth* inc)` is inside `try` rather than immediately before `try`; moving `inc` before `try` guarantees `finally` only decrements an increment that actually occurred.
+
+---
+
+## Checks That Passed (No Issues Found)
+
+1. **Nested `pump!` dispatch-depth counter (R5 P1 fix):**
+   - Both `open-connection` (`:662`) and `attach-vm-connection` (`:604`) initialize fresh independent `:dispatch-depth* (atom 0)` counters that override any caller-supplied `:dispatch-depth*` key in `opts`.
+   - Nested `pump!` increments `1 -> 2` and unwinds `2 -> 1` in `finally`; outer depth remains `1` until the outer interpreter returns and unwinds `1 -> 0`.
+   - Exception and `java.lang.Error` paths (verified with `AssertionError` in Probe 3) unwind cleanly without leaking depth or decrementing below `0`.
+2. **Flow surface & lifecycle wiring (`dao.stream.flow.v2.md` §7):**
+   - `earth-moon-flow-surface` -> `flow/normalize-live` -> `flow/boot!` -> `flow/step!` -> `flow/close!` uses v1 public primitives cleanly without modifying `flow.cljc`.
+   - `::flow/single-writer? true` is declared on `:earth-moon/facts`, `:earth-moon/commands` (`:session`), and `:earth-moon/requests`; `yin.vm` writes only to its private `:vm-requests` ringbuffer (`rebind-vm-requests` rebinds lowered VMs too), making Flow the sole writer to `:earth-moon/requests`.
+   - `close-flow!` drains unread facts before settlement, signals writer settlement with canonical identity and tail cursor (A2), releases the egress reader, retries `flow/close!` on `::flow/pending` up to 16 attempts, and keeps `streams-closed?*`/`flow-closed?*` false while pending (§6).
+   - `earth_moon_vm.cljc` handles `nil` on `:dao.stream/end` cleanly and `sanitize-and-validate-fact` rejects `nil` (or dropped non-machine-data values) before admission.
+3. **R5 regression test quality (`earth_moon_host_test.cljc:1582-1650`):**
+   - `r5-nested-dispatch-keeps-ownership-fenced-until-outer-settlement` faithfully reproduces the nested-pump sequence with a real CBOR UCF lift/lower round-trip, checks `@depth-after-nested* == 1`, asserts `:predecessor-busy`, verifies `:pending` is empty and reply `#2` is the last settled reply, and confirms subsequent rendering continues normally. No weakened assertions or vacuous checks were found in the updated tests.
+4. **Portability (`.cljc`):**
+   - Every reader conditional in `src/cljc/datomworld/demo/earth_moon_host.cljc` orders `:cljd` before `:clj` (verified statically and via Probe 5 with `#{:cljd :clj}`).
+   - Zero OS branches in pure code, zero `array-map` calls, and all `volatile!`/`compare-and-set!`/`ex-message` usage matches existing cross-host idioms.
+   - Minor note: `resettable-cursor-holder?` (`:153`) uses `(instance? cljs.core/Atom holder)` on CLJS (fine for standard `atom`; `(satisfies? IReset holder)` would also accept Reagent `RAtom` if ever passed). Also, `r2-p1-1-cljd-reader-conditional-precedence` in the test file could expand `jvm-only-syms` to include `clojure.lang.IAtom`, `System/getenv`, and `requiring-resolve`.
+
+---
+
+## Verdict
+
+**SECOND OPINION: ISSUES** (2 × P1, 1 × P2)
+# Tri-Host Verification Findings — Track 3 `feat/earth-moon-flow-dsl`
+
+- **Verifier:** Verification Engineer (`gemini-4-neon-high`)
+- **Date:** 2026-12-27 (Asia/Ho_Chi_Minh)
+- **Worktree:** `/Users/sto/workspace/datomworld-earth-moon-flow`
+- **Branch / Baseline:** `feat/earth-moon-flow-dsl` @ `f9a2075de`
+- **Modified working files verified (SHA-256 at final verification):**
+  - `src/cljc/datomworld/demo/earth_moon_host.cljc` (`1d469732f899669b6bce787562335dad66ed058f59311ef99ba6b7f87858783b`)
+  - `src/cljc/datomworld/demo/earth_moon_vm.cljc` (`c00b7626532b9103f3424bde2b18edac19594f41b3011539692e100530467880`)
+  - `test/datomworld/demo/earth_moon_host_test.cljc` (`d05075041265bdab387f3d25eba4c183b68379793f1148d9b549b96a2ce3a6d6`)
+
+## Overall Verdict: **FAIL (Tri-Host Gate Blocked on Dart/CLJD)**
+
+- **Node (CLJS) lane:** **PASS** — all 6 applicable `.cljc` namespaces from the 7-namespace prompt list compile cleanly with 0 warnings and pass (**63 tests / 770 assertions, 0 failures, 0 errors**). Including the additional CLJS-affected namespace `datomworld.demo.earth-moon-web-vm-test` (`.cljs`) flagged by `bb test:changed:list`: **69 tests / 828 assertions, 0 failures, 0 errors**. `bb check:node-discovery` passes.
+- **Dart (CLJD) lane:** **FAIL** — **5 of 6** applicable `.cljc` test namespaces compile and pass (**+43 tests passed, 0 failures**), and both modified production namespaces (`datomworld.demo.earth-moon-host` and `datomworld.demo.earth-moon-vm`) compile cleanly to Dart (exit 0). However, **`datomworld.demo.earth-moon-host-test` fails ClojureDart compilation (exit 1)** because it uses bare `#?(:clj ...)` reader conditionals without a preceding `:cljd` branch (ClojureDart evaluates reader conditionals with feature set `#{:cljd :clj}`, so bare `#?(:clj ...)` is selected on Dart and attempts to compile `clojure.java.io` / `java.io.PushbackReader` and 10 JVM-only test blocks).
+
+---
+
+## Per-Namespace Summary Matrix
+
+| Test Namespace | File | Node (CLJS) | Dart (CLJD) | Notes |
+|---|---|---|---|---|
+| `datomworld.demo.earth-moon-host-test` | `test/datomworld/demo/earth_moon_host_test.cljc` | **PASS** (20 tests, 319 assertions, 0 fail/err) | **FAIL** (CLJD compile error, exit 1) | Bare `#?(:clj ...)` matches `#{:cljd :clj}` on Dart (`cljd.java.io` / `PushbackReader` + 10 JVM-only test blocks). Production ns `datomworld.demo.earth-moon-host` compiles cleanly to Dart. |
+| `datomworld.demo.earth-moon-session-test` | `test/datomworld/demo/earth_moon_session_test.cljc` | **PASS** (11 tests, 104 assertions, 0 fail/err) | **PASS** (+11 tests, 0 failures) | Full parity across Node and Dart. |
+| `datomworld.demo.earth-moon-vm-test` | `test/datomworld/demo/earth_moon_vm_test.cljc` | **PASS** (11 tests, 158 assertions, 0 fail/err) | **PASS** (+11 tests, 0 failures) | Full parity across Node and Dart. |
+| `datomworld.demo.earth-moon-jvm-test` | `test/datomworld/demo/earth_moon_jvm_test.clj` | **N/A** (JVM-only `.clj`) | **N/A** (JVM-only `.clj`) | Not a `.cljc`/`.cljs`/`.cljd` test file. |
+| `datomworld.demo.earth-moon-mac-test` | `test/datomworld/demo/earth_moon_mac_test.cljc` | **PASS** (10 tests, 75 assertions, 0 fail/err) | **PASS** (+10 tests, 0 failures) | Full parity across Node and Dart. |
+| `datomworld.demo.earth-moon-input-test` | `test/datomworld/demo/earth_moon_input_test.cljc` | **PASS** (6 tests, 49 assertions, 0 fail/err) | **PASS** (+6 tests, 0 failures) | Full parity across Node and Dart. |
+| `datomworld.demo.earth-moon-scene-test` | `test/datomworld/demo/earth_moon_scene_test.cljc` | **PASS** (5 tests, 65 assertions, 0 fail/err) | **PASS** (+5 tests, 0 failures) | Full parity across Node and Dart. |
+| **Subtotal (6 prompt `.cljc` namespaces)** | — | **PASS: 63 tests, 770 assertions, 0 fail/err** | **FAIL: 5/6 ns passed (+43 tests); 1/6 ns (`earth-moon-host-test`) failed compile** | — |
+| `datomworld.demo.earth-moon-web-vm-test` *(bonus; flagged by `bb test:changed:list`)* | `test/datomworld/demo/earth_moon_web_vm_test.cljs` | **PASS** (6 tests, 58 assertions, 0 fail/err) | **N/A** (CLJS-only `.cljs`) | Verified as part of the CLJS reverse-require closure. |
+| **Total (all 7 CLJS namespaces)** | — | **PASS: 69 tests, 828 assertions, 0 fail/err** | — | — |
+
+---
+
+## Exact Commands Run & Raw Totals
+
+### 0. Toolchain & Affected-List Preflight
+
+Toolchain resolved via `/opt/homebrew/bin/mise`:
+- `bb`: `babashka v1.13.225`
+- `clojure`: `1.12.4.1602`
+- `java`: `openjdk 21.0.2`
+- `node`: `v26.12.1`
+- `flutter`: `3.52.0-0.2.pre` (`channel beta`, `Dart 3.15.0`)
+- Generated ANTLR artifacts already present in worktree: `build/antlr/{php,python3,typescript}` and `lib/antlr/python3` (`Python3Lexer.dart`, `Python3LexerBase.dart`, `Python3Parser.dart`, `Python3ParserBase.dart`).
+
+Commands:
+```sh
+eval "$(mise env -s zsh)" && bb test:changed:list
+```
+Result (exit 0):
+```text
+clj: 9 namespaces
+   dao.jing.cbor-conformance-test
+   dao.jing.hash-registry-contract-test
+   dao.nao.wgpu.dependency-test
+   dao.postgraphics.constructed-audit-test
+   datomworld.demo.earth-moon-host-test
+   datomworld.demo.earth-moon-jvm-test
+   datomworld.demo.earth-moon-vm-test
+   yang.postgraphics.dependency-test
+   yin.vm.store-write-audit-test
+cljs: 5 namespaces
+   dao.jing.cbor-conformance-test
+   dao.jing.hash-registry-contract-test
+   datomworld.demo.earth-moon-host-test
+   datomworld.demo.earth-moon-vm-test
+   datomworld.demo.earth-moon-web-vm-test
+cljd: 4 namespaces
+   dao.jing.cbor-conformance-test
+   dao.jing.hash-registry-contract-test
+   datomworld.demo.earth-moon-host-test
+   datomworld.demo.earth-moon-vm-test
+```
+
+```sh
+eval "$(mise env -s zsh)" && bb check:node-discovery
+```
+Result (exit 0):
+```text
+Node discovery OK: 381 source files outside test/; ns-regexp "-test$"
+```
+
+---
+
+### 1. Node (CLJS) Lane
+
+Dependency setup (after verifying `diff -q /Users/sto/workspace/datomworld/package-lock.json package-lock.json` exited 0):
+```sh
+ln -sf /Users/sto/workspace/datomworld/node_modules node_modules
+```
+
+#### Combined scoped compile + autorun (re-run on latest `01:10:39` tree):
+```sh
+/opt/homebrew/bin/mise exec -- clojure -M:cljs -m shadow.cljs.devtools.cli compile test --config-merge '{:ns-regexp "^(datomworld\\.demo\\.earth-moon-(host|session|vm|mac|input|scene|web-vm)-test)$"}' && /opt/homebrew/bin/mise exec -- node target/node-tests.js --test=datomworld.demo.earth-moon-host-test
+```
+Raw output (exit 0, 2m11s):
+```text
+Loading initial Timbre config from: :default
+[:test] Compiling ...
+========= Running Tests =======================
+
+Testing datomworld.demo.earth-moon-host-test
+
+Testing datomworld.demo.earth-moon-input-test
+
+Testing datomworld.demo.earth-moon-mac-test
+
+Testing datomworld.demo.earth-moon-scene-test
+
+Testing datomworld.demo.earth-moon-session-test
+
+Testing datomworld.demo.earth-moon-vm-test
+
+Testing datomworld.demo.earth-moon-web-vm-test
+
+Ran 69 tests containing 828 assertions.
+0 failures, 0 errors.
+===============================================
+[:test] Build completed. (226 files, 6 compiled, 0 warnings, 114.10s)
+
+Testing datomworld.demo.earth-moon-host-test
+
+Ran 20 tests containing 319 assertions.
+0 failures, 0 errors.
+```
+
+#### Per-namespace & 6-namespace exact subtotal runs:
+```sh
+eval "$(mise env -s zsh)" && for ns in datomworld.demo.earth-moon-host-test datomworld.demo.earth-moon-session-test datomworld.demo.earth-moon-vm-test datomworld.demo.earth-moon-mac-test datomworld.demo.earth-moon-input-test datomworld.demo.earth-moon-scene-test datomworld.demo.earth-moon-web-vm-test; do echo "=== $ns ==="; node target/node-tests.js --test="$ns"; done; echo "=== 6 prompt CLJC namespaces combined ==="; node target/node-tests.js --test=datomworld.demo.earth-moon-host-test --test=datomworld.demo.earth-moon-session-test --test=datomworld.demo.earth-moon-vm-test --test=datomworld.demo.earth-moon-mac-test --test=datomworld.demo.earth-moon-input-test --test=datomworld.demo.earth-moon-scene-test
+```
+Raw totals (exit 0):
+- `datomworld.demo.earth-moon-host-test`: `Ran 20 tests containing 319 assertions. 0 failures, 0 errors.`
+- `datomworld.demo.earth-moon-session-test`: `Ran 11 tests containing 104 assertions. 0 failures, 0 errors.`
+- `datomworld.demo.earth-moon-vm-test`: `Ran 11 tests containing 158 assertions. 0 failures, 0 errors.`
+- `datomworld.demo.earth-moon-mac-test`: `Ran 10 tests containing 75 assertions. 0 failures, 0 errors.`
+- `datomworld.demo.earth-moon-input-test`: `Ran 6 tests containing 49 assertions. 0 failures, 0 errors.`
+- `datomworld.demo.earth-moon-scene-test`: `Ran 5 tests containing 65 assertions. 0 failures, 0 errors.`
+- `datomworld.demo.earth-moon-web-vm-test`: `Ran 6 tests containing 58 assertions. 0 failures, 0 errors.`
+- `6 prompt CLJC namespaces combined`: `Ran 63 tests containing 770 assertions. 0 failures, 0 errors.`
+
+---
+
+### 2. Dart (CLJD) Lane
+
+#### 2a. All 6 `.cljc` test namespaces via `cljd_agg.clj` — **FAILED**
+Command:
+```sh
+/opt/homebrew/bin/mise exec -- bb src/dev/cljd_agg.clj --only datomworld.demo.earth-moon-host-test,datomworld.demo.earth-moon-session-test,datomworld.demo.earth-moon-vm-test,datomworld.demo.earth-moon-mac-test,datomworld.demo.earth-moon-input-test,datomworld.demo.earth-moon-scene-test
+```
+Verbatim failure output (exit 1, 36s):
+```text
+Compiling cljd.core to Dart 3
+
+Compiling to Dart... @01:03:06
+  datomworld.demo.earth-moon-host-test
+  datomworld.demo.earth-moon-input-test
+  datomworld.demo.earth-moon-mac-test
+  datomworld.demo.earth-moon-scene-test
+  datomworld.demo.earth-moon-session-test
+  datomworld.demo.earth-moon-vm-test
+DYNAMIC WARNING: can't resolve member runes on target type dynamic of library dart:core  at line: 38, column: 46, file: dao/gui/event/text.cljc
+DYNAMIC WARNING: can't resolve member length on target type dynamic of library dart:core  at line: 38, column: 36, file: dao/gui/event/text.cljc
+Compilation error - What doesn’t kill you, makes you stronger. 🤔
+compiling namespace datomworld.demo.earth-moon-host-test
+compiling namespace cljd.java.io
+Faulty form
+  (ns datomworld.demo.earth-moon-host-test (:require ["dart:convert" :as convert] [clojure.java.io :as io] [clojure.set :as set] [clojure.test :refer [deftest is testing]] [dao.host.bytes :as bytes] [dao.stream :as stream] [dao.stream.flow :as flow] [datomworld.demo.earth-moon-host :as host] [datomworld.demo.earth-moon-session :as session] [datomworld.demo.earth-moon-vm :as em-vm]) (:import (java.io PushbackReader)))
+cljd compile failed, exit 1
+```
+
+#### 2b. Production source compile proof (`earth-moon-host` and `earth-moon-vm`) — **PASSED**
+Command (re-run on latest `01:09:17` tree):
+```sh
+/opt/homebrew/bin/mise exec -- clojure -M:clojuredart:cljd compile datomworld.demo.earth-moon-host datomworld.demo.earth-moon-vm
+```
+Raw result (exit 0, 40s):
+```text
+Compiling to Dart... @01:13:57
+  datomworld.demo.earth-moon-host
+  datomworld.demo.earth-moon-vm
+...
+Compilation succeeded - I like when a plan comes together! 👨‍🦳 @01:14:12
+```
+Zero warnings or errors in `datomworld/demo/earth_moon_host.cljc` or `datomworld/demo/earth_moon_vm.cljc`.
+
+#### 2c. Remaining 5 `.cljc` test namespaces via `cljd_agg.clj` — **PASSED**
+Command:
+```sh
+/opt/homebrew/bin/mise exec -- bb src/dev/cljd_agg.clj --only datomworld.demo.earth-moon-session-test,datomworld.demo.earth-moon-vm-test,datomworld.demo.earth-moon-mac-test,datomworld.demo.earth-moon-input-test,datomworld.demo.earth-moon-scene-test
+```
+Raw result (exit 0, 1m44s):
+```text
+Compiling to Dart... @01:07:18
+  datomworld.demo.earth-moon-input-test
+  datomworld.demo.earth-moon-mac-test
+  datomworld.demo.earth-moon-scene-test
+  datomworld.demo.earth-moon-session-test
+  datomworld.demo.earth-moon-vm-test
+...
+Compilation succeeded - All clear! 👌 @01:07:31
+Running 5 test files in 5 shards
+...
+00:58 +43: All tests passed!
+```
+
+#### 2d. Per-namespace Dart `flutter test` verification on compiled artifacts — **PASSED**
+Command:
+```sh
+for f in test/cljd-out/datomworld/demo/earth-moon-session-test_test.dart test/cljd-out/datomworld/demo/earth-moon-vm-test_test.dart test/cljd-out/datomworld/demo/earth-moon-mac-test_test.dart test/cljd-out/datomworld/demo/earth-moon-input-test_test.dart test/cljd-out/datomworld/demo/earth-moon-scene-test_test.dart; do echo "=== $f ==="; /opt/homebrew/bin/mise exec -- flutter test --reporter expanded "$f"; done
+```
+Raw totals (exit 0, 1m37s):
+- `earth-moon-session-test_test.dart`: `00:00 +11: All tests passed!`
+- `earth-moon-vm-test_test.dart`: `01:15 +11: All tests passed!`
+- `earth-moon-mac-test_test.dart`: `00:00 +10: All tests passed!`
+- `earth-moon-input-test_test.dart`: `00:00 +6: All tests passed!`
+- `earth-moon-scene-test_test.dart`: `00:00 +5: All tests passed!`
+
+---
+
+## Root Cause Analysis of the Single Failure (`datomworld.demo.earth-moon-host-test` on CLJD)
+
+In ClojureDart, reader conditionals are evaluated with feature set `#{:cljd :clj}`, so any `#?(:clj ...)` without an explicit preceding `:cljd` branch is **selected on ClojureDart**. While `src/cljc/datomworld/demo/earth_moon_host.cljc` was correctly guarded with `:cljd` before `:clj` (and compiles cleanly to Dart), `test/datomworld/demo/earth_moon_host_test.cljc` contains **13 bare `#?(:clj ...)` sites** that leak JVM-only requires/imports/classes into CLJD compilation:
+
+1. **Line 4**: `#?(:clj [clojure.java.io :as io])` — triggers immediate `compiling namespace cljd.java.io` failure.
+2. **Line 5**: `#?(:clj [clojure.set :as set])`
+3. **Line 13**: `#?(:clj (:import (java.io PushbackReader)))`
+4. **Line 457**: `#?(:clj (deftest r2-p1-1-cljd-reader-conditional-precedence ...))` (uses `PushbackReader`, `io/reader`, `set/intersection`)
+5. **Line 534**: `#?(:clj (is (not (instance? clojure.lang.APersistentVector$SubVector ...))))`
+6. **Line 1202**: `#?(:clj (testing "P1.2: UCF migration through public host/* API ..." ...))` (uses `requiring-resolve`)
+7. **Line 1254**: `#?(:clj (deftest r2-p1-1-migrated-attachment-does-not-replay-settled-requests ...))` (uses `requiring-resolve`)
+8. **Line 1364**: `#?(:clj (deftest r3-ownership-transfer-linearization-and-cursor-validation ...))` (uses `requiring-resolve`, `clojure.lang.ExceptionInfo`)
+9. **Line 1495**: `#?(:clj (deftest r4-handoff-busy-guard-and-cursor-holder-validation ...))` (uses `requiring-resolve`, `clojure.lang.ExceptionInfo`)
+10. **Line 1582**: `#?(:clj (deftest r5-nested-dispatch-keeps-ownership-fenced-until-outer-settlement ...))` (uses `requiring-resolve`, `clojure.lang.ExceptionInfo`)
+11. **Line 1652**: `#?(:clj (deftest r6-handoff-custody-and-atomic-retirement ...))` (uses `requiring-resolve`, `clojure.lang.ExceptionInfo`)
+12. **Line 1880**: `#?(:clj (deftest r2-p3-1-close-connection-preserves-original-exception ...))` (uses `clojure.lang.ExceptionInfo`)
+13. **Line 2171**: `#?(:clj (deftest boundary1-flow-vm-admission-validation-and-safe-sender-close ...))` (uses `Object.`, `clojure.lang.ExceptionInfo`, `requiring-resolve`)
+
+To unblock CLJD on `datomworld.demo.earth-moon-host-test`, each of these sites needs `:cljd` excluded explicitly (e.g., `#?@(:cljd [] :clj [[clojure.java.io :as io] [clojure.set :as set]])` and `#?@(:cljd [] :clj [(:import (java.io PushbackReader))])` in the `ns` form, and `#?(:cljd nil :clj ...)` or `#?@(:cljd [] :clj [...])` for the JVM-only test blocks/assertions).
+
+---
+
+## Environmental Notes & Blockers
+
+1. **No host toolchain blockers:** `bb`, `clojure`, `java 21`, `node`, `flutter`, and `dart` are all installed via `/opt/homebrew/bin/mise`, and ANTLR outputs (`build/antlr/*`, `lib/antlr/python3`) were already present. Note that these tools are not on the default non-interactive `PATH` until `mise` is activated (`eval "$(mise env -s zsh)"` or `/opt/homebrew/bin/mise exec -- ...`).
+2. **`node_modules` symlink:** The worktree had no `node_modules`. Created `ln -sf /Users/sto/workspace/datomworld/node_modules node_modules` (identical `package-lock.json`). Because `.gitignore` ignores `node_modules/` (directory trailing slash), the symlink appears as untracked (`?? node_modules`) in `git status`.
+3. **Sandbox constraints for Dart/Flutter:** Running `cljd` and `flutter test` inside the default restricted sandbox failed due to blocked writes to `/Users/sto/.config/flutter`, blocked `pub.dev` TLS access for ClojureDart's live analyzer (`dart pub get`), and blocked loopback WebSocket IPC (`HTTP 403`) in `flutter test`. Re-running Dart/Flutter commands outside the sandbox succeeded cleanly.
+4. **Auto-generated `.flutter-plugins-dependencies`:** `flutter` updated the tracked `.flutter-plugins-dependencies` metadata file during the Dart run; it was restored via `git checkout -- .flutter-plugins-dependencies` so no tracked files were modified by this verification round.
+5. **Concurrent worktree edit observed:** During verification, `src/cljc/datomworld/demo/earth_moon_host.cljc` (01:09:17) and `test/datomworld/demo/earth_moon_host_test.cljc` (01:10:39) were modified by a concurrent fix attempt (`1798326000-fix-r6-earth-moon-flow-dsl.qwen4-max.out.md`, which exited with an API quota error). Both the Node/CLJS lane (`earth-moon-host-test` + full 7-ns CLJS set) and Dart production compilation (`earth-moon-host` + `earth-moon-vm`) were re-verified against the post-01:10:39 files (exact SHA-256 digests recorded above).
+
+exec
+/bin/zsh -lc "rg -n 'Architect|review|"'^## '"' docs/design/datom.world.md | tail -45; cat collab/dao-postgraphics/1798321*findings.md | head -85; tail -15 collab/dao-postgraphics/1798315*findings.md; rg -n '"'^'"\\(def' src/cljc/datomworld/demo/earth_moon_host.cljc; ls .cpcache/*.cp; which java; ls /opt/homebrew/bin/git" in /Users/sto/workspace/datomworld-earth-moon-flow
+ exited 1 in 0ms:
+7:## Core Philosophy
+24:## Non-Negotiable Invariants
+34:## Tuples and Datoms
+42:## Streams
+73:## Architectural Commitments
+80:## Design Principles
+112:## Code Style
+120:## Development Workflow
+130:  leaves to review.
+141:## Operational & Specialized Guides
+146:- **Agent Delegation**: See [`docs/agents/roles/orchestrator.md`](../agents/roles/orchestrator.md) for collaboration protocols and delegating tasks or reviews through `agy`, `cmd`, `glm`, `deepseek`, and `codex`; each orchestrator session has its own append-only log at `orchestrator-logs/<unix-time-stamp>-<brief-orchestrator-descriptive-name>.md` under the repository root.
+# Second-Opinion Adversarial Review — Track 3 `feat/earth-moon-flow-dsl`
+
+**Reviewer:** Independent cross-family reviewer (Gemini Neon High)  
+**Worktree:** `/Users/sto/workspace/datomworld-earth-moon-flow`  
+**Branch / Baseline:** `feat/earth-moon-flow-dsl` @ `f9a2075de` (uncommitted working diff)  
+**Scope:**
+- `src/cljc/datomworld/demo/earth_moon_host.cljc`
+- `src/cljc/datomworld/demo/earth_moon_vm.cljc`
+- `test/datomworld/demo/earth_moon_host_test.cljc`
+
+---
+
+## Independent Verification Summary
+
+| Check | Result |
+|---|---|
+| `clojure -M:test -n datomworld.demo.earth-moon-host-test` | **PASS** — 27 tests, 432 assertions, 0 failures, 0 errors |
+| Adversarial Probe 1 (`reply!`/`asset-reply!` + `:on-reply` handoff) | **FAIL (P1 reproduced)** — throws `{:reason :connection-retired}` after successful handoff |
+| Adversarial Probe 2 (`attach-vm-connection` partial `flow/boot!` failure) | **FAIL (P1 reproduced)** — rollback closes unretired predecessor's live `:requests` ringbuffer |
+| Adversarial Probe 3 (`dispatch-depth*` unwind on `AssertionError` / `Throwable`) | **PASS** — `dispatch-depth*` returns to `0` cleanly |
+| Adversarial Probe 4 (`tick!` + `:on-state` handoff) | **FAIL (same unguarded `pump!` class as P1-1)** — throws `{:reason :connection-retired}` |
+| Adversarial Probe 5 (CLJD `#{:cljd :clj}` reader check on `earth_moon_host.cljc`) | **PASS** — `#{}` JVM-only symbols survive (`System/*`, `requiring-resolve`, `clojure.lang.IAtom`, `Throwable`, `.addSuppressed`) |
+
+---
+
+## Findings (Severity-Ranked)
+
+### P1-1 — `reply!` (and `asset-reply!`) throws `:connection-retired` when `:on-reply` performs the documented ownership handoff
+
+**Location:** `src/cljc/datomworld/demo/earth_moon_host.cljc:900-909` (`reply!`), and same unguarded post-`publish!` `(pump! host)` pattern in `tick!` (`:1016-1021`), `input!` (`:1030-1034`), `stop!` (`:1043-1047`), and `surface!` (`:990-998`).
+
+**Root cause:**  
+`attach-vm-connection` explicitly specifies `:on-reply` as the sanctioned ownership-transfer hook (`:555`, `:580`: *"hand off from :on-reply after settlement"*). Inside `pump!` (`:851`), the loop guards the next iteration with `(when-not (retired? host) ...)` so handing off from `:on-reply` during a synchronous reply exits cleanly.
+
+However, when an **asynchronous** request (e.g. `:earth-moon/read-asset` settled via `asset-reply!`, or a delayed `:earth-moon/render` settled via `reply!` from `advance-window-pending!`) settles, `reply!` runs:
+
+```clojure
+(defn reply!
+  [{:keys [driver on-reply on-raw-reply] :as host} {:keys [id epoch] :as req} reply]
+  (publish! host (assoc reply :fact :earth-moon/reply :id id :epoch epoch))
+  (when on-reply
+    (on-reply host req reply))
+  (when on-raw-reply
+    (on-raw-reply host req reply))
+  (when (= :yin-vm driver)
+    (pump! host))
+  (:reply (session-state host)))
+```
+
+When `:on-reply` transfers ownership via `attach-vm-connection` with `{:predecessor h1 ...}`, `h1` is legitimately retired and the receiver `h2` is live. `reply!` then unconditionally executes `(pump! host)`, whose first line (`:844`) calls `(ensure-not-retired! host)` and throws `ExceptionInfo: "Earth/Moon host connection has been retired" {:reason :connection-retired}`.
+
+**Independent JVM reproduction (Probe 1):**
+- Opened `:yin-vm` host `h1` with async `:earth-moon/read-asset` for `:earth`.
+- Registered `:on-reply` to perform the documented `attach-vm-connection` handoff with `:predecessor h1 :request-cursor (:request-cursor h1)` upon `:earth` settlement.
+- Called `(host/asset-reply! h1 earth-req {:status :missing})`.
+- **Observed:** `h1` retired (`true`), receiver `h2` created (`true`), and `asset-reply!` threw `{:threw "Earth/Moon host connection has been retired", :data {:reason :connection-retired}}`.
+- **Probe 4** confirmed the same failure when `:on-state` retires `h1` during `tick!`.
+
+**Recommended fix:**  
+Guard the follow-up pump in `reply!` with `(when (and (= :yin-vm driver) (not (retired? host))) (pump! host))` (and apply the same `(not (retired? host))` guard before the post-`publish!` `pump!` / remaining `publish!` calls in `tick!`, `input!`, `stop!`, and `surface!`). Add a regression test exercising `:on-reply` handoff during async `reply!` / `asset-reply!`.
+
+---
+
+### P1-2 — `boot-flow!` returns raw owner `RingHandle`s from `:dao.stream/attach`, so a partial `flow/boot!` failure in `attach-vm-connection` closes the unretired predecessor's live stream
+
+**Location:** `src/cljc/datomworld/demo/earth_moon_host.cljc:375-391` (`boot-flow!`), `:583-599` (`attach-vm-connection`), interacting with `src/cljc/dao/stream/flow.cljc:566-567, 649` (`acquire!` / `boot!` rollback).
+
+**Root cause:**  
+`boot-flow!` supplies a `:dao.stream/attach` callback that hands out the **raw owner** `RingHandle` (`owner? = true`) directly:
+
+```clojure
+:dao.stream/attach
+(fn [env]
+  (if-let [h (get by-identity (:dao.stream/identity env))]
+    {:dao.stream/outcome :dao.stream/ok
+     :dao.stream/handle h}
+    {:dao.stream/outcome :dao.stream/not-found}))
+```
+
+In `dao.stream.flow/boot!`, `acquire!` (`flow.cljc:566-567`) assumes `:dao.stream/attach` returns a disposable attachment handle (as `dao.stream.ringbuffer/attach!` produces) and records `#(stream/close! handle)` in `@acquired`. On any error later in `flow/boot!` (such as `bind-stream` or input-port `cursor!` failure at `flow.cljc:639`), `flow/boot!`'s `catch` block (`flow.cljc:649`) closes every handle in `@acquired`.
+
+During `attach-vm-connection`, `:facts` and `:requests` are **borrowed from `:predecessor`** until `retire-connection!` succeeds (`dao.stream.flow.v2.md` §6: *"Never close borrowed handles"*). If `flow/boot!` acquires `:earth-moon/requests` (the predecessor's live owner handle) and then fails on `:earth-moon/facts` (for example, a closed `rb/attach!` attachment whose `stream/descriptor` returns `:dao.stream/ok` while `stream/cursor` returns `:dao.stream/closed`), `flow/boot!`'s rollback calls `(stream/close! (:requests h1))` on the owner handle, permanently setting `:closed? true` on the unretired predecessor's shared ringbuffer.
+
+The existing test (`failed attach-vm-connection leaves :predecessor unretired and fully operational`, `earth_moon_host_test.cljc:2140-2182`) passed `:requests :invalid-handle`, which failed in `stream-descriptor` *before* `flow/boot!` was entered, and therefore did not catch this custody violation.
+
+| Moon 3 entered | 2 | 2, 3 | |
+| Moon 3 reply callback | 1 | 2 | `:predecessor-busy` |
+| Nested pump returned to Earth 2 | 1 | 2 | `:predecessor-busy` |
+| Outer pump returned | 0 | None | Accepted |
+
+The sender remained active through settlement, reached `:ready` and recorded reply 2 last. After transfer, the receiver presented one frame on the next tick with no pending requests.
+
+## Verification and scope
+
+- Seven JVM namespaces passed with 77 tests, 5,015 assertions, zero failures and zero errors.
+- clj-kondo reported zero errors and warnings. cljstyle and `git diff --check f9a2075de` passed. The native `jolt-wgpu` diff was empty.
+- The Flow reducer remains the sole public request writer. VM admission rejects nil before append, preserving the end-of-stream distinction.
+- Sign-off covers serialized host calls with synchronous reentrancy. Depth drops to zero immediately before outer reply publication (865–869), so the counter alone does not guarantee atomic handoff across threads. I did not run CLJS or CLJD builds.
+
+COMMIT SIGN-OFF: APPROVE
+27:(defn now-ms
+36:(defn now-us
+49:(def ^:private truthy-env-values #{"1" "true" "TRUE" "yes" "YES"})
+51:(def facts-stream-id :earth-moon/facts)
+52:(def commands-stream-id :earth-moon/commands)
+53:(def requests-stream-id :earth-moon/requests)
+54:(def session-stage-id :earth-moon/session)
+57:(defn yin-vm-enabled?
+70:(defn- vm-fn
+91:(defn ring
+98:(defn- memory-handle
+103:(defn yin-vm?
+109:(def valid-drivers #{:session :yin-vm})
+112:(defn session-state
+123:(defn halted?
+132:(defn- oldest-request-cursor
+139:(defn- newest-request-cursor
+149:(defn- resettable-cursor-holder?
+158:(defn- validate-request-cursor!
+173:(defn- make-session-stage-step
+208:(def ^:private session-stage-step
+212:(defn- make-vm-stage-step
+235:(defn- rebind-vm-requests
+254:(defn- ring-stream-spec
+266:(defn earth-moon-flow-surface
+327:(defn- stream-descriptor
+345:(defn- boot-flow!
+417:(defn- retired?
+422:(defn- ensure-not-retired!
+429:(defn retire-connection!
+453:(defn- append-ingress!
+461:(defn- check-flow-fault!
+476:(defn- step-flow!
+516:(defn- attach-suppressed!
+528:(defn- record-error!
+535:(defn- close-private-resources!
+567:(defn attach-vm-connection
+650:(defn open-connection
+711:(defn- signal-settlement!
+727:(defn- close-owned-stream!
+736:(defn- close-flow!
+814:(defn close-connection!
+842:(defn- publish-fact-via-flow!
+852:(defn publish!
+863:(defn pump!
+934:(defn reply!
+953:(defn asset-reply!
+964:(defn exchange!
+1043:(defn surface!
+1079:(defn tick!
+1094:(defn input!
+1108:(defn stop!
+1126:(def facts-admission
+1135:(def ^:private default-poll-window-us 8000)
+1136:(def ^:private default-max-pending-ms 5000)
+1137:(def ^:private max-diagnostic-facts 16)
+1140:(def ^:private terminal-failure-events
+1147:(defn make-offscreen-gpu
+1178:(defn- has-event?
+1183:(defn- terminal-failure?
+1188:(defn- sweep-non-request-facts!
+1225:(defn- request-events
+1242:(defn- prune-request-facts!
+1250:(defn send-sync!
+1290:(defn open-offscreen-device!
+1303:(defn close-device!
+1330:(defn configure-offscreen!
+1342:(defn- noop-configure!
+1347:(defn poll-pass!
+1411:(defn submit-pass!
+1426:(defn- decode-readback-pixels
+1438:(defn poll-readback!
+1498:(defn start-readback!
+1516:(defn offscreen-busy?
+1525:(defn- origin-current?
+1532:(defn advance-window-pending!
+1612:(defn- ensure-textures!
+1621:(defn render-window!
+1673:(defn render-offscreen!
+1706:(defn capture-offscreen!
+.cpcache/1254283324.cp
+.cpcache/1387156596.cp
+.cpcache/2134418002.cp
+.cpcache/2276128749.cp
+.cpcache/2410757473.cp
+.cpcache/2484545867.cp
+.cpcache/2770481537.cp
+.cpcache/3246607206.cp
+.cpcache/3555353264.cp
+.cpcache/3566873630.cp
+.cpcache/3644903311.cp
+.cpcache/3936417337.cp
+.cpcache/4003782865.cp
+.cpcache/4183786633.cp
+.cpcache/868029096.cp
+/Users/sto/.local/share/mise/installs/java/21.0.2/bin/java
+ls: /opt/homebrew/bin/git: No such file or directory
+
+exec
+/bin/zsh -lc "sed -n '24,33p;112,141p' docs/design/datom.world.md; tail -38 collab/dao-postgraphics/1798321*findings.md; sed -n '327,454p;567,709p;860,1120p' src/cljc/datomworld/demo/earth_moon_host.cljc; for f in .cpcache/*.cp; do echo "'$f $(cut -c1-75 $f); done' in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+## Non-Negotiable Invariants
+
+- Do not introduce hidden global state.
+- Do not introduce implicit control flow.
+- Do not introduce callbacks; every callback is an event on a stream.
+- Do not introduce shared mutable state.
+- Do not collapse interpretation and execution into the same layer.
+- Do not assume graphs: graphs must be constructed explicitly from tuples.
+- Do not lose information (unitarity): streams are append-only and no datom is destroyed, only reinterpreted. The Universal AST is never lost: it is always retrievable wherever code is lowered, by address or by a query over its datoms. Every derived form (semantic vector, native images, indexes) is an interpretation of it and may drop facts only because the AST remains.
+
+## Code Style
+
+- Prefer simple data over rich types.
+- Prefer total functions over partial ones.
+- Prefer declarative pipelines over imperative logic.
+- Avoid cleverness.
+- Name things after what they do to streams.
+
+## Development Workflow
+
+- Do not invent abstractions that hide streams.
+- Do not suggest mainstream frameworks unless explicitly asked.
+- Do not optimize prematurely.
+- When uncertain, ask at the architectural level, not the implementation level.
+- Explanations should align with Plan 9 / Datomic / Lisp lineage.
+- Program store writes go through `engine/store-put`; any other store write
+  the store-write audit (`test/yin/vm/store_write_audit_test.clj`)
+  detects must be on its allowlist; its docstring states the residual it
+  leaves to review.
+
+### Problem Decomposition
+
+If a problem appears complex:
+1. Decompose it into streams.
+2. Identify invariants.
+3. Restrict degrees of freedom.
+4. Make causality explicit.
+5. Let structure emerge from constraints.
+
+## Operational & Specialized Guides
+---
+
+### P2-1 — Dispatch-depth fence ends before outer synchronous reply publication and is not atomically coordinated with retirement
+
+**Location:** `src/cljc/datomworld/demo/earth_moon_host.cljc:856-870` (`pump!`), `:575-599` (`attach-vm-connection`), `:421-428` (`retire-connection!`).
+
+**Details:**
+1. In `pump!`, `request-cursor` is advanced at `:856` *before* `(swap! dispatch-depth* inc)` at `:858`, and `(swap! dispatch-depth* dec)` runs in `finally` at `:865` *before* `(publish-fact-via-flow! ...)` settles the synchronous reply at `:867-869`.
+   - On a single serialized thread, `publish-fact-via-flow!` invokes no user callbacks, so synchronous callers cannot observe the depth-0 pre-settlement window (which is why Codex R6 accepted it under a serialized-caller scope).
+   - However, wrapping `publish-fact-via-flow!` inside the `dispatch-depth*` fence (decrementing immediately *after* `publish-fact-via-flow!` and *before* `on-reply`) makes the fence literally hold *"until the outermost synchronous settlement completes"* as documented, while still leaving depth `0` when `:on-reply` runs.
+2. `attach-vm-connection` checks `(pos? @(:dispatch-depth* pred))` at `:578` *before* `boot-flow!` and then calls `retire-connection!` (`(compare-and-set! retired?* false true)`) at `:597` without rechecking depth atomically. Direct callers of public `retire-connection!` also bypass `dispatch-depth*` completely. Under multi-threaded JVM use, a concurrent handoff can still retire a predecessor mid-dispatch and drop its synchronous reply. Coordinating `{:retired? false :depth 0}` in a single atom closes both the TOCTOU window and direct-retirement bypass.
+3. Minor defensive hygiene (`:857-858`): `(swap! dispatch-depth* inc)` is inside `try` rather than immediately before `try`; moving `inc` before `try` guarantees `finally` only decrements an increment that actually occurred.
+
+---
+
+## Checks That Passed (No Issues Found)
+
+1. **Nested `pump!` dispatch-depth counter (R5 P1 fix):**
+   - Both `open-connection` (`:662`) and `attach-vm-connection` (`:604`) initialize fresh independent `:dispatch-depth* (atom 0)` counters that override any caller-supplied `:dispatch-depth*` key in `opts`.
+   - Nested `pump!` increments `1 -> 2` and unwinds `2 -> 1` in `finally`; outer depth remains `1` until the outer interpreter returns and unwinds `1 -> 0`.
+   - Exception and `java.lang.Error` paths (verified with `AssertionError` in Probe 3) unwind cleanly without leaking depth or decrementing below `0`.
+2. **Flow surface & lifecycle wiring (`dao.stream.flow.v2.md` §7):**
+   - `earth-moon-flow-surface` -> `flow/normalize-live` -> `flow/boot!` -> `flow/step!` -> `flow/close!` uses v1 public primitives cleanly without modifying `flow.cljc`.
+   - `::flow/single-writer? true` is declared on `:earth-moon/facts`, `:earth-moon/commands` (`:session`), and `:earth-moon/requests`; `yin.vm` writes only to its private `:vm-requests` ringbuffer (`rebind-vm-requests` rebinds lowered VMs too), making Flow the sole writer to `:earth-moon/requests`.
+   - `close-flow!` drains unread facts before settlement, signals writer settlement with canonical identity and tail cursor (A2), releases the egress reader, retries `flow/close!` on `::flow/pending` up to 16 attempts, and keeps `streams-closed?*`/`flow-closed?*` false while pending (§6).
+   - `earth_moon_vm.cljc` handles `nil` on `:dao.stream/end` cleanly and `sanitize-and-validate-fact` rejects `nil` (or dropped non-machine-data values) before admission.
+3. **R5 regression test quality (`earth_moon_host_test.cljc:1582-1650`):**
+   - `r5-nested-dispatch-keeps-ownership-fenced-until-outer-settlement` faithfully reproduces the nested-pump sequence with a real CBOR UCF lift/lower round-trip, checks `@depth-after-nested* == 1`, asserts `:predecessor-busy`, verifies `:pending` is empty and reply `#2` is the last settled reply, and confirms subsequent rendering continues normally. No weakened assertions or vacuous checks were found in the updated tests.
+4. **Portability (`.cljc`):**
+   - Every reader conditional in `src/cljc/datomworld/demo/earth_moon_host.cljc` orders `:cljd` before `:clj` (verified statically and via Probe 5 with `#{:cljd :clj}`).
+   - Zero OS branches in pure code, zero `array-map` calls, and all `volatile!`/`compare-and-set!`/`ex-message` usage matches existing cross-host idioms.
+   - Minor note: `resettable-cursor-holder?` (`:153`) uses `(instance? cljs.core/Atom holder)` on CLJS (fine for standard `atom`; `(satisfies? IReset holder)` would also accept Reagent `RAtom` if ever passed). Also, `r2-p1-1-cljd-reader-conditional-precedence` in the test file could expand `jvm-only-syms` to include `clojure.lang.IAtom`, `System/getenv`, and `requiring-resolve`.
+
+---
+
+## Verdict
+
+**SECOND OPINION: ISSUES** (2 × P1, 1 × P2)
+(defn- stream-descriptor
+  "Descriptor of a live `handle`. A handle that cannot open a cursor (e.g. a
+   released ringbuffer attachment) is refused here, before Flow acquires
+   anything or a `:predecessor` is retired, so a dead handle can never boot a
+   receiver whose boundary writer is already closed."
+  [handle]
+  (let [res (stream/descriptor handle)]
+    (when-not (= :dao.stream/ok (:dao.stream/outcome res))
+      (throw (ex-info "Cannot inspect Earth/Moon stream descriptor" res)))
+    (let [probe (stream/cursor handle stream/anchor-oldest)]
+      (when-not (= :dao.stream/ok (:dao.stream/outcome probe))
+        (throw (ex-info "Earth/Moon stream handle is not live"
+                        {:reason :stream-not-live
+                         :descriptor (:dao.stream/descriptor res)
+                         :result probe}))))
+    (:dao.stream/descriptor res)))
+
+
+(defn- boot-flow!
+  "Normalize and boot the Earth/Moon Boundary 1 `dao.stream.flow` pipeline."
+  [{:keys [driver facts commands requests stage-fn init-state facts-anchor
+           stage-error* dispatch-state*]
+    :or {driver :session}}]
+  (let [vm? (= :yin-vm driver)
+        facts-h (or facts (ring 64))
+        requests-h (or requests (ring 64))
+        commands-h (when-not vm? (or commands (ring 64)))
+        handles (cond-> {facts-stream-id facts-h
+                         requests-stream-id requests-h}
+                  commands-h (assoc commands-stream-id commands-h))
+        descriptors (into {} (map (fn [[sid h]] [sid (stream-descriptor h)])) handles)
+        by-identity (into {} (map (fn [[sid h]]
+                                    [(:dao.stream/identity (get descriptors sid)) h]))
+                          handles)
+        surface (earth-moon-flow-surface
+                  {:driver driver
+                   :stage-fn stage-fn
+                   :init-state init-state
+                   :descriptors descriptors
+                   :facts-anchor facts-anchor})
+        normalized (flow/normalize-live surface)]
+    (when-not (= ::flow/ok (::flow/outcome normalized))
+      (throw (ex-info "Failed to normalize Earth/Moon Boundary 1 flow" normalized)))
+    (let [ingress-ids (if vm?
+                        [facts-stream-id]
+                        [facts-stream-id commands-stream-id])
+          settlements (into {} (for [sid ingress-ids] [sid (memory-handle)]))
+          lifecycle (memory-handle)
+          booted (flow/boot!
+                   (:ir normalized)
+                   {:fns (:fns normalized)
+                    :lifecycle lifecycle
+                    :transports {rb/transport-type
+                                 {:retention-classes #{:evicting-snapshot
+                                                       :evicting-command-with-reconcile}
+                                  :clean-failure? true
+                                  :durable-identity? false
+                                  :immediately-readable? true
+                                  :requires-remote-evidence? false
+                                  ;; Mint non-owner attachments so flow/boot! rollback
+                                  ;; and flow/close! release only Flow's own attachments
+                                  ;; and never close borrowed owner ringbuffer handles.
+                                  :dao.stream/attach (rb/make-attacher by-identity)
+                                  :writers handles}}
+                    :boundary-writers (into {} (for [[sid s] settlements]
+                                                 [sid {:settlement-stream s}]))
+                    :max-events-per-tick 64
+                    :max-appends-per-tick 64
+                    :max-control-events-per-tick 16})]
+      (when-not (= ::flow/ok (::flow/outcome booted))
+        (throw (ex-info "Failed to boot Earth/Moon Boundary 1 flow" booted)))
+      (cond-> {:flow-surface surface
+               :flow-ir (:ir normalized)
+               :flow-runtime (atom (:runtime booted))
+               :flow-boundary (:boundary booted)
+               :flow-lifecycle lifecycle
+               :flow-settlements settlements
+               :flow-settled* (atom #{})
+               :flow-diagnostics (atom [])
+               :flow-stage-error* (or stage-error* (volatile! nil))
+               :flow-closed?* (atom false)
+               :flow-close-outcome (atom nil)
+               :dispatch-state* (or dispatch-state* (atom {:retired? false :depth 0}))
+               :requests requests-h
+               :facts facts-h
+               :request-cursor (atom (get-in booted [:boundary requests-stream-id :cursor]))
+               :streams-closed?* (atom false)}
+        commands-h (assoc :commands commands-h)))))
+
+
+(defn- retired?
+  [{:keys [dispatch-state*]}]
+  (boolean (and dispatch-state* (:retired? @dispatch-state*))))
+
+
+(defn- ensure-not-retired!
+  [host]
+  (when (retired? host)
+    (throw (ex-info "Earth/Moon host connection has been retired"
+                    {:reason :connection-retired}))))
+
+
+(defn retire-connection!
+  "Atomically retire a migrated `:yin-vm` sender connection exactly once so it
+   can no longer publish facts or drain requests, and subsequent
+   `close-connection!` closes only its private resources without replaying
+   receiver facts or closing shared streams. Retirement and dispatch depth are
+   coordinated in one atom: the transition succeeds only from
+   `{:retired? false :depth 0}`, so a connection mid-dispatch can never be
+   retired out from under its synchronous reply. Returns true when this call
+   claimed the retirement, false when already retired or mid-dispatch."
+  [{:keys [dispatch-state*]}]
+  (boolean
+    (when dispatch-state*
+      (loop []
+        (let [state @dispatch-state*]
+          (cond
+            (:retired? state) false
+            (pos? (:depth state)) false
+            ;; compare-and-set! matches its expected value by identity, never by
+            ;; equality, so the CAS must target the exact state object just read;
+            ;; an equal map literal would make every retirement fail.
+            (compare-and-set! dispatch-state* state (assoc state :retired? true)) true
+            :else (recur)))))))
+
+
+(defn- append-ingress!
+  [flow-boundary sid value]
+(defn attach-vm-connection
+  "Wrap an existing (e.g. UCF-lowered) `earth-moon-vm` session map in a public
+   Boundary 1 `:yin-vm` host connection backed by a live `dao.stream.flow`
+   runtime so `session-state`, `input!`, `tick!`, `surface!`, `pump!`, and
+   `stop!` work immediately.
+
+   Default attachment (when `:request-cursor` is not supplied) attaches at
+   `stream/anchor-newest`, so only newly emitted requests are interpreted and
+   previously dispatched/settled requests are never replayed. Pass
+   `:request-cursor` from the sender to hand off genuinely undispatched
+   requests produced after the sender's last drain; outstanding in-flight
+   physical operations in `:pending` remain distinct from undispatched requests.
+
+   Pass `:predecessor` with the sender host connection to retire the sender
+   atomically once the receiver's Flow runtime has booted. Ownership transfer
+   is single-use: an already-retired predecessor throws
+   `{:reason :predecessor-already-retired}`, and a predecessor with an
+   in-flight dispatch (including nested pumps) throws
+   `{:reason :predecessor-busy}` so its synchronous reply can settle first
+   (hand off from `:on-reply` instead). A supplied
+   `:request-cursor` must be a resettable atom and is validated against
+   `requests` without advancing it before boot; a non-resettable holder or an
+   invalid or mismatched cursor throws `{:reason :invalid-request-cursor}`
+   without retiring the predecessor."
+  ([session-vm] (attach-vm-connection session-vm {}))
+  ([{:keys [facts requests state*] :as session-vm} opts]
+   (let [vm-requests (ring 64)
+         vm-req-cursor (atom (oldest-request-cursor vm-requests))
+         rebound-vm (rebind-vm-requests session-vm requests vm-requests)
+         vm* (atom rebound-vm)
+         stage-error* (volatile! nil)
+         dispatch-state* (atom {:retired? false :depth 0})
+         step-vm-fn (vm-fn 'step-vm)
+         vm-state-fn (vm-fn 'session-state)
+         drain-fn (vm-fn 'drain-requests!)
+         booted* (volatile! nil)]
+     (try
+       (when-let [pred (:predecessor opts)]
+         (when (retired? pred)
+           (throw (ex-info "Earth/Moon predecessor connection is already retired"
+                           {:reason :predecessor-already-retired})))
+         (when (some-> (:dispatch-state* pred) deref :depth pos?)
+           (throw (ex-info "Earth/Moon predecessor is mid-dispatch; hand off from :on-reply after settlement"
+                           {:reason :predecessor-busy}))))
+       (when-let [cursor (:request-cursor opts)]
+         (validate-request-cursor! requests cursor))
+       (let [req-cursor (or (:request-cursor opts)
+                            (atom (newest-request-cursor requests)))
+             booted (boot-flow! {:driver :yin-vm
+                                 :facts facts
+                                 :requests requests
+                                 :stage-fn (make-vm-stage-step vm* vm-requests vm-req-cursor
+                                                               step-vm-fn vm-state-fn drain-fn
+                                                               stage-error* dispatch-state*)
+                                 :init-state (vm-state-fn rebound-vm)
+                                 :facts-anchor stream/anchor-newest
+                                 :stage-error* stage-error*
+                                 :dispatch-state* dispatch-state*})]
+         (vreset! booted* booted)
+         (when-let [pred (:predecessor opts)]
+           (when-not (retire-connection! pred)
+             (throw (ex-info "Earth/Moon predecessor cannot be retired"
+                             {:reason (if (retired? pred)
+                                        :predecessor-already-retired
+                                        :predecessor-busy)}))))
+         (merge (dissoc opts :session-vm :predecessor)
+                booted
+                {:driver :yin-vm
+                 :request-cursor req-cursor
+                 :vm* vm*
+                 :vm-requests vm-requests
+                 :session state*}))
+       (catch #?(:cljd Object :cljs :default :default Exception) e
+         (let [primary* (volatile! e)]
+           (if-let [booted @booted*]
+             (close-private-resources! primary* (assoc booted :vm-requests vm-requests))
+             (try
+               (stream/close! vm-requests)
+               (catch #?(:cljd Object :cljs :default :default Exception) close-e
+                 (record-error! primary* close-e)))))
+         (throw e))))))
+
+
+(defn open-connection
+  "Create a Boundary 1 Earth/Moon host connection wired declaratively via
+   `dao.stream.flow` over cap-64 ringbuffers. Pass `:driver :yin-vm` (with
+   optional `:vm-config`, `:vm-kernel`, or an existing `:session-vm`) to drive
+   the session loop inside linearized `yin.vm`; defaults to `:driver :session`.
+   Optional extra keys in `opts` are attached to the returned host map (e.g.
+   :interpret!, :on-state, :on-reply, :on-raw-reply, :throw-on-failure?,
+   :on-render-failure)."
+  ([] (open-connection {}))
+  ([{:keys [driver vm-config vm-kernel session-vm] :or {driver :session} :as opts}]
+   (when-not (contains? valid-drivers driver)
+     (throw (ex-info "Unsupported Earth/Moon host driver"
+                     {:driver driver :valid-drivers valid-drivers})))
+   (if (and (= :yin-vm driver) (some? session-vm))
+     (attach-vm-connection session-vm opts)
+     (if (= :yin-vm driver)
+       (let [facts (ring 64)
+             vm-requests (ring 64)
+             requests (ring 64)
+             vm-req-cursor (atom (oldest-request-cursor vm-requests))
+             make-vm (vm-fn 'make-session-vm)
+             step-vm-fn (vm-fn 'step-vm)
+             vm-state-fn (vm-fn 'session-state)
+             drain-fn (vm-fn 'drain-requests!)
+             svm (make-vm {:kernel (or vm-kernel :register)
+                           :facts facts
+                           :requests vm-requests
+                           :config (or vm-config {})})
+             vm* (atom svm)
+             stage-error* (volatile! nil)
+             dispatch-state* (atom {:retired? false :depth 0})
+             booted (boot-flow! {:driver :yin-vm
+                                 :facts facts
+                                 :requests requests
+                                 :stage-fn (make-vm-stage-step vm* vm-requests vm-req-cursor
+                                                               step-vm-fn vm-state-fn drain-fn
+                                                               stage-error* dispatch-state*)
+                                 :init-state (vm-state-fn svm)
+                                 :stage-error* stage-error*
+                                 :dispatch-state* dispatch-state*})
+             host (merge opts booted {:driver :yin-vm
+                                      :vm* vm*
+                                      :vm-requests vm-requests
+                                      :session (:state* @vm*)})]
+         ;; Flush any initial VM request (e.g. :earth-moon/open) through Flow's
+         ;; :earth-moon/requests out-port so Flow is the sole writer to requests.
+         (when (= :dao.stream/ok
+                  (:dao.stream/outcome (stream/next vm-requests @vm-req-cursor)))
+           (append-ingress! (:flow-boundary host) facts-stream-id {:fact :earth-moon/vm-boot})
+           (step-flow! host))
+         host)
+       (let [init-state (session/initial)
+             stage-error* (volatile! nil)
+             booted (boot-flow! {:driver :session
+                                 :stage-fn (make-session-stage-step stage-error*)
+                                 :init-state init-state
+                                 :stage-error* stage-error*})]
+         (merge opts booted {:driver :session
+                             :session (atom init-state)}))))))
+
+    state))
+
+
+(defn pump!
+  "For `:yin-vm` hosts, advance the `dao.stream.flow` pipeline, drain pending
+   Boundary 1 requests from `:earth-moon/requests`, invoke `(:interpret! host)`,
+   feed sanitized `:earth-moon/reply` facts back through `:earth-moon/facts`
+   and `flow/step!`, and deliver raw replies to `:on-reply` / `:on-raw-reply`.
+   Retirement is rechecked before every read and dispatch, so a mid-batch UCF
+   handoff stops the sender without consuming the receiver's undispatched
+   requests. `:dispatch-state*` counts nested dispatches and coordinates
+   retirement in one atom, so ownership transfer stays fenced from the
+   request-cursor advance until the outermost synchronous reply has been
+   published. No-op for `:session` hosts (returns current session state)."
+  [{:keys [driver flow-boundary request-cursor dispatch-state* interpret! on-reply
+           on-raw-reply on-state on-render-failure throw-on-failure?] :as host}]
+  (ensure-not-retired! host)
+  (if-not (= :yin-vm driver)
+    (session-state host)
+    (let [failure* (volatile! nil)
+          req-reader (get-in flow-boundary [requests-stream-id :reader])]
+      (step-flow! host)
+      (loop []
+        (when-not (retired? host)
+          (let [res (stream/next req-reader @request-cursor)]
+            (case (:dao.stream/outcome res)
+              :dao.stream/ok
+              (let [{:keys [id epoch] :as req} (:dao.stream/value res)]
+                ;; The dispatch fence covers the request-cursor advance,
+                ;; interpretation AND synchronous settlement; depth returns to
+                ;; zero only after the reply is published, immediately before
+                ;; the :on-reply handoff hook.
+                (swap! dispatch-state* update :depth inc)
+                (let [reply (try
+                              (reset! request-cursor (:dao.stream/cursor res))
+                              (let [reply (try
+                                            (interpret! host req)
+                                            (catch #?(:cljd Object :cljs :default :default Exception) e
+                                              {:status :failed
+                                               :message (or (ex-message e) (str e))
+                                               :error e}))]
+                                (when (and reply (not (retired? host)))
+                                  (publish-fact-via-flow!
+                                    host
+                                    (assoc reply :fact :earth-moon/reply :id id :epoch epoch)))
+                                reply)
+                              (finally
+                                (swap! dispatch-state* update :depth dec)))]
+                  (when (and reply (not (retired? host)))
+                    (when on-reply
+                      (on-reply host req reply))
+                    (when on-raw-reply
+                      (on-raw-reply host req reply))
+                    (when (and (= :failed (:status reply)) (nil? @failure*))
+                      (vreset! failure* [req reply]))))
+                (recur))
+              (:dao.stream/blocked :dao.stream/end) nil
+              (throw (ex-info "Earth/Moon VM request read failed" res))))))
+      (let [state (session-state host)]
+        (when on-state
+          (on-state state))
+        (when (halted? host)
+          (close-flow! host))
+        (when-let [[req reply] @failure*]
+          (when (and (= :earth-moon/render (:op req)) on-render-failure)
+            (on-render-failure host req reply))
+          (when throw-on-failure?
+            (throw (ex-info (or (:message reply) "Earth/Moon host operation failed")
+                            (cond-> {:operation (:op req) :id (:id req)}
+                              (:result reply) (assoc :result (:result reply)))
+                            (:error reply)))))
+        state))))
+
+
+(defn reply!
+  "Publish an epoch-matched reply for `req` and return the settled reply.
+   The reply is settled into the session before raw-reply callbacks run, so a
+   throwing `:on-reply` / `:on-raw-reply` handler can never leave the request
+   pending. In `:yin-vm` mode, also pumps follow-up requests emitted by `yin.vm`;
+   that pump is skipped when a callback handed off ownership and retired this
+   connection, so the documented `:on-reply` handoff never throws
+   `{:reason :connection-retired}`."
+  [{:keys [driver on-reply on-raw-reply] :as host} {:keys [id epoch] :as req} reply]
+  (publish! host (assoc reply :fact :earth-moon/reply :id id :epoch epoch))
+  (when on-reply
+    (on-reply host req reply))
+  (when on-raw-reply
+    (on-raw-reply host req reply))
+  (when (and (= :yin-vm driver) (not (retired? host)))
+    (pump! host))
+  (:reply (session-state host)))
+
+
+(defn asset-reply!
+  "Publish an asynchronous asset reply only when the session is still ready in
+   the originating epoch with `req` still pending."
+  [host {:keys [id epoch] :as req} reply]
+  (let [state (session-state host)]
+    (when (and (= :ready (:phase state))
+               (= epoch (:epoch state))
+               (= req (get-in state [:pending id])))
+      (reply! host req reply))))
+
+
+(defn exchange!
+  "Issue a Boundary 1 request through the `dao.stream.flow` pipeline, read it
+   from the `:earth-moon/requests` egress boundary, invoke `interpret!` (or
+   `(:interpret! host)`), and settle synchronous replies.
+   Async operations return nil from `interpret!` and settle later via `reply!`.
+   For `:yin-vm` hosts, pumps pending requests (or emits a manual command in
+   `:manual` mode) and returns the latest settled reply."
+  ([host op data]
+   (exchange! host (:interpret! host) op data))
+  ([{:keys [driver flow-runtime flow-stage-error* flow-boundary request-cursor
+            throw-on-failure? on-render-failure] :as host}
+    interpret! op data]
+   (ensure-not-retired! host)
+   (if (= :yin-vm driver)
+     (let [h (if (identical? interpret! (:interpret! host))
+               host
+               (assoc host :interpret! interpret!))
+           mode (get-in (session-state h) [:vm/config :mode])]
+       (cond
+         (= :manual mode)
+         (do
+           (publish! h {:fact :earth-moon/command :op op :args (or data {})})
+           ;; :on-state may hand off ownership (retiring h) during publish!.
+           (when-not (retired? h)
+             (pump! h))
+           (when (= op :earth-moon/close)
+             (close-connection! h))
+           (:reply (session-state h)))
+
+         (= op :earth-moon/close)
+         (do
+           (when-not (halted? h)
+             (let [state (session-state h)]
+               (when (= :ready (:phase state))
+                 (publish! h {:fact :earth-moon/stop :epoch (:epoch state)})
+                 (when-not (retired? h)
+                   (pump! h)))))
+           (close-connection! h)
+           (:reply (session-state h)))
+
+         :else
+         (do
+           (pump! h)
+           (:reply (session-state h)))))
+     (do
+       (check-flow-fault! @flow-runtime flow-stage-error*)
+       ;; Validate request against current session state before ingress admission
+       ;; so a refused request (e.g. outside active session) throws cleanly to
+       ;; the caller without faulting the Flow interpreter stage.
+       (session/request (session-state host) op data)
+       (append-ingress! flow-boundary commands-stream-id {:op op :data data})
+       (step-flow! host)
+       (let [req-reader (get-in flow-boundary [requests-stream-id :reader])
+             result (stream/next req-reader @request-cursor)]
+         (when-not (= :dao.stream/ok (:dao.stream/outcome result))
+           (throw (ex-info "Earth/Moon request read failed" result)))
+         (reset! request-cursor (:dao.stream/cursor result))
+         (let [req (:dao.stream/value result)
+               reply (try
+                       (interpret! host req)
+                       (catch #?(:cljd Object :cljs :default :default Exception) e
+                         {:status :failed
+                          :message (or (ex-message e) (str e))
+                          :error e}))
+               settled (when reply
+                         (reply! host req reply))]
+           (when (= op :earth-moon/close)
+             (close-connection! host))
+           (when (and reply (= :failed (:status reply)))
+             (when (and (= op :earth-moon/render) on-render-failure)
+               (on-render-failure host req reply))
+             (when throw-on-failure?
+               (throw (ex-info (or (:message reply) "Earth/Moon host operation failed")
+                               (cond-> {:operation op :id (:id req)}
+                                 (:result reply) (assoc :result (:result reply)))
+                               (:error reply)))))
+           settled))))))
+
+
+(defn surface!
+  "Publish a surface change with an incremented epoch when metrics or
+   availability changed. Retires any pending :earth-moon/read-asset requests in
+   their originating epoch and reissues them in the new epoch. Returns the new
+   session state if a surface change was published, or nil otherwise."
+  [{:keys [driver] :as host} new-metrics available?]
+  (let [state (session-state host)]
+    (when (and (= :ready (:phase state))
+               (or (not= new-metrics (:metrics state))
+                   (not= available? (:available? state))))
+      (let [reads (filterv #(= :earth-moon/read-asset (:op %)) (vals (:pending state)))]
+        (if (= :yin-vm driver)
+          (do
+            (publish! host {:fact :earth-moon/surface
+                            :epoch (inc (:epoch state))
+                            :metrics new-metrics
+                            :available? available?})
+            (when-not (retired? host)
+              (doseq [{:keys [id epoch]} reads]
+                (publish! host {:fact :earth-moon/reply
+                                :id id
+                                :epoch epoch
+                                :status :superseded}))
+              (pump! host)))
+          (do
+            (doseq [req reads]
+              (reply! host req {:status :superseded}))
+            (let [next-state (publish! host {:fact :earth-moon/surface
+                                             :epoch (inc (:epoch state))
+                                             :metrics new-metrics
+                                             :available? available?})]
+              (doseq [{:keys [asset]} reads]
+                (exchange! host :earth-moon/read-asset {:asset asset}))
+              next-state)))))))
+
+
+(defn tick!
+  "Publish a :earth-moon/tick fact for the current epoch when the session is ready."
+  ([host] (tick! host (now-ms)))
+  ([{:keys [driver] :as host} time-ms]
+   (let [state (session-state host)]
+     (when (= :ready (:phase state))
+       (let [next-state (publish! host {:fact :earth-moon/tick
+                                        :epoch (:epoch state)
+                                        :time-ms time-ms})]
+         (if (= :yin-vm driver)
+           (when-not (retired? host)
+             (pump! host))
+           next-state))))))
+
+
+(defn input!
+  "Publish a :earth-moon/input fact for the current epoch when the session is ready."
+  [{:keys [driver] :as host} packet]
+  (let [state (session-state host)]
+    (when (= :ready (:phase state))
+      (let [next-state (publish! host {:fact :earth-moon/input
+                                       :epoch (:epoch state)
+                                       :packet packet})]
+        (if (= :yin-vm driver)
+          (when-not (retired? host)
+            (pump! host))
+          next-state)))))
+
+
+(defn stop!
+  "Publish a :earth-moon/stop fact for the current epoch when the session is ready."
+  [{:keys [driver] :as host}]
+  (let [state (session-state host)]
+    (when (and (= :ready (:phase state))
+               (not (halted? host)))
+      (let [next-state (publish! host {:fact :earth-moon/stop
+                                       :epoch (:epoch state)})]
+        (if (= :yin-vm driver)
+          (when-not (retired? host)
+            (pump! host))
+          next-state)))))
+
+.cpcache/1254283324.cp src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:buil
+.cpcache/1387156596.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/a
+.cpcache/2134418002.cp src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:buil
+.cpcache/2276128749.cp src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/
+.cpcache/2410757473.cp src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/
+.cpcache/2484545867.cp src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/
+.cpcache/2770481537.cp src/dev:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:buil
+.cpcache/3246607206.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/a
+.cpcache/3555353264.cp test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src
+.cpcache/3566873630.cp test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src
+.cpcache/3644903311.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/a
+.cpcache/3936417337.cp test:src/dev:build/antlr/python3/js:build/antlr/php/js:src/clj:src/cljc:src
+.cpcache/4003782865.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/a
+.cpcache/4183786633.cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/a
+.cpcache/868029096.cp src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/antlr/
+
+exec
+/bin/zsh -lc "sed -n '1660,1898p' test/datomworld/demo/earth_moon_host_test.cljc; rg -n 'surface|superseded' src/cljc/datomworld/demo/earth_moon_vm.cljc; rg -l 'test-runner' .cpcache/*.cp; ls test/datomworld/demo/earth*; sed -n '726,758p;838,862p' src/cljc/datomworld/demo/earth_moon_host.cljc" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+                     (let [svm @(:vm* h)
+                           decoded (cbor-decode (cbor-encode (em-vm-lift svm)))]
+                       (em-vm-lower {:kernel :register
+                                     :wire decoded
+                                     :facts (:facts h)
+                                     :requests (:requests h)
+                                     :source-index (:source-index svm)
+                                     :semantic-template (:semantic-template svm)})))
+           retired? (fn [h] (:retired? @(:dispatch-state* h)))
+           interpret! (fn [_h {:keys [op asset metrics]}]
+                        (case op
+                          :earth-moon/open {:status :ready :metrics metrics}
+                          :earth-moon/read-asset (if (= :earth asset) nil {:status :missing})
+                          :earth-moon/render {:status :presented}
+                          :earth-moon/close {:status :closed}))
+           hand-off! (fn [h]
+                       (host/attach-vm-connection (migrate h)
+                                                  {:predecessor h
+                                                   :request-cursor (:request-cursor h)
+                                                   :interpret! interpret!}))
+           ;; Close the receiver before the retired sender so the receiver's
+           ;; owner teardown, never the sender's, closes the shared rings.
+           settle-receiver! (fn [receiver* h ready?]
+                              (is (true? (retired? h)) "sender retired by the handoff")
+                              (let [h2 @receiver*]
+                                (is (some? h2) "receiver created")
+                                (when h2
+                                  (try
+                                    (is (false? (retired? h2)) "receiver stays live")
+                                    (when ready?
+                                      (host/tick! h2 100)
+                                      (is (pos? (:presented-count (host/session-state h2)))
+                                          "receiver settles stranded and new requests")
+                                      (is (empty? (:pending (host/session-state h2)))
+                                          "no request is stranded on the receiver"))
+                                    (finally
+                                      (host/close-connection! h2))))))]
+       (doseq [[label settle-async]
+               [["asset-reply!" (fn [h req] (host/asset-reply! h req {:status :missing}))]
+                ["reply!" (fn [h req] (host/reply! h req {:status :missing}))]]]
+         (testing (str "R6 P1-1: :on-reply handoff during async " label
+                       " does not throw :connection-retired")
+           (let [receiver* (atom nil)
+                 on-reply (fn [h {:keys [op asset]} _reply]
+                            (when (and (= :earth-moon/read-asset op) (= :earth asset))
+                              (reset! receiver* (hand-off! h))))
+                 h1 (host/open-connection
+                      {:driver :yin-vm
+                       :vm-config {:mode :window :metrics metrics-800}
+                       :interpret! interpret!
+                       :on-reply on-reply})]
+             (try
+               (host/pump! h1)
+               (let [earth-req (get-in (host/session-state h1) [:pending 2])]
+                 (is (= :earth (:asset earth-req)))
+                 (let [result (try
+                                (settle-async h1 earth-req)
+                                ::ok
+                                (catch clojure.lang.ExceptionInfo e e))]
+                   (is (= ::ok result)
+                       (str label " must not throw after the :on-reply handoff"))))
+               (is (empty? (:pending (host/session-state h1)))
+                   "async earth reply settled before ownership transferred")
+               (settle-receiver! receiver* h1 true)
+               (finally
+                 (host/close-connection! h1))))))
+       (doseq [[label vm-config prepare trigger ready?]
+               [["tick!" {:mode :window :load-assets? false :metrics metrics-800}
+                 nil (fn [h] (host/tick! h 100)) true]
+                ["input!" {:mode :window :load-assets? false :metrics metrics-800}
+                 nil (fn [h]
+                       (host/input! h {:input/kind :input/keyboard
+                                       :phase :down :code :space})) true]
+                ["surface!" {:mode :window :load-assets? false :metrics metrics-800}
+                 nil (fn [h] (host/surface! h metrics-640 true)) true]
+                ["stop!" {:mode :window :load-assets? false :metrics metrics-800}
+                 nil host/stop! false]
+                ["exchange! in :manual mode" {:mode :manual}
+                 ;; :manual never auto-opens, so the session is opened explicitly
+                 ;; before the handoff is armed.
+                 (fn [h]
+                   (host/exchange! h :earth-moon/open
+                                   {:mode :offscreen :metrics metrics-800}))
+                 (fn [h] (host/exchange! h :earth-moon/render {:mode :offscreen})) true]
+                ["exchange! of :earth-moon/close"
+                 {:mode :window :load-assets? false :metrics metrics-800}
+                 nil (fn [h] (host/exchange! h :earth-moon/close {})) false]]]
+         (testing (str "R6 P1-1: :on-state handoff during " label
+                       " never pumps a retired sender")
+           (let [host* (atom nil)
+                 armed* (atom false)
+                 receiver* (atom nil)
+                 on-state (fn [_state]
+                            (let [h @host*]
+                              (when (and h @armed* (not (retired? h)))
+                                (reset! armed* false)
+                                (reset! receiver* (hand-off! h)))))
+                 h (host/open-connection
+                     {:driver :yin-vm
+                      :vm-config vm-config
+                      :interpret! interpret!
+                      :on-state on-state})]
+             (try
+               (reset! host* h)
+               (host/pump! h)
+               (when prepare
+                 (prepare h))
+               (is (= :ready (:phase (host/session-state h))) "sender is ready")
+               (is (false? (retired? h)) "opening never hands off")
+               (is (nil? @receiver*) "opening creates no receiver")
+               (reset! armed* true)
+               (let [result (try
+                              (trigger h)
+                              ::ok
+                              (catch clojure.lang.ExceptionInfo e e))]
+                 (is (= ::ok result)
+                     (str label " must not throw after the :on-state handoff")))
+               (settle-receiver! receiver* h ready?)
+               (finally
+                 (host/close-connection! h))))))
+       (testing "R6 P1-2: a released :facts attachment is refused before boot; predecessor stays operational"
+         (let [h1 (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                     :interpret! interpret!})]
+           (try
+             (host/pump! h1)
+             (host/tick! h1 100)
+             (is (= 1 (:presented-count (host/session-state h1))))
+             (let [desc (:dao.stream/descriptor (stream/descriptor (:facts h1)))
+                   attachment (:dao.stream/handle
+                                (rb/attach! {(:dao.stream/identity desc) (:facts h1)} desc))]
+               (is (= :dao.stream/ok (:dao.stream/outcome (stream/close! attachment))))
+               (let [ex (try
+                          (host/attach-vm-connection (assoc (migrate h1) :facts attachment)
+                                                     {:predecessor h1 :interpret! interpret!})
+                          nil
+                          (catch clojure.lang.ExceptionInfo e e))]
+                 (is (some? ex) "attach must refuse a released :facts attachment")
+                 (is (= :stream-not-live (:reason (ex-data ex)))
+                     "refused by the pre-boot liveness probe, before Flow acquires anything"))
+               (is (false? (retired? h1)) "predecessor stays unretired")
+               ;; tick! exercises both borrowed rings (facts ingress + requests
+               ;; egress through Flow's injected owner writers).
+               (host/tick! h1 116)
+               (is (= 2 (:presented-count (host/session-state h1)))
+                   "predecessor remains fully operational after the refused attach"))
+             (finally
+               (host/close-connection! h1)))))
+       (testing "R6 P1-2: a failure inside flow/boot! never closes the unretired predecessor's rings"
+         (let [h1 (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                     :interpret! interpret!})
+               fake-id (str (random-uuid))
+               ;; Describes a ringbuffer identity and passes the pre-boot
+               ;; descriptor + liveness probe, but is not a ring state, so
+               ;; rb/attach! cannot mint an attachment for it and flow/boot!
+               ;; fails at acquisition while binding the borrowed streams.
+               not-a-ring (reify
+                            stream/IDaoStreamDescriptor
+                            (descriptor
+                              [_]
+                              {:dao.stream/outcome :dao.stream/ok
+                               :dao.stream/descriptor {:dao.stream/type :dao.stream/ringbuffer
+                                                       :dao.stream/identity fake-id}
+                               :dao.stream/identity fake-id})
+
+
+                            stream/IDaoStreamReader
+
+                            (cursor
+                              [_ anchor]
+                              (if (= stream/anchor-oldest anchor)
+                                {:dao.stream/outcome :dao.stream/ok
+                                 :dao.stream/cursor {:probe/identity fake-id :probe/position 0}}
+                                {:dao.stream/outcome :dao.stream/closed}))
+
+                            (next [_ _cursor] {:dao.stream/outcome :dao.stream/blocked})
+
+
+                            stream/IDaoStreamWriter
+
+                            (append! [_ _value] {:dao.stream/outcome :dao.stream/closed})
+
+
+                            stream/IDaoStreamClosable
+
+                            (close! [_] {:dao.stream/outcome :dao.stream/ok}))]
+           (try
+             (host/pump! h1)
+             (host/tick! h1 100)
+             (is (= 1 (:presented-count (host/session-state h1))))
+             (let [ex (try
+                        (host/attach-vm-connection (assoc (migrate h1) :facts not-a-ring)
+                                                   {:predecessor h1 :interpret! interpret!})
+                        nil
+                        (catch clojure.lang.ExceptionInfo e e))]
+               (is (some? ex) "partial boot must throw")
+               (is (= ::flow/acquisition-failed (::flow/outcome (ex-data ex)))
+                   "flow/boot! fails at acquisition and rolls back only its own attachments"))
+             (is (false? (retired? h1)) "predecessor stays unretired")
+             (host/tick! h1 116)
+             (is (= 2 (:presented-count (host/session-state h1)))
+                 "predecessor remains fully operational after the rollback")
+             (finally
+               (host/close-connection! h1)))))
+       (testing "R6 P2-1: retirement is one atomic {:retired? false :depth 0} transition"
+         (let [retire-result* (atom nil)
+               depth-at-cursor-advance* (atom nil)
+               interpret! (fn [h {:keys [op metrics]}]
+                            (case op
+                              :earth-moon/open
+                              (do
+                                (reset! retire-result* (host/retire-connection! h))
+                                {:status :ready :metrics metrics})
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h (host/open-connection
+                   {:driver :yin-vm
+                    :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                    :interpret! interpret!})]
+           (try
+             ;; Watches run synchronously on reset!, so this observes the
+             ;; dispatch depth at the exact moment the request cursor advances.
+             (add-watch (:request-cursor h)
+                        ::fence-probe
+                        (fn [_key _ref _old _new]
+                          (reset! depth-at-cursor-advance*
+                                  (:depth @(:dispatch-state* h)))))
+             (host/pump! h)
+             (is (= 1 @depth-at-cursor-advance*)
+                 "request-cursor advance happens inside the dispatch fence")
+             (is (false? @retire-result*)
+                 "direct retirement is refused while a dispatch is in flight")
+             (is (false? (retired? h)) "host stays unretired")
+             (is (zero? (:depth @(:dispatch-state* h))) "depth unwinds to zero")
+             (is (= :ready (:phase (host/session-state h)))
+                 "synchronous open reply settles")
+221:      :earth-moon/surface
+222:      (-> {:fact :earth-moon/surface
+260:   observation surface for VM gesture telemetry (the mutable input runtime is
+339:                surface-bump? (and (= :ready (:phase state))
+340:                                   (= :earth-moon/surface (:fact fact))
+342:                reissue-assets (if surface-bump?
+350:                         ;; Preserve physical GPU submission ownership across surface resize:
+353:                         (and surface-bump? (:vm/render-pending? state1))
+366:                         ;; (including stale-epoch replies after a surface resize).
+.cpcache/3644903311.cp
+.cpcache/4183786633.cp
+test/datomworld/demo/earth_moon_batch_test.jolt
+test/datomworld/demo/earth_moon_host_test.cljc
+test/datomworld/demo/earth_moon_host_test.jolt
+test/datomworld/demo/earth_moon_input_test.cljc
+test/datomworld/demo/earth_moon_jvm_test.clj
+test/datomworld/demo/earth_moon_mac_test.cljc
+test/datomworld/demo/earth_moon_scene_test.cljc
+test/datomworld/demo/earth_moon_session_test.cljc
+test/datomworld/demo/earth_moon_vm_test.cljc
+test/datomworld/demo/earth_moon_web_vm_test.cljs
+
+(defn- close-owned-stream!
+  [primary* h]
+  (when h
+    (try
+      (stream/close! h)
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (record-error! primary* e)))))
+
+
+(defn- close-flow!
+  "Drain unread facts, settle ingress streams, release the egress reader, and
+   close the live `dao.stream.flow` runtime via `flow/close!`. Idempotent once
+   `::flow/ok` is reached; remains retryable if settlement or `flow/close!`
+   returns `::flow/pending`."
+  [{:keys [driver streams-closed?* flow-closed?* flow-runtime flow-boundary
+           flow-settlements flow-settled* flow-diagnostics flow-stage-error*
+           flow-close-outcome requests facts commands session] :as host}]
+  (when-not (and streams-closed?* @streams-closed?*)
+    (let [primary* (volatile! nil)]
+      (if (retired? host)
+        (do
+          (close-private-resources! primary* host)
+          (when flow-closed?* (reset! flow-closed?* true))
+          (when streams-closed?* (reset! streams-closed?* true)))
+        (let [rt0 (some-> flow-runtime deref)]
+          (when rt0
+            ;; Drain any unread queued facts so final session state is preserved
+            ;; before flow/close! consumes and drops the runtime on ::flow/ok.
+            (when (and (not (and flow-closed?* @flow-closed?*))
+                       (not= :faulted (get-in rt0 [:interpreters session-stage-id :status]))
+                       (nil? (when flow-stage-error* @flow-stage-error*)))
+              (try
+      (close-flow! host)
+      (session-state host))))
+
+
+(defn- publish-fact-via-flow!
+  [{:keys [driver flow-boundary] :as host} fact]
+  (ensure-not-retired! host)
+  (let [payload (if (= :yin-vm driver)
+                  ((vm-fn 'sanitize-and-validate-fact) fact)
+                  fact)]
+    (append-ingress! flow-boundary facts-stream-id payload)
+    (step-flow! host)))
+
+
+(defn publish!
+  "Emit a fact onto the Boundary 1 `:earth-moon/facts` ingress stream and
+   advance the `dao.stream.flow` pipeline via `flow/step!`."
+  [{:keys [on-state] :as host} fact]
+  (ensure-not-retired! host)
+  (let [state (publish-fact-via-flow! host fact)]
+    (when on-state
+      (on-state state))
+    state))
+
+
+
+exec
+/bin/zsh -lc "echo \"(require '[datomworld.demo.earth-moon-host-test] '[clojure.test :as t]) (let [nses (mapv #(symbol (str \\\"datomworld.demo.earth-moon-\\\" % \\\"-test\\\")) '[host vm jvm mac session scene input])] (apply require nses) (apply t/run-tests nses)) (shutdown-agents)\" | java -XX:-UsePerfData -cp \""'$(cat .cpcache/3644903311.cp)" clojure.main -' in /Users/sto/workspace/datomworld-earth-moon-flow
+exec
+/bin/zsh -lc "sed -n '1647,1669p;1580,1628p' test/datomworld/demo/earth_moon_host_test.cljc; sed -n '333,383p' src/cljc/datomworld/demo/earth_moon_vm.cljc; rg -n 'metrics-800' test/datomworld/demo/earth_moon_host_test.cljc | head; sed -n '535,566p;777,840p' src/cljc/datomworld/demo/earth_moon_host.cljc; ls -l target/node-tests.js test/cljd-out/datomworld/demo/earth-moon-host*; git diff f9a2075de -- src/cljc/datomworld/demo/earth_moon_vm.cljc 2>/dev/null" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 4307ms:
+               (host/close-connection! h1))))))))
+
+
+#?(:cljd nil :clj
+   (deftest r5-nested-dispatch-keeps-ownership-fenced-until-outer-settlement
+     (let [em-vm-lift @(requiring-resolve 'datomworld.demo.earth-moon-vm/lift-session)
+           em-vm-lower @(requiring-resolve 'datomworld.demo.earth-moon-vm/lower-session)
+           cbor-encode @(requiring-resolve 'dao.jing.cbor/encode)
+           cbor-decode @(requiring-resolve 'dao.jing.cbor/decode)
+           migrate (fn [h]
+                     (let [svm @(:vm* h)
+                           decoded (cbor-decode (cbor-encode (em-vm-lift svm)))]
+                       (em-vm-lower {:kernel :register
+                                     :wire decoded
+                                     :facts (:facts h)
+                                     :requests (:requests h)
+                                     :source-index (:source-index svm)
+                                     :semantic-template (:semantic-template svm)})))]
+       (testing "R5 P1: nested pump! inside interpret! does not clear the outer busy guard"
+         (let [seen* (atom [])
+               busy-ex* (atom nil)
+               depth-after-nested* (atom nil)
+               interpret! (fn interpret!
+                            [h {:keys [op id asset metrics]}]
+                            (swap! seen* conj [op id])
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/read-asset
+                              (if (= :earth asset)
+                                (do
+                                  ;; Nested dispatch: pump settles moon #3 while earth #2's
+                                  ;; interpreter is still on the stack.
+                                  (host/pump! h)
+                                  (reset! depth-after-nested* (:depth @(:dispatch-state* h)))
+                                  (reset! busy-ex*
+                                          (try
+                                            (host/attach-vm-connection (migrate h)
+                                                                       {:predecessor h
+                                                                        :interpret! interpret!})
+                                            nil
+                                            (catch clojure.lang.ExceptionInfo e e)))
+                                  {:status :missing})
+                                {:status :missing})
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h (host/open-connection
+                   {:driver :yin-vm
+                    :vm-config {:mode :window :metrics metrics-800}
+                    :interpret! interpret!})]
+             (is (= 1 (:presented-count (host/session-state h)))
+                 "host remains fully operational after the rejected handoff")
+             (finally
+               (host/close-connection! h))))))))
+
+
+#?(:cljd nil :clj
+   (deftest r6-handoff-custody-and-atomic-retirement
+     (let [em-vm-lift @(requiring-resolve 'datomworld.demo.earth-moon-vm/lift-session)
+           em-vm-lower @(requiring-resolve 'datomworld.demo.earth-moon-vm/lower-session)
+           cbor-encode @(requiring-resolve 'dao.jing.cbor/encode)
+           cbor-decode @(requiring-resolve 'dao.jing.cbor/decode)
+           migrate (fn [h]
+                     (let [svm @(:vm* h)
+                           decoded (cbor-decode (cbor-encode (em-vm-lift svm)))]
+                       (em-vm-lower {:kernel :register
+                                     :wire decoded
+                                     :facts (:facts h)
+                                     :requests (:requests h)
+                                     :source-index (:source-index svm)
+                                     :semantic-template (:semantic-template svm)})))
+           retired? (fn [h] (:retired? @(:dispatch-state* h)))
+           interpret! (fn [_h {:keys [op asset metrics]}]
+          (let [pending-req (when (= :earth-moon/reply (:fact fact))
+                              (get-in state [:pending (:id fact)]))
+                reply-for-pending? (and (some? pending-req)
+                                        (= (:epoch fact) (:epoch pending-req)))
+                matched-reply? (and reply-for-pending?
+                                    (= (:epoch fact) (:epoch state)))
+                surface-bump? (and (= :ready (:phase state))
+                                   (= :earth-moon/surface (:fact fact))
+                                   (> (:epoch fact) (:epoch state)))
+                reissue-assets (if surface-bump?
+                                 (vec (keep #(when (= :earth-moon/read-asset (:op %))
+                                               (:asset %))
+                                            (vals (:pending state))))
+                                 [])
+                state0 (session/consume state fact)
+                state1 (pump-input-pure state0)
+                state2 (cond-> state1
+                         ;; Preserve physical GPU submission ownership across surface resize:
+                         ;; keep :vm/render-pending? true until the in-flight render settles,
+                         ;; and mark a render requested so the new epoch renders once idle.
+                         (and surface-bump? (:vm/render-pending? state1))
+                         (assoc :vm/render-requested? true)
+
+                         (seq reissue-assets)
+                         (update :vm/reissue-assets into reissue-assets)
+
+                         (and (= :ready (:phase state1))
+                              (= :earth-moon/tick (:fact fact))
+                              (= (:epoch fact) (:epoch state1))
+                              (not= :manual (:mode cfg)))
+                         (assoc :vm/render-requested? true)
+
+                         ;; Clear :vm/render-pending? when the in-flight render settles
+                         ;; (including stale-epoch replies after a surface resize).
+                         (and reply-for-pending? (= :earth-moon/render (:op pending-req)))
+                         (assoc :vm/render-pending? false)
+
+                         (and matched-reply?
+                              (= :earth-moon/render (:op pending-req))
+                              (= :failed (:status fact)))
+                         (assoc :stop? true :vm/failed-reply fact)
+
+                         (and matched-reply?
+                              (= :earth-moon/capture (:op pending-req)))
+                         (assoc :vm/captured fact :vm/oracle-stage :done))
+                state3 (if (and matched-reply?
+                                (= :earth-moon/render (:op pending-req))
+                                (= :offscreen-submitted (:status fact)))
+                         (if (and (= :oracle-render (:vm/oracle-stage state2))
+                                  (= (:id fact) (:vm/oracle-render-id state2)))
+                           (assoc state2 :vm/oracle-stage :capture)
+17:(def ^:private metrics-800 {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
+81:        (let [open-reply (host/exchange! h :earth-moon/open {:mode :window :metrics metrics-800})]
+448:        (host/exchange! h :earth-moon/open {:mode :window :metrics metrics-800})
+989:                             :metrics metrics-800}
+1002:              (host/exchange! h :earth-moon/open {:mode :window :drag-action :orbit :metrics metrics-800})
+1082:                                                :metrics metrics-800}))))
+1091:          (is (= metrics-800 (:metrics open-req)))
+1107:                           :metrics metrics-800}
+1119:          (is (= metrics-800 (:metrics r1)))
+1148:                             :metrics metrics-800}
+(defn- close-private-resources!
+  [primary* {:keys [flow-boundary flow-runtime flow-lifecycle flow-settlements vm-requests]}]
+  (when-let [reader (get-in flow-boundary [requests-stream-id :reader])]
+    (try
+      (stream/close! reader)
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (record-error! primary* e))))
+  ;; Flow's acquired stream handles are non-owner attachments; closing them
+  ;; releases this runtime's custody without touching shared owner rings.
+  (doseq [[_sid entry] (some-> flow-runtime deref :streams)]
+    (when-let [h (:handle entry)]
+      (try
+        (stream/close! h)
+        (catch #?(:cljd Object :cljs :default :default Exception) e
+          (record-error! primary* e)))))
+  (when vm-requests
+    (try
+      (stream/close! vm-requests)
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (record-error! primary* e))))
+  (when flow-lifecycle
+    (try
+      (stream/close! flow-lifecycle)
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (record-error! primary* e))))
+  (doseq [[_sid settlement] flow-settlements]
+    (try
+      (stream/close! settlement)
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (record-error! primary* e)))))
+
+
+              (let [[final-rt outcome diags]
+                    (loop [rt rt1
+                           attempts 16
+                           diags []]
+                      (let [res (flow/close! rt)
+                            out (::flow/outcome res)
+                            diags' (if (seq (:diagnostics res))
+                                     (into diags (:diagnostics res))
+                                     diags)]
+                        (if (and (= ::flow/pending out) (> attempts 1))
+                          (recur (:runtime res) (dec attempts) diags')
+                          [(or (:runtime res) rt) out diags'])))]
+                (reset! flow-runtime final-rt)
+                (when (and flow-diagnostics (seq diags))
+                  (swap! flow-diagnostics into diags))
+                (when flow-close-outcome
+                  (reset! flow-close-outcome outcome))
+                (if (= ::flow/ok outcome)
+                  (do
+                    (when flow-closed?* (reset! flow-closed?* true))
+                    (when streams-closed?* (reset! streams-closed?* true))
+                    (when (and (= :session driver) session)
+                      (swap! session assoc :facts-ended? true))
+                    (close-private-resources! primary* host)
+                    ;; flow/close! released only Flow's own attachments; an
+                    ;; unretired owner connection now closes its owned rings.
+                    (close-owned-stream! primary* requests)
+                    (close-owned-stream! primary* facts)
+                    (close-owned-stream! primary* commands))
+                  (record-error! primary*
+                                 (ex-info "Earth/Moon Boundary 1 Flow close pending"
+                                          {:outcome outcome
+                                           :diagnostics diags}))))))))
+      (when-let [err @primary*]
+        (throw err)))))
+
+
+(defn close-connection!
+  "Close the Boundary 1 `dao.stream.flow` runtime and underlying ringbuffers,
+   cleaning up driver state. Guarantees all streams close even if input teardown
+   throws, preserving the original exception (secondary cleanup failures are
+   attached as suppressed)."
+  [{:keys [driver vm*] :as host}]
+  (if (= :yin-vm driver)
+    (let [primary (try
+                    (when-let [close-in (some-> vm* deref :close-input!)]
+                      (close-in))
+                    nil
+                    (catch #?(:cljd Object :cljs :default :default Exception) e
+                      e))
+          secondary (try
+                      (close-flow! host)
+                      nil
+                      (catch #?(:cljd Object :cljs :default :default Exception) e
+                        e))]
+      (when (and primary secondary)
+        (attach-suppressed! primary secondary))
+      (if-let [err (or primary secondary)]
+        (throw err)
+        (session-state host)))
+    (do
+      (close-flow! host)
+      (session-state host))))
+
+-rw-r--r--@ 1 sto  staff    57622 Dec 27 02:11 target/node-tests.js
+-rw-r--r--@ 1 sto  staff  1589929 Dec 27 02:16 test/cljd-out/datomworld/demo/earth-moon-host-test_test.dart
+diff --git a/src/cljc/datomworld/demo/earth_moon_vm.cljc b/src/cljc/datomworld/demo/earth_moon_vm.cljc
+index 3c0d96d07..cf77ec686 100644
+--- a/src/cljc/datomworld/demo/earth_moon_vm.cljc
++++ b/src/cljc/datomworld/demo/earth_moon_vm.cljc
+@@ -54,9 +54,11 @@
+                (recur (rest rs)))))
+          (if (em/done? state1)
+            state1
+-           (let [fact (stream/next! fc)
+-                 state2 (em/consume state1 fact)]
+-             (recur state2)))))))
++           (let [fact (stream/next! fc)]
++             (if (nil? fact)
++               state1
++               (let [state2 (em/consume state1 fact)]
++                 (recur state2)))))))))
+ 
+ 
+ (defn- lower-stream-ops
+@@ -815,14 +817,29 @@
+         (throw (ex-info "Earth/Moon VM request read failed" res))))))
+ 
+ 
++(defn sanitize-and-validate-fact
++  "Project `fact` into strict `yin.vm/machine-data?` plain data and validate it
++   before stream admission. Rejects `nil` (or any payload that sanitizes to
++   `nil`) so ordinary facts can never be conflated with `:dao.stream/end`."
++  [fact]
++  (when (nil? fact)
++    (throw (ex-info "Earth/Moon VM fact must not be nil"
++                    {:reason :nil-fact})))
++  (let [clean (sanitize-fact fact)]
++    (when (nil? clean)
++      (throw (ex-info "Earth/Moon VM fact must not be nil"
++                      {:reason :nil-fact})))
++    (when-not (vm/machine-data? clean)
++      (throw (ex-info "Earth/Moon VM fact must be machine data"
++                      {:fact (when (map? clean) (:fact clean))})))
++    clean))
++
++
+ (defn publish-fact!
+   "Project `fact` into strict `yin.vm/machine-data?` plain data, validate it
+    before stream admission, append onto `facts`, and wake `vm*`."
+   [vm* facts fact]
+-  (let [clean (sanitize-fact fact)]
+-    (when-not (vm/machine-data? clean)
+-      (throw (ex-info "Earth/Moon VM fact must be machine data"
+-                      {:fact (:fact clean)})))
++  (let [clean (sanitize-and-validate-fact fact)]
+     (session/emit! facts clean)
+     (swap! vm* step-vm)))
+ 
+
+codex
+I found two gaps worth probing. The surface handoff test disables asset loading, so it skips the loop that settles old reads. The dispatch test checks retirement after depth increases, leaving the interval between reading a request and entering the fence untested.
+exec
+/bin/zsh -lc "printf '%s' '(require '\\''[datomworld.demo.earth-moon-host :as h] '\\''[datomworld.demo.earth-moon-vm :as vm] '\\''[dao.jing.cbor :as c] '\\''[dao.stream :as s])
+(def m {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
+(defn interp [_ {:keys [op metrics]}] (case op :earth-moon/open {:status :ready :metrics metrics} :earth-moon/render {:status :presented} :earth-moon/read-asset {:status :missing} :earth-moon/close {:status :closed}))
+(defn start [f] (h/open-connection {:driver :yin-vm :vm-config {:mode :window :metrics m} :interpret"'! f}))
+(defn move [a] (let [v @(:vm* a)] (h/attach-vm-connection (vm/lower-session (merge (select-keys v [:source-index :semantic-template]) (select-keys a [:facts :requests]) {:wire (c/decode (c/encode (vm/lift-session v))) :kernel :register})) {:predecessor a :request-cursor (:request-cursor a) :interpret! interp})))
+(defn status [a] (let [v (h/session-state a)] [@(:dispatch-state* a) (:phase v) (keys (:pending v)) (:presented-count v)]))
+(doseq [n [1 2 3]]
+(let [a (start (fn [a r] (when-not (:asset r) (interp a r)))) b (atom nil) i (atom 0)]
+(h/pump! a)
+(println :surface n (status a) (try (h/surface! (assoc a :on-state (fn [_] (when (= n (swap! i inc)) (reset! b (move a))))) (assoc m :pixel-width 640) true) :ok (catch Exception e (ex-data e))))
+(when @b (h/tick! @b 50) (println :receiver (status @b)) (h/close-connection! @b)) (h/close-connection! a)))
+(let [log (atom []) b (atom nil) a (start (fn [a r] (swap! log conj [(:id r) @(:dispatch-state* a)]) (interp a r))) read-next s/next reader (get-in a [:flow-boundary h/requests-stream-id :reader])]
+(with-redefs [s/next (fn [r cur] (let [res (read-next r cur)] (when (and (identical? r reader) (not @b) (= :dao.stream/ok (:dao.stream/outcome res))) (reset! b (move a))) res))]
+(h/pump! a))
+(println :race @log (status a)) (when @b (h/pump! @b) (println :receiver (status @b)) (h/close-connection! @b)) (h/close-connection! a))
+(shutdown-agents)'"' | java -XX:-UsePerfData -cp \""'$(cat .cpcache/3644903311.cp)" clojure.main -' in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 8729ms:
+Loading initial Timbre config from: :default
+:surface 1 [{:retired? false, :depth 0} :ready (2 3) 0] :ok
+:receiver [{:retired? false, :depth 0} :ready (2 3) 1]
+:surface 2 [{:retired? false, :depth 0} :ready (2 3) 0] {:reason :connection-retired}
+:receiver [{:retired? false, :depth 0} :ready (3) 1]
+:surface 3 [{:retired? false, :depth 0} :ready (2 3) 0] {:reason :connection-retired}
+:receiver [{:retired? false, :depth 0} :ready nil 1]
+:race [[1 {:retired? false, :depth 1}] [2 {:retired? false, :depth 1}] [3 {:retired? false, :depth 1}]] [{:retired? false, :depth 0} :ready nil 0]
+
+exec
+/bin/zsh -lc "sed -n '148,254p;475,515p' src/cljc/datomworld/demo/earth_moon_host.cljc; rg -n 'cursor|closed\\?' src/cljc/dao/stream/ringbuffer.cljc | head -32; rg -n 'node target' collab/dao-postgraphics/179833*findings.md; which node" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+
+(defn- resettable-cursor-holder?
+  "True when `holder` supports the `reset!` that `pump!` performs on the
+   request cursor (an atom on every host)."
+  [holder]
+  #?(:cljd (instance? cljd.core/Atom holder)
+     :clj (instance? clojure.lang.IAtom holder)
+     :cljs (instance? cljs.core/Atom holder)))
+
+
+(defn- validate-request-cursor!
+  "Probe a supplied handoff cursor against `requests` without advancing it.
+   Rejects non-resettable holders and invalid, mismatched, or unrecoverable
+   cursors before the receiver boots or the predecessor is retired."
+  [requests cursor*]
+  (when-not (resettable-cursor-holder? cursor*)
+    (throw (ex-info "Supplied Earth/Moon request cursor holder must be a resettable atom"
+                    {:reason :invalid-request-cursor})))
+  (let [outcome (:dao.stream/outcome (stream/next requests @cursor*))]
+    (when-not (contains? #{:dao.stream/ok :dao.stream/blocked} outcome)
+      (throw (ex-info "Supplied Earth/Moon request cursor is invalid for the request stream"
+                      {:reason :invalid-request-cursor
+                       :outcome outcome})))))
+
+
+(defn- make-session-stage-step
+  "Build the Boundary 1 `:session` reducer stage for `dao.stream.flow`.
+   - `:facts` port: applies a Boundary 1 fact via `session/consume` and drives
+     the portable input runtime when `:ready`.
+   - `:commands` port: creates a Boundary 1 request via `session/request` and
+     emits it onto `:earth-moon/requests`.
+   Records any thrown exception in `stage-error*` and rethrows so Flow marks
+   the interpreter `:faulted`."
+  [stage-error*]
+  (fn [state {:keys [port value]}]
+    (try
+      (case port
+        :facts
+        (let [next-state (session/consume state value)
+              next-state (if (and (= :ready (:phase next-state)) (:input next-state))
+                           (update next-state :input
+                                   #(input/pump! (if (:runtime %) % (input/open-runtime! %))))
+                           next-state)]
+          {::flow/state next-state
+           ::flow/emit []})
+
+        :commands
+        (let [{:keys [op data]} value
+              [next-state req] (session/request state op data)]
+          {::flow/state next-state
+           ::flow/emit [req]})
+
+        {::flow/state state
+         ::flow/emit []})
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (when stage-error*
+          (vreset! stage-error* e))
+        (throw e)))))
+
+
+(def ^:private session-stage-step
+  (make-session-stage-step nil))
+
+
+(defn- make-vm-stage-step
+  "Build the Boundary 1 `:yin-vm` Flow reducer stage callable.
+   Steps `vm*` whenever a sanitized fact arrives on `:earth-moon/facts`, drains
+   any requests produced by `yin.vm` onto its internal `vm-requests` ringbuffer,
+   and returns them via `::flow/emit` so `dao.stream.flow` is the sole writer to
+   `:earth-moon/requests`. Records any thrown exception in `stage-error*` and
+   rethrows so Flow marks the interpreter `:faulted`."
+  [vm* vm-requests vm-req-cursor step-vm-fn vm-state-fn drain-fn stage-error* dispatch-state*]
+  (fn [state _event]
+    (if (and dispatch-state* (:retired? @dispatch-state*))
+      {::flow/state state
+       ::flow/emit []}
+      (try
+        (let [svm (swap! vm* step-vm-fn)
+              reqs (drain-fn vm-requests vm-req-cursor)]
+          {::flow/state (vm-state-fn svm)
+           ::flow/emit reqs})
+        (catch #?(:cljd Object :cljs :default :default Exception) e
+          (when stage-error*
+            (vreset! stage-error* e))
+          (throw e))))))
+
+
+(defn- rebind-vm-requests
+  "Replace `old-requests` with an internal `vm-requests` ringbuffer inside
+   `session-vm` so `yin.vm` writes only to `vm-requests` and `dao.stream.flow`
+   is the sole writer to `:earth-moon/requests`."
+  [session-vm old-requests vm-requests]
+  (let [rebind-resources (fn [resources]
+                           (if (map? resources)
+                             (reduce-kv (fn [m k v]
+                                          (assoc m k (if (identical? v old-requests)
+                                                       vm-requests
+                                                       v)))
+                                        {}
+                                        resources)
+                             resources))]
+    (cond-> (assoc session-vm :requests vm-requests)
+      (map? (:machine session-vm))
+      (update-in [:machine :resources] rebind-resources))))
+
+
+(defn- ring-stream-spec
+
+(defn- step-flow!
+  "Advance the booted Boundary 1 `dao.stream.flow` runtime until idle (bounded),
+   propagate interpreter faults and ringbuffer evictions, and synchronize
+   `:session` for `:driver :session`."
+  [{:keys [driver flow-runtime flow-diagnostics flow-stage-error*
+           flow-closed?* session] :as host}]
+  (ensure-not-retired! host)
+  (if (and flow-closed?* @flow-closed?*)
+    (do
+      (check-flow-fault! @flow-runtime flow-stage-error*)
+      (session-state host))
+    (do
+      (check-flow-fault! @flow-runtime flow-stage-error*)
+      (let [[rt diags] (loop [rt @flow-runtime
+                              steps 64
+                              diags []]
+                         (if (zero? steps)
+                           [rt diags]
+                           (let [{next-rt :runtime :keys [busy? diagnostics]} (flow/step! rt)
+                                 diags' (if (seq diagnostics)
+                                          (into diags diagnostics)
+                                          diags)]
+                             (if busy?
+                               (recur next-rt (dec steps) diags')
+                               [next-rt diags']))))
+            evictions (filterv #(or (= :evicted (::flow/reason %)) (:evicted? %)) diags)]
+        (reset! flow-runtime rt)
+        (when (and flow-diagnostics (seq diags))
+          (swap! flow-diagnostics into diags))
+        (when (and (= :session driver) session)
+          (reset! session (get-in rt [:interpreters session-stage-id :state])))
+        (when (seq evictions)
+          (throw (ex-info "Earth/Moon Boundary 1 stream evicted unread events"
+                          {:reason :evicted
+                           :evictions evictions
+                           :diagnostics diags})))
+        (check-flow-fault! rt flow-stage-error*)
+        (session-state host)))))
+
+
+16:  [spec {:keys [max-retained-bytes measure cursor-keys]}]
+18:       (if cursor-keys
+20:              (vector? cursor-keys) (= 2 (count cursor-keys))
+21:              (every? keyword? cursor-keys) (apply not= cursor-keys))
+31:  [spec {:keys [measure max-retained-bytes cursor-keys]}]
+32:  ;; The logical identity is carried in descriptors and cursors. It belongs to
+37:         :measure measure :max-retained-bytes max-retained-bytes :cursor-keys cursor-keys
+39:         :closed? false :attachments {}}))
+42:(defn- position-cursor
+44:  (let [[id-key position-key] (or (:cursor-keys s)
+82:  (cursor
+89:                                    :dao.stream/cursor
+90:                                    (position-cursor s (:first s)))
+92:                                    :dao.stream/cursor
+93:                                    (position-cursor s (:tail s)))
+98:    [_ cursor-value]
+100:          cursor-keys (:cursor-keys s)
+101:          [id-key pos-key] (or cursor-keys
+103:          id (get cursor-value id-key)
+104:          pos (get cursor-value pos-key)]
+106:        (not (map? cursor-value)) (result :dao.stream/invalid-cursor)
+107:        (if cursor-keys
+109:          (not (contains? cursor-value id-key))) (result :dao.stream/invalid-cursor)
+110:        (not= (:identity s) id) (result :dao.stream/cursor-mismatch)
+111:        (not (integer? pos)) (result :dao.stream/invalid-cursor)
+119:            (assoc (result :dao.stream/gap) :dao.stream/cursor (position-cursor s (:first s)))
+123:             :dao.stream/cursor (position-cursor s (inc pos))}
+124:            (or (:closed? s) (some? frozen)) (result :dao.stream/end)
+142:                 (or (:closed? s)
+159:               (assoc s :closed? true)
+174:   its descriptor type in spec with :cursor-keys [identity position]. Its
+175:   cursors use a string identity and a nonnegative safe integer position."
+103:| Node, bonus | shadow-cljs `compile test` (7 namespaces) then `node target/node-tests.js` | `Build completed. (226 files, 6 compiled, 0 warnings, 94.02s)`; all 7: `Ran 69 tests containing 828 assertions. 0 failures, 0 errors.`; host-test: `Ran 20 tests containing 319 assertions.`; the 6 cljc namespaces: `63 / 770 / 0 / 0` |
+/Users/sto/.nvm/versions/node/v26.1.0/bin/node
+
+exec
+/bin/zsh -lc "sed -n '76,97p;181,241p' src/cljc/dao/stream/ringbuffer.cljc; node target/node-tests.js | tail -15" in /Users/sto/workspace/datomworld-earth-moon-flow
+exec
+/bin/zsh -lc "printf '%s' '(require '\\''[datomworld.demo.earth-moon-host :as h] '\\''[datomworld.demo.earth-moon-vm :as vm] '\\''[dao.jing.cbor :as c] '\\''[dao.stream :as s])
+(def m {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
+(defn interp [_ {:keys [op metrics]}] (case op :earth-moon/open {:status :ready :metrics metrics} :earth-moon/render {:status :presented} :earth-moon/read-asset {:status :missing} :earth-moon/close {:status :closed}))
+(defn start [f] (h/open-connection {:driver :yin-vm :vm-config {:mode :window :metrics m} :interpret"'! f}))
+(defn move [a] (let [v @(:vm* a)] (h/attach-vm-connection (vm/lower-session (merge (select-keys v [:source-index :semantic-template]) (select-keys a [:facts :requests]) {:wire (c/decode (c/encode (vm/lift-session v))) :kernel :register})) {:predecessor a :request-cursor (:request-cursor a) :interpret! interp})))
+(defn status [a] (let [v (h/session-state a)] [@(:dispatch-state* a) (:phase v) (keys (:pending v)) (:presented-count v)]))
+(let [log (atom []) b (atom nil) a (start (fn [a r] (swap! log conj [(:id r) @(:dispatch-state* a)]) (interp a r))) path [:flow-boundary h/requests-stream-id :reader] reader (get-in a path) barrier (reify s/IDaoStreamReader (cursor [_ anchor] (s/cursor reader anchor)) (next [_ cur] (let [res (s/next reader cur)] (when-not @b (reset! b @(future (move a)))) res)))]
+(h/pump! (assoc-in a path barrier))
+(println :race @log (status a)) (h/pump! @b) (println :receiver (status @b)) (h/close-connection! @b) (h/close-connection! a))
+(let [logs (atom []) a (start (fn [a r] (swap! logs conj [(:id r) (:depth @(:dispatch-state* a))]) (when (= :earth (:asset r)) (h/pump! a) (swap! logs conj [:after (:depth @(:dispatch-state* a)) (h/retire-connection! a)])) (interp a r)))]
+(h/pump! (assoc a :on-reply (fn [a r _] (when (= :moon (:asset r)) (swap! logs conj [:moon-callback (try (move a) (catch Exception e (:reason (ex-data e))))])))))
+(println :nested @logs (status a)) (h/close-connection! a))
+(let [a (start (fn [a r] (when-not (= :earth (:asset r)) (interp a r)))) b (atom nil)]
+(h/pump! a) (h/asset-reply! (assoc a :on-reply (fn [a _ _] (reset! b (move a)))) (get-in (h/session-state a) [:pending 2]) {:status :missing})
+(h/close-connection! a) (h/tick! @b 100) (println :async (status @b)) (h/close-connection! @b))
+(let [a (start interp) dead (h/ring 64)]
+(h/pump! a) (s/close! dead)
+(try (let [b (h/attach-vm-connection (assoc @(:vm* a) :requests (:requests a) :facts dead) {:predecessor a :interpret! interp})] (println :dead (status a) (try (h/tick! b 50) :ok (catch Exception e (ex-data e))))) (catch Exception e (println :rejected (ex-data e)))))
+(shutdown-agents)'"' | java -XX:-UsePerfData -cp \""'$(cat .cpcache/3644903311.cp)" clojure.main -' in /Users/sto/workspace/datomworld-earth-moon-flow
+exec
+/bin/zsh -lc "rg -n '"'^[[:space:]]*'"\\(deftest' test/datomworld/demo/earth_moon_host_test.cljc | tail -15; rg -n 'reissue-assets|:superseded' src/cljc/datomworld/demo/earth_moon_vm.cljc; nl -ba src/cljc/datomworld/demo/earth_moon_host.cljc | sed -n '881,907p;1053,1068p'" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 14ms:
+1256:   (deftest r2-p1-1-migrated-attachment-does-not-replay-settled-requests
+1366:   (deftest r3-ownership-transfer-linearization-and-cursor-validation
+1497:   (deftest r4-handoff-busy-guard-and-cursor-holder-validation
+1584:   (deftest r5-nested-dispatch-keeps-ownership-fenced-until-outer-settlement
+1654:   (deftest r6-handoff-custody-and-atomic-retirement
+1913:(deftest r2-p1-2-asset-reply-settles-before-texture-validation-throws
+1976:(deftest r2-p2-1-bounded-input-batch-overflow-ordering-and-drain
+2013:   (deftest r2-p3-1-close-connection-preserves-original-exception
+2054:(deftest boundary1-flow-dsl-surface-and-runtime-lifecycle
+2132:(deftest boundary1-flow-vm-requests-flow-through-out-port
+2163:(deftest boundary1-flow-stage-fault-propagation
+2233:(deftest boundary1-flow-retryable-close-and-drained-final-state
+2277:(deftest boundary1-flow-eviction-surfaces-error
+2304:   (deftest boundary1-flow-vm-admission-validation-and-safe-sender-close
+2449:(deftest boundary1-flow-vm-rejects-nil-fact
+120:          :vm/reissue-assets []
+342:                reissue-assets (if surface-bump?
+356:                         (seq reissue-assets)
+357:                         (update :vm/reissue-assets into reissue-assets)
+451:              (seq (:vm/reissue-assets state))
+454:                      [(assoc state :vm/reissue-assets []) []]
+455:                      (:vm/reissue-assets state))
+   881	      (step-flow! host)
+   882	      (loop []
+   883	        (when-not (retired? host)
+   884	          (let [res (stream/next req-reader @request-cursor)]
+   885	            (case (:dao.stream/outcome res)
+   886	              :dao.stream/ok
+   887	              (let [{:keys [id epoch] :as req} (:dao.stream/value res)]
+   888	                ;; The dispatch fence covers the request-cursor advance,
+   889	                ;; interpretation AND synchronous settlement; depth returns to
+   890	                ;; zero only after the reply is published, immediately before
+   891	                ;; the :on-reply handoff hook.
+   892	                (swap! dispatch-state* update :depth inc)
+   893	                (let [reply (try
+   894	                              (reset! request-cursor (:dao.stream/cursor res))
+   895	                              (let [reply (try
+   896	                                            (interpret! host req)
+   897	                                            (catch #?(:cljd Object :cljs :default :default Exception) e
+   898	                                              {:status :failed
+   899	                                               :message (or (ex-message e) (str e))
+   900	                                               :error e}))]
+   901	                                (when (and reply (not (retired? host)))
+   902	                                  (publish-fact-via-flow!
+   903	                                    host
+   904	                                    (assoc reply :fact :earth-moon/reply :id id :epoch epoch)))
+   905	                                reply)
+   906	                              (finally
+   907	                                (swap! dispatch-state* update :depth dec)))]
+  1053	      (let [reads (filterv #(= :earth-moon/read-asset (:op %)) (vals (:pending state)))]
+  1054	        (if (= :yin-vm driver)
+  1055	          (do
+  1056	            (publish! host {:fact :earth-moon/surface
+  1057	                            :epoch (inc (:epoch state))
+  1058	                            :metrics new-metrics
+  1059	                            :available? available?})
+  1060	            (when-not (retired? host)
+  1061	              (doseq [{:keys [id epoch]} reads]
+  1062	                (publish! host {:fact :earth-moon/reply
+  1063	                                :id id
+  1064	                                :epoch epoch
+  1065	                                :status :superseded}))
+  1066	              (pump! host)))
+  1067	          (do
+  1068	            (doseq [req reads]
+
+exec
+/bin/zsh -lc "head -17 test/datomworld/demo/earth_moon_host_test.cljc; sed -n '448,487p' test/datomworld/demo/earth_moon_host_test.cljc; rg -n '"'^(#|'"\\|)' collab/dao-postgraphics/179833*findings.md | tail -14; ls -l src/cljc/datomworld/demo/earth_moon_{host,vm}.cljc test/datomworld/demo/earth_moon_host_test.cljc; rg -n '"'^('"\\(ns|.*::)' test/datomworld/demo/earth_moon_host_test.cljc | head" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 41ms:
+(ns datomworld.demo.earth-moon-host-test
+  (:require #?(:cljd ["dart:convert" :as convert]
+               :default [dao.stream.base64 :as base64])
+            #?@(:cljd [] :clj [[clojure.java.io :as io]])
+            #?@(:cljd [] :clj [[clojure.set :as set]])
+            #?@(:cljd [] :clj [[dao.stream.ringbuffer :as rb]])
+            [clojure.test :refer [deftest is testing]]
+            [dao.host.bytes :as bytes]
+            [dao.stream :as stream]
+            [dao.stream.flow :as flow]
+            [datomworld.demo.earth-moon-host :as host]
+            [datomworld.demo.earth-moon-session :as session]
+            [datomworld.demo.earth-moon-vm :as em-vm])
+  #?@(:cljd [] :clj [(:import (java.io PushbackReader))]))
+
+
+(def ^:private metrics-800 {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
+        (host/exchange! h :earth-moon/open {:mode :window :metrics metrics-800})
+        (is (thrown-with-msg? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error)
+                              #"Native GPU device close failed"
+              (host/exchange! h :earth-moon/close {})))
+        (is (= :close-failed (:phase @(:session h))))
+        (is (some? @gpu*) "GPU ownership retained when close fails")
+        (finally
+          (session/close-input! @(:session h)))))))
+
+
+#?(:cljd nil :clj
+   (deftest r2-p1-1-cljd-reader-conditional-precedence
+     (testing "reading earth_moon_host.cljc with #{:cljd :clj} selects Dart branches with zero JVM-only symbols"
+       (let [forms (binding [*ns* (the-ns 'datomworld.demo.earth-moon-host)]
+                     (with-open [r (PushbackReader.
+                                     (io/reader "src/cljc/datomworld/demo/earth_moon_host.cljc"))]
+                       (loop [acc []]
+                         (let [form (read {:read-cond :allow :features #{:cljd :clj} :eof ::eof} r)]
+                           (if (= ::eof form)
+                             acc
+                             (recur (conj acc form)))))))
+             fn-forms (into {} (keep (fn [f]
+                                       (when (and (seq? f)
+                                                  (contains? #{'defn 'defn-} (first f)))
+                                         [(second f) f]))
+                                     forms))
+             syms (fn [form]
+                    (set (filter symbol? (tree-seq coll? seq form))))
+             jvm-only-syms #{'System/currentTimeMillis
+                             'System/nanoTime
+                             'Throwable
+                             '.addSuppressed}
+             now-ms-form (get fn-forms 'now-ms)
+             now-us-form (get fn-forms 'now-us)
+             attach-suppressed-form (get fn-forms 'attach-suppressed!)]
+         (is (some? now-ms-form))
+         (is (some? now-us-form))
+         (is (some? attach-suppressed-form))
+         (is (empty? (set/intersection jvm-only-syms (syms now-ms-form))))
+         (is (empty? (set/intersection jvm-only-syms (syms now-us-form))))
+111:## 5. Mutation checks — 8/8 detected
+115:| # | Reverted element | Result | Failing tests |
+116:| --- | --- | --- | --- |
+117:| M1 | identity-safe CAS → equal-map-literal CAS (the inherited defect) | DETECTED | 27 failures / 4 errors across 5 tests: the 4 that ERRORed on the inherited tree + R6 |
+118:| M2 | `reply!` follow-up pump unguarded | DETECTED | R6, 2 failures (`asset-reply!` and `reply!` cases) |
+119:| M3 | `tick!`/`input!`/`stop!`/`surface!` guards removed (the pump! loop guard deliberately kept) | DETECTED | R6, 4 failures (the four `:on-state` cases) |
+120:| M4 | both `exchange!` guards removed | DETECTED | R6, 2 failures (`:manual` and `:earth-moon/close` cases) |
+121:| M5 | `rb/make-attacher` → raw owner handles (the reviewer's pre-fix attach) | DETECTED | R6 + `boundary1-flow-vm-admission-validation-and-safe-sender-close` |
+122:| M6 | liveness probe removed | DETECTED | R6, 3 failures / 1 error |
+123:| M7 | `close-owned-stream!` ×3 removed | DETECTED | 9 failures across 4 pre-existing stream-closure tests |
+124:| M8 | cursor advance moved back outside the fence | DETECTED | R6, exactly 1 failure (the watch-based fence assertion) |
+128:## 6. Scope: what went beyond the literal brief
+138:## 7. Unresolved concerns and honest limits
+146:## 8. Final worktree state
+-rw-r--r--@ 1 sto  staff   77812 Dec 27 02:04 src/cljc/datomworld/demo/earth_moon_host.cljc
+-rw-r--r--@ 1 sto  staff   37211 Dec 26 22:45 src/cljc/datomworld/demo/earth_moon_vm.cljc
+-rw-r--r--@ 1 sto  staff  135552 Dec 27 01:39 test/datomworld/demo/earth_moon_host_test.cljc
+1:(ns datomworld.demo.earth-moon-host-test
+465:                         (let [form (read {:read-cond :allow :features #{:cljd :clj} :eof ::eof} r)]
+466:                           (if (= ::eof form)
+1717:                                ::ok
+1719:                   (is (= ::ok result)
+1773:                              ::ok
+1775:                 (is (= ::ok result)
+1859:               (is (= ::flow/acquisition-failed (::flow/outcome (ex-data ex)))
+1886:                        ::fence-probe
+2061:        (is (= ::flow/ok (::flow/outcome normalized)))
+
+ succeeded in 16564ms:
+Loading initial Timbre config from: :default
+:race [[1 {:retired? true, :depth 1}]] [{:retired? true, :depth 0} :opening (1) 0]
+:receiver [{:retired? false, :depth 0} :opening (1) 0]
+:nested [[1 1] [2 1] [3 2] [:moon-callback :predecessor-busy] [:after 1 false]] [{:retired? false, :depth 0} :ready nil 0]
+:async [{:retired? false, :depth 0} :ready nil 1]
+:dead [{:retired? true, :depth 0} :ready nil 0] #:dao.stream{:outcome :dao.stream/closed}
+
+exec
+/bin/zsh -lc "sed -n '138,146p' collab/dao-postgraphics/179833*findings.md; rg -o '::\\w+/' src/cljc/datomworld/demo/earth_moon_{host,vm}.cljc test/datomworld/demo/earth_moon_host_test.cljc | sort -u" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+## 7. Unresolved concerns and honest limits
+
+1. **No concurrent test of atomic retirement.** The single-atom CAS is correct by construction and is exercised single-threaded (refused mid-dispatch, accepted idle, single-use). I did not write a multi-threaded JVM test that races a handoff against a dispatch; under the "serialized host calls" scope Codex R6 signed off, that gap is unchanged in kind, but the TOCTOU window the reviewer described is now closed structurally rather than probabilistically.
+2. **`on-raw-reply` and the `failure*` bookkeeping in `pump!` still run after `on-reply`.** If `:on-reply` hands off, `:on-raw-reply` is invoked on a retired connection. This is the pre-existing R3-approved "hand off inside `:on-reply` stops the sender before the next drain" behavior; I left it alone rather than widen scope.
+3. **A directly retired owner with no receiver never closes its own rings.** This is the documented retired-sender path ("never touches shared owner handles"). Unchanged by this round; noting it because the P2-1 test now ends in exactly that state.
+4. **`.flutter-plugins-dependencies`** was rewritten by the Flutter toolchain on each Dart run (a one-line path churn in a generated file). It was clean before I started; I restored it with `git checkout --` after each run and it is clean now (`git diff --exit-code` = 0). The untracked `node_modules` symlink is the verifier's, not mine. `test/cljd-out`, `build/cljd-agg` and `target` are gitignored.
+5. **Not done, by instruction:** no commit, merge, or push; `native/jolt-wgpu/` untouched (diff empty); `flow.cljc` not modified (all fixes are host-boundary effects; the shared core stays shared).
+
+## 8. Final worktree state
+src/cljc/datomworld/demo/earth_moon_host.cljc:::flow/
+test/datomworld/demo/earth_moon_host_test.cljc:::flow/
+
+codex
+I reproduced two failures. During resize, a handoff can strand old asset reads or throw `:connection-retired`. In a controlled JVM race, a retired sender dispatched request 1 and advanced the shared cursor, leaving the receiver stuck in `:opening`. The nested pump and ordinary async handoff passed.
+exec
+/bin/zsh -lc "printf '%s' '(require '\\''[datomworld.demo.earth-moon-host :as h] '\\''[datomworld.demo.earth-moon-vm :as vm] '\\''[dao.jing.cbor :as c] '\\''[dao.stream :as s])
+(def m {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
+(defn interp [_ {:keys [op metrics]}] (case op :earth-moon/open {:status :ready :metrics metrics} :earth-moon/render {:status :presented} :earth-moon/read-asset {:status :missing} :earth-moon/close {:status :closed}))
+(defn start [f] (h/open-connection {:driver :yin-vm :vm-config {:mode :window :metrics m} :interpret"'! f}))
+(defn move [a] (let [v @(:vm* a)] (h/attach-vm-connection (vm/lower-session (merge (select-keys v [:source-index :semantic-template]) (select-keys a [:facts :requests]) {:wire (c/decode (c/encode (vm/lift-session v))) :kernel :register})) {:predecessor a :request-cursor (:request-cursor a) :interpret! interp})))
+(defn status [a] (let [v (h/session-state a)] [@(:dispatch-state* a) (:phase v) (keys (:pending v)) (:presented-count v)]))
+(require '"'\\''[dao.stream.ringbuffer :as rb] '\\''[clojure.java.io :as io])
+(alias '\\''flow '\\''dao.stream.flow)
+(doseq [file [\"src/cljc/datomworld/demo/earth_moon_host.cljc\" \"src/cljc/datomworld/demo/earth_moon_vm.cljc\" \"test/datomworld/demo/earth_moon_host_test.cljc\"]]
+(with-open [r (java.io.PushbackReader. (io/reader file))]
+(let [forms (doall (take-while #(not= ::end %) (repeatedly #(read {:read-cond :allow :features #{:cljd :clj} :eof ::end} r))))]
+(println file (count forms) (count (filter #(and (seq? %) (= '\\''deftest (first %))) forms)) (set (filter #(and (symbol? %) (re-find #\"java\\.|clojure.lang|requiring-resolve|PushbackReader|System/|Throwable|addSuppressed\" (str %))) (tree-seq coll? seq forms)))))))
+(let [a (start interp) orig rb/attach"'! n (atom 0)]
+(h/pump! a)
+(println :rollback (with-redefs [rb/attach! (fn [resolver desc] (if (= 2 (swap! n inc)) {:dao.stream/outcome :dao.stream/not-found} (orig resolver desc)))] (try (move a) :accepted (catch Exception e (::flow/outcome (ex-data e))))) @n)
+(h/tick! a 100) (println :after (status a)) (h/close-connection! a))
+(let [a (start interp)]
+(h/pump! a) (s/close! (:facts a))
+(try (let [b (move a)] (println :closed-owner (status a) (try (h/tick! b 100) :ok (catch Exception e (ex-data e))))) (catch Exception e (println :rejected (ex-data e)))))
+(shutdown-agents)'"' | java -XX:-UsePerfData -cp \""'$(cat .cpcache/3644903311.cp)" clojure.main -' in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 17048ms:
+Loading initial Timbre config from: :default
+src/cljc/datomworld/demo/earth_moon_host.cljc 81 0 #{}
+src/cljc/datomworld/demo/earth_moon_vm.cljc 37 0 #{}
+test/datomworld/demo/earth_moon_host_test.cljc 35 20 #{}
+:rollback :dao.stream.flow/acquisition-failed 2
+:after [{:retired? false, :depth 0} :ready nil 1]
+:closed-owner [{:retired? true, :depth 0} :ready nil 0] #:dao.stream{:outcome :dao.stream/closed}
+
+exec
+/bin/zsh -lc "ps -axo pid,ppid,etime,command | rg 'java -XX:-UsePerfData|node target/node-tests' | cut -c1-125; rg -n 'closed\\?|end' src/cljc/dao/stream/ringbuffer.cljc; rg -n '#\\?@?\\(:clj\\b' src/cljc/datomworld/demo/earth_moon_{host,vm}.cljc test/datomworld/demo/earth_moon_host_test.cljc; git diff --unified=0 f9a2075de -- src/cljc/datomworld/demo/earth_moon_host.cljc test/datomworld/demo/earth_moon_host_test.cljc 2>/dev/null | grep '"'^@@'"' | tail -55" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 10634ms:
+zsh:1: operation not permitted: ps
+39:         :closed? false :attachments {}}))
+124:            (or (:closed? s) (some? frozen)) (result :dao.stream/end)
+130:  (append!
+133:    ;; before swap! permits an append that began before an attachment close to
+134:    ;; land after it; this form gives append!/close! a single linearization point.
+142:                 (or (:closed? s)
+159:               (assoc s :closed? true)
+173:   both ceilings in the same append. A private local transport may specify
+@@ -12,0 +13,3 @@
+@@ -14,0 +18 @@
+@@ -42 +46 @@
+@@ -46,0 +51,5 @@
+@@ -67,2 +76,5 @@
+@@ -72,2 +84,5 @@
+@@ -82,0 +98,5 @@
+@@ -111,0 +132,7 @@
+@@ -121,0 +149,418 @@
+@@ -124,2 +569,3 @@
+@@ -132 +578,13 @@
+@@ -135,10 +593,55 @@
+@@ -148,6 +651,7 @@
+@@ -161,16 +665,44 @@
+@@ -179,10 +711,14 @@
+@@ -191,7 +727,43 @@
+@@ -199,9 +771,40 @@
+@@ -212,4 +815,5 @@
+@@ -224 +828 @@
+@@ -234,2 +838,12 @@
+@@ -239,10 +853,5 @@
+@@ -255,5 +864,11 @@
+@@ -260,0 +876 @@
+@@ -263,14 +879,39 @@
+@@ -281 +922 @@
+@@ -297 +938,4 @@
+@@ -304 +948 @@
+@@ -321,2 +965,3 @@
+@@ -328 +973,2 @@
+@@ -329,0 +976 @@
+@@ -339 +986,3 @@
+@@ -350 +999,2 @@
+@@ -358,4 +1008,10 @@
+@@ -404,6 +1060,7 @@
+@@ -432 +1089,2 @@
+@@ -445 +1103,2 @@
+@@ -458 +1117,2 @@
+@@ -4,2 +4,3 @@
+@@ -8,0 +10 @@
+@@ -12 +14 @@
+@@ -456 +458 @@
+@@ -459,7 +461,8 @@
+@@ -532,2 +535,2 @@
+@@ -1200 +1203 @@
+@@ -1230 +1233,2 @@
+@@ -1232,12 +1236,15 @@
+@@ -1248 +1255 @@
+@@ -1281,7 +1288,11 @@
+@@ -1303,14 +1314,18 @@
+@@ -1328,3 +1343,2 @@
+@@ -1333 +1347,2 @@
+@@ -1335,8 +1350,11 @@
+@@ -1346,0 +1365,548 @@
+@@ -1446 +2012 @@
+@@ -1485,0 +2052,427 @@
+
+exec
+/bin/zsh -lc "ps -axo pid,ppid,etime,command | rg 'java -XX:-UsePerfData|node target/node-tests' | cut -c1-125" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 352ms:
+32402 30448       02:24 /bin/zsh -c echo "(require '[datomworld.demo.earth-moon-host-test] '[clojure.test :as t]) (let [nses 
+32405 32402       02:24 java -XX:-UsePerfData -cp test:src/clj:src/cljc:src/cljs:src/cljd:build/antlr/python3/classes:build/a
+32638 30448       01:33 /bin/zsh -c sed -n '76,97p;181,241p' src/cljc/dao/stream/ringbuffer.cljc; node target/node-tests.js |
+32640 32638       01:33 node target/node-tests.js
+33202 30448       00:01 /bin/zsh -c ps -axo pid,ppid,etime,command | rg 'java -XX:-UsePerfData|node target/node-tests' | cut 
+33204 33202       00:01 rg java -XX:-UsePerfData|node target/node-tests
+
+exec
+/bin/zsh -lc "head -45 collab/dao-postgraphics/1798318*findings.md; sed -n '125,166p' src/cljc/dao/stream/ringbuffer.cljc; rg 'pending|superseded' src/cljc/datomworld/demo/earth_moon_session.cljc | head -24; rg -n 'surface"'!.*metrics-640'"' test/datomworld/demo/earth_moon_host_test.cljc" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+# Tri-Host Verification Findings — Track 3 `feat/earth-moon-flow-dsl`
+
+- **Verifier:** Verification Engineer (`gemini-4-neon-high`)
+- **Date:** 2026-12-27 (Asia/Ho_Chi_Minh)
+- **Worktree:** `/Users/sto/workspace/datomworld-earth-moon-flow`
+- **Branch / Baseline:** `feat/earth-moon-flow-dsl` @ `f9a2075de`
+- **Modified working files verified (SHA-256 at final verification):**
+  - `src/cljc/datomworld/demo/earth_moon_host.cljc` (`1d469732f899669b6bce787562335dad66ed058f59311ef99ba6b7f87858783b`)
+  - `src/cljc/datomworld/demo/earth_moon_vm.cljc` (`c00b7626532b9103f3424bde2b18edac19594f41b3011539692e100530467880`)
+  - `test/datomworld/demo/earth_moon_host_test.cljc` (`d05075041265bdab387f3d25eba4c183b68379793f1148d9b549b96a2ce3a6d6`)
+
+## Overall Verdict: **FAIL (Tri-Host Gate Blocked on Dart/CLJD)**
+
+- **Node (CLJS) lane:** **PASS** — all 6 applicable `.cljc` namespaces from the 7-namespace prompt list compile cleanly with 0 warnings and pass (**63 tests / 770 assertions, 0 failures, 0 errors**). Including the additional CLJS-affected namespace `datomworld.demo.earth-moon-web-vm-test` (`.cljs`) flagged by `bb test:changed:list`: **69 tests / 828 assertions, 0 failures, 0 errors**. `bb check:node-discovery` passes.
+- **Dart (CLJD) lane:** **FAIL** — **5 of 6** applicable `.cljc` test namespaces compile and pass (**+43 tests passed, 0 failures**), and both modified production namespaces (`datomworld.demo.earth-moon-host` and `datomworld.demo.earth-moon-vm`) compile cleanly to Dart (exit 0). However, **`datomworld.demo.earth-moon-host-test` fails ClojureDart compilation (exit 1)** because it uses bare `#?(:clj ...)` reader conditionals without a preceding `:cljd` branch (ClojureDart evaluates reader conditionals with feature set `#{:cljd :clj}`, so bare `#?(:clj ...)` is selected on Dart and attempts to compile `clojure.java.io` / `java.io.PushbackReader` and 10 JVM-only test blocks).
+
+---
+
+## Per-Namespace Summary Matrix
+
+| Test Namespace | File | Node (CLJS) | Dart (CLJD) | Notes |
+|---|---|---|---|---|
+| `datomworld.demo.earth-moon-host-test` | `test/datomworld/demo/earth_moon_host_test.cljc` | **PASS** (20 tests, 319 assertions, 0 fail/err) | **FAIL** (CLJD compile error, exit 1) | Bare `#?(:clj ...)` matches `#{:cljd :clj}` on Dart (`cljd.java.io` / `PushbackReader` + 10 JVM-only test blocks). Production ns `datomworld.demo.earth-moon-host` compiles cleanly to Dart. |
+| `datomworld.demo.earth-moon-session-test` | `test/datomworld/demo/earth_moon_session_test.cljc` | **PASS** (11 tests, 104 assertions, 0 fail/err) | **PASS** (+11 tests, 0 failures) | Full parity across Node and Dart. |
+| `datomworld.demo.earth-moon-vm-test` | `test/datomworld/demo/earth_moon_vm_test.cljc` | **PASS** (11 tests, 158 assertions, 0 fail/err) | **PASS** (+11 tests, 0 failures) | Full parity across Node and Dart. |
+| `datomworld.demo.earth-moon-jvm-test` | `test/datomworld/demo/earth_moon_jvm_test.clj` | **N/A** (JVM-only `.clj`) | **N/A** (JVM-only `.clj`) | Not a `.cljc`/`.cljs`/`.cljd` test file. |
+| `datomworld.demo.earth-moon-mac-test` | `test/datomworld/demo/earth_moon_mac_test.cljc` | **PASS** (10 tests, 75 assertions, 0 fail/err) | **PASS** (+10 tests, 0 failures) | Full parity across Node and Dart. |
+| `datomworld.demo.earth-moon-input-test` | `test/datomworld/demo/earth_moon_input_test.cljc` | **PASS** (6 tests, 49 assertions, 0 fail/err) | **PASS** (+6 tests, 0 failures) | Full parity across Node and Dart. |
+| `datomworld.demo.earth-moon-scene-test` | `test/datomworld/demo/earth_moon_scene_test.cljc` | **PASS** (5 tests, 65 assertions, 0 fail/err) | **PASS** (+5 tests, 0 failures) | Full parity across Node and Dart. |
+| **Subtotal (6 prompt `.cljc` namespaces)** | — | **PASS: 63 tests, 770 assertions, 0 fail/err** | **FAIL: 5/6 ns passed (+43 tests); 1/6 ns (`earth-moon-host-test`) failed compile** | — |
+| `datomworld.demo.earth-moon-web-vm-test` *(bonus; flagged by `bb test:changed:list`)* | `test/datomworld/demo/earth_moon_web_vm_test.cljs` | **PASS** (6 tests, 58 assertions, 0 fail/err) | **N/A** (CLJS-only `.cljs`) | Verified as part of the CLJS reverse-require closure. |
+| **Total (all 7 CLJS namespaces)** | — | **PASS: 69 tests, 828 assertions, 0 fail/err** | — | — |
+
+---
+
+## Exact Commands Run & Raw Totals
+
+### 0. Toolchain & Affected-List Preflight
+
+Toolchain resolved via `/opt/homebrew/bin/mise`:
+- `bb`: `babashka v1.13.225`
+- `clojure`: `1.12.4.1602`
+- `java`: `openjdk 21.0.2`
+- `node`: `v26.12.1`
+- `flutter`: `3.52.0-0.2.pre` (`channel beta`, `Dart 3.15.0`)
+            :else (result :dao.stream/blocked))))))
+
+
+  stream/IDaoStreamWriter
+
+  (append!
+    [_ value]
+    ;; Check attachment liveness *inside* the one state transition.  A deref
+    ;; before swap! permits an append that began before an attachment close to
+    ;; land after it; this form gives append!/close! a single linearization point.
+    (let [{:keys [measure max-retained-bytes]} @state
+          size (if measure (measure value) 0)
+          valid? (or (nil? measure) (and (integer? size) (<= 0 size max-retained-bytes)))
+          out (volatile! nil)]
+      (swap! state
+             (fn [s]
+               (cond
+                 (or (:closed? s)
+                     (and (not owner?) (not (get-in s [:attachments attachment-id :open?]))))
+                 (do (vreset! out (result :dao.stream/closed)) s)
+                 (not valid?)
+                 (do (vreset! out (result :dao.stream/invalid-value)) s)
+                 :else
+                 (do (vreset! out (result :dao.stream/ok)) (retain s value size)))))
+      @out))
+
+
+  stream/IDaoStreamClosable
+
+  (close!
+    [_]
+    (swap! state
+           (fn [s]
+             (if owner?
+               (assoc s :closed? true)
+               ;; Preserve the first frozen tail.  Later idempotent closes must
+               ;; not make post-close values visible through this attachment.
+               (if (get-in s [:attachments attachment-id :open?])
+                 (assoc-in s [:attachments attachment-id]
+                           {:open? false :tail (:tail s)})
+                 s))))
+    (result :dao.stream/ok)))
+  {:phase :new :epoch 0 :serial 0 :pending {} :presented-count 0 :skipped-count 0})
+             close? (assoc state :phase :closing :pending {} :rejected (set (keys (:pending state))))
+           (assoc-in [:pending id] request))
+    (if-let [{:keys [op frame] :as req} (get-in state [:pending id])]
+        (let [state (-> state (update :pending dissoc id) (assoc :reply value))]
+          (update state :pending dissoc id)
+88:        (host/surface! h metrics-640 true)
+1016:            (host/surface! h metrics-640 true)
+1121:          (host/surface! h metrics-640 true)
+1734:                 nil (fn [h] (host/surface! h metrics-640 true)) true]
+
+exec
+/bin/zsh -lc 'ps -p 32405,32640 -o pid,etime,time,%cpu,rss,state; shasum -a 256 src/cljc/datomworld/demo/earth_moon_{host,vm}.cljc test/datomworld/demo/earth_moon_host_test.cljc' in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+  PID ELAPSED      TIME  %CPU    RSS STAT
+32405   02:44   2:36.16 106.5 1372864 R   
+32640   01:53   0:00.04   0.0  12864 S   
+8344e0fdf7de4e78ec6bc2998176111393b9cf3c507aa14d261c3e64ba6e969c  src/cljc/datomworld/demo/earth_moon_host.cljc
+c00b7626532b9103f3424bde2b18edac19594f41b3011539692e100530467880  src/cljc/datomworld/demo/earth_moon_vm.cljc
+63c617a993a740fc5399b400966d29d0bd82b393c5f145aeb3faa0b7f3414ea0  test/datomworld/demo/earth_moon_host_test.cljc
+
+exec
+/bin/zsh -lc "head -c 650 target/node-tests.js; tail -c 600 target/node-tests.js; rg -n 'JVM|seconds' collab/dao-postgraphics/179833*findings.md | tail -8; rg -n 'doseq|dotimes|loop' test/datomworld/demo/earth_moon_host_test.cljc | tail -30" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+#!/usr/bin/env node
+(function(){
+var shadow$provide = {};
+if (!process.execArgv.includes('--stack-size=6144')) { const child = require('child_process').spawnSync(process.execPath, [...process.execArgv, '--stack-size=6144', ...process.argv.slice(1)], {stdio: 'inherit'}); if (child.error) throw child.error; if (child.signal) process.kill(process.pid, child.signal); else process.exit(child.status); }
+var SHADOW_IMPORT_PATH = __dirname + '/../.shadow-cljs/builds/test/dev/out/cljs-runtime';
+if (__dirname == '.') { SHADOW_IMPORT_PATH = "/Users/sto/workspace/datomworld-earth-moon-flow/.shadow-cljs/builds/test/dev/out/cljs-runtime"; }
+global.$CLJS = act.js");
+SHADOW_IMPORT("reagent.debug.js");
+SHADOW_IMPORT("reagent.impl.util.js");
+SHADOW_IMPORT("reagent.impl.batching.js");
+SHADOW_IMPORT("reagent.impl.protocols.js");
+SHADOW_IMPORT("reagent.ratom.js");
+SHADOW_IMPORT("reagent.impl.component.js");
+SHADOW_IMPORT("reagent.impl.input.js");
+SHADOW_IMPORT("reagent.impl.template.js");
+SHADOW_IMPORT("reagent.core.js");
+SHADOW_IMPORT("datomworld.demo.earth_moon.js");
+SHADOW_IMPORT("datomworld.demo.earth_moon_web_vm_test.js");
+SHADOW_IMPORT("shadow.test.js");
+SHADOW_IMPORT("shadow.test.node.js");
+SHADOW_IMPORT("shadow.module.main.append.js");
+
+})();
+24:**Baseline of the inherited tree on the seven JVM namespaces (my first action, before any edit):**
+31:So the inherited fix made things *worse* than R6: four previously passing tests now ERROR. I treated the inherited state as untrusted, audited it against `flow.cljc` and `ringbuffer.cljc`, and corrected three defects in it (section 2). The Node lane had passed on that same tree only because every handoff test lives in a JVM-only `#?(:clj …)` block.
+76:ClojureDart evaluates reader conditionals with `#{:cljd :clj}`, so a bare `#?(:clj …)` leaked JVM-only code into the Dart build. All 13 fixed with the `:cljd`-first rule; zero bare sites remain in all three files (verified with `grep -E "#\?\(@\)?\(:clj[ )]"`).
+79:- **10 JVM-only blocks → `#?(:cljd nil :clj …)`** at lines 458, 535, 1203, 1255, 1365, 1496, 1583, 1653, 2012, 2303. Line 1653 (the R6 test) was *new* in this round, introduced by the inherited partial fix.
+80:- `[dao.stream.ringbuffer :as rb]` added inside a `#?@(:cljd [] :clj …)` splice (its only use is JVM-only; an unconditional require drew an unused-namespace warning on the CLJS pass).
+95:| JVM, 7 namespaces | `mise exec -- clojure -M:test -n …host-test -n …session-test -n …vm-test -n …jvm-test -n …mac-test -n …input-test -n …scene-test` | `Ran 78 tests containing 5103 assertions.` `0 failures, 0 errors.` exit 0 |
+105:JVM went from 77 / 5,015 (R6) to 78 / 5,103. Node and Dart totals equal the tri-host verifier's numbers on the inherited tree for the unchanged lanes, which is the expected result: `#?(:cljd nil :clj …)` is removed on CLJS exactly as the bare form was, and `#?@(:cljd [] :clj …)` splices nothing.
+140:1. **No concurrent test of atomic retirement.** The single-atom CAS is correct by construction and is exercised single-threaded (refused mid-dispatch, accepted idle, single-use). I did not write a multi-threaded JVM test that races a handoff against a dispatch; under the "serialized host calls" scope Codex R6 signed off, that gap is unchanged in kind, but the TOCTOU window the reviewer described is now closed structurally rather than probabilistically.
+61:    (dotimes [i n]
+464:                       (loop [acc []]
+528:      (dotimes [i 1000]
+975:    (doseq [v ["1" "true" "TRUE" "yes" "YES"]]
+979:    (doseq [driver [:session :yin-vm]]
+1142:    (doseq [fail-op [:earth-moon/open :earth-moon/render :earth-moon/close]]
+1697:       (doseq [[label settle-async]
+1726:       (doseq [[label vm-config prepare trigger ready?]
+2056:    (doseq [driver [:session :yin-vm]]
+2082:    (doseq [driver [:session :yin-vm]]
+2165:    (doseq [driver [:session :yin-vm]]
+2288:        (dotimes [i 70]
+2365:               (doseq [op-fn [#(host/publish! h1 {:fact :earth-moon/tick :epoch 0 :time-ms 999})
+2383:               (doseq [op-fn [#(host/publish! h1 {:fact :earth-moon/tick :epoch 0 :time-ms 1000})
+
+codex
+The rollback probe passed. I forced the second Flow attachment to fail, then confirmed the predecessor rendered another frame. I also found that a closed owner ring still passes the new cursor check. All three files passed the CLJD reader check. I’m keeping the review read-only, so I won’t rerun the Dart build that rewrites generated files.
+ succeeded in 127578ms:
+                               :dao.stream/identity (:identity s)}
+       :dao.stream/identity (:identity s)}))
+
+
+  stream/IDaoStreamReader
+
+  (cursor
+    [_ anchor]
+    (let [s @state]
+      (if (and (not owner?) (not (get-in s [:attachments attachment-id :open?])))
+        (result :dao.stream/closed)
+        (case anchor
+          :dao.stream/oldest (assoc (result :dao.stream/ok)
+                                    :dao.stream/cursor
+                                    (position-cursor s (:first s)))
+          :dao.stream/newest (assoc (result :dao.stream/ok)
+                                    :dao.stream/cursor
+                                    (position-cursor s (:tail s)))
+          (result :dao.stream/invalid-anchor)))))
+
+
+  (next
+       {:dao.stream/outcome :dao.stream/ok
+        :dao.stream/handle (RingHandle. state nil true)
+        :dao.stream/identity (:identity @state)}))))
+
+
+(defn- resolve-state
+  [resolver identity]
+  (let [x (if (fn? resolver) (resolver identity) (get resolver identity))]
+    (cond (instance? RingHandle x) (.-state ^RingHandle x)
+          #?(:cljd false
+             :clj (instance? clojure.lang.IAtom x)
+             :cljs (instance? cljs.core/Atom x)) x
+          :else nil)))
+
+
+(defn attach!
+  "Attach using a host-owned resolver (identity -> handle/state)."
+  [resolver descriptor]
+  (if-not (and (map? descriptor)
+               (= transport-type (:dao.stream/type descriptor))
+               (contains? descriptor :dao.stream/identity))
+    (result :dao.stream/invalid-descriptor)
+    (if-let [state (resolve-state resolver (:dao.stream/identity descriptor))]
+      ;; A resolver is host composition, not a trusted decoder.  Confirm that
+      ;; its result actually denotes the descriptor's identity before minting a
+      ;; handle; otherwise a mis-keyed directory silently attaches elsewhere.
+      (if (and (= transport-type (get @state :transport-type transport-type))
+               (= (:dao.stream/identity descriptor) (:identity @state)))
+        (let [id (str (random-uuid))]
+          (swap! state assoc-in [:attachments id] {:open? true})
+          {:dao.stream/outcome :dao.stream/ok
+           :dao.stream/handle (RingHandle. state id false)
+           :dao.stream/attachment id})
+        (result :dao.stream/not-found))
+      (result :dao.stream/not-found))))
+
+
+(defn make-attacher
+  "Return a unary attach! closure over host-owned resolver state.
+   This small directory is composition/test infrastructure, never a registry
+   owned by DaoStream or this namespace."
+  [resolver]
+  (fn [descriptor] (attach! resolver descriptor)))
+
+Testing datomworld.demo.earth-moon-input-test
+
+Testing datomworld.demo.earth-moon-mac-test
+
+Testing datomworld.demo.earth-moon-scene-test
+
+Testing datomworld.demo.earth-moon-session-test
+
+Testing datomworld.demo.earth-moon-vm-test
+
+Testing datomworld.demo.earth-moon-web-vm-test
+
+Ran 69 tests containing 828 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "rg -n 'deftest|dotimes' test/datomworld/demo/earth_moon_vm_test.cljc; rg -n 'defn|deftest' test/datomworld/demo/earth_moon_jvm_test.clj | tail -16; ls collab/dao-postgraphics/1798353*" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+2:  (:require #?(:cljd [cljd.test :refer [deftest is testing]]
+3:               :clj [clojure.test :refer [deftest is testing]]
+4:               :cljs [cljs.test :refer-macros [deftest is testing]])
+60:(deftest compiles-and-parks-on-all-three-linearized-kernels
+102:(deftest boundary1-epoch-gating-and-asset-reissue
+144:(deftest orbit-and-scrub-input-and-escape-stop
+204:(deftest offscreen-oracle-lifecycle-and-sanitize-fact
+255:(deftest ucf-continuation-migration-mid-session
+326:(deftest window-oracle-and-pointer-coalescing
+379:(deftest pure-primitives-and-ucf-active-gesture-migration-equivalence
+464:(deftest machine-data-boundary-strict-enforcement
+515:(deftest incremental-contact-coalescing-and-non-autoclose-frames
+544:        (dotimes [i 4]
+556:(deftest r2-p2-2-vm-gesture-dispatch-telemetry
+611:        (dotimes [i 50]
+639:        (dotimes [i 1050]
+661:(deftest glm-p2-wait-set-scan-and-semantic-template-validation
+2:  (:require [clojure.test :refer [deftest is testing]]
+8:(deftest parse-args-test
+43:(deftest rgba->argb-ints-test
+64:(deftest swing-key->code-test
+75:(deftest swing-mouse-buttons-test
+83:(deftest ring-texture-bytes-test
+96:(deftest headless-entry-has-no-desktop-references
+102:(deftest coalesce-ui-events-test
+collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.prompt.md
+collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.stdout.log
+
+codex
+The existing Node bundle passed all 69 tests and 828 assertions. The JVM run has finished the host namespace and is running the VM tests. I’ll include the final totals and the exact failing sequences in the review.
+ succeeded in 235687ms:
+Loading initial Timbre config from: :default
+
+Testing datomworld.demo.earth-moon-host-test
+
+Testing datomworld.demo.earth-moon-vm-test
+
+Testing datomworld.demo.earth-moon-jvm-test
+
+Testing datomworld.demo.earth-moon-mac-test
+
+Testing datomworld.demo.earth-moon-session-test
+
+Testing datomworld.demo.earth-moon-scene-test
+
+Testing datomworld.demo.earth-moon-input-test
+
+Ran 78 tests containing 5103 assertions.
+0 failures, 0 errors.
+
+exec
+/bin/zsh -lc "set -C; printf '%s' '# Round 7 architecture review of Earth/Moon Flow DSL
+
+Reviewed the three working-tree changes on "'`feat/earth-moon-flow-dsl` against `f9a2075de`. The original asynchronous reply and partial acquisition reproductions are fixed. Two handoff failures and one admission defect remain.
+
+## P1 — Surface handoff can strand old reads or throw after successful transfer
+
+`src/cljc/datomworld/demo/earth_moon_host.cljc:1053–1066` checks retirement once around the entire supersession loop and pump. Every publication invokes `:on-state`, including each supersession. The case at `test/datomworld/demo/earth_moon_host_test.cljc:1733–1734` disables asset loading.
+
+I opened a window at 800×600, returned nil for both reads, then resized to 640×600. On the selected callback I transferred via CBOR lift/lower with the predecessor and shared request cursor. The receiver synchronously answered new reads with `:missing` and presented one frame on its next tick.
+
+| Handoff during | Sender result | Pending IDs after receiver tick |
+|---|---|---|
+| Surface fact | Returned normally | 2, 3 |
+| First supersession | Threw `:connection-retired` on next publication | 3 |
+| Last supersession | Threw `:connection-retired` on pump | None |
+
+Old-epoch replies cannot clear those IDs via `asset-reply!` because it requires the current epoch. Complete the supersessions before exposing a handoff point or explicitly transfer the unfinished work. Guarding the final pump alone leaves stale requests. Test all three positions with outstanding reads and verify each replacement is dispatched once.
+
+## P1 — Retirement can win before an unconditional dispatch increment
+
+`earth_moon_host.cljc:883–907` checks retirement before reading. Line 892 then increments depth even if the state has since become retired. The identity-based retirement CAS is correct. Dispatch admission needs the reciprocal live-state check.
+
+I wrapped only the egress reader with a delegating JVM reader. After the real read returned open request 1, the wrapper waited for a future to finish a real CBOR handoff before returning that same result. This models preemption after the read without changing the cursor or retirement atom. The sender entered its interpreter with `{:retired? true :depth 1}`, advanced the shared cursor and skipped reply publication. Pumping the receiver left it in `:opening` with ID 1 pending. This is the concurrent case raised in P2-1. The observed loss of the opening reply warrants P1.
+
+Atomically claim dispatch only while live, retrying on CAS conflict and exiting without touching the cursor or interpreter if retired. Keep the existing finally block around successful claims through synchronous publication. Add the barrier test and assert that only the receiver handles request 1.
+
+## P2 — Closed owner handles pass the preflight check
+
+`earth_moon_host.cljc:327–342` accepts an oldest cursor. A closed owner still supports draining, so `dao/stream/ringbuffer.cljc:82–95,124,142–144` permits cursor creation while rejecting writes. I closed the facts owner of a ready sender, lifted and lowered the VM, then attached with the shared cursor. Attachment retired the sender and the receiver'"'\\''s first tick failed with "'`:dao.stream/closed`. A separate closed facts owner substituted for a live sender'"'\\''s facts also passed admission and retired that live sender.
+
+Check for an ended ring at its newest cursor before transfer, without appending a probe event. Cover closed owners separately from released attachments. Reject before retiring the predecessor.
+
+## Verification
+
+- Nested pump passed. Open, Earth and Moon entered at depths 1, 1 and 2. Moon'\\''s reply hook got "'`:predecessor-busy`. Direct retirement after nested return failed at depth 1. Outer settlement left depth 0, ready and empty.
+- Async Earth `asset-reply!` transferred from `:on-reply`. Closing the sender first left the receiver able to present a frame with no pending requests.
+- Forced the second `rb/attach!` to return not-found. Flow reported `::flow/acquisition-failed`. The unretired predecessor rendered successfully with no pending requests. Non-owner rollback is effective.
+- The VM rejects nil before admission and treats end-of-stream as termination. The VM drains its private requests through the Flow output port.
+- CLJD reader check passed independently. Reading all three files with `#{:cljd :clj}` selected 20 host tests and no scanned JVM-only symbols. No bare CLJ conditionals remained. The worker reported a successful compile and 63 Dart tests. I did not rebuild Dart or CLJS because those commands write generated files.
+- Existing Node bundle passed 69 tests and 828 assertions with zero failures or errors.
+- Independent JVM run against the working sources passed all seven namespaces with 78 tests, 5,103 assertions, zero failures and zero errors. The adversarial probes above ran separately in memory.
+
+COMMIT SIGN-OFF: REJECT
+'"' > collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.findings.md && wc -c collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.findings.md && tail -3 collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.findings.md" in /Users/sto/workspace/datomworld-earth-moon-flow
+ succeeded in 0ms:
+    4917 collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.findings.md
+- Independent JVM run against the working sources passed all seven namespaces with 78 tests, 5,103 assertions, zero failures and zero errors. The adversarial probes above ran separately in memory.
+
+COMMIT SIGN-OFF: REJECT
+
+codex
+**COMMIT SIGN-OFF: REJECT**
+
+Three defects remain, independently reproduced.
+
+| Severity | Finding |
+|---|---|
+| P1 | Surface handoff with pending asset reads can strand requests or throw `:connection-retired`. |
+| P1 | Concurrent retirement can precede dispatch admission, losing the opening reply and leaving the receiver stuck in `:opening`. |
+| P2 | Closed owner ringbuffers pass the liveness check and permit an unusable receiver to retire its predecessor. |
+
+Nested pumps, ordinary asynchronous handoff, and partial-boot rollback passed.
+
+Independent JVM verification passed **78 tests / 5,103 assertions**. The existing Node bundle passed **69 tests / 828 assertions**. CLJD reader verification passed. I did not rebuild Dart because that would modify generated files.
+
+[Full Round 7 findings and reproduction sequences](collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.findings.md)
+
+Only the requested findings file was created.
+tokens used
+52,502
+**COMMIT SIGN-OFF: REJECT**
+
+Three defects remain, independently reproduced.
+
+| Severity | Finding |
+|---|---|
+| P1 | Surface handoff with pending asset reads can strand requests or throw `:connection-retired`. |
+| P1 | Concurrent retirement can precede dispatch admission, losing the opening reply and leaving the receiver stuck in `:opening`. |
+| P2 | Closed owner ringbuffers pass the liveness check and permit an unusable receiver to retire its predecessor. |
+
+Nested pumps, ordinary asynchronous handoff, and partial-boot rollback passed.
+
+Independent JVM verification passed **78 tests / 5,103 assertions**. The existing Node bundle passed **69 tests / 828 assertions**. CLJD reader verification passed. I did not rebuild Dart because that would modify generated files.
+
+[Full Round 7 findings and reproduction sequences](collab/dao-postgraphics/1798353000-architect-review-r7-earth-moon-flow-dsl.codex.findings.md)
+
+Only the requested findings file was created.

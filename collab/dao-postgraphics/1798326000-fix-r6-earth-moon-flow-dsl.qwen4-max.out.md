@@ -1,0 +1,2 @@
+Warning: running headless with --yolo / approval-mode=yolo and no sandbox. All tool calls (shell, write, edit) auto-execute at this process's privilege level. Configure tools.executionSandbox on Linux or a supported legacy sandbox via --sandbox / QWEN_SANDBOX, or set QWEN_CODE_SUPPRESS_YOLO_WARNING=1 to silence this notice.
+[API Error: You've used up your weekly credits. Your credits are expected to reset in 6 days and 23 hours. You can wait or run /upgrade to get more credits. (request_id: b51ac91e-542b-4ede-8dc2-288488d858df)]
