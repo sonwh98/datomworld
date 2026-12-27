@@ -1,4 +1,4 @@
-(ns yang.postgraphics.wgpu.shaders.ui
+(ns yang.postgraphics.wgpu.shaders.draw2d
   (:require
     [yang.postgraphics.wgpu.shaders.source :as source]))
 

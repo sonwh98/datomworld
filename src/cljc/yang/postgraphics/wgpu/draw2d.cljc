@@ -1,4 +1,4 @@
-(ns yang.postgraphics.wgpu.ui
+(ns yang.postgraphics.wgpu.draw2d
   "Pure screen-pixel path geometry. Packed12F triangle lists carry straight
    alpha coverage; no host tessellator, mutable cache, or I/O is involved.
    See dao.postgraphics.w3 r5 §§2.2–2.5."

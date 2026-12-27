@@ -1,6 +1,6 @@
-(ns yang.postgraphics.wgpu.ui-test
+(ns yang.postgraphics.wgpu.draw2d-test
   (:require [clojure.test :refer [deftest is]]
-            [yang.postgraphics.wgpu.ui :as p]
+            [yang.postgraphics.wgpu.draw2d :as p]
             [yang.postgraphics.wgpu.scene :as m]))
 
 

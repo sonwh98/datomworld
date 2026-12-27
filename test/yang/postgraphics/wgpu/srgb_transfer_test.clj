@@ -28,7 +28,7 @@
             [yang.postgraphics.wgpu.shaders.mesh-unlit :as unlit]
             [yang.postgraphics.wgpu.shaders.post :as post]
             [yang.postgraphics.wgpu.shaders.source :as source]
-            [yang.postgraphics.wgpu.shaders.ui :as ui])
+            [yang.postgraphics.wgpu.shaders.draw2d :as ui])
   (:import [java.math BigDecimal BigInteger MathContext RoundingMode]))
 
 
