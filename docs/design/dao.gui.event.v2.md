@@ -144,7 +144,47 @@ When a hit-tested or focused target carries `:foreign/id` (from `dao.postgraphic
 
 ---
 
-## 8. Slice Plan & Falsifiable Acceptance Gates
+## 8. Declarative Focus & Interception Policies (`dao.star.v3` alignment)
+
+`dao.star.v3.md` §2.3 extends the `:meta/region` `:op/meta` policy vocabulary with declarative focus and interception keys. They are pure data evaluated by the reducer — never `EventFilter`/`EventHandler` `consume()` callbacks (`datom.world.abi.md` §6–7). This section fixes their semantics and one deterministic evaluation order shared with `dao.html.md`.
+
+### 8.1 Policy keys
+
+| Key | Extends | Semantics |
+|---|---|---|
+| `:focus/consumes-keys` | focused keyboard dispatch | A set of normalized key claims (e.g. `#{:arrows :enter}`) held by the focused node. Keys are normalized to the portable keyword vocabulary before matching; a claimed key produces the node's editing/action transition and suppresses default traversal and spatial navigation for that key. Claim priority is the focused node first, then focus-scoped `InputMap` bindings, then default traversal. |
+| `:focus/cycle-root` | `:focus/scope` | Marks a node as the root of a focus cycle. Cycle membership is the root's structural descendants that are focusable, visible, and managed; nested cycle roots define nested membership (innermost active cycle wins). |
+| `:focus/trap?` | traversal restriction | When `true` on the active cycle root, `Tab` / `Shift-Tab` and spatial candidates are restricted to the cycle. The trap is applied **before** allocating Tab and spatial candidates, so traversal never escapes to obscured background controls. |
+| `:focus/default?` | initial focus policy | Marks a node as the initial focus target when its scope becomes active. If several nodes in one scope declare `:focus/default?`, resolution is deterministic: the first in the §6.2 total order (`:focus/order` ascending, `nil` last, then canonical `pr-str` of `:node-id`). |
+| `:focus/restore-id` | focus restoration | A `:node-id` (keyword or string) to restore when a trapped scope is dismissed. If the restore target is absent, hidden, unmanaged, or no longer focusable, the reducer selects a deterministic fallback within the newly active scope (the §6.2 first focusable node, preferring that scope's `:focus/default?`). |
+| `:event/intercept` | path routing | A set of event families (e.g. `#{:pointer :wheel :keyboard}`) that a node blocks in the capture phase for its descendants and for any `:gui/foreign-surface` below it. Used for disabled subtrees, modal backdrops, and overlays. Interception is evaluated on the resolved interaction path before target dispatch and takes precedence over descendant claims. |
+| `:scroll/can-scroll` | (already specified, §3.1) | Unchanged; preserves the existing innermost scroll-capable wheel selection. |
+
+### 8.2 Deterministic evaluation order
+
+For each input event the reducer applies, in order:
+
+1. Validate the event against its modality-specific schema and lifecycle requirements. Apply generation, coordinate-space, profile, and frame checks where the modality requires them. Preserve existing captured-pointer frame rules (a captured pointer's later packets may refer to an older frame under the established sequence/capture rules) and keyboard/text focus validation.
+2. Resolve the appropriate eligible target, active focus path, or existing capture according to the event modality.
+3. Apply applicable `:event/intercept` policies along the path (capture-phase blocking).
+4. Restrict candidates to the active modal / focus scope (`:focus/trap?`, `:focus/cycle-root`).
+5. Evaluate focused `:focus/consumes-keys` claims and focus-scoped action bindings.
+6. Perform default `Tab` traversal or spatial directional navigation if the event is unclaimed.
+7. Emit semantic dispatches and explicit effects.
+8. Forward to foreign targets only under a current attachment generation (§7).
+
+The portable focus total order of §6.2 is retained unchanged for steps 4–6; `dao.html.md` mirrors it and still forbids mapping negative `:focus/order` to negative HTML `tabindex`. HTML parity means equivalent *applicable* policy semantics; it does not require synthesizing graphical frame or coordinate-space evidence for DOM keyboard or text events.
+
+### 8.3 Nested modals, dismissal, and active capture
+
+- **Push:** activating a modal pushes a new focus scope onto an explicit stack; the modal's `:focus/cycle-root` / `:focus/trap?` become the active cycle, and initial focus resolves via `:focus/default?` (§8.1). Nesting pushes further scopes; the innermost trapped scope is active.
+- **Dismissal:** dismissing a modal pops its scope and restores focus to the enclosing scope's `:focus/restore-id`, or the deterministic fallback when that target is unavailable. Dismissal never restores focus into a still-obscured scope.
+- **Active capture when a modal appears:** if a pointer/gesture capture is active when a modal appears, the capture is retained only while its origin remains valid under the new active scope; a captured gesture whose target is now intercepted or outside the active trap is cancelled deterministically (emitting the appropriate cancel/teardown observation) rather than being delivered into the obscured background. New captures are allocated only within the active scope.
+- **Interception of a point:** an `:event/intercept` on a backdrop/overlay blocks pointer, wheel, and keyboard families for everything below it in the path, including a `:gui/foreign-surface`; a blocked event emits no descendant dispatch and no foreign forward.
+
+---
+
+## 9. Slice Plan & Falsifiable Acceptance Gates
 
 | Slice | Deliverable | Falsifiable Acceptance Gate |
 |---|---|---|
