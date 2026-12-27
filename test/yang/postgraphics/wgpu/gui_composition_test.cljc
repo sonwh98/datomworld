@@ -7,7 +7,7 @@
             [dao.postgraphics.world :as world]
             [yang.postgraphics.software :as software]
             [yang.postgraphics.wgpu.scene :as m]
-            [yang.postgraphics.wgpu.ui :as ui]))
+            [yang.postgraphics.wgpu.draw2d :as ui]))
 
 
 (defn- near?

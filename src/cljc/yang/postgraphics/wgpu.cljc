@@ -8,7 +8,7 @@
             [dao.jing :as jing]
             [dao.nao.wgpu.command :as command]
             [yang.postgraphics.wgpu.shaders.source :as source]
-            [yang.postgraphics.wgpu.ui :as ui]
+            [yang.postgraphics.wgpu.draw2d :as ui]
             [yang.postgraphics.wgpu.text :as text]
             [yang.postgraphics.wgpu.packing :as packing]
             [dao.stream.flow :as flow]
