@@ -1,15 +1,17 @@
 (ns datomworld.demo.earth-moon-host-test
   (:require #?(:cljd ["dart:convert" :as convert]
                :default [dao.stream.base64 :as base64])
-            #?(:clj [clojure.java.io :as io])
-            #?(:clj [clojure.set :as set])
+            #?@(:cljd [] :clj [[clojure.java.io :as io]])
+            #?@(:cljd [] :clj [[clojure.set :as set]])
+            #?@(:cljd [] :clj [[dao.stream.ringbuffer :as rb]])
             [clojure.test :refer [deftest is testing]]
             [dao.host.bytes :as bytes]
             [dao.stream :as stream]
+            [dao.stream.flow :as flow]
             [datomworld.demo.earth-moon-host :as host]
             [datomworld.demo.earth-moon-session :as session]
             [datomworld.demo.earth-moon-vm :as em-vm])
-  #?(:clj (:import (java.io PushbackReader))))
+  #?@(:cljd [] :clj [(:import (java.io PushbackReader))]))
 
 
 (def ^:private metrics-800 {:pixel-width 800 :pixel-height 600 :dpi-scale 1.0})
@@ -453,16 +455,17 @@
           (session/close-input! @(:session h)))))))
 
 
-#?(:clj
+#?(:cljd nil :clj
    (deftest r2-p1-1-cljd-reader-conditional-precedence
      (testing "reading earth_moon_host.cljc with #{:cljd :clj} selects Dart branches with zero JVM-only symbols"
-       (let [forms (with-open [r (PushbackReader.
-                                   (io/reader "src/cljc/datomworld/demo/earth_moon_host.cljc"))]
-                     (loop [acc []]
-                       (let [form (read {:read-cond :allow :features #{:cljd :clj} :eof ::eof} r)]
-                         (if (= ::eof form)
-                           acc
-                           (recur (conj acc form))))))
+       (let [forms (binding [*ns* (the-ns 'datomworld.demo.earth-moon-host)]
+                     (with-open [r (PushbackReader.
+                                     (io/reader "src/cljc/datomworld/demo/earth_moon_host.cljc"))]
+                       (loop [acc []]
+                         (let [form (read {:read-cond :allow :features #{:cljd :clj} :eof ::eof} r)]
+                           (if (= ::eof form)
+                             acc
+                             (recur (conj acc form)))))))
              fn-forms (into {} (keep (fn [f]
                                        (when (and (seq? f)
                                                   (contains? #{'defn 'defn-} (first f)))
@@ -529,8 +532,8 @@
       (is (= 1000 (:dao.nao.wgpu/watermark @(:last-completed* ctx))))
       (is (= 16 (count @(:diagnostics* ctx))) "Non-request diagnostics must be strictly bounded")
       (is (= (vec (range 625 1001 25)) (mapv :dao.nao.wgpu/seq @(:diagnostics* ctx))))
-      #?(:clj (is (not (instance? clojure.lang.APersistentVector$SubVector @(:diagnostics* ctx)))
-                  "Diagnostic tail must be materialized into a fresh PersistentVector"))
+      #?(:cljd nil :clj (is (not (instance? clojure.lang.APersistentVector$SubVector @(:diagnostics* ctx)))
+                            "Diagnostic tail must be materialized into a fresh PersistentVector"))
       ;; Verify send-sync! timeout also prunes its request-specific facts
       (reset! timeout-mode?* true)
       (is (thrown-with-msg? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error)
@@ -1197,7 +1200,7 @@
       (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! (:requests h) {:op :probe}))))
       (is (= :dao.stream/closed (:dao.stream/outcome (stream/append! (:facts h) {:fact :probe}))))))
 
-  #?(:clj
+  #?(:cljd nil :clj
      (testing "P1.2: UCF migration through public host/* API resumes input!, tick!, and stop!"
        (let [em-vm-lift @(requiring-resolve 'datomworld.demo.earth-moon-vm/lift-session)
              em-vm-lower @(requiring-resolve 'datomworld.demo.earth-moon-vm/lower-session)
@@ -1227,25 +1230,29 @@
                                     :requests (:requests h1)
                                     :source-index (:source-index svm1)
                                     :semantic-template (:semantic-template svm1)})
-                 h2 (host/attach-vm-connection svm2 {:request-cursor (:request-cursor h1)
+                 h2 (host/attach-vm-connection svm2 {:predecessor h1
+                                                     :request-cursor (:request-cursor h1)
                                                      :interpret! interpret!})]
-             (is (= :ready (:phase (host/session-state h2)))
-                 "host/session-state is immediately populated after lowering")
-             (is (= 1 (:presented-count (host/session-state h2))))
-             (host/input! h2 {:input/kind :input/keyboard :phase :down :code :space
-                              :location :standard :modifiers #{} :time-us 50000})
-             (is (false? (get-in (host/session-state h2) [:input :playback :animating?])))
-             (host/tick! h2 116)
-             (is (= 2 @renders*))
-             (is (= 2 (:presented-count (host/session-state h2))))
-             (host/stop! h2)
-             (is (true? @closed*))
-             (is (true? (host/halted? h2))))
+             (try
+               (is (= :ready (:phase (host/session-state h2)))
+                   "host/session-state is immediately populated after lowering")
+               (is (= 1 (:presented-count (host/session-state h2))))
+               (host/input! h2 {:input/kind :input/keyboard :phase :down :code :space
+                                :location :standard :modifiers #{} :time-us 50000})
+               (is (false? (get-in (host/session-state h2) [:input :playback :animating?])))
+               (host/tick! h2 116)
+               (is (= 2 @renders*))
+               (is (= 2 (:presented-count (host/session-state h2))))
+               (host/stop! h2)
+               (is (true? @closed*))
+               (is (true? (host/halted? h2)))
+               (finally
+                 (host/close-connection! h2))))
            (finally
              (host/close-connection! h1)))))))
 
 
-#?(:clj
+#?(:cljd nil :clj
    (deftest r2-p1-1-migrated-attachment-does-not-replay-settled-requests
      (let [em-vm-lift @(requiring-resolve 'datomworld.demo.earth-moon-vm/lift-session)
            em-vm-lower @(requiring-resolve 'datomworld.demo.earth-moon-vm/lower-session)
@@ -1278,13 +1285,17 @@
              (host/tick! h1 100)
              (is (= 1 (:presented-count (host/session-state h1))))
              (is (empty? (:pending (host/session-state h1))))
-             (let [h2 (host/attach-vm-connection (migrate h1) {:interpret! interpret!})]
-               (reset! seen* [])
-               (host/pump! h2)
-               (is (= [] @seen*) "settled open #1 / render #2 are not replayed")
-               (host/tick! h2 116)
-               (is (= [[:earth-moon/render 3]] @seen*))
-               (is (= 2 (:presented-count (host/session-state h2)))))
+             (let [h2 (host/attach-vm-connection (migrate h1) {:predecessor h1
+                                                               :interpret! interpret!})]
+               (try
+                 (reset! seen* [])
+                 (host/pump! h2)
+                 (is (= [] @seen*) "settled open #1 / render #2 are not replayed")
+                 (host/tick! h2 116)
+                 (is (= [[:earth-moon/render 3]] @seen*))
+                 (is (= 2 (:presented-count (host/session-state h2))))
+                 (finally
+                   (host/close-connection! h2))))
              (finally
                (host/close-connection! h1)))))
        (testing "R3 P1.1: interleaved pending #2 and settled #1/#3/#4 are never replayed on default attachment"
@@ -1300,20 +1311,24 @@
              (is (= 1 (:presented-count (host/session-state h1))))
              (is (= #{2} (set (keys (:pending (host/session-state h1)))))
                  "only earlier read-asset :earth (#2) remains pending")
-             (let [h2 (host/attach-vm-connection (migrate h1) {:interpret! interpret!})]
-               (reset! seen* [])
-               (host/pump! h2)
-               (is (= [] @seen*)
-                   "#1 open, #2 pending earth, #3 settled moon, and #4 settled render are never replayed")
-               ;; Brand-new request emitted after migration IS interpreted
-               (host/tick! h2 116)
-               (is (= [[:earth-moon/render 5]] @seen*))
-               (is (= 2 (:presented-count (host/session-state h2))))
-               ;; Outstanding in-flight #2 can still be settled explicitly via reply!
-               (let [req2 (get-in (host/session-state h2) [:pending 2])]
-                 (is (= :earth (:asset req2)))
-                 (host/reply! h2 req2 {:status :missing}))
-               (is (empty? (:pending (host/session-state h2)))))
+             (let [h2 (host/attach-vm-connection (migrate h1) {:predecessor h1
+                                                               :interpret! interpret!})]
+               (try
+                 (reset! seen* [])
+                 (host/pump! h2)
+                 (is (= [] @seen*)
+                     "#1 open, #2 pending earth, #3 settled moon, and #4 settled render are never replayed")
+                 ;; Brand-new request emitted after migration IS interpreted
+                 (host/tick! h2 116)
+                 (is (= [[:earth-moon/render 5]] @seen*))
+                 (is (= 2 (:presented-count (host/session-state h2))))
+                 ;; Outstanding in-flight #2 can still be settled explicitly via reply!
+                 (let [req2 (get-in (host/session-state h2) [:pending 2])]
+                   (is (= :earth (:asset req2)))
+                   (host/reply! h2 req2 {:status :missing}))
+                 (is (empty? (:pending (host/session-state h2))))
+                 (finally
+                   (host/close-connection! h2))))
              (finally
                (host/close-connection! h1)))))
        (testing "explicit :request-cursor handoff delivers genuinely undispatched requests exactly once"
@@ -1325,23 +1340,710 @@
              (host/pump! h1)
              (host/tick! h1 100)
              (is (= 1 (:presented-count (host/session-state h1))))
-             ;; Publish tick directly so VM emits render #3 onto requests WITHOUT h1 draining it
-             (em-vm/publish-fact! (:vm* h1) (:facts h1)
-                                  {:fact :earth-moon/tick :epoch 0 :time-ms 116})
+             ;; Publish tick through Flow so VM emits render #3 onto requests WITHOUT h1 draining it
+             (host/publish! h1 {:fact :earth-moon/tick :epoch 0 :time-ms 116})
              (is (= #{3} (set (keys (:pending (host/session-state h1))))))
              (let [h2 (host/attach-vm-connection (migrate h1)
-                                                 {:request-cursor (:request-cursor h1)
+                                                 {:predecessor h1
+                                                  :request-cursor (:request-cursor h1)
                                                   :interpret! interpret!})]
-               (reset! seen* [])
-               (host/pump! h2)
-               (is (= [[:earth-moon/render 3]] @seen*)
-                   "undispatched render #3 is interpreted once via handed-off :request-cursor")
-               (is (= 2 (:presented-count (host/session-state h2))))
-               (is (empty? (:pending (host/session-state h2))))
-               (host/pump! h2)
-               (is (= [[:earth-moon/render 3]] @seen*) "not replayed on subsequent pump"))
+               (try
+                 (reset! seen* [])
+                 (host/pump! h2)
+                 (is (= [[:earth-moon/render 3]] @seen*)
+                     "undispatched render #3 is interpreted once via handed-off :request-cursor")
+                 (is (= 2 (:presented-count (host/session-state h2))))
+                 (is (empty? (:pending (host/session-state h2))))
+                 (host/pump! h2)
+                 (is (= [[:earth-moon/render 3]] @seen*) "not replayed on subsequent pump")
+                 (finally
+                   (host/close-connection! h2))))
              (finally
                (host/close-connection! h1))))))))
+
+
+#?(:cljd nil :clj
+   (deftest r3-ownership-transfer-linearization-and-cursor-validation
+     (let [em-vm-lift @(requiring-resolve 'datomworld.demo.earth-moon-vm/lift-session)
+           em-vm-lower @(requiring-resolve 'datomworld.demo.earth-moon-vm/lower-session)
+           cbor-encode @(requiring-resolve 'dao.jing.cbor/encode)
+           cbor-decode @(requiring-resolve 'dao.jing.cbor/decode)
+           migrate (fn [h]
+                     (let [svm @(:vm* h)
+                           decoded (cbor-decode (cbor-encode (em-vm-lift svm)))]
+                       (em-vm-lower {:kernel :register
+                                     :wire decoded
+                                     :facts (:facts h)
+                                     :requests (:requests h)
+                                     :source-index (:source-index svm)
+                                     :semantic-template (:semantic-template svm)})))]
+       (testing "R3 P1.1: mid-batch UCF handoff inside :on-reply stops the sender before the next drain"
+         (let [seen* (atom [])
+               receiver* (atom nil)
+               interpret! (fn [_h {:keys [op id asset metrics]}]
+                            (swap! seen* conj [op id])
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/read-asset (if (= :earth asset) nil {:status :missing})
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h1 (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :metrics metrics-800}
+                     :interpret! interpret!
+                     :on-reply (fn [h {:keys [op]} _reply]
+                                 (when (= :earth-moon/open op)
+                                   (reset! receiver*
+                                           (host/attach-vm-connection (migrate h)
+                                                                      {:predecessor h
+                                                                       :request-cursor (:request-cursor h)
+                                                                       :interpret! interpret!}))))})]
+           (try
+             (host/pump! h1)
+             (is (= [[:earth-moon/open 1]] @seen*)
+                 "retired sender dispatches only :earth-moon/open, never the read-asset batch")
+             (is (true? (:retired? @(:dispatch-state* h1))))
+             (let [h2 @receiver*]
+               (try
+                 (is (identical? (:request-cursor h2) (:request-cursor h1))
+                     "receiver inherits the sender's transferred request cursor")
+                 (is (= #{2 3} (set (keys (:pending (host/session-state h2)))))
+                     "undispatched read-asset requests stay on :earth-moon/requests for the receiver")
+                 (host/pump! h2)
+                 (is (= [[:earth-moon/open 1]
+                         [:earth-moon/read-asset 2]
+                         [:earth-moon/read-asset 3]] @seen*)
+                     "receiver's transferred cursor dispatches the preserved requests exactly once")
+                 (is (= #{2} (set (keys (:pending (host/session-state h2)))))
+                     "only the async :earth read remains in flight")
+                 (host/reply! h2 (get-in (host/session-state h2) [:pending 2]) {:status :missing})
+                 (is (empty? (:pending (host/session-state h2))))
+                 (finally
+                   (host/close-connection! h2))))
+             (finally
+               (host/close-connection! h1)))))
+       (testing "R3 P1.2: attaching a second receiver to an already-retired predecessor is rejected"
+         (let [interpret! (fn [_h {:keys [op metrics]}]
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h1 (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                     :interpret! interpret!})]
+           (try
+             (host/pump! h1)
+             (host/tick! h1 100)
+             (is (= 1 (:presented-count (host/session-state h1))))
+             (let [h2 (host/attach-vm-connection (migrate h1) {:predecessor h1
+                                                               :interpret! interpret!})]
+               (try
+                 (is (true? (:retired? @(:dispatch-state* h1))))
+                 (let [ex (try
+                            (host/attach-vm-connection (migrate h1)
+                                                       {:predecessor h1
+                                                        :interpret! interpret!})
+                            nil
+                            (catch clojure.lang.ExceptionInfo e e))]
+                   (is (some? ex) "second ownership transfer must throw")
+                   (is (= :predecessor-already-retired (:reason (ex-data ex)))))
+                 (is (false? (:retired? @(:dispatch-state* h2))) "first receiver stays live")
+                 (host/tick! h2 116)
+                 (is (= 2 (:presented-count (host/session-state h2)))
+                     "failed second attach leaves the first receiver fully operational")
+                 (finally
+                   (host/close-connection! h2))))
+             (finally
+               (host/close-connection! h1)))))
+       (testing "R3 P2: a mismatched :request-cursor is rejected without retiring the predecessor"
+         (let [interpret! (fn [_h {:keys [op metrics]}]
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h1 (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                     :interpret! interpret!})]
+           (try
+             (host/pump! h1)
+             (host/tick! h1 100)
+             (let [facts-cursor (atom (:dao.stream/cursor
+                                        (stream/cursor (:facts h1) stream/anchor-oldest)))
+                   cursor-before @facts-cursor
+                   ex (try
+                        (host/attach-vm-connection (migrate h1)
+                                                   {:predecessor h1
+                                                    :request-cursor facts-cursor
+                                                    :interpret! interpret!})
+                        nil
+                        (catch clojure.lang.ExceptionInfo e e))]
+               (is (some? ex) "foreign request cursor must throw at attach time")
+               (is (= :invalid-request-cursor (:reason (ex-data ex))))
+               (is (= :dao.stream/cursor-mismatch (:outcome (ex-data ex))))
+               (is (= cursor-before @facts-cursor)
+                   "validation must not advance the supplied cursor"))
+             (is (false? (:retired? @(:dispatch-state* h1)))
+                 "mismatched cursor must not retire the predecessor")
+             (host/tick! h1 116)
+             (is (= 2 (:presented-count (host/session-state h1)))
+                 "predecessor remains fully operational after rejected attach")
+             (finally
+               (host/close-connection! h1))))))))
+
+
+#?(:cljd nil :clj
+   (deftest r4-handoff-busy-guard-and-cursor-holder-validation
+     (let [em-vm-lift @(requiring-resolve 'datomworld.demo.earth-moon-vm/lift-session)
+           em-vm-lower @(requiring-resolve 'datomworld.demo.earth-moon-vm/lower-session)
+           cbor-encode @(requiring-resolve 'dao.jing.cbor/encode)
+           cbor-decode @(requiring-resolve 'dao.jing.cbor/decode)
+           migrate (fn [h]
+                     (let [svm @(:vm* h)
+                           decoded (cbor-decode (cbor-encode (em-vm-lift svm)))]
+                       (em-vm-lower {:kernel :register
+                                     :wire decoded
+                                     :facts (:facts h)
+                                     :requests (:requests h)
+                                     :source-index (:source-index svm)
+                                     :semantic-template (:semantic-template svm)})))]
+       (testing "R4 P1: handoff inside interpret! throws :predecessor-busy and the sync reply still settles"
+         (let [busy-ex* (atom nil)
+               busy-flag* (atom nil)
+               interpret! (fn interpret!
+                            [h {:keys [op metrics]}]
+                            (case op
+                              :earth-moon/open
+                              (do
+                                (reset! busy-flag* (:depth @(:dispatch-state* h)))
+                                (reset! busy-ex*
+                                        (try
+                                          (host/attach-vm-connection (migrate h)
+                                                                     {:predecessor h
+                                                                      :interpret! interpret!})
+                                          nil
+                                          (catch clojure.lang.ExceptionInfo e e)))
+                                {:status :ready :metrics metrics})
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h (host/open-connection
+                   {:driver :yin-vm
+                    :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                    :interpret! interpret!})]
+           (try
+             (host/pump! h)
+             (is (= 1 @busy-flag*) "dispatch depth is 1 while interpret! runs")
+             (is (some? @busy-ex*) "handoff from inside interpret! must throw")
+             (is (= :predecessor-busy (:reason (ex-data @busy-ex*))))
+             (is (false? (:retired? @(:dispatch-state* h))) "busy predecessor stays unretired")
+             (is (zero? (:depth @(:dispatch-state* h))) "dispatch depth returns to zero after interpret! returns")
+             (is (= :ready (:phase (host/session-state h)))
+                 "synchronous open reply settles on the original host")
+             (is (empty? (:pending (host/session-state h))))
+             (is (= 1 (:id (:reply (host/session-state h)))))
+             (host/tick! h 100)
+             (is (= 1 (:presented-count (host/session-state h)))
+                 "host remains fully operational after the rejected handoff")
+             (finally
+               (host/close-connection! h)))))
+       (testing "R4 P2: a non-resettable :request-cursor holder is rejected without retiring the predecessor"
+         (let [interpret! (fn [_h {:keys [op metrics]}]
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h1 (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                     :interpret! interpret!})]
+           (try
+             (host/pump! h1)
+             (host/tick! h1 100)
+             (let [holder (delay (:dao.stream/cursor
+                                   (stream/cursor (:requests h1) stream/anchor-newest)))
+                   ex (try
+                        (host/attach-vm-connection (migrate h1)
+                                                   {:predecessor h1
+                                                    :request-cursor holder
+                                                    :interpret! interpret!})
+                        nil
+                        (catch clojure.lang.ExceptionInfo e e))]
+               (is (some? ex) "delay-held cursor must be rejected at attach time")
+               (is (= :invalid-request-cursor (:reason (ex-data ex)))))
+             (is (false? (:retired? @(:dispatch-state* h1)))
+                 "non-resettable holder must not retire the predecessor")
+             (host/tick! h1 116)
+             (is (= 2 (:presented-count (host/session-state h1)))
+                 "predecessor remains fully operational after rejected attach")
+             (finally
+               (host/close-connection! h1))))))))
+
+
+#?(:cljd nil :clj
+   (deftest r5-nested-dispatch-keeps-ownership-fenced-until-outer-settlement
+     (let [em-vm-lift @(requiring-resolve 'datomworld.demo.earth-moon-vm/lift-session)
+           em-vm-lower @(requiring-resolve 'datomworld.demo.earth-moon-vm/lower-session)
+           cbor-encode @(requiring-resolve 'dao.jing.cbor/encode)
+           cbor-decode @(requiring-resolve 'dao.jing.cbor/decode)
+           migrate (fn [h]
+                     (let [svm @(:vm* h)
+                           decoded (cbor-decode (cbor-encode (em-vm-lift svm)))]
+                       (em-vm-lower {:kernel :register
+                                     :wire decoded
+                                     :facts (:facts h)
+                                     :requests (:requests h)
+                                     :source-index (:source-index svm)
+                                     :semantic-template (:semantic-template svm)})))]
+       (testing "R5 P1: nested pump! inside interpret! does not clear the outer busy guard"
+         (let [seen* (atom [])
+               busy-ex* (atom nil)
+               depth-after-nested* (atom nil)
+               interpret! (fn interpret!
+                            [h {:keys [op id asset metrics]}]
+                            (swap! seen* conj [op id])
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/read-asset
+                              (if (= :earth asset)
+                                (do
+                                  ;; Nested dispatch: pump settles moon #3 while earth #2's
+                                  ;; interpreter is still on the stack.
+                                  (host/pump! h)
+                                  (reset! depth-after-nested* (:depth @(:dispatch-state* h)))
+                                  (reset! busy-ex*
+                                          (try
+                                            (host/attach-vm-connection (migrate h)
+                                                                       {:predecessor h
+                                                                        :interpret! interpret!})
+                                            nil
+                                            (catch clojure.lang.ExceptionInfo e e)))
+                                  {:status :missing})
+                                {:status :missing})
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h (host/open-connection
+                   {:driver :yin-vm
+                    :vm-config {:mode :window :metrics metrics-800}
+                    :interpret! interpret!})]
+           (try
+             (host/pump! h)
+             (is (= [[:earth-moon/open 1]
+                     [:earth-moon/read-asset 2]
+                     [:earth-moon/read-asset 3]] @seen*)
+                 "earth #2's interpreter nests a pump that dispatches moon #3")
+             (is (= 1 @depth-after-nested*)
+                 "nested pump leaves the outer dispatch depth intact")
+             (is (some? @busy-ex*) "handoff after the nested pump must still throw")
+             (is (= :predecessor-busy (:reason (ex-data @busy-ex*))))
+             (is (false? (:retired? @(:dispatch-state* h))) "sender stays unretired")
+             (is (zero? (:depth @(:dispatch-state* h))) "depth returns to zero after the outer dispatch")
+             (is (= :ready (:phase (host/session-state h))))
+             (is (empty? (:pending (host/session-state h)))
+                 "outer earth #2 reply settles; no request is stranded on a receiver")
+             (is (= 2 (:id (:reply (host/session-state h))))
+                 "the outer synchronous reply is the last settled reply")
+             (host/tick! h 100)
+             (is (= 1 (:presented-count (host/session-state h)))
+                 "host remains fully operational after the rejected handoff")
+             (finally
+               (host/close-connection! h))))))))
+
+
+#?(:cljd nil :clj
+   (defn- migrate-vm
+     [h]
+     (let [svm @(:vm* h)
+           encode (requiring-resolve 'dao.jing.cbor/encode)
+           decode (requiring-resolve 'dao.jing.cbor/decode)]
+       (em-vm/lower-session {:kernel :register
+                             :wire (decode (encode (em-vm/lift-session svm)))
+                             :facts (:facts h)
+                             :requests (:requests h)
+                             :source-index (:source-index svm)
+                             :semantic-template (:semantic-template svm)}))))
+
+
+#?(:cljd nil :clj
+   (deftest r7-surface-handoff-with-outstanding-reads
+     (doseq [position [1 2 3]]
+       (testing (str "transfer at surface batch notification " position)
+         (let [seen (atom [])
+               snapshots (atom [])
+               receiver (atom nil)
+               interpret! (fn [h {:keys [op id epoch asset metrics]}]
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/read-asset
+                              (do
+                                (swap! seen conj [(identical? h @receiver) id epoch asset])
+                                (when (identical? h @receiver) {:status :missing}))
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               sender (host/open-connection
+                        {:driver :yin-vm
+                         :vm-config {:mode :window :load-assets? true :metrics metrics-800}
+                         :interpret! interpret!})
+               observe! (fn [snapshot]
+                          (swap! snapshots conj (count (:pending snapshot)))
+                          (when (= position (count @snapshots))
+                            (reset! receiver
+                                    (host/attach-vm-connection
+                                      (migrate-vm sender)
+                                      {:predecessor sender
+                                       :request-cursor (:request-cursor sender)
+                                       :interpret! interpret!}))))]
+           (try
+             (host/pump! sender)
+             (is (= #{2 3} (set (keys (:pending (host/session-state sender))))))
+             (host/surface! (assoc sender :on-state observe!) metrics-640 true)
+             (is (= (take position [4 3 2]) @snapshots))
+             (is (:retired? @(:dispatch-state* sender)))
+             (is (= #{4 5} (set (keys (:pending (host/session-state @receiver))))))
+             (host/tick! @receiver 100)
+             (is (= [[false 2 0 :earth] [false 3 0 :moon]
+                     [true 4 1 :earth] [true 5 1 :moon]] @seen))
+             (is (= 1 (:presented-count (host/session-state @receiver))))
+             (is (empty? (:pending (host/session-state @receiver))))
+             (finally
+               (when @receiver (host/close-connection! @receiver))
+               (host/close-connection! sender))))))))
+
+
+#?(:cljd nil :clj
+   (deftest r7-retirement-between-read-and-dispatch
+     (let [seen (atom [])
+           interpret! (fn [owner]
+                        (fn [_ {:keys [id metrics]}]
+                          (swap! seen conj [owner id])
+                          {:status :ready :metrics metrics}))
+           sender (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                     :interpret! (interpret! :sender)})
+           path [:flow-boundary host/requests-stream-id :reader]
+           reader (get-in sender path)
+           initial @(:request-cursor sender)
+           read-result (promise)
+           resume (promise)
+           barrier (reify
+                     stream/IDaoStreamReader
+                     (cursor [_ anchor] (stream/cursor reader anchor))
+
+                     (next
+                       [_ cursor]
+                       (let [result (stream/next reader cursor)]
+                         (deliver read-result result)
+                         (when-not (deref resume 30000 nil)
+                           (throw (ex-info "handoff timeout" {})))
+                         result)))
+           pumping (future (host/pump! (assoc-in sender path barrier)))]
+       (try
+         (is (= 1 (get-in (deref read-result 30000 nil) [:dao.stream/value :id])))
+         (let [receiver (host/attach-vm-connection
+                          (migrate-vm sender)
+                          {:predecessor sender
+                           :request-cursor (:request-cursor sender)
+                           :interpret! (interpret! :receiver)})]
+           (try
+             (deliver resume true)
+             (is (= :opening (:phase (deref pumping 30000 nil))))
+             (is (= initial @(:request-cursor sender)))
+             (is (empty? @seen))
+             (is (= {:retired? true :depth 0} @(:dispatch-state* sender)))
+             (host/pump! receiver)
+             (is (= [[:receiver 1]] @seen))
+             (is (= :ready (:phase (host/session-state receiver))))
+             (is (empty? (:pending (host/session-state receiver))))
+             (finally
+               (host/close-connection! receiver))))
+         (finally
+           (deliver resume true)
+           (host/close-connection! sender))))))
+
+
+#?(:cljd nil :clj
+   (deftest r7-ended-owner-refused-before-retirement
+     (doseq [slot [:facts :requests]
+             borrowed? [false true]]
+       (testing (str slot " closed owner, borrowed from sender " borrowed?)
+         (let [interpret! (fn [_ {:keys [op metrics]}]
+                            (case op
+                              :earth-moon/open {:status :ready :metrics metrics}
+                              :earth-moon/render {:status :presented}))
+               sender (host/open-connection
+                        {:driver :yin-vm
+                         :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                         :interpret! interpret!})
+               tail (fn [h] (:dao.stream/cursor (stream/cursor h stream/anchor-newest)))]
+           (try
+             (host/pump! sender)
+             (let [owner (if borrowed? (slot sender) (host/ring 8))
+                   candidate (assoc (migrate-vm sender) slot owner)
+                   tails (mapv tail [(:facts sender) (:requests sender)])]
+               (stream/close! owner)
+               (let [data (try
+                            (host/attach-vm-connection candidate {:predecessor sender
+                                                                  :interpret! interpret!})
+                            nil
+                            (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+                 (is (= :stream-not-live (:reason data)))
+                 (is (= :dao.stream/end (get-in data [:result :dao.stream/outcome])))
+                 (is (false? (:retired? @(:dispatch-state* sender))))
+                 (is (= tails (mapv tail [(:facts sender) (:requests sender)]))))
+               (when-not borrowed?
+                 (host/tick! sender 100)
+                 (is (= 1 (:presented-count (host/session-state sender))))))
+             (finally
+               (host/close-connection! sender))))))))
+
+
+#?(:cljd nil :clj
+   (deftest r6-handoff-custody-and-atomic-retirement
+     (let [migrate migrate-vm
+           retired? (fn [h] (:retired? @(:dispatch-state* h)))
+           interpret! (fn [_h {:keys [op asset metrics]}]
+                        (case op
+                          :earth-moon/open {:status :ready :metrics metrics}
+                          :earth-moon/read-asset (if (= :earth asset) nil {:status :missing})
+                          :earth-moon/render {:status :presented}
+                          :earth-moon/close {:status :closed}))
+           hand-off! (fn [h]
+                       (host/attach-vm-connection (migrate h)
+                                                  {:predecessor h
+                                                   :request-cursor (:request-cursor h)
+                                                   :interpret! interpret!}))
+           ;; Close the receiver before the retired sender so the receiver's
+           ;; owner teardown, never the sender's, closes the shared rings.
+           settle-receiver! (fn [receiver* h ready?]
+                              (is (true? (retired? h)) "sender retired by the handoff")
+                              (let [h2 @receiver*]
+                                (is (some? h2) "receiver created")
+                                (when h2
+                                  (try
+                                    (is (false? (retired? h2)) "receiver stays live")
+                                    (when ready?
+                                      (host/tick! h2 100)
+                                      (is (pos? (:presented-count (host/session-state h2)))
+                                          "receiver settles stranded and new requests")
+                                      (is (empty? (:pending (host/session-state h2)))
+                                          "no request is stranded on the receiver"))
+                                    (finally
+                                      (host/close-connection! h2))))))]
+       (doseq [[label settle-async]
+               [["asset-reply!" (fn [h req] (host/asset-reply! h req {:status :missing}))]
+                ["reply!" (fn [h req] (host/reply! h req {:status :missing}))]]]
+         (testing (str "R6 P1-1: :on-reply handoff during async " label
+                       " does not throw :connection-retired")
+           (let [receiver* (atom nil)
+                 on-reply (fn [h {:keys [op asset]} _reply]
+                            (when (and (= :earth-moon/read-asset op) (= :earth asset))
+                              (reset! receiver* (hand-off! h))))
+                 h1 (host/open-connection
+                      {:driver :yin-vm
+                       :vm-config {:mode :window :metrics metrics-800}
+                       :interpret! interpret!
+                       :on-reply on-reply})]
+             (try
+               (host/pump! h1)
+               (let [earth-req (get-in (host/session-state h1) [:pending 2])]
+                 (is (= :earth (:asset earth-req)))
+                 (let [result (try
+                                (settle-async h1 earth-req)
+                                ::ok
+                                (catch clojure.lang.ExceptionInfo e e))]
+                   (is (= ::ok result)
+                       (str label " must not throw after the :on-reply handoff"))))
+               (is (empty? (:pending (host/session-state h1)))
+                   "async earth reply settled before ownership transferred")
+               (settle-receiver! receiver* h1 true)
+               (finally
+                 (host/close-connection! h1))))))
+       (doseq [[label vm-config prepare trigger ready?]
+               [["tick!" {:mode :window :load-assets? false :metrics metrics-800}
+                 nil (fn [h] (host/tick! h 100)) true]
+                ["input!" {:mode :window :load-assets? false :metrics metrics-800}
+                 nil (fn [h]
+                       (host/input! h {:input/kind :input/keyboard
+                                       :phase :down :code :space})) true]
+                ["surface!" {:mode :window :load-assets? false :metrics metrics-800}
+                 nil (fn [h] (host/surface! h metrics-640 true)) true]
+                ["stop!" {:mode :window :load-assets? false :metrics metrics-800}
+                 nil host/stop! false]
+                ["exchange! in :manual mode" {:mode :manual}
+                 ;; :manual never auto-opens, so the session is opened explicitly
+                 ;; before the handoff is armed.
+                 (fn [h]
+                   (host/exchange! h :earth-moon/open
+                                   {:mode :offscreen :metrics metrics-800}))
+                 (fn [h] (host/exchange! h :earth-moon/render {:mode :offscreen})) true]
+                ["exchange! of :earth-moon/close"
+                 {:mode :window :load-assets? false :metrics metrics-800}
+                 nil (fn [h] (host/exchange! h :earth-moon/close {})) false]]]
+         (testing (str "R6 P1-1: :on-state handoff during " label
+                       " never pumps a retired sender")
+           (let [host* (atom nil)
+                 armed* (atom false)
+                 receiver* (atom nil)
+                 on-state (fn [_state]
+                            (let [h @host*]
+                              (when (and h @armed* (not (retired? h)))
+                                (reset! armed* false)
+                                (reset! receiver* (hand-off! h)))))
+                 h (host/open-connection
+                     {:driver :yin-vm
+                      :vm-config vm-config
+                      :interpret! interpret!
+                      :on-state on-state})]
+             (try
+               (reset! host* h)
+               (host/pump! h)
+               (when prepare
+                 (prepare h))
+               (is (= :ready (:phase (host/session-state h))) "sender is ready")
+               (is (false? (retired? h)) "opening never hands off")
+               (is (nil? @receiver*) "opening creates no receiver")
+               (reset! armed* true)
+               (let [result (try
+                              (trigger h)
+                              ::ok
+                              (catch clojure.lang.ExceptionInfo e e))]
+                 (is (= ::ok result)
+                     (str label " must not throw after the :on-state handoff")))
+               (settle-receiver! receiver* h ready?)
+               (finally
+                 (host/close-connection! h))))))
+       (testing "R6 P1-2: a released :facts attachment is refused before boot; predecessor stays operational"
+         (let [h1 (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                     :interpret! interpret!})]
+           (try
+             (host/pump! h1)
+             (host/tick! h1 100)
+             (is (= 1 (:presented-count (host/session-state h1))))
+             (let [desc (:dao.stream/descriptor (stream/descriptor (:facts h1)))
+                   attachment (:dao.stream/handle
+                                (rb/attach! {(:dao.stream/identity desc) (:facts h1)} desc))]
+               (is (= :dao.stream/ok (:dao.stream/outcome (stream/close! attachment))))
+               (let [ex (try
+                          (host/attach-vm-connection (assoc (migrate h1) :facts attachment)
+                                                     {:predecessor h1 :interpret! interpret!})
+                          nil
+                          (catch clojure.lang.ExceptionInfo e e))]
+                 (is (some? ex) "attach must refuse a released :facts attachment")
+                 (is (= :stream-not-live (:reason (ex-data ex)))
+                     "refused by the pre-boot liveness probe, before Flow acquires anything"))
+               (is (false? (retired? h1)) "predecessor stays unretired")
+               ;; tick! exercises both borrowed rings (facts ingress + requests
+               ;; egress through Flow's injected owner writers).
+               (host/tick! h1 116)
+               (is (= 2 (:presented-count (host/session-state h1)))
+                   "predecessor remains fully operational after the refused attach"))
+             (finally
+               (host/close-connection! h1)))))
+       (testing "R6 P1-2: a failure inside flow/boot! never closes the unretired predecessor's rings"
+         (let [h1 (host/open-connection
+                    {:driver :yin-vm
+                     :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                     :interpret! interpret!})
+               fake-id (str (random-uuid))
+               ;; Describes a ringbuffer identity and passes the pre-boot
+               ;; descriptor + liveness probe, but is not a ring state, so
+               ;; rb/attach! cannot mint an attachment for it and flow/boot!
+               ;; fails at acquisition while binding the borrowed streams.
+               not-a-ring (reify
+                            stream/IDaoStreamDescriptor
+                            (descriptor
+                              [_]
+                              {:dao.stream/outcome :dao.stream/ok
+                               :dao.stream/descriptor {:dao.stream/type :dao.stream/ringbuffer
+                                                       :dao.stream/identity fake-id}
+                               :dao.stream/identity fake-id})
+
+
+                            stream/IDaoStreamReader
+
+                            (cursor
+                              [_ anchor]
+                              (if (contains? #{stream/anchor-oldest stream/anchor-newest} anchor)
+                                {:dao.stream/outcome :dao.stream/ok
+                                 :dao.stream/cursor {:probe/identity fake-id :probe/position 0}}
+                                {:dao.stream/outcome :dao.stream/closed}))
+
+                            (next [_ _cursor] {:dao.stream/outcome :dao.stream/blocked})
+
+
+                            stream/IDaoStreamWriter
+
+                            (append! [_ _value] {:dao.stream/outcome :dao.stream/closed})
+
+
+                            stream/IDaoStreamClosable
+
+                            (close! [_] {:dao.stream/outcome :dao.stream/ok}))]
+           (try
+             (host/pump! h1)
+             (host/tick! h1 100)
+             (is (= 1 (:presented-count (host/session-state h1))))
+             (let [ex (try
+                        (host/attach-vm-connection (assoc (migrate h1) :facts not-a-ring)
+                                                   {:predecessor h1 :interpret! interpret!})
+                        nil
+                        (catch clojure.lang.ExceptionInfo e e))]
+               (is (some? ex) "partial boot must throw")
+               (is (= ::flow/acquisition-failed (::flow/outcome (ex-data ex)))
+                   "flow/boot! fails at acquisition and rolls back only its own attachments"))
+             (is (false? (retired? h1)) "predecessor stays unretired")
+             (host/tick! h1 116)
+             (is (= 2 (:presented-count (host/session-state h1)))
+                 "predecessor remains fully operational after the rollback")
+             (finally
+               (host/close-connection! h1)))))
+       (testing "R6 P2-1: retirement is one atomic {:retired? false :depth 0} transition"
+         (let [retire-result* (atom nil)
+               depth-at-cursor-advance* (atom nil)
+               interpret! (fn [h {:keys [op metrics]}]
+                            (case op
+                              :earth-moon/open
+                              (do
+                                (reset! retire-result* (host/retire-connection! h))
+                                {:status :ready :metrics metrics})
+                              :earth-moon/render {:status :presented}
+                              :earth-moon/close {:status :closed}))
+               h (host/open-connection
+                   {:driver :yin-vm
+                    :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                    :interpret! interpret!})]
+           (try
+             ;; Watches run synchronously on reset!, so this observes the
+             ;; dispatch depth at the exact moment the request cursor advances.
+             (add-watch (:request-cursor h)
+                        ::fence-probe
+                        (fn [_key _ref _old _new]
+                          (reset! depth-at-cursor-advance*
+                                  (:depth @(:dispatch-state* h)))))
+             (host/pump! h)
+             (is (= 1 @depth-at-cursor-advance*)
+                 "request-cursor advance happens inside the dispatch fence")
+             (is (false? @retire-result*)
+                 "direct retirement is refused while a dispatch is in flight")
+             (is (false? (retired? h)) "host stays unretired")
+             (is (zero? (:depth @(:dispatch-state* h))) "depth unwinds to zero")
+             (is (= :ready (:phase (host/session-state h)))
+                 "synchronous open reply settles")
+             (is (empty? (:pending (host/session-state h))))
+             (is (= 1 (:id (:reply (host/session-state h)))))
+             (is (true? (host/retire-connection! h))
+                 "idle retirement succeeds atomically")
+             (is (true? (retired? h)))
+             (is (false? (host/retire-connection! h))
+                 "retirement is single-use")
+             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"connection has been retired"
+                   (host/pump! h))
+                 "a retired sender can no longer drain requests")
+             (finally
+               (host/close-connection! h))))))))
 
 
 (deftest r2-p1-2-asset-reply-settles-before-texture-validation-throws
@@ -1443,7 +2145,7 @@
         (is (= 45 (count carry-over)) "raw carry-over is not pre-coalesced")))))
 
 
-#?(:clj
+#?(:cljd nil :clj
    (deftest r2-p3-1-close-connection-preserves-original-exception
      (testing "original close-input! exception survives a secondary stream-close failure"
        (let [h (host/open-connection
@@ -1483,3 +2185,430 @@
              h (assoc h :facts bad-facts)]
          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"facts close failed"
                (host/close-connection! h)))))))
+
+
+(deftest boundary1-flow-dsl-surface-and-runtime-lifecycle
+  (testing "earth-moon-flow-surface normalizes cleanly via flow/normalize-live for both drivers"
+    (doseq [driver [:session :yin-vm]]
+      (let [surface (host/earth-moon-flow-surface {:driver driver})
+            normalized (flow/normalize-live surface)
+            ir (:ir normalized)
+            stage (get-in ir [:interpreters host/session-stage-id])]
+        (is (= ::flow/ok (::flow/outcome normalized)))
+        (is (= 1 (:version ir)))
+        (is (= [host/session-stage-id] (:interpreter-order ir)))
+        (is (true? (:reducer stage)))
+        (is (= :event (:input stage)))
+        (is (= :control (:result stage)))
+        (is (true? (get-in ir [:streams host/facts-stream-id :single-writer?])))
+        (is (= :ingress (get-in ir [:streams host/facts-stream-id :boundary])))
+        (is (true? (get-in ir [:streams host/requests-stream-id :single-writer?])))
+        (is (= :egress (get-in ir [:streams host/requests-stream-id :boundary])))
+        (if (= :session driver)
+          (do
+            (is (contains? (:streams ir) host/commands-stream-id))
+            (is (= :ingress (get-in ir [:streams host/commands-stream-id :boundary])))
+            (is (true? (get-in ir [:streams host/commands-stream-id :single-writer?])))
+            (is (= :round-robin (:fan-in-order stage))))
+          (do
+            (is (not (contains? (:streams ir) host/commands-stream-id)))
+            (is (= :single (:fan-in-order stage))))))))
+
+  (testing "open-connection boots a real dao.stream.flow runtime, advances via flow/step!, and closes cleanly via flow/close!"
+    (doseq [driver [:session :yin-vm]]
+      (let [renders* (atom 0)
+            h (host/open-connection
+                {:driver driver
+                 :vm-config {:mode :window
+                             :drag-action :orbit
+                             :load-assets? false
+                             :metrics metrics-800}
+                 :interpret! (fn [_h {:keys [op metrics]}]
+                               (case op
+                                 :earth-moon/open {:status :ready :metrics metrics}
+                                 :earth-moon/render (do (swap! renders* inc) {:status :presented})
+                                 :earth-moon/close {:status :closed}))})]
+        (try
+          (is (some? (:flow-surface h)))
+          (is (= ::flow/ok (::flow/outcome (flow/validate-ir (:flow-ir h)))))
+          (is (map? @(:flow-runtime h)))
+          (is (contains? (:flow-boundary h) host/facts-stream-id))
+          (is (contains? (:flow-boundary h) host/requests-stream-id))
+          (is (= :active (get-in @(:flow-runtime h) [:interpreters host/session-stage-id :status])))
+
+          (if (= :yin-vm driver)
+            (host/pump! h)
+            (host/exchange! h :earth-moon/open {:mode :window :metrics metrics-800}))
+          (is (= :ready (:phase (host/session-state h))))
+          (is (= :ready (:phase (get-in @(:flow-runtime h)
+                                        [:interpreters host/session-stage-id :state]))))
+
+          (host/tick! h 100)
+          (when (= :session driver)
+            (host/exchange! h :earth-moon/render {:frame (session/frame (host/session-state h))}))
+          (is (= 1 @renders*))
+          (is (= 1 (:presented-count (host/session-state h))))
+
+          (host/stop! h)
+          (when (= :session driver)
+            (host/exchange! h :earth-moon/close {}))
+          (is (= :closed (:phase (host/session-state h))))
+          (is (= ::flow/ok @(:flow-close-outcome h))
+              "flow/close! settles and closes cleanly with ::flow/ok")
+          (is (= :dao.stream/closed
+                 (:dao.stream/outcome (stream/append! (:facts h) {:fact :probe}))))
+          (is (= :dao.stream/closed
+                 (:dao.stream/outcome (stream/append! (:requests h) {:op :probe}))))
+          (finally
+            (when (= :session driver)
+              (session/close-input! (host/session-state h)))
+            (host/close-connection! h)))))))
+
+
+(deftest boundary1-flow-vm-requests-flow-through-out-port
+  (testing "yin.vm writes only to its internal :vm-requests ring; dao.stream.flow is the sole writer to :earth-moon/requests"
+    (let [seen* (atom [])
+          h (host/open-connection
+              {:driver :yin-vm
+               :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+               :interpret! (fn [_h {:keys [op metrics]}]
+                             (swap! seen* conj op)
+                             (case op
+                               :earth-moon/open {:status :ready :metrics metrics}
+                               :earth-moon/render {:status :presented}
+                               :earth-moon/close {:status :closed}))})]
+      (try
+        (is (some? (:vm-requests h)))
+        (is (not (identical? (:vm-requests h) (:requests h)))
+            "internal VM request ringbuffer is distinct from Flow's :earth-moon/requests egress")
+        (is (identical? (:vm-requests h) (:requests @(:vm* h)))
+            "VM holds only its internal :vm-requests handle, never Flow's :earth-moon/requests")
+        ;; Initial :earth-moon/open was already flushed through Flow onto (:requests h)
+        (let [c (:dao.stream/cursor (stream/cursor (:requests h) stream/anchor-oldest))
+              first-req (stream/next (:requests h) c)]
+          (is (= :dao.stream/ok (:dao.stream/outcome first-req)))
+          (is (= :earth-moon/open (:op (:dao.stream/value first-req)))))
+        (host/pump! h)
+        (host/tick! h 100)
+        (is (= [:earth-moon/open :earth-moon/render] @seen*))
+        (is (= 1 (:presented-count (host/session-state h))))
+        (finally
+          (host/close-connection! h))))))
+
+
+(deftest boundary1-flow-stage-fault-propagation
+  (testing "cross-host stage fault (unknown :drag-action) throws immediately, faults Flow interpreter, and propagates on subsequent calls for both drivers"
+    (doseq [driver [:session :yin-vm]]
+      (let [h (host/open-connection
+                {:driver driver
+                 :vm-config {:mode :window
+                             :drag-action :invalid-drag-action
+                             :load-assets? false
+                             :metrics metrics-800}
+                 :interpret! (fn [_h {:keys [op metrics]}]
+                               (case op
+                                 :earth-moon/open {:status :ready :metrics metrics}
+                                 :earth-moon/render {:status :presented}
+                                 :earth-moon/close {:status :closed}))})]
+        (try
+          ;; Unknown :drag-action throws identically on JVM, CLJS, and CLJD inside input/initial
+          (is (thrown-with-msg? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error)
+                                #"earth-moon: unknown drag action"
+                (if (= :yin-vm driver)
+                  (host/pump! h)
+                  (host/exchange! h :earth-moon/open {:mode :window
+                                                      :drag-action :invalid-drag-action
+                                                      :metrics metrics-800}))))
+          (is (= :faulted (get-in @(:flow-runtime h)
+                                  [:interpreters host/session-stage-id :status])))
+          (is (= ::flow/callable-exception
+                 (get-in @(:flow-runtime h)
+                         [:interpreters host/session-stage-id :fault ::flow/outcome])))
+          ;; Subsequent operations must propagate the stage fault, never return stale state
+          (is (thrown-with-msg? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error)
+                                #"earth-moon: unknown drag action"
+                (if (= :yin-vm driver)
+                  (host/pump! h)
+                  (host/publish! h {:fact :earth-moon/tick :epoch 0 :time-ms 2}))))
+          (when (= :session driver)
+            (is (thrown-with-msg? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error)
+                                  #"earth-moon: unknown drag action"
+                  (host/exchange! h :earth-moon/close {}))))
+          (finally
+            (when (= :session driver)
+              (session/close-input! (host/session-state h)))
+            (host/close-connection! h))))))
+
+  (testing "refused exchange! outside active session throws cleanly without faulting Flow stage and subsequent valid requests succeed"
+    (let [h (host/open-connection
+              {:driver :session
+               :interpret! (fn [_h {:keys [op metrics]}]
+                             (case op
+                               :earth-moon/open {:status :ready :metrics metrics}
+                               :earth-moon/render {:status :presented}
+                               :earth-moon/close {:status :closed}))})]
+      (try
+        (is (thrown-with-msg? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error)
+                              #"Request outside active session"
+              (host/exchange! h :earth-moon/render {:frame :f1})))
+        (is (not (contains? (host/session-state h) :flow/error))
+            "Exception objects must never be stored in session state")
+        (is (= :active (get-in @(:flow-runtime h)
+                               [:interpreters host/session-stage-id :status]))
+            "Refused request must not fault the Flow stage")
+        ;; Subsequent valid requests (:open and :close) still succeed
+        (host/exchange! h :earth-moon/open {:mode :window :metrics metrics-800})
+        (is (= :ready (:phase (host/session-state h))))
+        (host/exchange! h :earth-moon/close {})
+        (is (= :closed (:phase (host/session-state h))))
+        (finally
+          (session/close-input! (host/session-state h))
+          (host/close-connection! h))))))
+
+
+(deftest boundary1-flow-retryable-close-and-drained-final-state
+  (testing "failed settlement during close-connection! throws, records ::flow/pending, and remains retryable"
+    (let [h (host/open-connection
+              {:driver :session
+               :interpret! (fn [_h {:keys [op metrics]}]
+                             (case op
+                               :earth-moon/open {:status :ready :metrics metrics}
+                               :earth-moon/close {:status :closed}))})
+          facts-settlement (get-in h [:flow-settlements host/facts-stream-id])]
+      (host/exchange! h :earth-moon/open {:mode :window :metrics metrics-800})
+      ;; Sabotage facts settlement stream before teardown
+      (stream/close! facts-settlement)
+      (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error)
+            (host/close-connection! h)))
+      (is (= ::flow/pending @(:flow-close-outcome h)))
+      (is (false? @(:streams-closed?* h))
+          "streams-closed?* must stay false while close is pending so closure remains retryable")
+      (is (false? @(:flow-closed?* h)))
+      ;; Retrying close-connection! still attempts closure (not a silent no-op)
+      (is (thrown? #?(:cljd Object :clj clojure.lang.ExceptionInfo :cljs js/Error)
+            (host/close-connection! h)))
+      (session/close-input! (host/session-state h))))
+
+  (testing "closing with an unread :status :failed open reply queued in (:facts h) drains and preserves :phase :failed"
+    (let [h (host/open-connection
+              {:driver :session
+               ;; Return nil on :open so request #1 stays pending in :opening phase
+               :interpret! (fn [_h _req] nil)})]
+      (is (nil? (host/exchange! h :earth-moon/open {:mode :window :metrics metrics-800})))
+      (is (= :opening (:phase (host/session-state h))))
+      (is (= #{1} (set (keys (:pending (host/session-state h))))))
+      ;; Append failed open reply directly to (:facts h) without stepping
+      (is (= :dao.stream/ok
+             (:dao.stream/outcome
+               (stream/append! (:facts h)
+                               {:fact :earth-moon/reply :id 1 :epoch 0
+                                :status :failed :message "open rejected"}))))
+      (let [final-state (host/close-connection! h)]
+        (is (= ::flow/ok @(:flow-close-outcome h)))
+        (is (= :failed (:phase final-state)))
+        (is (empty? (:pending final-state)))
+        (is (true? (:facts-ended? final-state)))))))
+
+
+(deftest boundary1-flow-eviction-surfaces-error
+  (testing "more than 64 unread facts on (:facts h) triggers eviction diagnostics and throws instead of stranding :pending"
+    (let [h (host/open-connection
+              {:driver :session
+               :interpret! (fn [_h {:keys [op metrics]}]
+                             (case op
+                               :earth-moon/open {:status :ready :metrics metrics}
+                               :earth-moon/close {:status :closed}))})]
+      (try
+        (host/exchange! h :earth-moon/open {:mode :window :metrics metrics-800})
+        ;; Overflow the cap-64 facts ringbuffer with 70 unread facts bypassing Flow stepping
+        (dotimes [i 70]
+          (stream/append! (:facts h) {:fact :earth-moon/tick :epoch 0 :time-ms (+ 100 i)}))
+        (let [ex (try
+                   (host/tick! h 500)
+                   nil
+                   (catch #?(:cljd Object :cljs :default :default Exception) e e))]
+          (is (some? ex) "Eviction must throw instead of silently continuing")
+          (is (= :evicted (:reason (ex-data ex))))
+          (is (some #(= :evicted (::flow/reason %)) @(:flow-diagnostics h))
+              "Eviction diagnostic must be recorded on the host"))
+        (finally
+          (session/close-input! (host/session-state h))
+          (host/close-connection! h))))))
+
+
+#?(:cljd nil :clj
+   (deftest boundary1-flow-vm-admission-validation-and-safe-sender-close
+     (testing "VM fact admission validates yin.vm/machine-data? before appending to :earth-moon/facts"
+       (let [h (host/open-connection
+                 {:driver :yin-vm
+                  :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                  :interpret! (fn [_h {:keys [op metrics]}]
+                                (case op
+                                  :earth-moon/open {:status :ready :metrics metrics}
+                                  :earth-moon/render {:status :presented}
+                                  :earth-moon/close {:status :closed}))})]
+         (try
+           (host/pump! h)
+           (with-redefs [em-vm/sanitize-fact (fn [_]
+                                               {:fact :earth-moon/tick
+                                                :epoch 0
+                                                :bad (Object.)})]
+             (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                   #"Earth/Moon VM fact must be machine data"
+                   (host/tick! h 100))))
+           (finally
+             (host/close-connection! h)))))
+
+     (testing "closing a migrated sender while receiver is live does not replay receiver facts or duplicate requests"
+       (let [em-vm-lift @(requiring-resolve 'datomworld.demo.earth-moon-vm/lift-session)
+             em-vm-lower @(requiring-resolve 'datomworld.demo.earth-moon-vm/lower-session)
+             cbor-encode @(requiring-resolve 'dao.jing.cbor/encode)
+             cbor-decode @(requiring-resolve 'dao.jing.cbor/decode)
+             seen* (atom [])
+             interpret! (fn [_h {:keys [op id metrics]}]
+                          (swap! seen* conj [op id])
+                          (case op
+                            :earth-moon/open {:status :ready :metrics metrics}
+                            :earth-moon/render {:status :presented}
+                            :earth-moon/close {:status :closed}))
+             h1 (host/open-connection
+                  {:driver :yin-vm
+                   :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                   :interpret! interpret!})]
+         (host/pump! h1)
+         (host/tick! h1 100)
+         (is (= 1 (:presented-count (host/session-state h1))))
+         (let [svm1 @(:vm* h1)
+               decoded (cbor-decode (cbor-encode (em-vm-lift svm1)))
+               svm2 (em-vm-lower {:kernel :register
+                                  :wire decoded
+                                  :facts (:facts h1)
+                                  :requests (:requests h1)
+                                  :source-index (:source-index svm1)
+                                  :semantic-template (:semantic-template svm1)})
+               h2 (host/attach-vm-connection svm2 {:predecessor h1
+                                                   :interpret! interpret!})]
+           (try
+             (is (not (identical? (:vm-requests h2) (:requests h2)))
+                 "attached VM also publishes new requests through Flow's out-port")
+             (reset! seen* [])
+             ;; Receiver advances while sender is still open
+             (host/tick! h2 116)
+             (is (= [[:earth-moon/render 3]] @seen*))
+             (is (= 2 (:presented-count (host/session-state h2))))
+             ;; Retired sender h1 is fenced BEFORE close-connection!: publish!, pump!, and exchange! throw
+             (let [facts-tail-before (:dao.stream/cursor (stream/cursor (:facts h2) stream/anchor-newest))]
+               (doseq [op-fn [#(host/publish! h1 {:fact :earth-moon/tick :epoch 0 :time-ms 999})
+                              #(host/pump! h1)
+                              #(host/exchange! h1 :earth-moon/render {})]]
+                 (let [ex (try (op-fn) nil (catch Exception e e))]
+                   (is (some? ex))
+                   (is (= :connection-retired (:reason (ex-data ex))))))
+               (is (= facts-tail-before
+                      (:dao.stream/cursor (stream/cursor (:facts h2) stream/anchor-newest)))
+                   "retired sender must never append facts to shared :earth-moon/facts")
+               (is (= [[:earth-moon/render 3]] @seen*)
+                   "retired sender must never interpret receiver requests"))
+             ;; Closing retired sender h1 MUST NOT replay h2's facts, emit duplicate
+             ;; requests, or close h2's shared streams!
+             (host/close-connection! h1)
+             (is (= 1 (:presented-count (host/session-state h1)))
+                 "sender's stale VM was not replayed during sender teardown")
+             ;; Retired sender h1 remains fenced AFTER close-connection!
+             (let [facts-tail-after (:dao.stream/cursor (stream/cursor (:facts h2) stream/anchor-newest))]
+               (doseq [op-fn [#(host/publish! h1 {:fact :earth-moon/tick :epoch 0 :time-ms 1000})
+                              #(host/pump! h1)
+                              #(host/exchange! h1 :earth-moon/render {})]]
+                 (let [ex (try (op-fn) nil (catch Exception e e))]
+                   (is (some? ex))
+                   (is (= :connection-retired (:reason (ex-data ex))))))
+               (is (= facts-tail-after
+                      (:dao.stream/cursor (stream/cursor (:facts h2) stream/anchor-newest)))
+                   "closed retired sender must never append facts to shared :earth-moon/facts"))
+             (host/pump! h2)
+             (is (= [[:earth-moon/render 3]] @seen*)
+                 "no duplicate requests emitted into shared :earth-moon/requests by sender close")
+             ;; Receiver continues operating normally on the shared rings
+             (host/tick! h2 132)
+             (is (= [[:earth-moon/render 3] [:earth-moon/render 4]] @seen*))
+             (is (= 3 (:presented-count (host/session-state h2))))
+             (host/stop! h2)
+             (is (true? (host/halted? h2)))
+             (finally
+               (host/close-connection! h2))))))
+
+     (testing "failed attach-vm-connection leaves :predecessor unretired and fully operational"
+       (let [em-vm-lift @(requiring-resolve 'datomworld.demo.earth-moon-vm/lift-session)
+             em-vm-lower @(requiring-resolve 'datomworld.demo.earth-moon-vm/lower-session)
+             cbor-encode @(requiring-resolve 'dao.jing.cbor/encode)
+             cbor-decode @(requiring-resolve 'dao.jing.cbor/decode)
+             renders* (atom 0)
+             interpret! (fn [_h {:keys [op metrics]}]
+                          (case op
+                            :earth-moon/open {:status :ready :metrics metrics}
+                            :earth-moon/render (do (swap! renders* inc) {:status :presented})
+                            :earth-moon/close {:status :closed}))
+             h1 (host/open-connection
+                  {:driver :yin-vm
+                   :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+                   :interpret! interpret!})]
+         (try
+           (host/pump! h1)
+           (host/tick! h1 100)
+           (is (= 1 @renders*))
+           (let [svm1 @(:vm* h1)
+                 decoded (cbor-decode (cbor-encode (em-vm-lift svm1)))
+                 svm2 (em-vm-lower {:kernel :register
+                                    :wire decoded
+                                    :facts (:facts h1)
+                                    :requests (:requests h1)
+                                    :source-index (:source-index svm1)
+                                    :semantic-template (:semantic-template svm1)})]
+             ;; Force attach-vm-connection to fail with an invalid :requests handle
+             (is (thrown? Exception
+                   (host/attach-vm-connection (assoc svm2 :requests :invalid-handle)
+                                              {:predecessor h1
+                                               :interpret! interpret!})))
+             (is (false? (:retired? @(:dispatch-state* h1)))
+                 "failed attach must not retire :predecessor")
+             ;; Predecessor h1 remains 100% operational
+             (host/tick! h1 116)
+             (is (= 2 @renders*))
+             (is (= 2 (:presented-count (host/session-state h1)))))
+           (finally
+             (host/close-connection! h1)))
+         (is (= :dao.stream/closed
+                (:dao.stream/outcome (stream/append! (:facts h1) {:fact :probe})))
+             "unretired predecessor closes its own streams normally on teardown")))))
+
+
+(deftest boundary1-flow-vm-rejects-nil-fact
+  (testing "publish! with nil on :yin-vm throws before admission and leaves VM alive"
+    (let [renders* (atom 0)
+          h (host/open-connection
+              {:driver :yin-vm
+               :vm-config {:mode :window :load-assets? false :metrics metrics-800}
+               :interpret! (fn [_h {:keys [op metrics]}]
+                             (case op
+                               :earth-moon/open {:status :ready :metrics metrics}
+                               :earth-moon/render (do (swap! renders* inc) {:status :presented})
+                               :earth-moon/close {:status :closed}))})]
+      (try
+        (host/pump! h)
+        (is (= :ready (:phase (host/session-state h))))
+        (let [ex (try
+                   (host/publish! h nil)
+                   nil
+                   (catch #?(:cljd Object :cljs :default :default Exception) e e))]
+          (is (some? ex))
+          (is (= :nil-fact (:reason (ex-data ex)))))
+        (is (false? (host/halted? h))
+            "rejected nil fact must never halt the VM")
+        (is (= :active (get-in @(:flow-runtime h)
+                               [:interpreters host/session-stage-id :status])))
+        ;; Subsequent tick works normally
+        (host/tick! h 100)
+        (is (= 1 @renders*))
+        (is (= 1 (:presented-count (host/session-state h))))
+        (finally
+          (host/close-connection! h))))))

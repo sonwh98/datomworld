@@ -1,6 +1,6 @@
 (ns datomworld.demo.earth-moon-host
-  "Portable Earth/Moon Boundary 1 ringbuffer host driver and offscreen native
-   dao.nao.wgpu causal pass & readback state machine."
+  "Portable Earth/Moon Boundary 1 `dao.stream.flow` host driver and offscreen
+   native `dao.nao.wgpu` causal pass & readback state machine."
   (:require #?(:cljd ["dart:convert" :as convert]
                :default [dao.stream.base64 :as base64])
             #?(:cljd ["dart:core" :as core])
@@ -10,8 +10,12 @@
             [dao.nao.wgpu :as gpu]
             [dao.nao.wgpu.word :as word]
             [dao.stream :as stream]
+            [dao.stream.flow :as flow]
+            [dao.stream.literal :as literal]
+            [dao.stream.memory-log :as log]
             [dao.stream.ringbuffer :as rb]
             [datomworld.demo.earth-moon-batch-core :as batch]
+            [datomworld.demo.earth-moon-input :as input]
             [datomworld.demo.earth-moon-session :as session]
             [datomworld.demo.windowed-refusals :as refusals]))
 
@@ -39,10 +43,15 @@
 
 
 ;; =============================================================================
-;; Part A — Shared Boundary 1 ringbuffer driver (:session | :yin-vm)
+;; Part A — Shared Boundary 1 dao.stream.flow driver (:session | :yin-vm)
 ;; =============================================================================
 
 (def ^:private truthy-env-values #{"1" "true" "TRUE" "yes" "YES"})
+
+(def facts-stream-id :earth-moon/facts)
+(def commands-stream-id :earth-moon/commands)
+(def requests-stream-id :earth-moon/requests)
+(def session-stage-id :earth-moon/session)
 
 
 (defn yin-vm-enabled?
@@ -64,13 +73,19 @@
   [sym]
   #?(:cljd (case sym
              make-session-vm em-vm/make-session-vm
-             publish-fact! em-vm/publish-fact!
-             pump-requests! em-vm/pump-requests!)
+             step-vm em-vm/step-vm
+             sanitize-fact em-vm/sanitize-fact
+             sanitize-and-validate-fact em-vm/sanitize-and-validate-fact
+             session-state em-vm/session-state
+             drain-requests! em-vm/drain-requests!)
      :clj @(requiring-resolve (symbol "datomworld.demo.earth-moon-vm" (name sym)))
      :cljs (case sym
              make-session-vm em-vm/make-session-vm
-             publish-fact! em-vm/publish-fact!
-             pump-requests! em-vm/pump-requests!)))
+             step-vm em-vm/step-vm
+             sanitize-fact em-vm/sanitize-fact
+             sanitize-and-validate-fact em-vm/sanitize-and-validate-fact
+             session-state em-vm/session-state
+             drain-requests! em-vm/drain-requests!)))
 
 
 (defn ring
@@ -78,6 +93,11 @@
   [capacity]
   (:dao.stream/handle (rb/create! {:dao.stream/type rb/transport-type
                                    rb/capacity-key capacity})))
+
+
+(defn- memory-handle
+  []
+  (:dao.stream/handle (log/create! {:dao.stream/type log/transport-type})))
 
 
 (defn yin-vm?
@@ -109,6 +129,13 @@
     (contains? #{:closed :close-failed :failed} (:phase (session-state host)))))
 
 
+(defn- oldest-request-cursor
+  [requests]
+  (let [result (stream/cursor requests stream/anchor-oldest)]
+    (or (:dao.stream/cursor result)
+        (throw (ex-info "Cannot open internal VM request cursor" result)))))
+
+
 (defn- newest-request-cursor
   "Open a request reader anchored at `stream/anchor-newest` so default migrated
    attachment only consumes newly emitted requests and never replays previously
@@ -119,61 +146,392 @@
         (throw (ex-info "Cannot open request stream cursor" result)))))
 
 
-(defn attach-vm-connection
-  "Wrap an existing (e.g. UCF-lowered) `earth-moon-vm` session map in a public
-   Boundary 1 `:yin-vm` host connection so `session-state`, `input!`, `tick!`,
-   `surface!`, `pump!`, and `stop!` work immediately.
-
-   Default attachment (when `:request-cursor` is not supplied) attaches at
-   `stream/anchor-newest`, so only newly emitted requests are interpreted and
-   previously dispatched/settled requests are never replayed. Pass
-   `:request-cursor` from the sender to hand off genuinely undispatched
-   requests produced after the sender's last drain; outstanding in-flight
-   physical operations in `:pending` remain distinct from undispatched requests."
-  ([session-vm] (attach-vm-connection session-vm {}))
-  ([{:keys [facts requests state*] :as session-vm} opts]
-   (let [vm* (atom session-vm)]
-     (merge (dissoc opts :session-vm)
-            {:driver :yin-vm
-             :requests requests
-             :facts facts
-             :request-cursor (or (:request-cursor opts)
-                                 (atom (newest-request-cursor requests)))
-             :streams-closed?* (atom false)
-             :vm* vm*
-             :session state*}))))
+(defn- resettable-cursor-holder?
+  "True when `holder` supports the `reset!` that `pump!` performs on the
+   request cursor (an atom on every host)."
+  [holder]
+  #?(:cljd (instance? cljd.core/Atom holder)
+     :clj (instance? clojure.lang.IAtom holder)
+     :cljs (instance? cljs.core/Atom holder)))
 
 
-(defn open-connection
-  "Create a Boundary 1 Earth/Moon host connection with cap-64 requests/facts
-   ringbuffers. Pass `:driver :yin-vm` (with optional `:vm-config`,
-   `:vm-kernel`, or an existing `:session-vm`) to drive the session loop inside
-   linearized `yin.vm`; defaults to `:driver :session`. Optional extra keys in
-   `opts` are attached to the returned host map (e.g. :interpret!, :on-state,
-   :on-reply, :on-raw-reply, :throw-on-failure?, :on-render-failure)."
-  ([] (open-connection {}))
-  ([{:keys [driver vm-config vm-kernel session-vm] :or {driver :session} :as opts}]
-   (when-not (contains? valid-drivers driver)
-     (throw (ex-info "Unsupported Earth/Moon host driver"
-                     {:driver driver :valid-drivers valid-drivers})))
-   (if (and (= :yin-vm driver) (some? session-vm))
-     (attach-vm-connection session-vm opts)
-     (let [requests (ring 64)
-           facts (ring 64)
-           base {:driver driver
-                 :requests requests
-                 :facts facts
-                 :request-cursor (atom (session/reader requests))
-                 :streams-closed?* (atom false)}]
-       (if (= :yin-vm driver)
-         (let [make-vm (vm-fn 'make-session-vm)
-               vm* (atom (make-vm {:kernel (or vm-kernel :register)
-                                   :facts facts
-                                   :requests requests
-                                   :config (or vm-config {})}))]
-           (merge opts base {:vm* vm* :session (:state* @vm*)}))
-         (merge opts base {:session (atom (assoc (session/initial)
-                                                 :fact-cursor (session/reader facts)))}))))))
+(defn- validate-request-cursor!
+  "Probe a supplied handoff cursor against `requests` without advancing it.
+   Rejects non-resettable holders and invalid, mismatched, or unrecoverable
+   cursors before the receiver boots or the predecessor is retired."
+  [requests cursor*]
+  (when-not (resettable-cursor-holder? cursor*)
+    (throw (ex-info "Supplied Earth/Moon request cursor holder must be a resettable atom"
+                    {:reason :invalid-request-cursor})))
+  (let [outcome (:dao.stream/outcome (stream/next requests @cursor*))]
+    (when-not (contains? #{:dao.stream/ok :dao.stream/blocked} outcome)
+      (throw (ex-info "Supplied Earth/Moon request cursor is invalid for the request stream"
+                      {:reason :invalid-request-cursor
+                       :outcome outcome})))))
+
+
+(defn- make-session-stage-step
+  "Build the Boundary 1 `:session` reducer stage for `dao.stream.flow`.
+   - `:facts` port: applies a Boundary 1 fact via `session/consume` and drives
+     the portable input runtime when `:ready`.
+   - `:commands` port: creates a Boundary 1 request via `session/request` and
+     emits it onto `:earth-moon/requests`.
+   Records any thrown exception in `stage-error*` and rethrows so Flow marks
+   the interpreter `:faulted`."
+  [stage-error*]
+  (fn [state {:keys [port value]}]
+    (try
+      (case port
+        :facts
+        (let [next-state (session/consume state value)
+              next-state (if (and (= :ready (:phase next-state)) (:input next-state))
+                           (update next-state :input
+                                   #(input/pump! (if (:runtime %) % (input/open-runtime! %))))
+                           next-state)]
+          {::flow/state next-state
+           ::flow/emit []})
+
+        :commands
+        (let [{:keys [op data]} value
+              [next-state req] (session/request state op data)]
+          {::flow/state next-state
+           ::flow/emit [req]})
+
+        {::flow/state state
+         ::flow/emit []})
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (when stage-error*
+          (vreset! stage-error* e))
+        (throw e)))))
+
+
+(def ^:private session-stage-step
+  (make-session-stage-step nil))
+
+
+(defn- make-vm-stage-step
+  "Build the Boundary 1 `:yin-vm` Flow reducer stage callable.
+   Steps `vm*` whenever a sanitized fact arrives on `:earth-moon/facts`, drains
+   any requests produced by `yin.vm` onto its internal `vm-requests` ringbuffer,
+   and returns them via `::flow/emit` so `dao.stream.flow` is the sole writer to
+   `:earth-moon/requests`. Records any thrown exception in `stage-error*` and
+   rethrows so Flow marks the interpreter `:faulted`."
+  [vm* vm-requests vm-req-cursor step-vm-fn vm-state-fn drain-fn stage-error* dispatch-state*]
+  (fn [state _event]
+    (if (and dispatch-state* (:retired? @dispatch-state*))
+      {::flow/state state
+       ::flow/emit []}
+      (try
+        (let [svm (swap! vm* step-vm-fn)
+              reqs (drain-fn vm-requests vm-req-cursor)]
+          {::flow/state (vm-state-fn svm)
+           ::flow/emit reqs})
+        (catch #?(:cljd Object :cljs :default :default Exception) e
+          (when stage-error*
+            (vreset! stage-error* e))
+          (throw e))))))
+
+
+(defn- rebind-vm-requests
+  "Replace `old-requests` with an internal `vm-requests` ringbuffer inside
+   `session-vm` so `yin.vm` writes only to `vm-requests` and `dao.stream.flow`
+   is the sole writer to `:earth-moon/requests`."
+  [session-vm old-requests vm-requests]
+  (let [rebind-resources (fn [resources]
+                           (if (map? resources)
+                             (reduce-kv (fn [m k v]
+                                          (assoc m k (if (identical? v old-requests)
+                                                       vm-requests
+                                                       v)))
+                                        {}
+                                        resources)
+                             resources))]
+    (cond-> (assoc session-vm :requests vm-requests)
+      (map? (:machine session-vm))
+      (update-in [:machine :resources] rebind-resources))))
+
+
+(defn- ring-stream-spec
+  [boundary {:keys [capacity descriptor single-writer?]
+             :or {capacity 64}}]
+  (literal/stream-literal
+    (cond-> (or descriptor
+                {:dao.stream/type rb/transport-type
+                 rb/capacity-key capacity})
+      true (assoc ::flow/retention :evicting-command-with-reconcile
+                  ::flow/boundary boundary)
+      single-writer? (assoc ::flow/single-writer? true))))
+
+
+(defn earth-moon-flow-surface
+  "Build the declarative `dao.stream.flow` surface document for the Earth/Moon
+   Boundary 1 pipeline.
+
+   Options:
+   - :driver        `:session` (default) or `:yin-vm`
+   - :stage-fn      reducer stage callable (defaults to `session-stage-step`)
+   - :init-state    initial reducer state (defaults to `(session/initial)`)
+   - :capacity      ringbuffer capacity for Boundary 1 streams (default 64)
+   - :descriptors   optional map `{stream-id descriptor}` to attach pre-created
+                    ringbuffer handles with `::flow/single-writer? true`
+   - :facts-anchor  optional `:dao.stream/anchor` for `:earth-moon/facts`"
+  ([] (earth-moon-flow-surface {}))
+  ([{:keys [driver stage-fn init-state capacity descriptors facts-anchor]
+     :or {driver :session
+          capacity 64}}]
+   (let [vm? (= :yin-vm driver)
+         facts-spec (ring-stream-spec :ingress
+                                      {:capacity capacity
+                                       :descriptor (get descriptors facts-stream-id)
+                                       :single-writer? true})
+         requests-spec (ring-stream-spec :egress
+                                         {:capacity capacity
+                                          :descriptor (get descriptors requests-stream-id)
+                                          :single-writer? true})
+         streams (cond-> {facts-stream-id facts-spec
+                          requests-stream-id requests-spec}
+                   (not vm?)
+                   (assoc commands-stream-id
+                          (ring-stream-spec :ingress
+                                            {:capacity capacity
+                                             :descriptor (get descriptors commands-stream-id)
+                                             :single-writer? true})))
+         facts-port (literal/stream-literal
+                      (cond-> {::flow/ref facts-stream-id
+                               ::flow/port :facts}
+                        facts-anchor (assoc :dao.stream/anchor facts-anchor)))
+         in-ports (if vm?
+                    [facts-port]
+                    [facts-port
+                     (literal/stream-literal {::flow/ref commands-stream-id
+                                              ::flow/port :commands})])
+         out-port (literal/stream-literal {::flow/ref requests-stream-id
+                                           ::flow/port :requests})]
+     {::flow/version 1
+      :streams streams
+      :interpreters
+      [(list '->
+             in-ports
+             (cond-> {:id session-stage-id
+                      :fn (or stage-fn session-stage-step)
+                      :reducer true
+                      :input :event
+                      :result :control
+                      :max-events-per-tick 64
+                      :max-appends-per-tick 64
+                      :init (or init-state (session/initial))}
+               (not vm?) (assoc :fan-in-order :round-robin))
+             out-port)]})))
+
+
+(defn- stream-descriptor
+  "Descriptor of a live, writable `handle`, refused here before Flow acquires
+   anything or a `:predecessor` is retired. Two read-only probes: a handle that
+   cannot open a cursor (a released ringbuffer attachment), and a ring that has
+   ended. A closed owner still mints cursors and drains, so the cursor probe
+   alone cannot see it; `next` at the newest cursor answers `:dao.stream/end`
+   on an ended ring where a live one answers `:dao.stream/blocked`."
+  [handle]
+  (let [res (stream/descriptor handle)
+        not-live (fn [probe result]
+                   (throw (ex-info "Earth/Moon stream handle is not live"
+                                   {:reason :stream-not-live
+                                    :descriptor (:dao.stream/descriptor res)
+                                    :probe probe
+                                    :result result})))]
+    (when-not (= :dao.stream/ok (:dao.stream/outcome res))
+      (throw (ex-info "Cannot inspect Earth/Moon stream descriptor" res)))
+    (let [newest (stream/cursor handle stream/anchor-newest)]
+      (if-not (= :dao.stream/ok (:dao.stream/outcome newest))
+        (not-live :cursor newest)
+        (let [tail (stream/next handle (:dao.stream/cursor newest))]
+          (when-not (contains? #{:dao.stream/ok :dao.stream/blocked}
+                               (:dao.stream/outcome tail))
+            (not-live :newest tail)))))
+    (:dao.stream/descriptor res)))
+
+
+(defn- boot-flow!
+  "Normalize and boot the Earth/Moon Boundary 1 `dao.stream.flow` pipeline."
+  [{:keys [driver facts commands requests stage-fn init-state facts-anchor
+           stage-error* dispatch-state*]
+    :or {driver :session}}]
+  (let [vm? (= :yin-vm driver)
+        facts-h (or facts (ring 64))
+        requests-h (or requests (ring 64))
+        commands-h (when-not vm? (or commands (ring 64)))
+        handles (cond-> {facts-stream-id facts-h
+                         requests-stream-id requests-h}
+                  commands-h (assoc commands-stream-id commands-h))
+        descriptors (into {} (map (fn [[sid h]] [sid (stream-descriptor h)])) handles)
+        by-identity (into {} (map (fn [[sid h]]
+                                    [(:dao.stream/identity (get descriptors sid)) h]))
+                          handles)
+        surface (earth-moon-flow-surface
+                  {:driver driver
+                   :stage-fn stage-fn
+                   :init-state init-state
+                   :descriptors descriptors
+                   :facts-anchor facts-anchor})
+        normalized (flow/normalize-live surface)]
+    (when-not (= ::flow/ok (::flow/outcome normalized))
+      (throw (ex-info "Failed to normalize Earth/Moon Boundary 1 flow" normalized)))
+    (let [ingress-ids (if vm?
+                        [facts-stream-id]
+                        [facts-stream-id commands-stream-id])
+          settlements (into {} (for [sid ingress-ids] [sid (memory-handle)]))
+          lifecycle (memory-handle)
+          booted (flow/boot!
+                   (:ir normalized)
+                   {:fns (:fns normalized)
+                    :lifecycle lifecycle
+                    :transports {rb/transport-type
+                                 {:retention-classes #{:evicting-snapshot
+                                                       :evicting-command-with-reconcile}
+                                  :clean-failure? true
+                                  :durable-identity? false
+                                  :immediately-readable? true
+                                  :requires-remote-evidence? false
+                                  ;; Mint non-owner attachments so flow/boot! rollback
+                                  ;; and flow/close! release only Flow's own attachments
+                                  ;; and never close borrowed owner ringbuffer handles.
+                                  :dao.stream/attach (rb/make-attacher by-identity)
+                                  :writers handles}}
+                    :boundary-writers (into {} (for [[sid s] settlements]
+                                                 [sid {:settlement-stream s}]))
+                    :max-events-per-tick 64
+                    :max-appends-per-tick 64
+                    :max-control-events-per-tick 16})]
+      (when-not (= ::flow/ok (::flow/outcome booted))
+        (throw (ex-info "Failed to boot Earth/Moon Boundary 1 flow" booted)))
+      (cond-> {:flow-surface surface
+               :flow-ir (:ir normalized)
+               :flow-runtime (atom (:runtime booted))
+               :flow-boundary (:boundary booted)
+               :flow-lifecycle lifecycle
+               :flow-settlements settlements
+               :flow-settled* (atom #{})
+               :flow-diagnostics (atom [])
+               :flow-stage-error* (or stage-error* (volatile! nil))
+               :flow-closed?* (atom false)
+               :flow-close-outcome (atom nil)
+               :dispatch-state* (or dispatch-state* (atom {:retired? false :depth 0}))
+               :requests requests-h
+               :facts facts-h
+               :request-cursor (atom (get-in booted [:boundary requests-stream-id :cursor]))
+               :streams-closed?* (atom false)}
+        commands-h (assoc :commands commands-h)))))
+
+
+(defn- retired?
+  [{:keys [dispatch-state*]}]
+  (boolean (and dispatch-state* (:retired? @dispatch-state*))))
+
+
+(defn- ensure-not-retired!
+  [host]
+  (when (retired? host)
+    (throw (ex-info "Earth/Moon host connection has been retired"
+                    {:reason :connection-retired}))))
+
+
+(defn retire-connection!
+  "Atomically retire a migrated `:yin-vm` sender connection exactly once so it
+   can no longer publish facts or drain requests, and subsequent
+   `close-connection!` closes only its private resources without replaying
+   receiver facts or closing shared streams. Retirement and dispatch depth are
+   coordinated in one atom: the transition succeeds only from
+   `{:retired? false :depth 0}`, so a connection mid-dispatch can never be
+   retired out from under its synchronous reply. Returns true when this call
+   claimed the retirement, false when already retired or mid-dispatch."
+  [{:keys [dispatch-state*]}]
+  (boolean
+    (when dispatch-state*
+      (loop []
+        (let [state @dispatch-state*]
+          (cond
+            (:retired? state) false
+            (pos? (:depth state)) false
+            ;; compare-and-set! matches its expected value by identity, never by
+            ;; equality, so the CAS must target the exact state object just read;
+            ;; an equal map literal would make every retirement fail.
+            (compare-and-set! dispatch-state* state (assoc state :retired? true)) true
+            :else (recur)))))))
+
+
+(defn- claim-dispatch!
+  "Compete with retirement on the same state before consuming a request or
+   publishing a batch that must finish under one owner."
+  [dispatch-state*]
+  (loop []
+    (let [state @dispatch-state*]
+      (cond
+        (:retired? state) false
+        (compare-and-set! dispatch-state* state (update state :depth inc)) true
+        :else (recur)))))
+
+
+(defn- append-ingress!
+  [flow-boundary sid value]
+  (let [writer (get-in flow-boundary [sid :writer])
+        result (stream/append! writer value)]
+    (when-not (= :dao.stream/ok (:dao.stream/outcome result))
+      (throw (ex-info "Earth/Moon stream rejected payload" result)))))
+
+
+(defn- check-flow-fault!
+  [rt stage-error*]
+  (let [stage (get-in rt [:interpreters session-stage-id])
+        cause (when stage-error* @stage-error*)]
+    (when (or (= :faulted (:status stage)) (some? cause))
+      (let [msg (or (when cause (ex-message cause))
+                    "Earth/Moon Boundary 1 Flow stage faulted")
+            data (cond-> {:status (:status stage)
+                          :fault (:fault stage)}
+                   cause (assoc :cause cause))]
+        (throw (if cause
+                 (ex-info msg data cause)
+                 (ex-info msg data)))))))
+
+
+(defn- step-flow!
+  "Advance the booted Boundary 1 `dao.stream.flow` runtime until idle (bounded),
+   propagate interpreter faults and ringbuffer evictions, and synchronize
+   `:session` for `:driver :session`."
+  [{:keys [driver flow-runtime flow-diagnostics flow-stage-error*
+           flow-closed?* session] :as host}]
+  (ensure-not-retired! host)
+  (if (and flow-closed?* @flow-closed?*)
+    (do
+      (check-flow-fault! @flow-runtime flow-stage-error*)
+      (session-state host))
+    (do
+      (check-flow-fault! @flow-runtime flow-stage-error*)
+      (let [[rt diags] (loop [rt @flow-runtime
+                              steps 64
+                              diags []]
+                         (if (zero? steps)
+                           [rt diags]
+                           (let [{next-rt :runtime :keys [busy? diagnostics]} (flow/step! rt)
+                                 diags' (if (seq diagnostics)
+                                          (into diags diagnostics)
+                                          diags)]
+                             (if busy?
+                               (recur next-rt (dec steps) diags')
+                               [next-rt diags']))))
+            evictions (filterv #(or (= :evicted (::flow/reason %)) (:evicted? %)) diags)]
+        (reset! flow-runtime rt)
+        (when (and flow-diagnostics (seq diags))
+          (swap! flow-diagnostics into diags))
+        (when (and (= :session driver) session)
+          (reset! session (get-in rt [:interpreters session-stage-id :state])))
+        (when (seq evictions)
+          (throw (ex-info "Earth/Moon Boundary 1 stream evicted unread events"
+                          {:reason :evicted
+                           :evictions evictions
+                           :diagnostics diags})))
+        (check-flow-fault! rt flow-stage-error*)
+        (session-state host)))))
 
 
 (defn- attach-suppressed!
@@ -188,31 +546,298 @@
      :default nil))
 
 
-(defn- close-streams!
-  [{:keys [streams-closed?* requests facts]}]
-  (when (or (nil? streams-closed?*)
-            (compare-and-set! streams-closed?* false true))
-    (let [primary (try
-                    (stream/close! requests)
-                    nil
+(defn- record-error!
+  [primary* e]
+  (if-let [p @primary*]
+    (attach-suppressed! p e)
+    (vreset! primary* e)))
+
+
+(defn- close-private-resources!
+  [primary* {:keys [flow-boundary flow-runtime flow-lifecycle flow-settlements vm-requests]}]
+  (when-let [reader (get-in flow-boundary [requests-stream-id :reader])]
+    (try
+      (stream/close! reader)
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (record-error! primary* e))))
+  ;; Flow's acquired stream handles are non-owner attachments; closing them
+  ;; releases this runtime's custody without touching shared owner rings.
+  (doseq [[_sid entry] (some-> flow-runtime deref :streams)]
+    (when-let [h (:handle entry)]
+      (try
+        (stream/close! h)
+        (catch #?(:cljd Object :cljs :default :default Exception) e
+          (record-error! primary* e)))))
+  (when vm-requests
+    (try
+      (stream/close! vm-requests)
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (record-error! primary* e))))
+  (when flow-lifecycle
+    (try
+      (stream/close! flow-lifecycle)
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (record-error! primary* e))))
+  (doseq [[_sid settlement] flow-settlements]
+    (try
+      (stream/close! settlement)
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (record-error! primary* e)))))
+
+
+(defn attach-vm-connection
+  "Wrap an existing (e.g. UCF-lowered) `earth-moon-vm` session map in a public
+   Boundary 1 `:yin-vm` host connection backed by a live `dao.stream.flow`
+   runtime so `session-state`, `input!`, `tick!`, `surface!`, `pump!`, and
+   `stop!` work immediately.
+
+   Default attachment (when `:request-cursor` is not supplied) attaches at
+   `stream/anchor-newest`, so only newly emitted requests are interpreted and
+   previously dispatched/settled requests are never replayed. Pass
+   `:request-cursor` from the sender to hand off genuinely undispatched
+   requests produced after the sender's last drain; outstanding in-flight
+   physical operations in `:pending` remain distinct from undispatched requests.
+
+   Pass `:predecessor` with the sender host connection to retire the sender
+   atomically once the receiver's Flow runtime has booted. Ownership transfer
+   is single-use: an already-retired predecessor throws
+   `{:reason :predecessor-already-retired}`, and a predecessor with an
+   in-flight dispatch (including nested pumps) throws
+   `{:reason :predecessor-busy}` so its synchronous reply can settle first
+   (hand off from `:on-reply` instead). A supplied
+   `:request-cursor` must be a resettable atom and is validated against
+   `requests` without advancing it before boot; a non-resettable holder or an
+   invalid or mismatched cursor throws `{:reason :invalid-request-cursor}`
+   without retiring the predecessor."
+  ([session-vm] (attach-vm-connection session-vm {}))
+  ([{:keys [facts requests state*] :as session-vm} opts]
+   (let [vm-requests (ring 64)
+         vm-req-cursor (atom (oldest-request-cursor vm-requests))
+         rebound-vm (rebind-vm-requests session-vm requests vm-requests)
+         vm* (atom rebound-vm)
+         stage-error* (volatile! nil)
+         dispatch-state* (atom {:retired? false :depth 0})
+         step-vm-fn (vm-fn 'step-vm)
+         vm-state-fn (vm-fn 'session-state)
+         drain-fn (vm-fn 'drain-requests!)
+         booted* (volatile! nil)]
+     (try
+       (when-let [pred (:predecessor opts)]
+         (when (retired? pred)
+           (throw (ex-info "Earth/Moon predecessor connection is already retired"
+                           {:reason :predecessor-already-retired})))
+         (when (some-> (:dispatch-state* pred) deref :depth pos?)
+           (throw (ex-info "Earth/Moon predecessor is mid-dispatch; hand off from :on-reply after settlement"
+                           {:reason :predecessor-busy}))))
+       (when-let [cursor (:request-cursor opts)]
+         (validate-request-cursor! requests cursor))
+       (let [req-cursor (or (:request-cursor opts)
+                            (atom (newest-request-cursor requests)))
+             booted (boot-flow! {:driver :yin-vm
+                                 :facts facts
+                                 :requests requests
+                                 :stage-fn (make-vm-stage-step vm* vm-requests vm-req-cursor
+                                                               step-vm-fn vm-state-fn drain-fn
+                                                               stage-error* dispatch-state*)
+                                 :init-state (vm-state-fn rebound-vm)
+                                 :facts-anchor stream/anchor-newest
+                                 :stage-error* stage-error*
+                                 :dispatch-state* dispatch-state*})]
+         (vreset! booted* booted)
+         (when-let [pred (:predecessor opts)]
+           (when-not (retire-connection! pred)
+             (throw (ex-info "Earth/Moon predecessor cannot be retired"
+                             {:reason (if (retired? pred)
+                                        :predecessor-already-retired
+                                        :predecessor-busy)}))))
+         (merge (dissoc opts :session-vm :predecessor)
+                booted
+                {:driver :yin-vm
+                 :request-cursor req-cursor
+                 :vm* vm*
+                 :vm-requests vm-requests
+                 :session state*}))
+       (catch #?(:cljd Object :cljs :default :default Exception) e
+         (let [primary* (volatile! e)]
+           (if-let [booted @booted*]
+             (close-private-resources! primary* (assoc booted :vm-requests vm-requests))
+             (try
+               (stream/close! vm-requests)
+               (catch #?(:cljd Object :cljs :default :default Exception) close-e
+                 (record-error! primary* close-e)))))
+         (throw e))))))
+
+
+(defn open-connection
+  "Create a Boundary 1 Earth/Moon host connection wired declaratively via
+   `dao.stream.flow` over cap-64 ringbuffers. Pass `:driver :yin-vm` (with
+   optional `:vm-config`, `:vm-kernel`, or an existing `:session-vm`) to drive
+   the session loop inside linearized `yin.vm`; defaults to `:driver :session`.
+   Optional extra keys in `opts` are attached to the returned host map (e.g.
+   :interpret!, :on-state, :on-reply, :on-raw-reply, :throw-on-failure?,
+   :on-render-failure)."
+  ([] (open-connection {}))
+  ([{:keys [driver vm-config vm-kernel session-vm] :or {driver :session} :as opts}]
+   (when-not (contains? valid-drivers driver)
+     (throw (ex-info "Unsupported Earth/Moon host driver"
+                     {:driver driver :valid-drivers valid-drivers})))
+   (if (and (= :yin-vm driver) (some? session-vm))
+     (attach-vm-connection session-vm opts)
+     (if (= :yin-vm driver)
+       (let [facts (ring 64)
+             vm-requests (ring 64)
+             requests (ring 64)
+             vm-req-cursor (atom (oldest-request-cursor vm-requests))
+             make-vm (vm-fn 'make-session-vm)
+             step-vm-fn (vm-fn 'step-vm)
+             vm-state-fn (vm-fn 'session-state)
+             drain-fn (vm-fn 'drain-requests!)
+             svm (make-vm {:kernel (or vm-kernel :register)
+                           :facts facts
+                           :requests vm-requests
+                           :config (or vm-config {})})
+             vm* (atom svm)
+             stage-error* (volatile! nil)
+             dispatch-state* (atom {:retired? false :depth 0})
+             booted (boot-flow! {:driver :yin-vm
+                                 :facts facts
+                                 :requests requests
+                                 :stage-fn (make-vm-stage-step vm* vm-requests vm-req-cursor
+                                                               step-vm-fn vm-state-fn drain-fn
+                                                               stage-error* dispatch-state*)
+                                 :init-state (vm-state-fn svm)
+                                 :stage-error* stage-error*
+                                 :dispatch-state* dispatch-state*})
+             host (merge opts booted {:driver :yin-vm
+                                      :vm* vm*
+                                      :vm-requests vm-requests
+                                      :session (:state* @vm*)})]
+         ;; Flush any initial VM request (e.g. :earth-moon/open) through Flow's
+         ;; :earth-moon/requests out-port so Flow is the sole writer to requests.
+         (when (= :dao.stream/ok
+                  (:dao.stream/outcome (stream/next vm-requests @vm-req-cursor)))
+           (append-ingress! (:flow-boundary host) facts-stream-id {:fact :earth-moon/vm-boot})
+           (step-flow! host))
+         host)
+       (let [init-state (session/initial)
+             stage-error* (volatile! nil)
+             booted (boot-flow! {:driver :session
+                                 :stage-fn (make-session-stage-step stage-error*)
+                                 :init-state init-state
+                                 :stage-error* stage-error*})]
+         (merge opts booted {:driver :session
+                             :session (atom init-state)}))))))
+
+
+(defn- signal-settlement!
+  [settlement sid handle]
+  (let [desc (stream/descriptor handle)
+        tail (stream/cursor handle :dao.stream/newest)
+        res (stream/append! settlement
+                            (cond-> {::flow/stream sid
+                                     :dao.stream/identity (:dao.stream/identity desc)
+                                     ::flow/writer-settled? true}
+                              (= :dao.stream/ok (:dao.stream/outcome tail))
+                              (assoc ::flow/tail-cursor (:dao.stream/cursor tail))))]
+    (when-not (= :dao.stream/ok (:dao.stream/outcome res))
+      (throw (ex-info "Earth/Moon settlement signal failed"
+                      {:stream sid :result res})))
+    res))
+
+
+(defn- close-owned-stream!
+  [primary* h]
+  (when h
+    (try
+      (stream/close! h)
+      (catch #?(:cljd Object :cljs :default :default Exception) e
+        (record-error! primary* e)))))
+
+
+(defn- close-flow!
+  "Drain unread facts, settle ingress streams, release the egress reader, and
+   close the live `dao.stream.flow` runtime via `flow/close!`. Idempotent once
+   `::flow/ok` is reached; remains retryable if settlement or `flow/close!`
+   returns `::flow/pending`."
+  [{:keys [driver streams-closed?* flow-closed?* flow-runtime flow-boundary
+           flow-settlements flow-settled* flow-diagnostics flow-stage-error*
+           flow-close-outcome requests facts commands session] :as host}]
+  (when-not (and streams-closed?* @streams-closed?*)
+    (let [primary* (volatile! nil)]
+      (if (retired? host)
+        (do
+          (close-private-resources! primary* host)
+          (when flow-closed?* (reset! flow-closed?* true))
+          (when streams-closed?* (reset! streams-closed?* true)))
+        (let [rt0 (some-> flow-runtime deref)]
+          (when rt0
+            ;; Drain any unread queued facts so final session state is preserved
+            ;; before flow/close! consumes and drops the runtime on ::flow/ok.
+            (when (and (not (and flow-closed?* @flow-closed?*))
+                       (not= :faulted (get-in rt0 [:interpreters session-stage-id :status]))
+                       (nil? (when flow-stage-error* @flow-stage-error*)))
+              (try
+                (step-flow! host)
+                (catch #?(:cljd Object :cljs :default :default Exception) e
+                  (record-error! primary* e))))
+            (let [rt1 (some-> flow-runtime deref)]
+              (doseq [[sid settlement] flow-settlements]
+                (when-not (and flow-settled* (contains? @flow-settled* sid))
+                  (try
+                    (when-let [h (get-in rt1 [:streams sid :handle])]
+                      (signal-settlement! settlement sid h)
+                      (when flow-settled*
+                        (swap! flow-settled* conj sid)))
                     (catch #?(:cljd Object :cljs :default :default Exception) e
-                      e))
-          secondary (try
-                      (stream/close! facts)
-                      nil
-                      (catch #?(:cljd Object :cljs :default :default Exception) e
-                        e))]
-      (when (and primary secondary)
-        (attach-suppressed! primary secondary))
-      (when-let [err (or primary secondary)]
+                      (record-error! primary* e)))))
+              (when-let [reader (get-in flow-boundary [requests-stream-id :reader])]
+                (try
+                  (stream/close! reader)
+                  (catch #?(:cljd Object :cljs :default :default Exception) e
+                    (record-error! primary* e))))
+              (let [[final-rt outcome diags]
+                    (loop [rt rt1
+                           attempts 16
+                           diags []]
+                      (let [res (flow/close! rt)
+                            out (::flow/outcome res)
+                            diags' (if (seq (:diagnostics res))
+                                     (into diags (:diagnostics res))
+                                     diags)]
+                        (if (and (= ::flow/pending out) (> attempts 1))
+                          (recur (:runtime res) (dec attempts) diags')
+                          [(or (:runtime res) rt) out diags'])))]
+                (reset! flow-runtime final-rt)
+                (when (and flow-diagnostics (seq diags))
+                  (swap! flow-diagnostics into diags))
+                (when flow-close-outcome
+                  (reset! flow-close-outcome outcome))
+                (if (= ::flow/ok outcome)
+                  (do
+                    (when flow-closed?* (reset! flow-closed?* true))
+                    (when streams-closed?* (reset! streams-closed?* true))
+                    (when (and (= :session driver) session)
+                      (swap! session assoc :facts-ended? true))
+                    (close-private-resources! primary* host)
+                    ;; flow/close! released only Flow's own attachments; an
+                    ;; unretired owner connection now closes its owned rings.
+                    (close-owned-stream! primary* requests)
+                    (close-owned-stream! primary* facts)
+                    (close-owned-stream! primary* commands))
+                  (record-error! primary*
+                                 (ex-info "Earth/Moon Boundary 1 Flow close pending"
+                                          {:outcome outcome
+                                           :diagnostics diags}))))))))
+      (when-let [err @primary*]
         (throw err)))))
 
 
 (defn close-connection!
-  "Close Boundary 1 requests and facts ringbuffers and clean up driver state.
-   Guarantees both streams close even if input teardown throws, preserving the
-   original exception (secondary cleanup failures are attached as suppressed)."
-  [{:keys [driver facts session vm*] :as host}]
+  "Close the Boundary 1 `dao.stream.flow` runtime and underlying ringbuffers,
+   cleaning up driver state. Guarantees all streams close even if input teardown
+   throws, preserving the original exception (secondary cleanup failures are
+   attached as suppressed)."
+  [{:keys [driver vm*] :as host}]
   (if (= :yin-vm driver)
     (let [primary (try
                     (when-let [close-in (some-> vm* deref :close-input!)]
@@ -221,7 +846,7 @@
                     (catch #?(:cljd Object :cljs :default :default Exception) e
                       e))
           secondary (try
-                      (close-streams! host)
+                      (close-flow! host)
                       nil
                       (catch #?(:cljd Object :cljs :default :default Exception) e
                         e))]
@@ -231,54 +856,91 @@
         (throw err)
         (session-state host)))
     (do
-      (close-streams! host)
-      (swap! session session/drain! facts))))
+      (close-flow! host)
+      (session-state host))))
+
+
+(defn- publish-fact-via-flow!
+  [{:keys [driver flow-boundary] :as host} fact]
+  (ensure-not-retired! host)
+  (let [payload (if (= :yin-vm driver)
+                  ((vm-fn 'sanitize-and-validate-fact) fact)
+                  fact)]
+    (append-ingress! flow-boundary facts-stream-id payload)
+    (step-flow! host)))
 
 
 (defn publish!
-  "Emit a fact onto the Boundary 1 facts ringbuffer and advance the driver
-   (draining into `:session` or stepping `:yin-vm`)."
-  [{:keys [driver facts session vm* on-state] :as host} fact]
-  (let [state (if (= :yin-vm driver)
-                (do
-                  ((vm-fn 'publish-fact!) vm* facts fact)
-                  (session-state host))
-                (do
-                  (session/emit! facts fact)
-                  (swap! session session/drain! facts)))]
+  "Emit a fact onto the Boundary 1 `:earth-moon/facts` ingress stream and
+   advance the `dao.stream.flow` pipeline via `flow/step!`."
+  [{:keys [on-state] :as host} fact]
+  (ensure-not-retired! host)
+  (let [state (publish-fact-via-flow! host fact)]
     (when on-state
       (on-state state))
     state))
 
 
 (defn pump!
-  "For `:yin-vm` hosts, drain pending Boundary 1 requests emitted by `yin.vm`,
-   invoke `(:interpret! host)`, deliver raw replies to `:on-reply` /
-   `:on-raw-reply`, and feed sanitized `:earth-moon/reply` facts back into
-   `yin.vm`. No-op for `:session` hosts (returns current session state)."
-  [{:keys [driver vm* facts requests request-cursor interpret! on-reply
+  "For `:yin-vm` hosts, advance the `dao.stream.flow` pipeline, drain pending
+   Boundary 1 requests from `:earth-moon/requests`, invoke `(:interpret! host)`,
+   feed sanitized `:earth-moon/reply` facts back through `:earth-moon/facts`
+   and `flow/step!`, and deliver raw replies to `:on-reply` / `:on-raw-reply`.
+   Retirement is rechecked before every read and dispatch, so a mid-batch UCF
+   handoff stops the sender without consuming the receiver's undispatched
+   requests. `:dispatch-state*` counts nested dispatches and coordinates
+   retirement in one atom, so ownership transfer stays fenced from the
+   request-cursor advance until the outermost synchronous reply has been
+   published. No-op for `:session` hosts (returns current session state)."
+  [{:keys [driver flow-boundary request-cursor dispatch-state* interpret! on-reply
            on-raw-reply on-state on-render-failure throw-on-failure?] :as host}]
+  (ensure-not-retired! host)
   (if-not (= :yin-vm driver)
     (session-state host)
-    (let [failure* (volatile! nil)]
-      ((vm-fn 'pump-requests!)
-       {:vm* vm*
-        :facts facts
-        :requests requests
-        :request-cursor* request-cursor
-        :interpret! (fn [req] (interpret! host req))
-        :on-raw-reply (fn [req reply]
-                        (when on-reply
-                          (on-reply host req reply))
-                        (when on-raw-reply
-                          (on-raw-reply host req reply))
-                        (when (and (= :failed (:status reply)) (nil? @failure*))
-                          (vreset! failure* [req reply])))})
+    (let [failure* (volatile! nil)
+          req-reader (get-in flow-boundary [requests-stream-id :reader])]
+      (step-flow! host)
+      (loop []
+        (when-not (retired? host)
+          (let [res (stream/next req-reader @request-cursor)]
+            (case (:dao.stream/outcome res)
+              :dao.stream/ok
+              (when (claim-dispatch! dispatch-state*)
+                ;; The dispatch fence covers the request-cursor advance,
+                ;; interpretation AND synchronous settlement; depth returns to
+                ;; zero only after the reply is published, immediately before
+                ;; the :on-reply handoff hook.
+                (let [{:keys [id epoch] :as req} (:dao.stream/value res)
+                      reply (try
+                              (reset! request-cursor (:dao.stream/cursor res))
+                              (let [reply (try
+                                            (interpret! host req)
+                                            (catch #?(:cljd Object :cljs :default :default Exception) e
+                                              {:status :failed
+                                               :message (or (ex-message e) (str e))
+                                               :error e}))]
+                                (when (and reply (not (retired? host)))
+                                  (publish-fact-via-flow!
+                                    host
+                                    (assoc reply :fact :earth-moon/reply :id id :epoch epoch)))
+                                reply)
+                              (finally
+                                (swap! dispatch-state* update :depth dec)))]
+                  (when (and reply (not (retired? host)))
+                    (when on-reply
+                      (on-reply host req reply))
+                    (when on-raw-reply
+                      (on-raw-reply host req reply))
+                    (when (and (= :failed (:status reply)) (nil? @failure*))
+                      (vreset! failure* [req reply]))))
+                (recur))
+              (:dao.stream/blocked :dao.stream/end) nil
+              (throw (ex-info "Earth/Moon VM request read failed" res))))))
       (let [state (session-state host)]
         (when on-state
           (on-state state))
         (when (halted? host)
-          (close-streams! host))
+          (close-flow! host))
         (when-let [[req reply] @failure*]
           (when (and (= :earth-moon/render (:op req)) on-render-failure)
             (on-render-failure host req reply))
@@ -294,14 +956,17 @@
   "Publish an epoch-matched reply for `req` and return the settled reply.
    The reply is settled into the session before raw-reply callbacks run, so a
    throwing `:on-reply` / `:on-raw-reply` handler can never leave the request
-   pending. In `:yin-vm` mode, also pumps follow-up requests emitted by `yin.vm`."
+   pending. In `:yin-vm` mode, also pumps follow-up requests emitted by `yin.vm`;
+   that pump is skipped when a callback handed off ownership and retired this
+   connection, so the documented `:on-reply` handoff never throws
+   `{:reason :connection-retired}`."
   [{:keys [driver on-reply on-raw-reply] :as host} {:keys [id epoch] :as req} reply]
   (publish! host (assoc reply :fact :earth-moon/reply :id id :epoch epoch))
   (when on-reply
     (on-reply host req reply))
   (when on-raw-reply
     (on-raw-reply host req reply))
-  (when (= :yin-vm driver)
+  (when (and (= :yin-vm driver) (not (retired? host)))
     (pump! host))
   (:reply (session-state host)))
 
@@ -318,15 +983,18 @@
 
 
 (defn exchange!
-  "Issue a Boundary 1 request, read it from the requests ringbuffer, invoke
-   `interpret!` (or `(:interpret! host)`), and settle synchronous replies.
+  "Issue a Boundary 1 request through the `dao.stream.flow` pipeline, read it
+   from the `:earth-moon/requests` egress boundary, invoke `interpret!` (or
+   `(:interpret! host)`), and settle synchronous replies.
    Async operations return nil from `interpret!` and settle later via `reply!`.
    For `:yin-vm` hosts, pumps pending requests (or emits a manual command in
    `:manual` mode) and returns the latest settled reply."
   ([host op data]
    (exchange! host (:interpret! host) op data))
-  ([{:keys [driver requests request-cursor session throw-on-failure? on-render-failure] :as host}
+  ([{:keys [driver flow-runtime flow-stage-error* flow-boundary request-cursor
+            throw-on-failure? on-render-failure] :as host}
     interpret! op data]
+   (ensure-not-retired! host)
    (if (= :yin-vm driver)
      (let [h (if (identical? interpret! (:interpret! host))
                host
@@ -336,7 +1004,9 @@
          (= :manual mode)
          (do
            (publish! h {:fact :earth-moon/command :op op :args (or data {})})
-           (pump! h)
+           ;; :on-state may hand off ownership (retiring h) during publish!.
+           (when-not (retired? h)
+             (pump! h))
            (when (= op :earth-moon/close)
              (close-connection! h))
            (:reply (session-state h)))
@@ -347,7 +1017,8 @@
              (let [state (session-state h)]
                (when (= :ready (:phase state))
                  (publish! h {:fact :earth-moon/stop :epoch (:epoch state)})
-                 (pump! h))))
+                 (when-not (retired? h)
+                   (pump! h)))))
            (close-connection! h)
            (:reply (session-state h)))
 
@@ -355,10 +1026,16 @@
          (do
            (pump! h)
            (:reply (session-state h)))))
-     (let [[state request] (session/request @session op data)]
-       (session/emit! requests request)
-       (reset! session state)
-       (let [result (stream/next requests @request-cursor)]
+     (do
+       (check-flow-fault! @flow-runtime flow-stage-error*)
+       ;; Validate request against current session state before ingress admission
+       ;; so a refused request (e.g. outside active session) throws cleanly to
+       ;; the caller without faulting the Flow interpreter stage.
+       (session/request (session-state host) op data)
+       (append-ingress! flow-boundary commands-stream-id {:op op :data data})
+       (step-flow! host)
+       (let [req-reader (get-in flow-boundary [requests-stream-id :reader])
+             result (stream/next req-reader @request-cursor)]
          (when-not (= :dao.stream/ok (:dao.stream/outcome result))
            (throw (ex-info "Earth/Moon request read failed" result)))
          (reset! request-cursor (:dao.stream/cursor result))
@@ -384,6 +1061,31 @@
            settled))))))
 
 
+(defn- publish-vm-surface!
+  "The VM needs the old pending reads to schedule replacements. Publish the
+   surface first, then settle those reads before any observer can lift the VM.
+   Deliver the per-fact snapshots in order until ownership changes."
+  [{:keys [dispatch-state* on-state] :as host} surface reads]
+  (if-not (claim-dispatch! dispatch-state*)
+    (ensure-not-retired! host)
+    (let [states (try
+                   (reduce (fn [states {:keys [id epoch]}]
+                             (conj states (publish-fact-via-flow!
+                                            host {:fact :earth-moon/reply
+                                                  :id id :epoch epoch
+                                                  :status :superseded})))
+                           [(publish-fact-via-flow! host surface)]
+                           reads)
+                   (finally
+                     (swap! dispatch-state* update :depth dec)))]
+      (when on-state
+        (doseq [snapshot states :while (not (retired? host))]
+          (on-state snapshot)))
+      (if (retired? host)
+        (peek states)
+        (pump! host)))))
+
+
 (defn surface!
   "Publish a surface change with an incremented epoch when metrics or
    availability changed. Retires any pending :earth-moon/read-asset requests in
@@ -396,17 +1098,12 @@
                    (not= available? (:available? state))))
       (let [reads (filterv #(= :earth-moon/read-asset (:op %)) (vals (:pending state)))]
         (if (= :yin-vm driver)
-          (do
-            (publish! host {:fact :earth-moon/surface
-                            :epoch (inc (:epoch state))
-                            :metrics new-metrics
-                            :available? available?})
-            (doseq [{:keys [id epoch]} reads]
-              (publish! host {:fact :earth-moon/reply
-                              :id id
-                              :epoch epoch
-                              :status :superseded}))
-            (pump! host))
+          (publish-vm-surface! host
+                               {:fact :earth-moon/surface
+                                :epoch (inc (:epoch state))
+                                :metrics new-metrics
+                                :available? available?}
+                               reads)
           (do
             (doseq [req reads]
               (reply! host req {:status :superseded}))
@@ -429,7 +1126,8 @@
                                         :epoch (:epoch state)
                                         :time-ms time-ms})]
          (if (= :yin-vm driver)
-           (pump! host)
+           (when-not (retired? host)
+             (pump! host))
            next-state))))))
 
 
@@ -442,7 +1140,8 @@
                                        :epoch (:epoch state)
                                        :packet packet})]
         (if (= :yin-vm driver)
-          (pump! host)
+          (when-not (retired? host)
+            (pump! host))
           next-state)))))
 
 
@@ -455,7 +1154,8 @@
       (let [next-state (publish! host {:fact :earth-moon/stop
                                        :epoch (:epoch state)})]
         (if (= :yin-vm driver)
-          (pump! host)
+          (when-not (retired? host)
+            (pump! host))
           next-state)))))
 
 
