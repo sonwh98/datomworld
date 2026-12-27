@@ -2,7 +2,9 @@
   "P4-R4 (D3) WGPU UI-branch semantic effects lowering, CPU-oracle parity,
    software coverage parity, and v11 §9 Composition fixtures."
   (:require [clojure.test :refer [deftest is testing]]
+            [dao.jing :as jing]
             [dao.postgraphics.profile :as profile]
+            [dao.postgraphics.world :as world]
             [yang.postgraphics.software :as software]
             [yang.postgraphics.wgpu.scene :as m]
             [yang.postgraphics.wgpu.ui :as ui]))
@@ -18,6 +20,9 @@
    :features #{:ui/rounded-rect :ui/shadow :ui/blend :ui/backdrop :ui/blur
                :ui/isolation :ui/masks :text/shaping :text/outlined
                :text/path-placement}
+   ;; Layer 1 projection vocabulary (world/projection, world/sink-coverage):
+   ;; the full sink proves the semantic descriptors as well as the features.
+   :capabilities #{:vector/rich-styling :text/outlined}
    :output-spaces #{:linear-srgb :display-p3 :srgb}})
 
 
@@ -2099,3 +2104,1085 @@
         (is (false? (get-in rev99-res [:children 1 :passes 0 :plan :reused?])))
         (is (= :refused (:status blue-strict)))
         (is (= :stale-prefix-snapshot (:reason blue-strict)))))))
+
+
+(deftest p4-r4-r2-p2-fixes-regressions
+  (testing "backdrop prefix reuse keys carry the deterministic Jing canonical BLAKE3-256 digest"
+    (let [scene {:id :iso-scene
+                 :op/kind :ui/group
+                 :backdrop-root? true
+                 :children [{:id :sibling
+                             :op/kind :vector/shape
+                             :shape [:rect [0 0 80 80]]
+                             :fill [1.0 0.0 0.0 1.0]}
+                            {:id :glass
+                             :op/kind :vector/shape
+                             :shape [:rect [10 10 60 60]]
+                             :backdrop {:blur 4}
+                             :fill [1 1 1 0.2]}]}
+          ctx {:sink full-sink :prefix base-prefix :surface-extent [240 160]}
+          res (ui/lower-ui-node scene ctx)
+          plan (get-in res [:children 1 :passes 0 :plan :prefix-plan])
+          digest (peek (:key plan))
+          again (ui/lower-ui-node scene (assoc ctx :cached-prefix-plan plan))
+          blue (ui/lower-ui-node (assoc-in scene [:children 0 :fill] [0.0 0.0 1.0 1.0])
+                                 (assoc ctx :cached-prefix-plan plan))]
+      (is (= :ok (:status res)))
+      ;; BLAKE3-256 hex (v11 §2.1 authoritative identity), not a host-specific
+      ;; 32-bit clojure.core/hash int: identical input keys alike on every host.
+      (is (string? digest))
+      (is (some? (re-matches #"[0-9a-f]{64}" digest)))
+      (is (= "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+             (jing/blake3 ""))
+          "known-answer BLAKE3 vector pins the algorithm")
+      (is (= (world/digest [1.0 2.0 0.0]) (world/digest [1 2 0]))
+          "integral floats and exact integers normalize to one canonical value")
+      (is (= (world/digest -0.0) (world/digest 0))
+          "-0.0 and 0 normalize to one canonical value")
+      (is (true? (get-in again [:children 1 :passes 0 :plan :reused?])))
+      (is (= (:key plan) (get-in again [:children 1 :passes 0 :plan :prefix-plan :key])))
+      (is (false? (get-in blue [:children 1 :passes 0 :plan :reused?])))
+      (is (not= digest (peek (:key (get-in blue [:children 1 :passes 0 :plan :prefix-plan])))))))
+
+  (testing "the Layer 1-admitted §3.1 card lowers :ok under a sink proving exactly its projection"
+    (let [panel {:id :panel
+                 :op/kind :vector/shape
+                 :shape [:rounded-rect [0 0 240 96] 16]
+                 :shadow {:kind :drop :offset [0 4] :blur 12 :color [0 0 0 0.28]}
+                 :backdrop {:blur 8}
+                 :blend :source-over
+                 :fill {:kind :linear
+                        :from [0 0]
+                        :to [240 96]
+                        :space :linear-srgb
+                        :stops [[0 [0.1 0.2 0.5 0.8]] [1 [0.2 0.5 0.7 0.9]]]}}
+          label {:id :label
+                 :op/kind :text/paragraph
+                 :align :center
+                 :path {:segments [[:move 20 64] [:quad 120 4 220 64]] :offset 0}
+                 :runs [{:text "Lưu " :font :font/ui :size 22 :weight 600}
+                        {:text "hồ sơ" :font :font/ui :size 22 :italic? true}]
+                 :language "vi"
+                 :fill [1 1 1 1]
+                 :outline {:width 1.25 :color [0 0 0 1]}}
+          action {:id :action
+                  :op/kind :meta/region
+                  :rect [0 0 240 96]
+                  :op/meta {:node-id :menu/save
+                            :a11y/role :button
+                            :a11y/label "Lưu hồ sơ"}}
+          card {:id :card
+                :op/kind :ui/group
+                :transform [:translate 36 24]
+                :children [panel label action]}
+          authored {:dao.postgraphics/world :root/menu
+                    :frame 71
+                    :dao.postgraphics/profile :profile/menu
+                    :space {:id :space/main :units :dp :origin :top-left :extent [800 600]}
+                    :roots [card]
+                    :definitions [:font/ui]
+                    :source :src/menu}
+          scoped (world/scoped authored)
+          view {:default-color-space :linear-srgb
+                :features {:text/shaping :required :text/path-placement :required}
+                :fallback {:default :refuse}}
+          layer1-sink {:sink :display/a
+                       :features #{:text/shaping :text/path-placement}
+                       :capabilities #{:vector/rich-styling :text/outlined}
+                       :combinations #{:shadow :backdrop}
+                       :ordering #{:painter}
+                       :output-spaces #{:linear-srgb}
+                       :resolved #{:font/ui}}
+          requested (world/projection scoped view)
+          shaped {:shaper-id :harfbuzz/pinned-8.3
+                  :glyphs [{:glyph-id 101 :cluster 0 :run-index 0 :x-advance 12.0}
+                           {:glyph-id 102 :cluster 1 :run-index 0 :x-advance 11.5}
+                           {:glyph-id 103 :cluster 2 :run-index 0 :x-advance 11.0}
+                           {:glyph-id 32 :cluster 3 :run-index 0 :x-advance 6.0}
+                           {:glyph-id 412 :cluster 4 :run-index 1 :x-advance 18.0}
+                           {:glyph-id 32 :cluster 6 :run-index 1 :x-advance 6.0}
+                           {:glyph-id 201 :cluster 7 :run-index 1 :x-advance 10.0}
+                           {:glyph-id 202 :cluster 8 :run-index 1 :x-advance 11.0}]
+                  :clusters [{:logical-start 0 :logical-end 1 :x 0.0 :advance 12.0}
+                             {:logical-start 1 :logical-end 2 :x 12.0 :advance 11.5}
+                             {:logical-start 2 :logical-end 3 :x 23.5 :advance 11.0}
+                             {:logical-start 3 :logical-end 4 :x 34.5 :advance 6.0}
+                             {:logical-start 4 :logical-end 6 :x 40.5 :advance 18.0}
+                             {:logical-start 6 :logical-end 7 :x 58.5 :advance 6.0}
+                             {:logical-start 7 :logical-end 8 :x 64.5 :advance 10.0}
+                             {:logical-start 8 :logical-end 9 :x 74.5 :advance 11.0}]
+                  :caret-stops [{:logical-index 0 :x 0.0 :y 64.0}
+                                {:logical-index 9 :x 85.5 :y 64.0}]}
+          ctx {:sink layer1-sink
+               :space :linear-srgb
+               :prefix base-prefix
+               :surface-extent [240 160]
+               :isolation-root :root/main
+               :origin [20 64]
+               :shaped shaped}
+          res (ui/lower-ui-node scoped ctx)
+          card-res (first (:children res))]
+      (is (= #{:vector/rich-styling :text/outlined} (:descriptors requested)))
+      (is (= #{:shadow :backdrop} (:combinations requested)))
+      (is (= :covered (:status (world/sink-coverage requested view layer1-sink)))
+          "Layer 1 stage 3 admits the card under exactly this sink")
+      (is (= :ok (:status res)))
+      (is (= :root/menu (:id res)))
+      (is (= :card (:id card-res)))
+      (is (= [:panel :label :action] (mapv :id (:children card-res))))
+      (is (every? #(= :ok (:status %)) (:children card-res)))
+      (is (= [:backdrop :drop-shadow :fill]
+             (mapv :phase (:passes (first (:children card-res))))))
+      (testing "scoped references resolve through a context :world or :nodes table"
+        (let [by-ref (ui/lower-ui-node [:root/menu :card] (assoc ctx :world scoped))
+              by-nodes (ui/lower-ui-node {:id :wrap
+                                          :op/kind :ui/group
+                                          :children [[:root/menu :panel]]}
+                                         (assoc ctx :nodes (:nodes scoped)))]
+          (is (= :ok (:status by-ref)))
+          (is (= :card (:id by-ref)))
+          (is (= :ok (:status by-nodes)))
+          (is (= :panel (:id (first (:children by-nodes)))))))
+      (testing "an unresolved scoped reference refuses :invalid-node"
+        (let [bad (ui/lower-ui-node [:root/menu :missing] ctx)]
+          (is (= :refused (:status bad)))
+          (is (= :invalid-node (:reason bad)))))))
+
+  (testing "gradients and dashed strokes require :vector/rich-styling; unsupported paint kinds keep :unsupported-paint"
+    (let [grad-dash {:id :gd
+                     :op/kind :vector/shape
+                     :shape [:rect [0 0 100 20]]
+                     :fill {:kind :linear
+                            :from [0 0]
+                            :to [100 0]
+                            :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}
+                     :stroke {:width 2 :color [0 0 0 1] :dash [6 4]}}
+          no-rich {:sink :wgpu/min
+                   :features #{:ui/isolation :ui/rounded-rect}
+                   :output-spaces #{:linear-srgb}}
+          refused (ui/lower-ui-node grad-dash {:sink no-rich})
+          rich-sink (assoc no-rich :capabilities #{:vector/rich-styling})
+          covered (ui/lower-ui-node grad-dash {:sink rich-sink})
+          conic {:id :conic
+                 :op/kind :vector/shape
+                 :shape [:rect [0 0 20 20]]
+                 :fill {:kind :conic :center [10 10] :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}}
+          conic-res (ui/lower-ui-node conic {:sink no-rich})]
+      (is (= :refused (:status refused)))
+      (is (= :effect-unsupported (:reason refused)))
+      (is (= :ok (:status covered)))
+      (is (= :refused (:status conic-res)))
+      (is (= :unsupported-paint (:reason conic-res))
+          "paint-kind validation is never masked by a :vector/rich-styling coverage refusal")))
+
+  (testing "untagged gradient stops decode in the profile default source space; :space is interpolation only"
+    (let [ctx {:sink full-sink
+               :profile-view {:default-color-space :linear-srgb :fallback {:default :refuse}}
+               :space :linear-srgb}
+          gray {:id :gray
+                :op/kind :vector/shape
+                :shape [:rect [0 0 100 20]]
+                :fill {:kind :linear
+                       :from [0 0]
+                       :to [100 0]
+                       :space :srgb
+                       :stops [[0.0 [0.5 0.5 0.5 1.0]] [1.0 [0.5 0.5 0.5 1.0]]]}}
+          res (ui/lower-ui-node gray ctx)
+          grad (get-in res [:passes 0 :gradient])
+          mid-px (eval-lowered-tree res [0.0 0.0 0.0 0.0] [50.0 10.0])
+          tagged (assoc-in gray [:fill :stops]
+                           [[0.0 [:encoded :srgb [0.5 0.5 0.5 1.0]]]
+                            [1.0 [:encoded :srgb [0.5 0.5 0.5 1.0]]]])
+          tagged-res (ui/lower-ui-node tagged ctx)
+          tagged-mid (eval-lowered-tree tagged-res [0.0 0.0 0.0 0.0] [50.0 10.0])]
+      (is (= :ok (:status res)))
+      (is (= :linear-srgb (:source-space grad)))
+      (is (= :srgb (:interpolation-space grad)))
+      (is (= :linear-srgb (:space grad)))
+      ;; v11:152: untagged [0.5 0.5 0.5 1] is linear-sRGB 0.5, NOT srgb->linear 0.214
+      (is (every? true? (map near? [0.5 0.5 0.5 1.0] mid-px)))
+      (is (= :ok (:status tagged-res)))
+      ;; explicitly tagged sRGB 0.5 still decodes to linear 0.21404114
+      (is (near? 0.21404114 (nth tagged-mid 0)))))
+
+  (testing "scoped Layer 1 Worlds dereference in lower-ui-node instead of refusing :invalid-node"
+    (let [nodes {:panel {:id :panel
+                         :op/kind :vector/shape
+                         :shape [:rect [0 0 40 40]]
+                         :fill [1 0 0 1]}
+                 :glass {:id :glass
+                         :op/kind :vector/shape
+                         :shape [:rect [5 5 30 30]]
+                         :backdrop {:blur 4}
+                         :fill [1 1 1 0.2]}}
+          scoped-world {:dao.postgraphics/world :root/menu
+                        :roots [:panel :glass]
+                        :nodes nodes}
+          ctx {:sink full-sink
+               :prefix base-prefix
+               :surface-extent [240 160]
+               :isolation-root :root/main}
+          res (ui/lower-ui-node scoped-world ctx)
+          by-world (ui/lower-ui-node [:root/menu :glass] (assoc ctx :world scoped-world))
+          by-nodes (ui/lower-ui-node [:root/menu :panel] (assoc ctx :nodes nodes))
+          group {:id :g
+                 :op/kind :ui/group
+                 :children [[:root/menu :panel] [:root/menu :glass]]}
+          group-res (ui/lower-ui-node group (assoc ctx :nodes nodes))
+          unresolved (ui/lower-ui-node {:id :g2
+                                        :op/kind :ui/group
+                                        :children [[:root/menu :nope]]}
+                                       (assoc ctx :nodes nodes))]
+      (is (= :ok (:status res)))
+      (is (= :root/menu (:id res)))
+      (is (= [:panel :glass] (mapv :id (:children res))))
+      (is (= [:backdrop :fill] (mapv :phase (:passes (second (:children res))))))
+      (is (= :ok (:status by-world)))
+      (is (= :glass (:id by-world)))
+      (is (= :ok (:status by-nodes)))
+      (is (= :panel (:id by-nodes)))
+      (is (= :ok (:status group-res)))
+      (is (= [:panel :glass] (mapv :id (:children group-res))))
+      (is (= :refused (:status unresolved)))
+      (is (= :invalid-node (:reason unresolved))))))
+
+
+(deftest p4-r4-r3-p2-fixes-regressions
+  (testing "coverage enforces exact Layer 1 descriptors and combinations, never interchangeable ones"
+    (let [layer1-sink {:sink :display/a
+                       :features #{:text/shaping :text/path-placement}
+                       :capabilities #{:vector/rich-styling :text/outlined}
+                       :combinations #{:shadow :backdrop}
+                       :ordering #{:painter}
+                       :output-spaces #{:linear-srgb}}
+          shadow-shape {:id :sh
+                        :op/kind :vector/shape
+                        :shape [:rounded-rect [0 0 40 40] 8]
+                        :shadow {:kind :drop :offset [0 2] :blur 4 :color [0 0 0 0.5]}
+                        :fill [1 0 0 1]}
+          opacity-shape {:id :op
+                         :op/kind :vector/shape
+                         :shape [:rect [0 0 40 40]]
+                         :opacity 0.5
+                         :fill [1 0 0 1]}
+          multiply-shape {:id :mul
+                          :op/kind :vector/shape
+                          :shape [:rect [0 0 40 40]]
+                          :blend :multiply
+                          :fill [1 0 0 1]}]
+      (testing "shadow requires the :vector/rich-styling descriptor world/node-descriptors requests"
+        (let [no-rich (update layer1-sink :capabilities disj :vector/rich-styling)
+              refused (ui/lower-ui-node shadow-shape {:sink no-rich})
+              covered (ui/lower-ui-node shadow-shape {:sink layer1-sink})]
+          (is (= :refused (:status refused)))
+          (is (= :ok (:status covered)))))
+      (testing "opacity 0.5 needs :opacity-group, not an unrelated :shadow combination"
+        (let [refused (ui/lower-ui-node opacity-shape {:sink layer1-sink})
+              iso-sink (update layer1-sink :combinations conj :opacity-group)
+              covered (ui/lower-ui-node opacity-shape {:sink iso-sink})]
+          (is (= :refused (:status refused)))
+          (is (= :ok (:status covered)))))
+      (testing "multiply blend is covered by the exact :multiply combination"
+        (let [refused (ui/lower-ui-node multiply-shape {:sink layer1-sink})
+              mul-sink (update layer1-sink :combinations conj :multiply)
+              covered (ui/lower-ui-node multiply-shape {:sink mul-sink})]
+          (is (= :refused (:status refused)))
+          (is (= :ok (:status covered)))))))
+
+  (testing "scoped references validate the owning World root identity"
+    (let [nodes {:x {:id :x
+                     :op/kind :vector/shape
+                     :shape [:rect [0 0 10 10]]
+                     :fill [1 0 0 1]}}
+          world {:dao.postgraphics/world :root/a
+                 :roots [:x]
+                 :nodes nodes}
+          ctx {:sink full-sink :surface-extent [240 160]}]
+      (is (= :ok (:status (ui/lower-ui-node [:root/a :x] (assoc ctx :world world)))))
+      (let [res (ui/lower-ui-node [:root/b :x] (assoc ctx :world world))]
+        (is (= :refused (:status res)))
+        (is (= :child-root-mismatch (:reason res))))
+      (let [res (ui/lower-ui-node {:id :g
+                                   :op/kind :ui/group
+                                   :children [[:root/b :x]]}
+                                  (assoc ctx :world world))]
+        (is (= :refused (:status res)))
+        (is (= :child-root-mismatch (:reason res))))
+      ;; a bare :nodes table with no known root still resolves by id
+      (is (= :ok (:status (ui/lower-ui-node [:root/any :x] (assoc ctx :nodes nodes)))))))
+
+  (testing "unsupported paint kinds refuse :unsupported-paint ahead of capability coverage"
+    (let [no-rich {:sink :wgpu/min
+                   :features #{:ui/isolation :ui/rounded-rect}
+                   :output-spaces #{:linear-srgb}}
+          conic-dash {:id :cd
+                      :op/kind :vector/shape
+                      :shape [:rect [0 0 40 40]]
+                      :fill {:kind :conic
+                             :center [20 20]
+                             :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}
+                      :stroke {:width 2 :color [0 0 0 1] :dash [6 4]}}
+          res (ui/lower-ui-node conic-dash {:sink no-rich})]
+      (is (= :refused (:status res)))
+      (is (= :unsupported-paint (:reason res)))))
+
+  (testing "an authorized derivation takes a fresh coverage check against the derived node (v11 §2.1.1)"
+    (let [layer1-sink {:sink :display/a
+                       :features #{:text/shaping :text/path-placement}
+                       :capabilities #{}
+                       :combinations #{}
+                       :output-spaces #{:linear-srgb}}
+          shadow-view {:fallback {:default :refuse
+                                  :ui/shadow [:derive :hash/no-shadow]}}
+          derive-shadow #{:hash/no-shadow}
+          downgrade [{:effect :ui/shadow :derive :hash/no-shadow}]
+          shadowed {:id :sh
+                    :op/kind :vector/shape
+                    :shape [:rect [0 0 40 40]]
+                    :shadow {:kind :drop :offset [0 2] :blur 4 :color [0 0 0 0.5]}
+                    :fill [1 0 0 1]}
+          gradient {:kind :linear
+                    :from [0 0]
+                    :to [40 0]
+                    :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}
+          lower (fn [node sink]
+                  (ui/lower-ui-node node {:sink sink :profile-view shadow-view}))]
+      (testing "the requirements the shadow alone caused leave the request with it"
+        (let [res (lower shadowed (assoc layer1-sink :derivations derive-shadow))]
+          (is (= :approximate (:status res)))
+          (is (= downgrade (:downgrade res))))
+        ;; declared in the profile but not authorized by the sink: nothing is released
+        (let [res (lower shadowed layer1-sink)]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res)))))
+      (testing "a requirement with a cause of its own stays mandatory"
+        ;; the gradient needs :vector/rich-styling whether or not the shadow is derived
+        (let [no-rich (-> layer1-sink
+                          (update :capabilities disj :vector/rich-styling)
+                          (assoc :derivations derive-shadow))
+              refused (lower (assoc shadowed :fill gradient) no-rich)
+              covered (lower (assoc shadowed :fill gradient)
+                             (assoc no-rich :capabilities #{:vector/rich-styling}))]
+          (is (= :refused (:status refused)))
+          (is (= :effect-unsupported (:reason refused)))
+          ;; with rich-styling covered the gradient no longer refuses: only the
+          ;; shadow is derived
+          (is (= :approximate (:status covered)))
+          (is (= downgrade (:downgrade covered)))))
+      (testing "isolation keeps the causes the derivation does not remove"
+        ;; opacity 0.5 keeps isolation mandatory: its :opacity-group must be covered
+        (let [opaque (assoc shadowed :opacity 0.5)
+              covered (lower opaque (assoc layer1-sink
+                                           :combinations #{:opacity-group}
+                                           :derivations derive-shadow))
+              refused (lower opaque (assoc layer1-sink :derivations derive-shadow))]
+          (is (= :approximate (:status covered)))
+          (is (= downgrade (:downgrade covered)))
+          (is (= :refused (:status refused)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason refused))))))))
+
+
+(deftest p4-r4-r6-p2-fixes-regressions
+  (testing "explicit :combinations evidence enforces Layer 1 / Layer 2 parity (no :features bypass)"
+    (let [view {:default-color-space :linear-srgb
+                :fallback {:default :refuse}}
+          base-manifest {:dao.postgraphics/profile
+                         {:version 1
+                          :requires []
+                          :default-color-space :linear-srgb
+                          :capabilities #{}
+                          :limits {}
+                          :features {}
+                          :models {}
+                          :contributors []
+                          :fallback {:default :refuse}}}
+          mk-world (fn [root-id nodes roots]
+                     {:dao.postgraphics/world root-id
+                      :frame 1
+                      :dao.postgraphics/profile :hash/base
+                      :clocks {:master :clock/audio
+                               :anchor-us 2002000
+                               :clock/audio {:tick 96096 :hz 48000}}
+                      :space {:id :space/main :units :dp :origin :top-left :extent [100 100]}
+                      :roots roots
+                      :nodes nodes
+                      :definitions []
+                      :source :src/test})
+          base-sink {:sink :display/l1
+                     :features #{}
+                     :capabilities #{}
+                     :combinations #{}
+                     :ordering #{:painter}
+                     :output-spaces #{:linear-srgb}}
+          lower (fn [w sink]
+                  (ui/lower-ui-node w {:sink sink :profile-view view}))
+          admit (fn [w sink]
+                  (world/admission w {:profile-view view
+                                      :profile-registry {:hash/base base-manifest}
+                                      :sink sink}))]
+      (testing "filled rect with opacity 0.5: #{:ui/isolation} + #{:shadow} refuses at both layers"
+        (let [rect {:id :op
+                    :op/kind :vector/shape
+                    :shape [:rect [0 0 10 10]]
+                    :fill [1 0 0 1]
+                    :opacity 0.5}
+              w (mk-world :root/opacity {:op rect} [:op])
+              bypass-sink (assoc base-sink
+                                 :features #{:ui/isolation}
+                                 :combinations #{:shadow})
+              empty-combs-sink (assoc base-sink :features #{:ui/isolation})
+              exact-sink (assoc base-sink
+                                :features #{:ui/isolation}
+                                :combinations #{:opacity-group})
+              legacy-sink {:sink :display/legacy
+                           :features #{:ui/isolation}
+                           :output-spaces #{:linear-srgb}}
+              l1-refused (admit w bypass-sink)
+              l2-refused (lower w bypass-sink)
+              l1-empty (admit w empty-combs-sink)
+              l2-empty (lower w empty-combs-sink)
+              l1-exact (admit w exact-sink)
+              l2-exact (lower w exact-sink)
+              l2-legacy (lower w legacy-sink)]
+          (is (= :refused (:status l1-refused)))
+          (is (= :combination-unsupported (get-in l1-refused [:diagnostic :reason])))
+          (is (= {:combinations [:opacity-group]} (get-in l1-refused [:diagnostic :evidence])))
+          (is (= :refused (:status l2-refused)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason l2-refused)))
+          (is (= :refused (:status l1-empty)))
+          (is (= :refused (:status l2-empty)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason l2-empty)))
+          (is (= :admitted (:status l1-exact)))
+          (is (= :ok (:status l2-exact)))
+          (is (= :ok (:status l2-legacy)))
+          ;; direct node lowering agrees with whole-World lowering on every sink
+          (is (= :refused (:status (ui/lower-ui-node rect {:sink bypass-sink :profile-view view}))))
+          (is (= :ok (:status (ui/lower-ui-node rect {:sink exact-sink :profile-view view}))))
+          (is (= :ok (:status (ui/lower-ui-node rect {:sink legacy-sink :profile-view view}))))))
+
+      (testing "group with :clip [:rect [0 0 10 10]] and one rect child: empty sets refuse at both layers"
+        (let [child {:id :r
+                     :op/kind :vector/shape
+                     :shape [:rect [0 0 10 10]]
+                     :fill [1 0 0 1]}
+              clipped {:id :g
+                       :op/kind :ui/group
+                       :clip [:rect [0 0 10 10]]
+                       :children [[:root/clipped :r]]}
+              clipped-op {:id :g
+                          :op/kind :ui/group
+                          :clip [:rect [0 0 10 10]]
+                          :opacity 0.5
+                          :children [[:root/clipped-op :r]]}
+              w (mk-world :root/clipped {:g clipped :r child} [:g])
+              w-op (mk-world :root/clipped-op {:g clipped-op :r child} [:g])
+              exact-sink (assoc base-sink :combinations #{:clip-rect})
+              iso-empty-sink (assoc base-sink :features #{:ui/isolation})
+              clip-path-sink (assoc base-sink :combinations #{:clip-path})
+              op-only-sink (assoc base-sink :combinations #{:opacity-group})
+              both-sink (assoc base-sink :combinations #{:opacity-group :clip-rect})
+              l1-empty (admit w base-sink)
+              l2-empty (lower w base-sink)
+              l1-iso-empty (admit w iso-empty-sink)
+              l2-iso-empty (lower w iso-empty-sink)
+              l2-clip-path (lower w clip-path-sink)
+              l1-exact (admit w exact-sink)
+              l2-exact (lower w exact-sink)
+              l2-legacy (lower w full-sink)]
+          (is (= :refused (:status l1-empty)))
+          (is (= :combination-unsupported (get-in l1-empty [:diagnostic :reason])))
+          (is (= {:combinations [:clip-rect]} (get-in l1-empty [:diagnostic :evidence])))
+          (is (= :refused (:status l2-empty)))
+          (is (= :effect-unsupported (:reason l2-empty)))
+          (is (= [:clip-rect] (get-in l2-empty [:diagnostic :evidence :effects])))
+          ;; clip combinations are checked independently of isolation
+          (is (= :refused (:status l1-iso-empty)))
+          (is (= :refused (:status l2-iso-empty)))
+          (is (= :effect-unsupported (:reason l2-iso-empty)))
+          (is (= [:clip-rect] (get-in l2-iso-empty [:diagnostic :evidence :effects])))
+          (is (= :refused (:status l2-clip-path)))
+          (is (= :effect-unsupported (:reason l2-clip-path)))
+          ;; exact :clip-rect passes at both layers
+          (is (= :admitted (:status l1-exact)))
+          (is (= :ok (:status l2-exact)))
+          ;; legacy features-only sink omitting :combinations preserves baseline clipping
+          (is (= :ok (:status l2-legacy)))
+          ;; combined clip + opacity requires both combinations independently
+          (let [l2-op-only (lower w-op op-only-sink)
+                l2-clip-only (lower w-op exact-sink)
+                l1-both (admit w-op both-sink)
+                l2-both (lower w-op both-sink)]
+            (is (= :refused (:status l2-op-only)))
+            (is (= :effect-unsupported (:reason l2-op-only)))
+            (is (= [:clip-rect] (get-in l2-op-only [:diagnostic :evidence :effects])))
+            (is (= :refused (:status l2-clip-only)))
+            (is (= :mandatory-isolation-cannot-be-disabled (:reason l2-clip-only)))
+            (is (= :admitted (:status l1-both)))
+            (is (= :ok (:status l2-both))))))))
+
+  (testing "scoped lookup preserves owning root in mixed contexts, discriminates World wrappers structurally, and refuses conflicting ownership"
+    (let [view {:default-color-space :linear-srgb
+                :fallback {:default :refuse}}
+          base-manifest {:dao.postgraphics/profile
+                         {:version 1
+                          :requires []
+                          :default-color-space :linear-srgb
+                          :capabilities #{}
+                          :limits {}
+                          :features {}
+                          :models {}
+                          :contributors []
+                          :fallback {:default :refuse}}}
+          mk-world (fn [root-id nodes roots]
+                     {:dao.postgraphics/world root-id
+                      :frame 1
+                      :dao.postgraphics/profile :hash/base
+                      :clocks {:master :clock/audio
+                               :anchor-us 2002000
+                               :clock/audio {:tick 96096 :hz 48000}}
+                      :space {:id :space/main :units :dp :origin :top-left :extent [100 100]}
+                      :roots roots
+                      :nodes nodes
+                      :definitions []
+                      :source :src/test})
+          rect-x {:id :x
+                  :op/kind :vector/shape
+                  :shape [:rect [0 0 10 10]]
+                  :fill [1 0 0 1]}
+          rect-nodes {:id :nodes
+                      :op/kind :vector/shape
+                      :shape [:rect [20 0 10 10]]
+                      :fill [0 1 0 1]}
+          rect-roots {:id :roots
+                      :op/kind :vector/shape
+                      :shape [:rect [40 0 10 10]]
+                      :fill [0 0 1 1]}
+          w-a (mk-world :root/a {:x rect-x} [:x])
+          w-b (mk-world :root/b {:x (assoc rect-x :fill [0 0 1 1])} [:x])
+          ctx-base {:sink full-sink :profile-view view}]
+      (testing "mixed context (:world w + bare :nodes (:nodes w)) preserves the owning root"
+        (let [mixed (assoc ctx-base :world w-a :nodes (:nodes w-a))]
+          (is (= :ok (:status (ui/lower-ui-node [:root/a :x] mixed))))
+          (is (= :x (:id (ui/lower-ui-node [:root/a :x] mixed))))
+          (let [direct-err (ui/lower-ui-node [:root/b :x] mixed)]
+            (is (= :refused (:status direct-err)))
+            (is (= :child-root-mismatch (:reason direct-err))))
+          (let [nested-group {:id :g :op/kind :ui/group :children [[:root/b :x]]}
+                nested-err (ui/lower-ui-node nested-group mixed)]
+            (is (= :refused (:status nested-err)))
+            (is (= :child-root-mismatch (:reason nested-err))))
+          (let [deep-group {:id :outer
+                            :op/kind :ui/group
+                            :children [{:id :inner :op/kind :ui/group :children [[:root/b :x]]}]}
+                deep-err (ui/lower-ui-node deep-group mixed)]
+            (is (= :refused (:status deep-err)))
+            (is (= :child-root-mismatch (:reason deep-err))))
+          (let [nested-ok (ui/lower-ui-node {:id :g :op/kind :ui/group :children [[:root/a :x]]} mixed)]
+            (is (= :ok (:status nested-ok)))
+            (is (= [:x] (mapv :id (:children nested-ok)))))))
+
+      (testing "legal node IDs :nodes and :roots are never misread as a World wrapper (direct, nested, whole-World)"
+        (let [rect-c (assoc rect-x :id :c :fill [1 1 0 1])
+              inner-g {:id :g
+                       :op/kind :ui/group
+                       :children [[:root/w :c]]}
+              bad-g {:id :g-bad
+                     :op/kind :ui/group
+                     :children [[:root/other :x]]}
+              w-two (mk-world :root/w {:x rect-x :nodes rect-nodes} [:x :nodes])
+              w-full (mk-world :root/w {:g inner-g :c rect-c :x rect-x
+                                        :nodes rect-nodes :roots rect-roots}
+                               [:g :x :nodes :roots])
+              w-bad (mk-world :root/w {:g-bad bad-g :x rect-x :nodes rect-nodes} [:g-bad :nodes])
+              base-l1 {:sink :display/empty
+                       :features #{}
+                       :capabilities #{}
+                       :combinations #{}
+                       :ordering #{:painter}
+                       :output-spaces #{:linear-srgb}
+                       :resolved #{}}]
+          ;; Layer 1 admits all valid scoped Worlds (including legal IDs :nodes and :roots)
+          (is (= :admitted (:status (world/admission w-two {:profile-view view
+                                                            :profile-registry {:hash/base base-manifest}
+                                                            :sink base-l1}))))
+          (is (= :admitted (:status (world/admission w-full {:profile-view view
+                                                             :profile-registry {:hash/base base-manifest}
+                                                             :sink base-l1}))))
+          ;; whole-World lowering lowers :x and :nodes (and :roots + nested :g -> :c)
+          (let [res-two (ui/lower-ui-node w-two ctx-base)
+                res-two-outer (ui/lower-ui-node w-two (assoc ctx-base :world w-b))
+                res-full (ui/lower-ui-node w-full ctx-base)
+                res-bad (ui/lower-ui-node w-bad ctx-base)]
+            (is (= :ok (:status res-two)))
+            (is (= :root/w (:id res-two)))
+            (is (= [:x :nodes] (mapv :id (:children res-two))))
+            (is (= :ok (:status res-two-outer)))
+            (is (= [:x :nodes] (mapv :id (:children res-two-outer))))
+            (is (= :ok (:status res-full)))
+            (is (= [:g :x :nodes :roots] (mapv :id (:children res-full))))
+            (is (= [:c] (mapv :id (:children (first (:children res-full))))))
+            (is (= :refused (:status res-bad)))
+            (is (= :child-root-mismatch (:reason res-bad))))
+          ;; direct and nested lookup via :world, :nodes World wrapper, and mixed contexts
+          (doseq [[label lookup-ctx]
+                  [[:world-only (assoc ctx-base :world w-full)]
+                   [:nodes-world (assoc ctx-base :nodes w-full)]
+                   [:mixed-bare (assoc ctx-base :world w-full :nodes (:nodes w-full))]]]
+            (is (= :ok (:status (ui/lower-ui-node [:root/w :x] lookup-ctx))) (str label " :x"))
+            (is (= :ok (:status (ui/lower-ui-node [:root/w :nodes] lookup-ctx))) (str label " :nodes"))
+            (is (= :ok (:status (ui/lower-ui-node [:root/w :roots] lookup-ctx))) (str label " :roots"))
+            (let [g-res (ui/lower-ui-node [:root/w :g] lookup-ctx)]
+              (is (= :ok (:status g-res)) (str label " :g"))
+              (is (= [:c] (mapv :id (:children g-res))) (str label " :g -> :c")))
+            (doseq [bad-ref [[:root/other :x] [:root/other :nodes] [:root/other :roots]]]
+              (let [err (ui/lower-ui-node bad-ref lookup-ctx)]
+                (is (= :refused (:status err)) (str label " " bad-ref))
+                (is (= :child-root-mismatch (:reason err)) (str label " " bad-ref))))
+            (let [nested-err (ui/lower-ui-node {:id :wrap :op/kind :ui/group
+                                                :children [[:root/other :nodes]]}
+                                               lookup-ctx)]
+              (is (= :refused (:status nested-err)) (str label " nested"))
+              (is (= :child-root-mismatch (:reason nested-err)) (str label " nested"))))
+          ;; genuinely unscoped bare table retains ID-only lookup even with :nodes / :roots keys
+          (let [unscoped (assoc ctx-base :nodes (:nodes w-full))]
+            (is (= :ok (:status (ui/lower-ui-node [:root/any :x] unscoped))))
+            (is (= :ok (:status (ui/lower-ui-node [:root/any :nodes] unscoped))))
+            (is (= :ok (:status (ui/lower-ui-node [:root/any :roots] unscoped))))
+            (let [g-res (ui/lower-ui-node {:id :wrap :op/kind :ui/group
+                                           :children [[:root/any :x] [:root/any :nodes]]}
+                                          unscoped)]
+              (is (= :ok (:status g-res)))
+              (is (= [:x :nodes] (mapv :id (:children g-res))))))))
+
+      (testing "conflicting root ownership is refused for direct and nested lookups"
+        (let [w-a2 (mk-world :root/a {:x rect-x} [:x])
+              conflicting-contexts
+              [[:two-worlds (assoc ctx-base :world w-a :nodes w-b)]
+               [:world-and-root (assoc ctx-base :world w-a :root :root/b)]
+               [:world-nodes-and-root (assoc ctx-base :world w-a :nodes (:nodes w-a) :root :root/b)]
+               [:nodes-world-and-root (assoc ctx-base :nodes w-a :root :root/b)]
+               [:world-and-meta-root (assoc ctx-base :world w-a :dao.postgraphics/world :root/b)]]]
+          (doseq [[label cctx] conflicting-contexts]
+            (doseq [target [[:root/a :x]
+                            [:root/b :x]
+                            {:id :g :op/kind :ui/group :children [[:root/a :x]]}
+                            {:id :g :op/kind :ui/group :children [[:root/b :x]]}]]
+              (let [res (ui/lower-ui-node target cctx)]
+                (is (= :refused (:status res)) (str label " " target))
+                (is (= :child-root-mismatch (:reason res)) (str label " " target)))))
+          ;; agreeing ownership across :world, :nodes, and :root resolves under that single root
+          (let [agreed (assoc ctx-base :world w-a :nodes w-a2 :root :root/a)]
+            (is (= :ok (:status (ui/lower-ui-node [:root/a :x] agreed))))
+            (is (= :child-root-mismatch (:reason (ui/lower-ui-node [:root/b :x] agreed))))))))))
+
+
+(deftest p4-r4-r7-r3-review-fixes-regressions
+  (let [view {:default-color-space :linear-srgb
+              :fallback {:default :refuse}}
+        base-manifest {:dao.postgraphics/profile
+                       {:version 1
+                        :requires []
+                        :default-color-space :linear-srgb
+                        :capabilities #{}
+                        :limits {}
+                        :features {}
+                        :models {}
+                        :contributors []
+                        :fallback {:default :refuse}}}
+        mk-world (fn [root-id nodes roots]
+                   {:dao.postgraphics/world root-id
+                    :frame 1
+                    :dao.postgraphics/profile :hash/base
+                    :clocks {:master :clock/audio
+                             :anchor-us 2002000
+                             :clock/audio {:tick 96096 :hz 48000}}
+                    :space {:id :space/main :units :dp :origin :top-left :extent [100 100]}
+                    :roots roots
+                    :nodes nodes
+                    :definitions []
+                    :source :src/test})
+        base-sink {:sink :display/l1
+                   :features #{}
+                   :capabilities #{}
+                   :combinations #{}
+                   :ordering #{:painter}
+                   :output-spaces #{:linear-srgb}}
+        admit (fn [w sink]
+                (world/admission w {:profile-view view
+                                    :profile-registry {:hash/base base-manifest}
+                                    :sink sink}))
+        lower (fn [node sink]
+                (ui/lower-ui-node node {:sink sink :profile-view view}))]
+
+    (testing "P2-A: misplaced :capabilities entries cannot substitute for explicit :combinations"
+      (let [rect {:id :r
+                  :op/kind :vector/shape
+                  :shape [:rect [0 0 8 8]]
+                  :fill [1 0 0 1]}
+            clipped {:id :g
+                     :op/kind :ui/group
+                     :clip [:rect [0 0 8 8]]
+                     :children [[:root/clip :r]]}
+            w-clip (mk-world :root/clip {:g clipped :r rect} [:g])
+            op-rect {:id :op
+                     :op/kind :vector/shape
+                     :shape [:rect [0 0 8 8]]
+                     :fill [1 0 0 1]
+                     :opacity 0.5}
+            w-op (mk-world :root/op {:op op-rect} [:op])
+            exact-clip-sink (assoc base-sink :combinations #{:clip-rect})
+            exact-op-sink (assoc base-sink :combinations #{:opacity-group})]
+        ;; Row 1: clipped group with :capabilities #{:clip-rect} and :combinations #{} or #{:shadow}
+        (doseq [combs [#{} #{:shadow}]]
+          (let [misplaced (assoc base-sink
+                                 :features #{:ui/isolation}
+                                 :capabilities #{:clip-rect}
+                                 :combinations combs)
+                l1 (admit w-clip misplaced)
+                l2 (lower w-clip misplaced)]
+            (is (= :refused (:status l1)))
+            (is (= :combination-unsupported (get-in l1 [:diagnostic :reason])))
+            (is (= {:combinations [:clip-rect]} (get-in l1 [:diagnostic :evidence])))
+            (is (= :refused (:status l2)))
+            (is (= :effect-unsupported (:reason l2)))
+            (is (= [:clip-rect] (get-in l2 [:diagnostic :evidence :effects])))))
+        ;; Row 2: opacity 0.5 with :capabilities #{:opacity-group :ui/isolation} and :combinations #{} or #{:shadow}
+        (doseq [combs [#{} #{:shadow}]]
+          (let [misplaced (assoc base-sink
+                                 :features #{:ui/isolation}
+                                 :capabilities #{:opacity-group :ui/isolation}
+                                 :combinations combs)
+                l1 (admit w-op misplaced)
+                l2 (lower w-op misplaced)]
+            (is (= :refused (:status l1)))
+            (is (= :combination-unsupported (get-in l1 [:diagnostic :reason])))
+            (is (= {:combinations [:opacity-group]} (get-in l1 [:diagnostic :evidence])))
+            (is (= :refused (:status l2)))
+            (is (= :mandatory-isolation-cannot-be-disabled (:reason l2)))))
+        ;; Reverse misplaced evidence: semantic descriptor in :combinations cannot cover rich styling
+        (let [rich-manifest {:dao.postgraphics/profile
+                             (assoc (:dao.postgraphics/profile base-manifest)
+                                    :capabilities #{:vector/rich-styling})}
+              admit-rich (fn [w sink]
+                           (world/admission w {:profile rich-manifest
+                                               :sink sink}))
+              shadowed {:id :sh
+                        :op/kind :vector/shape
+                        :shape [:rect [0 0 8 8]]
+                        :fill [1 0 0 1]
+                        :shadow {:kind :drop :offset [0 2] :blur 4 :color [0 0 0 0.5]}}
+              w-sh (mk-world :root/sh {:sh shadowed} [:sh])
+              misplaced-desc (assoc base-sink :combinations #{:vector/rich-styling :shadow})
+              exact-sh (assoc base-sink
+                              :capabilities #{:vector/rich-styling}
+                              :combinations #{:shadow})]
+          (let [l1-bad (admit-rich w-sh misplaced-desc)]
+            (is (= :refused (:status l1-bad)))
+            (is (= :descriptor-unsupported (get-in l1-bad [:diagnostic :reason]))))
+          (is (= :refused (:status (lower w-sh misplaced-desc))))
+          (is (= :admitted (:status (admit-rich w-sh exact-sh))))
+          (is (= :ok (:status (lower w-sh exact-sh)))))
+        ;; Exact evidence in :combinations (with empty :capabilities) succeeds at both layers
+        (is (= :admitted (:status (admit w-clip exact-clip-sink))))
+        (is (= :ok (:status (lower w-clip exact-clip-sink))))
+        (is (= :admitted (:status (admit w-op exact-op-sink))))
+        (is (= :ok (:status (lower w-op exact-op-sink))))))
+
+    (testing "P2: blur alone honors explicit :ui/isolation feature while missing isolation or missing opacity combination still refuse"
+      (let [rect {:id :r
+                  :op/kind :vector/shape
+                  :shape [:rect [0 0 10 10]]
+                  :fill [1 0 0 1]}
+            blur-only {:id :b
+                       :op/kind :ui/group
+                       :blur 4
+                       :children [rect]}
+            blur-and-op (assoc blur-only :opacity 0.5)
+            blur-sink (assoc base-sink :features #{:ui/blur :ui/isolation})
+            no-iso-sink (assoc base-sink :features #{:ui/blur})
+            op-blur-sink (assoc blur-sink :combinations #{:opacity-group})]
+        (is (= :ok (:status (lower blur-only blur-sink))))
+        (let [res (lower blur-only no-iso-sink)]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        ;; blur + opacity without :opacity-group refuses even with :ui/isolation feature
+        (let [res (lower blur-and-op blur-sink)]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        ;; blur + opacity with :opacity-group combination succeeds
+        (is (= :ok (:status (lower blur-and-op op-blur-sink))))))
+
+    (testing "P2: legacy features-only shadow support preserved while explicit empty :capabilities and independent rich styling stay enforced"
+      (let [legacy-shadow-sink {:sink :display/legacy-shadow
+                                :features #{:ui/shadow :ui/isolation}
+                                :output-spaces #{:linear-srgb}}
+            shadow-rect {:id :sh
+                         :op/kind :vector/shape
+                         :shape [:rect [0 0 10 10]]
+                         :fill [1 0 0 1]
+                         :shadow {:kind :drop :offset [0 2] :blur 4 :color [0 0 0 0.5]}}
+            grad-rect {:id :gr
+                       :op/kind :vector/shape
+                       :shape [:rect [0 0 10 10]]
+                       :fill {:kind :linear
+                              :from [0 0]
+                              :to [10 0]
+                              :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}}
+            dash-rect {:id :ds
+                       :op/kind :vector/shape
+                       :shape [:rect [0 0 10 10]]
+                       :fill [1 0 0 1]
+                       :stroke {:width 2 :color [0 0 0 1] :dash [4 2]}}
+            shadow-grad (assoc grad-rect :shadow (:shadow shadow-rect))
+            shadow-dash (assoc dash-rect :shadow (:shadow shadow-rect))]
+        ;; Original legacy features-only sink succeeds when shadow alone causes :vector/rich-styling
+        (is (= :ok (:status (lower shadow-rect legacy-shadow-sink))))
+        ;; Explicit empty :capabilities refuses :vector/rich-styling (with or without :combinations)
+        (doseq [sink [(assoc legacy-shadow-sink :capabilities #{})
+                      (assoc legacy-shadow-sink :capabilities #{} :combinations #{:shadow})
+                      (assoc legacy-shadow-sink :combinations #{:shadow})]]
+          (let [res (lower shadow-rect sink)]
+            (is (= :refused (:status res)))
+            (is (= :effect-unsupported (:reason res)))))
+        ;; Independent gradient or dashed stroke (with or without shadow) must still refuse
+        (doseq [node [grad-rect dash-rect shadow-grad shadow-dash]]
+          (let [res (lower node legacy-shadow-sink)]
+            (is (= :refused (:status res)) (str (:id node)))
+            (is (= :effect-unsupported (:reason res)) (str (:id node)))
+            (is (= [:vector/rich-styling] (get-in res [:diagnostic :evidence :effects])) (str (:id node)))))))
+
+    (testing "P3: malformed :clip refuses :unsupported-clip before coverage even under empty sink evidence"
+      (let [rect {:id :r
+                  :op/kind :vector/shape
+                  :shape [:rect [0 0 10 10]]
+                  :fill [1 0 0 1]}]
+        (doseq [bad-clip [42
+                          [:circle [10 10] 5]
+                          [:path [[:move 0 0] [:line 10 0] [:line 10 10] [:close]]]
+                          [:rect 5]]]
+          (let [group {:id :bad-clip
+                       :op/kind :ui/group
+                       :clip bad-clip
+                       :children [rect]}
+                res (lower group base-sink)]
+            (is (= :refused (:status res)) (pr-str bad-clip))
+            (is (= :unsupported-clip (:reason res)) (pr-str bad-clip))))))))
+
+
+(deftest p4-r4-r8-r4-review-fixes-regressions
+  (let [base-manifest {:dao.postgraphics/profile
+                       {:version 1
+                        :requires []
+                        :default-color-space :linear-srgb
+                        :capabilities #{}
+                        :limits {}
+                        :features {}
+                        :models {}
+                        :contributors []
+                        :fallback {:default :refuse}}}
+        rich-manifest {:dao.postgraphics/profile
+                       (assoc (:dao.postgraphics/profile base-manifest)
+                              :capabilities #{:vector/rich-styling})}
+        mk-world (fn [root-id nodes roots]
+                   {:dao.postgraphics/world root-id
+                    :frame 1
+                    :dao.postgraphics/profile :hash/base
+                    :clocks {:master :clock/audio
+                             :anchor-us 2002000
+                             :clock/audio {:tick 96096 :hz 48000}}
+                    :space {:id :space/main :units :dp :origin :top-left :extent [100 100]}
+                    :roots roots
+                    :nodes nodes
+                    :definitions []
+                    :source :src/test})
+        base-sink {:sink :display/l1
+                   :features #{}
+                   :capabilities #{}
+                   :combinations #{}
+                   :ordering #{:painter}
+                   :output-spaces #{:linear-srgb}}
+        admit (fn [w manifest sink]
+                (world/admission w {:profile manifest :sink sink}))
+        lower (fn [node sink]
+                (ui/lower-ui-node node {:sink sink}))]
+
+    (testing "P2: feature and descriptor evidence stay distinct across admission and lowering"
+      (let [dash-rect {:id :dash
+                       :op/kind :vector/shape
+                       :shape [:rect [0 0 10 10]]
+                       :fill [1 0 0 1]
+                       :stroke {:width 2 :color [0 0 0 1] :dash [4 2]}}
+            lin-rect {:id :lin
+                      :op/kind :vector/shape
+                      :shape [:rect [0 0 10 10]]
+                      :fill {:kind :linear
+                             :from [0 0]
+                             :to [10 0]
+                             :space :linear-srgb
+                             :stops [[0 [1 0 0 1]] [1 [0 0 1 1]]]}}
+            w-dash (mk-world :root/dash {:dash dash-rect} [:dash])
+            w-lin (mk-world :root/lin {:lin lin-rect} [:lin])
+            misplaced-sink (assoc base-sink :features #{:vector/rich-styling})
+            exact-sink (assoc base-sink :capabilities #{:vector/rich-styling})]
+        ;; Misplaced :vector/rich-styling in :features refuses at both layers
+        (doseq [[label node w] [[:dashed-stroke dash-rect w-dash]
+                                [:linear-fill lin-rect w-lin]]]
+          (let [l1 (admit w rich-manifest misplaced-sink)
+                l2-world (lower w misplaced-sink)
+                l2-node (lower node misplaced-sink)]
+            (is (= :refused (:status l1)) (str label " L1"))
+            (is (= :descriptor-unsupported (get-in l1 [:diagnostic :reason])) (str label " L1"))
+            (is (= :refused (:status l2-world)) (str label " L2 world"))
+            (is (= :effect-unsupported (:reason l2-world)) (str label " L2 world"))
+            (is (= [:vector/rich-styling] (get-in l2-world [:diagnostic :evidence :effects])))
+            (is (= :refused (:status l2-node)) (str label " L2 node"))
+            (is (= :effect-unsupported (:reason l2-node)) (str label " L2 node")))
+          ;; Absent evidence refuses at both layers
+          (is (= :refused (:status (admit w rich-manifest base-sink))))
+          (is (= :refused (:status (lower w base-sink))))
+          ;; Correctly placed in :capabilities succeeds at both layers
+          (is (= :admitted (:status (admit w rich-manifest exact-sink))) (str label " exact L1"))
+          (is (= :ok (:status (lower w exact-sink))) (str label " exact L2 world"))
+          (is (= :ok (:status (lower node exact-sink))) (str label " exact L2 node")))
+        ;; Opposite direction: misplaced :ui/blur in :capabilities refuses; moving to :features succeeds
+        (let [blur-group {:id :b
+                          :op/kind :ui/group
+                          :blur 4
+                          :children [{:id :r :op/kind :vector/shape
+                                      :shape [:rect [0 0 10 10]] :fill [1 0 0 1]}]}
+              misplaced-blur (assoc base-sink
+                                    :features #{:ui/isolation}
+                                    :capabilities #{:ui/blur})
+              absent-blur (assoc base-sink :features #{:ui/isolation})
+              exact-blur (assoc base-sink :features #{:ui/isolation :ui/blur})]
+          (doseq [s [misplaced-blur absent-blur]]
+            (let [res (lower blur-group s)]
+              (is (= :refused (:status res)))
+              (is (= :effect-unsupported (:reason res)))
+              (is (= [:ui/blur] (get-in res [:diagnostic :evidence :effects])))))
+          (is (= :ok (:status (lower blur-group exact-blur)))))))
+
+    (testing "P2: full opacity as double (1.0) matches integer 1 with no spurious isolation requirement"
+      (let [features-only-empty {:sink :display/legacy-empty
+                                 :features #{}
+                                 :output-spaces #{:linear-srgb}}]
+        (doseq [op [1 1.0]]
+          (let [rect {:id :r
+                      :op/kind :vector/shape
+                      :shape [:rect [0 0 10 10]]
+                      :fill [1 0 0 1]
+                      :opacity op}
+                group {:id :g
+                       :op/kind :ui/group
+                       :children [[:root/op :r]]}
+                w-rect (mk-world :root/op {:r rect} [:r])
+                w-group (mk-world :root/op {:g group :r rect} [:g])
+                l1-rect (admit w-rect base-manifest base-sink)
+                l1-group (admit w-group base-manifest base-sink)
+                l2-rect (lower w-rect base-sink)
+                l2-group (lower w-group base-sink)
+                l2-group-direct (lower (assoc-in group [:children 0] rect) base-sink)
+                l2-legacy (lower rect features-only-empty)]
+            (is (= :admitted (:status l1-rect)) (str "rect L1 opacity " op))
+            (is (= #{} (get-in l1-rect [:projection :combinations])) (str "rect L1 combs " op))
+            (is (= :ok (:status l2-rect)) (str "rect L2 opacity " op))
+            (is (= :ok (:status l2-legacy)) (str "rect legacy opacity " op))
+            (is (= :admitted (:status l1-group)) (str "group L1 opacity " op))
+            (is (= #{} (get-in l1-group [:projection :combinations])) (str "group L1 combs " op))
+            (is (= :ok (:status l2-group)) (str "group L2 opacity " op))
+            (is (= :ok (:status l2-group-direct)) (str "group direct L2 opacity " op))))
+        ;; Partial opacity 0.5 still requires :opacity-group at both layers
+        (let [half-rect {:id :r
+                         :op/kind :vector/shape
+                         :shape [:rect [0 0 10 10]]
+                         :fill [1 0 0 1]
+                         :opacity 0.5}
+              half-group {:id :g
+                          :op/kind :ui/group
+                          :children [[:root/half :r]]}
+              w-half-rect (mk-world :root/half {:r half-rect} [:r])
+              w-half-group (mk-world :root/half {:g half-group :r half-rect} [:g])]
+          (doseq [[label w] [[:rect w-half-rect] [:group w-half-group]]]
+            (let [l1 (admit w base-manifest base-sink)
+                  l2 (lower w base-sink)
+                  l2-legacy (lower half-rect features-only-empty)]
+              (is (= :refused (:status l1)) (str label " 0.5 L1"))
+              (is (= :combination-unsupported (get-in l1 [:diagnostic :reason])))
+              (is (= {:combinations [:opacity-group]} (get-in l1 [:diagnostic :evidence])))
+              (is (= :refused (:status l2)) (str label " 0.5 L2"))
+              (is (= :mandatory-isolation-cannot-be-disabled (:reason l2)))
+              (is (= :refused (:status l2-legacy)))
+              (is (= :mandatory-isolation-cannot-be-disabled (:reason l2-legacy))))))))
+
+    (testing "P3: malformed :capabilities (42, false, {}, nil) never activate the legacy shadow exception"
+      (let [legacy-shadow {:sink :display/legacy-shadow
+                           :features #{:ui/shadow :ui/isolation}
+                           :output-spaces #{:linear-srgb}}
+            shadow-rect {:id :sh
+                         :op/kind :vector/shape
+                         :shape [:rect [0 0 10 10]]
+                         :fill [1 0 0 1]
+                         :shadow {:kind :drop :offset [0 2] :blur 4 :color [0 0 0 0.5]}}]
+        (is (= :ok (:status (lower shadow-rect legacy-shadow))))
+        (doseq [bad-caps [42 false {} nil :all]]
+          (let [res (lower shadow-rect (assoc legacy-shadow :capabilities bad-caps))]
+            (is (= :refused (:status res)) (str "bad :capabilities " (pr-str bad-caps)))
+            (is (= :effect-unsupported (:reason res)))
+            (is (= [:vector/rich-styling] (get-in res [:diagnostic :evidence :effects])))))))))
+
+
+(deftest outlined-text-without-combination-requirements
+  (let [paragraph {:id :label
+                   :op/kind :text/paragraph
+                   :runs [{:text "A" :font :font/ui :size 16}]
+                   :fill [1 1 1 1]
+                   :outline {:width 1 :color [0 0 0 1]}}
+        scoped (world/scoped
+                 {:dao.postgraphics/world :root/text
+                  :frame 1
+                  :dao.postgraphics/profile :hash/text
+                  :clocks {:master :clock/audio
+                           :anchor-us 2002000
+                           :clock/audio {:tick 96096 :hz 48000}}
+                  :space {:id :space/main :units :dp :origin :top-left :extent [100 100]}
+                  :roots [paragraph]
+                  :definitions [:font/ui]
+                  :source :src/test})
+        view {:default-color-space :linear-srgb
+              :capabilities #{:text/outlined}
+              :features {:text/shaping :required}
+              :fallback {:default :refuse}}
+        requested (world/projection scoped view)
+        base-sink {:sink :display/x
+                   :features #{:text/shaping}
+                   :capabilities #{}
+                   :resolved #{:font/ui}
+                   :ordering #{:painter}
+                   :output-spaces #{:linear-srgb}}
+        ctx {:profile-view view
+             :origin [0 16]
+             :shaped {:shaper-id :harfbuzz/pinned-8.3
+                      :glyphs [{:glyph-id 36 :cluster 0 :run-index 0 :x-advance 10.0}]
+                      :clusters [{:logical-start 0 :logical-end 1 :x 0.0 :advance 10.0}]
+                      :caret-stops [{:logical-index 0 :x 0.0 :y 16.0}
+                                    {:logical-index 1 :x 10.0 :y 16.0}]}}]
+    (is (= #{:text/outlined} (:descriptors requested)))
+    (is (empty? (:combinations requested)))
+    (doseq [combinations [{} {:combinations #{}} {:combinations nil}]]
+      (testing (str "sink with " (pr-str combinations))
+        (let [sink (merge base-sink combinations)
+              descriptor (update sink :capabilities conj :text/outlined)
+              feature (update sink :features conj :text/outlined)]
+          (let [admission (world/admission scoped {:profile-view view :sink descriptor})]
+            (is (= :admitted (:status admission)) (pr-str (:diagnostic admission))))
+          (is (= :covered (:status (world/sink-coverage requested view descriptor))))
+          (is (= :refused (:status (world/sink-coverage requested view sink))))
+          (doseq [node [scoped paragraph]]
+            (testing (str (or (:id node) (:dao.postgraphics/world node)))
+              (doseq [supported [descriptor feature]]
+                (is (= :ok (:status (ui/lower-ui-node node (assoc ctx :sink supported))))
+                    (pr-str supported)))
+              (let [missing (ui/lower-ui-node node (assoc ctx :sink sink))]
+                (is (= :refused (:status missing)))
+                (is (= :effect-unsupported (:reason missing)))
+                (is (= [:text/outlined] (get-in missing [:diagnostic :evidence :effects])))))))))))

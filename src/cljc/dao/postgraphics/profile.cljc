@@ -1378,6 +1378,221 @@
      [])))
 
 
+(def ^:private isolation-combinations
+  "The Layer 1 combinations that carry mandatory isolation (v11 §3.1,
+   world/node-combinations): explicit isolation roots, shadow, backdrop,
+   masks and opacity groups. Non-normal blend modes carry it too, each as
+   its own mode keyword."
+  #{:isolation-root :shadow :backdrop :mask :opacity-group})
+
+
+(defn isolation-combination?
+  "True for a Layer 1 combination keyword that carries mandatory isolation
+   (v11 §3.1, world/node-combinations): an explicit isolation root, shadow,
+   backdrop, mask, opacity group, or a non-normal blend mode. Used to derive
+   the exact combinations a node relies on, never interchangeable ones."
+  [c]
+  (boolean
+    (and (keyword? c)
+         (or (contains? isolation-combinations c)
+             (when-let [canon (canonical-blend-mode c)]
+               (not= :source-over canon))))))
+
+
+(def ^:private clip-combinations
+  "The Layer 1 combinations for clipping (v11 §3.1, world/node-combinations).
+   Checked independently of mandatory isolation."
+  #{:clip-rect :clip-path})
+
+
+(def ^:private combination-backed-effects
+  "Layer 2 effects whose Layer 1 truth is a `:combinations` entry: when a sink
+   supplies `:combinations` (including an explicitly empty set), `:features`
+   cannot bypass exact combination membership for these."
+  #{:ui/isolation :ui/shadow :ui/backdrop :ui/blend :ui/masks})
+
+
+(def ^:private semantic-descriptors
+  "The Layer 1 semantic descriptors (`world/node-descriptors`, v11 §3.1)
+   carried by `:capabilities`. `:text/outlined` also has a documented dual
+   role in `:features`; all other descriptors belong strictly to
+   `:capabilities`, never `:features`."
+  #{:ui/image :vector/rich-styling :text/outlined
+    :scene/multilayer-pbr :media/live-frames})
+
+
+(def ^:private pure-descriptors
+  "Semantic descriptors that belong strictly to `:capabilities`, never
+   `:features` (`:text/outlined` retains its documented dual role)."
+  #{:ui/image :vector/rich-styling :scene/multilayer-pbr :media/live-frames})
+
+
+(defn- sink-capabilities
+  "Normalize a sink's `:capabilities` evidence. Returns nil ONLY when
+   `:capabilities` is absent from `sink` so omitted evidence is distinguished
+   from malformed supplied evidence; returns a set for valid sets/sequentials
+   (including `#{}`) and `#{}` for any malformed supplied value (fail-closed)."
+  [sink]
+  (if (contains? sink :capabilities)
+    (let [raw (:capabilities sink)]
+      (if (or (set? raw) (sequential? raw)) (set raw) #{}))
+    nil))
+
+
+(defn- sink-combinations
+  "Normalize a sink's `:combinations` evidence. Returns nil ONLY when
+   `:combinations` is absent from `sink` so omitted evidence is distinguished
+   from malformed supplied evidence; returns a set for valid sets/sequentials
+   (including `#{}`) and `#{}` for any malformed supplied value (fail-closed)."
+  [sink]
+  (if (contains? sink :combinations)
+    (let [raw (:combinations sink)]
+      (if (or (set? raw) (sequential? raw)) (set raw) #{}))
+    nil))
+
+
+(defn- layer1-effect-covered?
+  "Whether the sink's Layer 1 projection evidence — the `:capabilities`
+   descriptors and `:combinations` of world/projection and
+   world/sink-coverage — covers one requested GUI effect, so one sink fact
+   set serves both coverage vocabularies (v11 §2.1 rule 3). Matching is
+   exact, derived from world/node-descriptors and world/node-combinations,
+   keeping descriptors, features and combinations in their respective fields:
+
+   * Explicit `:combinations` (including an explicitly empty set `#{}`) are
+     checked BEFORE `:capabilities` membership:
+     - Every Layer 1 combination — isolation (`:shadow`, `:backdrop`,
+       `:mask`, `:opacity-group`, `:isolation-root`, non-normal blend modes)
+       and non-isolation (`:clip-rect`, `:clip-path`) — requires exact
+       membership in `:combinations`, checked independently of isolation and
+       never satisfied by `:capabilities` or `:features`.
+     - `:ui/shadow` / `:ui/backdrop` need their exact combination in
+       `:combinations` AND `:vector/rich-styling` in `:capabilities`.
+     - `:ui/masks` / `:ui/blend` need their exact combination(s) in
+       `:combinations`.
+     - `:ui/isolation` with any Layer 1 combination cause in `effects`
+       requires every such combination in `:combinations`; `:ui/isolation`
+       with no Layer 1 combination cause (such as Layer 2 `:blur` alone)
+       honors explicit `:ui/isolation` in `:features`.
+   * Semantic descriptors (`semantic-descriptors`: `:vector/rich-styling`,
+     `:text/outlined`, ...) are covered only by `:capabilities` (with the
+     documented dual role of `:text/outlined` in `:features`), never by
+     misplaced entries in `:combinations`, and `:capabilities` never
+     substitutes for profile features (`:ui/blur`, `:ui/isolation`, ...) or
+     combinations.
+   * `:ui/rounded-rect` is the closed Layer 1 shape grammar: a sink
+     presenting descriptor evidence honors every shape form.
+   * When the sink omits `:combinations` (`nil`), the legacy features-only
+     path applies: isolation combinations fall back to their `:ui/*` feature
+     (`:ui/shadow`, `:ui/backdrop`, `:ui/masks`, or `:ui/isolation`), and
+     clip combinations are honored as baseline UI clipping.
+
+   A sink without Layer 1 evidence covers nothing here; its `:features`
+   remain the only coverage path."
+  [sink effect effects]
+  (let [caps (sink-capabilities sink)
+        valid-caps? (and (some? caps)
+                         (let [raw (:capabilities sink)]
+                           (or (set? raw) (sequential? raw))))
+        combs (sink-combinations sink)
+        features (set (:features sink))
+        effects (set effects)
+        blend-modes (set (filter isolation-combination?
+                                 (filter #(canonical-blend-mode %) effects)))
+        isolation-req (into (set (filter isolation-combination? effects))
+                            (concat (when (contains? effects :ui/shadow) [:shadow])
+                                    (when (contains? effects :ui/backdrop) [:backdrop])
+                                    (when (contains? effects :ui/masks) [:mask])))
+        rich-styling? (boolean (and caps (contains? caps :vector/rich-styling)))]
+    (cond
+      (isolation-combination? effect)
+      (if (some? combs)
+        (contains? combs effect)
+        (contains? features (case effect
+                              :shadow :ui/shadow
+                              :backdrop :ui/backdrop
+                              :mask :ui/masks
+                              :ui/isolation)))
+
+      (contains? clip-combinations effect)
+      (if (some? combs)
+        (contains? combs effect)
+        true)
+
+      (some? combs)
+      (cond
+        (combination-backed-effects effect)
+        (case effect
+          :ui/shadow (and (contains? combs :shadow) rich-styling?)
+          :ui/backdrop (and (contains? combs :backdrop) rich-styling?)
+          :ui/masks (contains? combs :mask)
+          :ui/blend (boolean (and (seq blend-modes)
+                                  (every? #(contains? combs %) blend-modes)))
+          :ui/isolation (if (seq isolation-req)
+                          (every? #(contains? combs %) isolation-req)
+                          (contains? features :ui/isolation)))
+
+        (= :ui/rounded-rect effect)
+        (or valid-caps? (contains? features :ui/rounded-rect))
+
+        (and (contains? semantic-descriptors effect) caps (contains? caps effect))
+        true
+
+        (and (not (qualified-keyword? effect)) (contains? combs effect))
+        true
+
+        (pure-descriptors effect)
+        false
+
+        :else
+        (contains? features effect))
+
+      ;; Legacy features-only path (sink omitted :combinations; feature evidence
+      ;; including :text/outlined is handled by effect-covered?)
+      (= :ui/rounded-rect effect)
+      (or valid-caps? (contains? features :ui/rounded-rect))
+
+      (and (contains? semantic-descriptors effect) caps (contains? caps effect))
+      true
+
+      :else false)))
+
+
+(defn- effect-covered?
+  "Whether `sink` covers `effect` given the active request `effects` and
+   optional `carried` carrier map. When the sink supplies explicit
+   `:combinations` (including `#{}`), `:features` cannot bypass exact
+   combination membership for combination-backed effects or Layer 1
+   combinations, and pure semantic descriptors cannot be satisfied by
+   `:features`. When a legacy features-only sink omits both `:capabilities`
+   and `:combinations`, `:vector/rich-styling` carried solely by a supported
+   legacy `:ui/shadow` or `:ui/backdrop` feature remains covered."
+  ([sink effect effects]
+   (effect-covered? sink effect effects nil))
+  ([sink effect effects carried]
+   (let [supported (set (:features sink))
+         caps (sink-capabilities sink)
+         combs (sink-combinations sink)
+         effects-set (set effects)
+         rich-carriers (when (= :vector/rich-styling effect)
+                         (get carried :vector/rich-styling))]
+     (or (and (contains? supported effect)
+              (not (pure-descriptors effect))
+              (or (nil? combs)
+                  (not (or (combination-backed-effects effect)
+                           (isolation-combination? effect)
+                           (contains? clip-combinations effect)))))
+         (and (= :vector/rich-styling effect)
+              (nil? caps)
+              (nil? combs)
+              (seq rich-carriers)
+              (some #(and (or (= :ui/shadow %) (= :ui/backdrop %))
+                          (contains? supported %)
+                          (contains? effects-set %))
+                    rich-carriers))
+         (layer1-effect-covered? sink effect effects)))))
+
+
 (defn gui-effect-coverage
   "Evaluate sink coverage for `requested-effects` (a set/seq of qualified
    effect keywords) under a resolved profile `view` and `sink` evidence.
@@ -1387,91 +1602,136 @@
    * Required profile features (`:features` map entries with `:required`) and
      output-space compatibility (`:default-color-space` vs `(:output-spaces sink)`)
      are enforced before lowering.
+   * An effect is covered by the sink's `:features` or by its Layer 1
+     projection evidence (`:capabilities` descriptors, `:combinations`),
+     the vocabulary world/projection and world/sink-coverage use.
    * Mandatory isolation (`:ui/isolation`) can never be disabled or downgraded.
    * Any unsupported effect defaults to `:refuse` unless `view`'s `:fallback`
      explicitly declares `[:derive addr]` AND `addr` is in `(:derivations sink)`.
+   * An authorized downgrade takes a fresh coverage check (v11 §2.1.1): the
+     derived effects leave the request and every other missing item is
+     evaluated again against what remains, so an effect a derivation removes
+     no longer contributes its combination to isolation. `carried` maps a
+     requested item to the set of effects whose node attribute causes it; an
+     item every carrier of which is derived is no longer requested either.
+     `:ui/isolation` is itself never a derivation: it leaves the request only
+     that way, or when the remaining request proves it, and is refused while
+     any cause of it is not covered.
    * Never silently skips an unsupported effect."
-  [view sink requested-effects]
-  (let [effects (vec (sort-by identity-order (set requested-effects)))
-        refuse (fn [source req reason evidence]
-                 (let [d (diagnostic :sink-coverage source [profile-key req]
-                                     req reason evidence)]
-                   {:status :refused :reason reason :diagnostic d :diagnostics [d]}))]
-    (cond
-      (or (not (map? sink))
-          (not (contains? sink :features))
-          (not (or (set? (:features sink))
-                   (sequential? (:features sink))))
-          (not (contains? sink :output-spaces))
-          (not (or (set? (:output-spaces sink))
-                   (sequential? (:output-spaces sink))))
-          (empty? (:output-spaces sink)))
-      (refuse :dao.postgraphics/sink :sink :missing-sink-evidence
-              {:effects effects :sink sink})
+  ([view sink requested-effects]
+   (gui-effect-coverage view sink requested-effects nil))
+  ([view sink requested-effects carried]
+   (let [effects (vec (sort-by identity-order (set requested-effects)))
+         refuse (fn [source req reason evidence]
+                  (let [d (diagnostic :sink-coverage source [profile-key req]
+                                      req reason evidence)]
+                    {:status :refused :reason reason :diagnostic d :diagnostics [d]}))]
+     (cond
+       (or (not (map? sink))
+           (not (contains? sink :features))
+           (not (or (set? (:features sink))
+                    (sequential? (:features sink))))
+           (not (contains? sink :output-spaces))
+           (not (or (set? (:output-spaces sink))
+                    (sequential? (:output-spaces sink))))
+           (empty? (:output-spaces sink)))
+       (refuse :dao.postgraphics/sink :sink :missing-sink-evidence
+               {:effects effects :sink sink})
 
-      :else
-      (let [supported (set (:features sink))
-            authorized (set (:derivations sink))
-            fallback (or (:fallback view) {:default fallback-default})
-            source (:sink sink :dao.postgraphics/sink)
-            feature-levels (when (map? (:features view)) (:features view))
-            missing-required (vec (keep (fn [[f level]]
-                                          (when (and (= :required level)
-                                                     (not (contains? supported f)))
-                                            f))
-                                        (sort-by (comp identity-order first) feature-levels)))
-            target-space (or (:default-color-space view) (:space view))
-            sink-spaces (when (or (set? (:output-spaces sink))
-                                  (sequential? (:output-spaces sink)))
-                          (set (:output-spaces sink)))
-            missing (vec (remove supported effects))]
-        (cond
-          (seq missing-required)
-          (refuse source :features :missing-required-support
-                  {:features missing-required})
+       :else
+       (let [supported (set (:features sink))
+             authorized (set (:derivations sink))
+             fallback (or (:fallback view) {:default fallback-default})
+             source (:sink sink :dao.postgraphics/sink)
+             feature-levels (when (map? (:features view)) (:features view))
+             missing-required (vec (keep (fn [[f level]]
+                                           (when (and (= :required level)
+                                                      (not (contains? supported f)))
+                                             f))
+                                         (sort-by (comp identity-order first) feature-levels)))
+             target-space (or (:default-color-space view) (:space view))
+             sink-spaces (when (or (set? (:output-spaces sink))
+                                   (sequential? (:output-spaces sink)))
+                           (set (:output-spaces sink)))
+             missing (vec (remove #(effect-covered? sink % effects carried)
+                                  effects))]
+         (cond
+           (seq missing-required)
+           (refuse source :features :missing-required-support
+                   {:features missing-required})
 
-          (and target-space (not (contains? working-color-spaces target-space)))
-          (refuse source :default-color-space :color-space-unsupported
-                  {:requested target-space
-                   :supported (vec (sort-by identity-order working-color-spaces))})
+           (and target-space (not (contains? working-color-spaces target-space)))
+           (refuse source :default-color-space :color-space-unsupported
+                   {:requested target-space
+                    :supported (vec (sort-by identity-order working-color-spaces))})
 
-          (and target-space
-               (or (nil? sink-spaces) (not (contains? sink-spaces target-space))))
-          (refuse source :default-color-space :output-space-unsupported
-                  {:requested target-space
-                   :available (vec (sort-by identity-order (or sink-spaces #{})))})
+           (and target-space
+                (or (nil? sink-spaces) (not (contains? sink-spaces target-space))))
+           (refuse source :default-color-space :output-space-unsupported
+                   {:requested target-space
+                    :available (vec (sort-by identity-order (or sink-spaces #{})))})
 
-          (empty? missing)
-          {:status :covered :effects effects}
+           (empty? missing)
+           {:status :covered :effects effects}
 
-          (some #(= :ui/isolation %) missing)
-          (refuse source :ui/isolation :mandatory-isolation-cannot-be-disabled
-                  {:features [:ui/isolation]})
+           :else
+           (let [classified (mapv (fn [eff]
+                                    (let [fb (get fallback eff (get fallback :default fallback-default))]
+                                      ;; :ui/isolation and isolation combinations are never a
+                                      ;; derivation, whatever the profile declares for them: they
+                                      ;; leave the request only when every cause is derived
+                                      ;; (released) or when the remaining request proves them.
+                                      (if (and (not= :ui/isolation eff)
+                                               (not (isolation-combination? eff))
+                                               (vector? fb) (= 2 (count fb)) (= :derive (first fb))
+                                               (contains? authorized (second fb)))
+                                        {:effect eff :derive (second fb)}
+                                        {:effect eff :fallback fb})))
+                                  missing)
+                 derived (set (keep (fn [{:keys [effect derive]}]
+                                      (when derive effect))
+                                    classified))
+                 ;; The fresh coverage check (v11 §2.1.1): a derivation removes
+                 ;; the attribute carrying its effect, so an item every carrier
+                 ;; of which is derived is no longer requested, and the request
+                 ;; minus both is what the remaining items are judged against.
+                 released (set (filter (fn [eff]
+                                         (when-let [carriers (get carried eff)]
+                                           (and (seq carriers)
+                                                (every? derived carriers))))
+                                       missing))
+                 remaining (set (remove #(or (contains? derived %)
+                                             (contains? released %))
+                                        effects))
+                 still-missing (vec (remove #(or (contains? released %)
+                                                 (contains? derived %)
+                                                 (effect-covered? sink % remaining carried))
+                                            missing))]
+             (cond
+               (some #(or (= :ui/isolation %) (isolation-combination? %)) still-missing)
+               (refuse source :ui/isolation :mandatory-isolation-cannot-be-disabled
+                       {:features [:ui/isolation]})
 
-          :else
-          (let [classified (mapv (fn [eff]
-                                   (let [fb (get fallback eff (get fallback :default fallback-default))]
-                                     (if (and (vector? fb) (= 2 (count fb)) (= :derive (first fb))
-                                              (contains? authorized (second fb)))
-                                       {:effect eff :derive (second fb)}
-                                       {:effect eff :fallback fb})))
-                                 missing)
-                refused (vec (filter :fallback classified))
-                downgraded (vec (filter :derive classified))]
-            (if (seq refused)
-              (let [reason (if (some #(vector? (:fallback %)) refused)
-                             :derivation-unauthorized
-                             :effect-unsupported)]
-                (refuse source :features reason
-                        {:effects (mapv :effect refused)
-                         :default (get fallback :default fallback-default)}))
-              {:status :approximate
-               :effects effects
-               :downgrade downgraded
-               :diagnostic (diagnostic :sink-coverage source [profile-key :features]
-                                       :features :effect-downgraded
-                                       {:effects (mapv :effect downgraded)
-                                        :derivations (mapv :derive downgraded)})})))))))
+               :else
+               (let [surviving (set still-missing)
+                     refused (vec (filter (fn [{:keys [effect fallback]}]
+                                            (and fallback (contains? surviving effect)))
+                                          classified))
+                     downgraded (vec (filter :derive classified))]
+                 (if (seq refused)
+                   (let [reason (if (some #(vector? (:fallback %)) refused)
+                                  :derivation-unauthorized
+                                  :effect-unsupported)]
+                     (refuse source :features reason
+                             {:effects (mapv :effect refused)
+                              :default (get fallback :default fallback-default)}))
+                   {:status :approximate
+                    :effects effects
+                    :downgrade downgraded
+                    :diagnostic (diagnostic :sink-coverage source [profile-key :features]
+                                            :features :effect-downgraded
+                                            {:effects (mapv :effect downgraded)
+                                             :derivations (mapv :derive downgraded)})}))))))))))
 
 
 (def gui-semantic-definitions

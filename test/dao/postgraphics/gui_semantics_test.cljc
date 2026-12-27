@@ -277,3 +277,329 @@
                                  :uvs [[0 0] [1 0] [0 1]]
                                  :texture/source bad-src})]
           (is (string? res) (str "Expected rejection for mesh texture source " bad-src)))))))
+
+
+(deftest gui-effect-coverage-layer1-projection-bridge
+  (let [view {:default-color-space :linear-srgb
+              :fallback {:default :refuse}}
+        layer1-sink {:sink :display/a
+                     :features #{:text/shaping :text/path-placement}
+                     :capabilities #{:vector/rich-styling :text/outlined}
+                     :combinations #{:shadow :backdrop}
+                     :ordering #{:painter}
+                     :output-spaces #{:linear-srgb}}]
+    (testing "Layer 1 projection evidence covers the whole §3.1 card effect set"
+      (let [res (profile/gui-effect-coverage
+                  view layer1-sink
+                  #{:ui/rounded-rect :ui/isolation :ui/shadow :ui/backdrop
+                    :vector/rich-styling :text/outlined
+                    :text/shaping :text/path-placement})]
+        (is (= :covered (:status res)))))
+
+    (testing "semantic descriptors are requestable effects covered by :capabilities"
+      (is (= :covered (:status (profile/gui-effect-coverage
+                                 view layer1-sink #{:vector/rich-styling}))))
+      (is (= :covered (:status (profile/gui-effect-coverage
+                                 view layer1-sink #{:text/outlined})))))
+
+    (testing "isolation is covered only by the exact combination the node relies on"
+      (is (= :covered (:status (profile/gui-effect-coverage
+                                 view (assoc layer1-sink :combinations #{:opacity-group})
+                                 #{:ui/isolation :opacity-group}))))
+      (is (= :covered (:status (profile/gui-effect-coverage
+                                 view (assoc layer1-sink :combinations #{:multiply})
+                                 #{:ui/isolation :multiply}))))
+      ;; :ui/shadow implies the :shadow isolation combination
+      (is (= :covered (:status (profile/gui-effect-coverage
+                                 view layer1-sink #{:ui/isolation :ui/shadow}))))
+      ;; an unrelated combination never covers isolation (no interchangeability)
+      (let [shadow-only (assoc layer1-sink :combinations #{:shadow})
+            res (profile/gui-effect-coverage view shadow-only #{:ui/isolation :opacity-group})]
+        (is (= :refused (:status res)))
+        (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+      (let [no-iso (assoc layer1-sink :combinations #{:clip-rect})
+            res (profile/gui-effect-coverage view no-iso #{:ui/isolation :opacity-group})]
+        (is (= :refused (:status res)))
+        (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+      ;; bare :ui/isolation without the node's specific combination is not provable
+      (let [res (profile/gui-effect-coverage view layer1-sink #{:ui/isolation})]
+        (is (= :refused (:status res)))
+        (is (= :mandatory-isolation-cannot-be-disabled (:reason res)))))
+
+    (testing "a shadow combination does not cover backdrop, and vice versa"
+      (let [shadow-only (assoc layer1-sink :combinations #{:shadow})
+            res (profile/gui-effect-coverage view shadow-only #{:ui/backdrop})]
+        (is (= :refused (:status res)))
+        (is (= :effect-unsupported (:reason res)))))
+
+    (testing "rounded-rect is the closed shape grammar proven by descriptor evidence"
+      (is (= :covered (:status (profile/gui-effect-coverage
+                                 view (assoc layer1-sink :capabilities #{})
+                                 #{:ui/rounded-rect}))))
+      (let [no-caps (dissoc layer1-sink :capabilities)
+            res (profile/gui-effect-coverage view no-caps #{:ui/rounded-rect})]
+        (is (= :refused (:status res)))
+        (is (= :effect-unsupported (:reason res)))))
+
+    (testing "a sink without Layer 1 evidence keeps the features-only refuse policy"
+      (let [features-only {:sink :display/min
+                           :features #{:ui/isolation}
+                           :output-spaces #{:linear-srgb}}
+            res (profile/gui-effect-coverage view features-only #{:ui/backdrop :ui/isolation})]
+        (is (= :refused (:status res)))
+        (is (= :effect-unsupported (:reason res)))))
+
+    (testing "an authorized derivation takes a fresh coverage check: carried items are released, the rest re-evaluated"
+      (let [derive-view {:fallback {:default :refuse
+                                    :ui/shadow [:derive :hash/no-shadow]}}
+            ;; a bare sink: nothing but the derivation is covered
+            bare {:sink :display/bare
+                  :features #{}
+                  :capabilities #{}
+                  :combinations #{}
+                  :output-spaces #{:linear-srgb}
+                  :derivations #{:hash/no-shadow}}
+            request #{:ui/isolation :ui/shadow :vector/rich-styling}
+            ;; the shadow attribute alone causes the descriptor, and is the
+            ;; node's only cause of isolation
+            shadow-caused {:vector/rich-styling #{:ui/shadow}
+                           :ui/isolation #{:ui/shadow}}
+            downgrade [{:effect :ui/shadow :derive :hash/no-shadow}]]
+        ;; without the node facts nothing is known to be released: fail closed
+        (let [res (profile/gui-effect-coverage derive-view bare request)]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        (let [res (profile/gui-effect-coverage derive-view bare request shadow-caused)]
+          (is (= :approximate (:status res)))
+          (is (= downgrade (:downgrade res))))
+        ;; a carrier that is not derived by the sink releases nothing
+        (let [res (profile/gui-effect-coverage derive-view
+                                               (dissoc bare :derivations)
+                                               request
+                                               shadow-caused)]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        ;; while another cause remains, isolation is judged against it alone:
+        ;; the derived shadow no longer contributes its combination
+        (let [with-opacity (conj request :opacity-group)
+              covered (profile/gui-effect-coverage derive-view
+                                                   (assoc bare :combinations #{:opacity-group})
+                                                   with-opacity
+                                                   {:vector/rich-styling #{:ui/shadow}})
+              absent (profile/gui-effect-coverage derive-view
+                                                  bare
+                                                  with-opacity
+                                                  {:vector/rich-styling #{:ui/shadow}})]
+          (is (= :approximate (:status covered)))
+          (is (= downgrade (:downgrade covered)))
+          (is (= :refused (:status absent)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason absent))))
+        ;; a Layer 2 vocabulary sink proving :ui/isolation: the descriptor is the
+        ;; only item the shadow carried
+        (let [l2 {:sink :wgpu/min
+                  :features #{:ui/isolation}
+                  :output-spaces #{:linear-srgb}
+                  :derivations #{:hash/no-shadow}}]
+          (is (= :refused (:status (profile/gui-effect-coverage derive-view l2 request))))
+          (let [res (profile/gui-effect-coverage derive-view l2 request
+                                                 {:vector/rich-styling #{:ui/shadow}})]
+            (is (= :approximate (:status res)))
+            (is (= downgrade (:downgrade res)))))))
+
+    (testing "explicit :combinations evidence (including #{}) cannot be bypassed by :features"
+      (let [bypassed {:sink :display/l1
+                      :features #{:ui/isolation}
+                      :capabilities #{}
+                      :combinations #{:shadow}
+                      :ordering #{:painter}
+                      :output-spaces #{:linear-srgb}}
+            exact (assoc bypassed :combinations #{:shadow :opacity-group})
+            legacy {:sink :display/legacy
+                    :features #{:ui/isolation}
+                    :output-spaces #{:linear-srgb}}]
+        ;; :ui/isolation in :features cannot satisfy :opacity-group when :combinations is supplied
+        (let [res (profile/gui-effect-coverage view bypassed #{:ui/isolation :opacity-group})]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        (let [res (profile/gui-effect-coverage view bypassed #{:opacity-group})]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        ;; even a profile derivation rule cannot disable an isolation combination
+        (let [rogue-view {:default-color-space :linear-srgb
+                          :fallback {:default :refuse
+                                     :opacity-group [:derive :hash/no-iso]}}
+              rogue-sink (assoc bypassed :derivations #{:hash/no-iso})
+              res (profile/gui-effect-coverage rogue-view rogue-sink #{:opacity-group})]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        ;; exact combination membership covers it
+        (is (= :covered (:status (profile/gui-effect-coverage
+                                   view exact #{:ui/isolation :opacity-group}))))
+        ;; legacy features-only sink (omitting :combinations) keeps the features path
+        (is (= :covered (:status (profile/gui-effect-coverage
+                                   view legacy #{:ui/isolation :opacity-group}))))
+        ;; explicitly empty :combinations #{} refuses every combination-backed effect
+        (let [empty-combs (assoc bypassed :features #{:ui/isolation :ui/shadow :ui/backdrop
+                                                      :ui/blend :ui/masks}
+                                 :combinations #{})]
+          (doseq [req [#{:ui/isolation :opacity-group}
+                       #{:ui/isolation :multiply}
+                       #{:ui/isolation :isolation-root}
+                       #{:ui/shadow}
+                       #{:ui/backdrop}
+                       #{:ui/masks}
+                       #{:ui/blend :multiply}]]
+            (is (= :refused (:status (profile/gui-effect-coverage view empty-combs req)))
+                (str "explicit empty :combinations must refuse " req))))))
+
+    (testing "clip combinations require exact membership independently of isolation"
+      (let [empty-sink {:sink :display/empty
+                        :features #{}
+                        :capabilities #{}
+                        :combinations #{}
+                        :ordering #{:painter}
+                        :output-spaces #{:linear-srgb}}
+            iso-empty (assoc empty-sink :features #{:ui/isolation})
+            clip-rect-sink (assoc empty-sink :combinations #{:clip-rect})
+            clip-path-sink (assoc empty-sink :combinations #{:clip-path})
+            legacy {:sink :display/legacy
+                    :features #{:ui/isolation}
+                    :output-spaces #{:linear-srgb}}]
+        ;; empty combinations and isolation-only features both refuse :clip-rect
+        (doseq [s [empty-sink iso-empty clip-path-sink]]
+          (let [res (profile/gui-effect-coverage view s #{:clip-rect})]
+            (is (= :refused (:status res)))
+            (is (= :effect-unsupported (:reason res)))))
+        ;; exact :clip-rect covers it even with empty :features and :capabilities
+        (is (= :covered (:status (profile/gui-effect-coverage view clip-rect-sink #{:clip-rect}))))
+        (is (= :covered (:status (profile/gui-effect-coverage view clip-path-sink #{:clip-path}))))
+        ;; combined isolation + clip checks each combination independently
+        (let [op-only (assoc empty-sink :combinations #{:opacity-group})
+              both (assoc empty-sink :combinations #{:opacity-group :clip-rect})]
+          (let [res (profile/gui-effect-coverage view op-only #{:ui/isolation :opacity-group :clip-rect})]
+            (is (= :refused (:status res)))
+            (is (= :effect-unsupported (:reason res))))
+          (let [res (profile/gui-effect-coverage view clip-rect-sink #{:ui/isolation :opacity-group :clip-rect})]
+            (is (= :refused (:status res)))
+            (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+          (is (= :covered (:status (profile/gui-effect-coverage
+                                     view both #{:ui/isolation :opacity-group :clip-rect})))))
+        ;; legacy features-only sink omitting :combinations preserves baseline clip support
+        (is (= :covered (:status (profile/gui-effect-coverage view legacy #{:clip-rect}))))))
+
+    (testing "misplaced :capabilities entries cannot substitute for explicit :combinations (and vice versa)"
+      (let [base {:sink :display/l1
+                  :features #{:ui/isolation}
+                  :capabilities #{}
+                  :combinations #{}
+                  :ordering #{:painter}
+                  :output-spaces #{:linear-srgb}}]
+        (doseq [combs [#{} #{:shadow}]]
+          (let [misplaced-clip (assoc base :capabilities #{:clip-rect} :combinations combs)
+                res (profile/gui-effect-coverage view misplaced-clip #{:clip-rect})]
+            (is (= :refused (:status res)) (str "misplaced :clip-rect in :capabilities with combs " combs))
+            (is (= :effect-unsupported (:reason res))))
+          (let [misplaced-op (assoc base :capabilities #{:opacity-group :ui/isolation} :combinations combs)
+                res (profile/gui-effect-coverage view misplaced-op #{:ui/isolation :opacity-group})]
+            (is (= :refused (:status res)) (str "misplaced :opacity-group/:ui/isolation in :capabilities with combs " combs))
+            (is (= :mandatory-isolation-cannot-be-disabled (:reason res)))))
+        ;; reverse: semantic descriptor placed in :combinations cannot satisfy :vector/rich-styling
+        (let [misplaced-desc (assoc base :features #{} :combinations #{:vector/rich-styling :shadow})
+              res (profile/gui-effect-coverage view misplaced-desc #{:vector/rich-styling :ui/shadow})]
+          (is (= :refused (:status res)))
+          (is (= :effect-unsupported (:reason res))))))
+
+    (testing "isolation with no Layer 1 combination cause (blur alone) honors :ui/isolation feature while actual combinations stay mandatory"
+      (let [blur-sink {:sink :display/blur
+                       :features #{:ui/blur :ui/isolation}
+                       :capabilities #{}
+                       :combinations #{}
+                       :ordering #{:painter}
+                       :output-spaces #{:linear-srgb}}
+            no-iso-sink (update blur-sink :features disj :ui/isolation)
+            op-blur-sink (assoc blur-sink :combinations #{:opacity-group})]
+        (is (= :covered (:status (profile/gui-effect-coverage view blur-sink #{:ui/blur :ui/isolation}))))
+        (let [res (profile/gui-effect-coverage view no-iso-sink #{:ui/blur :ui/isolation})]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        ;; blur + opacity missing :opacity-group must still refuse despite :ui/isolation feature
+        (let [res (profile/gui-effect-coverage view blur-sink #{:ui/blur :opacity-group :ui/isolation})]
+          (is (= :refused (:status res)))
+          (is (= :mandatory-isolation-cannot-be-disabled (:reason res))))
+        (is (= :covered (:status (profile/gui-effect-coverage
+                                   view op-blur-sink #{:ui/blur :opacity-group :ui/isolation}))))))
+
+    (testing "legacy features-only shadow coverage works when shadow alone carries :vector/rich-styling, refusing explicit empty :capabilities or independent rich styling"
+      (let [legacy-shadow {:sink :display/legacy-shadow
+                           :features #{:ui/shadow :ui/isolation}
+                           :output-spaces #{:linear-srgb}}
+            req #{:vector/rich-styling :shadow :ui/isolation :ui/shadow}]
+        (is (= :covered (:status (profile/gui-effect-coverage
+                                   view legacy-shadow req {:vector/rich-styling #{:ui/shadow}}))))
+        (is (= :refused (:status (profile/gui-effect-coverage
+                                   view (assoc legacy-shadow :capabilities #{}) req {:vector/rich-styling #{:ui/shadow}}))))
+        ;; malformed supplied :capabilities must never activate the legacy shadow exception
+        (doseq [bad-caps [42 false {} nil :all]]
+          (let [res (profile/gui-effect-coverage
+                      view (assoc legacy-shadow :capabilities bad-caps) req {:vector/rich-styling #{:ui/shadow}})]
+            (is (= :refused (:status res)) (str "malformed :capabilities " (pr-str bad-caps)))
+            (is (= :effect-unsupported (:reason res)))))
+        ;; malformed supplied :combinations must never activate the legacy shadow exception either
+        (doseq [bad-combs [42 false {} nil :all]]
+          (let [res (profile/gui-effect-coverage
+                      view (assoc legacy-shadow :combinations bad-combs) req {:vector/rich-styling #{:ui/shadow}})]
+            (is (= :refused (:status res)) (str "malformed :combinations " (pr-str bad-combs)))
+            (is (= :mandatory-isolation-cannot-be-disabled (:reason res)))
+            (is (= :refused (:status (profile/gui-effect-coverage
+                                       view (assoc legacy-shadow :combinations bad-combs) #{:vector/rich-styling}))))))
+        (is (= :refused (:status (profile/gui-effect-coverage
+                                   view legacy-shadow req {}))))))
+
+    (testing "descriptor and feature evidence stay distinct in both coverage paths while preserving :text/outlined dual role"
+      (let [misplaced-desc (assoc layer1-sink
+                                  :features #{:vector/rich-styling}
+                                  :capabilities #{}
+                                  :combinations #{})
+            absent-desc (assoc layer1-sink
+                               :features #{}
+                               :capabilities #{}
+                               :combinations #{})
+            exact-desc (assoc layer1-sink
+                              :features #{}
+                              :capabilities #{:vector/rich-styling}
+                              :combinations #{})
+            misplaced-blur (assoc layer1-sink
+                                  :features #{:ui/isolation}
+                                  :capabilities #{:ui/blur}
+                                  :combinations #{})
+            exact-blur (assoc layer1-sink
+                              :features #{:ui/isolation :ui/blur}
+                              :capabilities #{}
+                              :combinations #{})]
+        ;; pure descriptors cannot be satisfied by :features (with or without :combinations)
+        (doseq [s [misplaced-desc
+                   absent-desc
+                   {:sink :display/legacy-bad
+                    :features #{:vector/rich-styling}
+                    :output-spaces #{:linear-srgb}}]]
+          (let [res (profile/gui-effect-coverage view s #{:vector/rich-styling})]
+            (is (= :refused (:status res)))
+            (is (= :effect-unsupported (:reason res)))))
+        (is (= :covered (:status (profile/gui-effect-coverage view exact-desc #{:vector/rich-styling}))))
+        ;; profile features (:ui/blur) cannot be satisfied by :capabilities (with or without :combinations)
+        (doseq [s [misplaced-blur
+                   (dissoc misplaced-blur :combinations)]]
+          (let [res (profile/gui-effect-coverage view s #{:ui/isolation :ui/blur})]
+            (is (= :refused (:status res)))
+            (is (= :effect-unsupported (:reason res)))))
+        (is (= :covered (:status (profile/gui-effect-coverage view exact-blur #{:ui/isolation :ui/blur}))))
+        (doseq [combinations [{} {:combinations #{}} {:combinations nil}]]
+          (testing (str "outlined text with " (pr-str combinations))
+            (let [sink (merge (dissoc absent-desc :combinations) combinations)
+                  coverage (fn [s] (profile/gui-effect-coverage view s #{:text/outlined}))]
+              (doseq [field [:features :capabilities]]
+                (is (= :covered (:status (coverage (assoc sink field #{:text/outlined}))))
+                    (name field)))
+              (let [missing (coverage sink)]
+                (is (= :refused (:status missing)))
+                (is (= :effect-unsupported (:reason missing)))))))))))
